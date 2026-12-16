@@ -176,6 +176,16 @@ export function isOwnerOnlyChat(ws, chat) {
   return true;
 }
 
+// A verified same-owner turn can consult this bot's context without making its
+// transcript an owner conversation or a source of durable owner statements.
+// The session view is created in memory after verification, never read off disk.
+export function canReadPersonalContext(ws, chat, task) {
+  if (isOwnerOnlyChat(ws, chat)) return true;
+  if (!chat?.hostDispatch || task?.dispatchView !== chat || ws?.active?.get(chat.id) !== task || task.stopped || task.ended) return false;
+  const people = ws.chatPeople(chat.id);
+  return people.createdBy === "owner" && !people.invited.length;
+}
+
 export function stripHidden(text, { multiline = false } = {}) {
   if (typeof text !== "string") return "";
   const cleaned = text.replace(multiline ? HIDDEN_MULTILINE : HIDDEN_SINGLE_LINE, "");

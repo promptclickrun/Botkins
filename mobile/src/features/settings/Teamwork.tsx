@@ -1,5 +1,4 @@
-// Settings › Teamwork: whether bots can ask each other for help, here or on another computer in the
-// person's profile (the other computer asks for approval). The computer's own switch.
+// Settings › Teamwork: the selected computer's switch for local and same-owner requests.
 import { useSettings } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
 import { Group, Page, Row } from "@/ui";
@@ -11,7 +10,7 @@ export default function Teamwork() {
       <Group>
         <Row
           title="Teamwork"
-          subtitle="Bots can ask bots on your other computers for help. You approve each request."
+          subtitle="Bots on your linked computers can ask each other directly. Each computer keeps its own tool approvals."
           subtitleLines={3}
           toggled={settings?.teamwork !== false}
           disabled={!settings}

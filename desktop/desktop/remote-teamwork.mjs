@@ -1,5 +1,5 @@
-// The source turn waits for Host B's decision and reply. A lost response repeats the same
-// request ID. The only context sent to the other computer is the message shown in its card.
+// The source waits for the other computer's reply. A lost response repeats the same
+// request ID. The only conversation context sent is the teammate's message.
 import { randomUUID } from "node:crypto";
 import { setTimeout as wait } from "node:timers/promises";
 import { globalAccess } from "./access.mjs";

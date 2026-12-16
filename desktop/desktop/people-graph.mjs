@@ -20,10 +20,10 @@ import {
   OWNER_SCOPE,
   SENSITIVE_CONFIDENCE_MIN,
   STORE_CAPS,
+  canReadPersonalContext,
   continuityGuard,
   detectSensitiveKind,
   isChildRelation,
-  isOwnerOnlyChat,
   normalizeContinuityText,
   truncateUtf8Bytes,
   validateEntrySchema,
@@ -2575,13 +2575,13 @@ export function explainPeopleGraph(ws, opts = {}) {
 /**
  * Owner-only relationships tools (Spec §6.1, §9).
  * - Non-owner-only chats (shared, member-created, channel, temporary, helper, panel, subagent) get NO tools.
- * - Background/read-only runs in owner-only chats get `people_read` and `people_search` only.
+ * - Background runs and verified same-owner requests get `people_read` and `people_search` only.
  * - Interactive owner turns also get `people_update` (enforcing §4.2 chat provenance, continuityGuard, and sensitive >= 0.9).
  */
 export function peopleTools(ws, bot, chat, run, task, { catalog = false } = {}) {
-  if (!catalog && !isOwnerOnlyChat(ws, chat)) return [];
+  if (!catalog && !canReadPersonalContext(ws, chat, task)) return [];
   // An outside agent's turn reads the people and never changes them (as memory.mjs).
-  const readOnly = !!(chat.helper || run?.panelId || run?.scheduleId || run?.taskId || run?.workflowRunId || agentOriginOf(task));
+  const readOnly = !!(chat.hostDispatch || chat.helper || run?.panelId || run?.scheduleId || run?.taskId || run?.workflowRunId || agentOriginOf(task));
   let updates = 0;
 
   const tool = (name, description, properties, required, handler) =>

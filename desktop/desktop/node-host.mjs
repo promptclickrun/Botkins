@@ -1,7 +1,7 @@
 // Node host: lets a computer act as a remote-controlled node for the owner's other Botkins hosts,
 // offering scoped file operations, policy-gated shell execution, computer control, and notifications.
 // Policy and grants live strictly on this node, keyed by (source host, source bot, operation, resource),
-// and are separate from cross-host conversation grants.
+// independent of permission to send messages between the owner's computers.
 import { createHash, randomUUID } from "node:crypto";
 import { waitForJobChange } from "./dispatch-wait.mjs";
 import { existsSync, readdirSync, realpathSync, statSync } from "node:fs";

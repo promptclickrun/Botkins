@@ -47,17 +47,55 @@ async function until(read) {
   throw new Error("Timed out waiting for the paired device");
 }
 
-test("a trusted device on the destination decides before the target runs and its reply reaches the source chat", async t => {
+test("paired owner hosts dispatch without a permission card and return the destination bot's own task_list result", async t => {
   const directory = [];
-  const b = await computer(t, "Studio", directory, async (_id, { prompt }) => ({ data: { content: "Studio received " + prompt } }));
+  const b = await computer(t, "Studio", directory, async (_id, _options, session) => {
+    const tasks = JSON.parse(await session.tool("task_list", {}));
+    return { data: { content: tasks.map(task => task.title).join(", ") } };
+  });
+  b.workspace.tasks.save({ title: "Check the Studio build", botId: "scout", status: "later" });
+  b.workspace.tasks.save({ title: "Another bot's work", botId: "patch", status: "later" });
+  b.workspace.setPreferences({ approval: "ask" });
   const a = await computer(t, "Laptop", directory, async (_id, _options, session) => {
     const { hosts } = JSON.parse(await session.tool("list_host_teammates", {}));
     const { host, bots } = JSON.parse(await session.tool("list_host_teammates", { host: hosts[0].serverId }));
     const target = bots.find(bot => bot.name === "Scout");
-    const { reply } = JSON.parse(await session.tool("ask_teammate", { host: host.serverId, teammate: target.id, message: "a signed-off question" }));
+    const { reply } = JSON.parse(await session.tool("ask_teammate", { host: host.serverId, teammate: target.id, message: "List your tasks" }));
     return { data: { content: reply } };
   });
+  const requests = [];
+  for (const { workspace } of [a, b]) workspace.events.on("request", request => requests.push(request));
+  const targetMain = b.workspace.mainChat("scout");
+  const chat = a.workspace.mainChat("pip");
+  const turn = a.workspace.send(chat, "Source chat history stays on Laptop.");
+  try {
+    await until(() => requests.length || b.log.sent.length);
+    assert.deepEqual(requests, []);
+    await turn;
+    assert.equal(a.workspace.chat(chat).messages.at(-1).text, "Check the Studio build");
+    assert.deepEqual(b.workspace.chat(targetMain).messages, []);
+    assert.deepEqual(b.log.sent.map(([, body]) => body), ["List your tasks"]);
+    assert.deepEqual(requests, []);
+  } finally {
+    await a.workspace.stop(chat);
+    b.workspace.hostDispatch.close();
+  }
+});
 
+test("only the destination owner's Inbox receives the bot's tool approval and question", async t => {
+  const directory = [];
+  const b = await computer(t, "Studio", directory, async (_id, _options, session) => {
+    const { permissions, interaction } = session.config();
+    const decision = await permissions.onRequest({ kind: "shell", fullCommandText: "pwd", intention: "Check the folder" }, {});
+    const { answer } = await interaction.onUserInputRequest({ question: "Which build?", choices: ["Stable", "Preview"] });
+    return { data: { content: `${decision.kind}: ${answer}` } };
+  });
+  b.workspace.setPreferences({ approval: "ask" });
+  const a = await computer(t, "Laptop", directory, async (_id, _options, session) => {
+    const { reply } = JSON.parse(await session.tool("ask_teammate", { host: b.row.serverId, teammate: "scout", message: "Check the build" }));
+    return { data: { content: reply } };
+  });
+  a.workspace.setPreferences({ approval: "all" });
   const pairing = await pair(fetch, { hosts: [b.address], code: b.link.startPairing().code, serverKey: b.row.serverKey }, { name: "Owner phone", platform: "ios" });
   const parts = {};
   const owner = new LinkClient(pairing, { fetch, onParts: changes => Object.assign(parts, changes), onState() {} });
@@ -66,21 +104,27 @@ test("a trusted device on the destination decides before the target runs and its
   await until(() => parts.bots);
   const targetMain = b.workspace.mainChat("scout");
   const chat = a.workspace.mainChat("pip");
-  const turn = a.workspace.send(chat, "Source chat history stays on Laptop.");
+  const turn = a.workspace.send(chat, "Ask Studio");
   try {
-    const card = await until(() => parts.live?.requests?.find(item => item.dispatch));
-    assert.match(card.title, /Pip.*Laptop.*Scout.*Studio/);
-    assert.equal(card.detail, "a signed-off question");
+    const card = await until(() => parts.live?.requests?.[0]);
+    assert.equal(card.kind, "permission");
+    assert.equal(card.title, "Check the folder");
+    assert.equal(card.botId, "scout");
+    assert.ok(!card.dispatch);
     assert.notEqual(card.chatId, targetMain);
     assert.equal(b.workspace.chat(card.chatId).hostDispatch, true);
-    assert.equal(b.log.sent.length, 0);
+    assert.equal(b.log.sent.length, 1);
     assert.equal(a.workspace.interactions.snapshot().length, 0);
-    await owner.call("respond", card.id, { action: "today" });
+    await owner.call("respond", card.id, { action: "approve" });
+    const question = await until(() => parts.live?.requests?.find(item => item.kind === "question"));
+    assert.equal(question.chatId, card.chatId);
+    assert.equal(question.title, "Which build?");
+    assert.equal(a.workspace.interactions.snapshot().length, 0);
+    await owner.call("respond", question.id, { action: "answer", value: "Stable" });
     await turn;
-    assert.equal(a.workspace.mainChat("pip"), chat);
-    assert.equal(a.workspace.chat(chat).messages.at(-1).text, "Studio received a signed-off question");
+    assert.equal(a.workspace.chat(chat).messages.at(-1).text, "approve-once: Stable");
     assert.deepEqual(b.workspace.chat(targetMain).messages, []);
-    assert.deepEqual(b.log.sent.map(([, body]) => body), ["a signed-off question"]);
+    assert.deepEqual(b.workspace.interactions.snapshot(), []);
     await assert.rejects(owner.call("respond", card.id, { action: "approve" }));
     assert.equal(b.log.sent.length, 1);
   } finally {

@@ -9,7 +9,7 @@ import { defineTool } from "./providers/provider.mjs";
 
 import { profileFiles, readProfile, writeProfile } from "./bot-profile-files.mjs";
 import { agentOriginOf, turnLive } from "./child-work.mjs";
-import { BANK_KINDS, isOwnerOnlyChat, isPreciseLocationText, normalizeContinuityText } from "./continuity-guard.mjs";
+import { BANK_KINDS, canReadPersonalContext, isPreciseLocationText, normalizeContinuityText } from "./continuity-guard.mjs";
 import {
   appendDailyLogEntry,
   eraseTieredEntry,
@@ -436,13 +436,13 @@ export class Memory {
    * memory_read, memory_search, memory_explain, plus memory_save and memory_forget in an interactive
    * owner-only turn. Non-owner-only chats (shared, channel, member-created, temporary, helper, panel,
    * subagent) receive NO memory or profile tools (Spec §6.1). Scheduled, task and workflow runs in
-   * owner-only chats receive read-only memory and profile tools.
+   * owner-only chats and verified same-owner requests receive read-only memory and profile tools.
    */
   tools(bot, chat, run, task, { catalog = false } = {}) {
-    if (!catalog && !isOwnerOnlyChat(this.ws, chat)) return [];
+    if (!catalog && !canReadPersonalContext(this.ws, chat, task)) return [];
     // An outside agent's turn reads memory and never writes it: what an agent said is not what the
     // person said, and a turn it started must not be able to make it durable in the person's name.
-    const readOnly = !!(chat.helper || run?.panelId || run?.scheduleId || run?.taskId || run?.workflowRunId || agentOriginOf(task));
+    const readOnly = !!(chat.hostDispatch || chat.helper || run?.panelId || run?.scheduleId || run?.taskId || run?.workflowRunId || agentOriginOf(task));
     let changes = 0;
     const tool = (name, description, properties, required, handler) =>
       defineTool(name, {

@@ -319,6 +319,7 @@ import {
 } from "./people-graph.mjs";
 import { Upkeep } from "./upkeep.mjs";
 import {
+  canReadPersonalContext,
   isOwnerOnlyChat,
   isPreciseLocationText,
   stripPreciseLocationLines,
@@ -519,8 +520,9 @@ export class Workspace {
    */
   constructor(dir, providers, notify, options) {
     mkdirSync(dir, { recursive: true });
-    // Leftovers of background checks and Claude Code runs that a crash or a kill left behind.
+    // Leftovers of background checks, peer requests and Claude Code runs after a crash or kill.
     sweepOld(join(dir, "scratch", "checks"));
+    sweepOld(join(dir, "scratch", "dispatch"), { prefix: "botkins-dispatch-" });
     sweepOld(join(dir, "harness", "claude-tmp"));
     // Botkins Router throwaway worktrees a closed app left behind (router-sandbox.mjs).
     sweepRouterSandboxes(dir).catch(() => {});
@@ -1583,7 +1585,7 @@ export class Workspace {
   }
   /** The turns working now that the apps are shown: a reaction's turn is hidden until it replies. */
   shownTurns() {
-    return [...this.active, ...[...this.hostDispatch.live].map(([row, task]) => [row.chatId, task])].filter(([, task]) => !hiddenRun(task.run) && !ambientReaction(task.run, task));
+    return [...this.active].filter(([, task]) => !hiddenRun(task.run) && !ambientReaction(task.run, task));
   }
   /** Every provider session id this workspace holds, for provider housekeeping. */
   sessionIds() {
@@ -2163,7 +2165,6 @@ export class Workspace {
   clearApprovals(chatId) {
     for (const chat of chatId ? [this.chat(chatId)] : this.state.chats)
       delete chat.approvals;
-    this.hostDispatch.clearGrants(chatId);
     this.claudeArtifacts.clearGrants(chatId);
     this.save();
   }
@@ -2891,6 +2892,7 @@ export class Workspace {
    */
   submit(chatId, text, options = {}) {
     const chat = this.chat(chatId);
+    if (chat.hostDispatch) throw new Error("Start a new chat to send this teammate a message.");
     isolatedInput(this, chat, text, options);
     this.access.assertChat(chat, this.projects.botsOf(chat));
     // A job's setup, bring-in or removal is under way (desktop/jobs.mjs): its bot doesn't start meanwhile.
@@ -3817,7 +3819,10 @@ export class Workspace {
     const recipes = interactive && !external && canUseRecipeLibrary(this, bot, chat, this.active.get(chat.id));
     const continuityOff = this.state.settings?.continuityParts === "off";
     const promptWindowTokens = this.contextWindowFor(model);
-    const personal = buildPersonalContext(this, bot, { ownerOnly, lightContext, promptWindowTokens });
+    const personal = buildPersonalContext(this, bot, {
+      ownerOnly: chat.hostDispatch ? !external && canReadPersonalContext(this, chat, this.active.get(chat.id)) : ownerOnly,
+      lightContext, promptWindowTokens,
+    });
     const folder = this.artifactEvents.folder(chat, bot.id);
     const autonomous = !external && this.effectiveApproval(chat) === "all";
     const head =
@@ -3865,8 +3870,8 @@ export class Workspace {
         asking: chat.helper ? "" : (autonomous ? AUTONOMY_GUIDANCE : "") + clarificationMessage(this.state.settings, { autonomous }),
         project: grants.project(chat.projectId) ? this.projects.context(chat, bot, grants.member) : "",
         space: this.spaces.context(chat),
-        team: this.teamwork.brief(bot, chat),
-        subagents: this.subagents.brief(chat),
+        team: chat.hostDispatch ? "" : this.teamwork.brief(bot, chat),
+        subagents: chat.hostDispatch ? "" : this.subagents.brief(chat),
         router: this.routerBrief(chat),
         wiki: this.wiki.context(),
         // How working notes work, where there is a project or a task to note on (desktop/notes.mjs). No note is in it.
@@ -4735,9 +4740,10 @@ export class Workspace {
                 ...this.sidepane.tools(bot, chat, run, task),
                 ...this.tasks.tools(bot, chat, run, task),
                 ...projectInboxTools(this, bot, chat, run, task),
-                ...this.teamwork.tools(bot, chat, run, task),
+                // A one-shot ask cannot own a later reply or start another chain of asks.
+                ...(chat.hostDispatch ? [] : this.teamwork.tools(bot, chat, run, task)),
                 ...inboxTools(this, bot, chat, run, task),
-                ...this.subagents.tools(bot, chat, run, task),
+                ...(chat.hostDispatch ? [] : this.subagents.tools(bot, chat, run, task)),
               ]),
         ];
     const turnAllowed = chat.channel ? this.channels.filterToolsForChat(chat, candidates) : candidates;
@@ -5173,7 +5179,7 @@ export class Workspace {
     // A coding chat works in its project's folder; a subagent may override cwd; other chats use the bot's folder.
     const projectFolder = this.projects.folderFor(chat);
     // A Botkins Router Cascade draft that may write works in its turn's throwaway worktree (desktop/router-sandbox.mjs).
-    let folder = (chat.routerDraft && task?.routerSandbox?.folder) || (chat.subagent && chat.folder) || projectFolder;
+    let folder = (chat.hostDispatch && task?.temporaryFolder) || (chat.routerDraft && task?.routerSandbox?.folder) || (chat.subagent && chat.folder) || projectFolder;
     if (!folder) {
       folder = join(this.dir, "files", bot.id);
       mkdirSync(folder, { recursive: true });
@@ -9182,9 +9188,7 @@ export class Workspace {
       // 1. Turn watchdog: no live task, task bound to another run, or provider session is dead.
       const hasLiveTask = !!task && task.run === run && !task.ended;
       const sessionAlive = !hasLiveTask || !task.session || (typeof task.session.isAlive === "function" ? task.session.isAlive() : !task.session.closed);
-      // Host-dispatched runs live in `this.hostDispatch.live`, not `this.active`.
-      const hasHostDispatch = [...(this.hostDispatch?.live?.values() ?? [])].some((t) => t?.run === run);
-      if (!hasLiveTask && !hasHostDispatch) {
+      if (!hasLiveTask) {
         const since = this.orphanSeen.get(run.id) ?? now;
         this.orphanSeen.set(run.id, since);
         if (now - since >= this.orphanGraceMs) {
@@ -9313,7 +9317,7 @@ export class Workspace {
         return;
       }
     }
-    this.hostDispatch.stop(chatId);
+    if (this.hostDispatch.stop(chatId)) return;
     const task = this.active.get(chatId);
     if (task) {
       task.stopped = true;

@@ -152,9 +152,8 @@ test("remote host dispatch stamps remote from metadata on the recipient chat mes
     createdAt: Date.now(),
   };
 
-  assert.deepEqual(await ws.hostDispatch.receive(peer, "submit", body), { status: "pending" });
-  const [card] = ws.interactions.snapshot();
-  ws.interactions.respond(card.id, { action: "approve" });
+  assert.deepEqual(await ws.hostDispatch.receive(peer, "submit", body), { status: "working" });
+  assert.deepEqual(ws.interactions.snapshot(), []);
   let finalRes;
   for (let i = 0; i < 50; i++) {
     finalRes = await ws.hostDispatch.receive(peer, "status", { id: body.id });

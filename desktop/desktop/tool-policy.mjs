@@ -17,7 +17,7 @@
 
 import { createHash } from "node:crypto";
 import { RESTRICTED_READ_ONLY_TOOLS } from "./channels/security.mjs";
-import { isOwnerOnlyChat } from "./continuity-guard.mjs";
+import { canReadPersonalContext, isOwnerOnlyChat } from "./continuity-guard.mjs";
 import { turnAccess, teamToolAllowed } from "./team-turn.mjs";
 import { agentOriginOf } from "./child-work.mjs";
 import { isRoutineChat } from "./link/routine-chat.mjs";
@@ -423,6 +423,7 @@ export const KNOWN_TOOL_FAMILIES = new Map([
 
 /** Tools that belong to the helper-chat records group (subject to read-only cuts below). */
 const HELPER_RECORD_FAMILIES = new Set(["projects", "wiki", "notes", "sessions", "help", "usage"]);
+const DISPATCH_CONTEXT_READS = new Set(["memory_read", "memory_search", "memory_explain", "profile_read", "people_read", "people_search"]);
 
 /** Tools omitted in unattended runs (helper, panel refresh, routine, task, workflow). */
 const UNATTENDED_DENIED_TOOLS = new Set([
@@ -814,10 +815,11 @@ export function isDeniedByTurn(context, bot, chat, run, task, toolName, family =
   if (PHONE_SOURCE_BY_TOOL.get(toolName) === "alarms" &&
       (unattended || access?.member || run?.upkeep || run?.reaction || task?.subagent || isRoutineChat(chat) || !isOwnerOnlyChat(context, chat))) return true;
 
-  // Spec §6.1: personal memory, profile, and people tools are owner-only-chat exclusive.
+  // A verified same-owner dispatch may read the destination bot's personal context.
   if (family === "memory" || family === "profile" || family === "people") {
     if (context?.chatPeople && chat) {
-      if (!isOwnerOnlyChat(context, chat)) return true;
+      if (!canReadPersonalContext(context, chat, task)) return true;
+      if (chat.hostDispatch && !DISPATCH_CONTEXT_READS.has(toolName)) return true;
     } else if (access?.member || isChannel || isHelper || isSubagent || isPanelRefresh || !!chat?.temporary || !!chat?.hostDispatch) {
       return true;
     }

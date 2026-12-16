@@ -1,233 +1,243 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { writeProfile } from "../desktop/bot-profile-files.mjs";
+import { canReadPersonalContext, isOwnerOnlyChat } from "../desktop/continuity-guard.mjs";
+import { HostDispatch } from "../desktop/host-dispatch.mjs";
 import { Workspace } from "./starter.mjs";
 import { fakeClient, tempDir, tick } from "./fake-copilot.mjs";
 
 const peer = { profileId: "owner-id", serverId: "left", serverKey: "left-key", name: "Laptop",
   targetId: "right", targetKey: "right-key", targetName: "Desktop", verify: async () => {} };
 const payload = () => ({ id: randomUUID(), sourceBotId: "pip", sourceBotName: "Pip", targetBotId: "scout", message: "  exact\nmessage  ", createdAt: Date.now() });
-function setup(t, dir = tempDir(t)) {
-  const fake = fakeClient(async () => ({ data: { content: "answer" } }));
+function setup(t, reply = async () => ({ data: { content: "answer" } }), dir = tempDir(t)) {
+  const fake = fakeClient(reply);
   const ws = new Workspace(dir, fake.client, () => {});
+  t.after(async () => {
+    ws.hostDispatch.close();
+    ws.close();
+    await ws.mcpClosed;
+  });
   return { ws, dir, log: fake.log, call: (op, arg, from = peer) => ws.hostDispatch.receive(from, op, arg) };
 }
-const settle = async (call, body) => {
-  for (let i = 0; i < 50; i++) {
-    const result = await call("status", { id: body.id });
-    if (!["pending", "working"].includes(result.status)) return result;
-    await tick();
-  }
-  assert.fail("No dispatch result");
-};
+const status = (call, body) => call("status", { id: body.id, waitMs: 2500 });
 
-test("status wakes on approval, requires fresh source contact, then wakes on completion or cancellation", async t => {
-  const { ws, call, log } = setup(t);
+test("a paired request begins without polling or approval and gets only the destination bot's tools and context", async t => {
+  let names, config, folderExists, memory;
+  const { ws, dir, call, log } = setup(t, async (_id, _options, session) => {
+    names = session.toolNames();
+    config = session.config();
+    folderExists = existsSync(config.workingDirectory);
+    memory = await session.tool("memory_read", {});
+    return { data: { content: "answer" } };
+  });
+  ws.setPreferences({ approval: "ask", toolLoading: "always" });
+  ws.setBotToolPolicy("scout", "wiki_search", "off", { scope: "tool" });
+  ws.memory.save("scout", "Studio builds are blue.");
+  ws.memory.save("pip", "Not for Scout.");
+  writeProfile(ws, "scout", { file: "IDENTITY.md", previous: "", text: "I check the Studio builds." });
+  ws.integrations.skillsFor = bot => ({ directories: [join(dir, bot.id, "skills")], disabled: [] });
+  ws.integrations.serversFor = bot => ({ [bot.id]: { type: "local", command: "example", args: [] } });
+  ws.plugins.session = async bot => ({ directories: [join(dir, bot.id, "plugins")], mcpServers: {} });
   const body = payload();
-  await call("submit", body);
-  const status = () => call("status", { id: body.id, waitMs: 2500 });
-  const waiting = status();
-  ws.interactions.respond(ws.interactions.snapshot()[0].id, { action: "approve" });
-  assert.deepEqual(await waiting, { status: "pending" });
-  assert.equal(log.sent.length, 0);
-  assert.deepEqual(await status(), { status: "answered", reply: "answer" });
-  const next = payload();
-  await call("submit", next);
-  const cancelled = call("status", { id: next.id, waitMs: 2500 });
-  await call("cancel", next);
-  assert.deepEqual(await cancelled, { status: "cancelled" });
+  const requests = [];
+  ws.events.on("request", view => requests.push(view));
+  assert.deepEqual(await call("submit", body), { status: "working" });
+  const [task] = ws.hostDispatch.live.values();
+  await task.done; // no status request to wake it
+  assert.deepEqual(requests, []);
+  assert.deepEqual(await call("status", body), { status: "answered", reply: "answer" });
+  assert.equal(log.sent[0][1], body.message);
+  assert.ok(names.includes("task_list") && names.includes("profile_read") && names.includes("ask_person"));
+  for (const name of ["wiki_search", "memory_save", "memory_forget", "people_update", "profile_write", "ask_teammate", "list_host_teammates"]) {
+    assert.ok(!names.includes(name), name);
+  }
+  assert.match(config.systemMessage.content, /I check the Studio builds/);
+  assert.match(config.systemMessage.content, /Studio builds are blue/);
+  assert.doesNotMatch(config.systemMessage.content, /Not for Scout/);
+  assert.match(memory, /Studio builds are blue/);
+  assert.deepEqual(config.skills.directories, [join(dir, "scout", "skills")]);
+  assert.deepEqual(config.plugins.directories, [join(dir, "scout", "plugins")]);
+  assert.deepEqual(Object.keys(config.mcp.servers), ["scout"]);
+  assert.equal(dirname(config.workingDirectory), join(dir, "scratch", "dispatch"));
+  assert.ok(folderExists && !existsSync(config.workingDirectory));
+  assert.equal(ws.active.size, 0);
+  assert.equal(ws.agentWork.running.size, 0);
+  const chat = ws.chat(task.run.chatId);
+  assert.equal(isOwnerOnlyChat(ws, chat), false);
+  assert.equal(canReadPersonalContext(ws, chat, task), false);
+  assert.equal(canReadPersonalContext(ws, task.dispatchView, task), false);
+  assert.equal(chat.established, undefined);
+  assert.throws(() => ws.submit(chat.id, "follow up"), /new chat/);
+  assert.deepEqual(log.disconnected, log.created);
 });
 
-test("a verified peer can replay an owner decision but cannot change the message or receive a second delivery", async t => {
+test("status wakes on completion, and a retry returns the immutable receipt even across restart", async t => {
   const { ws, call, log, dir } = setup(t);
   const body = payload();
-  assert.deepEqual(await call("submit", body), { status: "pending" });
-  const [card] = ws.interactions.snapshot();
-  assert.equal(card.dispatch, true);
-  assert.equal(card.detail, body.message);
-  assert.equal(log.sent.length, 0);
-  assert.throws(() => ws.interactions.respond(card.id, { action: "remember" }, true, "member"), /owner/i);
-  assert.throws(() => ws.interactions.respond(card.id, { action: "approve" }, false), /owner/i);
-  await assert.rejects(call("submit", { ...body, message: "other" }));
-  await assert.rejects(call("status", body, { ...peer, serverKey: "other-key" }));
   await call("submit", body);
-  assert.equal(ws.interactions.snapshot().length, 1);
-  ws.interactions.respond(card.id, { action: "today" });
-  assert.deepEqual(await settle(call, body), { status: "answered", reply: "answer" });
-  assert.equal(log.sent.length, 1);
-  assert.equal(log.sent[0][1], body.message);
-  const config = log.configs.get(log.sent[0][0]);
-  assert.deepEqual(config.tools.availableTools, []);
-  assert.deepEqual(config.tools.definitions, []);
-  assert.equal(config.skills.enabled, false);
-  const next = setup(t, dir);
-  assert.deepEqual(await next.call("submit", body), { status: "answered", reply: "answer" });
-  const follow = payload();
-  await next.call("submit", follow);
-  assert.deepEqual(await settle(next.call, follow), { status: "answered", reply: "answer" });
-  next.ws.clearApprovals(card.chatId);
-  const another = payload();
-  assert.deepEqual(await next.call("submit", another), { status: "pending" });
-  assert.deepEqual(await next.call("cancel", another), { status: "cancelled" });
-  assert.equal(next.ws.interactions.snapshot().length, 0);
-});
-
-test("cancel can overtake delivery, pending requests reattach once, and closed cards cannot approve", async t => {
-  const { ws, dir, call, log } = setup(t);
-  const first = payload();
-  assert.deepEqual(await call("cancel", first), { status: "cancelled" });
-  assert.deepEqual(await call("submit", first), { status: "cancelled" });
-  const pending = payload();
-  await call("submit", pending);
   assert.equal(Object.hasOwn(ws.snapshot(), "hostDispatch"), false);
-  const next = setup(t, dir);
-  await Promise.all([next.call("submit", pending), next.call("status", pending)]);
-  const [card] = next.ws.interactions.snapshot();
-  assert.equal(next.ws.interactions.snapshot().length, 1);
-  assert.equal(next.ws.snapshot().streams[card.chatId], "");
-  await next.ws.stop(card.chatId);
-  assert.deepEqual(await next.call("status", pending), { status: "cancelled" });
-  assert.throws(() => next.ws.interactions.respond(card.id, { action: "approve" }), /closed/);
-  assert.equal(next.log.sent.length + log.sent.length, 0);
+  await assert.rejects(call("submit", { ...body, message: "other" }), /different message/);
+  for (const changed of [{ serverKey: "other-key" }, { targetKey: "rotated" }, { profileId: "other" },
+    { serverId: peer.targetId, serverKey: peer.targetKey, targetId: peer.serverId, targetKey: peer.serverKey }]) {
+    await assert.rejects(call("status", body, { ...peer, ...changed }), /Unknown dispatch/);
+  }
+  await call("submit", body);
+  const result = await status(call, body);
+  assert.deepEqual(result, { status: "answered", reply: "answer" });
+  assert.equal(log.sent.length, 1);
+  const next = setup(t, undefined, dir);
+  assert.deepEqual(await next.call("submit", body), result);
+  assert.equal(next.log.sent.length, 0);
+  assert.equal(next.ws.hostDispatch.persisted().hostDispatch.grants, undefined);
 });
 
-test("only eligible bots are visible and eligible when the approved message reaches the helper", async t => {
+test("a stopped or previously pending request cannot start on upgrade", async t => {
+  const { ws, call, log } = setup(t);
+  const body = payload();
+  assert.deepEqual(await call("cancel", body), { status: "cancelled" });
+  assert.deepEqual(await call("submit", body), { status: "cancelled" });
+  const [row] = ws.hostDispatch.records;
+  const legacy = new HostDispatch(ws, { records: [{ ...row, status: "pending", message: "old", scope: "old" }], grants: [{ scope: "old", until: null }] });
+  assert.deepEqual(await legacy.receive(peer, "status", body), { status: "cancelled" });
+  assert.deepEqual(legacy.persisted(), { hostDispatch: { records: [row] } });
+  assert.equal(log.sent.length, 0);
+});
+
+test("only eligible bots can run, including after waiting for a free slot", async t => {
   const { ws, call, log } = setup(t);
   ws.bot("pip").hidden = true;
   ws.bot("patch").teamwork = false;
   assert.deepEqual(await call("list"), [{ id: "scout", name: "Scout", role: "Research partner" }]);
   await assert.rejects(call("submit", { ...payload(), message: "a".repeat(16001) }));
+  await assert.rejects(call("submit", { ...payload(), targetBotId: "patch" }), /unavailable/);
   const body = payload();
+  const blocker = {};
+  ws.agentWork.capacity.helper = 1;
+  await ws.agentWork.acquire(blocker, "helper");
   await call("submit", body);
+  assert.equal(ws.agentWork.waiting.size, 1);
   ws.bot("scout").hidden = true;
-  ws.interactions.respond(ws.interactions.snapshot()[0].id, { action: "approve" });
-  assert.equal((await settle(call, body)).status, "failed");
+  ws.agentWork.release(blocker);
+  assert.equal((await status(call, body)).status, "failed");
   ws.bot("scout").hidden = false;
-  const lost = payload();
-  await call("submit", lost, { ...peer, verify: async () => { throw new Error("Removed"); } });
-  ws.interactions.respond(ws.interactions.snapshot()[0].id, { action: "remember" });
-  assert.equal((await settle(call, lost)).status, "failed");
-  assert.deepEqual(await call("submit", payload()), { status: "pending" }, "restoring the old identity does not grant access");
+  ws.setPreferences({ teamwork: false });
+  await assert.rejects(call("submit", payload()), /unavailable/);
   assert.equal(log.sent.length, 0);
 });
 
-test("a remembered pair cannot approve other bots, host keys, owners or the reverse direction", async t => {
-  const { ws, call } = setup(t);
-  const first = payload();
-  await call("submit", first);
-  ws.interactions.respond(ws.interactions.snapshot()[0].id, { action: "remember" });
-  await settle(call, first);
-  for (const [from, body] of [
-    [peer, { ...payload(), sourceBotId: "other" }], [peer, { ...payload(), targetBotId: "patch" }],
-    [{ ...peer, targetKey: "rotated" }, payload()], [{ ...peer, profileId: "other" }, payload()],
-    [{ ...peer, serverId: peer.targetId, serverKey: peer.targetKey, targetId: peer.serverId, targetKey: peer.serverKey }, payload()],
-  ]) {
-    assert.deepEqual(await call("submit", body, from), { status: "pending" });
-    ws.interactions.respond(ws.interactions.snapshot()[0].id, { action: "deny" });
-    await tick();
-    assert.deepEqual(await call("status", body, from), { status: "denied" });
-  }
-  ws.clearApprovals();
-  await call("submit", payload());
-  assert.equal(ws.interactions.snapshot().length, 1);
-});
-
-test("today ends at destination midnight even across restart", async t => {
-  const { ws, call, dir } = setup(t);
-  const base = new Date(2026, 10, 24, 23, 59, 58);
-  t.mock.timers.enable({ apis: ["Date"], now: base });
-  const body = payload();
-  await call("submit", body);
-  ws.interactions.respond(ws.interactions.snapshot()[0].id, { action: "today" });
-  assert.equal((await settle(call, body)).status, "answered");
-  t.mock.timers.tick(2000);
-  const after = setup(t, dir);
-  assert.deepEqual(await after.call("submit", payload()), { status: "pending" });
-});
-
-test("clearing a remembered grant during session preparation prevents delivery", async t => {
-  const { ws, call, log } = setup(t);
-  const first = payload();
-  await call("submit", first);
-  const [card] = ws.interactions.snapshot();
-  ws.interactions.respond(card.id, { action: "remember" });
-  assert.equal((await settle(call, first)).status, "answered");
-  let enter, release;
-  const checking = new Promise(resolve => { enter = resolve; });
-  const gate = new Promise(resolve => { release = resolve; });
-  const next = payload();
-  await call("submit", next, { ...peer, verify: async () => { enter(); await gate; } });
-  await checking;
-  ws.clearApprovals(card.chatId);
-  release();
-  assert.equal((await settle(call, next)).status, "failed");
-  assert.equal(log.sent.length, 1);
-});
-
-test("a crash after delivery is possible never resends a working request", async t => {
-  const { ws, call, dir } = setup(t);
-  const body = payload();
-  let enter, release;
-  const checking = new Promise(resolve => { enter = resolve; });
-  const gate = new Promise(resolve => { release = resolve; });
-  await call("submit", body, { ...peer, verify: async () => { enter(); await gate; } });
-  ws.interactions.respond(ws.interactions.snapshot()[0].id, { action: "approve" });
-  await tick();
-  await call("status", body);
-  await checking;
-  const next = setup(t, dir);
-  assert.equal((await next.call("submit", body)).status, "failed");
-  assert.equal(next.log.sent.length, 0);
-  ws.hostDispatch.close();
-  release();
-  await tick();
-});
-
-test("approving a card while the source is offline waits for that request's source before delivery", async t => {
-  const { ws, call, log } = setup(t);
-  const body = payload();
-  await call("submit", body);
-  ws.interactions.respond(ws.interactions.snapshot()[0].id, { action: "remember" });
-  await tick(30);
-  assert.equal(log.sent.length, 0);
-  await call("cancel", { id: body.id });
-  assert.deepEqual(await call("status", body), { status: "cancelled" });
-  assert.equal(log.sent.length, 0);
-});
-
-test("choosing today on a second pending card cannot shorten an existing permanent grant", async t => {
-  const { ws, call } = setup(t);
-  const first = payload(), second = payload();
-  await call("submit", first);
-  await call("submit", second);
-  const [always, today] = ws.interactions.snapshot();
-  ws.interactions.respond(always.id, { action: "remember" });
-  await settle(call, first);
-  ws.interactions.respond(today.id, { action: "today" });
-  await settle(call, second);
-  t.mock.timers.enable({ apis: ["Date"], now: Date.now() + 2 * 86400000 });
-  const later = payload();
-  await call("submit", later);
-  assert.equal(ws.interactions.snapshot().length, 0);
-  assert.equal((await settle(call, later)).status, "answered");
-});
-
-test("allow this time covers one message even when the target workspace normally approves all tools", async t => {
-  const { ws, call, log } = setup(t);
+test("the destination can allow a tool without prompting, independent of payload settings", async t => {
+  const { ws, call } = setup(t, async (_id, _options, session) => {
+    const { kind } = await session.config().permissions.onRequest({ kind: "shell", fullCommandText: "pwd" }, {});
+    return { data: { content: kind } };
+  });
   ws.setPreferences({ approval: "all" });
-  const first = payload();
-  await call("submit", first);
-  const [card] = ws.interactions.snapshot();
-  assert.equal(log.sent.length, 0);
-  ws.interactions.respond(card.id, { action: "approve" });
-  assert.equal((await settle(call, first)).status, "answered");
-  assert.equal((await call("submit", first)).status, "answered");
-  const next = payload();
-  await call("submit", next);
-  const [again] = ws.interactions.snapshot();
-  assert.notEqual(again.id, card.id);
-  assert.equal(log.sent.length, 1);
-  ws.interactions.respond(again.id, { action: "deny" });
-  assert.equal((await settle(call, next)).status, "denied");
-  assert.equal(log.sent.length, 1);
+  const body = { ...payload(), approval: "ask" };
+  await call("submit", body);
+  const answer = await status(call, body);
+  assert.deepEqual(ws.interactions.snapshot(), []);
+  assert.equal(answer.status, "answered");
+  assert.match(answer.reply, /^approve/);
 });
+
+test("cancellation while verifying closes the live turn before opening a session", async t => {
+  const { ws, call, log } = setup(t);
+  const body = payload();
+  const entered = Promise.withResolvers(), gate = Promise.withResolvers();
+  await call("submit", body, { ...peer, verify: async () => { entered.resolve(); await gate.promise; } });
+  const [task] = ws.hostDispatch.live.values();
+  await entered.promise;
+  await call("cancel", body);
+  await ws.stop(task.run.chatId);
+  gate.resolve();
+  await task.done;
+  assert.deepEqual(await call("submit", body), { status: "cancelled" });
+  assert.equal(log.created.length, 0);
+  assert.equal(ws.active.size, 0);
+  assert.equal(ws.agentWork.running.size, 0);
+});
+
+test("verify the peer before loading owner context and again before sending the message", async t => {
+  const { ws, call, log } = setup(t);
+  for (const failAt of [1, 2]) {
+    let checks = 0;
+    const body = payload();
+    await call("submit", body, { ...peer, verify: async () => { if (++checks === failAt) throw new Error("Removed"); } });
+    const task = [...ws.hostDispatch.live.values()][0];
+    await task.done;
+    assert.equal((await call("status", body)).status, "failed");
+    assert.equal(checks, failAt);
+    assert.equal(log.created.length, failAt - 1);
+    assert.equal(log.sent.length, 0);
+    assert.equal(ws.active.size, 0);
+    if (task.temporaryFolder) assert.ok(!existsSync(task.temporaryFolder));
+  }
+});
+
+test("revoking Teamwork or sharing the chat during startup prevents delivery", async t => {
+  const { ws, call, log } = setup(t);
+  for (const change of [() => { ws.bot("scout").teamwork = false; }, () => { ws.peopleOf = () => ({ invited: ["member"] }); }]) {
+    const body = payload();
+    let checks = 0;
+    await call("submit", body, { ...peer, verify: async () => { if (++checks === 2) change(); } });
+    assert.equal((await status(call, body)).status, "failed");
+    ws.bot("scout").teamwork = true;
+  }
+  assert.equal(log.sent.length, 0);
+});
+
+test("a crash after possible delivery never runs the same request twice", async t => {
+  const gate = Promise.withResolvers(), entered = Promise.withResolvers();
+  const { ws, call, dir } = setup(t, async () => { entered.resolve(); await gate.promise; return { data: { content: "late" } }; });
+  const body = payload();
+  await call("submit", body);
+  const [task] = ws.hostDispatch.live.values();
+  await entered.promise;
+  try {
+    const next = setup(t, undefined, dir);
+    next.ws.resumeActive();
+    assert.equal((await next.call("submit", body)).status, "failed");
+    assert.equal(next.ws.active.size, 0);
+    assert.equal(next.log.sent.length, 0);
+  } finally {
+    ws.hostDispatch.close();
+    gate.resolve();
+    await task.done;
+  }
+});
+
+for (const side of ["source", "destination"]) {
+  test(`Stop on the ${side} closes an unanswered Inbox request and wakes status`, async t => {
+    const { ws, call, log } = setup(t, async (_id, _options, session) => {
+      await session.config().interaction.onUserInputRequest({ question: "Which build?" });
+      return { data: { content: "too late" } };
+    });
+    ws.interactions.detachAfter = 1;
+    const asked = Promise.withResolvers();
+    ws.events.once("request", asked.resolve);
+    const body = payload();
+    await call("submit", body);
+    const [task] = ws.hostDispatch.live.values();
+    const card = await asked.promise;
+    await tick(15);
+    assert.equal(ws.interactions.snapshot()[0]?.detached, undefined);
+    assert.equal(card.ownerOnly, true);
+    assert.throws(() => ws.interactions.respond(card.id, { action: "answer", value: "A" }, true, "member"), /owner/);
+    assert.throws(() => ws.submit(card.chatId, "steer"), /new chat/);
+    assert.equal(ws.snapshot().streams[card.chatId], "");
+    const waiting = status(call, body);
+    if (side === "source") await call("cancel", body);
+    else await ws.stop(card.chatId);
+    assert.deepEqual(await waiting, { status: "cancelled" });
+    await task.done;
+    assert.deepEqual(await call("submit", body), { status: "cancelled" });
+    assert.deepEqual(ws.interactions.snapshot(), []);
+    assert.throws(() => ws.interactions.respond(card.id, { action: "answer", value: "B" }), /closed/);
+    assert.equal(ws.agentWork.running.size, 0);
+    assert.equal(ws.active.size, 0);
+    assert.equal(log.aborted.length, 1);
+    assert.ok(!existsSync(task.temporaryFolder));
+  });
+}
