@@ -527,7 +527,7 @@ test("taking an alert starts a fresh private turn, and Not now brings an alert b
   failedRun(ws, "a", averysChat, "Avery report");
   seen.reply = proposal("Your report failed.", { offer: { label: "Run the report again", prompt: "Run my weekly report again and tell me what failed." } });
   await tick(ws, "pip", "m_avery");
-  assert.match(seen.prompts[0], /"offer"/, "the check is asked for one thing the bot can do");
+  assert.match(seen.prompts[0], /"offer".*"alternative"/, "the agent can propose two replies");
   assert.match(seen.prompts[0], /nothing is done until they take the offer/, "proposing an offer is not consent");
   const alert = ws.chat(averysChat).messages.at(-1);
   assert.equal(alert.alert.offer, "Run the report again");
@@ -539,6 +539,7 @@ test("taking an alert starts a fresh private turn, and Not now brings an alert b
   assert.throws(() => ws.proactive.act("pip", runId, "take", "owner"), /no longer available/);
   assert.throws(() => ws.proactive.act("pip", runId, "take", "m_blake"), /no longer available/);
   assert.throws(() => ws.proactive.act("pip", runId, "sing", "m_avery"), /Choose/);
+  assert.throws(() => ws.proactive.act("pip", runId, "alternative", "m_avery"), /no alternative/);
 
   seen.reply = "On it.";
   const sent = ws.proactive.act("pip", runId, "take", "m_avery");
@@ -666,23 +667,34 @@ test("the host cannot invite anyone into a chat that holds a person's alerts", (
   assert.deepEqual(link.chatPeople(chat.id).invited, []);
 });
 
-test("a Feed card carries the same actions, and taking care of it starts a turn in the person's own chat", async (t) => {
+test("the second reply on a Feed card starts only the chosen turn and consumes both offers", async (t) => {
   const { ws, seen } = setup(t);
   ws.proactive.setBot("pip", wizard(["owner"], { deliver: "feed" }));
   failedRun(ws, "bad", ws.createChat("scout"), "Bills");
-  seen.reply = proposal("Bills is failing.", { offer: { label: "Fix the sign-in", prompt: "Help me fix the Gmail sign-in for Bills." } });
+  const alternative = { label: "Review run", prompt: "Summarize the last run of Bills and tell me what failed." };
+  const deadlineAt = Date.now() + HOUR;
+  const judge = stubVerifier(ws);
+  seen.reply = proposal("Bills is failing.", { offer: { label: "Fix the sign-in", prompt: "Help me fix the Gmail sign-in for Bills." }, alternative, deadlineAt });
   await tick(ws, "pip");
   const card = ws.board.items[0];
   assert.equal(card.alert.offer, "Fix the sign-in");
+  assert.equal(judge[0].packet.candidates[0].fields.alternativeRequest, alternative.prompt);
+  assert.equal(card.alert.alternative, alternative.label);
+  assert.equal(card.alert.deadlineAt, deadlineAt);
+  assert.doesNotMatch(JSON.stringify([card, ws.proactive.alerts("pip")]), /Summarize the last run|Gmail sign-in/);
   assert.doesNotMatch(String(card.source), /Proactive agent/);
   seen.reply = "Let's look.";
-  const sent = ws.proactive.act("pip", card.proactiveRunId, "take", "owner");
+  const sent = ws.proactive.act("pip", card.proactiveRunId, "alternative", "owner");
+  assert.throws(() => ws.proactive.act("pip", card.proactiveRunId, "take"), /already/);
   await sent.turn;
   const chat = ws.chat(sent.chatId);
   assert.equal(chat.botId, "pip");
   assert.equal(chat.createdBy, undefined);
-  assert.ok(chat.messages.some((m) => m.role === "user" && /Gmail sign-in/.test(m.text)));
+  assert.equal(chat.title, alternative.label);
+  assert.deepEqual(chat.messages.filter(m => m.role === "user").map(m => m.text), [alternative.prompt]);
   assert.equal(ws.board.items[0].alert.chosen, "take");
+  assert.equal(ws.board.items[0].alert.selected, "alternative");
+  assert.equal(ws.proactive.alerts("pip")[0].selected, "alternative");
 });
 
 // ── Titles ──────────────────────────────────────────────────────────────────────────────────────
@@ -797,6 +809,7 @@ test("taking an offer needs a role that may chat, a failed start leaves the aler
   const call = (principal, ...args) => authorize(principal, current, "proactiveAct", args, { bot: (id) => bots.find((bot) => bot.id === id) });
   current.roles.find((r) => r.id === "r_see").perms.agents = ["view"];
   assert.match(call(blake, "pip", "run-1", "take"), /role can't do that/, "starting a turn is chatting");
+  assert.match(call(blake, "pip", "run-1", "alternative"), /role can't do that/);
   assert.equal(call(blake, "pip", "run-1", "later"), "");
   assert.equal(call(avery, "pip", "run-1", "take"), "");
 

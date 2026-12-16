@@ -353,102 +353,59 @@ export function ItemCard({ item, bot, onSeen, hostLabel }: { item: BoardItem; bo
   const provenance = hasProvenance(item.provenance) ? item.provenance : null;
   // Discuss starts a chat with the bot with this item pinned to it, so the bot knows what it is about.
   const discuss = canChat ? <Button title="Discuss" icon={MessageCircle} variant="ghost" size="sm" onPress={() => void discussBoardItem(item)} accessibilityLabel={"Discuss with " + (bot?.name ?? "the bot")} /> : null;
+  const alert = item.alert?.runId ? item.alert : undefined;
+  const links = !!item.links?.length && (
+    <View style={{ gap: space.xs }}>
+      {item.links.map(link => (
+        <Tap key={link.url} onPress={() => void WebBrowser.openBrowserAsync(link.url)} feel="select" sink={0.98}
+          accessibilityRole="link" accessibilityLabel={link.title || link.url}
+          style={{ minHeight: 44, flexDirection: "row", alignItems: "center", gap: space.sm, paddingHorizontal: space.md, borderRadius: radius.md, backgroundColor: colors.sunken }}>
+          <T variant="subhead" weight="600" color="accentText" numberOfLines={1} style={{ flex: 1 }}>{link.title || link.url}</T>
+          <ExternalLink size={15} color={colors.accentText} strokeWidth={2.3} />
+        </Tap>
+      ))}
+    </View>
+  );
+  const sources = provenance && (alert || provOpen) && (
+    <View style={{ gap: space.xs, padding: space.md, borderRadius: radius.md, backgroundColor: colors.sunken }}>
+      {!!provenance.rationale && <T variant="footnote" color="ink2">{provenance.rationale}</T>}
+      {provenance.evidence?.map((src, idx) => {
+        const url = verifiedSourceUrl(src);
+        const time = sourceTime(src);
+        const label = sourceLabel(src) + (time ? ` (${time})` : "");
+        if (!url) return <T key={`${src.type}-${idx}`} variant="caption" color="muted">{label}</T>;
+        return (
+          <Tap key={`${src.type}-${idx}`} onPress={() => void WebBrowser.openBrowserAsync(url)} feel="select" sink={0.98}
+            accessibilityRole="link" accessibilityLabel={label} style={{ flexDirection: "row", alignItems: "center", gap: space.xs, minHeight: 44 }}>
+            <ExternalLink size={12} color={colors.accentText} strokeWidth={2.2} />
+            <T variant="caption" weight="600" color="accentText" numberOfLines={1} style={{ flexShrink: 1 }}>{label}</T>
+          </Tap>
+        );
+      })}
+    </View>
+  );
   return (
     <Card inner={card}>
       <Byline bot={bot} time={item.createdAt} unread={!item.read} note={noteOf(item)} hostLabel={hostLabel} />
-      {deadline && (
-        <Badge
-          label={deadline.label}
-          tone={deadline.tone === "overdue" ? "danger" : deadline.tone === "soon" ? "accent" : "neutral"}
-          icon={Clock}
-        />
-      )}
-      <View style={{ gap: space.sm }}>
-        <A2uiSurface rich panel="label" chatId="" surface={panelText(item.title, "h3")} />
-        {!!item.body.trim() && <Body text={item.body} />}
-      </View>
-      {!!item.links?.length && (
-        <View style={{ gap: space.xs }}>
-          {item.links.map((link) => (
-            <Tap
-              key={link.url}
-              onPress={() => void WebBrowser.openBrowserAsync(link.url)}
-              feel="select"
-              sink={0.98}
-              accessibilityRole="link"
-              accessibilityLabel={link.title || link.url}
-              style={{ minHeight: 44, flexDirection: "row", alignItems: "center", gap: space.sm, paddingHorizontal: space.md, borderRadius: radius.md, backgroundColor: colors.sunken }}
-            >
-              <T variant="subhead" weight="600" color="accentText" numberOfLines={1} style={{ flex: 1 }}>
-                {link.title || link.url}
-              </T>
-              <ExternalLink size={15} color={colors.accentText} strokeWidth={2.3} />
-            </Tap>
-          ))}
+      {alert ? <AlertActions key={alert.runId} botId={item.botId} alert={alert} title={item.title} body={item.body}
+        deadlineAt={item.deadlineAt} showActions={!finished} discuss={() => discussBoardItem(item)} provenance={sources}>{links}</AlertActions> : <>
+        {deadline && <Badge label={deadline.label} tone={deadline.tone === "overdue" ? "danger" : deadline.tone === "soon" ? "accent" : "neutral"} icon={Clock} />}
+        <View style={{ gap: space.sm }}>
+          <A2uiSurface rich panel="label" chatId="" surface={panelText(item.title, "h3")} />
+          {!!item.body.trim() && <Body text={item.body} />}
         </View>
-      )}
-      {provenance && (
-        <View style={{ gap: space.xs }}>
-          <Tap
-            onPress={() => setProvOpen(!provOpen)}
-            feel="select"
-            sink={0.99}
-            accessibilityRole="button"
-            accessibilityState={{ expanded: provOpen }}
-            accessibilityLabel="Why this appeared"
-            style={{ flexDirection: "row", alignItems: "center", gap: space.xs, minHeight: 32, alignSelf: "flex-start" }}
-          >
+        {links}
+        {provenance && <View style={{ gap: space.xs }}>
+          <Tap onPress={() => setProvOpen(!provOpen)} feel="select" sink={0.99} accessibilityRole="button"
+            accessibilityState={{ expanded: provOpen }} accessibilityLabel="Why this appeared"
+            style={{ flexDirection: "row", alignItems: "center", gap: space.xs, minHeight: 44, alignSelf: "flex-start" }}>
             <HelpCircle size={14} color={colors.muted} strokeWidth={2.2} />
-            <T variant="footnote" weight="600" color="muted">
-              Why this appeared
-            </T>
+            <T variant="footnote" weight="600" color="muted">Why this appeared</T>
             {provOpen ? <ChevronDown size={14} color={colors.muted} strokeWidth={2.2} /> : <ChevronRight size={14} color={colors.muted} strokeWidth={2.2} />}
           </Tap>
-          {provOpen && (
-            <View style={{ gap: space.xs, padding: space.md, borderRadius: radius.md, backgroundColor: colors.sunken }}>
-              {!!provenance.rationale && (
-                <T variant="footnote" color="ink2">
-                  {provenance.rationale}
-                </T>
-              )}
-              {!!provenance.evidence?.length && (
-                <View style={{ gap: space.xs }}>
-                  {provenance.evidence.map((src, idx) => {
-                    const url = verifiedSourceUrl(src);
-                    const time = sourceTime(src);
-                    const label = sourceLabel(src) + (time ? ` (${time})` : "");
-                    if (url) {
-                      return (
-                        <Tap
-                          key={`${src.type}-${idx}`}
-                          onPress={() => void WebBrowser.openBrowserAsync(url)}
-                          feel="select"
-                          sink={0.98}
-                          accessibilityRole="link"
-                          accessibilityLabel={label}
-                          style={{ flexDirection: "row", alignItems: "center", gap: space.xs, minHeight: 28 }}
-                        >
-                          <ExternalLink size={12} color={colors.accentText} strokeWidth={2.2} />
-                          <T variant="caption" weight="600" color="accentText" numberOfLines={1} style={{ flexShrink: 1 }}>
-                            {label}
-                          </T>
-                        </Tap>
-                      );
-                    }
-                    return (
-                      <T key={`${src.type}-${idx}`} variant="caption" color="muted">
-                        {label}
-                      </T>
-                    );
-                  })}
-                </View>
-              )}
-            </View>
-          )}
-        </View>
-      )}
-      {/* A proactive alert: what the bot offers to do, "Not now", and "Why this appeared". The ratings below teach it what helps. */}
-      {!!item.alert?.runId && <AlertActions botId={item.botId} alert={item.alert} showActions={!finished && canChat} />}
+          {sources}
+        </View>}
+      </>}
       {finished ? (
         <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space.sm }}>
           {canUse && (
@@ -484,7 +441,7 @@ export function ItemCard({ item, bot, onSeen, hostLabel }: { item: BoardItem; bo
           <Rate item={item} value="up" />
           <Rate item={item} value="down" />
           <View style={{ flex: 1 }} />
-          {discuss}
+          {!alert && discuss}
         </View>
       )}
     </Card>

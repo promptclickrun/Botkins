@@ -11,7 +11,7 @@ const { output } = await build({ configLoader: "runner", logLevel: "error", buil
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || "/usr/bin/chromium" });
 const rows = [];
 try {
-  for (const kind of ["short", "long", "group", "deny", "cancel", "review", "full", "blocked"]) {
+  for (const kind of ["short", "long", "group", "deny", "cancel", "review", "full", "blocked", "proactive"]) {
     const p = await browser.newPage({ viewport: { width: 1230, height: 820 }, reducedMotion: "reduce" });
     p.setDefaultTimeout(3500);
     const r = { kind, errors: [], wakes: 0, calls: [] };
@@ -41,6 +41,10 @@ try {
       time: 1,
       messages: [{ role: "assistant", text: "In Main", time: 1 }],
     };
+    if (kind === "proactive") chat.messages.push({
+      role: "assistant", time: Date.now(), text: "Library pickup\n\nYour book is ready. " + "Bring a library card. ".repeat(60),
+      alert: { runId: "library", offer: "Check hours", alternative: "Set reminder", deadlineAt: Date.now() + 86400000 },
+    });
     const events = new EventEmitter(),
       host = new Interactions({
         events,
@@ -130,6 +134,52 @@ try {
       const input = p.getByRole("combobox", { name: "Message", exact: true });
       await input.fill("Local draft");
       await p.locator(".chat-main").first().waitFor();
+      if (kind === "proactive") {
+        const card = p.locator(".chat-main .proactive-card");
+        await expect(card).toHaveCount(1);
+        await p.evaluate(() => {
+          window.botkins.proactiveTrace = async () => null;
+          const addThread = (id, title) => {
+            window.fixture.chats.push({ id, botId: "one", time: Date.now(), title, messages: [] });
+            return id;
+          };
+          window.botkins.createChat = async () => addThread("discuss", "Discuss pickup");
+          window.botkins.proactiveAct = async (...args) => {
+            window.replies ??= [];
+            window.replies.push(args);
+            if (window.replies.length === 1) throw Error("Fixture offline");
+            Object.assign(window.fixture.chats[0].messages.at(-1).alert, { chosen: "take", selected: "alternative" });
+            return { chatId: addThread("work", "Set reminder") };
+          };
+        });
+        const footer = card.locator(".proactive-footer");
+        const labels = await footer.getByRole("button").evaluateAll(bs => bs.map(b => b.getAttribute("aria-label") || b.textContent.trim()));
+        assert.deepEqual(labels, ["Check hours", "Set reminder", "Not Now", "Discuss"]);
+        const body = card.locator(".proactive-scroll");
+        await expect.poll(async () => (await measure(footer.getByRole("button", { name: "Discuss" }))).hit).toBe(true);
+        await shot("actions");
+        const before = await footer.boundingBox();
+        await body.evaluate(el => { el.scrollTop = el.scrollHeight; });
+        assert.ok(await body.evaluate(el => el.scrollTop > 0));
+        await card.getByRole("button", { name: "Why this appeared" }).click();
+        assert.deepEqual(await footer.boundingBox(), before);
+        await card.getByRole("button", { name: "Check hours" }).click();
+        await expect(card.getByRole("alert")).toContainText("Fixture offline");
+        await card.getByRole("button", { name: "Set reminder" }).click();
+        await expect(p.locator(".chathead")).toContainText("Set reminder");
+        await p.getByText("Main chat", { exact: true }).first().click();
+        await expect(card.getByRole("status")).toHaveText("Set reminder");
+        await expect(card.getByRole("button", { name: "Check hours" })).toHaveCount(0);
+        assert.deepEqual(await p.evaluate(() => window.replies), [[chat.botId,"library","take"],[chat.botId,"library","alternative"]]);
+        r.receipt = await card.getByRole("status").textContent();
+        await shot("receipt");
+        await card.getByRole("button", { name: "Discuss" }).click();
+        await expect(p.locator(".reply-quote")).toContainText("Library pickup");
+        await expect(input).toHaveValue("");
+        assert.equal(await p.evaluate(() => window.replies.length), 2);
+        await shot("discuss");
+        continue;
+      }
       const asked = once(events, "request"),
         task = { run: { id: "test" } },
         question = { question: "Keep this layout?", choices: ["Yes", "No"], allowFreeform: false };

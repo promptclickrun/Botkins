@@ -520,6 +520,7 @@ function App() {
   const [agentPicks, setAgentPicks] = useState<Record<string, { botId?: string; model?: ModelChoice }>>({});
   // Records picked with "@" and "#" stay with their draft (src/MentionMenu.tsx).
   const [draftMentions, setDraftMentions] = useState<Record<string, DraftMention[]>>({});
+  const [quotes, setQuotes] = useState<Record<string, string>>({});
   // People, bots and pull requests picked there sit on the rail too; they join the text when sent (src/shared/composerRail.ts).
   const [draftRefs, setDraftRefs] = useState<Record<string, RailRef[]>>({});
   const [sending, setSending] = useState(false);
@@ -1721,6 +1722,11 @@ function App() {
     </div> : assignment.bot ? composer(briefKey, inCanvas ?
     "Ask " + assignment.bot.name + (assignment.project ? " about " + assignment.project.name : "") + "…" : "What should we work on?") : null;
   const studioProps = {
+    quotes, setQuotes,
+    discussAlert: async (botId: string, text: string) => {
+      const id = await newThread(botId);
+      setQuotes(prev => ({ ...prev, [`${host}:${id}`]: text.trim().slice(0, 1200) }));
+    },
     workspaceNavigation: canInbox ? switcher("Studio") : undefined,
     studioRequest: studioRequest?.session === inboxSession(state) ? studioRequest : undefined,
     studioOpened: (id: string) => {
@@ -2036,7 +2042,7 @@ function App() {
                   await api.send(id, "/today-panel " + text);
                 }}
                 board={
-                  <BoardPanel state={state} fail={fail} startChat={boardChat} />
+                  <BoardPanel state={state} fail={fail} startChat={boardChat} openNew={openNew} />
                 }
               />
             )}

@@ -1,7 +1,10 @@
-// What a person can do with a proactive alert ("proactive-team-v1"), under the alert in a chat and on its Feed
-// card, plus the owner-only "Why this appeared" trace view ("proactive-traces-v1"). The phone has the same
-// (mobile/src/features/bots/AlertActions.tsx), in the same words (desktop/link/proactive-words.mjs).
-import { useEffect, useState } from "react";
+import { useRef, useState, type ReactNode } from "react";
+import { Check, ChevronDown, ChevronUp, Clock, Info, MessageCircle } from "lucide-react";
+import A2uiSurface from "./A2uiSurface";
+import { parseScopedBotId } from "./botRowOrder";
+import { proactiveSurface, type ProactiveAction } from "./shared/proactiveCard";
+import { allowed } from "./shared/teamRoles";
+import { memberTeam } from "./teamAccess";
 import { ALERT, PROACTIVE_TRACES, TRACE_FILTER_REASON, TRACE_OUTCOME, TRACE_REASON } from "../desktop/link/proactive-words.mjs";
 import { errorText } from "./SettingsRows";
 import type { ProactiveAlert, ProactiveTrace, State } from "./types";
@@ -9,11 +12,6 @@ import "./records.css";
 
 /** Whether the computer this window uses has several people for a bot, the setup steps and an alert's actions. */
 export const hasProactiveTeam = (state: State) => !state.remote?.using || !!state.remote.using.capabilities?.includes("proactive-team-v1");
-
-/** Whether the owner can inspect proactive run traces on the active host. */
-export const hasProactiveTraces = (state: State) =>
-  !(state.team && "me" in state.team) &&
-  (!state.remote?.using || (!state.remote.using.member && !!state.remote.using.capabilities?.includes(PROACTIVE_TRACES)));
 
 const traceTime = (iso: string) => {
   const date = new Date(iso);
@@ -23,53 +21,60 @@ const traceTime = (iso: string) => {
 const safeUrl = (url?: string) => (url && /^https?:\/\//i.test(url) ? url : "");
 
 export default function AlertActions({
-  botId,
-  alert,
-  open,
-  showActions = true,
-  showWhy = false,
+  state, botId, alert, title, body, deadlineAt, open, discuss, showActions = true, provenance, children,
 }: {
+  state: State;
   botId: string;
-  alert?: ProactiveAlert;
-  /** Shows the chat the bot starts its work in. */
-  open?: (chatId: string) => void;
+  alert: ProactiveAlert;
+  title: string;
+  body: string;
+  deadlineAt?: number;
+  open?: (chatId: string) => void | Promise<void>;
+  discuss: () => Promise<void>;
   showActions?: boolean;
-  showWhy?: boolean;
+  provenance?: ReactNode;
+  children?: ReactNode;
 }) {
+  const other = state.remote?.unified && parseScopedBotId(botId)?.hostId;
+  const host = other ? state.remote?.unifiedHosts?.find(row => row.id === other) : state.remote?.using;
+  const perms = other ? state.inboxMembers?.[other]?.perms : memberTeam(state)?.me.role.perms;
+  const member = !!(host?.member || perms);
+  const canChat = (!other || !!host) && (!member || allowed(perms, "agents", "chat"));
+  const canDiscuss = canChat && (!member || (allowed(perms, "chats", "create") && allowed(perms, "chats", "view")));
+  const supported = (cap: string) => host ? !!host.capabilities?.includes(cap) : !other;
+  const canTrace = !member && supported(PROACTIVE_TRACES);
+  const active = showActions && supported("proactive-team-v1");
+  const inFlight = useRef(false);
   const [busy, setBusy] = useState(false);
+  const [sent, setSent] = useState<ProactiveAction>();
   const [error, setError] = useState("");
   const [whyOpen, setWhyOpen] = useState(false);
   const [traceState, setTraceState] = useState<"idle" | "loading" | "loaded" | "error">("idle");
   const [trace, setTrace] = useState<ProactiveTrace | null>(null);
   const [traceError, setTraceError] = useState("");
-  const runId = alert?.runId;
-
-  useEffect(() => {
-    setWhyOpen(false);
-    setTraceState("idle");
-    setTrace(null);
-    setTraceError("");
-  }, [botId, runId]);
-
-  if (!alert?.runId || (!showActions && !showWhy)) return null;
-
-  const act = async (action: "take" | "later") => {
+  const act = async (action: ProactiveAction | "discuss") => {
+    if (inFlight.current) return;
+    inFlight.current = true;
     setBusy(true);
     setError("");
     try {
+      if (action === "discuss") return await discuss();
       const answer = await window.botkins.proactiveAct(botId, alert.runId, action);
-      if (action === "take" && answer?.chatId) open?.(answer.chatId);
-    } catch (e) {
-      setError(errorText(e));
+      if (action === "later" ? !answer?.until : !answer?.chatId) throw new Error("The computer didn’t confirm your choice.");
+      setSent(action);
+      if (answer.chatId) await open?.(answer.chatId);
     } finally {
+      inFlight.current = false;
       setBusy(false);
     }
   };
+  const card = proactiveSurface({ alert, title, body, deadlineAt, canReply: active && canChat, sent, act });
+  const control = (action: "later" | "discuss") => void act(action).catch(e => setError(errorText(e)));
 
   const toggleWhy = async () => {
     const next = !whyOpen;
     setWhyOpen(next);
-    if (!next || traceState === "loaded" || traceState === "loading") return;
+    if (!canTrace || !next || traceState === "loaded" || traceState === "loading") return;
     setTraceState("loading");
     setTraceError("");
     try {
@@ -82,35 +87,15 @@ export default function AlertActions({
     }
   };
 
-  return (
-    <div className="alert-foot">
-      {showActions &&
-        (alert.chosen ? (
-          <p className="muted alert-chosen">{alert.chosen === "take" ? ALERT.taken : ALERT.held}</p>
-        ) : (
-          <div className="alert-actions" role="group" aria-label="This alert">
-            {alert.offer && <strong>{alert.offer}</strong>}
-            {alert.offer && (
-              <button type="button" className="primary" disabled={busy} onClick={() => void act("take")}>
-                {ALERT.take}
-              </button>
-            )}
-            <button type="button" className="secondary" disabled={busy} onClick={() => void act("later")}>
-              {ALERT.later}
-            </button>
-            {error && (
-              <p className="field-error" role="alert">
-                {error}
-              </p>
-            )}
-          </div>
-        ))}
-      {showWhy && (
+  const details = (canTrace || provenance) && (
         <div className="alert-why">
-          <button type="button" className="linkbutton alert-why-toggle" aria-expanded={whyOpen} onClick={() => void toggleWhy()}>
+          <button type="button" className="alert-why-toggle" aria-expanded={whyOpen} onClick={() => void toggleWhy()}>
+            <Info size={15} />
             {whyOpen ? ALERT.whyHide : ALERT.why}
+            {whyOpen ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
           </button>
-          {whyOpen && (
+          {whyOpen && provenance}
+          {whyOpen && canTrace && !(provenance && traceState === "loaded" && !trace) && (
             <div className="alert-trace" role="region" aria-label="Why this appeared">
               {traceState === "loading" && <small className="muted">Loading trace…</small>}
               {traceState === "error" && (
@@ -190,7 +175,30 @@ export default function AlertActions({
             </div>
           )}
         </div>
-      )}
-    </div>
   );
+  return <A2uiSurface chatId="" panel="markdown" readOnly={busy} surface={card.surface} onAction={card.onAction}
+    localCard={(node, actionError) => (
+      <section className="a2ui-surface proactive-card" aria-label={title} data-card-capture="true" data-card-title={title}>
+        <div className="proactive-scroll" tabIndex={0}>
+          <div className="proactive-heading">
+            {card.stamp && <time className="proactive-date" aria-label={card.stamp.label}>
+              {card.stamp.month}<strong>{card.stamp.day}</strong>
+            </time>}
+            {node("heading")}
+          </div>
+          {body && node("body")}
+          {children}
+          {details}
+        </div>
+        {(active || (showActions && canDiscuss)) && <div className="proactive-footer" role="group" aria-label="Recommendation actions">
+          {(error || (!card.chosen && actionError)) && <p role="alert" className="field-error">{error || actionError}</p>}
+          {!!card.replies.length && <div className="proactive-replies">{card.replies.map(({ id }) => <div key={id}>{node(id)}</div>)}</div>}
+          <div className="proactive-tools">
+            {card.chosen ? <div className="proactive-receipt" role="status"><Check size={16} />{card.chosen === "later" ? ALERT.held : card.selected || ALERT.taken}</div>
+              : active && <button type="button" disabled={busy} onClick={() => control("later")}><Clock size={16} />{ALERT.later}</button>}
+            {canDiscuss && <button type="button" title="Discuss" aria-label="Discuss" disabled={busy} className="proactive-discuss" onClick={() => control("discuss")}><MessageCircle size={18} /></button>}
+          </div>
+        </div>}
+      </section>
+    )} />;
 }

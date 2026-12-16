@@ -39,6 +39,7 @@ import { WidgetPreview } from "./WidgetPreview";
 import { WorkflowActionCard } from "./WorkflowActionCard";
 import { A2uiSurface } from "./A2uiSurface";
 import { statusSurface } from "../../../../desktop/src/shared/statusSurface";
+import { alertText } from "../../../../desktop/src/shared/proactiveCard";
 import { groupReceipt } from "../../../../desktop/src/shared/interactionGroup";
 import { legacyCard, quickReplies, type LegacyFrame } from "../../../../desktop/src/shared/legacyCard";
 import { readAloudText } from "./readAloudText";
@@ -815,7 +816,11 @@ export const MessageRow = memo(function MessageRow({ item, chatId, group, bots, 
   return (
     <View ref={replyRef} collapsable={replyRef ? false : undefined} style={{ gap: space.sm }}>
       {!taskCard && (group || item.externalReply) && <Speaker bot={message.botId || item.externalReply ? speakerBot : undefined} />}
-      {message.actionCard ? (
+      {message.alert?.runId && speaker ? (
+        <CardHold message={message} index={item.index} actions={actions} activity={activityAction} copyContent={message.text} title={exportTitle} speech={{ id: chatId + ":" + item.key, botId: speaker }}>
+          <AlertActions key={`${speaker}:${message.alert.runId}`} botId={speaker} alert={message.alert} {...alertText(message.text)} chatId={chatId} onOpenChat={onOpenChat} />
+        </CardHold>
+      ) : message.actionCard ? (
         <CardHold message={message} index={item.index} actions={actions} activity={activityAction} copyContent={message.text || message.actionCard.title} title={message.actionCard.title || exportTitle}>
           <WorkflowActionCard chatId={chatId} card={message.actionCard} rich={rich} onOpenChat={onOpenChat} />
         </CardHold>
@@ -848,8 +853,6 @@ export const MessageRow = memo(function MessageRow({ item, chatId, group, bots, 
         </T>
       )}
       {usageLine && end && run && <UsageLine chatId={chatId} run={run as CostRun} />}
-      {/* A proactive alert: what the bot offers to do, and "Not now". */}
-      {!!message.alert && !!speaker && <AlertActions botId={speaker} alert={message.alert} chatId={chatId} />}
       <ReplyFooter
         canVoice={actions?.canVoice}
         chatId={chatId}
