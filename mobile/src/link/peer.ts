@@ -25,6 +25,7 @@ const CHUNK_LAST = 0x02;
 export const MAX_PEER_FRAME = 8 * 1024 * 1024 + 64 * 1024;
 const MAX_ASSEMBLING = 16;
 const MAX_ASSEMBLING_BYTES = 16 * 1024 * 1024;
+const MAX_REQUESTS_PER_PEER = 16;
 
 export const FRAME_RPC_REQ = 0x01;
 export const FRAME_RPC_RES = 0x02;
@@ -42,6 +43,8 @@ const MAX_ICE_SERVERS = 8;
 const MAX_URLS_PER_SERVER = 8;
 const MAX_CANDIDATES = 48;
 const MAX_TRICKLE_ROUNDS = 12;
+const FIRST_ICE_POLL_MS = 150;
+const MAX_ICE_POLL_MS = 4_800;
 
 const DEFAULT_GATHER_MS = 600;
 const DEFAULT_HANDSHAKE_MS = 15_000;
@@ -165,10 +168,12 @@ export type PeerResponse = {
 /** Raised when a DataChannel request cannot complete because the peer transport closed or failed. */
 export class PeerTransportError extends Error {
   readonly beforeSend: boolean;
-  constructor(message: string, beforeSend = false) {
+  readonly drained?: Promise<void>;
+  constructor(message: string, beforeSend = false, drained?: Promise<void>) {
     super(message);
     this.name = "PeerTransportError";
     this.beforeSend = beforeSend;
+    this.drained = drained;
   }
 }
 
@@ -594,15 +599,17 @@ export class PeerClient {
         channel.bufferedAmountLowThreshold = SEND_LOW_WATER;
       } catch {}
 
-      const channelOpen = new Promise<void>((resolve, reject) => {
-        if (channel!.readyState === "open") return resolve();
+      // Signaling can fail or be cancelled before we reach the channel wait. Keep an early
+      // failure as a result so it cannot also surface as an unhandled rejection.
+      const channelOpen = new Promise<Error | undefined>((resolve) => {
+        if (channel!.readyState === "open") return resolve(undefined);
         const onOpen = () => {
           finish();
-          resolve();
+          resolve(undefined);
         };
         const onFail = () => {
           finish();
-          reject(new PeerTransportError("Peer DataChannel closed during setup", true));
+          resolve(new PeerTransportError("Peer DataChannel closed during setup", true));
         };
         const onConnState = () => {
           const s = pc?.connectionState;
@@ -611,7 +618,7 @@ export class PeerClient {
         };
         const onAbort = () => {
           finish();
-          reject(abortError("Peer handshake timed out"));
+          resolve(abortError("Peer handshake timed out"));
         };
         const finish = () => {
           channel?.removeEventListener?.("open", onOpen);
@@ -677,6 +684,7 @@ export class PeerClient {
       // Background trickle exchange runs concurrently while waiting for the DataChannel to open.
       let trickleStopped = false;
       const trickleLoop = (async () => {
+        let pollMs = FIRST_ICE_POLL_MS;
         for (let round = 0; round < MAX_TRICKLE_ROUNDS && !trickleStopped && !controller.signal.aborted; round++) {
           if (channel!.readyState === "open") break;
           if (!localCandidates.length && localDone && hostDone) break;
@@ -692,7 +700,8 @@ export class PeerClient {
                 resolve();
               };
               notifyCandidate = finish;
-              const timer = setTimeout(finish, hostDone ? 300 : 150);
+              // Once the host is done, only a local candidate or the channel deadline can help.
+              const timer = hostDone ? undefined : setTimeout(finish, pollMs);
               unrefTimer(timer);
               controller.signal.addEventListener("abort", finish, { once: true });
             });
@@ -702,6 +711,7 @@ export class PeerClient {
           if (!batch.length && hostDone) continue;
           try {
             const res = await signaling.candidate({ peerId: peerId!, candidates: batch, done: localDone }, controller.signal);
+            pollMs = res.candidates?.length || batch.length ? FIRST_ICE_POLL_MS : Math.min(MAX_ICE_POLL_MS, pollMs * 2);
             for (const raw of res.candidates ?? []) {
               const cand = serializeCandidate(raw);
               if (!cand) continue;
@@ -715,7 +725,8 @@ export class PeerClient {
       })();
 
       try {
-        await channelOpen;
+        const failure = await channelOpen;
+        if (failure) throw failure;
       } finally {
         trickleStopped = true;
         wakeCandidate();
@@ -754,8 +765,13 @@ export class PeerClient {
 
     const reqId = (this.nextReqId = (this.nextReqId + 1) >>> 0 || 1);
     const frame = encodeRpcRequest(reqId, sessionId, sealedBody, !!onPart);
-    if (this.queuedBytes + frame.length > MAX_ASSEMBLING_BYTES || this.pending.size >= 16) {
-      return Promise.reject(new PeerTransportError("Peer queue full", true));
+    // Leave room for a follow. If queued bytes displace it anyway, signal when that batch drains.
+    const reserveFollow = !onPart && this.pending.size === MAX_REQUESTS_PER_PEER - 1 &&
+      ![...this.pending.values()].some((request) => request.onPart);
+    const bytePressure = this.queuedBytes + frame.length > MAX_ASSEMBLING_BYTES;
+    if (reserveFollow || bytePressure || this.pending.size >= MAX_REQUESTS_PER_PEER) {
+      const drained = bytePressure && onPart && this.queuedBytes > 0 ? this.sendChain : undefined;
+      return Promise.reject(new PeerTransportError("Peer queue full", true, drained));
     }
 
     return new Promise<PeerResponse>((resolve, reject) => {

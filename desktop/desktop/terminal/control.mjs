@@ -336,6 +336,8 @@ export function controlApi(service) {
           pairing: !!status.pairing,
           devices: status.devices.length,
           connected: status.devices.filter((entry) => entry.connected).length,
+          peer: status.peer,
+          traffic: link.transportStats(),
         },
         relay: relayView(),
         workspace: workspaceSummary,

@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { after, test } from "node:test";
+import { after, test, type TestContext } from "node:test";
 import { RTCPeerConnection as WeriftPeerConnection } from "werift";
 import {
   DEFAULT_RELAY_URL,
@@ -28,12 +28,15 @@ import {
   type DataChannelLike,
   type LinkTransport,
   type PeerAdapter,
+  PeerClient,
+  PeerTransportError,
   type PeerConnectionLike,
   cleanIceServers,
   encodeChunkFrames,
   resolveClientIceServers,
 } from "../src/link/peer";
-import { isRelayHost, relayFetch } from "../src/link/relay";
+import { isRelayHost, parseRelayHost, relayFetch } from "../src/link/relay";
+import { ledgerSnapshot, resetLedger, setLedgerEnabled } from "../src/state/ledger";
 import { adaptWebRTCModule } from "../src/state/peerNative";
 import { FakeRelay } from "./fake-relay";
 
@@ -97,6 +100,7 @@ async function until(check: () => boolean, what: string, ms = 12_000) {
 function weriftAdapter(hooks?: {
   onConfig?: (config: { iceServers: unknown[]; iceTransportPolicy?: string }) => void;
   onWirePacket?: (direction: "out" | "in", bytes: Uint8Array) => void;
+  backpressured?: () => boolean;
 }): PeerAdapter {
   return {
     createPeerConnection(config): PeerConnectionLike {
@@ -122,7 +126,7 @@ function weriftAdapter(hooks?: {
           }
           return {
             get readyState() { return dc.readyState; },
-            get bufferedAmount() { return dc.bufferedAmount; },
+            get bufferedAmount() { return hooks?.backpressured?.() ? 1024 * 1024 : dc.bufferedAmount; },
             get bufferedAmountLowThreshold() { return dc.bufferedAmountLowThreshold; },
             set bufferedAmountLowThreshold(value) { dc.bufferedAmountLowThreshold = value ?? 0; },
             get binaryType() { return dc.binaryType; },
@@ -152,6 +156,7 @@ function weriftAdapter(hooks?: {
 async function setupHost(options: {
   relayUrl?: string;
   relayOwn?: boolean;
+  idleMs?: number;
   headless?: boolean;
   peer?: Record<string, unknown> | false;
 } = {}) {
@@ -181,7 +186,7 @@ async function setupHost(options: {
   await until(() => link.status().relay.connected, "host to reach relay");
   const net = { direct: false };
   const inner: FetchLike = (url, init) => (net.direct ? (fetch as unknown as FetchLike)(url, init) : Promise.reject(new TypeError("Network request failed")));
-  const fetcher = relayFetch(inner, { WebSocket: relay.WebSocket as any, idleMs: 200 });
+  const fetcher = relayFetch(inner, { WebSocket: relay.WebSocket as any, idleMs: options.idleMs ?? 200 });
   return { relay, link, backend, net, fetcher };
 }
 
@@ -317,6 +322,316 @@ test("chunk framing splits >64 KiB payloads into <=16 KiB SCTP packets and inter
   assert.throws(() => clientAsm.push(new Uint8Array([0xff, 0, 0, 0, 1, 0, 0, 0, 1, 0, 42])));
 });
 
+test("blocked upgrades get two quick retries, then wait 30 minutes or a network change", async (t) => {
+  const { link, fetcher } = await setupHost();
+  const paired = await pair(fetcher, parsePairingUrl(link.startPairing().url)!, phone);
+  const client = new LinkClient(paired, { fetch: fetcher, peer: { adapter: weriftAdapter() }, onParts() {}, onState() {} });
+  const attempts: number[] = [];
+  const start = Date.now();
+  t.mock.method(PeerClient, "connect", async () => {
+    attempts.push(Date.now() - start);
+    throw new Error("ICE failed");
+  });
+  const advance = async (ms: number) => {
+    t.mock.timers.tick(ms);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+  };
+  setLedgerEnabled(true);
+  try {
+    await client.call("models");
+    t.mock.timers.enable({ apis: ["Date", "setTimeout", "setInterval"], now: start });
+    client.start();
+    for (let i = 0; i < 100 && !attempts.length; i++) await advance(0);
+    for (let i = 0; i < 600; i++) await advance(1000);
+    assert.equal(client.state, "online");
+    assert.equal(client.transport, "relay");
+    assert.deepEqual(attempts, [0, 15_000, 45_000], "only two retries in the first ten minutes");
+    for (let second = 600; second < 1845; second++) await advance(1000);
+    assert.deepEqual(attempts, [0, 15_000, 45_000, 1_845_000], "another attempt after the cooldown");
+    const before = attempts.length;
+    client.wake("network");
+    for (let i = 0; i < 100 && attempts.length === before; i++) await advance(0);
+    assert.equal(attempts.length, before + 1);
+    assert.equal(ledgerSnapshot().metrics.linkPeerSetupFailures, attempts.length);
+  } finally {
+    client.stop();
+    fetcher.rest({ force: true });
+    for (let i = 0; i < 8; i++) await advance(1);
+    t.mock.timers.reset();
+    setLedgerEnabled(undefined);
+    resetLedger();
+    await link.stop();
+  }
+});
+
+test("a stalled peer backs off empty relay polls but sends a late candidate immediately", async (t) => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 0 });
+  const polls: number[] = [];
+  const sent: number[] = [];
+  let candidate: (event: unknown) => void = () => assert.fail("missing ICE listener");
+  const attempt = PeerClient.connect({
+    relayHost: null,
+    options: { gatherMs: 0 },
+    adapter: {
+      createPeerConnection: () => ({
+        createDataChannel: () => ({ readyState: "connecting", send() {}, close() {}, addEventListener() {} }),
+        async createOffer() { return { sdp: "v=0" }; },
+        async setLocalDescription() {}, async setRemoteDescription() {}, async addIceCandidate() {}, close() {},
+        addEventListener(type, listener) { if (type === "icecandidate") candidate = listener; },
+      }),
+    },
+    signaling: {
+      async config() { return { enabled: true, iceServers: [] }; },
+      async offer() { return { peerId: "p", answer: { type: "answer", sdp: "v=0" }, done: false }; },
+      async candidate({ candidates }) {
+        (candidates.length ? sent : polls).push(Date.now());
+        return { done: Date.now() >= 4_000 };
+      },
+      async close() {},
+    },
+  });
+  const failed = assert.rejects(attempt, { name: "AbortError" });
+  for (let ms = 0; ms <= 15_000; ms += 50) {
+    t.mock.timers.tick(ms ? 50 : 0);
+    if (ms === 4_000 || ms === 10_000) candidate({ candidate: { candidate: "candidate:" + ms } });
+    await new Promise<void>((resolve) => setImmediate(resolve));
+  }
+  await failed;
+  assert.equal(polls.length, 4);
+  assert.deepEqual(sent, [4_000, 10_000]);
+});
+
+test("cancelling a pending offer rejects the upgrade only once", async () => {
+  const controller = new AbortController();
+  await assert.rejects(PeerClient.connect({
+    relayHost: null,
+    adapter: weriftAdapter(),
+    signal: controller.signal,
+    signaling: {
+      async config() { return { enabled: true, iceServers: [] }; },
+      async offer() { controller.abort(); throw new Error("offer cancelled"); },
+      async candidate() { assert.fail("no answer to trickle to"); },
+      async close() { assert.fail("no peer to close"); },
+    },
+  }), /offer cancelled/);
+  await new Promise<void>((resolve) => setImmediate(resolve));
+});
+
+test("a burst of commands during a watch change cannot leave the live follow on the relay", async () => {
+  const { relay, link, backend, fetcher } = await setupHost();
+  const paired = await pair(fetcher, parsePairingUrl(link.startPairing().url)!, phone);
+  let bots = 0;
+  const client = new LinkClient(paired, {
+    fetch: fetcher,
+    peer: { adapter: weriftAdapter() },
+    onParts(parts) { if (Array.isArray(parts.bots)) bots = parts.bots.length; },
+    onState() {},
+  });
+  const held = Promise.withResolvers<string[]>();
+  let started = 0;
+  backend.handlers.models = () => { started++; return held.promise; };
+  client.start();
+  try {
+    await until(() => client.transport === "peer" && link.transportStats().follows.phone.peer === 1, "peer follow");
+    const [session] = link.sessions.values();
+    const before = session.syncSeq;
+    const requests = relay.requests;
+    client.watch(["new-watch"]);
+    const commands = Array.from({ length: 16 }, () => client.call("models"));
+    await until(() => started === 16 && session.syncSeq > before && session.follow, "new follow and concurrent reads");
+    held.resolve([]);
+    await Promise.all(commands);
+    const frames = relay.passed.length;
+    const traffic = link.transportStats();
+    assert.equal(relay.requests - requests, 1, "only the excess RPC takes the base route");
+    assert.deepEqual(traffic.follows.phone, { direct: 0, relay: 0, peer: 1 });
+    assert.equal(traffic.relay.offers, 1);
+    for (let i = 0; i < 5; i++) {
+      const previous = bots;
+      await client.call("addBot", { name: "After the burst " + i });
+      await until(() => bots === previous + 1, "live change");
+    }
+    assert.equal(relay.passed.length - frames, 0, "live updates must use the healthy peer");
+    assert.equal(link.transportStats().calls.peer - traffic.calls.peer, 5);
+    assert.deepEqual(link.transportStats().relay, traffic.relay);
+  } finally {
+    held.resolve([]);
+    client.stop();
+    await link.stop();
+  }
+});
+
+async function startPeerFollow(t: TestContext, adapter = weriftAdapter()) {
+  // Keep the socket open so idle cleanup cannot hide a missing unfollow.
+  const fixture = await setupHost({ idleMs: 60_000 });
+  const { fetcher, link } = fixture;
+  const paired = await pair(fetcher, parsePairingUrl(link.startPairing().url)!, phone);
+  const client = new LinkClient(paired, {
+    fetch: fetcher, probeMs: 60_000, peer: { adapter, pingMs: 0 }, onParts() {}, onState() {},
+  });
+  resetLedger();
+  setLedgerEnabled(true);
+  t.after(async () => {
+    client.stop();
+    fetcher.rest({ force: true });
+    setLedgerEnabled(undefined);
+    resetLedger();
+    await link.stop();
+  });
+  client.start();
+  await until(() => link.transportStats().follows.phone.peer === 1, "initial peer follow");
+  const [session] = link.sessions.values();
+  const fallback = async () => {
+    t.mock.method(PeerClient.prototype, "request", async () => { throw new PeerTransportError("Peer queue full", true); }, { times: 1 });
+    client.watch(["overflow"]);
+    await until(() => session.follow?.via === "relay", "fallback follow");
+    assert.equal(ledgerSnapshot().metrics.linkPeerFallbacks, 1);
+    const before = link.transportStats().calls.peer;
+    await client.call("models");
+    assert.equal(link.transportStats().calls.peer, before + 1, "ordinary calls still use the healthy peer");
+  };
+  return { ...fixture, client, session, fallback };
+}
+
+async function displaceFollowWithUploads(t: TestContext) {
+  let gate: "open" | "blocked" | "one" = "open";
+  const frames = new ChunkAssembler();
+  const fixture = await startPeerFollow(t, weriftAdapter({
+    backpressured: () => gate === "blocked",
+    onWirePacket(direction, bytes) {
+      if (gate === "one" && direction === "out" && frames.push(bytes)) gate = "blocked";
+    },
+  }));
+  const { client, session } = fixture;
+  // Three base64 parts leave less room than a follow in the 16 MiB queue, well below the call limit.
+  const part = Buffer.alloc(4 * 1024 * 1024 - 128, 1);
+  const data = part.toString("base64");
+  gate = "blocked";
+  const uploads = [1, 2, 3].map(n => client.call<{ size: number }>("link.upload", { name: `${n}.bin`, data, last: false }));
+  const results = Promise.allSettled(uploads);
+  await tick();
+  client.watch(["during-upload"]);
+  await until(() => session.follow?.via === "relay", "temporary relay follow");
+  async function drain(amount: "one" | "all") {
+    gate = amount === "one" ? "one" : "open";
+    for (const upload of amount === "one" ? uploads.slice(0, 1) : uploads) assert.equal((await upload).size, part.length);
+  }
+  return { ...fixture, results, drain };
+}
+
+test("a follow displaced by queued upload bytes returns to the peer when the queue drains", async (t) => {
+  const { session, link, drain } = await displaceFollowWithUploads(t);
+  await drain("all");
+  await until(() => session.follow?.via === "peer", "return to peer after drain", 3000);
+  assert.equal(ledgerSnapshot().metrics.linkPeerFallbacks, 1);
+  assert.equal(link.transportStats().follows.phone.relay, 0);
+});
+
+for (const action of ["rest", "stop"] as const) {
+  test(`${action} retires a relay follow while its peer replacement waits behind two uploads`, async (t) => {
+    const { session, client, link, relay, drain, results } = await displaceFollowWithUploads(t);
+    const room = parseRelayHost(link.hosts().find(isRelayHost)!)!.room;
+    const [socket] = relay.phonesIn(room);
+    assert.ok(socket);
+    const previous = session.follow;
+    const requests = relay.requests;
+    await drain("one");
+    const peerCalls = t.mock.method(PeerClient.prototype, "request");
+    client.watch(["replacement"]);
+    await until(() => peerCalls.mock.calls.some(call => !!call.arguments[3]), "replacement queued on peer");
+    assert.equal(session.follow, previous, "the host has not received the new watch");
+    assert.equal(ledgerSnapshot().metrics.linkPeerFallbacks, 1);
+    client[action]();
+    assert.deepEqual((await results).map(r => r.status), ["fulfilled", "rejected", "rejected"]);
+    await until(() => !session.follow, "old relay follow released", 2000);
+    assert.equal(relay.requests - requests, 1, "one unfollow");
+    assert.equal(relay.phonesIn(room)[0], socket, "the shared socket stayed open");
+  });
+}
+
+test("replacing peer watches and stopping after a peer update sends no relay request", async (t) => {
+  const { session, client, relay, backend } = await startPeerFollow(t);
+  const before = relay.requests;
+  for (const chat of ["one", "two"]) {
+    const seq = session.syncSeq;
+    client.watch([chat]);
+    await until(() => session.syncSeq > seq && session.follow?.via === "peer", "new peer watch");
+  }
+  const messages = ledgerSnapshot().metrics.linkMessages;
+  await backend.call("addBot", [{ name: "Confirmed" }]);
+  await until(() => ledgerSnapshot().metrics.linkMessages > messages, "peer update received");
+  client.stop();
+  await until(() => !session.follow, "peer follow ended");
+  assert.equal(relay.requests, before);
+});
+
+for (const action of ["rest", "stop", "direct"] as const) {
+  test(`a relay follow on a peer session ends on ${action} without closing the shared socket`, async (t) => {
+    const { link, net, relay, client, session, fallback } = await startPeerFollow(t);
+    await fallback();
+    const requests = relay.requests;
+    if (action === "direct") {
+      net.direct = true;
+      assert.ok(await client.probeDirect(false));
+      assert.equal(client.transport, "direct");
+    } else client[action]();
+    await until(() => !session.follow, "retired relay follow to end", 2000);
+    assert.equal(relay.requests, requests + 1, "unfollow used the original relay");
+    assert.equal(link.transportStats().follows.phone.relay, 0);
+    assert.equal(ledgerSnapshot().metrics.linkPeerDrops, 0);
+  });
+}
+
+for (const path of ["relay", "peer"] as const) {
+  test(`a silent ${path} follow only retires the channel that stalled`, async (t) => {
+    const { link, session, client, fallback } = await startPeerFollow(t);
+    const timers = t.mock.method(globalThis, "setTimeout");
+    if (path === "relay") await fallback();
+    else {
+      const previous = session.syncSeq;
+      client.watch(["silent"]);
+      await until(() => session.syncSeq > previous && session.follow?.via === "peer", "new peer follow");
+    }
+    const seq = session.syncSeq;
+    const deadline = timers.mock.calls.findLast(call => call.arguments[1] === 40_000);
+    assert.ok(deadline);
+    deadline.arguments[0]();
+    await until(() => session.syncSeq > seq && session.follow, "replacement follow", 3000);
+    const recovered = path === "relay" ? "peer" : "relay";
+    assert.equal(session.follow.via, recovered);
+    assert.equal(client.transport, recovered);
+    client.stop();
+    assert.equal(ledgerSnapshot().metrics.linkPeerDrops, path === "peer" ? 1 : 0);
+  });
+}
+
+test("a lost peer reply counts once and does not replay a dispatched write", async (t) => {
+  const { client, link, backend } = await startPeerFollow(t);
+  const reply = Promise.withResolvers<string>();
+  let writes = 0;
+  backend.handlers.addBot = () => { writes++; return reply.promise; };
+  const result = assert.rejects(client.call("addBot", { name: "Once" }), /may have gone through/);
+  try {
+    await until(() => writes === 1, "write dispatched");
+    await link.peer.closeAll();
+  } finally {
+    reply.resolve("created");
+  }
+  await result;
+  await until(() => link.transportStats().follows.phone.relay === 1, "reconnected over relay");
+  assert.equal(writes, 1);
+  assert.equal(ledgerSnapshot().metrics.linkPeerDrops, 1);
+});
+
+test("candidate polls count both omitted and explicit empty batches", async (t) => {
+  const { link, client } = await startPeerFollow(t);
+  const [peer] = link.peer.peers.values();
+  const before = link.transportStats().relay.candidatePolls;
+  await client.call("link.peer.candidate", { peerId: peer.id });
+  await client.call("link.peer.candidate", { peerId: peer.id, candidates: [] });
+  assert.equal(link.transportStats().relay.candidatePolls - before, 2);
+});
+
 test("live werift WebRTC DataChannel: upgrades over relay, preserves E2E encryption, streams follow push and large payloads", async () => {
   const { relay, link, backend, fetcher } = await setupHost({ relayUrl: "https://relay.test" });
   const paired = await pair(fetcher, parsePairingUrl(link.startPairing().url)!, phone);
@@ -422,6 +737,7 @@ test("relay fallback on DataChannel drop, background rest() cleanup, and direct 
     assert.equal(client.route, "relay");
     assert.ok(!states.includes("offline"), "peer drop did not mark client offline");
     assert.ok(Array.isArray(await client.call("models")), "RPC continues over relay");
+    await until(() => link.transportStats().follows.phone.relay === 1, "relay follow after peer loss");
 
     // 2. Wake("retry") resets peer backoff -> re-upgrades to peer.
     client.wake("retry");

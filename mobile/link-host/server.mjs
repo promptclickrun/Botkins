@@ -27,7 +27,7 @@ import { GADGET_CAPABILITY, GADGET_DEFAULTS, GADGET_SETTINGS_CAPABILITY, Gadgets
 import { cleanPresenceKey, GRANT_CAPABILITY, GRANT_RELAY_CAPABILITY, ScreenGrants } from "./grant.mjs";
 import { REMOTE_METHODS, remoteArgs } from "./methods.mjs";
 import { currentBotBundle } from "./template-bundle.mjs";
-import { isNear, reachable } from "./net.mjs";
+import { addressKind, isNear, reachable } from "./net.mjs";
 import { adaptiveReplyPaceMs, baseParts, CHAT_PAGE, CHUNK_DIRECT_MS, CHUNK_HOLD_MAX_MS, CHUNK_LIVE_MS, CHUNK_MS, CHUNK_PRESSURE_DIRECT_MS, CHUNK_PRESSURE_RELAY_MS, chatPart, chunkDelta, compactWorkingRun, isGeofenceRoutineChat, isGeofenceWorkflow, lightPart, quietLive, reasoningDelta, runPart, runsByChat, stepDetail, textDelta } from "./parts.mjs";
 import { chatPageFor, chatRowsFor, rememberChatPageBase, runRowsFor } from "./run-step-delta.mjs";
 import { jsonFragments, sameFragments } from "./json-cache.mjs";
@@ -47,7 +47,7 @@ import { SpaceLinks } from "./space-links.mjs";
 import { SpaceAlerts } from "./space-alerts.mjs";
 import { Spaces } from "./spaces.mjs";
 import { ChatTyping } from "./typing.mjs";
-import { headCapabilities, cleanLook, deviceKind, LinkStore, personName, SCREEN_MODES } from "./store.mjs";
+import { headCapabilities, cleanLook, deviceKind, DEVICE_KINDS, LinkStore, personName, SCREEN_MODES } from "./store.mjs";
 import { qrPath } from "./qr.mjs";
 import { chatSectionsOf, withChatSections, messagePinsMapOf, withMessagePins, authorize, chatPeople, cleanGroup, cleanRole, filterParts, ownerParts, inChat, panelOfFrame, panelView, spaceCan, inviteLink, inviteLookup, MAX_CHAT_PEOPLE, newInviteCode, normalizeCode, OWNER, personOf, sharedBotFlags, teamPeople, viewOf, visible, withBotFlags, withChatFlags, hasAction, roleOfMember, seenItemsOf, spacesViewOf } from "./team.mjs";
 import { pageAllowed, memberPage, memberTree, expandedRole, memberInChat, memberWorkflows, avatarOf, cleanAvatar, ownerApprovalChats, privateProactiveChat, withoutProactiveAlerts } from "./team.mjs";
@@ -783,6 +783,11 @@ export class LinkHost extends EventEmitter {
     });
     this.epoch = b64u(random(6));
     this.sessions = new Map();
+    // Local counters only. Neither a relay seat nor an open DataChannel tells us where sync runs.
+    this.linkTraffic = {
+      calls: { direct: 0, tailnet: 0, relay: 0, peer: 0 },
+      relay: { offers: 0, candidatePolls: 0, signaling: 0, sync: 0, updates: 0, heartbeats: 0 },
+    };
     this.deviceKeys = new Map();
     this.waiters = new Set();
     this.shared = null; // the app's state as the last refresh built it (see refreshState, lastState)
@@ -1568,6 +1573,15 @@ export class LinkHost extends EventEmitter {
       n: this.store.name,
     });
     return "botkins://pair?" + query;
+  }
+  transportStats() {
+    const follows = Object.fromEntries(DEVICE_KINDS.map(kind => [kind, { direct: 0, peer: 0, relay: 0 }]));
+    for (const { follow, deviceId } of this.sessions.values()) {
+      if (!follow) continue;
+      const kind = this.store.device(deviceId)?.kind;
+      if (kind) follows[kind][follow.via === "http" ? "direct" : follow.via]++;
+    }
+    return { calls: { ...this.linkTraffic.calls }, relay: { ...this.linkTraffic.relay }, follows };
   }
   /** Which devices have a session that was used in the last minute and a half. */
   liveDevices() {
@@ -2645,7 +2659,7 @@ export class LinkHost extends EventEmitter {
         // The phone may have been removed while its call was on the way.
         const session = this.knownSession(sessionId);
         if (body.length > limit) throw new Refused(413, "too_large");
-        const meta = {};
+        const meta = { tailnet: via === "http" && addressKind(from.replace(/^::ffff:/, "")) === "tailnet" };
         const sealed = await this.rpc(session, body, gone, via, push, meta);
         return { status: 200, body: sealed, json: false, priority: meta.priority };
       }
@@ -2866,6 +2880,20 @@ export class LinkHost extends EventEmitter {
     this.push.heard(session.deviceId);
 
     const method = message?.m;
+    const traffic = this.linkTraffic;
+    if (via === "relay") {
+      traffic.calls.relay++;
+      if (typeof method === "string" && method.startsWith("link.peer.")) {
+        traffic.relay.signaling++;
+        if (method === "link.peer.offer") traffic.relay.offers++;
+        if (method === "link.peer.candidate") {
+          const candidates = message.a?.[0]?.candidates;
+          if (candidates == null || (Array.isArray(candidates) && candidates.length === 0)) traffic.relay.candidatePolls++;
+        }
+      } else if (method === "link.sync" || method === "link.follow") traffic.relay.sync++;
+    } else if (via === "peer") traffic.calls.peer++;
+    else if (meta?.tailnet) traffic.calls.tailnet++;
+    else traffic.calls.direct++;
     const isBulk = BULK_PRESSURE_METHODS.has(method);
     if (isBulk) {
       session.bulkInFlight = (session.bulkInFlight ?? 0) + 1;
@@ -3816,7 +3844,7 @@ export class LinkHost extends EventEmitter {
     const versionFields = changes ? '"v":null,"versionChanges":' + JSON.stringify(changes) : '"v":' + JSON.stringify(versions);
     return new Json('{"epoch":' + JSON.stringify(this.epoch) + ',' + versionFields + ',"parts":{' + parts.join(",") + "}}", Number.isFinite(pending) ? pending : undefined);
   }
-  follow(session, push, read, pumpMs = FOLLOW_PUMP_MS) {
+  follow(session, push, read, pumpMs = FOLLOW_PUMP_MS, via = "http") {
     const quiet = { epoch: this.epoch, v: null, parts: {} };
     if (push.closed.aborted) return quiet;
     const seq = session.syncSeq;
@@ -3852,6 +3880,7 @@ export class LinkHost extends EventEmitter {
           const aad = "push:" + session.id + ":" + seq + ":" + (last === null ? "first" : "more");
           const sealed = seal(session.toPhone, nonce, Buffer.from(news instanceof Json ? news.text : JSON.stringify(quiet)), aad);
           push.send(Buffer.concat([nonce.subarray(4), sealed]));
+          if (via === "relay") this.linkTraffic.relay[news instanceof Json ? "updates" : "heartbeats"]++;
           session.used = last = Date.now();
           this.push.heard(session.deviceId);
           return news instanceof Json && typeof news.next === "number" ? Math.max(pumpMs, news.next) : quietMs;
@@ -3860,7 +3889,7 @@ export class LinkHost extends EventEmitter {
           end();
         }
       };
-      const waiter = { session, watching: session.watching, reasoningWatch: session.reasoningWatch, news: pump, end };
+      const waiter = { session, via, watching: session.watching, reasoningWatch: session.reasoningWatch, news: pump, end };
       const timer = setTimeout(end, FOLLOW_LIFE_MS);
       timer.unref?.();
       this.waiters.add(waiter);
@@ -3937,7 +3966,7 @@ export class LinkHost extends EventEmitter {
         }
       };
       const pumpMs = via === "relay" ? FOLLOW_PUMP_MS : 0;
-      return this.follow(session, push, (throttle) => this.news(known, watching, cursors, session, throttle, pumpMs, advance, runBases, replyMs()), pumpMs);
+      return this.follow(session, push, (throttle) => this.news(known, watching, cursors, session, throttle, pumpMs, advance, runBases, replyMs()), pumpMs, via);
     }
     const interval = via === "relay" ? RELAY_POLL_MS : 0;
     const news = () => this.news(known, watching, cursors, session, Number(wait) > 0 || interval > 0, interval, undefined, runBases, replyMs());
