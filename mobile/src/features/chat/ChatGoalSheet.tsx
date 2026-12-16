@@ -34,7 +34,10 @@ export function ChatGoalTarget({ goal, onPress }: { goal: ChatGoal; onPress: () 
     style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}><Mark status={goal.status} /></Tap>;
 }
 
-type Draft = ChatGoalDraft & { expected?: string; action: "start" | "edit" };
+type Draft = ChatGoalDraft & (
+  | { action: "start"; expected?: string }
+  | { action: "edit"; expected: string; original: ChatGoalDraft }
+);
 type Props = { id: string; goal?: ChatGoal; agent?: GoalAgent; online: boolean; close: () => void };
 
 function useSheetKeyboardHeight() {
@@ -94,7 +97,7 @@ export function ChatGoalSheet({ id, goal, online, close, agent }: Props) {
   }, []);
   const stale = !!draft && draft.expected !== goal?.revision;
   const url = goalLinkUrl(link);
-  const original = draft?.action === "edit" && goal ? goal : blank;
+  const original = draft?.action === "edit" ? draft.original : blank;
   const dirty = !!draft && (link.trim() || draft.title !== original.title || draft.description !== original.description || draft.links.join("\n") !== original.links.join("\n"));
   const leave = (action: () => void) => {
     if (pending.current) return;
@@ -121,7 +124,8 @@ export function ChatGoalSheet({ id, goal, online, close, agent }: Props) {
   const add = url && !links.includes(url) ? url : null;
   const save = () => {
     if (!draft || stale || !draft.title.trim() || (link.trim() && !url)) return;
-    void submit({ ...draft, title: draft.title.trim(), description: draft.description.trim(), links: add ? [...links, add] : links, ...(draft.action === "start" && agent && { agent }) });
+    const { action, expected, title, description } = draft;
+    void submit({ action, expected, title: title.trim(), description: description.trim(), links: add ? [...links, add] : links, ...(action === "start" && agent && { agent }) });
   };
   const label = draft ? (draft.action === "start" ? "New goal" : "Edit goal") : goal ? labels[goal.status] : "Goal stopped";
   const canGoBack = !!draft && !!goal;
@@ -142,7 +146,10 @@ export function ChatGoalSheet({ id, goal, online, close, agent }: Props) {
         {!tight && <View style={{ width: 40, height: 5, marginTop: space.sm, alignSelf: "center", borderRadius: radius.pill, backgroundColor: colors.lineStrong }} />}
         {!singleBar && <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm, paddingLeft: canGoBack ? space.sm : space.xl, paddingRight: space.md, flexShrink: 0 }}>
           {heading}
-          {goal && !draft && !done && <IconButton size={44} label="Edit goal" icon={Pencil} onPress={() => setDraft({ action: "edit", title: goal.title, description: goal.description, links: goal.links, expected: goal.revision })} />}
+          {goal && !draft && !done && <IconButton size={44} label="Edit goal" icon={Pencil} onPress={() => {
+            const original = { title: goal.title, description: goal.description, links: goal.links };
+            setDraft({ action: "edit", expected: goal.revision, original, ...original });
+          }} />}
           {closeButton}
         </View>}
         <ScrollView ref={scroll} key={draft?.action ?? "goal"} style={{ flexGrow: 0, flexShrink: 1, minHeight: 0 }} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" automaticallyAdjustKeyboardInsets={false}
