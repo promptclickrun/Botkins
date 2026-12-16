@@ -2,6 +2,7 @@ import { build } from "vite";
 import { chromium, expect } from "@playwright/test";
 import { defaultSettings } from "../desktop/preferences.mjs";
 import { Interactions } from "../desktop/interactions.mjs";
+import { reviewWidget } from "../desktop/widget-review.mjs";
 import { EventEmitter, once } from "node:events";
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -557,6 +558,33 @@ try {
         assert.ok(!("iconPaths" in changes[0][2]) && !("art" in changes[0][2]));
         assert.equal(r.wakes, 1, "saving a widget must not resume the chat");
         await expect(input).toHaveValue("Local draft");
+
+        const label = (text, size) => ({ type: 'Text', padding: 12, font: { size, weight: 700 }, text });
+        const layout = { small: label('{{count}} left', 21), medium: label('Shelf: {{count}} remaining', 23),
+          large: label('Reserved: {{count}}', 32), extraLarge: label('Main shelf: {{count}}', 38), tall: label('Reserve: {{count}}', 28) };
+        const { items, drawing } = await reviewWidget({}, layout, { count: 4 }, false);
+        const custom = { ...widget, id: 'made', kind: 'list', title: 'Reading room', items, drawing, art: undefined };
+        const made = { ...turn, id: 'tree', title: custom.title, cards: [{ ...turn.cards[0], id: custom.id, title: custom.title, widget: custom }] };
+        chat.messages.push({ role: 'assistant', text: 'Shelf inventory', time: Date.now(), runId: made.id });
+        await p.evaluate(data => window.update(data), { ...snap(), runs: [turn, made] });
+        const card = p.locator('.widget-preview[data-card-title="Reading room"]');
+        const samples = card.locator('.widget-comparison .widget-sample');
+        await expect(samples).toHaveCount(3);
+        await expect(samples.nth(1)).toHaveAccessibleName(/Shelf: 4 remaining/);
+        await card.getByRole('button', { name: 'iPad', exact: true }).click();
+        await expect(samples).toHaveCount(2);
+        await expect(samples.last()).toHaveAccessibleName(/Reserve: 4/);
+        await card.scrollIntoViewIfNeeded();
+        await shot('widget-checked-trees');
+        await card.getByRole('button', { name: 'Edit', exact: true }).click();
+        await expect(editor.getByText(/^(Style|Icon|Show notes|Show Join button)$/)).toHaveCount(0);
+        await editor.getByRole('button', { name: 'Tall', exact: true }).click();
+        await editor.getByLabel('Name', { exact: true }).fill('Reserve desk');
+        await btn('Save').click();
+        await expect(editor).toHaveCount(0);
+        assert.deepEqual(await p.evaluate(() => window.changes[1]), [chat.id, 'made',
+          { title: 'Reserve desk', style: 'lilac', size: 'tall', revision: 0, everyMinutes: 0, showNotes: true, showJoin: false }]);
+        assert.equal(r.wakes, 1);
       }
       if (kind === "group") assert.deepEqual(r.answer, [{ answer: "No", wasFreeform: false }, { allow: false }]);
       if (kind === "review") assert.ok(r.review, "not a protected request");

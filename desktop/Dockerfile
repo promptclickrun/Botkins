@@ -60,7 +60,7 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 # npm prepare builds the offline Phosphor library for the window.
 COPY scripts/build-widget-icons.mjs ./scripts/
-COPY desktop/widget-art.mjs desktop/widget-icon-catalog.mjs desktop/widget-geometry.mjs ./desktop/
+COPY desktop/widget-art.mjs desktop/widget-icon-catalog.mjs desktop/widget-geometry.mjs desktop/widget-drawing.mjs ./desktop/
 RUN npm ci --include=dev
 # npm 11 may leave Electron's platform binary to its first invocation. Install the
 # Linux binary while building so the read-only runtime never downloads or mutates
@@ -171,6 +171,7 @@ RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund \
   && npm cache clean --force
 COPY cli ./cli
 COPY desktop ./desktop
+COPY src/fonts ./src/fonts
 COPY docker/desktop ./docker/desktop
 COPY design/botkins-kit/customize.js ./design/botkins-kit/customize.js
 COPY design/botkins-kit/motion ./design/botkins-kit/motion

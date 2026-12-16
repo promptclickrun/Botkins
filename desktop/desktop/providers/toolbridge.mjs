@@ -9,6 +9,7 @@ import { createServer } from "node:http";
 import { withToolResponse } from "../tool-delivery.mjs";
 import { typedSchema } from "./provider.mjs";
 import { tracked } from "../stall-watch.mjs";
+import { WidgetProof } from "./widget-proof.mjs";
 
 const PROTOCOLS = ["2025-06-18", "2025-03-26", "2024-11-05"];
 const MAX_BODY = 8_000_000;
@@ -29,8 +30,9 @@ function notify(endpoint) {
   const event = "event: message\ndata: " + JSON.stringify({ jsonrpc: "2.0", method: "notifications/tools/list_changed" }) + "\n\n";
   for (const stream of endpoint.streams) stream.write(event);
 }
-/** A tool's result as MCP content. Handlers return text (usually JSON) or throw. */
+/** A tool's result as MCP content. Only a branded proof carries images. */
 function content(value) {
+  if (value instanceof WidgetProof) return value.content;
   const text = typeof value === "string" ? value : value == null ? "" : JSON.stringify(value);
   return [{ type: "text", text }];
 }

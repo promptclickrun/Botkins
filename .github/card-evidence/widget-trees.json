@@ -1,0 +1,16 @@
+[
+  {
+    "source": "desktop/src/WidgetPreview.tsx",
+    "route": "Private chat > custom widget comparison > iPad > Edit",
+    "test": "desktop/test/card-chatview.mjs",
+    "action": "Compare a bound design across sizes and change the preview to Tall.",
+    "outcome": "The card shows the right content per size. Saving sends display settings only. The shortcut-only editor controls stay hidden."
+  },
+  {
+    "source": "mobile/src/features/chat/WidgetPreview.tsx",
+    "route": "Phone chat > custom widget comparison > iPad > Edit",
+    "test": "mobile/tests/widget-icon-picker.test.ts",
+    "action": "Switch from phone to tablet and edit the saved draft.",
+    "outcome": "The SVGs use the authored sizes, Save sends only options and no icon picker appears for the tree."
+  }
+]

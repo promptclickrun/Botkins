@@ -7,6 +7,7 @@ import { scrubText } from "../gate.mjs";
 import { errorText, EXTRA_USAGE } from "../../shared/runtime.mjs";
 import { describeRequest } from "../../copilot/permissions.mjs";
 import { displayValue } from "../../../display.mjs";
+import { WidgetProof } from "../../widget-proof.mjs";
 
 const context = (out) => (typeof out?.additionalContext === "string" ? out.additionalContext.trim() : "");
 const object = (value) => !!value && typeof value === "object" && !Array.isArray(value);
@@ -198,7 +199,13 @@ export function hookedTool(session, tool) {
         } catch (error) {
           throw new Error(await postToolUse(session, tool.name, pre.input, error?.message || "The tool failed.", true, resolvedId));
         }
-        // The bridge sends the model a result as text (toolbridge.mjs content): this is that text, scrubbed.
+        // Keep image bytes out of text hooks and scrubbing. An image-incapable
+        // session does not get the receipt needed to display an unseen draft.
+        if (result instanceof WidgetProof) {
+          if (session.takesImages?.() === false) throw new Error("A custom widget needs a model that can inspect its preview images.");
+          return result.withText(await postToolUse(session, tool.name, pre.input, result.text, false, resolvedId));
+        }
+        // The bridge sends ordinary results as text (toolbridge.mjs content).
         const text = typeof result === "string" ? result : result == null ? "" : JSON.stringify(result);
         return postToolUse(session, tool.name, pre.input, text, false, resolvedId);
       } finally {

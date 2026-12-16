@@ -7,6 +7,7 @@ import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Color
 import android.net.Uri
+import android.os.Build
 import android.text.SpannableString
 import android.text.Spanned
 import android.text.format.DateUtils
@@ -90,6 +91,62 @@ private fun paintArt(context: Context, views: RemoteViews, art: WidgetArt, widge
 }
 
 private const val MAX_ART_PIXELS = 110_000f
+// Pixels for all pictures in one update, the same total as art plus plot. A picture that follows
+// dark mode carries two bitmaps and splits it.
+internal val DRAWING_BUDGETS = floatArrayOf(200_000f, 90_000f)
+private val ACTION_VIEWS = intArrayOf(R.id.bw_action0, R.id.bw_action1, R.id.bw_action2, R.id.bw_action3,
+  R.id.bw_action4, R.id.bw_action5, R.id.bw_action6, R.id.bw_action7, R.id.bw_action8, R.id.bw_action9,
+  R.id.bw_action10, R.id.bw_action11)
+internal const val OPEN_USAGE = "app.botkins.widgets.USAGE"
+
+/** The pictures for a face at the launcher's size: light, then dark only when a color differs. */
+internal fun Face.pictures(wDp: Int, hDp: Int, density: Float, budget: Float): Pair<android.graphics.Bitmap, android.graphics.Bitmap?> {
+  val px = drawingScale(wDp, hDp, density, if (adaptive) budget / 2 else budget)
+  val w = (wDp * px).toInt().coerceIn(1, 1600)
+  val h = (hDp * px).toInt().coerceIn(1, 1600)
+  val light = render(w, h, 24 * px, dark = false)
+  return light to if (adaptive) render(w, h, 24 * px, dark = true) else null
+}
+
+// A custom layout is one picture with native, labelled tap targets over its actions. Every
+// target is an immutable intent for this widget's own chat or usage screen. Null keeps the list.
+internal fun drawingViews(context: Context, id: Int, widget: SavedWidget, face: Face, frame: Frame, now: Long, budget: Float): RemoteViews? {
+  val (light, dark) = try {
+    face.pictures(frame.width, frame.height, context.resources.displayMetrics.density, budget)
+  } catch (_: Exception) {
+    return null
+  } catch (_: OutOfMemoryError) {
+    return null
+  }
+  val views = RemoteViews(context.packageName, R.layout.botkins_widget_drawing)
+  val stale = widget.stale(now)
+  val description = listOfNotNull(widget.title, face.description(), context.getString(R.string.bw_stale).takeIf { stale })
+    .joinToString(". ")
+  views.setImageViewBitmap(R.id.bw_light, light)
+  views.setImageViewBitmap(R.id.bw_dark, dark ?: light)
+  for (picture in listOf(R.id.bw_light, R.id.bw_dark)) views.setContentDescription(picture, description)
+  views.visible(R.id.bw_stale, stale)
+  val target = Uri.parse("botkins-widget://instance/$id/${widget.token}")
+  val chat = PendingIntent.getActivity(context, id, Intent(context, WidgetOpenActivity::class.java).setData(target), PendingIntent.FLAG_IMMUTABLE)
+  views.setOnClickPendingIntent(R.id.bw_root, chat)
+  // Before Android 12 a RemoteViews child can't be placed, so the whole widget opens the chat.
+  val actions = if (Build.VERSION.SDK_INT >= 31) face.actions(frame.width.toFloat(), frame.height.toFloat()) else emptyList()
+  ACTION_VIEWS.forEachIndexed { i, view ->
+    val action = actions.getOrNull(i)
+    views.visible(view, action != null)
+    if (action != null && Build.VERSION.SDK_INT >= 31) {
+      val (kind, label, box) = action
+      views.setViewLayoutWidth(view, box.width(), TypedValue.COMPLEX_UNIT_DIP)
+      views.setViewLayoutHeight(view, box.height(), TypedValue.COMPLEX_UNIT_DIP)
+      views.setViewLayoutMargin(view, RemoteViews.MARGIN_LEFT, box.left, TypedValue.COMPLEX_UNIT_DIP)
+      views.setViewLayoutMargin(view, RemoteViews.MARGIN_TOP, box.top, TypedValue.COMPLEX_UNIT_DIP)
+      views.setContentDescription(view, label)
+      views.setOnClickPendingIntent(view, if (kind == "usage") PendingIntent.getActivity(context, id,
+        Intent(context, WidgetOpenActivity::class.java).setAction(OPEN_USAGE).setData(target), PendingIntent.FLAG_IMMUTABLE) else chat)
+    }
+  }
+  return views
+}
 
 internal object WidgetViews {
   @Suppress("DEPRECATION") // RemoteViewsService keeps scrollable, variable-size rows on pre-31 launchers.
@@ -104,6 +161,17 @@ internal object WidgetViews {
     }
 
     val frame = frame(context, manager, id, widget)
+    if (withArt) widget.drawing?.face(frame.family)?.let { face ->
+      for (budget in DRAWING_BUDGETS) {
+        val views = drawingViews(context, id, widget, face, frame, now, budget) ?: break
+        try {
+          manager.updateAppWidget(id, views)
+          return
+        } catch (_: RuntimeException) {
+          // TransactionTooLarge on this launcher: try a smaller picture, then the readable list.
+        }
+      }
+    }
     val small = frame.family == "small"
     val large = frame.below || frame.family == "extraLarge"
     val art = if (withArt) widget.art(frame.family) else null

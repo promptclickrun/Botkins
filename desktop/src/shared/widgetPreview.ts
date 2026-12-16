@@ -1,6 +1,7 @@
 import type { HomeWidget, WidgetDraft, WidgetOptions } from "./homeWidgets";
 import { artPalette, artReserve, artSvg, sceneForSize, type WidgetArt } from "./widgetArt.ts";
-import { placedArtwork } from "./generated/widget-geometry.mjs";
+import { placedArtwork, widgetBoxes } from "./generated/widget-geometry.mjs";
+import { drawingFace, readDrawing } from "./generated/widget-drawing.mjs";
 
 export const widgetCapability = "home-widgets-v1";
 export const widgetIconCapability = "widget-icons-v1";
@@ -42,16 +43,49 @@ export function widgetOptions(widget: WidgetDraft): WidgetOptions {
   return { title, style, size: widget.tabletSize ?? size, showNotes, showJoin, revision, everyMinutes: revision > 0 && widget.source && widget.refresh ? everyMinutes : 0 };
 }
 
+// Check each received drawing once. Snapshots and renders pass the same object many times.
+const checked = new WeakMap<object, ReturnType<typeof readDrawing>>();
+/** The widget's drawing when this app can paint it, else undefined: draw `kind` and `items`. */
+export function widgetDrawing(widget: Pick<HomeWidget, "drawing">) {
+  const raw = widget.drawing as unknown;
+  if (!raw || typeof raw !== "object") return undefined;
+  if (!checked.has(raw)) checked.set(raw, readDrawing(raw));
+  return checked.get(raw);
+}
+
+/** Out of date: the host said so, or a scheduled refresh is two periods late. */
+export function widgetStale(widget: HomeWidget, now = Date.now()) {
+  const { updatedAt, everyMinutes, revision } = widget;
+  return !!widget.stale || (revision > 0 && (updatedAt <= 0 || (everyMinutes > 0 && now >= updatedAt + 120_000 * everyMinutes)));
+}
+
+/**
+ * The drawn face for a family and the canvas it fills, in points: the family's design box. An iPad
+ * size without its own face centers the large one. Undefined when the legacy fields should show,
+ * including while stale, so the drawing never presents old values as current.
+ */
+export function widgetCanvas(widget: HomeWidget, family: WidgetOptions["size"], now = Date.now()) {
+  const drawing = widgetDrawing(widget);
+  const face = drawingFace(drawing, family);
+  if (!face || widgetStale(widget, now)) return undefined;
+  const [width, height] = widgetBoxes[family] ?? widgetBoxes.medium;
+  return { face, width, height };
+}
+
 export function widgetSettings(widget: WidgetDraft, options: WidgetOptions) {
   const connected = !!widget.source && !!widget.refresh;
+  // A drawn layout brings its own colors, glyphs and text. Style, icon, notes and Join only
+  // change the legacy drawing, so they are not offered.
+  const drawn = !!widgetDrawing(widget);
   const cadence = widgetCadences.find(([minutes]) => minutes === options.everyMinutes)?.[1];
   return {
     connected,
     cadence,
     nameError: !options.title.trim() ? "Enter a name." : options.title.length > widgetNameLimit ? `Use up to ${widgetNameLimit} characters.` : undefined,
     needsConsent: options.everyMinutes !== 0 && (!widget.revision || widget.everyMinutes !== options.everyMinutes),
-    notes: widget.kind !== "score" && widget.kind !== "forecast" && (widget.items.some(item => !!item.detail) || connected),
-    join: widget.kind === "agenda" && (connected || widget.items.some(item => !!item.url)),
+    drawn,
+    notes: !drawn && widget.kind !== "score" && widget.kind !== "forecast" && (widget.items.some(item => !!item.detail) || connected),
+    join: !drawn && widget.kind === "agenda" && (connected || widget.items.some(item => !!item.url)),
   };
 }
 
@@ -109,7 +143,7 @@ export function widgetSample(widget: WidgetDraft, options: WidgetOptions, now = 
   const small = size.value === "small";
   const extraLarge = size.value === "extraLarge", tall = size.value === "tall";
   const large = size.value === "large" || extraLarge || tall;
-  const stale = widget.stale || (widget.revision > 0 && (updatedAt <= 0 || (widget.everyMinutes > 0 && now >= updatedAt + 120_000 * widget.everyMinutes)));
+  const stale = widgetStale(widget, now);
   const agenda = kind === "agenda";
   const forecast = kind === "forecast";
   const numeric = kind === "metric" || kind === "progress";

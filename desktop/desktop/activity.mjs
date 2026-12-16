@@ -34,7 +34,9 @@ const LOOKUP_TOOLS = new Set(["tool_search", "tool_get", "toolsearch"]);
 // Shared titles and live work handles belong to the caller, not run snapshots.
 const privateRead = name => /(?:^|[_-])(?:shared_todos|active_work)$/.test(name);
 const liveUpdate = name => /(?:^|[_-])work_interject$/.test(name);
+const widgetTool = name => /(?:^|[_-])render_widget$/.test(name);
 function stepInput(name, args, clean) {
+  if (widgetTool(name)) return clean(displayValue({ title: args?.title, sizes: args?.layout && Object.keys(args.layout) }, 256));
   if (liveUpdate(name)) return clean(displayValue({ message: args?.message }, 12000));
   return isLocationToolName(name) ? redactLocationStepInput(name, args) : clean(displayValue(args, 12000));
 }
@@ -42,7 +44,7 @@ function updateReceipt(step) {
   if (liveUpdate(step.name)) step.label = step.status === "Done" ? "Live update accepted" : "Live update not accepted";
 }
 const privateWrappers = new WeakSet();
-const omitResult = step => privateRead(step.name) || privateWrappers.has(step);
+const omitResult = step => privateRead(step.name) || privateWrappers.has(step) || (widgetTool(step.name) && step.status !== 'Failed');
 
 export function markBridgeManaged(run) {
   if (run) bridgeManagedRuns.add(run);
@@ -62,6 +64,15 @@ export function isReactionCall(data) {
 }
 
 export function visibleActivity(run) {
+  // Only resolved display content belongs on the wire. Keep the original
+  // design and unreferenced readings on the host for the next refresh.
+  if (run?.cards?.some(card => card.widget?.layout)) {
+    run = { ...run, cards: run.cards.map(card => {
+      if (!card.widget?.layout) return card;
+      const { layout, data, ...widget } = card.widget;
+      return { ...card, widget };
+    }) };
+  }
   const strip = item => {
     if (!item.steps?.some(isReactionStep)) return item;
     const steps = item.steps.filter(step => !isReactionStep(step));
@@ -245,7 +256,7 @@ export function recordActivity(run, { type, data, agentId }, notify, { scrubText
         updateReceipt(step);
         step.finished = now;
         const itemOut = item ? (item.error ?? item.result) : rawOut;
-        if (privateRead(step.name)) {
+        if (omitResult(step)) {
           delete step.output;
         } else if (isLocationToolName(step.name)) {
           step.output = redactLocationStepOutput(step.name, itemOut, ok ? "ok" : "error");

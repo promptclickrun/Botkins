@@ -2,7 +2,8 @@
 // not percentages of a chat bubble. SVG is display-only; Save and Edit stay outside it.
 import type { WidgetDraft, WidgetItem, WidgetOptions } from "./homeWidgets.ts";
 import { ringArc, svgColor } from "./widgetArt.ts";
-import { chartPoints, coastHills, widgetSample } from "./widgetPreview.ts";
+import { chartPoints, coastHills, widgetCanvas, widgetSample, widgetSizes } from "./widgetPreview.ts";
+import { drawingSvg, drawingWords, paintColor } from "./generated/widget-drawing.mjs";
 
 const cloud = "M6 16a4 4 0 0 1 0-8a6 6 0 0 1 11.7 1a3.5 3.5 0 0 1 0 7Z";
 const symbols: Record<NonNullable<WidgetItem["condition"]>, string> = {
@@ -24,7 +25,28 @@ function fit(value: string, width: number, size: number) {
   return result;
 }
 
-export function widgetFace(widget: WidgetDraft, options: WidgetOptions, dark: boolean, now = Date.now()) {
+type FaceOptions = { idPrefix?: string; platform?: "ios" | "android" | "web"; fluid?: boolean };
+
+/**
+ * A checked layout's drawing at its family's design box, or undefined for the legacy drawing.
+ * `size` carries the canvas in points, so the chat keeps the widget's real proportions.
+ */
+export function drawnFace(widget: WidgetDraft, options: WidgetOptions, dark: boolean, now = Date.now(), extra: FaceOptions = {}) {
+  const canvas = widgetCanvas(widget, options.size, now);
+  if (!canvas) return;
+  const { face, width, height } = canvas;
+  const mode = dark ? "dark" : "light";
+  const size = { ...(widgetSizes.find(s => s.value === options.size) ?? widgetSizes[1]), width, height };
+  return {
+    size, drawn: true as const, bg: paintColor(face.background, mode),
+    description: [size.label, options.title, ...drawingWords(face)].filter(Boolean).join(", "),
+    svg: drawingSvg(face, mode, { width, height, ...extra }),
+  };
+}
+
+export function widgetFace(widget: WidgetDraft, options: WidgetOptions, dark: boolean, now = Date.now(), extra: FaceOptions = {}) {
+  const drawn = drawnFace(widget, options, dark, now, extra);
+  if (drawn) return drawn;
   const sample = widgetSample(widget, options, now, dark);
   const { size, palette, small, large, art, coast, rows, progress, trend, unit, updated, join } = sample;
   const [fg, bg, accent] = [palette.fg, palette.bg, palette.accent].map(svgColor);
@@ -289,5 +311,5 @@ export function widgetFace(widget: WidgetDraft, options: WidgetOptions, dark: bo
   const landscape = coast ? `<g transform="translate(${width - 166} ${height - 174})"><circle cx="114" cy="80" r="27" fill="#ffca73"/>${coastHills.map(([fill, d]) => `<path fill="${fill}" d="${d}"/>`).join("")}</g>` : "";
   const canvas = art?.svg ?? `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}">${landscape}</svg>`;
   const drawing = `<g transform="translate(${pad + left} ${pad + top})" font-family="-apple-system, system-ui, sans-serif">${shapes.join("")}</g>`;
-  return { size, bg, description: words.join(", "), svg: canvas.replace(/<\/svg>$/, () => drawing + "</svg>") };
+  return { size, drawn: false as const, bg, description: words.join(", "), svg: canvas.replace(/<\/svg>$/, () => drawing + "</svg>") };
 }

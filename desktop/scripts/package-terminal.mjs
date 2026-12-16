@@ -48,7 +48,7 @@ export function build({ out, only = TARGETS, npm = process.env.npm_execpath, log
     const stage = join(work, name);
     try {
       mkdirSync(join(stage, "bin"), { recursive: true });
-      for (const item of ["cli", "desktop"]) cpSync(join(root, item), join(stage, item), { recursive: true });
+      for (const item of ["cli", "desktop", "src/fonts"]) cpSync(join(root, item), join(stage, item), { recursive: true });
       if (system === "linux") cpSync(join(root, "docker", "desktop"), join(stage, "docker", "desktop"), { recursive: true });
       // A gadget's Botkin is drawn from the design kit beside the link (desktop/link/botkin-svg.mjs).
       for (const item of ["customize.js", "motion", "avatars"]) cpSync(join(root, "design", "botkins-kit", item), join(stage, "design", "botkins-kit", item), { recursive: true });

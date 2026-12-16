@@ -49,8 +49,15 @@ internal class SavedWidget(val token: String, private val entry: JSONObject) {
   val local = entry.getJSONObject("local")
   fun art(family: String): WidgetArt? {
     val root = data.optJSONObject("art") ?: return null
-    return WidgetArt.from(root.optJSONObject(family)) ?: WidgetArt.from(root)
+    WidgetArt.from(root.optJSONObject(family))?.let { return it }
+    // A size-only scene still has a normalized root with a box and empty
+    // layers. Don't replace another size's adaptive background with that box.
+    if (root.optJSONArray("layers")?.length() == 0 && root.isNull("palette") &&
+        root.isNull("background") && root.isNull("reserve")) return null
+    return WidgetArt.from(root)
   }
+  /** The host's checked custom layout, or null for a list, an older host or a drawing this build can't read. */
+  val drawing: WidgetDrawing? by lazy { data.optJSONObject("drawing")?.let(WidgetDrawing::from) }
   /** A plain ink widget follows the system's light and dark mode. */
   val adaptive = data.opt("adaptive") == true
   val unit = data.text("unit")?.takeIf { it.length <= 12 }
@@ -176,6 +183,9 @@ internal class WidgetCatalog(private val root: JSONObject = JSONObject()) {
       items.put(item)
     }
     raw.optJSONObject("art")?.let { widget.put("art", it) }
+    // Kept as sent. A drawing this build can't read still leaves the list readable, and a later
+    // build with a newer reader can paint it without another sync.
+    raw.optJSONObject("drawing")?.let { widget.put("drawing", it) }
     return widget.put("items", items)
   }
 }

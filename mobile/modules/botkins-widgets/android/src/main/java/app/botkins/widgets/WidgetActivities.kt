@@ -57,6 +57,14 @@ class WidgetConfigureActivity : Activity() {
 internal fun SavedWidget.chatUri(): Uri = Uri.Builder().scheme("botkins").authority("open").appendPath("chat")
   .appendPath(chatId).appendQueryParameter("host", key.hostId).build()
 
+/** Usage › Plans and limits on this widget's own computer (mobile/src/app/open/usage.tsx). */
+internal fun SavedWidget.usageUri(): Uri = Uri.Builder().scheme("botkins").authority("open").appendPath("usage")
+  .appendQueryParameter("host", key.hostId).build()
+
+/** Where a widget tap goes. A drawn usage action names only its kind; the computer comes from the saved widget. */
+internal fun SavedWidget.openUri(action: String?): Uri =
+  if (action == OPEN_USAGE && drawing?.offers("usage") == true) usageUri() else chatUri()
+
 // A ListView has one mutable PendingIntent template. Resolve only a row index, never a
 // fill-in URL, and recheck permission and expiry even if Android delayed the alarm.
 class WidgetOpenActivity : Activity() {
@@ -80,7 +88,7 @@ class WidgetOpenActivity : Activity() {
     val destination = if (link != null) {
       Intent(Intent.ACTION_VIEW, Uri.parse(link).normalizeScheme()).addCategory(Intent.CATEGORY_BROWSABLE)
     } else {
-      Intent(Intent.ACTION_VIEW, widget.chatUri()).setPackage(packageName)
+      Intent(Intent.ACTION_VIEW, widget.openUri(intent.action)).setPackage(packageName)
     }
     try {
       startActivity(destination.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))

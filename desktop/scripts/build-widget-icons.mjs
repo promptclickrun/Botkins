@@ -31,6 +31,9 @@ function publish(file, contents) {
   writeFileSync(temp, contents);
   renameSync(temp, file);
 }
-publish(join(dirname(output), "widget-geometry.mjs"), readFileSync(new URL("../desktop/widget-geometry.mjs", import.meta.url)));
+// Pure drawing modules. widget-drawing.mjs imports ./widget-geometry.mjs, so both stay siblings.
+for (const name of ["widget-geometry.mjs", "widget-drawing.mjs"]) {
+  publish(join(dirname(output), name), readFileSync(new URL(`../desktop/${name}`, import.meta.url)));
+}
 publish(output, JSON.stringify({ license, weights, entries, blockSize, blocks }));
 console.log(`Phosphor: ${icons.length} icons in ${weights.length} weights`);

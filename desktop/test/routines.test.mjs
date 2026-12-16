@@ -130,6 +130,62 @@ test("a widget refresh uses its connected read only and keeps the last snapshot 
   assert.equal(card.widget.items[0].label, "Cover review");
 });
 
+test("a scheduled tree refresh can change only validated data, even if the widget is removed during drawing", async t => {
+  const layout = Object.fromEntries(['small', 'medium', 'large'].map(family => [family, { type: 'Text', padding: 14, text: '{{count}} left' }]));
+  let request, inFlight, fields;
+  const { ws, open } = setup(t, async tools => {
+    const read = tools.find(t => t.name === 'Depot__list_stock');
+    const publish = tools.find(t => t.name === 'render_widget');
+    fields = publish.parameters;
+    if (request !== 'no read') await read.handler({});
+    const pending = publish.handler(request === 'no read' ? { data: { count: 2 } } : request);
+    inFlight?.();
+    await pending;
+  });
+  const id = ws.integrations.saveServer({ name: 'Depot', type: 'http', url: 'https://depot.example/mcp', enabled: true });
+  const server = ws.integrations.servers.find(s => s.id === id);
+  const catalog = [{ name: 'list_stock', annotations: { readOnlyHint: true }, inputSchema: { type: 'object', properties: {} } }];
+  ws.mcpApps.catalog.replace(ws.mcpApps.identity(server), catalog);
+  ws.mcpApps.connected = async () => ({ list: catalog, call: async () => ({ content: [{ type: 'text', text: '7 remaining' }] }) });
+  const chat = ws.chat(ws.createChat('pip'));
+  const run = { id: 'stock', status: 'Completed', steps: [], botId: 'pip', chatId: chat.id, time: Date.now() };
+  const task = { run };
+  ws.active.set(chat.id, task);
+  ws.state.runs.unshift(run);
+  const tool = ws.panels.tools(ws.bot('pip'), chat, run, task).find(t => t.name === 'render_widget');
+  const proof = await tool.handler({ title: 'Stock', data: { count: 3 }, layout, source: 'Depot', readTool: 'Depot__list_stock', refresh: 'Map remaining to count.' });
+  await tool.handler({ reviewId: JSON.parse(proof.content[0].text).reviewId });
+  ws.active.delete(chat.id);
+  const [card] = run.cards;
+  const save = options => ws.panels.widgets.save(chat.id, card.id, options, 'owner');
+  save({ title: 'Stock', style: 'ink', size: 'medium', showNotes: false, showJoin: false, revision: 0, everyMinutes: 60 });
+  const { routines } = ws.panels;
+  const [{ chat: refresh, entry }] = routines.list();
+  assert.match(entry.prompt, /only the new data/);
+  const before = card.widget;
+  request = { data: { count: 7 } };
+  await routines.run(refresh.id);
+  assert.deepEqual(fields.required, ['data']);
+  assert.deepEqual(Object.keys(fields.properties), ['data']);
+  assert.deepEqual(card.widget.data, request.data, ws.state.runs[0].detail);
+  assert.deepEqual(card.widget.layout, layout);
+  assert.equal(card.widget.revision, before.revision);
+  assert.equal(card.widget.drawing.faces.small.layers[0].text, '7 left');
+  assert.deepEqual(card.widget.items, [{ label: '7 left' }]);
+  assert.deepEqual(open().panels.widgets.saved.get(card.id).widget, card.widget);
+  const good = card.widget;
+  for (request of ['no read', { data: { count: 9 }, layout: {} }, { data: {} }, { data: { count: 'W'.repeat(60) } }]) {
+    await routines.run(refresh.id);
+    assert.deepEqual(card.widget, { ...good, stale: true });
+  }
+  request = { data: { count: 4 } };
+  inFlight = () => save({ remove: true, revision: card.widget.revision });
+  await routines.run(refresh.id);
+  assert.equal(entry.enabled, false);
+  assert.equal(card.widget.data.count, 7);
+  assert.deepEqual(ws.snapshot().homeWidgets, []);
+});
+
 test("cadences compile to cron or a one-time instant in the routine's time zone", () => {
   assert.equal(compileCadence({ kind: "daily", time: "9:05" }, NY, T0).cron, "5 9 * * *");
   assert.equal(compileCadence({ kind: "weekdays", time: "09:00" }, NY, T0).cron, "0 9 * * 1-5");

@@ -44,7 +44,29 @@ struct Snapshot: Decodable {
     let models: [String: String]
     /// The panels of the person's spaces ("spaces-v1"), pinned spaces first.
     let panels: [Panel]?
-    let widgets: [HomeWidget]?
+    /// Saved widgets. One this build can't read is skipped, never its siblings.
+    var widgets: [HomeWidget]? { saved?.items }
+    private let saved: Lossy<HomeWidget>?
+
+    private enum CodingKeys: String, CodingKey {
+      case name, at, bots, chats, usage, usageAt, models, panels
+      case saved = "widgets"
+    }
+  }
+
+  struct Lossy<Element: Decodable>: Decodable {
+    let items: [Element]
+
+    init(from decoder: Decoder) throws {
+      var list = try decoder.unkeyedContainer()
+      var items: [Element] = []
+      while !list.isAtEnd {
+        if let item = try? list.decode(Element.self) { items.append(item) }
+        // Step over the unreadable element; any JSON value decodes as DrawingJSON.
+        else if (try? list.decode(DrawingJSON.self)) == nil { break }
+      }
+      self.items = items
+    }
   }
 
   /// Unlike the enclosing snapshot, all HomeWidget dates are Unix milliseconds.
@@ -68,15 +90,25 @@ struct Snapshot: Decodable {
     /// Custom artwork (WidgetArt.swift). Art this build can't read is dropped, never the widget.
     let artwork: Artwork?
     var art: Art? { artwork?.art }
+    /// The compiled layout (WidgetDrawing.swift). A drawing this build can't read, including a newer
+    /// version, is dropped and the widget keeps its legacy `kind` and `items`.
+    let drawn: Drawn?
+    var drawing: WidgetDrawing? { drawn?.drawing }
 
     private enum CodingKeys: String, CodingKey {
       case id, chatId, title, style, kind, adaptive, unit, goal, shape, source, updatedAt, everyMinutes, stale, showNotes, showJoin, items
       case artwork = "art"
+      case drawn = "drawing"
     }
 
     struct Artwork: Decodable {
       let art: Art?
       init(from decoder: Decoder) throws { art = try? Art(from: decoder) }
+    }
+
+    struct Drawn: Decodable {
+      let drawing: WidgetDrawing?
+      init(from decoder: Decoder) throws { drawing = try? WidgetDrawing(from: decoder) }
     }
 
     struct Item: Decodable {
