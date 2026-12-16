@@ -11,6 +11,7 @@ import type {
   ExternalSetupPrefs,
 } from "../../../desktop/src/shared/externalAgents";
 import type { AgentCall } from "../../../desktop/src/shared/agentCalls";
+import type { ChatGoal, ChatGoalChange } from "../../../desktop/src/shared/chatGoal";
 import type { WalletProfile } from "../../../desktop/src/shared/walletProfile";
 import type { HomeWidget, WidgetDraft, WidgetReceipt, WidgetSave } from "../../../desktop/src/shared/homeWidgets";
 export type { WalletProfile } from "../../../desktop/src/shared/walletProfile";
@@ -939,6 +940,8 @@ export type ChatContext = {
 export type MessagePin = { index: number; preview: string; time?: number; fork?: string; pinnedAt: number };
 /** A chat as lists show it. Its messages arrive in a ChatDetail when the chat is open. */
 export type ChatSummary = {
+  canGoal?: boolean;
+  chatGoal?: ChatGoal;
   /** Only navigation references to outstanding decisions, never the form or its data. */
   inboxActions?: import("../../../desktop/src/shared/inboxDecisions").InboxAction[];
   waitingForOwner?: boolean;
@@ -3996,6 +3999,7 @@ export type Calls = {
   stop(chatId: string, externalTaskRequestId?: string): void;
   /** Stops one helper or background command of the chat's turn, by its id (a helper's id is the id of the step that started it). "stop-helper-v1". */
   stopHelper(chatId: string, id: string): void;
+  changeChatGoal(chatId: string, change: ChatGoalChange): void;
   /** One subagent or teammate worker in full, or null when it is gone ("child-work-v1"). */
   childWorkDetail(chatId: string, id: string): ChildWorkDetail | null;
   unqueue(chatId: string, itemId: string): void;

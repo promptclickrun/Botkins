@@ -20,6 +20,7 @@
 // This file checks the shape of a mention, that its path never climbs with "..", that a wiki page is
 // named from the wiki's own top, and what a message may attach (see remoteArgs).
 import { basename } from "node:path";
+import { parseWebUrl } from "./domain-match.mjs";
 import { normalizeRecordTypes } from "./proactive-rules.mjs";
 import { safeName } from "./uploads.mjs";
 import { botVoiceField } from "./voice.mjs";
@@ -264,7 +265,7 @@ export const REMOTE_METHODS = new Set([
   // Chats
   "mainChat", "changeMainFork", "setProactiveChatMode", "createChat", "createGroupChat", "setChatFlags", "markChatsRead", "renameChat", "regenerateChatTitle", "exportChatText", "deleteChat", "forkChat", "reactToMessage", "chat.cardAction", "chat.a2uiAction", "chat.a2uiFunction", "chat.a2uiPatchData", "warmChat",
   "setChatProject", "startProjectChat", "projectChat", "recordVoiceLine",
-  "send", "stop", "stopHelper", "childWorkDetail", "unqueue", "sendNow", "retry", "compact", "sideQuestion", "respond", "clearApprovals",
+  "send", "stop", "stopHelper", "changeChatGoal", "childWorkDetail", "unqueue", "sendNow", "retry", "compact", "sideQuestion", "respond", "clearApprovals",
   "mentionables", "catalog", "linkPreview",
   // Models and providers
   "models", "setModel", "modelHolds", "clearModelHold", "providers", "harnesses", "setProviderEnabled", "providerConfigure", "auth", "signIn", "cancelSignIn", "signOut",
@@ -523,6 +524,32 @@ const USAGE_BILLING = ["plan", "api", "credits", "local", "unknown"];
 const USAGE_ID = /^[\w.:-]{1,200}$/;
 /** Whether an object has no key but these (any of them may be left out). */
 const within = (object, keys) => Object.keys(object).every((key) => keys.includes(key));
+
+/** The engine caps the combined objective, including its reference links, at 4,000 characters. */
+export function goalObjective({ title, description, links }) {
+  return [title, description, links.length && "Links:\n" + links.join("\n")].filter(Boolean).join("\n\n");
+}
+
+export function chatGoalChange(input) {
+  if (!input || typeof input !== "object" || Array.isArray(input)) refuse("Choose a goal action.");
+  const { action, expected, agent } = input;
+  const draft = action === "start" || action === "edit";
+  if ((!draft && !["pause", "resume", "stop"].includes(action)) || !within(input, draft ? ["action", "expected", "title", "description", "links", "agent"] : ["action", "expected"])) refuse("Choose a goal action.");
+  if (agent !== undefined && (action !== "start" || !clean(agent?.botId) || !within(agent, ["botId", "model"]))) refuse("Choose the project agent for this goal.");
+  if ((action !== "start" || expected !== undefined) && !clean(expected)) refuse("Reopen the goal to see its latest version.");
+  if (!draft) return { action, expected };
+  const { title, description = "", links = [] } = input;
+  if (typeof title !== "string" || !title.trim() || /[\r\n\0]/.test(title.trim())) refuse("Enter a goal title on one line.");
+  if (typeof description !== "string" || description.includes("\0") || !Array.isArray(links) || links.length > 100) refuse("Use a description and up to 100 links.");
+  const urls = links.map((value) => {
+    const url = typeof value === "string" && value.length <= 4000 && parseWebUrl(value, { allowHttp: true });
+    if (!url) refuse("Enter an http:// or https:// link without sign-in details.");
+    return url.href;
+  });
+  const change = { action, ...(expected && { expected }), ...(agent && { agent }), title: title.trim(), description: description.trim(), links: [...new Set(urls)] };
+  if (goalObjective(change).length > 4000) refuse("Shorten the goal to 4,000 characters, including links.");
+  return change;
+}
 /** A usage report's options from a phone: { harness?, botId?, chatId?, billing?, group? }, each checked. */
 function usageReportOptions(options) {
   if (options === undefined || options === null) return undefined;
@@ -1005,6 +1032,10 @@ export function remoteArgs(method, args, context = {}) {
     return args[0] ? [args[0]] : [];
   }
   if (method === "stopHelper" && (args.length !== 2 || !clean(args[0]) || !clean(args[1]))) throw new Error("Choose the helper or command to stop.");
+  if (method === "changeChatGoal") {
+    if (args.length !== 2 || !clean(args[0])) refuse("Choose a chat.");
+    return [args[0], chatGoalChange(args[1])];
+  }
   if (method === "routineRuns") {
     if (args.length < 1 || args.length > 2 || !clean(args[0])) throw new Error("Choose a routine.");
     const limit = args[1] === undefined ? [] : [Math.max(1, Math.min(500, Math.floor(Number(args[1])) || 500))];

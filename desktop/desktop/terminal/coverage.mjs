@@ -116,6 +116,7 @@ export const WORKSPACE = {
   changeMainFork: cmd("chats switch-fork"),
   setProactiveChatMode: cmd("preferences set"),
   renameChat: cmd("chats rename"),
+  changeChatGoal: cmd("chats goal"),
   regenerateChatTitle: cmd("chats regenerate-title"),
   exportChatText: cmd("chats export"),
   exportChatHere: cmd("chats export"),
@@ -807,6 +808,7 @@ export const CHANGES = {
   // ── Chats (control-chats.mjs) ──
   // A chat is named by its id: a title is a text that a person (or a model) wrote, so it is not in the log. A section is by its id too, and a new one by its name.
   "chats.rename": (args, value) => value?.id,
+  "chats.goal": (args, value) => value?.id,
   "chats.regenerateTitle": (args, value) => value?.id,
   "chats.delete": (args, value) => value?.id,
   "chats.react": (_args, value) => value?.id,
@@ -1131,7 +1133,7 @@ export const MORE_READS = {
   alarms: ["alarms.list"],
   people: ["people.list", "people.show", "people.search", "people.explain"],
   bots: ["bots.flags", "bots.proactive", "bots.traces", "bots.trace", "bots.memory", "bots.memory.history", "bots.memory.search", "bots.memory.explain", "bots.memory.import.connectors", "bots.memory.import.parse", "bots.memory.import.status", "bots.profile", "bots.voiceContext", "bots.learning", "bots.upkeep", "bots.sections", "bots.sections.get", "bots.importable", "bots.import.preview", "bots.export", "bots.importFile.preview", "templates.list", "templates.get", "templates.import.preview", "templates.browse", "templates.market"],
-  chats: ["chats.list", "chats.get", "chats.search", "chats.queue", "chats.helpers", "chats.mentions", "chats.aside", "chats.sections", "chats.projectLook", "chats.messages", "chats.export", "workers.list", "workers.show"], // (`chats.aside` asks the chat's model a question that the chat does not keep.)
+  chats: ["chats.list", "chats.get", "chats.goalLook", "chats.search", "chats.queue", "chats.helpers", "chats.mentions", "chats.aside", "chats.sections", "chats.projectLook", "chats.messages", "chats.export", "workers.list", "workers.show"], // (`chats.aside` asks the chat's model a question that the chat does not keep.)
   routines: ["routines.get", "routines.runs", "routines.runDetail", "routines.review", "routines.when", "routines.schedules", "workflows.list", "workflows.export", "workflows.deliveries", "workflows.pipelines", "github.status", "github.installUrl"],
   projects: ["projects.list", "projects.get", "projects.threadStatus", "projects.route", "projects.artifacts", "projects.changes", "projects.diff", "jobs.list", "jobs.setup", "jobs.status", "todos.list", "todos.get", "tasks.list", "tasks.inbox", "tasks.stats", "tasks.filters", "tasks.filterApply", "tasks.get", "tasks.notes", "notes.list", "notes.get", "artifacts.list", "artifacts.read", "artifacts.resolve"],
   wiki: ["wiki.tree", "wiki.find", "wiki.page", "wiki.search", "wiki.history", "wiki.version", "wiki.exportPlan"],

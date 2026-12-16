@@ -1,4 +1,5 @@
 import type { WalletProfile } from "./shared/walletProfile";
+import type { ChatGoal, ChatGoalChange } from "./shared/chatGoal";
 import type { WidgetDraft, WidgetReceipt, WidgetSave } from "./shared/homeWidgets";
 import type { ShopWalletAction, ShopWalletStatus } from "./shared/shopWallet";
 import type {
@@ -602,6 +603,8 @@ export type ChatCardActionResult = {
   card: WorkflowActionCard;
 };
 export type Chat = {
+  canGoal?: boolean;
+  chatGoal?: ChatGoal;
   /** Pending interactive decisions, projected by the host even when the chat is not open. */
   inboxActions?: import("./shared/inboxDecisions").InboxAction[];
   /** A project's own chat ("project-chat-v1"): the person picks the agent, and its model, per message. */
@@ -3007,6 +3010,7 @@ declare global {
       stop(id: string, externalTaskRequestId?: string): Promise<void>;
       /** Stops one helper or background command of the chat's turn, by its id (a helper's id is the id of the step that started it). "stop-helper-v1". */
       stopHelper(chatId: string, id: string): Promise<void>;
+      changeChatGoal(chatId: string, change: ChatGoalChange): Promise<void>;
       /** One subagent or teammate worker in full, or null when it is gone ("child-work-v1"). */
       childWorkDetail?(chatId: string, id: string): Promise<ChildWorkDetail | null>;
       /** On-demand step input/output when loaded lazily from the SQLite store. */

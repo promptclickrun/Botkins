@@ -27,7 +27,7 @@ export function findMainChat(chats, botId, person) {
 // These belong to the conversation the bot is continuing. The address, recipient,
 // model choice, chat flags, schedules and work history remain attached to the chat.
 const forkFields = ["messages", "sessionId", "sessionProvider", "sessionFolder", "sessions", "established", "forkContext", "restartSession",
-  "context", "compacted", "posted", "helpers", "todos", "planApplied", "planModel", "canvasClear"];
+  "context", "compacted", "posted", "helpers", "todos", "chatGoal", "planApplied", "planModel", "canvasClear"];
 
 // Keep a contiguous suffix so paging, search hits and reactions use their original indices.
 export function changeCanvas(chat, action, runs, requests, decisions = []) {
@@ -59,7 +59,7 @@ function clearMainContext(chat) {
   if (chat.messages.length) chat.messages.push({ role: "command", plain: true, time: Date.now(), text: CONTEXT_CLEARED });
   chat.compacted = { text: "", through: chat.messages.length };
   chat.restartSession = true;
-  for (const key of ["forkContext", "context", "posted", "todos", "planApplied", "planModel"]) delete chat[key];
+  for (const key of ["forkContext", "context", "posted", "todos", "chatGoal", "planApplied", "planModel"]) delete chat[key];
   chat.time = Date.now();
 }
 

@@ -192,6 +192,7 @@ type BotRowProps = {
   onWidth: (width: number) => void;
   /** The chat's menu, when there is a chat under the row: a round button with the chat's context ring as its edge. */
   menu?: ReactNode;
+  hasGoal?: boolean;
   /** A bot was carried to place `to` in the row. True when that changes the order. Not given: the bots can't be moved (a role that may not, or no link). */
   onMove?: (id: string, to: number) => boolean;
   /** Every face can move, the first too (unified view: the row is the phone's own order). Otherwise the primary bot stays first. */
@@ -205,11 +206,11 @@ type BotRowProps = {
 };
 
 /** The row of bots, the name of the one on show, and where it is among the others. */
-function BotRow({ bots, chosen, unread, onPick, width, onWidth, menu, onMove, free = false, onList, tucked = false, onOpen }: BotRowProps) {
+function BotRow({ bots, chosen, unread, onPick, width, onWidth, menu, hasGoal, onMove, free = false, onList, tucked = false, onOpen }: BotRowProps) {
   const { colors } = useTheme();
   const { width: windowWidth, height: windowHeight } = useWindowDimensions();
   const faceSize = rowFaceSize(windowWidth, windowHeight);
-  const sideWidth = faceSize < STRIP.face && menu ? STRIP.side + 44 : STRIP.side;
+  const sideWidth = hasGoal || (faceSize < STRIP.face && menu) ? STRIP.side + 44 : STRIP.side;
   const lift = rowLift(rowTop(useSafeAreaInsets().top));
   const index = Math.max(0, bots.findIndex((bot) => bot.id === chosen));
   // The bot in the middle. It runs ahead of `chosen` while a tapped bot slides in or the row is swiped.
@@ -699,7 +700,7 @@ export default function BotHome({ page }: { /** Opened as a page from the list o
     }
     return !!plan;
   };
-  const row = (parts?: { menu: ReactNode; tucked?: boolean; onOpen?: () => void }) => (
+  const row = (parts?: { menu: ReactNode; hasGoal?: boolean; tucked?: boolean; onOpen?: () => void }) => (
     <BotRow
       bots={shown}
       chosen={bot.id}
@@ -708,6 +709,7 @@ export default function BotHome({ page }: { /** Opened as a page from the list o
       width={rowWidth}
       onWidth={setRowWidth}
       menu={parts?.menu}
+      hasGoal={parts?.hasGoal}
       onMove={canArrange && online ? move : undefined}
       free={unified}
       // The drawer (Home, the list of bots, is its first row). Opened from that list as a page, the button goes back.
