@@ -24,19 +24,17 @@ import type { Bot } from "@/link/types";
 import { activityLabel, useBotActivity, useBots, useCan, useCanArrange, useCapability, useChats, useOnline, useReady } from "@/state/hooks";
 import { api, attempt, startBotThread } from "@/state/link";
 import { setPrefs, usePrefs } from "@/state/prefs";
-import { browseHome, fixedStart, useHomeId } from "@/state/homeTarget";
+import { browseHome } from "@/state/homeTarget";
 import { useWorkAccess } from "./useWorkAccess";
 import { useApp } from "@/state/store";
-import { applyCanonicalCarouselOrder, canonicalBotRef, SYNC_SETTINGS_CAP } from "../../../link-host/settings-sync.mjs";
-import { unscopeId } from "@/state/unified";
+import { SYNC_SETTINGS_CAP } from "../../../link-host/settings-sync.mjs";
 import { BackdropLayer, BotAvatar, Dot, EmptyState, Glass, haptic, IconButton, LinkBanner, Loading, openDrawer, radius, space, T, Tap, useEdgePaneRegistration, useShape, useTheme } from "@/ui";
 import Home from "./Home";
-import { carouselOrder, movedOrder, rememberCarousel, homeBots, homeChat, pickHomeBot } from "./homeBot";
+import { movedOrder, rememberCarousel, homeChat } from "./homeBot";
 import { applyPlan, DRAG } from "./drag";
 import { centreFor, driftSpeed, landingSlot, placeOf, ROW_DRAG, rowPlan, slotAfterMove } from "./rowDrag";
 import { edgeRoom, faceScale, faceShown, indexAt, offsetOf, pillWords, rowFaceSize, rowLift, rowTop, STRIP, TUCK } from "./strip";
-import { useHeldOrder } from "./useHeldOrder";
-import { useHomeBotWait } from "@/state/useLaunchTiming";
+import { useCarousel } from "./useCarousel";
 
 const stay = () => {};
 /** How long a tapped bot takes to reach the middle before its chat opens, if the row doesn't say it has stopped. */
@@ -598,39 +596,10 @@ export default function BotHome({ page }: { /** Opened as a page from the list o
   const access = useWorkAccess();
   const online = useOnline();
   const main = useCapability("main-chat-v1");
-  const person = useApp((state) => (state.parts.meta?.you?.kind === "member" ? state.parts.meta.you.memberId : "owner"));
-  const fixed = usePrefs(fixedStart);
-  const saved = useHomeId(fixed, usePrefs(prefs => prefs.homeBot));
-  // A bot moved in the row shows in its new place at once, while the computer is asked for it.
-  const host = useApp(state => state.pairing?.serverId);
-  const unified = useApp(state => state.unified);
+  const { bot, fixed, held, hostCarouselOrder, person, refs, scope, shown, unified, waitHome } = useCarousel(bots, access);
   const canSyncCarousel = useCapability(SYNC_SETTINGS_CAP);
-  const hostCarouselOrder = useApp((state) => state.parts.settings?.carouselOrder);
-  const scope = JSON.stringify([unified ? "unified" : host, person]);
-  const savedOrder = usePrefs(prefs => prefs.carouselOrders?.[scope]);
-  const effectiveOrder = hostCarouselOrder?.length ? hostCarouselOrder : savedOrder;
-  const botRefs = (entry: Bot) => {
-    const rawId = unscopeId(entry.id);
-    const serverId = entry.hostId ?? host;
-    const canonical = canonicalBotRef(serverId, rawId);
-    return canonical && canonical !== rawId ? [canonical, rawId, entry.id] : [rawId, entry.id];
-  };
-  const canonicalOf = (entry: Bot) => botRefs(entry)[0] || entry.id;
-  const ordered = useMemo(() => (effectiveOrder?.length ? applyCanonicalCarouselOrder(bots, effectiveOrder, botRefs, true) : carouselOrder(bots, savedOrder)), [bots, effectiveOrder, savedOrder, host]);
-  const held = useHeldOrder(ordered);
   const canArrange = useCanArrange();
-  // One computer: its primary, then its pinned bots, then the rest, as it keeps them. Unified view
-  // sorts the whole row by synced/saved order, first place included: any bot of any computer can stand anywhere in it.
-  const shown = useMemo(() => {
-    if (!unified) return homeBots(held.shown);
-    const eligible = homeBots(bots, access);
-    return effectiveOrder?.length ? applyCanonicalCarouselOrder(eligible, effectiveOrder, botRefs, false) : carouselOrder(eligible, savedOrder, false);
-  }, [unified, bots, access, effectiveOrder, savedOrder, held.shown, host]);
   const unread = useMemo(() => unreadBotIds(chats), [chats]);
-  // Unified view: the saved bot's computer may sync after a faster one. Wait a moment for it rather
-  // than open the first bot's chat and jump (waitingForHomeBot).
-  const waitHome = useHomeBotWait(shown);
-  const bot = waitHome ? undefined : pickHomeBot(shown, saved);
   const botId = bot?.id;
   const viewer = botId && unified ? access(botId) : undefined;
   const canChat = unified ? !!viewer : canCreate;
@@ -671,8 +640,7 @@ export default function BotHome({ page }: { /** Opened as a page from the list o
 
   const pushCarousel = (orderedBots: Bot[]) => {
     if (!canSyncCarousel || !online || !api.setPreferences) return;
-    const refs = orderedBots.map(canonicalOf);
-    const merged = rememberCarousel(hostCarouselOrder ?? [], refs);
+    const merged = rememberCarousel(hostCarouselOrder ?? [], orderedBots.map(entry => refs(entry)[0] || entry.id));
     if (unified) {
       // Fan out to all online hosts in unified mode so whichever computer desktop connects to has the same carousel order.
       void api.setPreferences({ carouselOrder: merged }).catch(() => {});

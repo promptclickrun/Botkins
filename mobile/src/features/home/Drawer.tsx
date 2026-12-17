@@ -14,7 +14,7 @@ import { computerActions } from "@/state/computers";
 import { useBots, useCan, useChats } from "@/state/hooks";
 import { attempt, startBotThread } from "@/state/link";
 import { usePrefs } from "@/state/prefs";
-import { fixedStart, startBotId, useHomeId } from "@/state/homeTarget";
+import { startBotId } from "@/state/homeTarget";
 import { useProfileHosts } from "@/state/profile";
 import { useApp } from "@/state/store";
 import {
@@ -41,7 +41,8 @@ import { isRoutineChat } from "../../../link-host/routine-chat.mjs";
 import { runComputerChoice } from "./computers";
 import { computerLine, drawerThreads } from "./drawerModel";
 import { useWaitingCount, useWorkAccess } from "./useWorkAccess";
-import { homeBots, pickHomeBot, showsBotList } from "./homeBot";
+import { showsBotList } from "./homeBot";
+import { useCarousel } from "./useCarousel";
 
 /** The drawer's width: most of a phone, never so wide the chat behind can't be tapped to close it. */
 const drawerWidth = (width: number) => Math.min(360, Math.round(width * 0.86));
@@ -59,13 +60,10 @@ export default function Drawer() {
   const chats = useChats();
   const canChatHere = useCan("agents", "chat");
   const canCreate = useCan("chats", "create");
-  const unified = useApp((state) => state.unified);
   const access = useWorkAccess();
-  const fixed = usePrefs(fixedStart);
+  const { bot, fixed, unified } = useCarousel(bots, access);
   const targetId = useApp(state => startBotId(state, fixed));
   const listHome = showsBotList(usePrefs(prefs => prefs.mainChat), !!fixed, targetId, bots, access);
-  const saved = useHomeId(fixed, usePrefs(prefs => prefs.homeBot));
-  const bot = pickHomeBot(homeBots(bots, unified ? access : undefined), saved);
   const canChat = unified ? bot && access(bot.id)?.live : canChatHere && canCreate;
   const waiting = useWaitingCount(usePrefs(state => state.inboxDismissed));
   const threads = useMemo(() => drawerThreads(chats.map((chat) => ({ id: chat.id, title: chat.title, botId: chat.botId, time: chat.time, pinned: chat.pinned, archived: chat.archived, routine: isRoutineChat(chat) }))), [chats]);

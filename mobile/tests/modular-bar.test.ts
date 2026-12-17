@@ -526,6 +526,28 @@ test("the first tab is the row of bots or the list of bots, as the person chose,
   await act(async () => usePrefs.setState({ mainChat: "carousel" }));
 });
 
+function carousel(carried: unknown[] = []) {
+  return phoneModule("../src/features/home/useCarousel", {
+    "@/state/prefs": prefs, "@/state/useLaunchTiming": { useHomeBotWait: () => false },
+    "./useHeldOrder": { useHeldOrder: (list: unknown[]) => ({ shown: list, carry: (id: string, plan: unknown) => void carried.push([id, plan]) }) },
+  });
+}
+
+test("the drawer and Chat fall back to the first accessible bot in synced carousel order", async t => {
+  const { useCarousel } = carousel();
+  const bots = [{ id: "a", hostId: "desk" }, { id: "rh~other~b", hostId: "other" }, { id: "restricted" }];
+  const access = (id: string) => ({ chat: true, view: true, viewChats: true, createChat: id !== "restricted" });
+  function Shortcut() { return el("Shortcut", { id: useCarousel(bots, access).bot.id }); }
+  const before = useApp.getState();
+  usePrefs.setState({ ...START, homeBot: "gone" });
+  useApp.setState({ unified: true, parts: { settings: { carouselOrder: ["restricted", "other::b", "desk::a"] } } } as never);
+  const screen = await mount(el(Shortcut));
+  t.after(async () => { await screen.unmount(); useApp.setState(before); });
+  assert.equal(screen.root.root.findByType("Shortcut").props.id, "rh~other~b");
+  await act(async () => usePrefs.setState({ homeBot: "a" }));
+  assert.equal(screen.root.root.findByType("Shortcut").props.id, "a");
+});
+
 test("the first tab shows the bot's chat under the row of bots, and Home while there is no bot", async (t) => {
   const asked: string[] = [];
   const pages: unknown[] = [];
@@ -541,15 +563,12 @@ test("the first tab shows the bot's chat under the row of bots, and Home while t
     "react-native-reanimated": { ...animated, scrollTo: nativeScroll, useAnimatedScrollHandler: (handler: unknown) => handler },
     "react-native-gesture-handler": gestures,
     "react-native-worklets": { scheduleOnRN: (run: (...args: unknown[]) => void, ...args: unknown[]) => run(...args), scheduleOnUI: (run: (...args: unknown[]) => void, ...args: unknown[]) => run(...args) },
-    // The computer's order as it is: what a move asks of the computer is kept for the test to read.
-    "./useHeldOrder": { useHeldOrder: (list: unknown[]) => ({ shown: list, carry: (id: string, plan: unknown) => void carried.push([id, plan]) }) },
+    "./useCarousel": carousel(carried),
     "expo-router": { router: { push: (to: unknown) => pages.push(to), back: () => opened.push("back") }, useIsFocused: () => true },
     "@/features/all/open": { openOtherMain: (now: string) => opened.push("other than " + now) }, "@/features/chat/ChatScreen": { ChatPane: "ChatPane" },
     "@/features/chat/navigate": { openChat() {} }, "@/state/hooks": hooks, "@/state/prefs": prefs, "@/ui": { ...ui, useEdgePaneRegistration: () => {}, openDrawer: () => opened.push("drawer") },
     "@/state/link": { api: { mainChat: async (id: string) => void asked.push(id), createChat: async () => "x" }, attempt: (call: Promise<unknown>) => call },
     "./Home": { __esModule: true, default: "HomeBoard" },
-    // One computer: the wait for a unified view's saved bot never applies (tests/launch-smooth.test.ts).
-    "@/state/useLaunchTiming": { useHomeBotWait: () => false },
   }).default;
   usePrefs.setState({ ...START });
   const meta = { capabilities: ["main-chat-v1"] };
