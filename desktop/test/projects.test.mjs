@@ -254,6 +254,7 @@ test("artifacts on a project: attach, move to the front, take off, and one that 
   gated.add("wallet-profile-v1");
   gated.add("shop-wallet-v1");
   gated.add("personalities-v1");
+  gated.add("generated-avatars-v1");
   gated.add("home-widgets-v1");
   gated.add("widget-icons-v1");
   gated.add("widget-layouts-v1");
