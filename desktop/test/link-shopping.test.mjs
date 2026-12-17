@@ -366,7 +366,7 @@ test("only the named external principal may trigger the one reviewed order", asy
   assert.equal(f.seen.fills.length, 1);
 });
 
-test("merchant-saved card refusal opens the existing tab and never starts a spend", async t => {
+test("agent recovery: a merchant-saved card suggests a full form without taking over the tab or starting a spend", async t => {
   const f = fixture(t);
   const panel = { id: "screen1", kind: "screen" };
   f.ws.sidepane = { pane: () => ({panels:[]}), add: () => panel, front: () => ({opened:true}) };
@@ -375,8 +375,91 @@ test("merchant-saved card refusal opens the existing tab and never starts a spen
   f.ws.workingTab = { target(browser,tabId){this.source={browser,tabId,page:{live:()=>true}};}, pause: async target => target };
   f.bridge.paymentInspect = async () => ({supported:false,refusalCode:"saved_card_only",tabId:7});
   const result = JSON.parse(await f.tools.payment_request(f.args));
-  assert.equal(result.status,"manual_step"); assert.equal(result.handoff.tabId,7);
+  assert.equal(result.status, 'checkout_recovery');
+  assert.equal(result.tabId, 7);
+  assert.equal(result.reason, 'saved_card_only');
+  assert.match(result.next, /browser_snapshot.*Add (a )?new card/i);
+  assert.equal(result.handle, undefined);
+  assert.equal(result.handoff, undefined);
+  assert.doesNotMatch(result.next, /screen|hand back/i);
   assert.equal(f.seen.created.length,0); assert.equal(f.seen.fills.length,0);
+});
+
+test('agent recovery: a late card form reaches a single normal review with no duplicate approval or spend', async t => {
+  const f = fixture(t);
+  const { open, event } = await withWallet(f);
+  const inspect = f.bridge.paymentInspect;
+  let reads = 0;
+  f.bridge.paymentInspect = async (device, args) => {
+    assert.equal(device, 'native');
+    assert.equal(args.tabId, 7);
+    assert.equal(args.phase, 'review');
+    if (++reads === 1) return { supported: false, refusalCode: 'no_card_fields' };
+    return inspect(device, args);
+  };
+  const buying = f.tools.payment_request(f.args);
+  const deadline = Date.now() + 3000;
+  let settled = false;
+  buying.then(() => { settled = true; }, () => { settled = true; });
+  while (!f.surface() && !settled && Date.now() < deadline) await new Promise(r => setTimeout(r, 15));
+  assert.equal(reads, 2);
+  const view = open();
+  event({ review: view.review, decision: 'deny' });
+  assert.equal(JSON.parse(await buying).ordered, false);
+  assert.equal(f.run.a2uiSurfaces.length, 1);
+  assert.equal(f.seen.credentials + f.seen.fills.length + f.seen.created.length, 0);
+});
+
+test('agent recovery: a protected failure or an existing review cannot start another checkout route', async t => {
+  const f = fixture(t);
+  const { open, event } = await withWallet(f);
+  const inspect = f.bridge.paymentInspect;
+  const blocked = { supported: false, refusalCode: 'no_card_fields', secretTabProtected: true };
+  for (const throws of [false, true]) {
+    let reads = 0;
+    f.bridge.paymentInspect = async () => {
+      reads++;
+      if (throws) throw Object.assign(new Error('private details'), { code: blocked.refusalCode, secretTabProtected: true });
+      return blocked;
+    };
+    await assert.rejects(f.tools.payment_request(f.args), e => e.secretTabProtected && !e.message.includes('private details'));
+    assert.equal(reads, 1);
+  }
+  f.bridge.paymentInspect = inspect;
+  const buying = f.tools.payment_request(f.args);
+  t.after(() => f.payments.cancel(f.chat.id));
+  await new Promise(resolve => setImmediate(resolve));
+  const view = open();
+  f.bridge.paymentInspect = async () => ({ supported:false, refusalCode:'saved_card_only' });
+  await assert.rejects(f.tools.payment_request(f.args), e => e.code === 'saved_card_only');
+  event({ review: view.review, decision: 'deny' });
+  assert.equal(JSON.parse(await buying).ordered, false);
+  assert.equal(f.seen.fills.length, 0);
+});
+
+test('agent recovery: no repeat inspection after cancellation', async t => {
+  const f = fixture(t);
+  await withWallet(f);
+  let reads = 0;
+  f.bridge.paymentInspect = async () => { reads++; return { supported:false, refusalCode:'frame_unavailable' }; };
+  const buying = f.tools.payment_request(f.args);
+  await new Promise(resolve => setImmediate(resolve));
+  f.payments.cancel(f.chat.id);
+  await assert.rejects(buying);
+  assert.equal(reads, 1);
+  assert.equal(f.seen.fills.length, 0);
+});
+
+test('agent recovery: never recheck origin, order or amount failures, or turn an uncertain payment into another order', async t => {
+  const f = fixture(t);
+  await withWallet(f);
+  for (const code of ['origin_changed', 'frame_origin', 'order_mismatch', 'amount_mismatch', 'cross_site_action']) {
+    let reads = 0;
+    f.bridge.paymentInspect = async () => { reads++; return { supported: false, refusalCode: code }; };
+    await assert.rejects(f.tools.payment_request(f.args), err => err.code === code);
+    assert.equal(reads, 1);
+  }
+  assert.equal(f.seen.credentials + f.seen.fills.length + f.seen.created.length, 0);
 });
 
 test("payment_profile uses only the selected contact, tab, origin and current revision", async t => {
@@ -658,24 +741,28 @@ test('#1129 stale or mixed destinations and changed checkout terms refuse before
   assert.equal(engine.payments.locked, false);
 });
 
-test('#1130 payment_request returns a live handoff handle; other tabs and a fresh snapshot survive cancellation', realCheckout, async t => {
-  const { f, tabId, origin, router, tools, buy, counts } = await browserCheckout(t, 'manual');
+test('#1130 agent recovery: a missing card form keeps this checkout and new tabs available without Screen', realCheckout, async t => {
+  const { f, tabId, origin, router, buy, counts } = await browserCheckout(t, 'manual');
   f.ws.sidepane = new SidePane(f.ws);
   f.ws.canControlBrowser = () => true;
   f.ws.policyFor = () => 'always';
   const result = JSON.parse(await buy());
-  assert.equal(result.status, 'manual_step');
-  assert.equal(result.handle, result.handoff.id);
-  assert.match(result.message, /^Select credit or debit card/);
-  const args = { handle: result.handle };
-  assert.equal(JSON.parse(await tools.payment_status(args)).status, 'manual_step');
+  assert.equal(result.status, 'checkout_recovery');
+  assert.equal(result.reason, 'no_card_fields');
+  assert.equal(result.tabId, tabId);
+  assert.match(result.next, /browser_snapshot/);
+  assert.match(result.next, /card form/i);
+  assert.equal(result.submitted, false);
+  assert.equal(result.ordered, false);
+  assert.equal(result.handoff, undefined);
+  assert.equal(f.ws.workingTab.paused, false);
+  assert.ok(!f.chat.pane?.panels?.length);
   const call = (name, options) => router.call(name, { browser: 'native', ...options });
+  assert.equal((await call('browser_snapshot', { tabId })).tabId, tabId);
   const next = await call('browser_open', { url: origin + '/other' });
   assert.notEqual(next.tabId, tabId);
   assert.equal((await call('browser_snapshot', { tabId: next.tabId })).tabId, next.tabId);
-  assert.ok(!(await call('browser_tabs')).tabs.some(t => t.id === tabId));
-  await assert.rejects(call('browser_snapshot', { tabId }), /paused/);
-  assert.equal(JSON.parse(await tools.payment_cancel(args)).status, 'canceled');
+  assert.ok((await call('browser_tabs')).tabs.some(t => t.id === tabId));
   assert.equal((await call('browser_snapshot', { tabId })).tabId, tabId);
   assert.deepEqual(counts, { submissions: 0, edits: 0 });
 });

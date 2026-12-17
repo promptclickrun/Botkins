@@ -1,10 +1,24 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { pageReadiness } from "../desktop/browser/page-readiness.mjs";
+import { BrowserExtensionTools } from '../desktop/browsertools.mjs';
 const page = { browser:"native", tabId:11, title:"Just a moment...", text:"store.example\nPerforming security verification" };
 const opened = { ...page, snapshot:page };
 const ready = { ...page, title:"Store", text:"Search for products", elements:[{role:"searchbox"}] };
 const now = async () => {};
+test('agent recovery: a real human check stops interaction without forcing a pane or controlling a tab', async () => {
+  const chat = { id: 'chat' }, task = {}, run = { id: 'run', status: 'Working' };
+  let screens = 0;
+  const ws = { accessForTurn: () => ({}), active: new Map([[chat.id, task]]), chatPeople: () => ({invited:[]}),
+    policyFor: () => 'always', canControlBrowser: () => true, workingTab: { source: page, run: (_, work) => work(), target() {} },
+    sidepane: { pane: () => ({panels:[]}), add() { screens++; }, front() {} }, save() {} };
+  const tools = new BrowserExtensionTools(ws, () => ({ tools: () => [{ name: 'browser_snapshot', description: 'Inspect this tab.', parameters: {type:'object'} }], call: async () => page }));
+  const result = JSON.parse(await tools.tools({id:'bot'}, chat, run, task)[0].handler({tabId:11}));
+  assert.equal(result.access, 'verification');
+  assert.equal(result.ok, false);
+  assert.equal(screens, 0);
+  assert.doesNotMatch(result.note, /hand ?back|take control/i);
+});
 test("a pending page finishes on its own without repeated navigation", async () => {
   const reads = [page,ready];
   const result = await pageReadiness("browser_open",opened,()=>reads.shift(),undefined,now);

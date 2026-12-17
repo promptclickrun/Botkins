@@ -266,7 +266,7 @@ export class Interactions {
   openFor(task) {
     return [...this.entries.values()].filter((entry) => entry.task === task).map((entry) => entry.view);
   }
-  request(chat, task, view, timeout, { detachAfter, signal, validate, batch, previous } = {}) {
+  request(chat, task, view, timeout, { detachAfter, signal, validate, batch, previous, resumeDevice } = {}) {
     if (task.stopped || task.ended || this.ws.closing || signal?.aborted)
       return Promise.resolve({ action: "cancel" });
     const id = view.group?.groupId ?? view.recheck ?? randomUUID();
@@ -281,7 +281,7 @@ export class Interactions {
         if (this.entries.has(id)) this.respond(id, { action: "cancel" }, false);
       };
       this.entries.set(id, {
-        chat: transcript, task, validate,
+        chat: transcript, task, validate, resumeDevice,
         view: {
           botId: chat.botId,
           ...view,
@@ -345,11 +345,15 @@ export class Interactions {
     this.ws.save();
   }
   /** `person` is who answered ("owner" or a member's id), for an answer that outlived its turn. */
-  respond(id, answer, human = true, person = "owner") {
+  respond(id, answer, human = true, person = "owner", responder) {
     if (human && answer.action === "draftGroup") return this.draftGroup(id, answer, person);
     if (human && answer.action === "submitGroup") return this.submitGroup(id, answer, person);
     const entry = this.entries.get(id);
     if (!entry) throw new Error("This request has already closed.");
+    if (entry.resumeDevice && answer?.action !== 'cancel' && (!human || person !== 'owner' ||
+        (responder?.local !== true && responder?.device !== entry.resumeDevice))) {
+      throw new Error('Confirm private entry on the device you used or on the local computer.');
+    }
     const { view } = entry;
     if (view.recheck) {
       if (human && (this.ws.closing || person !== "owner" || entry.task.stopped || entry.task.ended || answer.action !== "answer" || !view.choices.includes(answer.value)))

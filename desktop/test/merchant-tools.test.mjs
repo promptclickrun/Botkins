@@ -608,6 +608,28 @@ for (const [what, change] of [
   assert.equal(f.rpc.length, 3);
 });
 
+test("agent recovery: merchant continuation keeps a native checkout usable without pausing or opening Screen", async t => {
+  const f = fixture(t);
+  const bridge = f.ws.browser.source();
+  const call = bridge.call;
+  bridge.call = (name, args, ctx) => name === 'browser_list'
+    ? { browsers: [{ id: 'native', kind: 'native', connected: true, visible: false }] } : call(name, args, ctx);
+  let pauses = 0;
+  f.ws.workingTab = { target(browser, tabId) { this.source = { browser, tabId }; }, async pause() { pauses++; } };
+  f.ws.sidepane = { pane: () => ({ panels: [] }), add: () => ({}), front() {} };
+  f.ws.save = () => {};
+  f.ws.canControlBrowser = () => true;
+  await f.prepare();
+  await f.use('quote');
+  const result = await f.use('continue', { browser: 'native' });
+  assert.equal(pauses, 0);
+  assert.equal(result.paused, false);
+  assert.equal(result.tabId, 9);
+  assert.match(result.next, /browser_snapshot/);
+  assert.doesNotMatch(result.next, /take control|hand back|screen/i);
+  await assert.rejects(f.use('continue'), /stopped|reopen/);
+});
+
 test("buyer-required conversion uses cart_id, checks again, and hands off once to the exact device and tab", async (t) => {
   const f = fixture(t);
   await f.prepare();
@@ -628,16 +650,15 @@ test("buyer-required conversion uses cart_id, checks again, and hands off once t
   await assert.rejects(f.use("continue"), /stopped/);
 });
 
-test("checkout needs control before opening and again before pausing a visible tab", async t => {
+test("merchant continuation needs browser permission, not Screen control", async t => {
   const f = fixture(t);
   await f.prepare();
   await f.use("quote");
-  f.ws.workingTab = { target: () => assert.fail("target changed"), pause: () => assert.fail("paused") };
+  let target;
+  f.ws.workingTab = { target: (browser, tabId) => { target = [browser, tabId]; }, pause: () => assert.fail('paused') };
   f.ws.canControlBrowser = () => false;
-  await assert.rejects(f.use("continue"), /Screen control/);
-  assert.deepEqual(f.browserCalls, []);
-  f.ws.canControlBrowser = () => !f.browserCalls.some(c => c.name === "browser_tabs");
-  await assert.rejects(f.use("continue"), /Screen control/);
+  assert.equal((await f.use('continue')).paused, false);
+  assert.deepEqual(target, ['device', 9]);
   assert.equal(f.browserCalls.at(-1).name, "browser_tabs");
 });
 

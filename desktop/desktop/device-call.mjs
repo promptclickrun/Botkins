@@ -55,6 +55,7 @@ const FOR_A_PERSON = {
  * wherever it came from: an agent is not a person, so it never runs a script command.
  */
 export function asPerson(name, args) {
+  if (name === 'respond') return [args[0], args[1], 'owner', { local: true }];
   if (name === "send") {
     const options = args[2] && typeof args[2] === "object" ? args[2] : {};
     // A message marked as an outside agent's (link/methods.mjs agentFrom, or the command line's own
@@ -79,7 +80,7 @@ export function deviceCall({ workspace, handlers, folders }) {
     }
     // A paired device is a person (the owner, or a member whose role the computer checked before this call).
     // A gadget's send is a person's words too, but spoken and transcribed: it never runs a script command.
-    const checked = context.gadget ? await deviceArgs(folders, name, args) : asPerson(name, await deviceArgs(folders, name, args));
+    const checked = context.gadget || name === 'respond' ? await deviceArgs(folders, name, args) : asPerson(name, await deviceArgs(folders, name, args));
     const principal = context.principal;
     if (name === "artifacts.saveMarkdown" && (principal?.kind !== "owner" || context.gadget || context.browser)) {
       throw new Error("Only the owner can save Markdown from a phone or computer.");
@@ -123,7 +124,9 @@ export function deviceCall({ workspace, handlers, folders }) {
       : member && name === "compact"
         ? [checked[0], { author: member }]
         : name === "respond"
-          ? [checked[0], checked[1], member?.memberId ?? "owner"]
+          ? [checked[0], checked[1], member?.memberId ?? 'owner', {
+              device: principal?.kind === 'owner' && !context.gadget && !context.browser ? context.resumeDevice : undefined,
+            }]
           : checked;
     if (name === "recordVoiceLine") return handlers[name](checked[0], checked[1], checked[2], checked[3], member, checked[4]);
     // A script command is the owner's to remove, turn off or replace, whatever a member's role lets them do to a skill (desktop/script-commands.mjs).

@@ -15,7 +15,7 @@ function open(t) {
     createChat: (...args) => ws.createChat(...args),
     send: (...args) => ws.send(...args),
     recordVoiceLine: (...args) => ws.recordVoiceLine(...args),
-    respond: (id, answer) => ws.interactions.respond(id, answer),
+    respond: (...args) => ws.interactions.respond(args[0], args[1], true, args[2], args[3]),
   };
   return { ws, call: deviceCall({ workspace: ws, handlers, folders: {} }) };
 }
@@ -28,6 +28,26 @@ function ask(ws, chatId, question) {
   const request = ws.snapshot().requests.find((item) => item.chatId === chatId);
   return { request, waiting };
 }
+
+test('chat resume: only the device in control or the local owner can confirm private entry is finished', async t => {
+  const {ws, call} = open(t);
+  const chat = ws.chat(ws.createChat('pip'));
+  const choices = ['Resume browser', 'Keep paused'];
+  const pending = ws.interactions.request(chat, {}, { kind:'question', title:'Finished private entry?', choices,
+    freeform:false, ownerOnly:true }, undefined, {resumeDevice:'one'});
+  const [view] = ws.snapshot().requests;
+  assert.ok(!Object.hasOwn(view, 'resumeDevice'));
+  const answer = {action:'answer', value:choices[0]};
+  const owner = {kind:'owner'};
+  for (const context of [{principal:owner}, {principal:owner, resumeDevice:'two'}, {principal:owner, resumeDevice:'one', gadget:true},
+    {principal:avery, resumeDevice:'one'}]) {
+    await assert.rejects(call('respond', [view.id, answer, 'owner', 'one'], context));
+  }
+  assert.equal(ws.snapshot().requests.length, 1);
+  await call('respond', [view.id, answer], {principal:owner, resumeDevice:'one'});
+  assert.equal((await pending).value, choices[0]);
+  await assert.rejects(call('respond', [view.id, answer], {principal:owner, resumeDevice:'one'}), /closed/);
+});
 
 test("paired reactions carry the write ID without changing the caller on old or new clients", async () => {
   const call = deviceCall({ workspace: { state: {} }, folders: {}, handlers: { reactToMessage: (...args) => args } });

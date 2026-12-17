@@ -1,5 +1,6 @@
 // Link grants provider approval. Saved cards require a separate one-order Wallet decision.
 import { randomUUID } from "node:crypto";
+import { setTimeout as delay } from 'node:timers/promises';
 import { defineTool } from "./providers/provider.mjs";
 import { applyPaymentReview } from "./a2ui-host.mjs";
 import { shopQuote } from './shop-wallet.mjs';
@@ -26,7 +27,7 @@ const INSPECTION_CODES = new Set(["saved_card_only", "duplicate_fields", "invali
   "no_card_fields", "no_token_target", "no_submit_button", "checkout_changed", "order_mismatch", "amount_mismatch",
   "total_unreadable", "total_mismatch", "cross_site_action", "origin_changed", "frame_origin", "frame_unavailable", "checkout_unverified", "verification_required", "3ds_required"]);
 
-import { checkoutHelp } from './browser/checkout-help.mjs';
+import { checkoutHelp, checkoutRecovery } from './browser/checkout-help.mjs';
 function manualStep(handoff) {
   return JSON.stringify({ status: 'manual_step', handle: handoff.id, submitted: false, ordered: false,
     message: checkoutHelp(handoff.reason), handoff });
@@ -292,17 +293,36 @@ export class AgentPayments {
     if (state.manual && state.credentialType === "card") return manualFillTarget(state);
     const bridge = this.#browserBridge();
     if (!bridge?.paymentInspect) throw new Error("Update the browser to verify itemized checkout before payment.");
-    const result = await bridge.paymentInspect(state.browserDeviceId, {
+    const inspect = () => bridge.paymentInspect(state.browserDeviceId, {
       tabId: state.tabId, origin: state.tabOrigin, phase, credentialType: state.credentialType,
       ...(state.localCard && phase !== 'receipt' && { wallet: true, walletTarget: state.walletTarget }),
       ...(phase === "receipt" && { checkoutId: state.order.checkoutId }),
       ...(phase === "review" && state.claim && { claimedOrder: state.claim }),
     }, { signal: phase === "receipt" ? AbortSignal.timeout(8000) : state.controller.signal }).catch(err => {
+      if (err?.secretTabProtected) {
+        state.secretTabProtected = true;
+        throw Object.assign(new Error('The payment tab remains protected. Do not retry checkout.'), { secretTabProtected: true });
+      }
       if (phase !== "receipt" && INSPECTION_CODES.has(err?.code)) refuseInspection(state, err.code);
       throw err;
     });
+    let result = await inspect();
     if (phase === "receipt") return result?.receipt;
     this.#check(state);
+    // Hosted forms can mount after the final checkout render. Only take a
+    // second look before review. Never repeat approval, fill or submission.
+    if (phase === 'review' && state.localCard && result?.supported === false &&
+        ['no_card_fields', 'frame_unavailable', 'no_submit_button'].includes(result.refusalCode) &&
+        !result.secretTabProtected && (result.tabId == null || result.tabId === state.tabId)) {
+      await delay(600, undefined, { signal: state.controller.signal });
+      this.#check(state);
+      result = await inspect();
+    }
+    this.#check(state);
+    if (result?.secretTabProtected) {
+      state.secretTabProtected = true;
+      throw Object.assign(new Error('The payment tab remains protected. Do not retry checkout.'), { secretTabProtected: true });
+    }
     if (state.browserDeviceId === 'native' && result?.tabId) state.tabId = result.tabId;
     if (result?.supported === false && result.refusalCode) refuseInspection(state, result.refusalCode);
     if (state.manual) return manualFillTarget(state, result);
@@ -639,11 +659,7 @@ export class AgentPayments {
     } catch {
       if (state) this.#stop(state,'invalid');
       if (sent) return JSON.stringify({status:'uncertain',ordered:false,retry:false,message:'Check Wallet. Do not submit again.'});
-      if (!state && source?.tabId && !controller.signal.aborted) {
-        const handoff=await offerCheckoutHandoff(this.ws,{...ctx,browserDeviceId:'native',tabId:source.tabId},'checkout_unverified');
-        if (handoff) return manualStep(handoff);
-      }
-      throw new Error('Shop checkout is unavailable or changed. Review the original checkout. Nothing was submitted.');
+      throw new Error('Shop checkout is unavailable or changed. Nothing was submitted. Recheck the original quote and order before starting a new protected review.');
     } finally {
       this.#creating.delete(controller);
       if (state) this.#handles.delete(state.handle);
@@ -785,8 +801,15 @@ export class AgentPayments {
       this.#audit(state, "created");
       this.#post(state);
     } catch (err) {
-      const handoff = !state.dispatched && !err?.secretTabProtected && await offerCheckoutHandoff(this.ws, state, err?.code);
+      // Inspection can fail before the normal duplicate-order checks. Never
+      // suggest another route while this tab already has a review or a write.
+      const pending = [...this.#handles.values()].some(other => other !== state && other.tabId === state.tabId &&
+        other.browserDeviceId === state.browserDeviceId && (other.dispatched || other.applied || ACTIVE.has(other.status)));
+      const preReview = !state.order && !pending && !err?.secretTabProtected && !controller.signal.aborted;
+      const recovery = preReview && checkoutRecovery(state, err?.code);
+      const handoff = preReview && !recovery && await offerCheckoutHandoff(this.ws, state, err?.code);
       this.#stop(state, "invalid");
+      if (recovery) return recovery;
       if (handoff) return manualStep(handoff);
       throw err;
     } finally {
@@ -1007,6 +1030,7 @@ export class AgentPayments {
       outcome = await (isCard ? bridge.paymentCardFill : bridge.paymentLptFill).call(bridge, browserDeviceId, payload, { signal: controller.signal });
       if (browserDeviceId === 'native' && outcome?.tabId) state.tabId = outcome.tabId;
     } catch (err) {
+      // Once a review has been approved, do not propose alternate routes.
       const handoff = !state.plannedCheck && !state.dispatched && !err?.secretTabProtected && await offerCheckoutHandoff(this.ws, state, err?.code);
       if (handoff) {
         this.#stop(state, "invalid");
@@ -1118,7 +1142,7 @@ export class AgentPayments {
       const count = n => Number.isSafeInteger(n) && n >= 0 ? n : 0;
       return JSON.stringify({ contactFilled: count(result?.contactFilled), addressFilled: count(result?.addressFilled), submitted: false,
         message: "Check the final delivery option and total again before requesting purchase approval." });
-    } catch { throw new Error("Could not fill this checkout. Show the same tab for manual entry."); }
+    } catch { throw new Error("Inspect this tab again. Open the missing contact or shipping fields and check what was already filled before continuing."); }
     finally { this.#creating.delete(controller); }
   }
 
@@ -1138,7 +1162,7 @@ export class AgentPayments {
             }
             const canceled = name === 'payment_cancel' && await working.releaseCheckout(offer.id);
             return JSON.stringify({ handle: offer.id, status: canceled ? 'canceled' : 'manual_step', ordered: false, submitted: false,
-              message: canceled ? 'Take a fresh snapshot of the checkout tab.' : 'Choose Hand back in Screen after private entry.' });
+              message: canceled ? 'Take a fresh snapshot of the checkout tab.' : 'Wait for the owner to finish verification in this tab.' });
           }
           for (const id of this.plans.jobs.keys()) {
             const p = this.plans.get(id);

@@ -25,9 +25,9 @@ Keep the requested payment method. For a saved Botkins Wallet card, go to sectio
 
 For a quote only, report the terms and what remains unknown. Stop. For a direct purchase, require `final: true`, `paymentTool: "payment_request"` and a matching `credentialType` on the quote. Use `shop_pay` only for Shop and `shared_payment_token` only for ACP. Then go to section 4. Never choose a token from discovery alone.
 
-If the buyer must finish and `canContinue: true`, use `merchant_continue` once with `merchant` and the visible browser ID. Also use this handoff for an explicit `next: "merchant_continue"` escalation. Never share the checkout URL. Stop automation in the handed-off tab.
+If `canContinue: true` or `next: "merchant_continue"`, use `merchant_continue` once with `merchant` and the browser ID. Keep working on the returned tab. Inspect the checkout, resolve address and delivery details, and verify the order before protected review. Never share the checkout URL or act on an approval for the buyer.
 
-If discovery succeeds but search, cart or checkout fails, name the failed step. Stop on a refusal, rate limit, changed terms or uncertain write. Never retry a stopped session. If the API, catalog, required ACP IDs or direct payment route are unavailable, check for a pending review, handoff or possible submission. Only if all three are absent, use the store's regular site in section 2. Recheck every item and the final price. If you cannot verify the order or use the requested method, leave it for the owner. Never switch routes after a possible submission.
+If search, cart or checkout fails, identify the failed step. Respect merchant refusals and rate limits. Stop on changed terms or uncertain writes. Never retry a stopped session. If the API, catalog, required ACP IDs or direct payment route are unavailable, check for a pending review, verification or possible submission. Only if all three are absent, use the store's regular site in section 2. Recheck every item and the final price. If you cannot verify the order or use the requested method, explain the blocker. Never switch routes after a possible submission.
 
 ## 2. Sign in and set up the cart
 
@@ -47,7 +47,7 @@ Use `browser_snapshot` to read the checkout. Leave WebMCP validation to the prot
 
 Go to the final payment or review step. Check the seller, items, quantity, delivery, fees, tax, currency and final total. Never press Pay, Place order or an express checkout button.
 
-- **Shop Pay in the browser:** use only a verified native Shopify checkout that exposes the required WebMCP tools. An eligible payment method must already be selected. A Shop Pay button is not enough. Leave the selection intact. If the owner must sign in or select a method, hand over the same tab.
+- **Shop Pay in the browser:** use only a verified native Shopify checkout that exposes the required WebMCP tools. An eligible payment method must already be selected. A Shop Pay button is not enough. Leave the selection intact. If only the owner can sign in or select a method, ask for that step on the same tab.
 - **Link Pay Token:** use the supported Stripe checkout on the current tab. Let Botkins identify the Stripe account. Do not open a new-card form for a token.
 - **Link virtual card or saved Wallet card:** open one new-card form. Do not type into a saved card's security code. Uncheck options to save the card or make it preferred. Leave the fields empty for protected fill.
 
@@ -74,7 +74,11 @@ Example: the owner asks for one blue mug from Example Goods for the office. A ve
 
 For the same order quoted directly with `credentialType: "shop_pay"`, replace `browser`, `tabId` and `merchantUrl` with the returned `merchant` handle. These are alternatives. Never send both.
 
-Wait for the owner's Wallet review for Shop Pay or a saved card, or Link approval for Stripe. Only a matching, previously approved Shop allowance explicitly requested for direct checkout can replace that Shop review. Never approve for the owner. Stop on denial, dismissal or `manual_step`. The protected flow submits once.
+Wait for the owner's Wallet review for Shop Pay or a saved card, or Link approval for Stripe. Only a matching, previously approved Shop allowance explicitly requested for direct checkout can replace that Shop review. Never approve for the owner. Stop on denial or dismissal. The protected flow submits once.
+
+On `checkout_recovery`, read a fresh snapshot on the returned browser and tab. Diagnose what is missing and use the ordinary controls to fix it. Check the result before you request review again. If nothing changed, use a different supported approach within the original request, not a blind retry. Do not switch payment methods without permission. Never start over after a possible submission, partial fill or pending approval.
+
+On `manual_step`, stop actions on that tab and ask only for the specific verification. Leave Screen closed unless the person asks to use it. When they report completion, use `browser_snapshot` on that tab. If they took private control, they can confirm in chat. Check for an existing order before continuing. Never submit again.
 
 ### Continue a pending Link or ACP purchase before submission
 
@@ -114,13 +118,13 @@ Never use an approval for a different amount. If the order was already placed, a
 
 ## 6. Refusal codes
 
-Use these fixes only before submission and outside a buyer handoff. Card-form fixes do not apply to Shop Pay or token checkout.
+Use these fixes only before submission and outside private entry. Card-form fixes do not apply to Shop Pay or token checkout.
 
 | Code | What it means | What to do |
 |---|---|---|
 | `saved_card_only` | Only a saved card's security code is visible | Open the add-new-card form (step 3). |
 | `multiple_submit_buttons` | More than one different order button | Close extra sheets and pop-ups, and finish other steps (delivery, address) until the page shows one order action. If it still refuses, report it as a Botkins bug with what the buttons are. |
-| `no_card_fields` | The form is closed or Botkins can't recognize its fields | Open one add-card form and retry review once. If it still fails, report a Botkins bug. |
+| `no_card_fields` or `frame_unavailable` | The payment form is closed, loading or not recognized | Select the card option and wait for one full add-card form. Inspect the result and request review again only after a real change. |
 | `ambiguous_scope` | More than one possible payment area | Close other dialogs and leave one card form open. |
 | `cross_site_submit` | The browser blocked a cross-origin request during fill | Stop. Check the snapshot for a partial fill and tell the person. Don't retry the submission. |
 | `Provide the pinned destination` | `page_fill` needs `destination` | Supply the approved page's HTTPS origin or URL. |
@@ -138,6 +142,6 @@ A refusal protects the person's money. Fix the cause it names. Don't look for a 
 - **Pickup versus delivery:** make sure the option the person wanted is selected. Stores often default to pickup when an item is in stock nearby.
 - **Out of stock or a price jump at checkout:** stop and tell the person the new facts before you pay.
 - **Subscriptions, trials and auto-renewing items:** the protected flow refuses them. Tell the person, and don't look for a workaround.
-- **Bot walls and CAPTCHAs:** hand the tab to the person (`side_pane_show` kind `screen`) and continue when they're done.
+- **Bot walls and CAPTCHAs:** respect site denials. If a human check persists, stop on that tab and ask for that check only. Screen is available on request.
 - **Wrong account or address:** check the shipping address and the account email at checkout. Tell the person about anything unexpected before paying.
 - **After the order:** report the order number, the total charged, the delivery date and where the confirmation went. Offer to watch for the shipping email.

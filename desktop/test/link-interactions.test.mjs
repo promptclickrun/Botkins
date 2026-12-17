@@ -87,6 +87,41 @@ test("a removed phone loses a live group before Send and receives no subsequent 
   assert.equal(deliveries.length, 1);
 });
 
+test('chat resume travels through the original paired device without exposing its identity', {timeout:15000}, async t => {
+  const dir = tempDir(t);
+  let link;
+  const workspace = new Workspace(join(dir,'workspace'), fakeClient().client, () => link?.changed());
+  const chat = workspace.chat(workspace.createChat('pip'));
+  link = new LinkHost({ dir:join(dir,'link'), port:0, relay:false, backend: {
+    info: () => ({app:'botkins'}), snapshot: () => workspace.snapshot(), subscribe: () => () => {},
+    call: deviceCall({workspace, folders:{}, handlers:{
+      respond: (id, answer, person, responder) => workspace.interactions.respond(id, answer, true, person, responder),
+    }}),
+  }});
+  const clients = [];
+  t.after(async () => { for (const {client} of clients) client.stop(); await link.stop(); workspace.close(); });
+  await link.setEnabled(true);
+  for (const platform of ['ios','android']) {
+    const device = await pair(fetch, {hosts:['127.0.0.1:' + link.port], code:link.startPairing().code}, {name:platform, platform});
+    const parts = {};
+    const client = new LinkClient(device, { fetch, onState() {}, onParts: delta => Object.assign(parts, delta) });
+    clients.push({client, parts, id:device.deviceId});
+    client.start();
+    client.watch([chat.id]);
+  }
+  await t.waitFor(() => assert.ok(clients.every(c => c.parts['chat:' + chat.id])));
+  const [one,two] = clients;
+  const pending = workspace.interactions.request(chat, {run:{id:'turn'}}, {kind:'question', title:'Finished?', ownerOnly:true,
+    choices:['Resume browser','Keep paused'], freeform:false}, undefined, {resumeDevice:one.id});
+  await t.waitFor(() => assert.ok(clients.every(c => c.parts.live?.requests.length === 1)));
+  const [request] = one.parts.live.requests;
+  assert.ok(!JSON.stringify(request).includes(one.id));
+  const answer = {action:'answer', value:'Resume browser'};
+  await assert.rejects(two.client.call('respond', request.id, answer), /device you used/i);
+  await one.client.call('respond', request.id, answer);
+  assert.equal((await pending).value, 'Resume browser');
+});
+
 test("two paired owners share a choice draft and only one Send releases the group", { timeout: 15000 }, async t => {
   const dir = tempDir(t);
   let link;

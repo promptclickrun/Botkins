@@ -79,7 +79,9 @@ export class ScreenTab {
     });
     try {
       if (action === "take") this.privateTo = deviceId;
-      const result = await this.source.request(action, viewer.id, recovery ? { recovery: true, confirmed: action === "back" } : options);
+      // Bind private entry to the verified viewer, not a caller-supplied id.
+      const input = action === 'take' ? { ...options, controllerDevice: deviceId } : options;
+      const result = await this.source.request(action, viewer.id, recovery ? { recovery: true, confirmed: action === "back" } : input);
       allowed();
       if (this.viewer !== viewer) throw new Failure("Screen viewing stopped.");
       if (action === "back") this.privateTo = null;
