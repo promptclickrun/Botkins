@@ -78,8 +78,12 @@ async function editor(t: TestContext, template?: string, replies: Array<() => un
 }
 
 test("native dismissal goes back from a detail, then asks before losing a draft", async t => {
-  const { press, open, dismiss, prompts, opened, name } = await editor(t);
-  await open();
+  const { tree, press, dismiss, prompts, opened, name } = await editor(t);
+  await press({ title: "Start from" });
+  const titles = () => tree.findAllByType("Row").map(row => row.props.title);
+  const starters = titles().filter(title => !["Start from scratch", "Templates", "Import"].includes(title));
+  await press({ title: "Templates" });
+  assert.ok(starters.length && starters.every(starter => titles().includes(starter)));
   await press({ title: "Trip Planner" });
   await press({ label: "Suggested names" });
   await press({ title: "Juniper" });
