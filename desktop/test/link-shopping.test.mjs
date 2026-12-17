@@ -385,6 +385,35 @@ test("agent recovery: a merchant-saved card suggests a full form without taking 
   assert.equal(f.seen.created.length,0); assert.equal(f.seen.fills.length,0);
 });
 
+test('late review: native Link token checkout recovers a missing target without changing the method', async t => {
+  const f = fixture(t);
+  f.bridge.paymentInspect = async () => ({supported:false,refusalCode:'no_token_target'});
+  const response = JSON.parse(await f.tools.payment_request({ ...f.args,credentialType:'link_pay_token' }));
+  assert.equal(response.status,'checkout_recovery');
+  assert.equal(response.reason,'no_token_target');
+  assert.match(response.next,/Link/);
+  assert.equal(response.tabId,7);
+  assert.equal(f.seen.created.length,0);
+});
+
+test('late review: Wallet rechecks only the cleaned replacement tab before approval', async t => {
+  const f = fixture(t);
+  await withWallet(f);
+  const reads = [];
+  f.bridge.paymentInspect = async (device, args) => {
+    assert.equal(device,'native');
+    assert.equal(args.origin,'https://shop.example');
+    reads.push(args.tabId);
+    return reads.length === 1 ? {supported:false,refusalCode:'no_card_fields',tabId:9}
+      : {supported:false,refusalCode:'saved_card_only'};
+  };
+  const response = JSON.parse(await f.tools.payment_request(f.args));
+  assert.deepEqual(reads,[7,9]);
+  assert.equal(response.tabId,9);
+  assert.equal(response.reason,'saved_card_only');
+  assert.equal(f.seen.fills.length+f.seen.credentials+f.seen.created.length,0);
+});
+
 test('agent recovery: a late card form reaches a single normal review with no duplicate approval or spend', async t => {
   const f = fixture(t);
   const { open, event } = await withWallet(f);

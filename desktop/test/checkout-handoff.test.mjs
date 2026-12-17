@@ -408,6 +408,79 @@ test('chat resume: the original chat can request a fresh snapshot without reopen
   assert.equal(f.chat.pane, undefined);
 });
 
+test('late review: chat resume ends a live Screen viewer and removes the previous device reservation', async t => {
+  const {workingTab, bot, chat} = makeFixture();
+  const screen = new Screen({ workingTab, mode: () => 'control', dirs: [] });
+  t.after(() => screen.dispose());
+  const first = {deviceId:'first'}, next = {deviceId:'second'};
+  workingTab.target('native', 7, undefined, { botId:bot.id, chatId:chat.id });
+  const {id} = await screen.tab.call(first,'show');
+  await screen.tab.call(first,'take',{id});
+  await workingTab.resumeForSnapshot({bot, chat, input:{tabId:7}, allowed:() => true, confirm:async () => true});
+  assert.equal(workingTab.viewer, null);
+  assert.equal(screen.tab.viewer, null);
+  assert.ok(!screen.tab.privateTo);
+  assert.equal(screen.viewing.has(first.deviceId), false);
+  await assert.rejects(screen.tab.call(first,'frame',{id}), /closed/);
+  await workingTab.pause({browser:'native', tabId:7});
+  assert.equal((await screen.tab.call(next,'show')).tabId, 7);
+});
+
+test('late review: watching follows the active turn and clears ownership when a non-owner route touches the tab', async t => {
+  const {ws, engine, workingTab, bot, chat, run, task} = makeFixture();
+  const router = new BrowserRouter({nativeEngine:engine,nativeEnabled:true});
+  guardWorkingTools(ws,workingTab,router);
+  const snapshot = new BrowserExtensionTools(ws, () => router).tools(bot,chat,run,task).find(x => x.name === 'browser_snapshot');
+  const screen = new Screen({ workingTab, mode: () => 'control', dirs: [] });
+  t.after(() => screen.dispose());
+  workingTab.target('native',7,undefined,{botId:'old',chatId:'old'});
+  const {id} = await screen.tab.call(screen.tab.local,'show');
+  await snapshot.handler({browser:'native',tabId:7});
+  assert.equal(workingTab.source.owner?.chatId,chat.id);
+  await engine.call('browser_snapshot',{tabId:7});
+  assert.equal(workingTab.source.owner,undefined);
+  await snapshot.handler({browser:'native',tabId:7});
+  await screen.tab.call(screen.tab.local,'take',{id});
+  await screen.tab.call(screen.tab.local,'stop',{id});
+  assert.ok(!screen.tab.viewer && screen.tab.privateTo);
+  await workingTab.resumeForSnapshot({bot,chat,input:{tabId:7},allowed:() => true,confirm:async () => true});
+  assert.equal(workingTab.paused,false);
+  assert.ok(!screen.tab.privateTo);
+});
+
+test('late review: failure to take an unclaimed checkout never converts it to private control', async t => {
+  const {ws, state, workingTab} = makeFixture();
+  const screen = new Screen({workingTab,mode:() => 'control',dirs:[]});
+  t.after(() => screen.dispose());
+  const handoff = await offerCheckoutHandoff(ws,state,'verification_required');
+  const {id} = await screen.tab.call(screen.tab.local,'show');
+  workingTab.source.page.acquire = async () => { throw new Error('not acquired'); };
+  await assert.rejects(screen.tab.call(screen.tab.local,'take',{id}));
+  assert.ok(!workingTab.checkout.controlled && !workingTab.privateControl);
+  assert.ok(!screen.tab.privateTo);
+  assert.equal(await workingTab.releaseCheckout(handoff.id),true);
+  assert.equal(workingTab.paused,false);
+});
+
+test('disconnection during takeover does not admit another viewer until the original request settles', async t => {
+  const {ws,state,workingTab} = makeFixture();
+  const screen = new Screen({workingTab,mode:() => 'control',dirs:[]});
+  t.after(() => screen.dispose());
+  const offer = await offerCheckoutHandoff(ws,state,'verification_required');
+  const first = {deviceId:'first'}, next = {deviceId:'next'};
+  const {id} = await screen.tab.call(first,'show');
+  const started = Promise.withResolvers(), finish = Promise.withResolvers();
+  workingTab.source.page.acquire = () => { started.resolve(); return finish.promise; };
+  const pending = screen.tab.call(first,'take',{id});
+  await started.promise;
+  await screen.tab.call(first,'stop',{id});
+  await assert.rejects(screen.tab.call(next,'show'), /other device/);
+  finish.resolve();
+  await assert.rejects(pending, /closed|stopped/);
+  assert.equal(await workingTab.releaseCheckout(offer.id),true);
+  assert.equal((await screen.tab.call(next,'show')).tabId,7);
+});
+
 test('chat resume: a new takeover invalidates an earlier answer and a different fork cannot request one', async () => {
   const f = makeFixture();
   const { workingTab, bot, chat } = f;
@@ -432,8 +505,8 @@ test('chat resume: a new takeover invalidates an earlier answer and a different 
   const { tabId, browser, delta } = await start(async () => true);
   assert.deepEqual({tabId,browser,delta}, {tabId:7,browser:'native',delta:false});
   assert.equal(workingTab.paused, false);
-  assert.equal(workingTab.viewer.lease, null);
-  await assert.rejects(workingTab.request('input', 'second', { events: [] }), /control/i);
+  assert.equal(workingTab.viewer, null);
+  await assert.rejects(workingTab.request('input', 'second', { events: [] }), /stopped|closed/i);
 });
 
 test("#1130 a failed verification reservation does not leave an orphan pause", async () => {

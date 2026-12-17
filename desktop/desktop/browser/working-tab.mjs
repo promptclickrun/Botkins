@@ -112,7 +112,9 @@ export class WorkingTab {
     if (!browser || !Number.isSafeInteger(tabId) || tabId < 0) { this.source = null; return; }
     const native = browser === "native";
     if (this.source?.browser === browser && this.source.tabId === tabId && (!native || this.source.page.live())) {
-      if (owner && !this.viewer) this.source.owner = owner;
+      // Watching is not control. The latest successful route owns the next
+      // resume question; a route without a private chat clears that binding.
+      this.source.owner = owner;
       return;
     }
     const transport = !native && this.pairedTransport?.(browser, tabId);
@@ -232,6 +234,10 @@ export class WorkingTab {
       this.resuming = true;
       try {
         await this.finishControl(source, viewer, () => { if (!current()) throw changed(); }, true);
+        // Chat has no Screen `back` response to tear down the host-side
+        // viewer. Invalidate both the active viewer and the original device
+        // reservation, including when the latter disconnected earlier.
+        this.onChatResume?.(privateControl.token, viewer?.token);
       } finally { this.resuming = false; }
       return { ...input, browser: source.browser, tabId: source.tabId, delta: false };
     } finally { if (this.prompting === privateControl) this.prompting = null; }
@@ -266,7 +272,7 @@ export class WorkingTab {
     this.checkout = null;
     this.privateControl = null;
     if (viewer) viewer.lease = null;
-    if (viewer?.recovery || closed) this.viewer = null;
+    if (recovery || closed) this.viewer = null;
     return closed;
   }
 
@@ -336,14 +342,14 @@ export class WorkingTab {
     if (action === "take" && !viewer.lease) {
       viewer.transition = true;
       try {
-        this.privateControl = { device: options.controllerDevice };
-        if (this.checkout) this.checkout.controlled = true;
         await this.pause();
         await this.inputTail;
         check();
         page?.check();
         await page?.acquire?.();
         check();
+        this.privateControl = { device: options.controllerDevice, token };
+        if (this.checkout) this.checkout.controlled = true;
         viewer.lease = randomUUID();
       } finally { viewer.transition = false; }
     } else if (action === "back") {

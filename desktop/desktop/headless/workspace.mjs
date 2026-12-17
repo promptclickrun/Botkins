@@ -13,13 +13,25 @@ export function workspaceActions(backend, inject) {
   const video = new VideoStreams();
   let tabTimer;
   let tabOwner;
+  let tabResumed;
   const forgetTab = () => {
     clearTimeout(tabTimer);
     const prior = tabOwner;
     tabOwner = null;
     if (prior) void backend.workingTab.request("stop", prior).catch(() => {});
   };
-  if (backend.workingTab) backend.workingTab.onPause = () => video.closeAll();
+  if (backend.workingTab) {
+    backend.workingTab.onPause = () => video.closeAll();
+    // Drop the matching transport slot without issuing a second stop. The
+    // workspace already revoked the lease. A later viewer has a different id.
+    backend.workingTab.onChatResume = (controller, active) => {
+      if (active && tabOwner === active) {
+        clearTimeout(tabTimer);
+        tabOwner = null;
+      }
+      tabResumed = { controller, active };
+    };
+  }
   function requireDisplay() {
     if (backend.workingTab?.paused) throw new Error("Screen sharing is paused for private browser entry.");
   }
@@ -37,6 +49,7 @@ export function workspaceActions(backend, inject) {
       return {
         superKey: true,
         ...(backend.workingTab && { tabPaused: backend.workingTab.paused === true }),
+        ...(tabResumed && { tabResumed }),
         ...(backend.screen.pointer && { pointer: true }),
         ...(backend.screen.openVideo && { video: true }),
         ...(typeof backend.onGeofence === "function" && { geofence: true }),
