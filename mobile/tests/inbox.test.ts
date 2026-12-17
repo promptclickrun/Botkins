@@ -92,6 +92,9 @@ test("a clear survives rehydration and a primary switch, but not a different vie
   const { readPrefs } = phoneModule("../src/state/prefs", { "@/state/keep": {} });
   assert.deepEqual(readPrefs({ inboxCleared: [held, 12, "invalid", held] }).inboxCleared, [held]);
   assert.deepEqual(readPrefs({}).inboxCleared, []);
+  const day = new Date().setHours(0, 0, 0, 0);
+  assert.deepEqual(readPrefs({ inboxDismissed: { day, refs: [held, "invalid", 3, held] } }).inboxDismissed, { day, refs: [held] });
+  assert.equal(readPrefs({ inboxDismissed: { day, refs: {} } }).inboxDismissed, undefined);
 });
 
 test("progress counts only completed steps of a current plan and never invents a total", () => {

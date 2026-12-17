@@ -10,7 +10,7 @@ import { memberCanAccessTask } from "../../../link-host/task-roles.mjs";
 import { isSilent } from "../../../link-host/silent-reply.mjs";
 import { inboxDay, inboxTaskResult } from "../../../../desktop/src/shared/inboxUpdates";
 import { decisionItems, isOptionalCard } from "../../../../desktop/src/shared/inboxDecisions";
-import { type AccessFor, chatBotId, waitingChatIds } from "./briefActivity";
+import { type AccessFor, chatBotId, decisionFingerprint, waitingChatIds } from "./briefActivity";
 import { carouselOrder } from "./homeBot";
 
 export function inboxChatChoices(bots: Bot[], access: AccessFor) {
@@ -55,7 +55,7 @@ export function inboxRoster(bots: Bot[], chats: ChatSummary[], access: AccessFor
 }
 
 export type InboxUpdate = {
-  key: string; kind: "task" | "chat" | "feed" | "card"; id: string; time: number; at?: number;
+  key: string; kind: "task" | "chat" | "feed" | "card"; id: string; time: number; at?: number; decision?: string;
   title: string; detail: string; botId?: string | null; hostName?: string;
 };
 type UpdateParts = Partial<Pick<PhoneParts, "chats" | "tasks" | "board">> & {
@@ -83,14 +83,16 @@ export function inboxUpdates({ chats, tasks, live, board, day }: UpdateParts, ac
   const occupied = runningChatIds(live);
   for (const id of waitingChatIds(live?.requests, access, today)) occupied.add(id);
   for (const item of decisionItems({ chats }, access, today.start)) {
-    if (!("action" in item) || !isOptionalCard(item.action)) continue;
+    if (!("action" in item)) continue;
     const { chat, action, summary } = item;
+    // A still-open decision must not reappear as an unread chat when hidden.
+    occupied.add(chat.id);
+    if (!isOptionalCard(action)) continue;
     const viewer = access(chat.id);
     if (!viewer) continue;
     const time = action.revision ?? action.time;
     const key = eventKey(chat.hostId ?? primary, viewer.personId, `card:${action.key}`, chat.id, time);
-    rows.push({ key, kind: "card", id: chat.id, at: action.at, title: chat.title, detail: summary, time, botId: chat.botId, hostName: chat.hostName });
-    occupied.add(chat.id);
+    rows.push({ key, kind: "card", decision: decisionFingerprint(item), id: chat.id, at: action.at, title: chat.title, detail: summary, time, botId: chat.botId, hostName: chat.hostName });
   }
   for (const task of tasks ?? []) {
     const thread = task.threadChatId && scopeId(parseScopedId(task.id)?.hostId ?? "", task.threadChatId);

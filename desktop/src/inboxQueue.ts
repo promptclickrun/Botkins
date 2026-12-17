@@ -1,4 +1,4 @@
-import { availability, decisionAccess, decisionItems, isOptionalCard, type InboxAction } from "./shared/inboxDecisions.ts";
+import { availability, decisionAccess, decisionItems, decisionRef, isOptionalCard, type InboxAction } from "./shared/inboxDecisions.ts";
 import { inboxDay, inboxTaskResult } from "./shared/inboxUpdates.ts";
 import { memberTeam, teamCan } from "./teamAccess.ts";
 import { isUnreadChat } from "./unread.ts";
@@ -70,12 +70,12 @@ export function inboxDecisions(state: State, now = Date.now(), rights = access(s
   return rows;
 }
 
-export function inboxNeeds(state: State, now = Date.now()) {
-  return [...inboxDecisions(state, now).values()].filter(row => row.group === "needs");
+export function inboxNeeds(state: State, now = Date.now(), dismissed?: ReadonlySet<string>) {
+  return [...inboxDecisions(state, now).values()].filter(row => row.group === "needs" && (!dismissed?.size || !dismissed.has(decisionRef(row))));
 }
 
-export function inboxCount(state: State, now = Date.now()) {
-  return inboxNeeds(state, now).length;
+export function inboxCount(state: State, now = Date.now(), dismissed?: ReadonlySet<string>) {
+  return inboxNeeds(state, now, dismissed).length;
 }
 
 export function inboxRows(state: State, now = Date.now()): InboxRow[] {

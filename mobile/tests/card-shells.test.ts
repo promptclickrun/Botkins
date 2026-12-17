@@ -1195,6 +1195,20 @@ test("InboxUpdates.NeedsYou embeds production RequestPanel, preserves drafts acr
   assert.equal(shell.calls.respond.length, 0);
   assert.equal(row("Questions")?.props.value, "4");
 
+  // Hiding an embedded permission must never answer it, write a receipt, or wake its chat.
+  await act(async () => row("Approvals")!.props.onPress());
+  assert.ok(allText(tree).includes("Approve build"));
+  await act(async () => button(/^Dismiss from Inbox$/).props.onPress());
+  const prompt = shell.calls.alerts.at(-1) as [string, string, { text: string; onPress?: () => void }[]];
+  assert.match(prompt[1], /stay open/);
+  await act(async () => prompt[2].find(item => item.text === "Dismiss item")!.onPress!());
+  assert.equal(row("Approvals")?.props.value, "1");
+  assert.equal(shell.calls.respond.length, 0);
+  assert.equal(shell.calls.a2uiPatch.length, 0);
+  assert.equal(openedThreads.length, 0);
+  await act(async () => button(/^Undo$/).props.onPress());
+  assert.equal(row("Approvals")?.props.value, "2");
+
   // Reopen Questions pass -> q1 mounts real RequestPanel inside DecisionModal.
   await act(async () => row("Questions")!.props.onPress());
   assert.ok(allText(tree).includes("First alpha question"));

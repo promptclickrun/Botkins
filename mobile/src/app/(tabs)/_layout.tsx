@@ -97,7 +97,7 @@ export default function TabsLayout() {
     };
   }, []);
   const unread = useApp(selectUnread);
-  const waiting = useWaitingCount();
+  const waiting = useWaitingCount(usePrefs(state => state.inboxDismissed));
   const available = usePlaces();
   const savedBar = usePrefs((prefs) => prefs.bar);
   const bar = savedBar.filter((id) => available.includes(id));

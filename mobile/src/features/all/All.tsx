@@ -219,7 +219,7 @@ function useLines() {
   const projects = usePart("projects");
   const routines = useRoutines();
   const unread = useMemo(() => chats.filter(isChatsPageUnread).length, [chats]);
-  const waiting = useWaitingCount();
+  const waiting = useWaitingCount(usePrefs(state => state.inboxDismissed));
   const activeTasks = useMemo(() => taskCounts(tasks ?? []).active, [tasks]);
   return placeLines({
     bots: bots.filter((bot) => !bot.hidden).length,

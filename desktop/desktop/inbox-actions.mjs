@@ -15,7 +15,10 @@ function surfaceActions(surface, at, time, rows, superseded, historical) {
     if (superseded && personal) continue;
     const key = keyOf(kind, surface.surfaceId, surface.createdAt, scopePath ? [id, scopePath] : id);
     rows.push({ key, kind, time: surface.createdAt ?? time, at,
-      ...(historical && personal && { optional: true, revision: surface.promptAt ?? surface.createdAt ?? time }),
+      ...(historical && personal && { optional: true }),
+      // A new bot prompt can reuse a pending approval. Local answers and draft edits
+      // change updatedAt, not promptAt, and must not revive dismissed siblings.
+      ...((historical && personal || surface.promptAt != null) && { revision: surface.promptAt ?? surface.createdAt ?? time }),
       ...(shared && { members: surface.workflow?.onAction ? "workflow" : "chat" }) });
   }
 }

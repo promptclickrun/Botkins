@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { mock, test } from "node:test";
-import { inboxRows, inboxCount } from "../src/inboxQueue.ts";
+import { inboxRows, inboxCount, inboxNeeds } from "../src/inboxQueue.ts";
+import { decisionRef } from "../src/shared/inboxDecisions.ts";
 import { withInboxActions } from "../desktop/inbox-actions.mjs";
 
 const now = new Date(2026, 2, 8, 16).getTime();
@@ -58,6 +59,44 @@ test("one row per decision, not per chat or copy of the waiting run", () => {
 const person = { kind: "person", id: "m_me" };
 const member = (agents, today) => ({ me: { memberId: person.id, role: { perms: { agents, today } } } });
 
+test("dismiss by decision round, not chat, position or task association; leave pending work untouched", () => {
+  const permission = { ...question, id: "grant", kind: "permission" };
+  const approval = { key: "vote", kind: "approval", at: 1, time: now, revision: now };
+  const workflow = { id: "wf", workflowId: "flow", status: "waiting_approval", pendingApproval: { nodeId: "step", requestedAt: now } };
+  const snapshot = { ...state, requests: [permission, question], tasks: [{ ...review, chatId: chat.id }],
+    chats: [{ ...chat, inboxActions: [approval] }], workflowRuns: [workflow] };
+  const before = structuredClone(snapshot);
+  const rows = inboxRows(snapshot, now);
+  assert.equal(rows.length, 5);
+  const hidden = new Set(rows.filter(row => row.request !== question).map(decisionRef));
+  assert.deepEqual(inboxNeeds(snapshot, now, hidden).map(row => row.request.id), [question.id]);
+  assert.equal(inboxCount(snapshot, now, hidden), 1);
+  assert.equal(inboxCount(snapshot, now), 5);
+  assert.deepEqual(snapshot, before);
+  assert.equal(inboxCount({ ...snapshot, chats: [{ ...chat, inboxActions: [{ ...approval, at: 6 }] }] }, now, hidden), 1);
+  assert.equal(inboxCount({ ...snapshot, requests: [{ ...permission, time: now + 1 }, question],
+    tasks: [{ ...review, runId: "new" }], chats: [{ ...chat, inboxActions: [{ ...approval, revision: now + 1 }] }],
+    workflowRuns: [{ ...workflow, pendingApproval: { nodeId: "step", requestedAt: now + 1 } }] }, now, hidden), 5);
+});
+
+test("dismissals follow a viewer and computer into Unified, not other viewers or computers", () => {
+  const snapshot = { ...state, tasks: [], remote: { using: { id: "away", state: "online" } } };
+  const hidden = new Set(inboxNeeds(snapshot, now).map(decisionRef));
+  assert.equal(inboxCount({ ...snapshot, team: member(["chat", "view"], []) }, now, hidden), 1);
+  assert.equal(inboxCount({ ...snapshot, remote: { using: { id: "different", state: "online" } } }, now, hidden), 1);
+  const remote = { unified: true, localServerId: "this", unifiedHosts: [snapshot.remote.using] };
+  const requests = [question, { ...question, id: "rh~away~one", hostId: "away" }];
+  assert.deepEqual(inboxNeeds({ ...snapshot, requests, remote }, now, hidden).map(row => row.request.id), [question.id]);
+});
+
+test("a new question in a request group comes back, a draft edit does not", () => {
+  const group = { groupId: "g", revision: 1, items: [{ id: "first" }] };
+  const grouped = (patch = {}) => ({ ...state, tasks: [], requests: [{ ...question, group: { ...group, ...patch } }] });
+  const hidden = new Set(inboxNeeds(grouped(), now).map(decisionRef));
+  assert.equal(inboxCount(grouped({ revision: 2, draft: { selected: 1 } }), now, hidden), 0);
+  assert.equal(inboxCount(grouped({ items: [...group.items, { id: "next" }] }), now, hidden), 1);
+});
+
 test("only opt-in personal cards leave the decision count, never live requests or legacy cards", () => {
   const card = { key: "draft", kind: "question", time: now, optional: true, revision: 2 };
   const legacy = { key: "legacy", kind: "form", time: now - 2, members: "chat" };
@@ -98,6 +137,21 @@ test("only this person's pending gates, reviews, blocked and active assigned tas
   const snapshot = { ...state, team: member(["view"], ["view"]), tasks, runs: [] };
   assert.deepEqual(inboxRows(snapshot, now).map(r => r.task.id).sort(), ["blocked", "ready", "spec", "working"]);
   assert.equal(inboxCount(snapshot), 4);
+});
+
+test("a bot review stays off the owner's list, but mixed reviews and explicit person gates remain actionable", () => {
+  const bot = { kind: "bot", id: "creator" };
+  const owner = { kind: "person", id: "owner" };
+  const handled = { ...review, createdBy: bot.id, review: "creator", reviewerBotId: bot.id, reviewers: [bot] };
+  const tasks = [handled, { ...handled, id: "both", reviewers: [owner, bot] },
+    { ...handled, id: "approval", gate: { kind: "person_approval", waitingOn: [owner], since: now } },
+    { ...handled, id: "bot-gate", reviewers: [owner, bot], gate: { kind: "reviewers_all", waitingOn: [bot], since: now } }];
+  const snapshot = { ...state, tasks, requests: [] };
+  const rows = inboxNeeds(snapshot, now);
+  assert.deepEqual(rows.map(item => item.task.id), ["approval", "both"]);
+  const hidden = new Set(rows.map(decisionRef));
+  assert.equal(inboxCount(snapshot, now, hidden), 0);
+  assert.equal(inboxCount({ ...snapshot, tasks: [{ ...handled, id: "approval", gate: { kind: "person_approval", waitingOn: [owner], since: now + 1 } }] }, now, hidden), 1);
 });
 
 test("a detached question doesn't hide a new turn; finish time sets the local day and order", () => {

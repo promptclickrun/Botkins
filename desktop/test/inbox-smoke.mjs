@@ -13,6 +13,8 @@ const { output } = await build({
   plugins: [...config.plugins, { name: "inbox-smoke", resolveId: id => id === entry ? entry : null, load: id => id !== entry ? null : `
     import { createRoot } from "react-dom/client";
     import Inbox, { inboxCount } from "./Inbox";
+    import { useInboxDismissals } from "./useInboxDismissals";
+    import { useInboxDay } from "./useInboxDay";
     import { applyAppearance } from "./appearance";
     import "glisse/styles.css";
     import "./style.css";
@@ -23,14 +25,19 @@ const { output } = await build({
     import "./redo.css";
     import "./desk/desktop.css";
     let root = createRoot(document.querySelector("main"));
+    function Badge({ state }) {
+      const day = useInboxDay();
+      const { dismissed } = useInboxDismissals(state, day);
+      return <output hidden data-count>{inboxCount(state, day, dismissed)}</output>;
+    }
     window.remount = () => { root.unmount(); root = createRoot(document.querySelector("main")); };
     window.draw = state => {
       window.current = state;
       window.count = inboxCount(state);
-      root.render(<Inbox state={state} sheetOpen={state.sheetOpen} openTask={t => window.events.push(t.id)} openChat={(id, at) => window.events.push(at == null ? id : [id, at])}
+      root.render(<><Badge state={state} /><Inbox state={state} sheetOpen={state.sheetOpen} openTask={t => window.events.push(t.id)} openChat={(id, at) => window.events.push(at == null ? id : [id, at])}
         openMain={b => window.events.push(b.id)} newChat={() => window.events.push("chat")} newGroup={() => window.events.push("group")}
         newTodo={() => window.events.push("todo")}
-        openProject={id => window.events.push(id)} fail={e => { throw e }} back={() => {}} openActivity={() => {}} />);
+        openProject={id => window.events.push(id)} fail={e => { throw e }} back={() => {}} openActivity={() => {}} /></>);
     };
     window.appearance = theme => applyAppearance({ theme, colorTheme: "ink", contrast: 0, textSize: "default", font: "system", bubble: "theme" });
     window.appearance("light");` }],
@@ -117,7 +124,7 @@ try {
   await page.keyboard.press("Enter");
   assert.deepEqual(await page.evaluate(() => window.events.splice(0)), ["todo"]);
   assert.equal(await page.evaluate(() => window.count), 3);
-  await button("Review 3").click();
+  await button("Respond").click();
   await expect(page.getByText("1 of 3", { exact: true })).toBeVisible();
   await expect(page.getByRole("dialog").getByText(chat.title, { exact: true })).toBeVisible();
   const material = await page.getByRole("dialog").evaluate(el => {
@@ -161,7 +168,8 @@ try {
   await button("Send back").click();
   await expect(page.getByText("3 of 3", { exact: true })).toBeVisible();
   await draw({ requests: [next, { ...permission, id: "b" }], tasks: [tickets] });
-  await expect(button("Review 2")).toBeVisible();
+  await expect(button("Respond")).toBeVisible();
+  await expect(page.locator("[data-count]")).toHaveText("2");
   await category(/Approvals/).click();
   await shot("approval");
   await button("Approve").click();
@@ -204,14 +212,14 @@ try {
   await expect(page.getByText("The tickets are ready.")).toBeVisible();
   await expect(page.getByText("Another turn")).toHaveCount(0);
   await draw({ requests: [], tasks: [{ ...review, review: "auto", gate: { kind: "person_approval", reason: "setup", waitingOn: [{ kind: "person", id: "owner" }] } }], runs: [] });
-  await button("Review 1").click();
+  await button("Respond").click();
   await expect(button("Approve")).toHaveCount(0);
-  await button("Review task").click();
+  await button("Respond").click();
   assert.equal(await page.evaluate(() => window.events.at(-1)), review.id);
   const form = { ...base, id: "form", kind: "form", title: "Pick a stop", schema: { properties: { stop: { type: "string" } } } };
   const nextForm = { ...form, id: "next-form", title: "Station" };
   await draw({ requests: [form, nextForm], tasks: [], runs: [] });
-  await button("Review 2").click();
+  await button("Respond").click();
   await input.fill("A");
   await draw({ requests: [nextForm], tasks: [], runs: [] });
   await expect(input).toHaveValue("");
@@ -220,7 +228,7 @@ try {
   assert.deepEqual(await page.evaluate(() => window.events.at(-1)), ["next-form", { action: "accept", content: { stop: "B" } }]);
   // No values are entered in protected inputs. Only the standard request panel can submit them.
   await draw({ requests: [{ ...base, id: "private", kind: "secure", title: "Private field", fields: [{ kind: "password", key: "value", label: "Private" }] }], tasks: [], runs: [] });
-  await button("Review 1").click();
+  await button("Respond").click();
   const secure = page.getByRole("region", { name: "Secure input request" });
   await expect(secure.locator('input[type="password"]')).toBeVisible();
   await expect(button("Allow this use")).toBeVisible();
@@ -276,7 +284,8 @@ try {
   await expect(away).toBeVisible();
   await draw({ ...clear, requests: Array.from({ length: 27 }, (_, i) => ({ ...permission, id: String(i) })) });
   await expect(category(/Approvals/)).toContainText("27");
-  await expect(button("Review 27")).toBeVisible();
+  await expect(button("Respond")).toBeVisible();
+  await expect(page.locator("[data-count]")).toHaveText("27");
   await expect(page.locator(".request-panel")).toHaveCount(0);
   assert.equal(await page.evaluate(() => window.count), 27);
   await expect(optional).toHaveCount(0);
@@ -288,7 +297,8 @@ try {
   const mixed = { ...clear, profile: { profile: { profileId: "mixed" } }, requests: state.requests };
   const withCards = (...inboxActions) => ({ ...mixed, chats: [{ ...chat, inboxActions: [legacy, ...inboxActions] }, state.chats[1]] });
   await draw(withCards(card, other));
-  await expect(button("Review 3")).toBeVisible();
+  await expect(button("Respond")).toBeVisible();
+  await expect(page.locator("[data-count]")).toHaveText("3");
   await expect(button("Clear all 3")).toBeVisible();
   const suggestions = optional.getByRole("button", { name: /Chat cards/ });
   await expect(suggestions).toContainText("2");
@@ -329,13 +339,15 @@ try {
   await expect(suggestions).toContainText("3");
   await button("Clear all 4").click();
   await draw({ ...withCards(card, other), team: { me: { memberId: "viewer", role: { perms: { agents: ["view", "chat"], chats: ["view"], today: ["view"] } } } } });
-  await expect(button("Review 1")).toBeVisible();
+  await expect(button("Respond")).toBeVisible();
+  await expect(page.locator("[data-count]")).toHaveText("1");
   await expect(button("Undo")).toHaveCount(0);
   await expect(input).toHaveCount(0);
   await expect(away).toBeVisible();
   await expect(suggestions).toHaveCount(0);
   await draw(withCards(card, other));
-  await expect(button("Review 3")).toBeVisible();
+  await expect(button("Respond")).toBeVisible();
+  await expect(page.locator("[data-count]")).toHaveText("3");
   await expect(optional).toHaveCount(0);
   assert.deepEqual(await page.evaluate(() => window.events), []);
 
@@ -345,10 +357,81 @@ try {
   await button("Clear all 2001").click();
   await expect(optional).toHaveCount(0);
   await page.evaluate(() => { window.remount(); window.draw(window.current); });
-  await expect(button("Review 3")).toBeVisible();
+  await expect(button("Respond")).toBeVisible();
+  await expect(page.locator("[data-count]")).toHaveText("3");
   await expect(optional).toHaveCount(0);
+  // One permission and one of two sibling cards. No response, no request dismissal, no chat jump.
+  const badge = page.locator("[data-count]");
+  const vote = { key: "vote", kind: "approval", time: now, revision: now };
+  const queue = { ...withCards(vote), profile: { profile: { profileId: "selection" } }, workflowRuns: [approval] };
+  await draw(queue);
+  await expect(badge).toHaveText("5");
+  await category(/Chat cards/).click();
+  await button("Dismiss from Inbox").click();
+  await button("Cancel").click();
+  await expect(badge).toHaveText("5");
+  await button("Dismiss from Inbox").click();
+  await button("Dismiss item").click();
+  await expect(category(/Chat cards/)).toHaveCount(0);
+  await expect(badge).toHaveText("4");
+  await button("Undo").click();
+  await expect(badge).toHaveText("5");
+  await button("Select").click();
+  const pick = name => page.getByRole("checkbox", { name });
+  await pick(/Read schedule/).check();
+  await pick(/Review a decision/).check();
+  await shot("selection");
+  await button("Dismiss 2").click();
+  await expect(category(/Approvals/)).toContainText("1");
+  await expect(badge).toHaveText("3");
+  await page.evaluate(() => { window.remount(); window.draw(window.current); });
+  await expect(badge).toHaveText("3");
+  await expect(button("Undo")).toHaveCount(0);
+  await button("Select").click();
+  await button("Select all").click();
+  await button("Deselect all").click();
+  await expect(button("Dismiss 0")).toBeDisabled();
+  await button("Select all").click();
+  const arrived = { ...queue, requests: [next, ...queue.requests] };
+  await draw(arrived);
+  await expect(badge).toHaveText("4");
+  await button("Dismiss 3").click();
+  await expect(badge).toHaveText("1");
+  await expect(category(/Questions/)).toContainText("1");
+  await draw(queue);
+  await expect(badge).toHaveText("0");
+  await expect(needs).toHaveCount(0);
+  await expect(away).toBeVisible();
+  await draw({ ...queue, profile: mixed.profile });
+  await expect(badge).toHaveText("5");
+  await draw(queue);
+  await expect(badge).toHaveText("0");
+  await button("Restore dismissed (5)").click();
+  await expect(badge).toHaveText("5");
+  await category(/Questions/).click();
+  await input.fill("Unsent answer");
+  await button("Dismiss from Inbox").click();
+  await page.keyboard.press("Escape");
+  await expect(input).toHaveValue("Unsent answer");
+  await button("Close review").click();
+  const only = { ...queue, chats: [{ ...chat, inboxActions: [vote] }], requests: [], workflowRuns: [] };
+  await draw(only);
+  await button("Select").click();
+  await button("Select all").click();
+  await draw({ ...only, chats: [{ ...chat, inboxActions: [{ ...vote, revision: now + 1 }] }] });
+  await expect(page.locator("dialog:modal")).toHaveCount(0);
+  await expect(badge).toHaveText("1");
+  const privateRow = { ...base, id: "secure-1", kind: "secure", title: "Private label" };
+  await draw({ ...only, requests: [privateRow] });
+  await button("Select").click();
+  await expect(pick(/Secure input/)).toHaveCount(1);
+  await expect(page.getByText("Private label")).toHaveCount(0);
+  await button("Cancel").click();
+  const prefs = await page.evaluate(() => Object.keys(localStorage).filter(k => k.includes("inbox.dismissed.")).map(k => localStorage[k]));
+  assert.doesNotMatch(JSON.stringify(prefs), /Unsent answer|Read schedule|Private label|Which train/);
+  assert.deepEqual(await page.evaluate(() => window.events), []);
   assert.deepEqual(errors, []);
-  console.log("Inbox: grouped review, answers, approvals, history, routes, keyboard, optional clear/undo, scope and narrow layout passed");
+  console.log("Inbox: grouped review, approvals, history, routes, keyboard, dismiss/restore, optional clear/undo, scope and narrow layout passed");
 } finally {
   await browser.close();
 }

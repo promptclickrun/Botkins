@@ -15,8 +15,9 @@ import { FrostSheet } from "./FrostSheet";
 import { canOpenActivity, inboxAvailability, inboxRows, type InboxRow } from "./inboxQueue";
 import { decisionText } from "./pluginStarts";
 import { isSecretField, looksSecret } from "./CredentialPicker";
-import { reviewGroup, reviewGroups, reviewStep } from "./shared/inboxDecisions";
+import { decisionRef, reviewGroup, reviewGroups, reviewStep } from "./shared/inboxDecisions";
 import { useInboxDay } from "./useInboxDay";
+import { useInboxDismissals } from "./useInboxDismissals";
 import { gateActions } from "./shared/taskPipelines";
 import { Review, canReview } from "./TaskReview";
 import { safeStreamingText } from "./transcriptViewport";
@@ -176,6 +177,48 @@ type ReviewPass = { keys: string[]; skipped: string[]; group?: ReviewGroup };
 const optionalTitles = { optional: "Chat cards", finished: "While you were away" };
 type OptionalGroup = keyof typeof optionalTitles;
 
+function DismissSheet({ needs, single, close, dismiss, open }: {
+  needs: InboxRow[]; single?: string; close: () => void; dismiss: (refs: string[]) => void; open: boolean;
+}) {
+  // Never expand a selection on refresh or keep a copy of a request that lost access.
+  const [initial] = useState(() => single ? [single] : needs.map(decisionRef));
+  const [selected, setSelected] = useState(() => new Set(single ? [single] : []));
+  const current = new Map(needs.map(item => [decisionRef(item), item]));
+  const rows = initial.flatMap(ref => {
+    const item = current.get(ref);
+    return item ? [{ ref, item }] : [];
+  });
+  const picked = rows.filter(row => selected.has(row.ref)).map(row => row.ref);
+  const all = picked.length === rows.length;
+  useLayoutEffect(() => { if (!rows.length) close(); }, [rows.length, close]);
+  const title = single ? "Dismiss from Inbox?" : "Select items to dismiss";
+  return <FrostSheet title={title} open={open} close={close}>
+    <div className="inbox-title"><h2>{title}</h2></div>
+    <p className="inbox-explain">This only hides {single ? "this item" : "selected items"} on this device. Requests stay open.</p>
+    {!single && <button type="button" className="inbox-link" onClick={() => setSelected(new Set(all ? [] : rows.map(row => row.ref)))}>
+      {all ? "Deselect all" : "Select all"}
+    </button>}
+    <div className="inbox-picks">
+      {rows.map(({ item, ref }) => <label key={ref} className="inbox-pick">
+        {!single && <input type="checkbox" checked={selected.has(ref)} onChange={e => {
+          const next = new Set(selected);
+          if (e.target.checked) next.add(ref); else next.delete(ref);
+          setSelected(next);
+        }} />}
+        <span className="inbox-item-text"><strong>{titleOf(item)}</strong>
+          <small>{[nameOf(item), item.chat?.hostName || item.task?.hostName || item.request?.hostName, statusOf(item), item.time && clock.format(item.time)].filter(Boolean).join(" · ")}</small>
+        </span>
+      </label>)}
+    </div>
+    <div className="inbox-actions">
+      <button type="button" className="btn soft" onClick={close}>Cancel</button>
+      <button type="button" className="btn primary" disabled={!picked.length} onClick={() => dismiss(picked)}>
+        {single ? "Dismiss item" : `Dismiss ${picked.length}`}
+      </button>
+    </div>
+  </FrostSheet>;
+}
+
 function Category({ title, count, hint, open }: { title: string; count: number; hint?: string; open: () => void }) {
   if (!count) return null;
   return <button type="button" className="group-row inbox-category" data-category={title} onClick={open} aria-keyshortcuts="J K ArrowUp ArrowDown ArrowRight Enter">
@@ -195,34 +238,49 @@ function Daybreak({ state, openChat, openTask, openProject, fail, back, openActi
   const [detail, setDetail] = useState<OptionalGroup>();
   const [reading, setReading] = useState("");
   const [cleared, saveCleared] = useInboxList(state, "cleared");
-  const [undo, setUndo] = useState<string[]>([]);
+  const [select, setSelect] = useState<{ single?: string }>();
+  const [undo, setUndo] = useState<{ refs: string[]; decisions?: boolean }>();
   useEffect(() => {
-    if (!undo.length) return;
-    const timer = window.setTimeout(() => setUndo([]), 6000);
+    if (!undo) return;
+    const timer = window.setTimeout(() => setUndo(undefined), 10000);
     return () => window.clearTimeout(timer);
   }, [undo]);
   const day = useInboxDay();
+  const { dismissed, setDismissed } = useInboxDismissals(state, day);
   const root = useRef<HTMLDivElement>(null);
   const decisions = useRef<HTMLElement>(null);
   const reviewEntry = useRef<HTMLDivElement>(null);
   const optional = useRef<HTMLElement>(null);
   const reader = useRef<HTMLElement>(null);
-  const { needs, cards, updates, working } = useMemo(() => {
+  const { needs, cards, updates, working, restorable } = useMemo(() => {
     const all = inboxRows(state, day);
     const hidden = new Set(cleared);
-    const needs = all.filter(item => item.group === "needs");
-    const cards = all.filter(item => item.group === "optional" && !hidden.has(updateRef(state, item)));
+    const restorable: string[] = [];
+    const visible = all.filter(item => {
+      if (!dismissed.size || item.group !== "needs" && item.group !== "optional") return true;
+      const ref = decisionRef(item);
+      if (!dismissed.has(ref)) return true;
+      restorable.push(ref);
+      return false;
+    });
+    const needs = visible.filter(item => item.group === "needs");
+    const cards = visible.filter(item => item.group === "optional" && !hidden.has(updateRef(state, item)));
     const updates = all.filter(item => item.group === "finished" && !hidden.has(updateRef(state, item)));
     const working = all.filter(item => item.group === "working");
-    return { needs, cards, updates, working };
-  }, [state.requests, state.tasks, state.workflowRuns, state.runs, state.chats, state.projects, state.bots, state.remote, state.team, state.inboxMembers, day, cleared]);
+    return { needs, cards, updates, working, restorable };
+  }, [state.requests, state.tasks, state.workflowRuns, state.runs, state.chats, state.projects, state.bots, state.remote, state.team, state.inboxMembers, day, cleared, dismissed]);
   const availability = inboxAvailability(state);
+  const undoable = useMemo(() => {
+    if (!undo?.decisions) return undo?.refs ?? [];
+    const active = new Set(restorable);
+    return undo.refs.filter(ref => active.has(ref));
+  }, [undo, restorable]);
   const recent = useMemo(() => resumeChats(state), [state.chats, state.bots, state.remote, state.team]);
   const activeBots = new Set(working.map(row => row.bot?.id ?? row.chat?.botId).filter(Boolean)).size;
   const summary = [
     needs.length ? needs.length === 1 ? "1 decision needs you." : needs.length + " decisions need you." : "",
     activeBots ? activeBots === 1 ? "1 bot is working." : activeBots + " bots are working." : "",
-  ].filter(Boolean).join(" ") || (availability === "live" ? "You’re all caught up." : "");
+  ].filter(Boolean).join(" ") || (availability === "live" && !restorable.length ? "You’re all caught up." : "");
   const step = review && reviewStep(review.keys, needs, review.skipped);
   const items = detail === "optional" ? cards : detail === "finished" ? updates : [];
   const eligible = detail ? items : [...cards, ...updates];
@@ -274,7 +332,7 @@ function Daybreak({ state, openChat, openTask, openProject, fail, back, openActi
     });
   }
   const shortcut = useEffectEvent((e: KeyboardEvent) => {
-    if (sheetOpen || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.isComposing) return;
+    if (sheetOpen || select || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.isComposing) return;
     const target = e.target;
     if (!(target instanceof HTMLElement) || target.isContentEditable || target.closest("input,textarea,select,[role=textbox]")) return;
     const inReview = reviewEntry.current?.closest("dialog")?.contains(target);
@@ -313,12 +371,24 @@ function Daybreak({ state, openChat, openTask, openProject, fail, back, openActi
   function dismiss(items: InboxRow[]) {
     const refs = items.map(item => updateRef(state, item));
     saveCleared([...cleared, ...refs]);
-    setUndo(refs);
+    setUndo({ refs });
+  }
+  function dismissDecisions(refs: string[]) {
+    setSelect(undefined);
+    if (review) done();
+    setDismissed(refs, true);
+    setUndo({ refs, decisions: true });
+  }
+  function restoreDecisions(refs: string[]) {
+    setDismissed(refs, false);
+    if (undo?.decisions) setUndo(undefined);
   }
   function restore() {
-    const refs = new Set(undo);
+    if (!undo) return;
+    if (undo.decisions) return restoreDecisions(undoable);
+    const refs = new Set(undo.refs);
     saveCleared(cleared.filter(ref => !refs.has(ref)));
-    setUndo([]);
+    setUndo(undefined);
   }
   function result(item: InboxRow) {
     const { chat, task, project, request, run, workflow } = item;
@@ -334,7 +404,10 @@ function Daybreak({ state, openChat, openTask, openProject, fail, back, openActi
         {project && <button type="button" className="inbox-link" onClick={() => openProject(project.id)}><ArrowUpRight size={16} />Open project</button>}
         {task && (request || (!run && task.status === "review" && !task.gate)) &&
           <button type="button" className="inbox-link" onClick={() => openTask(task)}><ClipboardList size={16} />Open task</button>}
-        {item.group === "needs" ? <button type="button" className="inbox-skip btn soft" onClick={skip}>Skip for now</button> :
+        {item.group === "needs" ? <>
+          <button type="button" className="inbox-link" aria-haspopup="dialog" onClick={() => setSelect({ single: decisionRef(item) })}>Dismiss from Inbox</button>
+          <button type="button" className="inbox-skip btn soft" onClick={skip}>Skip for now</button>
+        </> :
           <div className="inbox-nav">
             <button type="button" className="inbox-tool" aria-label="Back to Inbox" onClick={() => choose(index, false)}><ArrowLeft size={17} /></button>
             {rows.length > 1 && <>
@@ -389,14 +462,15 @@ function Daybreak({ state, openChat, openTask, openProject, fail, back, openActi
       <div className="inbox-wrap inbox-columns">
         <div className="inbox-primary">
           {!!needs.length && <section className="inbox-queue" aria-label="Needs you" ref={decisions}>
-            {step ? <FrostSheet key={step.item.key} title={titleOf(step.item)} open={!sheetOpen} close={done}>
+            {step ? <FrostSheet key={step.item.key} title={titleOf(step.item)} open={!sheetOpen && !select} close={done}>
               <div className="inbox-title"><h2>{reviewGroup(step.item) === "Tasks" ? "Tasks" : "Respond"}</h2>
                 {step.total > 1 && <span className="inbox-position" aria-live="polite">{step.position} of {step.total}</span>}
               </div>
               <div className="inbox-entry" ref={reviewEntry} data-expanded="true">{result(step.item)}</div>
             </FrostSheet> : <>
-              <div className="inbox-title"><h2>Needs you{navigation && <span className="brief-total">{needs.length}</span>}</h2>
+              <div className="inbox-title inbox-needs-title"><h2>Needs you{navigation && <span className="brief-total">{needs.length}</span>}</h2>
                 <span className="inbox-keys"><kbd>J</kbd><kbd>K</kbd> Move</span>
+                <button type="button" className="inbox-link" aria-haspopup="dialog" onClick={() => setSelect({})}>Select</button>
                 <button type="button" className="btn primary small" aria-haspopup="dialog" onClick={() => start(needs)}>Respond</button>
               </div>
               {navigation && needs.slice(0, 4).map(item => {
@@ -420,6 +494,8 @@ function Daybreak({ state, openChat, openTask, openProject, fail, back, openActi
               })}</div>
             </>}
           </section>}
+          {select && <DismissSheet needs={needs} single={select.single} open={!sheetOpen} close={() => setSelect(undefined)} dismiss={dismissDecisions} />}
+          {!!restorable.length && <button type="button" className="inbox-link inbox-restore" onClick={() => restoreDecisions(restorable)}>Restore dismissed ({restorable.length})</button>}
           {!onlyNeeds && !!working.length && <section aria-label="In progress">
             <div className="inbox-title"><h2>In progress <span className="brief-total">{working.length}</span></h2>
               {openActivity && canOpenActivity(state) && <button type="button" className="inbox-link" onClick={openActivity}>View work <ChevronRight size={15} /></button>}
@@ -427,7 +503,7 @@ function Daybreak({ state, openChat, openTask, openProject, fail, back, openActi
             {entries(working, 0)}
           </section>}
           {availability !== "live" && <div role="status">{availability === "offline" ? "Reconnect to check pending requests." : availability === "partial" ? "Some computers haven’t synced. More requests may be waiting." : "Checking for requests…"}</div>}
-          {onlyNeeds && !needs.length && <div>{availability === "live" && <span role="status">Nothing needs you right now. </span>}<button type="button" className="inbox-link" onClick={() => setOnlyNeeds(false)}>Show all items</button></div>}
+          {onlyNeeds && !needs.length && <div>{availability === "live" && !restorable.length && <span role="status">Nothing needs you right now. </span>}<button type="button" className="inbox-link" onClick={() => setOnlyNeeds(false)}>Show all items</button></div>}
           {!onlyNeeds && !!eligible.length && <section className="inbox-queue" aria-label="Optional" ref={optional}>
             <div className="inbox-title"><h2>{detail && <button type="button" className="inbox-tool" aria-label="Back to Optional" onClick={() => showDetail()}><ChevronLeft size={18} /></button>}
               {detail ? optionalTitles[detail] : "Optional"}</h2>
@@ -454,8 +530,8 @@ function Daybreak({ state, openChat, openTask, openProject, fail, back, openActi
         </div>}
       </div>
     </div>
-    {!!undo.length && <div className="inbox-undo blg-surface" data-material="elevated" role="status">
-      {undo.length === 1 ? "1 item cleared" : `${undo.length} items cleared`}
+    {undo && undoable.length > 0 && <div className="inbox-undo blg-surface" data-material="elevated" role="status">
+      {undoable.length} {undoable.length === 1 ? "item" : "items"} {undo.decisions ? "dismissed" : "cleared"}
       <button type="button" className="inbox-link" onClick={restore}>Undo</button>
     </div>}
   </div>;
