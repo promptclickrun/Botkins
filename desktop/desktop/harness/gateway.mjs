@@ -32,7 +32,8 @@ import { pipeline } from "node:stream/promises";
 import { assemble, ClaudePool, claudeTurn, PlanError, sessionIdFor } from "./claude.mjs";
 import { ClaudeDeferralRegistry } from "./claude-defer.mjs";
 import { ClaudeRelay } from "./claude-relay.mjs";
-import { chatgptTurn, completeOutput } from "./chatgpt.mjs";
+import { chatgptTurn, completeOutput, openAIRequest } from "./chatgpt.mjs";
+import { isAstra63 } from "../model-speed.mjs";
 import { COPILOT_ENDPOINTS, copilotBody, copilotHeaders, copilotUrl } from "./copilot.mjs";
 import { completion } from "./opencode.mjs";
 import { KEYED, KEY_PATHS } from "../providers/keyed/config.mjs";
@@ -350,12 +351,12 @@ export class Gateway {
       // The runtime hanging up ends the work behind the request.
       const gone = new AbortController();
       response.on("close", () => !response.writableFinished && gone.abort());
-      // A key provider's request goes on as it is, with the person's key in place of this run's secret.
+      // A key provider gets the person's key in place of this run's secret.
       const keyRoute = path.match(/^\/key\/([^/]+)\/(.+)$/);
       if (keyRoute) {
         const [, id, endpoint] = keyRoute;
         if (!Object.hasOwn(KEYED, id) || !KEY_PATHS.includes(endpoint)) throw new PlanError(404, "not_found_error", "Not found");
-        return await this.keyedRequest(id, endpoint, raw ?? JSON.stringify(body), request, response, gone.signal);
+        return await this.keyedRequest(id, endpoint, body, raw, request, response, gone.signal);
       }
       const copilotRoute = path.match(/^\/copilot\/(.+)$/);
       if (copilotRoute) {
@@ -365,7 +366,8 @@ export class Gateway {
       if (path === "/opencode/chat/completions") return await this.opencodeRequest(body, response, gone.signal);
       const route = path.match(/^\/(chatgpt|claude)(?:\/s\/([^/]+))?(?:\/(fast|ultrafast))?(\/.*)$/);
       if (route) {
-        const [, plan, rawSession, speed, endpoint] = route;
+        const [, plan, rawSession, requestedSpeed, endpoint] = route;
+        const speed = plan === "chatgpt" && requestedSpeed === "ultrafast" && isAstra63(body?.model) ? undefined : requestedSpeed;
         let sessionKey = null;
         if (rawSession) {
           try {
@@ -391,18 +393,19 @@ export class Gateway {
    * content type and the body (an event stream is not touched). The key is in the headers only;
    * where it appears in an error from upstream it is hidden.
    */
-  async keyedRequest(id, endpoint, text, request, response, signal) {
+  async keyedRequest(id, endpoint, body, raw, request, response, signal) {
     const name = KEYED[id].name;
     const connection = this.keyed(id);
     if (!connection) throw new PlanError(503, "api_error", name + " isn't set up on this computer. Add its key and settings in Settings › Model providers.");
     const url = new URL(connection.baseUrl + "/" + endpoint);
     for (const [key, value] of Object.entries(connection.query ?? {})) url.searchParams.set(key, value);
+    const payload = id === "openai-api" && url.origin === "https://api.openai.com" ? openAIRequest(body) : body;
     let answer;
     try {
       answer = await this.fetch(url, {
         method: "POST",
         headers: { "content-type": "application/json", accept: String(request.headers.accept ?? "application/json"), ...connection.headers },
-        body: text,
+        body: raw && payload === body ? raw : JSON.stringify(payload),
         signal,
         redirect: "error",
       });

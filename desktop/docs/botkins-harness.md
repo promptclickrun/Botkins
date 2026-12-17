@@ -32,6 +32,15 @@ the Botkins harness runs the tools. The prompt uses the connection ID, not the m
 Usage records the engine that actually ran. Old rows with only the provider ID remain grouped
 under Botkins because they do not say which engine ran.
 
+Both engines follow the requested output format. Chat formatting guidance applies to replies
+on desktop and mobile, not to text in project files. For coding work the prompt asks the bot
+to check the outcome and report verification gaps that affect the result.
+
+For GPT-6.3 Astra, Botkins omits Pro reasoning and Ultrafast on ChatGPT and OpenAI's API.
+The selected reasoning effort and supported Fast mode still apply. An inherited Ultrafast
+preference stays available for other models. Custom OpenAI-compatible endpoints keep their
+own request options.
+
 ### Coding turn performance
 
 Both engines can run independent tool calls from one model response concurrently. Within a

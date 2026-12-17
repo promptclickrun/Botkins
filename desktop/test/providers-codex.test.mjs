@@ -994,10 +994,14 @@ test("a verifier schema travels on its own turn only", async (t) => {
 
 test("fast mode uses the account's model-specific service tier and skips unsupported speeds", async (t) => {
   const normal = turns(() => {});
+  const serviceTiers = [{ id: "priority", name: "Fast" }, { id: "premium", name: "Ultra Fast" }];
   const { provider, sent } = setup(t, (method, params, server) => method === "model/list"
-    ? { data: [{ model: "gpt-x", serviceTiers: [{ id: "priority", name: "Fast" }, { id: "premium", name: "Ultra Fast" }] }] }
+    ? { data: [{ model: "gpt-x", serviceTiers }, { model: "gpt-6.3-astra", serviceTiers }] }
     : normal(method, params, server));
-  for (const [model, fastMode, expected] of [["gpt-x", "fast", "priority"], ["gpt-x", "ultrafast", "premium"], ["other", "ultrafast", null]]) {
+  for (const [model, fastMode, expected] of [
+    ["gpt-x", "fast", "priority"], ["gpt-x", "ultrafast", "premium"], ["other", "ultrafast", null],
+    ["gpt-6.3-astra", "fast", "priority"], ["gpt-6.3-astra", "ultrafast", null],
+  ]) {
     const session = await provider.openSession(spec({ model: { model, fastMode } }));
     await session.send({ prompt: "Hello" }, 2000);
     assert.equal(sent("turn/start").at(-1).serviceTier, expected);

@@ -28,7 +28,7 @@ import { skillChoices, skillSupport } from "../skills.mjs";
 import { displayValue } from "../../display.mjs";
 import { env } from "../../home.mjs";
 import { ReportedLimits, modelDetails } from "../../modeldetails.mjs";
-import { tierRejected } from "../../model-speed.mjs";
+import { isAstra63, tierRejected } from "../../model-speed.mjs";
 import { RESET_CREDIT_OUTCOMES, codexUsage } from "../../providerusage.mjs";
 
 const CONTROL_CHARS = /[\u0000-\u001f\u007f]/;
@@ -50,6 +50,7 @@ function fastModes(model) {
   }
   // Older Codex versions report the UI name for priority rather than the wire tier.
   if (!model.serviceTiers && model.additionalSpeedTiers?.includes("fast")) modes.fast = "priority";
+  if (isAstra63(model.model ?? model.id)) delete modes.ultrafast;
   return modes;
 }
 
