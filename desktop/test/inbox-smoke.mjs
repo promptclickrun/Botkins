@@ -294,7 +294,9 @@ try {
   const legacy = { key: "old", kind: "action", time: now, at: 0 };
   const card = { key: "draft", kind: "form", time: now, at: 1, optional: true, revision: 1 };
   const other = { ...card, key: "choice", kind: "question" };
-  const mixed = { ...clear, profile: { profile: { profileId: "mixed" } }, requests: state.requests };
+  // The unread ticket update in this fixture is a separate, later turn than both cards.
+  const mixed = { ...clear, profile: { profile: { profileId: "mixed" } }, requests: state.requests,
+    runs: [{ ...state.runs[0], id: "later-tickets", time: now + 1 }] };
   const withCards = (...inboxActions) => ({ ...mixed, chats: [{ ...chat, inboxActions: [legacy, ...inboxActions] }, state.chats[1]] });
   await draw(withCards(card, other));
   await expect(button("Respond")).toBeVisible();
@@ -360,6 +362,17 @@ try {
   await expect(button("Respond")).toBeVisible();
   await expect(page.locator("[data-count]")).toHaveText("3");
   await expect(optional).toHaveCount(0);
+  // No unread copy of the same card survives a dismissal. A real later reply still appears.
+  const original = { ...withCards(), requests: [], runs: state.runs, profile: { profile: { profileId: "same-turn" } } };
+  await draw(original);
+  await expect(away).toHaveCount(0);
+  await button("Select").click();
+  await button("Select all").click();
+  await button("Dismiss 1").click();
+  await expect(needs).toHaveCount(0);
+  await expect(away).toHaveCount(0);
+  await draw({ ...original, runs: mixed.runs });
+  await expect(away).toBeVisible();
   // One permission and one of two sibling cards. No response, no request dismissal, no chat jump.
   const badge = page.locator("[data-count]");
   const vote = { key: "vote", kind: "approval", time: now, revision: now };

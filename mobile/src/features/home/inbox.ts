@@ -85,12 +85,14 @@ export function inboxUpdates({ chats, tasks, live, board, day }: UpdateParts, ac
   for (const item of decisionItems({ chats }, access, today.start)) {
     if (!("action" in item)) continue;
     const { chat, action, summary } = item;
-    // A still-open decision must not reappear as an unread chat when hidden.
-    occupied.add(chat.id);
+    // Link summaries omit the final reply's run ID. A later message and a later
+    // timestamp distinguish a fresh reply from the card's own unread preview.
+    const time = action.revision ?? action.time;
+    const later = action.at !== undefined && action.at + 1 < chat.count && (chat.last?.time ?? 0) > time;
+    if (!later) occupied.add(chat.id);
     if (!isOptionalCard(action)) continue;
     const viewer = access(chat.id);
     if (!viewer) continue;
-    const time = action.revision ?? action.time;
     const key = eventKey(chat.hostId ?? primary, viewer.personId, `card:${action.key}`, chat.id, time);
     rows.push({ key, kind: "card", decision: decisionFingerprint(item), id: chat.id, at: action.at, title: chat.title, detail: summary, time, botId: chat.botId, hostName: chat.hostName });
   }

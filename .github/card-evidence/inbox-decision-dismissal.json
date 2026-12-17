@@ -4,7 +4,7 @@
     "route": "Desktop Inbox > Needs you > Respond or Select > Dismiss",
     "test": "desktop/test/inbox-smoke.mjs",
     "action": "Cancel a dismissal while drafting, dismiss one chat card, undo, dismiss a permission and a sibling approval, remount, then select all as a new question arrives. Switch profiles and restore.",
-    "outcome": "The draft survives cancellation. The list and badge agree, later arrivals remain, and changing profiles isolates the hidden set. No response, workflow review, task review or chat navigation fires."
+    "outcome": "The draft survives cancellation. The list and badge agree, later arrivals remain, and changing profiles isolates the hidden set. No unread copy of the card remains, but a later reply appears. No response, workflow review, task review or chat navigation fires."
   },
   {
     "source": "desktop/desktop/inbox-actions.mjs",

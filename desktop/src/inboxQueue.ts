@@ -128,6 +128,16 @@ export function inboxRows(state: State, now = Date.now()): InboxRow[] {
     const key = "run:" + run.id;
     items.set(key, { key, group: "working", time: run.finished ?? run.time, run, chat, task });
   }
+  // Don't repeat the card's own reply as an update, even after dismissing the card.
+  // An older unresolved approval must not hide a different run in the same chat.
+  for (const { action, chat } of items.values()) {
+    if (!action || !chat) continue;
+    const entry = latest.get(chat.id);
+    if (!entry) continue;
+    const runId = action.at === undefined ? undefined : chat.messages?.[action.at - (chat.loaded?.from ?? 0)]?.runId;
+    const prompt = action.revision ?? action.time;
+    if (runId ? runId === entry.run.id : prompt >= entry.run.time && prompt <= entry.time) latest.delete(chat.id);
+  }
   // Choose one turn before filtering or applying dismissals. An older turn must never take its place.
   for (const { chat, run, time } of latest.values()) {
     if (busy.has(chat.id) || run.status === "Stopped" || run.noOutput || run.panelId) continue;

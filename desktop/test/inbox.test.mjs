@@ -170,6 +170,21 @@ test("a detached question doesn't hide a new turn; finish time sets the local da
   assert.equal(inboxRows({ ...snapshot, team: member(["view"], []) }, now).length, 0);
 });
 
+test("a card and its own unread turn appear once, but the chat's next reply is independent", () => {
+  const action = { key: "vote", kind: "approval", at: 0, time: now - 5 };
+  const done = { ...run, status: "Completed", finished: now };
+  const thread = { ...chat, unread: true, inboxActions: [action], messages: [{ role: "assistant", time: now - 1, runId: done.id }] };
+  const snapshot = { ...state, chats: [thread], requests: [], tasks: [], runs: [done] };
+  const groups = patch => inboxRows({ ...snapshot, ...patch }, now).map(r => r.group);
+  assert.deepEqual(groups({}), ["needs"]);
+  assert.deepEqual(groups({ chats: [{ ...thread, messages: [] }] }), ["needs"]);
+  assert.deepEqual(groups({ chats: [{ ...thread, loaded: { from: 7, total: 8 }, inboxActions: [{ ...action, at: 7, time: now - 20 }] }] }), ["needs"]);
+  assert.deepEqual(groups({ chats: [{ ...thread, inboxActions: [{ ...action, kind: "form", optional: true }] }] }), ["optional"]);
+  assert.deepEqual(groups({ runs: [{ ...done, id: "next", time: now - 1 }] }), ["needs", "finished"]);
+  assert.deepEqual(groups({ runs: [{ ...run, id: "next", time: now - 1 }] }), ["needs", "working"]);
+  assert.equal(thread.unread, true);
+});
+
 test("only the newest turn of an unread, idle thread is an update", () => {
   const done = { ...run, status: "Completed", finished: now };
   const history = Array.from({ length: 1200 }, (_, i) => ({ ...done, id: `old-${i}`, finished: now - i - 1 }));
