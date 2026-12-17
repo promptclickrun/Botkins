@@ -273,17 +273,18 @@ function Cards({
   const claudeArtifacts = run.claudeArtifacts?.map((artifact) => (
     <InlineCard key={artifact.id}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: space.md }}>
-      <View style={{ width: 36, height: 36, borderRadius: radius.sm, backgroundColor: colors.sunken, alignItems: "center", justifyContent: "center" }}>
-        <Sparkles size={18} color={colors.accent} />
-      </View>
-      <View style={{ flex: 1, gap: 2 }}>
-        <A2uiSurface rich={rich} chatId={run.chatId} surface={statusSurface({
-          id: `claude-artifact-${artifact.id}`, title: artifact.title,
-          caption: (artifact.action === "update" ? "Updated Claude artifact" : "Claude artifact") +
-            (artifact.private ? " · Private on claude.ai" : " · On claude.ai"),
-        })} />
-      </View>
-      <Button title="Open" icon={ExternalLink} variant="secondary" size="sm" onPress={() => openLink(artifact.url)} accessibilityLabel={"Open " + artifact.title + " on claude.ai"} />
+        <View style={{ width: 36, height: 36, borderRadius: radius.sm, backgroundColor: colors.sunken, alignItems: "center", justifyContent: "center" }}>
+          <Sparkles size={18} color={colors.accent} />
+        </View>
+        <View style={{ flex: 1 }}>
+          <A2uiSurface inlineStatus rich={rich} chatId={run.chatId} surface={statusSurface({
+            id: `claude-artifact-${artifact.id}`, title: artifact.title,
+            caption: (artifact.action === "update" ? "Updated Claude artifact" : "Claude artifact") +
+              (artifact.private ? " · Private on claude.ai" : " · On claude.ai"),
+          })} />
+        </View>
+        <Button title="Open" icon={ExternalLink} variant="secondary" size="sm" style={{ alignSelf: "center" }}
+          onPress={() => openLink(artifact.url)} accessibilityLabel={"Open " + artifact.title + " on claude.ai"} />
       </View>
     </InlineCard>
   ));

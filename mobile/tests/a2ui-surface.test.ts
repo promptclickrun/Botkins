@@ -4,11 +4,12 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { test } from "node:test";
-import { act, createElement as el, type Context } from "react";
+import { act, createContext, createElement as el, type Context } from "react";
 import { groupSurface, type Group, type GroupBinding } from "../../desktop/src/shared/interactionGroup";
 import type { A2uiSurface as A2uiSurfaceData } from "../src/link/types";
 import { mount, phoneModule } from "./render-phone";
 import { decisionKit } from "./decision-kit";
+import { findSpills, layoutBoxes } from "./yoga-layout";
 import { handleChatA2uiAction } from "../../desktop/desktop/a2ui-host.mjs";
 import { setDataAtPointer } from "../link-host/a2ui.mjs";
 import { panelSurface, panelText } from "../../desktop/src/shared/legacyCard";
@@ -375,6 +376,78 @@ test("board titles retain heading semantics and only the panel binding interpret
   assert.equal(calls.actions.length, 0);
 });
 
+function messageViews(imports: Record<string, unknown>) {
+  return phoneModule("../src/features/chat/Messages", {
+    "./feedLook": { useFeedLook: () => ({ rich: true, chatBotId: "agent" }), useFeedWidth: () => 300 }, "./ChatPeopleLook": { useChatPeople: () => ({}) },
+    "@/features/artifacts/data": { useMessageLinks: () => ({}) }, "./readAloudText": { readAloudText: () => "" },
+    "./agentRailModel": { isAgentMessage: () => false, isAnswerReceipt: () => false },
+    "./chatSides": { sideOf: () => "bot" }, "./modelSwitch": { isModelSwitch: () => false },
+    "@/features/projects/coordinator": {}, "@/features/models/modelRouter": { turnTag: () => null }, "./TurnRoute": {}, "expo-clipboard": {}, "../../../modules/botkins-export": {},
+    "@/state/chatPrefs": {}, "@/features/projects/projectChat": {}, "./contextMath": {}, "./costMeter": {}, "./agentBubble": {}, "./MessageDates": { MessageTimestamp: createContext(null) },
+    "@/features/voice/tts": {}, "./FeedTouch": { TwiceTarget: "TwiceTarget" }, "@/features/artifacts/ArtifactBits": {}, "@/features/market/recipeIntent": {}, "@/features/artifacts/logic": {},
+    "./bits": {}, "./keep": {}, "./compose": {}, "./ConnectCard": {}, "./McpAppCard": {}, "./WidgetPreview": {}, "./WorkflowActionCard": {},
+    "./IncomingAgentMessage": {}, "./TaskMessageCard": {}, "@/features/projects/ProjectResultCard": {}, "./PersonBadge": {}, "./personLook": {}, "./selecting": { useSelecting: () => false },
+    "./fold": { runActivityMenuSummary: () => null }, "./FoldRow": {}, "./turn": {}, "./WorkRows": {}, "@/ui/LinkHold": {}, "@/ui/HtmlFrame": {}, "./messageReminder": {}, "./messageExport": {}, "./messageMenuOpen": {},
+    ...imports,
+  });
+}
+
+test("chat status rows give wrapped text the full gap between the icon and centered Open action", async t => {
+  const calls = makeCalls();
+  const imports = {
+    "./A2uiSurface": loadSurface(calls), "expo-web-browser": {}, "expo-router": {}, "react-native-reanimated": {},
+    "react-native": { View: "View", StyleSheet: { hairlineWidth: 1 } }, "lucide-react-native": { Sparkles: "Sparkles", ExternalLink: "ExternalLink" },
+    "@/ui": { ...decisionKit(), Button: "Button", AppLogo: "AppLogo", Markdown: "Markdown", MessageHold: "MessageHold", useMessageLink: () => null,
+      radius: { sm: 10 }, space: { sm: 8, md: 12 }, useTheme: () => ({ colors: {} }) },
+    "@/state/hooks": { useHostMember: () => false, useOnline: () => true }, "@/state/unified": { parseScopedId: () => null },
+    "@/state/link": {}, "@/state/store": {}, "@/features/bots/AlertActions": {}, "@/ui/LinkHold": { openLink: (url: string) => calls.openedLinks.push(url) },
+  };
+  const { MessageRow } = messageViews({ ...imports, "./ConnectCard": phoneModule("../src/features/chat/ConnectCard", imports) });
+  const artifact = { id: "a", title: "Botkins | New bot: three layouts", private: true, url: "https://claude.ai/artifact/example" };
+  const run = { chatId: "main", status: "Done", claudeArtifacts: [artifact], connects: [{ id: "b", name: "Calendar", status: "connected" }] };
+  const screen = await mount(el(MessageRow, { chatId: "main", bots: new Map(), item: { kind: "message", key: "m", index: 0, end: true, run, message: { role: "assistant", text: "" } } }));
+  t.after(screen.unmount);
+  const tree = screen.root.toJSON();
+  assert.ok(tree && !Array.isArray(tree));
+  for (const width of [300, 358, 400]) {
+    const boxes = await layoutBoxes(tree, width, 800);
+    const box = (name: string) => boxes.find(b => b.label.includes(name))!;
+    const icon = box(":Sparkles"), open = box(':Button("Open")'), title = box(artifact.title), caption = box("Claude artifact · Private on claude.ai");
+    const center = (b: typeof icon) => b.y + b.height / 2;
+    assert.ok(Math.abs(center(icon) - center(open)) < 1, `Open offset at ${width}: ${center(open) - center(icon)}pt`);
+    assert.ok(Math.abs(center(icon) - (title.y + caption.y + caption.height) / 2) < 1);
+    assert.ok(Math.abs(open.x - title.x - title.width - 12) < 1, "one row gap before Open");
+    assert.ok(caption.y - title.y - title.height <= 4.5, "keep the caption with its title");
+    const logo = box(":AppLogo");
+    assert.ok(Math.abs(box(':T("Calendar")').x - logo.x - logo.width - 12) < 1, "one row gap after the app logo");
+    assert.ok(box(':Badge("Connected")'));
+    assert.deepEqual(await findSpills(tree, width), []);
+  }
+  screen.root.root.findByProps({ accessibilityLabel: `Open ${artifact.title} on claude.ai` }).props.onPress();
+  assert.deepEqual(calls.openedLinks, [artifact.url]);
+  assert.deepEqual(calls.actions, []);
+});
+
+test("media fallback actions stay centered beside multiline descriptions", async t => {
+  const calls = makeCalls();
+  const { A2uiSurface } = loadSurface(calls);
+  for (const component of ["AudioPlayer", "Video"]) {
+    const url = `http://example.org/${component}`;
+    const description = "Recording of the full design review and follow-up discussion";
+    const surface = makeSurface({ components: [{ id: "root", component, url, description }] });
+    const screen = await mount(el(A2uiSurface, { chatId: "main", surface, rich: true }));
+    t.after(screen.unmount);
+    const tree = screen.root.toJSON();
+    assert.ok(tree && !Array.isArray(tree));
+    const boxes = await layoutBoxes(tree, 300, 600);
+    const text = boxes.find(b => b.label.includes("Recording"))!, open = boxes.find(b => b.label.includes(':Button("Open")'))!;
+    assert.ok(text.height > open.height && Math.abs(text.y + text.height / 2 - open.y - open.height / 2) < 1, component);
+    screen.root.root.findByProps({ title: "Open" }).props.onPress();
+    assert.deepEqual(calls.openedLinks.splice(0), [url]);
+  }
+  assert.deepEqual(calls.actions, []);
+});
+
 test("proactive chat and Feed keep the entire action row outside the scroller and never dispatch a second turn", async t => {
   const calls = makeCalls();
   const views = loadSurface(calls);
@@ -404,19 +477,7 @@ test("proactive chat and Feed keep the entire action row outside the scroller an
     "lucide-react-native": new Proxy({}, { get: (_, name) => String(name) }), "expo-web-browser": {}, "expo-router": {}, "react-native-reanimated": {},
   };
   const alertModule = phoneModule("../src/features/bots/AlertActions", imports);
-  const { MessageRow } = phoneModule("../src/features/chat/Messages", {
-    ...imports, "@/features/bots/AlertActions": alertModule,
-    "./feedLook": { useFeedLook: () => ({ rich: true, chatBotId: "agent" }) }, "./ChatPeopleLook": { useChatPeople: () => ({}) },
-    "@/features/artifacts/data": { useMessageLinks: () => ({}) }, "./readAloudText": { readAloudText: () => "" },
-    "./agentRailModel": { isAgentMessage: () => false, isAnswerReceipt: () => false },
-    "./chatSides": { sideOf: () => "bot" }, "./modelSwitch": { isModelSwitch: () => false },
-    "@/features/projects/coordinator": {}, "@/features/models/modelRouter": {}, "./TurnRoute": {}, "expo-clipboard": {}, "../../../modules/botkins-export": {},
-    "@/state/chatPrefs": {}, "@/features/projects/projectChat": {}, "./contextMath": {}, "./costMeter": {}, "./agentBubble": {}, "./MessageDates": {},
-    "@/features/voice/tts": {}, "./FeedTouch": {}, "@/features/artifacts/ArtifactBits": {}, "@/features/market/recipeIntent": {}, "@/features/artifacts/logic": {},
-    "./bits": {}, "./keep": {}, "./compose": {}, "./ConnectCard": {}, "./McpAppCard": {}, "./WidgetPreview": {}, "./WorkflowActionCard": {},
-    "./IncomingAgentMessage": {}, "./TaskMessageCard": {}, "@/features/projects/ProjectResultCard": {}, "./PersonBadge": {}, "./personLook": {}, "./selecting": {},
-    "./fold": {}, "./FoldRow": {}, "./turn": {}, "./WorkRows": {}, "@/ui/LinkHold": {}, "@/ui/HtmlFrame": {}, "./messageReminder": {}, "./messageExport": {}, "./messageMenuOpen": {},
-  });
+  const { MessageRow } = messageViews({ ...imports, "@/features/bots/AlertActions": alertModule });
   const { ItemCard } = phoneModule("../src/features/today/Today", {
     ...imports, "@/features/bots/AlertActions": alertModule, "@/state/sessionActivity": {}, "@react-native-menu/menu": { MenuView: "MenuView" },
     "@/features/chat/open": { discussBoardItem: async (item: { id: string }) => drafts.push(item.id) },
