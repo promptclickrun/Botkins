@@ -32,5 +32,5 @@ export async function pageReadiness(name, result, read, signal, wait = delay) {
   if (!status) return out;
   if (status === "denied") return { ...out, ok:false, access:"denied", note:"The site denied this request. Stop here." };
   return { ...out, ok:false, access:status, needsTakeover:true, takeoverReason:"captcha",
-    note:"The site needs verification. Stop actions and offer the person control of this same tab. Read a fresh snapshot after handback." };
+    note:"The site needs human verification. Stop actions on this tab. Ask the person to complete the check here, then read a fresh snapshot." };
 }

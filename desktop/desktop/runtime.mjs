@@ -927,7 +927,7 @@ export async function createRuntime({ host, dataDir, trial = false, stallStacks,
     // answer arrives here with its values already in (the link resolves it the same way).
     respond: async (...args) => {
       const [id, answer] = await savedCredentials.respondArgs(args);
-      return workspace.interactions.respond(id, answer, true, args[2]);
+      return workspace.interactions.respond(id, answer, true, args[2], args[3]);
     },
     clearApprovals: (id) => workspace.clearApprovals(id),
     copyReply: (id) => {

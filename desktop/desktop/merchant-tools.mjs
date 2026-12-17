@@ -452,13 +452,12 @@ async function quote(ctx, state, args = {}) {
   return { result, url };
 }
 
-async function handoff(ctx, state, browser) {
+async function continueCheckout(ctx, state, browser) {
   check(state.quoted && !state.handedOff, "Get the checkout quote first. Do not reopen an existing handoff.");
   const bridge = ctx.ws.browser?.source?.();
   check(bridge?.call && ctx.ws.secureInputs?.rememberSecrets, "Connect a visible Botkins browser first.");
   const allowed = (name) => {
     ctx.active();
-    if (ctx.ws.workingTab) check(ctx.ws.canControlBrowser?.(), "Enable Screen control before handing checkout to the buyer.");
     check(["always", "deferred"].includes(ctx.ws.policyFor(ctx.bot, ctx.chat, ctx.run, ctx.task, name, { family: "browser" })), DENIED);
   };
   const invoke = (name, args) => {
@@ -469,7 +468,7 @@ async function handoff(ctx, state, browser) {
   allowed("browser_tabs");
   const { browsers } = await invoke("browser_list", {});
   const choices = browsers.filter((d) => d.connected && d.enabled !== false && (!browser || browser === d.id) &&
-    ((d.visible !== false && !d.headless) || (d.id === "native" && ctx.ws.workingTab && ctx.ws.canControlBrowser?.())));
+    ((d.visible !== false && !d.headless) || (d.id === "native" && ctx.ws.workingTab)));
   check(choices.length === 1 && /^[\w-]{1,128}$/.test(choices[0].id), "Choose one connected visible browser by its browser_list ID.");
   const device = choices[0].id;
   const { url } = state.escalation ? {url:checkoutUrl(state.escalation,state)} : await quote(ctx, state);
@@ -487,19 +486,10 @@ async function handoff(ctx, state, browser) {
   const tab = tabs.find((t) => t.id === tabId);
   check(tab && checkoutUrl(tab.url, state, true).href === settled.href &&
     (state.protocol !== "acp" || settled.pathname === url.pathname), "The checkout tab changed. Stop here.");
-  if (ctx.ws.workingTab) {
-    allowed("browser_tabs");
-    const working = ctx.ws.workingTab;
-    working.target(device, tabId, choices[0].name);
-    await working.pause({ browser: device, tabId });
-    const pane = ctx.ws.sidepane;
-    const panel = pane.pane(ctx.chat).panels.find(p => p.kind === "screen") ??
-      pane.add(ctx.chat, ctx.bot, ctx.run, { kind: "screen", title: "Screen" });
-    pane.front(ctx.chat, ctx.bot, ctx.run, panel);
-    ctx.ws.save();
-  }
-  return { browser: device, tabId, origin: settled.origin, buyerRequired: true, submitted: false,
-    next: "The buyer must review and finish in this tab. Stop automation here." };
+  allowed('browser_tabs');
+  ctx.ws.workingTab?.target(device, tabId, choices[0].name, { botId: ctx.bot.id, chatId: ctx.chat.id, forkId: ctx.chat.activeFork });
+  return { browser: device, tabId, origin: settled.origin, buyerRequired: true, submitted: false, paused: false,
+    next: 'Read browser_snapshot on this tab. Resolve ordinary checkout details, then verify items, delivery and total before payment_request. Never submit directly. Stop for an actual buyer-only check.' };
 }
 
 const string = { type: "string" };
@@ -663,7 +653,7 @@ export class MerchantTools {
       tool("merchant_cart", "Get or set this chat's guest cart. Set replaces all lines with absolute quantities. Omit a variant to remove it. Verify the readback. Totals are estimates. Stop on any adjustment.", object({ merchant, action: { type: "string", enum: ["get", "set"] },
         lines: { type: "array", maxItems: 20, items: object({ variantId: string, quantity: { type: "integer", minimum: 1, maximum: 99 } }) } }, ["merchant", "action"]), cart),
       tool("merchant_quote", "Quote a verified UCP cart. For requested Shopify purchases include shopIntent (100-500 characters naming store, items, quantities, amount, currency and buyer purpose, no personal details). Set useAllowance only when requested. For ACP first provide itemIds and ISO currency, optionally addressId and profileRevision from payment_profile. Refresh with handle. For final:true and paymentTool use payment_request with the merchant handle and exact terms. Otherwise use merchant_continue. Never pays.", object({ merchant, shopIntent:string, useAllowance:{type:'boolean'}, itemIds: { type: 'array', items: string, minItems: 1, maxItems: 20 }, currency: string, addressId: string, profileRevision: { type: 'integer', minimum: 0 } }, ['merchant']), async (ctx, state, args) => (await quote(ctx, state, args)).result),
-      tool("merchant_continue", "Hand the quoted checkout to the buyer in a new visible browser tab. Optional exact browser_list ID. Never submit, automate buyer review or share the checkout URL.", object({ merchant, browser: string }, ["merchant"]), (ctx, state, { browser }) => handoff(ctx, state, browser)),
+      tool("merchant_continue", "Recheck the quote and open its verified checkout in one browser. Continue on that tab. Never share its URL or automate buyer approval.", object({ merchant, browser: string }, ["merchant"]), (ctx, state, { browser }) => continueCheckout(ctx, state, browser)),
     ];
   }
 }

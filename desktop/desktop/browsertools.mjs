@@ -8,6 +8,7 @@ import { turnAccess } from "./team-turn.mjs";
 import { turnLive } from "./child-work.mjs";
 import { withBrowserRoute } from "./browser/working-tab.mjs";
 import { pageReadiness } from "./browser/page-readiness.mjs";
+import { isOwnerOnlyChat } from './continuity-guard.mjs';
 
 const NAME = /^browser_[a-z_]{1,42}$/;
 const WATCH_MS = 500;
@@ -85,7 +86,23 @@ export class BrowserExtensionTools {
               unattended,
               member: false,
             };
-            const input = args && typeof args === "object" ? args : {};
+            let input = args && typeof args === "object" ? args : {};
+            const owner = () => !unattended && active() && !context.signal.aborted && !task.from && !task.agentOrigin &&
+              !turnAccess(chat, task).member && !this.ws.accessForTurn?.(chat, task)?.agent && isOwnerOnlyChat(this.ws, chat);
+            if (tool.name === 'browser_snapshot' && this.ws.workingTab?.privateControl && owner()) {
+              const resume = 'Resume browser';
+              const pinned = await this.ws.workingTab.resumeForSnapshot({ bot, chat, input, allowed: owner,
+                confirm: async resumeDevice => {
+                  if (!resumeDevice || !this.ws.interactions) return false;
+                  const answer = await this.ws.interactions.request(chat, task, {
+                    kind: 'question', title: 'Finished entering private details?', ownerOnly: true, freeform: false,
+                    detail: 'Resume lets the bot read this tab again. It does not approve a payment.', choices: [resume, 'Keep paused'],
+                  }, 120000, { signal: context.signal, resumeDevice });
+                  return answer.action === 'answer' && answer.value === resume;
+                },
+              });
+              if (pinned) input = pinned;
+            }
             const result = await withBrowserRoute(this.ws, tool.name, async check => {
               if (!active()) throw new Error("This turn is no longer active");
               const call = async () => {
@@ -113,20 +130,12 @@ export class BrowserExtensionTools {
               const metrics = this.ws.automationMetrics;
               const answer = metrics ? await metrics.wrap("browser", tool.name, input, call, context) : await call();
               if (!unattended && answer?.browser && Number.isSafeInteger(answer.tabId) && tool.name !== "browser_close_tab") {
-                this.ws.workingTab?.target(answer.browser, answer.tabId);
+                this.ws.workingTab?.target(answer.browser, answer.tabId, undefined,
+                  owner() ? { botId: bot.id, chatId: chat.id, forkId: chat.activeFork } : undefined);
                 if (metrics) await metrics.observeForm(tool.name, input, answer, context);
               }
               return answer;
             });
-            if (result?.access === "verification" && active() && !unattended && this.ws.canControlBrowser?.() &&
-                ["always", "deferred"].includes(this.ws.policyFor?.(bot, chat, run, task, "side_pane_show", {family:"sidepane"})) &&
-                this.ws.workingTab?.source?.browser === result.browser && this.ws.workingTab.source.tabId === result.tabId &&
-                this.ws.chatPeople?.(chat.id)?.invited?.length === 0) {
-              const pane = this.ws.sidepane;
-              const panel = pane.pane(chat).panels.find(p => p.kind === "screen") ?? pane.add(chat, bot, run, {kind:"screen",title:"Screen"});
-              pane.front(chat, bot, run, panel);
-              this.ws.save();
-            }
             const raw = typeof result === "string" ? result : JSON.stringify(result ?? null);
             return this.ws.secureInputs?.scrubRecent ? this.ws.secureInputs.scrubRecent(raw) : raw;
           } catch (err) {

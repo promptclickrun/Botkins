@@ -54,7 +54,8 @@ export const NO_PERSON = "This computer's two Botkins containers are not the sam
  */
 export function callContext(context) {
   const principal = context?.principal;
-  if (principal?.kind === "owner") return { principal: { kind: "owner" } };
+  if (principal?.kind === 'owner') return { principal: { kind: 'owner' },
+    ...(typeof context.resumeDevice === 'string' && context.resumeDevice.length <= 200 && { resumeDevice: context.resumeDevice }) };
   // (No member is called "owner": the link never makes that id, and a rule that reads a person's id would take it for the owner.)
   if (principal?.kind === "member" && typeof principal.memberId === "string" && principal.memberId && principal.memberId !== "owner")
     return { principal: { kind: "member", memberId: principal.memberId.slice(0, 200), name: typeof principal.name === "string" ? principal.name.slice(0, 200) : "", ...(typeof principal.groupId === "string" && { groupId: principal.groupId.slice(0, 200) }) } };
