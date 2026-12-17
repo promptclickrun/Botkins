@@ -44,6 +44,17 @@ test('Studio targets the selected computer and scopes only the saved bot selecti
   assert.equal(route([]).hostId,settingsHost);
 });
 
+test("personalities follow the bot without inspecting or rewriting profile text", () => {
+  const opts = { settingsHost: "other", availableHostIds: ["cloud", "other"] };
+  const text = scopeId("cloud", "verbatim");
+  const action = { op: "save", name: "Raw", text };
+  assert.deepEqual(routeUnifiedCall("setBotProfile", ["pip", "PERSONALITY.md", "", text], opts).kind, "local");
+  assert.deepEqual(routeUnifiedCall("setPersonality", [scopeId("cloud", "pip"), action], opts),
+    { kind: "remote", hostId: "cloud", name: "setPersonality", args: ["pip", action] });
+  assert.equal(routeUnifiedCall("market.personalityPreview", [scopeId("gone", "pip"), "brief@m"], opts).kind, "unavailable");
+  assert.equal(routeUnifiedCall("personalities", [null], opts).hostId, "other");
+});
+
 test("Wallet profile calls stay on the Settings host regardless of address text and never fall back", () => {
   const settingsHost = "cloud";
   const options = { settingsHost, availableHostIds: [settingsHost, "other"] };

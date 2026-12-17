@@ -7,12 +7,13 @@ import { join } from "node:path";
 import { liveContextFor } from "../desktop/live-context.mjs";
 import { formatVoiceDigest, voiceDigestPath } from "../desktop/voice-context.mjs";
 
-test("liveContextFor returns the person's chosen name and bounded bot profiles when no digest exists", async () => {
+test("liveContextFor returns the person's chosen name and complete profiles when no digest exists", async () => {
   const dir = await mkdtemp(join(tmpdir(), "botkins-live-context-"));
   try {
     const profile = join(dir, "files", "bot-1");
     mkdirSync(profile, { recursive: true, mode: 0o700 });
     writeFileSync(join(profile, "IDENTITY.md"), "# Pip\n\n" + "identity ".repeat(500));
+    writeFileSync(join(profile, "PERSONALITY.md"), "Use dry humor.");
     writeFileSync(join(profile, "USER.md"), "Name: Alex Example\n\nPrefers short answers.");
     const scheduled = [];
     const workspace = {
@@ -37,7 +38,8 @@ test("liveContextFor returns the person's chosen name and bounded bot profiles w
     const context = liveContextFor(workspace, { chatId: "chat-1", botId: "bot-1" });
     assert.equal(context.userName, "Alex Example");
     assert.equal(context.user.length, "Name: Alex Example\n\nPrefers short answers.".length);
-    assert.equal(context.identity.length, 2000);
+    assert.equal(context.identity, "# Pip\n\n" + "identity ".repeat(500).trim());
+    assert.equal(context.personality, "Use dry humor.");
     assert.equal(context.digest, undefined);
     assert.deepEqual(scheduled, ["bot-1"], "missing digest schedules an off-path build without blocking");
     assert.ok(!JSON.stringify(context).includes("machine-login"));

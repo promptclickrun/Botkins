@@ -1004,7 +1004,7 @@ export class PluginCatalog {
       try {
         if (sourceInfo.type === "github") {
           const pinned = await githubPinned({ repo: sourceInfo.repo, ref: sourceInfo.ref });
-          if (pinned.ref === record._v2?.commit && record._entries && record._agentEntries) {
+          if (pinned.ref === record._v2?.commit && record._v2.personalities && record._entries && record._agentEntries) {
             return { notModified: true, updatedAt: Date.now(), _catalogPath: catalogPath, _etag: etag, _sourceInfo: sourceInfo };
           }
           const atCommit = pinned.ref === sourceInfo.ref ? value : await fetchJson(githubRawUrl(sourceInfo.repo, pinned.ref, catalogPath));
@@ -1042,6 +1042,8 @@ export class PluginCatalog {
   async _ensureMarketplace(record, force = false, { waitForRevalidate = false } = {}) {
     await this._init();
     const now = Date.now();
+    // Older caches may have seen the same commit without parsing its personality listings.
+    if (record._v2 && !record._v2.personalities) force = true;
     if (!force && record._entries && record.updatedAt && now - record.updatedAt < MARKETPLACE_CACHE_TTL) return record;
     const hasCachedData = Boolean(
       record._entries && record.updatedAt && (record._entries.length > 0 || (record._agentEntries?.length > 0 && record._agents?.length > 0) || !record.error),

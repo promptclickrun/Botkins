@@ -248,7 +248,7 @@ test("local live voice carries bounded context and actual chat, not secret recei
       { role: "command", text: "secret command output" },
       { role: "user", text: "Provided Password", answer: { kind: "secure", title: "Credentials", runId: "r", requestId: "q" } },
     ],
-    liveContext: async () => ({ userName: "Alex Example", identity: "Pip keeps the garden notes.", user: "Alex prefers short answers." }),
+    liveContext: async () => ({ userName: "Alex Example", identity: "Pip keeps the garden notes.", personality: "Use gentle humor.", user: "Alex prefers short answers." }),
   });
   const voice = fakeVoice();
   const desk = new VoiceDesk({ voice: () => voice, workspace: () => ws });
@@ -256,6 +256,7 @@ test("local live voice carries bounded context and actual chat, not secret recei
   const [, args] = voice.calls.find((call) => call[0] === "live");
   assert.match(args.instructions, /The person's name is Alex Example\./);
   assert.match(args.instructions, /Pip keeps the garden notes/);
+  assert.match(args.instructions, /Use gentle humor/);
   assert.match(args.instructions, /Alex prefers short answers/);
   assert.match(args.instructions, /What did we decide about basil\?/);
   assert.match(args.instructions, /Basil goes in the sunny bed/);

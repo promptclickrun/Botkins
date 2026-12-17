@@ -196,7 +196,7 @@ function BotDetail({ bot }: { bot: Bot }) {
   const upkeepSupported = useHostCapability(UPKEEP, botHostId);
   const canOpenLearning = !botHostMember && learningSupported;
   const botHostSettings = unified && botHostId ? hostView(botHostId).parts.settings : settings;
-  const profileFilesSupported = useCapability(PROFILE_FILES_CAPABILITY);
+  const profileFilesSupported = useHostCapability(PROFILE_FILES_CAPABILITY, botHostId) && !botHostMember;
   const toolPolicySupported = useCapability(TOOL_POLICY_CAPABILITY);
   const credentialVault = useCredentialVault();
   const proactivePart = usePart("proactive");

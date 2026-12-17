@@ -1242,7 +1242,7 @@ export class Voice {
     const choice = resolved.provider;
     if (!choice) throw new Failure("Pick a live voice in Settings › Voice first.");
     if (!LIVE_PROVIDERS.includes(choice)) throw new Failure("That provider doesn't do live voice.");
-    if (instructions != null && (typeof instructions !== "string" || instructions.length > 20_000)) throw new Failure("The instructions are up to 20,000 characters.");
+    if (instructions != null && typeof instructions !== "string") throw new Failure("Live voice instructions must be text.");
     if (firstMessage != null && (typeof firstMessage !== "string" || firstMessage.length > 1000)) throw new Failure("The first message is up to 1,000 characters.");
     if (voice != null && (typeof voice !== "string" || !NAME.test(voice))) throw new Failure("That voice isn't valid.");
     if (sdp != null && (typeof sdp !== "string" || sdp.length > 100_000 || !sdp.startsWith("v=0"))) throw new Failure("That connection offer isn't valid.");
@@ -1562,8 +1562,8 @@ export class Voice {
 // person's user file, when the app has them) and, when the phone sent it, roughly where the person
 // is. With that it answers what is already known itself, and asks the bot only for new work.
 
-/** Character limits. The whole stays well under the 20,000 `live()` takes. */
-export const LIVE_LIMITS = { transcript: 8000, message: 1200, note: 2000, digest: 6144, name: 80, about: 1500, place: 120 };
+/** Limits on conversation history, the generated digest and metadata, not on profile files. */
+export const LIVE_LIMITS = { transcript: 8000, message: 1200, digest: 6144, name: 80, about: 1500, place: 120 };
 
 const oneLine = (value) => String(value ?? "").replace(/\s+/g, " ").trim();
 const cut = (text, limit) => (text.length > limit ? text.slice(0, limit).trimEnd() + "…" : text);
@@ -1654,16 +1654,17 @@ export const ASK_BOT_DESCRIPTION =
 
 /**
  * The live voice's instructions. `notes` is what the app gave (`backend.liveContext`):
- * `{ userName?, digest?, identity?, user? }`, each cut here. When a compiled `digest` is present,
- * it replaces the raw `identity` and `user` slices. `location` is from `liveContextOf`.
+ * `{ userName?, digest?, identity?, personality?, user? }`. A compiled digest replaces the
+ * raw identity and user notes. The current personality always comes directly from the bot.
  */
 export function liveInstructions({ bot, messages = [], bots = [], notes = {}, location } = {}) {
   const name = oneLine(bot?.name).slice(0, LIVE_LIMITS.name) || "the bot";
-  const note = (value) => (typeof value === "string" ? cut(value.trim(), LIVE_LIMITS.note) : "");
+  const note = (value) => (typeof value === "string" ? stripPreciseLocationLines(value.trim()) : "");
   const userName = typeof notes.userName === "string" ? oneLine(notes.userName).slice(0, LIVE_LIMITS.name) : "";
   const digest = typeof notes.digest === "string" ? cut(stripPreciseLocationLines(notes.digest.trim()), LIVE_LIMITS.digest) : "";
-  const identity = digest ? "" : note(stripPreciseLocationLines(String(notes.identity ?? "")));
-  const user = digest ? "" : note(stripPreciseLocationLines(String(notes.user ?? "")));
+  const identity = digest ? "" : note(notes.identity);
+  const user = digest ? "" : note(notes.user);
+  const personality = note(notes.personality);
   const about = [oneLine(bot?.role), String(bot?.instructions ?? "").trim().slice(0, LIVE_LIMITS.about)].filter(Boolean).join("\n\n");
   const transcript = liveTranscript(messages, { botName: name, bots, userName });
   const coords = location && Number.isFinite(location.latitude) ? location.latitude + ", " + location.longitude : "";
@@ -1677,6 +1678,7 @@ export function liveInstructions({ bot, messages = [], bots = [], notes = {}, lo
     about && "About " + name + ":\n" + about,
     digest && "What " + name + " knows:\n" + digest,
     identity && name + "'s identity:\n" + identity,
+    personality && name + "'s current voice, tone and style:\n" + personality,
     user && "About " + (userName || "the person") + ":\n" + user,
     transcript && "The conversation so far in this chat, oldest first:\n" + transcript,
   ]

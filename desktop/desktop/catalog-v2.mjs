@@ -1,6 +1,6 @@
 // Marketplace format version 2 ("marketplace-v2-v1"; the botkins-marketplace repository's
 // docs/FORMAT.md): a catalog with `"schemaVersion": 2` may list `skills` (whole skill folders),
-// `packs` (named sets of catalog skills and plugins) and `templates` (bot templates in format
+// `personalities` (Markdown voice and style), `packs` (catalog skills and plugins) and `templates` (bot templates in format
 // version 3, which can require catalog skills, packs and plugins). `plugins` and `agents` are read
 // as before (desktop/plugin-catalog.mjs); a version 1 catalog lists nothing here.
 //
@@ -10,7 +10,8 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, statSync } from "node:fs";
 import { basename, delimiter, join } from "node:path";
-import { AGENT_CATEGORIES } from "./plugin-catalog.mjs";
+import { AGENT_CATEGORIES, MAX_PLUGIN_BYTES } from "./plugin-catalog.mjs";
+import { readProfile } from "./bot-profile-files.mjs";
 import { slug } from "./link/skill-format.mjs";
 import { installBots } from "./link/install-bots.mjs";
 import { REFERENCE, storedBundle } from "./link/template-bundle.mjs";
@@ -111,8 +112,28 @@ function templateEntry(raw) {
   return { ...base, source: "templates/" + raw.name + ".json" };
 }
 
+function personalityEntry(raw) {
+  const base = common(raw);
+  if (!base?.author || !base.summary || typeof raw.name !== "string" || typeof raw.version !== "string" ||
+      raw.source !== `./personalities/${base.name}.md` || !Object.hasOwn(AGENT_CATEGORIES, raw.category)) return null;
+  for (const [field, limit] of Object.entries({ displayName: 48, summary: 240, author: 80, example: 280 })) {
+    const value = raw[field];
+    if (typeof value !== "string" || !value.trim() || value !== value.trim() || value.length > limit || hiddenText.test(value)) return null;
+  }
+  return { ...base, displayName: raw.displayName, example: raw.example, source: raw.source.slice(2) };
+}
+
+const hiddenText = /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/u;
+
+function personalityListing(record, entry) {
+  return {
+    id: listingId(entry.name, record.id), name: entry.displayName, summary: entry.summary,
+    author: entry.author, version: entry.version, marketplaceName: record.name, example: entry.example,
+  };
+}
+
 /**
- * A catalog's version 2 listings: { skills, packs, templates }, or null for a catalog that does not
+ * A catalog's version 2 listings, or null for a catalog that does not
  * set schemaVersion 2 or later. An entry that breaks the format is left out, as `agents` does.
  */
 export function v2Entries(value) {
@@ -129,7 +150,7 @@ export function v2Entries(value) {
     }
     return out;
   };
-  return { skills: each(value.skills, skillEntry), packs: each(value.packs, packEntry), templates: each(value.templates, templateEntry) };
+  return { skills: each(value.skills, skillEntry), packs: each(value.packs, packEntry), templates: each(value.templates, templateEntry), personalities: each(value.personalities, personalityEntry) };
 }
 
 /** Each `name@range` of `list` resolved in `index` (name → entry with a version). Refuses a missing one or an unmet range. */
@@ -292,6 +313,31 @@ export class MarketV2 {
       for (const template of recordTemplates[i]) templates.push(template);
     }
     return { skills, packs, templates, ...(errors.length && { errors }) };
+  }
+  async personalityList() {
+    const items = [], errors = [];
+    for (const record of await this.catalog.v2Records()) {
+      const error = record.error || record._v2Error;
+      if (error) errors.push(`${record.name}: ${error}`);
+      for (const entry of record._v2?.personalities ?? []) items.push(personalityListing(record, entry));
+    }
+    return { items, errors };
+  }
+  async personalityPreview(botId, id) {
+    const [name, marketId] = splitId(id, "personality");
+    const record = await this.record(marketId);
+    const entry = record._v2.personalities?.find(p => p.name === name);
+    if (!entry) throw new Error("That personality is no longer in this marketplace.");
+    const source = personalityListing(record, entry);
+    const bytes = await this.catalog.v2File(record, entry.source, MAX_PLUGIN_BYTES);
+    const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+    if (!text.trim() || /^(---|\+\+\+)[ \t]*\r?(\n|$)/.test(text) || text.includes("<!--") ||
+        hiddenText.test(text.replace(/\r\n|[\t\n]/g, ""))) {
+      throw new Error("A personality needs plain Markdown without front matter or hidden text.");
+    }
+    const current = botId === null ? "" : readProfile(this.ws, botId, "PERSONALITY.md");
+    const token = this.remember({ kind: "personality", source, text, current, botId });
+    return { ...source, text, current, token };
   }
   /** A skill's preview picture as a data URL, read at the catalog's commit. */
   async image(id) {

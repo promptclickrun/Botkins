@@ -622,7 +622,7 @@ export const botsCommands = {
           file: { type: "string", value: "path", about: "Replace the profile file with the text of this file. \"-\" reads standard input" },
           ...YES,
         },
-        details: "A bot's profile files are AGENTS.md, USER.md, IDENTITY.md, TOOLS.md and PROACTIVE_PREFERENCES.md, which the bot reads with each turn. With only the bot, this lists them; with a file's name, it prints that file (--json gives the text as it is). --file replaces it and asks first when it has text. With no terminal, or with the text on standard input, it needs --yes.",
+        details: "A bot's profile files are AGENTS.md, USER.md, IDENTITY.md, PERSONALITY.md, TOOLS.md and PROACTIVE_PREFERENCES.md. With only the bot, this lists them; with a file's name, it prints that file (--json gives the text as it is). --file replaces it and asks first when it has text. With no terminal, or with the text on standard input, it needs --yes.",
         async run(context) {
           if (!context.args.length || context.args.length > 2) throw usage("Name the bot (its name or id), and a profile file to show or replace.");
           const [ref, name] = context.args;

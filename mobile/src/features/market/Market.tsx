@@ -6,7 +6,7 @@ import { ChevronDown, ChevronUp, LayoutGrid, Package, Puzzle, Search } from "luc
 import { useDeferredValue, useMemo, useState } from "react";
 import { ScrollView, View } from "react-native";
 import type { MarketAgent } from "@/link/types";
-import { useCan, useCapability } from "@/state/hooks";
+import { useCan, useCapability, useHostCapability, useHostMember } from "@/state/hooks";
 import { BotAvatar, Button, Chip, Group, IconTile, Loading, LoadingGrid, Page, radius, Row, space, T, Tap, useTabReady, useTheme } from "@/ui";
 import { agentHref } from "./agents/logic";
 import { BotArt } from "./art";
@@ -73,6 +73,8 @@ export default function Market() {
   const canPlugins = useCan("plugins", "view");
   const canSkills = useCan("skills", "read");
   const hasSkillsSh = useCapability("skills-catalog-v1");
+  const member = useHostMember();
+  const showPersonalities = useHostCapability("personalities-v1") && !member;
   const canSkillsSh = canSkills && hasSkillsSh;
 
   const agents = useMemo(() => templates.value ?? [], [templates.value]);
@@ -105,8 +107,8 @@ export default function Market() {
   const showSkillsEntry = showSkills || canSkillsSh;
   const showRecipes = recipesFeed.supported && recipesFeed.allowed;
   const categories = useMemo(
-    () => marketCategories({ showBots, showSkills: showSkillsEntry, canPlugins, showRecipes }),
-    [showBots, showSkillsEntry, canPlugins, showRecipes],
+    () => marketCategories({ showBots, showSkills: showSkillsEntry, canPlugins, showRecipes, showPersonalities }),
+    [showBots, showSkillsEntry, canPlugins, showRecipes, showPersonalities],
   );
   const moreIcon = (id: MarketCategoryId) => (id === "recipes" ? LayoutGrid : id === "pi" ? Package : Puzzle);
 

@@ -13,7 +13,7 @@ Facts about the code are as of `main` at `c249dd2e`. Paths are relative to the r
 | One `MEMORY.md` per bot at `<data>/memory/<botId>/MEMORY.md`, at most `MEMORY_MAX = 24000` characters. Entries are `- ` lines of at most 600 characters (`ENTRY_MAX`), with at most 12 changes per reply (`PER_TURN`). | `desktop/desktop/memory.mjs:13-16` |
 | The prompt gets the newest `PROMPT_MAX = 12000` characters of `MEMORY.md` inside `<bot_memory>` tags, under a header and a preamble of about 700 characters. | `memory.mjs:14`, `context()` at `:108` |
 | Memory is not part of the instructions. It goes to the provider as the session's `context` ("more system prompt text that changes often"), in the form the session began with. | `workspace.mjs:3713`, `providers/provider.mjs:29` |
-| Profile files are `AGENTS.md`, `USER.md` and `IDENTITY.md` in `<data>/files/<botId>/`. Each is capped at 64 KiB on disk and 8,000 characters in the prompt (`promptChars`). They are in the fixed part of the prompt, so a change to one starts a new session (`releaseBotSessions`). | `bot-profile-files.mjs:6-8`, `:57`, `:61`, `workspace.mjs:2425` |
+| Fixed profile files are `AGENTS.md`, `USER.md`, `IDENTITY.md` and `PERSONALITY.md` in `<data>/files/<botId>/`. Changing one refreshes the session (`releaseBotSessions`). There is no per-file size or prompt limit. | `bot-profile-files.mjs`, `continuity-context.mjs` |
 | A routine with `lightContext` gets no profile and no memory. | `workspace.mjs:2425`, `:2444`, `:3560` |
 | `LIVE_PARTS` = `asking, project, space, team, subagents, wiki, notes, memory`. A session keeps the parts it began with. A change is told once, in the next turn's message, as line deltas (`contextNote`, `lineDelta`). When a line is removed from memory, open sessions are marked stale (`staleWhere`), so the removed text leaves the prompt. | `session-prompts.mjs:26`, `:46`, `:69`, `:289`, `memory.mjs:64` |
 | Hill Climber: `RECURRENCE = { count: 3, chats: 2, days: 30 }`, `COOLDOWN = { gapMs: 6 h, perDay: 4, quickPerDay: 8 }`, `BUDGET = { "AGENTS.md": 60, "USER.md": 40 }` lines, the `COSTLY` and `RULE` regexes, `scrub()`, `judge()`, `unattendedWrite()`, `cheapModel(choice, models)`, `botWritten()`, and `RETRO_TIMEOUT_MS` of 15 min. Its files are at `<data>/hill-climber/<botId>/{signals,ledger}.jsonl`, and signals are kept 90 days (`SIGNAL_DAYS`). The host switch is `settings.selfImprovement` and the bot switch is `bot.learning.on`. Only the host owner's own words teach a bot. | `hill-climber.mjs:33-38`, `:53` (`HIDDEN`), `:76`, `:112` (`RULE`), `:114` (`COSTLY`), `:127` (`scrub`), `:175`, `:230`, `:286`, `:308`, `:352` |
@@ -30,7 +30,7 @@ Three gaps that this spec closes:
 
 1. **Members can see the owner's memory and proactive rules.** A chat that a member started, or one with members invited, gets the owner's `MEMORY.md` and `USER.md` in its session (`workspace.mjs:2425`, `:2444`), plus all five `memory_*` and `profile_*` tools (`workspace.mjs:2876`, `tool-policy.mjs:327-328`). `sessionPrompt()` (`workspace.mjs:3973-3987`) does not put an owner-only flag in `basis`, and `staleWhere` does not restart a resumed provider session (`providers/claude/index.mjs:266-268`). Separately, `proactive.mjs:493` injects `config.instructions` into member proactive checks without checking `check.person === OWNER`. `live-context.mjs:29` already keeps `USER.md` out of a member's voice call. Section 5.5 and section 6.1 set the rules; Continuity 1 gates `proactive.mjs:493`, and Continuity 5 ships the chat, tool and session-restart fixes.
 2. **A moved bot loses its goals.** When node-convert moves a bot, it deletes the bot's board items (`removeBotForConversion` calls `ws.board.removeBot`, `node-convert.mjs:1419`), but the bundle does not carry them. Section 3.4 sets the rule, and Continuity 10 ships the fix.
-3. **The profile block is already large.** It can reach 24,000 characters. Adding two more fixed profile files at 8,000 characters each would raise that to 40,000, and every edit to them would restart the session. Section 5.1 moves the two new files into live parts instead.
+3. **Changing the fixed profile restarts a session.** Section 5.1 keeps device notes and proactive preferences in live parts instead, so routine edits to those files preserve the prompt cache.
 
 ## 2. Pillar map
 
@@ -87,7 +87,7 @@ All caps are hard limits: the validator refuses a change that would go over one 
 | S14 | Upkeep state | host | `upkeep/state.json` | JSON: for each chat, the last consolidated message index; for each pass, its last run; for each bot, the day's spend | 256 KiB |
 | S15 | Pre-migration originals | bot | `memory/<botId>/.premigration/v1/` | Copies of `MEMORY.md`, the 3 profile files and the bot's proactive settings JSON | Written once (Continuity 1, or Continuity 5 if absent), never changed |
 | S16 | Search index | host | `memory_fts` table in `workspace.db` | FTS5, can be rebuilt | none (derived) |
-| S17 | New profile files | bot | `files/<botId>/TOOLS.md`, `files/<botId>/PROACTIVE_PREFERENCES.md` (Continuity 1) | Markdown | 64 KiB each on disk, like the other profile files. Hill Climber `BUDGET`: `TOOLS.md` 40 lines, `PROACTIVE_PREFERENCES.md` 60 lines. |
+| S17 | Live profile files | bot | `files/<botId>/TOOLS.md`, `files/<botId>/PROACTIVE_PREFERENCES.md` | Markdown | No profile length cap. The separate unattended write policy still limits additions by the Hill Climber. |
 | S18 | Proactive run traces | bot | `memory/<botId>/traces.jsonl` (Continuity 11) | JSONL: wake reason, sources read (tool name and evidence id), candidates by id, the filters applied and their results, the outcome. No evidence text. | 1 MiB, kept 30 days |
 | S19 | Feed taste summary | bot | `memory/<botId>/feed-taste.md` (Continuity 9) | Markdown summary rolled up from Feed ratings and reactions (no transcript text kept) | 1 KiB |
 | S20 | Goal leads | bot | `memory/<botId>/goal-leads.jsonl` (Continuity 10) | JSONL entries (`kind: "goal-lead"`, section 4), owner-only | 200 live entries and 128 KiB. Dismissed or converted leads are kept 90 days, then pruned. |
@@ -267,27 +267,22 @@ domains: "What you know by topic",             // derived/domains.md
 synthesis: "How to work with this person",     // alignment/SYNTHESIS.md
 ```
 
-Each per-part cap and the `8,192 B` new-parts cap measure **UTF-8 body bytes**, excluding the per-part framing (one-line recall disclaimer plus `<bot_*>` tags, about 120 B per non-empty part, at most ~600 B across all five). The **48 KiB (`49,152 B`) whole-personal-context cap measures total rendered UTF-8 bytes, framing included** (profile block + memory part + all five new parts).
+Profile text is outside the generated-context budgets. Each derived part's cap measures UTF-8 body bytes. The 48 KiB limit measures the rendered memory and derived notes, including framing. The provider's context window still applies to the complete prompt.
 
 | Part | Source | Cap in the prompt (body) | Why this size |
 | --- | --- | --- | --- |
-| `tools` | `TOOLS.md` | 2,048 B | Device and host notes are short. The bot reads the rest with `profile_read`. |
-| `preferences` | `PROACTIVE_PREFERENCES.md`, with "Never tell me about" first | 1,536 B | Chat turns need the silences and the main wants. A proactive check reads the whole file, up to 8 KiB, in its own prompt. |
+| `tools` | `TOOLS.md` | None | Includes all device notes on eligible turns. |
+| `preferences` | `PROACTIVE_PREFERENCES.md`, with "Never tell me about" first | None | Owner proactive checks also read the whole file. |
 | `people` | The people INDEX view for this bot | 2,048 B (about 25 lines of 80 B) | The people who matter most. Full pages are read when needed. |
 | `domains` | Domain digest: one line per domain with its top facts | 1,024 B | A list of pointers. The detail is one `memory_search` away. |
 | `synthesis` | `SYNTHESIS.md` | 2,048 B (the whole file body) | A compact working brief. The long form stays in `state.json`. |
-| **New parts total (body)** | | **8,192 B** | The five caps add up to 8,704 B, so the drop order in 5.4 decides what goes. |
+| **Derived parts total (body)** | | **8,192 B** | See 5.4 for smaller models. |
 | `memory` (today) | `MEMORY.md` tail | 12,000 chars (unchanged when under 48 KiB total) | |
-| **Whole personal context** (rendered profile block, memory and new parts, framing included) | | **48 KiB (49,152 B)** | Enforced in UTF-8 bytes by the drop order in 5.4 |
+| **Memory and derived parts** (framing included) | | **48 KiB (49,152 B)** | Enforced in UTF-8 bytes by the drop order in 5.4 |
 
-`TOOLS.md` and `PROACTIVE_PREFERENCES.md` are in `profileFiles` for reading, writing, safety checks and export, but `profileContext()` leaves them out. It renders only `AGENTS.md`, `USER.md` and `IDENTITY.md` (a separate `PROMPT_PROFILE_FILES` list), and they reach the prompt only as the `tools` and `preferences` live parts. `writeProfile()` does not call `releaseBotSessions` for these two files.
-Why: bots edit them during ordinary chats ("stop telling me about X"). In the fixed block, each edit would restart the session and lose its cache, and the block could grow to 40,000 characters.
+`profileContext()` renders the fixed files in order. `PERSONALITY.md` supplies the current voice and style after `IDENTITY.md`, without rewriting older identity files. Only the active copy enters the prompt or bot export. Saved personalities live in the computer's private `personalities.json`. A new assignment preserves outgoing custom text there before replacing the bot's file. Library edits and removals never rewrite the bot's copy.
 
-Checked against today's numbers:
-
-- For ASCII text, the new parts (8,192 B body plus ~600 B framing) plus the memory part (12,000 chars plus ~700 B framing) come to about 21.5 KB, still under `MEMORY_MAX` (24,000).
-- For ASCII text, the rendered whole personal context can reach about 45.9 KB (~44.8 KiB): the profile block (3 × 8,000 chars plus ~400 B framing), the memory part (~12,700 B) and the new parts (~8,792 B). That is under 48 KiB (~11,500 tokens), adding at most ~2,200 tokens over today's ~37.1 KB.
-- For multi-byte UTF-8 text (such as CJK), the character caps on `MEMORY.md` and profile files (`36,000` chars) can exceed 48 KiB in UTF-8 bytes. Measuring the 48 KiB cap and steps 6 and 7 in UTF-8 bytes guarantees the prompt stays within 48 KiB in every language.
+`TOOLS.md` and `PROACTIVE_PREFERENCES.md` reach the prompt only as the `tools` and `preferences` live parts. `writeProfile()` does not call `releaseBotSessions` for these two files.
 
 `composeInstructions()` does not change. The new parts go to the provider in `context`, next to memory (5.3).
 
@@ -297,7 +292,7 @@ Checked against today's numbers:
   Why: `lineDelta()` compares lines. A line that changes only because a rank moved would be sent as removed and added again every night.
 - People INDEX line: `- <Name> (<aliases>) · <relation> · <one line, at most 80 chars>`. Lines are ordered by closeness, which is mentions decayed with a 30-day half-life, plus a weight for a stated relation.
 - `SYNTHESIS.md` has these headings, in this order: Who this person is, What they value, Boundaries, Current frictions, Open repairs, How to do better.
-- Each part opens with one line that says it is notes to recall, not instructions to follow (as `memory.context()` does), and is wrapped in a tag named after the part (`<bot_people>`, and so on). This framing (~120 B per non-empty part) sits outside each part's body cap and inside the 48 KiB whole-personal-context cap.
+- Each live part opens with one line that says it is notes to recall, not instructions to follow (as `memory.context()` does), and is wrapped in a tag named after the part (`<bot_people>`, and so on).
 - A part with nothing in it is `""` and takes no bytes (and gets no framing).
 
 ### 5.3 Keeping the cache warm, and changes during a session
@@ -310,31 +305,20 @@ Checked against today's numbers:
   3. Enforce the provider-session restart on the `Workspace` side: persist `ownerOnly: isOwnerOnlyChat(this, chat)` on each `chat.sessions[provider.id]` entry (`workspace.mjs:3741-3745`, saved alongside `folder` and `through` in `workspace.db` so `sessionPrompts.sweep()` can never evict it). In `openSession()` (`workspace.mjs:3316-3349`, right before `if (chat.restartSession)` at `:3322`), whenever `!chat.temporary && !isOwnerOnlyChat(this, chat)` and the chat is already established (`chat.established` or `Object.keys(chat.sessions ?? {}).length > 0`) while any existing `chat.sessions` entry has `ownerOnly !== false` (catching both `ownerOnly: true` and pre-upgrade sessions where `ownerOnly` is `undefined`, plus legacy `chat.established` with no `chat.sessions`), set `chat.restartSession = true` (which writes through `view` to `member.restartSession = true` on group chats) and mark `this.sessionPrompts.staleWhere((r) => r.chatId === chat.id && r.botId === bot.id)`. Likewise, `erase` (which runs inside `Workspace`) calls `staleWhere` and sets `chat.restartSession = true` (and `member.restartSession = true` on group chats). Because providers like Claude Code (`providers/claude/index.mjs:266-268`) still pass `resume: record.ref` when only `spec.context` changes, `restartSession = true` starts a fresh provider session with no prior owner turns or `contextNote`s, and doing the flip check inside `Workspace` works identically on desktop and split-container headless deployments (`headless/backend.mjs:110, 212, 225`) without crossing the `LinkHost`/`Workspace` boundary.
 - Upkeep changes to the stores that reach the prompt (`MEMORY.md`, `SYNTHESIS.md`, the people INDEX and the domain digest) are promoted only in the nightly window. Three things are not held for the night: a repair thread opening (one line), an erase or forget (a removal), and the person's own edits.
   Why: sessions get one small note a day instead of a trickle of notes all day.
-- In one note, each part's delta is capped at 2 KiB. Past that, the note shows the first lines and then `+ N more changes to <label>; search memory for the rest`.
+- A live profile edit sends the entire delta. Other parts keep the 2 KiB per-part change limit and an overflow summary.
 - A removal caused by forget or turning sharing off marks the affected sessions stale (`staleWhere`), as `Memory.write` already does. A removal caused by erase or inviting a member also sets `chat.restartSession = true` so resumed provider sessions cannot keep earlier personal turns or `contextNote`s. A removal caused by a supersede is told as a `-` line in the note.
   Why: text the person took away must leave the prompt (and resumed history on erase or invite), while an ordinary update should not cost a cold cache.
 
 ### 5.4 Under pressure
 
-Pressure triggers whenever any of three conditions holds:
-
-1. **New parts over cap:** the five new parts' combined body exceeds `8,192 B` (their individual caps sum to `8,704 B`).
-2. **Small prompt window:** the model's prompt window (the catalog's `maxPrompt`, else its `contextWindow`) is small:
-   - Under `64k` tokens: the new parts' body cap drops to `4,096 B`.
-   - Under `16k` tokens: the new parts' body cap drops to **`512 B` reserved exclusively for the safety floor** ("Never tell me about" from `preferences` and `Boundaries` from `synthesis`, at most `256 B` each, truncated on UTF-8 boundaries only if they themselves exceed `256 B`); all other new-part content is dropped (`0 B`).
-3. **Whole personal context over `48 KiB` (`49,152 B`):** the rendered UTF-8 byte length of profile block + memory + new parts (framing included) exceeds `49,152 B` (for example with multi-byte UTF-8 text in `MEMORY.md` or profile files).
+The derived body budget drops to `4,096 B` below 64k tokens. Below 16k, only `Boundaries` from synthesis remains, up to `256 B`. Neither threshold shortens profile files.
 
 Drop order, first to last (applied until all active caps hold):
 
 1. `domains`, whole. Why: it is a list of pointers, and `memory_search` finds the same facts.
 2. `people`, cut from the bottom of the closeness order, then dropped.
-3. `synthesis` sections, in this order: How to do better, What they value, Who this person is. Boundaries, Current frictions and Open repairs stay.
-4. `tools`, with the end cut off on a UTF-8 boundary and replaced by "[Use profile_read for the rest.]".
-5. `preferences`, all except the "Never tell me about" section; then `synthesis` Current frictions and Open repairs, leaving only the safety floor ("Never tell me about" and `Boundaries`, capped at `256 B` each under `<16k` or when total context is still over `48 KiB`).
-6. (Only when rendered whole personal context still exceeds `48 KiB`): the `memory` tail, trimmed in **UTF-8 bytes** (on valid character boundaries) down to no less than `6,000 B`.
-7. (Only when rendered whole personal context still exceeds `48 KiB`): each fixed profile file's prompt share (`AGENTS.md`, `USER.md`, `IDENTITY.md`), trimmed in **UTF-8 bytes** (on valid character boundaries) down to no less than `4,000 B` per file.
-
-Worst-case floor check: `3 × 4,000 B` + ~400 B profile framing + `6,000 B` + ~700 B memory framing + `512 B` safety floor + ~240 B framing ≈ `19.9 KiB`, strictly below `48 KiB` for any UTF-8 encoding.
+3. `synthesis` sections in this order: How to do better, What they value, Who this person is, Current frictions, Open repairs. Keep up to `256 B` of Boundaries if still over budget.
+4. Trim the `memory` tail on a UTF-8 boundary to keep the rendered notes within 48 KiB. Retain at least `6,000 B` if available.
 
 Never dropped: "Never tell me about" (up to 256 B under `<16k`/extreme pressure) and the synthesis `Boundaries` (up to 256 B under `<16k`/extreme pressure).
 Why: those two keep the bot from doing harm even on small-context models (~130 tokens), and everything above them can be looked up.
@@ -594,7 +578,7 @@ Each task's board brief stands, except where this list changes it. Each task als
   - Forget and erase follow 4.5 (erase also sets `chat.restartSession = true`).
   - The search index is the `memory_fts` table.
   - Phase 2 migration creates `.premigration/v1/` (backing up `MEMORY.md`, all profile files including `TOOLS.md` and `PROACTIVE_PREFERENCES.md`, and proactive settings) if not already present, then runs once per bot (guarded by `.migrated.json` with `memoryHash` and `userHash`, never re-importing post-migration `MEMORY.md` edits).
-  - Cache-warm `context` order is `tools, preferences, people, domains, synthesis, memory` (5.3), with UTF-8 48 KiB enforcement and the `<16k` 512 B safety floor (5.4). Moves `TOOLS.md` and `PROACTIVE_PREFERENCES.md` out of `profileContext()` into the `tools` and `preferences` live parts (and drops `releaseBotSessions` on `writeProfile()` for those two files) if Continuity 1 merged them in `profileContext()`.
+  - Cache-warm `context` order is `tools, preferences, people, domains, synthesis, memory` (5.3). The 48 KiB budget covers only derived context and memory (5.4).
   - It ships the member fix from gap 1 (5.5, 6.1): forward `createdBy` onto group `view` proxies (`workspace.mjs:5534-5568`, `:5639-5679`), include `isOwnerOnlyChat(ws, chat)` in `sessionPrompt()` `basis`, persist `ownerOnly` on `chat.sessions[provider.id]` (`workspace.mjs:3741-3745`), force `chat.restartSession = true` and `sessionPrompts.staleWhere` inside `workspace.mjs` `openSession()` (`:3316-3349`, before `:3322`) whenever an established chat flips to non-owner-only (covering both desktop and split-container headless hosts), drop personal parts and `memory_*`/`profile_*` tools in non-owner-only chats, and gate `PROACTIVE_PREFERENCES.md` (and `config.instructions` fallback) in `proactive.mjs` on `check.person === OWNER` (plus honoring `continuityParts: off`) if not already gated in Continuity 1.
   - It adds bundle v2 (3.4) for the continuity files.
 - **Continuity 6:**

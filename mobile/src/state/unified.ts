@@ -1130,7 +1130,9 @@ export type MobileRouteResult =
   | { kind: "fanout"; calls: { hostId: string; args: unknown[] }[] }
   | { kind: "unavailable"; hostId: string; error: string };
 
+export const PERSONALITY_CALLS = new Set(["personalities", "setPersonality", "market.personalityList", "market.personalityPreview"]);
 const FIRST_ID_ONLY_ROUTED_METHODS = new Set([
+  "botProfile", "setBotProfile", ...PERSONALITY_CALLS,
   "changeChatGoal",
   "chat.saveWidget",
   "chat.confirmRecipeWorkflow",
@@ -1284,7 +1286,8 @@ export function routeMobileCall(
   // Private forms stay on the selected computer. Form text is never a route.
   const liveSettings = (method === "link.voice.options" && args[0] === "live") ||
     (method === "link.voice.set" && !!(args[0] as { live?: unknown } | null)?.live);
-  if (liveSettings || INSTALL_METHODS.has(method) || PLUGIN_METHODS.has(method) || RECIPE_DRAFT_METHODS.has(method) || WALLET_PROFILE_METHODS.has(method) || SHOP_WALLET_METHODS.has(method) || isComputerUseSettingsCall(method, args)) {
+  const libraryOnly = PERSONALITY_CALLS.has(method) && args[0] === null;
+  if (libraryOnly || liveSettings || INSTALL_METHODS.has(method) || PLUGIN_METHODS.has(method) || RECIPE_DRAFT_METHODS.has(method) || WALLET_PROFILE_METHODS.has(method) || SHOP_WALLET_METHODS.has(method) || isComputerUseSettingsCall(method, args)) {
     const hostId = ctx.settingsHostId ?? ctx.primaryId;
     if (!ctx.poolIds.includes(hostId)) return { kind: "unavailable", hostId, error: "That computer is not connected." };
     const options = args[1] as { botIds?: string[] } | undefined;

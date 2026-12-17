@@ -732,9 +732,9 @@ test("Upkeep consolidate and bank-curate stage & promote durable facts, enforce 
   assert.equal(existsSync(botDailyPath(dir, "pip", todayDay)), true);
 });
 
-// ── 7. Prompt composition, 48 KiB UTF-8 cap, <16k 512 B safety floor, live parts, continuityParts: "off" ──
+// ── 7. Prompt composition, uncapped profiles, live parts, continuityParts: "off" ──
 
-test("Prompt context orders cache-warm live parts, enforces 48 KiB UTF-8 cap and <16k safety floor, moves TOOLS/PROACTIVE_PREFERENCES out of profileContext, and honors continuityParts: off", (t) => {
+test("Prompt context keeps all six profile files intact while budgeting generated notes and honoring continuityParts: off", (t) => {
   const { dir, ws } = makeWorkspace(t);
   const botId = "pip";
 
@@ -790,28 +790,25 @@ test("Prompt context orders cache-warm live parts, enforces 48 KiB UTF-8 cap and
     assert.ok(positions[i] > positions[i - 1], `Expected ${PERSONAL_PART_ORDER[i]} after ${PERSONAL_PART_ORDER[i - 1]}`);
   }
 
-  // Verify 48 KiB UTF-8 byte cap with multi-byte characters (emoji/CJK = 3-4 UTF-8 bytes per char).
-  const multiByteBlock = ("- 日本語テスト🚀 ".repeat(20) + "\n").repeat(60);
-  setProfile(ws, botId, "AGENTS.md", multiByteBlock);
-  setProfile(ws, botId, "USER.md", multiByteBlock);
-  setProfile(ws, botId, "IDENTITY.md", multiByteBlock);
-  setProfile(ws, botId, "TOOLS.md", "## Safe\n" + multiByteBlock);
-  setProfile(ws, botId, "PROACTIVE_PREFERENCES.md", "## Never tell me about\n- Promo alerts.\n\n## Tell me about\n" + multiByteBlock);
+  const multiByteBlock = ("- 日本語テスト🚀 ".repeat(20) + "\n").repeat(200);
+  const files = ["AGENTS.md", "USER.md", "IDENTITY.md", "PERSONALITY.md", "TOOLS.md", "PROACTIVE_PREFERENCES.md"];
+  for (const file of files) {
+    const prefix = file === "PROACTIVE_PREFERENCES.md" ? "## Never tell me about\n- Promo alerts.\n\n## Tell me about\n" : "";
+    setProfile(ws, botId, file, prefix + multiByteBlock + "Last line: " + file);
+  }
   writeHotMemory(ws, botId, multiByteBlock.slice(0, 22_000));
 
-  const capped = buildPersonalContext(ws, ws.state.bots.find((b) => b.id === botId), { promptWindowTokens: 128_000 });
-  const totalBytes = utf8Bytes(capped.profile) + utf8Bytes(composePersonalContext(capped.parts));
-  assert.ok(
-    totalBytes <= PERSONAL_CONTEXT_CAP_BYTES,
-    `Expected total personal UTF-8 bytes (${totalBytes}) <= ${PERSONAL_CONTEXT_CAP_BYTES}`,
-  );
-
-  // Verify <16k context window applies the 512 B safety floor (PROACTIVE_PREFERENCES "Never tell me about" + SYNTHESIS "Boundaries", 256 B each).
+  const full = buildPersonalContext(ws, ws.bot(botId), { promptWindowTokens: 128_000 });
+  const prompt = full.profile + composePersonalContext(full.parts);
+  for (const file of files) assert.ok(prompt.includes(multiByteBlock + "Last line: " + file), file);
+  assert.ok(utf8Bytes(composePersonalContext({ ...full.parts, tools: "", preferences: "" })) <= PERSONAL_CONTEXT_CAP_BYTES);
+  assert.ok(readOwnerProactiveContext(ws, botId).preferences.endsWith("Last line: PROACTIVE_PREFERENCES.md"));
+  assert.equal(buildPersonalContext(ws, ws.bot(botId), { lightContext: true }).profile, "");
   const tiny = buildPersonalContext(ws, ws.state.bots.find((b) => b.id === botId), { promptWindowTokens: 12_000 });
-  assert.equal(Boolean(tiny.parts.tools), false);
+  assert.equal(tiny.parts.tools, full.parts.tools);
   assert.equal(Boolean(tiny.parts.people), false);
   assert.equal(Boolean(tiny.parts.domains), false);
-  assert.ok(utf8Bytes(tiny.parts.preferences || "") <= SAFETY_FLOOR_CAP_EACH + 160);
+  assert.equal(tiny.parts.preferences, full.parts.preferences);
   assert.ok(utf8Bytes(tiny.parts.synthesis || "") <= SAFETY_FLOOR_CAP_EACH + 160);
   assert.ok((tiny.parts.preferences || "").includes("Promo alerts."));
   assert.ok((tiny.parts.synthesis || "").includes("Never auto-send external emails."));
@@ -2040,5 +2037,4 @@ test("Sentinel B5: bot memory_explain hides forgotten bank text in direct ID and
   assert.equal(botSoloAfterUndo.count, 1);
   assert.match(botSoloAfterUndo.entries[0].text, /Portland/);
 });
-
 

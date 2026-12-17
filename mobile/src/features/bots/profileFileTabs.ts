@@ -8,6 +8,7 @@ export const PROFILE_TABS: { value: BotProfileFileName; label: string }[] = [
   { value: "AGENTS.md", label: "Agents" },
   { value: "USER.md", label: "User" },
   { value: "IDENTITY.md", label: "Identity" },
+  { value: "PERSONALITY.md", label: "Personality" },
   { value: "TOOLS.md", label: "Tools" },
   { value: "PROACTIVE_PREFERENCES.md", label: "Proactive" },
 ];

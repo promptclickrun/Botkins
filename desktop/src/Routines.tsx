@@ -1350,7 +1350,7 @@ function RoutineEditor({
               <label htmlFor={lightContextId}>
                 Run with light context
                 <small className="muted">
-                  Skips {botName}'s AGENTS.md, USER.md, IDENTITY.md and memory for faster, smaller turns.
+                  Skips {botName}'s profile files and memory for faster, smaller turns.
                 </small>
               </label>
             </div>

@@ -9,7 +9,7 @@
 // and route actions directly to that host without switching computers.
 
 import { OWNER_CALLS, ownerRoute } from "./owner-calls.mjs";
-import { SHOP_WALLET_METHODS, WALLET_PROFILE_METHODS } from "./link/methods.mjs";
+import { PERSONALITY_METHODS, SHOP_WALLET_METHODS, WALLET_PROFILE_METHODS } from "./link/methods.mjs";
 import { isComputerUseSettingsCall } from "./link/settings-sync.mjs";
 
 // Private Wallet forms and shop grants follow the Settings computer only. Their values never pick a computer.
@@ -1365,6 +1365,7 @@ const SETTINGS_ONLY = new Set([
  *   - `{ kind: "fanout", calls: [{ hostId, name, args }] }` (for multi-host batches like `markChatsRead` / `reorderBots`)
  */
 const FIRST_ID_ONLY_ROUTED_METHODS = new Set([
+  "botProfile", "setBotProfile", ...PERSONALITY_METHODS,
   "changeChatGoal",
   "chat.saveWidget",
   "chat.confirmRecipeWorkflow",
@@ -1418,7 +1419,8 @@ export function routeUnifiedCall(name, args = [], { settingsHost = LOCAL_HOST_ID
   // Only remoteWindow's guarded, bound route may carry personal titles.
   if (name === "inboxTodos") return { kind: "unavailable", hostId: settingsHost, error: "Reopen My to-dos on that computer." };
   // Wallet form values never select a computer. Model lists can explicitly name theirs.
-  const target = hostListRoute(name, args) ?? (SETTINGS_WALLET_CALLS.has(name) || isComputerUseSettingsCall(name, args) ? { hostId: settingsHost, args } : null);
+  const libraryOnly = PERSONALITY_METHODS.includes(name) && args[0] === null;
+  const target = hostListRoute(name, args) ?? (libraryOnly || SETTINGS_WALLET_CALLS.has(name) || isComputerUseSettingsCall(name, args) ? { hostId: settingsHost, args } : null);
   if (target) {
     if (target.hostId === LOCAL_HOST_ID) return { kind: "local", args: target.args };
     if (Array.isArray(availableHostIds) && !availableHostIds.includes(target.hostId)) {

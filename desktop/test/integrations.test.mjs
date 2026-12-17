@@ -529,7 +529,7 @@ test("each bot keeps a MEMORY.md that it reads in every conversation and changes
   assert.ok(!existsSync(join(dir, "data", "memory", "pip")));
 });
 
-test("profile_write creates and replaces a file with profile_read switched off, even with a partial prompt copy", async (t) => {
+test("profile_write creates and replaces a full-length file with profile_read switched off", async (t) => {
   const file = "TOOLS.md";
   const initial = "- Speaker: Kitchen\n" + "- Device notes.\n".repeat(160) + "- End of device notes.\n";
   const { ws } = setup(t, async (_id, { prompt }, session) => {
@@ -540,7 +540,7 @@ test("profile_write creates and replaces a file with profile_read switched off, 
     if (prompt === "Replace the notes") {
       const context = session.config().systemMessage.content;
       assert.match(context, /Speaker: Kitchen/);
-      assert.doesNotMatch(context, /End of device notes/);
+      assert.match(context, /End of device notes/);
     }
     const text = prompt === "Create the notes" ? initial : "- Speaker: Pantry\n";
     assert.deepEqual(JSON.parse(await session.tool("profile_write", { file, text })), { saved: file });
@@ -555,7 +555,7 @@ test("profile_write creates and replaces a file with profile_read switched off, 
 });
 
 test("a bot updates its own profile and resumes with the user's instructions ahead of Botkins defaults", async (t) => {
-  const docs = { "AGENTS.md": "Prefer charts.", "USER.md": "The user grows basil.", "IDENTITY.md": "A garden planner." };
+  const docs = { "AGENTS.md": "Prefer charts.", "USER.md": "The user grows basil.", "IDENTITY.md": "A garden planner.", "PERSONALITY.md": "Speak plainly, with a little dry humor." };
   const { ws, dir, log, open } = setup(t, async (_id, { prompt }, session) => {
     if (prompt === "Set up my bot") {
       for (const [file, text] of Object.entries(docs)) {

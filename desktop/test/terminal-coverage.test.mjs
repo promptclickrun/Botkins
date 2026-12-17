@@ -92,7 +92,8 @@ test("every call the app's window can make has a command or a reason from the li
     assert.ok(!control.includes(name), `${name} requires an owner device, not the control socket`);
     await assert.rejects(client.call(name, ...args), { code: "UNKNOWN_METHOD" });
   }
-  for (const name of ["market.recipeDraftPreview", "market.recipeDraftInstall", "market.recipeDraftExport", "chat.confirmRecipeWorkflow"]) {
+  for (const name of ["market.recipeDraftPreview", "market.recipeDraftInstall", "market.recipeDraftExport", "chat.confirmRecipeWorkflow",
+    "personalities", "setPersonality", "market.personalityList", "market.personalityPreview"]) {
     assert.ok(workspace.includes(name), name);
     assert.ok(!control.includes(name), `${name} requires an owner device, not the control socket`);
   }

@@ -46,7 +46,8 @@ const now = () => Date.now();
 const PROFILE_FILES = [
   ["AGENTS.md", "your operating instructions and working habits"],
   ["USER.md", "who the person is (name, time zone, location, role) and how they want you to communicate"],
-  ["IDENTITY.md", "your own role and voice"],
+  ["IDENTITY.md", "your name and role"],
+  ["PERSONALITY.md", "your personality, voice, tone and writing style"],
   ["TOOLS.md", "notes about this computer and the person's devices: device, speaker and camera names, hosts and their quirks"],
   ["PROACTIVE_PREFERENCES.md", "what you tell the person about on your own and what you never bring up (Tell me about, Never tell me about, how and when)"],
 ];
@@ -4155,12 +4156,12 @@ export class MockBackend {
     botProfile(id) {
       this.bot(id);
       const files = this.profiles?.get(id) ?? {};
-      return { maxBytes: 65536, files: PROFILE_FILES.map(([file, purpose]) => ({ file, purpose, text: files[file] ?? (file === "PROACTIVE_PREFERENCES.md" ? DEMO_PREFERENCES : "") })) };
+      return { files: PROFILE_FILES.map(([file, purpose]) => ({ file, purpose, text: files[file] ?? (file === "PROACTIVE_PREFERENCES.md" ? DEMO_PREFERENCES : "") })) };
     },
     setBotProfile(id, file, previous, text) {
       this.bot(id);
       if (!PROFILE_FILES.some(([name]) => name === file)) throw new Error("Choose a bot profile file: " + PROFILE_FILES.map(([name]) => name).join(", "));
-      if (typeof text !== "string" || Buffer.byteLength(text) > 65536) throw new Error("Use Markdown text up to 64 KiB.");
+      if (typeof text !== "string") throw new Error("Use Markdown text.");
       const now = this.handlers.botProfile.call(this, id).files.find((f) => f.file === file).text;
       if (now !== previous) throw new Error("This file changed since you opened it. Reload it to see the new text, then make your change again.");
       this.profiles ??= new Map();

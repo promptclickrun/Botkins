@@ -5,6 +5,7 @@ import { SettingsLink, SettingsNavigation } from "./SettingsNavigation";
 import { SettingsModels } from "./SettingsModels";
 import { preferenceChange, undoPatch, type PreferenceChange } from "./settingsHistory";
 import { settingsHostId, settingsState } from "./settingsHost";
+import { Personalities } from "./Personalities";
 import { parseScopedBotId } from "./botRowOrder";
 import { openBotPage } from "./access";
 import { useAsk } from "./Pages";
@@ -119,6 +120,7 @@ function HostSettings({ state, windowState, page, setSection, initialBot, initia
   const supports = (cap: string) => !settingsRemote || settingsRemote.capabilities?.includes(cap);
   const allowed = (Object.keys(SECTION_TEXT) as SectionId[]).filter((id) => {
     if (id === "team") return !!member || !!supports("teams-v1");
+    if (id === "personalities") return !memberHost && !!supports("personalities-v1");
     if (id === "node" && !supports("node-remote-v1")) return false;
     if (id === "experimental" && !supports("proactive-agent-v2")) return false;
     if ((id === "router" || id === "pool") && !hasModelRouter(state)) return false;
@@ -418,6 +420,7 @@ function HostSettings({ state, windowState, page, setSection, initialBot, initia
           {section === "channels" && <ChannelsSettings state={state} />}
           {section === "github" && <GithubSettings state={state} />}
           {section === "voice" && <VoiceSettings state={state} preferences={preferences} changePreferences={changePreferences} />}
+          {section === "personalities" && <Personalities bots={bots} />}
           {section === "images" && (!state.remote?.using || state.remote.using.capabilities.includes("image-gen-v1") ? <ImageGenSettings providerRevision={state.providers?.revision} fail={fail} /> : <UpdateHost name={state.remote.using.name} hostId={state.remote.using.id} what="choose how it makes pictures from here" />)}
           {section === "usage" && (
             <Usage

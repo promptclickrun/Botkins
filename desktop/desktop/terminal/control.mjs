@@ -46,7 +46,7 @@ import { parseScopedId, scopeId } from "../unified-hosts.mjs";
 import { chatViewMark, createRemoteControl, isRemoteChatWorking, remoteChatCount, remoteWorkingIds } from "./control-remote.mjs";
 import { checkReach } from "./reach.mjs";
 import { createAgentIdentity, externalAgentFrom, externalPermission, IdentityError } from "./identity.mjs";
-import { AGENT_SENDER_CAPABILITY, agentFrom, RECIPE_DRAFT_METHODS } from "../link/methods.mjs";
+import { AGENT_SENDER_CAPABILITY, agentFrom, PERSONALITY_METHODS, RECIPE_DRAFT_METHODS } from "../link/methods.mjs";
 import { normaliseConfig } from "../providers/keyed/config.mjs";
 
 const WAIT_MS = 25_000;
@@ -1293,7 +1293,7 @@ export function controlApi(service) {
   };
   // The other plugin calls go by their own names ("plugins.browse", …), as a phone makes them.
   for (const name of Object.keys(handlers)) {
-    if (Object.hasOwn(api, name) || RECIPE_DRAFT_METHODS.includes(name)) continue;
+    if (Object.hasOwn(api, name) || RECIPE_DRAFT_METHODS.includes(name) || PERSONALITY_METHODS.includes(name)) continue;
     if (name.startsWith("plugins.") || name.startsWith("piPackages.") || name.startsWith("skillsCatalog.") || name.startsWith("market.") || name.startsWith("mcpCatalog.") || name === "skills.upload") api[name] = (args) => handlers[name](...args);
   }
   // A reference to a saved credential is refused by the named call too, before its own work starts.

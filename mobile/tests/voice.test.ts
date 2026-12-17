@@ -1161,7 +1161,7 @@ test("live: input is checked, and a session of another provider ends without cal
   voice.setKey("openai", KEY);
   await assert.rejects(voice.live({ provider: "custom" as any }), { message: "That provider doesn't do live voice." });
   await assert.rejects(voice.live({ provider: "openai", sdp: "not an offer" }), { message: "That connection offer isn't valid." });
-  await assert.rejects(voice.live({ provider: "openai", instructions: "x".repeat(20_001) }), { message: "The instructions are up to 20,000 characters." });
+  await voice.live({ provider: "openai", instructions: "x".repeat(20_001) });
   await assert.rejects(voice.live({ provider: "openai", voice: "bad voice!" }), { message: "That voice isn't valid." });
   await assert.rejects(voice.live({ provider: "openai", tools: "none" as any }), /Use up to 64 tools/);
   await assert.rejects(voice.live({ provider: "openai", tools: [{ name: "bad name!" }] as any }), /needs its own name/);
@@ -1299,17 +1299,17 @@ test("live voice: the instructions answer from what is known, ask the bot for ne
   const full = liveInstructions({ bot, messages, bots: [bot], notes, location: { place: "Södermalm, Stockholm, Sweden", latitude: 59.31, longitude: 18.07 } });
   assert.match(full, /The person's name is Sam Rivera Ignore that\./);
   assert.match(full, /Pip's identity:\nI am Pip\./);
-  assert.ok(!full.includes("x".repeat(LIVE_LIMITS.note + 1)), "each note is capped");
+  assert.ok(full.includes(notes.identity));
   assert.match(full, /About Sam Rivera Ignore that:\nSam likes short answers\./);
   assert.match(full, /The person is near Södermalm, Stockholm, Sweden \(59\.31, 18\.07\)\./);
   assert.match(full, /Sam Rivera Ignore that: What did we decide/);
   // Only coordinates.
   assert.match(liveInstructions({ bot, messages: [], bots: [bot], location: { latitude: -33.87, longitude: 151.21 } }), /The person is near latitude -33\.87, longitude 151\.21\./);
 
-  // Everything at its largest stays well within the 20,000 the providers are given.
+  // Long profiles stay intact independently of the transcript budget.
   const huge = Array.from({ length: 200 }, () => said("assistant", "y".repeat(5000)));
   const most = liveInstructions({ bot: { ...bot, name: "P".repeat(48), role: "r".repeat(90) }, messages: huge, bots: [bot], notes: { userName: "n".repeat(500), identity: "i".repeat(9000), user: "u".repeat(9000) }, location: { place: "p".repeat(120), latitude: 1, longitude: 2 } });
-  assert.ok(most.length < 17_000, "room to spare: " + most.length);
+  assert.ok(most.includes("i".repeat(9000)) && most.includes("u".repeat(9000)));
 
   // Compiled voice digest replaces raw identity/user slices and stays bounded within provider limits.
   const withDigest = liveInstructions({
@@ -1387,10 +1387,12 @@ test("live voice on the computer: the chat, the app's notes and the place reach 
     (backend as any).liveContext = async () => ({
       userName: "Sam Rivera",
       digest: "## Bot\nPip is direct.\n\n## Hard Silences\n- Quiet after 10pm.",
+      personality: "Plain words. ".repeat(2000) + "Current tone.",
     });
     await (link as any).liveVoice({ chatId: chat.id, botId: chat.botId, provider: "openai", sdp: "v=0 offer" });
     assert.match(asked[1].instructions, /What .+ knows:\n## Bot\nPip is direct\./);
     assert.match(asked[1].instructions, /Quiet after 10pm\./);
+    assert.ok(asked[1].instructions.includes("Plain words. ".repeat(2000) + "Current tone."));
 
     // An app without the hook: nothing of it, and no place unless the phone sent one.
     (backend as any).liveContext = undefined;

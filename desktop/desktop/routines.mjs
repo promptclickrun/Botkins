@@ -74,7 +74,7 @@ export const CHANNEL_NOTIFY = "channel-notify-v1";
 export const ROUTINE_SELF_DESTRUCT = "routine-self-destruct-v1";
 /**
  * Says that a routine can opt into running with a lighter system context (`lightContext`),
- * skipping the bot's AGENTS.md, USER.md, IDENTITY.md and MEMORY.md on scheduled turns.
+ * skipping the bot's profile files and memory on scheduled turns.
  */
 export const ROUTINE_LIGHT_CONTEXT = "routine-light-context-v1";
 /** Grace period after a self-destructing one-time routine finishes so push and channel alerts fire before removal. */
@@ -1125,7 +1125,7 @@ export class Routines {
       geofenceEvent: { type: "string", enum: ["enter", "exit", "both"], description: "Transition for geofence trigger (enter, exit, or both)" },
       timezone: { type: "string", description: "IANA zone (defaults to current turn time zone, else home time zone, else " + localZone() + ")" },
       deleteAfterRun: { type: "boolean", description: "For once: delete this routine automatically after it finishes." },
-      lightContext: { type: "boolean", description: "true runs with a lighter context (skips AGENTS.md, USER.md, IDENTITY.md and MEMORY.md)." },
+      lightContext: { type: "boolean", description: "true runs without the bot's profile files and memory." },
     };
     const deliverPropCompact = {
       deliver: {

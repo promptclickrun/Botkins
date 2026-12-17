@@ -175,6 +175,14 @@ test("a context note lists only what changed, line by line", () => {
   );
 });
 
+test("a warm session receives the full change to each live profile file", () => {
+  const tools = "The display is downstairs. ".repeat(200) + "Final device.";
+  const preferences = "No alerts after dinner. ".repeat(200) + "Final rule.";
+  const note = contextNote({ tools: "Old", preferences: "Old" }, { tools, preferences });
+  assert.ok(note.includes(tools));
+  assert.ok(note.includes(preferences));
+});
+
 test("every provider's usage is counted the same way: input is the input the cache didn't hold", () => {
   // Anthropic (Claude Code, pi-ai, OpenCode): input_tokens leaves the cache out.
   assert.deepEqual(usageData({ input: 12, output: 30, cacheRead: 9000, cacheWrite: 400, model: "m" }), { inputTokens: 12, outputTokens: 30, cacheReadTokens: 9000, cacheWriteTokens: 400, model: "m" });

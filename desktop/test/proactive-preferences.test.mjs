@@ -53,16 +53,14 @@ const tick = (ws, botId) => {
 const failedRun = (ws, id, title) => ws.state.runs.unshift({ id, chatId: ws.createChat("patch"), scheduleId: 9, status: "Needs you", title, time: Date.now(), finished: Date.now() });
 const botDir = (ws, id) => join(ws.dir, "files", id);
 
-test("the profile allowlist holds the two new files, each with the same checks", (t) => {
+test("profile writes accept long Markdown while rejecting unexpected paths and links", (t) => {
   const { ws } = setup(t);
-  assert.deepEqual(profileFiles, ["AGENTS.md", "USER.md", "IDENTITY.md", "TOOLS.md", FILE]);
   writeProfile(ws, "pip", { file: "TOOLS.md", previous: "", text: "- The kitchen speaker is called Pantry." });
   assert.equal(readProfile(ws, "pip", "TOOLS.md"), "- The kitchen speaker is called Pantry.");
   writeProfile(ws, "pip", { file: "TOOLS.md", previous: "stale", text: "- The kitchen speaker is called Oven." });
   assert.equal(readProfile(ws, "pip", "TOOLS.md"), "- The kitchen speaker is called Oven.");
   assert.throws(() => readProfile(ws, "pip", "SECRETS.md"), /Choose a bot profile file/, "an unlisted name");
   assert.throws(() => writeProfile(ws, "pip", { file: "../AGENTS.md", previous: "", text: "x" }), /Choose a bot profile file/);
-  assert.throws(() => writeProfile(ws, "pip", { file: FILE, previous: readProfile(ws, "pip", FILE), text: "x".repeat(64 * 1024 + 1) }), /64 KiB/, "the size cap");
 
   const dir = botDir(ws, "pip");
   writeFileSync(join(dir, "elsewhere.md"), "outside");
@@ -74,9 +72,9 @@ test("the profile allowlist holds the two new files, each with the same checks",
   assert.throws(() => readProfile(ws, "pip", "TOOLS.md"), /regular profile file/, "a hard link is refused");
   assert.throws(() => writeProfile(ws, "pip", { file: "TOOLS.md", text: "x" }), /regular profile file/);
   rmSync(join(dir, "TOOLS.md"));
-  writeFileSync(join(dir, FILE), "x".repeat(64 * 1024 + 1));
-  assert.throws(() => readProfile(ws, "pip", FILE), /64 KiB/, "an oversized file is refused");
-  assert.throws(() => writeProfile(ws, "pip", { file: FILE, text: "x" }), /64 KiB/);
+  const large = "x".repeat(64 * 1024 + 1);
+  writeFileSync(join(dir, FILE), large);
+  assert.equal(setBotProfileFile(ws, "pip", FILE, large, large + " last").text, large + " last");
 });
 
 test("normal turns carry TOOLS.md and PROACTIVE_PREFERENCES.md as live parts; an app's save names the text it replaces", (t) => {

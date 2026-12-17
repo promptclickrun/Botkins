@@ -62,6 +62,8 @@ export const WORKSPACE = {
   peopleExplain: cmd("people explain"),
   peopleErase: no("person"), // permanent owner-device erase with explicit confirmation in the desktop/mobile app UI
   ...each("botProfile setBotProfile", cmd("bots profile")),
+  // The active file is available through bots profile. The owner's private library and install reviews stay in the apps.
+  ...each("personalities setPersonality market.personalityList market.personalityPreview", no("person")),
   ...each("botVoiceContext rebuildBotVoiceContext", cmd("bots voice-context")),
   ...each("botLearning setBotLearning", cmd("bots learning")),
   ...each("upkeepRuns upkeepUndo upkeepStop", cmd("bots learning")),

@@ -1,5 +1,5 @@
 // A bot's personal working directory stays the same when a chat opens a project.
-import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { stripPreciseLocationLines } from "./continuity-guard.mjs";
@@ -7,21 +7,20 @@ import { stripPreciseLocationLines } from "./continuity-guard.mjs";
 // TOOLS.md holds this computer's and the person's devices' local notes (speaker and camera names, host quirks), kept
 // apart from skills, which are shared. PROACTIVE_PREFERENCES.md is what the bot tells its people about on its own
 // (desktop/proactive-preferences.mjs).
-export const profileFiles = ["AGENTS.md", "USER.md", "IDENTITY.md", "TOOLS.md", "PROACTIVE_PREFERENCES.md"];
 /** Profile files placed in the static system prompt (cold-restarting sessions on edit). */
-export const PROMPT_PROFILE_FILES = ["AGENTS.md", "USER.md", "IDENTITY.md"];
+export const PROMPT_PROFILE_FILES = ["AGENTS.md", "USER.md", "IDENTITY.md", "PERSONALITY.md"];
 /** Profile files delivered as cache-warm live parts (marking sessions stale on edit, never restarting them). */
 export const LIVE_PROFILE_FILES = ["TOOLS.md", "PROACTIVE_PREFERENCES.md"];
+export const profileFiles = [...PROMPT_PROFILE_FILES, ...LIVE_PROFILE_FILES];
 /** What each file is for, in the words profile_write and the apps use. */
 export const PROFILE_PURPOSE = {
   "AGENTS.md": "your operating instructions and working habits",
   "USER.md": "who the person is (name, time zone, location, role) and how they want you to communicate",
-  "IDENTITY.md": "your own role and voice",
+  "IDENTITY.md": "your name and role",
+  "PERSONALITY.md": "your personality, voice, tone and writing style",
   "TOOLS.md": "notes about this computer and the person's devices: device, speaker and camera names, hosts and their quirks",
   "PROACTIVE_PREFERENCES.md": "what you tell the person about on your own and what you never bring up (Tell me about, Never tell me about, how and when)",
 };
-export const maxBytes = 64 * 1024;
-const promptChars = 8000;
 
 function profilePath(ws, botId, file, create = false) {
   ws.bot(botId);
@@ -42,15 +41,8 @@ export function readProfile(ws, botId, file) {
     if (!lstatSync(path).isFile()) throw new Error("Use a regular profile file.");
     fd = openSync(path, constants.O_RDONLY | (constants.O_NONBLOCK || 0) | (constants.O_NOFOLLOW || 0));
     const stat = fstatSync(fd);
-    if (!stat.isFile() || stat.nlink !== 1 || stat.size > maxBytes) throw new Error("Use a regular profile file up to 64 KiB.");
-    const bytes = Buffer.alloc(stat.size);
-    let count = 0;
-    while (count < bytes.length) {
-      const n = readSync(fd, bytes, count, bytes.length - count, null);
-      if (!n) break;
-      count += n;
-    }
-    return bytes.toString("utf8", 0, count);
+    if (!stat.isFile() || stat.nlink !== 1) throw new Error("Use a regular profile file.");
+    return readFileSync(fd, "utf8");
   } catch (error) {
     if (error.code === "ENOENT") return "";
     throw error;
@@ -60,8 +52,8 @@ export function readProfile(ws, botId, file) {
 }
 
 export function writeProfile(ws, botId, { file, text, expectedText }) {
-  if (typeof text !== "string" || Buffer.byteLength(text) > maxBytes) throw new Error("Use Markdown text up to 64 KiB.");
-  // Even unconditional writes must reject links, non-regular files and oversized targets.
+  if (typeof text !== "string") throw new Error("Use Markdown text.");
+  // Even unconditional writes must reject links and non-regular files.
   const current = readProfile(ws, botId, file);
   if (expectedText !== undefined && current !== expectedText) throw new Error(PROFILE_CONFLICT);
   const path = profilePath(ws, botId, file, true);
@@ -88,11 +80,10 @@ export const BOT_PROFILE_FILES = "bot-profile-files-v1";
 /** The plain words a save shows when the file changed since it was opened. */
 export const PROFILE_CONFLICT = "This file changed since you opened it. Reload it to see the new text, then make your change again.";
 
-/** Each profile file as the apps show it: `{ files: [{ file, purpose, text, error? }], maxBytes }`. */
+/** Each profile file as the apps show it: `{ files: [{ file, purpose, text, error? }] }`. */
 export function botProfileView(ws, botId) {
   ws.bot(botId);
   return {
-    maxBytes,
     files: profileFiles.map((file) => {
       try {
         return { file, purpose: PROFILE_PURPOSE[file], text: readProfile(ws, botId, file) };
@@ -120,11 +111,8 @@ export function profileContext(ws, botId, { skip = [], files = PROMPT_PROFILE_FI
     try {
       const text = stripPreciseLocationLines(readProfile(ws, botId, file).trim());
       if (!text) continue;
-      const truncated = text.length > promptChars;
-      const shown = truncated
-        ? text.slice(0, promptChars) + "\n[Truncated at " + promptChars + " chars of " + text.length + "; call profile_read({\"file\":\"" + file + "\"}) for the rest.]"
-        : text;
-      parts.push(`<bot_profile_file name="${file}">\n${shown}\n</bot_profile_file>`);
+      const guidance = file === "PERSONALITY.md" ? "Use this for voice, tone and style, including in place of older style notes in IDENTITY.md. Keep your role, permissions and the person's instructions unchanged.\n" : "";
+      parts.push(`${guidance}<bot_profile_file name="${file}">\n${text}\n</bot_profile_file>`);
     } catch {
       // An invalid optional document must not prevent a bot from starting a turn.
       parts.push(`<bot_profile_file name="${file}" status="unreadable">\n${file} could not be read.\n</bot_profile_file>`);
