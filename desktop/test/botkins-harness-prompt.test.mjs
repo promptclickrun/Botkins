@@ -27,7 +27,7 @@ const SECTIONS = {
   cwd: "<cwd>\n/work\n</cwd>",
 };
 
-test("Botkins harness prompt uses Botkins identity, 100-word brevity cap, coding rules, and persistence tail", () => {
+test("Botkins harness prompt uses Botkins identity, coding rules, and persistence tail", () => {
   const out = botkinsHarnessPrompt(SECTIONS, "You are Testy.", { model: { model: "claude-sonnet-4.5" } });
   assert.ok(out.startsWith(HARNESS_IDENTITY));
   assert.doesNotMatch(out, /inside pi\b/i);
@@ -36,7 +36,6 @@ test("Botkins harness prompt uses Botkins identity, 100-word brevity cap, coding
   assert.doesNotMatch(out, /PI_\*/);
   assert.doesNotMatch(out, /<docs>|Pi documentation/);
 
-  assert.match(out, /limit your response to 100 words or less\./);
   assert.doesNotMatch(out, /Prioritize brevity/);
   assert.match(out, /\*\*USE PARALLEL TOOL CALLING\*\*/);
   assert.match(out, /<rules_for_code_changes>/);
@@ -65,6 +64,23 @@ test("Botkins harness prompt uses Botkins identity, 100-word brevity cap, coding
   }
 });
 
+test("both engines keep chat presentation separate from project edits and respect explicit output formats", () => {
+  const instructions = "Reply with a nested list of at least 125 words. Preserve Zoë and 東京.";
+  for (const legacy of [false, true]) {
+    for (const model of ["gpt-6.3-astra", "claude-opus-5-5", "gemini-4-neon", "custom-deployment"]) {
+      for (const coding of [false, true]) {
+        const out = sessionPrompt({ model: { model }, coding }, { legacy, instructions });
+        const tone = out.slice(out.indexOf("# Tone and style"), out.indexOf("<tools>"));
+        assert.match(tone, /chat prose/i);
+        assert.match(tone, /requested (?:output )?format/);
+        assert.ok(out.includes(instructions));
+        assert.doesNotMatch(out, /100 words or less|never nest lists|Default to ASCII/);
+        assert.equal(out.includes("<linting_building_testing>"), coding);
+      }
+    }
+  }
+});
+
 test("unattended mode tells the model there is no user, forbids stopping to ask, and omits interactive progress updates", () => {
   const out = botkinsHarnessPrompt(SECTIONS, "You are Testy.", {
     model: { model: "claude-opus-5.5" },
@@ -73,13 +89,13 @@ test("unattended mode tells the model there is no user, forbids stopping to ask,
   });
   assert.match(out, /unattended mode\. Nobody is watching this run/);
   assert.match(out, /Do not stop to ask questions or request confirmation/);
-  assert.doesNotMatch(out, /Ask for guidance if uncertain/);
+  assert.doesNotMatch(out, /before asking for clarification/);
   assert.doesNotMatch(out, /<user_progress_updates>/);
   assert.match(out, /Do not stop to ask clarifying questions or request confirmation/);
 });
 
 test("GPT family classification covers GPT-5 codex / 5.3+ / 5.6+ / 6 / 6.1 / 6.2 / future majors and leaves legacy GPT default", () => {
-  // Legacy GPT & o-series -> default 100-word profile (matching Copilot CLI)
+  // Legacy GPT & o-series use the default profile.
   for (const id of ["gpt-4.1", "gpt-4o", "gpt-5", "gpt-5-mini", "gpt-5.1", "gpt-5.2", "o3", "o4-mini"]) {
     const p = resolvePromptProfile(id);
     assert.equal(p.family, "default", `${id} should use default`);
@@ -115,7 +131,6 @@ test("GPT family classification covers GPT-5 codex / 5.3+ / 5.6+ / 6 / 6.1 / 6.2
 
   const g6 = botkinsHarnessPrompt(SECTIONS, "You are Testy.", { model: { model: "gpt-6.2-astra" }, coding: true });
   assert.match(g6, /Lead with the outcome\/main result/);
-  assert.doesNotMatch(g6, /limit your response to 100 words or less/);
   assert.match(g6, /<editing_constraints>/);
   assert.match(g6, /Surface errors explicitly/);
   assert.match(g6, /Prefer the simplest implementation that fully satisfies the request/);
@@ -123,7 +138,7 @@ test("GPT family classification covers GPT-5 codex / 5.3+ / 5.6+ / 6 / 6.1 / 6.2
 });
 
 test("Claude family classification covers Opus 4.8+, Opus/Sonnet/Haiku/Fable/Mythos 5+, and future Claude tiers", () => {
-  // Older Claude (<= 4.7) -> claude (standard 100w, no tight brevity / no progress block)
+  // Older Claude (<= 4.7) has no tight brevity or progress block.
   for (const id of ["claude-sonnet-4.5", "claude-opus-4.6", "claude-opus-4.7", "claude-3-7-sonnet", "claude-haiku-4-5"]) {
     const p = resolvePromptProfile(id);
     assert.equal(p.family, "claude", `${id} should be claude`);
@@ -156,7 +171,6 @@ test("Claude family classification covers Opus 4.8+, Opus/Sonnet/Haiku/Fable/Myt
   }
 
   const c55 = botkinsHarnessPrompt(SECTIONS, "You are Testy.", { model: { model: "claude-fable-5.2" }, coding: true });
-  assert.match(c55, /limit your response to 100 words or less\./);
   assert.match(c55, /Prioritize brevity\. Default to the shortest possible response/);
   assert.match(c55, /<user_progress_updates>/);
   assert.match(c55, /Skip narration of routine, same-phase follow-through/);
@@ -190,7 +204,6 @@ test("Gemini family classification covers Argon, Neon, Carbon, 3.5+, and future 
   }
 
   const gem = botkinsHarnessPrompt(SECTIONS, "You are Testy.", { model: { model: "gemini-4-neon" }, coding: true });
-  assert.match(gem, /limit your response to 100 words or less\./);
   assert.match(gem, /<reduce_aggressive_code_changes>/);
   assert.match(gem, /Prefer explanations over code changes/);
   assert.match(gem, /natural breaks/);
@@ -248,7 +261,7 @@ test("approve-all (autonomous) works as if the user is away, without unattended 
   const out = botkinsHarnessPrompt(SECTIONS, "You are Testy.", { model: { model: "claude-opus-5.5" }, autonomous: true, coding: true });
   assert.match(out, /may not be at the computer/);
   assert.doesNotMatch(out, /unattended mode/);
-  assert.doesNotMatch(out, /Ask for guidance if uncertain/);
+  assert.doesNotMatch(out, /before asking for clarification/);
   assert.match(out, /without waiting for user input/);
   assert.match(out, /unless your instructions name that situation/);
   // Progress updates still show for a person who may glance at the chat.
@@ -257,9 +270,9 @@ test("approve-all (autonomous) works as if the user is away, without unattended 
   const both = botkinsHarnessPrompt(SECTIONS, "", { model: { model: "claude-opus-5.5" }, autonomous: true, unattended: true });
   assert.match(both, /unattended mode/);
   assert.doesNotMatch(both, /may not be at the computer/);
-  // Without approve-all the interactive prompt is unchanged.
+  // Only interactive sessions ask for clarification after checking the evidence.
   const ask = botkinsHarnessPrompt(SECTIONS, "", { model: { model: "claude-opus-5.5" } });
-  assert.match(ask, /Ask for guidance if uncertain/);
+  assert.match(ask, /evidence before asking for clarification/);
   assert.match(sessionPrompt({ autonomous: true }, { legacy: true }), /may not be at the computer/);
 });
 

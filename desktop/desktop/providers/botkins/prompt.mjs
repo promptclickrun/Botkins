@@ -41,15 +41,15 @@ function versionAtLeast(ver, minMajor, minMinor = 0) {
  *   - `gptSimplicity`: GPT-6+ (adds the "Prefer the simplest implementation..." rule).
  *   - `gptSubagentDiscipline`: GPT-5.6+ and GPT-6+ (adds `<subagent_usage>`).
  * - `"claude-modern"`: Claude Opus 4.8+, any Claude 5+ family (Opus, Sonnet, Haiku, Fable, Mythos,
- *   or future family names at version 5+). Gets the stricter 100-word cap + "Prioritize brevity"
- *   line and Claude's `<user_progress_updates>` guidance.
+ *   or future family names at version 5+). Gets the "Prioritize brevity" line and Claude's
+ *   `<user_progress_updates>` guidance.
  * - `"claude"`: Earlier Claude models (4.7 and below, or an unversioned `claude-*` that isn't a family
  *   alias). A bare alias (`opus`, `sonnet`, `haiku`, `claude-opus-latest`) is claude-modern: it always
- *   names the current generation. Gets the 100-word cap and default rules.
+ *   names the current generation. Earlier models get the standard rules.
  * - `"gemini"`: Any Gemini model (`gemini-*`, including 2.5, 3, 3.5+, 4-argon/neon/carbon, 5+).
- *   Gets the 100-word cap, `<reduce_aggressive_code_changes>`, and Gemini's `<user_progress_updates>`.
+ *   Modern versions get `<reduce_aggressive_code_changes>` and Gemini's `<user_progress_updates>`.
  * - `"default"`: Legacy GPT (`gpt-4*`, plain `gpt-5`, `o1`/`o3`/`o4`), DeepSeek, Qwen, Llama,
- *   Mistral, Grok, Kimi, or unknown models. Gets the 100-word cap and standard rules.
+ *   Mistral, Grok, Kimi, or unknown models. Gets the brevity line and standard rules.
  */
 export function resolvePromptProfile(model) {
   const id = bareModelId(model);
@@ -190,31 +190,21 @@ function buildIdentitySection({ unattended, autonomous, profile, modelLabel, tra
       ? "You are an agent that helps the user with software engineering and automation tasks. The user has approved all actions and may not be at the computer. Work on the task until it is completed: make reasonable assumptions, state them, and proceed autonomously instead of stopping to ask."
       : "You are an interactive agent that helps the user with software engineering and automation tasks.";
 
-  let toneBlock;
+  const tone = [
+    "# Tone and style",
+    "* Follow the requested output format. In chat prose, use simple Markdown, plain punctuation and consistent spacing for desktop and mobile. Skip decorative symbols and dividers. Preserve names, original languages, quotations and code, including inline backticks.",
+  ];
   if (profile.gptProse) {
-    toneBlock = [
-      "# Tone and style",
+    tone.push(
       "* Lead with the outcome/main result; then explain the meaningful change and most important supporting detail. Mention a next step only when necessary, then stop: no recap, optional extras, offer to continue, or follow-up question.",
       "* Use concise, information-dense prose; don't repeat the request or narrate obvious process.",
-      "* Match detail to the work: stay terse for simple confirmations, but explain fixes, investigations, tradeoffs, and real uncertainty. Do all needed validation, but mention validation/tests/checks only when explicitly requested.",
+      "* Match detail to the work: stay terse for simple confirmations, but explain fixes, investigations, tradeoffs, and real uncertainty.",
       "* State incomplete, uncertain, or blocked work plainly instead of first claiming completion.",
-      "* Use GitHub-flavored Markdown and the shortest complete format (usually 1-2 paragraphs, not sections) with **bold** for labels/emphasis and blank lines between paragraphs.",
-      "* Use lists sparingly and only when genuinely easier to scan than prose; consider merging small items, never nest lists, and number only as `1. 2. 3.`. Consider a table instead of bullets with inline labels.",
       "* Sound collaborative, direct, and natural, like a concise teammate handoff.",
-    ].join("\n");
-  } else if (profile.tightBrevity) {
-    toneBlock = [
-      "# Tone and style",
-      "* When providing output or explanation to the user, limit your response to 100 words or less.",
-      "* Be concise in routine responses. For complex tasks, briefly explain your approach before implementing.",
-      "* Prioritize brevity. Default to the shortest possible response that satisfies the request. Cut filler, recap, and process narration.",
-    ].join("\n");
+    );
   } else {
-    toneBlock = [
-      "# Tone and style",
-      "* When providing output or explanation to the user, limit your response to 100 words or less.",
-      "* Be concise in routine responses. For complex tasks, briefly explain your approach before implementing.",
-    ].join("\n");
+    tone.push("* Be concise in routine responses. For complex tasks, briefly explain your approach before implementing.");
+    if (profile.tightBrevity) tone.push("* Prioritize brevity. Default to the shortest possible response that satisfies the request. Cut filler, recap, and process narration.");
   }
 
   const searchAndDelegation = [
@@ -242,7 +232,7 @@ function buildIdentitySection({ unattended, autonomous, profile, modelLabel, tra
       "The model transport is not the harness. The harness runs your tools and agent loop inside the Botkins Agent app.",
     ].filter(Boolean).join("\n"),
     modeLine,
-    toneBlock,
+    tone.join("\n"),
     ...(coding ? [searchAndDelegation, toolEfficiency] : [toolEfficiency]),
   ];
 
@@ -271,9 +261,7 @@ function buildCodeChangeRules({ profile }) {
         "* Preserve type safety and pass build/type-check. Prefer proper types, guards, and existing helpers over unnecessary casts such as `as any` or `as unknown as ...`.",
         "* Search for prior art before adding logic; reuse or extract shared helpers instead of duplicating.",
         "* Verify the exact requirement, not a proxy: test measurable thresholds and required output shapes, and iterate beyond the first plausible result when needed.",
-        ...(profile.gptSimplicity
-          ? ["* Prefer the simplest implementation that fully satisfies the request. Avoid unnecessary abstractions, indirection, configurability, files, or unrelated changes."]
-          : []),
+        ...(profile.gptSimplicity ? ["* Prefer the simplest implementation that fully satisfies the request."] : []),
       ]
     : [
         "* Make precise, complete, surgical changes that fully address the request; prefer completeness over a minimal but incomplete fix, and avoid unrelated changes.",
@@ -288,7 +276,7 @@ function buildCodeChangeRules({ profile }) {
       "<linting_building_testing>",
       "* Use existing linters, builds, and tests; add tooling only when the task requires it.",
       "* Run the smallest command covering the change; combine related selectors using one runner, and escalate to baseline/full suites only when targeted results require it.",
-      "* Documentation-only changes need no validation unless documentation tests exist.",
+      "* Check changed documentation against the source, including links and command syntax. Run relevant documentation tests when available.",
       "* Add tests only for behavior this change introduces or fixes: a few focused cases that would fail without the change and cover its edge cases, preferably in existing test files. Write each case once; don't copy the same cases into mirrored packages, builds, or parallel test files. Don't chase coverage or write tests that restate the implementation or only check constants or defaults, exports or re-exports, type or exception hierarchies, trivial accessors, or language/framework behavior.",
       "</linting_building_testing>",
     ].join("\n"),
@@ -296,11 +284,6 @@ function buildCodeChangeRules({ profile }) {
       "<using_ecosystem_tools>",
       "Prefer package managers, scaffolding, refactoring tools, and linters over manual changes. Install packages only after dependency-manifest changes or missing-dependency failures.",
       "</using_ecosystem_tools>",
-    ].join("\n"),
-    [
-      "<style>",
-      "Only comment code that needs a bit of clarification. Do not comment otherwise.",
-      "</style>",
     ].join("\n"),
   ].join("\n\n");
 }
@@ -310,7 +293,7 @@ function buildGuidelines({ unattended, autonomous, coding, patch }) {
     "* Reflect on command output before proceeding to the next step",
     "* Clean up temporary files at end of task",
     ...(coding && !patch ? ["* Use `read`/`edit` for existing files (not `write` - avoid data loss)"] : []),
-    ...(!unattended && !autonomous ? ["* Ask for guidance if uncertain"] : []),
+    ...(!unattended && !autonomous ? ["* Check available evidence before asking for clarification. Ask if a material choice remains unresolved."] : []),
     "* Do not create markdown files for planning, notes, or tracking unless explicitly requested.",
   ];
   return `<tips_and_tricks>\n${tips.join("\n")}\n</tips_and_tricks>`;
@@ -352,7 +335,6 @@ function buildRuntimeGuidance({ profile, coding, unattended, autonomous, patch }
       blocks.push(
         [
           "<editing_constraints>",
-          "- Default to ASCII; add Unicode only when clearly justified and already used by the file.",
           "- Comment rarely and succinctly when code is not self-explanatory; explain non-obvious logic, never obvious actions.",
           patch ? "- Read relevant files before making changes with `patch`." :
             "- Use `edit` or `write` for manual file changes. Prefer `read` and `edit` to Python when they suffice. Formatting commands and bulk-edit tools are exempt.",
@@ -478,7 +460,7 @@ function buildLastInstructions({ unattended, autonomous, coding }) {
     "Your goal is to deliver complete, working solutions. If your first approach doesn't fully solve the problem, iterate with alternative approaches. Don't settle for partial fixes. Verify your changes actually work before considering the task done.",
   );
   const completionBullets = [
-    "* A task is not complete until the expected outcome is verified and persistent",
+    "* A task is not complete until the requested outcome is verified and changes persist. Report checks and gaps that materially affect confidence in the result.",
     ...(coding
       ? [
           "* Install or restore dependencies only after changing dependency manifests or when the chosen validation command fails because packages/tools are missing.",

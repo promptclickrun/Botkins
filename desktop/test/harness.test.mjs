@@ -1618,9 +1618,42 @@ test("the gateway applies only advertised speeds to concurrent requests", async 
   assert.deepEqual(upstream.map(({ init }) => init.body.service_tier ?? "standard").sort(), ["premium", "standard", "standard"]);
 });
 
-test("the harness retries an explicitly rejected tier at standard speed", async () => {
+test("GPT-6.3 Astra ignores stale Ultrafast and Pro settings on a plan without losing reasoning effort", async (t) => {
+  const billed = [];
+  const { base, bearer, upstream } = await gateway(t, {
+    speedTier: async () => "premium",
+    ledger: { record: ({ speed }) => billed.push(speed) },
+  });
+  const body = { ...RESPONSES, model: "gpt-6.3-astra", service_tier: "ultrafast", reasoning: { mode: "pro", effort: "high" } };
+  const result = await http(base, "/chatgpt/ultrafast/responses", { headers: bearer, body });
+  assert.equal(result.status, 200);
+  assert.equal(upstream[0].init.body.service_tier, undefined);
+  assert.deepEqual(upstream[0].init.body.reasoning, { effort: "high" });
+  assert.deepEqual(billed, [undefined]);
+});
+
+test("only OpenAI's own endpoint drops unsupported GPT-6.3 Astra options", async (t) => {
+  const connection = { baseUrl: "https://api.openai.com/v1" };
+  const { base, bearer, upstream } = await gateway(t, { keyed: () => connection });
+  const body = { model: "gpt-6.3-astra", input: "hi", service_tier: "ultrafast", reasoning: { mode: "pro", effort: "high" } };
+  const send = async (request) => {
+    const reply = await http(base, "/key/openai-api/responses", { headers: bearer, body: request });
+    assert.equal(reply.status, 200);
+    return upstream.at(-1).init.body;
+  };
+  assert.deepEqual(await send(body), { model: body.model, input: "hi", reasoning: { effort: "high" } });
+  assert.deepEqual(await send({ model: body.model, input: "hi", reasoning: { mode: "pro" } }), { model: body.model, input: "hi" });
+  const fast = { ...body, service_tier: "fast", reasoning: { effort: "medium" } };
+  assert.deepEqual(await send(fast), fast);
+  const older = { ...body, model: "gpt-6.2-astra" };
+  assert.deepEqual(await send(older), older);
+  connection.baseUrl = "https://api.openai.com.example.org/v1";
+  assert.deepEqual(await send(body), body);
+});
+
+test("the harness retries an explicitly rejected tier at standard speed without restoring the original tier", async () => {
   const tiers = [];
-  const response = await chatgptTurn({ instructions: "Sys", input: "Hello" }, {
+  const response = await chatgptTurn({ instructions: "Sys", input: "Hello", service_tier: "ultrafast" }, {
     serviceTier: "priority", signIn: () => ({ token: "fixture" }),
     fetch: async (_url, init) => {
       tiers.push(JSON.parse(init.body).service_tier);

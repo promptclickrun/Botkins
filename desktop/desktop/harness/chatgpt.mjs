@@ -21,7 +21,7 @@
 // The sign-in is Codex's file (auth.json in the Codex home). It is read when a request needs it,
 // used for that request and kept nowhere. When the token is about to end, Codex is asked to renew
 // it (its own "account/read" with refreshToken), and the file is read again.
-import { tierRejected } from "../model-speed.mjs";
+import { isAstra63, tierRejected } from "../model-speed.mjs";
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -62,13 +62,26 @@ const textOf = (content) => (typeof content === "string" ? content : Array.isArr
 /** A developer message with this text, in the endpoint's own content shape. */
 const developer = (text) => ({ type: "message", role: "developer", content: [{ type: "input_text", text }] });
 
+/** Leave compatible requests intact so the gateway can forward their original bytes. */
+export function openAIRequest(body) {
+  if (!isAstra63(body?.model) || (body.service_tier !== "ultrafast" && body.reasoning?.mode !== "pro")) return body;
+  const out = { ...body };
+  if (out.service_tier === "ultrafast") delete out.service_tier;
+  if (out.reasoning?.mode === "pro") {
+    out.reasoning = { ...out.reasoning };
+    delete out.reasoning.mode;
+    if (!Object.keys(out.reasoning).length) delete out.reasoning;
+  }
+  return out;
+}
+
 /**
  * The request as the plan's endpoint takes it: the system prompt and system messages become
  * developer messages where they stood (`instructions` first), a function tool that doesn't say
  * whether it is strict is not, nothing is stored, and it streams.
  */
 export function planRequest(body) {
-  const out = { ...body, store: false, stream: true };
+  const out = { ...openAIRequest(body), store: false, stream: true };
   // The plan's endpoint refuses a cache retention ("Unsupported parameter"); it keeps its own.
   delete out.prompt_cache_retention;
   if (Array.isArray(out.tools)) {
@@ -160,7 +173,8 @@ export async function chatgptTurn(body, { serviceTier, used = () => {}, signIn =
   // The conversation's cache key (Pi sends its session id) also names the session, as Codex's own
   // requests do: the endpoint sends a conversation's requests to where its prompt is cached.
   const session = sessionOf(body);
-  const send = (auth, tier) =>
+  const request = planRequest(serviceTier ? { ...body, service_tier: serviceTier } : body);
+  const send = (auth) =>
     fetcher(url, {
       method: "POST",
       headers: {
@@ -173,7 +187,7 @@ export async function chatgptTurn(body, { serviceTier, used = () => {}, signIn =
         "user-agent": "Botkins" + (version ? "/" + version : ""),
         ...(session && { "session-id": session, "x-client-request-id": session }),
       },
-      body: JSON.stringify({ ...planRequest(body), ...(tier && { service_tier: tier }) }),
+      body: JSON.stringify(request),
       signal,
     });
   let auth = signIn();
@@ -181,7 +195,7 @@ export async function chatgptTurn(body, { serviceTier, used = () => {}, signIn =
     await renew().catch(() => {});
     auth = signIn();
   }
-  let answer = await send(auth, serviceTier);
+  let answer = await send(auth);
   if (answer.status === 401) {
     // Turned down: Codex renews the token once, and the request is sent again.
     await answer.body?.cancel().catch(() => {});
@@ -189,16 +203,15 @@ export async function chatgptTurn(body, { serviceTier, used = () => {}, signIn =
     const again = signIn();
     if (again.token !== auth.token) {
       auth = again;
-      answer = await send(auth, serviceTier);
+      answer = await send(auth);
     }
   }
-  if (serviceTier && [400, 403, 422].includes(answer.status) && tierRejected(await answer.clone().text())) {
+  if (serviceTier && request.service_tier && [400, 403, 422].includes(answer.status) && tierRejected(await answer.clone().text())) {
     await answer.body?.cancel().catch(() => {});
+    // Clear the effective tier. Rebuilding from the original body could restore another rejected tier.
+    delete request.service_tier;
     answer = await send(auth);
-    // The plan refused the tier: this request runs, and is billed, at standard speed.
-    used(undefined);
-    return answer;
   }
-  used(serviceTier);
+  used(serviceTier && request.service_tier);
   return answer;
 }
