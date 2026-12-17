@@ -1,7 +1,8 @@
 import { showsWorkers, WorkerThread } from "./ChildWork";
 import type { ChildWorkRow } from "./shared/childWork";
 import { getFaces, setFaces } from "./downloadedFaces";
-import { avatarHost, loadGeneratedAvatar } from "./GenerateAvatar";
+import { avatarSource, loadGeneratedAvatar } from "./GenerateAvatar";
+import { loadAvatarBatch } from "./shared/generatedAvatar";
 import { resolveAccessibleSpace } from "../desktop/link/a2ui.mjs";
 import { missingDownloadedFaceIds } from "../desktop/link/settings-sync.mjs";
 import { PendingSends } from "../desktop/link/pending-sends";
@@ -268,7 +269,7 @@ function App() {
 
   // Auto-download any missing downloadable avatar faces (`face-<sha256>`) referenced by synced bots.
   const botFaceKey = (snapshot?.bots ?? []).filter(b => b.look?.head?.startsWith("face-")).map(b =>
-    `${avatarHost(snapshot?.remote, b.hostId) ?? "market"}:${b.look?.head}`).sort().join(",");
+    `${avatarSource(snapshot?.remote, b.hostId)}:${b.look?.head}`).sort().join(",");
   useEffect(() => {
     if (!botFaceKey || !snapshot?.bots?.length) return;
     const missing = missingDownloadedFaceIds(snapshot.bots, getFaces());
@@ -276,13 +277,13 @@ function App() {
     const { bots, remote } = snapshot;
     let live = true;
     async function sync() {
-      const market = [];
-      for (const id of missing) {
-        if (!live) return;
+      const market: string[] = [];
+      await loadAvatarBatch(missing, () => live, async id => {
         const owner = bots.find(b => b.look?.head === id);
-        const hostId = avatarHost(remote, owner?.hostId);
+        const hostId = avatarSource(remote, owner?.hostId);
+        if (hostId === null) return;
         if (!hostId || hostId === "local" || !await loadGeneratedAvatar(hostId, id)) market.push(id);
-      }
+      });
       if (!live || !market.length) return;
       const rows = await window.botkins.ensureFaces?.(market);
       if (live && Array.isArray(rows)) setFaces(rows);

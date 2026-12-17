@@ -27,6 +27,21 @@ export type AvatarAPI = {
   "avatars.read": (input: AvatarTarget & { id: string; format: "drawing" | "layers" }) => Promise<unknown>;
 };
 
+// Load saved faces independently. Only an explicit miss can fall back to the public catalog.
+export async function loadAvatarBatch<T>(items: readonly T[], active: (item: T) => boolean, load: (item: T) => Promise<void>) {
+  let failure: Error | undefined;
+  for (const item of items) {
+    if (!active(item)) continue;
+    try {
+      await load(item);
+    } catch (error) {
+      console.warn("Could not load a saved avatar", error);
+      failure ??= error instanceof Error ? error : new Error("Could not load a saved avatar.");
+    }
+  }
+  return failure;
+}
+
 // Result waits on the host, not on a client timer. Only unfinished requests repeat.
 export async function generateAvatar(api: Pick<AvatarAPI, "avatars.generate" | "avatars.cancel" | "avatars.result">, target: AvatarTarget, description: string, signal: AbortSignal, progress?: (step: number) => void) {
   const text = description.trim();

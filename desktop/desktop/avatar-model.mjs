@@ -8,7 +8,8 @@
 // compile, or a review of the rendered preview (only where the runner takes pictures). A review that
 // fails, times out or doesn't compile never replaces the valid first drawing.
 import { randomUUID } from "node:crypto";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { avatarExamples } from "./avatar-examples.mjs";
 import { parseModelJson, safeStopReason } from "./model-json.mjs";
@@ -210,7 +211,6 @@ export async function drawAvatar({ workspace: ws, description, signal, compile, 
     mkdirSync(root, { recursive: true, mode: 0o700 });
     folder = mkdtempSync(join(root, "draw-"));
   } catch (error) {
-    if (folder) rmSync(folder, { recursive: true, force: true });
     throw new AvatarError(why(error, true), { cause: error });
   }
   let schema = avatarDrawingSchema;
@@ -378,6 +378,8 @@ export async function drawAvatar({ workspace: ws, description, signal, compile, 
       return first;
     }
   } finally {
-    rmSync(folder, { recursive: true, force: true });
+    // A cancelled runner may still be releasing the preview on Windows.
+    try { await rm(folder, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 }); }
+    catch (error) { say("preview cleanup failed", error.code); }
   }
 }

@@ -2,18 +2,24 @@ import { ChevronLeft, ChevronRight, RotateCcw, Sparkles } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { BotAvatar } from "./Avatar";
 import { addGeneratedFace, getFaces } from "./downloadedFaces";
-import { AVATAR_CAP, DESCRIPTION_MAX, generateAvatar, IDEAS, STEPS, type AvatarEntry } from "./shared/generatedAvatar";
+import { AVATAR_CAP, DESCRIPTION_MAX, generateAvatar, IDEAS, loadAvatarBatch, STEPS, type AvatarEntry } from "./shared/generatedAvatar";
 import type { BotLook, State } from "./types";
 import "./generate-avatar.css";
 
 type Preview = Awaited<ReturnType<typeof generateAvatar>>;
 
-export function avatarHost(remote: State["remote"], hostId?: string) {
+// null means the owning computer isn't ready. undefined is a live, catalog-only computer.
+export function avatarSource(remote: State["remote"], hostId?: string) {
   if (!window.botkins["avatars.generate"]) return;
   if (remote?.unified && (!hostId || hostId === "local")) return "local";
   const host = remote?.unified ? remote.unifiedHosts?.find(h => h.id === hostId) : remote?.using;
   if (!remote?.unified && !host) return "local";
-  if (host?.state === "online" && !host.member && host.capabilities?.includes(AVATAR_CAP)) return host.id;
+  if (host?.state !== "online" || !host.capabilities) return null;
+  if (!host.member && host.capabilities.includes(AVATAR_CAP)) return host.id;
+}
+
+export function avatarHost(remote: State["remote"], hostId?: string) {
+  return avatarSource(remote, hostId) ?? undefined;
 }
 
 export async function loadGeneratedAvatar(hostId: string, id: string) {
@@ -36,10 +42,10 @@ export function useSavedAvatars(hostId?: string) {
     let live = true;
     async function load(hostId: string) {
       const entries = await window.botkins["avatars.list"]({ hostId });
-      for (const entry of entries) {
-        if (!live) return;
+      const failure = await loadAvatarBatch(entries, () => live, async entry => {
         if (await loadGeneratedAvatar(hostId, entry.id) && live) add(entry);
-      }
+      });
+      if (live && failure) setError(failure.message);
     }
     void load(hostId).catch(e => { if (live) setError(e.message); });
     return () => { live = false; };

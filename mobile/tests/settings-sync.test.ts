@@ -254,6 +254,49 @@ test("mobile settingsSync reconciles incoming host settings, auto-downloads miss
   assert.equal(pushed.length, 5, "applying synced switches sends nothing back");
 });
 
+test("a failed private avatar stays private, and a late owner host retries only its own faces", async t => {
+  const warnings = t.mock.method(console, "warn", () => {});
+  const [broken, good, market, late] = ["a", "b", "c", "d"].map(char => "face-" + char.repeat(64));
+  const bots = [broken, good, market, late].map(head => ({ hostId: head === late ? "second" : "first", look: { head } }));
+  const meta = { capabilities: ["generated-avatars-v1"], you: { kind: "owner" } };
+  const first = { pairing: { serverId: "first" }, link: "online", synced: true, parts: { meta } };
+  const second = { pairing: { serverId: "second" }, link: "offline", synced: false, parts: { meta } };
+  const reads: string[] = [], downloads: string[] = [], installed: string[] = [];
+  const store = create(() => ({ synced: true, unified: true, pendingBaselines: ["second"], unifiedHosts: [], parts: { bots } }));
+  const sync = phoneModule("../src/state/settingsSync", {
+    "@/state/store": { useApp: store },
+    "@/state/prefs": { onPrefsPatch() {} },
+    "@/state/chatPrefs": { onChatPrefsPatch() {} },
+    "@/data/downloadedFaces": { getFaces: () => new Map() },
+    "@/state/faceFiles": { ensureFaces: async (ids: string[]) => downloads.push(...ids), installAvatar: async (id: string) => installed.push(id) },
+    "@/state/link": {
+      pooledEntries: () => [first, second],
+      callHost: async (host: string, _method: string, { id }: { id: string }) => {
+        reads.push(host + ":" + id[5]);
+        if (id === broken) throw Error("damaged face");
+        return id === market ? null : { id };
+      },
+    },
+  }) as typeof import("../src/state/settingsSync");
+  sync.startSettingsSync();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(installed, [good]);
+  assert.deepEqual(downloads, [market]);
+  second.link = "online";
+  second.synced = true;
+  store.setState({ unifiedHosts: [] });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(installed, [good], "wait for the live baseline instead of using cached metadata");
+  store.setState({ pendingBaselines: [] });
+  await new Promise(resolve => setImmediate(resolve));
+  store.setState({ parts: { bots: [...bots] } });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(installed, [good, late]);
+  assert.deepEqual(reads, ["first:a", "first:b", "first:c", "second:d"]);
+  assert.equal(warnings.mock.calls.filter(call => call.arguments[1]?.message === "damaged face").length, 1);
+  assert.deepEqual(downloads, [market]);
+});
+
 test("mobile loadChatPrefs defaults new users to all three switches on and migrates from each Work in chat value", async () => {
   const loadWith = async (saved: Record<string, unknown> | null) => {
     const mod = phoneModule("../src/state/chatPrefs", {

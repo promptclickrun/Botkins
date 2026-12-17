@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { faceFile, isFaceId, listFaces, readFace } from "./link/face-market.mjs";
-import { savedAvatarFaces, savedAvatarSource } from "./avatar-studio.mjs";
+import { hasSavedAvatar, savedAvatarFaces, savedAvatarSource } from "./avatar-studio.mjs";
 
 const sha256 = async (bytes) => createHash("sha256").update(bytes).digest("hex");
 
@@ -72,7 +72,7 @@ export function downloadedFaces(dataDir) {
      */
     ensure: (ids) =>
       change(async () => {
-        const wanted = [...new Set((Array.isArray(ids) ? ids : []).filter((id) => isFaceId(id) && !read(id) && !attempted.has(id) && !savedAvatarSource(dataDir, id)))];
+        const wanted = [...new Set((Array.isArray(ids) ? ids : []).filter((id) => isFaceId(id) && !read(id) && !attempted.has(id) && !hasSavedAvatar(dataDir, id)))];
         if (!wanted.length) return;
         for (const id of wanted) attempted.add(id);
         let items = wanted.map((id) => catalog.find((face) => face.key === id)).filter(Boolean);

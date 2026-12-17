@@ -72,6 +72,19 @@ test("a pure white faceplate still installs on a phone and renders white", async
   assert.deepEqual(at(webp(layers.shade), 129, 225), [255, 255, 255, 255]);
 });
 
+test("visible white and black shells keep the phone mask even when all their color is in shade", async () => {
+  for (const fill of ["#ffffff", "#000000"]) {
+    const value = fixture();
+    for (const part of value.parts) if (part.role === "shell") part.fill = fill;
+    const { layers, original, colors } = await compileAvatarDrawing(value);
+    assert.equal(colors.own[0], fill);
+    assert.equal(webp(layers.shell).width, 384);
+    const gray = fill === "#ffffff" ? 255 : 0;
+    assert.deepEqual(at(webp(original), 200, 188), [gray, gray, gray, 255]);
+    assert.deepEqual(at(webp(layers.shade), 150, 141), [gray, gray, gray, 255]);
+  }
+});
+
 test("draws eyes on the preview only, at the anchors", async () => {
   const result = await compileAvatarDrawing(fixture());
   const ink = hex(KIT_INK).map((c) => Math.round(c * 255));

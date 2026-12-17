@@ -8,12 +8,13 @@ import { faceId, isFaceId } from "./link/face-market.mjs";
 import { remoteArgs } from "./link/methods.mjs";
 
 const library = dir => join(dir, "generated-avatars");
+const savedFile = (dir, id) => join(library(dir), `${id}.json`);
+export const hasSavedAvatar = (dir, id) => isFaceId(id) && existsSync(savedFile(dir, id));
 const drawingId = drawing => faceId(createHash("sha256").update(JSON.stringify(drawing)).digest("hex"));
 const entry = ({ id, drawing }) => ({ id, name: drawing.name });
 function readFace(dir, id) {
-  const file = join(library(dir), `${id}.json`);
-  if (!isFaceId(id) || !existsSync(file)) return null;
-  const face = JSON.parse(readFileSync(file, "utf8"));
+  if (!hasSavedAvatar(dir, id)) return null;
+  const face = JSON.parse(readFileSync(savedFile(dir, id), "utf8"));
   if (face.id !== id || drawingId(face.drawing) !== id) throw new Error("This saved avatar is damaged.");
   return face;
 }
@@ -36,7 +37,14 @@ export function savedAvatarFaces(dir) {
   });
 }
 
-export const savedAvatarSource = (dir, id) => readFace(dir, id)?.source;
+export function savedAvatarSource(dir, id) {
+  try {
+    return readFace(dir, id)?.source ?? null;
+  } catch (error) {
+    console.warn("Could not render a saved avatar", error);
+    return null;
+  }
+}
 
 // Rasterizing the masks and encoding WebP must not block chat, Link heartbeats or Cancel.
 async function compile(drawing, signal) {
@@ -130,7 +138,7 @@ export function avatarStudio({ dataDir, workspace, draw = async options => (awai
       const { preview, ...face } = job.face;
       if (!job.saved) {
         mkdirSync(library(dataDir), { recursive: true, mode: 0o700 });
-        writeAtomic(join(library(dataDir), face.id + ".json"), JSON.stringify(face));
+        writeAtomic(savedFile(dataDir, face.id), JSON.stringify(face));
         job.saved = true;
       }
       return entry(face);

@@ -380,6 +380,8 @@ Plugins add skills, tools (MCP servers), hooks, agents and commands to bots (`pl
 
 ## Generated avatars
 
+Only owner devices receive the generation capability. In unified mode, a computer's cached bots wait for its live metadata before starting a private lookup. A failed read skips that face without a Marketplace request. Other faces continue loading, and reconnecting retries the affected computer.
+
 `BotStudio.tsx` opens the same generator from New bot and a bot's profile. The selected computer advertises `generated-avatars-v1` only with the complete set of calls in [the Link contract](docs/link-contract.md#bot-studio-generated-avatars-v1). The phone previews PNGs and stores the host's WebP layers separately from downloads. `settingsSync.ts` restores missing faces from their owning host before trying the public catalog. Changing the bot still requires the Studio's Save action.
 
 ## Agent templates

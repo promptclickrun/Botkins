@@ -2346,7 +2346,7 @@ export function filterParts(parts, principal, team, extra = {}) {
     out.team.people = out.team.people.filter((person) => known.has(person.id));
   }
   const ownAvatar = avatarOf(team, principal.memberId);
-  const capabilities = parts.meta?.capabilities?.filter((name) => name !== COMPUTER_USE_MODEL_CAP && name !== "personalities-v1");
+  const capabilities = parts.meta?.capabilities?.filter((name) => name !== COMPUTER_USE_MODEL_CAP && name !== "personalities-v1" && name !== "generated-avatars-v1");
   out.meta = { ...(parts.meta ?? {}), ...(capabilities && { capabilities }), you: { kind: "member", memberId: principal.memberId, name: principal.name, ...(ownAvatar && { avatar: ownAvatar }) } };
   return out;
 }

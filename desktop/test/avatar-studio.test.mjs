@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { avatarStudio, renderGeneratedFace } from "../desktop/avatar-studio.mjs";
@@ -63,6 +63,25 @@ test("only a saved preview becomes a private, recolorable face after restart", a
   const render = botkinRenderer(undefined, desktop.source);
   assert.match(render.svg({ head: entry.id, palette: "original" }, "ready"), /5168bc/i);
   await assert.rejects(renderGeneratedFace(entry.id, { ...drawing, name: "Other" }), /did not match/);
+});
+
+test("a damaged private face falls back in the renderer without suppressing other lookups", async t => {
+  const dataDir = mkdtempSync(join(tmpdir(), "avatar-damaged-"));
+  t.after(() => rmSync(dataDir, { recursive: true, force: true }));
+  const broken = "face-" + "f".repeat(64);
+  mkdirSync(join(dataDir, "generated-avatars"));
+  writeFileSync(join(dataDir, "generated-avatars", broken + ".json"), "{");
+  const warn = t.mock.method(console, "warn", () => {});
+  const desktop = downloadedFaces(dataDir);
+  const renderer = botkinRenderer(undefined, desktop.source);
+  assert.equal(renderer.lookId({ head: broken }), renderer.lookId({ head: "beacon" }));
+  assert.ok(warn.mock.callCount());
+  assert.throws(() => avatarStudio({ dataDir }).read({ id: broken, format: "drawing" }), SyntaxError);
+  const fetch = t.mock.method(globalThis, "fetch", async () => new Response(JSON.stringify({ schemaVersion: 1, collections: [] })));
+  await desktop.ensure([broken]);
+  assert.equal(fetch.mock.callCount(), 0, "a damaged private file is not a catalog miss");
+  await desktop.ensure([broken, "face-" + "d".repeat(64)]);
+  assert.equal(fetch.mock.callCount(), 1);
 });
 
 test("canceling a pending drawing cannot install a late response", async () => {

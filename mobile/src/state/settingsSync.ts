@@ -14,7 +14,7 @@
 import type { Appearance, Preferences } from "@/link/types";
 import { getFaces } from "@/data/downloadedFaces";
 import { ensureFaces, installAvatar } from "@/state/faceFiles";
-import { AVATAR_CAP, type AvatarLayers } from "../../../desktop/src/shared/generatedAvatar";
+import { AVATAR_CAP, loadAvatarBatch, type AvatarLayers } from "../../../desktop/src/shared/generatedAvatar";
 import { api, callHost, pooledEntries } from "@/state/link";
 import { onPrefsPatch, type Prefs, setPrefs, usePrefs } from "@/state/prefs";
 import { cleanSavedFilters } from "@/features/work/factory";
@@ -181,7 +181,8 @@ let lastSidebarJson = "";
 let lastChatDisplayJson = "";
 let lastChipOrderJson = "";
 let lastTaskFiltersJson = "";
-let lastBotFaceKey = "";
+type FaceRequest = { id: string; computer?: string; privateLookup: boolean };
+const faceRequests = new Map<string, FaceRequest>();
 
 export function resetSettingsSyncCursors() {
   lastAppearanceJson = "";
@@ -189,50 +190,58 @@ export function resetSettingsSyncCursors() {
   lastChatDisplayJson = "";
   lastChipOrderJson = "";
   lastTaskFiltersJson = "";
-  lastBotFaceKey = "";
+  faceRequests.clear();
+}
+
+function syncBotFaces(state: ReturnType<typeof useApp.getState>) {
+  const bots = state.parts.bots;
+  if (state.hostedDemo || !state.synced || !bots?.length) {
+    faceRequests.clear();
+    return;
+  }
+  const missing = new Set(missingDownloadedFaceIds(bots, getFaces()));
+  for (const id of faceRequests.keys()) if (!missing.has(id)) faceRequests.delete(id);
+  if (!missing.size) return;
+  const hosts = new Map((state.unified ? pooledEntries() : []).map(entry => [entry.pairing.serverId, entry]));
+  const pending: FaceRequest[] = [];
+  for (const bot of bots) {
+    const id = bot.look?.head;
+    if (!id || !missing.has(id)) continue;
+    const computer = bot.hostId ?? state.pairing?.serverId;
+    const host = state.unified ? hosts.get(computer ?? "") : state;
+    const meta = host?.parts.meta;
+    if (!host?.synced || host.link !== "online" || !meta?.capabilities || (computer && state.pendingBaselines?.includes(computer))) continue;
+    missing.delete(id);
+    const privateLookup = meta.you?.kind === "owner" && meta.capabilities.includes(AVATAR_CAP);
+    const previous = faceRequests.get(id);
+    if (previous && previous.computer === computer && previous.privateLookup === privateLookup) continue;
+    const request = { id, computer, privateLookup };
+    faceRequests.set(id, request);
+    pending.push(request);
+  }
+  // An offline host may still have cached bots. Retry on its next live baseline, not every store update.
+  for (const id of missing) faceRequests.delete(id);
+  if (!pending.length) return;
+  const current = (request: FaceRequest) => faceRequests.get(request.id) === request;
+  const downloads: FaceRequest[] = [];
+  void loadAvatarBatch(pending, current, async request => {
+    const { id, computer, privateLookup } = request;
+    if (computer && privateLookup) {
+      const face = await callHost<AvatarLayers | null>(computer, "avatars.read", { id, format: "layers" });
+      if (!current(request)) return;
+      if (face) return installAvatar(id, face);
+    }
+    downloads.push(request);
+  }).then(() => {
+    const ids = downloads.filter(current).map(request => request.id);
+    if (ids.length) return ensureFaces(ids);
+  }).catch(error => console.warn("Could not download avatar faces", error));
 }
 
 /** Applies incoming host `settings` and `bots` changes onto mobile state and triggers missing face downloads. */
 export function applyHostSettingsSync(state: ReturnType<typeof useApp.getState>) {
+  syncBotFaces(state);
   if (state.hostedDemo) return;
-  // 1. Auto-download missing downloadable faces referenced by any bot.
-  const bots = state.parts.bots;
-  if (Array.isArray(bots) && bots.length && state.synced) {
-    const faceKey = bots
-      .filter(b => b.look?.head?.startsWith("face-"))
-      .map(b => `${b.hostId ?? state.pairing?.serverId}:${b.look?.head}`)
-      .sort()
-      .join(",");
-    if (faceKey !== lastBotFaceKey) {
-      lastBotFaceKey = faceKey;
-      const missing = missingDownloadedFaceIds(bots, getFaces());
-      if (missing.length) {
-        const entries = state.unified ? pooledEntries() : [];
-        const sync = async () => {
-          const downloads: string[] = [];
-          for (const id of missing) {
-            if (lastBotFaceKey !== faceKey) return;
-            const computer = bots.find(b => b.look?.head === id)?.hostId ?? state.pairing?.serverId;
-            const meta = state.unified ? entries.find(e => e.pairing.serverId === computer)?.parts.meta : state.parts.meta;
-            if (computer && meta?.you?.kind === "owner" && meta.capabilities?.includes(AVATAR_CAP)) {
-              const face = await callHost<AvatarLayers | null>(computer, "avatars.read", { id, format: "layers" });
-              if (lastBotFaceKey !== faceKey) return;
-              if (face) {
-                await installAvatar(id, face);
-                continue;
-              }
-            }
-            downloads.push(id);
-          }
-          if (downloads.length) await ensureFaces(downloads);
-        };
-        void sync().catch(error => {
-          if (lastBotFaceKey === faceKey) lastBotFaceKey = "";
-          console.warn("Could not sync the bot's avatar", error);
-        });
-      }
-    }
-  } else lastBotFaceKey = "";
 
   if (!state.synced) return;
   const settings = state.parts.settings;
@@ -392,6 +401,9 @@ export function startSettingsSync() {
     }
     if (state.synced !== prev.synced || state.parts.settings !== prev.parts.settings || state.parts.bots !== prev.parts.bots) {
       applyHostSettingsSync(state);
+    } else if (state.link !== prev.link || state.unifiedHosts !== prev.unifiedHosts || state.pendingBaselines !== prev.pendingBaselines ||
+      state.parts.meta !== prev.parts.meta || state.pairing !== prev.pairing) {
+      syncBotFaces(state);
     }
   });
 }
