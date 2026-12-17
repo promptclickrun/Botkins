@@ -1,5 +1,6 @@
-// One artifact, shown by its type: a picture to pinch and zoom, video and sound in a player, text,
-// Markdown and code (the first 512 KB), a PDF, or its name and size with Share. Share, Save to
+// One artifact, shown by its type: a picture to pinch and zoom, video and sound in a player, text
+// and code (the first 512 KB), Markdown in the Plan reader (whole, editable, saved back to the
+// file), a PDF, or its name and size with Share. Share, Save to
 // Photos (pictures and video) and Open chat sit in the bar.
 import { Directory, File, Paths } from "expo-file-system";
 import { Image } from "expo-image";
@@ -7,23 +8,26 @@ import { router, Stack, useLocalSearchParams } from "expo-router";
 import { MenuView } from "@react-native-menu/menu";
 import { AppWindow, CircleAlert, Code, Download, ExternalLink, FolderPlus, ImageDown, MessageCircle, Package, Share } from "lucide-react-native";
 import { useEffect, useMemo, useState } from "react";
+import { MarkdownReader, type ReaderSource } from "@/features/chat/PlanReview";
 import { Alert, ScrollView, Text, View } from "react-native";
 import { WebView } from "react-native-webview";
 import { openLink } from "@/ui/LinkHold";
 import { openChat as openChatRoute } from "@/features/chat/navigate";
 import { useGifMotion } from "@/features/chat/GifMedia";
 import type { Artifact } from "@/link/types";
-import { shareLocalFile } from "@/state/files";
-import { useCapability, useOnline, usePart } from "@/state/hooks";
+import { downloadMarkdown, shareLocalFile } from "@/state/files";
+import { useCapability, useHostCapability, useHostMember, useOnline, usePart } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
-import { showToast } from "@/state/store";
-import { Button, EmptyState, HtmlFrame, IconButton, Loading, Markdown, Page, radius, space, T, Tap, useTheme } from "@/ui";
+import { markdownTarget, readMarkdownArtifact, saveMarkdownArtifact } from "@/state/markdownFiles";
+import { showToast, useApp } from "@/state/store";
+import { Button, EmptyState, HtmlFrame, IconButton, Loading, Page, radius, space, T, Tap, useTheme } from "@/ui";
 import { ArtifactThumb } from "./ArtifactBits";
 // Code with line numbers and colors (a chat's files open here too, "workspace-files-v1").
 import { CodeView } from "@/features/files/CodeView";
 import { cutNote } from "@/features/files/tree";
 import { cachedUri, download, folderHref, readArtifact, readPage, readText, remembered, saveToPhotos, stopDownload, useDownload, useThumbnail } from "./data";
 import { artifactKey } from "../../../../desktop/src/shared/artifactVersion";
+import { MARKDOWN_LIMIT } from "../../../../desktop/src/shared/markdownFile";
 import { canSaveToPhotos, isBig, isTextPreview, type PreviewKind, previewKind, rowLine, sizeWords, TEXT_LIMIT, textView } from "./logic";
 import { NativeVideo } from "./NativeVideo";
 import { PdfEditor } from "./PdfEditor";
@@ -44,7 +48,9 @@ function fetchFile(artifact: Artifact): Promise<string | undefined> {
 async function shareArtifact(artifact: Artifact) {
   try {
     const uri = await fetchFile(artifact);
-    if (uri) await shareLocalFile(uri);
+    if (!uri) return;
+    if (previewKind(artifact) === "markdown") await downloadMarkdown({ name: artifact.name, uri });
+    else await shareLocalFile(uri);
   } catch (error) {
     showToast(errorText(error, "Couldn't share that file."), "error");
   }
@@ -115,6 +121,7 @@ export default function ArtifactView() {
       (found) => {
         if (!live) return;
         setChecked({ id, item: found });
+        if (previewKind(found) === "markdown") setDraft(old => old?.id === found.id ? old : found);
         setFailed(undefined);
       },
       (error: unknown) => live && setFailed(errorText(error, "Couldn't open that file.")),
@@ -136,13 +143,14 @@ export default function ArtifactView() {
     const changed = !!pinned && (!!failed || (!!current && artifactKey(current) !== key));
     return <FileViewer key={key} artifact={artifact} kind={kind} pdf={{ changed, onDirty: dirty => setDraft(dirty ? artifact : undefined) }} />;
   }
-  if (!can)
+  const markdown = kind === "markdown";
+  if (!can && !(pinned && markdown))
     return (
       <Page>
         <EmptyState icon={Package} title="Update the app on your computer" />
       </Page>
     );
-  if (failed)
+  if (failed && !(pinned && markdown))
     return (
       <Page>
         <EmptyState icon={CircleAlert} title="Couldn't open this file" text={failed} action="Try again" onAction={() => setTries((n) => n + 1)} />
@@ -160,7 +168,7 @@ export default function ArtifactView() {
             {!!artifact.chatId && <IconButton icon={MessageCircle} label="Open chat" size={44} onPress={() => openChat(artifact)} />}
             <AddToProject artifact={artifact} />
             {canSaveToPhotos(kind) && <IconButton icon={ImageDown} label="Save to Photos" size={44} onPress={() => void saveArtifact(artifact)} />}
-            <IconButton icon={Share} label="Share" size={44} onPress={() => void shareArtifact(artifact)} />
+            {!markdown && <IconButton icon={Share} label="Share" size={44} onPress={() => void shareArtifact(artifact)} />}
           </View>
         ),
       }}
@@ -184,6 +192,14 @@ export default function ArtifactView() {
         {bar}
         {head}
         <PagePreview key={key} artifact={artifact} />
+      </Page>
+    );
+  if (markdown)
+    return (
+      <Page>
+        {bar}
+        {head}
+        <MarkdownFile key={artifact.id} artifact={artifact} onClose={() => setDraft(undefined)} />
       </Page>
     );
   if (isTextPreview(kind))
@@ -219,7 +235,51 @@ export default function ArtifactView() {
   );
 }
 
-// ---- Text, Markdown and code: the first 512 KB, read as one piece
+// ---- Markdown: the Plan reader, on the whole file
+
+/** Opens at once; closing leaves the file's page, which keeps its other actions. */
+function MarkdownFile({ artifact, onClose }: { artifact: Artifact; onClose: () => void }) {
+  const [open, setOpen] = useState(true);
+  const [host] = useState(() => markdownTarget(artifact.id));
+  const capable = useHostCapability("markdown-files-v1", host?.serverId);
+  const member = useHostMember(host?.serverId);
+  const online = useApp(s => !!host && s.synced && !s.pendingBaselines?.includes(host.serverId) && (s.unified
+    ? s.unifiedHosts.some(h => h.id === host.serverId && h.state === "online")
+    : s.pairing?.serverId === host.serverId && s.link === "online"));
+  const big = (artifact.size ?? 0) > MARKDOWN_LIMIT;
+  const origin = useMemo<ReaderSource | undefined>(() => host && {
+    noun: "file", title: artifact.name, serverId: host.serverId, scope: "file", id: host.rawId, revision: artifact.version ?? "", allowEmpty: true,
+    async read(active) {
+      const { markdown, version } = await readMarkdownArtifact(host, active);
+      const editable = capable && !member && !!version;
+      const note = !capable && !member ? "Update the app on your computer to edit Markdown here." : undefined;
+      return { markdown, revision: version ?? "", surfaceId: host.rawId, editable, note };
+    },
+    async save(markdown, doc) {
+      if (typeof doc.revision !== "string" || !doc.revision) throw new Error("This computer can't save this file.");
+      const saved = await saveMarkdownArtifact(host, doc.revision, markdown);
+      return { surfaceId: host.rawId, markdown, revision: saved.version };
+    },
+    subtitle: (doc, editing) => editing ? "Editing" : doc.editable === false ? "Read only" : rowLine(artifact),
+    saveLabel: () => "Save",
+    fileName: () => artifact.name,
+    downloadOriginal: () => shareArtifact(artifact),
+  }, [artifact, host, capable, member]);
+  if (!host) return <EmptyState icon={CircleAlert} title="Reconnect to open this file" />;
+  if (open && origin && !big) return <MarkdownReader origin={origin} online={online} close={() => { setOpen(false); onClose(); }} />;
+  return (
+    <View style={{ gap: space.md, paddingTop: space.lg }}>
+      {big && (
+        <T variant="footnote" color="muted">
+          This file is larger than 2 MB, so it opens only as a download.
+        </T>
+      )}
+      {big ? <Button title="Download" icon={Download} onPress={() => void shareArtifact(artifact)} /> : <Button title="Open" onPress={() => setOpen(true)} />}
+    </View>
+  );
+}
+
+// ---- Text and code: the first 512 KB, read as one piece
 
 function useFileText(artifact: Artifact, whole = false) {
   const online = useOnline();
@@ -319,13 +379,6 @@ function TextBody({ text, cut, kind, name, size }: { text: string; cut?: boolean
       <T variant="callout" color="muted">
         Empty file
       </T>
-    );
-  if (kind === "markdown")
-    return (
-      <View style={{ gap: space.lg }}>
-        <Markdown text={now.text} />
-        {note}
-      </View>
     );
   if (kind === "code")
     return (

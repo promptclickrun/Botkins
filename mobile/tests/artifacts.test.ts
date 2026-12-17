@@ -457,6 +457,10 @@ test("the demo computer lists, pages, filters, opens folders and reads in pieces
   }
   assert.equal(Buffer.concat(pieces).length, readme.size);
   assert.equal(Buffer.concat(pieces).toString("base64"), whole.data);
+  const saved = await call("artifacts.saveMarkdown", [readme.id, { version: readme.version, markdown: "# Changed\n" }]);
+  const edited = await call("artifacts.read", [readme.id]);
+  assert.equal(edited.artifact.version, saved.version);
+  assert.equal(Buffer.from(edited.data, "base64").toString(), "# Changed\n");
 
   const thumb = await call("artifacts.thumbnail", [all.find((each) => each.kind === "image")!.id, { size: 160 }]);
   assert.ok(thumb?.data && thumb.mime.startsWith("image/"));

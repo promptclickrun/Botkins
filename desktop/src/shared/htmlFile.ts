@@ -63,14 +63,19 @@ export function isPdfFile(file: { name?: string; path?: string; mime?: string; k
   return PDF_EXT.test(base);
 }
 
-/**
- * What Open does for an artifact in the window: an HTML file shows its rendered page in Artifacts;
- * a PDF opens in the PDF editor; a claude.ai artifact opens its link; a file on another computer is
- * copied here and opened; any other file opens in this computer's app for it.
- */
-export function openRoute(item: { name?: string; path?: string; mime?: string; kind?: string; url?: string }, elsewhere: boolean): "preview" | "pdf" | "link" | "copy" | "path" {
+type FileHint = { name?: string; path?: string; mime?: string; kind?: string; url?: string };
+const MARKDOWN_EXT = /\.(?:md|markdown|mdown|mdx|mkd|mkdn|mkdown|mdwn)$/i;
+
+export function isMarkdownFile(file: FileHint): boolean {
+  if (file.url || file.kind === "folder" || file.kind === "directory" || file.mime === "inode/directory") return false;
+  return /^text\/(?:x-)?markdown\s*(;|$)/i.test(file.mime ?? "") || MARKDOWN_EXT.test(file.name ?? "") || MARKDOWN_EXT.test(file.path ?? "");
+}
+
+/** In-app documents go to their readers before any handoff to the system file opener. */
+export function openRoute(item: FileHint, elsewhere: boolean): "preview" | "pdf" | "markdown" | "link" | "copy" | "path" {
   if (item.url) return "link";
   if (isPdfFile(item)) return "pdf";
+  if (isMarkdownFile(item)) return "markdown";
   if (isHtmlFile(item)) return "preview";
   return elsewhere ? "copy" : "path";
 }

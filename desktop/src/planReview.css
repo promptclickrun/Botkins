@@ -96,6 +96,8 @@ dialog.plan-reader[open] {
   border-radius: 0;
 }
 .plan-reader header { padding: 12px 20px; border-bottom: 1px solid var(--line); }
+.plan-reader header strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.plan-reader header button { flex: none; }
 .plan-reader header span { flex: 1; color: var(--muted); }
 .plan-reader header button:first-child { padding: 0; background: var(--card); }
 .plan-reader-body { display: flex; flex: 1; min-height: 0; }
@@ -107,6 +109,7 @@ dialog.plan-reader[open] {
 .plan-document .md h1 { font-size: 2.2em; letter-spacing: -.04em; }
 .plan-document .md h2 { font-size: 1.45em; letter-spacing: -.025em; margin-top: 24px; }
 .plan-document .wiki-editor { min-height: 100%; background: var(--canvas); }
+.plan-document .plan-source { display: block; width: 100%; height: 100%; resize: none; border: 0; background: var(--canvas); color: var(--ink); font: 1em/1.6 monospace; padding-block: 24px; }
 .plan-document .wiki-toolbar { position: sticky; top: 0; background: var(--canvas); }
 .plan-discard { padding: 22px; color: var(--ink); background: var(--card); border: 1px solid var(--line); border-radius: 20px; }
 .plan-discard .plan-buttons { padding: 12px 0 0; }

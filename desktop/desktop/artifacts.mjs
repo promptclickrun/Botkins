@@ -1,12 +1,14 @@
 import { roleOfMember, projectAllowed, hasAction } from "./link/team.mjs";
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { accessSync, chmodSync, constants, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, writeFileSync } from "node:fs";
 import { writeAtomic } from "./atomic-write.mjs";
 import { tracked } from "./stall-watch.mjs";
 import { isAbsolute, join, relative, sep } from "node:path";
 import { absoluteFilePath, chunk, fileDetails, nameKind, publicFile, thumbnail } from "./artifact-files.mjs";
 import { safeName } from "./link/uploads.mjs";
 import { byFolderThenName, firstAfter } from "./link/workspace-paths.mjs";
+import { MAX_MARKDOWN_BYTES } from "./link/methods.mjs";
+import { profileFiles } from "./bot-profile-files.mjs";
 
 const pageSize = 50;
 const unavailable = () => new Error("This artifact is unavailable.");
@@ -14,6 +16,7 @@ const asKey = (value) => Buffer.from(JSON.stringify(value)).toString("base64url"
 const fromKey = (token) => JSON.parse(Buffer.from(token, "base64url").toString("utf8"));
 const belongs = (chat, botId) => chat.botId === botId || chat.botIds?.includes(botId);
 const media = (item) => ["image", "video", "audio"].includes(item.kind);
+const markdownName = /\.(?:md|markdown|mdown|mdx|mkd|mkdn|mkdown|mdwn)$/i;
 const byTime = (a, b) => b.time - a.time || a.id.localeCompare(b.id);
 const beneath = (base, path) => {
   const rel = relative(base, path);
@@ -382,7 +385,43 @@ export class Artifacts {
   read(id, options, memberId) {
     const entry = this.open(id, memberId);
     if (!entry) throw unavailable();
-    return chunk(entry.info, entry.artifact, options);
+    const result = chunk(entry.info, entry.artifact, options);
+    if (!result.offset && markdownName.test(entry.info.name) && (memberId || !this.editableMarkdown(entry))) result.markdownReadOnly = true;
+    return result;
+  }
+
+  editableMarkdown({ info, artifact }) {
+    if (info.kind !== "file" || !markdownName.test(info.name) || artifact.url || info.links !== 1 || !(info.mode & 0o222)) return false;
+    // Managed documents (including approved plans and bot instructions) have their own save and revision rules.
+    const home = realpathSync(this.ws.dir);
+    if (!beneath(home, info.path)) return true;
+    const parts = relative(home, info.path).split(sep);
+    if (parts[0] === "link" && parts[1] === "uploads") return true;
+    if (!["files", "uploads", "channel-attachments"].includes(parts[0])) return false;
+    return !(parts[0] === "files" && parts.length === 3 && profileFiles.some(file => file.toUpperCase() === info.name.toUpperCase()));
+  }
+
+  saveMarkdown(id, { version, markdown } = {}) {
+    const entry = this.open(id);
+    if (!entry) throw unavailable();
+    if (!this.editableMarkdown(entry)) throw new Error("This file is read-only here. Download a copy instead.");
+    const { info } = entry;
+    if (typeof markdown !== "string" || markdown.includes("\0")) throw new Error("Choose a Markdown document.");
+    if (info.size > MAX_MARKDOWN_BYTES || Buffer.byteLength(markdown) > MAX_MARKDOWN_BYTES) throw new Error("Markdown files must fit in 2 MB.");
+    const changed = () => new Error("The file changed. Download your edits before reopening it.");
+    if (!version || info.version !== version) throw changed();
+    accessSync(info.path, constants.W_OK);
+    writeAtomic(info.path, markdown, { rename: (temp, path) => {
+      const latest = fileDetails(path);
+      if (latest?.identity !== info.identity || latest.path !== path || latest.version !== version || latest.links !== 1 || latest.mode !== info.mode) throw changed();
+      chmodSync(temp, info.mode & 0o777);
+      renameSync(temp, path);
+    } });
+    const saved = fileDetails(info.path);
+    if (!saved?.version) throw unavailable();
+    this.revision++;
+    this.ws.notify();
+    return { version: saved.version };
   }
 
   thumbnail(id, options, nativeImage, memberId) {

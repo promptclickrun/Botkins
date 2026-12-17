@@ -218,19 +218,22 @@ export function remoteWindow({ remote, host, local }) {
   return {
     /** `{ handled: true, value }` when this computer answered the call, `{ handled: false }` otherwise. */
     async call(name, args, settingsHost) {
-      if (name === "chat.a2uiAction" && /^plan_(read|save|change|accept)$/.test(args[1]?.name)) {
-        const [chatId, payload, guard] = args;
+      const plan = name === "chat.a2uiAction" && /^plan_(read|save|change|accept)$/.test(args[1]?.name);
+      if (plan || name === "artifacts.saveMarkdown" || (name === "artifacts.read" && args.length === 3)) {
+        const [id, payload, guard] = args;
+        const changed = () => new Error(plan ? "The computer changed. Reopen the plan." : "The computer changed. Reopen the file.");
         const unified = remote.isUnified();
         const using = remote.inUse();
-        const scoped = unified && parseScopedId(chatId);
+        const scoped = unified && parseScopedId(id);
         const target = scoped ? scoped.hostId : using?.id ?? "local";
         if (args.length !== 3 || !sameView(guard?.selection) || guard.unified !== unified || guard.hostId !== target || (using && using.state !== "online"))
-          throw new Error("The computer changed. Reopen the plan.");
+          throw changed();
         const bound = scoped ? remote.bindHost(target) : using ? remote.bind() : null;
-        if (bound && !bound.capabilities.includes("chat-plan-v1")) throw new Error(updateHost(bound.name));
-        const call = [scoped ? scoped.rawId : chatId, payload];
+        const capability = plan ? "chat-plan-v1" : name === "artifacts.saveMarkdown" ? "markdown-files-v1" : "artifacts-v1";
+        if (bound && !bound.capabilities.includes(capability)) throw new Error(updateHost(bound.name));
+        const call = [scoped ? scoped.rawId : id, payload];
         const value = await (bound ? bound.call(name, call) : local(name, call));
-        if (!sameView(guard.selection) || (bound && !bound.still())) throw new Error("The computer changed. Reopen the plan.");
+        if (!sameView(guard.selection) || (bound && !bound.still())) throw changed();
         return { handled: true, value };
       }
       if (name === "inboxTodos") {

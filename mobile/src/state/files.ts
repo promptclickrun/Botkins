@@ -3,7 +3,7 @@
 // Mail), and a file the person picks in the Files app is read as text for the computer. Nothing here
 // keeps a file: what is shared sits in the phone's cache until the next one replaces it.
 import { Directory, File, Paths } from "expo-file-system";
-import { Share } from "react-native";
+import { Platform, Share } from "react-native";
 import type { SharedFile } from "@/link/types";
 import { cleanFileName, isTextFile, MAX_PICKED_BYTES, TOO_BIG } from "./fileText";
 import { showToast } from "./store";
@@ -31,10 +31,30 @@ export async function shareFile(file: SharedFile): Promise<boolean> {
   folder.create({ intermediates: true });
   const local = new File(folder, cleanFileName(file.name));
   local.create({ overwrite: true });
-  if (isTextFile(file)) local.write(file.text);
-  else local.write(file.base64, { encoding: "base64" });
+  if (isTextFile(file)) await local.write(file.text);
+  else await local.write(file.base64, { encoding: "base64" });
   const result = await Share.share({ url: local.uri });
   return result.action !== Share.dismissedAction;
+}
+
+/**
+ * Download for text the person is looking at: the share sheet (Save to Files) on iOS, a folder the
+ * person picks on Android. Resolves true when the file went somewhere.
+ */
+export async function downloadMarkdown(file: { name: string; text: string } | { name: string; uri: string }): Promise<boolean> {
+  if (Platform.OS !== "android") return "uri" in file ? shareLocalFile(file.uri) : shareFile(file);
+  let folder: Directory;
+  try {
+    folder = await Directory.pickDirectoryAsync();
+  } catch (error) {
+    if (/cancel/i.test(String(error instanceof Error ? error.message : error))) return false;
+    throw error;
+  }
+  const target = folder.createFile(cleanFileName(file.name), "text/markdown");
+  if ("uri" in file) await new File(file.uri).copy(target, { overwrite: true });
+  else await target.write(file.text);
+  showToast("Saved", "success");
+  return true;
 }
 
 /** Hands a file already on the phone (a `file://` uri) to the share sheet. Resolves true when the person did something with it. */

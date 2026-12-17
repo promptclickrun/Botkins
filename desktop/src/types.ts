@@ -334,6 +334,7 @@ export type Attachment = {
   path: string;
   kind?: "file" | "directory";
 };
+export type DocumentGuard = { hostId: string; unified: boolean; selection: number };
 export type ArtifactKind = "folder" | "file" | "image" | "audio" | "video";
 export type ArtifactSource = "tool" | "media" | "upload" | "export" | "claude";
 export type Artifact = {
@@ -2300,7 +2301,8 @@ declare global {
       "link.pullRequestDiff"(input: { url: string; path: string }): Promise<ReturnType<Calls["link.pullRequestDiff"]>>;
       openLink(url: string): Promise<void>;
       "artifacts.list": (input: { botId: string; chatId?: string; kind?: "files" | "media"; folder?: string; cursor?: string }) => Promise<{ items: Artifact[]; nextCursor: string | null }>;
-      "artifacts.read": (idOrPath: string, options?: { offset?: number; length?: number }) => Promise<{ artifact: Artifact; data: string; encoding: "base64"; offset: number; nextOffset: number | null }>;
+      "artifacts.read": (idOrPath: string, options?: { offset?: number; length?: number }, guard?: DocumentGuard) => Promise<{ artifact: Artifact; data: string; encoding: "base64"; offset: number; nextOffset: number | null; markdownReadOnly?: boolean }>;
+      "artifacts.saveMarkdown"(id: string, options: { version: string; markdown: string }, guard: DocumentGuard): Promise<{ version: string }>;
       // A chat's workspace files, read-only ("workspace-files-v1", desktop/workspace-files.mjs; src/FilesPanel.tsx). Optional: an older preload has none.
       "files.places"?: (chatId: string) => Promise<{ start: string; places: FilePlace[] }>;
       "files.list"?: (query: { chatId: string; path?: string; after?: { kind: "file" | "folder"; name: string }; offset?: number; limit?: number; prefetch?: boolean }) => Promise<FileListing>;

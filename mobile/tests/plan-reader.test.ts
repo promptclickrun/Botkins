@@ -21,7 +21,7 @@ async function open(t: TestContext, read = async () => reply(), recovery?: strin
     "react-native-safe-area-context": { useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) },
     "lucide-react-native": new Proxy({}, { get: (_, k) => String(k) }),
     "./PlanDocument.dom": { __esModule: true, default: "Document" }, "./ChatGoalSheet": {},
-    "@/state/files": { shareFile: ({ text }: { text: string }) => files.push(text) },
+    "@/state/files": { downloadMarkdown: ({ text }: { text: string }) => files.push(text) },
     "@/state/store": { useApp: { getState: () => ({ synced: true }) }, showToast: assert.fail },
     "@/state/planDrafts": { planDraft: () => ({ read: () => recovery, write: (text?: string) => { recovery = text; } }) },
     "@/state/link": { chatPlanAction: read },

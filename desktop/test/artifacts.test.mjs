@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { setTimeout as delay } from "node:timers/promises";
 import { join } from "node:path";
@@ -14,6 +14,8 @@ import { LinkHost } from "../desktop/link/index.mjs";
 import { Providers } from "../desktop/providers/index.mjs";
 import { CopilotProvider } from "../desktop/providers/copilot/index.mjs";
 import { LinkClient, pair } from "../desktop/remote/link-client.mjs";
+import { openRoute } from "../src/shared/htmlFile.ts";
+import { readMarkdownFile } from "../src/shared/markdownFile.ts";
 
 function fixture(t) {
   const dir = mkdtempSync(join(tmpdir(), "bk-art-"));
@@ -127,6 +129,55 @@ test("artifact provenance survives a restart, filters by bot, chat and media, an
   rmSync(image);
   assert.deepEqual(after.list({ botId: "pip" }).items.map((i) => i.name), ["brief.pdf"]);
   assert.throws(() => after.read(image));
+});
+
+test("Markdown opens in the reader, including attachments with generic MIME and files identified by MIME alone", () => {
+  for (const file of [{ name: "Guide.MD", mime: "text/plain" }, { path: "C:\\work\\Notes.markdown" }, { name: "post.mdx" }, { name: "intro.mdown" }, { mime: "text/x-markdown; charset=utf-8" }]) {
+    assert.equal(openRoute(file, false), "markdown");
+    assert.equal(openRoute(file, true), "markdown");
+  }
+  assert.equal(openRoute({ kind: "folder", name: "notes.md" }, false), "path");
+  assert.equal(openRoute({ name: "notes.md", url: "https://example.com" }, true), "link");
+});
+
+test("Markdown reads a whole version across a split UTF-8 character and refuses a torn or truncated edit", async (t) => {
+  const { index, dir, put } = fixture(t);
+  mkdirSync(join(dir, "files"));
+  const text = "a".repeat(512 * 1024 - 1) + "\u2603\nend";
+  const path = put("files/large.md", text);
+  const decode = data => Buffer.from(data, "base64");
+  const read = async (offset, length) => index.read(path, { offset, length });
+  const doc = await readMarkdownFile(read, decode);
+  assert.equal(doc.markdown, text);
+  assert.equal(doc.version, fileDetails(path).version);
+  await assert.rejects(readMarkdownFile(async (offset, length) => {
+    if (offset) put("files/large.md", text + " changed");
+    return read(offset, length);
+  }, decode), /changed/);
+  await assert.rejects(readMarkdownFile(async (...args) => ({ ...await read(...args), nextOffset: null }), decode), /incomplete/i);
+});
+
+test("saving Markdown keeps the artifact identity, rejects stale edits and leaves managed plans alone", (t) => {
+  const { index, ws, put, dir } = fixture(t);
+  ws.notify = t.mock.fn();
+  mkdirSync(join(dir, "files"));
+  const path = put("files/guide.md", "first");
+  const file = index.record(path, { botId: "pip", chatId: "a", source: "media" });
+  const before = index.revision;
+  const next = index.saveMarkdown(file.id, { version: file.version, markdown: "# Revised\n" });
+  assert.equal(readFileSync(path, "utf8"), "# Revised\n");
+  assert.equal(index.list({ botId: "pip" }).items[0].version, next.version);
+  assert.equal(index.revision, before + 1);
+  assert.equal(ws.notify.mock.callCount(), 1);
+  assert.throws(() => index.saveMarkdown(file.id, { version: file.version, markdown: "stale" }), /changed/);
+  assert.equal(readFileSync(path, "utf8"), "# Revised\n");
+  index.saveMarkdown(path, { version: next.version, markdown: "" });
+  assert.equal(readFileSync(path, "utf8"), "");
+  mkdirSync(join(dir, "chat-plans"));
+  for (const other of [put("chat-plans/revision.md"), put("files/guide.txt")]) {
+    assert.throws(() => index.saveMarkdown(other, { version: fileDetails(other).version, markdown: "changed" }), /read.only|Markdown/);
+    assert.equal(readFileSync(other, "utf8"), "sample");
+  }
 });
 
 test("file versions follow the bytes, not the message or the artifact id", (t) => {
@@ -365,9 +416,9 @@ test("a paired client pages and reads indexed artifacts over the link", async (t
   const saved = ws.artifacts.list({ botId: "pip" }).items.find((row) => row.name === "report.csv");
   assert.equal(saved.chatId, undefined);
   assert.equal(Buffer.from(ws.artifacts.read(saved.id).data, "base64").toString(), exported.text);
-  const methods = { "artifacts.list": (args) => ws.artifacts.list(args), "artifacts.read": (...args) => ws.artifacts.read(...args), "artifacts.resolve": (args) => ws.artifacts.resolve(args), "artifacts.thumbnail": (...args) => ws.artifacts.thumbnail(...args) };
+  const methods = { "artifacts.list": (args) => ws.artifacts.list(args), "artifacts.read": (...args) => ws.artifacts.read(...args), "artifacts.resolve": (args) => ws.artifacts.resolve(args), "artifacts.thumbnail": (...args) => ws.artifacts.thumbnail(...args), "artifacts.saveMarkdown": (...args) => ws.artifacts.saveMarkdown(...args) };
   const host = new LinkHost({ dir: join(dir, "wire"), port: 0, relay: false, backend: {
-    info: () => ({ app: "botkins" }), capabilities: ["artifacts-v1"], snapshot: () => ws.snapshot(), subscribe: () => () => {},
+    info: () => ({ app: "botkins" }), capabilities: ["artifacts-v1", "markdown-files-v1"], snapshot: () => ws.snapshot(), subscribe: () => () => {},
     call: (name, args) => methods[name](...args),
   } });
   let phone;
@@ -391,6 +442,15 @@ test("a paired client pages and reads indexed artifacts over the link", async (t
     assert.notEqual(changed.artifact.version, page.items[0].version);
     assert.equal(Buffer.from((await phone.call("artifacts.read", outsideFile)).data, "base64").toString(), "readable anywhere");
     await assert.rejects(phone.call("artifacts.read", missingFile), /unavailable/);
+    mkdirSync(join(dir, "link", "uploads"), { recursive: true });
+    const path = put("link/uploads/Phone.md", "# Before\n");
+    const { artifact } = await phone.call("artifacts.read", path);
+    const text = { version: artifact.version, markdown: "# After\n" };
+    const savedFile = await phone.call("artifacts.saveMarkdown", path, text);
+    assert.equal(readFileSync(path, "utf8"), text.markdown);
+    assert.equal(savedFile.version, fileDetails(path).version);
+    await assert.rejects(phone.call("artifacts.saveMarkdown", path, text), /changed/);
+    await assert.rejects(phone.call("artifacts.saveMarkdown", path, { markdown: "no revision" }), /version/);
     await assert.rejects(phone.call("openChatPath", item.path, "open"));
   } finally { phone?.stop(); await host.stop(); }
 });

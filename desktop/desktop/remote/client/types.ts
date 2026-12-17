@@ -1317,7 +1317,7 @@ export type Artifact = {
 /** A page of artifacts, newest first. `nextCursor` asks for the page after it; null at the end. */
 export type ArtifactPage = { items: Artifact[]; nextCursor: string | null };
 /** A piece of a file, as base64. `nextOffset` is where the next piece starts; null at the end. A folder has no data. */
-export type ArtifactChunk = { artifact: Artifact; data: string; encoding: "base64"; offset: number; nextOffset: number | null };
+export type ArtifactChunk = { artifact: Artifact; data: string; encoding: "base64"; offset: number; nextOffset: number | null; markdownReadOnly?: boolean };
 /** `cacheHitRate`: read from cache ÷ (uncached input + read + written), null when no run counts it. Both cache fields are absent from an older computer. */
 export type UsageTotals = { turns: number; input: number; output: number; cacheRead: number; cacheWrite?: number; cost: number; priced: number; cacheHitRate?: number | null };
 export type UsageReport = {
@@ -2138,6 +2138,7 @@ export type Calls = {
   "artifacts.list"(query: { botId: string; chatId?: string; kind?: "files" | "media"; folder?: string; cursor?: string }): ArtifactPage;
   /** A piece of an artifact (512 KiB at most), by its id. */
   "artifacts.read"(id: string, options?: { offset?: number; length?: number }): ArtifactChunk;
+  "artifacts.saveMarkdown"(id: string, options: { version: string; markdown: string }): { version: string };
   /** A small picture of an image or a video (its long edge `size`, 160 unless said, 512 at most), or null when the computer can't make one. */
   "artifacts.thumbnail"(id: string, options?: { size?: number }): { data: string; mime: string } | null;
   /** The artifacts behind paths written in a chat's messages, in the order asked (20 at most). Null: not available. */

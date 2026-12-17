@@ -81,6 +81,8 @@ import { useStableFunctions } from "./stable";
 import type { WindowState } from "./hotState";
 import type { ChatFiles, FilePreview, MediaGalleryOpen } from "./ChatFileLink";
 import { ChatAttachments } from "./ChatMedia";
+import { isMarkdownFile } from "./shared/htmlFile";
+import { openMarkdown } from "./markdownSession";
 import { MediaLightbox } from "./MediaGalleryModal";
 import {
   InterimUpdate,
@@ -785,6 +787,7 @@ function ChatViewBody({
     remote: remoteHost,
     revision: artifactRevision,
     preview: (file: FilePreview) => {
+      if (isMarkdownFile(file.item)) return openMarkdown(file.item, file.local);
       setPull(undefined);
       setPreview({ ...file, chatId: chat.id });
       showPaneNow.current(true);

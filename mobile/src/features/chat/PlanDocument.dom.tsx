@@ -7,6 +7,7 @@ import { Markdown } from "@tiptap/markdown";
 import StarterKit from "@tiptap/starter-kit";
 import { useDOMImperativeHandle, type DOMProps } from "expo/dom";
 import { useEffect, useMemo, useRef, type Ref } from "react";
+import { needsMarkdownSource } from "../../../../desktop/src/shared/markdownFile";
 
 export type DocumentHandle = { save: () => void; download: () => void; close: () => void };
 type Props = {
@@ -18,15 +19,19 @@ type Props = {
   saving: boolean;
   fontSize: number;
   dark: boolean;
+  label?: string;
+  allowEmpty?: boolean;
   onReady: () => Promise<void>;
   onRequest: (action: string, markdown: string, dirty: boolean) => Promise<void>;
   onError: () => Promise<void>;
   dom?: DOMProps;
 };
 
-export default function PlanDocument({ ref, source, section, editing, saving, dark, fontSize, onDraft, onReady, onRequest, onError }: Props) {
+export default function PlanDocument({ ref, source, section, editing, saving, dark, fontSize, label = "Plan", allowEmpty, onDraft, onReady, onRequest, onError }: Props) {
   const { markdown, recovery } = useMemo(() => JSON.parse(decodeURIComponent(source)) as { markdown: string; recovery?: string }, [source]);
   const mount = useRef<HTMLDivElement>(null);
+  const raw = useRef<HTMLTextAreaElement>(null);
+  const sourceEdit = useMemo(() => allowEmpty && needsMarkdownSource(label, markdown), [allowEmpty, label, markdown]);
   const editor = useRef<Editor | null>(null);
   const initial = useRef("");
   const callbacks = useRef({ onDraft, onReady, onRequest, onError });
@@ -39,7 +44,7 @@ export default function PlanDocument({ ref, source, section, editing, saving, da
       instance = new Editor({
         element, content: markdown, contentType: "markdown", editable: false,
         extensions: [StarterKit.configure({ link: { openOnClick: false, autolink: false } }), Markdown, TaskItem.configure({ nested: true }), TaskList, TableKit],
-        editorProps: { attributes: { "aria-label": "Plan document" }, handleClick: (_, __, event) => {
+        editorProps: { attributes: { "aria-label": `${label} document` }, handleClick: (_, __, event) => {
           if (event.target instanceof Element && event.target.closest("a")) { event.preventDefault(); return true; }
           return false;
         } },
@@ -47,7 +52,7 @@ export default function PlanDocument({ ref, source, section, editing, saving, da
       editor.current = instance;
       initial.current = instance.getMarkdown();
       if (recovery !== undefined) instance.commands.setContent(recovery, { contentType: "markdown", emitUpdate: false });
-      if (!instance.getText().trim()) throw new Error("Empty plan");
+      if (!allowEmpty && !instance.getText().trim()) throw new Error("Empty plan");
       instance.on("update", ({ transaction }) => {
         if (!transaction.docChanged) return;
         const text = instance.getMarkdown();
@@ -62,10 +67,15 @@ export default function PlanDocument({ ref, source, section, editing, saving, da
       return;
     }
     return () => { editor.current = null; instance.destroy(); };
-  }, [markdown, recovery, section]);
+  }, [markdown, recovery, section, label, allowEmpty]);
   useEffect(() => { editor.current?.setEditable(editing && !saving, false); }, [editing, saving, markdown, recovery, section]);
   useDOMImperativeHandle(ref, () => {
     function send(action: string) {
+      if (raw.current) {
+        const text = markdown.includes("\r\n") ? raw.current.value.replace(/\n/g, "\r\n") : raw.current.value;
+        void callbacks.current.onRequest(action, text, text !== markdown);
+        return;
+      }
       const text = editor.current?.getMarkdown();
       const dirty = text !== undefined && text !== initial.current;
       void callbacks.current.onRequest(action, dirty ? text : markdown, dirty);
@@ -96,7 +106,10 @@ export default function PlanDocument({ ref, source, section, editing, saving, da
       button { border:0; background:none; color:CanvasText; font:600 17px/1 system-ui; flex:1; max-width:55px; min-height:44px; touch-action:manipulation }
       button:active { opacity:.55 }
     `}</style>
-    {editing && <nav aria-label="Format text">{tools.map(([label, child, run]) => <button key={label} aria-label={label} disabled={saving} onMouseDown={e => e.preventDefault()} onClick={run}>{child}</button>)}</nav>}
-    <div ref={mount} />
+    {editing && sourceEdit ? <textarea ref={raw} aria-label="Edit Markdown source" defaultValue={recovery ?? markdown} readOnly={saving}
+      style={{ boxSizing: "border-box", display: "block", width: "100%", height: "100dvh", padding: "1rem", border: 0, fontSize, fontFamily: "monospace", background: "Canvas", color: "CanvasText" }}
+      onChange={e => void onDraft(e.target.value === markdown ? null : e.target.value)} />
+      : editing && <nav aria-label="Format text">{tools.map(([label, child, run]) => <button key={label} aria-label={label} disabled={saving} onMouseDown={e => e.preventDefault()} onClick={run}>{child}</button>)}</nav>}
+    <div ref={mount} hidden={editing && sourceEdit} />
   </main>;
 }

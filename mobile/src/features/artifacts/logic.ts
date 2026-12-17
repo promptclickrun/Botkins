@@ -2,7 +2,7 @@
 // line, and which paths in a message become links. No React Native imports, so the tests run it.
 import type { PathSpan } from "@/features/chat/paths";
 import type { Artifact } from "@/link/types";
-import { isHtmlFile, isPdfFile } from "../../../../desktop/src/shared/htmlFile";
+import { isHtmlFile, isMarkdownFile, isPdfFile } from "../../../../desktop/src/shared/htmlFile";
 import { artifactKey } from "../../../../desktop/src/shared/artifactVersion";
 import { ago } from "../../state/time";
 
@@ -27,7 +27,6 @@ export const inFilter = (filter: Filter, artifact: Pick<Artifact, "kind">) => fi
 
 export type PreviewKind = "image" | "video" | "audio" | "text" | "markdown" | "code" | "pdf" | "folder" | "other";
 
-const MARKDOWN_EXT = new Set(["md", "markdown", "mdx", "mdown"]);
 const TEXT_EXT = new Set(["txt", "log", "csv", "tsv", "text", "rtf"]);
 const CODE_EXT = new Set([
   "js", "mjs", "cjs", "jsx", "ts", "mts", "cts", "tsx", "json", "jsonc", "json5", "py", "rb", "go", "rs", "java", "kt", "kts", "swift", "m", "mm", "c", "h", "cc", "cpp", "hpp", "cs",
@@ -53,13 +52,12 @@ export function previewKind(artifact: Pick<Artifact, "kind" | "mime" | "name">):
   const ext = extOf(artifact.name || "");
   if (artifact.kind === "folder" || mime === "inode/directory") return "folder";
   if (isPdfFile(artifact)) return "pdf";
+  if (isMarkdownFile(artifact)) return "markdown";
   // A drawing in SVG is code: it is text, and a picture viewer won't draw it.
   if (mime === "image/svg+xml" || ext === "svg") return "code";
   if (artifact.kind === "image" || mime.startsWith("image/") || IMAGE_EXT.has(ext)) return "image";
   if (artifact.kind === "video" || mime.startsWith("video/") || VIDEO_EXT.has(ext)) return "video";
   if (artifact.kind === "audio" || mime.startsWith("audio/") || AUDIO_EXT.has(ext)) return "audio";
-  // The ending says more than a generic type: a .md sent as text/plain is Markdown.
-  if (MARKDOWN_EXT.has(ext) || mime === "text/markdown" || mime === "text/x-markdown") return "markdown";
   if (CODE_EXT.has(ext)) return "code";
   if (TEXT_EXT.has(ext)) return "text";
   if (CODE_MIME.test(mime)) return "code";

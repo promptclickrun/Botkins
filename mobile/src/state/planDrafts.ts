@@ -6,7 +6,7 @@ import { fileNameOf } from "./bootCacheLogic";
 const folder = (serverId: string) => new Directory(Paths.cache, "botkins-plan-drafts", fileNameOf(serverId));
 
 // Unsent text lives in this phone's cache, never in Link state or a shared surface.
-export function planDraft(serverId: string, scope: string, surfaceId: string, revision: number, kind: "feedback" | "edit") {
+export function planDraft(serverId: string, scope: string, surfaceId: string, revision: number | string, kind: "feedback" | "edit") {
   let stored: File | undefined;
   const resolve = () => stored ??= new File(folder(serverId), bytesToHex(sha256(utf8ToBytes(JSON.stringify([scope, surfaceId, revision, kind])))) + ".txt");
   return {

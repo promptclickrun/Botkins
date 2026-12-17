@@ -319,6 +319,7 @@ export const REMOTE_METHODS = new Set([
   "listFolders", "addProjectFolder", "addSkillFolderAt",
   // What a bot made or was given ("artifacts-v1"): the app keeps an index, and these read only what is in it
   "artifacts.list", "artifacts.read", "artifacts.thumbnail", "artifacts.resolve",
+  "artifacts.saveMarkdown",
   // A chat's workspace files, read-only ("workspace-files-v1"): from the chat's working folder up to the top of the disk
   ...WORKSPACE_FILE_METHODS,
   // The side pane a bot opened beside a chat: what the person does with it (the desktop app's docs/SIDE_PANE.md)
@@ -362,6 +363,7 @@ const WIKI_FORMATS = ["zip", "html", "pdf"];
 const WIKI_SCOPES = ["all", "project", "page"];
 /** An artifact is read in pieces of at most this many bytes. */
 export const MAX_ARTIFACT_CHUNK = 512 * 1024;
+export const MAX_MARKDOWN_BYTES = 2 * 1024 * 1024;
 /** How many paths of one message the app is asked about at once. */
 export const MAX_RESOLVE_PATHS = 20;
 /** How many chat ids one `markChatsRead` call may carry. */
@@ -646,6 +648,14 @@ function fileArgs(method, args) {
       if (options.offset !== undefined && !whole(options.offset, 0, Number.MAX_SAFE_INTEGER)) refuse("That file can't be opened.");
       if (options.length !== undefined && !whole(options.length, 1, MAX_ARTIFACT_CHUNK)) refuse("That file can't be opened.");
       return [first, { ...(options.offset !== undefined && { offset: options.offset }), ...(options.length !== undefined && { length: options.length }) }];
+    }
+    case "artifacts.saveMarkdown": {
+      const options = args[1];
+      if (args.length !== 2 || !artifactRef(first) || !clean(options?.version) || typeof options.markdown !== "string" || options.markdown.includes("\0")) {
+        refuse("Choose a Markdown file and its current version.");
+      }
+      if (options.markdown.length > MAX_MARKDOWN_BYTES || new TextEncoder().encode(options.markdown).length > MAX_MARKDOWN_BYTES) refuse("Markdown files must fit in 2 MB.");
+      return [first, { version: options.version, markdown: options.markdown }];
     }
     case "artifacts.thumbnail": {
       if (!artifactRef(first)) refuse("That file can't be opened.");

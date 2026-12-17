@@ -5,6 +5,7 @@
 //
 //   - the tab opens at the working folder (the path bar says so) and marks the hidden and ignored files;
 //   - a folder opens when clicked and a file opens in the preview with line numbers and coloured code;
+//   - chat paths, attachments, Artifacts and Files open Markdown in the same reader;
 //   - Up goes to the parent and the path bar shows it; Back to the workspace returns;
 //   - find-by-name finds a file below (and once only, though a link leads back into its folder);
 //   - the arrow keys, Home, End and Enter move and open;
@@ -27,6 +28,7 @@ mkdirSync(join(proj, "src"), { recursive: true });
 mkdirSync(join(proj, "docs", "guide"), { recursive: true });
 mkdirSync(join(proj, "locked"));
 writeFileSync(join(proj, "README.md"), "# Project\n\nA small project for the Files tab.\n");
+writeFileSync(join(proj, "trip.markdown"), "# Travel\n\n## Arrival\n\nMonday\n");
 writeFileSync(join(proj, ".gitignore"), "*.log\n");
 writeFileSync(join(proj, "ignored.log"), "noise\n");
 writeFileSync(join(proj, ".hidden-config"), "mode=quiet\n");
@@ -57,7 +59,10 @@ seedApp(join(dir, "app"));
   data.projects = [{ id: "p-files", name: "Files project", description: "", color: "teal", folder: work, folders: [work], todos: [], lastUsed: time, createdAt: time }];
   data.chats.push({
     id: "files", botId: "patch", projectId: "p-files", title: "Files chat", time, established: true, mode: "default",
-    messages: [{ role: "user", text: "Show me the project.", time }, { role: "assistant", text: "It is in the Files tab.", time, botId: "patch" }],
+    messages: [
+      { role: "user", text: "Show me the project.", time, attachments: [{ name: "README.md", path: join(work, "README.md") }] },
+      { role: "assistant", text: `It is in the Files tab.\n\n\`${join(work, "README.md")}\`\n\nMEDIA:${join(work, "trip.markdown")}`, time, botId: "patch" },
+    ],
   });
   writeFileSync(file, JSON.stringify(data));
 }
@@ -74,10 +79,49 @@ try {
   await expect(page.locator("article.assistant")).toContainText("It is in the Files tab.", { timeout: 30000 });
   const shot = (name) => shots && page.screenshot({ path: join(shots, name + ".png") });
 
+  const reader = page.getByRole("dialog", { name: "README.md" });
+  const closeFile = reader.getByRole("button", { name: "Close file" });
+  await page.locator("article.assistant a").filter({ hasText: "README.md" }).first().click({ timeout: 10000 });
+  await expect(reader.locator("h1")).toHaveText("Project");
+  await reader.getByRole("button", { name: "Edit" }).click();
+  const editor = reader.locator(".ProseMirror");
+  await editor.click();
+  await editor.press(process.platform === "darwin" ? "Meta+End" : "Control+End");
+  await page.keyboard.insertText(" Latest edit.");
+  await app.evaluate(({ BrowserWindow }, path) => {
+    BrowserWindow.getAllWindows()[0].webContents.session.once("will-download", (_, item) => { item.setSavePath(path); });
+  }, join(dir, "copy.md"));
+  await reader.getByRole("button", { name: "Download Markdown" }).click();
+  await expect.poll(() => {
+    try { return readFileSync(join(dir, "copy.md"), "utf8"); }
+    catch (e) { if (e.code !== "ENOENT") throw e; }
+  }).toContain("Latest edit.");
+  assert.doesNotMatch(readFileSync(join(work, "README.md"), "utf8"), /Latest edit/);
+  await reader.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(reader.locator("article")).toContainText("Latest edit.");
+  assert.equal(readFileSync(join(work, "README.md"), "utf8"), readFileSync(join(dir, "copy.md"), "utf8"));
+  await closeFile.click();
+  await page.locator(".attach-chip-open").filter({ hasText: "README.md" }).first().click({ timeout: 10000 });
+  await expect(reader.locator("article")).toContainText("Latest edit.");
+  await closeFile.click();
+
   // The side pane, on its Files tab.
   const pane = page.getByRole("complementary", { name: "Studio" });
   if (!(await pane.count())) await page.getByRole("button", { name: "Open Studio", exact: true }).click();
   await pane.waitFor();
+  const trip = page.getByRole("dialog", { name: "trip.markdown" });
+  await pane.getByRole("tab", { name: /^Artifacts/ }).click();
+  const tripRow = pane.locator(".artifact-row").filter({ hasText: "trip.markdown" }).first();
+  await tripRow.click({ timeout: 10000 });
+  await expect(trip.getByRole("navigation")).toContainText("Arrival");
+  await trip.getByRole("button", { name: "Close file" }).click();
+  await tripRow.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Preview in Artifacts" }).click();
+  await expect(trip.locator("h1")).toHaveText("Travel");
+  await trip.getByRole("button", { name: "Close file" }).click();
+  await page.locator(".chat-media-chip").filter({ hasText: "trip.markdown" }).click({ timeout: 10000 });
+  await expect(trip.locator("article")).toContainText("Monday");
+  await trip.getByRole("button", { name: "Close file" }).click();
   await pane.getByRole("tab", { name: "Files", exact: true }).click();
   const files = pane.getByRole("region", { name: "Files" });
   await files.waitFor();
@@ -107,6 +151,18 @@ try {
   await expect(row("README.md")).not.toHaveClass(/dim/);
   await expect(row("loop")).toHaveAttribute("title", /\(a link\)/);
   await shot("1-opens-at-the-workspace");
+  await row("README.md").click();
+  await expect(reader.locator("article")).toContainText("Latest edit.");
+  await closeFile.click();
+  const source = "---\ntitle: Example\n---\n\n![Diagram](diagram.png)\n";
+  writeFileSync(join(work, "README.md"), source);
+  await row("README.md").click();
+  await reader.getByRole("button", { name: "Edit" }).click();
+  await reader.getByLabel("Edit Markdown source").fill(source + "More text");
+  await reader.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(reader.locator("article")).toContainText("More text");
+  assert.equal(readFileSync(join(work, "README.md"), "utf8"), source + "More text");
+  await closeFile.click();
 
   // ---- A folder opens when clicked; a file opens in the preview with line numbers and colours.
   await row("src").click();
@@ -234,12 +290,12 @@ try {
   await expect(found.getByRole("option")).toHaveCount(1);
   await expect(found.getByRole("option").first()).toContainText("docs/guide");
   await found.getByRole("option").first().click();
-  await expect(preview.locator(".files-preview-head strong")).toHaveText("needle-notes.md");
-  await expect(preview).toContainText("Notes about the needle.");
+  const foundDoc = page.getByRole("dialog", { name: "needle-notes.md" });
+  await expect(foundDoc.locator("article")).toContainText("Notes about the needle.");
+  await foundDoc.getByRole("button", { name: "Close file" }).click();
   await find.fill("nothing-by-this-name");
   await files.getByText("Nothing found.").waitFor();
   await find.press("Escape");
-  await preview.getByRole("button", { name: "Close needle-notes.md" }).click();
 
   // ---- The keyboard: arrows move, Right opens a folder, Left goes back out, Enter opens a file.
   await tree.focus();
@@ -271,9 +327,9 @@ try {
   for (let step = 0; step < 20 && (await focused()) !== "README.md"; step++) await page.keyboard.press("ArrowDown");
   assert.equal(await focused(), "README.md", "the arrows reach a file");
   await page.keyboard.press("Enter");
-  await expect(preview.locator(".files-preview-head strong")).toHaveText("README.md");
-  await expect(preview).toContainText("A small project for the Files tab.");
+  await expect(reader.locator("article")).toContainText("More text");
   await shot("6-keyboard-opened-a-file");
+  await closeFile.click();
   // Backspace goes up a folder, as in a file manager.
   await tree.focus();
   await page.keyboard.press("Backspace");

@@ -2,12 +2,12 @@ import { CalendarCheck, CalendarClock, CheckCircle2, ChevronRight, Download, X }
 import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode } from "react";
 import { Alert, Modal, ScrollView, type ScrollViewInstance, StyleSheet, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { shareFile } from "@/state/files";
+import { downloadMarkdown } from "@/state/files";
 import { chatPlanAction } from "@/state/link";
 import { planDraft } from "@/state/planDrafts";
 import { showToast, useApp } from "@/state/store";
 import { Button, IconButton, InlineCard, radius, space, T, Tap, useTheme } from "@/ui";
-import { planAction, type AcceptedPlan, type PlanDocument, type PlanReview as Review } from "../../../../desktop/src/shared/chatPlan";
+import { planAction, type AcceptedPlan, type PlanReview as Review } from "../../../../desktop/src/shared/chatPlan";
 import { pdfFileSlug } from "../../../../desktop/src/shared/messageExport";
 import Document, { type DocumentHandle } from "./PlanDocument.dom";
 import { goalColor } from "./ChatGoalSheet";
@@ -16,7 +16,7 @@ type Target = Pick<AcceptedPlan, "surfaceId" | "revision"> & { section?: number 
 type Controls = { open: (target: Target) => void; available: number; online: boolean; scope: string; serverId: string; reveal: (top: number, bottom: number) => void };
 const Reader = createContext<Controls | null>(null);
 const status = { active: "Working from this plan", paused: "Work paused", done: "Work completed", revising: "Revising plan", superseded: "Earlier draft", draft: "Draft" };
-const explain = (e: unknown) => e instanceof Error ? e.message : "The plan could not be updated.";
+const explain = (e: unknown) => e instanceof Error ? e.message : "That did not work.";
 
 export function PlanReaderHost({ children, chatId, scope, owner, online, available, serverId, reveal }: {
   children: ReactNode; chatId: string; scope: string; owner: boolean; online: boolean; available: number; serverId?: string; reveal: Controls["reveal"];
@@ -153,10 +153,50 @@ function PlanBody({ chatId, surfaceId, plan, reader }: CardProps & { reader: Con
 }
 
 function PlanReader({ chatId, target, reader, close }: { chatId: string; target: Target; reader: Controls; close: () => void }) {
-  const { online, serverId, scope } = reader;
+  const { serverId, scope } = reader;
+  const source = useMemo<ReaderSource>(() => ({
+    noun: "plan", title: "Plan", serverId, scope, id: target.surfaceId, revision: target.revision, section: target.section, needsSync: true,
+    async read() {
+      const result = await chatPlanAction(serverId, chatId, planAction(target.surfaceId, target.revision, "read"));
+      const plan = result?.planDocument;
+      if (!plan) throw new Error("This computer did not return the plan.");
+      return { markdown: plan.markdown, revision: plan.revision, accepted: plan.accepted, editable: plan.editable, surfaceId: target.surfaceId, recoveryRevision: target.revision };
+    },
+    async save(markdown, doc) {
+      if (typeof doc.revision !== "number") throw new Error("Reopen the plan before saving.");
+      const result = await chatPlanAction(serverId, chatId, planAction(doc.surfaceId, doc.revision, "save", markdown));
+      const plan = result?.planDocument;
+      if (!plan?.markdown?.trim()) throw new Error("The computer did not confirm the save.");
+      return { markdown: plan.markdown, revision: plan.revision, accepted: plan.accepted, editable: plan.editable, surfaceId: result.surface.surfaceId };
+    },
+    subtitle: (doc, editing) => editing ? "Editing" : `${doc.accepted ? "Accepted" : "Draft"} ${doc.revision}`,
+    saveLabel: doc => doc.accepted ? "Save draft" : "Save",
+    fileName: markdown => pdfFileSlug(/^# (.+)$/m.exec(markdown)?.[1] || "plan", "plan") + ".md",
+  }), [chatId, serverId, scope, target]);
+  return <MarkdownReader origin={source} online={reader.online} close={close} />;
+}
+
+export type ReaderDoc = { markdown: string; revision: number | string; accepted?: boolean; editable?: boolean; surfaceId: string; note?: string };
+/** What a Markdown reader needs from its owner: the plan, or a file. The reader itself is the same. */
+export type ReaderSource = {
+  noun: string; title: string; serverId: string; scope: string;
+  /** With `revision`, the first draft key, before the document has loaded. */
+  id: string; revision: number | string; section?: number; allowEmpty?: boolean; needsSync?: boolean;
+  read: (active: () => boolean) => Promise<ReaderDoc & { recoveryRevision?: number | string }>;
+  downloadOriginal?: () => Promise<void>;
+  save: (markdown: string, doc: ReaderDoc) => Promise<ReaderDoc>;
+  subtitle: (doc: ReaderDoc, editing: boolean) => string;
+  saveLabel: (doc: ReaderDoc) => string;
+  fileName: (markdown: string) => string;
+};
+
+export function MarkdownReader({ origin: sourceAtOpen, online, close }: { origin: ReaderSource; online: boolean; close: () => void }) {
+  // The owner keys this reader by file. Link refreshes must not replace an open draft.
+  const [origin] = useState(sourceAtOpen);
+  const { serverId, scope, noun } = origin;
   const { colors, dark, type } = useTheme();
   const safe = useSafeAreaInsets();
-  const [doc, setDoc] = useState<PlanDocument & { surfaceId: string; recovery?: string }>();
+  const [doc, setDoc] = useState<ReaderDoc & { recovery?: string }>();
   const [error, fail] = useState("");
   const [editing, edit] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -166,16 +206,20 @@ function PlanReader({ chatId, target, reader, close }: { chatId: string; target:
   const handle = useRef<DocumentHandle>(null);
   const active = useRef(false);
   const pending = useRef(false);
-  const local = useMemo(() => planDraft(serverId, scope, doc?.surfaceId ?? target.surfaceId, doc?.revision ?? target.revision, "edit"),
-    [serverId, scope, doc?.surfaceId, doc?.revision, target]);
+  const local = useMemo(() => planDraft(serverId, scope, doc?.surfaceId ?? origin.id, doc?.revision ?? origin.revision, "edit"),
+    [serverId, scope, doc?.surfaceId, doc?.revision, origin]);
   const unsaved = useRef<string | null | undefined>(undefined);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const flush = useCallback(() => {
     clearTimeout(timer.current);
     if (unsaved.current === undefined) return;
-    try { local.write(unsaved.current?.trim() ? unsaved.current : undefined); unsaved.current = undefined; }
+    try {
+      const text = unsaved.current;
+      local.write(origin.allowEmpty || text?.trim() ? text ?? undefined : undefined);
+      unsaved.current = undefined;
+    }
     catch (e) { showToast(explain(e), "error"); }
-  }, [local]);
+  }, [local, origin.allowEmpty]);
   useLayoutEffect(() => flush, [flush]);
   useLayoutEffect(() => {
     active.current = true;
@@ -185,43 +229,41 @@ function PlanReader({ chatId, target, reader, close }: { chatId: string; target:
       current = false;
       fail("Your computer didn't respond. Check the connection and try again.");
     }, 15_000);
-    void chatPlanAction(serverId, chatId, planAction(target.surfaceId, target.revision, "read")).then(result => {
+    void origin.read(() => current).then(plan => {
       if (!current) return;
       clearTimeout(deadline);
-      const plan = result?.planDocument;
-      if (!plan) throw new Error("This computer did not return the plan.");
       let recovery: string | undefined;
-      try { recovery = planDraft(serverId, scope, target.surfaceId, target.revision, "edit").read(); }
+      try { recovery = planDraft(serverId, scope, plan.surfaceId, plan.recoveryRevision ?? plan.revision, "edit").read(); }
       catch (e) { fail(explain(e)); }
-      if (!recovery?.trim()) recovery = undefined;
-      if (!plan.markdown?.trim()) {
+      if (!origin.allowEmpty && !recovery?.trim()) recovery = undefined;
+      if (!plan.markdown.trim() && !origin.allowEmpty) {
         console.warn("Plan reader: empty document");
-        fail("Your computer returned an empty plan.");
+        fail(`Your computer returned an empty ${noun}.`);
         if (!recovery) return;
         setView("raw");
       }
-      setDoc({ ...plan, surfaceId: target.surfaceId, recovery });
-      edit(!!plan.markdown?.trim() && recovery !== undefined && plan.editable !== false);
+      setDoc({ ...plan, recovery });
+      edit((origin.allowEmpty || !!plan.markdown.trim()) && recovery !== undefined && plan.editable !== false);
     }).catch(e => {
       clearTimeout(deadline);
       if (current) fail(explain(e));
     });
     return () => { active.current = current = false; clearTimeout(deadline); };
-  }, [chatId, target, serverId, scope, attempt]);
+  }, [origin, attempt]);
   const readerFailed = useCallback((reason: string) => {
     if (!active.current) return;
-    console.warn("Plan reader: showing plain text", reason);
+    console.warn("Markdown reader: showing plain text", reason);
     // A renderer can exit in the middle of an edit. Keep the newest text accessible
     // even when the editor cannot reopen it or a local write fails.
     const queued = unsaved.current;
     flush();
     try {
       const draft = queued === undefined ? local.read() : queued;
-      setDoc(prev => prev && { ...prev, recovery: draft?.trim() ? draft : undefined });
+      setDoc(prev => prev && { ...prev, recovery: origin.allowEmpty ? draft ?? undefined : draft?.trim() ? draft : undefined });
     } catch (e) { fail(explain(e)); }
     edit(false);
     setView("raw");
-  }, [flush, local]);
+  }, [flush, local, origin.allowEmpty]);
   useLayoutEffect(() => {
     if (!doc || view !== "opening") return;
     const deadline = setTimeout(() => readerFailed("startup timed out"), 8_000);
@@ -231,7 +273,7 @@ function PlanReader({ chatId, target, reader, close }: { chatId: string; target:
   // platforms. Send the plan and unsent edits as data that survives that extra parse.
   const markdown = doc?.markdown;
   const recovery = editing ? doc?.recovery : undefined;
-  const source = useMemo(() => markdown && encodeURIComponent(JSON.stringify({ markdown, recovery })), [markdown, recovery]);
+  const source = useMemo(() => markdown === undefined ? undefined : encodeURIComponent(JSON.stringify({ markdown, recovery })), [markdown, recovery]);
   function discard() {
     unsaved.current = null;
     flush();
@@ -240,29 +282,28 @@ function PlanReader({ chatId, target, reader, close }: { chatId: string; target:
     if (!doc || pending.current || !active.current) return;
     if (action === "close") {
       if (!dirty) close();
-      else Alert.alert("Discard your changes?", "The saved plan will stay as it is.", [
+      else Alert.alert("Discard your changes?", `The saved ${noun} will stay as it is.`, [
         { text: "Keep editing", style: "cancel" }, { text: "Discard", style: "destructive", onPress: () => { if (active.current) { discard(); close(); } } },
       ]);
       return;
     }
     try {
       if (action === "download") {
-        await shareFile({ name: pdfFileSlug(/^# (.+)$/m.exec(markdown)?.[1] || "plan", "plan") + ".md", text: markdown });
+        await downloadMarkdown({ name: origin.fileName(markdown), text: markdown });
         return;
       }
       if (action !== "save" || !editing || doc.editable === false) return;
       if (!dirty) { edit(false); return; }
-      if (!markdown.trim()) throw new Error("The plan needs some text.");
-      if (!online || !useApp.getState().synced) throw new Error("Reconnect to save this plan.");
+      if (!markdown.trim() && !origin.allowEmpty) throw new Error(`The ${noun} needs some text.`);
+      if (!online || (origin.needsSync && !useApp.getState().synced)) throw new Error(`Reconnect to save this ${noun}.`);
       pending.current = true;
       setSaving(true);
       fail("");
-      const result = await chatPlanAction(serverId, chatId, planAction(doc.surfaceId, doc.revision, "save", markdown));
-      if (!result?.planDocument?.markdown?.trim()) throw new Error("The computer did not confirm the save.");
+      const result = await origin.save(markdown, doc);
       discard();
       if (!active.current) return;
-      if (result.planDocument.markdown !== doc.markdown || doc.recovery !== undefined) setView("opening");
-      setDoc({ ...result.planDocument, surfaceId: result.surface.surfaceId });
+      if (result.markdown !== doc.markdown || doc.recovery !== undefined) setView("opening");
+      setDoc(result);
       edit(false);
     } catch (e) {
       if (active.current) fail(explain(e));
@@ -278,24 +319,29 @@ function PlanReader({ chatId, target, reader, close }: { chatId: string; target:
   return <Modal visible animationType="none" onRequestClose={leave} presentationStyle="fullScreen">
     <View accessibilityViewIsModal onAccessibilityEscape={leave} style={[styles.fill, { backgroundColor: colors.canvas, paddingTop: safe.top, paddingBottom: safe.bottom, paddingHorizontal: Math.max(safe.left, safe.right) }]}>
       <View style={[styles.row, { paddingHorizontal: space.md, paddingVertical: space.xs }]}>
-        <IconButton icon={X} variant="soft" label="Close plan" onPress={leave} disabled={saving} />
-        <View style={styles.fill}><T variant="headline">Plan</T>{doc && <T color="muted" variant="caption">{editing ? "Editing" : `${doc.accepted ? "Accepted" : "Draft"} ${doc.revision}`}</T>}</View>
-        <IconButton icon={Download} label="Download Markdown" disabled={(!ready && !raw) || saving} onPress={() => raw ? void perform("download", raw, false) : handle.current?.download()} />
-        {!raw && <Button title={editing ? (doc?.accepted ? "Save draft" : "Save") : "Edit"} disabled={!ready || saving || doc?.editable === false || (editing && !online)} onPress={() => editing ? handle.current?.save() : edit(true)} />}
+        <IconButton icon={X} variant="soft" label={`Close ${noun}`} onPress={leave} disabled={saving} />
+        <View style={styles.fill}><T variant="headline" numberOfLines={1}>{origin.title}</T>{doc && <T color="muted" variant="caption" numberOfLines={1}>{origin.subtitle(doc, editing)}</T>}</View>
+        <IconButton icon={Download} label="Download Markdown" disabled={saving || (!ready && raw === undefined && !(error && origin.downloadOriginal))} onPress={() => {
+          if (raw !== undefined) void perform("download", raw, false);
+          else if (!doc) void origin.downloadOriginal?.();
+          else handle.current?.download();
+        }} />
+        {raw === undefined && <Button title={editing ? (doc ? origin.saveLabel(doc) : "Save") : "Edit"} disabled={!ready || saving || doc?.editable === false || (editing && !online)} onPress={() => editing ? handle.current?.save() : edit(true)} />}
       </View>
       {!!error && <T accessibilityRole="alert" color="danger" style={{ padding: space.md }}>{error}</T>}
+      {!!doc?.note && <T color="muted" variant="footnote" style={{ paddingHorizontal: space.md }}>{doc.note}</T>}
       {!!error && !doc && <Button title="Try again" style={{ marginHorizontal: space.md }} onPress={() => setAttempt(n => n + 1)} />}
-      {view === "opening" && !error && <T color="muted" style={{ padding: space.md }}>Opening plan…</T>}
-      {raw && doc && <ScrollView style={styles.fill} contentContainerStyle={{ padding: space.md, gap: space.md }}>
-        <T color="muted" variant="footnote">{doc.recovery ? "Showing your unsaved draft. Download keeps these edits." : "The formatted view couldn't open. Showing the saved Markdown."}</T>
+      {view === "opening" && !error && <T color="muted" style={{ padding: space.md }}>Opening {noun}…</T>}
+      {raw !== undefined && doc && <ScrollView style={styles.fill} contentContainerStyle={{ padding: space.md, gap: space.md }}>
+        <T color="muted" variant="footnote">{doc.recovery !== undefined ? "Showing your unsaved draft. Download keeps these edits." : "The formatted view couldn't open. Showing the saved Markdown."}</T>
         <T selectable>{raw}</T>
-        {!!doc.recovery && !!doc.markdown?.trim() && <>
+        {doc.recovery !== undefined && !!doc.markdown?.trim() && <>
           <Button title="Discard draft" variant="danger" disabled={saving} onPress={() => void perform("close", raw, true)} />
-          <T variant="headline">Saved plan</T>
+          <T variant="headline">Saved {noun}</T>
           <T selectable>{doc.markdown}</T>
         </>}
       </ScrollView>}
-      {source && view !== "raw" && <Document ref={handle} source={source} editing={editing} saving={saving} section={target.section ?? -1} dark={dark} fontSize={type.body.fontSize}
+      {source !== undefined && view !== "raw" && <Document ref={handle} source={source} editing={editing} saving={saving} section={origin.section ?? -1} label={origin.title} allowEmpty={origin.allowEmpty} dark={dark} fontSize={type.body.fontSize}
         onDraft={async text => {
           if (!active.current || !editing || pending.current) return;
           unsaved.current = text;

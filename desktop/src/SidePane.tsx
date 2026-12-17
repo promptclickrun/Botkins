@@ -22,7 +22,8 @@ import { isPanelFullscreenShortcut } from "./panelOpen";
 import { MOD } from "./places";
 import HtmlFrame from "./HtmlFrame";
 import LoadingGrid from "./LoadingGrid";
-import { type ArtifactPick, isHtmlFile, isPdfFile, openRoute, pickArtifact, readWholePage } from "./shared/htmlFile";
+import { type ArtifactPick, isHtmlFile, isMarkdownFile, isPdfFile, openRoute, pickArtifact, readWholePage } from "./shared/htmlFile";
+import { openMarkdown } from "./markdownSession";
 import { openPdf, registerPdfSlot, pdfHost, pdfStore } from "./pdfSession";
 import { loadPictureUrl, loadThumbnailUrl, mediaKey } from "./artifactUrls";
 import { INLINE_PICTURE_MAX } from "./mediaParts";
@@ -595,6 +596,7 @@ export default function Studio({
                   : undefined
               }
               openMade={(item) => {
+                if (item && isMarkdownFile(item)) return openMarkdown(item, false);
                 if (item && isPdfFile(item)) return openPdf(pdfRequest(item, false));
                 setMade(item);
                 setPicked(ARTIFACTS);
@@ -844,6 +846,7 @@ function ArtifactsPanel({ bot, chat, state, openChat, preview, openPdf: editPdf 
     if (route === "preview") return void setSelected(item);
     // A PDF opens in the editor, over this Studio, from its list the same as from the chat.
     if (route === "pdf") return editPdf(item, pick.localIds.has(item.id));
+    if (route === "markdown") return openMarkdown(item, pick.localIds.has(item.id));
     void (route === "link" ? artifactApi().openLink(item.url!) : route === "copy" ? artifactApi().artifactCopy(item.id, "open") : artifactApi().openChatPath(item.path, "open")).catch(fail);
   };
   const reveal = (item: Artifact) => void artifactApi().openChatPath(item.path, "reveal").catch(fail);
@@ -856,7 +859,7 @@ function ArtifactsPanel({ bot, chat, state, openChat, preview, openPdf: editPdf 
       selected={selected?.id === item.id}
       host={host}
       local={pick.localIds.has(item.id)}
-      onSelect={() => item.kind === "folder" ? enterFolder(item) : isPdfFile(item) ? open(item) : setSelected(item)}
+      onSelect={() => item.kind === "folder" ? enterFolder(item) : isPdfFile(item) || isMarkdownFile(item) ? open(item) : setSelected(item)}
       onHover={item.kind === "folder" ? (on) => (on ? prefetch(item) : prefetcher.leave(item.id)) : undefined}
       onOpen={() => open(item)}
       onReveal={elsewhere(item) ? undefined : () => reveal(item)}
@@ -895,12 +898,13 @@ function ArtifactsPanel({ bot, chat, state, openChat, preview, openPdf: editPdf 
       {folder && <button type="button" className="artifact-back" onClick={() => setFolder(null)}>‹ All artifacts <span>{folder.name}</span></button>}
       {error ? <p className="pane-empty">{error}</p> : loading && !items.length ? <LoadingGrid compact label={folder ? "Opening " + folder.name : "Loading artifacts"} /> : !items.length ? <p className="pane-empty">{folder ? "Nothing in this folder." : "No artifacts yet."}</p> : <ul className="artifact-list">{rows}</ul>}
       {hasMore && <button type="button" className="artifact-more" onClick={() => void reload(false)}>Load more</button>}
-      {selected && selected.kind !== "folder" && <ArtifactPreview item={selected} host={host} local={selectedLocal} />}
+      {selected && selected.kind !== "folder" && !isMarkdownFile(selected) && <ArtifactPreview item={selected} host={host} local={selectedLocal} />}
       {contextMenu && (
         <ArtifactMenu
           menu={contextMenu}
           onClose={() => setContextMenu(null)}
           onOpen={() => { open(contextMenu.item); setContextMenu(null); }}
+          onPreview={isMarkdownFile(contextMenu.item) ? () => { open(contextMenu.item); setContextMenu(null); } : undefined}
           onReveal={elsewhere(contextMenu.item) ? undefined : () => { reveal(contextMenu.item); setContextMenu(null); }}
           onSave={contextMenu.item.url ? undefined : () => { save(contextMenu.item); setContextMenu(null); }}
           onProject={projectsOffered ? () => { setToProject(contextMenu.item); setContextMenu(null); } : undefined}
@@ -932,7 +936,8 @@ function ArtifactRow({ item, selected, host, local, onSelect, onHover, onOpen, o
   </li>;
 }
 
-function ArtifactMenu({ menu, onClose, onOpen, onReveal, onSave, onProject }: { menu: { item: Artifact; x: number; y: number }; onClose: () => void; onOpen: () => void; onReveal?: () => void; onSave?: () => void; onProject?: () => void }) {
+/** `onPreview`: for a file whose preview isn't drawn in the list (Markdown opens its reader); otherwise the selected row is the preview. */
+function ArtifactMenu({ menu, onClose, onOpen, onPreview, onReveal, onSave, onProject }: { menu: { item: Artifact; x: number; y: number }; onClose: () => void; onOpen: () => void; onPreview?: () => void; onReveal?: () => void; onSave?: () => void; onProject?: () => void }) {
   const box = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState<{ left: number; top: number }>();
   // On the body, so the side pane's own scroll and glass can't clip it; flipped to stay in the window.
@@ -959,7 +964,7 @@ function ArtifactMenu({ menu, onClose, onOpen, onReveal, onSave, onProject }: { 
     <button type="button" role="menuitem" onClick={() => { void navigator.clipboard?.writeText(menu.item.path); onClose(); }}>Copy path</button>
     {onSave && menu.item.kind !== "folder" && <button type="button" role="menuitem" onClick={onSave}>Save a copy…</button>}
     {onReveal && <button type="button" role="menuitem" onClick={onReveal}>Show in folder</button>}
-    <button type="button" role="menuitem" onClick={onClose}>Preview in Artifacts</button>
+    <button type="button" role="menuitem" onClick={onPreview ?? onClose}>Preview in Artifacts</button>
     {onProject && <button type="button" role="menuitem" onClick={onProject}>Add to a project…</button>}
   </div>, document.body);
 }

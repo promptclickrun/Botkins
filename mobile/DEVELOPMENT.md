@@ -382,6 +382,8 @@ A marketplace can offer agent templates: a bot's name, role, about line, instruc
 
 ## Artifacts
 
+**Markdown.** Open a Markdown attachment, a chat path or a file from Studio. All three use the Plan reader (`MarkdownReader` in `src/features/chat/PlanReview.tsx`). **Download** includes unsaved edits. It opens the share sheet on iOS (including Save to Files) or a folder picker on Android. **Save** updates the original on its computer. An owner needs `markdown-files-v1` to save. Change the file on the computer before saving to check that the phone keeps the draft and reports the conflict. Drafts are separate for each computer, file and version. Files with constructs the rich editor might drop, such as images and front matter, keep the same preview and edit as source. Files larger than 2 MiB offer the complete original as a download. See `tests/markdown-file.test.ts`.
+
 **PDFs.** `PdfEditor` opens the authorized artifact download in a dedicated WebView. `npm run prepare` bundles `desktop/pdf` and the portable EmbedPDF runtime into `assets/pdf-editor.html`. Metro refreshes it at startup, including release builds that skip installation. Restart Metro after editing the shared editor. The app sends data in chunks, never a file path or a host URL. Save and Share export a new PDF from the same editing session. Android shares a content URI with temporary read access. The platform document picker saves a separate copy. A visible signature isn't certificate signing. Keep PDF scripts and form submissions disabled.
 
 What a bot made or was given: files it wrote, pictures, video and sound it sent, uploads, exports (`artifacts-v1`; built 2026-11-19). The computer keeps the index; the phone never looks at the computer's disk.

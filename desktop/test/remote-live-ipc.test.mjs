@@ -124,6 +124,22 @@ test("plan decisions stay on the rendered computer and ignore late results after
   assert.equal(sent.length, 2);
 });
 
+test("Markdown saves use only the open file's computer, even if the text looks like a scoped ID", async () => {
+  const writes = [];
+  const remote = {
+    selection: 4, isUnified: () => true, inUse: () => null,
+    bindHost: id => ({ capabilities: ["markdown-files-v1"], still: () => true, call: (name, args) => writes.push([id, name, ...args]) }),
+  };
+  const view = remoteWindow({ remote, host: { window: {} }, local: () => assert.fail("not local") });
+  const body = { version: "first", markdown: scopeId("another", "example") };
+  const guard = { selection: 4, unified: true, hostId: "original" };
+  const save = () => view.call("artifacts.saveMarkdown", [scopeId("original", "doc"), body, guard]);
+  await save();
+  remote.selection++;
+  await assert.rejects(save(), /changed/);
+  assert.deepEqual(writes, [["original", "artifacts.saveMarkdown", "doc", body]]);
+});
+
 test("a Settings speech sample cannot follow a switch to another single computer", async () => {
   const sent = [];
   let selected = "a";

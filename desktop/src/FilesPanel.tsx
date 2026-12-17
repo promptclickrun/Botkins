@@ -13,7 +13,8 @@ import { createPortal } from "react-dom";
 import LoadingGrid from "./LoadingGrid";
 import { placeMenu } from "./menuPlacement";
 import { needsUpdate, UpdateHost } from "./UpdateHost";
-import { isPdfFile } from "./shared/htmlFile";
+import { isMarkdownFile, isPdfFile } from "./shared/htmlFile";
+import { openMarkdown } from "./markdownSession";
 import { openPdf, pdfHost } from "./pdfSession";
 import { codeLanguage, crumbs, type FileListing, type FilePlace, findRows, flattenTree, type FolderState, type FoundItem, freshFirstPage, LIST_PAGE, matchRanges, parentOf, prefetchable, restoreView, savedView, scopedFileId, toggleExpanded, type TreeEntry, treeKeyMove, type TreeRow, withPage } from "./shared/fileTree";
 import { cacheKey, createPrefetcher, FolderCache } from "./shared/folderCache";
@@ -308,8 +309,11 @@ export default function FilesPanel({ state, chat, preview }: { state: State; cha
     api["artifacts.read"](scopedFileId(chat.id, open.path), { length: 1 }).then(
       (chunk) => {
         if (!live) return;
-        // A PDF opens in the editor (over this chat's Studio), not in this panel's preview.
-        if (isPdfFile(chunk.artifact)) {
+        // Markdown opens in its reader and a PDF in its editor, not in this panel's preview.
+        if (isMarkdownFile(chunk.artifact)) {
+          setOpen(null);
+          openMarkdown({ ...chunk.artifact, id: scopedFileId(chat.id, open.path) }, false);
+        } else if (isPdfFile(chunk.artifact)) {
           setOpen(null);
           openPdf({ item: chunk.artifact, local: false, host: pdfHost(state), chatId: chat.id });
         } else setChecked({ artifact: chunk.artifact });
