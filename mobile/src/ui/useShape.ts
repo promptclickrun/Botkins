@@ -47,6 +47,7 @@ export function useShape() {
   return useMemo(() => {
     const tabBar = tablet ? Math.max(0, IPAD_TAB_HEIGHT + iPadTabBottom(insets.bottom) - insets.bottom) : TAB_BAR_ROOM;
     const shape = shapeOf({ width, height, insets, tabBar, native, rtl: I18nManager.isRTL, ios: Platform.OS === "ios" && !tablet });
-    return page ? { ...shape, rail: null, left: 0, right: 0, tabRoom: 0 } : shape;
+    const phoneDock = !tablet && !shape.rail && !(Platform.OS === "ios" && shape.wide);
+    return page ? { ...shape, phoneDock, rail: null, left: 0, right: 0, tabRoom: 0 } : { ...shape, phoneDock };
   }, [width, height, insets, native, page, tablet]);
 }

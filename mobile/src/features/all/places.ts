@@ -67,10 +67,14 @@ export type AllState = { bar: readonly PinId[]; order: readonly string[]; hidden
  * All's tiles in their groups. "Hidden" shows once something is in it, and while a tile is dragged
  * so one can be dropped there. A tile that is a tab may go to the bar; any tile may be hidden.
  */
-export function allItems(state: AllState, available: readonly PlaceId[], dragging = false): GridItem[] {
+export function placeGroups(state: AllState, available: readonly PlaceId[]) {
   const bar = state.bar.filter((id) => available.includes(id));
-  const hidden = placeOrder(state.order).filter((id) => available.includes(id) && state.hidden.includes(id) && !bar.includes(id as PinId));
-  const more = placeOrder(state.order).filter((id) => available.includes(id) && !bar.includes(id as PinId) && !hidden.includes(id));
+  const offBar = placeOrder(state.order).filter(id => available.includes(id) && !(isPin(id) && bar.includes(id)));
+  return { bar, more: offBar.filter(id => !state.hidden.includes(id)), hidden: offBar.filter(id => state.hidden.includes(id)) };
+}
+
+export function allItems(state: AllState, available: readonly PlaceId[], dragging = false): GridItem[] {
+  const { bar, more, hidden } = placeGroups(state, available);
   const tile = (zone: Zone) => (id: PlaceId): GridItem => ({ key: id, kind: "tile", zone, to: isPin(id) ? ["bar", "more", "hidden"] : ["more", "hidden"] });
   const group = (zone: Zone, ids: PlaceId[]): GridItem[] => [{ key: "head:" + zone, kind: "head", zone }, ...(ids.length ? ids.map(tile(zone)) : [{ key: "empty:" + zone, kind: "empty" as const, zone }])];
   return [...group("bar", bar), ...group("more", more), ...(hidden.length > 0 || dragging ? group("hidden", hidden) : [])];

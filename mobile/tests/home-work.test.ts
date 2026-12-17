@@ -225,15 +225,15 @@ for (const busy of [false, true]) {
 test("one hundred unrelated store changes leave the tab badges' chat and task counts alone", async (t) => {
   let chatChecks = 0;
   let taskCounts = 0;
-  const tabs = Object.assign((props) => el("Tabs", props), { Trigger: Object.assign((props) => el("Trigger", props),
-    { Badge: "Badge", Label: "Label", Icon: "Icon" }) });
+  const tabs = Object.assign((props) => el("Tabs", props), { Screen: "Screen" });
   const { default: Layout } = phoneModule("../src/app/(tabs)/_layout", {
     "@/features/all/usePlaces": places,
-    "expo-router": { router: { navigate() {} }, useSegments: () => ["(tabs)"] },
-    "react-native": { ...native, Platform: { OS: "ios", isPad: false } },
+    "expo-router": { Tabs: tabs, router: { navigate() {} }, useSegments: () => ["(tabs)"] },
+    "@/features/all/PhoneDock": { PhoneDock: "PhoneDock" },
+    "react-native": { ...native, Platform: { OS: "ios", isPad: false }, StyleSheet: { absoluteFill: {} } },
     "react-native-safe-area-context": { useSafeAreaInsets: () => insets },
     "expo-symbols": { SymbolView: "Symbol" },
-    "expo-router/native-tabs": { NativeTabs: tabs }, "@/state/hooks": hooks, "@/ui": ui,
+    "expo-router/native-tabs": {}, "@/state/hooks": hooks, "@/ui": { ...ui, tint: () => "", useShape: () => ({ phoneDock: true }) },
     "@/state/prefs": { usePrefs: (select) => select({ bar: ["chats", "work"], homeBot: null, backdrop: "clean" }) },
     "@/features/spaces/data": { useSpacesOn: () => true },
     "@/features/home/useWorkAccess": phoneModule("../src/features/home/useWorkAccess", {
@@ -250,7 +250,7 @@ test("one hundred unrelated store changes leave the tab badges' chat and task co
   for (let i = 0; i < 100; i++) await act(async () => useApp.setState({ texts: { c: { stream: String(i) } } }));
   t.diagnostic(JSON.stringify({ chatChecks, taskCounts }));
   assert.deepEqual([chatChecks, taskCounts], [0, 0]);
-  const badges = () => screen.root.root.findAllByType("Badge").map((node) => node.props.children);
+  const badges = () => screen.root.root.findAllByType("Screen").filter(node => !node.props.options.hidden && node.props.options.tabBarBadge).map(node => String(node.props.options.tabBarBadge));
   assert.deepEqual(badges(), ["1", "1"]);
   const requests = ["a", "b"].map(id => ({ id, chatId: "0", kind: "question" }));
   await act(async () => useApp.setState({ parts: { chats: [], tasks: [], live: { requests } } }));

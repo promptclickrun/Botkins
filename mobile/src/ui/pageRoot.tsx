@@ -15,12 +15,13 @@ const PageRootContext = createContext(false);
 /** True inside a tab's root that is shown as a pushed page. */
 export const usePageRoot = () => use(PageRootContext);
 
-export function PageRoot({ children }: { children: ReactNode }) {
+export function PageRoot({ children, headerless = false }: { children: ReactNode; headerless?: boolean }) {
   const insets = useSafeAreaInsets();
   const header = use(HeaderHeightContext) ?? 0;
   // Over a backdrop the native bar is see-through on an iPhone and the page runs under it (src/app/_layout.tsx).
   const under = usePrefs((prefs) => prefs.backdrop !== "clean") && Platform.OS === "ios";
-  const value = useMemo(() => ({ top: under ? header : 0, bottom: insets.bottom, left: 0, right: 0 }), [under, header, insets.bottom]);
+  const top = headerless ? insets.top : under ? header : 0;
+  const value = useMemo(() => headerless ? insets : { top, bottom: insets.bottom, left: 0, right: 0 }, [headerless, top, insets]);
   return (
     <PageRootContext value>
       <SafeAreaInsetsContext.Provider value={value}>{children}</SafeAreaInsetsContext.Provider>

@@ -9,11 +9,13 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { isChatsPageUnread } from "@/features/chat/unread";
 import { homeBots, pickHomeBot } from "@/features/home/homeBot";
 import { usePlaces } from "@/features/all/usePlaces";
+import { PhoneDock } from "@/features/all/PhoneDock";
+import type { Bot } from "@/link/types";
 import { usePart } from "@/state/hooks";
 import { usePrefs } from "@/state/prefs";
 import { useApp } from "@/state/store";
 import { barTabs, botTabLabel, PINNABLE, type TabId } from "@/state/tabs";
-import { badgeColors, Glass, tint, useTheme } from "@/ui";
+import { badgeColors, BotAvatar, Glass, tint, useShape, useTheme } from "@/ui";
 import { IPAD_TAB_HEIGHT, iPadTabBottom, isTablet } from "@/ui/shape";
 
 // Start at the chosen destination even after its tab moves. Explicit links still win.
@@ -28,13 +30,14 @@ const icons = {
   work: { sf: { default: "bolt", selected: "bolt.fill" }, md: "bolt" },
   market: { sf: { default: "bag", selected: "bag.fill" }, md: "storefront" },
   all: { sf: { default: "square.grid.2x2", selected: "square.grid.2x2.fill" }, md: "apps" },
+  more: { sf: { default: "chevron.up.chevron.down", selected: "chevron.up.chevron.down" }, md: "unfold_more" },
 } as const;
 
 type BarTab = { id: TabId; title: string; hidden: boolean; count: number; icon: (typeof icons)[keyof typeof icons]; listeners?: { tabPress: () => void } };
 const routeName = (id: TabId) => id === "projects" ? "studio" : id;
 
-/** A floating bottom bar on tablets: on iPad UIKit would place native regular-width tabs at the top, and Android tablets and foldables get the same bar. */
-function IPadTabs({ tabs }: { tabs: BarTab[] }) {
+/** Phones expand the dock in place. Tablets keep their floating bar and the Duo keeps its native rail. */
+function BottomTabs({ tabs, tablet, bot }: { tabs: BarTab[]; tablet: boolean; bot?: Bot }) {
   const theme = useTheme();
   const { colors } = theme;
   const badge = badgeColors(theme);
@@ -43,7 +46,7 @@ function IPadTabs({ tabs }: { tabs: BarTab[] }) {
   const available = width - 2 * Math.max(insets.left, insets.right);
   const barWidth = Math.min(available - 16, tabs.filter(tab => !tab.hidden).length * 82);
   return (
-    <Tabs screenOptions={{
+    <Tabs tabBar={tablet ? undefined : props => <PhoneDock {...props} />} screenOptions={{
       headerShown: false,
       tabBarPosition: "bottom",
       tabBarLabelPosition: "below-icon",
@@ -63,7 +66,7 @@ function IPadTabs({ tabs }: { tabs: BarTab[] }) {
       {tabs.map(({ id, title, hidden, count, icon, listeners }) => (
         <Tabs.Screen key={id} name={routeName(id)} listeners={listeners} options={{
           title, hidden, tabBarBadge: count || undefined,
-          tabBarIcon: ({ focused, color }) => (
+          tabBarIcon: ({ focused, color }) => id === "index" && bot ? <BotAvatar bot={bot} size={24} still badge={false} /> : (
             <SymbolView name={{ ios: icon.sf[focused ? "selected" : "default"], android: icon.md }} size={22} tintColor={color} />
           ),
         }} />
@@ -77,6 +80,7 @@ export default function TabsLayout() {
   // The floating bottom bar for every tablet-sized window: iPad, Android tablets and opened foldables.
   const { width, height } = useWindowDimensions();
   const tablet = isTablet({ width, height, ios: Platform.OS === "ios", pad: Platform.OS === "ios" && Platform.isPad });
+  const { phoneDock: phone } = useShape();
   const { colors } = theme;
   const badge = badgeColors(theme);
   // Compute badge counts via memoized Zustand selectors (cached by reference) so unrelated store
@@ -103,13 +107,15 @@ export default function TabsLayout() {
   const bar = savedBar.filter((id) => available.includes(id));
   // Pins sync with the sidebar. The start screen and All have phone-only positions.
   const layout = usePrefs((prefs) => prefs.barLayout);
-  const brief = usePrefs((prefs) => prefs.mainChat === "brief");
+  const start = usePrefs((prefs) => prefs.mainChat);
+  const brief = start === "brief";
   const [inboxPress, pressInbox] = useState(0);
   const hasBackdrop = usePrefs((prefs) => prefs.backdrop !== "clean");
   // The Main tab is named for the bot it shows, when that is one short word (botTabLabel).
   const homeBot = usePrefs((prefs) => prefs.homeBot);
   const bots = usePart("bots");
-  const label = useMemo(() => botTabLabel(pickHomeBot(homeBots(bots ?? []), homeBot)?.name), [bots, homeBot]);
+  const bot = useMemo(() => pickHomeBot(homeBots(bots ?? []), homeBot), [bots, homeBot]);
+  const label = botTabLabel(bot?.name);
   const on = (id: TabId) => id !== "index" && id !== "all" && bar.includes(id);
   // A tab taken off the bar while it was the one on show (in Settings › Tabs, over it) can't stay
   // the tab on show: the bar no longer has it. The person lands on their bot.
@@ -124,17 +130,17 @@ export default function TabsLayout() {
   const elsewhere = (on("chats") ? 0 : unread) + (brief || on("work") ? 0 : waiting);
   // Each tab scrolls its own vertical view when reselected. Settings is a button on Home and on All, not a tab.
   // A tab that is not on the bar is hidden: it can't be shown as a tab then, and opens as a page from All.
-  const titles: Record<TabId, string> = { index: brief ? "Inbox" : label, chats: "Threads", projects: "Projects", spaces: "Spaces", work: "Work", market: "Market", all: "All" };
+  const titles: Record<TabId, string> = { index: brief ? "Inbox" : start === "list" ? "Bots" : label, chats: "Threads", projects: "Projects", spaces: "Spaces", work: "Work", market: "Market", all: phone ? "More" : "All" };
   const counts: Partial<Record<TabId, number>> = { chats: unread, [brief ? "index" : "work"]: waiting, all: elsewhere };
   const arranged = barTabs(savedBar, brief, layout).filter(id => id === "index" || id === "all" || on(id));
   const order: TabId[] = [...arranged, ...PINNABLE.filter((id) => !bar.includes(id))];
   const tabs = order.map(id => ({
     id, title: titles[id], count: counts[id] ?? 0,
-    icon: icons[id === "index" && brief ? "brief" : id],
+    icon: icons[id === "index" && brief ? "brief" : id === "all" && phone ? "more" : id],
     listeners: id === "index" && brief ? { tabPress: () => pressInbox(n => n + 1) } : undefined,
     hidden: id !== "index" && id !== "all" && !on(id),
   }));
-  const barView = tablet ? <IPadTabs tabs={tabs} /> : (
+  const barView = tablet || phone ? <BottomTabs tabs={tabs} tablet={tablet} bot={phone && start === "carousel" ? bot : undefined} /> : (
     <NativeTabs key={order.join()} tintColor={colors.accent} backgroundColor={hasBackdrop ? undefined : colors.canvas} badgeBackgroundColor={badge.background} badgeTextColor={badge.text}>
       {tabs.map(({ id, title, hidden, count, icon, listeners }) => (
         <NativeTabs.Trigger key={id} name={routeName(id)} hidden={hidden} listeners={listeners} disableScrollToTop>
