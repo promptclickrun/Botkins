@@ -100,13 +100,13 @@ try {
   // Add opens Create a bot, filled in. The person changes the name and creates it.
   await dialog.getByRole("button", { name: "Add", exact: true }).click();
   const sheet = page.locator("dialog.bot-sheet");
-  await sheet.getByRole("heading", { name: "Create a bot", exact: true }).waitFor();
+  await sheet.getByRole("heading", { name: "New bot", exact: true }).waitFor();
   await expect(sheet.locator("input[name=name]")).toHaveValue("Sorter");
   await expect(sheet.locator("input[name=role]")).toHaveValue("Inbox triage");
-  await expect(sheet.locator("input[name=summary]")).toHaveValue("Sorts your inbox into what needs you today and what can wait.");
+  await expect(sheet.getByRole("textbox", { name: "About" })).toHaveValue("Sorts your inbox into what needs you today and what can wait.");
   await expect(sheet.locator("textarea[name=instructions]")).toHaveValue(/Ask before you send or delete anything\./);
   await expect(sheet.getByRole("note")).toContainText("From local-agent-market. Someone else wrote these instructions: read them first.");
-  await expect(sheet.getByRole("button", { name: "Start from template", exact: true })).toBeVisible();
+  await expect(sheet.getByRole("button", { name: /^Start from/ })).toContainText("Sorter");
   await expect(sheet.locator(".template-bundle")).toContainText(bundle.routines[0].name);
   await shot(page, "create-bot-filled");
   await sheet.locator("input[name=name]").fill("Sorter Two");
@@ -122,7 +122,7 @@ try {
 
   // Create a bot opened plainly starts empty again.
   await page.getByRole("button", { name: "Add a bot", exact: true }).first().click();
-  await page.locator("dialog.bot-sheet").getByRole("heading", { name: "Create a bot", exact: true }).waitFor();
+  await page.locator("dialog.bot-sheet").getByRole("heading", { name: "New bot", exact: true }).waitFor();
   await expect(page.locator("dialog.bot-sheet input[name=name]")).toHaveValue("");
   await expect(page.locator("dialog.bot-sheet .template-bundle")).toHaveCount(0);
   assert.deepEqual(errors, []);

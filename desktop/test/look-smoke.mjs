@@ -210,7 +210,7 @@ try {
     "create-bot": async () => {
       await place("Main");
       await page.getByRole("button", { name: "Add a bot", exact: true }).first().click();
-      await page.getByRole("dialog", { name: "Create a bot" }).waitFor();
+      await page.getByRole("dialog", { name: "New bot" }).waitFor();
     },
     today: async () => {
       await openToday(page);

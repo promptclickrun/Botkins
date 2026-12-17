@@ -14,10 +14,14 @@ export function MarketTemplates({ source, pick }: { source: ReturnType<typeof bo
     let live = true;
     setReadError("");
     const failed = (e: unknown) => live && setReadError(e instanceof Error ? e.message : "Couldn't read the marketplace.");
-    if (id) void source.read(id).then(template => live && apply(template), failed);
-    else void source.browse().then(page => live && setAgents(page.agents), failed);
+    if (id) void source.read(id).then(template => {
+      if (!live) return;
+      setId("");
+      apply(template);
+    }, failed);
+    else if (!agents) void source.browse().then(page => live && setAgents(page.agents), failed);
     return () => { live = false; };
-  }, [source, id, tries]);
+  }, [source, id, tries, agents]);
 
   if (readError) {
     return (
@@ -34,7 +38,7 @@ export function MarketTemplates({ source, pick }: { source: ReturnType<typeof bo
   return (
     <Group>
       {agents.map((agent) => (
-        <Row key={agent.id} title={agent.name} subtitle={[agent.role, agent.summary].filter(Boolean).join("\n")} subtitleLines={3} leading={<BotAvatar bot={agent} size={40} />} onPress={() => setId(agent.id)} />
+        <Row key={agent.id} title={agent.name} titleLines={0} subtitle={[agent.role, agent.summary].filter(Boolean).join("\n")} subtitleLines={0} leading={<BotAvatar bot={agent} size={40} />} onPress={() => setId(agent.id)} />
       ))}
     </Group>
   );

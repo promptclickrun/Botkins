@@ -417,18 +417,19 @@ try {
 
   // 5. Create a bot: name, role and instructions up front; the Botkin opens Bot Studio.
   await page.getByRole("button", { name: "Add a bot", exact: true }).first().click();
-  const sheet = page.getByRole("dialog", { name: "Create a bot" });
+  const sheet = page.getByRole("dialog", { name: "New bot" });
   await sheet.getByLabel("Name", { exact: true }).fill("Juniper");
   await sheet.getByLabel("Role", { exact: true }).fill("Garden planner");
-  await sheet.getByLabel(/^(What should it help with\?|Instructions)$/).fill("Plan plantings by season and keep lists short.");
-  await sheet.getByText("Click to change").waitFor();
+  await sheet.getByLabel("Instructions", { exact: true }).fill("Plan plantings by season and keep lists short.");
+  await sheet.getByRole("button", { name: "Customize", exact: true }).waitFor();
   await shoot("create-bot");
   await stubTemplate(app);
-  await sheet.getByRole("button", { name: "Start from template", exact: true }).click();
-  await sheet.getByRole("group", { name: "Marketplace templates" }).waitFor();
+  await sheet.getByRole("button", { name: /^Start from/ }).click();
+  await page.getByRole("button", { name: "Templates", exact: true }).click();
+  await page.getByRole("group", { name: "Marketplace templates" }).waitFor();
   await shoot("create-bot-templates");
   await page.keyboard.press("Escape");
-  await expect(sheet.getByRole("group", { name: "Marketplace templates" })).toHaveCount(0);
+  await expect(page.getByRole("group", { name: "Marketplace templates" })).toHaveCount(0);
   await expect(sheet).toBeVisible();
 
   const studio = page.getByRole("dialog", { name: "Bot Studio" });

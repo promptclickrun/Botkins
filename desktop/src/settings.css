@@ -892,38 +892,203 @@ dialog.bot-sheet .sectionhead {
   font-size: calc(12px * var(--text-scale));
   margin-left: 4px;
 }
-.botform-bar {
+/* New bot uses a fixed header and footer. Other settings sheets share .botform. */
+dialog.new-bot-sheet[open] {
   display: flex;
+  flex-direction: column;
+  width: min(824px, calc(100vw - 32px));
+  padding: 0;
+  overflow: hidden;
 }
-.botform-top {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  gap: 22px;
-  align-items: center;
+dialog.new-bot-sheet > .sectionhead {
+  margin: 0;
+  padding: 16px 24px;
+  border-bottom: 1px solid var(--line);
 }
-.botform-face {
-  display: grid;
-  justify-items: center;
-  gap: 2px;
+.new-bot-sheet h2 {
+  font-size: calc(19px * var(--text-scale));
 }
-.botform-face small {
-  font-size: calc(12px * var(--text-scale));
-}
-/* The Botkin itself is the button: bare, with a soft round hover. */
-.botform-avatar {
-  padding: 6px;
+.new-bot-sheet > .sectionhead button {
+  width: 40px;
+  height: 40px;
+  background: var(--sunken);
   border-radius: 50%;
 }
-.botform-avatar:hover {
-  filter: none;
+.botform.new-bot {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  min-height: 0;
+  container-type: inline-size;
+}
+.botform-body {
+  display: grid;
+  grid-template-columns: minmax(204px, 36%) minmax(0, 1fr);
+  gap: 22px 24px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 22px 24px;
+}
+.botform-body .template-bundle {
+  grid-column: 1 / -1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.botform-side, .botform-face, .botform-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  min-width: 0;
+}
+.botform-side {
+  justify-content: center;
+  border-right: 1px solid var(--line);
+  padding-right: 24px;
+}
+.botform-face {
+  align-items: center;
+  gap: 10px;
+}
+.botform-avatar {
+  padding: 0;
+  border-radius: 50%;
+}
+.botform-look-actions, .botform-identity {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.botform-look-actions {
+  justify-content: center;
+  gap: 6px;
+}
+:root .botform-look-actions button.set-button {
+  min-height: 38px;
+  border: 0;
+  border-radius: 22px;
+  background: var(--sunken);
+  padding-inline: 12px;
+}
+.botform-options {
+  background: var(--sunken);
+  border-radius: 16px;
+  min-width: 0;
+}
+.botform .botform-option {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 50px;
+  padding: 10px 14px;
+  text-align: left;
+  border-radius: inherit;
+  font-size: calc(14px * var(--text-scale));
+  font-weight: 550;
+}
+.botform-option + .botform-option::before {
+  content: "";
+  position: absolute;
+  inset: 0 12px auto 42px;
+  border-top: 1px solid var(--line);
+}
+.botform-option > span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.botform-option small {
+  display: block;
+  font-size: calc(13px * var(--text-scale));
+  font-weight: 400;
+  color: var(--muted);
+}
+.botform-option select {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+.botform .botform-option:hover, .new-bot-sheet > .sectionhead button:hover {
   background: var(--hover);
 }
-.botform-avatar:hover + small {
-  color: var(--ink);
+.botform-identity label {
+  flex: 1 1 155px;
 }
-.botform-fields {
-  display: grid;
-  gap: 12px;
+.botform-fields label, .botform-instructions {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding: 9px 15px;
+  border-radius: 16px;
+  color: var(--muted);
+  background: var(--sunken);
+  font-weight: 500;
+}
+.new-bot .botform-fields :is(input, textarea) {
+  width: 100%;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--ink);
+  font-size: calc(16px * var(--text-scale));
+  outline: none;
+}
+.new-bot textarea[name="summary"] {
+  field-sizing: content;
+  min-height: 1.5em;
+  max-height: 6em;
+  resize: none;
+}
+.botform-fields label:focus-within, .botform-instructions:focus-within, .botform-option:focus-within {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.botform-instructions {
+  flex: 1;
+  min-height: clamp(168px, 29vh, 256px);
+  padding-block: 5px 14px;
+}
+.botform-instructions > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  color: var(--ink);
+  font-size: calc(14px * var(--text-scale));
+  font-weight: 600;
+}
+.botform-instructions button {
+  width: 36px;
+  height: 36px;
+  margin-right: -8px;
+  border-radius: 50%;
+  color: var(--muted);
+}
+.botform-instructions textarea, .botform-expanded textarea {
+  flex: 1;
+  min-height: 0;
+  resize: none;
+  line-height: 1.5;
+}
+.botform-expanded textarea {
+  width: 100%;
+  height: min(60vh, 540px);
+}
+.firstbot-form .botform-body {
+  padding: 22px 4px 4px;
+}
+@container (max-width: 620px) {
+  .botform-body { grid-template-columns: minmax(0, 1fr); padding: 16px; gap: 16px; }
+  .botform-side { flex-direction: row; align-items: center; flex-wrap: wrap; padding: 0; border: 0; }
+  .botform-options { flex: 1 1 180px; }
+  .botform-face { gap: 4px; }
+  .botform-avatar .bot-avatar { width: 80px; height: 80px; }
 }
 .botform-name-chips {
   display: flex;
@@ -932,14 +1097,14 @@ dialog.bot-sheet .sectionhead {
   margin-top: -4px;
 }
 .botform-name-chip {
-  min-height: 28px;
-  padding: 4px 10px;
-  border: 1px solid var(--line);
+  min-height: 34px;
+  padding: 5px 12px;
+  border: 0;
   border-radius: 999px;
-  background: var(--surface);
+  background: var(--sunken);
   color: var(--ink-2);
-  font-size: calc(12.5px * var(--text-scale));
-  font-weight: 500;
+  font-size: calc(13px * var(--text-scale));
+  font-weight: 600;
 }
 .botform-name-chip:hover {
   filter: none;
@@ -969,45 +1134,24 @@ dialog.bot-sheet .sectionhead {
   min-height: 34px;
 }
 
-/* Create a bot start options */
-.template-picker {
-  display: flex;
-  gap: 6px;
-  position: relative;
+.new-bot-sheet .botform-foot {
+  position: static;
+  margin: 0;
+  padding: 14px 24px;
+  background: transparent;
 }
-.template-trigger {
-  border: 0;
-  background: color-mix(in srgb, var(--ink) 7%, transparent);
-  border-radius: var(--radius-sm);
-  padding: 5px 11px;
-  min-height: 32px;
-  font-size: calc(13px * var(--text-scale));
+.new-bot .botform-foot button {
+  height: 44px;
+  padding-inline: 20px;
+  border-radius: 24px;
+  font-size: calc(15px * var(--text-scale));
   font-weight: 600;
-  gap: 7px;
 }
-.template-trigger:hover {
-  filter: none;
-  background: color-mix(in srgb, var(--ink) 11%, transparent);
-}
-.template-trigger[aria-expanded="true"] {
-  background: var(--active);
-}
-.template-pop {
-  position: absolute;
-  z-index: 10;
-  top: calc(100% + 6px);
-  left: 0;
-  width: 420px;
-  max-width: calc(100vw - 80px);
-  max-height: min(440px, 62vh);
-  overflow-y: auto;
-  padding: 6px;
-  background: var(--raised);
-  border-radius: var(--radius);
-  box-shadow: var(--shadow);
-}
+
+/* New bot start options */
 .template-section {
   display: grid;
+  min-width: 0;
 }
 .template-section + .template-section {
   border-top: 1px solid var(--line);
@@ -1045,8 +1189,9 @@ dialog.bot-sheet .sectionhead {
   margin: 0 7px;
   color: var(--muted);
 }
-.template-item span {
+.template-item > span {
   min-width: 0;
+  overflow-wrap: anywhere;
 }
 .template-item strong {
   font-size: calc(13px * var(--text-scale));
@@ -1055,9 +1200,7 @@ dialog.bot-sheet .sectionhead {
 .template-item small {
   display: block;
   font-size: calc(12px * var(--text-scale));
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  color: var(--muted);
 }
 .template-item[aria-pressed="true"] {
   background: var(--active);

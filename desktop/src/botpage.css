@@ -560,41 +560,6 @@
   font-size: calc(13px * var(--text-scale));
 }
 
-/* ------------------------------------------------------------- Create a bot */
-/* The sheet's fields sit in two soft cards: the Botkin with its name and role, then what it is for.
-   (Layout is from settings.css; these only add the cards, so the sheet matches the bot page.) */
-form.botform {
-  gap: 16px;
-}
-form.botform .botform-card {
-  display: grid;
-  gap: 14px;
-  padding: 16px 18px;
-  background: var(--sunken);
-  box-shadow: none;
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
-}
-form.botform .botform-top.botform-card {
-  grid-template-columns: auto minmax(0, 1fr);
-  gap: 20px;
-  align-items: center;
-}
-form.botform .botform-card label {
-  color: var(--ink-2);
-}
-form.botform .botform-card textarea {
-  background: var(--surface);
-  border-color: transparent;
-  border-radius: 10px;
-}
-form.botform .botform-card textarea:focus {
-  border-color: var(--line-strong);
-}
-form.botform .botform-face small {
-  color: var(--muted);
-}
-
 /* Self-improvement's detail list (BotLearning.tsx). */
 .learning-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; max-height: 60vh; overflow: auto; }
 .learning-list li { display: grid; gap: 4px; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
