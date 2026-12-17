@@ -11,13 +11,13 @@ import { isSilent } from "../../../link-host/silent-reply.mjs";
 import { inboxDay, inboxTaskResult } from "../../../../desktop/src/shared/inboxUpdates";
 import { decisionItems, isOptionalCard } from "../../../../desktop/src/shared/inboxDecisions";
 import { type AccessFor, chatBotId, decisionFingerprint, waitingChatIds } from "./briefActivity";
-import { carouselOrder } from "./homeBot";
+import { canUseChat, carouselOrder } from "./homeBot";
 
 export function inboxChatChoices(bots: Bot[], access: AccessFor) {
   const counts = new Map<string | undefined, number>();
   const one = bots.filter(bot => {
     const viewer = access(bot.id);
-    if (bot.hidden || !viewer?.live || !viewer.view || !viewer.chat || !viewer.createChat || !viewer.viewChats) return false;
+    if (bot.hidden || !viewer?.live || !canUseChat(viewer)) return false;
     counts.set(bot.hostId, (counts.get(bot.hostId) ?? 0) + 1);
     return true;
   });

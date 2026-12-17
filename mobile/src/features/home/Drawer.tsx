@@ -40,7 +40,7 @@ import {
 import { isRoutineChat } from "../../../link-host/routine-chat.mjs";
 import { runComputerChoice } from "./computers";
 import { computerLine, drawerThreads } from "./drawerModel";
-import { useWaitingCount } from "./useWorkAccess";
+import { useWaitingCount, useWorkAccess } from "./useWorkAccess";
 import { homeBots, pickHomeBot } from "./homeBot";
 
 /** The drawer's width: most of a phone, never so wide the chat behind can't be tapped to close it. */
@@ -57,13 +57,15 @@ export default function Drawer() {
   const panelWidth = drawerWidth(width);
   const bots = useBots();
   const chats = useChats();
-  const canChat = useCan("agents", "chat");
+  const canChatHere = useCan("agents", "chat");
+  const unified = useApp((state) => state.unified);
+  const access = useWorkAccess();
   const saved = useHomeId(usePrefs(fixedStart), usePrefs(prefs => prefs.homeBot));
-  const bot = pickHomeBot(homeBots(bots), saved);
+  const bot = pickHomeBot(homeBots(bots, unified ? access : undefined), saved);
+  const canChat = unified ? bot && access(bot.id)?.live : canChatHere;
   const waiting = useWaitingCount(usePrefs(state => state.inboxDismissed));
   const threads = useMemo(() => drawerThreads(chats.map((chat) => ({ id: chat.id, title: chat.title, botId: chat.botId, time: chat.time, pinned: chat.pinned, archived: chat.archived, routine: isRoutineChat(chat) }))), [chats]);
   const unread = useMemo(() => new Set(chats.filter(isUnreadChat).map((chat) => chat.id)), [chats]);
-  const unified = useApp((state) => state.unified);
   const hosts = useApp((state) => state.unifiedHosts);
   const name = useApp((state) => state.pairing?.name);
   const link = useApp((state) => state.link);

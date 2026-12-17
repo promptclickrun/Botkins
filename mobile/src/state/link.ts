@@ -889,6 +889,7 @@ function startupChatId(state: ReturnType<typeof useApp.getState>) {
   const prefs = usePrefs.getState();
   const target = fixedStart(prefs);
   const id = target ? startBotId(state, target) : prefs.homeBot;
+  if (target && !id) return undefined;
   return homeChatIdOf(state.parts, id, target && id ? target.person : undefined);
 }
 

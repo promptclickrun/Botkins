@@ -18,6 +18,7 @@ import { useBots, useCan, useCapability, useChats, useOnline, usePart, useSettin
 import { isRoutineChat } from "../../../link-host/routine-chat.mjs";
 import { api, attempt } from "@/state/link";
 import { usePrefs } from "@/state/prefs";
+import { useCanStartThread } from "@/features/home/useWorkAccess";
 import { type AppState, useApp } from "@/state/store";
 import { isTablet } from "@/ui/shape";
 import { BackdropLayer, Chip, CompactHeader, EmptyState, foldGap, Glass, IconButton, LinkBanner, listWidth, Loading, Mascot, radius, space, Tap, tint, useBackLayer, useEdgePaneRegistration, useFrozenWhenHidden, useOnShow, useShape, useTabReady, useTheme } from "@/ui";
@@ -221,7 +222,7 @@ const ChatListSidebar = memo(function ChatListSidebar({
   const [filter, setFilter] = useState<ChatFilter | null>(null);
   const chipOrder = usePrefs((prefs) => prefs.chatChipOrder);
   const canChat = useCan("agents", "chat");
-  const canStart = useCan("chats", "create");
+  const canStart = useCanStartThread(useCan("chats", "create"));
   const canView = useCan("agents", "view");
   const online = useOnline();
   const unified = useApp((state) => state.unified);

@@ -628,10 +628,11 @@ export default function BotHome({ page }: { /** Opened as a page from the list o
   const canArrange = useCanArrange();
   // One computer: its primary, then its pinned bots, then the rest, as it keeps them. Unified view
   // sorts the whole row by synced/saved order, first place included: any bot of any computer can stand anywhere in it.
-  const shown = useMemo(
-    () => (unified ? (effectiveOrder?.length ? applyCanonicalCarouselOrder(homeBots(bots), effectiveOrder, botRefs, false) : carouselOrder(homeBots(bots), savedOrder, false)) : homeBots(held.shown)),
-    [unified, bots, effectiveOrder, savedOrder, held.shown, host],
-  );
+  const shown = useMemo(() => {
+    if (!unified) return homeBots(held.shown);
+    const eligible = homeBots(bots, access);
+    return effectiveOrder?.length ? applyCanonicalCarouselOrder(eligible, effectiveOrder, botRefs, false) : carouselOrder(eligible, savedOrder, false);
+  }, [unified, bots, access, effectiveOrder, savedOrder, held.shown, host]);
   const unread = useMemo(() => unreadBotIds(chats), [chats]);
   // Unified view: the saved bot's computer may sync after a faster one. Wait a moment for it rather
   // than open the first bot's chat and jump (waitingForHomeBot).
@@ -639,9 +640,9 @@ export default function BotHome({ page }: { /** Opened as a page from the list o
   const bot = waitHome ? undefined : pickHomeBot(shown, saved);
   const botId = bot?.id;
   const viewer = botId && unified ? access(botId) : undefined;
-  const canChat = unified ? viewer?.chat && viewer.view && viewer.viewChats && viewer.createChat : canCreate;
+  const canChat = unified ? !!viewer : canCreate;
   const want = botId && canChat ? homeChat(chats, botId, viewer?.main ?? main, viewer?.personId ?? person) : undefined;
-  const canMake = online && (!unified || viewer?.live);
+  const canMake = unified ? viewer?.live : online && canCreate;
   const chatId = want && "id" in want ? want.id : undefined;
   const make = want && "make" in want ? want.make : undefined;
 

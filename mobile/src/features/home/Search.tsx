@@ -11,6 +11,7 @@ import { openPlace } from "@/features/all/open";
 import { openChat } from "@/features/chat/navigate";
 import { openBotChat, openInboxChat } from "@/features/chat/open";
 import { useWorkAccess } from "./useWorkAccess";
+import { canUseChat } from "./homeBot";
 import { usePlaces } from "@/features/all/usePlaces";
 import { useBots, useCan, useChats, usePart } from "@/state/hooks";
 import { api, attempt, startBotThread } from "@/state/link";
@@ -64,7 +65,7 @@ export default function Search() {
   }), [bots, chats, projects, places, access, models, tools, skills, demo]);
   const startable = useMemo(() => source.bots.filter(bot => {
     const viewer = access(bot.id);
-    return viewer?.live && viewer.chat && viewer.createChat;
+    return viewer?.live && canUseChat(viewer);
   }), [source.bots, access]);
   const canChat = startable.length > 0;
   const quick = useMemo(() => quickThread(query, startable), [query, startable]);
@@ -91,13 +92,13 @@ export default function Search() {
     openThread(id);
   };
   const pick = (item: PaletteItem) => {
-    if (item.kind === "bot" && canChat && access(item.target)?.chat && query.trimStart().startsWith("@")) return change("@" + (bots.find((b) => b.id === item.target)?.name.replace(/\s+/g, "") ?? "") + " ");
+    if (item.kind === "bot" && query.trimStart().startsWith("@") && startable.some(bot => bot.id === item.target)) return change("@" + (bots.find((b) => b.id === item.target)?.name.replace(/\s+/g, "") ?? "") + " ");
     router.back();
     if (item.kind === "thread" || item.kind === "routine" || item.kind === "message") {
       openThread(item.target, inbox === "1" && item.messageIndex !== undefined ? { at: String(item.messageIndex) } : undefined);
     } else if (item.kind === "bot") {
       const viewer = access(item.target);
-      if (!viewer?.chat) router.push({ pathname: "/bot/[id]", params: { id: item.target } });
+      if (!viewer?.chat || (carousel && inbox !== "1" && !canUseChat(viewer))) router.push({ pathname: "/bot/[id]", params: { id: item.target } });
       else if (carousel && inbox !== "1") {
         browseHome(item.target, fixedStart(usePrefs.getState()), setPrefs);
         router.navigate("/" as Href);

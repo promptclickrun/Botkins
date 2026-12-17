@@ -5,6 +5,29 @@ import { mount, phoneModule } from "./render-phone";
 import { useApp } from "../src/state/store";
 import { browseHome, startBotId } from "../src/state/homeTarget";
 import { homeChatIdOf } from "../src/state/bootCacheLogic";
+import { buildUnifiedHostsStatus } from "../src/state/unified";
+import { HOME_BOT_WAIT_MS, waitingForHomeBot } from "../src/features/home/homeBot";
+
+test("a connecting member cannot inherit an owner target and waits only for the chosen computer", () => {
+  const pairing = { serverId: "desk", member: true } as const;
+  const state = { ...useApp.getState(), pairing, parts: {} } as ReturnType<typeof useApp.getState>;
+  const owner = { host: "desk", person: "owner", bot: "a" };
+  assert.equal(startBotId(state, owner), null);
+  const hosts = buildUnifiedHostsStatus([state.pairing!], "desk", [], new Map([["desk", {
+    pairing: state.pairing!, synced: false, parts: {}, link: "connecting" as const,
+  }]]));
+  const unified = { ...state, unified: true, unifiedHosts: hosts };
+  assert.equal(startBotId(unified, owner), null);
+  const target = { ...owner, person: "me" };
+  const facts = { saved: startBotId(unified, target), shown: [{ id: "b" }], unified: true, unifiedHosts: hosts, targetHost: target.host, elapsedMs: 0 };
+  assert.equal(waitingForHomeBot(facts), true);
+  assert.equal(waitingForHomeBot({ ...facts, elapsedMs: HOME_BOT_WAIT_MS }), false);
+  assert.equal(waitingForHomeBot({ ...facts, targetHost: "other" }), false);
+  assert.equal(waitingForHomeBot({ ...facts, unifiedHosts: hosts.map(h => ({ ...h, included: false })) }), false);
+  const ready = { ...unified, unifiedHosts: hosts.map(h => ({ ...h, memberId: "me" })) };
+  assert.equal(startBotId(ready, target), "a");
+  assert.equal(startBotId(ready, owner), null);
+});
 
 function preferences(saved: string | null, locked = false) {
   const prefs = phoneModule("../src/state/prefs", {

@@ -28,20 +28,21 @@ test("@bot prompt starts a thread, only for a person who may chat", () => {
 
 for (const inbox of [undefined, "1"]) test(`Search opens the selected chat from ${inbox ? "Inbox" : "other screens"}`, async t => {
   const opened = [];
+  let mainChat = inbox ? "carousel" : "brief";
   const Search = phoneModule("../src/features/home/Search", {
-    "expo-router": { useLocalSearchParams: () => ({ inbox }), router: { back: () => opened.push("back") } },
+    "expo-router": { useLocalSearchParams: () => ({ inbox }), router: { back: () => opened.push("back"), push: route => opened.push(route) } },
     "lucide-react-native": new Proxy({}, { get: (_, key) => key }),
     "react-native": { TextInput: "Input", View: "View", ScrollView: "ScrollView" },
     "@/features/all/placeIcons": { PLACE_ICONS: {} }, "@/features/all/open": {}, "@/features/chat/navigate": { openChat: id => opened.push(id) },
     "@/features/chat/open": { openBotChat: (id, _tap, _viewer, open) => open(id), openInboxChat: id => opened.push(`inbox:${id}`) },
-    "./useWorkAccess": { useWorkAccess: () => () => ({ view: true, chat: true, createChat: true, viewChats: true, projects: true, live: true }) },
+    "./useWorkAccess": { useWorkAccess: () => id => ({ view: true, chat: true, createChat: id !== "a", viewChats: true, projects: true, live: true }) },
     "@/features/all/usePlaces": { usePlaces: () => ["chats", "projects", "work"] },
     "@/state/hooks": { useBots: () => source.bots, useChats: () => source.chats, usePart: () => source.projects, useMember: () => false, useCan: () => true },
     "@/state/link": {
       attempt: promise => promise, startBotThread: async bot => `thread:${bot}`,
       api: { send: (id, prompt) => opened.push([id, prompt]) },
     },
-    "@/state/prefs": { usePrefs: pick => pick({ mainChat: inbox ? "carousel" : "brief" }) },
+    "@/state/prefs": { usePrefs: pick => pick({ mainChat }), setPrefs: patch => opened.push(patch) },
     "@/ui": new Proxy({ useTheme: () => ({ colors: {}, control: { field: 44 }, type: {} }), radius: {}, space: {} },
       { get: (kit, key) => key in kit ? kit[key] : key }),
   }).default;
@@ -67,5 +68,11 @@ for (const inbox of [undefined, "1"]) test(`Search opens the selected chat from 
   assert.deepEqual(labels(), ["Recent threads", "Go to"]);
   await type("glory");
   list.findByType("Row").props.onPress();
-  assert.deepEqual(opened, ["back", inbox ? "inbox:g" : "g"]);
+  assert.deepEqual(opened.splice(0), ["back", inbox ? "inbox:g" : "g"]);
+  if (!inbox) {
+    mainChat = "carousel";
+    await type("alfie");
+    list.findByType("Row").props.onPress();
+    assert.deepEqual(opened, ["back", { pathname: "/bot/[id]", params: { id: "a" } }], "a view-only bot cannot replace Last used");
+  }
 });

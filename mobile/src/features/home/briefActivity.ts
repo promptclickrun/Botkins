@@ -21,7 +21,7 @@ export function workAccess(parts: Partial<Pick<Parts, "meta" | "team">>, live: b
     main: !!parts.meta?.capabilities?.includes("main-chat-v1"),
     view: can(parts, "agents", "view"),
     viewChats: can(parts, "chats", "view"),
-    createChat: can(parts, "chats", "create"),
+    createChat: resolved && can(parts, "chats", "create"),
     projects: can(parts, "projects", "view"),
   };
 }

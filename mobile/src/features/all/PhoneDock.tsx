@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { BackHandler, Pressable, ScrollView, StyleSheet, useWindowDimensions, View } from "react-native";
 import { useKeyboardState } from "react-native-keyboard-controller";
 import Animated, { LinearTransition } from "react-native-reanimated";
+import { useCanStartThread } from "@/features/home/useWorkAccess";
 import { useCan } from "@/state/hooks";
 import { usePrefs } from "@/state/prefs";
 import { useApp } from "@/state/store";
@@ -61,7 +62,7 @@ export function PhoneDock({ state, descriptors, emitter, navigateToTab, insets }
   const { colors } = theme;
   const badge = badgeColors(theme);
   const { width, height } = useWindowDimensions();
-  const canStart = useCan("chats", "create");
+  const canStart = useCanStartThread(useCan("chats", "create"));
   const keyboard = useKeyboardState(value => value.isVisible);
   const focused = useIsFocused();
   const motion = useMotion();

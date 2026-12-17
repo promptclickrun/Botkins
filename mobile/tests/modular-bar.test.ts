@@ -193,6 +193,9 @@ test("More expands in place, follows saved choices and grants, and keeps the edi
     "expo-router": { router, useIsFocused: () => true },
     "react-native": { ...native, Pressable: "Pressable", StyleSheet: { absoluteFill: {} }, BackHandler: { addEventListener: () => ({ remove() {} }) } },
     "react-native-keyboard-controller": { useKeyboardState: () => false },
+    "@/features/home/useWorkAccess": phoneModule("../src/features/home/useWorkAccess", {
+      "@/state/link": { pooledEntries: () => [{ pairing: { serverId: "other" }, synced: true, link: "online", parts: { meta: { serverId: "other" } } }] },
+    }),
     "react-native-reanimated": animated,
     "@/ui": { ...ui, useMotion: () => false }, "@/state/hooks": hooks, "@/state/prefs": prefs,
     "./usePlaces": places, "./open": { openPlace: (id: string) => visited.push(id) },
@@ -225,6 +228,11 @@ test("More expands in place, follows saved choices and grants, and keeps the edi
   await act(async () => useApp.setState({ parts: member as never }));
   await tap("More");
   assert.ok(!labels().some(name => ["Wiki", "Tasks", "New thread"].includes(name)));
+  await act(async () => useApp.setState({ unified: true, unifiedHosts: [{ id: "other", included: true, state: "online" }], parts: { ...member, bots: [{ id: "rh~other~permitted" }] } } as never));
+  assert.ok(labels().includes("New thread"), "a different computer can start a chat");
+  await act(async () => useApp.setState({ parts: { bots: [{ id: "restricted" }] } as never }));
+  assert.ok(!labels().includes("New thread"), "the settings computer cannot grant chat to another computer");
+  await act(async () => useApp.setState({ unified: false, unifiedHosts: [] }));
   assert.equal(usePrefs.getState(), before);
 });
 
@@ -388,6 +396,7 @@ test("the first tab is the row of bots or the list of bots, as the person chose,
   let bots = [{ id: "a", name: "Pip" }];
   let canChat = true;
   const Main = phoneModule("../src/features/home/Main", {
+    "./useWorkAccess": workAccess,
     "./InboxPage": { __esModule: true, default: "TeamBrief" },
     "@/features/all/open": { openOtherMain: (now: string) => other.push(now) },
     "@/state/hooks": { useBots: () => bots, useCan: () => canChat },
@@ -432,7 +441,7 @@ test("the first tab shows the bot's chat under the row of bots, and Home while t
   // The small pill draws an icon itself: each icon stands in as its own name.
   const icons = new Proxy({}, { get: (_, name) => (typeof name === "string" && /^[A-Z]/.test(name) ? name : undefined) });
   const BotHome = phoneModule("../src/features/home/BotHome", {
-    "./useWorkAccess": { useWorkAccess: () => () => ({ chat: true, view: true, viewChats: true, createChat: true, main: true, live: true }) },
+    "./useWorkAccess": { useWorkAccess: () => (id: string) => ({ chat: true, view: true, viewChats: true, createChat: id !== "restricted", main: true, live: true }) },
     "@/features/voice/VoiceAvatarTransition": { VoiceAvatarAnchor: "VoiceAvatarAnchor" },
     "lucide-react-native": icons, "react-native": native, "react-native-safe-area-context": safeArea,
     "react-native-reanimated": { ...animated, scrollTo: nativeScroll, useAnimatedScrollHandler: (handler: unknown) => handler },
@@ -615,8 +624,10 @@ test("the first tab shows the bot's chat under the row of bots, and Home while t
   assert.deepEqual(faces().map((face) => face.props.accessibilityLabel), ["Pip", "Dot", "Patch"], "a fresh chat bar restores the saved order");
   // Unified view: the whole row is the phone's own order. The first face moves too, and a move
   // asks no computer for anything.
-  await act(async () => useApp.setState({ unified: true } as never));
+  const previous = useApp.getState().parts;
+  await act(async () => useApp.setState({ unified: true, parts: { ...previous, bots: [{ id: "restricted", name: "Read only" }, ...previous.bots!] } } as never));
   row = await bar();
+  assert.ok(!faces().some(face => face.props.accessibilityLabel === "Read only"));
   assert.equal(row.findAllByType("Detector").length, 3, "every face can be carried, the first too");
   await act(async () => faces()[2].props.onAccessibilityAction({ nativeEvent: { actionName: "left" } }));
   await act(async () => faces()[1].props.onAccessibilityAction({ nativeEvent: { actionName: "left" } }));
