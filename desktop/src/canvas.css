@@ -1648,32 +1648,75 @@ article:focus-within .msg-actions {
   background: var(--hover);
   filter: none;
 }
+/* Leave a scrollable strip between the popup controls even if the draft and
+   attachments would fill the entire thread. Only constrain an open popup's draft. */
+.chat-main:has(> .messages-wrap > .context-details) {
+  anchor-scope: --context-area;
+}
+.messages-wrap:has(> .context-details) {
+  anchor-name: --context-area;
+}
+.messages-wrap:has(> .context-details) ~ .composewrap {
+  max-height: calc(anchor-size(--context-area height, 100%) - 216px);
+  overflow-y: auto;
+}
+@media (max-height: 680px) {
+  .messages-wrap:has(> .context-details) ~ .composewrap .composer-editor > :is(textarea, .composer-highlights) {
+    max-height: calc(4lh + 8px);
+  }
+}
 .context-details {
   position: absolute;
-  top: calc(100% + 8px);
-  right: 0;
-  z-index: 30;
-  width: 320px;
-  max-width: calc(100vw - 32px);
-  padding: 14px 16px;
+  top: 8px;
+  right: 12px;
+  z-index: 7;
+  width: min(720px, 100% - 24px);
+  max-height: calc(100% - var(--compose-room, 0px) - 20px);
+  padding: 12px 16px;
   display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  container-type: inline-size;
+  overflow-wrap: anywhere;
   gap: 10px;
   background: var(--surface);
   border: 1px solid var(--line);
   border-radius: var(--radius);
   box-shadow: var(--shadow);
   text-align: left;
-  /* The header doesn't wrap; the popup's text does. */
-  white-space: normal;
   grid-template-columns: minmax(0, 1fr);
   color: var(--ink);
   font-weight: 400;
 }
-.context-details > * {
-  min-width: 0;
+.cd-body, .cd-column {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: 10px;
 }
-.context-details:focus {
-  outline: none;
+.cd-body {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 3px;
+}
+.cd-columns {
+  display: grid;
+  gap: 16px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
+}
+.cd-column:empty { display: none; }
+.cd-breakdown summary {
+  cursor: pointer;
+  font-size: calc(13px * var(--text-scale));
+  color: var(--muted);
+}
+.cd-breakdown .cd-stack { margin-block: 8px; }
+@container (width < 480px) {
+  .context-details .cd-actions small { display: none; }
+  .context-details .cd-hero, .context-details .cd-budget-label { flex-wrap: wrap; }
+}
+.cd-body:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
 }
 .cd-head {
   display: flex;
@@ -1843,6 +1886,7 @@ article:focus-within .msg-actions {
 .cd-ttft {
   display: grid;
   gap: 8px;
+  margin-top: 0;
 }
 .cd-ttft-card {
   display: grid;
@@ -1929,7 +1973,8 @@ article:focus-within .msg-actions {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding-top: 6px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
 }
 .cd-actions small {
   color: var(--muted);
@@ -1978,13 +2023,6 @@ article:focus-within .msg-actions {
 }
 
 /* ---- Context panel B: cost at API prices (ContextDetails.tsx CostSection, src/shared/costMeter.ts) ---- */
-/* The panel keeps its full height under the header and scrolls inside the window. */
-.context-details {
-  width: 340px;
-  max-height: calc(100vh - 96px);
-  overflow-y: auto;
-  overscroll-behavior: contain;
-}
 .cd-cost {
   display: grid;
   gap: 8px;

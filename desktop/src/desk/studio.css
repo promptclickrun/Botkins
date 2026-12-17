@@ -93,8 +93,7 @@
 :root .conversation .side-pane.device-full.drawer { width: 100%; border-radius: 0; }
 :root .conversation.with-side:not(.with-drawer) .chathead { padding: 8px 13px; gap: 6px; }
 :root .conversation.with-side:not(.with-drawer) .chathead-tools { gap: 3px; }
-.conversation.with-side:not(.with-drawer) .messages { padding-inline: clamp(14px,1.55vw,28px); }
-:root .conversation.with-side:not(.with-drawer) .composewrap { padding-inline: 12px; }
+.conversation.with-side:not(.with-drawer) :is(.messages, .composewrap) { padding-inline: max(12px, 3%); }
 .conversation.with-side:not(.with-drawer) .chat-column { min-width: 0; }
 .conversation.with-side:not(.with-drawer) .composer-model-pick .composer-model-name { max-width: 9ch; }
 .conversation.with-side:not(.with-drawer) .composer-bar { flex-wrap: wrap; }

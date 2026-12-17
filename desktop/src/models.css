@@ -273,7 +273,7 @@
 .model-picker .mp-find input::placeholder {
   color: var(--faint);
 }
-/* The provider rail: a 44px column of square buttons, the picked one marked by a bar at its edge. */
+/* The provider rail keeps its icon-only footprint in narrow pickers. */
 .mp-rail {
   display: flex;
   flex: none;
@@ -330,6 +330,19 @@
 }
 .mp-rail-button:active {
   scale: 0.97;
+}
+.mp-rail-label { display: none; }
+@container (min-width: 640px) {
+  .mp-rail { width: 22%; }
+  .mp-rail-button {
+    aspect-ratio: auto;
+    min-height: 40px;
+    justify-content: flex-start;
+    padding: 7px 10px;
+    text-align: left;
+    font-size: calc(13px * var(--text-scale));
+  }
+  .mp-rail-label { display: block; overflow-wrap: anywhere; }
 }
 .mp-group-head {
   position: sticky;
@@ -839,26 +852,26 @@ p.mp-providers {
 }
 
 /* Short windows can scroll the dialog as well as the catalog. */
-dialog.model-dialog[open] {
-  width: min(480px, calc(100vw - 20px));
-  max-height: min(740px, calc(100dvh - 20px));
+dialog:is(.model-dialog, .set-model-dialog)[open] {
+  width: min(clamp(640px, 82vw, 980px), 100vw - 24px);
+  max-height: min(clamp(640px, 84dvh, 840px), 100dvh - 24px);
   display: flex;
   flex-direction: column;
   overflow: auto;
   overscroll-behavior: contain;
 }
-dialog.model-dialog > .model-picker {
+dialog:is(.model-dialog, .set-model-dialog) > .model-picker {
   flex: 1;
   min-height: 0;
   display: flex;
   flex-direction: column;
   margin: 0;
 }
-dialog.model-dialog .mp-panel {
+dialog:is(.model-dialog, .set-model-dialog) .mp-panel {
   flex: 1 1 auto;
   min-height: 150px;
 }
-dialog.model-dialog .mp-list {
+dialog:is(.model-dialog, .set-model-dialog) .mp-list {
   flex: 1 1 auto;
   min-height: 110px;
   max-height: none;
@@ -877,10 +890,10 @@ dialog.model-dialog .mp-list {
   .model-picker .mp-option { padding-inline: 5px; }
 }
 @media (max-width: 420px) {
-  dialog.model-dialog[open] { padding: 12px; }
-  dialog.model-dialog[open] > .model-picker { gap: 8px; }
-  dialog.model-dialog[open] .mp-panel { min-height: 160px; }
-  dialog.model-dialog[open] .mp-list { min-height: 0; }
+  dialog:is(.model-dialog, .set-model-dialog)[open] { padding: 12px; }
+  dialog:is(.model-dialog, .set-model-dialog)[open] > .model-picker { gap: 8px; }
+  dialog:is(.model-dialog, .set-model-dialog)[open] .mp-panel { min-height: 160px; }
+  dialog:is(.model-dialog, .set-model-dialog)[open] .mp-list { min-height: 0; }
 }
 
 /* ------------------------------------------------------------ the side menu's Models line */

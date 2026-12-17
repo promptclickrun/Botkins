@@ -262,6 +262,12 @@ Keep chat on the left and the work on the right. Show project and item in the wi
 | Hide Studio | Keep every tab. If the person closes Studio, suppress automatic reopening for the rest of that turn. A bot can ask to hide Studio without removing its work. |
 | Close a tab | Confirm removal across devices when the person closes a shared tab. A bot can remove its own item by ID. Dismiss Studio when the last displayed item goes away, preserving a local view such as Plan or Files if it is in use. |
 
+#### Thread layout
+
+- Size the transcript and composer to the chat pane. Keep paragraphs near 78 characters wide and let tables and code use the available width.
+- Open context details below the header. Put usage beside cost and model details when they fit. Scroll the details between the close and context actions, allowing for the current draft and rail height.
+- Size model dialogs to the window in chat and Settings. Show provider names beside their icons when the picker has room.
+
 #### Resizing Studio
 
 At 1080px and wider, start Studio near 65% of available space while leaving about 404px for chat where possible. Below 1080px use an adjustable right drawer. The [divider](desktop/src/desk/StudioDivider.tsx) has a 12px hit area and a small grip that brightens on hover, focus and drag.

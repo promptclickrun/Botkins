@@ -1,5 +1,5 @@
 /* An open chat, simplified to match the phone (and the Chat mockup): a short header with one line
-   of status and four quiet tools, a 720px reading column, a message box that is a rounded card with
+   of status and four quiet tools, a fluid transcript, a message box that is a rounded card with
    the field above one row of buttons, and Details in the side pane as grouped cards (ui.css).
    Loaded after canvas.css, groups.css and models.css, so it wins where they disagree. Tokens only. */
 
@@ -132,19 +132,21 @@
 .context-details .cd-buttons {
   display: flex;
   gap: 6px;
-  flex: none;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  margin-left: auto;
 }
 
 /* ---- Reading column ----------------------------------------------------------------------- */
-.conversation .chat-column,
-.conversation .composewrap > * {
-  max-width: 720px;
+/* Limit prose, not the space available to code, tables and the composer. */
+.chat-column article.assistant .md > :is(p, blockquote, ul, ol):not(:has(pre, .md-table)) {
+  max-width: 78ch;
 }
 .conversation article.user {
   padding: 10px 15px;
   border-radius: 20px 20px 6px 20px;
   /* Narrower than the column, so your messages and another person's read as two sides. */
-  max-width: min(80%, 560px);
+  max-width: min(80%, 78ch);
   font-size: calc(15px * var(--text-scale));
   line-height: 22px;
 }
@@ -639,16 +641,6 @@
 }
 .pane-opened .pane-table {
   border-top: 1px solid var(--line);
-}
-/* The popover's note takes its own line over the buttons. */
-.context-details .cd-actions {
-  flex-wrap: wrap;
-}
-.context-details .cd-actions small {
-  flex: 1 1 100%;
-}
-.context-details .cd-buttons {
-  margin-left: auto;
 }
 
 /* ---- Agent message bubbles mode (Appearance -> Agent messages -> Bubbles) ------------------- */

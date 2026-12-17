@@ -173,10 +173,8 @@
   & .set-thinking-title span { color: var(--accent-text); }
   & :is(.set-thinking, .ts-preview) .ts-track { height: clamp(80px, 19cqw, 122px); }
   & .set-thinking small { display: block; margin: 10px 0 3px; color: var(--muted); font-size: var(--set-size); }
-  & .set-model-dialog { width: min(560px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); padding: 18px; overflow: auto; }
+  & .set-model-dialog { padding: 18px; gap: 12px; }
   & .set-model-dialog h3 { margin: 0; font-size: calc(18px * var(--text-scale)); }
-  & .set-model-dialog .model-picker { grid-template-columns: minmax(0, 1fr); }
-  & .set-model-dialog .mp-list { max-height: min(38vh, 340px); }
   & .set-control select { min-width: min(150px, 100%); max-width: min(260px, 100%); }
   & .set-page > .set-foot { margin: -12px 4px 0; }
   & .set-day { height: 32px; position: relative; border-radius: 10px; overflow: hidden; background: var(--sunken); }
