@@ -17,7 +17,7 @@ import { proactiveChats, proactivePatch, proactiveStart } from "./link/proactive
 
 import { decisionContext, fact, personalEvidence, withRecall } from "./proactive-context.mjs";
 import { FeedDiscovery } from "./feed-discovery.mjs";
-import { digest, evaluateSuggestions, learningView, proposalRefs, rateSuggestion, rememberSuggestion, reviewFrom, signalPointer } from "./proactive-learning.mjs";
+import { digest, evaluateSuggestions, learningView, proposalRefs, rateSuggestion, rememberSuggestion, reviewFrom, sameSuggestion, signalPointer } from "./proactive-learning.mjs";
 import { rememberRead } from "./proactive-verifier.mjs";
 import { prepareBackgroundTools } from "./background-sync.mjs";
 import { appendTrace, extractFetchedUrl, tracePreview } from "./proactive-traces.mjs";
@@ -1158,8 +1158,8 @@ export class Proactive {
   // Two bots can finish verifying the same record in the same tick. Check again at delivery.
   duplicateAtDelivery(check) {
     const { choice, person, trace } = check;
-    if (!choice || (!this.received(person, check.receiptKeys ?? []) && !this.recentSuggestions(person, Date.now()).some((row) =>
-      row.key === choice.key || (!choice.key.startsWith("fact-") && row.wording === choice.wording)))) return false;
+    if (!choice || (!this.received(person, check.receiptKeys ?? []) &&
+        !this.recentSuggestions(person, Date.now()).some(row => sameSuggestion(row, choice)))) return false;
     const selected = trace.candidates.find((c) => c.status === "selected");
     Object.assign(selected, { status: "deduped", filter: "dedupe" });
     const filter = trace.filters.find((f) => f.name === "dedupe");

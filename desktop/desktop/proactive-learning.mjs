@@ -95,8 +95,27 @@ export function proposalsFrom(reply) {
       if (notify === false) return { candidates: list.map(c => ({ ...(typeof c === "string" ? { text: c } : c), notify: false })), revisit, notify };
       if ([packet, ...list].some(c => c?.notify !== undefined && typeof c.notify !== "boolean")) throw invalidPacket();
       if (list.some(c => typeof c === "string" && fragment.test(c) && c.trim() !== "[SILENT]")) throw invalidPacket();
-      if ((!list.length && !notify) || list.some(c => c?.notify === false || displayFields(c).title)) return { candidates: list, revisit };
-      if (displayFields(packet).title) return { candidates: [packet], revisit };
+      const malformed = [];
+      for (const candidate of list) {
+        if (candidate?.notify === false) continue;
+        const { title } = displayFields(candidate);
+        if (title === "[SILENT]") continue;
+        if (title) return { candidates: list, revisit };
+        malformed.push(candidate);
+      }
+      if (!malformed.length && (list.length || !notify)) return { candidates: list, revisit };
+      const { title, why, next } = displayFields(packet);
+      if (title === "[SILENT]") return { candidates: list, revisit };
+      if (title && ![title, why, next].some(text => fragment.test(text))) {
+        // Carry source restrictions through recovery, never the declined rows' text or actions.
+        const refs = new Set(proposalRefs(packet));
+        for (const row of malformed) {
+          for (const ref of proposalRefs(row)) refs.add(ref);
+          const hint = normalizeVerification(row)?.evidenceId;
+          if (hint) refs.add(hint);
+        }
+        return { candidates: [...list, { ...packet, refs: [...refs] }], revisit };
+      }
     } else if (!fragment.test(reply)) return { candidates: [{ text: reply }] };
   }
   throw invalidPacket();
@@ -165,6 +184,18 @@ export function normalizeVerification(proposal) {
   const evidenceId = raw?.evidenceId ?? proposal.primaryEvidenceId;
   if (raw == null && !pending && !evidenceId) return null;
   return { status: "unverified", ...(typeof evidenceId === "string" && { evidenceId: evidenceId.trim() }), ...(pending && { pending }) };
+}
+
+// A plain-text retry loses the fact key. Compare the visible words in that case,
+// but let two distinct keyed revisions use the same wording.
+export function sameSuggestion(row, choice, words) {
+  if (choice.key && row.key === choice.key) return true;
+  if (row.key?.startsWith("fact-")) {
+    if (choice.key?.startsWith("fact-")) return false;
+    // Older receipts stored only a keyed digest. Recreate it for a plain-text retry.
+    if (!row.plainWording && words) return row.wording === digest(JSON.stringify([row.key, words]));
+  }
+  return (row.plainWording ?? row.wording) === (choice.plainWording ?? choice.wording);
 }
 
 export async function evaluateSuggestions(proposals, evidence, learning, recent = [], options = {}) {
@@ -245,10 +276,12 @@ export async function evaluateSuggestions(proposals, evidence, learning, recent 
     // Delivery compares both fingerprints again after concurrent checks finish.
     const factId = factKey && "fact-" + digest(JSON.stringify([factKey, revision]));
     const words = normalized(title + " " + why + " " + next);
-    const wording = digest(factId ? JSON.stringify([factId, words]) : words);
+    const plainWording = digest(words);
     let localKey = factId;
-    if (!localKey && !sources.includes("live")) localKey = sources.includes("signal") ? digest(facts.map((e) => e.key).sort().join("\n")) : wording;
-    if (recent.some((row) => (localKey && row.key === localKey) || row.wording === wording)) {
+    if (!localKey && !sources.includes("live")) localKey = sources.includes("signal") ? digest(facts.map((e) => e.key).sort().join("\n")) : plainWording;
+    const example = factId ? { key: factId, wording: digest(JSON.stringify([factId, words])), plainWording }
+      : { key: localKey, wording: plainWording };
+    if (recent.some(row => sameSuggestion(row, example, words))) {
       dedupe(traceEntry);
       continue;
     }
@@ -267,7 +300,7 @@ export async function evaluateSuggestions(proposals, evidence, learning, recent 
     const input = { id: candidateId, method, steps, refs: validRefs, fields, ...identity, ...(pendingCheck && { pending: true }),
       evidenceId: validEvidenceId || undefined,
       recipe: recipe && { up: recipe.up, down: recipe.down }, feedback: Object.fromEntries(feedback) };
-    pending.set(candidateId, { input, identity, traceEntry, offer, alternative, deadlineAt, steps, features, localKey, wording });
+    pending.set(candidateId, { input, identity, traceEntry, offer, alternative, deadlineAt, steps, features, example });
   }
 
   const cited = [...pending.values()].map(entry => entry.input).filter(input => input.refs.length);
@@ -275,7 +308,7 @@ export async function evaluateSuggestions(proposals, evidence, learning, recent 
   const cancelled = options.signal?.aborted || (options.current && !options.current());
   // Iterate in the proposing agent's order, even when the audit omits or reorders rows.
   for (const [id, entry] of pending) {
-    const { input, identity, traceEntry, offer, alternative, deadlineAt, steps, features, localKey, wording } = entry;
+    const { input, identity, traceEntry, offer, alternative, deadlineAt, steps, features, example } = entry;
     const { id: candidateId, method, refs, fields: { title, why, next, rationale } } = input;
     const { sources } = traceEntry;
     const decision = !refs.length ? { auditDropped: true, detailCode: "uncited_claim" }
@@ -294,8 +327,7 @@ export async function evaluateSuggestions(proposals, evidence, learning, recent 
     if (evidenceId) traceEntry.verification = { ...traceEntry.verification, status: "verified", evidenceId,
       ...(input.pending && anchor?.at >= options.check?.at && anchor.at <= options.now && { rechecked: true }) };
     else delete traceEntry.verification;
-    let key = localKey;
-    if (!key) {
+    if (!example.key) {
       // Keep the existing single-record key. Personal context can change across bots without changing the event.
       const parts = new Set((decision.bindings ?? []).map((pair) => "record-" + digest(JSON.stringify(pair))));
       for (const id of refs) {
@@ -304,11 +336,11 @@ export async function evaluateSuggestions(proposals, evidence, learning, recent 
       }
       const keys = [...parts].sort();
       // A result list can support unrelated ideas. Without a bound row use the idea, not the list.
-      key = !keys.length ? wording : keys.length === 1 ? keys[0] : "records-" + digest(JSON.stringify(keys));
-    }
-    if (!localKey && recent.some((row) => row.key === key)) {
-      dedupe(traceEntry);
-      continue;
+      example.key = !keys.length ? example.wording : keys.length === 1 ? keys[0] : "records-" + digest(JSON.stringify(keys));
+      if (recent.some(row => row.key === example.key)) {
+        dedupe(traceEntry);
+        continue;
+      }
     }
     traceEntry.status = ordered.length ? "outranked" : "selected";
     if (ordered.length) traceEntry.filter = "ranking";
@@ -321,7 +353,7 @@ export async function evaluateSuggestions(proposals, evidence, learning, recent 
       ...(deadlineAt !== undefined && { deadlineAt }),
       // What the hard silence reads (desktop/proactive-preferences.mjs): the words the person would see.
       candidate: { title, why, next, ...(offer && { offer: { label: offer.label } }), ...(alternative && { alternative: { label: alternative.label } }) },
-      example: { method, sources, steps, features, key, wording },
+      example: { method, sources, steps, features, ...example },
     });
   }
 

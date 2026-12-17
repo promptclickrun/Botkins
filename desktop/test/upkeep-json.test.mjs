@@ -31,6 +31,36 @@ test("parse the first whole object, not prose, nested fragments, arrays or a lat
   }
 });
 
+test("a declined row cannot hide a malformed suggestion or supply its fallback", async () => {
+  const candidates = [{ notify: false, title: "old" }, { notify: true, title: null }];
+  const packet = { notify: true, text: "Workshop replied\nFriday", candidates };
+  const result = await evaluateSuggestions(proposalsFrom(JSON.stringify(packet)).candidates, []);
+  assert.equal(result.winner?.text, "Workshop replied\n\nFriday");
+  assert.deepEqual(result.candidates.map(c => c.filter ?? c.status), ["declined", "invalid", "selected"]);
+  for (const text of [undefined, '{"prompt":"private"', 'Workshop replied\n"action":"private"']) {
+    assert.throws(() => proposalsFrom(JSON.stringify({ ...packet, text })), { code: "INVALID_PROACTIVE_PACKET" });
+  }
+});
+
+test("mixed packet recovery respects silence and keeps usable candidates in order", () => {
+  const declined = { notify: false, title: "old" };
+  const parse = candidates => proposalsFrom(JSON.stringify({ notify: true, text: "fallback", candidates })).candidates;
+  for (const list of [[declined, "[SILENT]"], [declined, null, "first", "second"]]) {
+    assert.deepEqual(parse(list), list);
+  }
+  assert.throws(() => proposalsFrom('{"candidates":["[SILENT]",null]}'), { code: "INVALID_PROACTIVE_PACKET" });
+});
+
+test("a mixed packet cannot shed foreign source IDs when falling back to top-level text", async () => {
+  const other = "signal-" + "a".repeat(20);
+  for (const ref of [{ refs: [other] }, { verification: { evidenceId: other } }]) {
+    const packet = { notify: true, text: "Private reply", candidates: [{ notify: false }, { notify: true, ...ref }] };
+    const result = await evaluateSuggestions(proposalsFrom(JSON.stringify(packet)).candidates, []);
+    assert.equal(result.winner, null);
+    assert.equal(result.candidates.at(-1).filter, "permissions");
+  }
+});
+
 test("an oversized or malformed suggestion retains bounded display text and deduplicates on replay", async () => {
   for (const packet of [
     { notify: true, text: "Workshop replied\n" + "z".repeat(9000) },

@@ -329,6 +329,43 @@ test("a direct reply to the owner's open thread reaches chat once despite an una
   assert.equal(ws.proactiveTraces("pip", { topic: "workshop", limit: 1 })[0].candidates[0].status, "deduped");
 });
 
+test("a plain-text retry and a keyed suggestion share one receipt in either order", async t => {
+  const title = "The studio replied", why = "The blue model ships Friday.";
+  const keyed = JSON.stringify({ candidates: [{ notify: true, title, why, factKey: "open-thread" }] });
+  const retry = ['{"candidates":[{"notify":true,', `${title}\n\n${why}`];
+  for (const replies of [[keyed, ...retry], [...retry, keyed]]) {
+    const { client } = fakeClient(async () => ({ data: { content: replies.shift() } }));
+    const ws = new Workspace(tempDir(t), client, () => {});
+    t.after(() => ws.stop());
+    ws.proactive.setBot("pip", { enabled: true, setUp: true, people: { owner: { on: true } }, sweepHours: 1 });
+    const { chat, entry } = ws.proactive.routine("pip");
+    await dispatch(ws, chat, entry, "scheduled");
+    ws.proactive.gate("pip").lastSweepAt = Date.now() - 3700000;
+    await dispatch(ws, chat, entry, "scheduled");
+    assert.equal(replies.length, 0);
+    const traces = ws.proactiveTraces("pip", { topic: "studio Friday" });
+    assert.deepEqual(traces.map(t => [t.outcome, t.candidates[0].status]), [["silent", "deduped"], ["alerted", "selected"]]);
+    assert.equal(ws.state.chats.flatMap(c => c.messages.filter(m => m.alert)).length, 1);
+    assert.equal(ws.proactive.view("pip").pings, 1);
+  }
+});
+
+test("a keyed decision already in flight respects a concurrent plain-text delivery", async t => {
+  const title = "A direct reply", why = "Friday is confirmed.";
+  const { client } = fakeClient(async () => ({ data: { content: `${title}\n${why}` } }));
+  const ws = new Workspace(tempDir(t), client, () => {});
+  t.after(() => ws.stop());
+  for (const bot of ["pip", "scout"]) ws.proactive.setBot(bot, { enabled: true, setUp: true, people: { owner: { on: true } } });
+  const { chat } = ws.proactive.routine("pip");
+  const check = ws.proactive.wake("pip", "scheduled", Date.now());
+  ws.proactive.prompt("pip", check);
+  await ws.proactive.decide(chat, check, { candidates: [{ title, why, factKey: "reply" }] });
+  assert.ok(check.choice);
+  const other = ws.proactive.routine("scout");
+  await dispatch(ws, other.chat, other.entry, "scheduled");
+  assert.equal(ws.proactive.duplicateAtDelivery(check), true);
+});
+
 test("a changed preference triggers a targeted lookup, recovering a personal-only lead on the chosen upkeep model", async (t) => {
   const calls = [];
   const { client } = fakeClient(async (id, { prompt }, session) => {

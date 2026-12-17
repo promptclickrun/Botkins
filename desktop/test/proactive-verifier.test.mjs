@@ -117,6 +117,9 @@ test("a changed revision survives identical wording, and a paraphrase of the sam
     ([c], evidence) => [verdictFor(c, evidence, { quote: "Please reply" })], [mail], recent);
   const recent = [(await pick({})).winner.example];
   assert.equal((await pick({ title: "Answer Jo" }, recent)).winner, null);
+  const { key, wording } = recent[0];
+  const replay = await evaluateSuggestions([{ text: [idea.title, idea.why, idea.next].join("\n\n") }], [], null, [{ key, wording }]);
+  assert.equal(replay.winner, null, "a pre-upgrade receipt still suppresses a text-only replay");
   const changed = (await pick({ revision: "reply-overdue" }, recent)).winner;
   assert.notEqual(changed.example.wording, recent[0].wording, "the delivery race check compares wording too");
 });
