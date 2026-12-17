@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { AgentWork } from '../desktop/agent-work.mjs';
 import {
-  autoReplies, availableMemory, busyBetween, cgroupCpus, cpuPressure, parsePsi, hostCores, memoryReserve, parseDarwinPressure, replyLimitField, replyLimits,
+  START_BYTES, availableMemory, busyBetween, cgroupCpus, cpuPressure, parsePsi, hostCores, memoryReserve, parseDarwinPressure, replyLimitField, replyLimits,
 } from '../desktop/host-capacity.mjs';
 import { changeSettings } from '../desktop/preferences.mjs';
 import { Workspace as Starter } from './starter.mjs';
@@ -13,19 +13,6 @@ import { fakeClient } from './fake-copilot.mjs';
 
 const GiB = 1024 ** 3;
 const MiB = 1024 ** 2;
-
-test('Auto replies follow memory on each kind of host, with a floor of 2 and a ceiling of 32 or 4 per core', () => {
-  const cases = [
-    ['8 vCPU, 32 GiB server (a Hostinger KVM 8)', 8, 32, 24],
-    ['16 GiB Mac with 10 cores', 10, 16, 12],
-    ['8 GiB Windows laptop with 4 cores', 4, 8, 6],
-    ['4 GiB container', 2, 4, 2],
-    ['2 GiB container on one CPU', 1, 2, 2],
-    ['64 cores, 256 GiB', 64, 256, 32],
-    ['2 CPUs held to 4 per core though memory allows more', 2, 64, 8],
-  ];
-  for (const [what, cores, gib, expected] of cases) assert.equal(autoReplies({ cores, bytes: gib * GiB }), expected, what);
-});
 
 test('the memory reserve is 5% from 512 MiB to 2 GiB, and never more than an eighth', () => {
   assert.equal(memoryReserve(32 * GiB), 32 * GiB * 0.05);
@@ -77,120 +64,144 @@ test('available memory: Linux reads MemAvailable, Windows its available memory, 
   assert.equal(parseDarwinPressure('sysctl: unknown oid'), null);
 });
 
-test('replies at once: the setting wins, then BOTKINS_REPLIES_MAX, then Auto', () => {
-  assert.deepEqual(replyLimits({}, 24, {}), { repliesMax: 24, auto: 24, defaults: { repliesMax: 24 } });
-  assert.deepEqual(replyLimits({}, 24, { BOTKINS_REPLIES_MAX: '16' }), { repliesMax: 16, auto: 24, defaults: { repliesMax: 16 } });
-  assert.deepEqual(replyLimits({ repliesMax: 40 }, 24, { BOTKINS_REPLIES_MAX: '16' }).repliesMax, 40);
-  assert.equal(replyLimits({}, 24, { BOTKINS_REPLIES_MAX: '500' }).repliesMax, 64, 'clamped');
-  assert.equal(replyLimits({}, 24, { BOTKINS_REPLIES_MAX: '0' }).repliesMax, 2, 'clamped to 2: a reply can wait on another');
-  for (const raw of ['', 'lots', '-3', '2.5']) assert.equal(replyLimits({}, 24, { BOTKINS_REPLIES_MAX: raw }).repliesMax, 24, JSON.stringify(raw));
-  assert.equal(replyLimits({ repliesMax: 0 }, 24, {}).repliesMax, 24, 'a bad saved value falls back');
+test('replies at once: the setting wins, then BOTKINS_REPLIES_MAX, then no limit', () => {
+  assert.deepEqual(replyLimits({}, {}), { repliesMax: 0, defaults: { repliesMax: 0 } });
+  assert.deepEqual(replyLimits({}, { BOTKINS_REPLIES_MAX: '16' }), { repliesMax: 16, defaults: { repliesMax: 16 } });
+  assert.equal(replyLimits({ repliesMax: 40 }, { BOTKINS_REPLIES_MAX: '16' }).repliesMax, 40);
+  assert.equal(replyLimits({ repliesMax: 0 }, { BOTKINS_REPLIES_MAX: '16' }).repliesMax, 0, 'the person can lift the environment\'s limit');
+  assert.equal(replyLimits({}, { BOTKINS_REPLIES_MAX: '500' }).repliesMax, 500);
+  assert.equal(replyLimits({}, { BOTKINS_REPLIES_MAX: '1' }).repliesMax, 2, 'at least 2: a reply can wait on another');
+  for (const raw of ['0', 'unlimited', ' none ', '-3']) assert.equal(replyLimits({}, { BOTKINS_REPLIES_MAX: raw }).repliesMax, 0, JSON.stringify(raw));
+  for (const raw of ['', 'lots', '2.5']) assert.equal(replyLimits({}, { BOTKINS_REPLIES_MAX: raw }).repliesMax, 0, JSON.stringify(raw));
+  assert.equal(replyLimits({ repliesMax: 1 }, {}).repliesMax, 0, 'a bad saved value falls back');
   assert.equal(replyLimitField(null), null);
   assert.equal(changeSettings({}, { repliesMax: 48 }).repliesMax, 48);
+  assert.equal(changeSettings({}, { repliesMax: 0 }).repliesMax, 0);
   assert.equal(Object.hasOwn(changeSettings({ repliesMax: 5 }, { repliesMax: null }), 'repliesMax'), false);
-  for (const value of [0, 1, 65, 2.5, '4', true, undefined]) assert.throws(() => changeSettings({}, { repliesMax: value }), /Choose 2 to 64 replies at once, or Auto/);
+  for (const value of [1, 10000, 2.5, '4', true, undefined]) assert.throws(() => changeSettings({}, { repliesMax: value }), /Choose 0 \(no limit\) or 2 to 9999 replies at once/);
 });
 
 // A host with a controlled clock and readings: each sample reads `loop` for the main thread.
-function host({ cores = 8, gib = 32, turns, free = () => Infinity, hot = () => false } = {}) {
+function host({ gib = 32, turns, free = () => Infinity, hot = () => false } = {}) {
   let t = 0;
   const loop = { utilization: 0, delay: 0, starts: 0, stops: 0, start() { this.starts++; }, stop() { this.stops++; }, read() { return { utilization: this.utilization, delay: this.delay }; } };
-  const work = new AgentWork({ cores, bytes: gib * GiB, free: () => free(), cpu: () => hot(), loop, now: () => t, turns });
+  const work = new AgentWork({ bytes: gib * GiB, free: () => free(), cpu: () => hot(), loop, now: () => t, turns });
   return { work, loop, tick(ms = 500) { t += ms; work.sample(); }, wait(seconds) { for (let i = 0; i < seconds * 2; i++) this.tick(); } };
 }
 const fill = async (work, n, background = false) => { const tasks = []; for (let i = 0; i < n; i++) { const task = {}; await work.acquire(task, 'turn', background); tasks.push(task); } return tasks; };
+const settle = () => new Promise(setImmediate);
 
-test('people keep a quarter of the turn slots that automation cannot take', async t => {
+test('with no limit, replies start while memory has room, however many run', async t => {
+  const h = host();
+  t.after(() => h.work.close());
+  assert.equal(h.work.status().limit, null);
+  await fill(h.work, 100);
+  await fill(h.work, 20, true);
+  assert.deepEqual([h.work.status().running, h.work.status().waiting], [120, 0]);
+});
+
+test('a person\'s limit is a hard cap, and people keep a quarter of it that automation cannot take', async t => {
   const { work } = host({ turns: 8 });
   t.after(() => work.close());
   assert.equal(AgentWork.automationLimit(8), 6);
   assert.equal(AgentWork.automationLimit(2), 1);
-  assert.equal(AgentWork.automationLimit(3), 2);
+  assert.equal(AgentWork.automationLimit(Infinity), Infinity);
   const background = await fill(work, 6, true);
   const automatic = work.acquire({}, 'turn', true);
   await fill(work, 2);
-  assert.deepEqual([work.status().running, work.status().waiting], [8, 1]);
+  const person = {};
+  work.acquire(person, 'turn').catch(() => {});
+  await settle();
+  assert.deepEqual([work.status().running, work.status().waiting, work.status().limit], [8, 2, 8]);
+  assert.equal(work.reason(person), 'limit');
   work.release(background[0]);
   await automatic;
+  work.configure(0);
+  await settle();
+  assert.equal(work.status().waiting, 0, 'lifting the limit starts what waits at once');
 });
 
-test('the live limit starts at max(4, cores) and grows by one every 5 s only while turns wait', async t => {
-  const h = host({ cores: 8 });
+// The regression reported on an 8 vCPU, 32 GB server: with 3 or 4 chats running, a few busy moments
+// on the main thread held every new chat ("Waiting for host capacity").
+test('busy moments on the main thread only delay new chats by seconds, never cap them', async t => {
+  const h = host();
   t.after(() => h.work.close());
-  assert.deepEqual([h.work.limit, h.work.ceiling], [8, 24]);
-  await fill(h.work, 8);
-  h.wait(30);
-  assert.equal(h.work.limit, 8, 'nothing waits: no growth');
-  const queued = [h.work.acquire({}, 'turn'), h.work.acquire({}, 'turn')];
-  h.wait(4.5);
-  assert.equal(h.work.limit, 9, 'one step on the first healthy sample, the next 5 s later');
-  await queued[0];
-  h.wait(5);
-  assert.equal(h.work.limit, 10);
-  await queued[1];
-  h.wait(20);
-  assert.equal(h.work.limit, 10, 'growth stops when the queue is empty');
-  h.work.configure(9);
-  assert.equal(h.work.limit, 9, 'a lower ceiling lowers the live limit at once');
-});
-
-test('memory pressure shrinks the limit below the running turns at once, holds 15 s, then grows back', async t => {
-  let free = 32 * GiB;
-  const h = host({ cores: 8, free: () => free });
-  t.after(() => h.work.close());
-  const running = await fill(h.work, 8);
-  const next = h.work.acquire({}, 'turn');
-  free = 100 * MiB;
-  h.tick();
-  assert.deepEqual([h.work.limit, h.work.status().signal, h.work.pressured], [5, 'memory', true]);
-  h.tick();
-  assert.equal(h.work.limit, 5, 'at most one step down per 2 s');
-  h.wait(2);
-  assert.equal(h.work.limit, 3);
-  h.wait(10);
-  assert.equal(h.work.limit, 2, 'never below 2: a turn can wait on another');
-  for (const task of running.slice(0, 7)) h.work.release(task);
-  await new Promise(setImmediate);
-  assert.equal(h.work.status().waiting, 0, 'one running turn leaves room for the next even under pressure');
-  await next;
-  free = 32 * GiB;
-  const after = h.work.acquire({}, 'turn');
-  h.wait(14.5);
-  assert.deepEqual([h.work.limit, h.work.status().waiting], [2, 1], 'held for 15 s after the last pressure');
-  h.tick();
-  assert.equal(h.work.limit, 3);
-  await after;
-});
-
-test('one busy moment on the main thread is not pressure; 1.5 s of the last 5 s is', async t => {
-  const h = host({ cores: 8 });
-  t.after(() => h.work.close());
-  await fill(h.work, 8);
-  h.work.acquire({}, 'turn').catch(() => {});
+  await fill(h.work, 3);
   h.loop.utilization = 0.99;
-  h.tick();
-  h.tick();
+  h.tick(); h.tick();
   h.loop.utilization = 0.1;
   h.tick();
-  assert.deepEqual([h.work.limit, h.work.status().signal], [8, 'main thread'], 'two busy samples: no growth, no shrinking');
-  h.loop.delay = 400;
+  await fill(h.work, 5);
+  assert.equal(h.work.status().running, 8, 'two busy samples change nothing');
+  h.loop.utilization = 0.99;
   h.tick();
-  assert.equal(h.work.limit, 5, 'a third bad sample in the window shrinks it');
-  h.loop.delay = 0;
+  assert.deepEqual([h.work.status().signal, h.work.pressured], ['main thread', true], 'the third in the window holds new turns');
+  const held = {};
+  const ninth = h.work.acquire(held, 'turn');
+  const helper = h.work.acquire({ run: 'x' }, 'helper');
+  await helper;
+  assert.equal(h.work.reason(held), 'main thread', 'a running chat\'s helper still starts');
+  h.loop.utilization = 0.1;
+  h.wait(4.5);
+  assert.equal(h.work.status().waiting, 1);
+  h.wait(5);
+  await ninth;
+  await fill(h.work, 30);
+  assert.equal(h.work.status().running, 40);
+});
+
+test('memory decides: new turns wait under the reserve, helpers under half of it, and one always runs', async t => {
+  let free = 32 * GiB;
+  const h = host({ free: () => free });
+  t.after(() => h.work.close());
+  const reserve = memoryReserve(32 * GiB);
+  const running = await fill(h.work, 16);
   h.wait(2);
-  assert.equal(h.work.status().signal, 'main thread', 'still in the window');
-  h.wait(4);
-  assert.equal(h.work.status().signal, null);
-  h.loop.utilization = 0.8;
+  free = reserve - 1;
   h.tick();
-  assert.equal(h.work.status().signal, 'main thread');
-  assert.equal(h.work.pressured, false, 'busy enough to stop growth, not to shrink');
+  assert.deepEqual([h.work.status().signal, h.work.pressured], ['memory', true]);
+  const turn = {};
+  const next = h.work.acquire(turn, 'turn');
+  await h.work.acquire({ run: 'a' }, 'helper');
+  await settle();
+  assert.deepEqual([h.work.reason(turn), h.work.status().waiting], ['memory', 1], 'helpers of running turns still start');
+  free = reserve / 2 - 1;
+  h.tick();
+  const helper = h.work.acquire({ run: 'b' }, 'helper');
+  await settle();
+  assert.equal(h.work.status().waiting, 2, 'nearly gone: helpers wait too');
+  for (const task of running) h.work.release(task);
+  await settle();
+  assert.equal(h.work.status().waiting, 2, 'a helper still runs');
+  h.work.release([...h.work.running.keys()][0]);
+  await settle();
+  await next;
+  assert.equal(h.work.status().waiting, 1, 'nothing ran: one starts, so work always moves');
+  free = 32 * GiB;
+  h.tick();
+  await helper;
+});
+
+test('a burst of starts is paced by the memory each new process will take', async t => {
+  let free = memoryReserve(32 * GiB) + 4 * START_BYTES;
+  const h = host({ free: () => free });
+  t.after(() => h.work.close());
+  await fill(h.work, 4);
+  const fifth = h.work.acquire({}, 'turn');
+  await settle();
+  assert.deepEqual([h.work.status().running, h.work.status().waiting], [4, 1], 'room for 4 before the readings show them');
+  h.wait(1);
+  assert.equal(h.work.status().waiting, 1, 'the last 2 s of starts still count');
+  free -= 2 * START_BYTES;
+  h.wait(1.5);
+  await fifth;
+  assert.equal(h.work.status().running, 5, 'measured memory, not a count, decides afterwards');
 });
 
 test('a sample after a suspended laptop or stalled timer starts the window again', async t => {
-  const h = host({ cores: 8 });
+  const h = host();
   t.after(() => h.work.close());
-  await fill(h.work, 8);
+  await fill(h.work, 12);
   h.loop.utilization = 0.99;
   h.tick(); h.tick();
   h.loop.utilization = 0;
@@ -198,26 +209,25 @@ test('a sample after a suspended laptop or stalled timer starts the window again
   assert.equal(h.work.status().signal, null, 'a long gap with an idle loop is a suspension');
   h.loop.utilization = 0.99;
   h.tick();
-  assert.equal(h.work.limit, 8, 'the two busy samples before the gap no longer count');
+  assert.equal(h.work.pressured, false, 'the two busy samples before the gap no longer count');
 });
 
-test('a saturated CPU stops growth and holds background turns after the first, never the person\'s', async t => {
+test('a saturated CPU holds background turns after the first, never the person\'s', async t => {
   let hot = false;
-  const h = host({ cores: 8, hot: () => hot });
+  const h = host({ hot: () => hot });
   t.after(() => h.work.close());
   await fill(h.work, 2, true);
   hot = true;
   h.tick();
   assert.equal(h.work.status().signal, 'cpu');
-  const background = h.work.acquire({}, 'turn', true);
-  await fill(h.work, 6);
-  const person = h.work.acquire({}, 'turn');
-  h.wait(30);
-  assert.deepEqual([h.work.limit, h.work.status().waiting], [8, 2], 'no growth while hot');
+  const task = {};
+  const background = h.work.acquire(task, 'turn', true);
+  await fill(h.work, 20);
+  await settle();
+  assert.deepEqual([h.work.status().waiting, h.work.reason(task), h.work.pressured], [1, 'cpu', false]);
   hot = false;
-  h.wait(5.5);
+  h.tick();
   await background;
-  await person;
 });
 
 test('the sampler and the event-loop monitor run only while turns run or wait', async t => {
@@ -252,14 +262,12 @@ test('the Replies at once setting reaches the running workspace', t => {
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const ws = new Starter(dir, fakeClient(async () => ({ data: { content: 'ok' } })).client, () => {});
   t.after(() => ws.close());
-  const auto = ws.agentWork.auto;
-  assert.equal(ws.agentWork.capacity.turn, ws.replyLimits().repliesMax);
+  assert.equal(ws.agentWork.capacity.turn, Infinity, 'no limit unless one is set');
   ws.setPreferences({ repliesMax: 3 });
   assert.equal(ws.agentWork.capacity.turn, 3);
   assert.deepEqual(ws.snapshot().replyLimits.repliesMax, 3);
   ws.setPreferences({ repliesMax: null });
-  assert.equal(ws.agentWork.capacity.turn, ws.replyLimits().defaults.repliesMax);
-  assert.equal(ws.replyLimits().auto, auto);
+  assert.equal(ws.agentWork.capacity.turn, Infinity);
 });
 
 test('the real event-loop monitor sees a blocked main thread', async () => {
@@ -277,15 +285,15 @@ test('the real event-loop monitor sees a blocked main thread', async () => {
 });
 
 test('a stall shows as the sampler firing late; a suspended laptop does not', async t => {
-  const h = host({ cores: 8 });
+  const h = host();
   t.after(() => h.work.close());
-  await fill(h.work, 8);
+  await fill(h.work, 12);
   h.tick(700);
-  assert.deepEqual([h.work.status().signal, h.work.pressured], ['main thread', false], 'a timer 200 ms late stops growth');
+  assert.deepEqual([h.work.status().signal, h.work.pressured], ['main thread', false], 'a timer 200 ms late is noted, not acted on');
   h.wait(3);
   h.loop.utilization = 1;
   h.tick(3000); h.tick(3000); h.tick(3000);
-  assert.equal(h.work.limit, 5, 'three stalls of 2.5 s with a busy loop shrink the limit');
+  assert.equal(h.work.pressured, true, 'three stalls of 2.5 s with a busy loop hold new turns');
 });
 
 test('this computer answers each reading with a number', { skip: !['darwin', 'linux', 'win32'].includes(process.platform) }, async () => {
@@ -310,13 +318,18 @@ test('a waiting reply says why, and checkpoints slow down while the main thread 
   ws.agentWork.waiting.set(task, { lane: 'turn' });
   try {
     assert.equal(ws.turnIntent(task), 'Waiting for host capacity');
-    ws.agentWork.signal = { name: 'memory', level: 2 };
+    ws.agentWork.waiting.get(task).reason = 'memory';
     assert.equal(ws.turnIntent(task), 'Waiting for host capacity: memory is low');
-    ws.agentWork.signal = { name: 'main thread', level: 1 };
+    ws.agentWork.waiting.get(task).reason = 'main thread';
     assert.equal(ws.turnIntent(task), 'Waiting for host capacity: Botkins is busy');
+    ws.agentWork.ceiling = 6;
+    ws.agentWork.waiting.get(task).reason = 'limit';
+    assert.equal(ws.turnIntent(task), 'Waiting for a free slot: 6 replies at once is the limit');
   } finally {
     ws.agentWork.waiting.delete(task);
+    ws.agentWork.ceiling = Infinity;
   }
+  ws.agentWork.signal = { name: 'main thread', level: 1 };
   const delays = [];
   t.mock.method(globalThis, 'setTimeout', (fn, ms) => { delays.push(ms); return { unref() {} }; });
   ws.saveSoon();

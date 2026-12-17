@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { constants, getPriority, setPriority } from "node:os";
 import { performance } from "node:perf_hooks";
 import { getHeapStatistics } from "node:v8";
-import { autoReplies, availableMemory, cpuPressure, hostCores, hostMemory, memoryReserve } from "./host-capacity.mjs";
+import { START_BYTES, availableMemory, cpuPressure, hostMemory, memoryReserve } from "./host-capacity.mjs";
 
 // Change only children we start. In particular never pass pid 0 (the host itself).
 // Node maps the below-normal priority class to the equivalent nice value on Unix.
@@ -22,26 +22,29 @@ export function spawnAgent(file, args, options) {
 // Sessions are mostly waiting on I/O. A turn can wait for a helper which can itself
 // wait for router pre-work. Each level needs independent progress even on one core.
 //
-// How many turns may run is a ceiling (Auto from memory, BOTKINS_REPLIES_MAX or the person's choice,
-// desktop/host-capacity.mjs) and a live limit under it. The live limit starts at max(4, cores), grows
-// by one every 5 s while turns wait and the host is healthy, and shrinks when it is not:
-//  - Memory (available memory under the reserve, or the V8 heap over 85%): shrinks at once.
-//  - The main thread, which answers the phone link: shrinks when the event loop was over 90% busy, or
-//    the sampler's timer over 250 ms late, in 3 of the last 10 samples. Over 75% or 100 ms stops growth.
-//  - The CPU: never shrinks it (agent processes run at a lower priority than the host), but stops
-//    growth and holds new background turns beyond the first.
-// After shrinking, the limit holds for 15 s before it grows again. Only admission changes: running
-// turns are never paused, and nothing here waits synchronously.
+// There is no fixed number of turns unless the person sets one (Replies at once, BOTKINS_REPLIES_MAX,
+// desktop/host-capacity.mjs). A new turn or helper starts whenever the host has room for it:
+//  - Memory: it starts while available memory stays above the reserve after `START_BYTES` for each
+//    turn or helper started in the last 2 s (memory readings take that long to show a new process).
+//    Under the reserve, or with the V8 heap over 85%, new turns wait; helpers of running turns still
+//    start, so those turns can finish. Under half the reserve (or a heap over 92%) helpers wait too,
+//    unless nothing runs at all.
+//  - The main thread, which answers the phone link: when the event loop was over 90% busy, or the
+//    sampler's timer over 250 ms late, in 3 of the last 10 samples, new turns wait 5 s.
+//  - The CPU: never holds the person's turns (agent processes run at a lower priority than the host),
+//    but a saturated CPU holds new background turns (tasks, routines) beyond the first.
+// Only admission changes: running turns are never paused, and nothing here waits synchronously.
 const SAMPLE_MS = 500;
 const WINDOW = 10;
-const GROW_MS = 5000;
-const HOLD_MS = 15000;
-const SHRINK_MS = 2000;
+const PACE_MS = 2000;
+const MAIN_HOLD_MS = 5000;
 const FLOOR = 2;
 const lanes = (turns) => {
   const small = Math.min(2, Math.ceil(turns / 2));
-  return { turn: turns, helper: Math.max(2, Math.ceil(turns / 2)), router: small, auxiliary: small };
+  return { turn: turns, helper: turns === Infinity ? Infinity : Math.max(2, Math.ceil(turns / 2)), router: small, auxiliary: small };
 };
+// Turns and helpers start agent processes, so memory decides when they start.
+const PROCESS = new Set(["turn", "helper"]);
 
 /**
  * How busy the main thread was since the last call (0 to 1). How late the sampler's own timer fired is
@@ -68,37 +71,36 @@ export class AgentWork {
   running = new Map();
   waiting = new Map();
   closed = false;
-  /** What holds the limit back now: null, or { name: "memory" | "main thread" | "cpu", level: 1 (no growth) | 2 (shrink) }. */
+  /** What holds new turns back now: null, or { name: "memory" | "main thread" | "cpu", level: 1 (noted) | 2 (new turns wait) }. */
   signal = null;
+  /** When recent turns and helpers started, for pacing a burst before memory readings show them. */
+  starts = [];
 
-  constructor({ cores = hostCores(), bytes = hostMemory(), free = availableMemory(), cpu = cpuPressure(), loop = loopMonitor(), now = () => performance.now(), turns } = {}) {
-    this.auto = autoReplies({ cores, bytes });
-    this.start = Math.max(4, cores);
+  constructor({ bytes = hostMemory(), free = availableMemory(), cpu = cpuPressure(), loop = loopMonitor(), now = () => performance.now(), turns = 0 } = {}) {
     this.free = free;
     this.cpu = cpu;
     this.loop = loop;
     this.now = now;
     this.reserve = memoryReserve(bytes);
     this.levels = [];
-    this.configure(turns ?? this.auto);
+    this.configure(turns);
   }
 
-  /** Sets the ceiling (Auto, the environment's or the person's). The live limit stays under it. */
+  /** Sets the person's (or the environment's) limit; 0 or nothing is no limit. */
   configure(turns) {
-    this.ceiling = Math.max(FLOOR, turns);
+    this.ceiling = turns > 0 ? Math.max(FLOOR, turns) : Infinity;
     // Tests and diagnostics read and narrow these: the most each lane may ever run.
     this.capacity = lanes(this.ceiling);
-    this.limit = Math.max(FLOOR, Math.min(this.ceiling, this.limit ?? this.start));
     this.drain();
   }
 
   limits() {
-    const live = lanes(this.limit);
-    return Object.fromEntries(Object.entries(live).map(([lane, n]) => [lane, Math.min(n, this.capacity[lane])]));
+    return { ...this.capacity };
   }
 
   /** Turns started by people always find room: automation leaves a quarter of the turn slots, at least one. */
   static automationLimit(turns) {
+    if (turns === Infinity) return Infinity;
     return Math.max(1, turns - Math.max(1, Math.floor(turns / 4)));
   }
 
@@ -107,19 +109,28 @@ export class AgentWork {
   }
 
   status() {
+    const limited = this.ceiling !== Infinity;
     return {
-      pressured: this.pressured, signal: this.signal?.name ?? null, limit: this.limit, ceiling: this.ceiling,
-      limits: this.limits(), running: this.running.size, waiting: this.waiting.size,
+      pressured: this.pressured, signal: this.signal?.name ?? null, limit: limited ? this.ceiling : null,
+      limits: Object.fromEntries(Object.entries(this.limits()).map(([lane, n]) => [lane, n === Infinity ? null : n])),
+      running: this.running.size, waiting: this.waiting.size,
     };
+  }
+
+  /** 3: nearly gone, 2: under the reserve, 1: under twice the reserve, 0: plenty. */
+  readMemory() {
+    const { heap_size_limit, used_heap_size } = getHeapStatistics();
+    const heap = used_heap_size / heap_size_limit;
+    const free = this.free();
+    this.memory = free < this.reserve / 2 || heap > 0.92 ? 3 : free < this.reserve || heap > 0.85 ? 2 : free < 2 * this.reserve ? 1 : 0;
+    this.available = free;
   }
 
   sample() {
     const t = this.now();
     const gap = t - (this.sampledAt ?? t);
     this.sampledAt = t;
-    const { heap_size_limit, used_heap_size } = getHeapStatistics();
-    const free = this.free();
-    const memory = free < this.reserve || used_heap_size > heap_size_limit * 0.85 ? 2 : free < 2 * this.reserve ? 1 : 0;
+    this.readMemory();
     // The main thread is judged only on whole intervals: a reading taken a moment after the last (or
     // the first, as the sampler starts) is all noise.
     if (gap >= 0.8 * SAMPLE_MS) {
@@ -134,20 +145,11 @@ export class AgentWork {
       this.hot = this.cpu() === true;
     }
     const main = this.levels.filter((level) => level === 2).length >= 3 ? 2 : this.levels.slice(-4).some((level) => level > 0) ? 1 : 0;
-    this.signal = memory === 2 ? { name: "memory", level: 2 } : main === 2 ? { name: "main thread", level: 2 } :
+    if (main === 2) this.busyUntil = t + MAIN_HOLD_MS;
+    const busy = t < this.busyUntil;
+    const memory = Math.min(2, this.memory);
+    this.signal = memory === 2 ? { name: "memory", level: 2 } : busy ? { name: "main thread", level: 2 } :
       memory ? { name: "memory", level: 1 } : main ? { name: "main thread", level: 1 } : this.hot ? { name: "cpu", level: 1 } : null;
-    if (this.signal?.level === 2) {
-      if (!(t - this.shrunkAt < SHRINK_MS)) {
-        let turns = 0;
-        for (const slot of this.running.values()) if (slot.lane === "turn") turns++;
-        this.limit = Math.max(FLOOR, Math.floor(Math.min(this.limit, Math.max(turns, FLOOR)) * 0.7));
-        this.shrunkAt = t;
-      }
-      this.heldUntil = t + HOLD_MS;
-    } else if (!this.signal && this.starved && this.limit < this.ceiling && !(t < this.heldUntil) && !(t - this.grewAt < GROW_MS)) {
-      this.limit++;
-      this.grewAt = t;
-    }
     this.drain();
   }
 
@@ -160,7 +162,7 @@ export class AgentWork {
       this.timer = setInterval(() => this.sample(), SAMPLE_MS);
       this.timer.unref();
       this.sample();
-    } else if (!this.pressured && this.free() < this.reserve) this.sample();
+    } else if (PROCESS.has(lane)) this.readMemory();
     // A burst of automation must not fill the queue for people or dependent work.
     let queued = 0;
     for (const w of this.waiting.values()) if (w.lane === lane && w.background === background) queued++;
@@ -189,8 +191,15 @@ export class AgentWork {
     }
   }
 
+  /** How many more processes fit above `floor` bytes of available memory, counting those started in the last 2 s. */
+  room(floor) {
+    const t = this.now();
+    while (this.starts.length && !(t - this.starts[0] < PACE_MS)) this.starts.shift();
+    if (this.available === undefined || this.available === Infinity) return Infinity;
+    return Math.floor((this.available - floor) / START_BYTES) - this.starts.length;
+  }
+
   drain() {
-    this.starved = false;
     if (this.closed || !this.waiting.size) return;
     const limits = this.limits();
     const automation = AgentWork.automationLimit(limits.turn);
@@ -202,24 +211,50 @@ export class AgentWork {
       if (slot.background) automatic++;
       if (slot.lane === "helper") activeRuns.add(task.run);
     }
+    // New turns keep the whole reserve free; helpers of running turns may use half of it.
+    let room = this.room(this.reserve), helperRoom = this.room(this.reserve / 2);
+    const memory = this.memory ?? 0;
+    const busy = this.now() < this.busyUntil;
     // FIFO, but let a different chat take the next helper before one chat takes a second.
     for (const spare of [false, true]) {
       for (const [task, slot] of this.waiting) {
         const { lane, background } = slot;
         if (used[lane] >= limits[lane]) {
-          if (lane === "turn" && used.turn >= this.limit) this.starved = true;
+          slot.reason = "limit";
           continue;
         }
-        if (background && (automatic >= automation || (this.hot && automatic >= 1))) continue;
+        if (background && (automatic >= automation || (this.hot && automatic >= 1))) {
+          slot.reason = automatic >= automation ? "limit" : "cpu";
+          continue;
+        }
+        if (PROCESS.has(lane)) {
+          // Something always runs, so a turn waiting on a helper can finish and free its memory.
+          const idle = used.turn + used.helper === 0;
+          const held = lane === "turn" ? (memory >= 2 ? "memory" : busy ? "main thread" : null) : memory >= 3 ? "memory" : null;
+          if (!idle && (held || (lane === "turn" ? room : helperRoom) <= 0)) {
+            slot.reason = held ?? "memory";
+            continue;
+          }
+        }
         if (lane === "helper" && !spare && activeRuns.has(task.run)) continue;
         this.waiting.delete(task);
         this.running.set(task, { lane, background });
         used[lane]++;
         if (background) automatic++;
         if (lane === "helper") activeRuns.add(task.run);
+        if (PROCESS.has(lane)) {
+          room--;
+          helperRoom--;
+          this.starts.push(this.now());
+        }
         slot.resolve();
       }
     }
+  }
+
+  /** Why a waiting task waits: "limit" (the person's number), "memory", "main thread", "cpu", or null. */
+  reason(task) {
+    return this.waiting.get(task)?.reason ?? null;
   }
 
   // Running children still own their budget until their provider drains or closes.

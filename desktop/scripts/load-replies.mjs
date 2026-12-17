@@ -6,7 +6,7 @@
 // notices, snapshots) without the cost of real agent processes. It reports, per count:
 //  - timer lateness of a 50 ms probe (p50, p99, max): how long a phone request would wait to start;
 //  - the time to build a snapshot (what the link sends a phone after a change);
-//  - event-loop utilization, the host's memory, and what the replies limiter decided.
+//  - event-loop utilization, the host's memory, and what held new replies back (no limit is set).
 // Numbers are for comparing builds and settings on one machine, not absolute.
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -36,15 +36,13 @@ async function run(count) {
     return { data: { content: "done" } };
   });
   const ws = new Workspace(dir, fake.client, () => {});
-  ws.agentWork.configure(count);
-  ws.agentWork.limit = count;
   const chats = Array.from({ length: count }, (_, i) => ws.createChat(["pip", "scout", "patch"][i % 3]));
   const turns = chats.map((id) => ws.send(id, "Work on this for a while"));
   await tick(1000);
   const late = [];
   const builds = [];
   const signals = new Set();
-  let limitMin = Infinity;
+  let waitingMax = 0;
   const elu0 = performance.eventLoopUtilization();
   const end = performance.now() + seconds * 1000;
   let next = performance.now() + 50;
@@ -60,7 +58,7 @@ async function run(count) {
       lastBuild = performance.now();
       const status = ws.agentWork.status();
       if (status.signal) signals.add(status.signal);
-      limitMin = Math.min(limitMin, status.limit);
+      waitingMax = Math.max(waitingMax, status.waiting);
     }
   }
   const elu = performance.eventLoopUtilization(elu0).utilization;
@@ -73,9 +71,9 @@ async function run(count) {
   console.log(
     String(count).padStart(6), String(running).padStart(8), ms(pct(late, 50)), ms(pct(late, 99)), ms(Math.max(...late)),
     ms(pct(builds, 50)), ms(pct(builds, 99)), (elu * 100).toFixed(0).padStart(5) + "%", rss.toFixed(0).padStart(6),
-    "  " + String(limitMin).padStart(5), "  " + ([...signals].join(", ") || "none"),
+    "  " + String(waitingMax).padStart(7), "  " + ([...signals].join(", ") || "none"),
   );
 }
 
-console.log("replies  running  late p50  late p99  late max  snap p50  snap p99   loop  rss MiB  limit≥  signals");
+console.log("replies  running  late p50  late p99  late max  snap p50  snap p99   loop  rss MiB  waiting≤  signals");
 for (const count of counts) await run(count);

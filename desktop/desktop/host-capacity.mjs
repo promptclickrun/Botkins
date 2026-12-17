@@ -1,8 +1,8 @@
 // What this computer can give agent turns (desktop/agent-work.mjs), on every host Botkins runs on:
 // the app on macOS, Windows and Linux, the terminal host, its Docker image and WSL.
 //
-// Turns spend most of their time waiting on a model, so the number that may run at once follows
-// memory, not cores. Each platform answers "how much memory is left" differently, and only some
+// Turns spend most of their time waiting on a model, so how many may run at once follows memory, not
+// cores, and is not a fixed number: a new turn starts while memory is left for it. Each platform answers "how much memory is left" differently, and only some
 // answers mean what they say:
 //  - Linux and WSL: `process.availableMemory()` is MemAvailable, or the container's cgroup limit.
 //  - Windows: `os.freemem()` is the available physical memory, standby pages included.
@@ -20,12 +20,14 @@ import { availableParallelism, cpus, freemem, platform as osPlatform, totalmem }
 const MiB = 1024 * 1024;
 const GiB = 1024 * MiB;
 
-/** What one running turn is assumed to need: its agent process and the tools it starts. */
-export const TURN_BYTES = GiB;
-/** The most turns Auto ever allows. A person can choose up to `REPLY_LIMIT.max`. */
-export const AUTO_MAX = 32;
-/** At least 2: a turn can wait on another turn (a teammate on this computer) or a helper. The person's choice (Settings › Running › Replies at once, `botkins preferences set repliesMax`), else the environment's. */
-export const REPLY_LIMIT = { min: 2, max: 64, env: "BOTKINS_REPLIES_MAX", what: "replies at once" };
+/**
+ * What a turn or helper that has just started is assumed to take before memory readings show it: its agent
+ * process and the first tools it runs. Only paces a burst of starts; afterwards memory is measured.
+ */
+export const START_BYTES = 512 * 1024 * 1024;
+/** 0 means no limit. A person may cap replies at once at 2 or more (a turn can wait on another turn, a teammate on this computer, or a helper). */
+export const UNLIMITED = 0;
+export const REPLY_LIMIT = { min: 2, max: 9999, env: "BOTKINS_REPLIES_MAX", what: "replies at once" };
 
 const readText = (path) => {
   try {
@@ -62,39 +64,34 @@ export function hostMemory() {
 /** Memory kept free before new turns wait: 5% of the machine, from 512 MiB to 2 GiB, and never more than an eighth. */
 export const memoryReserve = (bytes) => Math.min(bytes / 8, Math.max(512 * MiB, Math.min(2 * GiB, bytes * 0.05)));
 
-/**
- * Turns that may run at once when the person has not chosen (Auto). The machine keeps a quarter of its
- * memory (at least 2 GiB) for itself and the person's other apps; each turn is given `TURN_BYTES` of
- * the rest. Never fewer than 2 (a turn can wait on a helper), never more than 4 per core or `AUTO_MAX`.
- */
-export function autoReplies({ cores, bytes }) {
-  const usable = bytes - Math.max(2 * GiB, bytes / 4);
-  return Math.max(2, Math.min(AUTO_MAX, cores * 4, Math.floor(usable / TURN_BYTES)));
-}
+const valid = (value) => value === UNLIMITED || (Number.isInteger(value) && value >= REPLY_LIMIT.min && value <= REPLY_LIMIT.max);
 
-const valid = (value) => Number.isInteger(value) && value >= REPLY_LIMIT.min && value <= REPLY_LIMIT.max;
-
-/** A setting's value as saved: a whole number in range, or null to clear it (Auto). Anything else is refused. */
+/** A setting's value as saved: 0 (no limit) or a whole number in range, or null to clear it. Anything else is refused. */
 export function replyLimitField(value) {
   if (value === null) return null;
-  if (!valid(value)) throw new Error("Choose " + REPLY_LIMIT.min + " to " + REPLY_LIMIT.max + " " + REPLY_LIMIT.what + ", or Auto.");
+  if (!valid(value)) throw new Error("Choose 0 (no limit) or " + REPLY_LIMIT.min + " to " + REPLY_LIMIT.max + " " + REPLY_LIMIT.what + ".");
   return value;
 }
 
+/** An environment value: 0 or "unlimited" for no limit, a whole number (at least 2), or null when it is neither. */
 function fromEnv(env) {
   const raw = env?.[REPLY_LIMIT.env];
-  if (typeof raw !== "string" || !/^\s*\d{1,6}\s*$/.test(raw)) return null;
-  return Math.max(REPLY_LIMIT.min, Math.min(REPLY_LIMIT.max, Number(raw)));
+  if (typeof raw !== "string") return null;
+  if (/^\s*(unlimited|none)\s*$/i.test(raw)) return UNLIMITED;
+  if (!/^\s*-?\d{1,6}\s*$/.test(raw)) return null;
+  const n = Number(raw);
+  return n <= 0 ? UNLIMITED : Math.max(REPLY_LIMIT.min, Math.min(REPLY_LIMIT.max, n));
 }
 
 /**
- * The limit in force and what it would be without the person's setting:
- * `{ repliesMax, auto, defaults: { repliesMax } }`. Precedence: the setting, else the environment, else Auto.
+ * The limit in force and what it would be without the person's setting, each 0 for none:
+ * `{ repliesMax, defaults: { repliesMax } }`. Precedence: the setting, else the environment, else no limit.
+ * With no limit, replies start while this computer has memory for them (desktop/agent-work.mjs).
  */
-export function replyLimits(settings, auto, env = process.env) {
-  const fallback = fromEnv(env) ?? auto;
+export function replyLimits(settings, env = process.env) {
+  const fallback = fromEnv(env) ?? UNLIMITED;
   const saved = settings?.repliesMax;
-  return { repliesMax: valid(saved) ? saved : fallback, auto, defaults: { repliesMax: fallback } };
+  return { repliesMax: valid(saved) ? saved : fallback, defaults: { repliesMax: fallback } };
 }
 
 /** Only how much macOS reports as available (`kern.memorystatus_level`, a percentage) and its pressure level. */

@@ -823,7 +823,7 @@ export function changeSettings(settings, patch) {
         else next[key] = value;
         break;
       case "repliesMax":
-        // null clears the setting: the limit is then BOTKINS_REPLIES_MAX, else Auto (desktop/host-capacity.mjs).
+        // null clears the setting: the limit is then BOTKINS_REPLIES_MAX, else none. 0 is unlimited (desktop/host-capacity.mjs).
         if (replyLimitField(value) === null) delete next.repliesMax;
         else next.repliesMax = value;
         break;

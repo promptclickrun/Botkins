@@ -414,7 +414,7 @@ function recordToolProgress(task, { type, data }) {
 const SAVE_SOON_MS = 750;
 /** The same while the main thread, which answers the phone link, is busy (desktop/agent-work.mjs). Streaming is not delayed. */
 const SAVE_SOON_BUSY_MS = 2000;
-/** Why a turn waits for room (desktop/agent-work.mjs), when the reason is not only that the limit is full. */
+/** Why a turn waits for room on this computer (desktop/agent-work.mjs). */
 const waitingWords = {
   memory: "Waiting for host capacity: memory is low",
   "main thread": "Waiting for host capacity: Botkins is busy",
@@ -1386,7 +1386,11 @@ export class Workspace {
    */
   turnIntent(task) {
     if (!task) return "";
-    if (this.agentWork.waiting.has(task)) return waitingWords[this.agentWork.signal?.name] ?? "Waiting for host capacity";
+    if (this.agentWork.waiting.has(task)) {
+      const reason = this.agentWork.reason(task);
+      if (reason === "limit") return `Waiting for a free slot: ${this.agentWork.ceiling} replies at once is the limit`;
+      return waitingWords[reason] ?? "Waiting for host capacity";
+    }
     if (task.retryReason === "payload" || (task.run?.recovery?.payloadStage && !task.stream)) return "Compacting conversation";
     if (task.retryReason === "filter" || task.retryReason === "failover") return "Trying another model";
     if (task.retry || (task.run?.recovery?.retried && !task.stream)) return "Retrying connection";
@@ -1777,7 +1781,7 @@ export class Workspace {
     this.providers.byId.get(BOTKINS)?.mainEngine?.setCacheWarming?.(harnessEngine === DEFAULT_HARNESS_ENGINE && cacheWarming === true);
   }
   replyLimits() {
-    return replyLimits(this.state.settings, this.agentWork.auto);
+    return replyLimits(this.state.settings);
   }
   configureReplies() {
     this.agentWork.configure(this.replyLimits().repliesMax);

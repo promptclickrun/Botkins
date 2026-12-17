@@ -409,14 +409,14 @@ test("doctor checks the computer with the service stopped, and more with it runn
   assert.deepEqual(names(running), { "Node.js": true, "Data folder": true, "Private files": true, Config: true, Service: true, "Control socket": true, "Secrets at rest": true, "Phone link": true, "Provider: Claude": true, "Provider: Codex": null, Relay: false });
   assert.match(running.checks.find((entry) => entry.name === "Relay").detail, /can't be reached from this computer \(ENOTFOUND\)/);
   assert.deepEqual(running.desktopOnly, ["Viewing and controlling the screen"]);
-  // How many replies may run now, of the ceiling, and what holds it back (desktop/agent-work.mjs).
-  const work = { pressured: true, signal: "memory", limit: 3, ceiling: 24, running: 3, waiting: 5 };
+  // How many replies run and wait, the person's limit if any, and what holds new ones back (desktop/agent-work.mjs).
+  const work = { pressured: true, signal: "memory", limit: null, running: 30, waiting: 5 };
   const held = await examine({ paths, client: fakeService({ doctor: { ...seen, health: { agentWork: work } } }).client, env: {}, fetcher: down, freePort: async () => true, node: "24.1.0" });
   const replies = held.checks.find((entry) => entry.name === "Replies at once");
-  assert.deepEqual([replies.ok, replies.detail], [null, "3 running, 5 waiting. Up to 3 now, of at most 24; held back because memory is low."]);
+  assert.deepEqual([replies.ok, replies.detail], [null, "30 running, 5 waiting. No limit: new replies start while memory allows; new replies held back because memory is low."]);
   assert.match(replies.fix, /repliesMax/);
-  const easy = await examine({ paths, client: fakeService({ doctor: { ...seen, health: { agentWork: { ...work, pressured: false, signal: null, limit: 9, waiting: 0 } } } }).client, env: {}, fetcher: down, freePort: async () => true, node: "24.1.0" });
-  assert.equal(easy.checks.find((entry) => entry.name === "Replies at once").detail, "3 running, 0 waiting. Up to 9 now, of at most 24.");
+  const easy = await examine({ paths, client: fakeService({ doctor: { ...seen, health: { agentWork: { ...work, pressured: false, signal: "cpu", limit: 9, running: 3, waiting: 0 } } } }).client, env: {}, fetcher: down, freePort: async () => true, node: "24.1.0" });
+  assert.equal(easy.checks.find((entry) => entry.name === "Replies at once").detail, "3 running, 0 waiting. Up to 9 (your limit).");
   // The command ends with a failure when something needs fixing, and prints what.
   const report = await botkins(["doctor"], { service: fakeService({ doctor: { ...seen, providers: [] } }), env: { BOTKINS_DATA_DIR: root } });
   assert.equal(report.exit, EXIT.failed);
