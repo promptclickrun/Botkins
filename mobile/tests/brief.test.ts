@@ -670,7 +670,11 @@ test("Unified New bot uses the eligible computer even with no bots and a read-on
   }).default;
   const editor = await mount(el(NewBot));
   t.after(editor.unmount);
-  const tree = editor.root.root;
+  let tree = editor.root.root;
+  const reopen = async key => {
+    await act(async () => editor.root.update(el(NewBot, { key })));
+    tree = editor.root.root;
+  };
   const press = title => act(async () => tree.findByProps({ title }).props.onPress());
   await press("Computer");
   const choices = tree.findAllByType("Row");
@@ -688,6 +692,7 @@ test("Unified New bot uses the eligible computer even with no bots and a read-on
   await press("Create bot");
   assert.deepEqual(writes, [["b", "Mira"]]);
   assert.deepEqual(opened.at(-1), { pathname: "/bot/[id]", params: { id: scopeId("b", "fresh") } });
+  await reopen("import");
   await press("Start from");
   await press("Import");
   assert.deepEqual(agentCalls, [["b", "importableAgents"]]);
@@ -695,6 +700,9 @@ test("Unified New bot uses the eligible computer even with no bots and a read-on
   await press("Create bot");
   assert.deepEqual(agentCalls.at(-1), ["b", "importAgents", ["key"]]);
   assert.deepEqual(opened.at(-1), { pathname: "/bot/[id]", params: { id: scopeId("b", "copy") } });
+  await reopen("draft");
+  await act(async () => tree.findByProps({ label: "Name" }).props.onChangeText("Another bot"));
+  assert.equal(tree.findByProps({ title: "Create bot" }).props.disabled, false);
   pool[1] = entry("b", member);
   pool[2].link = "online";
   await act(async () => useApp.setState({ unifiedHosts: hosts() }));

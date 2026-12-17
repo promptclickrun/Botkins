@@ -98,7 +98,11 @@ export default function NewBot() {
   // starts with a new source even when the computer and template ids are unchanged.
   const source = useMemo(() => hostId && !unavailable ? botTemplateSource(hostId, bundlesSupported) : undefined,
     [hostId, target?.personId, unavailable, bundlesSupported]);
-  const [picker, setPicker] = useState<Detail>();
+  const creating = useRef(false);
+  const [picker, showPicker] = useState<Detail>();
+  const setPicker = (next?: Detail) => {
+    if (!creating.current) showPicker(next);
+  };
   const close = () => setPicker(undefined);
   const back = () => setPicker(picker === "templates" || picker === "import" ? "start" : undefined);
   const allowRemove = usePreventRemove(!!picker && hosts.length > 0, back);
@@ -150,24 +154,31 @@ export default function NewBot() {
     if (chosen) apply(starterStart(chosen));
   }, [starter]);
 
-  const apply = (next?: Start, dismiss = true) => {
+  const replacementLook = (next?: Start) => {
+    if (!next?.look) return;
+    const candidate = lookForHost(next.look, next.key, options);
+    return sameLook(look, candidate) ? undefined : candidate;
+  };
+  const apply = (next?: Start, dismiss = true, nextLook = replacementLook(next)) => {
     selection.current++;
     if (next?.agent || !name.trim() || name === start?.name) setName(next?.name ?? "");
     setRole(next?.role ?? "");
     setSummary(next?.summary ?? "");
     setInstructions(next?.instructions ?? "");
-    const nextLook = next?.look ? lookForHost(next.look, next.key, options) : look;
-    setInitialLook(nextLook);
-    setLook(nextLook);
+    if (nextLook) {
+      setInitialLook(nextLook);
+      setLook(nextLook);
+    }
     setStart(next);
     if (dismiss) close();
   };
 
   const pick = (next?: Start, done?: () => void) => {
     if (next?.agent?.problem) return showToast(next.agent.problem, "error");
+    const nextLook = replacementLook(next);
     const edited = role !== (start?.role ?? "") || summary !== (start?.summary ?? "") || instructions !== (start?.instructions ?? "") ||
-      (next?.agent && name !== (start?.name ?? "")) || (next?.look && !sameLook(look, initialLook));
-    const replace = () => { apply(next); done?.(); };
+      (next?.agent && name !== (start?.name ?? "")) || (nextLook && !sameLook(look, initialLook));
+    const replace = () => { apply(next, true, nextLook); done?.(); };
     if (!edited) return replace();
     Alert.alert("Replace your edits?", next ? `Use ${next.name} as the starting point for this bot.` : "Clear the role, about and instructions.", [
       { text: "Cancel", style: "cancel" }, { text: "Replace", style: "destructive", onPress: replace },
@@ -206,7 +217,9 @@ export default function NewBot() {
 
   const ready = !!target && !!name.trim() && !busy && (!start?.bundle || bundlesSupported);
   const create = async () => {
-    if (!ready) return;
+    if (!ready || creating.current) return;
+    // A second tap can arrive before React commits the disabled button.
+    creating.current = true;
     setBusy(true);
     const fields = { name: name.trim(), role: role.trim(), summary: summary.trim(), instructions: instructions.trim() };
     let id: string | undefined;
@@ -238,11 +251,14 @@ export default function NewBot() {
     if (id) {
       const keep = lookForHost(look, id, options);
       if (canManage) await attempt(api["link.setLook"](id, cleanLook(keep)));
+      allowRemove();
       router.replace({ pathname: "/bot/[id]", params: { id } });
       // Chief of Staff and Money manager suggest Proactive: its setup steps open over the new bot's page.
       if (start?.starter && starterById(start.starter)?.suggestProactive && teams && canManage) router.push(("/bot/" + encodeURIComponent(id) + "/proactive-setup") as Href);
+    } else {
+      creating.current = false;
+      setBusy(false);
     }
-    setBusy(false);
   };
 
   // Keep the editor mounted across reconnects so the person's draft survives.

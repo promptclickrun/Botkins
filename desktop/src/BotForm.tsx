@@ -68,13 +68,16 @@ export default function BotForm({
   const canCreate = creationAllowed && !lostTarget && !busy && (!bundle || bundlesSupported) && !!name.trim() && !!role.trim() && !!instructions.trim();
 
   function pick(next?: Start) {
+    const nextLook = next && !("key" in next) && next.look ? formLook(next.look) : undefined;
+    const changesLook = nextLook && !sameLook(look, nextLook);
     const edited = name !== (source?.name ?? "") || role !== (source?.role ?? "") || summary !== (source?.summary ?? "") ||
-      instructions !== (source?.instructions ?? "") || !sameLook(look, initialLook);
+      instructions !== (source?.instructions ?? "") || (changesLook && !sameLook(look, initialLook));
     if (edited && !window.confirm(`Replace your edits with ${next?.name ?? "a blank bot"}?`)) return;
-    const nextLook = next && ("key" in next || ("source" in next && !next.look)) ? look : formLook(next?.look);
     setSource(next);
-    setInitialLook(nextLook);
-    setLook(nextLook);
+    if (changesLook) {
+      setInitialLook(nextLook);
+      setLook(nextLook);
+    }
     setName(next?.name ?? "");
     setRole(next?.role ?? "");
     setSummary(next?.summary ?? "");
