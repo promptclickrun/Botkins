@@ -32,7 +32,7 @@ import { WorkspaceCanvas } from "./desk/WorkspaceCanvas";
 import { frontItem, studioThreads } from "./desk/workspaceModel";
 import CommandPalette from "./CommandPalette";
 import Inbox from "./InboxPage";
-import { inboxNeeds } from "./inboxQueue";
+import { inboxNeeds, visibleInboxNeeds } from "./inboxQueue";
 import { useInboxDay } from "./useInboxDay";
 import { useInboxDismissals } from "./useInboxDismissals";
 import { readStartScreen } from "./startScreen";
@@ -499,7 +499,10 @@ function App() {
   const [visibleProjectChat, setVisibleProjectChat] = useState<string>();
   const queueDay = useInboxDay();
   const { dismissed } = useInboxDismissals(state, queueDay);
-  const needs = useMemo(() => state ? inboxNeeds(state, queueDay, dismissed) : [], [state?.requests, state?.tasks, state?.workflowRuns, state?.team, state?.remote, state?.inboxMembers, state?.chats, queueDay, dismissed]);
+  // Work, Tasks and Home still own every unresolved decision. Only the Inbox badge
+  // follows local dismissal, without walking the live queue a second time.
+  const needs = useMemo(() => state ? inboxNeeds(state, queueDay) : [], [state?.requests, state?.tasks, state?.workflowRuns, state?.team, state?.remote, state?.inboxMembers, state?.chats, queueDay]);
+  const inboxWaiting = useMemo(() => visibleInboxNeeds(needs, dismissed).length, [needs, dismissed]);
   const waiting = needs.length;
   // Where Tasks opens: an optional task/epic id or project filter (src/Tasks.tsx).
   const [taskTarget, setTaskTarget] = useState<TasksTarget>({ n: 0 });
@@ -1760,8 +1763,8 @@ function App() {
           <Search size={17} />{sideShown && <>Search<kbd>{MOD}K</kbd></>}
         </button>
         {canInbox && (
-          <button type="button" className="team-inbox" aria-label={waiting ? `Inbox, ${waiting} need you` : "Inbox"} title="Inbox" aria-current={page === "Inbox" ? "page" : undefined} onClick={() => nav("Inbox")}>
-            <InboxIcon size={19} /><span>Inbox</span>{waiting > 0 && <span className="count-badge waiting">{waiting}</span>}
+          <button type="button" className="team-inbox" aria-label={inboxWaiting ? `Inbox, ${inboxWaiting} need you` : "Inbox"} title="Inbox" aria-current={page === "Inbox" ? "page" : undefined} onClick={() => nav("Inbox")}>
+            <InboxIcon size={19} /><span>Inbox</span>{inboxWaiting > 0 && <span className="count-badge waiting">{inboxWaiting}</span>}
           </button>
         )}
         <MenuPlaces

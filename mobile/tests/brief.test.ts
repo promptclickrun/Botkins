@@ -361,6 +361,36 @@ test("selective and bulk dismissal reconcile the Inbox, bot status, Work and bad
   assert.deepEqual(opened, []);
 });
 
+test("Unified dismissal names both computers and never reselects a workflow after reconnect", async t => {
+  const previous = useApp.getState();
+  const pool = ["a", "b"].map(serverId => ({ pairing: { serverId }, synced: true, link: "online", parts: { meta: { serverId } } }));
+  const { loadBrief, opened } = screens(pool);
+  const hosts = state => [{ id: "a", primary: true, state: "online" }, { id: "b", state }];
+  const workflowRuns = [{ ...pending, hostId: "a", hostName: "Studio" },
+    { ...pending, id: scopeId("b", pending.id), workflowId: scopeId("b", pending.workflowId), hostId: "b", hostName: "Laptop" }];
+  useApp.setState({ ...online, unified: true, unifiedHosts: hosts("online"), parts: { chats: [], workflowRuns } });
+  const screen = await mount(el(loadBrief()));
+  t.after(async () => { await screen.unmount(); useApp.setState(previous); });
+  const tree = screen.root.root;
+  const press = title => act(async () => tree.findByProps({ title }).props.onPress());
+  const pick = host => tree.findAllByType("Tap").filter(node => node.props.accessibilityRole === "checkbox" && node.props.accessibilityLabel.includes(host));
+  const sync = state => act(async () => useApp.setState({ unifiedHosts: hosts(state) }));
+  await press("Select");
+  assert.equal(pick("Laptop").length, 1);
+  assert.equal(pick("Studio").length, 1);
+  await act(async () => pick("Laptop")[0].props.onPress());
+  await sync("offline");
+  assert.equal(tree.findByProps({ title: "Dismiss 0" }).props.disabled, true);
+  await act(async () => pick("Studio")[0].props.onPress());
+  await sync("online");
+  assert.equal(pick("Laptop").length, 0);
+  await press("Dismiss 1");
+  await press("Select");
+  assert.equal(pick("Laptop")[0].props.accessibilityState.checked, false);
+  assert.equal(pick("Studio").length, 0);
+  assert.deepEqual(opened, []);
+});
+
 test("Work keeps assigned tasks reachable without owner controls and opens the exact workflow run", async (t) => {
   const { Work, opened } = screens();
   const previous = useApp.getState();

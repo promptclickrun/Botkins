@@ -195,6 +195,15 @@ test("Work, Inbox and badges exclude stale, detached and acknowledgment-only ite
     tasks: [{ ...task, history: [{ to: "review", at: old }, { from: "working", to: "review", at: today }] }] }, 3);
 });
 
+test("only a new prompt on yesterday's approval brings it back to both Inbox lists and badges", () => {
+  const card = { key: "publish", kind: "approval", at: 0, time: today - 500 };
+  const state = action => ({ ...empty, chats: [{ ...chat, time: Date.now(), inboxActions: [action] }] });
+  check(state(card), 0);
+  check(state({ ...card, revision: today - 1 }), 0);
+  const [row] = check(state({ ...card, revision: today + 1 }), 1);
+  assert.equal(row.time, today + 1);
+});
+
 test("one decision per live authority, including protected requests, through resolution", () => {
   const requests = [question, question, ...["permission", "secure", "form"].map(kind => ({ ...question, detached: false, id: kind, kind }))];
   const tasks = [task, task, { id: "assigned", status: "ready", assignee: owner }, { id: "gate", status: "review", gate: { kind: "merged", waitingOn: [owner] } },

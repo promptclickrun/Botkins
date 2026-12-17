@@ -1,6 +1,6 @@
 import { router } from "expo-router";
 import { Circle, CircleCheck, X } from "lucide-react-native";
-import { type ReactNode, useEffect, useMemo, useState } from "react";
+import { type ReactNode, useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { Alert, I18nManager, StyleSheet, useWindowDimensions, View } from "react-native";
 import { GestureDetector, usePanGesture } from "react-native-gesture-handler";
 import Animated, { useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
@@ -55,13 +55,20 @@ function needTitle(need: Need) {
 
 function SelectNeeds({ needs, close, dismiss }: { needs: Need[]; close: () => void; dismiss: (keys: string[]) => void }) {
   const { colors } = useTheme();
-  const [initial] = useState(() => needs.map(item => item.key));
+  const [batch, setBatch] = useState(() => needs.map(item => item.key));
   const [selected, setSelected] = useState(() => new Set<string>());
   const current = new Map(needs.map(item => [item.key, item]));
-  const rows = initial.flatMap(key => current.get(key) ?? []);
+  const rows = batch.flatMap(key => current.get(key) ?? []);
   const keys = rows.filter(item => selected.has(item.key)).map(item => item.key);
   const all = rows.length === keys.length;
-  useEffect(() => { if (!rows.length) close(); }, [rows.length, close]);
+  useLayoutEffect(() => {
+    if (!rows.length) return close();
+    // A reconnected computer cannot put a vanished selection back into this batch.
+    if (rows.length < batch.length) {
+      setBatch(rows.map(item => item.key));
+      setSelected(new Set(keys));
+    }
+  });
   return <DecisionModal title="Select items to dismiss" closeLabel="Close selection" close={close} actions={
     <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.sm }}>
       <Button title="Cancel" variant="secondary" onPress={close} wrapLabel style={{ flexGrow: 1, minHeight: 48 }} />

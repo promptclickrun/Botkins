@@ -440,6 +440,26 @@ try {
   await expect(pick(/Secure input/)).toHaveCount(1);
   await expect(page.getByText("Private label")).toHaveCount(0);
   await button("Cancel").click();
+  // Same workflow, same run id on two computers. Rejoining must never grow the batch.
+  const unified = state => ({ ...only, chats: [], remote: { unified: true, localServerId: "a", unifiedHosts: [{ id: "b", state }] },
+    workflowRuns: [{ ...approval, hostId: "local", hostName: "Studio" },
+      { ...approval, hostId: "b", hostName: "Laptop", id: "rh~b~wf", workflowId: "rh~b~flow" }] });
+  await draw(unified("online"));
+  await expect(badge).toHaveText("2");
+  await button("Select").click();
+  await expect(pick(/Publish.*Studio/)).toHaveCount(1);
+  await pick(/Publish.*Laptop/).check();
+  await draw(unified("offline"));
+  await expect(button("Dismiss 0")).toBeDisabled();
+  await pick(/Publish.*Studio/).check();
+  await draw(unified("online"));
+  await expect(badge).toHaveText("2");
+  await expect(pick(/Publish.*Laptop/)).toHaveCount(0);
+  await button("Dismiss 1").click();
+  await expect(badge).toHaveText("1");
+  await button("Select").click();
+  await expect(pick(/Publish.*Laptop/)).not.toBeChecked();
+  await button("Cancel").click();
   const prefs = await page.evaluate(() => Object.keys(localStorage).filter(k => k.includes("inbox.dismissed.")).map(k => localStorage[k]));
   assert.doesNotMatch(JSON.stringify(prefs), /Unsent answer|Read schedule|Private label|Which train/);
   assert.deepEqual(await page.evaluate(() => window.events), []);

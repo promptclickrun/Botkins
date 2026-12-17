@@ -70,8 +70,12 @@ export function inboxDecisions(state: State, now = Date.now(), rights = access(s
   return rows;
 }
 
+export function visibleInboxNeeds(needs: InboxRow[], dismissed?: ReadonlySet<string>) {
+  return dismissed?.size ? needs.filter(row => !dismissed.has(decisionRef(row))) : needs;
+}
+
 export function inboxNeeds(state: State, now = Date.now(), dismissed?: ReadonlySet<string>) {
-  return [...inboxDecisions(state, now).values()].filter(row => row.group === "needs" && (!dismissed?.size || !dismissed.has(decisionRef(row))));
+  return visibleInboxNeeds([...inboxDecisions(state, now).values()].filter(row => row.group === "needs"), dismissed);
 }
 
 export function inboxCount(state: State, now = Date.now(), dismissed?: ReadonlySet<string>) {

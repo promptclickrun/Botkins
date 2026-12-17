@@ -3168,6 +3168,8 @@ export type WorkflowStepRun = {
   branch?: string | null;
 };
 export type WorkflowRun = {
+  hostId?: string;
+  hostName?: string;
   id: string;
   workflowId: string;
   workflowName: string;

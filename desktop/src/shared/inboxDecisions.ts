@@ -166,10 +166,13 @@ export function decisionItems<R extends Request, T extends Task, W extends Workf
     const who = viewer(chat);
     if (!who?.chat) continue;
     for (const action of chat.inboxActions) {
-      if (!action.key || !Object.hasOwn(labels, action.kind) || !day.includes(action.time)) continue;
+      // A fresh prompt can reuse a card created on a previous day. Local draft
+      // edits do not change the host's prompt revision.
+      const time = Math.max(action.time, action.revision ?? action.time);
+      if (!action.key || !Object.hasOwn(labels, action.kind) || !day.includes(time)) continue;
       if (who.personId !== "owner" && !(action.members === "chat" || action.members === "workflow" && who.useSpace)) continue;
       const key = identity(who, "chat", chat.id, action.key);
-      rows.set(key, { key, time: action.time, chat, action, summary: labels[action.kind] });
+      rows.set(key, { key, time, chat, action, summary: labels[action.kind] });
     }
   }
 

@@ -749,6 +749,8 @@ function resolveOutputA2ui(a2uiCfg, context, wf, run, bot, targetChat, ws) {
     .map((id) => applied.surfaces.get(id))
     .filter((s) => s && !s.deleted && !seenPromoted.has(s.surfaceId));
   const surfaces = [...promotedSurfaces, ...createdSurfaces];
+  // Only a new workflow output renews the prompt. User edits also change updatedAt.
+  for (const surface of surfaces) surface.promptAt = surface.updatedAt;
   const fallbackText = surfaces
     .map((s) => summarizeA2uiSurface(s).text)
     .filter(Boolean)

@@ -599,7 +599,7 @@ export function useNeeds(tasks: BotTask[] | undefined, bots: Map<string, Bot>, a
       }
       if ("run" in item) {
         const { run, label } = item;
-        return { ...row, workflow: true, title: run.workflowName, caption: ["Approval needed", label, ago(run.startedAt)].filter(Boolean).join(" · "), onPress: () => openRuns(run.workflowId, run.id) };
+        return { ...row, workflow: true, title: run.workflowName, caption: [run.hostName, "Approval needed", label, ago(run.startedAt)].filter(Boolean).join(" · "), onPress: () => openRuns(run.workflowId, run.id) };
       }
       const { task } = item;
       const bot = task.botId ? bots.get(task.botId) : undefined;
