@@ -3,7 +3,7 @@ import { Dices } from "lucide-react-native";
 import { useState } from "react";
 import { ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { type BotkinLook, cleanLook, lookOf, randomLook, sameLook } from "@/data/botLook";
+import { type BotkinLook, type LookOptions, cleanLook, lookOf, randomLook, sameLook } from "@/data/botLook";
 import { useBot } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
 import { Button, EmptyState, Sheet, space } from "@/ui";
@@ -14,31 +14,36 @@ import { LookStage } from "./LookStage";
 export default function BotStudio() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const bot = useBot(id);
+  const options = useLookOptions();
+  const [busy, setBusy] = useState(false);
   if (!bot) return (
       <Sheet title="Bot Studio">
         <EmptyState title="This bot is gone" />
       </Sheet>
     );
-  return <Studio id={bot.id} saved={lookOf(bot)} />;
-}
-
-function Studio({ id, saved }: { id: string; saved: BotkinLook }) {
-  const insets = useSafeAreaInsets();
-  const options = useLookOptions();
-  const [look, setLook] = useState<BotkinLook>(saved);
-  const [busy, setBusy] = useState(false);
-  const [dragging, setDragging] = useState(false);
-  const changed = !sameLook(look, saved);
-
-  const save = async () => {
+  const save = async (look: BotkinLook) => {
     setBusy(true);
-    const done = await attempt(api["link.setLook"](id, cleanLook(look)).then(() => true));
+    const done = await attempt(api["link.setLook"](bot.id, cleanLook(look)).then(() => true));
     setBusy(false);
     if (done) router.back();
   };
+  return <Studio key={bot.id} saved={lookOf(bot)} options={options} busy={busy} save={save} />;
+}
+
+export function Studio({ saved, options, busy, save, close }: {
+  saved: BotkinLook;
+  options: LookOptions;
+  busy?: boolean;
+  save: (look: BotkinLook) => void;
+  close?: () => void;
+}) {
+  const insets = useSafeAreaInsets();
+  const [look, setLook] = useState(saved);
+  const [dragging, setDragging] = useState(false);
+  const changed = !sameLook(look, saved);
 
   return (
-    <Sheet title="Bot Studio" action="Save" onAction={() => void save()} actionDisabled={!changed} actionLoading={busy} scroll={false} contentStyle={{ paddingHorizontal: 0, paddingBottom: 0, gap: 0 }}>
+    <Sheet title="Bot Studio" action="Save" onAction={() => save(look)} onClose={close} actionDisabled={!changed} actionLoading={busy} scroll={false} contentStyle={{ paddingHorizontal: 0, paddingBottom: 0, gap: 0 }}>
       <View style={{ paddingHorizontal: space.xl, paddingBottom: space.md }}>
         <LookStage look={look} size={128}>
           <Button title="Surprise me" icon={Dices} variant="secondary" size="sm" onPress={() => setLook(randomLook(options))} style={{ alignSelf: "center" }} />

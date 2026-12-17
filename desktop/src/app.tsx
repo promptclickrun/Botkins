@@ -2174,8 +2174,8 @@ function App() {
       )}
       <dialog
         ref={dialog}
-        className={modal === "settings" ? "settings-window" : modal === "bot" ? "bot-sheet" : modal === "model" ? "model-dialog" : undefined}
-        aria-label={modal === "settings" ? "Settings" : modal === "bot" ? "Create a bot" : modal === "model" ? "Model" : undefined}
+        className={modal === "settings" ? "settings-window" : modal === "bot" ? "bot-sheet new-bot-sheet" : modal === "model" ? "model-dialog" : undefined}
+        aria-label={modal === "settings" ? "Settings" : modal === "bot" ? "New bot" : modal === "model" ? "Model" : undefined}
         onClick={(event) => {
           if (modal !== "model" || event.target !== event.currentTarget) return;
           const box = event.currentTarget.getBoundingClientRect();
@@ -2186,7 +2186,7 @@ function App() {
         {modal !== "settings" && <div className="sectionhead">
           <h2>
             {modal === "bot"
-              ? "Create a bot"
+              ? "New bot"
               : modal === "group" ? "New group chat"
               : modal === "chat"
                 ? chatProject

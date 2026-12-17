@@ -54,7 +54,8 @@ try {
   // Create a bot from a template with a chosen character and palette.
   await page.getByRole("button", { name: "Add bot", exact: true }).click();
   await stubTemplate(app);
-  await dialog.getByRole("button", { name: "Start from template", exact: true }).click();
+  await dialog.getByRole("button", { name: /^Start from/ }).click();
+  await page.getByRole("button", { name: "Templates", exact: true }).click();
   await dialog.getByRole("group", { name: "Marketplace templates" }).getByRole("button", { name: /Archive Guide/ }).click();
   await expect(dialog.getByLabel("Role", { exact: true })).toHaveValue("Research assistant");
   await expect(dialog.getByLabel("Name", { exact: true })).toHaveValue("Archive Guide");

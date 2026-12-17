@@ -656,46 +656,55 @@ test("Unified New bot uses the eligible computer even with no bots and a read-on
     return rescopeMobileResult("addBot", "fresh", route.hostId, ctx.primaryId);
   } };
   const NewBot = phoneModule("../src/features/bots/NewBot", { ...imports,
-    "expo-router": { router: { replace: target => opened.push(target) }, useLocalSearchParams: () => ({}) },
-    "react-native-reanimated": {}, "@/state/files": {}, "@/features/market/agents/calls": {},
+    "expo-router": { router: { replace: target => opened.push(target) }, useLocalSearchParams: () => ({}), usePreventRemove: () => () => {} },
+    "react-native-keyboard-controller": { KeyboardAwareScrollView: "Scroll", KeyboardAvoidingView: "Footer" },
+    "react-native-safe-area-context": { useSafeAreaInsets: () => ({ bottom: 24 }) },
+    "react-native": { ...imports["react-native"], Alert: { alert: (_, __, actions) => actions.find(a => a.text === "Replace").onPress() } },
+    "@/state/files": {}, "@/features/market/agents/calls": {},
     "@/data/botLook": { randomLook: () => ({}), lookForHost: look => look },
-    "./LookEditor": {}, "./LookStage": { LookStage: "LookStage" },
+    "./BotStudio": { Studio: "Studio" },
     "./MarketTemplates": {}, "./TemplateBundle": { TemplateBundle: "TemplateBundle" },
-    "@/ui": Object.assign(imports["@/ui"], { useTextPrompt: () => ({}) }),
+    "@/ui": Object.assign(imports["@/ui"], { useTextPrompt: () => ({}), useTheme: () => ({ colors: {}, control: { field: 44, button: { lg: 50 } } }),
+      Sheet: ({ children, footer, ...props }) => el("Sheet", props, children, footer) }),
     "@/state/link": { api, callHost, hostView: id => pool.find(entry => entry.pairing.serverId === id), attempt: async result => result },
   }).default;
   const editor = await mount(el(NewBot));
   t.after(editor.unmount);
   const tree = editor.root.root;
-  const choices = () => tree.findAllByType("Chip").filter(chip => chip.props.label.startsWith("Computer "));
-  assert.deepEqual(choices().map(chip => chip.props.label), ["Computer b"]);
-  assert.ok(choices()[0].props.selected);
-  assert.deepEqual(agentCalls, [["b", "importableAgents"]]);
+  const press = title => act(async () => tree.findByProps({ title }).props.onPress());
+  await press("Computer");
+  const choices = tree.findAllByType("Row");
+  assert.deepEqual(choices.map(row => row.props.title), ["Computer b"]);
+  assert.ok(choices[0].props.trailing);
+  await press("Computer b");
+  assert.deepEqual(agentCalls, [], "the agent lookup is deferred until Import opens");
   await act(async () => tree.findByProps({ label: "Name" }).props.onChangeText("Mira"));
   pool[1].link = "offline";
   await act(async () => useApp.setState({ unifiedHosts: hosts() }));
-  assert.equal(tree.findByType("Sheet").props.onAction, undefined);
+  assert.equal(tree.findAllByProps({ title: "Create bot" }).length, 0);
   pool[1].link = "online";
   await act(async () => useApp.setState({ unifiedHosts: hosts() }));
   assert.equal(tree.findByProps({ label: "Name" }).props.value, "Mira", "a reconnect must not discard a draft");
-  await act(async () => tree.findByType("Sheet").props.onAction());
+  await press("Create bot");
   assert.deepEqual(writes, [["b", "Mira"]]);
   assert.deepEqual(opened.at(-1), { pathname: "/bot/[id]", params: { id: scopeId("b", "fresh") } });
-  await act(async () => tree.findByProps({ title: "Import" }).props.onPress());
-  await act(async () => tree.findByProps({ label: "Helper" }).props.onPress());
-  await act(async () => tree.findByType("Sheet").props.onAction());
+  await press("Start from");
+  await press("Import");
+  assert.deepEqual(agentCalls, [["b", "importableAgents"]]);
+  await press("Helper");
+  await press("Create bot");
   assert.deepEqual(agentCalls.at(-1), ["b", "importAgents", ["key"]]);
   assert.deepEqual(opened.at(-1), { pathname: "/bot/[id]", params: { id: scopeId("b", "copy") } });
   pool[1] = entry("b", member);
   pool[2].link = "online";
   await act(async () => useApp.setState({ unifiedHosts: hosts() }));
-  assert.equal(tree.findByType("Sheet").props.actionDisabled, true, "do not silently retarget an open draft");
-  await act(async () => tree.findByType("Sheet").props.onAction());
+  assert.equal(tree.findByProps({ title: "Create bot" }).props.disabled, true, "do not silently retarget an open draft");
+  await press("Create bot");
   assert.equal(writes.length, 1);
   pool[2].link = "offline";
   await act(async () => useApp.setState({ unifiedHosts: hosts() }));
   assert.equal(inbox.root.root.findAllByType("Menu").length, 0);
-  assert.equal(tree.findByType("Sheet").props.onAction, undefined);
+  assert.equal(tree.findAllByProps({ title: "Create bot" }).length, 0);
 });
 
 test("only a new Inbox press resets the same mounted page", async t => {

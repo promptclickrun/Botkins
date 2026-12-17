@@ -34,7 +34,6 @@ export default function FirstBot({
   const [agents, setAgents] = useState<ImportableAgent[]>();
   const [picked, setPicked] = useState<string[]>([]);
   const [creating, setCreating] = useState(false);
-  const [starter, setStarter] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState("");
   const heading = useRef<HTMLHeadingElement>(null);
@@ -70,26 +69,6 @@ export default function FirstBot({
     return (
       <FirstRunFrame step={2} label="firstrun-title" stepRef={heading} other={other}>
         <div className="firstbot firstbot-card">
-          <div className="firstbot-starters" role="group" aria-label="Starters">
-            {EVERYDAY_STARTERS.map((s) => (
-              <button key={s.id} type="button" className="firstbot-starter" aria-pressed={starter === s.id} onClick={() => setStarter(starter === s.id ? undefined : s.id)}>
-                <span className="firstbot-starter-head">
-                  <BotAvatar look={s.look} size={56} badge={false} />
-                  <strong>{s.name}</strong>
-                </span>
-                <small>{s.summary}</small>
-              </button>
-            ))}
-            <button type="button" className="firstbot-starter firstbot-starter-scratch" aria-pressed={!starter} onClick={() => setStarter(undefined)}>
-              <span className="firstbot-starter-head">
-                <span className="firstbot-scratch-icon" aria-hidden="true">
-                  <Sparkles size={24} />
-                </span>
-                <strong>Start from scratch</strong>
-              </span>
-              <small>Pick your own name, look and instructions.</small>
-            </button>
-          </div>
           {problem && (
             <div className="welcome-problem" role="alert">
               <CircleAlert size={16} />
@@ -98,8 +77,26 @@ export default function FirstBot({
           )}
           <div className="firstbot-form">
             <BotForm
-              key={starter ?? "own"}
-              starter={starter}
+              firstRun={(source, pick) => (
+                <div className="firstbot-starters" role="group" aria-label="Starters">
+                  {EVERYDAY_STARTERS.map(s => (
+                    <button key={s.id} type="button" className="firstbot-starter" aria-pressed={source === s} onClick={() => pick(source === s ? undefined : s)}>
+                      <span className="firstbot-starter-head">
+                        <BotAvatar look={s.look} size={56} badge={false} />
+                        <strong>{s.name}</strong>
+                      </span>
+                      <small>{s.summary}</small>
+                    </button>
+                  ))}
+                  <button type="button" className="firstbot-starter firstbot-starter-scratch" aria-pressed={!source} onClick={() => pick()}>
+                    <span className="firstbot-starter-head">
+                      <span className="firstbot-scratch-icon" aria-hidden="true"><Sparkles size={24} /></span>
+                      <strong>Start from scratch</strong>
+                    </span>
+                    <small>Pick your own name, look and instructions.</small>
+                  </button>
+                </div>
+              )}
               remote={remote}
               saved={saved}
               agents={agents}

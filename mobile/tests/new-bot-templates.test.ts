@@ -33,27 +33,68 @@ async function editor(t: TestContext, template?: string, replies: Array<() => un
   const link = { api: new Proxy({}, { get: (_, method: string) => (...args: unknown[]) => callHost("a", method, ...args) }),
     callHost, attempt: async work => work, pooledEntries: () => pool, hostView: id => pool.find(e => e.pairing.serverId === id) };
   const hooks = phoneModule("../src/state/hooks", { "@/ui/useOnShow": {}, "./useAppActive": {}, "./link": link });
-  const ui = new Proxy({ useTextPrompt: () => ({}), space: {} }, { get: (o, key) => key in o ? o[key] : String(key) });
+  const prompts = [];
+  const ui = new Proxy({ useTextPrompt: () => ({}), space: {}, useTheme: () => ({ colors: {}, control: { button: { lg: 52 }, field: 44 } }),
+    Sheet: ({ children, footer, ...props }) => el("Sheet", props, children, footer),
+  }, { get: (o, key) => key in o ? o[key] : String(key) });
   const modules = { "@/state/link": link, "@/state/hooks": hooks, "@/ui": ui,
     "@/features/market/agents/calls": phoneModule("../src/features/market/agents/calls", { "@/state/link": link }),
     "@/features/home/useWorkAccess": phoneModule("../src/features/home/useWorkAccess", { "@/state/link": link }) };
   const market = phoneModule("../src/features/market/data", modules);
   const picker = phoneModule("../src/features/bots/MarketTemplates", { ...modules, "@/features/market/data": market });
   const NewBot = phoneModule("../src/features/bots/NewBot", { ...modules, "@/features/market/data": market,
-    "expo-router": { useLocalSearchParams: () => ({ template }) }, "react-native": { View: "View", ScrollView: "ScrollView" },
-    "react-native-reanimated": {}, "lucide-react-native": {}, "@/state/files": {}, "@/data/botLook": { randomLook: () => ({}) },
-    "./LookEditor": {}, "./LookStage": { LookStage: "LookStage" }, "./TemplateBundle": { TemplateBundle: "TemplateBundle" },
+    "expo-router": { useLocalSearchParams: () => ({ template }), usePreventRemove: () => () => {} },
+    "react-native": { View: "View", useWindowDimensions: () => ({ width: 390, height: 844 }), Alert: { alert: (title, text, actions) => prompts.push({ title, actions }) } },
+    "react-native-keyboard-controller": { KeyboardAwareScrollView: "Scroll", KeyboardAvoidingView: "Footer" },
+    "react-native-safe-area-context": { useSafeAreaInsets: () => ({ bottom: 32 }) },
+    "lucide-react-native": new Proxy({}, { get: (_, key) => String(key) }), "@/state/files": {},
+    "@/data/botLook": { randomLook: () => ({}), sameLook: (a, b) => a === b, lookForHost: look => look },
+    "./BotStudio": { Studio: "Studio" }, "./TemplateBundle": { TemplateBundle: "TemplateBundle" },
     "./MarketTemplates": picker }).default;
   const screen = await mount(el(NewBot));
   t.after(async () => { await screen.unmount(); await act(async () => useApp.setState(previous)); });
   const tree = screen.root.root;
   const press = props => act(async () => tree.findByProps(props).props.onPress());
-  const close = () => act(async () => tree.findByType("Sheet").props.onClose());
-  const open = () => press({ title: "Start from template" });
+  const back = () => act(async () => tree.findByType("Sheet").props.onClose());
+  const close = async () => { await back(); await back(); };
+  const open = async () => { await press({ title: "Start from" }); await press({ title: "Templates" }); };
+  const computer = async title => { await press({ title: "Computer" }); await press({ title }); };
   const name = () => tree.findByProps({ label: "Name" }).props.value;
   const update = () => act(async () => publish());
-  return { pool, calls, replies, tree, press, close, open, name, update, market, modules };
+  return { pool, calls, replies, tree, press, close, open, back, computer, name, update, market, modules, prompts };
 }
+
+test("Quick sheet retains expanded edits and waits for consent before replacing them", async t => {
+  const { press, tree, back, name, prompts, calls } = await editor(t);
+  await press({ title: "Start from" });
+  await press({ title: "Trip Planner" });
+  await press({ label: "Suggested names" });
+  await press({ title: "Juniper" });
+  await press({ label: "Expand instructions" });
+  await act(async () => tree.findByProps({ accessibilityLabel: "Instructions" }).props.onChangeText("Compare train fares."));
+  await back();
+  await press({ title: "Start from" });
+  await press({ title: "Writing Partner" });
+  assert.equal(prompts[0].title, "Replace your edits?");
+  await back();
+  assert.equal(name(), "Juniper");
+  assert.equal(tree.findByProps({ label: "Instructions" }).props.value, "Compare train fares.");
+  assert.equal(tree.findByType("Footer").findByProps({ title: "Create bot" }).props.disabled, false);
+  assert.deepEqual(calls, [], "built-in choices do not load the marketplace");
+  await press({ title: "Start from" });
+  await press({ title: "Start from scratch" });
+  await act(async () => prompts.at(-1).actions.find(a => a.text === "Replace").onPress());
+  assert.equal(tree.findByProps({ label: "Instructions" }).props.value, "");
+  assert.equal(name(), "Juniper", "a chosen name stays when switching away from a starter");
+});
+
+test("editing while Marketplace is opening wins over a late template", async t => {
+  const pending = Promise.withResolvers();
+  const { tree } = await editor(t, "sample", [() => pending.promise]);
+  await act(async () => tree.findByProps({ label: "Instructions" }).props.onChangeText("Keep this."));
+  await act(async () => pending.resolve(sample("late")));
+  assert.equal(tree.findByProps({ label: "Instructions" }).props.value, "Keep this.");
+});
 
 test("the standalone Market still loads the primary list and legacy detail independently of the picker", async t => {
   const { calls, open, market, modules, pool, update, tree } = await editor(t);
@@ -76,7 +117,7 @@ test("the standalone Market still loads the primary list and legacy detail indep
 });
 
 test("New bot browses and retries on the creator, with separate caches and detail versions per computer", async t => {
-  const { calls, replies, tree, press, close, open, name } = await editor(t);
+  const { calls, replies, tree, press, close, open, name, computer } = await editor(t);
   const retry = () => act(async () => tree.findByProps({ action: "Try again" }).props.onAction());
   replies.push(() => { throw Error("Offline"); });
   await open();
@@ -90,13 +131,13 @@ test("New bot browses and retries on the creator, with separate caches and detai
   await retry();
   assert.deepEqual(calls.slice(2), [["b", detail, "sample", 2], ["b", detail, "sample", 2]]);
   assert.equal(name(), "b");
-  await press({ label: "c" });
+  await computer("c");
   await open();
   assert.equal(tree.findAllByProps({ title: "b" }).length, 0);
   await press({ title: "c" });
   assert.deepEqual(calls.slice(4), [["c", browse, {}], ["c", detail, "sample"]]);
   assert.equal(name(), "c");
-  await press({ label: "d" });
+  await computer("d");
   await open();
   assert.ok(tree.findByProps({ title: "Update the app on your computer" }));
   assert.equal(calls.length, 6);
@@ -104,9 +145,9 @@ test("New bot browses and retries on the creator, with separate caches and detai
 
 test("template preload follows the selected creator and ignores a superseded computer's response", async t => {
   const old = Promise.withResolvers();
-  const { calls, name, press } = await editor(t, "sample", [() => old.promise]);
+  const { calls, name, computer } = await editor(t, "sample", [() => old.promise]);
   assert.deepEqual(calls, [["b", detail, "sample", 2]]);
-  await press({ label: "c" });
+  await computer("c");
   assert.deepEqual(calls.at(-1), ["c", detail, "sample"]);
   assert.equal(name(), "c");
   await act(async () => old.resolve(sample("wrong computer")));
@@ -114,7 +155,7 @@ test("template preload follows the selected creator and ignores a superseded com
 });
 
 test("a reconnect discards pending picker reads and losing the creator role cancels detail selection", async t => {
-  const { pool, calls, replies, open, update, tree, press, name, close } = await editor(t);
+  const { pool, calls, replies, open, update, tree, press, name, close, computer } = await editor(t);
   const oldList = Promise.withResolvers();
   replies.push(() => oldList.promise);
   await open();
@@ -134,8 +175,8 @@ test("a reconnect discards pending picker reads and losing the creator role canc
   assert.equal(calls.length, 3);
   await close();
   assert.equal(name(), "");
-  assert.ok(tree.findByType("Sheet").props.actionDisabled);
-  await press({ label: "c" });
+  assert.ok(tree.findByProps({ title: "Create bot" }).props.disabled);
+  await computer("c");
   await open();
   assert.ok(tree.findByProps({ title: "c" }));
   assert.equal(tree.findAllByProps({ title: "stale" }).length, 0);
@@ -143,8 +184,8 @@ test("a reconnect discards pending picker reads and losing the creator role canc
 
 test("an unsupported creator cannot preload using a different computer's capabilities", async t => {
   const initial = Promise.withResolvers();
-  const { calls, name, press } = await editor(t, "sample", [() => initial.promise]);
-  await press({ label: "d" });
+  const { calls, name, computer } = await editor(t, "sample", [() => initial.promise]);
+  await computer("d");
   await act(async () => initial.resolve(sample("wrong version")));
   assert.deepEqual(calls, [["b", detail, "sample", 2]]);
   assert.equal(name(), "");

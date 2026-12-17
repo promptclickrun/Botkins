@@ -601,10 +601,15 @@ async function directory() {
   for (const name of ["Scout", "Fern", "Reed"]) await expect(list).toContainText(name);
   await list.getByRole("button", { name: "New bot" }).click();
   await target.selectOption("second");
+  await form.locator('[name="name"]').fill("Piper");
+  await form.locator('[name="role"]').fill("Writer");
+  await form.locator('[name="instructions"]').fill("Draft headlines for review.");
+  await expect(submit).toBeEnabled();
   await page.evaluate(() => { window.fixture.remote.unifiedHosts[1].state = "offline"; window.publish(); });
   await expect(submit).toBeDisabled();
   await page.evaluate(() => { window.fixture.remote.unifiedHosts[1].state = "online"; window.publish(); });
   await expect(target).toHaveValue("second");
+  await expect(submit).toBeEnabled();
   await form.getByRole("button", { name: "Cancel" }).click();
   await list.getByRole("button", { name: "Back to Inbox" }).click();
   await expect(inbox.locator(".inbox-bot")).toHaveCount(2);

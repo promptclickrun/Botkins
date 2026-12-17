@@ -122,6 +122,7 @@ try {
   // Create a new bot instead: the form, which can still start from an agent. Back keeps the choices.
   await button("Create a new bot instead").click();
   await heading("Create your first bot").waitFor();
+  await page.getByRole("button", { name: /^Start from From scratch/ }).click();
   await page.getByRole("button", { name: "Import", exact: true }).click();
   const group = page.getByRole("group", { name: "Your GitHub Copilot agents" });
   await expect(group.getByRole("button", { name: "Huge", exact: true })).toBeDisabled();
@@ -158,6 +159,7 @@ try {
   // Create a bot later: agents that are bots already say so, and can still be used as a start.
   await botrow.getByRole("button", { name: "Add a bot", exact: true }).click();
   const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: /^Start from/ }).click();
   await dialog.getByRole("button", { name: "Import", exact: true }).click();
   const menu = dialog.getByRole("group", { name: "Your GitHub Copilot agents" });
   await menu.getByText("Already a bot · Backend development specialist").waitFor();
@@ -207,7 +209,8 @@ try {
   await starters.first().click();
   await expect(page.getByLabel("Name", { exact: true })).toHaveValue("");
   await stubTemplate(app);
-  await page.getByRole("button", { name: "Start from template" }).click();
+  await page.getByRole("button", { name: /^Start from From scratch/ }).click();
+  await button("Templates").click();
   await page.getByRole("group", { name: "Marketplace templates" }).waitFor();
   await expect(page.getByRole("group", { name: /agents$/ })).toHaveCount(0);
   await page.keyboard.press("Escape");
@@ -218,7 +221,7 @@ try {
   // The form's own checks still apply.
   await page.getByLabel("Name", { exact: true }).fill("Nova");
   await page.getByLabel("Role", { exact: true }).fill("Everyday helper");
-  await page.getByRole("textbox", { name: "What should it help with?", exact: true }).fill("Help me plan my day.");
+  await page.getByRole("textbox", { name: "Instructions", exact: true }).fill("Help me plan my day.");
   await button("Create bot").click();
   // Making the bot opens its chat, with a few things to try.
   await expect(page.getByRole("group", { name: "Your bots" }).locator(".botrow-tag")).toContainText("Nova");

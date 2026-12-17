@@ -25,7 +25,15 @@ try {
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1280, 880));
   const snapshot = () => page.evaluate(() => window.botkins.snapshot());
   const main = page.locator("main");
-  const dialog = page.getByRole("dialog");
+  const dialog = page.getByRole("dialog", { name: "New bot" });
+  const start = dialog.getByRole("button", { name: /^Start from/ });
+  const picker = page.getByRole("dialog", { name: "Start from" });
+  const templates = page.getByRole("dialog", { name: "Templates", exact: true });
+  async function openTemplates() {
+    await start.click();
+    await picker.getByRole("button", { name: "Templates" }).click();
+    return templates.getByRole("group", { name: "Your templates" });
+  }
   async function shoot(name) {
     if (!shots) return;
     for (const theme of ["light", "dark"]) {
@@ -65,18 +73,35 @@ try {
   const bundle = { skills: [{ name: "check-source", description: "Check a citation.", instructions: "Read the source before trusting the claim." }] };
   writeFileSync(shared, JSON.stringify({ ...file, version: 2, bundle, name: "Fact Finder", role: "Checks claims", summary: "Finds the source", instructions: "Check every claim against a primary source." }));
   await page.getByRole("navigation").getByRole("button", { name: "Main", exact: true }).click();
-  await page.getByRole("button", { name: "Add bot", exact: true }).click();
+  const add = page.getByRole("button", { name: "Add a bot", exact: true }).first();
+  await add.click();
   await stubTemplate(app);
-  await dialog.getByRole("button", { name: "Start from template", exact: true }).click();
-  await dialog.getByRole("group", { name: "Your templates" }).getByRole("button", { name: "Scout", exact: true }).waitFor();
-  await shoot("create-bot-template-menu");
-  await dialog.getByRole("button", { name: "Import", exact: true }).click();
-  await dialog.getByRole("button", { name: "Import from file…", exact: true }).click();
-  // Importing picks the template and closes the menu; reopen it to see the choice.
-  await dialog.getByRole("button", { name: "Start from template", exact: true }).click();
-  await expect(dialog.getByRole("group", { name: "Your templates" }).getByRole("button", { name: "Fact Finder", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await start.click();
+  await picker.getByRole("button", { name: "Trip Planner", exact: true }).click();
+  await expect(start).toContainText("Trip Planner");
+  await dialog.getByRole("button", { name: "Expand instructions" }).click();
+  const expanded = page.getByRole("dialog", { name: "Instructions" });
+  await expanded.getByRole("textbox").fill("Plan a weekend in the mountains.");
   await page.keyboard.press("Escape");
-  await expect(dialog.getByRole("group", { name: "Your templates" })).toHaveCount(0);
+  await start.click();
+  page.once("dialog", prompt => prompt.dismiss());
+  await picker.getByRole("button", { name: "Start from scratch" }).click();
+  await page.keyboard.press("Escape");
+  await expect(dialog.getByRole("textbox", { name: "Instructions" })).toHaveValue("Plan a weekend in the mountains.");
+  await start.click();
+  page.once("dialog", prompt => prompt.accept());
+  await picker.getByRole("button", { name: "Start from scratch" }).click();
+  await expect(dialog.getByLabel("Name", { exact: true })).toHaveValue("");
+  await expect(dialog.getByRole("textbox", { name: "Instructions" })).toHaveValue("");
+  await start.click();
+  await shoot("create-bot-template-menu");
+  await picker.getByRole("button", { name: "Import", exact: true }).click();
+  await page.getByRole("button", { name: "Import from file…", exact: true }).click();
+  // Importing picks the template and closes the menu; reopen it to see the choice.
+  const mine = await openTemplates();
+  await expect(mine.getByRole("button", { name: "Fact Finder", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await page.keyboard.press("Escape");
+  await expect(templates).toHaveCount(0);
   await expect(dialog).toBeVisible();
   await dialog.getByText("Someone else wrote these instructions").waitFor();
   await expect(dialog.getByLabel("Name", { exact: true })).toHaveValue("Fact Finder");
@@ -91,17 +116,22 @@ try {
   assert.deepEqual([imported.source, imported.from], ["imported", "From a friend.json"]);
 
   // A marketplace template fills the form, and a saved template can be deleted.
-  await page.getByRole("button", { name: "Add bot", exact: true }).click();
-  await dialog.getByRole("button", { name: "Start from template", exact: true }).click();
-  await dialog.getByRole("group", { name: "Your templates" }).getByRole("button", { name: "Fact Finder", exact: true }).click();
+  await add.click();
+  await openTemplates();
+  await mine.getByRole("button", { name: "Fact Finder", exact: true }).click();
   await expect(dialog.locator(".template-bundle")).toContainText("check-source");
-  await dialog.getByRole("button", { name: "Start from template", exact: true }).click();
-  await dialog.getByRole("button", { name: /Archive Guide/ }).click();
+  await openTemplates();
+  await templates.getByRole("button", { name: /Archive Guide/ }).click();
   await expect(dialog.locator(".template-bundle")).toHaveCount(0);
   await expect(dialog.getByLabel("Role", { exact: true })).toHaveValue("Research assistant");
-  await dialog.getByRole("button", { name: "Start from template", exact: true }).click();
-  await dialog.getByRole("button", { name: "Options for template Scout", exact: true }).click();
-  await dialog.getByRole("menuitem", { name: "Delete" }).click();
+  await openTemplates();
+  const options = templates.getByRole("button", { name: "Options for template Scout", exact: true });
+  await options.click();
+  page.once("dialog", prompt => prompt.dismiss());
+  await templates.getByRole("menuitem", { name: "Delete" }).click();
+  await options.click();
+  page.once("dialog", prompt => prompt.accept());
+  await templates.getByRole("menuitem", { name: "Delete" }).click();
   await expect.poll(async () => (await snapshot()).templates.some((t) => t.name === "Scout")).toBe(false);
   assert.deepEqual(errors, []);
   console.log("Templates: save from a bot, export a file, import a shared file with a review note, create a bot from it, marketplace templates and delete passed.");
