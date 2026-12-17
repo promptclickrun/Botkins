@@ -29,15 +29,13 @@ export function spawnAgent(file, args, options) {
 //    Under the reserve, or with the V8 heap over 85%, new turns wait; helpers of running turns still
 //    start, so those turns can finish. Under half the reserve (or a heap over 92%) helpers wait too,
 //    unless nothing runs at all.
-//  - The main thread, which answers the phone link: when the event loop was over 90% busy, or the
-//    sampler's timer over 250 ms late, in 3 of the last 10 samples, new turns wait 5 s.
-//  - The CPU: never holds the person's turns (agent processes run at a lower priority than the host),
-//    but a saturated CPU holds new background turns (tasks, routines) beyond the first.
+//  - A busy workspace loop is not a measure of spare capacity in the agent processes. Like a
+//    saturated CPU, it holds only additional background turns (tasks, routines) beyond the first.
+//    Keep sampling for checkpoint pacing, but never put a person's chat behind a renewable hold.
 // Only admission changes: running turns are never paused, and nothing here waits synchronously.
 const SAMPLE_MS = 500;
 const WINDOW = 10;
 const PACE_MS = 2000;
-const MAIN_HOLD_MS = 5000;
 const FLOOR = 2;
 const lanes = (turns) => {
   const small = Math.min(2, Math.ceil(turns / 2));
@@ -71,7 +69,7 @@ export class AgentWork {
   running = new Map();
   waiting = new Map();
   closed = false;
-  /** What holds new turns back now: null, or { name: "memory" | "main thread" | "cpu", level: 1 (noted) | 2 (new turns wait) }. */
+  /** Level 1 is advisory for people. Only level 2 holds interactive turns. */
   signal = null;
   /** When recent turns and helpers started, for pacing a burst before memory readings show them. */
   starts = [];
@@ -145,11 +143,10 @@ export class AgentWork {
       this.hot = this.cpu() === true;
     }
     const main = this.levels.filter((level) => level === 2).length >= 3 ? 2 : this.levels.slice(-4).some((level) => level > 0) ? 1 : 0;
-    if (main === 2) this.busyUntil = t + MAIN_HOLD_MS;
-    const busy = t < this.busyUntil;
+    this.backgroundPressure = main === 2 ? "main thread" : this.hot ? "cpu" : null;
     const memory = Math.min(2, this.memory);
-    this.signal = memory === 2 ? { name: "memory", level: 2 } : busy ? { name: "main thread", level: 2 } :
-      memory ? { name: "memory", level: 1 } : main ? { name: "main thread", level: 1 } : this.hot ? { name: "cpu", level: 1 } : null;
+    this.signal = memory === 2 ? { name: "memory", level: 2 } : main ? { name: "main thread", level: 1 } :
+      memory ? { name: "memory", level: 1 } : this.hot ? { name: "cpu", level: 1 } : null;
     this.drain();
   }
 
@@ -159,6 +156,7 @@ export class AgentWork {
       this.loop.start();
       this.sampledAt = undefined;
       this.levels = [];
+      this.hot = false;
       this.timer = setInterval(() => this.sample(), SAMPLE_MS);
       this.timer.unref();
       this.sample();
@@ -214,7 +212,6 @@ export class AgentWork {
     // New turns keep the whole reserve free; helpers of running turns may use half of it.
     let room = this.room(this.reserve), helperRoom = this.room(this.reserve / 2);
     const memory = this.memory ?? 0;
-    const busy = this.now() < this.busyUntil;
     // FIFO, but let a different chat take the next helper before one chat takes a second.
     for (const spare of [false, true]) {
       for (const [task, slot] of this.waiting) {
@@ -223,16 +220,16 @@ export class AgentWork {
           slot.reason = "limit";
           continue;
         }
-        if (background && (automatic >= automation || (this.hot && automatic >= 1))) {
-          slot.reason = automatic >= automation ? "limit" : "cpu";
+        if (background && (automatic >= automation || (this.backgroundPressure && automatic >= 1))) {
+          slot.reason = automatic >= automation ? "limit" : this.backgroundPressure;
           continue;
         }
         if (PROCESS.has(lane)) {
           // Something always runs, so a turn waiting on a helper can finish and free its memory.
           const idle = used.turn + used.helper === 0;
-          const held = lane === "turn" ? (memory >= 2 ? "memory" : busy ? "main thread" : null) : memory >= 3 ? "memory" : null;
-          if (!idle && (held || (lane === "turn" ? room : helperRoom) <= 0)) {
-            slot.reason = held ?? "memory";
+          const low = lane === "turn" ? memory >= 2 || room <= 0 : memory >= 3 || helperRoom <= 0;
+          if (!idle && low) {
+            slot.reason = "memory";
             continue;
           }
         }

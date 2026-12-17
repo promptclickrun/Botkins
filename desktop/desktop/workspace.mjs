@@ -6950,9 +6950,11 @@ export class Workspace {
   async scheduledTurn(chat, bot, prompt, run, task) {
     if (task.forceFinalized || this.closing) return;
     const background = isBackgroundTurn(chat, run) || !!(run.taskId || run.workflowRunId || run.widgetId || run.reaction || run.recovery?.proactiveCheck);
+    let queued;
     try {
       const admitted = this.agentWork.acquire(task, "turn", background);
-      if (this.agentWork.waiting.has(task)) this.notify();
+      queued = this.agentWork.waiting.has(task);
+      if (queued) this.notify();
       await admitted;
     } catch (error) {
       if (!this.closing && !task.forceFinalized && this.active.get(chat.id) === task) {
@@ -6962,6 +6964,8 @@ export class Workspace {
     }
     try {
       if (task.forceFinalized || task.stopped || this.closing) return;
+      // Clear the capacity message before routing or opening a provider can take time.
+      if (queued) this.notify();
       await this.admittedTurn(chat, bot, prompt, run, task);
     } finally {
       this.agentWork.release(task);

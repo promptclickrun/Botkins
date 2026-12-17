@@ -121,33 +121,97 @@ test('a person\'s limit is a hard cap, and people keep a quarter of it that auto
   assert.equal(work.status().waiting, 0, 'lifting the limit starts what waits at once');
 });
 
-// The regression reported on an 8 vCPU, 32 GB server: with 3 or 4 chats running, a few busy moments
-// on the main thread held every new chat ("Waiting for host capacity").
-test('busy moments on the main thread only delay new chats by seconds, never cap them', async t => {
+test('two live chats on one bot cannot hold a third session behind a busy workspace loop', async t => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'host-capacity-')));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const h = host({ gib: 32, free: () => 20 * GiB });
+  const held = Promise.withResolvers();
+  const fake = fakeClient(async id => {
+    if (id !== third) await held.promise;
+    return { data: { content: 'reply to ' + id } };
+  });
+  const ws = new Starter(dir, fake.client, () => {});
+  ws.agentWork = h.work;
+  const [first, second, third] = Array.from({ length: 3 }, () => ws.createChat('pip'));
+  const turns = [ws.send(first, 'one'), ws.send(second, 'two')];
+  try {
+    await Promise.all([first, second].map(id => ws.active.get(id).ready));
+    h.loop.utilization = 0.99;
+    h.wait(2);
+    assert.equal(h.work.status().signal, 'main thread');
+    turns.push(ws.send(third, 'three'));
+    await settle();
+    assert.equal(h.work.status().waiting, 0, 'a person never queues behind event-loop pressure');
+    await turns[2];
+    assert.equal(ws.chat(third).messages.at(-1).text, 'reply to ' + third);
+    assert.deepEqual(new Set(ws.active.keys()), new Set([first, second]));
+  } finally {
+    held.resolve();
+    await Promise.all(turns);
+    ws.close();
+  }
+});
+
+test('sustained main-thread pressure slows automation while chats and helpers keep starting', async t => {
   const h = host();
-  t.after(() => h.work.close());
-  await fill(h.work, 3);
+  const pending = [];
+  t.after(async () => {
+    h.work.close();
+    await Promise.allSettled(pending);
+  });
+  await fill(h.work, 1, true);
   h.loop.utilization = 0.99;
   h.tick(); h.tick();
   h.loop.utilization = 0.1;
   h.tick();
-  await fill(h.work, 5);
-  assert.equal(h.work.status().running, 8, 'two busy samples change nothing');
+  await fill(h.work, 1, true);
+  assert.equal(h.work.status().running, 2, 'two busy samples change nothing');
   h.loop.utilization = 0.99;
   h.tick();
-  assert.deepEqual([h.work.status().signal, h.work.pressured], ['main thread', true], 'the third in the window holds new turns');
-  const held = {};
-  const ninth = h.work.acquire(held, 'turn');
-  const helper = h.work.acquire({ run: 'x' }, 'helper');
-  await helper;
-  assert.equal(h.work.reason(held), 'main thread', 'a running chat\'s helper still starts');
+  const held = {}, person = {};
+  pending.push(h.work.acquire(held, 'turn', true), h.work.acquire(person, 'turn'));
+  await h.work.acquire({ run: 'x' }, 'helper');
+  h.wait(60);
+  assert.deepEqual([h.work.reason(held), h.work.reason(person)], ['main thread', null]);
   h.loop.utilization = 0.1;
-  h.wait(4.5);
-  assert.equal(h.work.status().waiting, 1);
   h.wait(5);
-  await ninth;
-  await fill(h.work, 30);
-  assert.equal(h.work.status().running, 40);
+  assert.equal(h.work.status().waiting, 0, 'no extra hold once the busy readings leave the window');
+  await Promise.all(pending);
+});
+
+test('the capacity message clears on admission even while the provider is still opening', async t => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'host-capacity-')));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  let free = 1 * GiB;
+  const h = host({ free: () => free });
+  const opening = Promise.withResolvers(), resume = Promise.withResolvers();
+  const fake = fakeClient();
+  const create = fake.sdk.createSession;
+  fake.sdk.createSession = async config => {
+    opening.resolve();
+    await resume.promise;
+    return create(config);
+  };
+  const ws = new Starter(dir, fake.client, () => {});
+  ws.agentWork = h.work;
+  const id = ws.createChat('pip');
+  let shown;
+  ws.notify = () => { shown = ws.turnIntent(ws.active.get(id)); };
+  await fill(h.work, 1);
+  const turn = ws.send(id, 'hello');
+  try {
+    await settle();
+    assert.equal(shown, 'Waiting for host capacity: memory is low');
+    free = 20 * GiB;
+    h.tick();
+    await opening.promise;
+    assert.equal(shown, '');
+  } finally {
+    resume.resolve();
+    h.work.close();
+    await turn;
+    ws.close();
+  }
 });
 
 test('memory decides: new turns wait under the reserve, helpers under half of it, and one always runs', async t => {
@@ -293,7 +357,7 @@ test('a stall shows as the sampler firing late; a suspended laptop does not', as
   h.wait(3);
   h.loop.utilization = 1;
   h.tick(3000); h.tick(3000); h.tick(3000);
-  assert.equal(h.work.pressured, true, 'three stalls of 2.5 s with a busy loop hold new turns');
+  assert.deepEqual([h.work.status().signal, h.work.pressured], ['main thread', false], 'stalls do not close admission to people');
 });
 
 test('this computer answers each reading with a number', { skip: !['darwin', 'linux', 'win32'].includes(process.platform) }, async () => {
