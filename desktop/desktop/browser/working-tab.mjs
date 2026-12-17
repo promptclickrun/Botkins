@@ -5,8 +5,8 @@ import { Failure } from "../link/tools.mjs";
 import { WorkingPage, PairedPage } from "./working-page.mjs";
 import { isNativeSelector } from './router.mjs';
 
-const paused = () => new Failure("Browser and computer tools are paused for the owner. Wait for Hand back.");
-const checkoutPaused = () => new Failure('This checkout tab is paused for the owner. Use a different tab or wait for Hand back.');
+const paused = () => new Failure('Tools are paused for private entry. Request browser_snapshot on the original tab to resume from chat.');
+const checkoutPaused = () => new Failure('This checkout tab is paused for verification. Other tabs are available.');
 const changed = () => new Failure("The working tab changed. Show browser again.");
 const stopped = () => new Failure("This browser viewer has closed.");
 const observations = new Set(["browser_snapshot", "computer_observe", "computer_desktop", "screen.capture"]);
@@ -107,14 +107,17 @@ export class WorkingTab {
     }, undefined, true);
   }
 
-  target(browser, tabId, label) {
+  target(browser, tabId, label, owner) {
     if (this.paused) return;
     if (!browser || !Number.isSafeInteger(tabId) || tabId < 0) { this.source = null; return; }
     const native = browser === "native";
-    if (this.source?.browser === browser && this.source.tabId === tabId && (!native || this.source.page.live())) return;
+    if (this.source?.browser === browser && this.source.tabId === tabId && (!native || this.source.page.live())) {
+      if (owner && !this.viewer) this.source.owner = owner;
+      return;
+    }
     const transport = !native && this.pairedTransport?.(browser, tabId);
     const page = native ? new WorkingPage(this.engine, tabId) : transport ? new PairedPage(transport) : null;
-    this.source = { browser, tabId, ...(page ? { page } : { label: String(label || "Paired browser").slice(0, 80) }) };
+    this.source = { browser, tabId, owner, ...(page ? { page } : { label: String(label || "Paired browser").slice(0, 80) }) };
   }
 
   async run(name, work, epoch, routed = false) {
@@ -178,7 +181,7 @@ export class WorkingTab {
 
   // An offer is not a control lease. A new instruction, panel dismissal or
   // cancel can withdraw only an unclaimed offer. A disconnected owner may
-  // still be entering private data and must explicitly hand back.
+  // still be entering private data and must explicitly confirm completion.
   async releaseCheckout(id) {
     const offer = this.checkout;
     if (!offer || !id || offer.id !== id || offer.controlled || this.viewer?.lease || this.viewer?.transition) return false;
@@ -202,11 +205,69 @@ export class WorkingTab {
     try { return await offer.releasing; } finally { delete offer.releasing; }
   }
 
-  dismissCheckout(chat, panelId) {
+  dismissCheckout(chat) {
     const offer = this.checkout;
-    if (offer && chat.id === offer.chatId && chat.activeFork === offer.forkId && (!panelId || panelId === offer.panelId)) {
+    if (offer && chat.id === offer.chatId && chat.activeFork === offer.forkId) {
       return this.releaseCheckout(offer.id);
     }
+  }
+
+  // The question is outside the tool lane. Confirmation applies only to this
+  // exact pause; a new takeover, later input or different tab invalidates it.
+  async resumeForSnapshot({ bot, chat, input, allowed, confirm }) {
+    const { source, viewer, privateControl, epoch, inputTail } = this;
+    const owner = this.checkout ?? source?.owner;
+    if (!this.paused || !privateControl || !source?.page || viewer?.transition || this.resuming ||
+        !owner || owner.botId !== bot.id || owner.chatId !== chat.id || owner.forkId !== chat.activeFork ||
+        (input.tabId != null && input.tabId !== source.tabId) ||
+        (input.browser && input.browser !== source.browser && !(source.browser === 'native' && isNativeSelector(input.browser)))) return;
+    const current = () => this.paused && this.epoch === epoch && this.source === source && this.viewer === viewer &&
+      this.privateControl === privateControl && this.inputTail === inputTail && chat.activeFork === owner.forkId &&
+      (!this.checkout || this.checkout === owner) && allowed();
+    if (!current() || this.prompting === privateControl) throw paused();
+    this.prompting = privateControl;
+    try {
+      if (!await confirm(privateControl.device)) throw paused();
+      if (!current() || viewer?.transition) throw changed();
+      this.resuming = true;
+      try {
+        await this.finishControl(source, viewer, () => { if (!current()) throw changed(); }, true);
+      } finally { this.resuming = false; }
+      return { ...input, browser: source.browser, tabId: source.tabId, delta: false };
+    } finally { if (this.prompting === privateControl) this.prompting = null; }
+  }
+
+  async finishControl(source, viewer, check, recovery) {
+    const { page, tabId } = source;
+    await Promise.all([this.inputTail, this.drain, this.displayDrain, this.computerDrain]);
+    check();
+    // The closing viewer already released its held input. A recovery-only
+    // viewer must not send input commands to a reconnected extension.
+    if (viewer && !viewer.recovery) await page?.release();
+    check();
+    // A disconnection is not evidence that private input is gone. An extension
+    // must confirm closure; a live page must pass its regular private-field check.
+    let closed = recovery && page instanceof WorkingPage && !page.live();
+    if (closed && page.tab && (this.engine.tabsById.get(tabId) === page.tab || this.engine.tabIdByTarget?.has(page.tab.targetId))) throw changed();
+    if (!closed) closed = (await page?.handBack())?.closed === true;
+    check();
+    await this.resumeComputer?.();
+    try { check(); } catch (error) { this.computerDrain = this.pauseComputer?.(); throw error; }
+    if (closed) {
+      page.tab?.refMap.clear();
+      page.tab?.prevRefKeys.clear();
+      this.source = null;
+    }
+    this.epoch++;
+    this.fresh = new Set(['browser', 'computer']);
+    this.checkoutReturn = Boolean(this.checkout);
+    if (this.checkout && !closed) this.checkoutFresh.add(page.tab);
+    this.paused = false;
+    this.checkout = null;
+    this.privateControl = null;
+    if (viewer) viewer.lease = null;
+    if (viewer?.recovery || closed) this.viewer = null;
+    return closed;
   }
 
   async request(action, token, options = {}) {
@@ -219,6 +280,7 @@ export class WorkingTab {
       await this.inputTail;
       return;
     }
+    if (this.resuming) throw new Failure('Wait for the browser to resume.');
     if (action === "show") {
       if (this.viewer) throw new Failure("The browser is already open on another viewer.");
       if (!this.source) throw new Failure("No working tab yet. Ask a bot to open a page first.");
@@ -274,6 +336,8 @@ export class WorkingTab {
     if (action === "take" && !viewer.lease) {
       viewer.transition = true;
       try {
+        this.privateControl = { device: options.controllerDevice };
+        if (this.checkout) this.checkout.controlled = true;
         await this.pause();
         await this.inputTail;
         check();
@@ -281,41 +345,14 @@ export class WorkingTab {
         await page?.acquire?.();
         check();
         viewer.lease = randomUUID();
-        if (this.checkout) this.checkout.controlled = true;
       } finally { viewer.transition = false; }
     } else if (action === "back") {
       if (!viewer.recovery) control();
       if (options.confirmed !== true) throw new Failure("Confirm that private entry is finished first.");
       viewer.transition = true;
       try {
-        await Promise.all([this.inputTail, this.drain, this.displayDrain, this.computerDrain]);
-        check();
-        if (!viewer.recovery) await page?.release();
-        check();
-        // Losing a connection is not evidence that private fields are gone. An
-        // extension must confirm closure; a live target must pass normal handback.
-        let closed = viewer.recovery && page instanceof WorkingPage && !page.live();
-        if (closed && page.tab && (this.engine.tabsById.get(tabId) === page.tab || this.engine.tabIdByTarget?.has(page.tab.targetId))) throw changed();
-        if (!closed) closed = (await page?.handBack())?.closed === true;
-        check();
-        await this.resumeComputer?.();
-        if (this.viewer !== viewer) { this.computerDrain = this.pauseComputer?.(); throw stopped(); }
-        if (closed) {
-          page.tab?.refMap.clear();
-          page.tab?.prevRefKeys.clear();
-          this.source = null;
-        }
-        this.epoch++;
-        this.fresh = new Set(["browser", "computer"]);
-        this.checkoutReturn = Boolean(this.checkout);
-        if (this.checkout && !closed) this.checkoutFresh.add(page.tab);
-        this.paused = false;
-        this.checkout = null;
-        viewer.lease = null;
-        if (viewer.recovery || closed) {
-          this.viewer = null;
-          return recoveryStatus();
-        }
+        const closed = await this.finishControl(viewer.source, viewer, check, viewer.recovery);
+        if (viewer.recovery || closed) return recoveryStatus();
       } finally { viewer.transition = false; }
     } else throw new Failure("Unknown browser viewer action.");
     return status();

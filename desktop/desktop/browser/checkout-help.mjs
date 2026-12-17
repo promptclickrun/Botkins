@@ -1,6 +1,6 @@
 const steps = new Map(Object.entries({
   duplicate_fields: 'More than one card field is active. Close the extra payment form.',
-  saved_card_only: 'Only a merchant-saved card security code is shown. Verify and finish in this checkout tab, or choose Add new card for a full card form.',
+  saved_card_only: 'Only a saved card security code is shown. Open Add new card to reveal the full card form.',
   invalid_fields: 'Select a different card payment option to show a usable form.',
   multiple_submit_buttons: 'Close the second checkout panel so only one payment button remains.',
   ambiguous_scope: 'Close any extra payment dialogs before continuing.',
@@ -15,42 +15,34 @@ const steps = new Map(Object.entries({
   cross_site_action: 'The form sends payment elsewhere. Return to the merchant’s checkout.',
   origin_changed: 'The checkout site changed. Reopen checkout from the merchant’s cart.',
   frame_origin: 'The payment provider could not be verified. Choose another payment method.',
-  frame_unavailable: 'I couldn’t reach the card fields. I’ll leave checkout open for you to finish.',
+  frame_unavailable: 'Wait for the hosted card form to load and check that the full form is visible.',
+  verification_required: 'Complete the merchant verification, then tell me when it’s done.',
+  '3ds_required': 'Complete the bank verification, then tell me when it’s done.',
 }));
 
-// Refusals where the owner can safely complete a manual step in the same live checkout tab.
-// Security-boundary codes (cross_site_action, origin_changed, frame_origin) and order-term
-// drift codes are intentionally excluded.
-const handoffSteps = new Map(Object.entries({
-  verification_required: 'Complete the merchant verification in the open checkout tab.',
-  '3ds_required': 'Complete the bank verification in the open checkout tab.',
-  frame_unavailable: 'Finish payment in this checkout tab.',
-  saved_card_only: 'Enter your merchant-saved card security code and finish checkout yourself, or switch to Add new card for a full card form.',
-  no_card_fields: 'Select credit or debit card to show the card form.',
-  invalid_fields: 'Choose a usable payment method or finish entering payment details yourself in this checkout tab.',
-  duplicate_fields: 'Close the extra payment form so only one card form is active, or finish checkout yourself.',
-  multiple_submit_buttons: 'Close any extra checkout panel or dialog so one order button remains, or place the order yourself.',
-  ambiguous_scope: 'Close any extra payment dialogs so one payment area remains, or finish checkout yourself.',
-  no_submit_button: 'Finish the missing delivery, billing, or verification step until checkout is ready to submit.',
-  no_token_target: 'Choose card payment or finish checkout yourself in this checkout tab.',
-  total_unreadable: 'Expand and review the merchant’s final order summary and total yourself.',
-  checkout_unverified: 'Review the order and complete the remaining checkout step yourself in this tab.',
-  unverified: 'Review the order and complete the remaining checkout step yourself in this tab.',
-}));
+// A presentation problem can be corrected before a write. Never treat an
+// unknown refusal, site denial or changed order as permission to try again.
+const recoverable = new Set(['saved_card_only', 'no_card_fields', 'frame_unavailable', 'invalid_fields', 'duplicate_fields',
+  'multiple_submit_buttons', 'ambiguous_scope', 'no_submit_button', 'total_unreadable']);
+
+export function checkoutRecovery(state, code) {
+  if (!recoverable.has(code) || state.browserDeviceId !== 'native' || state.acp || state.manual || state.plannedCheck || state.dispatched || state.applied ||
+      state.submitted || state.secretTabProtected || !Number.isSafeInteger(state.tabId) || state.tabId < 1) return null;
+  const message = checkoutHelp(code);
+  return JSON.stringify({ status: 'checkout_recovery', reason: code, submitted: false, ordered: false,
+    browser: state.browserDeviceId, tabId: state.tabId, message,
+    next: `Read browser_snapshot on this tab. ${message} Use only ordinary page controls, never enter card data or submit. ` +
+      'Recheck the order and total. Request review only after a real change. Try another supported route only if authorized and no pending approval, partial fill or possible submission exists.' });
+}
 
 export function checkoutHelp(code) {
   return steps.get(code) ?? 'Open the merchant’s final order summary so Botkins can verify checkout.';
 }
 
 export function isCheckoutHandoffReason(code) {
-  return typeof code === 'string' && handoffSteps.has(code);
+  return code === 'verification_required' || code === '3ds_required';
 }
 
-export function checkoutHandoffHelp(code, { opened = true } = {}) {
-  const step = handoffSteps.get(code);
-  if (!step) return null;
-  const openStep = opened
-    ? 'Open Screen, choose Show browser, then Take control.'
-    : 'Reopen the side pane and choose Screen, then Show browser and Take control.';
-  return `This checkout tab is paused. ${openStep} ${step} Choose Hand back when finished.`;
+export function checkoutHandoffHelp(code) {
+  return isCheckoutHandoffReason(code) ? checkoutHelp(code) : null;
 }

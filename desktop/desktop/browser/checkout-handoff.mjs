@@ -1,9 +1,7 @@
-// Same-tab owner handoff after a refused native checkout inspection or pre-write fill.
-// Pins and pauses the existing built-in browser tab via WorkingTab and surfaces the
-// Screen side-pane panel without touching approvals, credentials, or merchant pages.
+// Only a positive verification signal can reserve the native tab. Showing
+// Screen or taking control is the owner's choice, never a recovery step.
 import { randomUUID } from 'node:crypto';
 import { turnLive } from "../child-work.mjs";
-import { MAX_PANELS } from "../sidepane.mjs";
 import { checkoutHandoffHelp, isCheckoutHandoffReason } from "./checkout-help.mjs";
 
 const BLOCKED_STATUSES = new Set(["submitting", "submitted", "ordered", "uncertain", "filled", "pending_otp"]);
@@ -65,18 +63,6 @@ function isNativeTabReady(working, tabId) {
   return true;
 }
 
-function canShowScreenPanel(sidepane, chat, run) {
-  try {
-    const pane = sidepane.pane(chat);
-    const panels = Array.isArray(pane?.panels) ? pane.panels : [];
-    if (panels.some((panel) => panel.kind === "screen")) return true;
-    if ((run.panes ?? 0) >= MAX_PANELS) return false;
-    return panels.length < MAX_PANELS || panels.some((panel) => !panel.pinned);
-  } catch {
-    return false;
-  }
-}
-
 function checkPage(source) {
   if (typeof source?.page?.check === "function") {
     source.page.check();
@@ -88,10 +74,8 @@ function checkPage(source) {
 }
 
 /**
- * Hands off the active native checkout tab to the owner via WorkingTab and the Screen side pane
- * after an eligible pre-write refusal (for example merchant-saved card verification or another
- * manual checkout step). Resolves to a plain metadata/instructions object, or null when handoff
- * is ineligible or unavailable. The id can only check or withdraw the offer.
+ * Reserves the tab for merchant or bank verification without opening a viewer.
+ * A new instruction in this chat or cancellation can withdraw the offer.
  * It grants no input or payment authority.
  */
 export async function offerCheckoutHandoff(ws, state, reason) {
@@ -106,13 +90,10 @@ export async function offerCheckoutHandoff(ws, state, reason) {
   if (!isSidepaneAllowed(ws, state)) return null;
 
   const working = ws.workingTab;
-  const sidepane = ws.sidepane;
   if (typeof working?.target !== "function" || typeof working?.pause !== "function") return null;
-  if (typeof sidepane?.pane !== "function" || typeof sidepane?.add !== "function" || typeof sidepane?.front !== "function") return null;
   if (!isNativeTabReady(working, tabId)) return null;
-  if (!canShowScreenPanel(sidepane, state.chat, state.run)) return null;
 
-  const { bot, chat, run } = state;
+  const { bot, chat } = state;
   const existing = working.checkout;
   if (working.paused && (!existing || existing.chatId !== chat.id || existing.botId !== bot.id ||
       existing.forkId !== chat.activeFork || existing.controlled || existing.releasing)) return null;
@@ -128,14 +109,7 @@ export async function offerCheckoutHandoff(ws, state, reason) {
     if (!isPrivateOwnerTurn(ws, state) || ws.canControlBrowser?.() !== true) return null;
     checkPage(working.source);
 
-    const panel = sidepane.pane(chat).panels.find((p) => p.kind === "screen") ??
-      sidepane.add(chat, bot, run, { kind: "screen", title: "Screen" });
-    offer.panelId = panel.id;
-    const front = sidepane.front(chat, bot, run, panel);
-    ws.save?.();
-
-    const opened = front?.opened === true;
-    const instructions = checkoutHandoffHelp(reason, { opened });
+    const instructions = checkoutHandoffHelp(reason);
     if (!instructions) return null;
 
     offered = true;
@@ -147,9 +121,7 @@ export async function offerCheckoutHandoff(ws, state, reason) {
       tabId,
       reason,
       paused: true,
-      panelId: panel.id,
-      opened,
-      ...(typeof front?.note === "string" && front.note ? { panelNote: front.note } : {}),
+      opened: false,
       instructions,
       next: NEXT_STEP,
     };

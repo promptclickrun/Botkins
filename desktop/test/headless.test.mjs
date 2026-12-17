@@ -74,10 +74,13 @@ test("split host keeps private browser control on the original target and blocks
   const socket = join(dir,"workspace.sock");
   let target;
   fixture.backend.capabilities = ["screen-tab-v1"];
-  fixture.backend.workingTab = { paused: false, async request(action, id) {
+  fixture.backend.workingTab = { paused: false, async request(action, id, options) {
     if (action === "show") target = id;
     assert.equal(id, target);
-    if (action === "take") this.paused = true;
+    if (action === "take") {
+      assert.equal(options.controllerDevice, 'paired-phone');
+      this.paused = true;
+    }
     if (action === "back") this.paused = false;
     return { phase: this.paused ? "control" : "watch", tabId: 42, ...(this.paused && {lease:"owner-control"}) };
   } };
@@ -96,7 +99,10 @@ test("split host keeps private browser control on the original target and blocks
   assert.equal(tabId,42);
   assert.equal(typeof token, "string");
   await assert.rejects(tab.call({deviceId:"someone-else"},"take"));
-  const {lease} = await tab.call(viewer,"take",{id:token});
+  const {lease} = await tab.call(viewer,"take",{id:token, controllerDevice: 'not-authoritative'});
+  const context = { principal: {kind:'owner'}, resumeDevice:'paired-phone' };
+  await backend.call('respond', ['ask', { action:'answer', value:'Resume browser' }], context);
+  assert.deepEqual(fixture.contexts.at(-1), context);
   assert.equal(source.paused,true);
   await assert.rejects(backend.screen.capture({}),/paused/);
   await assert.rejects(workspaceRequest(socket,"input",[{}]),/paused/);

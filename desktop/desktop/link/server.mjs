@@ -3174,8 +3174,12 @@ export class LinkHost extends EventEmitter {
         ? Object.values((method === "channelAdd" ? callArgs[0] : callArgs[1])?.secrets ?? {}).filter((v) => typeof v === "string" && v.length >= 4)
         : [];
     const secrets = inlineSecrets.length ? [...new Set([...resolvedSecrets, ...inlineSecrets])] : resolvedSecrets;
+    const context = { principal };
+    if (method === 'respond' && principal.kind === 'owner' && session.deviceId && !['browser', 'gadget'].includes(deviceKindOf)) {
+      context.resumeDevice = session.deviceId;
+    }
     if (!secrets.length) {
-      const answer = await this.backend.call(method, callArgs, { principal });
+      const answer = await this.backend.call(method, callArgs, context);
       // Menu reads need the totals only. Keep the full result intact for the Changes sheet.
       if (method === "projectChanges" && callArgs[2] === "counts" && answer?.repo) return { ...answer, files: [] };
       if (principal.kind === "member") {
@@ -3216,7 +3220,7 @@ export class LinkHost extends EventEmitter {
     }
     // The desktop may echo what it was given. Nothing of a value goes back to a phone.
     try {
-      return scrub(await this.backend.call(method, callArgs, { principal }), secrets);
+      return scrub(await this.backend.call(method, callArgs, context), secrets);
     } catch (error) {
       throw new Failure(plain(error) === SYSTEM_ERROR ? SYSTEM_ERROR : scrub(plain(error), secrets));
     }

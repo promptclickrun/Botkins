@@ -132,27 +132,14 @@ test("checkoutHelp and checkoutHandoffHelp provide clear owner instructions with
   assert.match(saved, /security code/i);
   assert.match(saved, /Add new card/);
   assert.match(checkoutHelp("duplicate_fields"), /Close the extra payment form/);
-  assert.match(checkoutHelp('frame_unavailable'), /leave checkout open for you to finish/);
+  assert.match(checkoutHelp('frame_unavailable'), /hosted card form/);
 
-  const eligible = [
-    "saved_card_only", "no_card_fields", "invalid_fields", "duplicate_fields",
-    "multiple_submit_buttons", "ambiguous_scope", "no_submit_button",
-    "no_token_target", "total_unreadable", "checkout_unverified", "unverified",
-  ];
-  for (const code of eligible) {
+  for (const code of ['verification_required', '3ds_required']) {
     assert.equal(isCheckoutHandoffReason(code), true, code);
-    const openText = checkoutHandoffHelp(code, { opened: true });
-    const closedText = checkoutHandoffHelp(code, { opened: false });
-    assert.ok(openText && closedText, code);
-    for (const text of [openText, closedText]) {
-      assert.doesNotMatch(text, new RegExp(code), `raw code leaked in ${code}`);
-      assert.doesNotMatch(text, /https?:\/\/|—/, `URL or em-dash in ${code}`);
-      assert.match(text, /Screen/);
-      assert.match(text, /Show browser/);
-      assert.match(text, /Take control/);
-      assert.match(text, /Hand back/);
-    }
-    assert.match(closedText, /Reopen the side pane/);
+    const text = checkoutHandoffHelp(code);
+    assert.match(text, /verification/);
+    assert.doesNotMatch(text, new RegExp(code));
+    assert.doesNotMatch(text, /https?:\/\/|screen|take control|hand back/i);
   }
 
   for (const blocked of [
@@ -165,7 +152,27 @@ test("checkoutHelp and checkoutHandoffHelp provide clear owner instructions with
   }
 });
 
-test("offerCheckoutHandoff pins and pauses the same native tab, fronts Screen, and supports live owner control + handback", async (t) => {
+test('agent recovery: ordinary checkout problems never pause the viewer or offer a screen', async () => {
+  const f = makeFixture();
+  for (const reason of ['saved_card_only', 'no_card_fields', 'frame_unavailable', 'total_unreadable', 'duplicate_fields',
+    'multiple_submit_buttons', 'no_token_target', 'no_submit_button', 'checkout_unverified', 'invalid_fields', 'ambiguous_scope']) {
+    assert.equal(await offerCheckoutHandoff(f.ws, f.state, reason), null, reason);
+    assert.equal(f.workingTab.paused, false);
+    assert.ok(!f.chat.pane?.panels.length);
+  }
+});
+
+test('agent recovery: a bank check keeps Screen optional and resumes from the next instruction', async () => {
+  const f = makeFixture();
+  const step = await offerCheckoutHandoff(f.ws, f.state, '3ds_required');
+  assert.ok(step && !step.opened && !f.chat.pane?.panels.length);
+  assert.match(step.instructions, /bank verification/);
+  assert.doesNotMatch(step.instructions, /screen|hand back/i);
+  await f.workingTab.dismissCheckout(f.chat);
+  assert.equal(f.workingTab.paused, false);
+});
+
+test("an optional owner viewer can control and return the exact tab reserved for verification", async (t) => {
   const f = makeFixture({ tabId: 9 });
   // Simulate an older working tab before checkout cleaned/replaced or switched tabs.
   f.workingTab.source = { browser: "native", tabId: 3, page: { live: () => false } };
@@ -179,38 +186,31 @@ test("offerCheckoutHandoff pins and pauses the same native tab, fronts Screen, a
     return origOnPause?.();
   };
 
-  const result = await offerCheckoutHandoff(f.ws, f.state, "saved_card_only");
+  const result = await offerCheckoutHandoff(f.ws, f.state, 'verification_required');
   assert.ok(result);
   assert.equal(Object.getPrototypeOf(result), Object.prototype);
   assert.deepEqual(Object.keys(result).sort(), [
-    "browser", "id", "instructions", "kind", "next", "opened", "panelId", "paused", "reason", "sameTab", "tabId",
+    "browser", "id", "instructions", "kind", "next", "opened", "paused", "reason", "sameTab", "tabId",
   ]);
   assert.equal(result.kind, "screen_tab");
   assert.equal(result.sameTab, true);
   assert.equal(result.browser, "native");
   assert.equal(result.tabId, 9);
-  assert.equal(result.reason, "saved_card_only");
+  assert.equal(result.reason, 'verification_required');
   assert.equal(result.paused, true);
-  assert.equal(result.opened, true);
-  assert.match(result.instructions, /merchant-saved card security code/i);
-  assert.match(result.instructions, /Show browser/);
-  assert.match(result.instructions, /Take control/);
-  assert.match(result.instructions, /Hand back/);
+  assert.equal(result.opened, false);
+  assert.match(result.instructions, /merchant verification/);
   assert.match(result.next, /Do not retry payment or submit/i);
 
-  // Host state: exact same tab pinned, tools paused, display & computer drained, Screen panel fronted.
+  // Host state: verification tab protected. No viewer or pane created.
   assert.equal(f.workingTab.paused, true);
   assert.equal(f.workingTab.source.browser, "native");
   assert.equal(f.workingTab.source.tabId, 9);
   assert.equal(f.engine.workingTabPinned(), true);
   assert.equal(displayDrained, true);
   assert.equal(f.computerPauses(), 1);
-  assert.equal(f.saves(), 1);
-  assert.equal(f.chat.pane.panels.length, 1);
-  assert.equal(f.chat.pane.panels[0].id, result.panelId);
-  assert.equal(f.chat.pane.panels[0].kind, "screen");
-  assert.equal(f.chat.pane.active, result.panelId);
-  assert.equal(f.chat.pane.ask.panelId, result.panelId);
+  assert.equal(f.chat.pane, undefined);
+  assert.equal(f.saves(), 0);
 
   // State was not mutated and no browser input/submit occurred during handoff.
   assert.equal(f.state.status, "created");
@@ -220,11 +220,9 @@ test("offerCheckoutHandoff pins and pauses the same native tab, fronts Screen, a
   // Bot browser/computer tools are blocked while paused.
   await assert.rejects(withWorkingTab(f.ws, "browser_click", () => 1), /paused/i);
 
-  // Idempotent repeat call reuses the single Screen panel on the same tab.
-  const again = await offerCheckoutHandoff(f.ws, f.state, "saved_card_only");
-  assert.equal(again.panelId, result.panelId);
+  const again = await offerCheckoutHandoff(f.ws, f.state, 'verification_required');
   assert.equal(again.id, result.id);
-  assert.equal(f.chat.pane.panels.length, 1);
+  assert.equal(f.chat.pane, undefined);
 
   // Owner opens the exact same tab via Screen -> Show browser -> Take control -> input -> Hand back.
   const shown = await screen.tab.call(screen.tab.local, "show");
@@ -261,7 +259,7 @@ test("#1130 a pending offer parks the resolved tab, including an implicit pin, n
   const tools = new BrowserExtensionTools(f.ws, () => router).tools(f.bot, f.chat, f.run, f.task);
   const call = (name, args = {}) => tools.find(t => t.name === name).handler({ browser: 'native', ...args });
   await call('browser_snapshot', { tabId: 7 });
-  const handoff = await offerCheckoutHandoff(f.ws, f.state, 'no_card_fields');
+  const handoff = await offerCheckoutHandoff(f.ws, f.state, 'verification_required');
   await assert.rejects(call('browser_snapshot'), /paused|owner/i);
   await assert.rejects(call('browser_click', { tabId: 7 }), /paused|owner/i);
   await assert.rejects(call('browser_batch', { tabId: 7 }), /paused|owner/i);
@@ -272,6 +270,7 @@ test("#1130 a pending offer parks the resolved tab, including an implicit pin, n
   await call('browser_click', { tabId: 8 });
   assert.deepEqual(calls, ['browser_snapshot', 'browser_open', 'browser_snapshot', 'browser_click']);
   assert.equal(f.workingTab.source.tabId, handoff.tabId);
+  f.ws.sidepane.add(f.chat, f.bot, f.run, { kind: 'screen', title: 'Screen' });
   f.ws.sidepane.act(f.chat.id, 'closed');
   await assert.rejects(call('browser_click', { tabId: 7 }), /fresh browser_snapshot/);
   await call('browser_open', { url: 'https://elsewhere.example' });
@@ -287,7 +286,7 @@ test("#1130 handoff status and cancel use a chat-bound id without a payment hand
   const agent = new AgentPayments(f.ws);
   t.after(() => { agent.receipts.close(); agent.plans.close(); });
   const tools = (bot = f.bot) => Object.fromEntries(agent.tools(bot, f.chat, f.run, f.task).map(tool => [tool.name, tool.handler]));
-  const ask = () => offerCheckoutHandoff(f.ws, f.state, 'no_card_fields');
+  const ask = () => offerCheckoutHandoff(f.ws, f.state, 'verification_required');
   const handoff = await ask();
   const args = { handle: handoff.id };
   const { payment_status, payment_cancel } = tools();
@@ -302,14 +301,15 @@ test("#1130 handoff status and cancel use a chat-bound id without a payment hand
   const next = await ask();
   assert.notEqual(next.id, handoff.id);
   await assert.rejects(payment_cancel(args));
-  f.ws.sidepane.act(f.chat.id, 'remove', next.panelId);
+  const panel = f.ws.sidepane.add(f.chat, f.bot, f.run, { kind: 'screen', title: 'Screen' });
+  f.ws.sidepane.act(f.chat.id, 'remove', panel.id);
   await f.workingTab.browserStep('native', 'browser_snapshot', { tabId: 7 }, () => ({ tabId: 7 }));
   assert.equal(f.workingTab.paused, false);
 });
 
 test("#1130 automatic release never preempts private control or a disconnected lease", async () => {
   const f = makeFixture();
-  const handoff = await offerCheckoutHandoff(f.ws, f.state, 'no_card_fields');
+  const handoff = await offerCheckoutHandoff(f.ws, f.state, 'verification_required');
   const request = (action, options) => f.workingTab.request(action, 'viewer', options);
   await request('show');
   await request('take');
@@ -341,7 +341,7 @@ test("#1130 only a new owner instruction in the offering chat withdraws the pend
   const id = ws.createChat('pip');
   const f = makeFixture({ chat: { id }, bot: { id: 'pip' } });
   ws.workingTab = f.workingTab;
-  const handoff = await offerCheckoutHandoff(f.ws, f.state, 'no_card_fields');
+  const handoff = await offerCheckoutHandoff(f.ws, f.state, 'verification_required');
   const owner = { ownerInstruction: true };
   await ws.send(ws.createChat('pip'), 'Other chat', owner);
   await ws.send(id, 'Card event');
@@ -355,7 +355,7 @@ test("#1130 only a new owner instruction in the offering chat withdraws the pend
   ws.active.set(id, task);
   ws.submit(id, 'Earlier message', { ...owner, delivery: 'queue' });
   assert.equal(ws.queues.get(id).length, 1);
-  const newer = await offerCheckoutHandoff(f.ws, f.state, 'no_card_fields');
+  const newer = await offerCheckoutHandoff(f.ws, f.state, 'verification_required');
   ws.active.delete(id);
   ws.drain(id);
   assert.ok(newer && !ws.workingTab.checkout.releasing);
@@ -367,10 +367,80 @@ test("#1130 only a new owner instruction in the offering chat withdraws the pend
   assert.equal(ws.workingTab.paused, false);
 });
 
-test("#1130 a failed Screen offer does not leave an orphan pause", async () => {
+test('chat resume: the original chat can request a fresh snapshot without reopening a disconnected Screen', async t => {
   const f = makeFixture();
-  f.ws.sidepane.front = () => { throw new Error('panel closed'); };
-  assert.equal(await offerCheckoutHandoff(f.ws, f.state, 'no_card_fields'), null);
+  const { ws, engine, bot, chat, run, task, workingTab } = f;
+  const screen = new Screen({ workingTab, mode: () => 'control', dirs: [] });
+  t.after(() => screen.dispose());
+  engine.call = async (_name, args) => ({ browser: 'native', tabId: args.tabId, ok: true });
+  const router = new BrowserRouter({ nativeEngine: engine, nativeEnabled: true });
+  guardWorkingTools(ws, workingTab, router);
+  const snapshot = new BrowserExtensionTools(ws, () => router).tools(bot, chat, run, task).find(x => x.name === 'browser_snapshot');
+  const read = (id = 7) => snapshot.handler({ browser: 'native', tabId: id });
+  await read();
+  const session = {deviceId:'owner-phone'};
+  const shown = await screen.tab.call(session, 'show');
+  await screen.tab.call(session, 'take', {id:shown.id});
+  await screen.tab.call(session, 'stop', {id:shown.id});
+  let asks = 0;
+  ws.interactions = { async request(c, item, view, timeout, options) {
+    assert.equal(c, chat);
+    assert.equal(item, task);
+    assert.equal(view.ownerOnly, true);
+    assert.equal(view.kind, 'question');
+    assert.equal(options.resumeDevice, session.deviceId);
+    assert.equal(workingTab.viewer, null);
+    return {action:'answer', value:view.choices[++asks === 1 ? 1 : 0]};
+  } };
+  await assert.rejects(read(8), /paused/i);
+  assert.equal(asks, 0);
+  await assert.rejects(read(), /paused/i);
+  assert.equal(asks, 1);
+  assert.ok(workingTab.paused);
+  f.tab.secretLock = { hasVisibleSecret: true };
+  await assert.rejects(read(), /private/i);
+  assert.ok(workingTab.paused);
+  delete f.tab.secretLock;
+  assert.equal(JSON.parse(await read()).tabId, 7);
+  assert.equal(workingTab.paused, false);
+  assert.equal(workingTab.viewer, null);
+  assert.equal(f.tab.refMap.size, 0);
+  assert.equal(f.chat.pane, undefined);
+});
+
+test('chat resume: a new takeover invalidates an earlier answer and a different fork cannot request one', async () => {
+  const f = makeFixture();
+  const { workingTab, bot, chat } = f;
+  workingTab.target('native', 7, undefined, { botId: bot.id, chatId: chat.id });
+  async function take(token) {
+    await workingTab.request('show', token);
+    await workingTab.request('take', token, { controllerDevice:'phone' });
+  }
+  await take('first');
+  const start = confirm => workingTab.resumeForSnapshot({ bot, chat, input:{tabId:7}, allowed:() => true, confirm });
+  chat.activeFork = 'different';
+  assert.equal(await start(assert.fail), undefined);
+  delete chat.activeFork;
+  const answer = Promise.withResolvers();
+  const pending = start(() => answer.promise);
+  await workingTab.request('stop', 'first');
+  await take('second');
+  answer.resolve(true);
+  await assert.rejects(pending, /changed/i);
+  assert.equal(workingTab.paused, true);
+  assert.ok(workingTab.viewer.lease);
+  const { tabId, browser, delta } = await start(async () => true);
+  assert.deepEqual({tabId,browser,delta}, {tabId:7,browser:'native',delta:false});
+  assert.equal(workingTab.paused, false);
+  assert.equal(workingTab.viewer.lease, null);
+  await assert.rejects(workingTab.request('input', 'second', { events: [] }), /control/i);
+});
+
+test("#1130 a failed verification reservation does not leave an orphan pause", async () => {
+  const f = makeFixture();
+  const pause = f.workingTab.pause.bind(f.workingTab);
+  f.workingTab.pause = async args => { await pause(args); f.task.stopped = true; };
+  assert.equal(await offerCheckoutHandoff(f.ws, f.state, 'verification_required'), null);
   assert.equal(f.workingTab.paused, false);
 });
 
@@ -378,13 +448,12 @@ test("offerCheckoutHandoff respects a side pane closed by the owner during this 
   const f = makeFixture();
   f.chat.pane = { panels: [], active: null, closed: { runId: f.run.id, at: Date.now() } };
 
-  const result = await offerCheckoutHandoff(f.ws, f.state, "no_submit_button");
+  const result = await offerCheckoutHandoff(f.ws, f.state, 'verification_required');
   assert.ok(result);
   assert.equal(result.opened, false);
   assert.equal(result.paused, true);
-  assert.match(result.instructions, /Reopen the side pane/);
-  assert.match(result.panelNote, /closed the side pane/);
-  assert.equal(f.chat.pane.panels[0].unseen, true);
+  assert.doesNotMatch(result.instructions, /side pane/);
+  assert.equal(f.chat.pane.panels.length, 0);
   assert.equal(f.chat.pane.ask, undefined);
 });
 
@@ -393,7 +462,7 @@ test("offerCheckoutHandoff never exposes page content, credential values, or URL
   f.state.card = { number: "4242424242429876", cvc: "847", last4: "9876" };
   f.state.token = "lpt_SUPER_SECRET_TOKEN";
 
-  const result = await offerCheckoutHandoff(f.ws, f.state, "saved_card_only");
+  const result = await offerCheckoutHandoff(f.ws, f.state, 'verification_required');
   assert.match(result.id, /^handoff_[\da-f-]{36}$/);
   const serialized = JSON.stringify({ ...result, id: undefined, panelId: undefined });
   for (const forbidden of [
@@ -449,7 +518,7 @@ test("offerCheckoutHandoff refuses ineligible reasons, non-native tabs, dispatch
     const f = makeFixture(overrides);
     const prevSource = { browser: "native", tabId: 99, page: { live: () => true } };
     f.workingTab.source = prevSource;
-    const out = await offerCheckoutHandoff(f.ws, f.state, reason);
+    const out = await offerCheckoutHandoff(f.ws, f.state, reason === 'saved_card_only' ? 'verification_required' : reason);
     assert.equal(out, null, label);
     assert.equal(f.workingTab.paused, false, `${label}: must not pause`);
     assert.equal(f.workingTab.source, prevSource, `${label}: must not change workingTab.source`);
@@ -465,7 +534,7 @@ test("offerCheckoutHandoff never clobbers a closed tab, another paused/viewed ta
     f.engine.tabsById.clear();
     const prevSource = { browser: "native", tabId: 5, page: { live: () => true } };
     f.workingTab.source = prevSource;
-    assert.equal(await offerCheckoutHandoff(f.ws, f.state, "saved_card_only"), null);
+    assert.equal(await offerCheckoutHandoff(f.ws, f.state, 'verification_required'), null);
     assert.equal(f.workingTab.source, prevSource);
     assert.equal(f.workingTab.paused, false);
   }
@@ -474,7 +543,7 @@ test("offerCheckoutHandoff never clobbers a closed tab, another paused/viewed ta
   {
     const f = makeFixture({ tabId: 7 });
     f.engine.cdp.closed = true;
-    assert.equal(await offerCheckoutHandoff(f.ws, f.state, "saved_card_only"), null);
+    assert.equal(await offerCheckoutHandoff(f.ws, f.state, 'verification_required'), null);
     assert.equal(f.workingTab.paused, false);
   }
 
@@ -483,7 +552,7 @@ test("offerCheckoutHandoff never clobbers a closed tab, another paused/viewed ta
     const f = makeFixture({ tabId: 7 });
     f.workingTab.source = { browser: "native", tabId: 5, page: { live: () => true } };
     f.workingTab.paused = true;
-    assert.equal(await offerCheckoutHandoff(f.ws, f.state, "saved_card_only"), null);
+    assert.equal(await offerCheckoutHandoff(f.ws, f.state, 'verification_required'), null);
     assert.equal(f.workingTab.source.tabId, 5);
     assert.equal(f.saves(), 0);
   }
@@ -494,19 +563,22 @@ test("offerCheckoutHandoff never clobbers a closed tab, another paused/viewed ta
     const otherSource = { browser: "native", tabId: 5, page: { live: () => true } };
     f.workingTab.source = otherSource;
     f.workingTab.viewer = { token: "v1", source: otherSource };
-    assert.equal(await offerCheckoutHandoff(f.ws, f.state, "saved_card_only"), null);
+    assert.equal(await offerCheckoutHandoff(f.ws, f.state, 'verification_required'), null);
     assert.equal(f.workingTab.source, otherSource);
     assert.equal(f.workingTab.paused, false);
   }
 
-  // 5. All MAX_PANELS slots are pinned and none is Screen: must NOT leave workingTab paused
+  // 5. Verification never competes for a side pane slot.
   {
     const f = makeFixture({ tabId: 7 });
     f.chat.pane = {
       panels: Array.from({ length: MAX_PANELS }, (_, i) => ({ id: `p${i}`, kind: "table", title: `T${i}`, pinned: true })),
       active: "p0",
     };
-    assert.equal(await offerCheckoutHandoff(f.ws, f.state, "saved_card_only"), null);
+    const panels = [...f.chat.pane.panels];
+    assert.ok(await offerCheckoutHandoff(f.ws, f.state, 'verification_required'));
+    assert.deepEqual(f.chat.pane.panels, panels);
+    await f.workingTab.dismissCheckout(f.chat);
     assert.equal(f.workingTab.paused, false);
     assert.equal(f.saves(), 0);
   }
@@ -518,14 +590,14 @@ test("offerCheckoutHandoff never clobbers a closed tab, another paused/viewed ta
     controller.abort();
     f.state.controller = controller;
     f.state.status = "invalid";
-    const out = await offerCheckoutHandoff(f.ws, f.state, "saved_card_only");
+    const out = await offerCheckoutHandoff(f.ws, f.state, 'verification_required');
     assert.ok(out);
     assert.equal(out.paused, true);
     assert.equal(out.tabId, 7);
   }
 });
 
-test("real headless Chromium: saved_card_only refusal hands off the same checkout tab to the owner", { skip: !findChromiumExecutable(), timeout: 20000 }, async (t) => {
+test("real headless Chromium: a saved card does not force Screen and voluntary control protects private entry", { skip: !findChromiumExecutable(), timeout: 20000 }, async (t) => {
   const executable = findChromiumExecutable();
   const server = http.createServer((_, res) => {
     res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
@@ -577,16 +649,15 @@ test("real headless Chromium: saved_card_only refusal hands off the same checkou
   const handoff = await offerCheckoutHandoff(ws, {
     bot, chat, run, task, browserDeviceId: "native", tabId, tabOrigin: origin, status: "created",
   }, inspection.refusalCode);
-  assert.ok(handoff);
-  assert.equal(handoff.sameTab, true);
-  assert.equal(handoff.tabId, tabId);
-  assert.equal(handoff.paused, true);
-  assert.equal(JSON.stringify(handoff).includes(origin), false);
+  assert.equal(handoff, null);
+  assert.equal(workingTab.paused, false);
+  assert.equal(chat.pane, undefined);
+  workingTab.target('native', tabId);
 
   // Owner views and controls that exact same tab through Screen.
   const shown = await screen.tab.call(screen.tab.local, "show");
   assert.equal(shown.tabId, tabId);
-  assert.equal(shown.phase, "paused");
+  assert.equal(shown.phase, "watch");
   assert.ok(shown.frame.jpeg.startsWith("/9j/"));
 
   const taken = await screen.tab.call(screen.tab.local, "take", { id: shown.id });

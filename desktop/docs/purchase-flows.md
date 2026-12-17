@@ -22,7 +22,9 @@ Use `merchant_global_product` with the result's `productId` as `id` to compare v
 
 Some stores put the card fields in one or more frames from a separate payment site. For a Wallet purchase in the built-in browser, check that site in the Wallet sheet before you approve. Botkins checks the visible fields in the checkout tab, the exact HTTPS recipient, the order and the total again before paying. A new recipient needs a new review. Link and standalone fill keep their existing processor rules.
 
-If the bot offers you the checkout tab in Screen, other tabs stay available. Before you take control, you can dismiss the offer by closing Screen or sending a new instruction in that chat. A bot can check or withdraw an unclaimed offer with `payment_status` or `payment_cancel`, using `handoff.id` as the handle. Withdrawing an offer never submits an order. Once you take control, finish private entry and choose **Hand back**, even if you disconnected. The bot must take a fresh snapshot of that tab before acting.
+For a loading card form, Wallet checks again once before review. If a regular checkout step is missing, `checkout_recovery` gives the bot the same tab and a specific next step. The bot can fix the form and verify the order without opening Screen or retrying a payment. `merchant_continue` also leaves the tab usable.
+
+Bank and merchant verification can still require you. A `manual_step` pauses only the affected tab. Tell the bot when you finish. Before you take control, a new instruction in the same chat or `payment_cancel` with `handoff.id` releases the tab. If you took private control, you can confirm you're finished in the same chat when the bot requests a fresh snapshot. Use the same device or the local app. You don't need to reopen Screen. The browser still checks for private fields, and resuming never approves a payment.
 
 ## Shop and store limits
 
