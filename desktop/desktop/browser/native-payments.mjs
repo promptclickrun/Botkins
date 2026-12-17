@@ -880,6 +880,10 @@ export class NativePayments {
     const receipt = inspect && args?.phase === "receipt";
     const card = action === "card" || (inspect && args?.credentialType === "card");
     let tab = engine.tabsById.get(args?.tabId);
+    // Cleanup can close the original tab. Even a pre-review refusal must
+    // point at the replacement, never at the old tab or a current selection.
+    const refused = refusalCode => ({ supported: false, refusalCode,
+      ...(tab && tab.id !== args.tabId && { tabId: tab.id }) });
     const cdp = engine.cdp;
     let lock = this.locks.get(cdp);
     let checkout;
@@ -991,15 +995,15 @@ export class NativePayments {
       if (inspect) {
         if (!supported) {
           const code = checkout.wallet && checkout.frames.length > 1 ? 'frame_unavailable' : 'no_card_fields';
-          return { supported: false, refusalCode: card ? code : 'no_token_target' };
+          return refused(card ? code : 'no_token_target');
         }
-        if (!checkout.submitter?.top) return { supported: false, refusalCode: 'no_submit_button' };
+        if (!checkout.submitter?.top) return refused('no_submit_button');
         if (!["review", "fill", "submit"].includes(args.phase) ||
-            (args.phase !== "review" && pin?.id !== reviewedId)) return { supported: false, refusalCode: 'checkout_changed' };
+            (args.phase !== "review" && pin?.id !== reviewedId)) return refused('checkout_changed');
         const proof = await checkout.readProof(args.phase === "review" ? "quote" : "recheck");
-        if (!proof?.checkout) return { supported: false, refusalCode: 'order_mismatch' };
+        if (!proof?.checkout) return refused('order_mismatch');
         const check = await checkout.verify(proof.checkout.amount);
-        if (check.refused || !check.value) return { supported: false, refusalCode: REFUSALS.has(check.refused) ? check.refused : 'total_unreadable' };
+        if (check.refused || !check.value) return refused(REFUSALS.has(check.refused) ? check.refused : 'total_unreadable');
         this.inspections.set(tab, { id: checkout.id, card, walletTarget });
         return { ...proof, supported: true, method: checkout.method, pageTotal: check.value,
           ...(card && { requiredCardFields: checkout.recipients.flatMap(f => f.info.requiredFields) }),
@@ -1017,7 +1021,7 @@ export class NativePayments {
     } catch (cause) {
       // CDP, document and WebMCP exceptions may include values. Never propagate them.
       const code = cause instanceof CheckoutRefusal ? cause.message : 'checkout_unverified';
-      if (inspect && !receipt && cause instanceof CheckoutRefusal && code !== 'frame_origin') return { supported: false, refusalCode: code };
+      if (inspect && !receipt && cause instanceof CheckoutRefusal && code !== 'frame_origin') return refused(code);
       const error = new Error(checkoutHelp(code));
       error.code = code;
       if (this.locked) error.secretTabProtected = true;

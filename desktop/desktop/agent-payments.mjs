@@ -306,24 +306,29 @@ export class AgentPayments {
       if (phase !== "receipt" && INSPECTION_CODES.has(err?.code)) refuseInspection(state, err.code);
       throw err;
     });
-    let result = await inspect();
-    if (phase === "receipt") return result?.receipt;
-    this.#check(state);
+    if (phase === 'receipt') return (await inspect())?.receipt;
+    const read = async () => {
+      const result = await inspect();
+      this.#check(state);
+      if (result?.secretTabProtected) {
+        state.secretTabProtected = true;
+        throw Object.assign(new Error('The payment tab remains protected. Do not retry checkout.'), { secretTabProtected: true });
+      }
+      if (state.browserDeviceId === 'native' && result?.tabId != null) {
+        if (!Number.isSafeInteger(result.tabId) || result.tabId < 1) refuseInspection(state, 'checkout_changed');
+        state.tabId = result.tabId;
+      }
+      return result;
+    };
+    let result = await read();
     // Hosted forms can mount after the final checkout render. Only take a
     // second look before review. Never repeat approval, fill or submission.
     if (phase === 'review' && state.localCard && result?.supported === false &&
-        ['no_card_fields', 'frame_unavailable', 'no_submit_button'].includes(result.refusalCode) &&
-        !result.secretTabProtected && (result.tabId == null || result.tabId === state.tabId)) {
+        ['no_card_fields', 'frame_unavailable', 'no_submit_button'].includes(result.refusalCode)) {
       await delay(600, undefined, { signal: state.controller.signal });
       this.#check(state);
-      result = await inspect();
+      result = await read();
     }
-    this.#check(state);
-    if (result?.secretTabProtected) {
-      state.secretTabProtected = true;
-      throw Object.assign(new Error('The payment tab remains protected. Do not retry checkout.'), { secretTabProtected: true });
-    }
-    if (state.browserDeviceId === 'native' && result?.tabId) state.tabId = result.tabId;
     if (result?.supported === false && result.refusalCode) refuseInspection(state, result.refusalCode);
     if (state.manual) return manualFillTarget(state, result);
     if (state.localCard) {
@@ -803,7 +808,7 @@ export class AgentPayments {
     } catch (err) {
       // Inspection can fail before the normal duplicate-order checks. Never
       // suggest another route while this tab already has a review or a write.
-      const pending = [...this.#handles.values()].some(other => other !== state && other.tabId === state.tabId &&
+      const pending = [...this.#handles.values()].some(other => other !== state && (other.tabId === state.tabId || other.tabId === args.tabId) &&
         other.browserDeviceId === state.browserDeviceId && (other.dispatched || other.applied || ACTIVE.has(other.status)));
       const preReview = !state.order && !pending && !err?.secretTabProtected && !controller.signal.aborted;
       const recovery = preReview && checkoutRecovery(state, err?.code);

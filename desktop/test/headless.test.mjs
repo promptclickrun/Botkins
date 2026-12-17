@@ -113,6 +113,36 @@ test("split host keeps private browser control on the original target and blocks
   await assert.rejects(source.request("input",token));
 });
 
+test('late review: a chat resume frees the split host viewer and cannot evict the next viewer', async t => {
+  const fixture = stubWorkspace();
+  fixture.backend.capabilities = ['screen-tab-v1'];
+  let current;
+  fixture.backend.workingTab = { paused:false, async request(action, id, options) {
+    if (action === 'show') current = id;
+    if (action === 'take') this.paused = true;
+    return {phase:this.paused ? 'control':'watch',tabId:7};
+  }};
+  const actions = workspaceActions(fixture.backend, () => {});
+  const {backend,refresh} = headlessBackend((method,args) => actions.dispatch(method,args), 'test');
+  const screen = new Screen({workingTab:backend.workingTab,mode:() => 'control',paired:() => true,dirs:[]});
+  t.after(() => { screen.dispose(); actions.unsubscribe(); });
+  await refresh();
+  const first = {deviceId:'a'}, second = {deviceId:'b'};
+  const {id} = await screen.tab.call(first,'show');
+  await screen.tab.call(first,'take',{id});
+  fixture.backend.workingTab.paused = false;
+  fixture.backend.workingTab.onChatResume?.(current, current);
+  await refresh();
+  assert.ok(!screen.tab.viewer && !screen.tab.privateTo);
+  assert.equal(backend.workingTab.paused,false);
+  const next = await screen.tab.call(second,'show');
+  await screen.tab.call(second,'take',{id:next.id});
+  await refresh();
+  assert.equal(screen.tab.viewer.id,next.id);
+  assert.equal(screen.tab.privateTo,second.deviceId);
+  assert.equal(backend.workingTab.paused,true);
+});
+
 test("the split workspace gets only the matching vault names for a private owner's chat", async t => {
   const dir = mkdtempSync(join(tmpdir(), "bk-names-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));

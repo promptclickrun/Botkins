@@ -5,7 +5,7 @@ const steps = new Map(Object.entries({
   multiple_submit_buttons: 'Close the second checkout panel so only one payment button remains.',
   ambiguous_scope: 'Close any extra payment dialogs before continuing.',
   no_card_fields: 'Select credit or debit card to show the card form.',
-  no_token_target: 'This checkout does not offer Link tokens. Choose card payment instead.',
+  no_token_target: 'Check whether the merchant offers Link on this checkout. Do not switch payment methods without permission.',
   no_submit_button: 'Complete the delivery and billing details to enable the payment button.',
   checkout_changed: 'The checkout changed. Review the updated order before paying.',
   order_mismatch: 'Review the items and delivery details in the merchant’s order summary.',
@@ -23,7 +23,7 @@ const steps = new Map(Object.entries({
 // A presentation problem can be corrected before a write. Never treat an
 // unknown refusal, site denial or changed order as permission to try again.
 const recoverable = new Set(['saved_card_only', 'no_card_fields', 'frame_unavailable', 'invalid_fields', 'duplicate_fields',
-  'multiple_submit_buttons', 'ambiguous_scope', 'no_submit_button', 'total_unreadable']);
+  'multiple_submit_buttons', 'ambiguous_scope', 'no_submit_button', 'total_unreadable', 'no_token_target']);
 
 export function checkoutRecovery(state, code) {
   if (!recoverable.has(code) || state.browserDeviceId !== 'native' || state.acp || state.manual || state.plannedCheck || state.dispatched || state.applied ||

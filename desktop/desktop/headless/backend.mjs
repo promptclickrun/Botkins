@@ -207,6 +207,7 @@ export function headlessBackend(rawRequest, version, { team = () => null, log = 
   }
   // ScreenTab gives us a UUID string, not its session object.
   const tabIds = new Map();
+  let controller;
   let tabGeneration = 0;
   const workingTab = {
     paused: false,
@@ -227,6 +228,10 @@ export function headlessBackend(rawRequest, version, { team = () => null, log = 
       let opened = false;
       try {
         const reply = await request("workingTab", [action, id, options]);
+        // Retain the original association after disconnect. A chat resume
+        // may arrive on a later conditional state read, without a viewer.
+        if (action === 'take') controller = { id, token };
+        if (action === 'back' && reply.paused === false) controller = null;
         if (generation === tabGeneration) workingTab.paused = reply.paused === true;
         opened = true;
         return reply.result;
@@ -301,6 +306,12 @@ export function headlessBackend(rawRequest, version, { team = () => null, log = 
       const beforeTab = tabGeneration;
       try {
         const next = await rawRequest("state", [needList ? null : revision, current()?.rev ?? null]);
+        if (controller && next.tabResumed?.controller === controller.id) {
+          const active = [...tabIds].find(([, id]) => id === next.tabResumed.active)?.[0];
+          if (active) tabIds.delete(active);
+          workingTab.onChatResume?.(controller.token, active);
+          controller = null;
+        }
         if (beforeTab === tabGeneration && typeof next.tabPaused === "boolean") workingTab.paused = next.tabPaused;
         const newEpoch = String(next.version).split("/")[0] !== String(revision).split("/")[0];
         // A workspace that started again holds no cut, and says so here.

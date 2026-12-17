@@ -122,6 +122,20 @@ describe("Protected native checkout in isolated Chromium", { skip: !executable }
       caches.has('fixture'), !!navigator.serviceWorker.controller, inputs])`), [0, false, false, 0]);
     assert.equal((await engine.paymentCardFill({ ...request, card: card() })).filled, true);
   });
+  it('late review: a post-cleanup refusal reports the live replacement tab', async t => {
+    const html = `<form>${total}<input autocomplete="postal-code">${pay}</form>`;
+    const { engine, args } = await fixture(t, html);
+    await engine.call('browser_eval', { tabId: args.tabId, expression:'1' });
+    const popup = await engine.cdp.send('Runtime.evaluate', {userGesture:true,awaitPromise:true,
+      expression:`new Promise(resolve => { const w = open('/fields'); w.onload = () => resolve(!!w.opener) })`},
+      {sessionId: engine.tabsById.get(args.tabId).sessionId});
+    assert.equal(popup.result.value,true);
+    const review = await engine.paymentInspect({...args,phase:'review'});
+    assert.equal(review.refusalCode,'no_card_fields');
+    assert.ok(!engine.tabsById.has(args.tabId));
+    assert.ok(engine.tabsById.has(review.tabId));
+    assert.equal(engine.payments.locked,false);
+  });
   it('closes a popup holding the checkout handle and replaces the checkout', async t => {
     const { engine, args } = await fixture(t, `<form>${total}${fields}${pay}</form>`);
     const pipe = engine.cdp;

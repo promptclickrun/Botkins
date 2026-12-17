@@ -8,6 +8,15 @@ export class ScreenTab {
     this.screen = screen;
     this.source = source;
     this.local = { deviceId: "local-window" }; // identity, never selected by a Link argument
+    if (source) source.onChatResume = (controller, active) => {
+      if (!controller || this.privateViewer !== controller) return;
+      this.privateTo = this.privateViewer = null;
+      const viewer = this.viewer;
+      if (!viewer || viewer.id !== active) return;
+      this.viewer = null;
+      clearTimeout(viewer.timer);
+      if (viewer.watching) screen.stop(viewer.session.deviceId);
+    };
     if (source) source.onPause = () => {
       screen.readers.clear();
       screen.video.closeAll();
@@ -48,7 +57,7 @@ export class ScreenTab {
     };
     allowed();
     if (action === "show") {
-      if (this.viewer) throw new Failure("Close the browser viewer on the other device first.");
+      if (this.viewer || this.taking) throw new Failure("Close the browser viewer on the other device first.");
       if (this.source.paused && this.privateTo && this.privateTo !== deviceId && !local) throw new Failure("Finish private entry on the device that took control.");
       if (recovery && !this.source.paused) throw new Failure("Browser tools are not paused.");
       this.viewer = { session, id: randomUUID(), recovery, watching: !local && !recovery };
@@ -56,6 +65,7 @@ export class ScreenTab {
     const viewer = this.viewer;
     if (!viewer || viewer.session !== session || (action !== "show" && options?.id !== viewer.id)) throw new Failure("This browser viewer has closed.");
     if (action === "back" && recovery && (options.recovery !== true || options.confirmed !== true)) throw new Failure("Confirm that private entry is finished first.");
+    if (action === 'take' && this.taking) throw new Failure('Wait for the handoff to finish.');
     if (action === "stop") {
       this.drop();
       if (viewer.watching) this.screen.stop(deviceId);
@@ -78,13 +88,19 @@ export class ScreenTab {
       if (pendingBack && this.viewer === viewer) this.drop();
     });
     try {
-      if (action === "take") this.privateTo = deviceId;
       // Bind private entry to the verified viewer, not a caller-supplied id.
       const input = action === 'take' ? { ...options, controllerDevice: deviceId } : options;
+      // A disconnect can drop the viewer before the workspace confirms the
+      // lease. Block a new viewer until we know whether control was granted.
+      if (action === 'take') this.taking = viewer;
       const result = await this.source.request(action, viewer.id, recovery ? { recovery: true, confirmed: action === "back" } : input);
+      if (action === 'take') {
+        this.privateTo = deviceId;
+        this.privateViewer = viewer.id;
+      }
+      if (action === 'back') this.privateTo = this.privateViewer = null;
       allowed();
       if (this.viewer !== viewer) throw new Failure("Screen viewing stopped.");
-      if (action === "back") this.privateTo = null;
       if (recovery || result?.kind === "recovery") {
         if (result?.kind !== "recovery") throw new Failure("Update Botkins on this computer to resume paused tools.");
         viewer.recovery = true;
@@ -103,6 +119,9 @@ export class ScreenTab {
       }
       // Never pass an input, protocol error or browser URL through the host logger.
       throw error instanceof Failure ? error : new Failure("Couldn't reach the working tab.");
-    } finally { pendingBack = false; }
+    } finally {
+      pendingBack = false;
+      if (action === 'take' && this.taking === viewer) this.taking = null;
+    }
   }
 }
