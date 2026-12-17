@@ -50,6 +50,15 @@ export const ALERT_ACTIONS = [
  */
 export function decide(event, { settings, focused, now = new Date(), timeZone, mine = true, resolved, state } = {}) {
   const prefs = { ...defaultSettings.notifications, ...settings?.notifications };
+  // A remote host can silence its own events, never override a desktop opt-out.
+  const remote = event.remoteNotifications;
+  if (remote) {
+    for (const category of ["requests", "replies", "routines"]) {
+      if (remote[category] === false) prefs[category] = false;
+    }
+    if (inQuietHours(remote.quietHours, now, timeZone)) return null;
+    if (event.type === "turn" && !allowsBot(remote, event.remoteBotId)) return null;
+  }
   if (inQuietHours(prefs.quietHours, now, timeZone)) return null;
   const rawBotName = event.bot?.name ?? "Botkins";
   const botName = event.hostName ? rawBotName + " (" + event.hostName + ")" : rawBotName;

@@ -25,6 +25,7 @@ import {
   unscopeValueForHost,
 } from "../desktop/unified-hosts.mjs";
 import { RemoteHosts } from "../desktop/remotehosts.mjs";
+import { decide } from "../desktop/notify.mjs";
 import { hostsApi } from "../desktop/terminal/control-hosts.mjs";
 
 test('Studio targets the selected computer and scopes only the saved bot selection', () => {
@@ -260,6 +261,41 @@ test("diffRemoteNotifications emits new approval requests and finished runs with
   assert.equal(done.run.id, scopeId("srv-a", "run2"));
   assert.equal(done.chat.id, scopeId("srv-a", "c1"));
   assert.equal(done.hostName, "Studio Linux");
+});
+
+test("remote alerts respect category opt-outs on either computer without muting other hosts", () => {
+  const prev = { runs: [{ id: "scheduled", status: "Working" }] };
+  const next = {
+    live: { requests: [{ id: "ask", kind: "permission", title: "Approve?" }] },
+    runs: [
+      { id: "scheduled", trigger: "scheduled", status: "Completed", title: "Morning" },
+      { id: "failed", scheduleId: "job", status: "Needs you", title: "Evening" },
+      { id: "reply", status: "Completed", title: "Chat" },
+    ],
+  };
+  const shown = (hostId, remote, local = {}) =>
+    diffRemoteNotifications(prev, { ...next, settings: { notifications: remote } }, { hostId })
+      .filter((event) => decide(event, { settings: { notifications: local }, focused: false }))
+      .map((event) => event.run?.title ?? event.request.title);
+  assert.deepEqual(shown("a", { routines: false }), ["Approve?", "Chat"]);
+  assert.deepEqual(shown("b", { replies: false, requests: false }), ["Morning", "Evening"]);
+  assert.deepEqual(shown("a", { routines: true }, { routines: false }), ["Approve?", "Chat"]);
+  assert.deepEqual(shown("legacy", undefined), ["Approve?", "Morning", "Evening", "Chat"]);
+});
+
+test("remote bot filters use host IDs and quiet hours also cover requests", () => {
+  const shown = (notifications) => diffRemoteNotifications({}, {
+    settings: { notifications },
+    bots: [{ id: "ops", name: "Ops" }],
+    chats: [{ id: "c", botId: "ops" }],
+    live: { requests: [{ id: "ask", botId: "ops", chatId: "c", kind: "permission" }] },
+    runs: [{ id: "run", chatId: "c", status: "Completed" }],
+  }, { hostId: "server" })
+    .filter((event) => decide(event, { now: new Date("2026-01-01T23:00:00Z"), timeZone: "UTC" }))
+    .map((event) => event.type);
+  assert.deepEqual(shown({ mutedBots: ["ops"] }), ["request"]);
+  assert.deepEqual(shown({ bots: { mode: "only", ids: ["ops"] } }), ["request", "turn"]);
+  assert.deepEqual(shown({ quietHours: { enabled: true, from: "22:00", to: "07:00" } }), []);
 });
 
 test("RemoteHosts persists unified mode & per-host inclusion and exposes hostsApi control methods", () => {
