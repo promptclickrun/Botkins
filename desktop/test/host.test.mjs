@@ -12,7 +12,7 @@ import { DESKTOP_ONLY, headlessHost } from "../desktop/host/headless.mjs";
 import { Failure } from "../desktop/link/tools.mjs";
 import { createRuntime, linkCapabilities } from "../desktop/runtime.mjs";
 import { applyBotA2uiRecipe } from "../desktop/a2ui-host.mjs";
-import { REMOTE_METHODS, remoteArgs } from "../desktop/link/methods.mjs";
+import { AVATAR_METHODS, REMOTE_METHODS, remoteArgs } from "../desktop/link/methods.mjs";
 import { authorize, TEAM_METHODS } from "../desktop/link/team.mjs";
 import { desktopUpdates } from "../desktop/mac-update.mjs";
 import { LinkClient, pair } from "../desktop/remote/link-client.mjs";
@@ -203,6 +203,25 @@ test("a setting the host refuses goes back to what it was", async (t) => {
   assert.throws(() => handlers.setPreferences({ background: { runAtStartup: true } }), /This computer wouldn't change what starts with it\. No\./);
   assert.equal(workspace.state.settings.background.runAtStartup, false);
   assert.equal(host.asked.at(-1)[0], "background.refresh");
+});
+
+test("the host hides unsupported avatar generation and only owner devices can access private faces", async t => {
+  const { link, linkBackend, phone: page } = await runtimeOn(t, fakeHost(), { link: { port: 0, announce: false } });
+  assert.ok(linkBackend.capabilities.includes("generated-avatars-v1"));
+  for (const method of AVATAR_METHODS) {
+    assert.ok(!linkCapabilities(new Set([...REMOTE_METHODS].filter(name => name !== method))).includes("generated-avatars-v1"));
+    await assert.rejects(linkBackend.call(method, [{}], { principal: { kind: "member", memberId: "m" } }), /owner/);
+    assert.match(authorize({ kind: "owner" }, {}, method, [], { gadget: true }), /phone or computer/);
+  }
+  await page.setPhoneLink(true);
+  const { pairing } = page.startPhonePairing();
+  const paired = await pair(fetch, { hosts: ["127.0.0.1:" + link.port], code: pairing.code }, { name: "Studio phone", platform: "ios" });
+  const phone = new LinkClient(paired, { fetch, onState() {}, onParts() {} });
+  t.after(() => phone.stop());
+  assert.deepEqual(await phone.call("avatars.list", {}), []);
+  assert.equal(await phone.call("avatars.read", { id: "face-" + "1".repeat(64), format: "layers" }), null);
+  await assert.rejects(phone.call("avatars.generate", { description: "x".repeat(201) }), /200/);
+  await assert.rejects(phone.call("avatars.save", { token: "a".repeat(48), source: "not a preview" }), /expired/);
 });
 
 test("the owner phone can assign an uncapped personality and the desktop sees it on the next turn", async t => {

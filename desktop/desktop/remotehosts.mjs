@@ -53,6 +53,7 @@ export function isSkippedMarkReadError(message) {
 /** Calls about this window and this computer: they run here whichever host is shown. */
 export const HERE = new Set([
   "installedFaces", "faceCatalog", "installFace", "ensureFaces", "removeFace", "purgeFaces",
+  "renderGeneratedFace",
   "snapshot", "appInfo", "sendFeedback", "appUpdateStatus", "checkAppUpdate", "installAppUpdate", "setAppUpdateAuto", "openAppRelease",
   // About's usage and diagnostics: this install's own switch, Object ID and Device ID, whichever computer is on view.
   "telemetryStatus", "setTelemetry",

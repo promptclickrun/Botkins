@@ -4042,6 +4042,12 @@ export type Calls = {
   "claudeArtifacts.revokeBotApproval"(botId: string): { available: boolean; installed: boolean; signedIn: boolean; subscription: boolean; version?: string; account?: string; plan?: string; reason?: string; model: "haiku" | "sonnet" | "opus"; models: ("haiku" | "sonnet" | "opus")[]; grants: { botId: string; botName: string; grantedAt: number }[] };
   /** Image generation ("image-gen-v1"): its settings, a provider's key (in, never out), a test picture, and Try again on a chat's item. */
   "images.settings"(refresh?: boolean): ImageSettings;
+  "avatars.generate"(input: { description: string }): import("../../../desktop/src/shared/generatedAvatar").AvatarJob;
+  "avatars.result"(input: { token: string; stage: number }): import("../../../desktop/src/shared/generatedAvatar").AvatarResult;
+  "avatars.save"(input: { token: string }): import("../../../desktop/src/shared/generatedAvatar").AvatarEntry;
+  "avatars.cancel"(input: { token: string }): void;
+  "avatars.list"(input: object): import("../../../desktop/src/shared/generatedAvatar").AvatarEntry[];
+  "avatars.read"(input: { id: string; format: "layers" }): import("../../../desktop/src/shared/generatedAvatar").AvatarLayers | null;
   "images.set"(patch: ImageSettingsPatch): ImageSettings;
   "images.setKey"(provider: "openai" | "gemini" | "fal" | "compatible", key: string | null): ImageSettings;
   "images.test"(): ImageTestResult;

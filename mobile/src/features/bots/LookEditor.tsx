@@ -16,6 +16,8 @@ export type LookEditorProps = LookOptions & {
   onChange: (next: BotkinLook) => void;
   /** A color drag started or ended, so a scroll view around the editor can hold still. */
   onDragging?: (dragging: boolean) => void;
+  /** Faces the person generated on this computer, shown in their own row above the characters. */
+  yours?: readonly { id: string; name: string }[];
 };
 
 /** Which looks can this computer save? */
@@ -28,7 +30,7 @@ const SWATCH = 40;
 const RING = SWATCH + 10;
 const EYE_CELL = 76;
 
-export function LookEditor({ value, onChange, advanced, capabilities, onDragging }: LookEditorProps) {
+export function LookEditor({ value, onChange, advanced, capabilities, onDragging, yours }: LookEditorProps) {
   const { colors } = useTheme();
   const [slot, setSlot] = useState<number | null>(null);
   const [recent, setRecent] = useState<string[]>([]);
@@ -47,6 +49,29 @@ export function LookEditor({ value, onChange, advanced, capabilities, onDragging
 
   return (
     <View style={{ gap: space.xl }}>
+      {!!yours?.length && (
+        <View>
+          <Label>Yours</Label>
+          <View style={{ flexDirection: "row", flexWrap: "wrap", marginHorizontal: -space.xs }}>
+            {yours.map((face) => {
+              const selected = face.id === value.head;
+              return (
+                <View key={face.id} style={{ width: "25%", padding: space.xs }}>
+                  <Tap onPress={() => onChange({ head: face.id, palette: "original" })} feel="select" sink={0.94} accessibilityLabel={face.name} accessibilityState={{ selected }} style={{ alignItems: "center", gap: 4 }}>
+                    <View style={{ alignSelf: "stretch", aspectRatio: 1, borderRadius: radius.lg, borderWidth: 2.5, borderColor: selected ? colors.accent : "transparent", alignItems: "center", justifyContent: "center" }}>
+                      <BotAvatar look={{ head: face.id, palette: "original" }} size={58} />
+                    </View>
+                    <T variant="caption" color={selected ? "accentText" : "muted"} weight={selected ? "700" : "500"} numberOfLines={1}>
+                      {face.name}
+                    </T>
+                  </Tap>
+                </View>
+              );
+            })}
+          </View>
+        </View>
+      )}
+
       <View>
         <Label>Character</Label>
         <View style={{ flexDirection: "row", flexWrap: "wrap", marginHorizontal: -space.xs }}>

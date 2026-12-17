@@ -24,6 +24,7 @@ import { copyArtifact, safeFileName } from "./artifact-download.mjs";
 import { exportPdf } from "./pdf-export.mjs";
 import { ArtifactMedia } from "./artifact-media.mjs";
 import { downloadedFaces } from "./downloaded-faces.mjs";
+import { renderGeneratedFace } from "./avatar-studio.mjs";
 import { HERE, RemoteHosts, SYNCED_SETTINGS, splitPreferences, syncRemotePreferences, windowPreferences } from "./remotehosts.mjs";
 import { remoteWindow } from "./remote-window.mjs";
 import { askable, eachHost, fleetHosts, LOCAL_FLEET_ID, updateTargets } from "./fleet.mjs";
@@ -962,6 +963,7 @@ else
       ...runtime.handlers,
       openLink: (url) => (openRecipe(url) || openSpaceDeepLink(url) ? undefined : runtime.handlers.openLink(url)),
       installedFaces: faces.installed,
+      renderGeneratedFace,
       faceCatalog: faces.browse,
       installFace: faces.install,
       ensureFaces: faces.ensure,

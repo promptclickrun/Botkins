@@ -15,6 +15,7 @@ export function FaceMarket({ supported, select }: { supported: boolean; select: 
   const [error, setError] = useState("");
   const [retry, setRetry] = useState(0);
   const installed = useFaces();
+  const downloads = [...installed.values()].filter(face => !face.generated);
   useEffect(() => {
     if (!open) return;
     let active = true;
@@ -65,11 +66,11 @@ export function FaceMarket({ supported, select }: { supported: boolean; select: 
             ListHeaderComponent={
               <>
                 {!supported && <T>Update your connected computer to use downloaded faces.</T>}
-                {installed.size > 0 && (
+                {downloads.length > 0 && (
                   <>
                     <Label>Downloaded on this phone</Label>
                     <Group>
-                      {[...installed.values()].map(({ head }) => (
+                      {downloads.map(({ head }) => (
                         <Row
                           key={head.id}
                           title={head.name}
@@ -118,7 +119,7 @@ export function FaceMarket({ supported, select }: { supported: boolean; select: 
 }
 
 export function DownloadStorage() {
-  const count = useFaces().size;
+  const count = [...useFaces().values()].filter(face => !face.generated).length;
   return (
     <Group>
       <Row

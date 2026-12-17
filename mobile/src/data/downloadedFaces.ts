@@ -4,7 +4,7 @@ import type { BotkinHead, BotkinLayers } from "./botkins.generated";
 
 export type FaceImage = number | { uri: string };
 export type FaceLayers = { [K in keyof BotkinLayers]: FaceImage | null };
-export type InstalledFace = { head: BotkinHead; image: FaceImage; layers: FaceLayers };
+export type InstalledFace = { head: BotkinHead; image: FaceImage; layers: FaceLayers; generated?: boolean };
 let faces = new Map<string, InstalledFace>();
 const listeners = new Set<() => void>();
 const subscribe = (listener: () => void) => {

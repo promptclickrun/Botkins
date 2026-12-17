@@ -2,7 +2,8 @@ import { useDeferredValue, useEffect, useId, useRef, useState, type KeyboardEven
 import { createPortal } from "react-dom";
 import { FaceMarket } from "./FaceMarket";
 import { useFaces } from "./downloadedFaces";
-import { Shuffle, X } from "lucide-react";
+import { Shuffle, Sparkles, X } from "lucide-react";
+import { GenerateAvatar, useSavedAvatars } from "./GenerateAvatar";
 import { BotAvatar, type AvatarState } from "./Avatar";
 import { CUSTOM, EYES, HEADS, PALETTES, TEMPLATES, colorsOf, eyesOf, headName, paletteName, randomLook, sameLook, type FourColors, type Head } from "./botkins";
 import { ColorPicker } from "./ColorPicker";
@@ -53,9 +54,11 @@ function rove(e: KeyboardEvent<HTMLElement>) {
  * Chooses a bot's look: a character, a palette or template, its eyes and its own
  * colors, with a live preview.
  */
-export default function LookPicker({ value, onChange, previewSize = 132, characters: bundled = HEADS, downloads = true }: { value: BotLook; onChange: (look: BotLook) => void; previewSize?: number; downloads?: boolean; characters?: Head[] }) {
+export default function LookPicker({ value, onChange, previewSize = 132, characters: bundled = HEADS, downloads = true, generator }: { value: BotLook; onChange: (look: BotLook) => void; previewSize?: number; downloads?: boolean; characters?: Head[]; generator?: string }) {
   const installed = useFaces();
-  const characters = downloads ? [...bundled, ...installed.values()] : bundled;
+  const characters = downloads ? [...bundled, ...[...installed.values()].filter(face => !face.generated)] : bundled;
+  const library = useSavedAvatars(generator);
+  const [generating, setGenerating] = useState(false);
   const id = useId();
   // The preview follows every move of the color picker; the grids of small avatars catch up after.
   const settled = useDeferredValue(value);
@@ -69,7 +72,7 @@ export default function LookPicker({ value, onChange, previewSize = 132, charact
     return () => clearTimeout(timer);
   }, [show]);
   const grid = useRef<HTMLDivElement>(null);
-  // Surprise me can pick any character: bring it into view.
+  // Shuffle can pick any character: bring it into view.
   useEffect(() => {
     grid.current?.querySelector<HTMLElement>("[aria-checked=true]")?.scrollIntoView({ block: "nearest" });
   }, [value.head]);
@@ -83,25 +86,43 @@ export default function LookPicker({ value, onChange, previewSize = 132, charact
           aria-label={"Preview: " + name + " in " + paletteName(value.palette) + ". Click to see it move."}
           onClick={() => setShow((s) => ({ state: SHOWS[s.n % SHOWS.length], n: s.n + 1 }))}
         >
-          <BotAvatar key={show.n} look={value} state={show.state} size={previewSize} animated badge />
+          <BotAvatar key={show.n} look={value} state={show.state} size={previewSize} animated={!generating} badge />
         </button>
         <strong className="look-name">{name}</strong>
-        <button
-          type="button"
-          className="look-surprise"
-          onClick={() => {
-            // A new look every time, never the one already showing.
-            let next = randomLook(characters);
-            while (sameLook(next, value)) next = randomLook(characters);
-            onChange(next);
-            setShow((s) => ({ state: "like", n: s.n + 1 }));
-          }}
-        >
-          <Shuffle size={15} />
-          Surprise me
-        </button>
+        <div className="studio-draw-actions">
+          {generator && <button type="button" className="set-button primary" onClick={() => setGenerating(true)}><Sparkles size={16} />Generate avatar</button>}
+          <button
+            type="button"
+            className="look-surprise"
+            onClick={() => {
+              let next = randomLook(characters);
+              while (sameLook(next, value)) next = randomLook(characters);
+              onChange(next);
+              setShow((s) => ({ state: "like", n: s.n + 1 }));
+            }}
+          >
+            <Shuffle size={15} />
+            {generator ? "Shuffle" : "Surprise me"}
+          </button>
+        </div>
       </div>
 
+      {generating && generator && <GenerateAvatar hostId={generator} look={value} cancel={() => setGenerating(false)} saved={entry => {
+        library.add(entry);
+        onChange({ head: entry.id, palette: "original" });
+        setGenerating(false);
+      }} />}
+      {library.error && <p role="alert">{library.error}</p>}
+      {!!library.rows.length && <>
+        <span className="look-label" id={id + "yours"}>Yours</span>
+        <div className="look-yours" role="radiogroup" aria-labelledby={id + "yours"} onKeyDown={rove}>
+          {library.rows.map((row, i) => <button type="button" key={row.id} role="radio" aria-checked={value.head === row.id}
+            tabIndex={value.head === row.id || (!i && !library.rows.some(r => r.id === value.head)) ? 0 : -1}
+            onClick={() => onChange({ head: row.id, palette: "original" })}>
+            <BotAvatar look={{ head: row.id, palette: "original" }} size={54} /><span>{row.name}</span>
+          </button>)}
+        </div>
+      </>}
       <span className="look-label" id={id + "head"}>
         Character
       </span>
@@ -257,7 +278,7 @@ function ColorSlots({ colors, onChange, labelledBy }: { colors: FourColors; onCh
  * Bot Studio: the look picker in its own sheet over whatever opened it.
  * Edits a draft; Save hands the look back and Cancel (or Escape) discards it.
  */
-export function BotStudio({ value, save, cancel, saving, characters, downloads }: { value: BotLook; save: (look: BotLook) => void; cancel: () => void; /** Disables Save while the caller stores the look. */ saving?: boolean; downloads?: boolean; characters?: Head[] }) {
+export function BotStudio({ value, save, cancel, saving, characters, downloads, generator }: { value: BotLook; save: (look: BotLook) => void; cancel: () => void; /** Disables Save while the caller stores the look. */ saving?: boolean; downloads?: boolean; characters?: Head[]; generator?: string }) {
   const [draft, setDraft] = useState(value);
   const ref = useRef<HTMLDialogElement>(null);
   const id = useId();
@@ -284,7 +305,7 @@ export function BotStudio({ value, save, cancel, saving, characters, downloads }
           <X size={17} />
         </button>
       </div>
-      <LookPicker value={draft} onChange={setDraft} characters={characters} downloads={downloads} />
+      <LookPicker key={generator} value={draft} onChange={setDraft} characters={characters} downloads={downloads} generator={generator} />
       <footer className="studio-foot">
         <button type="button" className="set-button" onClick={cancel}>
           Cancel

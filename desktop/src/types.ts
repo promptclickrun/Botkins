@@ -2212,7 +2212,8 @@ declare global {
   interface Window {
     /** The same bridge under the app's earlier name. Still there, so nothing that says it breaks. */
     /** The app, as its page reaches it (desktop/preload.cjs). */
-    botkins: {
+    botkins: import("./shared/generatedAvatar").AvatarAPI & {
+      renderGeneratedFace(id: string, drawing: unknown): Promise<import("./downloadedFaces").InstalledFace>;
       snapshot(): Promise<State>;
       inboxWeatherPermission(action: "check" | "request" | "denied" | "disable"): Promise<import("./shared/inboxWeather").WeatherAccess>;
       inboxWeatherArea(cancel?: boolean): Promise<{ latitude: number; longitude: number } | null>;

@@ -2,6 +2,7 @@ import { useSyncExternalStore } from "react";
 import type { FaceManifest } from "../desktop/link/face-market.mjs";
 
 export type InstalledFace = {
+  generated?: boolean;
   id: string;
   name: string;
   source: string;
@@ -21,6 +22,12 @@ const subscribe = (listener: () => void) => {
 export const getFaces = () => faces;
 export const useFaces = () => useSyncExternalStore(subscribe, getFaces);
 export function setFaces(rows: InstalledFace[]) {
-  faces = new Map(rows.map((row) => [row.id, row]));
+  const keep = [...faces.values()].filter(face => face.generated);
+  faces = new Map([...keep, ...rows].map((row) => [row.id, row]));
+  for (const listener of listeners) listener();
+}
+
+export function addGeneratedFace(face: InstalledFace) {
+  faces = new Map(faces).set(face.id, face);
   for (const listener of listeners) listener();
 }

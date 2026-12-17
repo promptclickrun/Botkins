@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { faceFile, isFaceId, listFaces, readFace } from "./link/face-market.mjs";
+import { savedAvatarFaces, savedAvatarSource } from "./avatar-studio.mjs";
 
 const sha256 = async (bytes) => createHash("sha256").update(bytes).digest("hex");
 
@@ -12,13 +13,14 @@ export function downloadedFaces(dataDir) {
     if (!isFaceId(id) || !existsSync(join(dir, id + ".json"))) return null;
     return JSON.parse(readFileSync(join(dir, id + ".json"), "utf8"));
   };
-  const installed = () =>
+  const downloads = () =>
     existsSync(dir)
       ? readdirSync(dir)
           .filter((n) => n.endsWith(".json"))
           .map((n) => read(n.slice(0, -5)))
           .filter(Boolean)
       : [];
+  const installed = () => [...downloads(), ...savedAvatarFaces(dataDir)];
   let catalog = [];
   let tail = Promise.resolve();
   const attempted = new Set();
@@ -52,7 +54,7 @@ export function downloadedFaces(dataDir) {
   }
   return {
     installed,
-    source: (id) => read(id)?.source ?? null,
+    source: (id) => read(id)?.source ?? savedAvatarSource(dataDir, id) ?? null,
     async browse() {
       catalog = await listFaces(sha256);
       return catalog;
@@ -70,7 +72,7 @@ export function downloadedFaces(dataDir) {
      */
     ensure: (ids) =>
       change(async () => {
-        const wanted = [...new Set((Array.isArray(ids) ? ids : []).filter((id) => isFaceId(id) && !read(id) && !attempted.has(id)))];
+        const wanted = [...new Set((Array.isArray(ids) ? ids : []).filter((id) => isFaceId(id) && !read(id) && !attempted.has(id) && !savedAvatarSource(dataDir, id)))];
         if (!wanted.length) return;
         for (const id of wanted) attempted.add(id);
         let items = wanted.map((id) => catalog.find((face) => face.key === id)).filter(Boolean);

@@ -5,6 +5,7 @@
 // paired phone shows the same character.
 import { getFaces, type FaceImage, type FaceLayers } from "./downloadedFaces";
 import { FACE_CAP, isFaceId } from "../../link-host/face-market.mjs";
+import { AVATAR_CAP } from "../../../desktop/src/shared/generatedAvatar";
 import type { BotkinEyes, BotkinLook } from "@/link/types";
 import { makeHeadPicker, originalHeadIds } from "../../link-host/botkin-heads.mjs";
 import { type BotkinHead, HEAD_IMAGES, HEAD_LAYERS, HEAD_LIST, PALETTE_LIST } from "./botkins.generated";
@@ -16,7 +17,7 @@ export type { BotkinEyes, BotkinLook };
 export const HEADS: { id: string; name: string }[] = HEAD_LIST.map(({ id, name }) => ({ id, name }));
 const bundledHeads = makeHeadPicker(HEADS);
 export const availableHeads = (capabilities?: readonly string[], installed = getFaces()) => capabilities?.includes(FACE_CAP)
-  ? [...bundledHeads(capabilities), ...[...installed.values()].map(row => row.head)] : bundledHeads(capabilities);
+  ? [...bundledHeads(capabilities), ...[...installed.values()].filter(row => !row.generated).map(row => row.head)] : bundledHeads(capabilities);
 export type LookOptions = { advanced?: boolean; capabilities?: readonly string[] };
 /** The palettes on offer. `swatch` is the color to show for it; Original (the character's own colors) has none. */
 export const PALETTES: { id: string; name: string; swatch: string | null }[] = PALETTE_LIST.map(({ id, name, colors }) => ({ id, name, swatch: colors?.[0] ?? null }));
@@ -102,7 +103,8 @@ export function defaultLook(botId: string): BotkinLook {
 }
 /** Preserve the supported parts of a look when a template travels to an older computer. */
 export function lookForHost(look: BotkinLook, id: string, options: LookOptions): BotkinLook {
-  const head = (options.capabilities?.includes(FACE_CAP) && isFaceId(look.head)) || availableHeads(options.capabilities).some((head) => head.id === look.head) ? look.head : defaultLook(id).head;
+  const required = getFaces().get(look.head)?.generated ? AVATAR_CAP : FACE_CAP;
+  const head = (options.capabilities?.includes(required) && isFaceId(look.head)) || availableHeads(options.capabilities).some((head) => head.id === look.head) ? look.head : defaultLook(id).head;
   if (!options.advanced && needsLooksV2(look)) return { head, palette: look.palette === CUSTOM ? "original" : look.palette };
   return head === look.head ? look : { ...look, head };
 }
