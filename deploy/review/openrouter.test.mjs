@@ -157,6 +157,16 @@ test("a rate limit retries on a different verified free model and spends both re
   assert.equal(calls.length, 3);
 });
 
+test("a route that refuses the request is retried elsewhere and skipped afterwards", async () => {
+  const text = 'data: {"choices":[{"delta":{"content":"Milk"}}]}\n\n' + done;
+  const { chat, calls } = fixture([free, second], init => JSON.parse(String(init.body)).model === free.id
+    ? Response.json({ error: "private" }, { status: 400 }) : sse(text));
+  assert.equal(await (await chat({ messages })).text(), text);
+  assert.deepEqual(calls.filter(c => c.method === "POST").map(c => c.body.model), [free.id, second.id]);
+  assert.equal(await (await chat({ messages })).text(), text);
+  assert.deepEqual(calls.filter(c => c.method === "POST").map(c => c.body.model), [free.id, second.id, second.id]);
+});
+
 test("the final slot cannot fund a retry or a concurrent completion", async () => {
   const { chat, calls } = fixture([free, second], () => new Response("private", { status: 502 }), 1);
   const answers = await Promise.all([chat({ messages }), chat({ messages })]);
