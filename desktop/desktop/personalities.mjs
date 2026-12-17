@@ -59,13 +59,14 @@ export function setPersonality(ws, market, botId, action) {
   const current = currentText(ws, botId);
   const state = load(ws);
   const { items, assigned } = state;
+  let newInstall;
   let target;
   let next = current;
   switch (action?.op) {
     case "save": {
       const original = action.id === undefined ? null : savedItem(items, action);
       const name = typeof action.name === "string" && action.name.trim();
-      if (!name || /[\p{Cc}\p{Cf}]/u.test(name)) throw new Error("Give this personality a name on one line.");
+      if (!name || /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(name)) throw new Error("Give this personality a name on one line.");
       if (typeof action.text !== "string" || !action.text.trim()) throw new Error("Enter the personality's voice and style.");
       if (items.some(item => item !== original && item.name.toLowerCase() === name.toLowerCase())) throw new Error("Choose a different name. That personality already exists.");
       const item = { id: original?.id ?? randomUUID(), name, text: action.text, revision: randomUUID() };
@@ -86,7 +87,7 @@ export function setPersonality(ws, market, botId, action) {
       let copy = items.find(item => item.source?.id === source.id && item.source.version === source.version && item.text === text);
       if (!copy) {
         copy = { id: randomUUID(), name: uniqueName(items, source.name), text, source, revision: randomUUID() };
-        items.push(copy);
+        newInstall = copy;
       }
       if (action.previous !== undefined) {
         if (review.current !== current) throw new Error(PROFILE_CONFLICT);
@@ -106,18 +107,29 @@ export function setPersonality(ws, market, botId, action) {
   if (target !== undefined) {
     if (!botId) throw new Error("Choose a bot first.");
     if (current !== action.previous) throw new Error(PROFILE_CONFLICT);
-    if (target) {
-      if (current.trim() && !items.some(item => item.text === current)) {
-        const name = uniqueName(items, `${ws.bot(botId).name} custom`);
-        items.push({ id: randomUUID(), name, text: current, revision: randomUUID() });
-      }
-      assigned[botId] = target.id;
-    } else delete assigned[botId];
     next = target?.text ?? "";
+    if (target && current !== next && current.trim() && !items.some(item => item.text === current)) {
+      // Only the backup may outlive a failed swap. Keep the old assignment until the file is safe.
+      const name = uniqueName(newInstall ? [...items, newInstall] : items, `${ws.bot(botId).name} custom`);
+      items.push({ id: randomUUID(), name, text: current, revision: randomUUID() });
+      writeAtomic(storePath(ws), JSON.stringify(state));
+    }
+    if (next !== current) writeProfile(ws, botId, { file, text: next, expectedText: current });
+    if (target) assigned[botId] = target.id;
+    else delete assigned[botId];
   }
-  // Persist the outgoing custom copy before replacing the active file. The file always wins on read.
-  writeAtomic(storePath(ws), JSON.stringify(state));
-  if (next !== current) writeProfile(ws, botId, { file, text: next, expectedText: current });
+  if (newInstall) items.push(newInstall);
+  try {
+    writeAtomic(storePath(ws), JSON.stringify(state));
+  } catch (error) {
+    if (next === current) throw error;
+    try {
+      writeProfile(ws, botId, { file, text: current, expectedText: next });
+    } catch (rollback) {
+      throw new AggregateError([error, rollback], "Could not save the library or restore the previous personality. Check PERSONALITY.md before retrying.", { cause: error });
+    }
+    throw error;
+  }
   if (action.op === "install") market.reviews.delete(action.token);
   return view(state, botId, next);
 }
