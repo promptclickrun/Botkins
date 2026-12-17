@@ -81,14 +81,42 @@ export function skillCatalog(history) {
 
 const shortText = (value, limit) => typeof value === "string" && value.trim().length <= limit ? value.trim() : "";
 
-/** A malformed answer is a failed check. Its inputs may be tried again on the next tick. */
+const invalidPacket = () => Object.assign(new Error("The model didn't return a list of proactive suggestions. The next check can try again."), { code: "INVALID_PROACTIVE_PACKET" });
+const fragment = /[{}]|```|^\s*\[|["'](?:notify|prompt|candidates|offer|alternative|refs|action)["']\s*:/i;
+
+// Broken JSON can contain private action prompts or a decision to stay quiet.
 export function proposalsFrom(reply) {
   if (reply == null || (typeof reply === "string" && ["", "[SILENT]"].includes(reply.trim()))) return { candidates: [] };
   if (typeof reply === "string") {
-    const { candidates, revisit } = parseModelJson(reply) ?? {};
-    if (Array.isArray(candidates)) return { candidates, revisit };
+    const packet = parseModelJson(reply);
+    if (packet) {
+      const { candidates, revisit, notify } = packet;
+      const list = Array.isArray(candidates) ? candidates : [candidates ?? packet];
+      if (notify === false) return { candidates: list.map(c => ({ ...(typeof c === "string" ? { text: c } : c), notify: false })), revisit, notify };
+      if ([packet, ...list].some(c => c?.notify !== undefined && typeof c.notify !== "boolean")) throw invalidPacket();
+      if (list.some(c => typeof c === "string" && fragment.test(c) && c.trim() !== "[SILENT]")) throw invalidPacket();
+      if ((!list.length && !notify) || list.some(c => c?.notify === false || displayFields(c).title)) return { candidates: list, revisit };
+      if (displayFields(packet).title) return { candidates: [packet], revisit };
+    } else if (!fragment.test(reply)) return { candidates: [{ text: reply }] };
   }
-  throw new Error("The model didn't return a list of proactive suggestions. The next check can try again.");
+  throw invalidPacket();
+}
+
+export function proposalRefs(proposal) {
+  const refs = proposal?.refs ?? [];
+  return Array.isArray(refs) ? refs : [refs];
+}
+
+function displayFields(proposal, clean = value => value) {
+  const text = (...values) => clean(values.find(v => typeof v === "string" && v.trim())?.trim() ?? "");
+  const heading = text(proposal?.title);
+  const body = text(proposal?.why, proposal?.body, proposal?.text, proposal?.message, proposal);
+  const full = heading || body || text(proposal?.next);
+  const title = full.split(/\r?\n/, 1)[0].slice(0, 120).trim();
+  const rest = full.slice(title.length).trim();
+  const why = [rest, heading && body].filter(Boolean).join("\n").slice(0, 600);
+  const next = heading || body ? text(proposal?.next).slice(0, 4000) : "";
+  return { title, why, next };
 }
 
 export function signalPointer(signal) {
@@ -144,18 +172,9 @@ export async function evaluateSuggestions(proposals, evidence, learning, recent 
   const history = learning?.history ?? [];
   const catalog = new Map(skillCatalog(history).map((r) => [r.key, r]));
   const pending = new Map();
-  let budgetReached = false;
   const ordered = [];
   const candidates = [];
-  const counts = { verificationHeld: 0, deduped: 0, weak: 0, invalid: 0 };
-  let firstHold;
-
-  const hold = (trace, reason, detailCode, diagnostics) => {
-    counts.verificationHeld++;
-    const cause = { reason, ...(detailCode && { detailCode }), ...diagnostics };
-    if (!firstHold || (reason === "verifier_unavailable" && !budgetReached)) firstHold = cause;
-    Object.assign(trace, { status: "held", filter: "verification", ...cause });
-  };
+  const counts = { deduped: 0, declined: 0, invalid: 0, outOfScope: 0 };
   const dedupe = (trace) => {
     counts.deduped++;
     Object.assign(trace, { status: "deduped", filter: "dedupe" });
@@ -163,8 +182,9 @@ export async function evaluateSuggestions(proposals, evidence, learning, recent 
   const list = Array.isArray(proposals) ? proposals : [];
   for (let i = 0; i < list.length; i++) {
     const proposal = list[i];
-    const { refs = [], steps = [] } = proposal ?? {};
-    const validRefs = Array.isArray(refs) ? [...new Set(refs.filter((id) => typeof id === "string" && byId.has(id)))] : [];
+    const steps = Array.isArray(proposal?.steps) ? proposal.steps.map(s => shortText(s, 300)).filter(Boolean) : [];
+    const cited = proposalRefs(proposal);
+    const validRefs = [...new Set(cited.filter(id => typeof id === "string" && byId.has(id)))];
     const method = shortText(proposal?.method, 120);
     const candidateId = "cand_" + digest(JSON.stringify([i, method, validRefs]));
     const verification = normalizeVerification(proposal);
@@ -186,26 +206,38 @@ export async function evaluateSuggestions(proposals, evidence, learning, recent 
     };
     candidates.push(traceEntry);
 
-    if (!proposal || (proposal.method !== undefined && !method) || !Array.isArray(steps) || steps.some((s) => !shortText(s, 300)) ||
-        !Array.isArray(refs) || refs.some((id) => typeof id !== "string" || !byId.has(id))) {
+    // Host-issued IDs belong to one recipient's evidence packet. Never convert a
+    // reference from a different check into uncited text for this person.
+    if ([...cited, verification?.evidenceId].some(id => typeof id === "string" && /^(?:live|signal|goal|memory|chat)-[a-f0-9]{20}$/.test(id.trim()) && !byId.has(id.trim()))) {
+      counts.outOfScope++;
+      traceEntry.filter = "permissions";
+      continue;
+    }
+    const { title, why, next } = displayFields(proposal);
+    if (options.check?.person === "owner" && options.preview) {
+      // Scrub before splitting: otherwise a URL or secret straddling the title
+      // boundary could leave its trailing half in the stored body.
+      const safe = displayFields(proposal, options.preview);
+      traceEntry.title = safe.title;
+      traceEntry.body = [safe.why, safe.next].filter(Boolean).join(" ");
+    }
+    if (proposal?.notify === false || title === "[SILENT]") {
+      counts.declined++;
+      traceEntry.filter = "declined";
+      continue;
+    }
+    if (!title) {
       counts.invalid++;
       traceEntry.filter = "invalid";
       continue;
     }
+    if (cited.some(id => !byId.has(id))) traceEntry.refIssue = "uncited_evidence_id";
     const facts = validRefs.map((id) => byId.get(id));
     const sources = [...new Set(facts.map((e) => e.kind))].sort();
     traceEntry.sources = sources;
     const recipe = catalog.get(recipeKey(method, sources, steps));
-    const title = shortText(proposal.title, 120);
-    const why = shortText(proposal.why, 600);
-    const next = shortText(proposal.next, 4000);
     const offer = offerFrom(proposal.offer);
     const alternative = offer && offerFrom(proposal.alternative, offer);
-    if (!title || !why || (proposal.next && !next) || title.includes("\n")) {
-      counts.invalid++;
-      traceEntry.filter = "invalid";
-      continue;
-    }
     const pendingCheck = verification?.pending;
     const factKey = typeof proposal.factKey === "string" ? proposal.factKey.trim() : "";
     const revision = typeof proposal.revision === "string" ? proposal.revision.trim() : "";
@@ -228,7 +260,7 @@ export async function evaluateSuggestions(proposals, evidence, learning, recent 
     const rationale = shortText(proposal.rationale, 400);
     const rawDeadline = typeof proposal.deadlineAt === "string" ? Date.parse(proposal.deadlineAt) : proposal.deadlineAt;
     const deadlineAt = Number.isFinite(rawDeadline) && rawDeadline > 0 && rawDeadline <= 8.64e15 ? Math.trunc(rawDeadline) : undefined;
-    const fields = { title, why, ...(next && { next }), ...(rationale && { rationale }), ...(offer && { offer: offer.label, request: offer.prompt }),
+    const fields = { title, ...(why && { why }), ...(next && { next }), ...(rationale && { rationale }), ...(offer && { offer: offer.label, request: offer.prompt }),
       ...(alternative && { alternative: alternative.label, alternativeRequest: alternative.prompt }),
       ...(deadlineAt && { deadline: new Date(deadlineAt).toISOString() }) };
     const feedback = features.map((name) => [name, learning?.weights?.[name]]).filter(([, weight]) => Number.isFinite(weight));
@@ -238,24 +270,26 @@ export async function evaluateSuggestions(proposals, evidence, learning, recent 
     pending.set(candidateId, { input, identity, traceEntry, offer, alternative, deadlineAt, steps, features, localKey, wording });
   }
 
-  const decisions = await verifySuggestions([...pending.values()].map((entry) => entry.input), byId, options);
-  for (const [id, decision] of decisions) {
-    const { input, identity, traceEntry, offer, alternative, deadlineAt, steps, features, localKey, wording } = pending.get(id);
+  const cited = [...pending.values()].map(entry => entry.input).filter(input => input.refs.length);
+  const audits = await verifySuggestions(cited, byId, options);
+  const cancelled = options.signal?.aborted || (options.current && !options.current());
+  // Iterate in the proposing agent's order, even when the audit omits or reorders rows.
+  for (const [id, entry] of pending) {
+    const { input, identity, traceEntry, offer, alternative, deadlineAt, steps, features, localKey, wording } = entry;
     const { id: candidateId, method, refs, fields: { title, why, next, rationale } } = input;
     const { sources } = traceEntry;
-    if (decision?.repair) traceEntry.repair = decision.repair;
-    if (!decision || decision.error) {
-      hold(traceEntry, decision?.error ?? "verifier_unavailable", decision?.detailCode, decision?.diagnostics);
-      if (decision?.budgetReached) budgetReached = true;
-      continue;
+    const decision = !refs.length ? { auditDropped: true, detailCode: "uncited_claim" }
+      : audits.get(id) ?? { error: "verifier_unavailable", detailCode: "invalid_verdict" };
+    if (decision.repair) traceEntry.repair = decision.repair;
+    if (decision.error || decision.auditDropped) {
+      Object.assign(traceEntry, { auditDropped: true, reason: decision.error ?? "unverified",
+        detailCode: decision.detailCode ?? "invalid_verdict", ...decision.diagnostics });
     }
-    if (decision.declined) {
-      counts.weak++;
-      traceEntry.filter = "declined";
+    if (cancelled) {
+      traceEntry.filter = "freshness";
       continue;
     }
     const { evidenceId } = decision;
-    if (decision.auditDropped) traceEntry.auditDropped = true;
     const anchor = byId.get(evidenceId);
     if (evidenceId) traceEntry.verification = { ...traceEntry.verification, status: "verified", evidenceId,
       ...(input.pending && anchor?.at >= options.check?.at && anchor.at <= options.now && { rechecked: true }) };
@@ -263,7 +297,7 @@ export async function evaluateSuggestions(proposals, evidence, learning, recent 
     let key = localKey;
     if (!key) {
       // Keep the existing single-record key. Personal context can change across bots without changing the event.
-      const parts = new Set(decision.bindings.map((pair) => "record-" + digest(JSON.stringify(pair))));
+      const parts = new Set((decision.bindings ?? []).map((pair) => "record-" + digest(JSON.stringify(pair))));
       for (const id of refs) {
         const fact = byId.get(id);
         if (fact.kind === "signal") parts.add(fact.key);
@@ -281,7 +315,7 @@ export async function evaluateSuggestions(proposals, evidence, learning, recent 
     ordered.push({
       candidateId, ...identity, text: [title, why, next].filter(Boolean).join("\n\n"), refs, offer,
       ...(alternative && { alternative }),
-      ...(decision.auditDropped && { auditDropped: true }),
+      ...(traceEntry.auditDropped && { auditDropped: true }),
       ...(traceEntry.verification && { verification: traceEntry.verification }),
       ...(rationale && { rationale }),
       ...(deadlineAt !== undefined && { deadlineAt }),
@@ -294,31 +328,16 @@ export async function evaluateSuggestions(proposals, evidence, learning, recent 
   const filters = [];
   if (list.length > 0) {
     filters.push({
-      name: "verification",
-      result: counts.verificationHeld > 0 ? "hold" : "pass",
-      ...(counts.verificationHeld > 0 && { count: counts.verificationHeld, ...firstHold }),
-    });
-    filters.push({
       name: "dedupe",
       result: counts.deduped > 0 ? "drop" : "pass",
       ...(counts.deduped > 0 && { count: counts.deduped }),
     });
-    if (counts.weak > 0) filters.push({ name: "declined", result: "drop", count: counts.weak });
+    if (counts.declined > 0) filters.push({ name: "declined", result: "drop", count: counts.declined });
     if (counts.invalid > 0) filters.push({ name: "invalid", result: "drop", count: counts.invalid });
+    if (counts.outOfScope) filters.push({ name: "permissions", result: "drop", count: counts.outOfScope });
   }
 
-  const winner = ordered[0] ?? null;
-  const held = !winner && counts.verificationHeld > 0
-    ? { count: counts.verificationHeld, ...firstHold, ...(budgetReached && { budgetReached }) }
-    : null;
-
-  return {
-    winner,
-    ordered,
-    candidates,
-    filters,
-    held,
-  };
+  return { winner: ordered[0] ?? null, ordered, candidates, filters };
 }
 
 export function rememberSuggestion(gate, runId, example) {

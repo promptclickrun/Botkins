@@ -50,7 +50,7 @@ import { isRoutineChat } from "../desktop/link/routine-chat.mjs";
 import { BotRoutines, routineItems } from "./Routines";
 import BotAccess from "./BotAccess";
 import BotProactive, { showsProactive } from "./BotProactive";
-import BotLearning, { canManageUpkeepLimit, hasLearning, remoteHostFor } from "./BotLearning";
+import BotLearning, { hasLearning, remoteHostFor } from "./BotLearning";
 import BotVoiceCard from "./BotVoiceCard";
 import BotCredentials from "./BotCredentials";
 import BotIntegrations from "./BotIntegrations";
@@ -350,11 +350,9 @@ export default function BotProfile({
   const profileHost = remoteHostFor(state, bot);
   const hasPersonalities = profileHost === undefined || !!profileHost?.capabilities?.includes("personalities-v1");
   const canOpenLearning = owner && hasLearning(state, bot);
-  const canOpenUpkeepLimit = canManageUpkeepLimit(state, bot);
   const targetDetail = target?.detail && (target.detail !== "learning" || canOpenLearning) ? target.detail : undefined;
   // The detail open in the Settings panel: an older "open Memory / Tools / Capabilities" lands on it, as does Proactive's setup.
   const [detail, setDetail] = useState<BotDetail | undefined>(() => targetDetail ?? detailForView(takeBotView()) ?? (proactiveSetup ? "proactive" : undefined));
-  const [focusLimit, setFocusLimit] = useState(() => (target?.focus === "upkeepLimit" && canOpenUpkeepLimit ? 1 : 0));
   const handledTargetRef = useRef(target?.n ?? 0);
   useEffect(() => {
     if (!target) {
@@ -364,18 +362,8 @@ export default function BotProfile({
     if (target.n === handledTargetRef.current) return;
     handledTargetRef.current = target.n;
     if (targetDetail) setDetail(targetDetail);
-    if (target.focus === "upkeepLimit" && canOpenUpkeepLimit) setFocusLimit((n) => n + 1);
-  }, [target, targetDetail, canOpenUpkeepLimit]);
-  const openDetail = (next: BotDetail | undefined) => {
-    if (next !== "learning") setFocusLimit(0);
-    setDetail(next);
-  };
-  const openUpkeepLimit = canOpenUpkeepLimit
-    ? () => {
-        setDetail("learning");
-        setFocusLimit((n) => n + 1);
-      }
-    : undefined;
+  }, [target, targetDetail]);
+  const openDetail = (next: BotDetail | undefined) => setDetail(next);
   const primary = state.bots[0]?.id === bot.id;
   const activity = botActivity(state, bot.id);
   const status = activityLabel(activity);
@@ -718,14 +706,14 @@ export default function BotProfile({
               )}
               {detail === "apps" && <BotApps state={state} bot={bot} openTools={() => openDetail("tools")} />}
               {detail === "routines" && routines && <BotRoutines state={state} bot={bot} open={routines} />}
-              {detail === "proactive" && <BotProactive state={state} bot={bot} setUpNow={proactiveSetup} openUpkeepLimit={openUpkeepLimit} />}
+              {detail === "proactive" && <BotProactive state={state} bot={bot} setUpNow={proactiveSetup} />}
               {detail === "access" && <BotAccess state={state} bot={bot} />}
               {detail === "tools" && (
                 <section className="profile-card">
                   <BotTools bot={bot} supported={!state.remote?.using || state.remote.using.capabilities.includes("tool-policy-v1")} />
                 </section>
               )}
-              {detail === "learning" && canOpenLearning && <BotLearning state={state} bot={bot} openChat={actions.open} focusUpkeepLimit={focusLimit} />}
+              {detail === "learning" && canOpenLearning && <BotLearning state={state} bot={bot} openChat={actions.open} />}
             </section>
           ) : (
             <BotSettingsRows state={state} bot={bot} panels={panels} open={openDetail} />

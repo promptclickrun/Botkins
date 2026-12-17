@@ -284,7 +284,7 @@ export type Bot = {
   mcpOff?: string[];
   teamwork?: boolean;
   /** Self-improvement and background upkeep: only overrides are kept; on is the default (the computer's desktop/hill-climber.mjs, desktop/upkeep.mjs). */
-  learning?: { on?: false; report?: false; maxChanges?: number; protectedSkills?: string[]; upkeep?: false; upkeepLimit?: number; passes?: Record<string, false> };
+  learning?: { on?: false; report?: false; maxChanges?: number; protectedSkills?: string[]; upkeep?: false; passes?: Record<string, false> };
   /** Per-bot continuity bank sharing override ("continuity-v1"): "on", "off", or null/omitted to follow host preference. */
   continuityShare?: "on" | "off" | null;
   /** Skills this bot's self-improvement wrote for itself: in its sessions only, never in a template or a copy. */
@@ -2754,6 +2754,9 @@ export type ProactiveTraceVerification = {
 };
 export type ProactiveTraceCandidate = {
   id: string;
+  title?: string;
+  body?: string;
+  detailCode?: string;
   status: "selected" | "held" | "silenced" | "deduped" | "outranked" | "rejected";
   method?: string;
   refs?: string[];
@@ -4883,8 +4886,6 @@ export type UpkeepRunsView = {
   running: boolean;
   activePass: UpkeepActiveRun | null;
   dailySpendUsd: number;
-  dailyCapUsd: number;
-  capReached: boolean;
   quietRunsToday: number;
   quietMaxPerDay: number;
   upkeepModel: ModelChoice | null;
@@ -4926,16 +4927,12 @@ export type BotLearning = {
   /** Background upkeep fields ("upkeep-v1"). */
   upkeep?: boolean;
   upkeepHostOn?: boolean;
-  upkeepLimit?: number | null;
-  upkeepLimitFrom?: "bot" | "computer" | "default";
   passes?: Record<string, false>;
   upkeepRunning?: boolean;
   upkeepActivePass?: UpkeepActiveRun | null;
   upkeepOnBattery?: boolean;
-  upkeepDailyCap?: number;
+  /** What background upkeep spent today, in USD at API rates. */
   upkeepSpendToday?: number;
-  upkeepBudgetReached?: boolean;
-  upkeepLearningPaused?: boolean;
   upkeepRuns?: UpkeepRun[];
   upkeepPasses?: UpkeepPassInfo[];
   openRepairs?: RepairThread[];
@@ -5004,13 +5001,12 @@ export type LearnedSkill = {
   verdict?: "watching" | "kept" | "reverted";
   changeId?: string;
 };
-/** What setBotLearning changes: only what it names. maxChanges or upkeepLimit null goes back to the default. */
+/** What setBotLearning changes: only what it names. maxChanges null goes back to the default. */
 export type LearningPatch = {
   on?: boolean;
   report?: boolean;
   maxChanges?: number | null;
   upkeep?: boolean;
-  upkeepLimit?: number | null;
   passes?: Record<string, boolean>;
   forgetSkill?: string;
   keepSkill?: string;

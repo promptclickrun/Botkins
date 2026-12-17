@@ -162,12 +162,11 @@ for (const audit of ["empty", "partial", "complete"]) {
     const messages = ws.state.chats.flatMap(c => c.messages).filter(m => m.alert);
     assert.deepEqual(messages.map(m => m.text), [`${request.title}\n\n${request.why}`]);
     const trace = findTrace(ws, "pip", log.runId);
-    assert.deepEqual(trace.candidates.map(c => c.status), ["selected", "rejected"]);
+    assert.deepEqual(trace.candidates.map(c => c.status), ["selected", "outranked"]);
     if (audit === "complete") {
       assert.equal(trace.candidates[0].verification.status, "verified");
       assert.equal(trace.candidates[0].verification.evidenceId, evidence[0].id);
     } else assert.equal(trace.candidates[0].verification, undefined);
-    assert.equal(trace.candidates[1].verification, undefined);
   });
 }
 
@@ -179,7 +178,7 @@ test("a fresh read replaces a changed event or drops a resolved one before deliv
       const result = update ? JSON.parse(prompt.split("\n").at(-1))[0].refreshed : await session.tool("studio_read", {});
       const [id] = result.split(" ");
       const title = result.split("\n").at(-1);
-      return { data: { content: JSON.stringify({ candidates: title === "Resolved" ? [] : [{ title, refs: [id], why: title, next: "Adjust the route" }] }) } };
+      return { data: { content: JSON.stringify({ candidates: title === "Resolved" ? [] : [{ title, refs: latest === "Resolved" ? id : [id], why: title, next: "Adjust the route" }] }) } };
     });
     const ws = new Workspace(tempDir(t), client, () => {});
     t.after(() => ws.stop());
@@ -293,20 +292,41 @@ test("an unexpected decision error is visible without leaking provider text or l
   assert.deepEqual(ws.proactive.wake("pip", "scheduled")?.keys, ["run:pending"]);
 });
 
-test("a verifier outage leaves local signals eligible without repeating the connected-source sweep early", async (t) => {
-  const { ws, tick } = setup(t);
-  ws.proactive.setBot("pip", { sweepHours: 3 });
-  ws.proactive.decide = async (_chat, check) => {
-    check.held = { reason: "verifier_unavailable", count: 1 };
-    return "[SILENT]";
-  };
-  await tick();
-  const view = ws.proactive.view("pip");
-  assert.equal(view.log[0].outcome, "held");
-  assert.equal(view.pings, 0);
-  const next = ws.proactive.wake("pip", "scheduled", Date.now() + 30 * 60_000);
-  assert.deepEqual(next?.keys, ["run:pending"]);
-  assert.equal(next.sweep, false);
+test("a direct reply to the owner's open thread reaches chat once despite an unavailable audit", async t => {
+  const { client } = fakeClient(async (_, { prompt }, session) => {
+    assert.match(prompt, /direct replies/);
+    const result = await session.tool("threads_read", {});
+    assert.match(result, /Which finish/);
+    assert.match(result, /revised dispatch/);
+    const candidate = { notify: true, title: "The workshop answered your question", refs: [result.split(" ")[0]],
+      why: "They confirmed the blue finish and now expect to ship on Friday.", factKey: "workshop-reply" };
+    return { data: { content: JSON.stringify({ candidates: [candidate] }) } };
+  });
+  const ws = new Workspace(tempDir(t), client, () => {});
+  t.after(() => ws.stop());
+  ws.mac.tools = () => [{ name: "threads_read", parameters: { type: "object" },
+    sourceMeta: { connector: "inbox", operation: "read", readOnly: true },
+    handler: async () => "Me: Which finish did you select?\nSam: Blue. The revised dispatch is Friday. INTERNAL_SOURCE_ID" }];
+  ws.upkeep.recordSpend("pip", 100);
+  ws.upkeep.resolveModel = async () => ({ model: "test" });
+  ws.upkeep.runPassModel = async () => { throw new Error("PRIVATE_ERROR"); };
+  ws.proactive.setBot("pip", { enabled: true, setUp: true, people: { owner: { on: true } }, sweepHours: 3 });
+  const { chat, entry } = ws.proactive.routine("pip");
+  await dispatch(ws, chat, entry, "scheduled");
+  const owner = ws.chat(ws.createChat("pip")), task = { stopped: false };
+  ws.active.set(owner.id, task);
+  const tool = ws.memory.tools(ws.bot("pip"), owner, { id: "lookup", chatId: owner.id }, task).find(t => t.name === "proactive_trace");
+  const result = JSON.parse(await tool.handler({ query: "workshop blue finish" }));
+  ws.active.delete(owner.id);
+  assert.equal(result.count, 1);
+  const [trace] = result.traces;
+  assert.equal(trace.outcome, "alerted");
+  assert.equal(trace.candidates[0].detailCode, "provider_failed");
+  assert.match(trace.candidates[0].body, /Friday/);
+  assert.doesNotMatch(JSON.stringify(trace), /PRIVATE_ERROR|INTERNAL_SOURCE_ID/);
+  await dispatch(ws, chat, entry, "manual");
+  assert.equal(ws.chat(trace.delivery.chatId).messages.filter(m => m.alert).length, 1);
+  assert.equal(ws.proactiveTraces("pip", { topic: "workshop", limit: 1 })[0].candidates[0].status, "deduped");
 });
 
 test("a changed preference triggers a targeted lookup, recovering a personal-only lead on the chosen upkeep model", async (t) => {
@@ -388,7 +408,8 @@ test("#916: an upcoming calendar record survives a stale hint and one path repai
   assert.equal(trace.candidates[0].repair, "record_path");
   assert.equal(trace.candidates[0].refIssue, "uncited_evidence_id");
   assert.equal(trace.candidates[0].verification.evidenceId, packets[0].evidence[0].id);
-  assert.doesNotMatch(JSON.stringify(trace), /Costume fitting|Studio B|private-old-ref/);
+  assert.equal(trace.candidates[0].title, event.summary);
+  assert.doesNotMatch(JSON.stringify(trace), /private-old-ref/);
   const alerts = ws.state.chats.flatMap((c) => c.messages.filter((m) => m.alert));
   assert.equal(alerts.length, 1);
   assert.match(alerts[0].text, /Costume fitting.*Studio B/s);

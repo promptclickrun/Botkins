@@ -43,7 +43,7 @@ Three gaps that this spec closes:
 | 5. Multi-cadence evolution, staged promotion, measured skills | Continuity 4 (the runner, section 7) and Continuity 12 (measured learned skills). |
 | 6. Living goals, studying, inferred leads, letters | Continuity 10. Goal folders in section 3. |
 | 7. Steerable Feed, taste loop, self-cleaning Ideas | Continuity 9. Card provenance uses section 4. |
-| 8. Verified proactivity, background sync, geofences | Continuity 11 (Background Sync, the verification gate, run traces) and Continuity 15 (geofences, time zones, location order). |
+| 8. Proactivity, background sync, geofences | Continuity 11 (Background Sync, advisory citation checks, run traces) and Continuity 15 (geofences, time zones, location order). |
 | 9. Stateful spaces, trust scopes, home bridge, thread mode | Continuity 13 (per-panel SQLite and versions), Continuity 14 (per-routine and per-space scopes, per-recipient approvals, OTP handles), Continuity 17 (passive LAN discovery). Thread Mode is out of scope: Project Coordinator `thread_start`, `thread_status` and working notes (`coordinator.mjs`, `notes.mjs`) already give inspectable, steerable worker threads with shared notes. |
 
 Continuity 18 tests the whole layer end to end (section 9).
@@ -88,7 +88,7 @@ All caps are hard limits: the validator refuses a change that would go over one 
 | S15 | Pre-migration originals | bot | `memory/<botId>/.premigration/v1/` | Copies of `MEMORY.md`, the 3 profile files and the bot's proactive settings JSON | Written once (Continuity 1, or Continuity 5 if absent), never changed |
 | S16 | Search index | host | `memory_fts` table in `workspace.db` | FTS5, can be rebuilt | none (derived) |
 | S17 | Live profile files | bot | `files/<botId>/TOOLS.md`, `files/<botId>/PROACTIVE_PREFERENCES.md` | Markdown | No profile length cap. The separate unattended write policy still limits additions by the Hill Climber. |
-| S18 | Proactive run traces | bot | `memory/<botId>/traces.jsonl` (Continuity 11) | JSONL: wake reason, sources read (tool name and evidence id), candidates by id, the filters applied and their results, the outcome. No evidence text. | 1 MiB, kept 30 days |
+| S18 | Proactive run traces | bot | `memory/<botId>/traces.jsonl` (Continuity 11) | JSONL: wake reason, sources read (tool name and evidence id), candidate ids and sanitized title and body previews, filters, citation findings and outcome. No raw evidence packets. | 1 MiB, kept 30 days |
 | S19 | Feed taste summary | bot | `memory/<botId>/feed-taste.md` (Continuity 9) | Markdown summary rolled up from Feed ratings and reactions (no transcript text kept) | 1 KiB |
 | S20 | Goal leads | bot | `memory/<botId>/goal-leads.jsonl` (Continuity 10) | JSONL entries (`kind: "goal-lead"`, section 4), owner-only | 200 live entries and 128 KiB. Dismissed or converted leads are kept 90 days, then pruned. |
 
@@ -117,7 +117,7 @@ Why: Continuity 4 moves only retro writes onto staging, so existing scoring and 
 | S16 Search index | Excluded, rebuilt at start | Never | Excluded | Never |
 | S17 `TOOLS.md` | Carried (`files/`) | Profile editor | Carried (`profileFiles` grows) | Never, because it describes this computer |
 | S17 `PROACTIVE_PREFERENCES.md` | Carried | Profile editor, Proactive page | Carried | Only with the user profile, under the same flag and warning as `USER.md` |
-| S18 Traces | Carried | `proactive_trace` and the "Why this appeared" link, owner-only | Carried | Never |
+| S18 Traces | Carried | `proactive_trace` and the "Why this appeared" link, owner-only | Carried without previews | Never |
 | S19 Feed taste | Carried | Never (host-only Feed and Proactive prompt input) | Carried in `continuity.files` (Feed items expire and are not carried, so taste cannot be rebuilt on the target) | Never |
 | S20 Goal leads | Carried | Owner-only read/accept/dismiss in Today › Goals. Never cached on the phone. | Carried in `continuity.files` | Never |
 
@@ -496,15 +496,11 @@ A pass is `{ id, scopes: ("bot" | "owner")[], cadence, due(ctx), model, tools: "
 - `cheapModel()` is the runner's default model picker (7.2). Retros and passes share the lock that allows one pass per bot.
 - Hill Climber's signals are inputs to `consolidate` and `dream`. `signals.jsonl` stays where it is.
 
-### 7.7 Cost cap
+### 7.7 Cost reporting
 
-- The default is **$0.25 per bot per day**. Cost is priced at API rates by `usage.mjs` (`runApiCost`) for every billing kind, so the cap means the same on a plan as on an API key.
-  Why: a cheap model at about 20k tokens a pass, with about a dozen passes a day, costs roughly $0.05 to $0.25. The cap allows a normal day and stops a runaway one.
-- When a bot actively checks for someone and verification is enabled, learning pauses once it spends half of the daily limit. The ledger records `skipped: verification-reserve`. Verification can use the remaining balance, including any unused learning share. Otherwise, learning can use the full limit.
-- The host checks reported costs before each model call, including a citation repair. A call already in progress can cross the threshold. When a bot reaches the limit, the ledger records `skipped: budget`. Further paid passes and verification wait for local midnight or a higher limit. A zero limit blocks both. Local repair threads still open.
+- `usage.mjs` (`runApiCost`) estimates cost at API rates for every billing kind. Daily totals are informational. They never pause learning, checks or alert delivery. Legacy cost limits have no effect.
 - Upkeep runs carry `run.upkeep = passId`. `usage.mjs` `sourceOf()` returns `"upkeep"`, labeled "Upkeep" in Usage.
-- To change the cap: the bot's page › Self-improvement › Daily upkeep limit, or `botkins bots learning <bot> --upkeep-limit <usd|default>`. There is no host-wide cap beyond the sum of the bots' caps.
-  Why: the owner's standing rule is no artificial limits by default. A bot with nothing new spends nothing, because `due()` makes no model call.
+- Inspect today's costs on the bot's Self-improvement page or with `botkins bots learning <bot>`. The `due()` check makes no model call.
 
 ### 7.8 Switches
 
@@ -565,7 +561,7 @@ Each task's board brief stands, except where this list changes it. Each task als
   - It is rebuilt on the target after a node-convert move, not carried.
 - **Continuity 3:** no storage changes. Voice UI shows no continuity text beyond the bot's name.
 - **Continuity 4:** section 7 is the contract.
-  - Default cost cap $0.25 per bot per day, priced with `runApiCost`.
+  - Daily cost per bot is estimated with `runApiCost`.
   - A chat is substantial at 6 owner messages, 2,000 characters of owner text, or one friction signal. At most 6 quiet-moment runs per bot per day, at least 20 minutes apart.
   - Multi-scope passes declare `scopes: ("bot" | "owner")[]` and acquire locks in fixed order (bot lock, then owner lock). `runId` is SHA-256 of `passId + scopes + botId + window`.
   - Staging stores structured `ops` for `jsonl-append`/`jsonl-patch` (replayed and re-validated on `baseHash` mismatch) plus `workspaceOps` (with `expectedUpdatedAt` and `inverse`, using `item.updatedAt` for board items and `skill.updatedAt ?? skill.at` keyed by `skill.name` for learned skills) for board and learned-skill mutations.
@@ -607,7 +603,7 @@ Each task's board brief stands, except where this list changes it. Each task als
   - Study state is `goals/<id>/study.json`. Leads are stored in `memory/<botId>/goal-leads.jsonl` (S20: 200 live entries, 128 KiB, owner-only, carried in bundles).
   - It ships bundle v2 `goals` (small `textFiles` inside the JSON bundle, `goals/<goalId>/files/` streamed outside the 24 MiB JSON bundle via `migrate.blob.*` RPCs with SHA-256 manifest checks, section 3.4), and adds `goals` to the conversion snapshot (gap 2).
 - **Continuity 11:**
-  - Traces go in `memory/<botId>/traces.jsonl` (S18): 1 MiB, 30 days, no evidence text.
+  - Traces go in `memory/<botId>/traces.jsonl` (S18): 1 MiB, 30 days. Only the owner's local traces include candidate previews. Omit sensitive text, prompts and raw tool results.
   - Background Sync is enforced in `sourceTools()` and in the runner's tool list.
 - **Continuity 12:**
   - Metadata lives on the bot record as `bot.learnedSkills[i].measure = { evidence: Source[], proxy, successCriterion, windowDays: 21, reviewAfter, status: "trial" | "kept" | "retired", rationale }`, alongside optional `bot.learnedSkills[i].updatedAt` (ISO string). `saveLearnedSkill()` (`integrations.mjs:775`) preserves `measure` on edit and stamps `updatedAt`. It does not go in SKILL.md front matter. `skills-review` updates `measure` via `workspaceOps` (7.4), keyed by `skill.name` with concurrency token `skill.updatedAt ?? skill.at`.
@@ -628,7 +624,7 @@ Each task's board brief stands, except where this list changes it. Each task als
   - It never goes into a prompt. Only what the owner writes into `TOOLS.md` does.
 - **Continuity 18:** in addition to the brief, the gap sweep records, per bot per day:
   - bytes per prompt part, and the whole-context total against 48 KiB,
-  - upkeep cost against the cap,
+  - estimated upkeep cost,
   - promotes, rejects with their reasons, and undos,
   - Hill Climber friction per 100 turns,
   - any sensitive-kind refusal.

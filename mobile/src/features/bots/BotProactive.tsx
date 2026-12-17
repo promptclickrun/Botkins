@@ -11,15 +11,15 @@ import { detectClientTimeZone } from "@/state/timezones";
 import { myself } from "@/features/chat/people";
 import { ChoiceMenu } from "@/features/settings/Chat";
 import type { ProactivePatch } from "@/link/types";
-import { useBot, useCan, useCapability, useChats, useHostCapability, useHostMember, usePart } from "@/state/hooks";
+import { useBot, useCan, useCapability, useChats, useHostCapability, usePart } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
 import { showToast, useApp } from "@/state/store";
 import { Button, Chip, EmptyState, Field, Group, Label, Loading, Page, Row, space, T, useTheme } from "@/ui";
 import { clockToDate, dateToClock } from "../settings/computer";
-import { ACTIVE_HOURS_CAPABILITY, ACTIVE_HOURS_HELP, activeHoursOf, activeHoursPatch, activeHoursWords, alertsTodayWords, CAP, checkNowState, checkStatusOf, checkStatusWords, DAY_LABELS, EVERY, isBudgetHold, logWords, minutes, personLine, PREFERENCES_HELP, PREFERENCES_TITLE, proactiveOf, proactiveRules, proactiveStanding, PROACTIVE_CAPABILITY, PROACTIVE_TEAM, recentLog, SWEEP, toggleDay, WIZARD, type ProactiveActiveHours } from "./proactive";
+import { ACTIVE_HOURS_CAPABILITY, ACTIVE_HOURS_HELP, activeHoursOf, activeHoursPatch, activeHoursWords, alertsTodayWords, CAP, checkNowState, checkStatusOf, checkStatusWords, DAY_LABELS, EVERY, logWords, minutes, personLine, PREFERENCES_HELP, PREFERENCES_TITLE, proactiveOf, proactiveRules, proactiveStanding, PROACTIVE_CAPABILITY, PROACTIVE_TEAM, recentLog, SWEEP, toggleDay, WIZARD, type ProactiveActiveHours } from "./proactive";
 import { ProfileFileField } from "./ProfileFiles";
 import { PROFILE_FILES_CAPABILITY } from "./profileFileTabs";
-import { learningHost, SELF_IMPROVEMENT, UPKEEP, upkeepLimitHref } from "./upkeepLimit";
+import { learningHost } from "./upkeep";
 
 const everyOptions = EVERY.map((m) => ({ value: String(m), label: "Every " + minutes(m) }));
 const sweepOptions = SWEEP.map((h) => ({ value: String(h), label: h ? "Every " + minutes(h * 60) : "Never" }));
@@ -42,13 +42,9 @@ export default function BotProactive() {
   const synced = useApp((state) => state.synced);
   const primaryHostId = useApp((state) => state.pairing?.serverId ?? null);
   const botHostId = learningHost(bot, primaryHostId);
-  const hostMember = useHostMember(botHostId);
   const learning = useCapability("proactive-learning-v1");
   const supported = useCapability(PROACTIVE_CAPABILITY);
   const teams = useCapability(PROACTIVE_TEAM);
-  const learningSupported = useHostCapability(SELF_IMPROVEMENT, botHostId);
-  const upkeepSupported = useHostCapability(UPKEEP, botHostId);
-  const canOpenUpkeepLimit = !hostMember && learningSupported && upkeepSupported;
   // The rules are the bot's PROACTIVE_PREFERENCES.md, which only the owner edits whole. A computer from before it keeps the rules box.
   const preferences = useCapability(PROFILE_FILES_CAPABILITY);
   const manages = useCan("agents", "manage");
@@ -279,20 +275,7 @@ export default function BotProactive() {
             {log.length ? log.map((line) => {
               const { title, detail } = logWords(line);
               const time = new Date(line.at).toLocaleString();
-              if (line.outcome === "held") {
-                const linkLimit = canOpenUpkeepLimit && isBudgetHold(line);
-                return (
-                  <Row
-                    key={line.runId}
-                    title={title}
-                    subtitle={detail + "\n" + time}
-                    subtitleLines={0}
-                    value={linkLimit ? "Daily limit" : undefined}
-                    chevron={linkLimit}
-                    onPress={linkLimit ? () => router.push(upkeepLimitHref(bot.id)) : undefined}
-                  />
-                );
-              }
+              if (line.outcome === "held") return <Row key={line.runId} title={title} subtitle={detail + "\n" + time} subtitleLines={0} />;
               if (line.decision) return <Row key={line.runId} title={title} subtitle={[detail, line.said, time].filter(Boolean).join("\n")} subtitleLines={0} />;
               return <Row key={line.runId} title={title} subtitle={line.said ?? time} value={detail} />;
             }) : <Row title="Nothing yet" />}

@@ -7,7 +7,7 @@ import type { ProactiveBot, ProactiveBotSettings, ProactiveLog, ProactivePart, P
 import type { ProactiveViewer } from "../../../link-host/proactive-words.mjs";
 import { OUTCOME, REASON } from "../../../../desktop/src/shared/proactiveLog";
 
-export { isBudgetHold, logWords, OUTCOME, REASON, verificationWarning } from "../../../../desktop/src/shared/proactiveLog";
+export { logWords, OUTCOME, REASON, verificationWarning } from "../../../../desktop/src/shared/proactiveLog";
 export { ACTIVE_HOURS_CAPABILITY, ACTIVE_HOURS_DEFAULT, ACTIVE_HOURS_HELP, activeHoursOf, activeHoursPatch, activeHoursWords, ALERT_CAP_NOTE, alertsTodayWords, CHECK_NOW_OUTSIDE, checkNowState, checkStatusOf, checkStatusWords, DAY_LABELS, daysWords, inActiveHours, toggleDay } from "../../../../desktop/src/shared/proactiveHours";
 export type { ProactiveActiveHours, ProactiveCheckStatus } from "../../../../desktop/src/shared/proactiveHours";
 export { ALERT, BACKGROUND_SYNC, personLine, PREFERENCES_HELP, PREFERENCES_TITLE, PROACTIVE_TRACES, proactiveStanding, TRACE_FILTER_REASON, TRACE_OUTCOME, TRACE_REASON, WIZARD, WIZARD_STEPS, wizardPatch, wizardPeople, wizardReady, wizardStart } from "../../../link-host/proactive-words.mjs";

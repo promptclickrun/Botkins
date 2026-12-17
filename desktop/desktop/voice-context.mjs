@@ -802,7 +802,7 @@ export class VoiceContext {
     if (this.closed || typeof botId !== "string" || !BOT_ID.test(botId)) return;
     if (!this.ws?.state?.bots?.some((b) => b.id === botId)) return;
     // Route automatic background rebuilds through the Upkeep runner when registered so global/bot switches,
-    // battery guard, daily cost cap, locks, staging, and undo all govern automatic voice-digest runs.
+    // battery guard, locks, staging, and undo all govern automatic voice-digest runs.
     if (this.ws?.upkeep?.passes?.has("voice-digest")) {
       const { sourceHashes } = this.collectSources(botId);
       const hashSig = sha256(

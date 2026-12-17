@@ -4219,21 +4219,16 @@ export class MockBackend {
         targets: [{ path: "AGENTS.md", op: "replace", created: false }],
       }] : []);
       this.upkeepRunsByBot.set(id, runs);
-      const dailyCap = typeof bot.learning?.upkeepLimit === "number" ? bot.learning.upkeepLimit : 0.25;
       return {
         id, name: bot.name, on: bot.learning?.on !== false, report: bot.learning?.report !== false, hostOn: this.state.settings.selfImprovement !== false, running: false, turns30: fresh ? 42 : 0,
         maxChanges: bot.learning?.maxChanges ?? this.state.settings.selfImprovementMaxChanges ?? 3, maxChangesFrom: bot.learning?.maxChanges ? "bot" : "computer",
         upkeep: bot.learning?.upkeep !== false,
         upkeepHostOn: this.state.settings.upkeep !== false,
-        upkeepLimit: typeof bot.learning?.upkeepLimit === "number" ? bot.learning.upkeepLimit : null,
-        upkeepLimitFrom: typeof bot.learning?.upkeepLimit === "number" ? "bot" : "default",
         passes: { ...(bot.learning?.passes ?? {}) },
         upkeepRunning: false,
         upkeepActivePass: null,
         upkeepOnBattery: false,
-        upkeepDailyCap: dailyCap,
         upkeepSpendToday: 0.0042,
-        upkeepBudgetReached: dailyCap <= 0 || 0.0042 >= dailyCap,
         upkeepPasses: [],
         upkeepRuns: runs,
         openRepairs: [],
@@ -4310,8 +4305,6 @@ export class MockBackend {
       if (patch?.maxChanges !== undefined && patch.maxChanges !== null && !(Number.isInteger(patch.maxChanges) && patch.maxChanges >= 1 && patch.maxChanges <= 10)) throw new Error("Changes per review is a whole number from 1 to 10.");
       if (patch?.maxChanges === null) delete next.maxChanges;
       else if (patch?.maxChanges !== undefined) next.maxChanges = patch.maxChanges;
-      if (patch?.upkeepLimit === null) delete next.upkeepLimit;
-      else if (typeof patch?.upkeepLimit === "number" && Number.isFinite(patch.upkeepLimit) && patch.upkeepLimit >= 0 && patch.upkeepLimit <= 1000) next.upkeepLimit = Number(patch.upkeepLimit.toFixed(4));
       if (patch?.passes && typeof patch.passes === "object") {
         const passes = { ...(next.passes ?? {}) };
         for (const [k, v] of Object.entries(patch.passes)) {
@@ -4364,7 +4357,6 @@ export class MockBackend {
     upkeepRuns(botId, limit) {
       const n = typeof limit === "number" && limit > 0 ? limit : 50;
       const runs = botId ? (this.upkeepRunsByBot?.get(botId) ?? []) : [...(this.upkeepRunsByBot?.values() ?? [])].flat();
-      const cap = botId && typeof this.bot(botId).learning?.upkeepLimit === "number" ? this.bot(botId).learning.upkeepLimit : 0.25;
       return {
         scope: botId || "owner",
         botId: botId ?? null,
@@ -4375,8 +4367,6 @@ export class MockBackend {
         running: false,
         activePass: null,
         dailySpendUsd: 0.0042,
-        dailyCapUsd: cap,
-        capReached: cap <= 0 || 0.0042 >= cap,
         quietRunsToday: 0,
         quietMaxPerDay: 6,
         upkeepModel: this.state.settings.upkeepModel ?? null,

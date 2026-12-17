@@ -12,7 +12,6 @@ import { proactivePatch } from "../link-host/proactive-rules.mjs";
 import { type FetchLike, LinkClient, checkJoin, pair, startJoin } from "../src/link/client";
 import { ALERT, isPaused, logWords, peopleOf, personLine, proactiveBots, proactiveOf, proactiveRules, proactiveStanding, proactiveSummary, recentLog, verificationWarning, WIZARD, WIZARD_STEPS, wizardPatch, wizardPeople, wizardReady, wizardStart } from "../src/features/bots/proactive";
 import type { ProactiveBot, ProactivePart } from "../src/link/types";
-import { isBudgetHold } from "../../desktop/src/shared/proactiveLog";
 import { ACTIVE_HOURS_DEFAULT, activeHoursOf, activeHoursPatch, activeHoursWords, ALERT_CAP_NOTE, alertsTodayWords, CHECK_NOW_OUTSIDE, checkNowState, checkStatusOf, checkStatusWords, daysWords, inActiveHours, toggleDay } from "../src/features/bots/proactive";
 
 const OWNER = { id: "owner", manages: true };
@@ -133,7 +132,7 @@ test("a member's setup steps can save their choices without ending the owner's p
   assert.equal(wizardPatch(draft, paused, OWNER).enabled, true);
 });
 
-test("Proactive settings and Recent distinguish budget holds from unavailable verification", () => {
+test("Proactive settings and Recent word a legacy budget hold as unavailable verification", () => {
   const held = { at: 3, reason: "verifier_unavailable", signals: 1, outcome: "held", runId: "r3" } as const;
   const capped = { ...held, budgetReached: true, runId: "r4" };
   const other = { ...held, reason: "missing_primary_evidence", runId: "r2" };
@@ -141,13 +140,10 @@ test("Proactive settings and Recent distinguish budget holds from unavailable ve
   assert.deepEqual(log, [held, capped, other]);
   assert.match(logWords(held).detail, /verify.*upkeep model/i);
   assert.equal(verificationWarning(log[0]), logWords(held).detail);
-  assert.match(logWords(capped).detail, /daily upkeep budget.*reached/i);
-  assert.equal(verificationWarning(log[1]), logWords(capped).detail);
-  assert.match(logWords(capped).detail, /Self-improvement.*Daily upkeep limit/);
-  assert.equal(isBudgetHold(capped), true);
-  assert.equal(isBudgetHold({ ...held, detailCode: "budget_reached" }), true);
-  assert.equal(isBudgetHold(held), false);
-  assert.equal(isBudgetHold({ ...other, budgetReached: true }), false);
+  // An older computer can still send a budget hold: it never points at a limit.
+  assert.equal(verificationWarning(log[1]), logWords(held).detail);
+  assert.equal(logWords({ ...held, detailCode: "budget_reached" }).detail, logWords(held).detail);
+  assert.doesNotMatch(logWords(capped).detail, /limit|budget/i);
   assert.match(verificationWarning({ ...held, detailCode: "provider_timeout" })!, /timed out/);
   assert.match(logWords({ ...other, detailCode: "other_record" }).detail, /outside the cited record/);
   for (const detailCode of ["toString", "PRIVATE"]) assert.equal(logWords({ ...held, detailCode }).detail, logWords(held).detail);
@@ -217,12 +213,10 @@ test("through the link: the owner sets anyone, a member only their own entry, ea
     assert.ok(ownerParts.meta.capabilities.includes("proactive-team-v1"));
     assert.ok(ownerParts.meta.capabilities.includes("proactive-active-hours-v1"));
     assert.ok(ownerParts.meta.capabilities.includes("upkeep-v1"));
-    for (const upkeepLimit of [0, 1.25, null]) {
-      await owner.call("setBotLearning", "bot-mira", { upkeepLimit });
-      const view = await owner.call<{ upkeepDailyCap: number }>("botLearning", "bot-mira");
-      assert.equal(view.upkeepDailyCap, upkeepLimit ?? 0.25);
-    }
-    await assert.rejects(sam.client.call("setBotLearning", "bot-mira", { upkeepLimit: 5 }));
+    const learningView = await owner.call<Record<string, unknown>>("botLearning", "bot-mira");
+    assert.equal(typeof learningView.upkeepSpendToday, "number");
+    for (const key of ["upkeepLimit", "upkeepLimitFrom", "upkeepDailyCap", "upkeepBudgetReached"]) assert.equal(key in learningView, false, key);
+    await assert.rejects(sam.client.call("setBotLearning", "bot-mira", { upkeep: false }));
     assert.deepEqual(sam.parts.proactive, { enabled: true, bots: {}, chatMode: "main" }, "the computer's switch is on from the start; no bot is set up");
 
     const ownMain = await owner.call<string>("mainChat", "bot-mira");
@@ -485,9 +479,10 @@ test("the next check in the computer's zone, with the weekday when it is another
   assert.equal(checkStatusWords({ zone: "UTC", nextAt: at("2024-01-05T22:00:00Z"), paused: "quiet_hours" }, now)?.line, "Paused until 22:00 (quiet hours)");
   assert.equal(checkStatusWords({ zone: "UTC", nextAt: at("2024-01-05T14:05:00Z"), paused: "busy" }, now)?.line, "Paused until 14:05 (a check is running)");
   assert.equal(checkStatusWords({ zone: "UTC", paused: "off" }, now)?.line, "Paused (turned off)", "no nextAt when nothing can be scheduled");
+  // An older computer's budget pause is unknown here: the next check shows without a limit.
   const budget = checkStatusOf({ zone: "UTC", paused: "upkeep_budget", nextAt: at("2024-01-06T00:00:00Z") });
-  assert.equal(checkStatusWords(budget, now)?.line, "Paused until Sat 00:00 (daily upkeep limit)");
-  assert.equal(checkNowState("on", undefined, budget, now).enabled, false);
+  assert.deepEqual(budget, { zone: "UTC", nextAt: at("2024-01-06T00:00:00Z") });
+  assert.equal(checkStatusWords(budget, now)?.line, "Next check Sat 00:00");
   assert.equal(checkStatusWords({ zone: "UTC" }, now)?.line, "No check scheduled");
   // Viewed from another zone, the time says whose clock it is.
   assert.equal(checkStatusWords({ zone: "UTC", nextAt: at("2024-01-05T14:30:00Z") }, now, "America/New_York")?.line, "Next check 14:30 UTC");

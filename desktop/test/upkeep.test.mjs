@@ -28,7 +28,6 @@ import {
   OrderedLockManager,
   QUIET_DEBOUNCE_MS,
   QUIET_MAX_RUNS_PER_DAY,
-  UPKEEP_DEFAULT_CAP_USD,
   Upkeep,
 } from "../desktop/upkeep.mjs";
 
@@ -735,7 +734,7 @@ test("quiet-moment trigger checks substantiality, debounces per chat, enforces 6
   assert.ok(!scheduledIds.includes("c-restart-stale"), "ignores >24h-old chat");
 });
 
-test("cost cap, off switches, nightly missed window, due() zero-model check, model fallback, battery guard, ordered locks, stop, and usage source", async (t) => {
+test("spend reporting without a limit, off switches, nightly missed window, due() zero-model check, model fallback, battery guard, ordered locks, stop, and usage source", async (t) => {
   // Fix clock to 2026-12-10 08:00:00 UTC (5 hours after 03:00 UTC, within 18h missed window)
   let clock = Date.UTC(2026, 11, 10, 8, 0, 0);
   let onBattery = false;
@@ -744,8 +743,6 @@ test("cost cap, off switches, nightly missed window, due() zero-model check, mod
     isOnBattery: () => onBattery,
   });
   ws.state.settings.timezones.home = "UTC";
-
-  assert.equal(UPKEEP_DEFAULT_CAP_USD, 0.25);
 
   // 1. Battery guard detector unit checks (Linux sysfs + macOS pmset + unknown)
   const fakeSys = join(tempDir(t), "power_supply");
@@ -880,21 +877,22 @@ test("cost cap, off switches, nightly missed window, due() zero-model check, mod
   const tMissed = await ws.upkeep.tick(clock);
   assert.equal(tMissed.length, 0, "skips missed nightly > 18h past 03:00");
 
-  // 5. Daily cost cap ($0.25 default, priced by runApiCost across billing kinds)
+  // 5. Daily spend is reported, never a reason to skip, even with legacy limit keys left in settings.
   clock = Date.UTC(2026, 11, 12, 9, 0, 0);
-  ws.upkeep.recordSpend("pip", 0.25, clock);
-  assert.equal(ws.upkeep.isOverCap("pip", clock), true);
-  const overCap = await ws.upkeep.runPass("nightly-audit", { botId: "pip", window: "budget-hit" });
-  assert.equal(overCap.ok, false);
-  assert.equal(overCap.skipped, "budget");
-  // Repeat in same window deduplicates the budget ledger row
-  await ws.upkeep.runPass("nightly-audit", { botId: "pip", window: "budget-hit" });
-  const budgetRows = readLedger(ws, "pip").filter((r) => r.status === "skipped" && r.reason === "budget");
-  assert.equal(budgetRows.length, 1);
-
-  // Raising per-bot cap unlocks runs
-  pipBot.learning = { ...(pipBot.learning ?? {}), upkeepLimit: 0.5 };
-  assert.equal(ws.upkeep.isOverCap("pip", clock), false);
+  ws.state.settings.upkeepLimit = 0;
+  ws.state.settings.upkeepCapUsd = 0;
+  pipBot.learning = { ...(pipBot.learning ?? {}), upkeepLimit: 0, upkeepCapUsd: 0 };
+  ws.upkeep.recordSpend("pip", 25, clock);
+  const afterSpend = await ws.upkeep.runPass("nightly-audit", { botId: "pip", window: "spent" });
+  assert.equal(afterSpend.ok, true);
+  assert.equal(afterSpend.skipped, undefined);
+  assert.equal(nightlyRuns, 2, "a pass still runs after heavy spend");
+  assert.equal(readLedger(ws, "pip").some((r) => r.status === "skipped"), false, "no skipped spend rows");
+  assert.equal(ws.upkeep.dailySpendUsd("pip", clock), 25);
+  assert.equal(ws.upkeep.view("pip").dailySpendUsd, 25);
+  for (const key of ["dailyCapUsd", "capReached", "learningPaused"]) assert.equal(key in ws.upkeep.view("pip"), false, key);
+  delete ws.state.settings.upkeepLimit;
+  delete ws.state.settings.upkeepCapUsd;
 
   // 6. Usage attribution (`sourceOf(run) === "upkeep"`)
   const fakeUpkeepRun = { id: "upk-1", botId: "pip", upkeep: true, upkeepPass: "nightly-audit", status: "Done", time: clock };
@@ -1603,7 +1601,7 @@ test("a routine override owns background requests without replacing or cancellin
   }
 });
 
-test("#916: learning leaves half the daily allowance for active verification, including after restart", async (t) => {
+test("learning and verification keep running after any spend, and spend reporting survives restart", async (t) => {
   let now = Date.parse("2026-12-12T12:00:00Z");
   const { ws } = setupWorkspace(t, { now: () => now });
   ws.proactive.setBot("pip", { enabled: true, setUp: true, people: { owner: { on: true } } });
@@ -1615,36 +1613,40 @@ test("#916: learning leaves half the daily allowance for active verification, in
     opened++;
     return { send: async () => ({ text: "OK" }), close: async () => {} };
   } } });
-  u.registerPass({ id: "learning-fixture", scopes: ["bot"], run: async () => null });
-  u.recordSpend("pip", .125);
-  assert.equal((await u.runPass("learning-fixture", { botId: "pip" })).skipped, "verification-reserve");
-  assert.equal(u.view("pip").runs[0].reason, "verification-reserve");
-  assert.equal(ws.hillClimber.view("pip").upkeepLearningPaused, true);
-  assert.equal(ws.hillClimber.view("pip").upkeepBudgetReached, false);
-  await assert.rejects(u.runPassModel({ ...ctx, pass: { id: "learning-fixture" } }, { prompt: "" }), { code: "UPKEEP_RESERVED" });
+  let learned = 0;
+  u.registerPass({ id: "learning-fixture", scopes: ["bot"], run: async () => { learned++; return null; } });
+  ws.bot("pip").learning = { upkeepLimit: 0 };
+  u.recordSpend("pip", 5);
+  assert.equal((await u.runPass("learning-fixture", { botId: "pip" })).status, "noop");
+  assert.equal(learned, 1);
+  await u.runPassModel({ ...ctx, pass: { id: "learning-fixture" } }, { prompt: "" });
   await u.runPassModel(ctx, { prompt: "" });
-  assert.equal(opened, 1);
-  u.recordSpend("pip", .125, now, verify.id);
-  await assert.rejects(u.runPassModel(ctx, { prompt: "" }), { code: "UPKEEP_CAP_REACHED" });
-  assert.equal(ws.hillClimber.view("pip").upkeepBudgetReached, true);
-  ws.bot("pip").learning = { upkeepLimit: .4 };
+  assert.equal(opened, 2);
+  u.recordSpend("pip", 5, now);
+  await u.runPassModel(ctx, { prompt: "" });
+  assert.equal(opened, 3);
+  const view = ws.hillClimber.view("pip");
+  assert.equal(view.upkeepSpendToday, 10);
+  for (const key of ["upkeepLimit", "upkeepLimitFrom", "upkeepDailyCap", "upkeepBudgetReached", "upkeepLearningPaused"]) assert.equal(key in view, false, key);
   const reopened = new Upkeep(ws, { noAutoTick: true, now: () => now });
   t.after(() => reopened.close());
-  assert.equal(reopened.dailySpendUsd("pip"), .25);
-  assert.equal(reopened.view("pip").learningPaused, false, "past verification does not consume the learning share");
-  reopened.recordSpend("pip", .075);
-  assert.equal(reopened.view("pip").learningPaused, true);
-  assert.equal(reopened.view("scout").learningPaused, false);
-  ws.bot("pip").learning.passes = { [verify.id]: false };
-  assert.equal(reopened.view("pip").learningPaused, false);
-  delete ws.bot("pip").learning.passes;
-  ws.proactive.setBot("pip", { enabled: false });
-  assert.equal(reopened.view("pip").learningPaused, false);
+  assert.equal(reopened.dailySpendUsd("pip"), 10);
+  assert.equal(reopened.view("pip").dailySpendUsd, 10);
   now += 86400000;
   assert.equal(reopened.dailySpendUsd("pip"), 0);
-  ws.bot("pip").learning.upkeepLimit = 0;
-  await assert.rejects(reopened.runPassModel(ctx, { prompt: "" }), { code: "UPKEEP_CAP_REACHED" });
-  assert.equal(opened, 1);
+  await reopened.runPassModel(ctx, { prompt: "" });
+  assert.equal(opened, 4);
+});
+
+test("learning settings drop legacy upkeep limits and ignore them in a patch", (t) => {
+  const { ws } = setupWorkspace(t);
+  const bot = ws.bot("pip");
+  bot.learning = { upkeep: false, upkeepLimit: 0, upkeepCapUsd: 0 };
+  ws.hillClimber.set("pip", { upkeepLimit: 0.5 });
+  assert.deepEqual(bot.learning, { upkeep: false });
+  ws.hillClimber.set("pip", { upkeep: true, upkeepLimit: null });
+  assert.equal(bot.learning, undefined);
+  assert.equal("upkeepLimit" in ws.hillClimber.view("pip"), false);
 });
 
 test("#916: failed upkeep sessions retain only controlled diagnostics, including setup failures", async (t) => {
@@ -1677,7 +1679,7 @@ test("#916: failed upkeep sessions retain only controlled diagnostics, including
   assert.ok(stops.some((s) => /timed out/.test(s.reason)));
 });
 
-test("Sentinel 2: ctx.askModel uses ProviderSession.on(fn) + send()->{text}, prices usage, and enforces cap after failures", async (t) => {
+test("Sentinel 2: ctx.askModel uses ProviderSession.on(fn) + send()->{text}, prices usage, and keeps running after costly failures", async (t) => {
   const { ws } = setupWorkspace(t, { now: () => 1_750_000_000_000 });
   ws.state.settings.upkeepCapUsd = 0.05;
 
@@ -1696,7 +1698,7 @@ test("Sentinel 2: ctx.askModel uses ProviderSession.on(fn) + send()->{text}, pri
           return () => {};
         },
         async send() {
-          if (current === 1) {
+          if (current !== 2) {
             for (const fn of listeners) {
               fn({
                 type: "assistant.usage",
@@ -1705,7 +1707,7 @@ test("Sentinel 2: ctx.askModel uses ProviderSession.on(fn) + send()->{text}, pri
             }
             return { text: '{"ok":true,"from":"result.text"}' };
           }
-          // Second call emits heavy usage, then fails before completion.
+          // The second call emits heavy usage, then fails before completion. Later calls succeed.
           for (const fn of listeners) {
             fn({
               type: "assistant.usage",
@@ -1754,18 +1756,19 @@ test("Sentinel 2: ctx.askModel uses ProviderSession.on(fn) + send()->{text}, pri
     /provider-stream-interrupted/,
   );
   const spendAfterSecond = ws.upkeep.dailySpendUsd("pip");
-  assert.ok(spendAfterSecond > spendAfterFirst, "failed call usage must still be charged to daily cap");
+  assert.ok(spendAfterSecond > spendAfterFirst, "failed call usage must still be reported in daily spend");
   const failedRun = ws.state.runs[ws.state.runs.length - 1];
   assert.equal(failedRun.status, "Failed");
   assert.equal(failedRun.usage.input, 80_000);
   assert.ok(failedRun.usage.apiCost > 0);
 
-  // 3) Because failed call pushed spend past $0.05 cap, third run is blocked without calling provider.
+  // 3) Spend past a legacy $0.05 setting never pauses the next run; it opens a session and keeps reporting.
   assert.ok(spendAfterSecond >= 0.05);
   const third = await ws.upkeep.runPass("ask-model-contract", { botId: "pip", window: "m3" });
-  assert.equal(third.ok, false);
-  assert.equal(third.skipped, "budget");
-  assert.equal(callCount, 2, "over-cap run must not open another model session");
+  assert.equal(third.ok, true);
+  assert.equal(third.skipped, undefined);
+  assert.equal(callCount, 3, "a run after costly spend still opens a model session");
+  assert.ok(ws.upkeep.dailySpendUsd("pip") > spendAfterSecond);
 });
 
 test("Sentinel 3: rejected and quarantined ledger rows and inspector omit private markers from summary and payload", async (t) => {

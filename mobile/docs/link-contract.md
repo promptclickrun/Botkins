@@ -690,9 +690,11 @@ type AppUpdate = {
 
 ## A bot's Proactive agent (`proactive-agent-v2`)
 
-Held log entries and trace candidates can include a host-defined `detailCode`. For a budget hold (`budgetReached: true` or `detailCode: "budget_reached"`), owners with `self-improvement-v1` and `upkeep-v1` can open the bot's Daily upkeep limit. `botLearning` reports `upkeepLearningPaused: true` when learning has spent its share but verification can still run. Older hosts may omit these fields. Treat unknown codes as generic holds. Never show raw provider text.
+Trace candidates can include a host-defined `detailCode` even when selected. Citation audits are informational. Read `outcome` for delivery and never show raw provider text. `botLearning` reports `upkeepSpendToday` at API rates. Older hosts may also send legacy spending limits and held entries.
 
-`setSourceRecordTypes(kind, target, types)` is owner-only. Use `mcp` with a server ID, `composio` with a toolkit slug or `mac` with a Mac source. `null` clears guidance, `[]` asks for caution and strings describe what the owner finds useful about the source. Existing lists remain readable. These hints neither grant access nor decide what can surface. Older hosts may reject unfamiliar labels. A held check with `reason: "verifier_unavailable"` means the upkeep model could not return a usable verdict. The Link never sends its private evidence packet.
+Owner-only trace candidates may include sanitized `title` and `body` previews of up to 120 and 240 characters. Topic search includes unsent candidates. Previews stay on the originating host during bot migration.
+
+`setSourceRecordTypes(kind, target, types)` is owner-only. Use `mcp` with a server ID, `composio` with a toolkit slug or `mac` with a Mac source. `null` clears guidance, `[]` asks for caution and strings describe what the owner finds useful about the source. Existing lists remain readable. These hints neither grant access nor decide what can surface. Older hosts may reject unfamiliar labels. The Link never sends the private evidence packet.
 
 Experimental. Each proactive bot has its own recipient, managed routine and gate. A clock tick checks for relevant changes and due work without using a model. Hosts with `proactive-learning-v1` also ground suggestions in personal context and learn from ratings.
 
@@ -712,7 +714,7 @@ Existing `reactToMessage` and `boardAct` calls handle feedback at the delivery s
 
 `setBotProactive` accepts a shared `activeHours` setting: `{ enabled, from, to, days? }`. The two times are distinct 24-hour `HH:MM` values in the computer's Proactive time zone. The start is inclusive and the end exclusive. `days` lists opening weekdays (0 is Sunday, 6 is Saturday). Omit it for every day. A Friday 22:00 to 06:00 window includes early Saturday. The default is off. Older clients can omit the setting without changing it. Only offer edits on hosts advertising this capability.
 
-The recipient's activity includes `checkStatus: { zone, nextAt?, paused? }`. `nextAt` is the next eligible check in Unix milliseconds. `paused` is `active_hours`, `quiet_hours`, `busy`, `upkeep_budget` or `off`. When no check can be scheduled, omit `nextAt`. `pings` counts today's alerts in `zone`. Reaching `maxPerDay` does not pause checks. Additional checks use the existing upkeep budget. Findings go to a private Feed without a notification or stay held if delivery would not be private.
+The recipient's activity includes `checkStatus: { zone, nextAt?, paused? }`. `nextAt` is the next eligible check in Unix milliseconds. `paused` is `active_hours`, `quiet_hours`, `busy` or `off`. When no check can be scheduled, omit `nextAt`. `pings` counts today's alerts in `zone`. Reaching `maxPerDay` does not pause checks. Further findings go to a private Feed without a notification or stay held if delivery would not be private.
 
 ### Several people, setup and offers (`proactive-team-v1`)
 

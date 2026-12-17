@@ -642,7 +642,7 @@ test("skills-review extends review window on insufficient turns and skips stale 
   assert.match(stalePromote.reason, /stale-workspace-op/);
 });
 
-test("skills-review honors all Continuity 4 runner guards (switches, battery, daily cost cap, and per-bot lock)", async (t) => {
+test("skills-review honors all Continuity 4 runner guards (switches and battery) and never pauses for spend", async (t) => {
   const { ws } = setup(t);
   const bot = ws.bot("pip");
   const now = Date.parse("2026-12-22T12:00:00.000Z");
@@ -690,10 +690,12 @@ test("skills-review honors all Continuity 4 runner guards (switches, battery, da
   assert.equal(r.skipped, "on-battery");
   ws.upkeep._isOnBattery = () => false;
 
-  // 7) Daily API-priced cost cap
+  // 7) Spend is reported, never a reason to skip
   ws.upkeep.recordSpend(bot.id, 99, now);
   r = await ws.upkeep.runPass("skills-review", { botId: bot.id, window: "g7" });
-  assert.equal(r.skipped, "budget");
+  assert.equal(r.ok, true);
+  assert.equal(r.skipped, undefined);
+  assert.equal(ws.upkeep.dailySpendUsd(bot.id, now), 99);
 });
 
 // ── 5. Learning Inspector View (evidence links, trends, next review) & CLI flags ──

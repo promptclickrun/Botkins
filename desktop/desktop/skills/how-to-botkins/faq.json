@@ -155,7 +155,7 @@
     {
      "id": "can-a-bot-learn-from-my-corrections",
      "question": "Can a bot learn from my corrections?",
-     "answer": "Yes. Hill Climber reviews recurring corrections, rules you state and tool failures, and bots also run background upkeep during quiet moments with daily cost caps, nightly personal summaries and repair threads after repeated corrections. Updates can be staged with one-tap undo and inspected in the Learning inspector on desktop and phone. Learned skills track source evidence and success criteria, review and merge near-duplicates automatically, and let you keep, retire or restore skills across desktop, phone and CLI. Sharing a learned skill with other bots takes your approval.\nYou can turn learning and background upkeep off for the computer or an individual bot. The default is up to three changes per review; you can set a limit from one to ten.",
+     "answer": "Yes. Hill Climber reviews recurring corrections, rules you state and tool failures. Bots run background upkeep during quiet moments, with nightly personal summaries and repair threads after repeated corrections. You can see today's estimated cost, inspect updates and undo changes in the Learning inspector on desktop and phone. Learned skills track source evidence and success criteria, review and merge near-duplicates automatically, and let you keep, retire or restore skills across desktop, phone and CLI. Sharing a learned skill with other bots takes your approval.\nYou can turn learning and background upkeep off for the computer or an individual bot. The default is up to three changes per review; you can set a limit from one to ten.",
      "url": "https://botkins.app/faq#can-a-bot-learn-from-my-corrections"
     },
     {

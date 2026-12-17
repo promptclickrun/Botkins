@@ -334,8 +334,8 @@ test("an explicit routine read scope excludes writes while the verifier judges t
   // The same server returned a cancelled event, not the claimed confirmation.
   resetGate();
   await tick(ws, "pip");
-  assert.equal(alerts().length, 2, "an unsupported claim is held even on a previously useful server");
-  assert.equal(ws.proactiveTraces("pip", { limit: 1 })[0].outcome, "held");
+  assert.equal(alerts().length, 3);
+  assert.equal(ws.proactiveTraces("pip", { limit: 1 })[0].outcome, "alerted");
   assert.equal(ws.proactiveTraces("pip", { limit: 1 })[0].candidates[0].detailCode, "unsupported_claim");
   ws.setRoutineToolScope(chat.id, "mcp", "off");
   const tools = await ws.proactive.sourceTools(ws.bot("pip"), chat, { proactive: true }, {}, { person: "owner", sweep: true });
@@ -507,7 +507,7 @@ test("an unsupported personal recollection does not establish a missing connecti
   };
 
   await tick(ws, "pip");
-  assert.equal(ws.proactiveTraces("pip", { limit: 1 })[0].outcome, "held");
+  assert.equal(ws.proactiveTraces("pip", { limit: 1 })[0].outcome, "alerted");
   assert.equal(ws.proactive.view("pip").coverageGaps, undefined);
 });
 
@@ -615,7 +615,8 @@ test("scheduled sweep cites individual batch results with their actual source sc
   assert.equal(trace.candidates[1].verification.evidenceId, event.id);
   assert.equal(trace.sources.filter((s) => s.tool === "composio__COMPOSIO_MULTI_EXECUTE_TOOL").length, 2);
   assert.ok(trace.sources.some((s) => s.tool === "composio__COMPOSIO_MULTI_EXECUTE_TOOL" && s.evidenceId === event.id));
-  assert.doesNotMatch(JSON.stringify(trace), /Costume fitting|New pattern/);
+  assert.deepEqual(trace.candidates.map(c => c.title), ["New pattern", "Costume fitting"]);
+  assert.equal(trace.candidates[0].status, "selected", "a legacy audit decline does not veto the agent");
   ws.setBackgroundSync("composio", "gmail", "deny");
   await assert.rejects(ws.mcpApps.invoke({ bot: ws.bot("pip"), chat, run: { proactive: true }, task: {} }, compSrv, compTools[1], batch), /denied for background sync/);
 });

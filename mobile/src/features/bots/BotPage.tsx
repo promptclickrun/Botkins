@@ -16,7 +16,6 @@ import {
   EyeOff,
   Folder,
   FolderKanban,
-  Gauge,
   KeyRound,
   LayoutGrid,
   LibraryBig,
@@ -63,7 +62,7 @@ import { useSupported as useCredentialVault } from "@/features/credentials/share
 import { botSkills } from "@/features/skills/shared";
 import { myself } from "@/features/chat/people";
 import { peopleOf, PROACTIVE_CAPABILITY, proactiveStanding } from "./proactive";
-import { botUpkeepLimitValue, learningHost, SELF_IMPROVEMENT, UPKEEP, upkeepLimitHref } from "./upkeepLimit";
+import { learningHost, SELF_IMPROVEMENT } from "./upkeep";
 import { PROFILE_FILES_CAPABILITY } from "./profileFileTabs";
 import { TOOL_POLICY_CAPABILITY } from "./BotTools";
 import { moveToSection, runSectionChoice, toggleHidden } from "./menus";
@@ -193,7 +192,6 @@ function BotDetail({ bot }: { bot: Bot }) {
   const mainChats = useCapability("main-chat-v1");
   const proactiveSupported = useCapability(PROACTIVE_CAPABILITY);
   const learningSupported = useHostCapability(SELF_IMPROVEMENT, botHostId);
-  const upkeepSupported = useHostCapability(UPKEEP, botHostId);
   const canOpenLearning = !botHostMember && learningSupported;
   const botHostSettings = unified && botHostId ? hostView(botHostId).parts.settings : settings;
   const profileFilesSupported = useHostCapability(PROFILE_FILES_CAPABILITY, botHostId) && !botHostMember;
@@ -484,16 +482,6 @@ function BotDetail({ bot }: { bot: Bot }) {
             )}
             {/* What the bot learned is the owner's, as its memory is (desktop/src/BotLearning.tsx). The route is new: typed routes learn it the next time Metro starts. */}
             {canOpenLearning && <Row leading={<IconTile icon={TrendingUp} color={colors.success} />} title="Self-improvement" value={botHostSettings?.selfImprovement === false ? "Off on computer" : bot.learning?.on === false ? "Off" : "On"} chevron onPress={() => router.push({ pathname: "/bot/[id]/learning", params: { id: bot.id } })} />}
-            {canOpenLearning && upkeepSupported && (
-              <Row
-                leading={<IconTile icon={Gauge} color={brand.honey} />}
-                title="Daily upkeep limit"
-                subtitle="Background upkeep and alert checks"
-                value={botUpkeepLimitValue(bot.learning?.upkeepLimit)}
-                chevron
-                onPress={() => router.push(upkeepLimitHref(bot.id))}
-              />
-            )}
           </Section>
 
           {(canCreate || canManage || canArrange || canDelete || !member) && (

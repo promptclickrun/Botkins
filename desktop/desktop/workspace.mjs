@@ -894,6 +894,11 @@ export class Workspace {
     if (Object.hasOwn(this.state.settings, "modelToolLoading")) {
       delete this.state.settings.modelToolLoading;
     }
+    for (const settings of [this.state.settings, ...this.state.bots.map(bot => bot.learning)]) {
+      if (!settings) continue;
+      delete settings.upkeepLimit;
+      delete settings.upkeepCapUsd;
+    }
     // Match older work rows to their original prompts once, including failed turns with no assistant message.
     for (const chat of this.state.chats) {
       if (chat.main) continue; // Main chats have always recorded run ids when appending each turn.
@@ -8498,7 +8503,7 @@ export class Workspace {
         }
         return;
       }
-      if (check && (!this.proactive.current(chat, check.person) || !this.proactive.extraBudgetAvailable(chat.botId, run, check))) {
+      if (check && !this.proactive.current(chat, check.person)) {
         proposals = { candidates: [] };
         return;
       }
@@ -8572,8 +8577,7 @@ export class Workspace {
         return;
       }
       if (check || run.widgetId) {
-        // Proposals and tool results stay out of the conversation. Only the host's
-        // selection below becomes a message.
+        // Only the agent's selected alert becomes a message, never the packet or tool results.
         unsubscribe = session.on((event) => {
           if (event.type === "assistant.usage" || event.type === "session.usage_info") {
             recordCanvas(run, chat, task, this.metered(event, run.model ?? chosen, task.claudeSessionKey, task));
@@ -8589,26 +8593,32 @@ export class Workspace {
           }
           return;
         }
-        const mayPropose = () => this.proactive.extraBudgetAvailable(chat.botId, run, check) &&
-          !task.stopped && !this.closing && this.proactive.current(chat, check.person);
+        const mayPropose = () => !task.stopped && !this.closing && this.proactive.current(chat, check.person);
         if (mayPropose()) {
           // Keep the original wake reserved and restartable. Live reads and draft decisions stay in this attempt.
           run.recovery.proactiveCheck = { ...check };
           check.live = [];
           this.proactive.refreshEvidence(chat.botId, check);
-          const result = await session.send({ prompt: this.proactive.prompt(chat.botId, check) });
-          proposals = proposalsFrom(result.text);
+          const propose = async prompt => {
+            const result = await session.send({ prompt });
+            try {
+              return proposalsFrom(result.text);
+            } catch (error) {
+              if (error.code !== "INVALID_PROACTIVE_PACKET" || !mayPropose() || check.rules !== this.proactive.rulesKey(chat.botId, check.person)) throw error;
+              const retry = await session.send({ prompt: 'Your reply was incomplete. Return just the alert as short plain text, or [SILENT] if you chose not to notify. Do not include tool results, internal notes or action prompts.' });
+              return proposalsFrom(retry.text);
+            }
+          };
+          proposals = await propose(this.proactive.prompt(chat.botId, check));
           if (!mayPropose()) return;
           const followUp = this.proactive.sourceFollowUp(chat, check, proposals);
           if (followUp) {
-            const answer = await session.send({ prompt: followUp });
-            proposals = proposalsFrom(answer.text);
+            proposals = await propose(followUp);
             if (!mayPropose()) return;
           }
           const update = await this.proactive.refreshSources(chat, check, proposals);
           if (update && mayPropose()) {
-            proposals = proposalsFrom((await session.send({ prompt: update })).text);
-            this.proactive.extraBudgetAvailable(chat.botId, run, check);
+            proposals = await propose(update);
           }
         }
         proposals ??= { candidates: [] };

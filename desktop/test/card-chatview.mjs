@@ -284,7 +284,8 @@ try {
         const card = p.locator(".chat-main .proactive-card");
         await expect(card).toHaveCount(1);
         await p.evaluate(() => {
-          window.botkins.proactiveTrace = async () => null;
+          window.botkins.proactiveTrace = async () => ({ wakeReason: "sweep", outcome: "alerted", observedAt: new Date().toISOString(),
+            sources: [], candidates: [{ id: "c1", status: "selected", reason: "unsupported_evidence" }], filters: [] });
           const addThread = (id, title) => {
             window.fixture.chats.push({ id, botId: "one", time: Date.now(), title, messages: [] });
             return id;
@@ -308,6 +309,7 @@ try {
         await body.evaluate(el => { el.scrollTop = el.scrollHeight; });
         assert.ok(await body.evaluate(el => el.scrollTop > 0));
         await card.getByRole("button", { name: "Why this appeared" }).click();
+        await expect(card.getByRole("region")).toContainText("The sources didn't support every claim.");
         assert.deepEqual(await footer.boundingBox(), before);
         await card.getByRole("button", { name: "Check hours" }).click();
         await expect(card.getByRole("alert")).toContainText("Fixture offline");

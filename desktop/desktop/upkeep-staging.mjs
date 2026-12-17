@@ -1338,6 +1338,7 @@ const VALID_SCHEMA_CODES = new Set([
 
 const VALID_STATIC_REJECTION_CODES = new Set([
   "rejected",
+  // Historical ledger rows from the removed daily spend limit.
   "budget",
   "verification-reserve",
   "disabled",
@@ -1548,7 +1549,6 @@ export function sanitizeRejectionCode(reason) {
 }
 
 export function buildControlledStatusSummary(status, code, targetCount, opCount) {
-  if (status === "skipped" && code === "verification-reserve") return "Learning paused. Remaining funds are reserved for alerts.";
   const prefix = status === "skipped" ? "Skipped" : status === "quarantined" ? "Quarantined" : "Rejected";
   const tCount = Number.isInteger(targetCount) && targetCount >= 0 ? targetCount : 0;
   const oCount = Number.isInteger(opCount) && opCount >= 0 ? opCount : 0;

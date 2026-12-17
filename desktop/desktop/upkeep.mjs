@@ -1,5 +1,5 @@
 // Per-host background upkeep runner: pass registry, quiet-moment trigger, cadence scheduler,
-// battery guard, ordered lock manager, daily API-priced cost cap, and Learning inspector views.
+// battery guard, ordered lock manager, daily API-priced spend reporting, and Learning inspector views.
 // Contract: docs/personal-continuity-spec.md (§7.1–§7.8).
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -16,7 +16,6 @@ import { dayFormatter, dayKey, runApiCost } from "./usage.mjs";
 import { failureWords, upkeepFailure } from "./upkeep-failure.mjs";
 import { safeStopReason } from "./model-json.mjs";
 import {
-  appendLedgerRow,
   buildControlledStatusSummary,
   ledgerHasRunId,
   makeRunId,
@@ -29,8 +28,6 @@ import {
 } from "./upkeep-staging.mjs";
 
 export const UPKEEP_CAPABILITY = "upkeep-v1";
-export const UPKEEP_DEFAULT_CAP_USD = 0.25;
-const VERIFICATION = "proactive-verification";
 const dollars = (amount) => Math.round(amount * 1e9) / 1e9;
 export const UPKEEP_MAX_INPUT_TOKENS = 24_000;
 export const UPKEEP_MAX_OUTPUT_TOKENS = 4_000;
@@ -303,15 +300,6 @@ export class Upkeep {
     return true;
   }
 
-  capUsdFor(botId) {
-    const bot = botId ? (this.ws?.state?.bots ?? []).find((b) => b.id === botId) : null;
-    const perBot = bot?.learning?.upkeepLimit ?? bot?.learning?.upkeepCapUsd;
-    if (typeof perBot === "number" && Number.isFinite(perBot) && perBot >= 0) return perBot;
-    const globalCap = this.ws?.state?.settings?.upkeepLimit ?? this.ws?.state?.settings?.upkeepCapUsd;
-    if (typeof globalCap === "number" && Number.isFinite(globalCap) && globalCap >= 0) return globalCap;
-    return UPKEEP_DEFAULT_CAP_USD;
-  }
-
   // ── Battery guard (§7.2) ──
 
   setBatteryDetector(fn) {
@@ -371,9 +359,9 @@ export class Upkeep {
     writeAtomic(this.stateFile, raw);
   }
 
-  // ── Daily spend tracking via usage.mjs `runApiCost` (§7.7) ──
+  // ── Daily spend reporting via usage.mjs `runApiCost` (§7.7). Spend is reported, never limited. ──
 
-  dailyCosts(botId, now) {
+  dailySpendUsd(botId, now = this.now()) {
     const key = botId || OWNER_SCOPE;
     const dateOf = dayFormatter(this.timeZone());
     const today = dateOf(now);
@@ -381,7 +369,7 @@ export class Upkeep {
     const tracked = rec && rec.day === today ? Number(rec.usd) || 0 : 0;
 
     // Also inspect recorded runs in ws.state.runs for today with run.upkeep so both sources stay consistent.
-    let fromRuns = 0, verification = 0;
+    let fromRuns = 0;
     for (const run of this.ws?.state?.runs ?? []) {
       if (!run?.upkeep) continue;
       if ((run.botId || OWNER_SCOPE) !== key) continue;
@@ -390,52 +378,17 @@ export class Upkeep {
       const cost = runApiCost(run);
       if (cost === null) continue;
       fromRuns += cost;
-      if (run.upkeep === VERIFICATION) verification += cost;
     }
-    const total = dollars(Math.max(tracked, fromRuns));
-    const verified = Math.max(verification, rec?.day === today ? Number(rec.verification) || 0 : 0);
-    return { total, verification: Math.min(total, dollars(verified)) };
+    return dollars(Math.max(tracked, fromRuns));
   }
 
-  dailySpendUsd(botId, now = this.now()) {
-    return this.dailyCosts(botId, now).total;
-  }
-
-  recordSpend(botId, usd, now = this.now(), passId) {
+  recordSpend(botId, usd, now = this.now()) {
     if (!Number.isFinite(usd) || usd <= 0) return;
     const key = botId || OWNER_SCOPE;
     const today = dayKey(now, this.timeZone());
     // All call sites record spend before persisting the corresponding run.
-    const prev = this.dailyCosts(botId, now);
-    this.state.dailySpend[key] = {
-      day: today,
-      usd: dollars(prev.total + usd),
-      verification: dollars(prev.verification + (passId === VERIFICATION ? usd : 0)),
-    };
+    this.state.dailySpend[key] = { day: today, usd: dollars(this.dailySpendUsd(botId, now) + usd) };
     this.saveState();
-  }
-
-  isOverCap(botId, now = this.now()) {
-    return this.budget(botId, now).capReached;
-  }
-
-  // The cap is shared, not doubled. Verification can use all remaining funds.
-  // Only reserve a share while there is an eligible recipient for this bot.
-  budget(botId, now) {
-    const dailyCapUsd = this.capUsdFor(botId);
-    const { total, verification } = this.dailyCosts(botId, now);
-    const capReached = total >= dailyCapUsd;
-    const proactive = this.ws.proactive;
-    const learningPaused = !capReached && !!botId && dollars(total - verification) >= dailyCapUsd / 2 &&
-      this.enabledFor(botId, VERIFICATION) && Object.keys(proactive?.config?.(botId)?.people ?? {}).some((id) => proactive.active(botId, id));
-    return { dailyCapUsd, dailySpendUsd: total, capReached, learningPaused };
-  }
-
-  budgetBlock(botId, pass, now) {
-    const { capReached, learningPaused } = this.budget(botId, now);
-    if (capReached) return "budget";
-    if (learningPaused && pass.id !== VERIFICATION) return "verification-reserve";
-    return null;
   }
 
   // ── Model selection (§7.2) ──
@@ -526,11 +479,6 @@ export class Upkeep {
     const model = ctx.model;
     if (!model) throw new Error("No model configured for upkeep pass.");
     if (ctx.signal?.aborted) throw new Error("Upkeep pass cancelled.");
-    if (!ctx.force && ctx.botId) {
-      const block = this.budgetBlock(ctx.botId, ctx.pass, this.now());
-      if (block === "budget") throw Object.assign(new Error("Daily upkeep cost cap reached."), { code: "UPKEEP_CAP_REACHED" });
-      if (block) throw Object.assign(new Error("Remaining upkeep funds are reserved for verification."), { code: "UPKEEP_RESERVED" });
-    }
 
     // Pure transforms (including verdicts) receive just the input packet.
     // A pass that uses tools runs with the bot's ordinary unattended policy.
@@ -559,7 +507,7 @@ export class Upkeep {
     const finish = () => {
       runRecord.finished = this.now();
       const apiCost = runApiCost(runRecord) ?? 0;
-      if (apiCost > 0) this.recordSpend(ctx.botId, apiCost, runRecord.finished, ctx.pass.id);
+      if (apiCost > 0) this.recordSpend(ctx.botId, apiCost, runRecord.finished);
       persistWorkspaceRun(ws, runRecord);
       return apiCost;
     };
@@ -750,23 +698,13 @@ export class Upkeep {
     const runId = makeRunId(pass.id, pass.scopes, botId, runWindow);
     const primaryScope = botId || OWNER_SCOPE;
 
-    const guard = (at) => {
+    // Spend is reported, never a reason to skip: only switches and battery hold a pass.
+    const guard = () => {
       if (force) return;
       if (!this.enabledFor(botId, pass.id)) return { ok: false, skipped: "disabled" };
       if (this.isOnBattery()) return { ok: false, skipped: "on-battery" };
-      if (pass.usesModel === false && !pass.honorCostCap) return;
-      const reason = this.budgetBlock(botId, pass, at);
-      if (reason === "verification-reserve" && pass.usesModel === false) return;
-      if (!reason) return;
-      appendLedgerRow(this.ws, primaryScope, {
-        promoteId: `budget_${runId.slice(0, 12)}_${dayKey(at, tz)}`,
-        runId, passId: pass.id, scopes: pass.scopes, primaryScope, botId, at, status: "skipped", reason,
-        summary: reason === "budget" ? `Daily upkeep limit ($${this.capUsdFor(botId).toFixed(2)}) reached.` : "Funds reserved for proactive verification.",
-        cost: 0, targets: [], workspaceOps: [],
-      });
-      return { ok: false, skipped: reason };
     };
-    const blocked = guard(now);
+    const blocked = guard();
     if (blocked) return blocked;
 
     // Idempotency: if ledger already promoted this runId, skip without re-running the pass.
@@ -802,7 +740,7 @@ export class Upkeep {
 
     return this.withLock(lockKeys, async () => {
       // Re-check guards & idempotency inside lock.
-      const blocked = guard(this.now());
+      const blocked = guard();
       if (blocked) return blocked;
       if (ledgerHasRunId(this.ws, primaryScope, runId)) {
         return { ok: true, skipped: "already-promoted", runId };
@@ -870,7 +808,7 @@ export class Upkeep {
             const cost = runApiCost(run) ?? 0;
             if (cost > 0) {
               passCost += cost;
-              this.recordSpend(botId, cost, run.finished, pass.id);
+              this.recordSpend(botId, cost, run.finished);
             }
             persistWorkspaceRun(this.ws, run);
             return { cost, run };
@@ -890,10 +828,6 @@ export class Upkeep {
         } catch (err) {
           if (abort.signal.aborted) {
             return { ok: false, status: "stopped", runId };
-          }
-          if (err?.code === "UPKEEP_RESERVED" || err?.code === "UPKEEP_CAP_REACHED") {
-            const stopped = guard(this.now());
-            if (stopped) return stopped;
           }
           throw err;
         } finally {
@@ -1112,7 +1046,7 @@ export class Upkeep {
         trigger: "quiet-moment",
       });
       results.push({ passId: pass.id, ...res });
-      if (res.skipped === "budget" || res.skipped === "on-battery" || res.skipped === "disabled" || res.skipped === "bot-busy" || res.status === "stopped") {
+      if (res.skipped === "on-battery" || res.skipped === "disabled" || res.skipped === "bot-busy" || res.status === "stopped") {
         blocked = true;
         break;
       }
@@ -1408,7 +1342,6 @@ export class Upkeep {
       });
 
     const active = botId ? (this.activeRuns.get(scope) ?? null) : (this.activeRuns.values().next().value ?? null);
-    const budget = this.budget(botId, now);
     const qRec = botId && this.state.quietRuns[botId]?.day === today ? this.state.quietRuns[botId] : { count: 0, lastAt: 0 };
 
     return {
@@ -1422,7 +1355,7 @@ export class Upkeep {
       activePass: active
         ? { passId: active.passId, botId: active.botId ?? null, startedAt: new Date(toMs(active.startedAt) || now).toISOString(), trigger: active.trigger }
         : null,
-      ...budget,
+      dailySpendUsd: this.dailySpendUsd(botId, now),
       quietRunsToday: qRec.count,
       quietMaxPerDay: QUIET_MAX_RUNS_PER_DAY,
       upkeepModel: this.ws?.state?.settings?.upkeepModel ?? null,

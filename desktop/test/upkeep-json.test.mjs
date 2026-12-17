@@ -25,6 +25,24 @@ test("parse the first whole object, not prose, nested fragments, arrays or a lat
   }
   assert.deepEqual(proposalsFrom('Here are the results: {"candidates":[]} End.').candidates, []);
   assert.throws(() => proposalsFrom('Here: {"candidates":[{"title":"a"}]'), /list of proactive suggestions/);
+  for (const reply of ['"notify": false, "prompt": "private"', '{"notify":"false","title":"skip"}',
+    '{"candidates":[{"notify":0,"title":"skip"}]}', '{"candidates":["{\\"prompt\\":\\"private\\"}"]}']) {
+    assert.throws(() => proposalsFrom(reply), { code: "INVALID_PROACTIVE_PACKET" });
+  }
+});
+
+test("an oversized or malformed suggestion retains bounded display text and deduplicates on replay", async () => {
+  for (const packet of [
+    { notify: true, text: "Workshop replied\n" + "z".repeat(9000) },
+    { candidates: [{ title: "Workshop replied", body: "z".repeat(9000), refs: 9, method: {}, steps: [null] }] },
+    { candidates: { title: "Workshop replied", why: "z".repeat(9000) } },
+  ]) {
+    const { candidates } = proposalsFrom(JSON.stringify(packet));
+    const { winner } = await evaluateSuggestions(candidates, []);
+    assert.equal(winner.text, "Workshop replied\n\n" + "z".repeat(600));
+    assert.equal(winner.verification, undefined);
+    assert.equal((await evaluateSuggestions(candidates, [], null, [winner.example])).winner, null);
+  }
 });
 
 test("two quotes for the same title still need exact evidence and complete coverage", async () => {
@@ -47,7 +65,7 @@ test("two quotes for the same title still need exact evidence and complete cover
       },
     };
     const result = await evaluateSuggestions([idea], [fact], null, [], { upkeep, now: Date.now() });
-    assert.equal(result.candidates[0].status, mode === "unsupported" ? "held" : "selected", mode);
+    assert.equal(result.candidates[0].status, "selected", mode);
     assert.equal(result.winner?.verification?.evidenceId, mode === "valid" ? fact.id : undefined, mode);
   }
 });
@@ -83,7 +101,7 @@ test("a second literal citation of a complete title's suffix cannot replace a mi
       },
     };
     const result = await evaluateSuggestions([idea], [fact], null, [], { upkeep, now: Date.now() });
-    assert.equal(result.candidates[0].status, mode === "unsupported" ? "held" : "selected", mode);
+    assert.equal(result.candidates[0].status, "selected", mode);
     assert.equal(result.winner?.verification?.evidenceId, mode === "duplicate suffix" ? fact.id : undefined, mode);
   }
 });
@@ -107,15 +125,12 @@ test("deadline judgments apply to both delivery surfaces without a one-minute cu
       },
     };
     const result = await evaluateSuggestions([idea], [fact], null, [], { upkeep, now, destination: mode === "chat" ? "chat" : "feed" });
-    if (mode !== "unsupported") assert.equal(result.winner?.deadlineAt, deadlineAt);
-    else {
-      assert.equal(result.winner, null, mode);
-      assert.equal(result.held.detailCode, "unsupported_claim", mode);
-    }
+    assert.equal(result.winner.deadlineAt, deadlineAt);
+    if (mode === "unsupported") assert.equal(result.candidates[0].detailCode, "unsupported_claim", mode);
   }
 });
 
-test("an old run's relative retry window cannot become a new deadline at check time", async () => {
+test("the audit flags an old run's relative retry window without claiming to verify a new deadline", async () => {
   const occurredAt = "2026-12-13T15:00:00.000Z";
   const now = Date.parse(occurredAt) + 4 * 3600000;
   const deadlineAt = new Date(now + 30 * 60000).toISOString();
@@ -133,13 +148,14 @@ test("an old run's relative retry window cannot become a new deadline at check t
     },
   };
   const expired = await evaluateSuggestions([idea], [fact], null, [], { upkeep, now });
-  assert.equal(expired.held.detailCode, "unsupported_claim");
-  assert.equal(expired.winner, null);
+  assert.equal(expired.candidates[0].detailCode, "unsupported_claim");
+  assert.equal(expired.winner.verification, undefined);
   for (const literal of [deadlineAt, "2026-12-13T19:30:00Z", "2026-12-13T13:30:00-06:00", "2026-12-13T19:30:00", "2026-12-13T19:31:00Z"]) {
     const explicit = { ...fact, text: `Export failed. Retry until ${literal}` };
     const result = await evaluateSuggestions([idea], [explicit], null, [], { upkeep, now });
     const supported = [deadlineAt, "2026-12-13T19:30:00Z", "2026-12-13T13:30:00-06:00"].includes(literal);
-    assert.equal(result.winner?.deadlineAt, supported ? Date.parse(deadlineAt) : undefined, literal);
+    assert.equal(result.winner.deadlineAt, Date.parse(deadlineAt));
+    assert.equal(!!result.winner.verification, supported, literal);
   }
 });
 
@@ -161,16 +177,15 @@ test("large replies never salvage the first complete verdict in a cut-off batch"
       },
     };
     const result = await evaluateSuggestions(ideas, evidence, null, [], { upkeep, now: Date.now() });
-    if (mode === "complete") assert.equal(result.winner?.candidate.title, "Job 0");
-    else {
-      assert.equal(result.winner, null, mode);
-      assert.equal(result.held.count, 4);
-      assert.ok(result.candidates.every((c) => c.replyLength > 12000 && c.status === "held"), mode);
+    assert.equal(result.winner.candidate.title, "Job 0");
+    if (mode !== "complete") {
+      assert.ok(result.candidates.every((c) => c.replyLength > 12000 && c.auditDropped), mode);
+      assert.ok(result.ordered.every(c => !c.verification));
     }
   }
 });
 
-test("a wrapped batch follows model order and excludes declined and unsupported claims", async () => {
+test("wrapped audit responses cannot reorder candidates or veto the agent's choice", async () => {
   const evidence = ["Printer queued", "Build failed", "Build finished", "Report overdue"].map((text, i) => ({
     kind: "signal", id: `s${i}`, key: `k${i}`, text,
   }));
@@ -190,7 +205,7 @@ test("a wrapped batch follows model order and excludes declined and unsupported 
   };
   const result = await evaluateSuggestions(ideas, evidence, null, [], { upkeep, now: Date.now() });
   assert.equal(calls, 1);
-  assert.equal(result.winner?.candidate.title, "Build failed");
-  assert.deepEqual(result.candidates.map((c) => c.status), ["outranked", "selected", "rejected", "held"]);
+  assert.equal(result.winner?.candidate.title, "Printer queued");
+  assert.deepEqual(result.candidates.map((c) => c.status), ["selected", "outranked", "outranked", "outranked"]);
   assert.equal(result.candidates[3].detailCode, "unsupported_claim");
 });
