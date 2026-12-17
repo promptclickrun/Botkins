@@ -205,6 +205,36 @@ test("a setting the host refuses goes back to what it was", async (t) => {
   assert.equal(host.asked.at(-1)[0], "background.refresh");
 });
 
+test("the owner phone can assign an uncapped personality and the desktop sees it on the next turn", async t => {
+  const { link, linkBackend, phone: page, handlers, workspace } = await runtimeOn(t, fakeHost(), { link: { port: 0, announce: false } });
+  assert.ok(linkBackend.capabilities.includes("personalities-v1"));
+  for (const method of ["personalities", "setPersonality", "market.personalityList", "market.personalityPreview"]) {
+    assert.ok(!linkCapabilities(new Set([...REMOTE_METHODS].filter(name => name !== method))).includes("personalities-v1"));
+    await assert.rejects(linkBackend.call(method, [], { principal: { kind: "member", memberId: "m" } }), /owner/);
+    assert.match(authorize({ kind: "owner" }, {}, method, [], { gadget: true }), /phone or computer/);
+  }
+  await page.setPhoneLink(true);
+  const { pairing } = page.startPhonePairing();
+  const paired = await pair(fetch, { hosts: ["127.0.0.1:" + link.port], code: pairing.code }, { name: "Profile phone", platform: "ios" });
+  const phone = new LinkClient(paired, { fetch, onState() {}, onParts() {} });
+  t.after(() => phone.stop());
+  const bot = workspace.bot(workspace.addBot({ name: "Mira", role: "Editor", instructions: "Edit." }));
+  const chat = workspace.chat(workspace.createChat(bot.id));
+  const text = "Speak plainly.\n".repeat(5300) + "End of private style.";
+  const library = await phone.call("setPersonality", bot.id, { op: "save", name: "Plain", text });
+  const { id, revision } = library.items[0];
+  assert.ok(!workspace.instructionsFor(chat, bot).includes(text));
+  await phone.call("setPersonality", bot.id, { op: "assign", id, revision, previous: library.current });
+  assert.equal(handlers.personalities(bot.id).activeId, id);
+  assert.equal(workspace.instructionsFor(chat, bot).split(text).length, 2);
+  const profile = await phone.call("botProfile", bot.id);
+  assert.equal(profile.files.find(f => f.file === "PERSONALITY.md").text, text);
+  await phone.call("setBotProfile", bot.id, "PERSONALITY.md", text, "Local edit only");
+  assert.equal(handlers.personalities(bot.id).activeId, undefined);
+  assert.equal(handlers.personalities(bot.id).items[0].text, text);
+  assert.ok(!JSON.stringify(linkBackend.snapshot()).includes("End of private style."));
+});
+
 test("Wallet profile round-trips only through owner devices, never in a snapshot or through legacy payments", async (t) => {
   const { link, linkBackend, phone: page, handlers } = await runtimeOn(t, fakeHost(), { link: { port: 0, announce: false } });
   assert.ok(linkBackend.capabilities.includes("wallet-profile-v1"));

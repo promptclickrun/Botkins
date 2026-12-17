@@ -56,6 +56,7 @@ export const MARKET_V2_METHODS = [
   "market.catalog", "market.skillImage", "market.skillPreview", "market.skillInstall",
   "market.packPreview", "market.packInstall", "market.templatePreview", "market.templateInstall",
 ];
+export const PERSONALITY_METHODS = ["personalities", "setPersonality", "market.personalityList", "market.personalityPreview"];
 /** Signed Marketplace A2UI recipes ("a2ui-recipes-market-v1", desktop/recipe-market-host.mjs). */
 export const RECIPE_MARKET_METHODS = [
   "market.recipeList",
@@ -331,6 +332,7 @@ export const REMOTE_METHODS = new Set([
   "skills.upload", "skills.saveScript", "skills.readScript", "skillsCatalog.search", "skillsCatalog.preview", "skillsCatalog.install", "skillsCatalog.featured",
   // Marketplace format version 2 ("marketplace-v2-v1"): catalog skills, packs and version 3 templates
   ...MARKET_V2_METHODS,
+  ...PERSONALITY_METHODS,
   // Signed Marketplace A2UI recipes ("a2ui-recipes-market-v1")
   ...RECIPE_MARKET_METHODS,
   ...RECIPE_DRAFT_METHODS,
@@ -944,6 +946,19 @@ export function remoteArgs(method, args, context = {}) {
   const externalAgents = externalAgentArgs(method, args);
   if (externalAgents) return externalAgents;
   if (RECIPE_DRAFT_METHODS.includes(method)) return recipeDraftArgs(method, args);
+  if (PERSONALITY_METHODS.includes(method)) {
+    const [bot, input] = args;
+    if (bot !== null && !clean(bot)) refuse("Choose a bot.");
+    if (method === "market.personalityPreview") {
+      if (!clean(input)) refuse("Choose a personality from Market.");
+      return [bot, input];
+    }
+    if (method === "setPersonality") {
+      if (!plain(input)) refuse("Choose a personality action.");
+      return [bot, input];
+    }
+    return [bot];
+  }
   if (method === "inboxTodos") {
     if (args.length !== 1) throw new Error("Use one to-do request.");
     return [inboxTodoRequest(args[0])];

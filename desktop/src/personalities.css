@@ -1,0 +1,19 @@
+.personalities { container-type: inline-size; overflow-wrap: anywhere; }
+.personality-toolbar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; padding: 8px 0; }
+.personality-toolbar label, .personality-toolbar button { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+.personality-toolbar select { max-width: min(240px, 60cqi); }
+.personality-split, .personality-quick { display: grid; gap: 14px; align-items: start; grid-template-columns: minmax(0, 1fr); }
+@container (min-width: 540px) {
+  .personality-split { grid-template-columns: minmax(174px, 34%) minmax(0, 1fr); }
+}
+.personality-list { max-height: 42vh; overflow-y: auto; }
+.personality-list button[aria-pressed="true"], .personality-example { background: var(--sunken); }
+.personality-list button[aria-pressed="true"] { box-shadow: inset 3px 0 var(--accent); }
+.personality-list svg { flex-shrink: 0; }
+.personality-text { white-space: pre-wrap; user-select: text; line-height: 1.5; max-height: 40vh; overflow-y: auto; font-size: calc(14px * var(--text-scale)); }
+.personality-example { margin: 0; padding: 12px; border-radius: 12px; line-height: 1.4; }
+.personalities .set-actions { flex-wrap: wrap; }
+.personalities .set-button { height: auto; white-space: normal; }
+.personalities textarea { resize: vertical; min-height: 130px; font: inherit; line-height: 1.45; }
+.personalities input, .personalities textarea { margin-top: 6px; min-width: 0; }
+.profile-file-tabs { flex-wrap: wrap; }

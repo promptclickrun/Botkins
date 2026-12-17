@@ -18,6 +18,18 @@ Use `setPreferences({ realtimeComputerUse: boolean })` for live mode. It default
 
 Owner-only `simulators.frame` can include `inputMode` (`touch`, `actions`, `preparing`, or `unavailable`) and `inputError` from the computer running the device. Missing mode means legacy tap/swipe. Only when the Link host advertises `simulator-touch-v1` and the frame says `touch`, send `simulators.input` actions `{kind:"touch", phase:"begin"|"move"|"end"|"cancel", gestureId, x, y}`. Use a fresh 1-64 character ASCII alphanumeric, dash or underscore ID per contact and normalized coordinates in the displayed image. Serialize each contact, coalesce pending moves, and release on cancellation or disconnect. A successful frame does not acknowledge input.
 
+### Personalities and profile files
+
+`bot-profile-files-v1` lists the files a computer supports. Render the returned files, including `PERSONALITY.md` when present. Only older hosts send `maxBytes`. `setBotProfile(botId, file, previous, text)` refuses a stale edit.
+
+`personalities-v1` requires those profile calls and all four calls below. Only the owner's phone or computer can use them. Route by the first argument, the target bot's ID. Use `null` for the Settings computer when managing the library without a bot. Never interpret Markdown or review tokens as routing IDs.
+
+- `personalities(botId)` returns the computer's saved copies, the current text and the active saved ID if the copy still matches.
+- `market.personalityList(botId)` lists Marketplace entries and any catalog errors. `market.personalityPreview(botId, id)` returns the reviewed text, current profile text and a short-lived token tied to that bot and computer.
+- `setPersonality(botId, action)` returns the updated library. `save` creates or edits a saved copy. Editing, `remove` and `assign` require the saved ID and revision. `assign` and `clear` require the previous profile text. `install` uses the review token and saves a copy. Pass the preview's `current` text as `previous` to also assign it to that bot.
+
+Assignments preserve an outgoing custom personality in the library. Removing a saved copy never clears active files. Only a bot's active file is part of its profile and prompts.
+
 ### Private Wallet profile
 
 Only the owner's phone or desktop can call `walletProfile()` and `walletSaveProfile(profile)` on the selected Settings computer. Require `wallet-profile-v1` on that computer. A host advertises it only when it carries both calls. `payments-v1` covers Stripe Link and does not imply profile support. If the capability is missing, ask the owner to update that computer. Never fall back to another computer.

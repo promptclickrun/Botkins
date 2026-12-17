@@ -495,7 +495,6 @@ export const STORE_CAPS = Object.freeze({
   stagingRunBytes: 4 * 1024 * 1024,
   ledgerBytes: 1024 * 1024,
   stateBytes: 256 * 1024,
-  profileBytes: 64 * 1024,
   tracesBytes: 1024 * 1024,
   feedTasteBytes: 1_024,
   goalLeadsEntries: 200,

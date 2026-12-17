@@ -31,7 +31,6 @@ const MAX_ROUTINES = MAX_ROUTINES_PER_BOT;
 const MAX_LIST = 200;
 const SETTINGS = ["always", "deferred", "off"];
 const FAST = ["off", "fast", "ultrafast"];
-const PROFILE_MAX = 64 * 1024;
 const MEMORY_MAX = 24000;
 
 const PATH_MARK = "<path removed>";
@@ -317,9 +316,8 @@ function agentField(value) {
   if (value.profile !== undefined) {
     fields(value.profile, profileFiles, "profile");
     out.profile = Object.fromEntries(Object.entries(value.profile).map(([file, text]) => {
-      const checked = longText(text, PROFILE_MAX, file);
-      if (Buffer.byteLength(checked) > PROFILE_MAX) throw new Error(file + " is larger than 64 KiB.");
-      return [file, checked];
+      if (typeof text !== "string") throw new Error(file + " must be text.");
+      return [file, text];
     }));
   }
   if (value.userProfileDescribesOwner !== undefined && typeof value.userProfileDescribesOwner !== "boolean") throw new Error("userProfileDescribesOwner is true or false.");

@@ -154,6 +154,10 @@ const POLICY = {
   // A bot's profile files ("bot-profile-files-v1"): the owner's alone, as its memory is.
   botProfile: "owner",
   setBotProfile: "owner",
+  personalities: "owner",
+  setPersonality: "owner",
+  "market.personalityList": "owner",
+  "market.personalityPreview": "owner",
   // A bot's compiled voice context digest ("bot-voice-context-v1"): the owner's alone.
   botVoiceContext: "owner",
   rebuildBotVoiceContext: "owner",
@@ -1653,6 +1657,7 @@ const BROWSER_ALLOWED_METHODS = new Set([
  * ("credentials-v1", "node-remote-v1", "owner-host-v1"). Checked in `authorize`, which the link runs on every call.
  */
 export const OWNER_DEVICE_ONLY = new Set([
+  "personalities", "setPersonality", "market.personalityList", "market.personalityPreview",
   "artifacts.saveMarkdown",
   "market.recipeDraftPreview", "market.recipeDraftInstall", "market.recipeDraftExport",
   "chat.confirmRecipeWorkflow",
@@ -2334,7 +2339,7 @@ export function filterParts(parts, principal, team, extra = {}) {
     out.team.people = out.team.people.filter((person) => known.has(person.id));
   }
   const ownAvatar = avatarOf(team, principal.memberId);
-  const capabilities = parts.meta?.capabilities?.filter((name) => name !== COMPUTER_USE_MODEL_CAP);
+  const capabilities = parts.meta?.capabilities?.filter((name) => name !== COMPUTER_USE_MODEL_CAP && name !== "personalities-v1");
   out.meta = { ...(parts.meta ?? {}), ...(capabilities && { capabilities }), you: { kind: "member", memberId: principal.memberId, name: principal.name, ...(ownAvatar && { avatar: ownAvatar }) } };
   return out;
 }

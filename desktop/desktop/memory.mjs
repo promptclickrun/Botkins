@@ -523,7 +523,7 @@ export class Memory {
       search,
       explain,
       profileRead,
-      tool("profile_write", "Create or replace your own operating instructions and working habits (AGENTS.md), compact user profile and communication style (USER.md), role and voice (IDENTITY.md), device and machine notes (TOOLS.md), or proactive rules: what to tell the person about and never (PROACTIVE_PREFERENCES.md). Supply the full file text, including anything you want to keep. Your prompt may show only part of a file. You can use profile_read to see the rest. Put durable non-profile facts and standing decisions in memory instead.",
+      tool("profile_write", "Replace your working habits (AGENTS.md), the person's profile and communication preferences (USER.md), your name and role (IDENTITY.md), voice, tone and style (PERSONALITY.md), device notes (TOOLS.md), or alert rules (PROACTIVE_PREFERENCES.md). Supply the full file text, including anything you want to keep. Use profile_read for the current contents. Put durable non-profile facts and standing decisions in memory instead.",
         { file: filename, text: { type: "string" }, previous: { type: "string", description: "Ignored. Accepted for older callers." } }, ["file", "text"],
         ({ file, text }) => writeProfile(this.ws, bot.id, { file, text })),
       // A standing rule about alerts goes to PROACTIVE_PREFERENCES.md. A one-time dismissal (a thumbs-down, "Not now",

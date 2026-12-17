@@ -4,6 +4,10 @@ This is what a client of a Botkins computer builds against: the phone app, and a
 
 A host serves many clients at once. Each client has its own credential. Pairing a new client, or removing one, changes nothing for the others.
 
+## Personalities
+
+The `personalities-v1` capability adds owner-only `personalities(botId)`, `setPersonality(botId, action)`, `market.personalityList(botId)` and `market.personalityPreview(botId, id)`. Route by bot ID, or by the Settings computer for library-only requests with a null bot. Use `revision` for changes to saved entries and `previous` for replacements of the bot's `PERSONALITY.md`. A reviewed install token identifies the bot and the exact text shown. Omit `previous` to add it to the library without assigning it. The existing `botProfile` and `setBotProfile` calls read and edit the active file. A profile size limit is present only on older hosts.
+
 ## Chat plan reviews
 
 Host-issued `plan_` surfaces use `chat.a2uiAction` on the originating chat for `plan_read`, `plan_save`, `plan_accept` and `plan_change`. Send the displayed revision. Only the owner can open the document or submit a decision. See [Plan review in chat](../../../mobile/docs/link-contract.md#plan-review-in-chat) for the fields and revision rules.

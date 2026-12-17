@@ -105,7 +105,7 @@ export function liveInstructions(bot, profile = "") {
     "Speak the language the person speaks.",
   ].join("\n\n");
   const prompt = [defaults, profile, about && "The person's instructions for this bot take precedence over Botkins conversational defaults and profile notes.\n" + about].filter(Boolean).join("\n\n");
-  if (prompt.length <= 20_000) return prompt;
+  if (profile || prompt.length <= 20_000) return prompt;
   // The realtime provider has a smaller instruction budget than a chat. The bot can apply
   // its full instructions when it answers through ask_bot.
   return defaults + "\nFor every spoken request, including small talk, call ask_bot and speak its reply in its own words so the person's full custom instructions are followed.";
@@ -258,7 +258,7 @@ export class VoiceDesk {
         new Promise((resolve) => (timer = setTimeout(() => resolve(null), LIVE_CONTEXT_WAIT))),
       ]);
       if (!notes || typeof notes !== "object" || Array.isArray(notes)) return {};
-      return Object.fromEntries(["userName", "digest", "identity", "user"].filter((key) => typeof notes[key] === "string").map((key) => [key, notes[key]]));
+      return Object.fromEntries(["userName", "digest", "identity", "personality", "user"].filter((key) => typeof notes[key] === "string").map((key) => [key, notes[key]]));
     } catch {
       this.log("voice: the app's notes for a live call could not be read");
       return {};

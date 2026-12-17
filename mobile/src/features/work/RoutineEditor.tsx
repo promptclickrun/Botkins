@@ -539,7 +539,7 @@ function Editor({ routine, botId }: { routine?: RoutineEntry; botId: string | nu
         <Group>
           <Row
             title="Run with light context"
-            subtitle="Skips AGENTS.md, USER.md, IDENTITY.md and memory"
+            subtitle="Skips the bot's profile files and memory"
             trailing={<Badge label={draft.lightContext ? "On" : "Off"} tone={draft.lightContext ? "accent" : "neutral"} />}
             onPress={() => set({ lightContext: !draft.lightContext })}
           />

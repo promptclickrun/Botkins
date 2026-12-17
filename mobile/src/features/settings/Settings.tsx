@@ -31,7 +31,7 @@ export const APPROVAL_SHORT: Record<Preferences["approval"], string> = { ask: "A
 const icons: Record<string, LucideIcon> = {
   models: BrainCircuit, providers: Boxes, router: Route, usage: ChartColumn, appearance: Palette, chat: MessageCircle,
   voice: AudioLines, notifications: Bell, peopleHub: UsersRound, connections: Puzzle, security: ShieldCheck,
-  devices: MonitorSmartphone, advanced: SlidersHorizontal, profile: UserRound, team: UsersRound, people: Users,
+  devices: MonitorSmartphone, advanced: SlidersHorizontal, profile: UserRound, team: UsersRound, people: Users, personalities: UserRound,
   computers: Layers, tools: Wrench, skills: LibraryBig, github: GitBranch, channels: Radio, wiki: BookOpen, runtime: Cpu,
   location: MapPin, watch: Watch, device: Smartphone, tabs: PanelBottom, quiet: MoonStar, style: Palette, storage: HardDrive,
   about: Info, experimental: FlaskConical, feedback: Bug, history: Clock3, credentials: KeyRound, approvals: ShieldCheck,

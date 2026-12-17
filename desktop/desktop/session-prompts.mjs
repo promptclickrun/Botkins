@@ -41,7 +41,7 @@ export const LIVE_PARTS = {
 };
 
 export const NOTE_HEAD = "[Botkins: context updated since this session began]";
-/** Hard UTF-8 byte cap per live part delta in one context note (spec §5.3). */
+/** UTF-8 byte cap per non-profile delta in one context note (spec §5.3). */
 export const CONTEXT_NOTE_PART_MAX_BYTES = 2048;
 
 function formatCappedPart(label, added, removed, maxBytes = CONTEXT_NOTE_PART_MAX_BYTES) {
@@ -134,7 +134,7 @@ export function contextNote(told, now) {
     if ((told?.[part] ?? "") === (now?.[part] ?? "")) continue;
     const { added, removed } = lineDelta(told?.[part], now?.[part]);
     if (!added.length && !removed.length) continue;
-    const section = formatCappedPart(label, added, removed, CONTEXT_NOTE_PART_MAX_BYTES);
+    const section = formatCappedPart(label, added, removed, part === "tools" || part === "preferences" ? Infinity : CONTEXT_NOTE_PART_MAX_BYTES);
     if (section) sections.push(section);
   }
   return sections.length ? NOTE_HEAD + " These replace what your instructions said above where they differ.\n" + sections.join("\n") : "";

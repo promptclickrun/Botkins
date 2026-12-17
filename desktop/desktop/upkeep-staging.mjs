@@ -444,14 +444,14 @@ export function classifyTarget(relPath, { scopes = [], botId } = {}) {
       allowToolSource: false,
     };
   }
-  // S17: files/<botId>/(AGENTS|USER|TOOLS|PROACTIVE_PREFERENCES).md (never IDENTITY.md)
-  if ((m = /^files\/([\w-]{1,80})\/(AGENTS\.md|USER\.md|TOOLS\.md|PROACTIVE_PREFERENCES\.md|IDENTITY\.md)$/.exec(clean))) {
-    if (m[2] === "IDENTITY.md") return { ok: false, reason: "identity-readonly" };
+  // S17: an unattended review cannot change the bot's identity or its selected voice.
+  if ((m = /^files\/([\w-]{1,80})\/(AGENTS\.md|USER\.md|TOOLS\.md|PROACTIVE_PREFERENCES\.md|IDENTITY\.md|PERSONALITY\.md)$/.exec(clean))) {
+    if (m[2] === "IDENTITY.md" || m[2] === "PERSONALITY.md") return { ok: false, reason: "identity-readonly" };
     const err = checkBot(m[1]);
     if (err) return err;
     return {
       ok: true, storeId: "S17", scope: "bot", botId: m[1], isProfile: true, profileFile: m[2], isMarkdown: true,
-      maxBytes: STORE_CAPS.profileBytes, promptVisible: true, forbidSensitive: true, allowToolSource: false,
+      promptVisible: true, forbidSensitive: true, allowToolSource: false,
     };
   }
   // S18: memory/<botId>/traces.jsonl
@@ -1447,6 +1447,7 @@ const VALID_PROFILE_FILES = new Set([
   "TOOLS.md",
   "PROACTIVE_PREFERENCES.md",
   "IDENTITY.md",
+  "PERSONALITY.md",
 ]);
 
 const VALID_PROFILE_UNATTENDED_CODES = new Set([

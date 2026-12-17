@@ -9,7 +9,7 @@ export const FEATURED_CAPABILITY = "skills-featured-v1";
 // ---- Top-level categories ----
 
 /** Internal ids of Marketplace top-level destinations (kept stable for deep links). */
-export type MarketCategoryId = "agents" | "apps" | "skills" | "plugins" | "recipes" | "pi";
+export type MarketCategoryId = "agents" | "personalities" | "apps" | "skills" | "plugins" | "recipes" | "pi";
 
 export type MarketCategoryItem = {
   id: MarketCategoryId;
@@ -19,29 +19,32 @@ export type MarketCategoryItem = {
 };
 
 export type MarketCategories = {
-  /** Primary top-level categories: Bots, Apps, Skills. */
+  /** Primary top-level categories: Bots, Personalities, Apps, Skills. */
   primary: MarketCategoryItem[];
   /** Secondary developer-focused categories grouped under "More": Plugins, Recipes, Pi packages. */
   more: MarketCategoryItem[];
 };
 
 /**
- * Top-level Marketplace categories for the phone: leads with Bots, Apps, Skills, and groups
+ * Top-level Marketplace categories for the phone: leads with Bots, Personalities, Apps, Skills, and groups
  * developer shelves (Plugins, Recipes, Pi packages) under a secondary "More" chip/disclosure.
  */
 export function marketCategories({
   showBots,
+  showPersonalities,
   showSkills,
   canPlugins,
   showRecipes,
 }: {
   showBots: boolean;
+  showPersonalities?: boolean;
   showSkills: boolean;
   canPlugins: boolean;
   showRecipes: boolean;
 }): MarketCategories {
   const primary: MarketCategoryItem[] = [
     ...(showBots ? [{ id: "agents" as const, label: "Bots", route: "/market/agents" }] : []),
+    ...(showPersonalities ? [{ id: "personalities" as const, label: "Personalities", route: "/market/personalities" }] : []),
     { id: "apps", label: "Apps", route: "/market/apps" },
     ...(showSkills ? [{ id: "skills" as const, label: "Skills", route: "/market/skills" }] : []),
   ];

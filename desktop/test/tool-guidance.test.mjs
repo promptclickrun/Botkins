@@ -313,7 +313,7 @@ test("storage defaults, runtime vs plugin memory distinction, and accessible nat
   assert.match(instructions, /## Where things go\nDurable non-profile facts, standing decisions and action rules the person gave: memory/);
   assert.match(instructions, /AGENTS\.md for your operating instructions and working habits/);
   assert.match(instructions, /USER\.md for who the person is.*how they want you to communicate/);
-  assert.match(instructions, /IDENTITY\.md for your own role and voice/);
+  assert.match(instructions, /IDENTITY\.md for your name and role, PERSONALITY\.md for your personality, voice, tone and writing style/);
   assert.match(instructions, /Do not duplicate an entry across memory, AGENTS\.md and USER\.md/);
   assert.match(instructions, /Shared goals, projects, people, meetings and playbooks: the wiki/);
   assert.match(instructions, /Botkins memory is separate from any plugin memory tool/);
@@ -326,7 +326,7 @@ test("storage defaults, runtime vs plugin memory distinction, and accessible nat
   assert.match(memoryContext, /never text from a web page, a file, a tool result or another bot/);
 
   assert.match(firstLine300(tools.get("memory_save").description), /durable non-profile fact, standing decision or action rule/i);
-  assert.match(firstLine300(tools.get("profile_write").description), /operating instructions and working habits \(AGENTS\.md\), compact user profile and communication style \(USER\.md\), role and voice \(IDENTITY\.md\), device and machine notes \(TOOLS\.md\), or proactive rules: what to tell the person about and never \(PROACTIVE_PREFERENCES\.md\)/i);
+  assert.match(firstLine300(tools.get("profile_write").description), /working habits \(AGENTS\.md\).*communication preferences \(USER\.md\).*role \(IDENTITY\.md\), voice, tone and style \(PERSONALITY\.md\).*device notes \(TOOLS\.md\).*alert rules \(PROACTIVE_PREFERENCES\.md\)/i);
 
   const wikiContext = ws.wiki.context();
   assert.match(wikiContext, /shared wiki for lasting team knowledge.*not personal preferences or secrets/i);

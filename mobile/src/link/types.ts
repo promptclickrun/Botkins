@@ -13,6 +13,8 @@ import type {
 import type { AgentCall } from "../../../desktop/src/shared/agentCalls";
 import type { ChatGoal, ChatGoalChange } from "../../../desktop/src/shared/chatGoal";
 import type { WalletProfile } from "../../../desktop/src/shared/walletProfile";
+import type { MarketPersonality, PersonalityAction, PersonalityLibrary } from "../../../desktop/src/shared/personalities";
+export type { MarketPersonality, Personality, PersonalityAction, PersonalityLibrary } from "../../../desktop/src/shared/personalities";
 import type { ProactiveAction, ProactiveAlert } from "../../../desktop/src/shared/proactiveCard";
 export type { ProactiveAlert } from "../../../desktop/src/shared/proactiveCard";
 import type { HomeWidget, WidgetDraft, WidgetReceipt, WidgetSave } from "../../../desktop/src/shared/homeWidgets";
@@ -887,7 +889,7 @@ export type ChatSchedule = {
   deleteAfterRun?: boolean;
   /** Timestamp when a completed self-destructing one-time routine is scheduled to be removed. */
   deleteAfterRunAt?: number;
-  /** Opt-in: run with a lighter system context (skips AGENTS.md, USER.md, IDENTITY.md and MEMORY.md) ("routine-light-context-v1"). */
+  /** Skip profile files and memory ("routine-light-context-v1"). */
   lightContext?: boolean;
 };
 /** Explicit routine notification targets ("routine-notify-targets-v1"). Absent means everyone allowed. */
@@ -924,7 +926,7 @@ export type RoutineInput = {
   allowReadyTasks?: boolean;
   /** On a one-time routine: delete the routine automatically after its scheduled run completes ("routine-self-destruct-v1"). */
   deleteAfterRun?: boolean;
-  /** Opt-in: run with a lighter system context (skips AGENTS.md, USER.md, IDENTITY.md and MEMORY.md) ("routine-light-context-v1"). */
+  /** Skip profile files and memory ("routine-light-context-v1"). */
   lightContext?: boolean;
   model?: ModelChoice | null;
 };
@@ -3932,6 +3934,10 @@ export type Calls = {
    * refuses with a sentence that says to reload. Needs "bot-profile-files-v1".
    */
   setBotProfile(botId: string, file: BotProfileFileName, previous: string, text: string): { file: BotProfileFileName; text: string };
+  personalities(botId: string | null): PersonalityLibrary;
+  setPersonality(botId: string | null, action: PersonalityAction): PersonalityLibrary;
+  "market.personalityList"(botId: string | null): { items: MarketPersonality[]; errors: string[] };
+  "market.personalityPreview"(botId: string | null, id: string): MarketPersonality & { text: string; token: string; current: string };
   /** A bot's compiled voice context digest, the owner's alone. Needs "bot-voice-context-v1". */
   botVoiceContext(botId: string): BotVoiceContext;
   /** Rebuilds a bot's compiled voice context digest now. Owner-only; needs "bot-voice-context-v1". */
@@ -4813,9 +4819,9 @@ export type WikiPage = WikiPageInfo & {
 export type WikiVersion = { id: string; time: number; by: string };
 
 /** The files of a bot's profile, in the order the computer lists them (desktop/bot-profile-files.mjs). */
-export type BotProfileFileName = "AGENTS.md" | "USER.md" | "IDENTITY.md" | "TOOLS.md" | "PROACTIVE_PREFERENCES.md";
+export type BotProfileFileName = "AGENTS.md" | "USER.md" | "IDENTITY.md" | "PERSONALITY.md" | "TOOLS.md" | "PROACTIVE_PREFERENCES.md";
 /** A bot's profile files as `botProfile` answers them: each with what it is for, its text, and a sentence when it can't be read. */
-export type BotProfileFiles = { maxBytes: number; files: { file: BotProfileFileName; purpose: string; text: string; error?: string }[] };
+export type BotProfileFiles = { maxBytes?: number; files: { file: BotProfileFileName; purpose: string; text: string; error?: string }[] };
 /** A bot's compiled voice context digest (desktop/voice-context.mjs). */
 export type BotVoiceContext = {
   body: string;

@@ -859,7 +859,7 @@ export class LinkHost extends EventEmitter {
 
   /**
    * What the app knows that a live voice may use: `backend.liveContext({ chatId, botId })`, which
-   * returns (or resolves to) `{ userName?, digest?, identity?, user? }` as strings. Optional: without
+   * returns (or resolves to) `{ userName?, digest?, identity?, personality?, user? }` as strings. Optional: without
    * it, or when it fails or takes over two seconds, the voice goes without.
    */
   async liveNotes(chatId, botId, memberId) {
@@ -868,7 +868,7 @@ export class LinkHost extends EventEmitter {
     try {
       const notes = await Promise.race([Promise.resolve(this.backend.liveContext({ chatId, botId, ...(memberId && { memberId }) })), new Promise((resolve) => (timer = setTimeout(() => resolve(null), LIVE_NOTES_MS)))]);
       if (!isPlainObject(notes)) return {};
-      return Object.fromEntries(["userName", "digest", "identity", "user"].filter((key) => typeof notes[key] === "string").map((key) => [key, notes[key]]));
+      return Object.fromEntries(["userName", "digest", "identity", "personality", "user"].filter((key) => typeof notes[key] === "string").map((key) => [key, notes[key]]));
     } catch {
       this.log("voice: the app's notes for a live call could not be read");
       return {};

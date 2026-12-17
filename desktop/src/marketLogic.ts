@@ -11,7 +11,7 @@ export function matches(query: string, fields: (string | undefined)[]) {
 }
 
 /** All Marketplace top-level views (internal ids preserved for deep links and saved state). */
-export type MarketCategoryView = "home" | "agents" | "apps" | "skills" | "plugins" | "recipes" | "pi";
+export type MarketCategoryView = "home" | "agents" | "apps" | "skills" | "personalities" | "plugins" | "recipes" | "pi";
 
 export type MarketCategoryTab = {
   value: MarketCategoryView;
@@ -19,14 +19,14 @@ export type MarketCategoryTab = {
 };
 
 export type MarketCategoryLayout = {
-  /** Primary top-level tabs: Discover (on Market page) + Bots, Apps, Skills (when readable). */
+  /** Primary tabs: Discover, Bots, Personalities, Apps and Skills, where available. */
   primary: MarketCategoryTab[];
   /** Secondary developer-focused views grouped under the "More" menu: Plugins, Recipes, Pi packages. */
   more: MarketCategoryTab[];
 };
 
 /**
- * Top-level Marketplace category layout: leads with Bots, Apps, Skills, and groups developer-ish
+ * Top-level Marketplace category layout: leads with Bots, Personalities, Apps, Skills, and groups developer-ish
  * shelves (Plugins, Recipes, Pi packages) under a secondary "More" menu. Keeps every existing
  * internal view id intact so saved state and deep links keep working.
  */
@@ -34,14 +34,17 @@ export function marketCategories({
   includeDiscover = false,
   canReadSkills = true,
   recipesAllowed = false,
+  personalitiesAllowed = false,
 }: {
   includeDiscover?: boolean;
   canReadSkills?: boolean;
   recipesAllowed?: boolean;
+  personalitiesAllowed?: boolean;
 }): MarketCategoryLayout {
   const primary: MarketCategoryTab[] = [
     ...(includeDiscover ? [{ value: "home" as const, label: "Discover" }] : []),
     { value: "agents", label: "Bots" },
+    ...(personalitiesAllowed ? [{ value: "personalities" as const, label: "Personalities" }] : []),
     { value: "apps", label: "Apps" },
     ...(canReadSkills ? [{ value: "skills" as const, label: "Skills" }] : []),
   ];
@@ -66,7 +69,7 @@ export function moreMarketLabel(view: MarketCategoryView, more: readonly MarketC
 
 /** Resolves a saved/requested view id, keeping legacy ids working and falling back cleanly. */
 export function resolveMarketView(saved: string | null | undefined, includeDiscover: boolean): MarketCategoryView {
-  if (saved === "agents" || saved === "apps" || saved === "skills" || saved === "plugins" || saved === "recipes" || saved === "pi") return saved;
+  if (saved === "agents" || saved === "apps" || saved === "skills" || saved === "personalities" || saved === "plugins" || saved === "recipes" || saved === "pi") return saved;
   if (includeDiscover && saved === "home") return "home";
   return includeDiscover ? "home" : "agents";
 }

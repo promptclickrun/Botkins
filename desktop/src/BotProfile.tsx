@@ -49,7 +49,7 @@ import { isRoutineChat } from "../desktop/link/routine-chat.mjs";
 import { BotRoutines, routineItems } from "./Routines";
 import BotAccess from "./BotAccess";
 import BotProactive, { showsProactive } from "./BotProactive";
-import BotLearning, { canManageUpkeepLimit, hasLearning } from "./BotLearning";
+import BotLearning, { canManageUpkeepLimit, hasLearning, remoteHostFor } from "./BotLearning";
 import BotVoiceCard from "./BotVoiceCard";
 import BotCredentials from "./BotCredentials";
 import BotIntegrations from "./BotIntegrations";
@@ -120,7 +120,8 @@ function BotSettingsRows({ state, bot, panels, open }: { state: State; bot: Bot;
   const firstLine = bot.instructions.split("\n").find((line) => line.trim())?.trim();
   const muted = state.settings.notifications?.mutedBots?.includes(bot.id) ?? false;
   const toolPolicy = !state.remote?.using || state.remote.using.capabilities.includes("tool-policy-v1");
-  const profileFiles = !state.remote?.using || state.remote.using.capabilities.includes("bot-profile-files-v1");
+  const profileHost = remoteHostFor(state, bot);
+  const profileFiles = profileHost === undefined || !!profileHost?.capabilities?.includes("bot-profile-files-v1");
   return (
     <div className="bot-settings">
       <SettingGroup label="Brain">
@@ -345,6 +346,8 @@ export default function BotProfile({
   const [templateNote, setTemplateNote] = useState("");
   const dialogs = useAsk();
   const owner = !memberTeam(state) && !state.remote?.using?.member && !bot.hostMember;
+  const profileHost = remoteHostFor(state, bot);
+  const hasPersonalities = profileHost === undefined || !!profileHost?.capabilities?.includes("personalities-v1");
   const canOpenLearning = owner && hasLearning(state, bot);
   const canOpenUpkeepLimit = canManageUpkeepLimit(state, bot);
   const targetDetail = target?.detail && (target.detail !== "learning" || canOpenLearning) ? target.detail : undefined;
@@ -708,7 +711,7 @@ export default function BotProfile({
               )}
               {detail === "files" && (
                 <section className="profile-card">
-                  <BotProfileFiles bot={bot} />
+                  <BotProfileFiles key={bot.id} bot={bot} personalities={hasPersonalities} />
                 </section>
               )}
               {detail === "apps" && <BotApps state={state} bot={bot} openTools={() => openDetail("tools")} />}

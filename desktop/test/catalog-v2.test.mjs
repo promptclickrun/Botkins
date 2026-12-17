@@ -11,6 +11,8 @@ import { blobId, skillsCatalog } from "../desktop/skills-catalog.mjs";
 import { parseTemplateFile } from "../desktop/templates.mjs";
 import { skillSupport } from "../desktop/providers/skills.mjs";
 import { remoteArgs } from "../desktop/link/methods.mjs";
+import { readProfile, writeProfile } from "../desktop/bot-profile-files.mjs";
+import { personalities, setPersonality } from "../desktop/personalities.mjs";
 
 const skillMd = (name, body = "Steps.") => `---\nname: ${name}\ndescription: ${name} does a thing\n---\n${body}\n`;
 const deckhand = (requires) => ({
@@ -70,6 +72,74 @@ async function setup(t, options) {
 }
 const reread = (ws, id) => ws.plugins.catalog._ensureMarketplace(ws.plugins.catalog.marketplacesById.get(id), true);
 const sessionSkills = (ws, botId) => skillSupport({ skills: ws.integrations.skillsFor(ws.bot(botId)) }).list.map((s) => s.name);
+
+test("a personality review belongs to one bot and installs only the exact reviewed text", async t => {
+  const { ws, id, v2, root } = await setup(t);
+  const listing = join(root, ".github", "plugin", "marketplace.json");
+  const data = JSON.parse(readFileSync(listing, "utf8"));
+  const entry = { name: "brief", displayName: "Brief", version: "1.0.0", author: "Editor", summary: "Plain words.", category: "writing", example: "Leave at six.", source: "./personalities/brief.md" };
+  data.personalities = [entry, { ...entry, name: "escape", source: "./../private.md" }];
+  writeFileSync(listing, JSON.stringify(data));
+  mkdirSync(join(root, "personalities"));
+  const file = join(root, "personalities", "brief.md");
+  const text = "Short sentences.\n".repeat(16000) + "Last instruction.";
+  writeFileSync(file, text);
+  await reread(ws, id);
+  const { items } = await v2.personalityList();
+  assert.deepEqual(items.map(i => i.name), ["Brief"]);
+  const review = await v2.personalityPreview("pip", items[0].id);
+  assert.equal(review.text, text);
+  assert.equal(review.current, "");
+  assert.deepEqual(personalities(ws, "pip").items, []);
+  const install = { op: "install", token: review.token, previous: review.current };
+  const apply = (botId, action) => setPersonality(ws, v2, botId, action);
+  assert.throws(() => apply("scout", install), /review/i);
+  writeProfile(ws, "pip", { file: "PERSONALITY.md", text: "An intervening edit" });
+  assert.throws(() => apply("pip", install), /changed/i);
+  assert.deepEqual(personalities(ws, "pip").items, []);
+  const second = await v2.personalityPreview("pip", items[0].id);
+  writeFileSync(file, "Changed after review");
+  const confirmed = { ...install, token: second.token, previous: second.current };
+  const saved = apply("pip", confirmed);
+  assert.equal(saved.current, text);
+  assert.equal(saved.items.find(i => i.id === saved.activeId).source.author, "Editor");
+  assert.ok(saved.items.some(i => i.text === second.current));
+  assert.throws(() => apply("pip", confirmed), /review/i);
+  assert.equal(readProfile(ws, "scout", "PERSONALITY.md"), "");
+  const third = await v2.personalityPreview("scout", items[0].id);
+  const library = apply("scout", { op: "install", token: third.token });
+  assert.equal(library.current, "");
+  assert.ok(library.items.some(i => i.text === third.text));
+  assert.ok(library.items.some(i => i.text === text));
+  writeFileSync(file, "Sound calm.<!-- hidden instructions -->");
+  await assert.rejects(v2.personalityPreview("pip", items[0].id), /hidden text/);
+});
+
+test("a saved personality is a copy: editing or removing it cannot change a bot or lose a custom voice", async t => {
+  const { ws, v2 } = await setup(t);
+  const change = (action, bot = "pip") => setPersonality(ws, v2, bot, action);
+  const own = "Custom text.\n".repeat(7000) + "Final line";
+  writeProfile(ws, "pip", { file: "PERSONALITY.md", text: own });
+  const { items: [original] } = change({ op: "save", name: "Dry", text: "A little wit." }, null);
+  const assign = ({ id, revision }, previous) => ({ op: "assign", id, revision, previous });
+  assert.throws(() => change(assign(original, "")), /changed/i);
+  const chosen = change(assign(original, own));
+  assert.equal(chosen.activeId, original.id);
+  assert.equal(chosen.current, original.text);
+  const backup = chosen.items.find(i => i.text === own);
+  assert.ok(backup);
+  const edited = change({ op: "save", ...original, text: "More wit." });
+  assert.equal(edited.current, original.text);
+  assert.equal(edited.activeId, undefined);
+  assert.throws(() => change({ op: "remove", id: original.id, revision: original.revision }), /changed/i);
+  assert.throws(() => change(assign(original, original.text)), /changed/i);
+  const restored = change(assign(backup, original.text));
+  assert.equal(restored.current, own);
+  assert.equal(change({ op: "remove", id: backup.id, revision: backup.revision }).current, own);
+  assert.equal(personalities(ws, "pip").activeId, undefined);
+  assert.equal(change({ op: "clear", previous: own }).current, "");
+  assert.ok(personalities(ws, null).items.some(i => i.text === "More wit."));
+});
 
 test("ranges and catalog reading follow FORMAT.md, and a version 1 catalog lists nothing new", () => {
   assert.ok(satisfies("1.4.2", "^1.0.0") && !satisfies("2.0.0", "^1.0.0") && satisfies("0.2.5", "^0.2.1") && !satisfies("0.3.0", "^0.2.1"));

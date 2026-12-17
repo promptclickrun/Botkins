@@ -49,6 +49,16 @@ const sampleParts = (tag: string): Parts => ({
   unread: { ["chat-" + tag]: tag === "b" ? 3 : 1 },
 });
 
+test("a personality follows the selected bot even when the library and profile text name other computers", () => {
+  const ctx = { primaryId: "main", settingsHostId: "second", poolIds: ["main", "second", "third"] };
+  const text = scopeId("third", "verbatim");
+  const action = { op: "assign", id: "x", revision: "v", previous: text };
+  assert.deepEqual(routeMobileCall("setPersonality", [scopeId("third", "pip"), action], ctx),
+    { kind: "single", hostId: "third", args: ["pip", action] });
+  assert.deepEqual(routeMobileCall("market.personalityList", [null], ctx), { kind: "single", hostId: "second", args: [null] });
+  assert.equal(routeMobileCall("setBotProfile", [scopeId("gone", "pip"), "PERSONALITY.md", "", text], ctx).kind, "unavailable");
+});
+
 test("the Settings picker sends the chosen computer's native ids through Unified to the install handler", () => {
   const primaryId = "primary", poolIds = [primaryId, "second~desk"];
   const source = sampleParts("install");

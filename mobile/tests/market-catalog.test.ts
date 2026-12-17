@@ -188,11 +188,12 @@ test("a template's pairing reads as a routine with its cadence, or proactive", (
 });
 
 test("phone Market top-level categories lead with Bots, Apps, Skills and group Plugins, Recipes, Pi packages under More", () => {
-  const full = marketCategories({ showBots: true, showSkills: true, canPlugins: true, showRecipes: true });
+  const full = marketCategories({ showBots: true, showSkills: true, canPlugins: true, showRecipes: true, showPersonalities: true });
   assert.deepEqual(
     full.primary.map((item) => [item.id, item.label, item.route]),
     [
       ["agents", "Bots", "/market/agents"],
+      ["personalities", "Personalities", "/market/personalities"],
       ["apps", "Apps", "/market/apps"],
       ["skills", "Skills", "/market/skills"],
     ],

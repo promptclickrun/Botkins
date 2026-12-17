@@ -1,4 +1,6 @@
 import type { WalletProfile } from "./shared/walletProfile";
+import type { MarketPersonality, PersonalityAction, PersonalityLibrary } from "./shared/personalities";
+export type { MarketPersonality, Personality, PersonalityAction, PersonalityLibrary } from "./shared/personalities";
 import type { ProactiveAction, ProactiveAlert } from "./shared/proactiveCard";
 export type { ProactiveAlert } from "./shared/proactiveCard";
 import type { ChatGoal, ChatGoalChange } from "./shared/chatGoal";
@@ -1997,7 +1999,7 @@ export type ChatSchedule = {
   deleteAfterRun?: boolean;
   /** Timestamp when a completed self-destructing one-time routine is scheduled to be removed. */
   deleteAfterRunAt?: number;
-  /** Opt-in: run with a lighter system context (skips AGENTS.md, USER.md, IDENTITY.md and MEMORY.md) ("routine-light-context-v1"). */
+  /** Skip profile files and memory ("routine-light-context-v1"). */
   lightContext?: boolean;
 };
 export type Cadence =
@@ -2042,7 +2044,7 @@ export type RoutineInput = {
   allowReadyTasks?: boolean;
   /** On a one-time routine: delete the routine automatically after its scheduled run completes ("routine-self-destruct-v1"). */
   deleteAfterRun?: boolean;
-  /** Opt-in: run with a lighter system context (skips AGENTS.md, USER.md, IDENTITY.md and MEMORY.md) ("routine-light-context-v1"). */
+  /** Skip profile files and memory ("routine-light-context-v1"). */
   lightContext?: boolean;
 };
 export type UsageTotals = {
@@ -2920,6 +2922,10 @@ declare global {
       botProfile(botId: string): Promise<BotProfileFiles>;
       /** Saves one profile file over the text it had when it was read; refused with a plain sentence when it changed since. */
       setBotProfile(botId: string, file: BotProfileFileName, previous: string, text: string): Promise<{ file: BotProfileFileName; text: string }>;
+      personalities(botId: string | null): Promise<PersonalityLibrary>;
+      setPersonality(botId: string | null, action: PersonalityAction): Promise<PersonalityLibrary>;
+      "market.personalityList"(botId: string | null): Promise<{ items: MarketPersonality[]; errors: string[] }>;
+      "market.personalityPreview"(botId: string | null, id: string): Promise<MarketPersonality & { text: string; token: string; current: string }>;
       /** A bot's compiled voice context digest (desktop/voice-context.mjs). Owner-only; from another computer, needs "bot-voice-context-v1". */
       botVoiceContext(botId: string): Promise<BotVoiceContext>;
       /** Rebuilds a bot's compiled voice context digest now. Owner-only; needs "bot-voice-context-v1". */
@@ -4623,9 +4629,9 @@ export type ProactiveBot = Partial<ProactiveBotSettings> & {
 export type ProactivePart = { chatMode?: "main" | "new"; enabled: boolean; bots: Record<string, ProactiveBot | undefined> };
 /** What the Proactive agent did at each wake (desktop/proactive.mjs), newest first. */
 /** The files of a bot's profile, in the order the computer lists them (desktop/bot-profile-files.mjs). */
-export type BotProfileFileName = "AGENTS.md" | "USER.md" | "IDENTITY.md" | "TOOLS.md" | "PROACTIVE_PREFERENCES.md";
+export type BotProfileFileName = "AGENTS.md" | "USER.md" | "IDENTITY.md" | "PERSONALITY.md" | "TOOLS.md" | "PROACTIVE_PREFERENCES.md";
 /** A bot's profile files as `botProfile` answers them: each with what it is for, its text, and a sentence when it can't be read. */
-export type BotProfileFiles = { maxBytes: number; files: { file: BotProfileFileName; purpose: string; text: string; error?: string }[] };
+export type BotProfileFiles = { maxBytes?: number; files: { file: BotProfileFileName; purpose: string; text: string; error?: string }[] };
 /** A bot's compiled voice context digest (desktop/voice-context.mjs). */
 export type BotVoiceContext = {
   body: string;

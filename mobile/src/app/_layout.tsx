@@ -339,6 +339,8 @@ export default function RootLayout() {
               <Stack.Screen name="settings/index" />
               <Stack.Screen name="settings/connections" />
               <Stack.Screen name="settings/people" />
+              <Stack.Screen name="settings/personalities" />
+              <Stack.Screen name="market/personalities" />
               <Stack.Screen name="settings/devices" />
               <Stack.Screen name="settings/safety" />
               <Stack.Screen name="settings/runtime" />

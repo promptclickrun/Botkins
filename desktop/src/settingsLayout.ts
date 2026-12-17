@@ -36,6 +36,7 @@ export type SectionId =
   | "node"
   | "phone"
   | "voice"
+  | "personalities"
   | "usage"
   | "storage"
   | "account"
@@ -58,7 +59,7 @@ export type SectionGroup = { title?: string; ids: SectionId[] };
 export const GROUPS: SectionGroup[] = [
   { ids: ["overview"] },
   { title: "Intelligence", ids: ["general", "account", "router", "usage"] },
-  { title: "Personal", ids: ["appearance", "chats", "voice", "notifications"] },
+  { title: "Personal", ids: ["appearance", "chats", "personalities", "voice", "notifications"] },
   { title: "Workspace", ids: ["roster", "tools", "permissions", "this", "advanced"] },
 ];
 
@@ -113,6 +114,7 @@ export const SECTION_TEXT: Record<SectionId, { label: string; about: string; wor
   node: { label: "Node host", about: "Run remote tasks on this computer.", words: "node host server headless kill switch pause shared folders grants audit" },
   phone: { label: "Phone", about: "Paired phones and devices.", words: "pair devices mobile qr" },
   voice: { label: "Voice", about: "Engine picker, dictation, reading aloud, and live calls.", words: "speech live voice microphone tts transcription engine picker vibe shortlist hold to dictate accessibility read replies aloud speed playback audio system on device local models sample" },
+  personalities: { label: "Personalities", about: "Choose how each bot sounds and writes.", words: "personality tone style voice bot profile library" },
   usage: { label: "Usage", about: "Token and spend breakdown.", words: "tokens cost spend runs" },
   decision: { label: "Decision model", about: "How Botkins routes requests.", words: "automatic classifier routing project coordinator sensitivity" },
   pool: { label: "Model pool", about: "Models available to Botkins Router.", words: "routing roles tier fast frontier reviewer" },

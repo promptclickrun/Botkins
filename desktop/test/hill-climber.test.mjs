@@ -324,6 +324,7 @@ test("the retro's unattended tools change only the bot's own memory and profile,
     assert.throws(() => call("hill_log", { target: "skill:email-triage", change: "x", why: "y" }), /skill_write/);
     assert.throws(() => call("hill_log", { target: "wiki/people.md", change: "x", why: "y" }), /hill_propose/);
     assert.throws(() => call("profile_write", { file: "IDENTITY.md", previous: "", text: "x" }));
+    assert.throws(() => call("profile_write", { file: "PERSONALITY.md", previous: "", text: "x" }));
     assert.throws(() => call("profile_write", { file: "AGENTS.md", previous: "", text: Array.from({ length: 61 }, (_, i) => "- rule " + i).join("\n") }), /budget/);
     call("profile_write", { file: "AGENTS.md", previous: "", text: "- Give times in Central\n" });
     call("hill_log", { target: "AGENTS.md", change: "- Give times in Central", why: "the person said so twice", undo: "remove the line" });
@@ -1337,7 +1338,7 @@ test("quick-capture and full-retro prompts define file roles, leave profile read
   assert.match(quickInstructions, /memory holds durable non-profile facts and standing decisions/);
   assert.match(quickInstructions, /USER\.md holds who the person is/);
   assert.match(quickInstructions, /AGENTS\.md holds this bot's operating instructions and working habits/);
-  assert.match(quickInstructions, /IDENTITY\.md holds this bot's persona, role and voice/);
+  assert.match(quickInstructions, /IDENTITY\.md holds this bot's name and role; PERSONALITY\.md holds its voice, tone and style/);
   assert.match(quickInstructions, /never spill a lesson into a different file when the right target is being watched/);
   const fullInstructions = configs[1].systemMessage?.content ?? "";
   assert.match(fullInstructions, /Duplicates across files: the same rule or fact stored in more than one of `memory` and the profile files/);
