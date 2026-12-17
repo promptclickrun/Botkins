@@ -2,7 +2,8 @@
 // commit, packs, and version 3 templates, against a catalog folder on this computer and a fake GitHub.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import fs, { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 import { Workspace } from "./starter.mjs";
 import { fakeClient, tempDir } from "./fake-copilot.mjs";
@@ -115,9 +116,61 @@ test("a personality review belongs to one bot and installs only the exact review
   await assert.rejects(v2.personalityPreview("pip", items[0].id), /hidden text/);
 });
 
+test("failed personality writes preserve the assignment, allow a reviewed retry and keep only the outgoing backup", async t => {
+  const { ws, v2 } = await setup(t);
+  const change = action => setPersonality(ws, v2, "pip", action);
+  const { items: [first] } = change({ op: "save", name: "Quiet", text: "Speak softly." });
+  const before = change({ op: "assign", id: first.id, revision: first.revision, previous: "" });
+  const install = current => ({ op: "install", previous: current, token: v2.remember({
+    kind: "personality", botId: "pip", source: { id: "brief@local", name: "Brief", version: "1.0.0" }, text: "Be brief.", current,
+  }) });
+  const profile = join(fs.realpathSync(ws.dir), "files", "pip", "PERSONALITY.md");
+  const library = join(ws.dir, "personalities.json");
+  const rename = fs.renameSync;
+  let failAt = profile;
+  let concurrentEdit;
+  const mock = t.mock.method(fs, "renameSync", (from, to) => {
+    if (to === failAt) {
+      if (concurrentEdit) writeFileSync(profile, concurrentEdit);
+      throw new Error("Simulated disk failure");
+    }
+    return rename(from, to);
+  });
+  syncBuiltinESMExports();
+  t.after(() => { mock.mock.restore(); syncBuiltinESMExports(); });
+  const action = install(first.text);
+  for (const failed of [{ op: "clear", previous: first.text }, action]) {
+    assert.throws(() => change(failed), /disk failure/);
+    assert.deepEqual(personalities(ws, "pip"), before);
+  }
+  failAt = library;
+  assert.throws(() => change(action), /disk failure/);
+  assert.deepEqual(personalities(ws, "pip"), before);
+  failAt = null;
+  const retried = change(action);
+  assert.equal(retried.current, "Be brief.");
+  assert.equal(retried.items.length, 2);
+  assert.throws(() => change(action), /review/i);
+
+  writeProfile(ws, "pip", { file: "PERSONALITY.md", text: "A custom voice" });
+  const swap = { op: "assign", id: first.id, revision: first.revision, previous: "A custom voice" };
+  failAt = profile;
+  assert.throws(() => change(swap), /disk failure/);
+  assert.equal(personalities(ws, "pip").current, swap.previous);
+  assert.equal(personalities(ws, "pip").items.at(-1).text, swap.previous);
+  failAt = null;
+  assert.equal(change(swap).items.length, 3, "a retry does not duplicate the backup");
+
+  failAt = library;
+  concurrentEdit = "An edit from another window";
+  assert.throws(() => change({ op: "clear", previous: first.text }), /check PERSONALITY\.md/i);
+  assert.equal(personalities(ws, "pip").current, concurrentEdit, "rollback never overwrites a newer edit");
+});
+
 test("a saved personality is a copy: editing or removing it cannot change a bot or lose a custom voice", async t => {
   const { ws, v2 } = await setup(t);
   const change = (action, bot = "pip") => setPersonality(ws, v2, bot, action);
+  assert.throws(() => change({ op: "save", name: "Two\u2028lines", text: "Quiet." }), /one line/);
   const own = "Custom text.\n".repeat(7000) + "Final line";
   writeProfile(ws, "pip", { file: "PERSONALITY.md", text: own });
   const { items: [original] } = change({ op: "save", name: "Dry", text: "A little wit." }, null);
