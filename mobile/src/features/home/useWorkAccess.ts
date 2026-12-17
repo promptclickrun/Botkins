@@ -7,6 +7,7 @@ import { can } from "@/state/team";
 import { hostOfId } from "@/state/unified";
 import { availability } from "../../../../desktop/src/shared/inboxDecisions";
 import { type AccessFor, workAccess } from "./briefActivity";
+import { canUseChat } from "./homeBot";
 import { useInboxDay } from "@/state/useInboxDay";
 import type { Prefs } from "@/state/prefs";
 
@@ -54,6 +55,16 @@ export function useWorkViewers() {
 
 export function useWorkAccess(): AccessFor {
   return useWorkViewers().access;
+}
+
+export function useCanStartThread(localCreate: boolean) {
+  const unified = useApp(state => state.unified);
+  const access = useWorkAccess();
+  const bots = useApp(state => state.unified ? state.parts.bots : undefined);
+  return unified ? !!bots?.some(bot => {
+    const viewer = access(bot.id);
+    return !bot.hidden && viewer?.live && canUseChat(viewer);
+  }) : localCreate;
 }
 
 /** A zero badge isn't an all-clear while one of the included computers is missing. */

@@ -811,6 +811,21 @@ async function newChatPicker(t, inbox, bots, projects = [], pool = [], { default
   return { tree, pick, update, checked, start, projectChoice, select, calls };
 }
 
+test("the ordinary New thread picker hides read-only computers and sends to the permitted computer", async t => {
+  const pool = [
+    { pairing: { serverId: "a", member: true }, synced: true, link: "online", parts: {
+      meta: { serverId: "a", you: { kind: "member", memberId: "me" } },
+      team: { me: { memberId: "me", role: { perms: { agents: ["view", "chat"], chats: ["view"] } } } },
+    } },
+    { pairing: { serverId: "b" }, synced: true, link: "online", parts: { meta: { serverId: "b" } } },
+  ];
+  const bots = [{ id: "one", hostId: "a", name: "Restricted" }, { id: scopeId("b", "one"), hostId: "b", name: "Allowed" }];
+  const { tree, pick, calls } = await newChatPicker(t, undefined, bots, [], pool);
+  assert.equal(tree.findAllByProps({ accessibilityLabel: "Restricted" }).length, 0);
+  await pick("Allowed");
+  assert.deepEqual(calls, [["one", scopeId("b", "one")]]);
+});
+
 test("New group chat opens in group mode and only submits bots on the same permitted computer", async t => {
   const pool = ["a", "b"].map(serverId => ({ pairing: { serverId }, synced: true, link: "online", parts: { meta: { capabilities: [] } } }));
   const bots = ["a", "b"].flatMap(hostId => ["1", "2"].map(n => ({ id: hostId === "a" ? n : scopeId(hostId, n), hostId, name: hostId + n })));

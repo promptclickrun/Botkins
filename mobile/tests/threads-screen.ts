@@ -272,6 +272,7 @@ export function threadsScreen({ chats, bots = [{ id: "b1", name: "Glory", role: 
     return el("ChatChips", { picked }, chips.map((chip) => el("Chip", { key: chip.value, label: chip.label, count: chip.count, selected: picked === chip.value, onPress: () => onPick(chip.value) })), trailing as never);
   };
   const listMod = phoneModule("../src/features/chat/ChatList", {
+    "@/features/home/useWorkAccess": { useCanStartThread: (local: boolean) => local },
     "@react-native-menu/menu": menu,
     "expo-router": { router: { push() {} }, useIsFocused: () => true },
     "lucide-react-native": iconProxy,

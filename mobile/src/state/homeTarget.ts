@@ -12,7 +12,9 @@ export function startBotId(state: AppState, target: StartBot | null) {
     if (!host || (host.memberId ?? (host.member ? null : "owner")) !== target.person) return null;
   } else {
     const you = state.parts.meta?.you;
-    if (primary !== target.host || (you?.kind === "member" ? you.memberId : "owner") !== target.person) return null;
+    const member = state.pairing?.member || (state.parts.team && "me" in state.parts.team);
+    const person = you?.kind === "member" ? you.memberId : member ? null : "owner";
+    if (primary !== target.host || person !== target.person) return null;
   }
   return idForHost(target.host, target.bot, primary);
 }

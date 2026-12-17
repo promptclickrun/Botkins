@@ -59,7 +59,8 @@ export default function NewChat() {
   const canChat = useCan("chats", "create");
   const canCreate = useCan("agents", "create");
   const [kind, setKind] = useState<Kind>(inbox === "group" ? "group" : "one");
-  const choices = useMemo(() => inbox && inboxChatChoices(allBots, access), [allBots, access, inbox]);
+  const unified = useApp(state => state.unified);
+  const choices = useMemo(() => (inbox || unified) && inboxChatChoices(allBots, access), [allBots, access, inbox, unified]);
   const bots = useMemo(() => {
     const shown = choices ? choices[kind] : allBots.filter((bot) => !bot.hidden || bot.id === botId);
     return [...shown].sort((a, b) => Number(b.id === botId) - Number(a.id === botId) || Number(!!b.pinned) - Number(!!a.pinned));

@@ -1,4 +1,4 @@
-import { useWaitingCount } from "@/features/home/useWorkAccess";
+import { useWaitingCount, useWorkAccess } from "@/features/home/useWorkAccess";
 import { InboxTabPress } from "@/features/home/inboxTab";
 import { type Href, Tabs, router, useSegments } from "expo-router";
 import { NativeTabs } from "expo-router/native-tabs";
@@ -117,7 +117,9 @@ export default function TabsLayout() {
   const last = usePrefs(prefs => prefs.homeBot);
   const homeBot = useApp(state => fixed ? startBotId(state, fixed) : last);
   const bots = usePart("bots");
-  const bot = useMemo(() => pickHomeBot(homeBots(bots ?? []), homeBot), [bots, homeBot]);
+  const unified = useApp(state => state.unified);
+  const access = useWorkAccess();
+  const bot = useMemo(() => pickHomeBot(homeBots(bots ?? [], unified ? access : undefined), homeBot), [bots, homeBot, unified, access]);
   const label = botTabLabel(bot?.name);
   const on = (id: TabId) => id !== "index" && id !== "all" && bar.includes(id);
   // A tab taken off the bar while it was the one on show (in Settings › Tabs, over it) can't stay

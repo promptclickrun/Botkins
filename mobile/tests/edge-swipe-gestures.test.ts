@@ -551,7 +551,7 @@ test("Drawer closes via swipe toward its leading edge, cancels midway, and mirro
         computerLine: () => ({ title: "Mac", subtitle: "Online", online: true }),
         drawerThreads: () => ({ pinned: [], recent: [] }),
       },
-      "./useWorkAccess": { useWaitingCount: () => 0 },
+      "./useWorkAccess": { useWaitingCount: () => 0, useWorkAccess: () => () => undefined },
       "./homeBot": { homeBots: () => [], pickHomeBot: () => undefined },
     }) as { default: React.ComponentType };
 

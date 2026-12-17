@@ -1,16 +1,20 @@
-// The first tab's bot: the one the person was last with there, or their primary bot (the first in
-// the computer's order). No React Native imports, so tests/home-bot.test.ts runs it.
+// The first tab shows the chosen bot, last used bot or first available bot.
 import type { Bot, ChatSummary } from "@/link/types";
+import type { AccessFor } from "./briefActivity";
 import { chatForTap } from "@/features/chat/habits";
 
 type Listed = Pick<Bot, "id" | "hidden" | "pinned">;
+
+export function canUseChat(viewer: ReturnType<AccessFor>) {
+  return !!viewer && viewer.view && viewer.chat && viewer.createChat && viewer.viewChats;
+}
 
 /**
  * The bots the first tab offers, in order: the primary bot, the pinned ones, then the rest as the
  * computer keeps them. Hidden bots are left out, so a hidden primary hands over to the next bot.
  */
-export function homeBots<B extends Listed>(bots: readonly B[]): B[] {
-  const [primary, ...others] = bots.filter((bot) => !bot.hidden);
+export function homeBots<B extends Listed>(bots: readonly B[], access?: AccessFor): B[] {
+  const [primary, ...others] = bots.filter(bot => !bot.hidden && (!access || canUseChat(access(bot.id))));
   if (!primary) return [];
   return [primary, ...others.filter((bot) => bot.pinned), ...others.filter((bot) => !bot.pinned)];
 }
@@ -57,19 +61,21 @@ export const HOME_BOT_WAIT_MS = 2500;
 /**
  * Whether the first tab should wait for the saved bot instead of falling back to the first one. Only
  * in unified view, where a fast computer can sync before the one that holds the saved bot: without
- * the wait the tab opens the wrong bot's chat and then jumps. It waits while an included computer is
- * still connecting, for HOME_BOT_WAIT_MS at most.
+ * the wait the tab opens the wrong bot's chat and then jumps. Wait only for the selected computer
+ * when known, for HOME_BOT_WAIT_MS at most.
  */
-export function waitingForHomeBot({ saved, shown, unified, unifiedHosts, elapsedMs }: {
+export function waitingForHomeBot({ saved, shown, unified, unifiedHosts, elapsedMs, targetHost }: {
   saved: string | null | undefined;
   shown: readonly { id: string }[];
   unified: boolean;
-  unifiedHosts: readonly { included: boolean; state: string }[];
+  unifiedHosts: readonly { id?: string; included: boolean; state: string }[];
+  targetHost?: string;
   elapsedMs: number;
 }): boolean {
-  if (!saved || !unified || elapsedMs >= HOME_BOT_WAIT_MS) return false;
+  // A fixed bot's route cannot be resolved until the member identity arrives.
+  if ((!saved && !targetHost) || !unified || elapsedMs >= HOME_BOT_WAIT_MS) return false;
   if (shown.some((bot) => bot.id === saved)) return false;
-  return unifiedHosts.some((host) => host.included && host.state === "connecting");
+  return unifiedHosts.some(host => host.included && host.state === "connecting" && (!targetHost || host.id === targetHost));
 }
 
 /**

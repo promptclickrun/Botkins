@@ -280,6 +280,8 @@ iPhone Duo (iOS 27.1) has two displays and a hinge. Built 2026-11-21 from the ow
 
 ## Navigation
 
+In unified view, resolve the startup bot against its computer and viewer. A member pairing without a confirmed identity is never the owner. The launch wait for a fixed bot covers only its included computer, up to `HOME_BOT_WAIT_MS`. The Chat carousel, Search and tab label use the bot computer's chat permissions. New thread and the Threads picker also require a live connection to that computer. The computer selected in Settings does not decide access for other computers.
+
 **Phone menu.** On phones with a bottom bar, `PhoneDock` expands More from the bar while New thread stays in place. Search and quick destinations follow the current grants, saved order and hidden choices. Inbox appears in More when it is not the start tab. More > All destinations > Edit destinations opens the existing `all` route for pinning, hiding and reordering. Its saved ID and position are unchanged. Tablets and the Duo rail retain All. Check reselecting Inbox, returning from a page, dismissing the keyboard, Android Back, enlarged text and Reduce Motion. The chat composer clears the dock once. A standalone Main page has no dock.
 
 **Inbox tab.** Each press of Inbox on either bottom bar resets the existing page to the top, including after rearranging tabs. Returning from a detail or closing a sheet keeps your place. The press belongs to the tab navigator so it also reaches an Inbox that was suspended while hidden. Check that the weather header resumes when it becomes visible again.
