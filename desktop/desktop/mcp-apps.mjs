@@ -46,6 +46,7 @@ import {
 import {
   canUseRecipientGrantsForCard,
   evaluateRecipientSendApproval,
+  modeAllowsRecipientSend,
   extractEmailSendTargets,
   isComposioEmailSendTool,
   normalizeRecipientAccount,
@@ -1911,8 +1912,15 @@ export class McpApps {
     this.checkToolArgumentsPolicy({ bot, chat, run, task, server, live, tool, args, isComposio, trustedComposio });
     if (prepare && (isComposio || trustedComposio || tool.annotations?.readOnlyHint === true || !chat || !task))
       throw new Error("This tool changed. Request it separately.");
-    const validate = () => {
+    let reliesOnMode = false;
+    const checkSend = () => {
       alive();
+      if (reliesOnMode && !modeAllowsRecipientSend(this.ws, chat, run, task)) {
+        throw new Error("Approve all no longer applies to this send. Ask again.");
+      }
+    };
+    const validate = () => {
+      checkSend();
       this.checkToolArgumentsPolicy({ bot, chat, run, task, server, live, tool, args, isComposio, trustedComposio });
       if (!commit() || upstream.closed || this.upstreams.get(server.id) !== upstream || upstream.list !== live || this.relisting.get(slot))
         throw new Error(server.name + " changed while you were asked, so " + tool.name + " wasn't run. Try it again.");
@@ -1923,7 +1931,7 @@ export class McpApps {
         validate();
       }
       checkComposioBackground();
-      let result = await this.call(server, tool, args, { turn: run?.id ?? null, alive, commit });
+      let result = await this.call(server, tool, args, { turn: run?.id ?? null, alive: checkSend, commit });
       if (background && isComposio && String(tool.name || "").toUpperCase() === "COMPOSIO_SEARCH_TOOLS" && !result?.isError) {
         result = filterComposioSearchResult(this.ws.state?.settings, result);
       }
@@ -1962,6 +1970,7 @@ export class McpApps {
           allowAngleBracket: true,
         });
         if (!decision.allow) throw new Error("The person didn't allow " + label + ".");
+        reliesOnMode = decision.byMode === true;
         handledByRecipientGrant = true;
       } else if (trustedComposio && this.ws.recipientGrants && rawMcpOperationName(tool.name).toUpperCase() === "COMPOSIO_MULTI_EXECUTE_TOOL" && chat && task) {
         const batchItems = Array.isArray(args?.tools) ? args.tools : [];
@@ -1987,6 +1996,7 @@ export class McpApps {
               allowAngleBracket: true,
             });
             if (!decision.allow) throw new Error("The person didn't allow " + server.name + " / " + slug + ".");
+            reliesOnMode ||= decision.byMode === true;
           }
           // Skip redundant outer prompt only when every inner item was an approved email send or verified read-only.
           const innerLookup = (slug) => live.find((it) => it?.name === slug || String(it?.name || "").toUpperCase() === String(slug || "").toUpperCase()) ?? null;
@@ -2263,8 +2273,13 @@ export class McpApps {
       );
     };
 
-    const standingGrantUsed = emailSends.length > 0 && standingGrantCoversSends();
-    const mustAskForEmail = emailSends.length > 0 && !standingGrantUsed;
+    // A member cannot send from the owner's account, including when the owner chose Approve all.
+    if (emailSends.length && callerKey !== "owner") {
+      throw new Error("Only the computer's owner can allow sending email from " + card.server + " in this view.");
+    }
+    const byMode = emailSends.length > 0 && modeAllowsRecipientSend(this.ws, chat, run, null);
+    const standingGrantUsed = !byMode && standingGrantCoversSends();
+    const mustAskForEmail = emailSends.length > 0 && !byMode && !standingGrantUsed;
 
     const mode = this.ws.effectiveApproval ? this.ws.effectiveApproval(chat) : (chat.approval ?? this.ws.state.settings?.approval);
     const needsOrdinaryApproval = tool.annotations?.readOnlyHint !== true && mode !== "all";
@@ -2287,11 +2302,6 @@ export class McpApps {
     }
 
     const requiresExplicitApproval = mustAskForEmail || (needsOrdinaryApproval && !standingCoversEntireCall);
-    // An outbound send from the owner's connected account needs the owner's own yes. A member may use a card's
-    // reads, but a send that needs confirmation is refused for them with no ticket and nothing sent.
-    if (emailSends.length > 0 && requiresExplicitApproval && callerKey !== "owner") {
-      throw new Error("Only the computer's owner can allow sending email from " + card.server + " in this view.");
-    }
     if (emailSends.length > 0 && requiresExplicitApproval) {
       const now = this.now();
       for (const [k, ticket] of this.pendingCardApprovals) {
@@ -2364,10 +2374,12 @@ export class McpApps {
       return { needsApproval: { tool: tool.name, title: clip(str(tool.title) || tool.name, 80), server: card.server } };
     }
 
-    // A send that rests on a standing grant (not on the person's explicit yes) stops if the grant was revoked,
-    // the chat was shared or the caller changed while waiting.
+    // Recheck the authority used for a silent send after connection waits and on retries.
     const standingOnly = standingGrantUsed && !requiresExplicitApproval;
-    const recheckStanding = () => {
+    const recheckSend = () => {
+      if (byMode && !modeAllowsRecipientSend(this.ws, chat, run, null)) {
+        throw new Error("Approve all no longer applies to this send. Ask again.");
+      }
       if (standingOnly && !standingGrantCoversSends()) {
         throw new Error("The standing approval for these recipients no longer applies here, so nothing was sent. Ask again.");
       }
@@ -2376,9 +2388,9 @@ export class McpApps {
     // Right before the call: re-verify origin, scopes, batch policy, server state, held connection and recipients.
     await this.origin(chat, card);
     enforceCardPolicy();
-    recheckStanding();
+    recheckSend();
     if (!commit() || this.upstreams.get(server.id) !== upstream || upstream.closed) throw new Error("This chat's bot can't use " + card.server + " / " + name + " any more.");
-    if (standingOnly && this.ws.recipientGrants?.recordAudit) {
+    if ((byMode || standingOnly) && this.ws.recipientGrants?.recordAudit) {
       for (const send of emailSends) {
         for (const recipient of send.recipients) {
           this.ws.recipientGrants.recordAudit({
@@ -2387,8 +2399,8 @@ export class McpApps {
             channel: "email",
             connector: send.connector,
             recipient,
-            account: send.account,
-            outcome: "standing_allow",
+            ...(standingOnly && { account: send.account }),
+            outcome: byMode ? "allowed_by_mode" : "standing_allow",
           });
         }
       }
@@ -2399,7 +2411,7 @@ export class McpApps {
       if ((this.ws.integrations?.servers ?? []).find((item) => item.id === server.id)?.enabled !== true || currentBot?.mcpOff?.includes(server.id) || !this.ws.accessForTurn?.(chat)?.mcp)
         throw new Error("This chat's bot can't use " + card.server + " / " + name + " any more.");
       enforceCardPolicy();
-      recheckStanding();
+      recheckSend();
     };
     const result = await this.call(server, tool, args, { turn: run?.id ?? null, alive, commit });
     return { result: { content: Array.isArray(result?.content) ? result.content : [], ...(result?.structuredContent && { structuredContent: result.structuredContent }), ...(result?._meta && { _meta: result._meta }), ...(result?.isError && { isError: true }) } };

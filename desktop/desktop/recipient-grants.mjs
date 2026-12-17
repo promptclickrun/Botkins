@@ -3,7 +3,8 @@
 // Stored in `<dataDir>/recipient-grants.json` beside `credential-grants.json` (atomic 0600 writes,
 // bounded grant/audit caps, fail-closed on corrupt JSON). Strictly owner-device-only.
 //
-// Grants are keyed strictly by `(botId, connector, canonicalRecipient, account)`:
+// Approve all is a separate decision, not a grant. Below it, grants are keyed strictly by
+// `(botId, connector, canonicalRecipient, account)`:
 //   - Email: lowercase bare address (`alice@example.com`), never wildcards/domains/display names.
 //   - iMessage: lowercase email Apple ID or strict E.164 phone number (`+15551234567`).
 //   - Multi-recipient emails auto-approve ONLY when every address across `to`, `cc`, and `bcc`
@@ -630,7 +631,7 @@ export class RecipientGrants {
     this.onChange();
   }
 
-  /** Record a non-standing audit event (`allowed_once`, `denied`, `blocked`). Never stores message content. */
+  /** Record a non-standing audit event (`allowed_by_mode`, `allowed_once`, `denied`, `blocked`). Never stores message content. */
   recordAudit({ botId, botName, channel, connector, recipient, account = "", outcome, grantId = "", reason = "" }) {
     this.#appendAudit({ botId, botName, channel, connector, recipient, account, outcome, grantId, reason });
     if (!this.#corrupt) this.#persist();
@@ -687,10 +688,17 @@ export class RecipientGrants {
   }
 }
 
+// Never infer this from the raw setting: channel caps and inheritance live in effectiveApproval.
+// Member turns cannot borrow the owner's approval. The agent applies custom ask instructions.
+export function modeAllowsRecipientSend(ws, chat, run, task) {
+  return ws.effectiveApproval?.(chat) === "all" && !agentOriginOf(run) && !agentOriginOf(task) &&
+    !ws.accessForTurn?.(chat, task)?.member;
+}
+
 /**
- * Evaluate standing per-recipient approval or prompt the owner for one outbound email/iMessage send.
+ * Evaluate the effective mode, then standing approval, then ask for one outbound email/iMessage send.
  * Must only be invoked AFTER turn-kind, connector enablement, and routine/Space scope checks pass.
- * Returns `{ allow: boolean, standing?: boolean, interactive?: boolean, granted?: boolean }`.
+ * Returns `{ allow: boolean, byMode?: boolean, standing?: boolean, interactive?: boolean, granted?: boolean }`.
  */
 export async function evaluateRecipientSendApproval({
   ws,
@@ -712,7 +720,6 @@ export async function evaluateRecipientSendApproval({
   const grants = ws.recipientGrants ?? null;
   const botId = typeof bot === "string" ? bot : bot?.id ?? "";
   const botName = (typeof bot === "object" && bot?.name) || botId;
-  const privateOwner = canUseRecipientGrants(ws, chat, run, task);
   const targets =
     channel === "email"
       ? extractEmailSendTargets(args, { allowAngleBracket })
@@ -722,7 +729,16 @@ export async function evaluateRecipientSendApproval({
       ? normalizeRecipientAccount(accountOverride)
       : targets.account;
 
-  // Auto-approve ONLY in an interactive, private owner chat when EVERY target is valid & granted.
+  if (modeAllowsRecipientSend(ws, chat, run, task)) {
+    const recipients = targets.recipients.length ? targets.recipients : [targets.isGroupOrUnresolved ? "(unresolved)" : "(unknown)"];
+    for (const recipient of recipients) {
+      grants?.recordAudit({ botId, botName, channel, connector, recipient, outcome: "allowed_by_mode" });
+    }
+    return { allow: true, byMode: true };
+  }
+
+  // A standing grant applies only in an interactive, private owner chat with every target covered.
+  const privateOwner = canUseRecipientGrants(ws, chat, run, task);
   if (grants && privateOwner && targets.valid && targets.recipients.length > 0) {
     const matched = grants.checkAll({
       botId,
