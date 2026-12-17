@@ -1,4 +1,4 @@
-import { availability, decisionAccess, decisionItems, isOptionalCard, type InboxAction } from "./shared/inboxDecisions.ts";
+import { availability, decisionAccess, decisionItems, decisionRef, isOptionalCard, type InboxAction } from "./shared/inboxDecisions.ts";
 import { inboxDay, inboxTaskResult } from "./shared/inboxUpdates.ts";
 import { memberTeam, teamCan } from "./teamAccess.ts";
 import { isUnreadChat } from "./unread.ts";
@@ -70,12 +70,12 @@ export function inboxDecisions(state: State, now = Date.now(), rights = access(s
   return rows;
 }
 
-export function inboxNeeds(state: State, now = Date.now()) {
-  return [...inboxDecisions(state, now).values()].filter(row => row.group === "needs");
+export function inboxNeeds(state: State, now = Date.now(), dismissed?: ReadonlySet<string>) {
+  return [...inboxDecisions(state, now).values()].filter(row => row.group === "needs" && (!dismissed?.size || !dismissed.has(decisionRef(row))));
 }
 
-export function inboxCount(state: State, now = Date.now()) {
-  return inboxNeeds(state, now).length;
+export function inboxCount(state: State, now = Date.now(), dismissed?: ReadonlySet<string>) {
+  return inboxNeeds(state, now, dismissed).length;
 }
 
 export function inboxRows(state: State, now = Date.now()): InboxRow[] {
@@ -127,6 +127,16 @@ export function inboxRows(state: State, now = Date.now()): InboxRow[] {
         (run.id === task.runId || (chat.id.startsWith("rh~") && run.id.endsWith("~" + task.runId)))) continue;
     const key = "run:" + run.id;
     items.set(key, { key, group: "working", time: run.finished ?? run.time, run, chat, task });
+  }
+  // Don't repeat the card's own reply as an update, even after dismissing the card.
+  // An older unresolved approval must not hide a different run in the same chat.
+  for (const { action, chat } of items.values()) {
+    if (!action || !chat) continue;
+    const entry = latest.get(chat.id);
+    if (!entry) continue;
+    const runId = action.at === undefined ? undefined : chat.messages?.[action.at - (chat.loaded?.from ?? 0)]?.runId;
+    const prompt = action.revision ?? action.time;
+    if (runId ? runId === entry.run.id : prompt >= entry.run.time && prompt <= entry.time) latest.delete(chat.id);
   }
   // Choose one turn before filtering or applying dismissals. An older turn must never take its place.
   for (const { chat, run, time } of latest.values()) {

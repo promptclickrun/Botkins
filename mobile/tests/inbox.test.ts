@@ -53,6 +53,13 @@ test("updates use final replies, real results and open alerts, without repeating
   assert.equal(inboxUpdates({ chats: [reply], tasks: [result] }, () => ({ ...viewer, personId: "member", viewChats: false }), "a", 30).length, 0);
 });
 
+test("a pending chat card suppresses its own unread preview, not a later reply", () => {
+  const action = { key: "vote", kind: "approval", at: 1, time: 10 };
+  const updates = count => inboxUpdates({ chats: [{ ...reply, count, inboxActions: [action] }] }, () => viewer, "a", 30);
+  assert.deepEqual(updates(2), []);
+  assert.deepEqual(updates(3).map(row => row.id), [reply.id]);
+});
+
 test("only a current, answerable request takes precedence over today's unread reply", () => {
   const now = new Date(2026, 11, 12, 12).getTime();
   const chat = { ...reply, last: { ...reply.last, time: now } };
@@ -92,6 +99,9 @@ test("a clear survives rehydration and a primary switch, but not a different vie
   const { readPrefs } = phoneModule("../src/state/prefs", { "@/state/keep": {} });
   assert.deepEqual(readPrefs({ inboxCleared: [held, 12, "invalid", held] }).inboxCleared, [held]);
   assert.deepEqual(readPrefs({}).inboxCleared, []);
+  const day = new Date().setHours(0, 0, 0, 0);
+  assert.deepEqual(readPrefs({ inboxDismissed: { day, refs: [held, "invalid", 3, held] } }).inboxDismissed, { day, refs: [held] });
+  assert.equal(readPrefs({ inboxDismissed: { day, refs: {} } }).inboxDismissed, undefined);
 });
 
 test("progress counts only completed steps of a current plan and never invents a total", () => {

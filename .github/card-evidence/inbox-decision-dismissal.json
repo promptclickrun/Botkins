@@ -1,0 +1,37 @@
+[
+  {
+    "source": "desktop/src/Inbox.tsx",
+    "route": "Desktop Inbox > Needs you > Respond or Select > Dismiss",
+    "test": "desktop/test/inbox-smoke.mjs",
+    "action": "Cancel a dismissal while drafting, dismiss one chat card, undo, dismiss a permission and a sibling approval, remount, then select all as a new question arrives. Switch profiles and restore.",
+    "outcome": "The draft survives cancellation. The list and badge agree, later arrivals remain, and changing profiles isolates the hidden set. No unread copy of the card remains, but a later reply appears. No response, workflow review, task review or chat navigation fires."
+  },
+  {
+    "source": "desktop/desktop/inbox-actions.mjs",
+    "route": "Desktop Inbox > Needs you > Chat approval",
+    "test": "desktop/test/inbox-smoke.mjs",
+    "action": "Replace a selected approval with a fresh prompt revision on the same card. Check the projected revision and draft-only edit separately in desktop/test/inbox-actions.test.mjs.",
+    "outcome": "The stale selection closes without hiding the replacement. Only a new prompt, not a draft change, supplies a new revision. No action is submitted."
+  },
+  {
+    "source": "desktop/src/shared/inboxDecisions.ts",
+    "route": "Desktop Inbox and phone Work > Needs you > Select",
+    "test": "mobile/tests/brief.test.ts",
+    "action": "Select two items, undo, select all, add a request before dismissal, switch to Work and restore. Move a hidden card to Optional, then send a new revision.",
+    "outcome": "Only the original rounds disappear. A later request and fresh revision stay visible. Work and Inbox share the badge and restoring does not navigate or reply."
+  },
+  {
+    "source": "mobile/src/features/chat/RequestPanel.tsx",
+    "route": "Phone Inbox > Approvals > embedded RequestPanel > Dismiss from Inbox",
+    "test": "mobile/tests/card-shells.test.ts",
+    "action": "In the mounted decision sheet, tap Dismiss from Inbox, confirm the native prompt, check the approvals count and undo.",
+    "outcome": "The pending permission leaves the list and returns with Undo. There are zero response calls, card patches or chat opens. The real question submission later in the test still creates one receipt."
+  },
+  {
+    "source": "mobile/src/features/home/InboxUpdates.tsx",
+    "route": "Phone Inbox and Work > Needs you > Select > Dismiss",
+    "test": "mobile/tests/brief.test.ts",
+    "action": "Toggle selection, cancel, select a permission and a form, dismiss and undo. Deliver a question during Select all. Remount in Work and restore still-open items.",
+    "outcome": "Secure titles stay masked. Badge and bot labels follow visible requests. The new question and separate revisions remain available with no host action."
+  }
+]

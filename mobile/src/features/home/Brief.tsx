@@ -122,7 +122,7 @@ const BriefContent = memo(function BriefContent({ allBots, chats, tasks, project
     <>
       {shown.length > 0 && (
         <InboxBots bots={shown} chats={chats} primary={primary} access={access} statusOf={(id) =>
-          needs.some((item) => item.bot?.id === id) ? "Needs you" : progress.some((item) => item.botId === id) ? "Working" : undefined
+          needs.some((item) => !item.dismissed && item.bot?.id === id) ? "Needs you" : progress.some((item) => item.botId === id) ? "Working" : undefined
         } />
       )}
       <NeedsYou key={primary} needs={needs} />

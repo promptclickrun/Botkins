@@ -34,6 +34,7 @@ import CommandPalette from "./CommandPalette";
 import Inbox from "./InboxPage";
 import { inboxNeeds } from "./inboxQueue";
 import { useInboxDay } from "./useInboxDay";
+import { useInboxDismissals } from "./useInboxDismissals";
 import { readStartScreen } from "./startScreen";
 import InboxSheet from "./InboxSheet";
 import { inboxBots, inboxMain, inboxSession, inboxThreadSession } from "./inboxView";
@@ -498,7 +499,8 @@ function App() {
   const [projectTarget, setProjectTarget] = useState<ProjectsTarget>({ n: 0 });
   const [visibleProjectChat, setVisibleProjectChat] = useState<string>();
   const queueDay = useInboxDay();
-  const needs = useMemo(() => state ? inboxNeeds(state, queueDay) : [], [state?.requests, state?.tasks, state?.workflowRuns, state?.team, state?.remote, state?.inboxMembers, state?.chats, queueDay]);
+  const { dismissed } = useInboxDismissals(state, queueDay);
+  const needs = useMemo(() => state ? inboxNeeds(state, queueDay, dismissed) : [], [state?.requests, state?.tasks, state?.workflowRuns, state?.team, state?.remote, state?.inboxMembers, state?.chats, queueDay, dismissed]);
   const waiting = needs.length;
   // Where Tasks opens: an optional task/epic id or project filter (src/Tasks.tsx).
   const [taskTarget, setTaskTarget] = useState<TasksTarget>({ n: 0 });

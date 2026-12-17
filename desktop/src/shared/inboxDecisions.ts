@@ -65,6 +65,25 @@ export type Decision<R, T, W, C> = { key: string; time: number } & (
   | { request: R } | { run: W; label: string } | { task: T; summary: string } | { chat: C; action: InboxAction; summary: string }
 );
 
+// Inbox presentation only. A request can acquire task context in the desktop list, and a
+// live card can move to Optional. Neither changes what was dismissed. Never include drafts.
+export function decisionRef(row: {
+  key: string; time: number; action?: InboxAction; task?: { status: string };
+  request?: { kind: string; group?: { items: readonly { id: string }[] } };
+}) {
+  const { request, action, task } = row;
+  return JSON.stringify([row.key, row.time, action?.revision ?? row.time,
+    request?.kind ?? action?.kind ?? task?.status, request?.group?.items.map(item => item.id)]);
+}
+
+// The viewer already identifies the computer. Its routing prefix is present only when
+// that same computer is secondary in Unified. Keep the original IDs on the live rows.
+function localId(who: Viewer, id: string) {
+  if (!who.hostId || !id.startsWith("rh~")) return id;
+  const prefix = `rh~${encodeURIComponent(who.hostId).replace(/~/g, "%7E")}~`;
+  return id.startsWith(prefix) ? id.slice(prefix.length) : id;
+}
+
 // A blocked bot can already have a reviewer or orchestrator handling its failure (Tasks.notifyCreator).
 // A direct human assignment takes precedence; otherwise only the person responsible for retry sees it.
 function humanBlock(task: Task, epic: Task | undefined, me: string) {
@@ -126,7 +145,7 @@ export function decisionItems<R extends Request, T extends Task, W extends Workf
   };
   // The primary's IDs are unprefixed. Include its actual computer and viewer even in single-host mode.
   const identity = (who: Viewer, kind: string, id: string, part?: string) =>
-    JSON.stringify([who.hostId ?? "local", who.personId, kind, id, part]);
+    JSON.stringify([who.hostId ?? "local", who.personId, kind, localId(who, id), kind === "task" && part ? localId(who, part) : part]);
   for (const request of parts.requests ?? []) {
     const who = viewer(request);
     if (!who || !canAnswer(request, who) || !currentRequest(request, day)) continue;

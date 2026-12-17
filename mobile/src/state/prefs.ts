@@ -62,6 +62,8 @@ export type Prefs = {
   inboxOrders: Record<string, string[]>;
   /** Local, viewer-scoped event fingerprints. Clearing an update never changes its source. */
   inboxCleared: string[];
+  /** Today's hidden decision rounds on this phone. No titles, answers or host requests. */
+  inboxDismissed?: { day: number; refs: string[] };
   /** The name under the bot on the first tab stays on show. Off, it shows while the person changes bots there and fades soon after (Settings › Appearance). */
   nameTag: boolean;
   /** The chosen start screen, stored under the original Main chat key. */
@@ -120,8 +122,13 @@ function botOrders(saved: unknown): Record<string, string[]> {
     [key, Array.isArray(list) ? [...new Set(list.filter((id): id is string => typeof id === "string" && id.length <= 350))] : []]));
 }
 
+function fingerprints(value: unknown) {
+  return Array.isArray(value) ? [...new Set(value.filter((key): key is string => typeof key === "string" && /^[0-9a-f]{32}$/.test(key)))] : [];
+}
+
 /** Saved choices, checked one by one; anything unknown falls back to its default. Reads the old `appearance` too. */
 export function readPrefs(saved: Record<string, unknown>): Prefs {
+  const dismissed = saved.inboxDismissed as Partial<NonNullable<Prefs["inboxDismissed"]>> | undefined;
   const mode = saved.mode ?? saved.appearance;
   // A saved size counts when the person picked it. Before that was recorded, the old default (16)
   // was saved for everyone, so only another size shows a choice was made.
@@ -158,7 +165,9 @@ export function readPrefs(saved: Record<string, unknown>): Prefs {
     allHidden: ids(saved.allHidden).slice(0, 60),
     carouselOrders: botOrders(saved.carouselOrders),
     inboxOrders: botOrders(saved.inboxOrders),
-    inboxCleared: Array.isArray(saved.inboxCleared) ? [...new Set(saved.inboxCleared.filter((key): key is string => typeof key === "string" && /^[0-9a-f]{32}$/.test(key)))] : [],
+    inboxCleared: fingerprints(saved.inboxCleared),
+    inboxDismissed: dismissed?.day === new Date().setHours(0, 0, 0, 0) && Array.isArray(dismissed.refs)
+      ? { day: dismissed.day, refs: fingerprints(dismissed.refs) } : undefined,
     homeBot: isId(saved.homeBot) ? saved.homeBot : null,
     nameTag: typeof saved.nameTag === "boolean" ? saved.nameTag : defaults.nameTag,
     mainChat: saved.mainChat === "list" || saved.mainChat === "carousel" ? saved.mainChat : defaults.mainChat,

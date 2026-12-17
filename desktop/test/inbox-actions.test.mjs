@@ -11,6 +11,15 @@ const msg = (...a2uiSurfaces) => ({ role: "assistant", time: 10, a2uiSurfaces })
 const project = (messages, runs = []) => withInboxActions([{ id: "c", messages, activeFork: "now" }], runs)[0].inboxActions ?? [];
 
 const vote = { id: "vote", component: "ApprovalCard", title: "Review", approveAction: event("approve") };
+test("an approval exposes a fresh bot prompt revision but not a data edit or its contents", () => {
+  const approval = { ...surface("publish", { ...vote, id: "root" }), createdAt: 10, promptAt: 20 };
+  const [before] = project([msg(approval)]);
+  assert.equal(before.revision, 20);
+  assert.equal(before.optional, undefined);
+  assert.doesNotMatch(JSON.stringify(before), /private content/);
+  assert.deepEqual(project([msg({ ...approval, updatedAt: 25 })]), [before]);
+  assert.deepEqual(project([msg({ ...approval, promptAt: 30 })]), [{ ...before, revision: 30 }]);
+});
 const step = { id: "decision", label: "Decide", child: vote.id };
 const deck = { id: "root", component: "CardDeck", completedPath: "/finished", steps: [step] };
 
