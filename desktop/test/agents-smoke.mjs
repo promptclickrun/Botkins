@@ -33,7 +33,7 @@ try {
   const dialog = page.getByRole("dialog");
   const item = (name) => page.getByRole("menuitem", { name, exact: true });
   const menuFor = (name) => main.getByRole("button", { name: "Options for " + name, exact: true }).click();
-  const nav = (name) => page.getByRole("navigation").getByRole("button", { name, exact: true }).click();
+  const nav = (name) => page.locator("aside[aria-label='Side menu']").getByRole("button", { name, exact: true }).click();
   async function shoot(name) {
     if (!shots) return;
     for (const theme of ["light", "dark"]) {
@@ -63,7 +63,12 @@ try {
   await dialog.getByRole("button", { name: "Open Bot Studio", exact: true }).click();
   const studio = page.getByRole("dialog", { name: "Bot Studio" });
   const preview = studio.locator(".look-preview .bot-avatar");
-  const headPlayback = () => preview.locator(".botkin-head").evaluate((head) => head.getAnimations().map((a) => a.playState));
+  // The motion engine advances the pose on animation frames. Only blinks use Web Animations.
+  const moving = () => preview.locator(".botkin-head").evaluate(async head => {
+    const before = head.style.transform;
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    return before !== head.style.transform;
+  });
   const trackCount = () => preview.evaluate((avatar) => avatar.getAnimations({ subtree: true }).length);
   const characters = studio.getByRole("radiogroup", { name: "Character" });
   const palettes = studio.getByRole("radiogroup", { name: "Palette" });
@@ -82,24 +87,34 @@ try {
   // The preview runs, its picker thumbnails hold still, and a clip pauses at its current pose
   // when scrolled away. It obeys the system preference and plays a reaction just once.
   await page.emulateMedia({ reducedMotion: "no-preference" });
-  await expect.poll(headPlayback).toEqual(["running"]);
+  await expect.poll(moving).toBe(true);
   assert.equal(await characters.evaluate((grid) => grid.getAnimations({ subtree: true }).length), 0);
   await preview.evaluate((avatar) => { avatar.style.translate = "-200vw"; });
-  await expect.poll(headPlayback).toEqual(["paused"]);
-  const heldTime = () => preview.locator(".botkin-head").evaluate(async (head) => (await head.getAnimations()[0].ready).currentTime);
-  const frozen = await heldTime();
+  await expect.poll(moving).toBe(false);
+  const pose = () => preview.locator(".botkin-head").evaluate(head => head.style.transform);
+  const frozen = await pose();
   await page.waitForTimeout(100);
-  assert.equal(await heldTime(), frozen);
+  assert.equal(await pose(), frozen);
   await preview.evaluate((avatar) => { avatar.style.translate = ""; });
-  await expect.poll(headPlayback).toEqual(["running"]);
+  await expect.poll(moving).toBe(true);
   await page.emulateMedia({ reducedMotion: "reduce" });
   await expect.poll(trackCount).toBe(0);
+  await expect.poll(moving).toBe(false);
   await page.emulateMedia({ reducedMotion: "no-preference" });
   await studio.getByRole("button", { name: /^Preview:/ }).click();
   await expect(preview).toHaveAttribute("data-state", "like");
-  await expect.poll(headPlayback).toEqual(["finished"]);
-  // Surprise me picks another look.
-  await studio.getByRole("button", { name: "Surprise me", exact: true }).click();
+  await expect.poll(moving).toBe(true);
+  await expect(preview).toHaveAttribute("data-state", "idle");
+  await studio.getByRole("button", { name: "Generate avatar", exact: true }).click();
+  const generator = page.getByRole("dialog", { name: "Generate avatar" });
+  const draw = generator.getByRole("button", { name: "Generate", exact: true });
+  assert.ok(await draw.isDisabled());
+  await generator.getByRole("button", { name: "Ginger kitten" }).click();
+  assert.ok(await draw.isEnabled());
+  await page.keyboard.press("Escape");
+  await generator.waitFor({ state: "hidden" });
+  await expect(characters.getByRole("radio", { checked: true })).toHaveAccessibleName("Skiff");
+  await studio.getByRole("button", { name: "Shuffle", exact: true }).click();
   await expect
     .poll(async () => [await studio.locator(".look-name").textContent(), await palettes.getByRole("radio", { checked: true }).textContent()])
     .not.toEqual(["Skiff", "Bluebell"]);
@@ -109,15 +124,16 @@ try {
   const eyes = studio.getByRole("radiogroup", { name: "Eyes" });
   const shellImage = preview.locator("img");
   await expect(eyes.getByRole("radio")).toHaveCount(6);
-  // Surprise me may have picked eyes too, and a character or palette keeps them.
+  // Shuffle may have picked eyes too, and a character or palette keeps them.
   await eyes.getByRole("radio", { name: "Oval", exact: true }).click();
   await expect(eyes.getByRole("radio", { checked: true })).toHaveAccessibleName("Oval");
   await expect(preview).toHaveAttribute("data-state", "idle");
-  await expect(preview.locator(".botkin-face ellipse")).toHaveCount(2);
+  const eyeMarks = preview.locator(".botkin-face > g:first-child ellipse");
+  await expect(eyeMarks).toHaveCount(2);
   const originalShell = await shellImage.getAttribute("src");
   await eyes.getByRole("radio", { name: "Wink", exact: true }).click();
   await expect(eyes.getByRole("radio", { name: "Wink", exact: true })).toHaveAttribute("aria-checked", "true");
-  await expect(preview.locator(".botkin-face ellipse")).toHaveCount(1);
+  await expect(eyeMarks).toHaveCount(1);
   assert.equal(await shellImage.getAttribute("src"), originalShell, "the new expression uses the same shell");
   // A palette fills the four color slots; changing one makes the colors the bot's own.
   await palettes.getByRole("radio", { name: "Fern", exact: true }).click();
@@ -136,10 +152,10 @@ try {
   await expect.poll(() => shellImage.getAttribute("src")).not.toBe(fernShell);
   await expect(palettes.getByRole("radio", { checked: true })).toHaveCount(0);
   // Arrow keys move the square's point: down is darker, and up comes back.
-  await shell.getByRole("slider", { name: "Shell saturation and brightness" }).focus();
-  await page.keyboard.press("ArrowDown");
+  const square = shell.getByRole("slider", { name: "Shell saturation and brightness" });
+  await square.press("ArrowDown");
   await expect(shell.getByLabel("Hex", { exact: true })).not.toHaveValue("#3366cc");
-  await page.keyboard.press("ArrowUp");
+  await square.press("ArrowUp");
   await expect(shell.getByLabel("Hex", { exact: true })).toHaveValue("#3366cc");
   await shell.getByLabel("Hex", { exact: true }).fill("#3e4f86");
   await shoot("create-bot-colors");
@@ -166,6 +182,9 @@ try {
       look: { head: "muse", palette: "fern" },
     }),
   );
+  // Creation opens the new bot's chat. Return to the directory to edit it.
+  await nav("Inbox");
+  await page.locator(".inbox").getByRole("button", { name: "All bots" }).click();
   await main.getByRole("button", { name: "Options for Quill", exact: true }).waitFor();
 
   // Pin.
@@ -206,7 +225,7 @@ try {
   await item("Make primary").click();
   await expect.poll(async () => (await snapshot()).bots[0].name).toBe("Quill");
   await main.locator(".botcard-wrap", { hasText: "Quill" }).locator(".botbadge", { hasText: "Primary" }).waitFor();
-  assert.equal(await page.locator("aside .botnav-item .botnav-name").first().textContent(), "Quill");
+  await expect(main.locator(".botcard-wrap").first()).toContainText("Quill");
 
   // Chats for the Chats page and the bot page.
   const [c1, c2] = await page.evaluate(async (id) => [
@@ -217,17 +236,20 @@ try {
     await window.botkins.renameChat(id, "Draft notes");
     await window.botkins.setChatFlags(id, { unread: true });
   }, c2);
+  await page.evaluate(id => window.botkins.renameChat(id, "Research outline"), c1);
   await shoot("home");
 
-  // The bot page, from the sidebar's right-click menu.
-  await page.locator("aside .botnav-item", { hasText: "Ranger" }).click({ button: "right" });
+  // Open the same Studio from the bot's settings.
+  await menuFor("Ranger");
   await item("Bot page").click();
   await main.getByRole("heading", { name: "Ranger", level: 1 }).waitFor();
   await main.locator(".profile-portrait .bot-avatar").waitFor();
   await shoot("bot-page-top");
   // Bot Studio opens on the saved look and saves a new palette straight to the bot.
+  await main.getByRole("button", { name: "Look", exact: true }).click();
   await main.getByRole("button", { name: "Bot Studio", exact: true }).click();
   const editor = page.getByRole("dialog", { name: "Bot Studio" });
+  await expect(editor.getByRole("button", { name: "Generate avatar" })).toBeEnabled();
   await expect(editor.getByRole("radiogroup", { name: "Character" }).getByRole("radio", { name: "Wisp", exact: true })).toHaveAttribute("aria-checked", "true");
   await expect(editor.getByRole("radiogroup", { name: "Eyes" }).getByRole("radio", { name: "Wink", exact: true })).toHaveAttribute("aria-checked", "true");
   await expect(editor.getByRole("group", { name: "Custom colors" }).getByRole("button", { name: "Shell color, #3e4f86", exact: true })).toBeVisible();
@@ -237,16 +259,20 @@ try {
   await expect(editor).toHaveCount(0);
   // A kit palette drops the custom colors and keeps the eyes.
   await expect.poll(async () => (await bot("Ranger")).look).toEqual({ head: "wisp", palette: "fig", eyes: "wink" });
+  await main.locator(".bot-detail-back").click();
+  await main.getByRole("button", { name: /^Instructions/ }).click();
   const about = main.getByPlaceholder("A line about what this bot is for");
   await expect(about).toHaveValue("Finds primary sources.");
   await about.fill("Digs up sources and sums them up.");
   await main.getByRole("button", { name: "Save", exact: true }).click();
   await expect.poll(async () => (await bot("Ranger")).summary).toBe("Digs up sources and sums them up.");
-  await main.getByText("2 chats").waitFor();
+  const live = (await snapshot()).chats.filter(chat => chat.botId === ranger.id && !chat.archived);
+  assert.ok([c1, c2].every(id => live.some(chat => chat.id === id)));
+  await expect(main.locator(".profile-chats .chatrow")).toHaveCount(live.length);
   await shoot("bot-page");
 
   // Chats: rename, archive, restore, unread.
-  await nav("Chats");
+  await nav("Threads");
   await main.locator(".rowwrap .unread-dot").first().waitFor();
   const row = (title) => main.locator(".rowwrap", { hasText: title });
   const titleOf = async (id) => (await snapshot()).chats.find((c) => c.id === id).title;
@@ -260,11 +286,11 @@ try {
   await item("Archive").click();
   await expect.poll(async () => (await snapshot()).chats.find((c) => c.id === c1).archived).toBe(true);
   await expect(row("Source review")).toHaveCount(0);
-  await main.getByRole("button", { name: "Archived · 1" }).click();
+  await main.getByRole("button", { name: /^Archived\b/ }).click();
   await row("Source review").getByRole("button", { name: "Chat options" }).click();
   await item("Restore").click();
   await expect.poll(async () => (await snapshot()).chats.find((c) => c.id === c1).archived).toBe(false);
-  await main.getByRole("button", { name: "All", exact: true }).last().click();
+  await main.getByRole("group", { name: "Show chats" }).getByRole("button", { name: /^All\b/ }).click();
   await row("Source review").waitFor();
   await shoot("chats");
 

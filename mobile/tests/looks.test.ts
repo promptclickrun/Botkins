@@ -201,6 +201,10 @@ test("downloaded heads use local layers, retain their saved identity after purge
     assert.equal(looks.resolveLook({...look,palette:"fern"}).custom?.layers,layers);
     assert.ok(looks.availableHeads(["downloadable-faces-v1"]).some(h => h.id===id));
     assert.ok(!looks.availableHeads(["botkin-heads-v3"]).some(h => h.id===id));
+    setFaces([{head,layers,image,generated:true}]);
+    assert.ok(!looks.availableHeads(["downloadable-faces-v1", "generated-avatars-v1"]).some(h => h.id===id));
+    assert.notEqual(looks.lookForHost(look,"bot",{advanced:true,capabilities:["downloadable-faces-v1"]}).head,id);
+    assert.equal(looks.lookForHost(look,"bot",{advanced:true,capabilities:["generated-avatars-v1"]}).head,id);
     setFaces([]);
     assert.notEqual(looks.resolveLook(look).head.id,id);
     assert.deepEqual(looks.lookOf({id:"bot",look}),look);

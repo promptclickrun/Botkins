@@ -4,6 +4,7 @@ import { setFaces, useFaces } from "./downloadedFaces";
 
 export function FaceMarket({ select, supported }: { select: (id: string) => void; supported: boolean }) {
   const installed = useFaces();
+  const downloads = [...installed.values()].filter(face => !face.generated);
   const [open, setOpen] = useState(false);
   const [rows, setRows] = useState<MarketFace[]>();
   const [error, setError] = useState("");
@@ -46,10 +47,10 @@ export function FaceMarket({ select, supported }: { select: (id: string) => void
       {open && (
         <div>
           {!supported && <p>Update the connected computer to use downloaded faces.</p>}
-          {installed.size > 0 && (
+          {downloads.length > 0 && (
             <>
               <h4>Downloaded on this computer</h4>
-              {[...installed.values()].map((face) => (
+              {downloads.map((face) => (
                 <div className="face-market-row" key={face.id}>
                   <span>{face.name}</span>
                   <button type="button" className="set-button" disabled={!!busy} onClick={() => void change(face.id, true)}>
@@ -92,7 +93,7 @@ export function FaceMarket({ select, supported }: { select: (id: string) => void
 }
 
 export function PurgeFaces() {
-  const faces = useFaces();
+  const faces = [...useFaces().values()].filter(face => !face.generated);
   const [confirm, setConfirm] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -111,7 +112,7 @@ export function PurgeFaces() {
   return (
     <section className="face-market">
       <h3>Downloaded faces</h3>
-      <p>{faces.size} on this computer</p>
+      <p>{faces.length} on this computer</p>
       {confirm ? (
         <>
           <p>Remove all downloaded faces from this computer? Bots using one show a built-in face until it is downloaded again.</p>
@@ -123,7 +124,7 @@ export function PurgeFaces() {
           </button>
         </>
       ) : (
-        <button type="button" className="set-button" disabled={!faces.size} onClick={() => setConfirm(true)}>
+        <button type="button" className="set-button" disabled={!faces.length} onClick={() => setConfirm(true)}>
           Purge downloadable content
         </button>
       )}

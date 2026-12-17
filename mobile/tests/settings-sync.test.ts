@@ -25,6 +25,7 @@ import { type FetchLike, LinkClient, pair } from "../src/link/client";
 import { routeMobileCall } from "../src/state/unified";
 import { useApp } from "../src/state/store";
 import { getFaces, setFaces } from "../src/data/downloadedFaces";
+import type { AvatarLayers } from "../../desktop/src/shared/generatedAvatar";
 import { phoneModule } from "./render-phone";
 
 test("mobile unified routing fans out synced preferences to all pooled hosts", () => {
@@ -54,6 +55,7 @@ test("mobile unified routing fans out synced preferences to all pooled hosts", (
 test("mobile settingsSync reconciles incoming host settings, auto-downloads missing faces, and pushes local changes without echo loops", async (t) => {
   const pushed: unknown[] = [];
   const ensured: string[][] = [];
+  const installed: string[] = [];
   const prefsStore = create(() => ({
     mode: "system" as "system" | "light" | "dark",
     lightTheme: "ink",
@@ -110,10 +112,10 @@ test("mobile settingsSync reconciles incoming host settings, auto-downloads miss
   };
   const syncMod = phoneModule("../src/state/settingsSync", {
     "@/data/downloadedFaces": { getFaces: () => new Map() },
-    "@/state/faceFiles": { ensureFaces: async (ids: string[]) => void ensured.push(ids) },
+    "@/state/faceFiles": { ensureFaces: async (ids: string[]) => void ensured.push(ids), installAvatar: async (id: string) => installed.push(id) },
     "@/state/link": {
       api: { setPreferences: async (patch: unknown) => void pushed.push(patch) },
-      callHost: async () => {},
+      callHost: async (id: string, method: string) => method === "avatars.read" && id === "home" ? { id: faceKey } : undefined,
       pooledEntries: () => [],
     },
     "@/state/prefs": prefsStub,
@@ -176,7 +178,14 @@ test("mobile settingsSync reconciles incoming host settings, auto-downloads miss
     },
   } as never);
 
+  await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(ensured, [[faceKey]], "missing downloadable face is queued for automatic install");
+  syncMod.applyHostSettingsSync({ ...useApp.getState(), pairing: { serverId: "home" }, parts: {
+    bots: [{ look: { head: faceKey } }], meta: { you: { kind: "owner" }, capabilities: ["generated-avatars-v1"] },
+  } } as never);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(installed, [faceKey]);
+  assert.equal(ensured.length, 1, "private generated artwork did not use the public catalog");
   assert.equal(pushed.length, 0, "applying host settings must not echo back to host");
   assert.equal(prefsStore.getState().mode, "dark");
   assert.equal(prefsStore.getState().lightTheme, "fern");
@@ -325,6 +334,21 @@ test("mobile ensureFaces downloads missing faces once and works offline afterwar
   await store.ensureFaces([key]);
   assert.equal(listCalls, 1);
   assert.equal(fileCalls, 2);
+
+  const privateId = "face-" + "c".repeat(64);
+  const webp = "UklGRh4AAABXRUJQVlA4TBEAAAAvAAAAAAfQvfIXpP+BiOh/AAA=";
+  const face: AvatarLayers = {
+    id: privateId, name: "New face", original: webp, layers: { shell: webp, paper: webp },
+    geometry: { tx: 0, ty: 0, scale: 1, left: 80, right: 140, y: 120 },
+    colors: { shell: "#112233", ink: "#222222", own: ["#112233", "#445566", "#ffffcc", "#222222"] },
+  };
+  await assert.rejects(store.installAvatar(privateId, { ...face, original: btoa("<svg/>") }), /Unsupported avatar image/);
+  await store.installAvatar(privateId, face);
+  await store.purgeFaces();
+  setFaces([]);
+  store.loadFaces();
+  assert.ok(getFaces().get(privateId)?.generated, "clearing downloads keeps the private library after restart");
+  assert.ok(!getFaces().has(key));
 });
 
 test("end-to-end LinkHost syncs appearance, sidebar, chatDisplay, and carouselOrder across two paired owner clients", async (t) => {

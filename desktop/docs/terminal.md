@@ -340,6 +340,8 @@ Each thing that the app's window manages has commands too. Each command has `--h
 
 ### More of a bot, and templates
 
+To draw and approve a new character with your computer's default model, open **Bot Studio** in the desktop app or on a paired owner phone. The terminal host serves those previews and stores only the ones you save. The preview and approval controls stay in the apps.
+
 A bot has a place in the list, flags, a memory and, if you like, a section. A **template** carries a bot’s name, role, about text, instructions and look. It can also carry skills and paused routines for each new bot. An **agent** is a helper that a model provider already has (for Copilot, a file in `~/.copilot/agents`) and that can become a bot.
 
 ```sh

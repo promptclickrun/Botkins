@@ -675,6 +675,12 @@ const POLICY = {
   // Image generation ("image-gen-v1"): its settings and keys spend the owner's providers. "Try again" on a chat's
   // picture is for the people in that chat, as sending is.
   "images.settings": "owner",
+  "avatars.generate": "owner",
+  "avatars.result": "owner",
+  "avatars.cancel": "owner",
+  "avatars.save": "owner",
+  "avatars.list": "owner",
+  "avatars.read": "owner",
   "images.set": "owner",
   "images.setKey": "owner",
   "images.test": "owner",
@@ -1657,6 +1663,7 @@ const BROWSER_ALLOWED_METHODS = new Set([
  * ("credentials-v1", "node-remote-v1", "owner-host-v1"). Checked in `authorize`, which the link runs on every call.
  */
 export const OWNER_DEVICE_ONLY = new Set([
+  "avatars.generate", "avatars.result", "avatars.cancel", "avatars.save", "avatars.list", "avatars.read",
   "personalities", "setPersonality", "market.personalityList", "market.personalityPreview",
   "artifacts.saveMarkdown",
   "market.recipeDraftPreview", "market.recipeDraftInstall", "market.recipeDraftExport",

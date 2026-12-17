@@ -55,6 +55,13 @@ if (process.isMainFrame === false) {
 const api = {};
 for (const name of [
   "installedFaces", "faceCatalog", "installFace", "ensureFaces", "removeFace", "purgeFaces",
+  "avatars.generate",
+  "avatars.result",
+  "avatars.cancel",
+  "avatars.save",
+  "avatars.list",
+  "avatars.read",
+  "renderGeneratedFace",
   "snapshot",
   "inboxWeatherPermission",
   "inboxWeatherArea",

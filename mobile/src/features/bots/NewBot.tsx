@@ -5,6 +5,7 @@ import { Alert, View, useWindowDimensions } from "react-native";
 import { KeyboardAwareScrollView, KeyboardAvoidingView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { type BotkinLook, cleanLook, lookForHost, lookOf, randomLook, sameLook } from "@/data/botLook";
+import { getFaces } from "@/data/downloadedFaces";
 import { MarketTemplates } from "./MarketTemplates";
 import { TemplateBundle } from "./TemplateBundle";
 import { useWorkViewers } from "@/features/home/useWorkAccess";
@@ -375,7 +376,7 @@ export default function NewBot() {
   );
 
   const agent = start?.agent;
-  if (picker === "look") return <Studio saved={look} options={options} close={close} save={value => {
+  if (picker === "look") return <Studio key={hostId} hostId={hostId ?? null} saved={look} options={options} close={close} save={value => {
     selection.current++;
     setLook(value);
     close();
@@ -386,9 +387,17 @@ export default function NewBot() {
         {hosts.map(host => <Row key={host.id} title={host.name} titleLines={0} leading={<Laptop size={20} color={colors.ink} />}
           trailing={host.id === hostId ? <Check size={20} color={colors.ink} /> : undefined}
           onPress={() => {
-            const select = () => { choose(host); back(); };
-            if (agent && host.id !== hostId) pick(undefined, select);
-            else select();
+            const replace = host.id !== choice?.id && getFaces().get(look.head)?.generated;
+            const select = () => {
+              if (replace) setLook(randomLook({ capabilities: host.capabilities }));
+              choose(host);
+              back();
+            };
+            const change = () => agent && host.id !== hostId ? pick(undefined, select) : select();
+            if (!replace) return change();
+            Alert.alert("Switch computers?", "This avatar stays in Yours on the original computer. The draft will use a built-in character.", [
+              { text: "Cancel", style: "cancel" }, { text: "Switch", onPress: change },
+            ]);
           }} />)}
       </Group>
     </Sheet>

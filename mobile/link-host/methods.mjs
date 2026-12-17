@@ -27,6 +27,7 @@ import { botVoiceField } from "./voice.mjs";
 import { templateBundle } from "./template-bundle.mjs";
 import { cleanAvatar } from "./team.mjs";
 import { recipeDraftArgs } from "./recipe-drafts.mjs";
+import { isFaceId } from "./face-market.mjs";
 import { validateA2uiActionPayload, validateA2uiFunctionRpcPayload, validateA2uiPatchDataPayload } from "./a2ui.mjs";
 // A chat's workspace files ("workspace-files-v1"): the three owner calls and their shapes (workspace-paths.mjs).
 import { WORKSPACE_FILE_METHODS, workspaceFileArgs } from "./workspace-paths.mjs";
@@ -101,6 +102,7 @@ export const CLAUDE_ARTIFACT_METHODS = ["claudeArtifacts.status", "claudeArtifac
  * out), "Make a test image", and "Try again" on a chat's image item. `imageArgs` cuts each to its shape.
  */
 export const IMAGE_METHODS = ["images.settings", "images.set", "images.setKey", "images.test", "images.retry"];
+export const AVATAR_METHODS = ["avatars.generate", "avatars.result", "avatars.cancel", "avatars.save", "avatars.list", "avatars.read"];
 /** Background continuity upkeep inspector calls ("upkeep-v1", desktop/upkeep.mjs). Owner-only. */
 export const UPKEEP_METHODS = ["upkeepRuns", "upkeepUndo", "upkeepStop"];
 /** Goal workspace, subgoal, progress log, Goal Briefing Letter and owner-only inferred goal lead calls ("goal-workspaces-v1"). */
@@ -347,6 +349,7 @@ export const REMOTE_METHODS = new Set([
   ...CLAUDE_ARTIFACT_METHODS,
   // Image generation ("image-gen-v1")
   ...IMAGE_METHODS,
+  ...AVATAR_METHODS,
   // Live iOS Simulator & Android Emulator viewer/control ("simulators-v1", owner-only)
   ...SIMULATOR_METHODS,
   // External agents ("external-agents-v1", strictly owner-device-only)
@@ -943,6 +946,22 @@ function catalogArgs(method, args) {
  */
 export function remoteArgs(method, args, context = {}) {
   const { deviceId, uploads } = context;
+  if (AVATAR_METHODS.includes(method)) {
+    const input = args[0];
+    if (!plain(input) || args.length !== 1) refuse("Choose an avatar action.");
+    if (method === "avatars.list") return [{}];
+    if (method === "avatars.generate") {
+      if (typeof input.description !== "string" || !input.description.trim() || input.description.length > 200 || input.description.includes("\0")) refuse("Describe the avatar in up to 200 characters.");
+      return [{ description: input.description.trim() }];
+    }
+    if (method === "avatars.read") {
+      if (!isFaceId(input.id) || !["drawing", "layers"].includes(input.format)) refuse("Choose a saved avatar.");
+      return [{ id: input.id, format: input.format }];
+    }
+    if (typeof input.token !== "string" || !/^[0-9a-f]{48}$/.test(input.token)) refuse("Choose an avatar preview.");
+    if (method === "avatars.result" && (input.stage === 0 || input.stage === 1)) return [{ token: input.token, stage: input.stage }];
+    return [{ token: input.token }];
+  }
   const externalAgents = externalAgentArgs(method, args);
   if (externalAgents) return externalAgents;
   if (RECIPE_DRAFT_METHODS.includes(method)) return recipeDraftArgs(method, args);

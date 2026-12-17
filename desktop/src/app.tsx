@@ -1,6 +1,7 @@
 import { showsWorkers, WorkerThread } from "./ChildWork";
 import type { ChildWorkRow } from "./shared/childWork";
 import { getFaces, setFaces } from "./downloadedFaces";
+import { avatarHost, loadGeneratedAvatar } from "./GenerateAvatar";
 import { resolveAccessibleSpace } from "../desktop/link/a2ui.mjs";
 import { missingDownloadedFaceIds } from "../desktop/link/settings-sync.mjs";
 import { PendingSends } from "../desktop/link/pending-sends";
@@ -266,14 +267,28 @@ function App() {
   }, [hostChatDisplayJson]);
 
   // Auto-download any missing downloadable avatar faces (`face-<sha256>`) referenced by synced bots.
-  const botFaceKey = (snapshot?.bots ?? []).map((b) => b.look?.head ?? "").filter((h) => h.startsWith("face-")).sort().join(",");
+  const botFaceKey = (snapshot?.bots ?? []).filter(b => b.look?.head?.startsWith("face-")).map(b =>
+    `${avatarHost(snapshot?.remote, b.hostId) ?? "market"}:${b.look?.head}`).sort().join(",");
   useEffect(() => {
     if (!botFaceKey || !snapshot?.bots?.length) return;
     const missing = missingDownloadedFaceIds(snapshot.bots, getFaces());
     if (!missing.length) return;
-    void window.botkins.ensureFaces?.(missing).then((rows) => {
-      if (Array.isArray(rows)) setFaces(rows);
-    }).catch(() => {});
+    const { bots, remote } = snapshot;
+    let live = true;
+    async function sync() {
+      const market = [];
+      for (const id of missing) {
+        if (!live) return;
+        const owner = bots.find(b => b.look?.head === id);
+        const hostId = avatarHost(remote, owner?.hostId);
+        if (!hostId || hostId === "local" || !await loadGeneratedAvatar(hostId, id)) market.push(id);
+      }
+      if (!live || !market.length) return;
+      const rows = await window.botkins.ensureFaces?.(market);
+      if (live && Array.isArray(rows)) setFaces(rows);
+    }
+    void sync().catch(e => console.warn("Could not load avatar faces", e));
+    return () => { live = false; };
   }, [botFaceKey]);
 
   // The settings are one object until they change, so the rows that read them are not made again for a streamed word.

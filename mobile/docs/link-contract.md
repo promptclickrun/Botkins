@@ -156,6 +156,14 @@ Use `respond(id, {action: "submitGroup", groupId, revision, submissionId, respon
 - `LinkClient` reconnects by itself. Call `client.wake()` when the app comes to the front or the network changes.
 - `state === "revoked"` means the host no longer knows this device. Delete the stored `Pairing` and show the pairing screen. Do not retry.
 
+## Bot Studio (`generated-avatars-v1`)
+
+Only an owner's paired phone or computer can use these calls. Hide generation on older hosts. Keep each request on the computer that owns the bot or was selected in New bot. The host uses its default model. No raw model SVG or user-selected filesystem path crosses this interface.
+
+- `avatars.generate({description})` starts a drawing from 1 to 200 characters and returns a temporary `{token}`. `avatars.result({token, stage})` waits up to 15 seconds for progress or completion. A pending result includes stage 0 (drawing) or 1 (checking); a finished result includes `id`, `name` and a PNG preview. Stop requesting results on dismissal and send `avatars.cancel({token})` for unfinished work. The host expires previews after 30 minutes or on restart.
+- `avatars.save({token})` saves only a checked preview and returns `{id,name}`. Repeating Save with the same live token is safe. `avatars.list({})` lists saved entries. Selecting the look still uses the ordinary bot edit or creation flow.
+- `avatars.read({id,format})` returns `null` if the generated `face-<sha256>` is absent. `drawing` returns structured paths to revalidate on another computer. `layers` returns geometry, colors, the original image and recoloring layers as base64 for phone caching. The app draws eyes and expressions. Generated faces are separate from Marketplace downloads.
+
 ## Home Screen widgets (`home-widgets-v1`)
 
 On a computer advertising `widget-wakes-v1`, a phone may include a boolean `customWidget` in the existing `link.push.register` target. False skips content-only wakes when no Custom widget is installed. Changes to the picker still wake the phone. Omission keeps delivery available for older phones. A silent push marked `w: 2` requests widget sync without speculative chat downloads. Other wakes keep the normal notification and device-request path. No widget content or identifier travels in the push.

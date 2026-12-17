@@ -378,6 +378,10 @@ Plugins add skills, tools (MCP servers), hooks, agents and commands to bots (`pl
 - **Where.** `src/features/market/plugins/`: `calls.ts` (every wire name), `logic.ts` (plain, tested), `Plugins.tsx` (the list), `PluginPage.tsx` (a plugin, installed or not), `InstallSheet.tsx`, `UpdateSheet.tsx`, `AddMarketplace.tsx`. The folder sheet takes `use=plugin`.
 - **To try it**, use the demo: keepsake-memory (settings, headers and hooks), tracker (sign-in, a stream), sqlite-explorer (a local tool with arguments, a folder, an environment and other files), notify-me (a hook that is not run), legacy-formatter (an error), writing-skills (an update), `/Users/demo/team-skills` from "Add from your computer", and `Code/review-kit` from Skills › "Add from folder…" (a plugin folder, installed as a plugin). `BOTKINS_DEV_PLUGINS=held` starts with plugins that have a note from the computer's update (still on) and one that needs an update as its repair; `old` plays a computer from before the mark.
 
+## Generated avatars
+
+`BotStudio.tsx` opens the same generator from New bot and a bot's profile. The selected computer advertises `generated-avatars-v1` only with the complete set of calls in [the Link contract](docs/link-contract.md#bot-studio-generated-avatars-v1). The phone previews PNGs and stores the host's WebP layers separately from downloads. `settingsSync.ts` restores missing faces from their owning host before trying the public catalog. Changing the bot still requires the Studio's Save action.
+
 ## Agent templates
 
 A marketplace can offer agent templates: a bot's name, role, about line, instructions and look (`agent-templates-v1`; the contract is `docs/agent-templates.md`, built 2026-11-21 with the desktop app). The first-party ones are in `promptclickrun/botkins-marketplace` (`agents/*.json`, listed under `agents` in its `.github/plugin/marketplace.json`).

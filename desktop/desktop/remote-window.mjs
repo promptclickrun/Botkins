@@ -3,6 +3,7 @@
 // picked, which goes to the computer it was picked for or nowhere. Returns `undefined` for any other call,
 // which then goes on as before (desktop/main.mjs).
 import { DIALOG_CALLS, ownerArgs, updateHost } from "./owner-calls.mjs";
+import { AVATAR_METHODS } from "./link/methods.mjs";
 import { remoteDialogs } from "./remote-dialogs.mjs";
 import { PENDING_GONE, SWITCHED, remoteLive } from "./remote-live.mjs";
 import { parseScopedId, routeUnifiedCall } from "./unified-hosts.mjs";
@@ -218,6 +219,15 @@ export function remoteWindow({ remote, host, local }) {
   return {
     /** `{ handled: true, value }` when this computer answered the call, `{ handled: false }` otherwise. */
     async call(name, args, settingsHost) {
+      if (AVATAR_METHODS.includes(name)) {
+        // A description is free text. Bind it to the bot's computer, never the Settings host.
+        const { hostId, ...request } = args[0] ?? {};
+        const unified = remote.isUnified();
+        if (!hostId || (!unified && hostId !== (remote.inUse()?.id ?? "local"))) throw new Error("The computer changed. Reopen Bot Studio.");
+        const bound = hostId === "local" ? null : unified ? remote.bindHost(hostId) : remote.bind();
+        if (bound && !bound.capabilities.includes("generated-avatars-v1")) throw new Error(updateHost(bound.name));
+        return { handled: true, value: await (bound ? bound.call(name, [request]) : local(name, [request])) };
+      }
       const plan = name === "chat.a2uiAction" && /^plan_(read|save|change|accept)$/.test(args[1]?.name);
       if (plan || name === "artifacts.saveMarkdown" || (name === "artifacts.read" && args.length === 3)) {
         const [id, payload, guard] = args;

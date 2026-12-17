@@ -1,0 +1,80 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { avatarStudio, renderGeneratedFace } from "../desktop/avatar-studio.mjs";
+import { downloadedFaces } from "../desktop/downloaded-faces.mjs";
+import { botkinRenderer } from "../desktop/link/botkin-svg.mjs";
+import { remoteWindow } from "../desktop/remote-window.mjs";
+
+const drawing = {
+  name: "Berry",
+  parts: [
+    { role: "shell", fill: "#5168bc", d: "M 28 124 C 28 16 228 16 228 124 C 228 238 28 238 28 124 Z" },
+    { role: "accent", fill: "#fc8151", d: "M 112 52 Q 126 14 148 16 L 136 52 Z" },
+    { role: "paper", fill: "#fff0cd", d: "M 57 136 C 57 48 199 48 199 136 C 199 220 57 220 57 136 Z" },
+  ],
+  eyes: { left: 101, right: 155, y: 137 },
+};
+
+test("a drawing request stays on the selected computer even when its description looks like a scoped ID", async () => {
+  const sent = [];
+  let unified = true;
+  const remote = {
+    inUse: () => unified ? null : { id: "other" }, isUnified: () => unified,
+    bindHost: id => ({ capabilities: ["generated-avatars-v1"], call: (name, args) => sent.push({ id, name, args }) }),
+  };
+  const view = remoteWindow({ remote, host: {}, local: () => assert.fail("wrong computer") });
+  const draw = () => view.call("avatars.generate", [{ hostId: "art", description: "rh~other~cloud" }], "other");
+  await draw();
+  unified = false;
+  await assert.rejects(draw(), /computer changed/);
+  assert.deepEqual(sent, [{ id: "art", name: "avatars.generate", args: [{ description: "rh~other~cloud" }] }]);
+});
+
+test("only a saved preview becomes a private, recolorable face after restart", async t => {
+  const dataDir = mkdtempSync(join(tmpdir(), "avatar-studio-"));
+  t.after(() => rmSync(dataDir, { recursive: true, force: true }));
+  const host = avatarStudio({ dataDir, draw: ({ compile }) => compile(drawing) });
+  t.after(() => host.close());
+  const job = host.generate({ description: "A little blueberry" });
+  let result = await host.result({ ...job, stage: 0 });
+  if (result.pending) result = await host.result({ ...job, stage: result.stage });
+  assert.match(result.preview, /^data:image\/png;base64,iVBOR/);
+  assert.deepEqual(host.list(), []);
+  const entry = host.save(job);
+  assert.deepEqual(host.save(job), entry);
+  assert.equal(entry.id, result.id);
+  host.close();
+  const reopened = avatarStudio({ dataDir });
+  assert.deepEqual(reopened.list(), [entry]);
+  const phone = reopened.read({ id: entry.id, format: "layers" });
+  assert.equal(phone.geometry.left, drawing.eyes.left);
+  for (const image of [phone.original, phone.layers.shell, phone.layers.accent, phone.layers.paper]) {
+    assert.equal(Buffer.from(image, "base64").toString("ascii", 8, 12), "WEBP");
+  }
+  assert.ok(!JSON.stringify(phone).includes("<svg"));
+  const desktop = downloadedFaces(dataDir);
+  await desktop.purge();
+  const copy = await renderGeneratedFace(entry.id, reopened.read({ id: entry.id, format: "drawing" }));
+  assert.deepEqual(desktop.installed(), [copy]);
+  assert.equal(desktop.source(entry.id), copy.source);
+  const render = botkinRenderer(undefined, desktop.source);
+  assert.match(render.svg({ head: entry.id, palette: "original" }, "ready"), /5168bc/i);
+  await assert.rejects(renderGeneratedFace(entry.id, { ...drawing, name: "Other" }), /did not match/);
+});
+
+test("canceling a pending drawing cannot install a late response", async () => {
+  const started = Promise.withResolvers();
+  const drawing = Promise.withResolvers();
+  const host = avatarStudio({ draw: ({ signal }) => { started.resolve(signal); return drawing.promise; } });
+  const job = host.generate({ description: "Comet" });
+  const signal = await started.promise;
+  const result = host.result(job);
+  host.cancel(job);
+  assert.ok(signal.aborted);
+  drawing.resolve({});
+  await assert.rejects(result, /expired/);
+  assert.throws(() => host.save(job), /expired/);
+});

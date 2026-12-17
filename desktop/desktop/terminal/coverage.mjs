@@ -455,6 +455,8 @@ export const WORKSPACE = {
   removeLocalVoiceModel: cmd("voice models remove"),
   // ── Image generation (desktop/images) ──
   "images.settings": cmd("images show"),
+  ...each("avatars.generate avatars.cancel avatars.save", no("person")),
+  ...each("avatars.result avatars.list avatars.read", no("window's own")),
   "images.set": cmd("images set"),
   "images.setKey": cmd("images key"),
   "images.test": cmd("images test"),

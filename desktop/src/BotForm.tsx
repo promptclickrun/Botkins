@@ -2,6 +2,8 @@ import { type ReactNode, type Ref, useEffect, useEffectEvent, useImperativeHandl
 import { ArrowLeft, Bot as BotIcon, ChevronRight, Download, Ellipsis, Expand, Laptop, Layers, LayoutTemplate, Package, Pencil, Plus, Shuffle, Trash2, Upload } from "lucide-react";
 import { Button } from "glisse";
 import { BotStudio } from "./BotStudio";
+import { avatarHost } from "./GenerateAvatar";
+import { getFaces } from "./downloadedFaces";
 import { BotAvatar } from "./Avatar";
 import { availableHeads, freshLook, randomLook, sameLook } from "./botkins";
 import type { BotLook, BotTemplate, ImportableAgent, MarketAgentTemplate, State } from "./types";
@@ -107,7 +109,12 @@ export default function BotForm({
       <span>Computer<small>{lostTarget ? "Computer unavailable" : onlineUnifiedHosts.find(h => h.id === targetHost)?.name}</small></span>
       <ChevronRight size={16} />
       <select id={id} aria-label="Computer" value={targetHost} onChange={e => {
-        if (agent) {
+        if (getFaces().get(look.head)?.generated) {
+          const message = agent ? "Switch computers? This draft will use a built-in character and disconnect the imported agent." : "Switch computers? This avatar stays in Yours on the original computer. The draft will use a built-in character.";
+          if (!window.confirm(message)) return;
+          setLook(formLook());
+          if (agent) setSource(undefined);
+        } else if (agent) {
           if (!window.confirm("Switch computers? This keeps your text and look but disconnects the imported agent from this draft.")) return;
           setSource(undefined);
         }
@@ -253,6 +260,7 @@ export default function BotForm({
       )}
       {studio && (
         <BotStudio
+          generator={avatarHost(remote, targetHost)}
           downloads={!remote?.using || remote.using.capabilities.includes("downloadable-faces-v1")}
           value={look}
           characters={characters}

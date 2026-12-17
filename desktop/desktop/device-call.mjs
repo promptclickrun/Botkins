@@ -2,7 +2,7 @@ import { memberCanAccessTask } from "./link/task-roles.mjs";
 // A call from a paired device, on its way to the app's handlers: the link backend's `call`.
 // LinkHost passes only names in REMOTE_METHODS, and has already checked what the caller may do.
 import { deviceArgs } from "./folders.mjs";
-import { checkedAgentFrom, deviceSendOptions, EXTERNAL_AGENT_METHODS, PERSONALITY_METHODS, projectPromptOptions, RECIPE_DRAFT_METHODS, SHOP_WALLET_METHODS, WALLET_PROFILE_METHODS } from "./link/methods.mjs";
+import { AVATAR_METHODS, checkedAgentFrom, deviceSendOptions, EXTERNAL_AGENT_METHODS, PERSONALITY_METHODS, projectPromptOptions, RECIPE_DRAFT_METHODS, SHOP_WALLET_METHODS, WALLET_PROFILE_METHODS } from "./link/methods.mjs";
 import { authorize, bundleCreateRefusal, roleOfMember } from "./link/team.mjs";
 
 /**
@@ -82,6 +82,9 @@ export function deviceCall({ workspace, handlers, folders }) {
     // A gadget's send is a person's words too, but spoken and transcribed: it never runs a script command.
     const checked = context.gadget || name === 'respond' ? await deviceArgs(folders, name, args) : asPerson(name, await deviceArgs(folders, name, args));
     const principal = context.principal;
+    if (AVATAR_METHODS.includes(name) && (principal?.kind !== "owner" || context.gadget || context.browser)) {
+      throw new Error("Only the owner can generate or load avatars from a phone or computer.");
+    }
     if (PERSONALITY_METHODS.includes(name) && (principal?.kind !== "owner" || context.gadget || context.browser)) {
       throw new Error("Only the owner can manage personalities from a phone or computer.");
     }

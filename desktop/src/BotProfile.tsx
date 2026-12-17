@@ -40,6 +40,7 @@ import {
 import { Switch } from "glisse";
 import { BotAvatar, activityLabel, botActivity } from "./Avatar";
 import { BotStudio } from "./BotStudio";
+import { avatarHost } from "./GenerateAvatar";
 import { availableHeads, lookOf, sameLook } from "./botkins";
 import { AGENT_BUBBLE_SWATCHES, inkOn } from "./themes";
 import ModelPicker from "./ModelPicker";
@@ -581,6 +582,7 @@ export default function BotProfile({
                 {editAvatar && (
                   // Bot Studio saves the look straight to the bot; the profile fields keep their own Save.
                   <BotStudio
+                    generator={avatarHost(state.remote, bot.hostId)}
                     downloads={!state.remote?.using || state.remote?.using.capabilities.includes("downloadable-faces-v1")}
                     value={look}
                     characters={availableHeads(state.remote)}
