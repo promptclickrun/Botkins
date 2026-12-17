@@ -153,8 +153,8 @@ function FileReader({ file, id, hostId, selection, unified, writable, update, cl
     }, data => Uint8Array.from(atob(data), c => c.charCodeAt(0)));
     function document(text: string, at?: string): Document {
       return {
-        markdown: text, draftKey: JSON.stringify(["file", hostId, id, at]), subtitle: writable && at ? "" : "Read only",
-        save: writable && at ? async next => {
+        markdown: text, draftKey: JSON.stringify(["file", hostId, id, at]), subtitle: at ? "" : "Read only",
+        save: at ? async next => {
           const result = await window.botkins["artifacts.saveMarkdown"](id, { version: at, markdown: next }, guard);
           if (!result?.version) throw new Error("The computer did not confirm the save.");
           return document(next, result.version);
@@ -162,7 +162,7 @@ function FileReader({ file, id, hostId, selection, unified, writable, update, cl
       };
     }
     return document(markdown, version);
-  }, [hostId, selection, unified, id, writable]);
+  }, [hostId, selection, unified, id]);
   const downloadOriginal = () => window.botkins.artifactCopy(id, "save", undefined, { hostId, selection, unified });
   return <MarkdownReader file={file} read={read} close={close} writable={writable} downloadOriginal={downloadOriginal}
     notice={update && <Suspense fallback={null}><UpdateHost name={update} hostId={hostId} what="save Markdown edits" /></Suspense>} />;
@@ -267,7 +267,7 @@ function MarkdownReader({ read, section, file, notice, writable = true, download
   return <dialog className="plan-reader" ref={modal} aria-label={file ? file.item.name : "Plan reader"} onCancel={e => { e.preventDefault(); leave(); }} onKeyDown={e => e.stopPropagation()}>
     <header>
       <button aria-label={`Close ${noun}`} onClick={leave} disabled={saving}><X size={20} /></button>
-      <strong title={file?.item.name}>{file?.item.name ?? "Plan"}</strong><span>{doc && (editing ? "Editing" : doc.subtitle)}</span>
+      <strong title={file?.item.name}>{file?.item.name ?? "Plan"}</strong><span>{doc && (!writable ? "Read only" : editing ? "Editing" : doc.subtitle)}</span>
       <button aria-label="Download Markdown" title="Download Markdown" onClick={download} disabled={!doc && !(file && error)}><Download size={19} /></button>
       {editing ? <button className="plan-primary" onClick={() => void save()} disabled={!ready || saving || !writable}>{doc?.accepted ? "Save draft" : "Save"}</button>
         : <button className="plan-primary" disabled={!doc?.save || !writable} onClick={() => { setReady(false); editor.current = null; edit(true); }}><Pencil size={15} />Edit</button>}

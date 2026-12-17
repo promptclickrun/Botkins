@@ -58,8 +58,22 @@ async function bootWebView(t: TestContext, { dom, ref, ...props }: ComponentProp
   const web = await mount(el(Document, { ...props, ...JSON.parse(boot), ref: handle, onRequest: async (_: string, body: string) => { exported = body; } }),
     { createNodeMock: () => ({}) });
   t.after(web.unmount);
-  return { parsed, download() { handle.current!.download(); return exported; } };
+  return { tree: web.root.root, parsed, download() { handle.current!.download(); return exported; } };
 }
+
+test("source editing keeps Windows line endings in a draft and clears it when the edit is undone", async t => {
+  const original = "---\r\ntitle: Notes\r\n---\r\n";
+  const { doc, draft, tick } = await open(t, async () => reply(original), original + "Edited");
+  const { tree } = await bootWebView(t, { ...doc(), allowEmpty: true, label: "Notes.md" });
+  const change = (value: string) => act(async () => tree.findByType("textarea").props.onChange({ target: { value } }));
+  const normalized = original.replaceAll("\r\n", "\n");
+  await change(normalized + "Latest");
+  await tick();
+  assert.equal(draft(), original + "Latest");
+  await change(normalized);
+  await tick();
+  assert.equal(draft(), undefined);
+});
 
 test("the WebView boot payload round-trips multiline Markdown, table cells, code spans and recovered edits", async t => {
   const recovery = markdown + "\n\n## More `fruit`";

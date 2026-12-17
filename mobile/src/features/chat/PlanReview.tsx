@@ -176,7 +176,7 @@ function PlanReader({ chatId, target, reader, close }: { chatId: string; target:
   return <MarkdownReader origin={source} online={reader.online} close={close} />;
 }
 
-export type ReaderDoc = { markdown: string; revision: number | string; accepted?: boolean; editable?: boolean; surfaceId: string; note?: string };
+export type ReaderDoc = { markdown: string; revision: number | string; accepted?: boolean; editable?: boolean; surfaceId: string };
 /** What a Markdown reader needs from its owner: the plan, or a file. The reader itself is the same. */
 export type ReaderSource = {
   noun: string; title: string; serverId: string; scope: string;
@@ -190,13 +190,16 @@ export type ReaderSource = {
   fileName: (markdown: string) => string;
 };
 
-export function MarkdownReader({ origin: sourceAtOpen, online, close }: { origin: ReaderSource; online: boolean; close: () => void }) {
+export function MarkdownReader({ origin: sourceAtOpen, online, writable = true, note, close }: {
+  origin: ReaderSource; online: boolean; writable?: boolean; note?: string; close: () => void;
+}) {
   // The owner keys this reader by file. Link refreshes must not replace an open draft.
   const [origin] = useState(sourceAtOpen);
   const { serverId, scope, noun } = origin;
   const { colors, dark, type } = useTheme();
   const safe = useSafeAreaInsets();
   const [doc, setDoc] = useState<ReaderDoc & { recovery?: string }>();
+  const canEdit = writable && doc?.editable !== false;
   const [error, fail] = useState("");
   const [editing, edit] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -281,7 +284,7 @@ export function MarkdownReader({ origin: sourceAtOpen, online, close }: { origin
   async function perform(action: string, markdown: string, dirty: boolean) {
     if (!doc || pending.current || !active.current) return;
     if (action === "close") {
-      if (!dirty) close();
+      if (!dirty) { discard(); close(); }
       else Alert.alert("Discard your changes?", `The saved ${noun} will stay as it is.`, [
         { text: "Keep editing", style: "cancel" }, { text: "Discard", style: "destructive", onPress: () => { if (active.current) { discard(); close(); } } },
       ]);
@@ -292,8 +295,14 @@ export function MarkdownReader({ origin: sourceAtOpen, online, close }: { origin
         await downloadMarkdown({ name: origin.fileName(markdown), text: markdown });
         return;
       }
-      if (action !== "save" || !editing || doc.editable === false) return;
-      if (!dirty) { edit(false); return; }
+      if (action !== "save" || !editing || !canEdit) return;
+      if (!dirty) {
+        discard();
+        setDoc({ ...doc, recovery: undefined });
+        fail("");
+        edit(false);
+        return;
+      }
       if (!markdown.trim() && !origin.allowEmpty) throw new Error(`The ${noun} needs some text.`);
       if (!online || (origin.needsSync && !useApp.getState().synced)) throw new Error(`Reconnect to save this ${noun}.`);
       pending.current = true;
@@ -320,16 +329,16 @@ export function MarkdownReader({ origin: sourceAtOpen, online, close }: { origin
     <View accessibilityViewIsModal onAccessibilityEscape={leave} style={[styles.fill, { backgroundColor: colors.canvas, paddingTop: safe.top, paddingBottom: safe.bottom, paddingHorizontal: Math.max(safe.left, safe.right) }]}>
       <View style={[styles.row, { paddingHorizontal: space.md, paddingVertical: space.xs }]}>
         <IconButton icon={X} variant="soft" label={`Close ${noun}`} onPress={leave} disabled={saving} />
-        <View style={styles.fill}><T variant="headline" numberOfLines={1}>{origin.title}</T>{doc && <T color="muted" variant="caption" numberOfLines={1}>{origin.subtitle(doc, editing)}</T>}</View>
+        <View style={styles.fill}><T variant="headline" numberOfLines={1}>{origin.title}</T>{doc && <T color="muted" variant="caption" numberOfLines={1}>{writable ? origin.subtitle(doc, editing) : "Read only"}</T>}</View>
         <IconButton icon={Download} label="Download Markdown" disabled={saving || (!ready && raw === undefined && !(error && origin.downloadOriginal))} onPress={() => {
           if (raw !== undefined) void perform("download", raw, false);
           else if (!doc) void origin.downloadOriginal?.();
           else handle.current?.download();
         }} />
-        {raw === undefined && <Button title={editing ? (doc ? origin.saveLabel(doc) : "Save") : "Edit"} disabled={!ready || saving || doc?.editable === false || (editing && !online)} onPress={() => editing ? handle.current?.save() : edit(true)} />}
+        {raw === undefined && <Button title={editing ? (doc ? origin.saveLabel(doc) : "Save") : "Edit"} disabled={!ready || saving || !canEdit || (editing && !online)} onPress={() => editing ? handle.current?.save() : edit(true)} />}
       </View>
       {!!error && <T accessibilityRole="alert" color="danger" style={{ padding: space.md }}>{error}</T>}
-      {!!doc?.note && <T color="muted" variant="footnote" style={{ paddingHorizontal: space.md }}>{doc.note}</T>}
+      {!!note && <T color="muted" variant="footnote" style={{ paddingHorizontal: space.md }}>{note}</T>}
       {!!error && !doc && <Button title="Try again" style={{ marginHorizontal: space.md }} onPress={() => setAttempt(n => n + 1)} />}
       {view === "opening" && !error && <T color="muted" style={{ padding: space.md }}>Opening {noun}…</T>}
       {raw !== undefined && doc && <ScrollView style={styles.fill} contentContainerStyle={{ padding: space.md, gap: space.md }}>

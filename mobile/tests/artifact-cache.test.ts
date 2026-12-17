@@ -52,19 +52,52 @@ function phone() {
   return { data, host, files, imports, switchHost: () => resets.forEach((reset) => reset()) };
 }
 
-test("a same-path PDF rewrite refreshes the editor without replacing a dirty draft", async () => {
+function previewFixture(id = pdf.id) {
   const { data, host, files, imports } = phone();
-  const useRevisions = create(() => ({ artifacts: 1 }));
+  const useRevisions = create(() => ({ artifacts: 1, pairing: { serverId: "first" }, link: "online", synced: true, writable: true }));
   const { default: Preview } = phoneModule("../src/features/artifacts/ArtifactView.tsx", {
     ...imports, "./data": data, "./ArtifactBits": {}, "./NativeVideo": {}, "@/features/files/CodeView": {},
     "./PdfEditor": { PdfEditor: "PdfEditor" },
-    "@/features/chat/PlanReview": { MarkdownReader: "MarkdownReader" }, "@/state/markdownFiles": {},
-    "@/state/hooks": { ...imports["@/state/hooks"], usePart: () => useRevisions() },
+    "expo-router": { ...imports["expo-router"], useLocalSearchParams: () => ({ id }) },
+    "@/state/store": { ...imports["@/state/store"], useApp: useRevisions },
+    "@/features/chat/PlanReview": { MarkdownReader: "MarkdownReader" },
+    "@/state/markdownFiles": { markdownTarget: (rawId: string) => ({ rawId, serverId: useRevisions.getState().pairing.serverId }) },
+    "@/state/hooks": { ...imports["@/state/hooks"], usePart: () => useRevisions(), useHostMember: () => false, useHostCapability: () => useRevisions(s => s.writable) },
     "@/ui/LinkHold": {}, "@/features/chat/navigate": {}, "@/features/chat/GifMedia": {}, "@/state/files": {},
     "expo-image": { Image: "Image" }, "@react-native-menu/menu": {}, "lucide-react-native": {},
     "react-native": { View: "View" }, "react-native-webview": { WebView: "WebView" },
     "@/ui": { Page: "Page", Loading: "Loading", EmptyState: "EmptyState", T: "Text", radius: {}, space: {}, useTheme: () => ({ colors: {} }) },
   });
+  return { Preview, host, files, useRevisions, data };
+}
+
+test("Files keeps the opened Markdown ID across a refresh, but never across computers", async t => {
+  const { Preview, host, useRevisions } = previewFixture("/work/notes.md");
+  host.item = { ...pdf, id: "indexed", name: "notes.md", path: "/work/notes.md", mime: "text/markdown" };
+  useRevisions.setState({ writable: false });
+  const screen = await mount(el(Preview));
+  t.after(screen.unmount);
+  const reader = () => screen.root.root.findByType("MarkdownReader" as never);
+  const original = reader();
+  assert.equal(original.props.origin.id, "indexed");
+  host.item = { ...host.item, id: "new-index" };
+  await act(async () => useRevisions.setState({ artifacts: 2, writable: true }));
+  assert.ok(reader() === original, "a changed index ID must not replace the editor");
+  assert.equal(reader().props.origin.id, "indexed");
+  assert.equal(reader().props.writable, true);
+  const read = host.read;
+  host.read = async () => { throw new Error("unavailable"); };
+  await act(async () => useRevisions.setState({ artifacts: 3 }));
+  assert.ok(reader() === original, "a failed refresh must not close the editor");
+  host.read = read;
+  host.item = { ...host.item, id: "indexed" };
+  await act(async () => useRevisions.setState({ pairing: { serverId: "second" } }));
+  assert.ok(reader() !== original, "a different computer needs a new editor");
+  assert.equal(reader().props.origin.serverId, "second");
+});
+
+test("a same-path PDF rewrite refreshes the editor without replacing a dirty draft", async () => {
+  const { Preview, host, files, useRevisions, data } = previewFixture();
   async function open() {
     const mounted = await mount(el(Preview));
     try { return mounted.root.root.findByType("PdfEditor" as never).props.uri as string; }

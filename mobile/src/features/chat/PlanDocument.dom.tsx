@@ -31,6 +31,8 @@ export default function PlanDocument({ ref, source, section, editing, saving, da
   const { markdown, recovery } = useMemo(() => JSON.parse(decodeURIComponent(source)) as { markdown: string; recovery?: string }, [source]);
   const mount = useRef<HTMLDivElement>(null);
   const raw = useRef<HTMLTextAreaElement>(null);
+  const crlf = useMemo(() => markdown.includes("\r\n"), [markdown]);
+  const sourceText = (value: string) => crlf ? value.replace(/\r?\n/g, "\r\n") : value;
   const sourceEdit = useMemo(() => allowEmpty && needsMarkdownSource(label, markdown), [allowEmpty, label, markdown]);
   const editor = useRef<Editor | null>(null);
   const initial = useRef("");
@@ -72,7 +74,7 @@ export default function PlanDocument({ ref, source, section, editing, saving, da
   useDOMImperativeHandle(ref, () => {
     function send(action: string) {
       if (raw.current) {
-        const text = markdown.includes("\r\n") ? raw.current.value.replace(/\n/g, "\r\n") : raw.current.value;
+        const text = sourceText(raw.current.value);
         void callbacks.current.onRequest(action, text, text !== markdown);
         return;
       }
@@ -108,7 +110,10 @@ export default function PlanDocument({ ref, source, section, editing, saving, da
     `}</style>
     {editing && sourceEdit ? <textarea ref={raw} aria-label="Edit Markdown source" defaultValue={recovery ?? markdown} readOnly={saving}
       style={{ boxSizing: "border-box", display: "block", width: "100%", height: "100dvh", padding: "1rem", border: 0, fontSize, fontFamily: "monospace", background: "Canvas", color: "CanvasText" }}
-      onChange={e => void onDraft(e.target.value === markdown ? null : e.target.value)} />
+      onChange={e => {
+        const text = sourceText(e.target.value);
+        void onDraft(text === markdown ? null : text);
+      }} />
       : editing && <nav aria-label="Format text">{tools.map(([label, child, run]) => <button key={label} aria-label={label} disabled={saving} onMouseDown={e => e.preventDefault()} onClick={run}>{child}</button>)}</nav>}
     <div ref={mount} hidden={editing && sourceEdit} />
   </main>;

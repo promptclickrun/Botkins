@@ -20,6 +20,7 @@ import { useCapability, useHostCapability, useHostMember, useOnline, usePart } f
 import { api, attempt } from "@/state/link";
 import { markdownTarget, readMarkdownArtifact, saveMarkdownArtifact } from "@/state/markdownFiles";
 import { showToast, useApp } from "@/state/store";
+import { hostOfId } from "@/state/unified";
 import { Button, EmptyState, HtmlFrame, IconButton, Loading, Page, radius, space, T, Tap, useTheme } from "@/ui";
 import { ArtifactThumb } from "./ArtifactBits";
 // Code with line numbers and colors (a chat's files open here too, "workspace-files-v1").
@@ -100,15 +101,20 @@ function AddToProject({ artifact }: { artifact: Artifact }) {
 
 export default function ArtifactView() {
   const { id = "" } = useLocalSearchParams<{ id: string }>();
+  const serverId = useApp(state => hostOfId(id, state.pairing?.serverId ?? null));
+  // A Files path can resolve to an indexed ID or a canonical path. Own the draft by route and computer.
+  return <ArtifactRoute key={JSON.stringify([serverId, id])} id={id} />;
+}
+
+function ArtifactRoute({ id }: { id: string }) {
   const can = useCapability("artifacts-v1");
   const online = useOnline();
   const revision = usePart("revs")?.artifacts;
   // When online, wait for the existing metadata read before showing or sharing a cached file.
-  const [checked, setChecked] = useState<{ id: string; item: Artifact }>();
-  const [draft, setDraft] = useState<Artifact>();
-  const current = checked?.id === id ? checked.item : !online ? remembered(id) : undefined;
+  const [checked, setChecked] = useState<Artifact>();
+  const current = checked ?? (!online ? remembered(id) : undefined);
   // A refresh of a re-sent file must not remount a dirty editor under the person's hands.
-  const pinned = draft && draft.id === id ? draft : undefined;
+  const [pinned, setDraft] = useState<Artifact>();
   const artifact = pinned ?? current;
   const key = artifact && artifactKey(artifact);
   const [failed, setFailed] = useState<string>();
@@ -120,8 +126,7 @@ export default function ArtifactView() {
     readArtifact(id).then(
       (found) => {
         if (!live) return;
-        setChecked({ id, item: found });
-        if (previewKind(found) === "markdown") setDraft(old => old?.id === found.id ? old : found);
+        setChecked(found);
         setFailed(undefined);
       },
       (error: unknown) => live && setFailed(errorText(error, "Couldn't open that file.")),
@@ -199,7 +204,7 @@ export default function ArtifactView() {
       <Page>
         {bar}
         {head}
-        <MarkdownFile key={artifact.id} artifact={artifact} onClose={() => setDraft(undefined)} />
+        <MarkdownFile artifact={artifact} pin={setDraft} />
       </Page>
     );
   if (isTextPreview(kind))
@@ -238,22 +243,21 @@ export default function ArtifactView() {
 // ---- Markdown: the Plan reader, on the whole file
 
 /** Opens at once; closing leaves the file's page, which keeps its other actions. */
-function MarkdownFile({ artifact, onClose }: { artifact: Artifact; onClose: () => void }) {
+function MarkdownFile({ artifact, pin }: { artifact: Artifact; pin: (file?: Artifact) => void }) {
   const [open, setOpen] = useState(true);
-  const [host] = useState(() => markdownTarget(artifact.id));
+  const host = useMemo(() => markdownTarget(artifact.id), [artifact.id]);
   const capable = useHostCapability("markdown-files-v1", host?.serverId);
   const member = useHostMember(host?.serverId);
   const online = useApp(s => !!host && s.synced && !s.pendingBaselines?.includes(host.serverId) && (s.unified
     ? s.unifiedHosts.some(h => h.id === host.serverId && h.state === "online")
     : s.pairing?.serverId === host.serverId && s.link === "online"));
   const big = (artifact.size ?? 0) > MARKDOWN_LIMIT;
+  useEffect(() => { if (open && host && !big) pin(artifact); }, [open, host, big, pin, artifact]);
   const origin = useMemo<ReaderSource | undefined>(() => host && {
     noun: "file", title: artifact.name, serverId: host.serverId, scope: "file", id: host.rawId, revision: artifact.version ?? "", allowEmpty: true,
     async read(active) {
       const { markdown, version } = await readMarkdownArtifact(host, active);
-      const editable = capable && !member && !!version;
-      const note = !capable && !member ? "Update the app on your computer to edit Markdown here." : undefined;
-      return { markdown, revision: version ?? "", surfaceId: host.rawId, editable, note };
+      return { markdown, revision: version ?? "", surfaceId: host.rawId, editable: !!version };
     },
     async save(markdown, doc) {
       if (typeof doc.revision !== "string" || !doc.revision) throw new Error("This computer can't save this file.");
@@ -264,9 +268,11 @@ function MarkdownFile({ artifact, onClose }: { artifact: Artifact; onClose: () =
     saveLabel: () => "Save",
     fileName: () => artifact.name,
     downloadOriginal: () => shareArtifact(artifact),
-  }, [artifact, host, capable, member]);
+  }, [artifact, host]);
   if (!host) return <EmptyState icon={CircleAlert} title="Reconnect to open this file" />;
-  if (open && origin && !big) return <MarkdownReader origin={origin} online={online} close={() => { setOpen(false); onClose(); }} />;
+  if (open && origin && !big) return <MarkdownReader origin={origin} online={online} writable={capable && !member}
+    note={!capable && !member ? "Update the app on your computer to edit Markdown here." : undefined}
+    close={() => { setOpen(false); pin(undefined); }} />;
   return (
     <View style={{ gap: space.md, paddingTop: space.lg }}>
       {big && (
