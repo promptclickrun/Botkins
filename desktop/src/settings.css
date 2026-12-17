@@ -929,8 +929,7 @@ dialog.new-bot-sheet > .sectionhead {
   overscroll-behavior: contain;
   padding: 22px 24px;
 }
-.botform-body .template-bundle {
-  grid-column: 1 / -1;
+.botform .template-bundle {
   min-width: 0;
   overflow-wrap: anywhere;
 }

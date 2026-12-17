@@ -1,5 +1,5 @@
 import { type Href, router, useLocalSearchParams, usePreventRemove } from "expo-router";
-import { Bot as BotIcon, Check, Expand, FileUp, Info, Laptop, Layers, LayoutTemplate, Pencil, Plus, Sparkles } from "lucide-react-native";
+import { Bot as BotIcon, Check, Expand, FileUp, Info, Laptop, Layers, LayoutTemplate, Package, Pencil, Plus, Sparkles } from "lucide-react-native";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Alert, View, useWindowDimensions } from "react-native";
 import { KeyboardAwareScrollView, KeyboardAvoidingView } from "react-native-keyboard-controller";
@@ -18,14 +18,15 @@ import { showToast, useApp } from "@/state/store";
 import { idForHost } from "@/state/unified";
 import { BotAvatar, Button, EmptyState, Field, Group, HoldMenu, IconButton, Label, Loading, Row, Sheet, space, T, Tap, type TextPromptOptions, useTextPrompt, useTheme } from "@/ui";
 import { Studio } from "./BotStudio";
+import { confirmDiscard } from "@/ui/useDraftExit";
 import { addable } from "./agents";
 import { counter, LIMITS } from "./limits";
 import { type Starter, starterById, STARTERS } from "../../../link-host/starters.mjs";
-import { suggestedNamesForStarter } from "@/features/chat/starterPrompts";
+import { suggestedNamesForStarter, templateContentsLabel } from "@/features/chat/starterPrompts";
 import { PROACTIVE_TEAM } from "./proactive";
 
 type Start = { key: string; name: string; role: string; instructions: string; summary?: string; look?: BotkinLook; avatar?: BotInput["avatar"]; bundle?: BotInput["bundle"]; note?: string; agent?: ImportableAgent; starter?: string };
-type Detail = "start" | "templates" | "import" | "computer" | "look" | "names" | "instructions" | "about";
+type Detail = "start" | "templates" | "import" | "computer" | "importComputer" | "look" | "names" | "instructions" | "about" | "included";
 
 /** The same built-in starters as the computer. */
 const starterStart = (starter: Starter): Start => ({
@@ -104,8 +105,11 @@ export default function NewBot() {
     if (!creating.current) showPicker(next);
   };
   const close = () => setPicker(undefined);
-  const back = () => setPicker(picker === "templates" || picker === "import" ? "start" : undefined);
-  const allowRemove = usePreventRemove(!!picker && hosts.length > 0, back);
+  const back = () => {
+    if (picker === "importComputer") setPicker("import");
+    else if (picker === "templates" || picker === "import") setPicker("start");
+    else close();
+  };
   const options = { advanced: capabilities?.includes("looks-v2"), capabilities };
   const prompt = useTextPrompt();
   const [look, setLook] = useState<BotkinLook>(() => randomLook({ capabilities: options.capabilities }));
@@ -116,6 +120,16 @@ export default function NewBot() {
   const [instructions, setInstructions] = useState("");
   const [start, setStart] = useState<Start | undefined>(undefined);
   const [busy, setBusy] = useState(false);
+  const editedText = role !== (start?.role ?? "") || summary !== (start?.summary ?? "") || instructions !== (start?.instructions ?? "");
+  const editedName = name !== (start?.name ?? "");
+  const editedLook = !sameLook(look, initialLook);
+  const dirty = editedText || editedName || editedLook;
+  const inDetail = !!picker && hosts.length > 0;
+  const allowRemove = usePreventRemove(inDetail || dirty || busy, ({ repeat }) => {
+    if (creating.current) return;
+    if (inDetail) return back();
+    confirmDiscard(repeat);
+  });
   // A failed provider lookup still leaves file import available.
   const [agents, setAgents] = useState<ImportableAgent[]>();
   const [reading, setReading] = useState(false);
@@ -176,8 +190,7 @@ export default function NewBot() {
   const pick = (next?: Start, done?: () => void) => {
     if (next?.agent?.problem) return showToast(next.agent.problem, "error");
     const nextLook = replacementLook(next);
-    const edited = role !== (start?.role ?? "") || summary !== (start?.summary ?? "") || instructions !== (start?.instructions ?? "") ||
-      (next?.agent && name !== (start?.name ?? "")) || (nextLook && !sameLook(look, initialLook));
+    const edited = editedText || (next?.agent && editedName) || (nextLook && editedLook);
     const replace = () => { apply(next, true, nextLook); done?.(); };
     if (!edited) return replace();
     Alert.alert("Replace your edits?", next ? `Use ${next.name} as the starting point for this bot.` : "Clear the role, about and instructions.", [
@@ -263,6 +276,22 @@ export default function NewBot() {
 
   // Keep the editor mounted across reconnects so the person's draft survives.
   if (!hosts.length) return <Sheet title="New bot"><EmptyState title="No connected computer allows you to create bots" /></Sheet>;
+  const computer = (unified || !target) && (
+    <Row title="Computer" titleLines={0} leading={<Laptop size={19} color={colors.ink} />} chevron disabled={reading}
+      onPress={() => setPicker(picker === "import" ? "importComputer" : "computer")}
+      trailing={<T variant="subhead" color="muted" style={{ maxWidth: "54%", textAlign: "right" }}>{target?.name ?? "Computer unavailable"}</T>} />
+  );
+  const starters = (picker === "start" || picker === "templates") && (
+    <View>
+      <Label>{picker === "start" ? "Starters" : "All starters"}</Label>
+      <Group>
+        {STARTERS.map(starterStart).map(item => (
+          <Row key={item.key} title={item.name} titleLines={0} subtitle={item.summary} subtitleLines={0} onPress={() => pick(item)} leading={<BotAvatar look={item.look} size={40} />}
+            trailing={start?.key === item.key ? <Check size={18} color={colors.ink} /> : undefined} />
+        ))}
+      </Group>
+    </View>
+  );
   if (picker === "start") return (
     <Sheet key="start" title="Start from" onClose={close}>
       <Group>
@@ -270,15 +299,7 @@ export default function NewBot() {
         <Row title="Templates" subtitle="Marketplace and saved templates" subtitleLines={0} leading={<LayoutTemplate size={19} color={colors.ink} />} chevron onPress={() => setPicker("templates")} />
         <Row title="Import" subtitle={canFiles ? "From a file or an existing agent" : "From an existing agent"} subtitleLines={0} leading={<FileUp size={19} color={colors.ink} />} chevron onPress={() => setPicker("import")} />
       </Group>
-      <View>
-        <Label>Starters</Label>
-        <Group>
-          {STARTERS.map(starterStart).map((item) => (
-            <Row key={item.key} title={item.name} titleLines={0} subtitle={item.summary} subtitleLines={0} onPress={() => pick(item)} leading={<BotAvatar look={item.look} size={40} />}
-              trailing={start?.key === item.key ? <Check size={18} color={colors.ink} /> : undefined} />
-          ))}
-        </Group>
-      </View>
+      {starters}
     </Sheet>
   );
   if (picker === "templates") return (
@@ -323,10 +344,12 @@ export default function NewBot() {
         {source ? <MarketTemplates key={`${hostId}:${target?.personId}:${bundlesSupported}`} source={source} pick={(template) => pick(marketStart(template))} />
           : <EmptyState title={unavailable ?? "Choose a computer"} />}
       </View>
+      {starters}
     </Sheet>
   );
   if (picker === "import") return (
     <Sheet key="import" title="Import" onClose={back}>
+      {computer && <Group>{computer}</Group>}
       {canFiles && <Button title="Import from file…" icon={FileUp} variant="secondary" loading={reading} onPress={() => void importOne()} />}
       {!hostId ? <EmptyState title="Choose a computer" /> : !agents ? <Loading label="Looking for agents" /> :
         [...new Set(agents.map(a => a.providerName))].map(provider => {
@@ -337,8 +360,12 @@ export default function NewBot() {
               {list.map(a => <Row key={a.key} title={a.name} titleLines={0} subtitle={a.problem ?? (a.added ? "Already a bot · " + a.role : a.role)} subtitleLines={0}
                 disabled={!!a.problem || reading} onPress={() => pick(agentStart(a))} leading={<BotIcon size={20} color={colors.ink} />} />)}
               {(!unified || hostId === settingsId) && addable(list).length > 1 && <Row title="Add several…" chevron disabled={reading} onPress={() => {
-                allowRemove();
-                router.replace("/bot/agents" as Href);
+                const leave = () => {
+                  allowRemove();
+                  router.replace("/bot/agents" as Href);
+                };
+                if (dirty) confirmDiscard(leave);
+                else leave();
               }} />}
             </Group>
           </View>;
@@ -353,15 +380,15 @@ export default function NewBot() {
     setLook(value);
     close();
   }} />;
-  if (picker === "computer") return (
-    <Sheet key="computer" title="Computer" onClose={close}>
+  if (picker === "computer" || picker === "importComputer") return (
+    <Sheet key="computer" title="Computer" onClose={back}>
       <Group>
         {hosts.map(host => <Row key={host.id} title={host.name} titleLines={0} leading={<Laptop size={20} color={colors.ink} />}
           trailing={host.id === hostId ? <Check size={20} color={colors.ink} /> : undefined}
           onPress={() => {
-            if (agent && host.id !== hostId) return pick(undefined, () => choose(host));
-            choose(host);
-            close();
+            const select = () => { choose(host); back(); };
+            if (agent && host.id !== hostId) pick(undefined, select);
+            else select();
           }} />)}
       </Group>
     </Sheet>
@@ -386,7 +413,13 @@ export default function NewBot() {
         hint={`${instructions.length.toLocaleString()} / ${LIMITS.instructions.toLocaleString()}`} style={{ height: Math.max(200, height * 0.54) }} />
     </Sheet>
   );
+  if (picker === "included") return (
+    <Sheet key="included" title="Included" onClose={close}>
+      <TemplateBundle bundle={start?.bundle} supported={bundlesSupported} />
+    </Sheet>
+  );
 
+  const included = templateContentsLabel(start?.bundle);
   const footerHeight = control.button.lg + space.sm * 2;
   return (
     <Sheet title="New bot" scroll={false} contentStyle={{ paddingHorizontal: 0, paddingBottom: 0 }} footer={
@@ -425,16 +458,19 @@ export default function NewBot() {
           </T>
         )}
         <View>
-          <Field label="Instructions" placeholder="What should it do, and how?" value={instructions} onChangeText={edit(setInstructions)} maxLength={LIMITS.instructions} area
+          <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
+            <T variant="subhead" weight="600" color="ink2" style={{ flex: 1 }}>Instructions</T>
+            <IconButton label="Expand instructions" icon={Expand} size={44} onPress={() => setPicker("instructions")} />
+          </View>
+          <Field accessibilityLabel="Instructions" placeholder="What should it do, and how?" value={instructions} onChangeText={edit(setInstructions)} maxLength={LIMITS.instructions} area
             hint={counter(instructions, LIMITS.instructions)} style={{ height: Math.max(140, Math.min(220, height * 0.22)) }} />
-          <IconButton label="Expand instructions" icon={Expand} size={36} style={{ position: "absolute", right: 0, top: -12 }} onPress={() => setPicker("instructions")} />
         </View>
         <Group>
           <Row title="About" value={summary.trim() ? "View" : "Optional"} leading={<Info size={19} color={colors.ink} />} chevron onPress={() => setPicker("about")} />
-          {(unified || !target) && <Row title="Computer" titleLines={0} leading={<Laptop size={19} color={colors.ink} />} chevron onPress={() => setPicker("computer")}
-            trailing={<T variant="subhead" color="muted" style={{ maxWidth: "54%", textAlign: "right" }}>{target?.name ?? "Computer unavailable"}</T>} />}
+          {computer}
+          {!!included && <Row title="Included" titleLines={0} subtitle={included} subtitleLines={0} leading={<Package size={19} color={colors.ink} />} chevron onPress={() => setPicker("included")} />}
         </Group>
-        <TemplateBundle bundle={start?.bundle} supported={bundlesSupported} />
+        {!!included && !bundlesSupported && <T variant="footnote" color="muted">Update the app on your computer to include these items when creating this bot.</T>}
       </KeyboardAwareScrollView>
     </Sheet>
   );

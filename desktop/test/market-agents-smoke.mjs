@@ -107,7 +107,14 @@ try {
   await expect(sheet.locator("textarea[name=instructions]")).toHaveValue(/Ask before you send or delete anything\./);
   await expect(sheet.getByRole("note")).toContainText("From local-agent-market. Someone else wrote these instructions: read them first.");
   await expect(sheet.getByRole("button", { name: /^Start from/ })).toContainText("Sorter");
-  await expect(sheet.locator(".template-bundle")).toContainText(bundle.routines[0].name);
+  await expect(sheet.locator(".template-bundle")).toHaveCount(0);
+  await sheet.getByRole("button", { name: /Included.*1 skill, 1 routine/ }).click();
+  const included = page.getByRole("dialog", { name: "Included" });
+  await expect(included.locator(".template-bundle")).toContainText(bundle.routines[0].name);
+  await expect(included.getByText(/Routines start paused/)).toBeVisible();
+  await included.getByText(bundle.skills[0].name, { exact: true }).click();
+  await expect(included.locator("details[open] p")).toBeVisible();
+  await included.getByRole("button", { name: "Done" }).click();
   await shot(page, "create-bot-filled");
   await sheet.locator("input[name=name]").fill("Sorter Two");
   await sheet.getByRole("button", { name: "Create bot", exact: true }).click();

@@ -28,12 +28,11 @@ test("the phone offers the six everyday starters in order and keeps Money manage
   );
 });
 
-test("Home's first run and New bot's templates both list the starters", () => {
+test("Home opens New bot with the selected starter and creation retains it", () => {
   const home = readFileSync(new URL("../src/features/home/Home.tsx", import.meta.url), "utf8");
   assert.match(home, /if \(!found\) return <Starters \/>;/);
   assert.match(home, /pathname: "\/bot\/new", params: \{ starter: starter\.id \}/);
   const newBot = readFileSync(new URL("../src/features/bots/NewBot.tsx", import.meta.url), "utf8");
-  assert.match(newBot, /<Label>Starters<\/Label>/);
   assert.match(newBot, /starter: start\.starter/, "Create tells the computer which starter it came from");
 });
 

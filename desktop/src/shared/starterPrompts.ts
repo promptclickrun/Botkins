@@ -164,3 +164,12 @@ export const GENERIC_SUGGESTED_NAMES: readonly string[] = ["Sunny", "Atlas", "Ju
 export function suggestedNamesForStarter(starterId?: string): readonly string[] {
   return (starterId && SUGGESTED_NAMES_BY_STARTER[starterId]) || GENERIC_SUGGESTED_NAMES;
 }
+
+export function templateContentsLabel(bundle?: { skills?: readonly unknown[]; routines?: readonly unknown[] }) {
+  const skills = bundle?.skills?.length;
+  const routines = bundle?.routines?.length;
+  return [
+    skills ? `${skills} ${skills === 1 ? "skill" : "skills"}` : "",
+    routines ? `${routines} ${routines === 1 ? "routine" : "routines"}` : "",
+  ].filter(Boolean).join(", ");
+}
