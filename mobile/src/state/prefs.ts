@@ -14,6 +14,8 @@ import { barFromOrder, barLayoutOf, barOf, type PinId, type TabId, USUAL_BAR } f
 
 const KEY = "botkins.prefs.v1";
 
+export type StartBot = { host: string; person: string; bot: string };
+
 export type Prefs = {
   /** Follow the phone, or always light or dark. */
   mode: "system" | "light" | "dark";
@@ -68,6 +70,8 @@ export type Prefs = {
   nameTag: boolean;
   /** The chosen start screen, stored under the original Main chat key. */
   mainChat: "brief" | "carousel" | "list";
+  startPromptSeen: boolean;
+  startBot: StartBot | null;
   /** The spaces whose panels show open on the space's page. Every other space shows them as cards. */
   openSpaces: string[];
   /** The panels pinned to Home, in the order they were pinned. A panel of another computer is kept and not shown. */
@@ -102,9 +106,10 @@ export type Prefs = {
 export type AutomationsView = "routines" | "workflows";
 export type PanelPin = { spaceId: string; panelId: string };
 export const INBOX_CLEAR_LIMIT = 400;
-const defaults: Prefs = { mode: "system", lightTheme: DEFAULT_THEME, darkTheme: DEFAULT_THEME, themePicked: false, backdrop: DEFAULT_BACKDROP, thinkingStyle: "coast", textSize: TEXT_SIZE_DEFAULT, textSizePicked: false, font: DEFAULT_FONT, fontPicked: false, controlSize: "regular", haptics: true, avatarAnimations: DEFAULT_AVATAR_ANIMATIONS, todayOpen: true, foldedProviders: [], toldNotices: [], bar: USUAL_BAR, barLayout: [], allOrder: [], allHidden: [], homeBot: null, carouselOrders: {}, inboxOrders: {}, inboxCleared: [], nameTag: true, mainChat: "brief", openSpaces: [], homePanels: [], computerOrder: [], primaryHost: null, chatChipOrder: [], taskFilters: [], taskSwimlanes: "none", unifiedHosts: false, excludedUnifiedHosts: [], settingsHost: null, agentMessages: "canvas", agentBubbleColor: "theme", threadsMenuMode: "auto-close", threadsMenuWidth: null, automationsDefault: "routines", watchPrimary: {} };
+const defaults: Prefs = { mode: "system", lightTheme: DEFAULT_THEME, darkTheme: DEFAULT_THEME, themePicked: false, backdrop: DEFAULT_BACKDROP, thinkingStyle: "coast", textSize: TEXT_SIZE_DEFAULT, textSizePicked: false, font: DEFAULT_FONT, fontPicked: false, controlSize: "regular", haptics: true, avatarAnimations: DEFAULT_AVATAR_ANIMATIONS, todayOpen: true, foldedProviders: [], toldNotices: [], bar: USUAL_BAR, barLayout: [], allOrder: [], allHidden: [], homeBot: null, carouselOrders: {}, inboxOrders: {}, inboxCleared: [], nameTag: true, mainChat: "brief", startPromptSeen: false, startBot: null, openSpaces: [], homePanels: [], computerOrder: [], primaryHost: null, chatChipOrder: [], taskFilters: [], taskSwimlanes: "none", unifiedHosts: false, excludedUnifiedHosts: [], settingsHost: null, agentMessages: "canvas", agentBubbleColor: "theme", threadsMenuMode: "auto-close", threadsMenuWidth: null, automationsDefault: "routines", watchPrimary: {} };
 
 export const usePrefs = create<Prefs>(() => defaults);
+export const usePrefsReady = create<boolean>(() => false);
 
 /** The text size everyone had before the default went up a step. It was saved for everyone, so by itself it doesn't show a choice. */
 const OLD_DEFAULT_TEXT_SIZE = 16;
@@ -128,6 +133,9 @@ function fingerprints(value: unknown) {
 
 /** Saved choices, checked one by one; anything unknown falls back to its default. Reads the old `appearance` too. */
 export function readPrefs(saved: Record<string, unknown>): Prefs {
+  const target = saved.startBot as Partial<StartBot> | null;
+  const startBot = target && isId(target.host) && isId(target.person) && isId(target.bot)
+    ? { host: target.host, person: target.person, bot: target.bot } : null;
   const dismissed = saved.inboxDismissed as Partial<NonNullable<Prefs["inboxDismissed"]>> | undefined;
   const mode = saved.mode ?? saved.appearance;
   // A saved size counts when the person picked it. Before that was recorded, the old default (16)
@@ -171,6 +179,11 @@ export function readPrefs(saved: Record<string, unknown>): Prefs {
     homeBot: isId(saved.homeBot) ? saved.homeBot : null,
     nameTag: typeof saved.nameTag === "boolean" ? saved.nameTag : defaults.nameTag,
     mainChat: saved.mainChat === "list" || saved.mainChat === "carousel" ? saved.mainChat : defaults.mainChat,
+    // Older builds serialized Inbox even when the person saved unrelated settings.
+    // Without the new flag we cannot distinguish that from a deliberate Inbox choice.
+    startPromptSeen: saved.startPromptSeen === true || saved.mainChat === "list" || saved.mainChat === "carousel" || !!startBot ||
+      (saved.mainChat === "brief" && saved.startPromptSeen !== false),
+    startBot,
     openSpaces: ids(saved.openSpaces),
     computerOrder: ids(saved.computerOrder),
     chatChipOrder: ids(saved.chatChipOrder),
@@ -201,6 +214,7 @@ export async function loadPrefs() {
   try {
     const saved = await readKept(KEY);
     if (saved) writes.hydrate(readPrefs(JSON.parse(saved) as Record<string, unknown>));
+    usePrefsReady.setState(true);
   } catch {
     // Unreadable choices fall back to the defaults.
   }
@@ -217,4 +231,5 @@ export function onPrefsPatch(listener: PrefsPatchListener) {
 const writes = preferenceWrites(usePrefs, value => keep(KEY, JSON.stringify(value)), (patch, before) => {
   for (const listener of patchListeners) listener(patch, before);
 });
-export const setPrefs = writes.write;
+export const setPrefs: typeof writes.write = (patch, edit, ready) =>
+  writes.write(patch.mainChat ? { ...patch, startPromptSeen: true } : patch, edit, ready);

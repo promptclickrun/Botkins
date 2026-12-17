@@ -18,6 +18,7 @@ import type { A2uiActionPayload, A2uiFunctionRpcPayload, A2uiPatchDataPayload, A
 import { loadChatPrefs, textMode, useChatPrefs } from "./chatPrefs";
 import { liveProjectParts, projectForBot } from "./threadProjects";
 import { loadPrefs, setPrefs, usePrefs } from "./prefs";
+import { fixedStart, startBotId } from "./homeTarget";
 import { bootGeofences } from "@/device/geofences";
 import { newPresenceKey, removePresenceKey } from "./presence";
 import { allocateDemo, DEMO_IDLE_MS, DEMO_KEY, type DemoLease, demoTransport, type HostedDemo, readDemo, releaseDemo } from "./hostedDemo";
@@ -764,7 +765,7 @@ function saveBootCacheNow() {
           }]
         : [];
   if (!live.length) return;
-  const chatId = homeChatIdOf(state.parts, usePrefs.getState().homeBot);
+  const chatId = startupChatId(state);
   const view = chatId ? state.chats[chatId] : undefined;
   const previous = lastCache?.topology === topology.key ? lastCache : null;
   const activeChat = chatId && view ? { chatId, view } : previous?.activeChat?.chatId === chatId ? previous?.activeChat : null;
@@ -884,12 +885,19 @@ function forgetCached(serverId: string) {
 // ---- The chat cache (chatCache.ts): every chat the person opened, kept on the device as rows, so it
 // is shown at once when opened again and is let go from memory once left for a while.
 
+function startupChatId(state: ReturnType<typeof useApp.getState>) {
+  const prefs = usePrefs.getState();
+  const target = fixedStart(prefs);
+  const id = target ? startBotId(state, target) : prefs.homeBot;
+  return homeChatIdOf(state.parts, id, target && id ? target.person : undefined);
+}
+
 /** True while the chat cache lets go of chats it holds on the device (not a deletion). */
 let releasingChats = false;
 /** The chats that stay in memory: on screen, about to be, the Home chat and the few opened last. */
 function keptChats(): string[] {
   const state = useApp.getState();
-  const home = homeChatIdOf(state.parts, usePrefs.getState().homeBot);
+  const home = startupChatId(state);
   return [
     ...watched.shown(),
     ...replies.shown(),
@@ -2438,7 +2446,7 @@ export async function syncForPush(ms: number, { prefetchChats = true } = {}) {
   if (AppState.currentState !== "active") {
     const now = Date.now();
     const state = useApp.getState();
-    const homeId = homeChatIdOf(state.parts, usePrefs.getState().homeBot);
+    const homeId = startupChatId(state);
     const priorityIds = [
       ...(lastForegroundChat ? [lastForegroundChat.id] : []),
       ...recentChatIds,

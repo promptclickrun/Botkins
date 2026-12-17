@@ -9,6 +9,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { Artifact } from "@/link/types";
 import { useBot, useBots, useCapability, useOnline } from "@/state/hooks";
 import { usePrefs } from "@/state/prefs";
+import { fixedStart, useHomeId } from "@/state/homeTarget";
 import { BackdropLayer, BotAvatar, Chip, EmptyState, Group, LinkBanner, Loading, space, T, useTheme } from "@/ui";
 import { ArtifactRow } from "./ArtifactBits";
 import { useArtifactList } from "./data";
@@ -21,7 +22,7 @@ export default function ArtifactList() {
   const params = useLocalSearchParams<{ botId?: string; folder?: string; title?: string }>();
   // All › Files opens without a bot: it shows the first tab's bot, and a row of bots to pick another.
   const bots = useBots();
-  const homeBot = usePrefs((prefs) => prefs.homeBot);
+  const homeBot = useHomeId(usePrefs(fixedStart), usePrefs(prefs => prefs.homeBot));
   const [picked, setPicked] = useState<string>();
   const botId = artifactsBot({ given: params.botId, picked, home: homeBot, bots });
   const choosing = !params.botId && !params.folder && bots.filter((each) => !each.hidden).length > 1;

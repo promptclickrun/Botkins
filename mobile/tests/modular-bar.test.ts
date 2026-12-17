@@ -432,6 +432,7 @@ test("the first tab shows the bot's chat under the row of bots, and Home while t
   // The small pill draws an icon itself: each icon stands in as its own name.
   const icons = new Proxy({}, { get: (_, name) => (typeof name === "string" && /^[A-Z]/.test(name) ? name : undefined) });
   const BotHome = phoneModule("../src/features/home/BotHome", {
+    "./useWorkAccess": { useWorkAccess: () => () => ({ chat: true, view: true, viewChats: true, createChat: true, main: true, live: true }) },
     "@/features/voice/VoiceAvatarTransition": { VoiceAvatarAnchor: "VoiceAvatarAnchor" },
     "lucide-react-native": icons, "react-native": native, "react-native-safe-area-context": safeArea,
     "react-native-reanimated": { ...animated, scrollTo: nativeScroll, useAnimatedScrollHandler: (handler: unknown) => handler },

@@ -7,6 +7,7 @@ import { useKeyboardState } from "react-native-keyboard-controller";
 import Animated, { LinearTransition } from "react-native-reanimated";
 import { useCan } from "@/state/hooks";
 import { usePrefs } from "@/state/prefs";
+import { useApp } from "@/state/store";
 import { badgeColors, Glass, space, T, Tap, tint, useMotion, useTheme } from "@/ui";
 import { openPlace } from "./open";
 import { PLACE_ICONS } from "./placeIcons";
@@ -21,6 +22,10 @@ function Destinations({ page, setPage, edit }: { page: Page; setPage: (page: Pag
   const hidden = usePrefs(p => p.allHidden);
   const bar = usePrefs(p => p.bar);
   const inbox = usePrefs(p => p.mainChat === "brief");
+  const requests = useApp(state => {
+    const team = state.parts.team;
+    return state.parts.meta?.you?.kind !== "member" && team && "requests" in team ? team.requests.length : 0;
+  });
   const { colors } = useTheme();
   const full = page === "destinations";
   // Respect a saved order. On a new phone, put Files within reach alongside Work and Spaces.
@@ -43,7 +48,7 @@ function Destinations({ page, setPage, edit }: { page: Page; setPage: (page: Pag
     {!inbox && row("Inbox", Inbox, () => router.push("/brief"))}
     {places.map(id => row(placeTitle(id), PLACE_ICONS[id], () => openPlace(id)))}
     {full ? <>
-      {row("Settings", Settings, () => router.push("/settings"))}
+      {row(requests ? `Settings (${requests})` : "Settings", Settings, () => router.push("/settings"))}
       {row("Arrange tabs", ArrowUpDown, () => router.push("/settings/tabs"))}
       {row("Edit destinations", SlidersHorizontal, edit)}
     </> : row("All destinations", LayoutGrid, "destinations")}
@@ -94,7 +99,7 @@ export function PhoneDock({ state, descriptors, emitter, navigateToTab, insets }
               {routes.map(route => {
                 const { title, tabBarBadge: count, tabBarIcon } = descriptors[route.key]!.options;
                 const selected = current === route.key;
-                const color = selected ? colors.accent : colors.ink;
+                const color = selected ? colors.accentText : colors.ink;
                 return <Tap key={route.key} sink={1} hitSlop={0} feel="select" accessibilityRole={route === more ? "button" : "tab"}
                   accessibilityLabel={count ? `${title}, ${count}` : title} accessibilityState={{ selected }}
                   onPress={() => route === more ? setPage("more") : select(route.key)}

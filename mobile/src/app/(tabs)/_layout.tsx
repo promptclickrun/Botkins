@@ -12,6 +12,7 @@ import { usePlaces } from "@/features/all/usePlaces";
 import { PhoneDock } from "@/features/all/PhoneDock";
 import type { Bot } from "@/link/types";
 import { usePart } from "@/state/hooks";
+import { fixedStart, startBotId } from "@/state/homeTarget";
 import { usePrefs } from "@/state/prefs";
 import { useApp } from "@/state/store";
 import { barTabs, botTabLabel, PINNABLE, type TabId } from "@/state/tabs";
@@ -112,7 +113,9 @@ export default function TabsLayout() {
   const [inboxPress, pressInbox] = useState(0);
   const hasBackdrop = usePrefs((prefs) => prefs.backdrop !== "clean");
   // The Main tab is named for the bot it shows, when that is one short word (botTabLabel).
-  const homeBot = usePrefs((prefs) => prefs.homeBot);
+  const fixed = usePrefs(fixedStart);
+  const last = usePrefs(prefs => prefs.homeBot);
+  const homeBot = useApp(state => fixed ? startBotId(state, fixed) : last);
   const bots = usePart("bots");
   const bot = useMemo(() => pickHomeBot(homeBots(bots ?? []), homeBot), [bots, homeBot]);
   const label = botTabLabel(bot?.name);
@@ -134,10 +137,11 @@ export default function TabsLayout() {
   const counts: Partial<Record<TabId, number>> = { chats: unread, [brief ? "index" : "work"]: waiting, all: elsewhere };
   const arranged = barTabs(savedBar, brief, layout).filter(id => id === "index" || id === "all" || on(id));
   const order: TabId[] = [...arranged, ...PINNABLE.filter((id) => !bar.includes(id))];
+  const homePress = brief ? () => pressInbox(n => n + 1) : fixed ? () => useApp.setState({ browsingHome: undefined }) : undefined;
   const tabs = order.map(id => ({
     id, title: titles[id], count: counts[id] ?? 0,
     icon: icons[id === "index" && brief ? "brief" : id === "all" && phone ? "more" : id],
-    listeners: id === "index" && brief ? { tabPress: () => pressInbox(n => n + 1) } : undefined,
+    listeners: id === "index" && homePress ? { tabPress: homePress } : undefined,
     hidden: id !== "index" && id !== "all" && !on(id),
   }));
   const barView = tablet || phone ? <BottomTabs tabs={tabs} tablet={tablet} bot={phone && start === "carousel" ? bot : undefined} /> : (

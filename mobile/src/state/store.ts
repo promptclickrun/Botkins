@@ -31,6 +31,8 @@ type ChatText = { stream: string; thinking: string };
 export type AppState = {
   /** Saved choices and the pairing were read from the phone's storage. */
   booted: boolean;
+  /** Browsing other bots must never replace a fixed startup choice. */
+  browsingHome?: string;
   /** The computer in use. The phone follows one computer at a time. */
   pairing: Pairing | null;
   /** Wake and reconnect deltas establish the current requests before new ones may interrupt. */
@@ -112,6 +114,7 @@ const resets = new Set<() => void>();
 /** Registers a cache to empty when the computer in use changes. */
 export const onComputerChange = (reset: () => void) => void resets.add(reset);
 export function forgetComputer() {
+  if (useApp.getState().browsingHome) useApp.setState({ browsingHome: undefined });
   for (const reset of resets) reset();
 }
 

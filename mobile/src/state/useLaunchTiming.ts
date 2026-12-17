@@ -4,6 +4,7 @@
 import { useEffect, useState } from "react";
 import { HOME_BOT_WAIT_MS, waitingForHomeBot } from "@/features/home/homeBot";
 import { usePrefs } from "./prefs";
+import { fixedStart, useHomeId } from "./homeTarget";
 import { useApp } from "./store";
 
 const WAIT_MARKS = [HOME_BOT_WAIT_MS];
@@ -13,7 +14,7 @@ const WAIT_MARKS = [HOME_BOT_WAIT_MS];
  * isn't among `shown` yet and a computer is still connecting. HOME_BOT_WAIT_MS at most.
  */
 export function useHomeBotWait(shown: readonly { id: string }[]): boolean {
-  const saved = usePrefs((prefs) => prefs.homeBot);
+  const saved = useHomeId(usePrefs(fixedStart), usePrefs(prefs => prefs.homeBot));
   const unified = useApp((state) => state.unified);
   const unifiedHosts = useApp((state) => state.unifiedHosts);
   const facts = { saved, shown, unified, unifiedHosts };
