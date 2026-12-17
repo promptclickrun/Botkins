@@ -1,6 +1,6 @@
 // All: every workspace place in the app as a tile (Settings and what it holds, such as models,
 // tools and skills, are one tap away from the Settings button and are no tiles). Which places a person has, the three groups they sit in
-// ("On your bar", "More" and "Hidden"), what a drop or a menu choice saves, and the one line each
+// ("On your bar", "Off your bar" and "Hidden"), what a drop or a menu choice saves, and the one line each
 // tile says. A place that is a tab can go on the bar; the rest open as pages. No React Native
 // imports, so tests/places.test.ts runs it.
 import { BAR_MAX, PINNABLE, type PinId } from "@/state/tabs";
@@ -56,8 +56,8 @@ export function placeOrder(saved: readonly unknown[]): PlaceId[] {
 }
 
 export type Zone = "bar" | "more" | "hidden";
-export const ZONE_TITLES: Record<Zone, string> = { bar: "On your bar", more: "More", hidden: "Hidden" };
-/** The bar holds three: a fourth sends its last one back to More. */
+export const ZONE_TITLES: Record<Zone, string> = { bar: "On your bar", more: "Off your bar", hidden: "Hidden" };
+/** Pinning a fourth tab takes the last one off the bar. */
 export const CAPS: GridCap[] = [{ zone: "bar", max: BAR_MAX, spill: "more" }];
 
 /** What All shows and saves. */

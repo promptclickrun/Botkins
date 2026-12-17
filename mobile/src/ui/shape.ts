@@ -31,6 +31,14 @@ export type Shape = {
 export const IPAD_TAB_HEIGHT = 56;
 export const iPadTabBottom = (safeBottom: number) => Math.max(6, safeBottom - 12);
 
+/** The composer and the floating bar must agree on the bar's top edge. */
+export function phoneDockMetrics(width: number, insets: Insets) {
+  const narrow = width - insets.left - insets.right < 375;
+  const size = narrow ? 52 : 56;
+  const bottom = Math.max(6, insets.bottom - 8);
+  return { size, bottom, pad: narrow ? 8 : 16, tabRoom: size + bottom - insets.bottom };
+}
+
 /** The narrowest content that gets a second pane: the opened iPhone Duo (669 points upright) and up. */
 export const WIDE_MIN = 640;
 /** And the least height: a phone on its side is wide enough but too short for a list beside a chat. */

@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { edgeRoom, faceScale, faceShown, frostOf, frostUnder, rowFaceSize, indexAt, middleOf, offsetOf, pillWords, STRIP, TUCK } from "../src/features/home/strip";
-import { chatDockRoom } from "../src/ui/shape";
+import { chatDockRoom, phoneDockMetrics } from "../src/ui/shape";
 
 test("the bot in the middle of the row is the one on show, whatever the row's width", () => {
   for (const width of [139, 281, 290, 328]) {
@@ -65,6 +65,11 @@ test("the bot on show is drawn large; the others small, whole and close together
 });
 
 test("the message box leaves the tab bar's room once, and only the home indicator's on a page", () => {
+  for (const [width, side, bottom] of [[320, 0, 0], [390, 10, 24], [390, 0, 34]]) {
+    const dock = phoneDockMetrics(width, { top: 0, left: side, right: side, bottom });
+    const room = chatDockRoom({ bottom, tabRoom: dock.tabRoom, pane: true, nativeTabInset: false, pad: 8 });
+    assert.equal(room, dock.bottom + dock.size, "no extra gap over either phone dock size");
+  }
   // The phone the gap was seen on (2026-11-28): in a tab its safe area is 85 points, the bar included.
   // The bar's 64 points were added again, which put the message box 149 points up.
   assert.equal(chatDockRoom({ bottom: 85, tabRoom: 64, pane: true, nativeTabInset: true, pad: 8 }), 85);
