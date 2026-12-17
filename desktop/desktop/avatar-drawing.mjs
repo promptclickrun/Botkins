@@ -247,7 +247,7 @@ const clip = (x, lo = 0, hi = 1) => Math.min(hi, Math.max(lo, x));
 function splitLayers(pics, count) {
   const planes = Object.fromEntries(LAYERS.map((layer) => [layer, new Uint8Array(count * 4)]));
   const peak = Object.fromEntries(LAYERS.map((layer) => [layer, 0]));
-  const fit = ROLES.map(() => ({ num: [0, 0, 0], den: 0, any: false }));
+  const fit = ROLES.map(() => ({ num: [0, 0, 0], den: 0, sample: -1 }));
   const put = (layer, n, rgb, alpha) => {
     const plane = planes[layer];
     for (let c = 0; c < 3; c++) plane[n * 4 + c] = byte(clip(rgb[c]));
@@ -278,16 +278,17 @@ function splitLayers(pics, count) {
     for (let r = 0; r < 3; r++) {
       if (M[r] <= 0.99) continue;
       const k = A[r] / M[r], off = W / M[r], f = fit[r];
-      f.any = true;
+      if (f.sample < 0) f.sample = n;
       f.den += k * k;
       for (let c = 0; c < 3; c++) f.num[c] += k * (premul(pics.own, n, c) / M[r] - off);
     }
   }
-  // Pure white paper is painted entirely by shade. Keep its transparent tint mask for phones.
-  const kept = LAYERS.filter((layer) => layer === "shade" || layer === "paper" || peak[layer] > 0.5 / 255);
-  const own = fit.map((f, i) => {
-    if (!f.any) return NO_ROLE_COLOR;
-    if (ROLES[i] === "paper" && !f.den) return "#ffffff";
+  // Black and white live entirely in shade. Check coverage, not tint, and keep both phone masks.
+  if (fit[0].sample < 0) fail("The drawing must have a visible shell around the faceplate.");
+  const kept = LAYERS.filter(layer => layer === "shade" || layer === "shell" || layer === "paper" || peak[layer] > 0.5 / 255);
+  const own = fit.map(f => {
+    if (f.sample < 0) return NO_ROLE_COLOR;
+    if (!f.den) return hexOf([0, 1, 2].map(c => premul(pics.own, f.sample, c)));
     return hexOf(f.num.map((v) => v / Math.max(f.den, 1e-4)));
   });
   return { planes, kept, own };
@@ -329,7 +330,6 @@ export async function compileAvatarDrawing(value) {
   const original = (await encodeWebp(unpremultiply(originalPixels), ORIGINAL_SIZE, ORIGINAL_SIZE)).toString("base64");
   const pics = Object.fromEntries(Object.entries(CODES).map(([code, paint]) => [code, rasterize(body(drawing, LAYER_SIZE, (part) => paint(part.role, part.fill))).pixels]));
   const { planes, kept, own } = splitLayers(pics, LAYER_SIZE * LAYER_SIZE);
-  if (!kept.includes("shell")) fail("The drawing must have a visible shell around the faceplate.");
   const layers = {};
   for (const layer of kept) layers[layer] = (await encodeWebp(planes[layer], LAYER_SIZE, LAYER_SIZE)).toString("base64");
   bounded({ preview, original, ...layers });

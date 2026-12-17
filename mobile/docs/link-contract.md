@@ -158,7 +158,7 @@ Use `respond(id, {action: "submitGroup", groupId, revision, submissionId, respon
 
 ## Bot Studio (`generated-avatars-v1`)
 
-Only an owner's paired phone or computer can use these calls. Hide generation on older hosts. Keep each request on the computer that owns the bot or was selected in New bot. The host uses its default model. No raw model SVG or user-selected filesystem path crosses this interface.
+Only an owner's paired phone or computer can use these calls. Member snapshots omit the capability. Hide generation on older hosts. Keep each request on the computer that owns the bot or was selected in New bot. The host uses its default model. No raw model SVG or user-selected filesystem path crosses this interface.
 
 - `avatars.generate({description})` starts a drawing from 1 to 200 characters and returns a temporary `{token}`. `avatars.result({token, stage})` waits up to 15 seconds for progress or completion. A pending result includes stage 0 (drawing) or 1 (checking); a finished result includes `id`, `name` and a PNG preview. Stop requesting results on dismissal and send `avatars.cancel({token})` for unfinished work. The host expires previews after 30 minutes or on restart.
 - `avatars.save({token})` saves only a checked preview and returns `{id,name}`. Repeating Save with the same live token is safe. `avatars.list({})` lists saved entries. Selecting the look still uses the ordinary bot edit or creation flow.

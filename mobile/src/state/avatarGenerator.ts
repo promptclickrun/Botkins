@@ -4,7 +4,7 @@ import { useHostCapability, useHostMember } from "./hooks";
 import { useApp } from "./store";
 import { callHost } from "./link";
 import { installAvatar } from "./faceFiles";
-import { AVATAR_CAP, generateAvatar, type AvatarEntry, type AvatarLayers } from "../../../desktop/src/shared/generatedAvatar";
+import { AVATAR_CAP, generateAvatar, loadAvatarBatch, type AvatarEntry, type AvatarLayers } from "../../../desktop/src/shared/generatedAvatar";
 
 export async function fetchGeneratedAvatar(hostId: string, id: string) {
   if (getFaces().get(id)?.generated) return true;
@@ -20,11 +20,14 @@ export function useAvatarGenerator(computer?: string | null) {
   const hostId = computer === undefined ? primary : computer ?? undefined;
   const supported = useHostCapability(AVATAR_CAP, hostId);
   const member = useHostMember(hostId);
+  const ready = useApp(state => !!hostId && !state.pendingBaselines?.includes(hostId) && (state.unified
+    ? state.unifiedHosts.some(host => host.id === hostId && host.included && host.state === "online")
+    : hostId === state.pairing?.serverId && state.link === "online" && state.synced));
   const available = !!hostId && supported && !member;
   const installed = useFaces();
   const [library, setLibrary] = useState<{ hostId: string; entries: AvatarEntry[] }>();
   useEffect(() => {
-    if (!available || !hostId) return;
+    if (!available || !hostId || !ready) return;
     let live = true;
     async function load(id: string) {
       const entries = await callHost<AvatarEntry[]>(id, "avatars.list", {});
@@ -34,14 +37,13 @@ export function useAvatarGenerator(computer?: string | null) {
         if (current?.hostId === id) for (const entry of current.entries) rows.set(entry.id, entry);
         return { hostId: id, entries: [...rows.values()] };
       });
-      for (const entry of entries) {
-        if (!live) return;
+      await loadAvatarBatch(entries, () => live, async entry => {
         await fetchGeneratedAvatar(id, entry.id);
-      }
+      });
     }
     void load(hostId).catch(error => { if (live) console.warn("Cannot load saved avatars", error); });
     return () => { live = false; };
-  }, [hostId, available]);
+  }, [hostId, available, ready]);
   const yours = available && library?.hostId === hostId ? library.entries.filter(e => installed.has(e.id)) : [];
   function generate(description: string, signal: AbortSignal, progress?: (step: number) => void) {
     if (!hostId || !available) throw Error("Reconnect to a computer that supports generated avatars.");

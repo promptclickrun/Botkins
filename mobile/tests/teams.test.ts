@@ -89,7 +89,7 @@ test("member parts contain only visible, owned and scrubbed data", () => {
   };
   const principal = { kind: "member", memberId: "m_one", name: "Sam", groupId: "g_member" };
   const ownerOnly = {
-    meta: { capabilities: ["teams-v1"], name: "Owner Mac" },
+    meta: { capabilities: ["teams-v1", "downloadable-faces-v1", "generated-avatars-v1"], name: "Owner Mac" },
     bots: [{ id: "bot-visible", name: "Visible" }, { id: "bot-hidden", name: "Hidden" }],
     chats: [{ id: "chat-own", botId: "bot-visible", createdBy: "m_one" }, { id: "chat-owner", botId: "bot-hidden", title: "Owner chat" }],
     live: {
@@ -120,6 +120,8 @@ test("member parts contain only visible, owned and scrubbed data", () => {
   };
 
   const filtered = filterParts(ownerOnly, principal, team);
+  assert.deepEqual(filtered.meta.capabilities, ["teams-v1", "downloadable-faces-v1"]);
+  assert.ok(ownerOnly.meta.capabilities.includes("generated-avatars-v1"));
   assert.equal(filtered.bots.length, 1);
   assert.deepEqual(filtered.chats.map((chat: any) => chat.id), ["chat-own"]);
   assert.deepEqual(filtered.live.active, ["chat-own"]);
