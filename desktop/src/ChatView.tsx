@@ -1503,6 +1503,11 @@ function ChatViewBody({
   const cacheLabel = context?.cache ? formatCacheStatus(context.cache, cacheNow) : null;
   const cacheToneClass = context?.cache ? cacheTone(context.cache, cacheNow) : "muted";
   const [contextOpen, setContextOpen] = useState(false);
+  const contextButton = useRef<HTMLButtonElement>(null);
+  const closeContext = useCallback(() => {
+    setContextOpen(false);
+    contextButton.current?.focus({ preventScroll: true });
+  }, []);
   const compactionPill = useCompactionPill(chat.id, state.compactions?.[chat.id]);
   const compacting = compactionPill?.status === "compacting";
   // The context actions the header used to carry; now in the context popover and in Details.
@@ -2344,6 +2349,7 @@ function ChatViewBody({
           {context && context.limit > 0 && (
             <div className="context-meter">
               <button
+                ref={contextButton}
                 className="context-open context-ring"
                 aria-haspopup="dialog"
                 aria-expanded={contextOpen}
@@ -2355,25 +2361,6 @@ function ChatViewBody({
                 <small>{percent}%</small>
                 {cacheLabel && <small className={"context-cache-tag tone-" + cacheToneClass}>· {cacheLabel}</small>}
               </button>
-              {contextOpen && (
-                <ContextDetails
-                  chat={chat}
-                  hostId={chatHost}
-                  runs={state.runs.filter((r) => r.chatId === chat.id)}
-                  fallbackModel={model}
-                  busy={busy}
-                  compacting={compacting}
-                  close={() => setContextOpen(false)}
-                  compact={manageChat ? () => {
-                    setContextOpen(false);
-                    compactNow();
-                  } : undefined}
-                  reset={ownMain ? () => {
-                    setContextOpen(false);
-                    resetContext();
-                  } : undefined}
-                />
-              )}
             </div>
           )}
           <div className={canGoal && chat.chatGoal ? "goal-capsule" : "goal-passthrough"}>
@@ -2415,6 +2402,25 @@ function ChatViewBody({
         </div>
       </div>
       <div className="messages-wrap">
+        {contextOpen && context && context.limit > 0 && (
+          <ContextDetails
+            chat={chat}
+            hostId={chatHost}
+            runs={state.runs.filter((r) => r.chatId === chat.id)}
+            fallbackModel={model}
+            busy={busy}
+            compacting={compacting}
+            close={closeContext}
+            compact={manageChat ? () => {
+              closeContext();
+              compactNow();
+            } : undefined}
+            reset={ownMain ? () => {
+              closeContext();
+              resetContext();
+            } : undefined}
+          />
+        )}
         <ChatFind
           openFind={openFind}
           key={marker?.at}

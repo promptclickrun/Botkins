@@ -18,9 +18,7 @@ seedApp(dir);
 delete env.ELECTRON_RUN_AS_NODE;
 const launch = () => _electron.launch({ args: process.env.BOTKINS_BINARY ? [] : ["."], executablePath: process.env.BOTKINS_BINARY, env });
 
-let app = await launch();
-await atHome(await home(app));
-await app.close();
+// Seed before first launch: the host imports the JSON workspace into SQLite on startup.
 const file = join(dir, "data", "workspace.json");
 const ws = JSON.parse(readFileSync(file, "utf8"));
 ws.settings.onboarded = true;
@@ -28,26 +26,36 @@ const bot = ws.bots[0];
 const chatId = randomUUID(), r1 = randomUUID(), r2 = randomUUID(), now = Date.now();
 ws.chats.unshift({
   id: chatId, botId: bot.id, title: "Context check", time: now, established: false,
-  context: { current: 48200, limit: 128000, system: 9100, tools: 21400, conversation: 16800, messages: 6, updatedAt: now },
+  context: { current: 48200, limit: 128000, system: 9100, tools: 21400, conversation: 16800, messages: 6, updatedAt: now,
+    cache: { status: "warm", expiresAt: now + 3600000, ttlObserved: "1h", ttlRequestedMs: 3600000 } },
   messages: [
     { role: "user", text: "First question", runId: r1 },
     { role: "assistant", text: "First answer", runId: r1 },
     { role: "user", text: "Second question", runId: r2 },
-    { role: "assistant", text: "Second answer", runId: r2 },
+    { role: "assistant", text: "Second answer\n\n| Item | Status |\n| --- | --- |\n| Layout | Ready |", runId: r2 },
   ],
 });
 ws.runs.unshift(
-  { id: r2, chatId, title: "Second question", time: now, status: "Completed", detail: "", usage: { input: 30000, output: 400, cacheRead: 22000, cost: 1, model: "gpt-test" } },
+  { id: r2, chatId, title: "Second question", time: now, status: "Completed", detail: "", firstTokenMs: 2900, model: { provider: "copilot", model: "gpt-test" },
+    usage: { input: 30000, output: 400, cacheRead: 22000, cacheWrite: 0, apiCost: 1, apiParts: { input: .6, output: .3, cacheRead: .1, cacheWrite: 0 }, model: "gpt-test" } },
   { id: r1, chatId, title: "First question", time: now - 60000, status: "Completed", detail: "", usage: { input: 20000, output: 300, cacheRead: 0, cost: 1, model: "gpt-test" } },
 );
 writeFileSync(file, JSON.stringify(ws));
 
-app = await launch();
+const app = await launch();
 try {
+  await app.firstWindow();
+  await app.evaluate(({ ipcMain }) => {
+    ipcMain.removeHandler("models");
+    ipcMain.handle("models", () => ["copilot", "claude"].map(provider => ({
+      id: "gpt-test", name: "GPT Test", provider, available: true, efforts: ["low", "medium", "high"], contextWindow: 128000, maxOutput: 16000, vision: true,
+    })));
+  });
   const page = await home(app);
+  const resize = (width, height) => app.evaluate(({ BrowserWindow }, size) => BrowserWindow.getAllWindows()[0].setSize(...size), [width, height]);
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
-  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1280, 880));
+  await resize(1440, 900);
   await atHome(page);
   await app.evaluate(({ BrowserWindow }, id) => BrowserWindow.getAllWindows()[0].webContents.send("open-chat", id), chatId);
   // Each reply shows the bot's avatar beside its name.
@@ -61,9 +69,25 @@ try {
   await page.getByRole("button", { name: /Context window: 38% used/ }).click();
   const popup = page.getByRole("dialog", { name: "Context window details" });
   await popup.waitFor();
-  await expect(popup).toContainText("48,200 of 128,000 tokens");
-  for (const text of ["Instructions and system", "9,100", "Tool definitions", "21,400", "Conversation", "16,800", "Free", "79,800", "Latest reply · GPT Test", "This chat · 2 replies", "50,000", "Premium requests"])
+  for (const text of ["48.2k / 128k", "System prompt", "9.1k", "Tool definitions", "21.4k", "Conversation", "16.8k", "79.8k free", "This chat", "2 turns", "Time to first token"])
     await expect(popup).toContainText(text);
+  const layout = () => page.evaluate(() => {
+    const rect = selector => document.querySelector(selector).getBoundingClientRect();
+    const chat = rect(".chat-main"), column = rect(".chat-column"), panel = rect(".context-details"), composer = rect(".composewrap");
+    const action = rect(".cd-buttons button:last-child");
+    return {
+      width: column.width, popup: panel.width, gap: composer.top - panel.bottom,
+      fits: document.querySelector(".cd-body").scrollWidth <= document.querySelector(".cd-body").clientWidth,
+      inside: panel.left >= chat.left && panel.right <= chat.right && panel.top >= rect(".chathead").bottom,
+      reachable: !!document.elementFromPoint(action.x + action.width / 2, action.y + action.height / 2)?.closest(".cd-buttons"),
+      columns: rect(".cd-budget-card").right < rect(".cd-cost").left,
+      wide: column.width > chat.width * .89 && Math.abs(rect(".composewrap .composer-shell").width - column.width) < 2 &&
+        rect(".md-table").width > rect("article.assistant .md p").width,
+    };
+  });
+  const full = await layout();
+  console.log("Wide thread", full);
+  assert.ok(full.wide && full.popup >= 640 && full.columns && full.inside && full.reachable && full.gap >= 8);
   if (shots)
     for (const theme of ["light", "dark"]) {
       await page.evaluate((theme) => window.botkins.setPreferences({ appearance: { theme } }), theme);
@@ -73,6 +97,43 @@ try {
     }
   await page.keyboard.press("Escape");
   await expect(popup).toHaveCount(0);
+  await expect(page.locator(".context-open")).toBeFocused();
+  await page.getByRole("button", { name: /^Chat model and thinking/ }).click();
+  const picker = page.getByRole("dialog", { name: "Model", exact: true });
+  await expect(picker.getByText("All providers", { exact: true })).toBeVisible();
+  assert.ok((await picker.boundingBox()).width >= 900);
+  if (shots) await page.screenshot({ path: join(shots, "models.png") });
+  await resize(800, 560);
+  await expect.poll(() => picker.evaluate(el => el.offsetWidth < 800 && el.scrollWidth <= el.clientWidth)).toBe(true);
+  await page.keyboard.press("Escape");
+  const input = page.getByRole("combobox", { name: "Message", exact: true });
+  await input.fill("Draft line\n".repeat(12));
+  await page.locator(".context-open").click();
+  await expect(popup).toBeVisible();
+  await expect.poll(layout).toMatchObject({ inside: true, reachable: true, columns: false, fits: true });
+  const body = popup.getByRole("region", { name: "Context usage and cost" });
+  await page.keyboard.press("PageDown");
+  await expect.poll(() => body.evaluate(el => el.scrollTop)).toBeGreaterThan(0);
+  await popup.locator("summary").click();
+  await expect(popup.locator(".cd-keys")).toBeVisible();
+  await expect.poll(async () => (await layout()).gap).toBeGreaterThanOrEqual(8);
+  if (shots) await page.screenshot({ path: join(shots, "short.png") });
+  await resize(1440, 900);
+  await expect.poll(layout).toMatchObject({ inside: true, reachable: true, columns: true });
+  await popup.getByRole("button", { name: "Close context details" }).click();
+  await page.getByRole("button", { name: "Open Studio", exact: true }).click();
+  await page.locator(".side-pane").waitFor();
+  await page.locator(".context-open").click();
+  await expect.poll(layout).toMatchObject({ inside: true, reachable: true });
+  await resize(1440, 560);
+  await expect.poll(() => page.evaluate(() => innerHeight)).toBeLessThanOrEqual(560);
+  console.log("Short split pane", await layout());
+  await expect.poll(async () => (await layout()).gap).toBeGreaterThanOrEqual(8);
+  await expect.poll(layout).toMatchObject({ inside: true, reachable: true, fits: true });
+  await expect(page.locator(".composer-actions")).toBeInViewport({ ratio: 1 });
+  if (shots) await page.screenshot({ path: join(shots, "studio.png") });
+  await page.keyboard.press("Escape");
+  await expect(input).toHaveValue("Draft line\n".repeat(12));
   assert.deepEqual(errors, []);
   console.log("Reply avatars and the context details popup passed.");
 } finally {

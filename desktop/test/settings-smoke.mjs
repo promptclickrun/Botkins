@@ -164,7 +164,9 @@ try {
   await waitForEffort("medium");
   assert.equal(await page.evaluate(() => writes.length), beforeDrag + 1, "one save per gesture");
   await page.locator(".set-default").click();
-  await page.getByRole("dialog", { name: "Default model" }).waitFor();
+  const defaults = page.getByRole("dialog", { name: "Default model" });
+  await defaults.waitFor();
+  assert.ok(await defaults.evaluate(el => el.offsetWidth > innerWidth * .75 && el.scrollWidth <= el.clientWidth));
   await page.keyboard.press("Escape");
   await page.getByText("Manage overrides").click();
   await page.getByText("Fennel", { exact: true }).click();

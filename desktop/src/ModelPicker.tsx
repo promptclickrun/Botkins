@@ -569,6 +569,7 @@ function Editor({ target, host, targets, switchTo, inheritLabel, bot, done, onCh
                     onClick={() => pickRail(provider)}
                   >
                     {entry ? <ProviderIcon provider={entry.provider} name={entry.name} size={20} /> : <LayoutGrid size={18} strokeWidth={2.2} aria-hidden="true" />}
+                    <span className="mp-rail-label">{label}</span>
                   </button>
                 );
               })}

@@ -91,10 +91,8 @@ function CostSection({ runs }: { runs: Run[] }) {
         </>
       )}
       {cost.split && (
-        <>
-          <div className="cd-sec">
-            <span>Where this chat's cost went</span>
-          </div>
+        <details className="cd-breakdown">
+          <summary>Where this chat's cost went</summary>
           <div className="cd-stack" role="img" aria-label={SPLIT.map((p) => p.label + " " + Math.round(cost.split![p.key] * 100) + "%").join(", ")}>
             {SPLIT.map((p) => (cost.split![p.key] > 0 ? <i key={p.key} className={"k-" + p.tone} style={{ width: cost.split![p.key] * 100 + "%" }} /> : null))}
           </div>
@@ -106,7 +104,7 @@ function CostSection({ runs }: { runs: Run[] }) {
               </span>
             ))}
           </div>
-        </>
+        </details>
       )}
       <dl className="cd-parts">
         <div>
@@ -138,11 +136,19 @@ function TtftSection({ ttft }: { ttft: ChatTtft }) {
   const [hover, setHover] = useState<number | null>(null);
   if (!ttft.count) return null;
   const shown = hover !== null ? ttft.points[hover] : null;
+  if (ttft.count === 1) {
+    return (
+      <section className="cd-ttft" aria-label="Time to first token">
+        <div className="cd-sec"><span>Time to first token</span><span>1 turn</span></div>
+        <strong>{formatTtft(ttft.latestMs)}</strong>
+      </section>
+    );
+  }
   return (
     <section className="cd-ttft" aria-label="Time to first token">
       <div className="cd-sec">
         <span>Time to first token</span>
-        <span>{ttft.count + (ttft.count === 1 ? " turn" : " turns")}</span>
+        <span>{ttft.count} turns</span>
       </div>
       <div className="cd-ttft-card">
         <div className="cd-ttft-head">
@@ -163,7 +169,7 @@ function TtftSection({ ttft }: { ttft: ChatTtft }) {
           <div
             className="cd-spark cd-ttft-spark"
             role="group"
-            aria-label={"Time to first token per turn, last " + ttft.points.length + (ttft.points.length === 1 ? " turn" : " turns")}
+            aria-label={"Time to first token per turn, last " + ttft.points.length + " turns"}
             onMouseLeave={() => setHover(null)}
           >
             {ttft.points.map((point, i) => (
@@ -184,9 +190,7 @@ function TtftSection({ ttft }: { ttft: ChatTtft }) {
         <small className="cd-legend" aria-live="polite">
           {shown
             ? ttftPointText(shown)
-            : ttft.points.length > 1
-              ? "Hover a bar for that turn's TTFT · dashed line is chat avg"
-              : "Dashed line is chat avg"}
+            : "Hover a bar for that turn's TTFT · dashed line is chat avg"}
         </small>
       </div>
     </section>
@@ -271,8 +275,9 @@ export default function ContextDetails({
   reset?: () => void;
 }) {
   const box = useRef<HTMLDivElement>(null);
+  const body = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    box.current?.focus();
+    body.current?.focus({ preventScroll: true });
     const away = (e: MouseEvent) => {
       if (box.current && !box.current.contains(e.target as Node) && !(e.target as HTMLElement).closest(".context-open")) close();
     };
@@ -307,29 +312,8 @@ export default function ContextDetails({
       ].filter((fact) => fact.value)
     : [];
   const visibleSegments = budget.segments.filter((seg) => seg.tokens > 0);
-  return (
-    <div className="context-details" role="dialog" aria-label="Context window details" tabIndex={-1} ref={box}>
-      <div className="cd-head">
-        <strong>Context window</strong>
-        <button aria-label="Close context details" onClick={close}>
-          <X size={15} />
-        </button>
-      </div>
-      <div className="cd-hero">
-        <div className="cd-hero-main">
-          <div className="cd-total">
-            <b>{budget.percent}%</b>
-            <span>{formatContextTokens(budget.current)} / {formatContextTokens(budget.limit)}</span>
-          </div>
-          <small className="cd-sub">{subParts.join(" · ")}</small>
-        </div>
-        {ttft.count > 0 && (
-          <span className="cd-badge info cd-ttft-pill">Avg TTFT {formatTtft(ttft.avgMs)}</span>
-        )}
-      </div>
-      <div className="cd-bar" role="img" aria-label={"Context fill " + budget.percent + "% (" + formatContextTokens(budget.current) + " of " + formatContextTokens(budget.limit) + ")"}>
-        <i className={fillTone} style={{ width: budget.percent + "%" }} />
-      </div>
+  const usage = (
+    <div className="cd-column">
       {budget.hasBreakdown ? (
         <>
           <div className="cd-sec">
@@ -389,6 +373,11 @@ export default function ContextDetails({
       )}
       <CacheSection cache={c.cache} />
       <TtftSection ttft={ttft} />
+    </div>
+  );
+  const details = (
+    <div className="cd-column">
+      <CostSection runs={runs} />
       {model && facts.length > 0 && (
         <dl className="cd-parts">
           <div className="cd-section">
@@ -403,7 +392,34 @@ export default function ContextDetails({
           ))}
         </dl>
       )}
-      <CostSection runs={runs} />
+    </div>
+  );
+  return (
+    <div className="context-details" role="dialog" aria-label="Context window details" ref={box}>
+      <div className="cd-head">
+        <strong>Context window</strong>
+        <button aria-label="Close context details" onClick={close}>
+          <X size={15} />
+        </button>
+      </div>
+      <div className="cd-body" ref={body} tabIndex={0} role="region" aria-label="Context usage and cost">
+        <div className="cd-hero">
+          <div className="cd-hero-main">
+            <div className="cd-total">
+              <b>{budget.percent}%</b>
+              <span>{formatContextTokens(budget.current)} / {formatContextTokens(budget.limit)}</span>
+            </div>
+            <small className="cd-sub">{subParts.join(" · ")}</small>
+          </div>
+          {ttft.count > 0 && (
+            <span className="cd-badge info cd-ttft-pill">Avg TTFT {formatTtft(ttft.avgMs)}</span>
+          )}
+        </div>
+        <div className="cd-bar" role="img" aria-label={"Context fill " + budget.percent + "% (" + formatContextTokens(budget.current) + " of " + formatContextTokens(budget.limit) + ")"}>
+          <i className={fillTone} style={{ width: budget.percent + "%" }} />
+        </div>
+        <div className="cd-columns">{usage}{details}</div>
+      </div>
       <div className="cd-actions">
         <small>Compact frees conversation room. The chat itself stays.</small>
         <span className="cd-buttons">

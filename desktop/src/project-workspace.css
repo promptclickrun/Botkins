@@ -163,8 +163,6 @@
 .studio-chat-body .conversation .chathead { min-height: 44px; padding: 6px 10px; gap: 6px; }
 .studio-chat-body .conversation .messages { padding-left: 14px; padding-right: 14px; padding-top: 16px; }
 .studio-chat-body .conversation .composewrap { padding-left: 10px; padding-right: 10px; padding-bottom: 12px; }
-.studio-chat-body .conversation .chat-column,
-.studio-chat-body .conversation .composewrap > * { max-width: 100%; }
 
 /* Canvas typography, sections, rows, and cards */
 .studio-paper,
