@@ -8,6 +8,7 @@ import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useShape } from "./useShape";
 import { usePageRoot } from "./pageRoot";
+import { PhoneMenu } from "./PhoneMenu";
 import { WrapRows } from "./List";
 import { useRestarting } from "@/state/appUpdate";
 import { wake } from "@/state/link";
@@ -94,16 +95,18 @@ export function LinkBanner() {
 
 type CompactHeaderProps = {
   title: ReactNode;
+  embedded?: boolean;
   actions?: ReactNode;
   top: number;
   left: number;
   right: number;
 };
 
-export function CompactHeader({ title, actions, top, left, right }: CompactHeaderProps) {
+export function CompactHeader({ title, actions, top, left, right, embedded }: CompactHeaderProps) {
   return (
     <View style={{ paddingTop: top + space.xs, paddingBottom: space.sm, paddingLeft: left, paddingRight: right }}>
       <View style={{ minHeight: 44, flexDirection: "row", alignItems: "center", gap: space.md }}>
+        {!embedded && <PhoneMenu />}
         <View style={{ flex: 1 }}>
           {typeof title === "string" ? <T variant="title2" accessibilityRole="header">{title}</T> : title}
         </View>
@@ -188,10 +191,11 @@ export function Page({ title, caption, actions, pinned, viewKey, children, tab, 
     paddingLeft: space.xl + (tab ? shape.left : 0),
     paddingRight: space.xl + (tab ? shape.right : 0),
   };
-  const fixed = compact ? (
-    <CompactHeader title={title} actions={actions} top={top} left={sides.paddingLeft} right={sides.paddingRight} />
-  ) : pinned ? (
-    <View style={{ ...sides, paddingTop: top + space.xs, paddingBottom: space.sm }}>{pinned}</View>
+  const fixed = compact || pinned ? (
+    <>
+      {!!compact && <CompactHeader title={title} actions={actions} top={top} left={sides.paddingLeft} right={sides.paddingRight} />}
+      {!!pinned && <View style={{ ...sides, paddingTop: compact ? 0 : top + space.xs, paddingBottom: space.sm }}>{pinned}</View>}
+    </>
   ) : null;
   const padding = {
     ...sides,

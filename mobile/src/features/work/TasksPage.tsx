@@ -235,7 +235,7 @@ function NeedCard({
   );
 }
 
-export default function TasksPage() {
+export default function TasksPage({ dock = false }: { dock?: boolean } = {}) {
   const { colors } = useTheme();
   const synced = useReady();
   const allBots = useBots();
@@ -274,7 +274,8 @@ export default function TasksPage() {
   const swimlanes = usePrefs((prefs) => prefs.taskSwimlanes);
   const canSaveFilters = useCapability("task-factory-v1");
   const prompt = useTextPrompt();
-  const params = useLocalSearchParams<{ project?: string; stuck?: string; view?: string }>();
+  const route = useLocalSearchParams<{ project?: string; stuck?: string; view?: string }>();
+  const params = dock ? {} : route;
   const [showDoneEpics, setShowDoneEpics] = useState(false);
   const [epicsExpanded, setEpicsExpanded] = useState(true);
   const [expandedEpicIds, setExpandedEpicIds] = useState<Record<string, boolean>>({});
@@ -463,7 +464,7 @@ export default function TasksPage() {
   const remaining = allShown.length - shown.length;
 
   return (
-    <TaskPage viewKey={mode} pinned={synced && activeAll.length > 0 && (
+    <TaskPage tab={dock} title={dock ? "Tasks" : undefined} actions={dock ? add : undefined} viewKey={mode} pinned={synced && activeAll.length > 0 && (
       <LiquidSegmented
         options={VIEW_MODES.map((m) => ({
           value: m.value,
@@ -474,7 +475,7 @@ export default function TasksPage() {
         accessibilityLabel="Tasks view"
       />
     )}>
-      <Stack.Screen options={{ headerTitle: "Tasks", headerRight: () => add }} />
+      {!dock && <Stack.Screen options={{ headerTitle: "Tasks", headerRight: () => add }} />}
       {!synced ? (
         <Loading />
       ) : activeAll.length === 0 ? (

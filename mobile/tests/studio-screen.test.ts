@@ -19,6 +19,7 @@ test("Studio tab pages through projects and opens the new-project form without c
   const projects = Array.from({ length: 23 }, (_, i) => ({ ...project, id: String(i), name: "Project " + i, lastUsed: i }));
   const pushed: unknown[] = [];
   const { ProjectsTab } = phoneModule("../src/features/projects/Projects", {
+    "@/features/work/TeamWork": { __esModule: true, default: "SharedProjects" },
     ...imports, "./ProjectFolders": { CloneForm: "CloneForm" }, "./StudioCover": { StudioCover: "Cover" },
     "./StudioPages": phoneModule("../src/features/projects/StudioPages", imports),
     "expo-router": { router: { push: (to: unknown) => pushed.push(to) }, useLocalSearchParams: () => ({}), Stack: { Screen: "StackScreen" } },

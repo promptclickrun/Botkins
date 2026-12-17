@@ -732,10 +732,10 @@ const AUTOMATION_VIEWS: readonly { value: AutomationsView; label: string }[] = [
 ];
 
 /** Every routine, Today panels that refresh themselves, and schedules made in a chat (the route `/work/routines`). */
-export function RoutinesPage() {
+export function RoutinesPage({ dock = false }: { dock?: boolean } = {}) {
   const defaultView = usePrefs((prefs) => prefs.automationsDefault) ?? "routines";
   const { view } = useLocalSearchParams<{ view?: string }>();
-  const initial = view === "workflows" ? "workflows" : defaultView;
+  const initial = !dock && view === "workflows" ? "workflows" : defaultView;
   const [picked, setFocus] = useState<AutomationsView>(initial);
   const touched = useRef(false);
   useEffect(() => {
@@ -765,8 +765,19 @@ export function RoutinesPage() {
     setFocus(next);
     showToast(next === "workflows" ? "Opens on Workflows by default" : "Opens on Routines by default");
   };
+  const add = (
+    <MenuView title="New automation" actions={[
+      { id: "routine", title: "New routine", image: "clock.arrow.circlepath", attributes: { disabled: !canSchedule } },
+      { id: "workflow", title: "New workflow", image: "point.3.connected.trianglepath.dotted", attributes: { disabled: !canCreate } },
+    ]} onPressAction={({ nativeEvent }) => {
+      if (canSchedule && nativeEvent.event === "routine") openRoutine("new");
+      if (canCreate && nativeEvent.event === "workflow") openWorkflow("new");
+    }}>
+      <View accessible accessibilityRole="button" accessibilityLabel="New automation"><Glass style={{ width: 44, height: 44, borderRadius: 22, alignItems: "center", justifyContent: "center" }}><Plus size={22} color={colors.ink} /></Glass></View>
+    </MenuView>
+  );
   return (
-    <Page viewKey={focus} pinned={
+    <Page tab={dock} title={dock ? "Automations" : undefined} actions={dock ? add : undefined} viewKey={focus} pinned={
       <HoldMenu
         title="Open by default"
         actions={[
@@ -786,17 +797,7 @@ export function RoutinesPage() {
         />
       </HoldMenu>
     }>
-      <Stack.Screen options={{ headerTitle: "Automations", headerRight: () => (
-      <MenuView title="New automation" actions={[
-        { id: "routine", title: "New routine", image: "clock.arrow.circlepath", attributes: { disabled: !canSchedule } },
-        { id: "workflow", title: "New workflow", image: "point.3.connected.trianglepath.dotted", attributes: { disabled: !canCreate } },
-      ]} onPressAction={({ nativeEvent }) => {
-        if (canSchedule && nativeEvent.event === "routine") openRoutine("new");
-        if (canCreate && nativeEvent.event === "workflow") openWorkflow("new");
-      }}>
-        <View accessible accessibilityRole="button" accessibilityLabel="New automation"><Glass style={{ width: 44, height: 44, borderRadius: 22, alignItems: "center", justifyContent: "center" }}><Plus size={22} color={colors.ink} /></Glass></View>
-      </MenuView>
-      ) }} />
+      {!dock && <Stack.Screen options={{ headerTitle: "Automations", headerRight: () => add }} />}
       {!synced ? <Loading /> : focus === "routines" ? <Routines routines={routines} chats={chats} bots={bots} /> : workflows.length ? (
         <Group>{workflows.map(workflow => <WorkflowRow key={workflow.id} workflow={workflow} latestRun={runs.find(run => run.workflowId === workflow.id)} />)}</Group>
       ) : <EmptyState art={<Mascot size={104} state="planning" />} title="No workflows yet" action={canCreate ? "New workflow" : undefined} onAction={canCreate ? () => openWorkflow("new") : undefined} />}

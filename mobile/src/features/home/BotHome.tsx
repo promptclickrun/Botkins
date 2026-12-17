@@ -9,7 +9,7 @@
 // a slide carries the face to a new place in the row. The plain logic is homeBot.ts, strip.ts and
 // rowDrag.ts.
 import { router, useIsFocused } from "expo-router";
-import { ChevronDown, Menu } from "lucide-react-native";
+import { ChevronDown, ChevronLeft, Menu } from "lucide-react-native";
 import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { View, Animated as RNAnimated, Easing, useAnimatedValue, useWindowDimensions } from "react-native";
 import { GestureDetector, GestureStateManager, usePanGesture } from "react-native-gesture-handler";
@@ -24,20 +24,17 @@ import type { Bot } from "@/link/types";
 import { activityLabel, useBotActivity, useBots, useCan, useCanArrange, useCapability, useChats, useOnline, useReady } from "@/state/hooks";
 import { api, attempt, startBotThread } from "@/state/link";
 import { setPrefs, usePrefs } from "@/state/prefs";
-import { browseHome, fixedStart, useHomeId } from "@/state/homeTarget";
+import { browseHome } from "@/state/homeTarget";
 import { useWorkAccess } from "./useWorkAccess";
 import { useApp } from "@/state/store";
-import { applyCanonicalCarouselOrder, canonicalBotRef, SYNC_SETTINGS_CAP } from "../../../link-host/settings-sync.mjs";
-import { unscopeId } from "@/state/unified";
-import { BackdropLayer, BotAvatar, Dot, EmptyState, Glass, haptic, IconButton, LinkBanner, Loading, radius, space, T, Tap, useEdgePaneRegistration, useShape, useTheme } from "@/ui";
+import { SYNC_SETTINGS_CAP } from "../../../link-host/settings-sync.mjs";
+import { BackdropLayer, BotAvatar, Dot, EmptyState, Glass, haptic, IconButton, LinkBanner, Loading, openDrawer, radius, space, T, Tap, useEdgePaneRegistration, useShape, useTheme } from "@/ui";
 import Home from "./Home";
-import { openDrawer } from "./Drawer";
-import { carouselOrder, movedOrder, rememberCarousel, homeBots, homeChat, pickHomeBot } from "./homeBot";
+import { movedOrder, rememberCarousel, homeChat } from "./homeBot";
 import { applyPlan, DRAG } from "./drag";
 import { centreFor, driftSpeed, landingSlot, placeOf, ROW_DRAG, rowPlan, slotAfterMove } from "./rowDrag";
 import { edgeRoom, faceScale, faceShown, indexAt, offsetOf, pillWords, rowFaceSize, rowLift, rowTop, STRIP, TUCK } from "./strip";
-import { useHeldOrder } from "./useHeldOrder";
-import { useHomeBotWait } from "@/state/useLaunchTiming";
+import { useCarousel } from "./useCarousel";
 
 const stay = () => {};
 /** How long a tapped bot takes to reach the middle before its chat opens, if the row doesn't say it has stopped. */
@@ -199,8 +196,8 @@ type BotRowProps = {
   onMove?: (id: string, to: number) => boolean;
   /** Every face can move, the first too (unified view: the row is the phone's own order). Otherwise the primary bot stays first. */
   free?: boolean;
-  /** The row's first button: the list of bots, or back to it. */
-  onList: () => void;
+  /** Only a carousel opened from the bot list has a previous page. */
+  back?: boolean;
   /** The person is reading back up the chat: the row and its buttons are tucked away, and one small pill stays (TUCK in strip.ts). */
   tucked?: boolean;
   /** The small pill was tapped: bring the row back. */
@@ -208,7 +205,7 @@ type BotRowProps = {
 };
 
 /** The row of bots, the name of the one on show, and where it is among the others. */
-function BotRow({ bots, chosen, unread, onPick, width, onWidth, menu, hasGoal, onMove, free = false, onList, tucked = false, onOpen }: BotRowProps) {
+function BotRow({ bots, chosen, unread, onPick, width, onWidth, menu, hasGoal, onMove, free = false, back, tucked = false, onOpen }: BotRowProps) {
   const { colors } = useTheme();
   const { width: windowWidth, height: windowHeight } = useWindowDimensions();
   const faceSize = rowFaceSize(windowWidth, windowHeight);
@@ -497,8 +494,7 @@ function BotRow({ bots, chosen, unread, onPick, width, onWidth, menu, hasGoal, o
       <RNAnimated.View pointerEvents={tucked ? "none" : "box-none"} accessibilityElementsHidden={tucked} importantForAccessibility={tucked ? "no-hide-descendants" : "auto"} style={away}>
       <View style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: space.sm }}>
         <View style={{ width: sideWidth, alignItems: "flex-start" }}>
-          {/* The drawer: Home (all bots), Needs you, threads, New, Search, Settings and the computer, one tap away (Drawer.tsx). */}
-          <IconButton icon={Menu} label="Menu" variant="soft" size={STRIP.button} onPress={onList} />
+          <IconButton icon={back ? ChevronLeft : Menu} label={back ? "Back" : "Menu"} variant="soft" size={STRIP.button} onPress={back ? () => router.back() : openDrawer} />
         </View>
         <View onLayout={(event) => onWidth(Math.round(event.nativeEvent.layout.width))} style={{ flex: 1, height: faceSize }}>
           {width > 0 && (
@@ -593,11 +589,6 @@ export default function BotHome({ page }: { /** Opened as a page from the list o
   const { colors } = useTheme();
   const shape = useShape();
   const focused = useIsFocused();
-  // On the root first tab (nothing to pop back to), a leading-edge swipe opens the Threads drawer.
-  useEdgePaneRegistration({
-    active: focused && !page,
-    leading: { open: openDrawer, label: "Threads" },
-  });
   const synced = useReady();
   const bots = useBots();
   const chats = useChats();
@@ -605,42 +596,14 @@ export default function BotHome({ page }: { /** Opened as a page from the list o
   const access = useWorkAccess();
   const online = useOnline();
   const main = useCapability("main-chat-v1");
-  const person = useApp((state) => (state.parts.meta?.you?.kind === "member" ? state.parts.meta.you.memberId : "owner"));
-  const fixed = usePrefs(fixedStart);
-  const saved = useHomeId(fixed, usePrefs(prefs => prefs.homeBot));
-  // A bot moved in the row shows in its new place at once, while the computer is asked for it.
-  const host = useApp(state => state.pairing?.serverId);
-  const unified = useApp(state => state.unified);
+  const { bot, fixed, held, hostCarouselOrder, person, refs, scope, shown, unified, waitHome } = useCarousel(bots, access);
   const canSyncCarousel = useCapability(SYNC_SETTINGS_CAP);
-  const hostCarouselOrder = useApp((state) => state.parts.settings?.carouselOrder);
-  const scope = JSON.stringify([unified ? "unified" : host, person]);
-  const savedOrder = usePrefs(prefs => prefs.carouselOrders?.[scope]);
-  const effectiveOrder = hostCarouselOrder?.length ? hostCarouselOrder : savedOrder;
-  const botRefs = (entry: Bot) => {
-    const rawId = unscopeId(entry.id);
-    const serverId = entry.hostId ?? host;
-    const canonical = canonicalBotRef(serverId, rawId);
-    return canonical && canonical !== rawId ? [canonical, rawId, entry.id] : [rawId, entry.id];
-  };
-  const canonicalOf = (entry: Bot) => botRefs(entry)[0] || entry.id;
-  const ordered = useMemo(() => (effectiveOrder?.length ? applyCanonicalCarouselOrder(bots, effectiveOrder, botRefs, true) : carouselOrder(bots, savedOrder)), [bots, effectiveOrder, savedOrder, host]);
-  const held = useHeldOrder(ordered);
   const canArrange = useCanArrange();
-  // One computer: its primary, then its pinned bots, then the rest, as it keeps them. Unified view
-  // sorts the whole row by synced/saved order, first place included: any bot of any computer can stand anywhere in it.
-  const shown = useMemo(() => {
-    if (!unified) return homeBots(held.shown);
-    const eligible = homeBots(bots, access);
-    return effectiveOrder?.length ? applyCanonicalCarouselOrder(eligible, effectiveOrder, botRefs, false) : carouselOrder(eligible, savedOrder, false);
-  }, [unified, bots, access, effectiveOrder, savedOrder, held.shown, host]);
   const unread = useMemo(() => unreadBotIds(chats), [chats]);
-  // Unified view: the saved bot's computer may sync after a faster one. Wait a moment for it rather
-  // than open the first bot's chat and jump (waitingForHomeBot).
-  const waitHome = useHomeBotWait(shown);
-  const bot = waitHome ? undefined : pickHomeBot(shown, saved);
   const botId = bot?.id;
   const viewer = botId && unified ? access(botId) : undefined;
   const canChat = unified ? !!viewer : canCreate;
+  useEdgePaneRegistration({ active: focused && !page && !!bot && canChat, leading: { open: openDrawer, label: "Menu" } });
   const want = botId && canChat ? homeChat(chats, botId, viewer?.main ?? main, viewer?.personId ?? person) : undefined;
   const canMake = unified ? viewer?.live : online && canCreate;
   const chatId = want && "id" in want ? want.id : undefined;
@@ -673,12 +636,11 @@ export default function BotHome({ page }: { /** Opened as a page from the list o
       </Waiting>
     );
   // No bots yet, or a role that may not chat: Home has the first steps and the bots' pages.
-  if (!bot || !canChat) return <Home />;
+  if (!bot || !canChat) return <Home back={page} />;
 
   const pushCarousel = (orderedBots: Bot[]) => {
     if (!canSyncCarousel || !online || !api.setPreferences) return;
-    const refs = orderedBots.map(canonicalOf);
-    const merged = rememberCarousel(hostCarouselOrder ?? [], refs);
+    const merged = rememberCarousel(hostCarouselOrder ?? [], orderedBots.map(entry => refs(entry)[0] || entry.id));
     if (unified) {
       // Fan out to all online hosts in unified mode so whichever computer desktop connects to has the same carousel order.
       void api.setPreferences({ carouselOrder: merged }).catch(() => {});
@@ -720,8 +682,7 @@ export default function BotHome({ page }: { /** Opened as a page from the list o
       hasGoal={parts?.hasGoal}
       onMove={canArrange && online ? move : undefined}
       free={unified}
-      // The drawer (Home, the list of bots, is its first row). Opened from that list as a page, the button goes back.
-      onList={page ? () => router.back() : openDrawer}
+      back={page}
       tucked={parts?.tucked}
       onOpen={parts?.onOpen}
     />

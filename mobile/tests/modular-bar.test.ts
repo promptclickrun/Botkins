@@ -232,7 +232,7 @@ test("a wide iPhone window (the Duo opened) keeps the native tabs; the tablet ba
 
 test("More expands in place, follows saved choices and grants, and keeps the editor reachable", async t => {
   const visited: string[] = [];
-  const router = { push: (path: string) => visited.push(path) };
+  const router = { push: (path: string) => visited.push(path), navigate: (to: string | { pathname: string; params: { destination: string } }) => visited.push(typeof to === "string" ? to : `${to.pathname}:${to.params.destination}`) };
   const { PhoneDock } = phoneModule("../src/features/all/PhoneDock", {
     "expo-router": { router, useIsFocused: () => true },
     "react-native": { ...native, Pressable: "Pressable", StyleSheet: { absoluteFill: {} }, BackHandler: { addEventListener: () => ({ remove() {} }) } },
@@ -241,8 +241,8 @@ test("More expands in place, follows saved choices and grants, and keeps the edi
       "@/state/link": { pooledEntries: () => [{ pairing: { serverId: "other" }, synced: true, link: "online", parts: { meta: { serverId: "other" } } }] },
     }),
     "react-native-reanimated": animated,
-    "@/ui": { ...ui, useMotion: () => false }, "@/state/hooks": hooks, "@/state/prefs": prefs,
-    "./usePlaces": places, "./open": { openPlace: (id: string) => visited.push(id) },
+    "@/ui": { ...ui, useMotion: () => false, useBackLayer() {} }, "@/state/hooks": hooks, "@/state/prefs": prefs,
+    "./usePlaces": places, "./open": phoneModule("../src/features/all/open", { "expo-router": { router }, "@/state/prefs": prefs }),
     "./placeIcons": { PLACE_ICONS: new Proxy({}, { get: () => "Icon" }) },
     "lucide-react-native": new Proxy({}, { get: (_, key) => String(key) }),
   });
@@ -263,11 +263,17 @@ test("More expands in place, follows saved choices and grants, and keeps the edi
   assert.ok(labels().includes("Projects") && !labels().includes("Files"));
   await tap("Back");
   await tap("Tasks");
-  assert.deepEqual(visited, ["tasks"]);
+  assert.deepEqual(visited, ["/all:tasks"]);
+  for (const [label, route] of [["Usage", "/all:usage"], ["Projects", "/all:projects"], ["Threads", "/chats"]]) {
+    await tap("More");
+    await tap("All destinations");
+    await tap(label);
+    assert.equal(visited.at(-1), route);
+  }
   await tap("More");
   await tap("All destinations");
   await tap("Edit destinations");
-  assert.equal(visited.at(-1), "all");
+  assert.equal(visited.at(-1), "/all");
   const member = { meta: { you: { kind: "member" } }, team: { me: { role: { perms: { projects: ["view"] } } } } };
   await act(async () => useApp.setState({ parts: member as never }));
   await tap("More");
@@ -278,6 +284,44 @@ test("More expands in place, follows saved choices and grants, and keeps the edi
   assert.ok(!labels().includes("New thread"), "the settings computer cannot grant chat to another computer");
   await act(async () => useApp.setState({ unified: false, unifiedHosts: [] }));
   assert.equal(usePrefs.getState(), before);
+});
+
+test("More replaces its destination in place, drops revoked access and returns to the editor", async t => {
+  const { TabRouter } = createRequire(import.meta.url)("../node_modules/expo-router/build/react-navigation/routers/TabRouter.js");
+  const tabs = TabRouter({ backBehavior: "history" });
+  const routeNames = ["brief", "all", "conversation"];
+  const config = { routeNames, routeParamList: {}, routeGetIdList: {} };
+  let state = { type: "tab", key: "tabs", routeKeySeq: 2, index: 0, routeNames, routes: [{ name: "brief", key: "brief:1", params: {} }] };
+  const More = phoneModule("../src/features/all/More", {
+    "expo-router": { useLocalSearchParams: () => state.routes[state.index].params ?? {} },
+    "@/ui": { useShape: () => ({ phoneDock: true }) }, "@/state/hooks": hooks, "./usePlaces": places,
+    "./All": "Editor", "@/features/artifacts/ArtifactList": "Files", "@/features/chat/ChatList": "Threads",
+    "@/features/market/Market": "Market", "@/features/projects/Projects": { ProjectsTab: "Projects" },
+    "@/features/settings/Usage": "Usage", "@/features/spaces/Spaces": "Spaces", "@/features/wiki/Wiki": "Wiki",
+    "@/features/work/Activity": "Activity", "@/features/work/TasksPage": "OwnerTasks", "@/features/work/TeamWork": "Shared",
+    "@/features/work/Work": { RoutinesPage: "Routines" },
+  }).default;
+  const go = (destination?: string) => {
+    state = tabs.getStateForAction(state, { type: "NAVIGATE", payload: { name: "all", params: destination ? { destination } : {} } }, config).state;
+  };
+  useApp.setState({ parts: {} });
+  go("projects");
+  const screen = await mount(el(More));
+  t.after(screen.unmount);
+  const root = screen.root.root;
+  assert.equal(root.findAllByType("Projects").length, 1);
+  const switchTo = (id?: string) => act(async () => { go(id); screen.root.update(el(More)); });
+  await switchTo("usage");
+  assert.equal(root.findByType("Usage").props.dock, true);
+  assert.equal(root.findAllByType("Projects").length, 0);
+  await act(async () => useApp.setState({ parts: { meta: { you: { kind: "member" } }, team: { me: { role: { perms: { projects: ["view"], tasks: ["view"] } } } } } as never }));
+  assert.equal(root.findAllByType("Usage").length, 0);
+  await switchTo("tasks");
+  assert.equal(root.findByType("Shared").props.tasks, true);
+  await switchTo();
+  assert.equal(root.findAllByType("Editor").length, 1);
+  state = tabs.getStateForAction(state, { type: "GO_BACK" }, config).state;
+  assert.equal(state.routes[state.index].name, "brief");
 });
 
 const opened: string[] = [];
@@ -482,6 +526,28 @@ test("the first tab is the row of bots or the list of bots, as the person chose,
   await act(async () => usePrefs.setState({ mainChat: "carousel" }));
 });
 
+function carousel(carried: unknown[] = []) {
+  return phoneModule("../src/features/home/useCarousel", {
+    "@/state/prefs": prefs, "@/state/useLaunchTiming": { useHomeBotWait: () => false },
+    "./useHeldOrder": { useHeldOrder: (list: unknown[]) => ({ shown: list, carry: (id: string, plan: unknown) => void carried.push([id, plan]) }) },
+  });
+}
+
+test("the drawer and Chat fall back to the first accessible bot in synced carousel order", async t => {
+  const { useCarousel } = carousel();
+  const bots = [{ id: "a", hostId: "desk" }, { id: "rh~other~b", hostId: "other" }, { id: "restricted" }];
+  const access = (id: string) => ({ chat: true, view: true, viewChats: true, createChat: id !== "restricted" });
+  function Shortcut() { return el("Shortcut", { id: useCarousel(bots, access).bot.id }); }
+  const before = useApp.getState();
+  usePrefs.setState({ ...START, homeBot: "gone" });
+  useApp.setState({ unified: true, parts: { settings: { carouselOrder: ["restricted", "other::b", "desk::a"] } } } as never);
+  const screen = await mount(el(Shortcut));
+  t.after(async () => { await screen.unmount(); useApp.setState(before); });
+  assert.equal(screen.root.root.findByType("Shortcut").props.id, "rh~other~b");
+  await act(async () => usePrefs.setState({ homeBot: "a" }));
+  assert.equal(screen.root.root.findByType("Shortcut").props.id, "a");
+});
+
 test("the first tab shows the bot's chat under the row of bots, and Home while there is no bot", async (t) => {
   const asked: string[] = [];
   const pages: unknown[] = [];
@@ -497,16 +563,12 @@ test("the first tab shows the bot's chat under the row of bots, and Home while t
     "react-native-reanimated": { ...animated, scrollTo: nativeScroll, useAnimatedScrollHandler: (handler: unknown) => handler },
     "react-native-gesture-handler": gestures,
     "react-native-worklets": { scheduleOnRN: (run: (...args: unknown[]) => void, ...args: unknown[]) => run(...args), scheduleOnUI: (run: (...args: unknown[]) => void, ...args: unknown[]) => run(...args) },
-    // The computer's order as it is: what a move asks of the computer is kept for the test to read.
-    "./useHeldOrder": { useHeldOrder: (list: unknown[]) => ({ shown: list, carry: (id: string, plan: unknown) => void carried.push([id, plan]) }) },
-    "expo-router": { router: { push: (to: unknown) => pages.push(to) }, useIsFocused: () => true },
+    "./useCarousel": carousel(carried),
+    "expo-router": { router: { push: (to: unknown) => pages.push(to), back: () => opened.push("back") }, useIsFocused: () => true },
     "@/features/all/open": { openOtherMain: (now: string) => opened.push("other than " + now) }, "@/features/chat/ChatScreen": { ChatPane: "ChatPane" },
-    "@/features/chat/navigate": { openChat() {} }, "@/state/hooks": hooks, "@/state/prefs": prefs, "@/ui": { ...ui, useEdgePaneRegistration: () => {} },
+    "@/features/chat/navigate": { openChat() {} }, "@/state/hooks": hooks, "@/state/prefs": prefs, "@/ui": { ...ui, useEdgePaneRegistration: () => {}, openDrawer: () => opened.push("drawer") },
     "@/state/link": { api: { mainChat: async (id: string) => void asked.push(id), createChat: async () => "x" }, attempt: (call: Promise<unknown>) => call },
     "./Home": { __esModule: true, default: "HomeBoard" },
-    // One computer: the wait for a unified view's saved bot never applies (tests/launch-smooth.test.ts).
-    "@/state/useLaunchTiming": { useHomeBotWait: () => false },
-    "./Drawer": { openDrawer: () => opened.push("drawer") },
   }).default;
   usePrefs.setState({ ...START });
   const meta = { capabilities: ["main-chat-v1"] };
@@ -548,6 +610,13 @@ test("the first tab shows the bot's chat under the row of bots, and Home while t
   row.findByType("IconButton").props.onPress();
   assert.equal(row.findByType("IconButton").props.label, "Menu");
   assert.deepEqual(opened.splice(0), ["drawer"], "the row's first button opens the drawer, where Home (the list of bots), Settings and the computer are");
+  await act(async () => screen.root.update(el(BotHome, { page: true })));
+  const back = (await bar()).findByType("IconButton");
+  assert.equal(back.props.icon, "ChevronLeft");
+  assert.equal(back.props.label, "Back");
+  back.props.onPress();
+  assert.deepEqual(opened.splice(0), ["back"]);
+  await act(async () => screen.root.update(el(BotHome)));
 
   // Reading back up the chat, the chat screen tucks the row away: the row and its buttons take no
   // touches and are not read out, the small pill does both, and a tap on it asks for the row back.

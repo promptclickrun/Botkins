@@ -1,6 +1,5 @@
-// Going to a place. A tab that is on the bar is shown as its tab; one that is not opens as a page
-// with a back button (a tab left off the bar can't be shown as a tab: the phone's bar takes no
-// route it doesn't show). Every other place has a page of its own.
+// Pinned destinations use their own tab. From the phone dock, the rest share More.
+// Links from inside another screen keep their standalone page and native Back.
 import { type Href, router } from "expo-router";
 import { usePrefs } from "@/state/prefs";
 import type { PinId } from "@/state/tabs";
@@ -11,14 +10,15 @@ const TAB_ROUTES: Record<PinId, string> = { chats: "/chats", projects: "/studio"
 /** Whether a tab is on the bar now. */
 export const onBar = (id: PinId) => usePrefs.getState().bar.includes(id);
 
-export function openPlace(id: PlaceId) {
+export function openPlace(id: PlaceId, from: "page" | "dock" = "page") {
+  if (isPin(id) && onBar(id)) return router.navigate(TAB_ROUTES[id] as Href);
+  if (from === "dock") return router.navigate({ pathname: "/all", params: { destination: id } } as Href);
   if (!isPin(id)) {
     const route = placeRoute(id);
     if (route) router.push(route as Href);
     return;
   }
-  if (onBar(id)) router.navigate(TAB_ROUTES[id] as Href);
-  else if (id === "projects") router.push("/projects");
+  if (id === "projects") router.push("/projects");
   else router.push({ pathname: "/place/[id]", params: { id } } as unknown as Href);
 }
 

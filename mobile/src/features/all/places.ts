@@ -1,7 +1,7 @@
 // All: every workspace place in the app as a tile (Settings and what it holds, such as models,
 // tools and skills, are one tap away from the Settings button and are no tiles). Which places a person has, the three groups they sit in
 // ("On your bar", "Off your bar" and "Hidden"), what a drop or a menu choice saves, and the one line each
-// tile says. A place that is a tab can go on the bar; the rest open as pages. No React Native
+// tile says. Unpinned places open in More from the phone dock or as standalone pages. No React Native
 // imports, so tests/places.test.ts runs it.
 import { BAR_MAX, PINNABLE, type PinId } from "@/state/tabs";
 import { type GridCap, type GridItem, keysIn } from "./grid";

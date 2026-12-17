@@ -4,7 +4,7 @@ import { useBots, useCan } from "@/state/hooks";
 import { fixedStart, startBotId } from "@/state/homeTarget";
 import { usePrefs } from "@/state/prefs";
 import { useApp } from "@/state/store";
-import { canUseChat } from "./homeBot";
+import { canUseChat, showsBotList } from "./homeBot";
 import { useWorkAccess } from "./useWorkAccess";
 import BotHome from "./BotHome";
 import Home from "./Home";
@@ -20,8 +20,7 @@ export default function Main() {
   const hasRow = unified ? bots.some(bot => !bot.hidden && canUseChat(access(bot.id))) : anyBot && canChat;
   const target = usePrefs(fixedStart);
   const id = useApp(state => startBotId(state, target));
-  const available = id && bots.some(bot => bot.id === id && !bot.hidden) && canUseChat(access(id));
-  if (look === "list" || (target ? !available : look === "brief")) {
+  if (showsBotList(look, !!target, id, bots, access)) {
     return <Home onMain={hasRow ? () => openOtherMain("list") : undefined} />;
   }
   return <BotHome />;
