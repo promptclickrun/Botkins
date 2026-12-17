@@ -47,10 +47,14 @@ export function withoutSamples(value) {
   for (const key of Object.getOwnPropertySymbols(value)) out[key] = value[key];
   return out;
 }
-/** The prompt tokens of a run's first model request (input, cache read and cache write), or null when not recorded. */
+/** The parent model's first prompt (input, cache read and cache write), or null when not recorded. */
 export function firstPromptTokens(run) {
-  const first = run?.usage?.requests?.[0];
-  if (!first || typeof first !== "object") return null;
+  // Workers can report before their parent, even on the same model. addRequest folds
+  // overflow into the last row, which is no longer a single request in that case.
+  const rows = run?.usage?.requests;
+  if (!Array.isArray(rows)) return null;
+  const first = rows.find(row => !row?.agent);
+  if (!first || typeof first !== "object" || (first === rows.at(-1) && run.usage.requestCount > rows.length)) return null;
   const total = (Number(first.input) || 0) + (Number(first.cacheRead) || 0) + (Number(first.cacheWrite) || 0);
   return total > 0 ? total : null;
 }
