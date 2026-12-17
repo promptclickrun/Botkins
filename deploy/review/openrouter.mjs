@@ -83,6 +83,8 @@ export function createReviewChat({ apiKey, requestBudget = 40, fetch: send = glo
   if (!Number.isSafeInteger(requestBudget) || requestBudget < 0) throw new RangeError("requestBudget must be a nonnegative integer.");
 
   let day = -1, used = 0;
+  // Free routes that refused a well-formed request (HTTP 400), such as tool-only models. Skipped for this process.
+  const refused = new Set();
   function hasBudget() {
     const today = Math.floor(Date.now() / 86_400_000);
     if (today > day) {
@@ -114,7 +116,7 @@ export function createReviewChat({ apiKey, requestBudget = 40, fetch: send = glo
     }
 
     signal?.throwIfAborted();
-    for (const model of freeModels(catalog?.data).slice(0, 2)) {
+    for (const model of freeModels(catalog?.data).filter(id => !refused.has(id)).slice(0, 2)) {
       // Reserve synchronously after discovery. Concurrent calls and retries share this counter.
       if (!hasBudget()) break;
       used++;
@@ -140,7 +142,9 @@ export function createReviewChat({ apiKey, requestBudget = 40, fetch: send = glo
         return unavailable();
       }
       signal?.throwIfAborted();
-      if (![404, 408, 429].includes(answer.status) && answer.status < 500) break;
+      // The input was validated above, so a 400 is this route refusing it: try another route, skip this one later.
+      if (answer.status === 400) refused.add(model);
+      else if (![404, 408, 429].includes(answer.status) && answer.status < 500) break;
     }
     return unavailable();
   };
