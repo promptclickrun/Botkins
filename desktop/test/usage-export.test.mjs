@@ -196,6 +196,26 @@ test("prompt-size-v1: Usage › Harnesses and usage_report read first-prompt tok
   assert.equal(bk[cols.indexOf("median_tool_schema_tokens")], "10000");
 });
 
+test("first prompt uses the parent's first request even when workers report usage first", async () => {
+  const worker = { agent: "sub-1", model: "other", input: 900, cacheRead: 100 };
+  const parent = { model: "opus", input: 10, cacheRead: 200, cacheWrite: 30 };
+  const sample = (id, requests, requestCount = requests.length) => run(id, {
+    model: { model: "opus", provider: "claude", harness: "botkins" },
+    usage: { input: 1000, output: 10, cacheRead: 200, cacheWrite: 30, requests, requestCount },
+  });
+  const fixture = { ...state, runs: [
+    sample("mixed", [worker, { ...worker, model: "opus" }, parent, { ...parent, input: 999 }]),
+    sample("worker-only", [worker]),
+    sample("folded", [worker, parent], 3),
+  ] };
+  const report = usageReport(fixture, { days: 7, now, timeZone: "UTC" });
+  assert.deepEqual(report.byModel[0].performance.samples.firstPromptTokens, [240]);
+  assert.equal(report.totals.input, 3000, "worker usage remains in the totals");
+  const csv = await usageExportFile({ days: 7, tab: "harnesses", scope: "view", format: "csv" }, tools({ state: fixture }));
+  const [header, row] = csv.text.trim().split("\n");
+  assert.equal(row.split(",")[header.split(",").indexOf("median_first_prompt_tokens")], "240");
+});
+
 test("prompt-size-v1: merged hosts take the pooled median of their samples, not an average of medians; an older host is marked approximate", async () => {
   const { mergeUsageReports, COMPARE_COLUMNS, compareRows } = await import("../src/shared/usageView.ts");
   const host = (id, list, withSamples = true) => {
