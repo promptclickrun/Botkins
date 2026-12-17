@@ -57,11 +57,33 @@ test("iOS waits for the file to finish writing before offering its URL to the sh
   assert.deepEqual(shares, [{ url: "file:///cache/Notes.md" }]);
 });
 
-async function reader(t: TestContext, loaded: { markdown: string; revision: string; editable?: boolean }) {
+test("Android copies the downloaded original into the chosen folder without deleting a document first", async () => {
+  const folder = { createFile: () => assert.fail("a new SAF document would be deleted by overwrite") };
+  const copies: string[] = [];
+  const { downloadMarkdown } = phoneModule("../src/state/files", {
+    "react-native": { Platform: { OS: "android" } },
+    "expo-file-system": { Directory: { pickDirectoryAsync: async () => folder }, File: class {
+      constructor(readonly uri: string) {}
+      async copy(destination: unknown, options?: { overwrite?: boolean }) {
+        assert.equal(destination, folder);
+        assert.ok(!options?.overwrite);
+        copies.push(this.uri);
+      }
+    } },
+    "./store": { showToast() {} },
+  }, "android");
+  const uri = "file:///cache/Notes.md";
+  assert.equal(await downloadMarkdown({ name: "Notes.md", uri }), true);
+  assert.deepEqual(copies, [uri]);
+});
+
+async function reader(t: TestContext, loaded: { markdown: string; revision: string; editable?: boolean }, recovery?: string) {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const saved: string[] = [];
   const shared: { name: string; text: string }[] = [];
   const stored: Record<string, string | undefined> = {};
+  const draftKey = JSON.stringify(["h2", "file", "/notes/a.md", loaded.revision, "edit"]);
+  if (recovery !== undefined) stored[draftKey] = recovery;
   const { MarkdownReader } = phoneModule("../src/features/chat/PlanReview", {
     "react-native": { View: "View", ScrollView: "ScrollView", Modal: "Modal", StyleSheet: { create: (x: object) => x }, Alert: { alert: () => {} } },
     "react-native-safe-area-context": { useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) },
@@ -80,12 +102,44 @@ async function reader(t: TestContext, loaded: { markdown: string; revision: stri
     save: async (markdown: string, doc: object) => { saved.push(markdown); return { ...doc, markdown, revision: "v2" }; },
     subtitle: () => "Markdown", saveLabel: () => "Save", fileName: () => "notes.md",
   };
-  const screen = await mount(el(MarkdownReader, { origin, online: true, close: () => {} }));
+  const render = (writable: boolean) => el(MarkdownReader, { origin, writable, online: true, close: () => {} });
+  const screen = await mount(render(true));
   t.after(screen.unmount);
   const tree = screen.root.root;
   await act(async () => {});
-  return { tree, saved, shared, stored, doc: () => tree.findByType("Document" as never).props, press: (props: object) => act(async () => tree.findByProps(props).props.onPress()) };
+  return { tree, saved, shared, stored, draftKey, access: (writable: boolean) => act(async () => screen.root.update(render(writable))),
+    doc: () => tree.findByType("Document" as never).props, press: (props: object) => act(async () => tree.findByProps(props).props.onPress()) };
 }
+
+test("saving or closing after undoing a recovered edit clears both the cached and open drafts", async t => {
+  const { doc, press, saved, stored, draftKey } = await reader(t, { markdown: "Original", revision: "v1" }, "Old draft");
+  await act(async () => doc().onReady());
+  assert.equal(doc().editing, true);
+  await act(async () => doc().onRequest("save", "Original", false));
+  assert.equal(stored[draftKey], undefined);
+  await press({ title: "Edit" });
+  assert.deepEqual(JSON.parse(decodeURIComponent(doc().source)), { markdown: "Original" });
+  await act(async () => doc().onDraft("Temporary"));
+  await act(async () => doc().onRequest("close", "Original", false));
+  t.mock.timers.tick(500);
+  assert.equal(stored[draftKey], undefined);
+  assert.deepEqual(saved, []);
+});
+
+test("reconnecting restores save permission without reloading an active edit", async t => {
+  const { doc, tree, access, press, saved } = await reader(t, { markdown: "Original", revision: "v1" });
+  await act(async () => doc().onReady());
+  await press({ title: "Edit" });
+  await access(false);
+  assert.equal(tree.findByProps({ title: "Save" }).props.disabled, true);
+  await act(async () => doc().onRequest("save", "Draft", true));
+  assert.deepEqual(saved, []);
+  await access(true);
+  assert.equal(doc().editing, true);
+  assert.equal(tree.findByProps({ title: "Save" }).props.disabled, false);
+  await act(async () => doc().onRequest("save", "Draft", true));
+  assert.deepEqual(saved, ["Draft"]);
+});
 
 test("an empty Markdown file opens in the editor and can be saved with its first text", async t => {
   const { doc, press, saved } = await reader(t, { markdown: "", revision: "v1" });

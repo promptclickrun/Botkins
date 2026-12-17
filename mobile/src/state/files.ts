@@ -50,9 +50,9 @@ export async function downloadMarkdown(file: { name: string; text: string } | { 
     if (/cancel/i.test(String(error instanceof Error ? error.message : error))) return false;
     throw error;
   }
-  const target = folder.createFile(cleanFileName(file.name), "text/markdown");
-  if ("uri" in file) await new File(file.uri).copy(target, { overwrite: true });
-  else await target.write(file.text);
+  // Let Android create the destination once. Overwriting a new SAF document invalidates its URI.
+  if ("uri" in file) await new File(file.uri).copy(folder);
+  else await folder.createFile(cleanFileName(file.name), "text/markdown").write(file.text);
   showToast("Saved", "success");
   return true;
 }
