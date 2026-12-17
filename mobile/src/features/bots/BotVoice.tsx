@@ -425,7 +425,7 @@ function VoiceDigest({ bot }: { bot: Bot }) {
             </>
           ) : (
             <T variant="caption" color="muted">
-              Live voice uses your bot's profile files until the first digest is ready.
+              Not built yet. Live voice uses IDENTITY.md and USER.md until the first digest is built.
             </T>
           )}
           {!!shownError && (

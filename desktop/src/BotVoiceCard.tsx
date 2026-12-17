@@ -136,7 +136,7 @@ function VoiceDigestSection({ botId }: { botId: string }) {
           </pre>
         </>
       ) : (
-        <small className="muted">Live voice uses your bot's profile files until the first digest is ready.</small>
+        <small className="muted">Not built yet. Live voice uses IDENTITY.md and USER.md until the first digest is built.</small>
       )}
       <div className="bot-voice-actions">
         <button type="button" className="secondary" disabled={loading || rebuilding} onClick={() => void rebuild()}>
