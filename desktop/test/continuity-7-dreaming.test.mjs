@@ -741,9 +741,9 @@ test("fast repair threads open at event time on COSTLY and 2+ corrections in 60m
   assert.equal(r0Undone.changed, undefined);
 });
 
-// ── 6. Off switches and Continuity 4 cost cap ──
+// ── 6. Off switches, and spend never pauses ──
 
-test("dream respects per-bot pass off switch, bot upkeep off switch, global upkeep off switch, and Continuity 4 cost cap", async (t) => {
+test("dream respects per-bot pass off switch, bot upkeep off switch, global upkeep off switch, and still runs after heavy spend", async (t) => {
   const dec10 = Date.UTC(2026, 11, 10, 14, 0, 0);
   const dec11Night = Date.UTC(2026, 11, 11, 3, 5, 0);
   const { ws } = setupWorkspace(t, { now: dec11Night, timeZone: "UTC" });
@@ -780,12 +780,13 @@ test("dream respects per-bot pass off switch, bot upkeep off switch, global upke
   assert.equal(res.skipped, "disabled");
   assert.equal(modelCalls, 0);
 
-  // 4. Continuity 4 daily cost cap.
+  // 4. Heavy spend is reported but never pauses the dream.
   ws.state.settings.upkeep = true;
-  ws.upkeep.recordSpend("pip", ws.upkeep.capUsdFor("pip") + 1, dec11Night);
+  ws.upkeep.recordSpend("pip", 100, dec11Night);
   res = await ws.upkeep.runPass("dream", { botId: "pip", trigger: "nightly" });
-  assert.equal(res.skipped, "budget");
-  assert.equal(modelCalls, 0);
+  assert.notEqual(res.skipped, "budget");
+  assert.equal(modelCalls, 1);
+  assert.ok(ws.upkeep.dailySpendUsd("pip", dec11Night) >= 100);
 });
 
 // ── 7. Round 1 regression tests ──

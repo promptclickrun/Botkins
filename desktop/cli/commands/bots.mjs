@@ -67,10 +67,7 @@ const learningText = (view) => {
         ? "on" + (view.upkeepActivePass ? ", running " + safe(view.upkeepActivePass.passId) : "")
         : "off";
     const spend = Number(view.upkeepSpendToday ?? 0).toFixed(2);
-    const cap = Number(view.upkeepDailyCap ?? 0.25).toFixed(2);
-    lines.push("Background upkeep: " + upkeepState + ". Today's spend: $" + spend + " / $" + cap + (view.upkeepLimitFrom === "bot" ? " (this bot's cap)" : "") + ".");
-    if (view.upkeepLearningPaused) lines.push("Learning paused. Remaining funds are reserved for alerts.");
-    if (view.upkeepBudgetReached) lines.push("Daily upkeep limit reached. To change it: botkins bots learning " + botWord(view.name) + " --upkeep-limit <usd|default>");
+    lines.push("Background upkeep: " + upkeepState + ". Today's spend: $" + spend + " at API rates.");
   }
   lines.push("Changes per review: " + view.maxChanges + (view.maxChangesFrom === "bot" ? " (this bot's own)" : view.maxChangesFrom === "computer" ? " (the computer's default)" : " (the default)") + ".");
   if (view.lastRetro) lines.push("Last review: " + view.lastRetro.at.slice(0, 16).replace("T", " ") + " (" + view.lastRetro.mode + ", " + (view.lastRetro.status ?? "done") + ")" + (view.lastRetro.error ? ": " + safe(view.lastRetro.error) : "") + ".");
@@ -140,7 +137,7 @@ function activeHoursPatch(options, current) {
 
 function checkTime(status) {
   const { paused, zone, nextAt } = status;
-  const reason = { active_hours: "outside active hours", quiet_hours: "quiet hours", off: "turned off", busy: "check in progress", upkeep_budget: "daily upkeep limit" }[paused];
+  const reason = { active_hours: "outside active hours", quiet_hours: "quiet hours", off: "turned off", busy: "check in progress" }[paused];
   if (!nextAt) return reason ? `Paused (${reason}).` : "No check scheduled.";
   const when = new Intl.DateTimeFormat("en-GB", { timeZone: zone, weekday: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(nextAt);
   return (reason ? "Paused until " : "Next check ") + when + " " + safe(zone) + (reason ? ` (${reason})` : "") + ".";
@@ -665,7 +662,7 @@ export const botsCommands = {
               "Candidates: " + (entry.candidates?.length ?? 0),
               entry.delivery?.to ? "Delivered to: " + safe(entry.delivery.to) : null,
               entry.filters?.length ? "Filters: " + entry.filters.map((f) => f.name + "=" + f.result + (f.reason ? "(" + safe(f.reason) + ")" : "") + (f.detailCode ? ": " + safe(f.detailCode) : "")).join(", ") : null,
-              entry.filters?.some((f) => f.detailCode === "budget_reached") ? "To change the daily limit: botkins bots learning " + botWord(ref) + " --upkeep-limit <usd|default>" : null,
+              ...(entry.candidates ?? []).map(c => [safe(c.status), c.detailCode && safe(c.detailCode), c.title && safe(c.title), c.body && safe(c.body)].filter(Boolean).join(": ")),
             ].filter(Boolean).join("\n") : "No proactive trace found for that run.");
             return;
           }
@@ -713,7 +710,7 @@ export const botsCommands = {
       },
       learning: {
         summary: "Show what a bot learned from your corrections and its failures, or turn it on or off",
-        usage: "botkins bots learning <bot> [--on | --off] [--feed <on|off>] [--max-changes <1-10|default>] [--upkeep <on|off>] [--pass <id=on|off>]... [--upkeep-limit <usd|default>] [--runs] [--undo <promoteId>] [--stop] [--keep-skill <name>] [--retire-skill <name>] [--restore-skill <name>] [--forget-skill <name>] [--reset] [--yes]",
+        usage: "botkins bots learning <bot> [--on | --off] [--feed <on|off>] [--max-changes <1-10|default>] [--upkeep <on|off>] [--pass <id=on|off>]... [--runs] [--undo <promoteId>] [--stop] [--keep-skill <name>] [--retire-skill <name>] [--restore-skill <name>] [--forget-skill <name>] [--reset] [--yes]",
         options: {
           on: { type: "boolean", about: "Turn the bot's self-improvement on" },
           off: { type: "boolean", about: "Turn it off: nothing is recorded and no review runs" },
@@ -721,7 +718,6 @@ export const botsCommands = {
           "max-changes": { type: "string", value: "n", about: "Changes one review may make: 1 to 10, or default (the computer's, else 3)" },
           upkeep: { type: "string", value: "on|off", about: "Turn background memory and learning upkeep passes on or off for this bot" },
           pass: { type: "string", multiple: true, value: "id=on|off", about: "Turn one background upkeep pass on or off for this bot (repeat for more)" },
-          "upkeep-limit": { type: "string", value: "usd|default", about: "Daily cost cap in USD for this bot's upkeep passes (0 to 1000, or default for $0.25)" },
           runs: { type: "boolean", about: "List recent background upkeep runs for this bot" },
           undo: { type: "string", value: "promoteId", about: "Undo one promoted background upkeep run" },
           stop: { type: "boolean", about: "Stop the background upkeep pass currently running for this bot" },
@@ -732,7 +728,7 @@ export const botsCommands = {
           reset: { type: "boolean", about: "Forget every signal, change and count it kept" },
           ...YES,
         },
-        details: "Each bot notes the times you correct it, state a rule, or one of its tools fails, with no model. When a pattern comes back (3 times in 2 chats within 30 days), when you state a rule outright, or when an earlier change can be judged, it reviews itself quietly and changes only its own memory, USER.md, AGENTS.md and its own learned skills (a shared skill's name makes a private version for this bot only), at most --max-changes changes at a time (3 unless the bot or the preference `selfImprovementMaxChanges` says otherwise), each with how to undo it. Background upkeep runs registered passes during quiet moments and overnight under a daily budget (`botkins preferences set upkeep on|off` is the computer switch), including the daily `skills-review` pass that evaluates trial skills when their review window closes. Anything other bots read comes to you as an Idea. --undo, --retire-skill, --forget-skill and --reset ask first (--yes with no terminal).",
+        details: "Each bot notes the times you correct it, state a rule, or one of its tools fails, with no model. When a pattern comes back (3 times in 2 chats within 30 days), when you state a rule outright, or when an earlier change can be judged, it reviews itself quietly and changes only its own memory, USER.md, AGENTS.md and its own learned skills (a shared skill's name makes a private version for this bot only), at most --max-changes changes at a time (3 unless the bot or the preference `selfImprovementMaxChanges` says otherwise), each with how to undo it. Background upkeep runs registered passes during quiet moments and overnight (`botkins preferences set upkeep on|off` is the computer switch), including the daily `skills-review` pass that evaluates trial skills when their review window closes. Anything other bots read comes to you as an Idea. --undo, --retire-skill, --forget-skill and --reset ask first (--yes with no terminal).",
         async run(context) {
           const ref = one(context, "Name the bot (its name or id).");
           const o = context.options;
@@ -766,16 +762,6 @@ export const botsCommands = {
           }
           const max = o["max-changes"];
           if (max !== undefined && max !== "default" && !/^(?:[1-9]|10)$/.test(String(max).trim())) throw usage("--max-changes is a whole number from 1 to 10, or default.");
-          let upkeepLimit;
-          if (o["upkeep-limit"] !== undefined) {
-            const raw = String(o["upkeep-limit"]).trim().toLowerCase();
-            if (raw === "default") upkeepLimit = null;
-            else {
-              const n = Number(raw.replace(/^\$/, ""));
-              if (!Number.isFinite(n) || n < 0 || n > 1000) throw usage("--upkeep-limit is a USD amount from 0 to 1000, or default.");
-              upkeepLimit = Number(n.toFixed(4));
-            }
-          }
           let passes;
           if (o.pass?.length) {
             passes = {};
@@ -791,7 +777,6 @@ export const botsCommands = {
             ...(o.off && { on: false }),
             ...(o.feed !== undefined && { report: o.feed === "on" }),
             ...(o.upkeep !== undefined && { upkeep: o.upkeep === "on" }),
-            ...(upkeepLimit !== undefined && { upkeepLimit }),
             ...(passes && { passes }),
           };
           if (o["keep-skill"] !== undefined) {

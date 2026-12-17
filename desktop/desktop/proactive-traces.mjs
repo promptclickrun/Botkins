@@ -1,7 +1,7 @@
 // Proactive run traces (Spec S18, §3.3, §4, §9): append-only JSONL in memory/<botId>/traces.jsonl,
 // capped at 1 MiB and retained for 30 days. Stores wake reason, sources (tool + evidenceId, url only
-// when fetched in that run), candidates by validated opaque id, filters and controlled reason codes,
-// and outcome. Never stores evidence text, alert headlines, rule text, tool output, or prompt text.
+// when fetched in that run), owner-only candidate previews, filters, controlled reason codes and outcome.
+// No raw tool results, action prompts, rules or provider responses. Migration omits previews.
 import {
   closeSync,
   constants,
@@ -20,6 +20,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { failureWords } from "./upkeep-failure.mjs";
 import { safeStopReason } from "./model-json.mjs";
+import { isPreciseLocationText, isSensitiveText, scrubText } from "./continuity-guard.mjs";
 
 export const PROACTIVE_TRACES_CAPABILITY = "proactive-traces-v1";
 export const TRACES_FILE = "traces.jsonl";
@@ -47,9 +48,9 @@ const TRACE_FILTER_NAMES = new Set([
   "closing",
   "inactive",
   "no_changes",
-  "upkeep_budget",
   "private_feed",
   "freshness",
+  "permissions",
   "invalid",
   "ranking",
   "run",
@@ -285,13 +286,22 @@ function verificationDetails({ detailCode, stopReason, replyLength }) {
   return { detailCode };
 }
 
-function sanitizeCandidate(entry, validSourceIds) {
+export function tracePreview(value, max = 4000) {
+  if (typeof value !== "string" || !value) return "";
+  const text = scrubText(value.replace(/\s+/g, " ")).replace(/\b[a-z][a-z0-9+.-]*:\/\/\S+/gi, "[link]");
+  if (isSensitiveText(text) || isPreciseLocationText(text)) return "";
+  return text.slice(0, max).trimEnd();
+}
+
+function sanitizeCandidate(entry, validSourceIds, includePreview) {
   if (!entry || typeof entry !== "object") return null;
   const id = cleanOpaqueId(entry.id);
   if (!id) return null;
   const status = TRACE_CANDIDATE_STATUSES.has(entry.status) ? entry.status : "rejected";
   const filter = TRACE_FILTER_NAMES.has(entry.filter) ? entry.filter : "";
   const reason = cleanReasonCode(entry.reason);
+  const title = includePreview && tracePreview(entry.title, 120);
+  const body = includePreview && tracePreview(entry.body, 240);
   const refs = Array.isArray(entry.refs)
     ? [...new Set(entry.refs.map(cleanOpaqueId).filter((ref) => ref && validSourceIds.has(ref)))].slice(0, 8)
     : [];
@@ -311,6 +321,8 @@ function sanitizeCandidate(entry, validSourceIds) {
   return {
     id,
     status,
+    ...(title && { title }),
+    ...(body && { body }),
     ...(refs.length && { refs }),
     ...(verification && { verification }),
     ...(entry.refIssue === "uncited_evidence_id" && { refIssue: entry.refIssue }),
@@ -360,7 +372,7 @@ function buildTraceSummary({ wakeReason, outcome, sources, candidates, filters }
   return cleanStr(parts.join("; "), 600);
 }
 
-/** Builds a Spec §4 / S18 `kind: "trace"` record with zero evidence text. */
+/** Builds an owner trace from display fields and host-recorded metadata. */
 export function buildTraceRecord(botId, input, now = Date.now()) {
   const at = Number.isFinite(input?.at) ? input.at : now;
   const iso = new Date(at).toISOString();
@@ -374,7 +386,7 @@ export function buildTraceRecord(botId, input, now = Date.now()) {
     .slice(0, 64);
   const validSourceIds = new Set(sources.map((s) => s.evidenceId));
   const candidates = (Array.isArray(input?.candidates) ? input.candidates : [])
-    .map((entry) => sanitizeCandidate(entry, validSourceIds))
+    .map((entry) => sanitizeCandidate(entry, validSourceIds, person === "owner"))
     .filter(Boolean)
     .slice(0, 12);
   const filters = (Array.isArray(input?.filters) ? input.filters : [])
@@ -489,7 +501,7 @@ function serializeCapped(entries, now = Date.now()) {
  * Pure retention, sanitization, and optional identity-rebind helper for raw JSONL
  * (used on migration import/export and maintenance).
  */
-export function sanitizeTracesRaw(botId, raw, now = Date.now(), { chatIdMap, runIdMap } = {}) {
+export function sanitizeTracesRaw(botId, raw, now = Date.now(), { chatIdMap, runIdMap, local = false } = {}) {
   if (!raw) return "";
   const cutoff = now - TRACE_RETENTION_MS;
   const retained = [];
@@ -513,6 +525,10 @@ export function sanitizeTracesRaw(botId, raw, now = Date.now(), { chatIdMap, run
       };
     }
     const clean = sanitizeStoredRecord(candidate, botId);
+    if (clean && !local) for (const c of clean.candidates) {
+      delete c.title;
+      delete c.body;
+    }
     if (clean) retained.push(clean);
   }
   return serializeCapped(retained, now);
@@ -525,7 +541,7 @@ export function sanitizeTracesRaw(botId, raw, now = Date.now(), { chatIdMap, run
 export function pruneTraces(ws, botId, now = Date.now()) {
   const raw = readTracesRaw(ws, botId);
   if (!raw) return "";
-  const pruned = sanitizeTracesRaw(botId, raw, now);
+  const pruned = sanitizeTracesRaw(botId, raw, now, { local: true });
   if (pruned !== raw) {
     writeTracesRaw(ws, botId, pruned);
   }
@@ -563,7 +579,7 @@ export function pruneAllTraces(ws, now = Date.now()) {
 
 /** Reads retained, sanitized traces JSONL for export (prunes expired rows first). */
 export function readRetainedTracesRaw(ws, botId, now = Date.now()) {
-  return pruneTraces(ws, botId, now);
+  return sanitizeTracesRaw(botId, pruneTraces(ws, botId, now), now);
 }
 
 /** Appends one sanitized proactive run trace to `memory/<botId>/traces.jsonl`, enforcing 30-day retention and 1 MiB cap. */
@@ -571,7 +587,7 @@ export function appendTrace(ws, botId, input, now = Date.now()) {
   const record = buildTraceRecord(botId, input, now);
   let existing = [];
   try {
-    existing = parseJsonl(sanitizeTracesRaw(botId, readTracesRaw(ws, botId), now));
+    existing = parseJsonl(sanitizeTracesRaw(botId, readTracesRaw(ws, botId), now, { local: true }));
   } catch {
     existing = [];
   }
@@ -679,8 +695,8 @@ function matchesQuery(entry, needle, cardText = "") {
     entry.delivery?.chatId,
     entry.delivery?.itemId,
     ...(entry.sources ?? []).flatMap((s) => [s.tool, s.evidenceId, s.url]),
-    ...(entry.candidates ?? []).flatMap((c) => [c.id, c.method, c.status, c.reason, c.verification?.status, c.verification?.evidenceId]),
-    ...(entry.filters ?? []).flatMap((f) => [f.name, f.result, f.reason]),
+    ...(entry.candidates ?? []).flatMap((c) => [c.id, c.title, c.body, c.status, c.filter, c.reason, c.detailCode, c.verification?.status, c.verification?.evidenceId]),
+    ...(entry.filters ?? []).flatMap((f) => [f.name, f.result, f.reason, f.detailCode]),
   ]
     .filter(Boolean)
     .join(" ")

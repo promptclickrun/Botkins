@@ -841,7 +841,7 @@ export function isSkillDueForReview(skill, now = Date.now()) {
 /**
  * Registers the daily `skills-review` upkeep pass on Continuity 4's `Upkeep` runner.
  * Zero model calls (`usesModel: false`, `tools: "none"`), while honoring every Continuity 4
- * runner guard including the daily API-priced cost cap (`honorCostCap: true`).
+ * runner guard (switches, battery and the per-bot lock).
  */
 export function createSkillsReviewUpkeepPass(ws) {
   return {
@@ -850,7 +850,6 @@ export function createSkillsReviewUpkeepPass(ws) {
     cadence: "daily",
     tools: "none",
     usesModel: false,
-    honorCostCap: true,
     due({ botId, now = Date.now() }) {
       const bot = (ws?.state?.bots ?? []).find((b) => b.id === botId);
       if (!bot?.learnedSkills?.length) return false;

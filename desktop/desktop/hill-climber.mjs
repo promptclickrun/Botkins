@@ -689,7 +689,7 @@ export class HillClimber {
     }
     if (run.status === "Needs you" && run.detail) out.push({ ...base, kind: "error", error: scrub(clip(String(run.detail), 400)) });
     for (const signal of out) this.append(botId, { ...signal, key: patternKey(signal) });
-    // §7.6: open a content-free repair thread immediately (no model call, even when upkeep budget is hit).
+    // §7.6: open a content-free repair thread immediately (no model call).
     if (why === null && isOwnerOnlyChat(this.ws, chat)) {
       if (repairCostlyLabel) {
         this.openRepair(botId, { label: repairCostlyLabel, chat, message, now });
@@ -1750,8 +1750,6 @@ export class HillClimber {
       hostOn: this.hostOn,
       upkeep: bot.learning?.upkeep !== false,
       upkeepHostOn: this.ws.state.settings?.upkeep !== false,
-      upkeepLimit: typeof bot.learning?.upkeepLimit === "number" ? bot.learning.upkeepLimit : null,
-      upkeepLimitFrom: typeof bot.learning?.upkeepLimit === "number" ? "bot" : "default",
       passes: { ...(bot.learning?.passes ?? {}) },
       maxChanges: this.maxChanges(botId).value,
       maxChangesFrom: this.maxChanges(botId).source,
@@ -1809,10 +1807,7 @@ export class HillClimber {
         upkeepRunning: upkeepView.running,
         upkeepActivePass: upkeepView.activePass,
         upkeepOnBattery: upkeepView.onBattery,
-        upkeepDailyCap: upkeepView.dailyCapUsd,
         upkeepSpendToday: upkeepView.dailySpendUsd,
-        upkeepBudgetReached: upkeepView.capReached,
-        upkeepLearningPaused: upkeepView.learningPaused,
         upkeepRuns: upkeepView.runs,
         upkeepPasses: upkeepView.passes,
       }),
@@ -1821,9 +1816,10 @@ export class HillClimber {
     };
   }
   /**
-   * { on?, report?, maxChanges?, upkeep?, upkeepLimit?, passes?, forgetSkill?, keepSkill?, retireSkill?, restoreSkill?, reset? }:
+   * { on?, report?, maxChanges?, upkeep?, passes?, forgetSkill?, keepSkill?, retireSkill?, restoreSkill?, reset? }:
    * changes only what it names. `maxChanges` is a whole number from 1 to 10, or null for the computer's default.
-   * `upkeepLimit` is a non-negative USD number (at most 1000) or null for the default ($0.25/day). `passes` maps pass id to boolean.
+   * `passes` maps pass id to boolean. Upkeep spend has no limit: a legacy `upkeepLimit` from an older
+   * client is accepted and ignored, and any saved limit is dropped.
    */
   set(botId, patch) {
     const bot = this.ws.bot(botId);
@@ -1842,11 +1838,6 @@ export class HillClimber {
       }
     }
     if (patch.maxChanges !== undefined && patch.maxChanges !== null) maxChangesField(patch.maxChanges);
-    if (patch.upkeepLimit !== undefined && patch.upkeepLimit !== null) {
-      if (typeof patch.upkeepLimit !== "number" || !Number.isFinite(patch.upkeepLimit) || patch.upkeepLimit < 0 || patch.upkeepLimit > 1000) {
-        throw new Error("Daily upkeep limit must be a non-negative dollar amount (up to 1000) or default.");
-      }
-    }
     if (patch.passes !== undefined) {
       if (!patch.passes || typeof patch.passes !== "object" || Array.isArray(patch.passes)) {
         throw new Error("Pass switches must be an object of pass id to on/off.");
@@ -1866,8 +1857,8 @@ export class HillClimber {
     for (const key of ["on", "report", "upkeep"]) if (patch[key] !== undefined) next[key] = patch[key];
     if (patch.maxChanges === null) delete next.maxChanges;
     else if (patch.maxChanges !== undefined) next.maxChanges = patch.maxChanges;
-    if (patch.upkeepLimit === null) delete next.upkeepLimit;
-    else if (patch.upkeepLimit !== undefined) next.upkeepLimit = Number(patch.upkeepLimit.toFixed(4));
+    delete next.upkeepLimit;
+    delete next.upkeepCapUsd;
     if (patch.passes !== undefined) {
       const nextPasses = { ...(next.passes ?? {}) };
       for (const [passId, val] of Object.entries(patch.passes)) {

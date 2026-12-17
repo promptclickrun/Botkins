@@ -21,13 +21,6 @@ function local(at, zone) {
 
 export const dayOf = (at, zone) => local(at, zone).date;
 
-export function nextDay(at, zone) {
-  const today = local(at, zone);
-  let next = advance(today.instant * MINUTE, DAY - today.minute, zone);
-  while (local(next, zone).day === today.day) next = advance(next, DAY - local(next, zone).minute, zone);
-  return next;
-}
-
 // Use the opening date as the identity of a window, even after midnight or a clock rollback.
 export function activeDay(hours, at, zone) {
   const { day, minute } = local(at, zone);

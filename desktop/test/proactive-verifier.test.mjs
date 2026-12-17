@@ -33,9 +33,8 @@ test("an optional audit cannot veto advice or confer verification when incomplet
   ];
   const upkeep = { enabledFor: () => true, resolveModel: () => ({}), runPassModel: () => ({ text: JSON.stringify({ verdicts }) }) };
   const results = await verifySuggestions(verdicts.map(({ id }) => ({ id, fields })), new Map(), { now: Date.now(), upkeep });
-  assert.deepEqual(results.get("empty"), { notify: true, bindings: [] });
-  for (const id of ["partial", "malformed"]) assert.deepEqual(results.get(id), { notify: true, bindings: [], auditDropped: true });
-  assert.deepEqual(results.get("declined"), { declined: true });
+  assert.equal(results.get("empty").detailCode, "uncited_claim");
+  for (const id of ["partial", "malformed", "declined"]) assert.deepEqual(results.get(id), { bindings: [], auditDropped: true });
   assert.equal(results.get("unsupported").detailCode, "unsupported_claim");
 });
 
@@ -51,8 +50,8 @@ test("a citation repair has no vote and a failed repair leaves the original deci
     } };
     const result = await verifySuggestions([candidate], new Map([[mail.id, mail]]), { check, now: Date.now(), upkeep });
     assert.equal(calls, 2);
-    assert.deepEqual(schemas.map(keys => keys.includes("notify")), [true, false]);
-    assert.deepEqual(result.get(candidate.id), { notify: true, bindings: [], auditDropped: true });
+    assert.deepEqual(schemas.map(keys => keys.includes("notify")), [false, false]);
+    assert.deepEqual(result.get(candidate.id), { bindings: [], auditDropped: true });
   }
 });
 
@@ -65,8 +64,8 @@ test("one email supports a direct request and an attributed report, not confirma
       Object.assign(v.claims[1], { quote: "I heard the train was cancelled", verdict: confirmed ? "unsupported" : "reported" });
       return [v];
     });
-    if (confirmed) assert.equal(result.held.detailCode, "unsupported_claim");
-    else assert.equal(result.winner.text, [idea.title, why, idea.next].join("\n\n"));
+    if (confirmed) assert.equal(result.candidates[0].detailCode, "unsupported_claim");
+    assert.equal(result.winner.text, [idea.title, why, idea.next].join("\n\n"));
   }
 });
 
@@ -80,24 +79,29 @@ test("a decision without row citations distinguishes neighboring events in one r
   assert.equal((await pick("Invoice 19", [first])).winner, null);
 });
 
-test("the agent compares winners across packet splits without transferring the oversized records again", async () => {
+test("split audit packets preserve the agent's order with no ranking call", async () => {
   const facts = ["A", "B"].map(id => ({ kind: "signal", id, key: id, text: id.repeat(45000) }));
   const candidates = facts.map(({ id }) => ({ ...idea, factKey: id, refs: [id] }));
+  let calls = 0;
   const upkeep = { enabledFor: () => true, resolveModel: () => ({}), runPassModel: async (_, { prompt }) => {
+    calls++;
     const { candidates, evidence } = JSON.parse(prompt);
-    if (evidence) return { text: JSON.stringify({ verdicts: [verdictFor(candidates[0], evidence)] }) };
-    return { text: JSON.stringify({ first: candidates[1].id }) };
+    const { id, claims, sources } = verdictFor(candidates[0], evidence);
+    return { text: JSON.stringify({ verdicts: [{ id, claims, sources }] }) };
   } };
-  assert.equal((await evaluateSuggestions(candidates, facts, null, [], { now: Date.now(), upkeep })).winner.factKey, "B");
+  const { winner } = await evaluateSuggestions(candidates, facts, null, [], { now: Date.now(), upkeep });
+  assert.equal(winner.factKey, "A");
+  assert.equal(winner.verification.evidenceId, "A");
+  assert.equal(calls, 2);
 });
 
-test("model order wins without scores; omitted refs allow advice but never uncited citations", async () => {
+test("agent order wins without scores; omitted refs allow advice but never uncited citations", async () => {
   const tip = { title: "Try a sketch", why: "A sketch might help.", next: "Draw a few options." };
   const decide = (candidates, evidence) => candidates.map((c) => verdictFor(c, evidence, c.refs.length ? { quote: "Please reply" } : {})).reverse();
   const result = await evaluate([tip, { ...idea, refs: [mail.id] }], decide);
-  assert.deepEqual(result.ordered.map((x) => x.candidate.title), [idea.title, tip.title]);
-  assert.equal(result.winner.factKey, idea.factKey);
-  assert.equal(result.winner.revision, idea.revision);
+  assert.deepEqual(result.ordered.map((x) => x.candidate.title), [tip.title, idea.title]);
+  assert.equal(result.ordered[1].factKey, idea.factKey);
+  assert.equal(result.ordered[1].revision, idea.revision);
   assert.doesNotMatch(JSON.stringify([result.candidates, result.winner.example]), /thread:jo|reply-requested/);
   const missing = await evaluate([idea], ([c], evidence) => {
     const v = verdictFor(c, evidence);
@@ -113,6 +117,9 @@ test("a changed revision survives identical wording, and a paraphrase of the sam
     ([c], evidence) => [verdictFor(c, evidence, { quote: "Please reply" })], [mail], recent);
   const recent = [(await pick({})).winner.example];
   assert.equal((await pick({ title: "Answer Jo" }, recent)).winner, null);
+  const { key, wording } = recent[0];
+  const replay = await evaluateSuggestions([{ text: [idea.title, idea.why, idea.next].join("\n\n") }], [], null, [{ key, wording }]);
+  assert.equal(replay.winner, null, "a pre-upgrade receipt still suppresses a text-only replay");
   const changed = (await pick({ revision: "reply-overdue" }, recent)).winner;
   assert.notEqual(changed.example.wording, recent[0].wording, "the delivery race check compares wording too");
 });

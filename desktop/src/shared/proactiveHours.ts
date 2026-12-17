@@ -7,7 +7,7 @@ export const ACTIVE_HOURS_CAPABILITY = "proactive-active-hours-v1";
 
 /** When the bot may check, in the computer's Proactive time zone. `days` lists opening weekdays (0 Sunday … 6 Saturday); missing is every day. */
 export type ProactiveActiveHours = { enabled: boolean; from: string; to: string; days?: number[] };
-export type ProactivePauseReason = "active_hours" | "quiet_hours" | "busy" | "off" | "upkeep_budget";
+export type ProactivePauseReason = "active_hours" | "quiet_hours" | "busy" | "off";
 /** The recipient's next check: the zone `pings` counts in, the next eligible instant (ms) and why it waits. */
 export type ProactiveCheckStatus = { zone: string; nextAt?: number; paused?: ProactivePauseReason };
 
@@ -126,7 +126,6 @@ export const PAUSE_REASON: Record<ProactivePauseReason, string> = {
   active_hours: "outside active hours",
   quiet_hours: "quiet hours",
   busy: "a check is running",
-  upkeep_budget: "daily upkeep limit",
   off: "turned off",
 };
 
@@ -192,7 +191,7 @@ export function alertsTodayWords(pings: unknown, maxPerDay: number) {
 
 /** Whether Check now can run: the agent is on for this person and the host isn't waiting on active hours. `note` says why not, when it's the hours. */
 export function checkNowState(standing: string, hours: ProactiveActiveHours | undefined, status: ProactiveCheckStatus | undefined, now: number): { enabled: boolean; note?: string } {
-  if (standing !== "on" || status?.paused === "off" || status?.paused === "busy" || status?.paused === "upkeep_budget") return { enabled: false };
+  if (standing !== "on" || status?.paused === "off" || status?.paused === "busy") return { enabled: false };
   const outside = status?.paused === "active_hours" || (!!hours && !inActiveHours(hours, now, status?.zone));
   return outside ? { enabled: false, note: CHECK_NOW_OUTSIDE } : { enabled: true };
 }

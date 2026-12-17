@@ -253,7 +253,7 @@ for (const offer of ["Read notice", undefined]) {
   await mount({ recommendation: {
     id: "feed-note", botId: "demo", status: "open", kind: "feed", title: "Book ready", body: "Try the desk. ".repeat(70),
     createdAt: Date.now(), read: true, alert: { runId: "run", offer, alternative: offer && "Move pickup" },
-    provenance: { rationale: "Your hold expires soon." },
+    provenance: { rationale: "The citation check couldn't finish. Your hold expires soon." },
   } });
   await p.locator(".board-row").click();
   const card = p.locator(".board-detail .proactive-card");
@@ -274,7 +274,7 @@ for (const offer of ["Read notice", undefined]) {
   assert.deepEqual(await p.evaluate(() => [window.events, window.accepted]), [[["demo", false, "feed-note"]], []]);
   assert.equal(await card.getByRole("alert").count(), 0, "Discuss clears an earlier failed reply");
   await btn("Why this appeared").click();
-  await card.getByText("Your hold expires soon.").waitFor();
+  await card.getByText("The citation check couldn't finish. Your hold expires soon.").waitFor();
   assert.ok(await card.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
   await p.screenshot({ path: dir + `/proactive-feed-${offer ? 'two' : 'none'}.png` });
   await btn(offer || "Not Now").click();

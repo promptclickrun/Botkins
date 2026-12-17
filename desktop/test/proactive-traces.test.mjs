@@ -1,7 +1,6 @@
-// Primary-source verification gate and proactive run traces (Continuity 11 / Spec S18, §4, §9):
-// verification rules in proactive prompt without duplicating headings, holding unverified/secondary-only
-// and un-rechecked pending candidates, trace JSONL persistence with 1 MiB cap and 30-day retention,
-// zero evidence text, lookup by card/run/time/topic via proactive_trace tool and Link RPCs, and
+// Advisory citation checks and proactive run traces (Continuity 11 / Spec S18, §4, §9):
+// agent decisions, sanitized previews, trace JSONL persistence with 1 MiB cap and 30-day retention,
+// lookup by card/run/time/topic via proactive_trace tool and Link RPCs, and
 // owner-only security + node-convert round-trip.
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -79,7 +78,7 @@ const tick = (ws, botId) => {
 const failedRun = (ws, id, title) =>
   ws.state.runs.unshift({ id, chatId: ws.createChat("pip"), scheduleId: 9, status: "Needs you", title, time: Date.now(), finished: Date.now() });
 
-test("proactive prompt joins PROACTIVE_PREFERENCES.md verification headings without duplicating them and holds unverified alerts end-to-end", async (t) => {
+test("proactive prompt includes personal rules once and an unsupported claim still delivers with an audit note", async (t) => {
   const { ws, seen } = setup(t);
   writeProfile(ws, "pip", {
     file: "PROACTIVE_PREFERENCES.md",
@@ -95,6 +94,7 @@ test("proactive prompt joins PROACTIVE_PREFERENCES.md verification headings with
       candidates: [
         {
           title: "Billing alert",
+          notify: true,
           refs: [packet(prompt)[0]?.id],
           method: "alert",
           why: "Notification email mentioned a balance.",
@@ -117,25 +117,26 @@ test("proactive prompt joins PROACTIVE_PREFERENCES.md verification headings with
     assert.equal(matches.length, 1, "heading not duplicated: " + heading);
   }
 
-  // No proactive alert delivered; log and trace both show outcome "held".
-  const alertsSent = ws.state.chats.flatMap((c) => c.messages.filter((m) => m.proactiveRunId));
-  assert.equal(alertsSent.length, 0, "held candidate must not send a chat alert");
+  const alertsSent = ws.state.chats.flatMap((c) => c.messages.filter((m) => m.alert));
+  assert.equal(alertsSent.length, 1);
   const traces = readTraces(ws, "pip");
   assert.equal(traces.length, 1);
-  assert.equal(traces[0].outcome, "held");
+  assert.equal(traces[0].outcome, "alerted");
   assert.equal(traces[0].kind, "trace");
-  assert.equal(traces[0].filters.find((f) => f.name === "verification")?.result, "hold");
-  assert.equal(traces[0].candidates[0].status, "held");
+  assert.equal(traces[0].filters.some(f => f.result === "hold"), false);
+  assert.equal(traces[0].candidates[0].status, "selected");
+  assert.equal(traces[0].candidates[0].detailCode, "unsupported_claim");
+  assert.equal(traces[0].candidates[0].reason, "unsupported_evidence");
 
-  // Trace file lives at memory/<botId>/traces.jsonl and contains zero evidence text / prompt body.
   const filePath = join(ws.dir, "memory", "pip", TRACES_FILE);
   assert.ok(filePath.endsWith(join("memory", "pip", "traces.jsonl")));
   assert.equal(existsSync(filePath), true);
   const raw = readFileSync(filePath, "utf8");
-  assert.doesNotMatch(raw, /Notification email mentioned a balance/, "never stores evidence text");
+  assert.match(raw, /Notification email mentioned a balance/);
+  assert.doesNotMatch(raw, /Not checked against billing account|Billing check/);
 });
 
-test("verification uses the configured, disposable upkeep session and observes the bot budget", async (t) => {
+test("an audit uses a disposable session even after high reported spending", async (t) => {
   const { ws, seen } = setup(t);
   delete ws.upkeep.runPassModel;
   const choice = ws.state.settings.upkeepModel;
@@ -179,16 +180,12 @@ test("verification uses the configured, disposable upkeep session and observes t
   seen.reply = (prompt) => JSON.stringify({ candidates: [{ method: "alert", refs: [packet(prompt)[0].id],
     title: "Another job failed", why: "The second job needs attention.", next: "Open the second job." }] });
   await tick(ws, "pip");
-  assert.equal(sessions.length, 1);
-  const held = ws.proactive.view("pip").log[0];
-  assert.equal(held.reason, "verifier_unavailable");
-  assert.equal(held.budgetReached, true);
-  assert.equal(held.detailCode, "budget_reached");
-  assert.equal(readTraces(ws, "pip")[0].candidates[0].detailCode, "budget_reached");
-  assert.equal(ws.proactive.view("pip").pings, 1);
+  assert.equal(sessions.length, 2);
+  assert.equal(readTraces(ws, "pip")[0].outcome, "alerted");
+  assert.equal(ws.proactive.view("pip").pings, 2);
 });
 
-test("a cut-off verdict holds the whole signal, persists only diagnostics and delivers once on recovery", async (t) => {
+test("a cut-off audit records diagnostics and delivers immediately without a second wake", async (t) => {
   const { ws, seen } = setup(t);
   on(ws, "pip");
   delete ws.upkeep.runPassModel;
@@ -217,23 +214,22 @@ test("a cut-off verdict holds the whole signal, persists only diagnostics and de
   const alerts = () => ws.state.chats.flatMap((c) => c.messages.filter((m) => m.alert));
   await tick(ws, "pip");
   const trace = readTraces(ws, "pip")[0];
-  assert.equal(trace.outcome, "held");
+  assert.equal(trace.outcome, "alerted");
   assert.equal(trace.candidates[0].detailCode, "invalid_json");
-  for (const entry of [trace.candidates[0], trace.filters.find((f) => f.name === "verification")]) {
-    assert.equal(entry.stopReason, "max_tokens");
-    assert.equal(entry.replyLength, replies[0].text.length);
-  }
-  assert.doesNotMatch(readTracesRaw(ws, "pip"), /PRIVATE_RESPONSE|Nightly export|verdicts/);
-  assert.equal(alerts().length, 0);
-  assert.equal(ws.proactive.view("pip").pings, 0);
+  assert.equal(trace.candidates[0].stopReason, "max_tokens");
+  assert.equal(trace.candidates[0].replyLength, replies[0].text.length);
+  assert.doesNotMatch(readTracesRaw(ws, "pip"), /PRIVATE_RESPONSE|verdicts/);
+  assert.equal(alerts().length, 1);
+  assert.equal(ws.proactive.view("pip").pings, 1);
   assert.equal(replies.length, 1);
   await tick(ws, "pip");
-  assert.equal(readTraces(ws, "pip")[0].outcome, "alerted");
+  assert.equal(readTraces(ws, "pip")[0].filters[0].name, "no_changes");
+  assert.equal(findTrace(ws, "pip", trace.runId).outcome, "alerted");
   assert.equal(alerts().length, 1);
   assert.match(alerts()[0].text, /Nightly export failed/);
   assert.equal(ws.proactive.view("pip").pings, 1);
   assert.equal(ws.proactive.wake("pip", "scheduled"), null);
-  assert.equal(replies.length, 2);
+  assert.equal(replies.length, 1);
   for (const { options, discarded } of replies) {
     assert.ok(options.maxOutputTokens > 4000);
     assert.equal(options.outputSchema.properties.verdicts.type, "array");
@@ -282,21 +278,17 @@ test("only an explicit pre-generation schema rejection can retry without a schem
       };
     } } };
   };
-  failedRun(ws, "retry-format", "Export");
-  seen.reply = (prompt) => JSON.stringify({ candidates: [{ method: "alert", refs: [packet(prompt)[0].id],
-    title: "Export failed", why: "Check the failure.", next: "Review the job." }] });
+  ws.proactive.setBot("pip", { maxPerDay: 10 });
   for (mode of ["timeout", "billed", "priced", "streamed", "reasoning", "unsupported", "extra", "argument"]) {
     sessions.length = 0;
     const fallback = ["unsupported", "extra", "argument"].includes(mode);
-    if (["extra", "argument"].includes(mode)) {
-      failedRun(ws, "format-" + mode, "Report " + mode);
-      seen.reply = (prompt) => JSON.stringify({ candidates: [{ method: "alert", refs: [packet(prompt)[0].id],
-        title: "Report " + mode, why: "Review " + mode, next: "Check the job." }] });
-    }
+    failedRun(ws, "format-" + mode, "Report " + mode);
+    seen.reply = (prompt) => JSON.stringify({ candidates: [{ method: "alert", refs: [packet(prompt)[0].id],
+      title: "Report " + mode, why: "Review " + mode, next: "Check the job." }] });
     await tick(ws, "pip");
     assert.deepEqual(sessions.map((s) => s.schema), fallback ? [true, false] : [true], mode);
     assert.ok(sessions.every((s) => s.closed));
-    assert.equal(readTraces(ws, "pip")[0].outcome, fallback ? "alerted" : "held", mode);
+    assert.equal(readTraces(ws, "pip")[0].outcome, "alerted", mode);
   }
 });
 
@@ -317,15 +309,15 @@ test("a bot without an upkeep override verifies on its low-cost model", async (t
   assert.equal(ws.proactive.view("pip").pings, 1);
 });
 
-test("an unavailable verifier holds the alert and reports a safe reason in Settings and the trace", async (t) => {
+test("a missing, failing or invalid audit never blocks delivery and keeps provider errors private", async (t) => {
   const { ws, seen } = setup(t);
   on(ws, "pip");
   const resolveModel = ws.upkeep.resolveModel.bind(ws.upkeep);
   const privateText = "PRIVATE_CHECK_DATA";
-  seen.reply = (prompt) => JSON.stringify({ candidates: [{ method: "alert", refs: [packet(prompt)[0].id],
-    title: "Report failed", why: privateText, next: "Check the report." }] });
   let calls = 0;
   for (const mode of ["missing", "exception", "invalid"]) {
+    seen.reply = (prompt) => JSON.stringify({ candidates: [{ method: "alert", refs: [packet(prompt)[0].id],
+      title: "Report failed: " + mode, why: "The report needs attention.", next: "Check the report." }] });
     ws.upkeep.resolveModel = mode === "missing" ? async () => null : resolveModel;
     ws.upkeep.runPassModel = async () => {
       calls++;
@@ -335,20 +327,17 @@ test("an unavailable verifier holds the alert and reports a safe reason in Setti
     failedRun(ws, "report-" + mode, "Report " + mode);
     await tick(ws, "pip");
     const log = ws.proactive.view("pip").log[0];
-    assert.equal(log.outcome, "held", mode);
-    assert.equal(log.reason, "verifier_unavailable");
-    assert.equal(log.budgetReached, undefined);
+    assert.equal(log.outcome, "alerted", mode);
     const trace = readTraces(ws, "pip")[0];
     assert.equal(trace.candidates[0].reason, "verifier_unavailable");
-    assert.equal(log.detailCode, { missing: "no_model", exception: "provider_failed", invalid: "invalid_json" }[mode]);
-    assert.equal(trace.candidates[0].detailCode, log.detailCode);
+    assert.equal(trace.candidates[0].detailCode, { missing: "no_model", exception: "provider_failed", invalid: "invalid_json" }[mode]);
     assert.doesNotMatch(JSON.stringify([trace, log]), /PRIVATE_CHECK_DATA/);
   }
   assert.equal(calls, 2, "no provider call when no effective upkeep model exists");
-  assert.equal(ws.proactive.view("pip").pings, 0);
+  assert.equal(ws.proactive.view("pip").pings, 3);
 });
 
-test("end-to-end delivered, held, rejected, and silenced traces persist zero evidence text in traces.jsonl and exports while still resolving authorized card text on query", async (t) => {
+test("local search finds unsent suggestions but never raw references, personal rules or previews in migration", async (t) => {
   const { ws, seen } = setup(t);
   writeProfile(ws, "pip", {
     file: "PROACTIVE_PREFERENCES.md",
@@ -371,7 +360,7 @@ test("end-to-end delivered, held, rejected, and silenced traces persist zero evi
           verification: { status: "verified", primarySource: "MARKER_PRIMARY_995", reason: "MARKER_REASON_994" },
         },
         {
-          title: "Bogus rejected candidate",
+          title: "Unsent suggestion " + "x".repeat(78) + " https://example.org/private/PRIVATE_SUFFIX",
           refs: ["MARKER_REF_996"],
           method: "alert",
           why: "MARKER_BODY_993",
@@ -389,7 +378,7 @@ test("end-to-end delivered, held, rejected, and silenced traces persist zero evi
   assert.equal(silenceFilter?.reason, "rule_match");
   assert.equal("matched" in (silenceFilter ?? {}), false, "hard-silence rule text is never persisted");
 
-  // Second run: held candidate carrying model-written primarySource and reason strings.
+  // Explicitly declined by the agent, so the owner can find it even without a delivery.
   failedRun(ws, "run-held", "Pending billing check");
   seen.reply = (prompt) => {
     const ref = packet(prompt).find((item) => item.id.includes("run-held"))?.id ?? packet(prompt)[0]?.id;
@@ -397,6 +386,7 @@ test("end-to-end delivered, held, rejected, and silenced traces persist zero evi
       candidates: [
         {
           title: "Held alert MARKER_HELD_997",
+          notify: false,
           refs: [ref],
           method: "alert",
           why: "Pending email MARKER_BODY_993",
@@ -408,7 +398,7 @@ test("end-to-end delivered, held, rejected, and silenced traces persist zero evi
   };
   await tick(ws, "pip");
 
-  // Third run: verified candidate delivered to Feed -> trace links delivery.itemId without storing headline text.
+  // Third run: a delivered candidate links the Feed item.
   ws.proactive.askSilence = async () => "no";
   failedRun(ws, "run-tax", "Tax filing deadline");
   seen.reply = (prompt) => {
@@ -435,19 +425,20 @@ test("end-to-end delivered, held, rejected, and silenced traces persist zero evi
   assert.equal(delivered.source.type, "tool");
   assert.equal(delivered.delivery?.to, "feed");
   assert.ok(delivered.delivery?.itemId, "links delivered feed card itemId");
-  assert.equal("topic" in delivered, false, "trace never stores headline topic");
+  assert.equal(delivered.candidates[0].title, "Tax filing MARKER_HEADLINE_992 needs attention");
 
-  // Verify NO evidence-text marker appears in traces.jsonl or exported bundle across delivered, held, rejected, and silenced runs.
   const rawStored = readTracesRaw(ws, "pip");
   const rawExported = exportBotBundle(ws, "pip").payload.traces ?? "";
+  for (const marker of ["MARKER_HEADLINE_992", "MARKER_BODY_993", "MARKER_HELD_997"]) {
+    assert.ok(rawStored.includes(marker), marker);
+    assert.ok(!rawExported.includes(marker), marker);
+  }
+  assert.equal(queryTraces(ws, "pip", { query: "MARKER_HELD_997 pending" })[0].outcome, "silent");
   for (const marker of [
-    "MARKER_RULE_991",
-    "MARKER_HEADLINE_992",
-    "MARKER_BODY_993",
+    "PRIVATE_SUFFIX",
     "MARKER_REASON_994",
     "MARKER_PRIMARY_995",
     "MARKER_REF_996",
-    "MARKER_HELD_997",
   ]) {
     assert.equal(rawStored.includes(marker), false, "stored traces.jsonl must not contain " + marker);
     assert.equal(rawExported.includes(marker), false, "exported traces must not contain " + marker);
@@ -458,6 +449,19 @@ test("end-to-end delivered, held, rejected, and silenced traces persist zero evi
   assert.equal(queryTraces(ws, "pip", { itemId: delivered.delivery.itemId }).length, 1);
   assert.equal(queryTraces(ws, "pip", { topic: "Tax filing MARKER_HEADLINE_992" }).length, 1);
   assert.equal(findTrace(ws, "pip", delivered.runId)?.id, delivered.id);
+});
+
+test("candidate previews exclude sensitive values, URLs and action prompts, and respect owner and size boundaries", () => {
+  const candidates = [
+    { id: "c1", title: "t".repeat(144), body: "Read https://example.org/?secret=PRIVATE " + "z".repeat(500), offer: { prompt: "PRIVATE" } },
+    { id: "c2", title: "Home address: 100 Example Street", body: "GPS coordinates: 44.3333, -92.7777" },
+  ];
+  const local = buildTraceRecord("pip", { person: "owner", candidates });
+  assert.equal(local.candidates[0].title.length, 120);
+  assert.equal(local.candidates[0].body.length, 240);
+  assert.doesNotMatch(JSON.stringify(local), /PRIVATE|example.org|Example Street|44\.3333/);
+  const member = buildTraceRecord("pip", { person: "member", candidates });
+  assert.ok(member.candidates.every(c => !c.title && !c.body));
 });
 
 test("trace JSONL enforces URL hygiene, 30-day retention pruning, and 1 MiB size cap", (t) => {
@@ -781,9 +785,9 @@ test("sweeps keep host provenance separate from display names and arbitrary URLs
   const traces = readTraces(ws, "pip");
   assert.equal(traces.length, 1);
   assert.equal(traces[0].outcome, "alerted");
-  assert.equal(traces[0].candidates[0].status, "held", "GitHub__search_code candidate held");
+  assert.equal(traces[0].candidates[0].status, "selected");
   assert.equal(traces[0].candidates[0].reason, "unsupported_evidence");
-  assert.equal(traces[0].candidates[1].status, "selected", "trusted Shopify order read verifies Order 42 alert");
+  assert.equal(traces[0].candidates[1].status, "outranked");
   const orderSource = traces[0].sources.find((s) => s.tool === "composio__SHOPIFY_GET_ORDER");
   assert.ok(orderSource);
   assert.equal(orderSource.url, undefined, "arbitrary URL arg on non-fetch tool is omitted from trace");
@@ -822,10 +826,7 @@ test("sweeps keep host provenance separate from display names and arbitrary URLs
   assert.equal(compOrderTool.sourceMeta.kind, "composio");
 });
 
-test("end-to-end sweep binds structured primary values, holds contradictions/multi-ID/unverified schedules, and keeps traces body-free", async (t) => {
-  // 1) Authoritative primary returns { id: 42, status: "delivered" }:
-  //    contradictory status ("Order 42 was cancelled") and multi-ID ("Orders 42 and 99 were delivered") are BOTH held,
-  //    zero cards are sent, and no evidence bodies leak into traces.jsonl.
+test("a sweep records contradictions without overriding agent order or storing raw source records", async (t) => {
   {
     const { ws, seen } = setup(t);
     ws.setPreferences({ proactive: { enabled: true } });
@@ -869,26 +870,18 @@ test("end-to-end sweep binds structured primary values, holds contradictions/mul
     };
     await tick(ws, "pip");
     const delivered = ws.state.chats.filter((c) => c.botId === "pip").flatMap((c) => c.messages).filter((m) => m.alert);
-    assert.equal(delivered.length, 0, "contradictory status and multi-ID claims must deliver zero cards");
+    assert.equal(delivered.length, 1);
+    assert.match(delivered[0].text, /^Order 42 was cancelled/);
     const traces = readTraces(ws, "pip");
     assert.equal(traces.length, 1);
-    assert.equal(traces[0].outcome, "held");
-    assert.deepEqual(
-      traces[0].candidates.map((c) => [c.status, c.reason]),
-      [
-        ["held", "unsupported_evidence"],
-        ["held", "unsupported_evidence"],
-      ],
-    );
+    assert.equal(traces[0].outcome, "alerted");
+    assert.deepEqual(traces[0].candidates.map(c => c.status), ["selected", "outranked"]);
+    assert.ok(traces[0].candidates.every(c => c.detailCode === "unsupported_claim"));
     const raw = readTracesRaw(ws, "pip");
     assert.equal(raw.includes("PRIVATE_BODY_TOKEN_42"), false, "traces.jsonl never stores evidence bodies");
-    assert.equal(raw.includes("delivered"), false, "traces.jsonl never stores observed record values");
   }
 
-  // 2) Unknown search result + personal goal:
-  //    a) 'Your flight boards at noon' under prepare is held.
-  //    b) An unsupported gentle_check is held too.
-  //    c) A legitimate personal-goal suggestion delivers its actual suggestion text.
+  // Unsupported claims still deduplicate across different citation hints.
   {
     const { ws, seen } = setup(t);
     ws.setPreferences({ proactive: { enabled: true } });
@@ -965,32 +958,28 @@ test("end-to-end sweep binds structured primary values, holds contradictions/mul
       gate.seen = {};
     };
 
-    // Phase 1: unverified flight schedule under prepare is held.
     await tick(ws, "pip");
-    assert.equal(pipAlerts().length, 0, "unverified 'Your flight boards at noon' is held");
-    assert.equal(readTraces(ws, "pip")[0].outcome, "held");
+    assert.equal(pipAlerts().length, 1);
+    assert.equal(readTraces(ws, "pip")[0].outcome, "alerted");
     assert.equal(readTraces(ws, "pip")[0].candidates[0].reason, "unsupported_evidence");
 
-    // Reset cadence gate and run Phase 2: gentle_check on unknown code search is dropped (never sends fact-free question)
-    // without inventing a missing connection.
     resetGate();
     await tick(ws, "pip");
     const gentleMsgs = pipAlerts();
-    assert.equal(gentleMsgs.length, 0, "fact-free gentle_check on unknown source is dropped");
-    assert.equal(readTraces(ws, "pip")[0].outcome, "held");
-    assert.equal(readTraces(ws, "pip")[0].candidates[0].reason, "unsupported_evidence");
+    assert.equal(gentleMsgs.length, 1);
+    assert.equal(readTraces(ws, "pip")[0].candidates[0].status, "deduped");
     assert.equal(ws.proactive.view("pip").coverageGaps, undefined);
 
     // Reset cadence gate and run Phase 3: legitimate personal-goal suggestion passes.
     resetGate();
     await tick(ws, "pip");
     const allMsgs = pipAlerts();
-    assert.equal(allMsgs.length, 1, "legitimate goal suggestion delivered");
-    assert.equal(allMsgs[0].text.startsWith("Compare travel insurance options before renewal"), true);
+    assert.equal(allMsgs.length, 2);
+    assert.ok(allMsgs.at(-1).text.startsWith("Compare travel insurance options before renewal"));
     assert.equal(readTraces(ws, "pip")[0].outcome, "alerted");
     const raw = readTracesRaw(ws, "pip");
     assert.equal(raw.includes("itinerary.txt"), false, "no raw search evidence leaks into traces.jsonl");
-    assert.equal(raw.includes("boards at noon"), false, "no unverified claim text leaks into traces.jsonl");
+    assert.equal(queryTraces(ws, "pip", { query: "boards at noon" }).length, 2);
   }
 
   // 3) Matching primary order record { id: 42, status: "delivered" } delivers exact verified alert and keeps traces body-free.
@@ -1265,7 +1254,7 @@ test("non-owner member proactive runs never write into the owner's memory/<botId
   assert.equal(readTracesRaw(ws, "pip"), "");
 });
 
-test("only supported amounts and times reach delivery, without recording claims or quotes in traces", async (t) => {
+test("an audit cannot substitute a different alert for the agent's choice or persist source quotes", async (t) => {
   const { ws, seen } = setup(t);
   stubVerifier(ws, (_, i) => i < 2 ? { unsupported: "title" } : { domain: "billing", quote: "500" });
   ws.setPreferences({ proactive: { enabled: true } });
@@ -1338,16 +1327,16 @@ test("only supported amounts and times reach delivery, without recording claims 
   await tick(ws, "pip");
   const delivered = ws.state.chats.filter((c) => c.botId === "pip").flatMap((c) => c.messages).filter((m) => m.alert);
   assert.equal(delivered.length, 1);
-  assert.equal(delivered[0].text.startsWith("Invoice in_123 has $5 due"), true);
+  assert.match(delivered[0].text, /^Your design review meeting starts at 10am/);
 
   const traces = readTraces(ws, "pip");
   assert.equal(traces.length, 1);
   assert.deepEqual(
-    traces[0].candidates.map((c) => [c.status, c.reason ?? null]),
+    traces[0].candidates.map((c) => [c.status, c.detailCode ?? null]),
     [
-      ["held", "unsupported_evidence"],
-      ["held", "unsupported_evidence"],
-      ["selected", null],
+      ["selected", "unsupported_claim"],
+      ["outranked", "unsupported_claim"],
+      ["outranked", null],
     ],
   );
   const rawTrace = readTracesRaw(ws, "pip");
@@ -1357,7 +1346,7 @@ test("only supported amounts and times reach delivery, without recording claims 
   assert.equal(rawTrace.includes("amount_due"), false, "field name must never enter traces.jsonl");
 });
 
-test("local signal exception only covers the actual task/run/request and its observed state, holding unrelated external claims", async (t) => {
+test("a local signal supports an advisory audit without certifying an unrelated claim", async (t) => {
   const { ws, seen } = setup(t);
   ws.setPreferences({ proactive: { enabled: true } });
   on(ws, "pip", { sweepHours: 0, watch: ["tasks"] });
@@ -1378,7 +1367,7 @@ test("local signal exception only covers the actual task/run/request and its obs
   assert.equal(localSignals[0].signalMeta?.state, "blocked");
   const sigRef = localSignals[0].id;
 
-  // End-to-end sweep: flight claim is held while blocked Reading list alert is delivered.
+  // An advisory warning never turns the task into evidence for an unrelated claim.
   let phase = 0;
   stubVerifier(ws, () => phase === 1 ? { unsupported: "title" } : {});
   seen.reply = async (prompt) => {
@@ -1411,8 +1400,8 @@ test("local signal exception only covers the actual task/run/request and its obs
 
   await tick(ws, "pip");
   const pipAlerts = () => ws.state.chats.filter((c) => c.botId === "pip").flatMap((c) => c.messages).filter((m) => m.alert);
-  assert.equal(pipAlerts().length, 0, "flight claim delivers zero cards in end-to-end sweep");
-  assert.equal(readTraces(ws, "pip")[0].outcome, "held");
+  assert.equal(pipAlerts().length, 1);
+  assert.equal(readTraces(ws, "pip")[0].candidates[0].detailCode, "unsupported_claim");
 
   const gate = ws.proactive.gate("pip");
   gate.lastSweepAt = 0;
@@ -1420,9 +1409,10 @@ test("local signal exception only covers the actual task/run/request and its obs
   gate.day = "";
   gate.told = {};
   gate.seen = {};
+  gate.learning.history = [];
   await tick(ws, "pip");
-  assert.equal(pipAlerts().length, 1, "blocked Reading list alert delivers in end-to-end sweep");
-  assert.equal(pipAlerts()[0].text.startsWith("Reading list is blocked"), true);
+  assert.equal(pipAlerts().length, 2);
+  assert.ok(pipAlerts().at(-1).text.startsWith("Reading list is blocked"));
 });
 
 test("paired MCP production sweep keeps structuredContent record boundaries when text content parts are also present", async (t) => {
@@ -1473,6 +1463,7 @@ test("paired MCP production sweep keeps structuredContent record boundaries when
     gate.day = "";
     gate.told = {};
     gate.seen = {};
+    gate.learning.history = [];
   };
   const pipAlerts = () => ws.state.chats.filter((c) => c.botId === "pip").flatMap((c) => c.messages).filter((m) => m.alert);
 
@@ -1488,7 +1479,7 @@ test("paired MCP production sweep keeps structuredContent record boundaries when
     return JSON.stringify({ candidates: [proposal(ref)] });
   };
 
-  // 1) structuredContent alone: false cross-record proposal for order 42 is held, zero cards delivered.
+  // Exercise each representation independently with the same agent decision.
   const replay = [
     { record: ["orders", 0], quote: "cancelled", unsupported: "title" },
     { record: ["orders", 0], quote: "cancelled", unsupported: "title" },
@@ -1510,13 +1501,13 @@ test("paired MCP production sweep keeps structuredContent record boundaries when
     verification: { status: "verified", evidenceId: ref },
   });
   await tick(ws, "pip");
-  assert.equal(pipAlerts().length, 0, "structuredContent-only sweep holds false Order 42 cancelled claim");
+  assert.equal(pipAlerts().length, 1);
   assert.equal(readTraces(ws, "pip").length, 1);
-  assert.equal(readTraces(ws, "pip")[0].outcome, "held");
+  assert.equal(readTraces(ws, "pip")[0].outcome, "alerted");
   assert.equal(readTraces(ws, "pip")[0].candidates[0].reason, "unsupported_evidence");
 
   // 2) Same structuredContent PLUS equivalent MCP text content parts:
-  //    real resultText() prefers text parts for display, yet verifier still binds structuredContent records and holds.
+  //    resultText() prefers text parts for display, but the audit binds structuredContent records.
   resetGate();
   currentMcpResult = {
     content: [{ type: "text", text: displayOrdersText }],
@@ -1525,9 +1516,9 @@ test("paired MCP production sweep keeps structuredContent record boundaries when
   assert.equal(resultText(currentMcpResult), displayOrdersText, "resultText() still prioritizes text parts for normal display");
   await tick(ws, "pip");
   assert.ok(lastToolOutput.includes(displayOrdersText), "model still receives normal presentation text from resultText()");
-  assert.equal(pipAlerts().length, 0, "text parts + structuredContent must still hold false Order 42 cancelled claim");
+  assert.equal(pipAlerts().length, 2);
   assert.equal(readTraces(ws, "pip").length, 2);
-  assert.equal(readTraces(ws, "pip")[0].outcome, "held");
+  assert.equal(readTraces(ws, "pip")[0].outcome, "alerted");
   assert.equal(readTraces(ws, "pip")[0].candidates[0].reason, "unsupported_evidence");
 
   // A display-only count must not hide the records from the proposing model.
@@ -1545,12 +1536,12 @@ test("paired MCP production sweep keeps structuredContent record boundaries when
   await tick(ws, "pip");
   assert.match(lastToolOutput, /"id":"99","status":"cancelled"/);
   assert.doesNotMatch(lastToolOutput, /HOST_ONLY/);
-  assert.equal(pipAlerts().length, 1, "valid structured order 99 delivers verified card even with text parts present");
-  assert.equal(pipAlerts()[0].text, "Order 99 was cancelled\n\nOrder 99 was cancelled in Shopify.\n\nReview the order details.");
+  assert.equal(pipAlerts().length, 3);
+  assert.equal(pipAlerts().at(-1).text, "Order 99 was cancelled\n\nOrder 99 was cancelled in Shopify.\n\nReview the order details.");
   assert.equal(readTraces(ws, "pip").length, 3);
   assert.equal(readTraces(ws, "pip")[0].outcome, "alerted");
 
-  // 3b) JSON content part without structuredContent: still binds structured records cleanly (holds false 42, verifies 42 delivered).
+  // JSON content without structuredContent still binds structured records.
   resetGate();
   currentMcpResult = { content: [{ type: "text", text: JSON.stringify(structuredOrders) }] };
   proposal = (ref) => ({
@@ -1563,9 +1554,9 @@ test("paired MCP production sweep keeps structuredContent record boundaries when
     verification: { status: "verified", evidenceId: ref },
   });
   await tick(ws, "pip");
-  assert.equal(pipAlerts().length, 1, "JSON-part MCP result still holds false cross-record Order 42 claim");
+  assert.equal(pipAlerts().length, 4);
   assert.equal(readTraces(ws, "pip").length, 4);
-  assert.equal(readTraces(ws, "pip")[0].outcome, "held");
+  assert.equal(readTraces(ws, "pip")[0].candidates[0].detailCode, "unsupported_claim");
 
   resetGate();
   proposal = (ref) => ({
@@ -1578,14 +1569,14 @@ test("paired MCP production sweep keeps structuredContent record boundaries when
     verification: { status: "verified", evidenceId: ref },
   });
   await tick(ws, "pip");
-  assert.equal(pipAlerts().length, 2, "JSON-part MCP result verifies matching Order 42 delivered record");
-  assert.equal(pipAlerts()[1].text, "Order 42 was delivered\n\nOrder 42 was delivered.\n\nCheck your porch.");
+  assert.equal(pipAlerts().length, 5);
+  assert.equal(pipAlerts().at(-1).text, "Order 42 was delivered\n\nOrder 42 was delivered.\n\nCheck your porch.");
   for (const { packet } of calls) assert.deepEqual(packet.evidence[0].result, structuredOrders);
   assert.equal(readTraces(ws, "pip").length, 5);
   assert.equal(readTraces(ws, "pip")[0].outcome, "alerted");
 
   // 4) Text-only MCP list (no structuredContent, no JSON):
-  //    neither an unsupported assertion nor a fact-free question may reach delivery.
+  //    unsupported claims stay unverified even when the agent delivers them.
   resetGate();
   currentMcpResult = { content: [{ type: "text", text: displayOrdersText }] };
   proposal = (ref) => ({
@@ -1598,9 +1589,9 @@ test("paired MCP production sweep keeps structuredContent record boundaries when
     verification: { status: "verified", evidenceId: ref },
   });
   await tick(ws, "pip");
-  assert.equal(pipAlerts().length, 2, "text-only MCP result never renders a verified assertion");
+  assert.equal(pipAlerts().length, 6);
   assert.equal(readTraces(ws, "pip").length, 6);
-  assert.equal(readTraces(ws, "pip")[0].outcome, "held");
+  assert.equal(readTraces(ws, "pip")[0].outcome, "alerted");
   assert.equal(readTraces(ws, "pip")[0].candidates[0].reason, "unsupported_evidence");
 
   resetGate();
@@ -1614,9 +1605,9 @@ test("paired MCP production sweep keeps structuredContent record boundaries when
     verification: { status: "gentle_check", topic: "order 42" },
   });
   await tick(ws, "pip");
-  assert.equal(pipAlerts().length, 2, "text-only non-secondary lead is dropped instead of sending a fact-free question");
+  assert.equal(pipAlerts().length, 7);
   assert.equal(readTraces(ws, "pip").length, 7);
-  assert.equal(readTraces(ws, "pip")[0].outcome, "held");
+  assert.equal(readTraces(ws, "pip")[0].outcome, "alerted");
   assert.equal(readTraces(ws, "pip")[0].candidates[0].reason, "unsupported_evidence");
 
   // Traces never persist connector text or structured record bodies.

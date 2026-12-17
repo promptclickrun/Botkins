@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 import { findChromiumExecutable } from "../desktop/browser/chromium.mjs";
 
-test("Proactive shows the paused clock, edits opening days and links to the owner's daily upkeep limit", async (t) => {
+test("Proactive shows the paused clock and edits opening days; upkeep reports today's spend without limit controls", async (t) => {
   const executablePath = findChromiumExecutable();
   if (!executablePath) return t.skip("Chromium not installed");
   const { chromium } = await import("playwright-core");
@@ -32,7 +32,8 @@ test("Proactive shows the paused clock, edits opening days and links to the owne
       import BotProactive from "./BotProactive";
       import ExperimentalSettings from "./ExperimentalSettings";
       const bot = { id: "pip", name: "Pip" };
-      const line = { outcome: "held", reason: "verifier_unavailable", budgetReached: true, at: 1, runId: "r" };
+      // An older computer can still send a budget hold and legacy limit fields: neither offers a limit.
+      const line = { outcome: "held", reason: "verifier_unavailable", budgetReached: true, detailCode: "budget_reached", at: 1, runId: "r" };
       const entry = { enabled: true, setUp: true, people: { owner: { on: true } }, chatId: "c", log: [line], pings: 3, maxPerDay: 3,
         activeHours: { enabled: true, from: "22:00", to: "06:00", days: [1, 5] },
         checkStatus: { zone: "UTC", paused: "active_hours", nextAt: Date.UTC(2027, 0, 1, 22) } };
@@ -41,22 +42,11 @@ test("Proactive shows the paused clock, edits opening days and links to the owne
       const root = createRoot(document.getElementById("app"));
       Object.assign(window.botkins, {
         setBotProactive: async (id, patch) => { window.patch = patch; },
-        botLearning: async () => {
-          await new Promise(resolve => setTimeout(resolve, 25));
-          return { on: true, hostOn: true, upkeep: true, upkeepLimit: .75, upkeepDailyCap: .75, pending: [], open: [], recent: [] };
-        },
-        setBotLearning: async () => { throw new Error("Offline"); },
+        botLearning: async () => ({ on: true, hostOn: true, upkeep: true, upkeepSpendToday: .125, upkeepLimit: .75, upkeepDailyCap: .75, upkeepBudgetReached: true, pending: [], open: [], recent: [] }),
       });
-      window.addEventListener("botkins-open-bot", ({detail}) => {
-        window.target = detail;
-        root.render(<BotLearning bot={bot} state={state} focusUpkeepLimit={1} />);
-      });
-      window.show = (member, budget = true) => {
-        bot.hostMember = member;
-        line.budgetReached = budget;
-        root.render(<><ExperimentalSettings bots={[bot]} settings={{}} state={state} />
-          <BotProactive bot={bot} state={state}/></>);
-      };
+      window.show = () => root.render(<><ExperimentalSettings bots={[bot]} settings={{}} state={state} />
+        <BotProactive bot={bot} state={state}/></>);
+      window.learning = () => root.render(<BotLearning bot={bot} state={state} />);
       window.showHost = (id, member = false) => {
         const old = { id: "old", capabilities: ["proactive-agent-v2", "proactive-team-v1"] };
         const updated = { id: "updated", capabilities: [...old.capabilities, "proactive-active-hours-v1"] };
@@ -66,7 +56,7 @@ test("Proactive shows the paused clock, edits opening days and links to the owne
         const proactive = { enabled: !member, bots: { pip: member ? mine : entry } };
         root.render(<BotProactive key={id} bot={{ ...bot, hostId: id }} state={{ ...state, remote, team, proactive, chats: [] }} />);
       };
-      window.show(false);` },
+      window.show();` },
   });
   await page.addScriptTag({ content: outputFiles[0].text });
   const panel = page.locator('section[aria-labelledby="bot-proactive-title"]');
@@ -76,25 +66,18 @@ test("Proactive shows the paused clock, edits opening days and links to the owne
   assert.equal(await panel.getByLabel("From", { exact: true }).inputValue(), "22:00");
   await panel.getByRole("button", { name: "Wed", exact: true }).click();
   assert.deepEqual(await page.evaluate(() => window.patch), { activeHours: { enabled: true, from: "22:00", to: "06:00", days: [1, 3, 5] } });
-  const links = page.getByRole("button", { name: "Change upkeep limit" });
-  const picker = page.getByLabel("Daily upkeep limit");
-  for (const i of [0, 1]) {
-    await links.nth(1).waitFor();
-    await links.nth(i).click();
-    await picker.waitFor();
-    assert.deepEqual(await page.evaluate(() => window.target), { botId: "pip", detail: "learning", focus: "upkeepLimit" });
-    await page.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "Daily upkeep limit");
-    await picker.selectOption("1");
-    await page.getByRole("alert").waitFor();
-    assert.equal(await picker.inputValue(), "0.75");
-    await page.evaluate(() => window.show(false));
-  }
-  await links.nth(1).waitFor();
-  await page.evaluate(() => window.show(true));
-  await links.first().waitFor({ state: "detached" });
-  await page.evaluate(() => window.show(false, false));
+  // A budget hold from an older computer reads as an ordinary held check, with no way to a limit.
   await page.getByText(/Check the upkeep model/).first().waitFor();
-  assert.equal(await links.count(), 0);
+  assert.equal(await page.getByRole("button", { name: "Change upkeep limit" }).count(), 0);
+  assert.equal(await page.getByText(/upkeep (limit|budget)/i).count(), 0);
+  await page.evaluate(() => window.learning());
+  const spend = page.locator(".switch-row", { hasText: "Spent today" });
+  await spend.getByText("$0.125", { exact: true }).waitFor();
+  assert.equal(await page.getByLabel("Background upkeep").isChecked(), true);
+  assert.equal(await page.getByLabel("Daily upkeep limit").count(), 0);
+  assert.equal(await page.locator("select").count(), 0, "no limit picker");
+  assert.equal(await page.getByText(/limit|until midnight|reserved for alerts/i).count(), 0);
+  await page.evaluate(() => window.show());
   for (const [id, supported] of [["old", false], ["updated", true], ["unknown", false], ["paired", true], ["single", false], ["local", true]]) {
     await page.evaluate(id => window.showHost(id), id);
     await panel.getByLabel("From", { exact: true }).waitFor({ state: supported ? "visible" : "detached" });

@@ -386,7 +386,8 @@ test("proactive chat and Feed keep the entire action row outside the scroller an
       choices.push(args);
       return args[2] === "later" ? { until: 42 } : { chatId: "work" };
     },
-    proactiveTrace: async () => null,
+    proactiveTrace: async () => ({ wakeReason: "sweep", observedAt: new Date().toISOString(), outcome: "alerted", sources: [],
+      candidates: [{ id: "c1", status: "selected", reason: "unsupported_evidence" }], filters: [] }),
   };
   const state = { synced: true, link: "online", parts: { meta: { you: { kind: "owner" } } }, unified: false, pairing: { serverId: "primary" }, unifiedHosts: [] };
   const secondary: { parts: { meta?: { you: { kind: string } } } } = { parts: {} };
@@ -431,6 +432,8 @@ test("proactive chat and Feed keep the entire action row outside the scroller an
   assert.equal(scroll.findAllByType("Markdown" as never).length, 1);
   assert.equal(scroll.findAllByType("Button" as never).length, 0);
   assert.equal(scroll.findAllByProps({ accessibilityLabel: "Not Now" }).length + scroll.findAllByProps({ label: "Discuss" }).length, 0);
+  await press({ accessibilityLabel: "Why this appeared" });
+  assert.match(JSON.stringify(screen.root.toJSON()), /The sources didn't support every claim\./);
   await press({ title: "Find flights" });
   assert.equal(tree().findByProps({ accessibilityRole: "alert" }).props.children, "Disconnected during send");
   const reply = tree().findByProps({ title: "Check gates" }).props.onPress;
@@ -455,6 +458,7 @@ test("proactive chat and Feed keep the entire action row outside the scroller an
   assert.equal(tree().findAllByProps({ title: "Discuss" }).length, 0);
   await press({ accessibilityLabel: "Why this appeared" });
   assert.equal(tree().findByType("ScrollView" as never).findAllByProps({ children: "New timing" }).length, 1);
+  assert.match(JSON.stringify(screen.root.toJSON()), /The sources didn't support every claim\./);
   await press({ label: "Discuss" });
   assert.equal(drafts.at(-1), "board");
   await press({ accessibilityLabel: "Not Now" });

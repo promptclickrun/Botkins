@@ -1,5 +1,5 @@
 // A bot's self-improvement (desktop/hill-climber.mjs) and background upkeep (desktop/upkeep.mjs),
-// on the bot's page: switches, daily upkeep limit, active run Stop, open repairs, recent upkeep runs
+// on the bot's page: switches, today's upkeep spend, active run Stop, open repairs, recent upkeep runs
 // with Undo behind a confirm, and Reset behind a confirm.
 // The phone has the same card (mobile/src/features/bots/BotLearning.tsx), in the same words.
 import { useCallback, useEffect, useId, useRef, useState } from "react";
@@ -8,8 +8,7 @@ import { BookOpen, ChevronRight, Clock, Eye, History, ListChecks, Minus, Plus, R
 import LoadingGrid from "./LoadingGrid";
 import { useAsk } from "./Pages";
 import { errorText } from "./SettingsRows";
-import { memberTeam } from "./teamAccess";
-import { fmtUsd, upkeepLimitMenu } from "./shared/upkeepLimit";
+import { fmtUsd, UPKEEP_SPEND_NOTE, UPKEEP_SPEND_TITLE, upkeepSpendToday } from "./shared/upkeepSpend";
 import type { Bot, BotLearning as Learning, LearningChange, LearningPatch, LearningPattern, LearnedSkill, RepairThread, State, UpkeepRun } from "./types";
 import "./access.css";
 
@@ -32,14 +31,6 @@ export function hasLearning(state: State, bot?: Pick<Bot, "hostId" | "hostMember
 export function hasUpkeep(state: State, bot?: Pick<Bot, "hostId" | "hostMember">) {
   const host = remoteHostFor(state, bot);
   return host === undefined || (!!host && !!host.capabilities?.includes("upkeep-v1"));
-}
-
-/** Whether the owner can open and change this bot's Daily upkeep limit. */
-export function canManageUpkeepLimit(state: State, bot?: Pick<Bot, "hostId" | "hostMember">) {
-  if (memberTeam(state) || bot?.hostMember) return false;
-  const host = remoteHostFor(state, bot);
-  if (host === null || host?.member) return false;
-  return hasLearning(state, bot) && hasUpkeep(state, bot);
 }
 
 type Detail = "pending" | "open" | "recent" | "skills" | "repairs" | "passes" | "upkeep";
@@ -90,12 +81,10 @@ export default function BotLearning({
   state,
   bot,
   openChat,
-  focusUpkeepLimit,
 }: {
   state: State;
   bot: Bot;
   openChat?: (chatId: string, messageIndex?: number) => void;
-  focusUpkeepLimit?: number;
 }) {
   const [view, setView] = useState<Learning>();
   const [error, setError] = useState("");
@@ -110,9 +99,6 @@ export default function BotLearning({
   const committedRef = useRef<Learning | undefined>(undefined);
   const saveSeqRef = useRef(0);
   const committedSeqRef = useRef(0);
-  const limitSelectRef = useRef<HTMLSelectElement>(null);
-  const limitRowRef = useRef<HTMLDivElement>(null);
-  const handledFocusRef = useRef(0);
   useEffect(() => {
     mountedRef.current = true;
     return () => {
@@ -154,8 +140,6 @@ export default function BotLearning({
           ...(patch.on !== undefined && { on: patch.on }),
           ...(patch.report !== undefined && { report: patch.report }),
           ...(patch.upkeep !== undefined && { upkeep: patch.upkeep }),
-          ...(patch.upkeepLimit === null && { upkeepLimit: null, upkeepLimitFrom: "default" }),
-          ...(typeof patch.upkeepLimit === "number" && { upkeepLimit: patch.upkeepLimit, upkeepDailyCap: patch.upkeepLimit, upkeepLimitFrom: "bot" }),
           ...(patch.passes && cur.upkeepPasses && {
             upkeepPasses: cur.upkeepPasses.map((p) => (p.id in patch.passes! ? { ...p, enabled: patch.passes![p.id] !== false } : p)),
           }),
@@ -265,8 +249,7 @@ export default function BotLearning({
       ]
     : [];
   const max = view?.maxChanges;
-  const showUpkeepLimit = upkeepSupported && view?.upkeep !== undefined;
-  const limit = upkeepLimitMenu(view ?? {});
+  const spentToday = view ? upkeepSpendToday(view) : undefined;
   const upkeepEnabled = !!view && view.on && view.hostOn && view.upkeep !== false && view.upkeepHostOn !== false;
   const upkeepStatusLine = !view
     ? ""
@@ -276,26 +259,7 @@ export default function BotLearning({
         ? "Running " + view.upkeepActivePass.passId + " now."
         : view.upkeepOnBattery
           ? "Paused while on battery."
-          : "With Proactive on, learning pauses after spending half the daily limit.";
-  useEffect(() => {
-    if (!focusUpkeepLimit || handledFocusRef.current === focusUpkeepLimit || !showUpkeepLimit) return;
-    const select = limitSelectRef.current;
-    const row = limitRowRef.current;
-    const target = select && !select.disabled ? select : row;
-    if (!target) return;
-    handledFocusRef.current = focusUpkeepLimit;
-    const applyFocus = () => {
-      target.scrollIntoView?.({ block: "nearest" });
-      target.focus();
-    };
-    applyFocus();
-    if (typeof document !== "undefined" && document.activeElement !== target && typeof requestAnimationFrame === "function") {
-      const raf = requestAnimationFrame(() => {
-        if (document.activeElement !== target) applyFocus();
-      });
-      return () => cancelAnimationFrame(raf);
-    }
-  }, [focusUpkeepLimit, showUpkeepLimit, view?.on, view?.hostOn, view?.upkeep, view?.upkeepHostOn]);
+          : "Quiet-moment and scheduled upkeep passes.";
   return (
     <section className="profile-card profile-manage" aria-labelledby={id + "-title"}>
       <h2 id={id + "-title"}>Self-improvement</h2>
@@ -346,25 +310,15 @@ export default function BotLearning({
                   </button>
                 </div>
               )}
-              <div className="switch-row compact" ref={limitRowRef} tabIndex={-1}>
-                <label htmlFor={id + "-limit"}>
-                  <strong>Daily upkeep limit</strong>
-                  <small>{limit.subtitle}</small>
-                </label>
-                <select
-                  ref={limitSelectRef}
-                  id={id + "-limit"}
-                  aria-label="Daily upkeep limit"
-                  value={limit.value}
-                  disabled={!view.on || !view.hostOn || view.upkeep === false || view.upkeepHostOn === false}
-                  onChange={(e) => {
-                    const raw = e.target.value;
-                    set({ upkeepLimit: raw === "default" ? null : Number(raw) });
-                  }}
-                >
-                  {limit.options.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
-                </select>
-              </div>
+              {spentToday !== undefined && (
+                <div className="switch-row compact">
+                  <label>
+                    <strong>{UPKEEP_SPEND_TITLE}</strong>
+                    <small>{UPKEEP_SPEND_NOTE}</small>
+                  </label>
+                  <span className="muted">{spentToday}</span>
+                </div>
+              )}
             </>
           )}
           {max !== undefined && (

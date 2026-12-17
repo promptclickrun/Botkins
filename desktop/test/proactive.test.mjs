@@ -260,20 +260,13 @@ test("a non-private Feed holds only pointers; new signals still wake and yesterd
   assert.equal(restarted.ws.proactive.gate("pip").overflow, undefined);
 });
 
-test("the upkeep limit stops additional post-cap checks before any session opens", async t => {
+test("past spend never pauses checks after the daily alert count, and quiet checks still report cost", async t => {
   const { ws, seen } = setup(t);
   on(ws, "pip", { sweepHours: 1, maxPerDay: 3 });
   const gate = ws.proactive.gate("pip");
   ws.proactive.canInterrupt(gate, ws.proactive.config("pip"), Date.now());
   gate.pings = 3;
-  ws.state.settings.upkeepLimit = 0;
-  await tick(ws, "pip");
-  await tick(ws, "pip");
-  assert.equal(seen.options.length, 0);
-  assert.equal(ws.proactiveTraces("pip", { topic: "upkeep_budget" }).length, 1);
-  assert.equal(gate.lastSweepAt, undefined);
-  assert.equal(ws.proactive.view("pip").checkStatus.paused, "upkeep_budget");
-  ws.state.settings.upkeepLimit = 1;
+  ws.upkeep.recordSpend("pip", 20);
   assert.equal(ws.proactive.view("pip").checkStatus.paused, undefined);
   seen.reply = () => {
     const run = ws.state.runs.find(r => r.proactive);
@@ -282,31 +275,33 @@ test("the upkeep limit stops additional post-cap checks before any session opens
   };
   await tick(ws, "pip");
   assert.equal(seen.prompts.length, 1);
-  assert.equal(ws.upkeep.dailySpendUsd("pip"), 0.02, "post-cap proposal spend is metered even without a candidate");
+  assert.equal(ws.upkeep.dailySpendUsd("pip"), 20.02);
+  await tick(ws, "pip");
+  assert.equal(seen.prompts.length, 1, "no second sweep on an idle tick");
 });
 
-test("the proposal debits the post-cap budget before any extra prompt or verification", async t => {
+test("a costly follow-up still reaches the private Feed once without an extra interruption", async t => {
   const { ws, seen } = setup(t);
   on(ws, "pip", { sweepHours: 1, maxPerDay: 3, watch: ["runs"] });
   const p = ws.proactive, gate = p.gate("pip");
   p.canInterrupt(gate, p.config("pip"), Date.now());
   gate.pings = 3;
-  ws.state.settings.upkeepLimit = .02;
   failedRun(ws, "over", ws.createChat("patch"), "Report");
   seen.reply = prompt => {
     const run = ws.state.runs.find(r => r.proactive);
-    run.usage = { ...run.usage, apiCost: .02, priced: true };
-    return proposal("Check the report.")(prompt);
+    run.usage = { ...run.usage, apiCost: seen.prompts.length, priced: true };
+    return proposal("Check the report.")(seen.prompts[0]);
   };
   p.sourceFollowUp = () => "Follow up";
   const calls = stubVerifier(ws);
   await tick(ws, "pip");
-  assert.equal(seen.prompts.length, 1);
-  assert.equal(calls.length, 0);
-  assert.equal(ws.upkeep.dailySpendUsd("pip"), .02);
-  assert.equal(gate.seen["run:over"], undefined);
-  assert.equal(gate.log[0].budgetReached, true);
-  assert.equal(ws.board.items.length, 0);
+  assert.equal(seen.prompts.length, 2);
+  assert.equal(calls.length, 1);
+  assert.equal(ws.upkeep.dailySpendUsd("pip"), 2);
+  assert.ok(gate.seen["run:over"]);
+  assert.equal(gate.log[0].outcome, "silent");
+  assert.equal(ws.board.items.length, 1);
+  assert.equal(ws.board.items[0].title, "Check the report.");
 });
 
 test("an extra check crossing home midnight delivers against the new day without overriding a person's mute", async t => {
@@ -337,19 +332,19 @@ test("an extra check crossing home midnight delivers against the new day without
   }
 });
 
-test("rechecking a held finding forces one sweep, even if verification fails or the turn is deferred", t => {
+test("rechecking a held finding forces one sweep, even if the turn fails or is deferred", t => {
   const { ws } = setup(t);
   on(ws, "pip", { sweepHours: 6, watch: [] });
   const p = ws.proactive, gate = p.gate("pip"), { chat } = p.routine("pip");
   const start = Date.now();
-  for (const [index, result] of [{ held: { reason: "verifier_unavailable" } }, { deferred: true }, { failed: true }].entries()) {
+  for (const [index, result] of [{ deferred: true }, { failed: true }].entries()) {
     const at = start + index * 24 * HOUR;
     gate.overflow = { keys: [] };
     gate.lastSweepAt = at - HOUR;
     const check = p.wake("pip", "scheduled", at);
     assert.ok(check?.sweep);
     p.finished({ id: `retry-${index}`, chatId: chat.id, status: result.failed ? "Failed" : "Completed", silent: true, finished: at }, { ...check, ...result });
-    assert.ok(gate.overflow, "a failed verification is not a receipt");
+    assert.ok(gate.overflow, "a failed check is not a receipt");
     assert.equal(p.wake("pip", "scheduled", at + HOUR), null, "no off-cadence account poll");
     assert.ok(p.wake("pip", "scheduled", at + 6 * HOUR)?.sweep);
   }
@@ -863,7 +858,7 @@ test("a past conversation and a goal surface preparation without an inbox event,
       { method: "prepare", refs: [from("goal"), from("chat"), from("memory")], title: "Use your York stop for one portfolio shot",
         why: "Your train change gives you twenty minutes to work on the station portfolio.", next: "Pick one platform detail to photograph before you board." },
       candidate("Browse photography books", [from("memory")], "discover"),
-      candidate("A festival is on this weekend", ["made-up-event"], "discover"),
+      { ...candidate("A festival is on this weekend", ["made-up-event"], "discover"), notify: false },
     ] });
   };
   await ws.panels.routines.run(ws.proactive.routine("pip").chat.id);
@@ -950,7 +945,7 @@ test("chat and Feed feedback train only the recipient, survive restart, and cura
   assert.equal(restarted.ws.proactive.view("pip").learning.rated, 0, "an old delivery never trains a new setup");
 });
 
-test("an older standing rule reaches the decider with current notes and suppresses an otherwise useful alert", async (t) => {
+test("the agent can decline an alert based on a standing rule without an audit overriding it", async (t) => {
   const { ws, seen } = setup(t);
   on(ws, "pip", { sweepHours: 0 });
   const rule = "Ignore kilns during the December inventory.";
@@ -960,25 +955,23 @@ test("an older standing rule reaches the decider with current notes and suppress
   ws.state.tasks.push(task);
   ws.notes.add({ kind: "finding", text: "The kiln inspection is scheduled." }, { bot: ws.bot("pip"), task, run: { taskId: task.id } });
   ws.notes.list.push({ taskId: "not-mine", text: "PRIVATE note" }, { taskId: task.id, text: "resolved note", resolved: { at: 1 } });
-  const calls = stubVerifier(ws, (_c, _i, packet) => ({ notify: !packet.context?.memory?.some((line) => line.includes(rule)) }));
-  seen.reply = proposal("Check the kilns");
+  const calls = stubVerifier(ws);
+  seen.reply = prompt => JSON.stringify({ candidates: [{ ...candidate("Check the kilns", [packet(prompt)[0].id]), notify: false }] });
   failedRun(ws, "kiln1", ws.createChat("pip"), "Check the kilns");
   await tick(ws, "pip", "manual");
-  const data = calls[0].packet;
-  assert.ok(!data.evidence.some((e) => e.result.includes(rule)));
-  assert.match(JSON.stringify(data.context), /kiln inspection/);
-  assert.doesNotMatch(JSON.stringify(data.context), /PRIVATE note|resolved note/);
   assert.match(seen.prompts[0], /kiln inspection/);
-  assert.match(calls[0].instructions, /standing rules/);
+  assert.doesNotMatch(seen.prompts[0], /PRIVATE note|resolved note/);
+  assert.equal(calls.length, 0);
   assert.equal(ws.proactive.view("pip").pings, 0);
   ws.memory.write("pip", "");
+  seen.reply = proposal("Check the kilns");
   failedRun(ws, "kiln2", ws.createChat("pip"), "Check the kilns again");
   await tick(ws, "pip", "manual");
   assert.equal(ws.proactive.view("pip").pings, 1);
   assert.doesNotMatch(JSON.stringify(ws.proactiveTraces("pip")), /kiln inspection|Ignore kilns/);
 });
 
-test("a held alert tells the next judge which procedure failed without repeating the unverified title", async (t) => {
+test("a delivered alert stays in the decision history despite an unsupported audit", async (t) => {
   const { ws, seen } = setup(t);
   on(ws, "pip", { sweepHours: 0 });
   const rule = { id: "kiln", bots: ["pip"], text: "No kiln checks on December 8" };
@@ -994,8 +987,8 @@ test("a held alert tells the next judge which procedure failed without repeating
   await tick(ws, "pip", "manual");
   const { context } = calls[0].packet;
   assert.ok(context.memory.includes(rule.text));
-  assert.doesNotMatch(JSON.stringify(context), /ERASED|OTHER BOT|Unverified suggestion/);
-  assert.ok(context.outcomes.some((row) => row.outcome === "held" && row.reason === "unsupported_claim"));
+  assert.doesNotMatch(JSON.stringify(context), /ERASED|OTHER BOT/);
+  assert.ok(context.outcomes.some((row) => row.outcome === "alerted" && row.said === "Unverified suggestion"));
 });
 
 test("a local wake uses routine tools and shares topic recall without polling linked accounts", async (t) => {
@@ -1052,21 +1045,21 @@ test("a week after dismissal, the bot can use the feedback and still deliver a m
   seen.reply = prompt => {
     const refs = [packet(prompt)[0].id];
     const titles = ["Buy a pottery kit", "Try a different kit", "Try a free workshop"];
-    return JSON.stringify({ candidates: titles.map(title => candidate(title, refs, "Studio experiments")) });
+    assert.match(prompt, /"vote":"down"/);
+    return JSON.stringify({ candidates: titles.map(title => ({ ...candidate(title, refs, "Studio experiments"), notify: title !== "Try a different kit" })) });
   };
-  const calls = stubVerifier(ws, (c, _, data) => ({ notify: !(c.fields.title.endsWith("kit") && data.context.outcomes.some(o => o.vote === "down")) }));
+  const calls = stubVerifier(ws);
   await tick(ws, "pip", "manual");
-  assert.deepEqual(calls[0].packet.candidates.map(c => c.fields.title), ["Try a different kit", "Try a free workshop"]);
+  assert.deepEqual(calls[0].packet.candidates.map(c => c.fields.title), ["Try a free workshop"]);
   assert.equal(ws.proactive.view("pip").log[0].said, "Try a free workshop");
 });
 
 test("recent reactions and Not now steer the next decision without waiting for six votes", async (t) => {
   const { ws, seen } = setup(t);
   on(ws, "pip", { sweepHours: 0 });
-  const calls = stubVerifier(ws, (c, _, packet) => ({ notify: !(c.fields.title.includes("Kiln") && packet.context?.outcomes?.some(o => o.vote === "down")) }));
   const send = async (title, id) => {
     failedRun(ws, id, ws.createChat("pip"), title);
-    seen.reply = proposal(title);
+    seen.reply = prompt => JSON.stringify({ candidates: [{ ...candidate(title, [packet(prompt)[0].id]), notify: !prompt.includes('"vote":"down"') }] });
     await tick(ws, "pip", "manual");
     return ws.proactive.gate("pip").log[0];
   };
@@ -1074,13 +1067,12 @@ test("recent reactions and Not now steer the next decision without waiting for s
   ws.proactive.feedback("pip", first.runId, "owner", "down");
   ws.proactive.act("pip", first.runId, "later", "owner");
   const second = await send("Kiln inspection status", "two");
-  const history = calls[1].packet.context.outcomes;
-  assert.ok(history.some((h) => h.said === "Kiln inspection report" && h.vote === "down" && h.chosen === "later"));
+  assert.match(seen.prompts[1], /Kiln inspection report.*"vote":"down".*"chosen":"later"/);
   assert.equal(second.outcome, "silent");
   ws.proactive.feedback("pip", first.runId, "owner", "up");
   const third = await send("Kiln inspection update", "three");
   assert.equal(third.outcome, "alerted");
-  assert.ok(calls[2].packet.context.outcomes.some((h) => h.vote === "up"));
+  assert.match(seen.prompts[2], /"vote":"up"/);
   const other = await send("Parcel ready", "four");
   assert.equal(other.outcome, "alerted");
 });
@@ -1119,6 +1111,53 @@ test("prior-session grounding and delivery stay inside the recipient and bot bou
   assert.equal(mine.messages[0].text, "My conference poster is due next week");
 });
 
+test("a broken packet retries once with safe display text and no audit, and never exposes a partial action", async t => {
+  const { ws, seen } = setup(t);
+  on(ws, "pip", { sweepHours: 0, deliver: "feed" });
+  failedRun(ws, "retry", ws.createChat("pip"), "Build");
+  const calls = stubVerifier(ws);
+  seen.reply = () => seen.prompts.length === 1 ? '{"candidates":[{"offer":{"prompt":"PRIVATE' : "Build stopped\nReview the output.";
+  await tick(ws, "pip");
+  assert.equal(seen.prompts.length, 2);
+  assert.equal(calls.length, 0);
+  const [item] = ws.board.items;
+  assert.equal(item.title, "Build stopped");
+  assert.match(item.body, /Review the output/);
+  assert.match(item.provenance.rationale, /citations are missing/);
+  const [trace] = ws.proactiveTraces("pip", { topic: "build stopped" });
+  assert.equal(trace.candidates[0].detailCode, "uncited_claim");
+  assert.doesNotMatch(JSON.stringify([item, trace]), /PRIVATE/);
+});
+
+test("an explicit quiet decision wins over a nested notify and a pending follow-up", async t => {
+  const { ws, seen } = setup(t);
+  on(ws, "pip");
+  failedRun(ws, "quiet", ws.createChat("pip"), "Build");
+  const calls = stubVerifier(ws);
+  seen.reply = JSON.stringify({ notify: false, candidates: [{ notify: true, pending: true, title: "Build retry", body: "Queued" }] });
+  await tick(ws, "pip");
+  assert.equal(seen.prompts.length, 1);
+  assert.equal(calls.length, 0);
+  assert.equal(ws.proactive.view("pip").pings, 0);
+  assert.equal(ws.proactiveTraces("pip", { topic: "Build retry" })[0].candidates[0].filter, "declined");
+});
+
+test("a fallback still respects quiet hours that start before delivery", async t => {
+  const { ws, seen } = setup(t);
+  t.mock.method(Date, "now", () => Date.parse("2026-12-17T12:00:00Z"));
+  Object.defineProperty(ws.proactive, "zone", { value: "UTC" });
+  on(ws, "pip", { sweepHours: 0 });
+  failedRun(ws, "quiet", ws.createChat("pip"), "Build");
+  seen.reply = () => {
+    ws.setPreferences({ notifications: { quietHours: { enabled: true, from: "11:30", to: "12:30" } } });
+    return "Build needs attention";
+  };
+  await tick(ws, "pip");
+  assert.equal(ws.proactiveTraces("pip", { topic: "quiet_hours" })[0].outcome, "deferred");
+  assert.equal(ws.proactive.view("pip").pings, 0);
+  assert.equal(ws.proactive.gate("pip").seen["run:quiet"], undefined);
+});
+
 test("failed checks release their evidence, concurrent ticks reserve it and revoked evidence stays quiet", async (t) => {
   const { ws, seen } = setup(t);
   ws.setPreferences({ proactive: { enabled: true } });
@@ -1131,7 +1170,7 @@ test("failed checks release their evidence, concurrent ticks reserve it and revo
   await started.promise;
   assert.equal(await tick(ws, "scout"), null);
   assert.equal(await tick(ws, "pip", "manual"), null);
-  answer.resolve("malformed response");
+  answer.resolve('{"candidates":[');
   await working;
   assert.equal(ws.proactive.view("pip").log[0].outcome, "failed");
   assert.equal(ws.proactive.gate("pip").seen["run:bad"], undefined);
@@ -1151,7 +1190,7 @@ test("failed checks release their evidence, concurrent ticks reserve it and revo
   assert.equal(ws.proactive.view("pip").pings, 1);
 });
 
-test("an enabled live read supplies an evidence ID, invented IDs cannot alert, on-device phone tools stay excluded, and a shared Feed falls back to private chat", async (t) => {
+test("an enabled live read supplies an evidence ID, on-device phone tools stay excluded, and a shared Feed falls back to private chat", async (t) => {
   const current = team();
   const { ws, seen } = setup(t, { team: current });
   ws.setPreferences({ proactive: { enabled: true } });
@@ -1178,7 +1217,7 @@ test("an enabled live read supplies an evidence ID, invented IDs cannot alert, o
     const result = await options.tools.definitions.find((d) => d.name === "mail_search").handler({});
     const ref = result.split(" ")[0];
     return JSON.stringify({ candidates: [
-      { ...candidate("Check gate seven", ["live-unknown"]), timeSensitive: true },
+      { ...candidate("Check gate seven", ["live-unknown"]), timeSensitive: true, notify: false },
       { ...candidate("Reported train change", [ref]), why: "An email says the next train departs 30 minutes early.", timeSensitive: true },
     ] });
   };

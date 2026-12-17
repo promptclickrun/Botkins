@@ -10,11 +10,7 @@ export type ProactiveLog = {
   said?: string;
   stage?: "term" | "model" | "error";
   matched?: string;
-} & ({ outcome: "held"; reason: string; budgetReached?: boolean; detailCode?: string } | { outcome: Exclude<keyof typeof OUTCOME, "held">; reason: keyof typeof REASON });
-
-export function isBudgetHold(line?: ProactiveLog): boolean {
-  return line?.outcome === "held" && line.reason === "verifier_unavailable" && (line.budgetReached === true || line.detailCode === "budget_reached");
-}
+} & ({ outcome: "held"; reason: string; detailCode?: string } | { outcome: Exclude<keyof typeof OUTCOME, "held">; reason: keyof typeof REASON });
 
 const details: Record<string, string> = {
   upkeep_disabled: "Background upkeep is off for this bot or computer.",
@@ -56,10 +52,7 @@ function holdDetail(line: Extract<ProactiveLog, { outcome: "held" }>) {
 }
 
 export function verificationWarning(line?: ProactiveLog) {
-  if (line?.outcome === "held" && line.reason === "verifier_unavailable") {
-    if (isBudgetHold(line)) return "The daily upkeep budget was reached. The owner can raise it in Self-improvement › Daily upkeep limit.";
-    return holdDetail(line) ?? "Couldn't verify the alert. Check the upkeep model in Settings.";
-  }
+  if (line?.outcome === "held" && line.reason === "verifier_unavailable") return holdDetail(line) ?? "Couldn't verify the alert. Check the upkeep model in Settings.";
 }
 
 export function logWords(line: ProactiveLog) {

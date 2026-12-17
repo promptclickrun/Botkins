@@ -579,7 +579,7 @@ test("`botkins help --json` lists the new commands, and says which ones ask", as
   assert.deepEqual(templates.filter((entry) => entry.asks).map((entry) => entry.command), ["templates use", "templates remove", "templates export", "templates import"]);
   for (const entry of [...bots.filter((item) => /duplicate|order|primary|flags|memory|sections|import/.test(item.command)), ...templates]) assert.ok(entry.summary && entry.usage.startsWith("botkins " + entry.command), entry.command);
   const learningCmd = bots.find((entry) => entry.command === "bots learning");
-  assert.match(learningCmd.options.find((opt) => opt.name === "--upkeep-limit").about, /0 to 1000/);
+  assert.equal(learningCmd.options.some((opt) => opt.name === "--upkeep-limit"), false);
 });
 
 test("`botkins bots learning --undo` rejects a promoteId belonging to a different bot", { skip }, async (t) => {

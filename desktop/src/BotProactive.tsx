@@ -8,14 +8,13 @@ import { useEffect, useId, useState } from "react";
 import { Switch } from "glisse";
 import { personLine, PREFERENCES_HELP, PREFERENCES_TITLE, proactiveStanding, WIZARD, type ProactiveViewer } from "../desktop/link/proactive-words.mjs";
 import { ProfileFileEditor } from "./BotProfileFiles";
-import { openBotPage } from "./access";
 import { hasProactiveTeam } from "./AlertActions";
-import { canManageUpkeepLimit, remoteHostFor } from "./BotLearning";
+import { remoteHostFor } from "./BotLearning";
 import { useAsk } from "./Pages";
 import ProactiveSetup from "./ProactiveSetup";
 import { errorText } from "./SettingsRows";
 import { memberTeam, teamCan } from "./teamAccess";
-import { isBudgetHold, logWords } from "./shared/proactiveLog";
+import { logWords } from "./shared/proactiveLog";
 import { ACTIVE_HOURS_CAPABILITY, ACTIVE_HOURS_HELP, activeHoursOf, activeHoursPatch, activeHoursWords, alertsTodayWords, checkNowState, checkStatusOf, checkStatusWords, DAY_LABELS, toggleDay, type ProactiveActiveHours } from "./shared/proactiveHours";
 import { detectClientTimeZone } from "./shared/timezones";
 import type { Bot, ProactiveBot, ProactiveBotSettings, ProactiveLog, ProactivePatch, ProactivePerson, ProactiveWatch, State } from "./types";
@@ -64,12 +63,10 @@ export default function BotProactive({
   state,
   bot,
   setUpNow,
-  openUpkeepLimit,
 }: {
   state: State;
   bot: Bot;
   setUpNow?: boolean;
-  openUpkeepLimit?: () => void;
 }) {
   const learning = !state.remote?.using || state.remote.using.capabilities?.includes("proactive-learning-v1");
   // The rules are the bot's PROACTIVE_PREFERENCES.md, which only the owner edits whole. A computer from before it keeps the rules box.
@@ -117,8 +114,6 @@ export default function BotProactive({
     if ("error" in patch) return setError(patch.error);
     set(patch);
   };
-  const canChangeUpkeepLimit = canManageUpkeepLimit(state, bot);
-  const goUpkeepLimit = () => (openUpkeepLimit ? openUpkeepLimit() : openBotPage(bot.id, { detail: "learning", focus: "upkeepLimit" }));
   const watched = p.watch.filter((w) => learning || w !== "context");
   const watches = WATCH.filter((w) => (learning || w.id !== "context") && (owner || w.id !== "tasks"));
   const names = new Map((state.team?.people ?? []).map((person) => [person.id, person.name]));
@@ -378,19 +373,10 @@ export default function BotProactive({
             <ul className="muted">
               {log.slice(0, 5).map((line) => {
                 const { title, detail } = logWords(line);
-                const showLimitAction = canChangeUpkeepLimit && isBudgetHold(line);
                 return (
                   <li key={line.runId}>
                     {new Date(line.at).toLocaleString([], { dateStyle: "short", timeStyle: "short" })} · {title} · {detail}
                     {line.said ? " · " + line.said : ""}
-                    {showLimitAction && (
-                      <>
-                        {" "}
-                        <button type="button" className="linkbutton" onClick={goUpkeepLimit}>
-                          Change upkeep limit
-                        </button>
-                      </>
-                    )}
                   </li>
                 );
               })}

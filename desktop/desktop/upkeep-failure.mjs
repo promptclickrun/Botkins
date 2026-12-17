@@ -3,7 +3,6 @@ import { holdKindOf } from "./providers/failover.mjs";
 
 // Provider messages can include the prompt. Only host-defined categories leave the call.
 export const failureWords = Object.freeze({
-  budget_reached: "The daily upkeep limit was reached.",
   provider_setup: "The upkeep session could not start.",
   provider_timeout: "The upkeep model timed out.",
   provider_lost: "The upkeep session disconnected.",
@@ -15,7 +14,6 @@ export const failureWords = Object.freeze({
 });
 
 export function upkeepFailure(error, setup = false) {
-  if (error?.code === "UPKEEP_CAP_REACHED") return "budget_reached";
   if (error?.name === "AbortError" || error?.code === "ABORT_ERR") return "cancelled";
   if (isContentFilterError(error)) return "provider_filtered";
   if (error?.name === "TimeoutError" || ["BOTKINS_TURN_TIMEOUT", "ETIMEDOUT"].includes(error?.code)) return "provider_timeout";

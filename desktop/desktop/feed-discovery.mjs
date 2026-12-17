@@ -121,7 +121,7 @@ export class FeedDiscovery {
       (person === "owner" || (memberCanSpaces(person, ws.teamOf(), "view") && ws.turnPeople(chat).sees())) &&
       ws.state.settings.continuityParts !== "off" && upkeep.enabledFor(botId, pass.id) && !upkeep.isOnBattery() &&
       !inQuietHours(ws.state.settings.notifications?.quietHours, new Date(), proactive.zone);
-    if (!gate || !allowed() || upkeep.budgetBlock(botId, pass, now)) return;
+    if (!gate || !allowed()) return;
     const cadence = Math.max(6, proactive.config(botId).sweepHours) * HOUR;
     if (trigger !== "brief" && proactive.gates().some(([, who, g]) => who === person && now - g.lastFeedAt < cadence)) return;
     const space = ws.spaces.forCards(person, "feed");
@@ -144,7 +144,7 @@ export class FeedDiscovery {
     const discoveryKey = digest(JSON.stringify([rules, fingerprint, stories.map(s => [s.url, s.title, s.publishedAt]).sort()]));
     if (gate.discoveryKey === discoveryKey) return;
     const model = await upkeep.resolveModel(botId, pass);
-    if (!model || !current() || upkeep.budgetBlock(botId, pass, Date.now())) return;
+    if (!model || !current()) return;
     const { text, stopReason } = await upkeep.runPassModel({ botId, pass, model, signal }, {
       instructions, maxOutputTokens: 512,
       prompt: JSON.stringify({ ...input, stories: stories.map(({ title, publisher, publishedAt }, id) =>

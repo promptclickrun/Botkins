@@ -67,13 +67,13 @@ export const TRACE_OUTCOME = {
 };
 
 export const TRACE_FILTER_REASON = {
-  unsupported_evidence: "The information didn't support the proposed alert",
+  unsupported_evidence: "The sources didn't support every claim.",
   secondary_only: "Not confirmed against primary source",
-  unverified: "Not verified against primary source",
+  unverified: "Some citations are missing or incomplete.",
   failed: "Verification failed",
   pending_unrechecked: "Pending record not rechecked",
   missing_primary_evidence: "No primary source evidence in this run",
-  verifier_unavailable: "Couldn't verify the alert. Check the upkeep model and daily budget.",
+  verifier_unavailable: "The citation check couldn't finish.",
   mismatched_primary_evidence: "Verification evidence did not match this run",
   not_gentle_question: "Fact-free verification question dropped",
   unverified_lead: "Unverified lead without a secondary source",

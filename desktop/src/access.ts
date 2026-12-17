@@ -41,7 +41,6 @@ export function grantSummary(state: State, bot: Bot) {
 export type BotPageTarget = {
   botId: string;
   detail?: BotDetail;
-  focus?: "upkeepLimit";
 };
 /** Asks the app shell to open a bot's page (from Settings, which has no navigation of its own). */
 export function openBotPage(botId: string, target?: Omit<BotPageTarget, "botId">) {

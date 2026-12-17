@@ -115,7 +115,7 @@ test("a member's idle tick has no owner profile, taste or brief, and never falls
   assert.deepEqual(ws.state.board.filter(i => i.botId === "pip").map(i => i.spaceId), [ws.spaces.forCards("alice", "feed").id]);
 });
 
-test("paused, disabled, budget-limited and empty checks do not fetch or infer", async t => {
+test("paused, disabled and empty checks do not fetch or infer", async t => {
   const { ws, requests, refresh } = setup(t);
   const config = ws.proactive.config("pip");
   const original = ws.spaceCanOf;
@@ -128,9 +128,6 @@ test("paused, disabled, budget-limited and empty checks do not fetch or infer", 
     await refresh("brief");
     Object.assign(config, before);
   }
-  ws.state.settings.upkeepLimit = 0;
-  await refresh("brief");
-  delete ws.state.settings.upkeepLimit;
   ws.state.feedBriefs.owner.text = "";
   ws.memory.entries = () => [];
   await refresh("brief");
