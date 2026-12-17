@@ -142,6 +142,8 @@ Where the app on the computer opens a file or folder dialog, the phone has its o
 
 ## Chat: composer, pickers, attachments and requests
 
+For Claude artifacts and Connect rows, the native row owns the frame. Use `inlineStatus` for the embedded status text. Check that a long title and caption wrap between the icon and **Open** without a second inset. The icon and button should stay centered against the text. Check **Open** beside a wrapped audio or video fallback too.
+
 For a native `/plan`, open a private Botkins chat. Review the numbered outline, jump to a section, edit and save the Markdown, then close the reader. Read and Save must not start a turn. Scroll a long card with the keyboard open. Only the body scrolls. The complete action row stays visible. **Change** sends one planning turn. **Accept** sends one implementation turn with the saved revision. Reopen the accepted version with the calendar below the chat menu. Repeat on a paired host and after changing computers.
 
 In an iOS Release build, tap **Read Plan** on a multiline draft with a table and inline code. Check the actual WebView for the table and the enabled **Edit** button. A headless Markdown parse skips the native startup path. Delay the host reply and verify **Try again**. If the editor fails to start, check that you can select and download the Markdown. With an unsaved edit, check that you can also read the saved version and that discarding the edit requires confirmation.

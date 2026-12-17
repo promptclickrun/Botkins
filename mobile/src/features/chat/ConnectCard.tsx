@@ -64,7 +64,7 @@ export function ConnectCard({ chatId, card, close }: { chatId: string; card: Car
     >
       <AppLogo name={card.name} uri={card.logo} size={40} />
       <View style={{ flex: 1 }} accessibilityLiveRegion="polite">
-        <A2uiSurface rich chatId={chatId} surface={statusSurface({ id: `connect-${card.id}`, title: done ? card.name : "Connect " + card.name,
+        <A2uiSurface inlineStatus rich chatId={chatId} surface={statusSurface({ id: `connect-${card.id}`, title: done ? card.name : "Connect " + card.name,
           caption: line, ...(done && { badge: { label: "Connected", tone: "positive" } }) })} />
       </View>
     </View>

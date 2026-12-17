@@ -271,6 +271,8 @@ type Props = {
   localActionPending?: () => boolean;
   localBusy?: boolean;
   panel?: "markdown" | "label";
+  /** A native row already frames this local status surface beside its icon. */
+  inlineStatus?: boolean;
   decision?: { request: AgentRequest } & (GroupBinding | DirectDecision);
   liveReview?: { open: boolean; close: () => void };
   workingRow?: boolean;
@@ -511,7 +513,7 @@ function MobileInlineAudioPlayer({ url, description }: { url: string; descriptio
           {description || "Audio clip"}
         </T>
         {safeExternal && (
-          <Button title="Open" icon={ExternalLink} variant="secondary" size="sm" onPress={() => openLink(url)} accessibilityLabel={`Open ${description || "audio"}`} />
+          <Button title="Open" icon={ExternalLink} variant="secondary" size="sm" style={{ alignSelf: "center" }} onPress={() => openLink(url)} accessibilityLabel={`Open ${description || "audio"}`} />
         )}
       </View>
     );
@@ -614,7 +616,7 @@ function MobileInlineVideoPlayer({ url, posterUrl, description }: { url: string;
           {description || "Video clip"}
         </T>
         {safeExternal && (
-          <Button title="Open" icon={ExternalLink} variant="secondary" size="sm" onPress={() => openLink(url)} accessibilityLabel={`Open ${description || "video"}`} />
+          <Button title="Open" icon={ExternalLink} variant="secondary" size="sm" style={{ alignSelf: "center" }} onPress={() => openLink(url)} accessibilityLabel={`Open ${description || "video"}`} />
         )}
       </View>
     );
@@ -695,7 +697,7 @@ export function pendingPurchase(surface: A2uiSurfaceData) {
   return surface.surfaceId.startsWith("payment_approval_") && pendingDecision(surface);
 }
 
-function LiveA2uiSurface({ decision, liveReview, localCard, localBusy = false, localActionPending, panel, chatId, surface, inChat, walletCard, preview = false, previewResetKey, spaces: spacesProp, onOpenChat, onOpenSpace, onAction, onFunctionRpc, onPatchData }: Props & { walletCard: boolean }) {
+function LiveA2uiSurface({ decision, liveReview, localCard, localBusy = false, localActionPending, panel, inlineStatus, chatId, surface, inChat, walletCard, preview = false, previewResetKey, spaces: spacesProp, onOpenChat, onOpenSpace, onAction, onFunctionRpc, onPatchData }: Props & { walletCard: boolean }) {
   const autoClose = liveReview?.open ? liveReview.close : undefined;
   const { colors, dark, type } = useTheme();
   const hairline = colors.lineStrong;
@@ -6167,7 +6169,7 @@ function LiveA2uiSurface({ decision, liveReview, localCard, localBusy = false, l
             style={[
               {
                 flexDirection: "column",
-                gap: localCard ? space.xs : 12,
+                gap: localCard || inlineStatus ? space.xs : 12,
                 justifyContent: justifyStyle(comp.justify),
                 alignItems: alignStyle(comp.align ?? "stretch"),
               },
@@ -6753,7 +6755,7 @@ function LiveA2uiSurface({ decision, liveReview, localCard, localBusy = false, l
   const content = renderRootContent();
   // Direct requests already own a scrolling Frame. A content-sized surface
   // between it and RequestPanel prevents the body from shrinking above Send.
-  if (decision?.mode === "direct") return content;
+  if (decision?.mode === "direct" || inlineStatus) return content;
   if (panel && effectiveRootComp?.component === "Text") return content;
   if (chatCard && effectiveRootComp) {
     const rootKind = effectiveRootComp.component;
