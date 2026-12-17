@@ -23,6 +23,31 @@ const said = (fn: () => unknown) => {
   return null;
 };
 
+test("Files in More clears both landscape edges and the dock; a folder keeps native insets", async t => {
+  const requests: { folder?: string }[] = [];
+  const { default: Files } = phoneModule("../src/features/artifacts/ArtifactList", {
+    "expo-router": { useLocalSearchParams: () => ({ folder: "sub", botId: "a" }) },
+    "lucide-react-native": {}, "react-native": { View: "View", FlatList: "List", RefreshControl: "Refresh" },
+    "react-native-safe-area-context": { useSafeAreaInsets: () => ({ top: 0, bottom: 21 }) },
+    "@/state/hooks": { useBot: () => null, useBots: () => [{ id: "a" }], useOnline: () => true, useCapability: () => true },
+    "@/state/homeTarget": { useHomeId: () => "a" }, "@/state/prefs": { usePrefs: () => "clean" },
+    "@/ui": { useShape: () => ({ left: 47, right: 34, tabRoom: 62 }), useTheme: () => ({ colors: {} }),
+      space: { xl: 20, xxl: 24 }, CompactHeader: "Header", T: "Text", EmptyState: "Empty", LinkBanner: "Banner", Chip: "Chip" },
+    "./ArtifactBits": {}, "./data": { useArtifactList: request => { requests.push(request); return { loaded: true, items: [] }; } },
+  });
+  for (const dock of [true, false]) {
+    const screen = await mount(el(Files, { dock }));
+    t.after(screen.unmount);
+    const root = screen.root.root;
+    const list = root.findByType("List").props;
+    assert.equal(requests.at(-1)?.folder, dock ? undefined : "sub");
+    assert.equal(root.findAllByType("Header").length, dock ? 1 : 0);
+    assert.equal(list.contentInsetAdjustmentBehavior, dock ? "never" : "automatic");
+    const { paddingLeft, paddingRight, paddingBottom } = list.contentContainerStyle;
+    assert.deepEqual([paddingLeft, paddingRight, paddingBottom], dock ? [67, 54, 107] : [20, 20, 45]);
+  }
+});
+
 test("a phone may make the four artifact calls, each cut to its shape", () => {
   for (const name of ["artifacts.list", "artifacts.read", "artifacts.thumbnail", "artifacts.resolve"]) assert.ok(REMOTE_METHODS.has(name), name);
   assert.equal(MAX_ARTIFACT_CHUNK, 512 * 1024);

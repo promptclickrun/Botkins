@@ -12,7 +12,8 @@ import { api, attempt } from "@/state/link";
 import { Button, EmptyState, Field, Group, IconButton, Label, Page, ReviewSheet, Row, space, T, useTextPrompt, useTheme } from "@/ui";
 
 export default function TeamWork({ tasks = false, dock = false }: { tasks?: boolean; dock?: boolean }) {
-  const { projectId, taskId } = useLocalSearchParams<{ projectId?: string; taskId?: string }>();
+  const route = useLocalSearchParams<{ projectId?: string; taskId?: string }>();
+  const { projectId, taskId } = dock ? {} : route;
   const [picked, pick] = useState(projectId ?? "");
   useEffect(() => pick(projectId ?? ""), [projectId, taskId]);
   const projects = usePart("projects") ?? [];

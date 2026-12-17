@@ -274,7 +274,8 @@ export default function TasksPage({ dock = false }: { dock?: boolean } = {}) {
   const swimlanes = usePrefs((prefs) => prefs.taskSwimlanes);
   const canSaveFilters = useCapability("task-factory-v1");
   const prompt = useTextPrompt();
-  const params = useLocalSearchParams<{ project?: string; stuck?: string; view?: string }>();
+  const route = useLocalSearchParams<{ project?: string; stuck?: string; view?: string }>();
+  const params = dock ? {} : route;
   const [showDoneEpics, setShowDoneEpics] = useState(false);
   const [epicsExpanded, setEpicsExpanded] = useState(true);
   const [expandedEpicIds, setExpandedEpicIds] = useState<Record<string, boolean>>({});

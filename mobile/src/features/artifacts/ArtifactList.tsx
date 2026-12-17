@@ -22,6 +22,8 @@ export default function ArtifactList({ dock = false }: { dock?: boolean } = {}) 
   const route = useLocalSearchParams<{ botId?: string; folder?: string; title?: string }>();
   const params = dock ? {} : route;
   const shape = useShape();
+  const left = space.xl + (dock ? shape.left : 0);
+  const right = space.xl + (dock ? shape.right : 0);
   // All › Files opens without a bot: it shows the first tab's bot, and a row of bots to pick another.
   const bots = useBots();
   const homeBot = useHomeId(usePrefs(fixedStart), usePrefs(prefs => prefs.homeBot));
@@ -86,7 +88,7 @@ export default function ArtifactList({ dock = false }: { dock?: boolean } = {}) 
   return (
     <View style={{ flex: 1, backgroundColor: hasBackdrop ? "transparent" : colors.canvas }}>
       {hasBackdrop && <BackdropLayer backdrop={backdrop} />}
-      {dock && <CompactHeader title="Files" top={insets.top} left={space.xl + shape.left} right={space.xl + shape.right} />}
+      {dock && <CompactHeader title="Files" top={insets.top} left={left} right={right} />}
       <FlatList<Artifact>
         style={{ backgroundColor: "transparent" }}
         data={can ? list.items : []}
@@ -104,7 +106,7 @@ export default function ArtifactList({ dock = false }: { dock?: boolean } = {}) 
         onEndReachedThreshold={0.5}
         refreshControl={can ? <RefreshControl refreshing={list.refreshing} onRefresh={() => void list.refresh()} tintColor={colors.muted} /> : undefined}
         contentInsetAdjustmentBehavior={dock ? "never" : "automatic"}
-        contentContainerStyle={{ paddingHorizontal: space.xl, paddingTop: space.sm, paddingBottom: insets.bottom + space.xxl + (dock ? shape.tabRoom : 0) }}
+        contentContainerStyle={{ paddingLeft: left, paddingRight: right, paddingTop: space.sm, paddingBottom: insets.bottom + space.xxl + (dock ? shape.tabRoom : 0) }}
         showsVerticalScrollIndicator={false}
         initialNumToRender={14}
         windowSize={9}

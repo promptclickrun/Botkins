@@ -107,7 +107,7 @@ function ProjectsScreen({ tab = false }: { tab?: boolean }) {
   const ready = useReady();
   const member = useMember();
   const { new: fresh } = useLocalSearchParams<{ new?: string }>();
-  const [adding, setAdding] = useState(fresh === "1");
+  const [adding, setAdding] = useState(!tab && fresh === "1");
   const action = synced && !member ? (
     <IconButton icon={adding ? X : Plus} label={adding ? "Cancel new project" : "New project"} size={44} color={colors.accentText} variant={tab ? "glass" : "plain"} onPress={() => setAdding(!adding)} />
   ) : null;

@@ -735,7 +735,7 @@ const AUTOMATION_VIEWS: readonly { value: AutomationsView; label: string }[] = [
 export function RoutinesPage({ dock = false }: { dock?: boolean } = {}) {
   const defaultView = usePrefs((prefs) => prefs.automationsDefault) ?? "routines";
   const { view } = useLocalSearchParams<{ view?: string }>();
-  const initial = view === "workflows" ? "workflows" : defaultView;
+  const initial = !dock && view === "workflows" ? "workflows" : defaultView;
   const [picked, setFocus] = useState<AutomationsView>(initial);
   const touched = useRef(false);
   useEffect(() => {
