@@ -1,6 +1,7 @@
 import { roleOfMember, projectAllowed, hasAction } from "./link/team.mjs";
 import { createHash, randomUUID } from "node:crypto";
-import { accessSync, chmodSync, constants, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { accessSync, constants, copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, writeFileSync } from "node:fs";
 import { writeAtomic } from "./atomic-write.mjs";
 import { tracked } from "./stall-watch.mjs";
 import { isAbsolute, join, relative, sep } from "node:path";
@@ -22,6 +23,30 @@ const beneath = (base, path) => {
   const rel = relative(base, path);
   return rel !== "" && !isAbsolute(rel) && rel !== ".." && !rel.startsWith(".." + sep);
 };
+
+// A new inode with the old mode alone would silently drop a file's ACL or change its group.
+function replaceMarkdown(info, markdown, changed) {
+  const original = lstatSync(info.path, { bigint: true });
+  if (process.getuid && original.uid !== BigInt(process.getuid())) throw new Error("You don't own this file. Download a copy instead.");
+  writeAtomic(info.path, markdown, { rename: (temp, path) => {
+    if (process.platform === "linux") {
+      execFileSync("/bin/cp", ["--attributes-only", "--preserve=mode,ownership", "--", path, temp], { stdio: "ignore" });
+    } else {
+      // CopyFileW copies security attributes on Windows. BSD cp -p preserves macOS ACLs.
+      if (process.platform === "win32") copyFileSync(path, temp);
+      else execFileSync("/bin/cp", ["-p", path, temp], { stdio: "ignore" });
+      writeFileSync(temp, markdown, { flush: true });
+    }
+    const copy = lstatSync(temp, { bigint: true });
+    if (copy.uid !== original.uid || copy.gid !== original.gid || copy.mode !== original.mode || copy.nlink !== 1n) {
+      throw new Error("Can't preserve this file's permissions. Download a copy instead.");
+    }
+    const latest = fileDetails(path);
+    if (latest?.identity !== info.identity || latest.path !== path || latest.version !== info.version || latest.links !== 1 ||
+        lstatSync(path, { bigint: true }).ctimeNs !== original.ctimeNs) throw changed();
+    renameSync(temp, path);
+  } });
+}
 
 export class Artifacts {
   constructor(workspace) {
@@ -391,7 +416,8 @@ export class Artifacts {
   }
 
   editableMarkdown({ info, artifact }) {
-    if (info.kind !== "file" || !markdownName.test(info.name) || artifact.url || info.links !== 1 || !(info.mode & 0o222)) return false;
+    if (info.kind !== "file" || !markdownName.test(info.name) || artifact.url || info.links !== 1 || !(info.mode & 0o222) || (info.mode & 0o7000)) return false;
+    if (process.getuid && lstatSync(info.path).uid !== process.getuid()) return false;
     // Managed documents (including approved plans and bot instructions) have their own save and revision rules.
     const home = realpathSync(this.ws.dir);
     if (!beneath(home, info.path)) return true;
@@ -411,12 +437,7 @@ export class Artifacts {
     const changed = () => new Error("The file changed. Download your edits before reopening it.");
     if (!version || info.version !== version) throw changed();
     accessSync(info.path, constants.W_OK);
-    writeAtomic(info.path, markdown, { rename: (temp, path) => {
-      const latest = fileDetails(path);
-      if (latest?.identity !== info.identity || latest.path !== path || latest.version !== version || latest.links !== 1 || latest.mode !== info.mode) throw changed();
-      chmodSync(temp, info.mode & 0o777);
-      renameSync(temp, path);
-    } });
+    replaceMarkdown(info, markdown, changed);
     const saved = fileDetails(info.path);
     if (!saved?.version) throw unavailable();
     this.revision++;

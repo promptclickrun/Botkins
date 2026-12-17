@@ -8,12 +8,12 @@ import { onOpenMarkdown, type MarkdownFile } from "./markdownSession";
 import { needsMarkdownSource, readMarkdownFile } from "./shared/markdownFile";
 import { parseScopedBotId } from "./botRowOrder";
 import type { DocumentGuard as Guard, State } from "./types";
-import { UpdateHost } from "./UpdateHost";
 import type { WikiEditorHandle } from "./wikiEditorCore";
 import { pdfFileSlug } from "./shared/messageExport";
 import "./planReview.css";
 
 const Editor = lazy(() => import("./WikiEditor"));
+const UpdateHost = lazy(() => import("./UpdateHost").then(module => ({ default: module.UpdateHost })));
 type Target = Pick<AcceptedPlan, "surfaceId" | "revision"> & { section?: number };
 const Reader = createContext<{ open: (target: Target) => void; guard: Guard } | null>(null);
 const edits = new Map<string, string>();
@@ -163,11 +163,14 @@ function FileReader({ file, id, hostId, selection, unified, writable, update, cl
     }
     return document(markdown, version);
   }, [hostId, selection, unified, id, writable]);
-  return <MarkdownReader file={file} read={read} close={close} writable={writable} notice={update && <UpdateHost name={update} hostId={hostId} what="save Markdown edits" />} />;
+  const downloadOriginal = () => window.botkins.artifactCopy(id, "save", undefined, { hostId, selection, unified });
+  return <MarkdownReader file={file} read={read} close={close} writable={writable} downloadOriginal={downloadOriginal}
+    notice={update && <Suspense fallback={null}><UpdateHost name={update} hostId={hostId} what="save Markdown edits" /></Suspense>} />;
 }
 
-function MarkdownReader({ read, section, file, notice, writable = true, close }: {
+function MarkdownReader({ read, section, file, notice, writable = true, downloadOriginal, close }: {
   read: (active: () => boolean) => Promise<Document>; section?: number; file?: MarkdownFile; notice?: ReactNode; writable?: boolean; close: () => void;
+  downloadOriginal?: () => Promise<unknown>;
 }) {
   const noun = file ? "file" : "plan";
   const modal = useRef<HTMLDialogElement>(null);
@@ -251,7 +254,7 @@ function MarkdownReader({ read, section, file, notice, writable = true, close }:
   }
   function download() {
     if (!doc) {
-      if (file && error) void window.botkins.artifactCopy(file.item.id, "save", file.local ? file.item.path : undefined).catch(e => { if (active.current) fail(errorText(e)); });
+      if (error) void downloadOriginal?.().catch(e => { if (active.current) fail(errorText(e)); });
       return;
     }
     const text = editing && editor.current && changed() ? editor.current.markdown() : recovered ?? doc.markdown;

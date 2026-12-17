@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { setTimeout as delay } from "node:timers/promises";
 import { join } from "node:path";
@@ -162,10 +162,14 @@ test("saving Markdown keeps the artifact identity, rejects stale edits and leave
   ws.notify = t.mock.fn();
   mkdirSync(join(dir, "files"));
   const path = put("files/guide.md", "first");
+  if (process.platform !== "win32") chmodSync(path, 0o640);
+  const access = () => { const { uid, gid, mode } = statSync(path); return { uid, gid, mode }; };
+  const original = access();
   const file = index.record(path, { botId: "pip", chatId: "a", source: "media" });
   const before = index.revision;
   const next = index.saveMarkdown(file.id, { version: file.version, markdown: "# Revised\n" });
   assert.equal(readFileSync(path, "utf8"), "# Revised\n");
+  assert.deepEqual(access(), original);
   assert.equal(index.list({ botId: "pip" }).items[0].version, next.version);
   assert.equal(index.revision, before + 1);
   assert.equal(ws.notify.mock.callCount(), 1);

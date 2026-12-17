@@ -58,6 +58,7 @@ test("a same-path PDF rewrite refreshes the editor without replacing a dirty dra
   const { default: Preview } = phoneModule("../src/features/artifacts/ArtifactView.tsx", {
     ...imports, "./data": data, "./ArtifactBits": {}, "./NativeVideo": {}, "@/features/files/CodeView": {},
     "./PdfEditor": { PdfEditor: "PdfEditor" },
+    "@/features/chat/PlanReview": { MarkdownReader: "MarkdownReader" }, "@/state/markdownFiles": {},
     "@/state/hooks": { ...imports["@/state/hooks"], usePart: () => useRevisions() },
     "@/ui/LinkHold": {}, "@/features/chat/navigate": {}, "@/features/chat/GifMedia": {}, "@/state/files": {},
     "expo-image": { Image: "Image" }, "@react-native-menu/menu": {}, "lucide-react-native": {},

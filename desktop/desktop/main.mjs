@@ -1222,7 +1222,7 @@ else
       }),
       // A file a bot made, copied to this computer: "open" opens the copy (kept in a temporary
       // folder), "save" asks where to put it. Works for a file on a paired computer too.
-      artifactCopy: async (id, action, localPath) => {
+      artifactCopy: async (id, action, localPath, guard) => {
         if (typeof id !== "string" || !id || id.length > 4096) throw new Error("Choose a file.");
         if (action !== "open" && action !== "save") throw new Error("Unknown file action.");
         let read;
@@ -1235,7 +1235,8 @@ else
           read = (offset, length) => chunk(info, publicFile(info), { offset, length });
           name = safeFileName(info.name);
         } else {
-          read = await artifactReader(id);
+          // A reader already knows the source. Never look for the same path on another computer.
+          read = guard ? async (offset, length) => (await remoteHere.call("artifacts.read", [id, { offset, length }, guard])).value : await artifactReader(id);
           const { artifact } = await read(0, 1);
           name = safeFileName(artifact.name);
         }
