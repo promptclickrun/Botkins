@@ -7,7 +7,7 @@ const labels = {
     mode: "Mode", lightTheme: "Light theme", darkTheme: "Dark theme", themePicked: "Theme", accentTheme: "Accent",
     backdrop: "Backdrop", thinkingStyle: "Thinking style", textSize: "Text size", textSizePicked: "Text size",
     font: "Font", fontPicked: "Font", controlSize: "Controls", haptics: "Haptics", avatarAnimations: "Avatar animations",
-    mainChat: "Start screen", nameTag: "Name tag", agentMessages: "Agent messages", agentBubbleColor: "Bubble color", threadsMenuMode: "Threads menu",
+    mainChat: "Start screen", startBot: "Start screen", nameTag: "Name tag", agentMessages: "Agent messages", agentBubbleColor: "Bubble color", threadsMenuMode: "Threads menu",
   } satisfies Partial<Record<keyof Prefs, string>>,
   chat: {
     realtimeReactions: "Real-time emoji reactions",

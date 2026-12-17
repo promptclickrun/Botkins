@@ -8,10 +8,7 @@ import { Fold } from "../../modules/botkins-fold";
 import { usePageRoot } from "./pageRoot";
 import { IPAD_TAB_HEIGHT, iPadTabBottom, isTablet, type NativeFoldState, shapeOf } from "./shape";
 
-/**
- * The room a bottom tab bar takes over the bottom inset, which callers add themselves. Android's is
- * Material 3's navigation bar (80dp); with edge-to-edge it pads itself by the same inset.
- */
+/** Room above the safe area for native bars. The floating phone dock uses its own geometry. */
 export const TAB_BAR_ROOM = Platform.select({ ios: 64, default: 80 });
 
 // Named like a hook so the React Compiler treats it as one (see AGENTS.md).
@@ -47,6 +44,8 @@ export function useShape() {
   return useMemo(() => {
     const tabBar = tablet ? Math.max(0, IPAD_TAB_HEIGHT + iPadTabBottom(insets.bottom) - insets.bottom) : TAB_BAR_ROOM;
     const shape = shapeOf({ width, height, insets, tabBar, native, rtl: I18nManager.isRTL, ios: Platform.OS === "ios" && !tablet });
-    return page ? { ...shape, rail: null, left: 0, right: 0, tabRoom: 0 } : shape;
+    const phoneDock = !tablet && !shape.rail && !(Platform.OS === "ios" && shape.wide);
+    if (page) return { ...shape, phoneDock, rail: null, left: 0, right: 0, tabRoom: 0 };
+    return { ...shape, phoneDock, tabRoom: phoneDock ? 56 + Math.max(6, insets.bottom - 8) - insets.bottom : shape.tabRoom };
   }, [width, height, insets, native, page, tablet]);
 }

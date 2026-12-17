@@ -533,12 +533,13 @@ export const idleLive = (): QuietLive => ({ streams: {}, intents: {}, thinking: 
  * The chat the first tab shows (the `homeBot`'s Main or latest chat), as BotHome picks it, or
  * undefined. It is the chat whose newest page the cache keeps and the link is first asked for.
  */
-export function homeChatIdOf(parts: Partial<Parts> | Partial<PhoneParts>, savedHomeBot: string | null | undefined): string | undefined {
+export function homeChatIdOf(parts: Partial<Parts> | Partial<PhoneParts>, savedHomeBot: string | null | undefined, fixedPerson?: string): string | undefined {
   const bot = pickHomeBot(homeBots(parts.bots ?? []), savedHomeBot);
   if (!bot) return undefined;
   const main = parts.meta?.capabilities?.includes("main-chat-v1") ?? false;
   const you = parts.meta?.you;
-  const want = homeChat(parts.chats ?? [], bot.id, main, you?.kind === "member" ? you.memberId : "owner");
+  const fixed = bot.id === savedHomeBot ? fixedPerson : undefined;
+  const want = homeChat(parts.chats ?? [], bot.id, !!fixed || main, fixed ?? (you?.kind === "member" ? you.memberId : "owner"));
   return "id" in want ? want.id : undefined;
 }
 

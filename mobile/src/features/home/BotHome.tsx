@@ -1,5 +1,5 @@
 // The first tab, where the app opens: the chat with the person's bot. It starts on the primary bot
-// (the first in the computer's order) and stays with the one last chosen here (`prefs.homeBot`).
+// (the first in the computer's order), the last one used, or the chosen startup bot.
 // The top of the tab is the row of bots: the one on show large in the middle with its name and
 // what it is for under it, the others small beside it. A tap on another bot, or a swipe of the row,
 // brings that bot to the middle and its chat below. The row's first button opens Home, the board of
@@ -24,6 +24,8 @@ import type { Bot } from "@/link/types";
 import { activityLabel, useBotActivity, useBots, useCan, useCanArrange, useCapability, useChats, useOnline, useReady } from "@/state/hooks";
 import { api, attempt, startBotThread } from "@/state/link";
 import { setPrefs, usePrefs } from "@/state/prefs";
+import { browseHome, fixedStart, useHomeId } from "@/state/homeTarget";
+import { useWorkAccess } from "./useWorkAccess";
 import { useApp } from "@/state/store";
 import { applyCanonicalCarouselOrder, canonicalBotRef, SYNC_SETTINGS_CAP } from "../../../link-host/settings-sync.mjs";
 import { unscopeId } from "@/state/unified";
@@ -599,11 +601,13 @@ export default function BotHome({ page }: { /** Opened as a page from the list o
   const synced = useReady();
   const bots = useBots();
   const chats = useChats();
-  const canChat = useCan("chats", "create");
+  const canCreate = useCan("chats", "create");
+  const access = useWorkAccess();
   const online = useOnline();
   const main = useCapability("main-chat-v1");
   const person = useApp((state) => (state.parts.meta?.you?.kind === "member" ? state.parts.meta.you.memberId : "owner"));
-  const saved = usePrefs((prefs) => prefs.homeBot);
+  const fixed = usePrefs(fixedStart);
+  const saved = useHomeId(fixed, usePrefs(prefs => prefs.homeBot));
   // A bot moved in the row shows in its new place at once, while the computer is asked for it.
   const host = useApp(state => state.pairing?.serverId);
   const unified = useApp(state => state.unified);
@@ -634,7 +638,10 @@ export default function BotHome({ page }: { /** Opened as a page from the list o
   const waitHome = useHomeBotWait(shown);
   const bot = waitHome ? undefined : pickHomeBot(shown, saved);
   const botId = bot?.id;
-  const want = botId && canChat ? homeChat(chats, botId, main, person) : undefined;
+  const viewer = botId && unified ? access(botId) : undefined;
+  const canChat = unified ? viewer?.chat && viewer.view && viewer.viewChats && viewer.createChat : canCreate;
+  const want = botId && canChat ? homeChat(chats, botId, viewer?.main ?? main, viewer?.personId ?? person) : undefined;
+  const canMake = online && (!unified || viewer?.live);
   const chatId = want && "id" in want ? want.id : undefined;
   const make = want && "make" in want ? want.make : undefined;
 
@@ -650,13 +657,13 @@ export default function BotHome({ page }: { /** Opened as a page from the list o
     }
   }, [botId, chatId]);
   useEffect(() => {
-    if (!botId || make !== "main" || !online || asked.current.has(botId)) return;
+    if (!botId || make !== "main" || !canMake || asked.current.has(botId)) return;
     asked.current.add(botId);
     api.mainChat(botId).catch(() => {
       asked.current.delete(botId);
       setFailed(botId);
     });
-  }, [botId, make, online]);
+  }, [botId, make, canMake]);
 
   if (!synced || waitHome)
     return (
@@ -705,7 +712,7 @@ export default function BotHome({ page }: { /** Opened as a page from the list o
       bots={shown}
       chosen={bot.id}
       unread={unread}
-      onPick={(id) => setPrefs({ homeBot: id })}
+      onPick={(id) => browseHome(id, fixed, setPrefs)}
       width={rowWidth}
       onWidth={setRowWidth}
       menu={parts?.menu}

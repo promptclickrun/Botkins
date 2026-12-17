@@ -15,6 +15,7 @@ import { usePlaces } from "@/features/all/usePlaces";
 import { useBots, useCan, useChats, usePart } from "@/state/hooks";
 import { api, attempt, startBotThread } from "@/state/link";
 import { setPrefs, usePrefs } from "@/state/prefs";
+import { browseHome, fixedStart } from "@/state/homeTarget";
 import { useApp } from "@/state/store";
 import { BotAvatar, Group, IconButton, IconTile, Label, radius, Row, Sheet, space, T, useTheme } from "@/ui";
 import { isRoutineChat } from "../../../link-host/routine-chat.mjs";
@@ -98,7 +99,7 @@ export default function Search() {
       const viewer = access(item.target);
       if (!viewer?.chat) router.push({ pathname: "/bot/[id]", params: { id: item.target } });
       else if (carousel && inbox !== "1") {
-        setPrefs({ homeBot: item.target });
+        browseHome(item.target, fixedStart(usePrefs.getState()), setPrefs);
         router.navigate("/" as Href);
       } else void openBotChat(item.target, undefined, viewer, openThread);
     } else if (item.kind === "project") router.push({ pathname: "/projects/[id]", params: { id: item.target } } as unknown as Href);

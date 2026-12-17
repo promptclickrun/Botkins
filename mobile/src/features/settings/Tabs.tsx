@@ -1,5 +1,5 @@
 // Hold and move any tab. The start screen and All can move anywhere but stay reachable.
-import { Bot, Folders, GripHorizontal, Inbox, Layers, LayoutGrid, type LucideIcon, MessagesSquare, Store, Zap } from "lucide-react-native";
+import { Bot, ChevronsUpDown, Folders, GripHorizontal, Inbox, Layers, LayoutGrid, type LucideIcon, MessagesSquare, Store, Zap } from "lucide-react-native";
 import { StyleSheet, View } from "react-native";
 import Animated from "react-native-reanimated";
 import { useSortScroll } from "@/features/spaces/useSortScroll";
@@ -7,7 +7,7 @@ import { SortArea, SortCell, SortHandle, type SortItem, useSorter } from "@/feat
 import { setPrefs, usePrefs } from "@/state/prefs";
 import { usePlaces } from "@/features/all/usePlaces";
 import { BAR_MAX, barTabs, isPin, moveTab, PINNABLE, type TabId, TABS, USUAL_BAR } from "@/state/tabs";
-import { Button, Label, Page, radius, space, T, useTheme } from "@/ui";
+import { Button, Label, Page, radius, space, T, useShape, useTheme } from "@/ui";
 
 const ICONS: Record<TabId, LucideIcon> = { index: Bot, all: LayoutGrid, chats: MessagesSquare, projects: Folders, spaces: Layers, work: Zap, market: Store };
 const LABELS = Object.fromEntries(TABS.map((tab) => [tab.id, tab.label])) as Record<TabId, string>;
@@ -19,7 +19,10 @@ export default function Tabs() {
   const available = usePlaces();
   const saved = usePrefs((prefs) => prefs.bar);
   const layout = usePrefs((prefs) => prefs.barLayout);
-  const brief = usePrefs((prefs) => prefs.mainChat === "brief");
+  const start = usePrefs(prefs => prefs.mainChat);
+  const brief = start === "brief";
+  const { phoneDock } = useShape();
+  const menu = phoneDock ? "More" : "All";
   const visible = (id: TabId) => !isPin(id) || available.includes(id);
   const full = barTabs(saved, brief, layout);
   const bar = full.filter(visible);
@@ -63,8 +66,8 @@ export default function Tabs() {
               const id = item.key as TabId;
               const pinned = item.zone === "bar";
               const permanent = !isPin(id);
-              const Icon = id === "index" && brief ? Inbox : ICONS[id];
-              const label = id === "index" ? (brief ? "Inbox" : "Main") : LABELS[id];
+              const Icon = id === "index" && brief ? Inbox : id === "all" && phoneDock ? ChevronsUpDown : ICONS[id];
+              const label = id === "index" ? (brief ? "Inbox" : start === "list" ? "Bots" : "Main") : id === "all" ? menu : LABELS[id];
               const index = bar.indexOf(id);
               const previous = items[at - 1];
               const actions = [
@@ -103,7 +106,7 @@ export default function Tabs() {
           </View>
         </SortArea>
         <T variant="footnote" color="muted" style={{ paddingHorizontal: space.xs }}>
-          {"Your start screen and All stay on the bar. Drag other tabs to More to take them off."}
+          {`Your start screen and ${menu} stay on the bar. Drag other tabs to More to take them off.`}
         </T>
         <Button title="Usual tabs" variant="secondary" wide disabled={usual} onPress={() => setPrefs({ bar: USUAL_BAR, barLayout: [] })} />
       </Animated.ScrollView>

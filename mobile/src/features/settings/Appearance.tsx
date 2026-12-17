@@ -1,5 +1,5 @@
 // How this phone draws the app: light or dark, which theme for each, the backdrop, font, text size, control size.
-// Every choice applies at once.
+// Start screen has its own preview. Other choices apply at once.
 import { MenuView } from "@react-native-menu/menu";
 import { type Href, router } from "expo-router";
 import { Check, ChevronsUpDown, Monitor, Moon, PanelBottom, Sun, Tag, Vibrate } from "lucide-react-native";
@@ -13,6 +13,7 @@ import { ANIMATIONS_TITLE, animationsSubtitle } from "@/state/avatarPrefs";
 import { type Prefs, usePrefs } from "@/state/prefs";
 import { changeAppearance as setPrefs } from "./changes";
 import { ChoiceRow } from "./shared";
+import { StartScreenSetting } from "@/features/home/StartScreen";
 import { ThinkingSlider, useThinkingViewport } from "@/features/models/ThinkingSlider";
 import { thinkingStyles } from "@/features/models/thinkingScene";
 import { BACKDROPS, type BackdropDef, BackdropLayer, BotAvatar, brand, type Colors, DEFAULT_FONT, Field, type FontId, fontsFor, Glass, Group, IconTile, Label, Page, radius, Row, Segmented, Slider, space, T, Tap, TEXT_SIZES, THEMES, type ThemeDef, themeById, tint, useTheme } from "@/ui";
@@ -405,12 +406,6 @@ function FontMenu() {
   );
 }
 
-const MAIN_CHAT: { value: "brief" | "carousel" | "list"; label: string }[] = [
-  { value: "brief", label: "Inbox" },
-  { value: "carousel", label: "Carousel" },
-  { value: "list", label: "List" },
-];
-
 export function ThinkingStyle() {
   const thinkingStyle = usePrefs(prefs => prefs.thinkingStyle);
   const [effort, setEffort] = useState("medium");
@@ -457,7 +452,6 @@ export default function Appearance() {
   const controlSize = usePrefs((prefs) => prefs.controlSize);
   const haptics = usePrefs((prefs) => prefs.haptics);
   const nameTag = usePrefs((prefs) => prefs.nameTag);
-  const mainChat = usePrefs((prefs) => prefs.mainChat);
   const avatarAnimations = usePrefs((prefs) => prefs.avatarAnimations);
   const thinkingStyle = usePrefs((prefs) => prefs.thinkingStyle);
   const paired = !!useSettings();
@@ -645,14 +639,7 @@ export default function Appearance() {
           onToggle={(next) => setPrefs({ avatarAnimations: next })}
         />
         <Row leading={<IconTile icon={Vibrate} color={brand.rose} />} title="Haptics" toggled={haptics} onToggle={(next) => setPrefs({ haptics: next })} />
-        <View style={{ paddingHorizontal: space.lg, paddingVertical: space.md, gap: space.sm }}>
-          <T variant="body">Start screen</T>
-          {narrow ? MAIN_CHAT.map(choice => <ChoiceRow key={choice.value} title={choice.label} selected={mainChat === choice.value} onPress={() => setPrefs({ mainChat: choice.value })} />)
-            : <Segmented options={MAIN_CHAT} value={mainChat} onChange={(next) => setPrefs({ mainChat: next })} />}
-          <T variant="footnote" color="muted">
-            {mainChat === "brief" ? "Opens on Inbox with your team and current work." : mainChat === "carousel" ? "Opens on a bot's chat, with your bots in a row above." : "Opens on your list of bots."}
-          </T>
-        </View>
+        <StartScreenSetting />
         <Row
           leading={<IconTile icon={Tag} color={brand.rose} />}
           title="Name tag"

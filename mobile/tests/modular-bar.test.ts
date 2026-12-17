@@ -61,7 +61,7 @@ test("the tile drag can call every drop-position helper on the UI thread", () =>
   check(grid.pickPlace);
 });
 
-test("the bar shows the bot, the person's tabs and All; what waits off the bar is counted on All", async (t) => {
+test("the native side rail keeps the person's tabs and counts what waits off the bar on All", async (t) => {
   const left: string[] = [];
   let segments = ["(tabs)", "all"];
   const tabs = Object.assign((props: object) => el("Tabs", { ...props, presses: useContext(InboxTabPress) }), { Trigger: Object.assign((props: object) => el("Trigger", props), { Badge: "Badge", Label: "Label", Icon: "Icon" }) });
@@ -71,7 +71,8 @@ test("the bar shows the bot, the person's tabs and All; what waits off the bar i
     "expo-router": { router: { navigate: (to: string) => void left.push(to) }, useSegments: () => segments },
     "react-native": { ...native, Platform: { OS: "ios", isPad: false } }, "react-native-safe-area-context": safeArea,
     "expo-symbols": { SymbolView: "Symbol" },
-    "expo-router/native-tabs": { NativeTabs: tabs }, "@/state/hooks": hooks, "@/ui": ui, "@/state/prefs": prefs,
+    "expo-router/native-tabs": { NativeTabs: tabs }, "@/state/hooks": hooks, "@/ui": { ...ui, useShape: () => ({ rail: "right" }) }, "@/state/prefs": prefs,
+    "@/features/all/PhoneDock": {},
     "@/features/spaces/data": { useSpacesOn: () => true },
     "@/features/chat/unread": { isChatsPageUnread: (chat: { unread?: boolean }) => !!chat.unread },
   });
@@ -136,6 +137,7 @@ test("the bar shows the bot, the person's tabs and All; what waits off the bar i
 
 test("iPad presents the same ordered tabs and badges at the bottom of the window", async (t) => {
   const { default: Layout } = phoneModule("../src/app/(tabs)/_layout", {
+    "@/features/all/PhoneDock": {},
     "@/features/home/useWorkAccess": workAccess,
     "@/features/all/usePlaces": places,
     "expo-router": { Tabs: Object.assign((p: object) => el("BottomTabs", p), { Screen: "Screen" }), useSegments: () => ["(tabs)", "index"], router: {} },
@@ -164,6 +166,7 @@ test("iPad presents the same ordered tabs and badges at the bottom of the window
 
 test("a wide iPhone window (the Duo opened) keeps the native tabs; the tablet bar goes by isTablet", async (t) => {
   const { default: Layout } = phoneModule("../src/app/(tabs)/_layout", {
+    "@/features/all/PhoneDock": {},
     "@/features/home/useWorkAccess": workAccess,
     "@/features/all/usePlaces": places,
     "expo-router": { Tabs: Object.assign((p: object) => el("BottomTabs", p), { Screen: "Screen" }), useSegments: () => ["(tabs)", "index"], router: {} },
@@ -171,7 +174,7 @@ test("a wide iPhone window (the Duo opened) keeps the native tabs; the tablet ba
     "expo-symbols": { SymbolView: "Symbol" },
     // The test build inlines Platform.OS as "ios", so Android tablets are covered by isTablet in shape.test.ts.
     "react-native": { ...native, useWindowDimensions: () => ({ width: 951, height: 900 }), Platform: { OS: "ios", isPad: false }, StyleSheet: { absoluteFill: {} } },
-    "react-native-safe-area-context": safeArea, "@/state/hooks": hooks, "@/ui": ui, "@/state/prefs": prefs,
+    "react-native-safe-area-context": safeArea, "@/state/hooks": hooks, "@/ui": { ...ui, useShape: () => ({ wide: true }) }, "@/state/prefs": prefs,
     "@/features/spaces/data": { useSpacesOn: () => true },
     "@/features/chat/unread": { isChatsPageUnread: (chat: { unread?: boolean }) => !!chat.unread },
   });
@@ -181,6 +184,48 @@ test("a wide iPhone window (the Duo opened) keeps the native tabs; the tablet ba
   t.after(screen.unmount);
   assert.equal(screen.root.root.findAllByType("BottomTabs").length, 0);
   assert.equal(screen.root.root.findAllByType("NativeTabs").length, 1);
+});
+
+test("More expands in place, follows saved choices and grants, and keeps the editor reachable", async t => {
+  const visited: string[] = [];
+  const router = { push: (path: string) => visited.push(path) };
+  const { PhoneDock } = phoneModule("../src/features/all/PhoneDock", {
+    "expo-router": { router, useIsFocused: () => true },
+    "react-native": { ...native, Pressable: "Pressable", StyleSheet: { absoluteFill: {} }, BackHandler: { addEventListener: () => ({ remove() {} }) } },
+    "react-native-keyboard-controller": { useKeyboardState: () => false },
+    "react-native-reanimated": animated,
+    "@/ui": { ...ui, useMotion: () => false }, "@/state/hooks": hooks, "@/state/prefs": prefs,
+    "./usePlaces": places, "./open": { openPlace: (id: string) => visited.push(id) },
+    "./placeIcons": { PLACE_ICONS: new Proxy({}, { get: () => "Icon" }) },
+    "lucide-react-native": new Proxy({}, { get: (_, key) => String(key) }),
+  });
+  usePrefs.setState({ ...START, bar: USUAL_BAR, allOrder: ["wiki", "files", "tasks"], allHidden: ["files"] });
+  const before = usePrefs.getState();
+  useApp.setState({ parts: {}, link: "online", synced: true });
+  const routes = ["all", "chats", "studio", "index"].map(name => ({ name, key: name }));
+  const descriptors = Object.fromEntries(routes.map(({ name }) => [name, { options: { title: name === "all" ? "More" : name } }]));
+  const screen = await mount(el(PhoneDock, { state: { routes, index: 3 }, descriptors, insets,
+    emitter: { emit: ({target}: {target: string}) => { visited.push("press:" + target); return {}; } }, navigateToTab: (key: string) => visited.push(key) }));
+  t.after(screen.unmount);
+  const buttons = () => screen.root.root.findAllByType("Tap");
+  const labels = () => buttons().map(node => node.props.accessibilityLabel);
+  const tap = (label: string) => act(async () => { buttons().find(node => node.props.accessibilityLabel === label)!.props.onPress(); });
+  await tap("More");
+  assert.deepEqual(labels(), ["Search", "Inbox", "Wiki", "Tasks", "Work", "All destinations", "New thread"]);
+  await tap("All destinations");
+  assert.ok(labels().includes("Projects") && !labels().includes("Files"));
+  await tap("Back");
+  await tap("Tasks");
+  assert.deepEqual(visited, ["tasks"]);
+  await tap("More");
+  await tap("All destinations");
+  await tap("Edit destinations");
+  assert.equal(visited.at(-1), "all");
+  const member = { meta: { you: { kind: "member" } }, team: { me: { role: { perms: { projects: ["view"] } } } } };
+  await act(async () => useApp.setState({ parts: member as never }));
+  await tap("More");
+  assert.ok(!labels().some(name => ["Wiki", "Tasks", "New thread"].includes(name)));
+  assert.equal(usePrefs.getState(), before);
 });
 
 const opened: string[] = [];
@@ -387,6 +432,7 @@ test("the first tab shows the bot's chat under the row of bots, and Home while t
   // The small pill draws an icon itself: each icon stands in as its own name.
   const icons = new Proxy({}, { get: (_, name) => (typeof name === "string" && /^[A-Z]/.test(name) ? name : undefined) });
   const BotHome = phoneModule("../src/features/home/BotHome", {
+    "./useWorkAccess": { useWorkAccess: () => () => ({ chat: true, view: true, viewChats: true, createChat: true, main: true, live: true }) },
     "@/features/voice/VoiceAvatarTransition": { VoiceAvatarAnchor: "VoiceAvatarAnchor" },
     "lucide-react-native": icons, "react-native": native, "react-native-safe-area-context": safeArea,
     "react-native-reanimated": { ...animated, scrollTo: nativeScroll, useAnimatedScrollHandler: (handler: unknown) => handler },

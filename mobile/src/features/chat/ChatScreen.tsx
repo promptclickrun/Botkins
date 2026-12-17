@@ -1345,7 +1345,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   // The composer rides the keyboard; with the keyboard down it clears the home indicator.
   const keyboard = useReanimatedKeyboardAnimation();
   // The room under the message box: the tab bar's for a chat in a tab, the home indicator's on a page (chatDockRoom has why).
-  const bottomInset = chatDockRoom({ bottom: insets.bottom, tabRoom: shape.tabRoom, pane: !!paneId, nativeTabInset: Platform.OS === "ios" && !Platform.isPad, pad: space.sm });
+  const bottomInset = chatDockRoom({ bottom: insets.bottom, tabRoom: shape.tabRoom, pane: !!paneId, nativeTabInset: Platform.OS === "ios" && !Platform.isPad && !shape.phoneDock, pad: space.sm });
   const spacer = useAnimatedStyle(() => ({ height: Math.max(Math.abs(keyboard.height.value), bottomInset) }));
   const backdrop = usePrefs((prefs) => prefs.backdrop);
   const hasBackdrop = backdrop !== "clean";

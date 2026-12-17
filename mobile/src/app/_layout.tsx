@@ -33,6 +33,7 @@ import { isSheet } from "@/ui/onShow";
 import { LaunchCover } from "@/ui/LaunchCover";
 import { PerfProbe } from "@/dev/PerfProbe";
 import { homeBots } from "@/features/home/homeBot";
+import { StartPrompt } from "@/features/home/StartScreen";
 import { settingsLayout } from "@/features/settings/SettingsGate";
 import { LAUNCH_SLOW_MS, LAUNCH_STATUS_DELAY_MS, LAUNCH_TIMEOUT_MS, launchCovered, launchHolds, launchStatus } from "@/state/launch";
 import { useElapsedMarks, useHomeBotWait } from "@/state/useLaunchTiming";
@@ -428,6 +429,7 @@ export default function RootLayout() {
           </Stack>
           </DecisionBackdrop>
           </EdgeSwipeHost>
+          {cover === "off" && pathname === "/" && paired && !demo && profileLoaded && !profilePrompt && !pendingProfile && <StartPrompt />}
           <ToastHost />
         </ThemeProvider>
         </TagFontReady.Provider>
