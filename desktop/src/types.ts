@@ -4546,7 +4546,8 @@ export type Preferences = {
 /** The Task Board's limits in force, and each one's value without the person's setting (the environment's, else unlimited). 0 is unlimited. Missing on an older computer. */
 export type TaskLimits = { tasksMax: number; tasksPerBot: number; defaults: { tasksMax: number; tasksPerBot: number } };
 /** Replies at once in force, what Auto allows on that computer, and the value without the person's setting. Missing on an older computer. */
-export type ReplyLimits = { repliesMax: number; auto: number; defaults: { repliesMax: number } };
+/** Replies at once in force and without the person's setting; 0 is no limit (replies start while the computer has memory for them). */
+export type ReplyLimits = { repliesMax: number; defaults: { repliesMax: number } };
 export type ProactiveWatch = "runs" | "tasks" | "requests" | "context";
 /** The computer's switch for the Proactive agent. Off pauses every bot's agent without forgetting its settings. */
 export type ProactiveSettings = { enabled: boolean };

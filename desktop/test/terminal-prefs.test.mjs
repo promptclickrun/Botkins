@@ -680,22 +680,23 @@ test("preferences: tasksMax and tasksPerBot are unlimited by default, and take a
   assert.equal(workspace.state.settings.tasksPerBot, 0);
 });
 
-test("preferences: repliesMax shows the limit in force, takes 2 to 64, and default returns to Auto", { skip }, async (t) => {
+test("preferences: repliesMax is unlimited by default, takes a number from 2 or unlimited, and default clears it", { skip }, async (t) => {
   const { botkins, workspace } = await service(t);
-  const auto = workspace.agentWork.auto;
   assert.deepEqual((await botkins(["preferences", "show", "repliesMax", "--json"])).json(), { repliesMax: workspace.replyLimits().defaults.repliesMax });
   assert.equal((await botkins(["preferences", "set", "repliesMax", "40"])).exit, 0);
   assert.equal(workspace.state.settings.repliesMax, 40);
   assert.equal(workspace.agentWork.capacity.turn, 40, "the running host uses it at once");
   assert.equal((await botkins(["preferences", "show", "repliesMax"])).out, "40\n");
-  for (const word of ["0", "1", "65", "lots", "2.5", "unlimited"]) {
+  for (const word of ["1", "lots", "2.5"]) {
     const refused = await botkins(["preferences", "set", "repliesMax", word]);
     assert.notEqual(refused.exit, 0, word);
-    assert.match(refused.err, /repliesMax takes a number from 2 to 64, or default/);
+    assert.match(refused.err, /repliesMax takes a number from 2 to 9999, unlimited, or default/);
   }
+  assert.equal((await botkins(["preferences", "set", "repliesMax", "unlimited"])).exit, 0);
+  assert.equal(workspace.state.settings.repliesMax, 0);
+  assert.equal(workspace.agentWork.capacity.turn, Infinity);
   assert.equal((await botkins(["preferences", "set", "repliesMax", "default"])).exit, 0);
   assert.equal(Object.hasOwn(workspace.state.settings, "repliesMax"), false, "default clears the setting");
-  assert.equal(workspace.replyLimits().auto, auto);
 });
 
 test("preferences: toolCallTimeoutMinutes takes off or 1 to 240 minutes", { skip }, async (t) => {

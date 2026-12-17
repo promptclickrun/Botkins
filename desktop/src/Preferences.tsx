@@ -1067,25 +1067,26 @@ export function TaskSettings({ settings, limits, change, fail }: Props & { limit
   );
 }
 
-/** The numbers a person can pick for Replies at once; any other from 2 to 64 works from the command line. */
+/** The numbers a person can pick for Replies at once; any other from 2 works from the command line. */
 const REPLY_CAPS = [2, 3, 4, 6, 8, 10, 12, 16, 20, 24, 32, 48, 64];
 
 /**
  * Settings › Running › Replies: how many replies run at once on this computer, all chats together (desktop/host-capacity.mjs).
- * Default clears the setting, so BOTKINS_REPLIES_MAX or Auto (from this computer's memory) decides. More replies wait their
- * turn. Hidden for an older computer.
+ * Unlimited unless the person picks a cap: replies start while the computer has memory for them. Default clears the
+ * setting, so BOTKINS_REPLIES_MAX or unlimited decides. Hidden for an older computer.
  */
 export function ReplySettings({ settings, limits, change, fail }: Props & { limits?: ReplyLimits }) {
   if (!limits) return null;
   const saved = settings.repliesMax;
-  const caps = typeof saved === "number" && !REPLY_CAPS.includes(saved) ? [...REPLY_CAPS, saved].sort((a, b) => a - b) : REPLY_CAPS;
-  const fallback = limits.defaults.repliesMax === limits.auto ? "Auto (" + limits.auto + ")" : "Default (" + limits.defaults.repliesMax + ")";
+  const caps = typeof saved === "number" && saved > 0 && !REPLY_CAPS.includes(saved) ? [...REPLY_CAPS, saved].sort((a, b) => a - b) : REPLY_CAPS;
+  const fallback = limits.defaults.repliesMax;
   return (
     <Group title="Replies">
-      <Row label="Replies at once" help="All chats together. More replies wait their turn. Auto follows this computer's memory.">
+      <Row label="Replies at once" help="All chats together. Unlimited starts each reply while this computer has memory for it.">
         {(id) => (
           <select id={id} value={saved ?? ""} onChange={(e) => void change({ repliesMax: e.target.value === "" ? null : Number(e.target.value) }).catch(fail)}>
-            <option value="">{fallback}</option>
+            {fallback === 0 ? <option value="">Unlimited</option> : <option value="">Default ({limitWord(fallback)})</option>}
+            {fallback !== 0 && <option value={0}>Unlimited</option>}
             {caps.map((n) => (
               <option key={n} value={n}>{n}</option>
             ))}

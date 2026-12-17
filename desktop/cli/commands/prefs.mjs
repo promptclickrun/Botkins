@@ -70,7 +70,7 @@ const KEYS = [
   ["autoSummarize", "off | 5 to 30", "Turns between a chat's summaries into a new title, on the Default routines model"],
   ["tasksMax", "a number | unlimited | default", "Task Board tasks that run at once on this computer (default: $BOTKINS_TASKS_MAX, else unlimited)"],
   ["tasksPerBot", "a number | unlimited | default", "Task Board tasks that one bot runs at once, each in its own chat (default: $BOTKINS_TASKS_PER_BOT, else unlimited)"],
-  ["repliesMax", "2 to 64 | default", "Replies that run at once on this computer, all chats together (default: $BOTKINS_REPLIES_MAX, else Auto from this computer's memory)"],
+  ["repliesMax", "a number | unlimited | default", "Replies that run at once on this computer, all chats together (default: $BOTKINS_REPLIES_MAX, else unlimited: replies start while this computer has memory for them)"],
   ["tasksCreatorReviewExisting", "on | off", "Hand existing bot-created tasks currently in Review to their creator bot"],
   ["approval", "ask | read | assisted | all", "How tool requests are approved (see below)"],
   ["clarify", "missing, choices, changes, or none", "When a bot asks a clarifying question"],

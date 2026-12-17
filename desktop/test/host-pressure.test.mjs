@@ -72,27 +72,24 @@ test('provider framing caps unterminated messages and drains the final reply in 
   assert.deepEqual(seen, expected);
 });
 
-test('memory pressure reserves interactive capacity and clears only after sustained recovery', async t => {
+test('nearly-gone memory holds new turns, keeps one running, and lets them start once memory returns', async t => {
   let free = 1024, now = 0;
   const loop = { start() {}, stop() {}, read: () => ({ utilization: 0, delay: 0 }) };
-  const work = new AgentWork({ cores: 8, bytes: 8 * 1024 ** 3, free: () => free, cpu: () => false, loop, now: () => now });
+  const work = new AgentWork({ bytes: 8 * 1024 ** 3, free: () => free, cpu: () => false, loop, now: () => now });
   t.after(() => work.close());
   await work.acquire({}, 'turn', true);
   const next = work.acquire({}, 'turn', true);
-  await work.acquire({}, 'turn');
-  assert.equal(work.status().waiting, 1);
-  assert.equal(work.status().signal, 'memory');
-  free = 1024 ** 3;
-  for (let i = 0; i < 29; i++) { now += 500; work.sample(); }
-  assert.equal(work.status().waiting, 1, 'still held 15 s after the last pressure');
+  const person = work.acquire({}, 'turn');
+  await new Promise(setImmediate);
+  assert.deepEqual([work.status().running, work.status().waiting, work.status().signal], [1, 2, 'memory']);
+  free = 4 * 1024 ** 3;
   now += 500; work.sample();
-  await next;
-  assert.equal(work.status().waiting, 0);
+  await Promise.all([next, person]);
   assert.equal(work.status().running, 3);
 });
 
 test('a busy chat cannot monopolize the next helper, and shutdown rejects waiters', async () => {
-  const work = new AgentWork({ cores: 1, bytes: 2 ** 30, free: () => 2 ** 30 });
+  const work = new AgentWork({ bytes: 8 * 2 ** 30, free: () => 8 * 2 ** 30, turns: 2 });
   const first = { run: 'a' };
   await work.acquire(first, 'helper');
   await work.acquire({ run: 'a' }, 'helper');
@@ -176,7 +173,7 @@ test('a burst of chats queues before session open; Stop drops only its waiter an
     return { data: { content: 'ok' } };
   });
   const ws = new Starter(scratch(t), fake.client, () => {});
-  // Auto follows this machine's memory; a fixed number keeps the burst larger than the limit anywhere.
+  // With no limit the burst follows this machine's memory; a fixed number keeps it larger than the limit anywhere.
   ws.agentWork.configure(4);
   const ids = Array.from({length: 16}, () => ws.createChat('pip'));
   const turns = ids.map(id => ws.send(id, 'work'));
