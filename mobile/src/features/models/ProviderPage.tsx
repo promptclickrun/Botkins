@@ -27,7 +27,7 @@ import { Button, EmptyState, Group, IconButton, IconTile, Label, Loading, Page, 
 import { KEYED_CAPABILITY, keyedParts } from "./keyed";
 import { KeyedKey, KeyedSettings } from "./KeyedSettings";
 import { Limits } from "../settings/Limits";
-import { availableModels, cliStatus, modelCountLabel } from "./providerSummary";
+import { availableModels, cliStatus, modelCountLabel, providerCopyLabel } from "./providerSummary";
 import { Services } from "./Services";
 import { providerAction, SIGNIN_CAPABILITY } from "./signin";
 import { providerBadge } from "./status";
@@ -101,6 +101,7 @@ function Detail({ provider, sourceHostId, stale }: { provider: ProviderStatus; s
   const [startingUpdate, setStartingUpdate] = useState(false);
   const keyed = provider.signIn === "key" ? provider.keyed : undefined;
   const cli = provider.cliUpdate;
+  const sdk = provider.id === "copilot";
   const cliBusy = cli?.state === "waiting-for-idle" || cli?.state === "updating" || cli?.state === "restarting";
   const openSheet = (mode: "signin" | "install" | "token") => router.push({ pathname: "/models/signin", params: { id: provider.id, mode } });
 
@@ -173,7 +174,7 @@ function Detail({ provider, sourceHostId, stale }: { provider: ProviderStatus; s
       } else if (res.state === "waiting-for-idle") {
         showToast("Updating when idle…", "info");
       } else {
-        showToast(`Updating ${provider.name}…`, "info");
+        showToast(`Updating ${provider.name}${sdk ? " SDK" : ""}…`, "info");
       }
     } catch {
       showToast("Couldn't start the update. Check again.", "error");
@@ -183,11 +184,11 @@ function Detail({ provider, sourceHostId, stale }: { provider: ProviderStatus; s
   };
 
   const versionValue = cli?.installedVersion ?? provider.version;
-  const copyValue = cli?.binarySource === "bundled" ? "Bundled with Botkins" : cli?.binaryPath;
+  const copyValue = providerCopyLabel(provider.id, cli);
   const facts = [
     { title: "Account", value: provider.account },
     { title: "Plan", value: provider.plan },
-    { title: "Version", value: versionValue },
+    { title: sdk ? "SDK version" : "Version", value: versionValue },
     { title: "Copy in use", value: copyValue },
   ].filter((fact): fact is { title: string; value: string } => !!fact.value);
 
@@ -232,11 +233,11 @@ function Detail({ provider, sourceHostId, stale }: { provider: ProviderStatus; s
 
       {cli && provider.installed && (
         <View>
-          <Label>CLI update</Label>
+          <Label>{sdk ? "SDK update" : "CLI update"}</Label>
           <Group>
             <Row
               leading={<IconTile icon={ArrowDownCircle} color={colors.accent} />}
-              title={cliStatus(cli)}
+              title={cliStatus(cli, provider.id)}
               titleLines={0}
               subtitle={[cli.updateAvailable && cli.latestVersion, cli.checkedAt && `Checked ${new Date(cli.checkedAt).toLocaleString()}`].filter(Boolean).join(" · ")}
               subtitleLines={0}
@@ -253,7 +254,7 @@ function Detail({ provider, sourceHostId, stale }: { provider: ProviderStatus; s
           </Group>
           {!canUpdateCli && cli.updateAvailable && (
             <T variant="footnote" color="muted" style={{ marginTop: space.xs, paddingHorizontal: space.lg }}>
-              Update Botkins on your computer to install CLI updates from here.
+              Update Botkins on your computer to install provider updates from here.
             </T>
           )}
         </View>

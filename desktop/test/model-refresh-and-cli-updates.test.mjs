@@ -709,6 +709,30 @@ test("Copilot checks the bundled SDK before sign-in without advertising a standa
   await assert.rejects(updates.update(provider.id), /Bundled with Botkins/);
 });
 
+test("managed SDK checks stay on the bundled major and verify the SDK rather than its child runtime", async () => {
+  let installed = "2.0.11";
+  const calls = [];
+  const provider = new FakeProvider("managed", { cli: () => ({
+    bundled: true, version: async () => installed,
+    install: { channel: { kind: "npm", package: "@example/sdk" }, update: async (version) => { calls.push(version); installed = version; } },
+  }) });
+  provider.versionNow = "1.0.124";
+  const providers = new Providers([provider]);
+  providers.configure({ enabled: () => true });
+  const updates = new ProviderCliUpdates({ providers, fetchImpl: async url => ({ ok: true, json: async () =>
+    url.endsWith("dist-tags") ? { latest: "3.0.0" } : { versions: { "2.0.15": {}, "2.1.0-beta.1": {}, "3.0.0": {} } } }),
+    afterUpdate: async id => [{ provider: id }],
+  });
+  assert.equal((await updates.checkOne(provider.id)).latestVersion, "2.0.15");
+  assert.equal(updates.summary()[0].canUpdate, true);
+  const result = await updates.update(provider.id, { wait: true });
+  assert.equal(result.version, "2.0.15");
+  assert.equal(result.modelCount, 1);
+  assert.equal(provider.stopCalls, 0);
+  await updates.update(provider.id, { wait: true });
+  assert.deepEqual(calls, ["2.0.15"]);
+});
+
 test("Windows npm .cmd shim detects npm prefix and package cleanly", (t) => {
   // Test both real on-disk sibling structure and Windows-style backslash paths.
   const winPrefix = "C:\\Users\\alice\\AppData\\Roaming\\npm";

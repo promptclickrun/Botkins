@@ -107,8 +107,6 @@ For an installation for the whole computer, run `botkins` with `sudo`. The comma
 
 ## Sign a model provider in
 
-`botkins providers list` shows provider versions. GitHub Copilot uses the Microsoft SDK bundled with Botkins. Its version check compares that SDK with the latest published SDK. Only a Botkins update can replace it. `botkins providers update codex` updates the Codex CLI when idle. Concurrent requests for the same provider share one update.
-
 A bot uses a model from a provider: GitHub Copilot, Codex (ChatGPT), Claude Code, OpenCode, an agent that speaks ACP, or an endpoint that takes a key (OpenRouter, Azure Foundry, an OpenAI endpoint). Each provider signs in to your own account or key. You do not need a browser on the host.
 
 ```sh
@@ -177,6 +175,22 @@ To sign a provider out, run `botkins providers logout <provider>`. It removes th
 ### From the Botkins phone app
 
 A paired phone does all of this too, from the provider's page in Settings › Models. It shows the code with a button that copies it and opens the page on the phone, asks for a code when the tool waits for one, takes a pasted token, and signs a provider out. When a provider's tool is missing, **Install on your computer** runs the install command that the provider names (for example `npm install -g @openai/codex`, which goes to `~/.npm-global` of the `botkins` user, so it needs no root). Only the owner's phone can do this. A sign-in started on the phone and one started in a terminal are the same kind, so a second one for the same provider waits until the first ends.
+
+## Update a model provider
+
+Run `botkins providers list --refresh` to check versions and available updates. To update the GitHub Copilot SDK without updating Botkins, run:
+
+```sh
+botkins providers update copilot
+```
+
+Review the plan and confirm. Without an interactive terminal, add `--yes`. Botkins waits for the provider to become idle, then installs the update, restarts the provider and refreshes its models. Concurrent requests for the same provider share one update.
+
+Botkins manages a separate copy of `@microsoft/copilot-sdk` on each host. It checks the npm registry for stable releases in the same major version as the bundled SDK. It does not install anything globally or change your Copilot CLI. If the updated SDK fails to start, Botkins falls back to the bundled SDK.
+
+On desktop or the owner's paired phone, open **Settings → Model providers → GitHub Copilot** and choose **Install when idle**. If you see **Updates with Botkins**, update Botkins on that host first.
+
+Use `botkins providers update codex` for the Codex CLI. To install all available updates that Botkins can apply to enabled providers, run `botkins providers update --all`.
 
 ## Make a bot and talk to it
 

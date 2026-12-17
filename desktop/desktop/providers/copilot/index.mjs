@@ -33,7 +33,8 @@ import { sdkPrompt } from "../botkins/prompt.mjs";
 import { createHash, randomUUID } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { CopilotClient, CopilotRequestHandler, CopilotWebSocketCloseStatus, CopilotWebSocketHandler, RuntimeConnection, convertMcpCallToolResult, defineTool as sdkTool } from "@microsoft/copilot-sdk";
+import * as bundledSdk from "@microsoft/copilot-sdk";
+import { CopilotSdkStore } from "./sdk-store.mjs";
 import { WidgetProof, WidgetProofError } from "../widget-proof.mjs";
 import { ModelProvider, ProviderSession, typedSchema, usageData } from "../provider.mjs";
 import { versionOf } from "../cli.mjs";
@@ -69,9 +70,9 @@ const timed = env("TIMING")
       }
     }
   : (_label, action) => action();
-const sdkTools = (tools) =>
+const sdkTools = (tools, sdk = bundledSdk) =>
   (tools ?? []).map(({ name, description, parameters, handler, skipPermission, defer }) =>
-    sdkTool(name, { description, parameters: typedSchema(parameters), handler: spoken(name, handler), skipPermission, defer }),
+    (sdk.defineTool ?? bundledSdk.defineTool)(name, { description, parameters: typedSchema(parameters), handler: spoken(name, handler, sdk.convertMcpCallToolResult), skipPermission, defer }),
   );
 /**
  * The answer to a sign-in that GitHub finished but the runtime hasn't kept yet, or undefined.
@@ -97,7 +98,7 @@ export function loginAnswer(result) {
  * (The tool server the other runtimes use already passes the words on: toolbridge.mjs.)
  * With BOTKINS_TIMING=1 the failure is also printed.
  */
-export const spoken = (name, handler) => (...args) => {
+export const spoken = (name, handler, convertMcpCallToolResult = bundledSdk.convertMcpCallToolResult) => (...args) => {
   const failed = (error) => {
     if (error instanceof WidgetProofError) return convertMcpCallToolResult(error);
     const message = String(error?.message ?? error ?? "").slice(0, 2000) || "The tool failed.";
@@ -150,7 +151,7 @@ function sessionHooks({ pluginHooks, botId, sourcesOnly }) {
   return { ...pluginHooks, handlers: { ...handlers, onPreToolUse } };
 }
 
-export function sessionOptions(spec, turn) {
+export function sessionOptions(spec, turn, sdk = bundledSdk) {
   const live = (name, idle) => (request) => (turn.handlers?.[name] ? turn.handlers[name](request) : idle);
   return {
     model: runtimeModel(spec.model, spec.inference),
@@ -168,7 +169,7 @@ export function sessionOptions(spec, turn) {
     permissions: {
       mode: permissionMode[spec.approval] ?? "manual",
       onRequest: (request, invocation) =>
-        turn.handlers?.permission ? decide(turn.handlers.permission, request, invocation) : { kind: "reject" },
+        turn.handlers?.permission ? decide(turn.handlers.permission, request, invocation, sdk.approveAll) : { kind: "reject" },
     },
     interaction: {
       onUserInputRequest: (request) => {
@@ -180,7 +181,7 @@ export function sessionOptions(spec, turn) {
       onElicitationRequest: live("form", { action: "cancel" }),
     },
     tools: {
-      definitions: sdkTools(spec.tools),
+      definitions: sdkTools(spec.tools, sdk),
       // Disable Copilot's generic client tool search: activating tools mid-session mutates the
       // tool list and busts Anthropic prompt caching on every search. Load all tools up front.
       search: { enabled: false },
@@ -728,7 +729,8 @@ export class CopilotProvider extends ModelProvider {
   constructor({ baseDirectory, userHome, workingDirectory, keepWarmMs = 0, maxWarm = 6, keepOne = false, connect, github, platform = process.platform, sdk, quietCheckMs = QUIET_CHECK_MS, steerAdmissionMs = STEER_ADMISSION_MS, abortWaitMs = ABORT_WAIT_MS } = {}) {
     super();
     Object.assign(this, { baseDirectory, userHome, workingDirectory, keepWarmMs, maxWarm, keepOne, connect, github, platform, quietCheckMs, steerAdmissionMs, abortWaitMs });
-    this.sdk = sdk ?? { CopilotClient, RuntimeConnection, CopilotRequestHandler, CopilotWebSocketHandler, CopilotWebSocketCloseStatus };
+    this.sdk = sdk ?? bundledSdk;
+    if (baseDirectory && !sdk && !connect) this.sdkStore = new CopilotSdkStore(baseDirectory);
     this.pool = new Map();
     // Disconnects in progress. A session opened while one runs is slow, so opens wait for them.
     this.teardowns = new Set();
@@ -738,16 +740,60 @@ export class CopilotProvider extends ModelProvider {
     this.signedOutFile = baseDirectory && join(baseDirectory, "botkins-signed-out");
   }
   isBusy() {
-    return [...this.pool.values()].some((entry) => entry.busy);
+    return !!this.signInFlow || [...this.pool.values()].some((entry) => entry.busy);
+  }
+  async selectSdk() {
+    if (!this.sdkStore) return;
+    this.selection ??= this.sdkStore.current().then((copy) => {
+      if (copy) { this.sdk = copy.sdk; this.sdkVersion = copy.version; }
+    });
+    await this.selection;
+  }
+  async updateSdk(version, waitIfBusy) {
+    await this.selectSdk();
+    const copy = await this.sdkStore.install(version);
+    // Keep the old client alive until the new runtime answers. A turn can start during download.
+    await waitIfBusy?.();
+    const previous = this.connection;
+    const candidate = await this.startClient({}, copy.sdk);
+    try {
+      await candidate.ping("botkins");
+      if (previous) {
+        const oldAuth = await previous.then(client => client.getAuthStatus?.()).catch(() => null);
+        if (oldAuth?.isAuthenticated) {
+          const auth = await candidate.getAuthStatus();
+          if (!auth.isAuthenticated || oldAuth.login !== auth.login) throw new Error("The updated SDK could not resume the signed-in account.");
+        }
+      }
+      await waitIfBusy?.();
+      if (this.isBusy() || this.connection !== previous) throw new Error("Copilot changed during the update. Try again when idle.");
+      this.switching = this.sdkStore.activate(version);
+      await this.switching;
+    } catch (error) {
+      await candidate.stop().catch(() => {});
+      throw error;
+    } finally { this.switching = null; }
+    const relay = this.relayed;
+    this.relayed = null;
+    for (const entry of this.pool.values()) clearTimeout(entry.timer);
+    this.pool.clear();
+    this.sdk = copy.sdk;
+    this.sdkVersion = copy.version;
+    this.connection = Promise.resolve(candidate);
+    this.stopping = false;
+    await Promise.allSettled([relay?.stop(), previous?.then(client => client.stop())]);
   }
   cliInfo() {
     return {
       command: "copilot",
       bundled: true,
-      install: { channel: { kind: "npm", package: "@microsoft/copilot-sdk" } },
+      install: { channel: { kind: "npm", package: "@microsoft/copilot-sdk" },
+        ...(this.sdkStore && { update: (version, waitIfBusy) => this.updateSdk(version, waitIfBusy) }) },
       binary: async () => ({ file: null, bundled: true }),
       // Compare the shipped SDK with its own releases, even before the first connection.
       version: async () => {
+        await this.selectSdk();
+        if (this.sdkVersion) return this.sdkVersion;
         const manifest = new URL("../package.json", import.meta.resolve("@microsoft/copilot-sdk"));
         return JSON.parse(readFileSync(manifest, "utf8")).version;
       },
@@ -764,6 +810,7 @@ export class CopilotProvider extends ModelProvider {
 
   /** The connected SDK client. The runtime starts on first use. */
   client() {
+    if (this.switching) return this.switching.catch(() => {}).then(() => this.client());
     if (this.shutdown) return this.shutdown.then(() => this.client());
     if (this.connect) return this.connect();
     this.stopping = false;
@@ -784,8 +831,22 @@ export class CopilotProvider extends ModelProvider {
     if (asked === "inprocess") return true;
     return this.platform !== "darwin";
   }
-  async start({ loadSavedAccount = false } = {}) {
-    const { CopilotClient: Client, RuntimeConnection: Runtime } = this.sdk;
+  async start(options = {}) {
+    await this.selectSdk();
+    const selected = this.sdk;
+    try { return await this.startClient(options, selected); }
+    catch (error) {
+      if (!this.sdkVersion || this.sdk !== selected) throw error;
+      this.sdk = bundledSdk;
+      this.sdkVersion = null;
+      await this.sdkStore.reset().catch(() => {});
+      await this.relayed?.stop();
+      this.relayed = null;
+      return this.startClient(options, bundledSdk);
+    }
+  }
+  async startClient({ loadSavedAccount = false }, sdk) {
+    const { CopilotClient: Client, RuntimeConnection: Runtime } = sdk;
     const base = this.baseDirectory ? { baseDirectory: this.baseDirectory } : {};
     const spawned = () => Runtime.forSpawnedStdio({ ...base, ...(this.workingDirectory && { workingDirectory: this.workingDirectory }) });
     // "coding-agent" mode uses the person's saved GitHub sign-in (on a Mac, the keychain's
@@ -796,14 +857,17 @@ export class CopilotProvider extends ModelProvider {
     const github = this.githubOptions({ loadSavedAccount });
     const make = (runtime) =>
       new Client({ mode: "coding-agent", runtime, ...(logLevel && { observability: { logLevel } }), ...(github && { github }) });
-    const inProcess = this.inProcess();
+    const inProcess = (sdk === bundledSdk || !this.sdkStore) && this.inProcess();
     let client = make(inProcess ? Runtime.forInProcess(base) : spawned());
     try {
       await client.start();
     } catch (error) {
       // On a Mac nothing falls back to the in-process runtime: a sign-in that works by breaking
       // the person's other Copilot programs is worse than an error they can read.
-      if (!inProcess || this.platform === "darwin") throw error;
+      if (!inProcess || this.platform === "darwin") {
+        await client.stop?.().catch(() => {});
+        throw error;
+      }
       // The in-process runtime is a native library. If it can't load here, a child process still works.
       console.error("Copilot in-process runtime didn't start; using a child process:", error.message);
       client = make(spawned());
@@ -1175,7 +1239,7 @@ export class CopilotProvider extends ModelProvider {
             if (!result?.success) throw new Error("the approval level was not applied");
             warm.mode = mode;
           }
-          await timed("reuse session", () => warm.sdk.setTools(sdkTools(spec.tools)));
+          await timed("reuse session", () => warm.sdk.setTools(sdkTools(spec.tools, this.sdk)));
           warm.turn.handlers = spec.handlers;
           warm.spec = spec;
           return new CopilotSession(this, warm);
@@ -1186,7 +1250,7 @@ export class CopilotProvider extends ModelProvider {
       } else await this.discard(warm);
     }
     const turn = { handlers: spec.handlers };
-    const options = sessionOptions(spec, turn);
+    const options = sessionOptions(spec, turn, this.sdk);
     // A plan's model needs no GitHub sign-in: without one, the runtime's own models are left out
     // of the session rather than asked for.
     if (spec.inference && !(await this.auth().catch(() => ({ connected: false }))).connected) options.github = { capi: { enabled: false } };

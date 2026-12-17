@@ -143,6 +143,26 @@ test("Mobile provider status presentation for CLI updates and wait-for-idle stat
   assert.deepEqual(providerBadge(updating), { label: "Updating…", tone: "info" });
 });
 
+test("Copilot advertises a bundled SDK update only when the host can install it", () => {
+  const copilot: ProviderStatus = {
+    id: "copilot",
+    name: "GitHub Copilot",
+    description: "GitHub Copilot",
+    enabled: true,
+    default: true,
+    installed: true,
+    connected: true,
+    signIn: "browser",
+    signOut: true,
+    cliUpdate: { binarySource: "bundled", canUpdate: true, updateAvailable: true, installedVersion: "2.0.1", latestVersion: "2.1.0" },
+  };
+  assert.equal(providerLine(copilot), "SDK update available: 2.0.1 -> 2.1.0");
+  assert.equal(providerBadge(copilot).label, "Update");
+  const older = { ...copilot, cliUpdate: { ...copilot.cliUpdate!, canUpdate: false } };
+  assert.equal(cliUpdateLine(older), null);
+  assert.equal(providerBadge(older).label, "Connected");
+});
+
 test("Older host omits models-refresh-v1 and provider-cli-update-v1 capabilities cleanly", async (t) => {
   const prevRefresh = process.env.BOTKINS_DEV_MODELS_REFRESH;
   const prevCli = process.env.BOTKINS_DEV_PROVIDER_CLI_UPDATE;

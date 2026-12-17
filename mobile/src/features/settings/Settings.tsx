@@ -10,6 +10,7 @@ import { ScrollView, TextInput, useWindowDimensions, View } from "react-native";
 import type { Preferences } from "@/link/types";
 import { locationSettingSummary } from "@/device/geofencesLogic";
 import { defaultProviderOf, describeChoice } from "@/features/models/shared";
+import { hasProviderUpdate } from "@/features/models/providerSummary";
 import { dictationSummary } from "@/features/voice/settings/summary";
 import { useChatPrefs } from "@/state/chatPrefs";
 import { useGeofencePrefs } from "@/state/geofencePrefs";
@@ -122,7 +123,7 @@ export default function Settings() {
   const providers = useProviders(access.agents);
   const models = useApp(s => s.modelsHostId === meta?.serverId ? s.models : undefined);
   const devices = useFleetSummary();
-  const updates = access.owner && providers?.filter(p => p.enabled && p.cliUpdate?.updateAvailable).length;
+  const updates = access.owner && providers?.filter(p => p.enabled && hasProviderUpdate(p.cliUpdate)).length;
   const requests = access.owner && team && "requests" in team ? team.requests.length : 0;
   const bots = useBots().filter(bot => !bot.hostId || bot.hostId === meta?.serverId);
   const summary: Summaries = {

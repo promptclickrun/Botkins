@@ -6,7 +6,7 @@ import { ProviderKeyed } from "./ProviderKeyed";
 import ProviderIcon from "./ProviderIcon";
 import ProviderLimits, { ago, useNow } from "./ProviderLimits";
 import { DetailBack, DetailRow, useDetail } from "./IntelligenceDetail";
-import { availableModels, cliStatus, modelCountLabel } from "./shared/providerSummary";
+import { availableModels, cliStatus, modelCountLabel, providerCopyLabel } from "./shared/providerSummary";
 import { LoadingGrid } from "./LoadingGrid";
 import { useAsk } from "./Pages";
 import { Group, ValueRow } from "./SettingsRows";
@@ -240,7 +240,7 @@ export default function ProviderSettings({
                     p.error ? "Unavailable" : pill(p).text,
                     p.connected && p.plan,
                     counts(p),
-                    canUpdateCli && (p.cliUpdate?.updateAvailable || p.cliUpdate?.error) && cliStatus(p.cliUpdate),
+                    canUpdateCli && (p.cliUpdate?.updateAvailable || p.cliUpdate?.error) && cliStatus(p.cliUpdate, p.id),
                   ]
                     .filter(Boolean)
                     .join(" · ")}
@@ -299,7 +299,7 @@ export default function ProviderSettings({
           )}
           {(!canRefreshModels || !canUpdateCli) && (
             <small className="set-foot">
-              Update Botkins on your computer to {[!canRefreshModels && "refresh models", !canUpdateCli && "check for CLI updates"].filter(Boolean).join(" and ")}.
+              Update Botkins on your computer to {[!canRefreshModels && "refresh models", !canUpdateCli && "check for provider updates"].filter(Boolean).join(" and ")}.
             </small>
           )}
         </div>
@@ -350,7 +350,8 @@ export default function ProviderSettings({
     const cliBusy = cli?.state === "waiting-for-idle" || cli?.state === "updating" || cli?.state === "restarting";
     const problem = problems[p.id] || (signin.problem?.provider === p.id ? "Couldn't sign in. Check your account and try again." : "");
     const versionText = cli?.installedVersion ?? p.version;
-    const copyLabel = cli?.binarySource === "bundled" ? "bundled" : cli?.binaryPath ? cli.binaryPath : "";
+    const versionLabel = p.id === "copilot" ? "GitHub Copilot SDK" : toolName(p).replace(/^the /, "").replace(/^./, (c) => c.toUpperCase());
+    const copyLabel = providerCopyLabel(p.id, cli);
     const managed =
       p.id === "copilot" && p.connected && !p.signOut && copilotAuth?.type && copilotAuth.type !== "user"
         ? "Signed in through " + (VIA[copilotAuth.type] ?? copilotAuth.type) + ". Sign out there."
@@ -372,10 +373,7 @@ export default function ProviderSettings({
               {p.keyed?.needs && <small className="provider-needs">{p.keyed.needs}</small>}
               {versionText && (
                 <small className="provider-version">
-                  {toolName(p)
-                    .replace(/^the /, "")
-                    .replace(/^./, (c) => c.toUpperCase())}{" "}
-                  {versionText}
+                  {versionLabel} {versionText}
                   {copyLabel && (
                     <span className="provider-cli-path" title={cli?.realPath || copyLabel}>
                       {" · "}
@@ -407,7 +405,7 @@ export default function ProviderSettings({
             <div className="set-row provider-cli-update" data-cli-update={p.id}>
               <div className="set-label">
                 <span className="set-name">
-                  {cliBusy && <LoaderCircle size={13} className="spin" aria-hidden="true" />} {cliStatus(cli)}
+                  {cliBusy && <LoaderCircle size={13} className="spin" aria-hidden="true" />} {cliStatus(cli, p.id)}
                   {cli.updateAvailable && cli.latestVersion && !cliBusy && ` · ${cli.latestVersion}`}
                 </span>
                 {!!cli.checkedAt && <small>Checked {ago(cli.checkedAt, now)}</small>}

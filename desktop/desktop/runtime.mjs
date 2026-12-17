@@ -433,6 +433,8 @@ export async function createRuntime({ host, dataDir, trial = false, stallStacks,
     maxWarm: 8,
     keepOne: true,
   });
+  // The gateway may request a synchronous relay before the first provider status check.
+  await copilot.selectSdk();
   // ChatGPT (through Codex), Claude (through Claude Code), OpenCode and the ACP agents run the tool
   // the person installed, with the sign-in that tool keeps. Each stores which conversation is whose in its
   // own folder. The first provider is the default for model choices saved without one.
