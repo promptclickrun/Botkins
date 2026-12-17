@@ -1723,6 +1723,7 @@ export function diffRemoteNotifications(prev, next, { hostId, hostName }) {
   // so connecting to a host doesn't flood desktop notifications with old history.
   if (!prev) return events;
 
+  const remoteNotifications = next.settings?.notifications;
   const prevReqIds = new Set((prev.live?.requests ?? []).map((r) => r.id));
   for (const req of next.live?.requests ?? []) {
     if (!req?.id || prevReqIds.has(req.id)) continue;
@@ -1732,6 +1733,7 @@ export function diffRemoteNotifications(prev, next, { hostId, hostName }) {
       type: "request",
       hostId,
       hostName,
+      remoteNotifications,
       bot: bot ? { ...bot, id: s(bot.id) } : { id: s(req.botId), name: hostName || "Botkins" },
       chat: chat ? { ...chat, id: s(chat.id), botId: s(chat.botId) } : undefined,
       request: {
@@ -1765,6 +1767,9 @@ export function diffRemoteNotifications(prev, next, { hostId, hostName }) {
       type: "turn",
       hostId,
       hostName,
+      remoteNotifications,
+      // Host preference lists use the original ID, not the desktop's scoped route.
+      remoteBotId: run.botId ?? chat?.botId,
       bot: bot ? { ...bot, id: s(bot.id) } : { id: s(run.botId), name: hostName || "Botkins" },
       chat: syntheticChat,
       run: {
