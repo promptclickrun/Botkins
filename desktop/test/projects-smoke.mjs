@@ -188,6 +188,10 @@ try {
   await expect(menu.getByRole("button", { name: /Artifacts/ })).toContainText("1");
   assert.deepEqual((await snap()).projects.find((p) => p.id === project.id).artifacts, ["seeded-plan"]);
   await shot("project-artifacts");
+  await button("Open cutover-plan.md", artifacts).click();
+  const document = page.getByRole("dialog", { name: "cutover-plan.md" });
+  await expect(document.locator("h1")).toHaveText("Cutover plan");
+  await button("Close file", document).click();
   await button("Remove cutover-plan.md from project", artifacts).click();
   const confirmRemove = page.getByRole("dialog", { name: "Remove from Mail migration?" });
   await button("Remove", confirmRemove).click();

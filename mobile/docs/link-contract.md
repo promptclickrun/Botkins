@@ -566,6 +566,12 @@ File metadata in `artifacts.list`, `artifacts.resolve`, `artifacts.read` and `pr
 
 Refresh visible paths when `revs.artifacts` changes. Reuse a download or thumbnail only for the matching file version. Discard a transfer if the version changes between chunks. Older hosts omit `version`, so clients fall back to the entry's ID, time and size.
 
+### Editing a Markdown file (`markdown-files-v1`)
+
+The owner's phone or computer reads the complete file with `artifacts.read`, keeping its computer, ID and version together. `artifacts.saveMarkdown(id, { version, markdown })` replaces that existing Markdown file only if the version still matches. It returns `{ version }` for the next edit and advances `revs.artifacts`. Never route on text in `markdown`. The file and its replacement must each fit in 2 MiB of UTF-8. A partial preview cannot be saved. A conflicting save leaves the editor open with the person's changes.
+
+Members, gadgets and older hosts cannot save changes to the original. `markdownReadOnly: true` on the first chunk also marks managed files, such as approved plans, and files the host cannot safely replace. Download works on the viewing device and does not write to the host. The Plan reader continues to save drafts through its own revisioned actions. Opening or saving a regular Markdown file never starts a chat turn.
+
 ## A project's artifacts (`project-artifacts-v1`)
 
 A project keeps a list of artifacts: `Project.artifacts?: string[]`, artifact ids, newest attached first, at most 200, left out while empty. The computer's app names the capability. Attaching changes nothing about the artifact and gives a bot nothing new.

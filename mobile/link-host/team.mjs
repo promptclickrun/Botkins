@@ -461,6 +461,7 @@ const POLICY = {
   addProjectFolder: "owner",
   addSkillFolderAt: "owner",
   "artifacts.list": "owner",
+  "artifacts.saveMarkdown": "owner",
   // A chat's workspace files ("workspace-files-v1"): the owner's alone. It reaches any folder the computer lets the app read, as artifacts.read does for the owner.
   "files.places": "owner",
   "files.list": "owner",
@@ -1652,6 +1653,7 @@ const BROWSER_ALLOWED_METHODS = new Set([
  * ("credentials-v1", "node-remote-v1", "owner-host-v1"). Checked in `authorize`, which the link runs on every call.
  */
 export const OWNER_DEVICE_ONLY = new Set([
+  "artifacts.saveMarkdown",
   "market.recipeDraftPreview", "market.recipeDraftInstall", "market.recipeDraftExport",
   "chat.confirmRecipeWorkflow",
   "chat.saveWidget",

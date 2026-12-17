@@ -223,6 +223,9 @@ test("a member's artifact reads carry who asks, and the owner's carry no one", a
   await call("artifacts.read", ["id", { offset: 0 }], { principal: avery });
   await call("artifacts.thumbnail", ["id", { size: 64 }], { principal: avery });
   await call("artifacts.read", ["id", {}], { principal: { kind: "owner" } });
+  for (const context of [{ principal: avery }, { principal: { kind: "owner" }, gadget: true }]) {
+    await assert.rejects(call("artifacts.saveMarkdown", ["id", { markdown: "edit", version: "1" }], context), /Only the owner/);
+  }
   assert.deepEqual(seen, [
     ["artifacts.resolve", { chatId: "c", paths: ["/a.png"] }, "m_avery"],
     ["artifacts.read", "id", { offset: 0 }, "m_avery"],

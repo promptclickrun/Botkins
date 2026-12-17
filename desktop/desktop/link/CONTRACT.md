@@ -463,6 +463,10 @@ A chat's transcript as one file, in Markdown, plain text or CSV. The computer th
 - The link cuts the call to a chat id, one of the three formats, a fork name and a time zone. The computer's sentences: "This chat no longer exists.", "That chat belongs to the owner or another member.", "Choose a format: md, txt or csv.", "This Main chat has no fork …", "That time zone is unknown." A file over 4 MB is refused in words (`files-v1`).
 - On the computer itself, the window's Export menu asks for the same file and saves it with the save dialog (`saveChatExport`), and `botkins chats export` prints or writes it.
 
+## Markdown files (`markdown-files-v1`)
+
+`artifacts.saveMarkdown(id, { version, markdown })` saves a complete Markdown file and returns `{ version }` to the owner's phone or computer. Read the [file editing contract](../../../mobile/docs/link-contract.md#editing-a-markdown-file-markdown-files-v1) for version, size and ownership rules. This call cannot accept a plan or start a chat turn.
+
 ## A project's artifacts (`project-artifacts-v1`)
 
 A project keeps a list of artifacts: `Project.artifacts?: string[]`, artifact ids, newest attached first, at most 200, left out while empty. The computer's app names the capability. Attaching changes nothing about the artifact and gives a bot nothing new.

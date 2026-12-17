@@ -82,6 +82,9 @@ export function deviceCall({ workspace, handlers, folders }) {
     // A gadget's send is a person's words too, but spoken and transcribed: it never runs a script command.
     const checked = context.gadget || name === 'respond' ? await deviceArgs(folders, name, args) : asPerson(name, await deviceArgs(folders, name, args));
     const principal = context.principal;
+    if (name === "artifacts.saveMarkdown" && (principal?.kind !== "owner" || context.gadget || context.browser)) {
+      throw new Error("Only the owner can save Markdown from a phone or computer.");
+    }
     if (name === "chat.saveWidget" && (principal?.kind !== "owner" || context.gadget || context.browser)) {
       throw new Error("Only the owner can save a widget from a phone or computer.");
     }

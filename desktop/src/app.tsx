@@ -44,6 +44,7 @@ import { PlaceIcon } from "./PlaceIcon";
 import DraftComposer from "./DraftComposer";
 import { DraftStore } from "./draftStore";
 import PdfStudioHost from "./PdfStudio";
+import { MarkdownFileHost } from "./PlanReview";
 import { useStableFunctions } from "./stable";
 import Today from "./Today";
 import BoardPanel from "./Board";
@@ -2274,6 +2275,7 @@ function App() {
       </dialog>
     </div>
     <PdfStudioHost using={host} />
+    <MarkdownFileHost key={JSON.stringify([host, state.remote?.selection])} state={state} />
     {/* Settings: a page over the whole window, its own list of sections where the side menu was.
         Back (or Esc) returns to the page underneath, which kept its place. */}
     {modal === "settings" && (

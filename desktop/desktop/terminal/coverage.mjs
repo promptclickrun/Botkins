@@ -362,6 +362,7 @@ export const WORKSPACE = {
   ...each("wikiExportPlan wikiExportPages exportWikiFile", cmd("wiki export")),
   "artifacts.list": cmd("artifacts list"),
   "artifacts.read": cmd("artifacts read"),
+  "artifacts.saveMarkdown": no("window's own"),
   "artifacts.resolve": cmd("artifacts resolve"),
   // A chat's workspace files, read-only (desktop/workspace-files.mjs).
   "files.places": cmd("files places"),

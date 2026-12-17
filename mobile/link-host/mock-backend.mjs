@@ -1665,7 +1665,7 @@ export class MockBackend {
     // "files-v1": a file out and in as text, without a dialog. "folders-v1": the folder browser.
     // "artifacts-v1": what the bots made or were given, from an index the app keeps (here: made up).
     this.capabilities = ["main-chat-v1", SYNC_SETTINGS_CAP, WORK_IN_CHAT_CAP, CHAT_DISPLAY_SWITCHES_CAP, "message-reactions-v1", "client-message-id-v1", "voice-turns-v1", "voice-history-v1", "quiet-replies-v1", "routine-delivery-v1", "routine-owner-v1", ...(process.env.BOTKINS_DEV_NO_OUTPUT === "off" ? [] : ["routine-no-output-v1"]), "routine-scripts-v1", "routine-models-v1", "subagent-models-v1", "model-failover-v1", "routine-silent-v1", "routine-notify-targets-v1", "routine-self-destruct-v1", "routine-light-context-v1", "proactive-agent-v2", "proactive-learning-v1", "proactive-team-v1", "background-sync-v1", "proactive-traces-v1", "self-improvement-v1", "upkeep-v1", "continuity-v1", ...(process.env.BOTKINS_DEV_MEMORY_IMPORT === "off" ? [] : ["memory-import-v1"]), ...(process.env.BOTKINS_DEV_TIMEZONES === "off" ? [] : ["timezones-v1"]), "people-graph-v1", "bot-profile-files-v1", "bot-voice-context-v1", "feed-brief-v1", "goal-workspaces-v1", "models-v2", ...(process.env.BOTKINS_DEV_MODELS_REFRESH === "off" ? [] : ["models-refresh-v1"]), ...(process.env.BOTKINS_DEV_PROVIDER_CLI_UPDATE === "off" ? [] : ["provider-cli-update-v1"]), "fast-mode-v1", "side-pane-v1", "files-v1", "folders-v1", "project-artifacts-v1", "artifacts-v1", "secure-input-v1", "chat-title-regeneration-v1", ...(process.env.BOTKINS_DEV_EXPORT === "off" ? [] : ["chat-export-v1"]), ...(process.env.BOTKINS_DEV_USAGE === "off" ? [] : ["provider-usage-v1", "chatgpt-banked-resets-v1"])];
-    this.capabilities.push("chat-goal-v1");
+    this.capabilities.push("chat-goal-v1", "markdown-files-v1");
     if (process.env.BOTKINS_DEV_GEOFENCES !== "off") {
       this.geofenceEvents = [];
       this.onGeofence = (payload, meta) => {
@@ -7182,6 +7182,21 @@ export class MockBackend {
       const offset = Math.min(options?.offset ?? 0, data.length);
       const end = Math.min(data.length, offset + Math.min(options?.length ?? ARTIFACT_CHUNK, ARTIFACT_CHUNK));
       return { artifact: entry.item, data: data.subarray(offset, end).toString("base64"), encoding: "base64", offset, nextOffset: end < data.length ? end : null };
+    },
+    "artifacts.saveMarkdown"(id, { version, markdown }) {
+      const file = this.artifacts.find(each => each.item.id === id || each.item.path === id) ?? this.demoWorkspaceFile(id);
+      if (!file || file.item.mime !== "text/markdown") throw new Error("Choose a Markdown file.");
+      if (version !== file.item.version) throw new Error("The file changed. Open it again.");
+      const data = Buffer.from(markdown);
+      const next = createHash("sha256").update(data).digest("hex");
+      if (!this.artifacts.includes(file)) this.artifacts.push(file);
+      for (const entry of this.artifacts) if (entry.item.path === file.item.path) {
+        entry.data = data;
+        entry.item = { ...entry.item, size: data.length, version: next };
+      }
+      this.state.artifacts.revision++;
+      this.changed();
+      return { version: next };
     },
     // The demo hands a picture back whole (they are small); it makes no poster for anything else.
     "artifacts.thumbnail"(id) {

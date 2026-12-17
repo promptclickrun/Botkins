@@ -3,14 +3,18 @@ import { CalendarCheck, CalendarClock, CheckCircle2, ChevronRight, Download, Pen
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { errorText } from "./SettingsRows";
-import { planAction, type AcceptedPlan, type PlanDocument, type PlanReview as Review } from "./shared/chatPlan";
+import { planAction, type AcceptedPlan, type PlanReview as Review } from "./shared/chatPlan";
+import { onOpenMarkdown, type MarkdownFile } from "./markdownSession";
+import { needsMarkdownSource, readMarkdownFile } from "./shared/markdownFile";
+import { parseScopedBotId } from "./botRowOrder";
+import type { DocumentGuard as Guard, State } from "./types";
 import type { WikiEditorHandle } from "./wikiEditorCore";
 import { pdfFileSlug } from "./shared/messageExport";
 import "./planReview.css";
 
 const Editor = lazy(() => import("./WikiEditor"));
+const UpdateHost = lazy(() => import("./UpdateHost").then(module => ({ default: module.UpdateHost })));
 type Target = Pick<AcceptedPlan, "surfaceId" | "revision"> & { section?: number };
-type Guard = { hostId: string; unified: boolean; selection: number };
 const Reader = createContext<{ open: (target: Target) => void; guard: Guard } | null>(null);
 const edits = new Map<string, string>();
 const status = { active: "Working from this plan", paused: "Work paused", done: "Work completed", revising: "Revising plan", superseded: "Earlier draft", draft: "Draft" };
@@ -97,36 +101,117 @@ export function PlanReview({ plan, surfaceId, chatId, readOnly }: { plan: Review
   </section>;
 }
 
+type Document = {
+  markdown: string;
+  draftKey: string;
+  subtitle: string;
+  accepted?: boolean;
+  sections?: string[];
+  save?: (text: string) => Promise<Document>;
+};
+
 function PlanReader({ target, chatId, guard, close }: { target: Target & { scope: string }; chatId: string; guard: Guard; close: () => void }) {
+  const read = useCallback(async function load(): Promise<Document> {
+    async function request(surfaceId: string, revision: number, text?: string): Promise<Document> {
+      const result = await window.botkins["chat.a2uiAction"](chatId, planAction(surfaceId, revision, text === undefined ? "read" : "save", text), guard);
+      const doc = result.planDocument;
+      if (!doc) throw new Error(text === undefined ? "This computer did not return the plan." : "The computer did not confirm the save.");
+      const id = result.surface.surfaceId;
+      return {
+        markdown: doc.markdown, accepted: doc.accepted, sections: result.surface.hostPlan?.sections ?? [],
+        draftKey: JSON.stringify([target.scope, id, doc.revision]), subtitle: `${doc.accepted ? "Accepted" : "Draft"} ${doc.revision}`,
+        save: doc.editable === false ? undefined : next => request(id, doc.revision, next),
+      };
+    }
+    return request(target.surfaceId, target.revision);
+  }, [chatId, target, guard]);
+  return <MarkdownReader read={read} section={target.section} close={close} />;
+}
+
+export function MarkdownFileHost({ state }: { state: State }) {
+  const [file, setFile] = useState<MarkdownFile>();
+  useLayoutEffect(() => onOpenMarkdown(next => setFile(current => current ?? next)), []);
+  if (!file) return null;
+  const { remote } = state;
+  const id = file.local ? file.item.path : file.item.id;
+  const hostId = remote?.using?.id ?? (remote?.unified ? parseScopedBotId(id)?.hostId : undefined) ?? "local";
+  const host = remote?.using ?? remote?.unifiedHosts?.find(row => row.id === hostId && !row.local);
+  const owner = !(state.team && "me" in state.team) && !host?.member;
+  const update = owner && host && !host.capabilities?.includes("markdown-files-v1") ? host : undefined;
+  return <FileReader file={file} id={id} hostId={hostId} selection={remote?.selection ?? 0} unified={!!remote?.unified}
+    writable={owner && !update} update={update?.name} close={() => setFile(undefined)} />;
+}
+
+function FileReader({ file, id, hostId, selection, unified, writable, update, close }: Guard & {
+  file: MarkdownFile; id: string; writable: boolean; update?: string; close: () => void;
+}) {
+  const read = useCallback(async (active: () => boolean) => {
+    const guard = { hostId, selection, unified };
+    const { markdown, version } = await readMarkdownFile(async (offset, length) => {
+      if (!active()) throw new Error("The file closed.");
+      return window.botkins["artifacts.read"](id, { offset, length }, guard);
+    }, data => Uint8Array.from(atob(data), c => c.charCodeAt(0)));
+    function document(text: string, at?: string): Document {
+      return {
+        markdown: text, draftKey: JSON.stringify(["file", hostId, id, at]), subtitle: writable && at ? "" : "Read only",
+        save: writable && at ? async next => {
+          const result = await window.botkins["artifacts.saveMarkdown"](id, { version: at, markdown: next }, guard);
+          if (!result?.version) throw new Error("The computer did not confirm the save.");
+          return document(next, result.version);
+        } : undefined,
+      };
+    }
+    return document(markdown, version);
+  }, [hostId, selection, unified, id, writable]);
+  const downloadOriginal = () => window.botkins.artifactCopy(id, "save", undefined, { hostId, selection, unified });
+  return <MarkdownReader file={file} read={read} close={close} writable={writable} downloadOriginal={downloadOriginal}
+    notice={update && <Suspense fallback={null}><UpdateHost name={update} hostId={hostId} what="save Markdown edits" /></Suspense>} />;
+}
+
+function MarkdownReader({ read, section, file, notice, writable = true, downloadOriginal, close }: {
+  read: (active: () => boolean) => Promise<Document>; section?: number; file?: MarkdownFile; notice?: ReactNode; writable?: boolean; close: () => void;
+  downloadOriginal?: () => Promise<unknown>;
+}) {
+  const noun = file ? "file" : "plan";
   const modal = useRef<HTMLDialogElement>(null);
   const discard = useRef<HTMLDialogElement>(null);
   const content = useRef<HTMLDivElement>(null);
-  const editor = useRef<WikiEditorHandle | null>(null);
+  const editor = useRef<Pick<WikiEditorHandle, "markdown"> | null>(null);
   const initial = useRef("");
   const active = useRef(false);
   const pending = useRef(false);
-  const [doc, setDoc] = useState<PlanDocument & { surfaceId: string }>();
+  const [doc, setDoc] = useState<Document>();
   const [sections, setSections] = useState<string[]>([]);
   const [editing, edit] = useState(false);
   const [ready, setReady] = useState(false);
   const [saving, savePending] = useState(false);
   const [error, fail] = useState("");
+  // A reconnect can change capabilities while a file is open. Never reload over an edit.
+  const [open] = useState(() => read);
   useLayoutEffect(() => {
     const dialog = modal.current!;
     active.current = true;
     let current = true;
     dialog.showModal();
-    void window.botkins["chat.a2uiAction"](chatId, planAction(target.surfaceId, target.revision, "read"), guard).then(result => {
+    void open(() => current).then(result => {
       if (!current) return;
-      if (!result.planDocument) throw new Error("This computer did not return the plan.");
-      setDoc({ ...result.planDocument, surfaceId: target.surfaceId });
-      edit(result.planDocument.editable !== false && edits.has(JSON.stringify([target.scope, target.surfaceId, target.revision])));
-      setSections(result.surface.hostPlan?.sections ?? []);
+      setDoc(result);
+      edit(!!result.save && edits.has(result.draftKey));
     }).catch(e => { if (current) fail(errorText(e)); });
     return () => { current = active.current = false; dialog.close(); };
-  }, [chatId, target, guard]);
-  const draftKey = JSON.stringify([target.scope, doc?.surfaceId, doc?.revision]);
+  }, [open]);
+  const draftKey = doc?.draftKey ?? "";
   const recovered = edits.get(draftKey);
+  const source = useMemo(() => file && doc && needsMarkdownSource(file.item.name, doc.markdown), [file, doc]);
+  const sourceReady = useCallback((node: HTMLTextAreaElement | null) => {
+    if (!node) return;
+    const crlf = doc?.markdown.includes("\r\n");
+    const markdown = () => crlf ? node.value.replace(/\n/g, "\r\n") : node.value;
+    editor.current = { markdown };
+    initial.current = markdown();
+    setReady(true);
+    node.focus();
+  }, [doc]);
   useLayoutEffect(() => () => {
     // The chat can unmount while Milkdown is still debouncing its change notification.
     if (!editing || !editor.current) return;
@@ -135,8 +220,10 @@ function PlanReader({ target, chatId, guard, close }: { target: Target & { scope
   }, [editing, draftKey]);
   const jump = (i: number) => content.current?.querySelectorAll("h2")[i]?.scrollIntoView({ block: "start" });
   useLayoutEffect(() => {
-    if (doc && !editing && target.section != null) jump(target.section);
-  }, [doc, editing, target.section]);
+    if (!doc || editing) return;
+    setSections(doc.sections ?? Array.from(content.current!.querySelectorAll("h2"), node => node.textContent ?? ""));
+    if (section != null) jump(section);
+  }, [doc, editing, section]);
   const changed = () => editing && editor.current && (recovered != null || editor.current.markdown() !== initial.current);
   function leave() {
     if (pending.current) return;
@@ -144,21 +231,19 @@ function PlanReader({ target, chatId, guard, close }: { target: Target & { scope
     else close();
   }
   async function save() {
-    if (pending.current || !doc || doc.editable === false || !editor.current) return;
+    if (pending.current || !writable || !doc?.save || !editor.current) return;
     if (!changed()) { edit(false); return; }
     const text = editor.current.markdown();
-    if (!text.trim()) { fail("The plan needs some text."); return; }
+    if (!file && !text.trim()) { fail("The plan needs some text."); return; }
     pending.current = true;
     savePending(true);
     fail("");
     try {
-      const result = await window.botkins["chat.a2uiAction"](chatId, planAction(doc.surfaceId, doc.revision, "save", text), guard);
-      if (!result.planDocument) throw new Error("The computer did not confirm the save.");
+      const result = await doc.save(text);
       edits.delete(draftKey);
       if (!active.current) return;
       editor.current = null;
-      setDoc({ ...result.planDocument, surfaceId: result.surface.surfaceId });
-      setSections(result.surface.hostPlan?.sections ?? []);
+      setDoc(result);
       edit(false);
     } catch (e) {
       if (active.current) fail(errorText(e));
@@ -168,34 +253,40 @@ function PlanReader({ target, chatId, guard, close }: { target: Target & { scope
     }
   }
   function download() {
-    if (!doc) return;
-    const text = editing && editor.current && changed() ? editor.current.markdown() : doc.markdown;
+    if (!doc) {
+      if (error) void downloadOriginal?.().catch(e => { if (active.current) fail(errorText(e)); });
+      return;
+    }
+    const text = editing && editor.current && changed() ? editor.current.markdown() : recovered ?? doc.markdown;
     const link = document.createElement("a");
     link.href = URL.createObjectURL(new Blob([text], { type: "text/markdown;charset=utf-8" }));
-    link.download = pdfFileSlug(/^# (.+)$/m.exec(text)?.[1] || "plan", "plan") + ".md";
+    link.download = file?.item.name || pdfFileSlug(/^# (.+)$/m.exec(text)?.[1] || "plan", "plan") + ".md";
     link.click();
     setTimeout(() => URL.revokeObjectURL(link.href), 1000);
   }
-  return <dialog className="plan-reader" ref={modal} aria-label="Plan reader" onCancel={e => { e.preventDefault(); leave(); }} onKeyDown={e => e.stopPropagation()}>
+  return <dialog className="plan-reader" ref={modal} aria-label={file ? file.item.name : "Plan reader"} onCancel={e => { e.preventDefault(); leave(); }} onKeyDown={e => e.stopPropagation()}>
     <header>
-      <button aria-label="Close plan" onClick={leave} disabled={saving}><X size={20} /></button>
-      <strong>Plan</strong><span>{doc && (editing ? "Editing" : `${doc.accepted ? "Accepted" : "Draft"} ${doc.revision}`)}</span>
-      <button aria-label="Download Markdown" title="Download Markdown" onClick={download} disabled={!doc}><Download size={19} /></button>
-      {editing ? <button className="plan-primary" onClick={() => void save()} disabled={!ready || saving}>{doc?.accepted ? "Save draft" : "Save"}</button>
-        : <button className="plan-primary" disabled={!doc || doc.editable === false} onClick={() => { setReady(false); editor.current = null; edit(true); }}><Pencil size={15} />Edit</button>}
+      <button aria-label={`Close ${noun}`} onClick={leave} disabled={saving}><X size={20} /></button>
+      <strong title={file?.item.name}>{file?.item.name ?? "Plan"}</strong><span>{doc && (editing ? "Editing" : doc.subtitle)}</span>
+      <button aria-label="Download Markdown" title="Download Markdown" onClick={download} disabled={!doc && !(file && error)}><Download size={19} /></button>
+      {editing ? <button className="plan-primary" onClick={() => void save()} disabled={!ready || saving || !writable}>{doc?.accepted ? "Save draft" : "Save"}</button>
+        : <button className="plan-primary" disabled={!doc?.save || !writable} onClick={() => { setReady(false); editor.current = null; edit(true); }}><Pencil size={15} />Edit</button>}
     </header>
+    {notice}
     {error && <div role="alert">{error}</div>}
-    {!error && !doc && <p role="status">Opening plan…</p>}
+    {!error && !doc && <p role="status">Opening {noun}…</p>}
     {doc && <div className="plan-reader-body">
       {!editing && !!sections.length && <nav className="plan-outline" aria-label="Contents"><strong>Contents</strong>{sections.map((section, i) => <button key={i} onClick={() => jump(i)}><span>{String(i + 1).padStart(2, "0")}</span><span>{section}</span></button>)}</nav>}
       <div ref={content} className="plan-document" inert={saving}>
-        {editing ? <Suspense fallback={<p>Opening editor…</p>}><Editor markdown={recovered ?? doc.markdown} label="Edit plan" changed={() => {}} save={() => void save()}
+        {editing && source ? <textarea ref={sourceReady} className="plan-source" aria-label="Edit Markdown source" defaultValue={recovered ?? doc.markdown}
+          onKeyDown={e => { if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") { e.preventDefault(); void save(); } }} />
+          : editing ? <Suspense fallback={<p>Opening editor…</p>}><Editor markdown={recovered ?? doc.markdown} label={`Edit ${noun}`} changed={() => {}} save={() => void save()}
           ready={(text, handle) => { editor.current = handle; initial.current = text; setReady(true); }} failed={message => { fail(message); edit(false); }} /></Suspense>
           : <article className="md"><Markdown remarkPlugins={[remarkGfm]} skipHtml components={{ img: ({ alt }) => <span>{alt}</span>, a: ({ children }) => <span>{children}</span> }}>{doc.markdown}</Markdown></article>}
       </div>
     </div>}
     <dialog className="plan-discard" ref={discard} aria-label="Discard changes" onCancel={e => e.stopPropagation()}>
-      <h3>Discard your changes?</h3><p>The saved plan will stay as it is.</p>
+      <h3>Discard your changes?</h3><p>The saved {noun} will stay as it is.</p>
       <div className="plan-buttons"><button onClick={() => discard.current?.close()}>Keep editing</button><button onClick={() => { editor.current = null; edits.delete(draftKey); close(); }}>Discard</button></div>
     </dialog>
   </dialog>;

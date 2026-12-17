@@ -1,12 +1,15 @@
 import { roleOfMember, projectAllowed, hasAction } from "./link/team.mjs";
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { accessSync, constants, copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, writeFileSync } from "node:fs";
 import { writeAtomic } from "./atomic-write.mjs";
 import { tracked } from "./stall-watch.mjs";
 import { isAbsolute, join, relative, sep } from "node:path";
 import { absoluteFilePath, chunk, fileDetails, nameKind, publicFile, thumbnail } from "./artifact-files.mjs";
 import { safeName } from "./link/uploads.mjs";
 import { byFolderThenName, firstAfter } from "./link/workspace-paths.mjs";
+import { MAX_MARKDOWN_BYTES } from "./link/methods.mjs";
+import { profileFiles } from "./bot-profile-files.mjs";
 
 const pageSize = 50;
 const unavailable = () => new Error("This artifact is unavailable.");
@@ -14,11 +17,36 @@ const asKey = (value) => Buffer.from(JSON.stringify(value)).toString("base64url"
 const fromKey = (token) => JSON.parse(Buffer.from(token, "base64url").toString("utf8"));
 const belongs = (chat, botId) => chat.botId === botId || chat.botIds?.includes(botId);
 const media = (item) => ["image", "video", "audio"].includes(item.kind);
+const markdownName = /\.(?:md|markdown|mdown|mdx|mkd|mkdn|mkdown|mdwn)$/i;
 const byTime = (a, b) => b.time - a.time || a.id.localeCompare(b.id);
 const beneath = (base, path) => {
   const rel = relative(base, path);
   return rel !== "" && !isAbsolute(rel) && rel !== ".." && !rel.startsWith(".." + sep);
 };
+
+// A new inode with the old mode alone would silently drop a file's ACL or change its group.
+function replaceMarkdown(info, markdown, changed) {
+  const original = lstatSync(info.path, { bigint: true });
+  if (process.getuid && original.uid !== BigInt(process.getuid())) throw new Error("You don't own this file. Download a copy instead.");
+  writeAtomic(info.path, markdown, { rename: (temp, path) => {
+    if (process.platform === "linux") {
+      execFileSync("/bin/cp", ["--attributes-only", "--preserve=mode,ownership", "--", path, temp], { stdio: "ignore" });
+    } else {
+      // CopyFileW copies security attributes on Windows. BSD cp -p preserves macOS ACLs.
+      if (process.platform === "win32") copyFileSync(path, temp);
+      else execFileSync("/bin/cp", ["-p", path, temp], { stdio: "ignore" });
+      writeFileSync(temp, markdown, { flush: true });
+    }
+    const copy = lstatSync(temp, { bigint: true });
+    if (copy.uid !== original.uid || copy.gid !== original.gid || copy.mode !== original.mode || copy.nlink !== 1n) {
+      throw new Error("Can't preserve this file's permissions. Download a copy instead.");
+    }
+    const latest = fileDetails(path);
+    if (latest?.identity !== info.identity || latest.path !== path || latest.version !== info.version || latest.links !== 1 ||
+        lstatSync(path, { bigint: true }).ctimeNs !== original.ctimeNs) throw changed();
+    renameSync(temp, path);
+  } });
+}
 
 export class Artifacts {
   constructor(workspace) {
@@ -382,7 +410,39 @@ export class Artifacts {
   read(id, options, memberId) {
     const entry = this.open(id, memberId);
     if (!entry) throw unavailable();
-    return chunk(entry.info, entry.artifact, options);
+    const result = chunk(entry.info, entry.artifact, options);
+    if (!result.offset && markdownName.test(entry.info.name) && (memberId || !this.editableMarkdown(entry))) result.markdownReadOnly = true;
+    return result;
+  }
+
+  editableMarkdown({ info, artifact }) {
+    if (info.kind !== "file" || !markdownName.test(info.name) || artifact.url || info.links !== 1 || !(info.mode & 0o222) || (info.mode & 0o7000)) return false;
+    if (process.getuid && lstatSync(info.path).uid !== process.getuid()) return false;
+    // Managed documents (including approved plans and bot instructions) have their own save and revision rules.
+    const home = realpathSync(this.ws.dir);
+    if (!beneath(home, info.path)) return true;
+    const parts = relative(home, info.path).split(sep);
+    if (parts[0] === "link" && parts[1] === "uploads") return true;
+    if (!["files", "uploads", "channel-attachments"].includes(parts[0])) return false;
+    return !(parts[0] === "files" && parts.length === 3 && profileFiles.some(file => file.toUpperCase() === info.name.toUpperCase()));
+  }
+
+  saveMarkdown(id, { version, markdown } = {}) {
+    const entry = this.open(id);
+    if (!entry) throw unavailable();
+    if (!this.editableMarkdown(entry)) throw new Error("This file is read-only here. Download a copy instead.");
+    const { info } = entry;
+    if (typeof markdown !== "string" || markdown.includes("\0")) throw new Error("Choose a Markdown document.");
+    if (info.size > MAX_MARKDOWN_BYTES || Buffer.byteLength(markdown) > MAX_MARKDOWN_BYTES) throw new Error("Markdown files must fit in 2 MB.");
+    const changed = () => new Error("The file changed. Download your edits before reopening it.");
+    if (!version || info.version !== version) throw changed();
+    accessSync(info.path, constants.W_OK);
+    replaceMarkdown(info, markdown, changed);
+    const saved = fileDetails(info.path);
+    if (!saved?.version) throw unavailable();
+    this.revision++;
+    this.ws.notify();
+    return { version: saved.version };
   }
 
   thumbnail(id, options, nativeImage, memberId) {

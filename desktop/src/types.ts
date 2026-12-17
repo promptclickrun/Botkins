@@ -334,6 +334,7 @@ export type Attachment = {
   path: string;
   kind?: "file" | "directory";
 };
+export type DocumentGuard = { hostId: string; unified: boolean; selection: number };
 export type ArtifactKind = "folder" | "file" | "image" | "audio" | "video";
 export type ArtifactSource = "tool" | "media" | "upload" | "export" | "claude";
 export type Artifact = {
@@ -2300,7 +2301,8 @@ declare global {
       "link.pullRequestDiff"(input: { url: string; path: string }): Promise<ReturnType<Calls["link.pullRequestDiff"]>>;
       openLink(url: string): Promise<void>;
       "artifacts.list": (input: { botId: string; chatId?: string; kind?: "files" | "media"; folder?: string; cursor?: string }) => Promise<{ items: Artifact[]; nextCursor: string | null }>;
-      "artifacts.read": (idOrPath: string, options?: { offset?: number; length?: number }) => Promise<{ artifact: Artifact; data: string; encoding: "base64"; offset: number; nextOffset: number | null }>;
+      "artifacts.read": (idOrPath: string, options?: { offset?: number; length?: number }, guard?: DocumentGuard) => Promise<{ artifact: Artifact; data: string; encoding: "base64"; offset: number; nextOffset: number | null; markdownReadOnly?: boolean }>;
+      "artifacts.saveMarkdown"(id: string, options: { version: string; markdown: string }, guard: DocumentGuard): Promise<{ version: string }>;
       // A chat's workspace files, read-only ("workspace-files-v1", desktop/workspace-files.mjs; src/FilesPanel.tsx). Optional: an older preload has none.
       "files.places"?: (chatId: string) => Promise<{ start: string; places: FilePlace[] }>;
       "files.list"?: (query: { chatId: string; path?: string; after?: { kind: "file" | "folder"; name: string }; offset?: number; limit?: number; prefetch?: boolean }) => Promise<FileListing>;
@@ -2352,7 +2354,7 @@ declare global {
       openFilePage(html: string): Promise<string>;
       closeFilePage(id: string): Promise<void>;
       /** Copies an artifact (also one on a paired computer) to this computer and opens it, or saves it where the person picks. */
-      artifactCopy(id: string, action: "open" | "save", localPath?: string): Promise<{ saved: boolean; path?: string }>;
+      artifactCopy(id: string, action: "open" | "save", localPath?: string, guard?: DocumentGuard): Promise<{ saved: boolean; path?: string }>;
       /** Shares an artifact or local media file via native macOS ShareMenu, or reveals a local copy on other platforms. */
       artifactShare(id: string, localPath?: string): Promise<{ shared: boolean; method: "share-menu" | "reveal"; path?: string }>;
       /** The current PDF snapshot, exported on this device even when its source is remote. */

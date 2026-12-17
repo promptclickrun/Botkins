@@ -64,7 +64,8 @@ import { actorDisplayName, effectiveAssignee, type PersonOption } from "./shared
 import type { TaskFilter } from "./shared/taskFactory";
 import { THREAD_FILTERS, type ThreadFilter } from "./shared/projectCoordinator";
 import type { Artifact, Bot, BotTask, Chat, Project, ProjectChanges as RepoChanges, State } from "./types";
-import { isPdfFile } from "./shared/htmlFile";
+import { isMarkdownFile, isPdfFile } from "./shared/htmlFile";
+import { openMarkdown } from "./markdownSession";
 import { openPdf, pdfHost } from "./pdfSession";
 import { StudioDivider } from "./desk/StudioDivider";
 import "./project-workspace.css";
@@ -230,7 +231,8 @@ export default function ProjectWorkspace({
 
   const openArtifact = (item: Artifact) => {
     const api = window.botkins;
-    // A PDF opens in the app's editor, the same as from a chat.
+    // Markdown and PDFs open in the app's reader and editor, the same as from a chat.
+    if (isMarkdownFile(item)) return openMarkdown(item, false);
     if (isPdfFile(item)) return openPdf({ item, local: false, host: pdfHost(state) });
     const work = item.url ? api.openLink(item.url) : state.remote?.using || item.id.startsWith("rh~") ? api.artifactCopy(item.id, "open") : api.openChatPath(item.path, "open");
     void work.then(() => setError(""), (e) => setError(clean(e)));

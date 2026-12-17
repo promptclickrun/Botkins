@@ -152,6 +152,7 @@ for (const name of [
   "link.chat.typing",
   "artifacts.list",
   "artifacts.read",
+  "artifacts.saveMarkdown",
   "artifacts.resolve",
   "artifacts.thumbnail",
   // A chat's workspace files, read-only (desktop/workspace-files.mjs).
