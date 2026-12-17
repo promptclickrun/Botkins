@@ -73,6 +73,16 @@
 .inbox-directory-head { justify-content: space-between; margin-bottom: 16px; }
 .inbox-title h2 { font: 700 calc(21px * var(--text-scale))/1.2 var(--font-display); letter-spacing: -.03em; }
 .inbox-queue .inbox-title .inbox-link { flex: none; color: var(--accent-text); }
+.inbox-needs-title { flex-wrap: wrap; }
+.inbox-needs-title h2 { margin-inline-end: auto; }
+.inbox-restore { justify-self: start; }
+.inbox-explain { font-size: .95em; color: var(--muted); }
+.inbox-picks { overflow: auto; max-height: 48dvh; overscroll-behavior: contain; }
+.inbox-pick { display: flex; gap: 12px; align-items: center; padding: 10px 4px; min-height: 48px; }
+.inbox-pick + .inbox-pick { border-top: 1px solid var(--line); }
+.inbox-pick:has(input) { cursor: pointer; }
+.inbox-pick input { width: 18px; height: 18px; accent-color: var(--accent); flex: none; }
+.inbox-pick .inbox-item-text :is(strong, small) { white-space: normal; overflow-wrap: anywhere; }
 .inbox-category:focus-visible { outline-offset: -3px; }
 .inbox-category .row-value { font-weight: 600; font-variant-numeric: tabular-nums; }
 .inbox-decisions .inbox-category::after { content: ""; order: -1; flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--warning); }

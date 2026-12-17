@@ -59,7 +59,7 @@ export default function Drawer() {
   const canChat = useCan("agents", "chat");
   const saved = usePrefs((prefs) => prefs.homeBot);
   const bot = pickHomeBot(homeBots(bots), saved);
-  const waiting = useWaitingCount();
+  const waiting = useWaitingCount(usePrefs(state => state.inboxDismissed));
   const threads = useMemo(() => drawerThreads(chats.map((chat) => ({ id: chat.id, title: chat.title, botId: chat.botId, time: chat.time, pinned: chat.pinned, archived: chat.archived, routine: isRoutineChat(chat) }))), [chats]);
   const unread = useMemo(() => new Set(chats.filter(isUnreadChat).map((chat) => chat.id)), [chats]);
   const unified = useApp((state) => state.unified);

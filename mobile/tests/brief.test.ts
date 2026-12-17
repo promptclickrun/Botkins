@@ -119,6 +119,7 @@ function screens(pool = [], inboxPinView = "half") {
     useTheme: () => ({ colors: {}, control: { row: 54, icon: 40 } }),
     useTabReady: () => true, useFrozenWhenHidden: (value) => value, space: {}, radius: {}, lift: () => ({}),
     Page: ({ children, actions, title, onViewportChange, viewKey }) => el("Page", { title, onViewportChange, viewKey }, actions, children),
+    DecisionModal: ({ children, actions, ...props }) => el("DecisionModal", props, children, actions),
   }, { get: (o, key) => key in o ? o[key] : String(key) });
   const imports = {
     "./InboxAlarms": { InboxAlarms: () => null },
@@ -289,6 +290,75 @@ test("Needs you opens a pending card at its message and reconnects only from the
   assert.deepEqual(opened, [{ id: "c", params: { at: "0" } }, { id: "c", params: { at: "7" } }]);
   await act(async () => useApp.setState({ parts: { chats: [chat] } }));
   assert.equal(actions().length, 0);
+});
+
+test("selective and bulk dismissal reconcile the Inbox, bot status, Work and badge without acting on requests", async t => {
+  const { Work, loadBrief, usePrefs, opened, imports } = screens();
+  const previous = useApp.getState();
+  const { useWaitingCount } = imports["@/features/home/useWorkAccess"];
+  const permission = { ...request, id: "perm", kind: "permission", title: "Publish?", time: today + 30 };
+  const secure = { ...request, id: "sec", kind: "secure", title: "Private label", time: today + 40 };
+  const card = { key: "ask", kind: "form", time: today + 20, at: 2 };
+  const chat = { id: "chat", botId: "pip", title: "Trip", main: true, count: 3, time: today, inboxActions: [card] };
+  const base = { meta: { serverId: "a", capabilities: ["main-chat-v1"] }, bots: [{ id: "pip", name: "Pip" }],
+    chats: [chat], live: { active: [], streams: {}, speakers: {}, requests: [permission, secure] }, workflowRuns: [pending] };
+  function Probe({ Page }) {
+    const count = useWaitingCount(usePrefs(state => state.inboxDismissed));
+    return el("Badge", { count }, el(Page));
+  }
+  useApp.setState({ ...online, parts: base });
+  const screen = await mount(el(Probe, { Page: loadBrief() }));
+  t.after(async () => { await screen.unmount(); useApp.setState(previous); });
+  const tree = screen.root.root;
+  const row = title => tree.findAllByType("Row").find(node => node.props.title === title);
+  const badge = () => tree.findByType("Badge").props.count;
+  const press = title => act(async () => tree.findByProps({ title }).props.onPress());
+  const pick = title => act(async () => tree.findAllByType("Tap").find(node => node.props.accessibilityRole === "checkbox" && node.props.accessibilityLabel.startsWith(title)).props.onPress());
+  const sync = parts => act(async () => useApp.setState({ parts }));
+  assert.equal(badge(), 4);
+  await press("Select");
+  await press("Select all");
+  await press("Deselect all");
+  assert.equal(tree.findByProps({ title: "Dismiss 0" }).props.disabled, true);
+  await press("Cancel");
+  assert.equal(badge(), 4);
+  await press("Select");
+  assert.equal(tree.findAllByType("T").some(node => node.props.children === "Private label"), false);
+  assert.equal(tree.findAllByType("Tap").some(node => node.props.accessibilityLabel?.includes("Private label")), false);
+  assert.ok(tree.findAllByType("Tap").some(node => node.props.accessibilityLabel?.startsWith("Secure input")));
+  await pick("Publish?");
+  await pick("Complete a form");
+  await press("Dismiss 2");
+  assert.equal(badge(), 2);
+  assert.equal(row("Approvals").props.value, "1");
+  assert.equal(row("Chat cards"), undefined);
+  await press("Undo");
+  assert.equal(badge(), 4);
+  await press("Select");
+  await press("Select all");
+  await sync({ ...base, live: { ...base.live, requests: [request, ...base.live.requests] } });
+  await press("Dismiss 4");
+  assert.equal(badge(), 1);
+  assert.equal(row("Questions").props.value, "1");
+  assert.doesNotMatch(JSON.stringify(usePrefs.getState().inboxDismissed), /Private label|Publish|perm|pip|Trip/);
+  await sync(base);
+  assert.equal(badge(), 0);
+  assert.ok(!tree.findAllByProps({ accessibilityLabel: "Pip, Main chat, Needs you" }).length);
+  await act(async () => screen.root.update(el(Probe, { Page: Work })));
+  assert.equal(row("Approvals"), undefined);
+  await press("Restore dismissed (4)");
+  assert.equal(badge(), 4);
+  await press("Select");
+  await pick("Complete a form");
+  await press("Dismiss 1");
+  const optional = revision => ({ ...base, chats: [{ ...chat, inboxActions: [{ ...card, revision, optional: true }] }] });
+  await sync(optional(card.time));
+  assert.equal(row("Chat cards"), undefined);
+  await sync(optional(card.time + 1));
+  assert.equal(row("Chat cards").props.value, "1");
+  await sync({ ...base, chats: [{ ...chat, inboxActions: [{ ...card, revision: card.time + 1 }] }] });
+  assert.equal(badge(), 4);
+  assert.deepEqual(opened, []);
 });
 
 test("Work keeps assigned tasks reachable without owner controls and opens the exact workflow run", async (t) => {

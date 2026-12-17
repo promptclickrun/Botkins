@@ -9,7 +9,7 @@ import { Activity as ActivityIcon, CircleDashed, FolderClosed, Plus, Trash2, Wor
 import { type ComponentRef, createContext, memo, useContext, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { Alert, ScrollView, StyleSheet, Switch, useWindowDimensions, View } from "react-native";
 import { openChat } from "@/features/chat/navigate";
-import { type AccessFor, type Waiting, waitingItems } from "@/features/home/briefActivity";
+import { type AccessFor, type Waiting, decisionFingerprint, waitingItems } from "@/features/home/briefActivity";
 import { InboxUpdates, NeedsYou } from "@/features/home/InboxUpdates";
 import { useInboxDay } from "@/state/useInboxDay";
 import { useWorkAccess } from "@/features/home/useWorkAccess";
@@ -40,7 +40,7 @@ const openRuns = (id: string, runId?: string) => router.push({ pathname: "/workf
 
 // Needs you
 
-export type Need = { key: string; item: Waiting; bot?: Bot; chatId?: string; workflow?: boolean; title: string; caption: string; onPress: () => void };
+export type Need = { key: string; item: Waiting; dismissed: boolean; bot?: Bot; chatId?: string; workflow?: boolean; title: string; caption: string; onPress: () => void };
 
 // Routines
 
@@ -568,16 +568,19 @@ function RoutinePart({ routines }: { routines: RoutineEntry[] }) {
 /** Open a decision by request ID, not just chat ID. Node jobs retain their own approval flow. */
 export function useNeeds(tasks: BotTask[] | undefined, bots: Map<string, Bot>, access: AccessFor, openThread = openChat): Need[] {
   const day = useInboxDay();
+  const dismissed = usePrefs(state => state.inboxDismissed);
   const requests = useFrozenWhenHidden(useApp((state) => state.parts.live?.requests));
   const chats = useFrozenWhenHidden(useChats());
   const workflowRuns = useFrozenWhenHidden(useWorkflowRuns());
   return useMemo(() => {
     const items = waitingItems({ live: requests && { requests }, tasks, chats, workflowRuns }, access, day);
+    const hidden = new Set(dismissed?.day === day ? dismissed.refs : []);
     return items.map((item): Need => {
-      const { key } = item;
+      const key = decisionFingerprint(item);
+      const row = { key, item, dismissed: hidden.has(key) };
       if ("action" in item) {
         const { action, chat, summary } = item;
-        return { key, item, chatId: chat.id, bot: bots.get(chat.botId), title: summary,
+        return { ...row, chatId: chat.id, bot: bots.get(chat.botId), title: summary,
           caption: [chat.title, chat.hostName].filter(Boolean).join(" · "),
           onPress: () => openThread(chat.id, action.at === undefined ? undefined : { at: String(action.at) }) };
       }
@@ -590,20 +593,20 @@ export function useNeeds(tasks: BotTask[] | undefined, bots: Map<string, Bot>, a
           : choices?.length === 2 ? choices.join(" or ") : "Waiting for your answer";
         const caption = [request.sourceBotName ?? bot?.name, request.sourceHostName ?? request.hostName, detail].filter(Boolean).join(" · ");
         return {
-          key, item, chatId: request.chatId, bot, title: request.title, caption,
+          ...row, chatId: request.chatId, bot, title: request.title, caption,
           onPress: () => router.push(target),
         };
       }
       if ("run" in item) {
         const { run, label } = item;
-        return { key, item, workflow: true, title: run.workflowName, caption: ["Approval needed", label, ago(run.startedAt)].filter(Boolean).join(" · "), onPress: () => openRuns(run.workflowId, run.id) };
+        return { ...row, workflow: true, title: run.workflowName, caption: ["Approval needed", label, ago(run.startedAt)].filter(Boolean).join(" · "), onPress: () => openRuns(run.workflowId, run.id) };
       }
       const { task } = item;
       const bot = task.botId ? bots.get(task.botId) : undefined;
       const caption = [bot?.name, task.hostName, task.status === "blocked" ? "Blocked" : item.summary].filter(Boolean).join(" · ");
-      return { key, item, bot, title: task.title, caption, onPress: () => task.sharedReview ? router.push({ pathname: "/work/tasks", params: { projectId: task.projectId, taskId: task.id } } as Href) : openTask(task.id) };
+      return { ...row, bot, title: task.title, caption, onPress: () => task.sharedReview ? router.push({ pathname: "/work/tasks", params: { projectId: task.projectId, taskId: task.id } } as Href) : openTask(task.id) };
     });
-  }, [requests, workflowRuns, tasks, chats, bots, access, day, openThread]);
+  }, [requests, workflowRuns, tasks, chats, bots, access, day, openThread, dismissed]);
 }
 
 /** The plus at the top: New project, New task, New routine, as the person may. */

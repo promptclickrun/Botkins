@@ -1,3 +1,5 @@
+import { sha256 } from "@noble/hashes/sha2.js";
+import { bytesToHex, utf8ToBytes } from "@noble/hashes/utils.js";
 import { runningChatIds } from "@/features/chat/sections";
 import type { AgentRequest, BotTask, ChatSummary, Parts, WorkflowRun } from "@/link/types";
 import type { PhoneParts, QuietLive } from "@/state/store";
@@ -5,7 +7,7 @@ import { can } from "@/state/team";
 import { parseScopedId, scopeId } from "@/state/unified";
 import { isRoutineChat } from "../../../link-host/routine-chat.mjs";
 import { memberCanAccessTask } from "../../../link-host/task-roles.mjs";
-import { type Decision, canAnswer, currentRequest, decisionAccess, decisionItems, isOptionalCard } from "../../../../desktop/src/shared/inboxDecisions";
+import { type Decision, canAnswer, currentRequest, decisionAccess, decisionItems, decisionRef, isOptionalCard } from "../../../../desktop/src/shared/inboxDecisions";
 import { inboxDay } from "../../../../desktop/src/shared/inboxUpdates";
 
 export function workAccess(parts: Partial<Pick<Parts, "meta" | "team">>, live: boolean) {
@@ -28,12 +30,16 @@ export type AccessFor = (id: string) => ReturnType<typeof workAccess> | undefine
 type WaitingParts = Partial<Pick<PhoneParts, "meta" | "team" | "tasks" | "workflowRuns" | "chats">> & { live?: Pick<QuietLive, "requests"> };
 export type Waiting = Decision<AgentRequest, BotTask, WorkflowRun, ChatSummary>;
 
+export function decisionFingerprint(item: Parameters<typeof decisionRef>[0]) {
+  return bytesToHex(sha256(utf8ToBytes(decisionRef(item))).subarray(0, 16));
+}
+
 /** The badge and both lists count the same decisions. In unified view, use the item's own computer. */
-export function waitingItems(parts: WaitingParts, accessFor?: AccessFor, now = Date.now()): Waiting[] {
+export function waitingItems(parts: WaitingParts, accessFor?: AccessFor, now = Date.now(), hidden?: ReadonlySet<string>): Waiting[] {
   const local = workAccess(parts, true);
   const access = accessFor ?? (() => local);
   return decisionItems({ requests: parts.live?.requests, tasks: parts.tasks, workflowRuns: parts.workflowRuns, chats: parts.chats }, access, now)
-    .filter(item => !("action" in item && isOptionalCard(item.action)));
+    .filter(item => !("action" in item && isOptionalCard(item.action)) && (!hidden?.size || !hidden.has(decisionFingerprint(item))));
 }
 
 type Thread = Pick<ChatSummary, "id" | "title" | "time" | "projectId"> & { kind: "chat" | "task"; botId?: string | null };
