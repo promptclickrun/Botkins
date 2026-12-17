@@ -10,7 +10,7 @@ import type { Artifact } from "@/link/types";
 import { useBot, useBots, useCapability, useOnline } from "@/state/hooks";
 import { usePrefs } from "@/state/prefs";
 import { fixedStart, useHomeId } from "@/state/homeTarget";
-import { BackdropLayer, BotAvatar, Chip, EmptyState, Group, LinkBanner, Loading, space, T, useTheme } from "@/ui";
+import { BackdropLayer, BotAvatar, Chip, CompactHeader, EmptyState, Group, LinkBanner, Loading, space, T, useShape, useTheme } from "@/ui";
 import { ArtifactRow } from "./ArtifactBits";
 import { useArtifactList } from "./data";
 import { artifactsBot, type Filter, FILTERS } from "./logic";
@@ -18,8 +18,10 @@ import { artifactsBot, type Filter, FILTERS } from "./logic";
 // The rows' text starts after the 40-point picture and the gap beside it.
 const LINE_INSET = 40 + space.md;
 
-export default function ArtifactList() {
-  const params = useLocalSearchParams<{ botId?: string; folder?: string; title?: string }>();
+export default function ArtifactList({ dock = false }: { dock?: boolean } = {}) {
+  const route = useLocalSearchParams<{ botId?: string; folder?: string; title?: string }>();
+  const params = dock ? {} : route;
+  const shape = useShape();
   // All › Files opens without a bot: it shows the first tab's bot, and a row of bots to pick another.
   const bots = useBots();
   const homeBot = useHomeId(usePrefs(fixedStart), usePrefs(prefs => prefs.homeBot));
@@ -42,9 +44,9 @@ export default function ArtifactList() {
   const header = (
     <View style={{ gap: space.lg, paddingBottom: space.md }}>
       <View style={{ gap: 2 }}>
-        <T variant="display" accessibilityRole="header" numberOfLines={2}>
+        {!dock && <T variant="display" accessibilityRole="header" numberOfLines={2}>
           {title}
-        </T>
+        </T>}
         {!folder && !!bot && (
           <T variant="subhead" color="muted" numberOfLines={1}>
             {bot.name}
@@ -84,6 +86,7 @@ export default function ArtifactList() {
   return (
     <View style={{ flex: 1, backgroundColor: hasBackdrop ? "transparent" : colors.canvas }}>
       {hasBackdrop && <BackdropLayer backdrop={backdrop} />}
+      {dock && <CompactHeader title="Files" top={insets.top} left={space.xl + shape.left} right={space.xl + shape.right} />}
       <FlatList<Artifact>
         style={{ backgroundColor: "transparent" }}
         data={can ? list.items : []}
@@ -100,8 +103,8 @@ export default function ArtifactList() {
         onEndReached={() => !list.end && list.more()}
         onEndReachedThreshold={0.5}
         refreshControl={can ? <RefreshControl refreshing={list.refreshing} onRefresh={() => void list.refresh()} tintColor={colors.muted} /> : undefined}
-        contentInsetAdjustmentBehavior="automatic"
-        contentContainerStyle={{ paddingHorizontal: space.xl, paddingTop: space.sm, paddingBottom: insets.bottom + space.xxl }}
+        contentInsetAdjustmentBehavior={dock ? "never" : "automatic"}
+        contentContainerStyle={{ paddingHorizontal: space.xl, paddingTop: space.sm, paddingBottom: insets.bottom + space.xxl + (dock ? shape.tabRoom : 0) }}
         showsVerticalScrollIndicator={false}
         initialNumToRender={14}
         windowSize={9}

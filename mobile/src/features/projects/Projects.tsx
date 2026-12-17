@@ -2,6 +2,7 @@ import { router, Stack, useLocalSearchParams } from "expo-router";
 import { FolderPlus, Plus, X } from "lucide-react-native";
 import { useMemo, useState } from "react";
 import { View } from "react-native";
+import TeamWork from "@/features/work/TeamWork";
 import type { Project } from "@/link/types";
 import { useCapability, useMember, usePart, useReady } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
@@ -119,7 +120,7 @@ function ProjectsScreen({ tab = false }: { tab?: boolean }) {
 }
 
 export function ProjectsTab() {
-  return <ProjectsScreen tab />;
+  return useMember() ? <TeamWork dock /> : <ProjectsScreen tab />;
 }
 
 /** Pushed from Work or All. `/projects?new=1` opens the form immediately. */

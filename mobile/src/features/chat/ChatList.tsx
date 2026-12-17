@@ -319,6 +319,7 @@ const ChatListSidebar = memo(function ChatListSidebar({
   const bar = (
     <CompactHeader
       title="Threads"
+      embedded={inner}
       top={insets.top}
       left={frame.left}
       right={frame.right}

@@ -29,15 +29,22 @@ test("discarding a draft defers follow-up navigation and cannot pop a different 
   assert.deepEqual(events, ["disable", "back", "chat"]);
 });
 
-function page(backdrop: string, pushedTab = false, KeyboardAwareScrollView = "KeyboardScroll") {
+function page(backdrop: string, pushedTab = false, KeyboardAwareScrollView = "KeyboardScroll", phoneDock = true) {
+  const shape = { useShape: () => ({ left: 0, right: 0, tabRoom: 64, phoneDock }) };
+  const root = { usePageRoot: () => pushedTab };
+  const menu = phoneModule("../src/ui/PhoneMenu", {
+    "expo-router": { useIsFocused: () => true, router: { push: (route: string) => route } },
+    "lucide-react-native": { Menu: "Menu" }, "./Button": { IconButton: "IconButton" },
+    "./useShape": shape, "./pageRoot": root, "./EdgeSwipeHost": { useEdgePaneRegistration() {} },
+  });
   return phoneModule("../src/ui/Screen", {
     "expo-router": { useScrollToTop() {}, Stack: { Screen: "NativeOptions" } },
-    "./pageRoot": { usePageRoot: () => pushedTab },
+    "./pageRoot": root, "./PhoneMenu": menu,
     "expo-router/react-navigation": { HeaderHeightContext: createContext(103) },
     "react-native": { View: "View", ScrollView: "Scroll", Platform: { OS: "ios" } },
     "react-native-keyboard-controller": { KeyboardAwareScrollView },
     "react-native-safe-area-context": { useSafeAreaInsets: () => ({ top: 59, bottom: 34 }) },
-    "./useShape": { useShape: () => ({ left: 0, right: 0, tabRoom: 64 }) },
+    "./useShape": shape,
     "./List": { WrapRows: createContext(false) }, "./Backdrop": { BackdropLayer: "Backdrop" },
     "./theme": { useTheme: () => ({ colors: {} }), space: { xs: 4, sm: 8, md: 12, xl: 20, xxl: 24 } },
     "./Text": { T: "Text" }, "@/state/prefs": { usePrefs: (pick) => pick({ backdrop }) },
@@ -45,6 +52,29 @@ function page(backdrop: string, pushedTab = false, KeyboardAwareScrollView = "Ke
     "@/state/appUpdate": {}, "@/state/link": {}, "@/state/store": {}, "@/state/launch": {}, "@/state/useLaunchTiming": {},
   }).Page;
 }
+
+test("Usage from More keeps the drawer, period picker and dock room; a Settings push keeps Back", async t => {
+  for (const tab of [true, false]) {
+    const screen = await mount(el(page("clean"), { title: "Usage", tab, pinned: el("Period"), quietLink: true }, el("Summary")));
+    t.after(screen.unmount);
+    const root = screen.root.root;
+    const list = root.findByType("Scroll");
+    assert.equal(root.findAllByType("Period").length, 1);
+    assert.equal(list.findAllByType("Period").length, 0);
+    assert.equal(list.props.contentContainerStyle[0].paddingBottom, 34 + 24 + (tab ? 64 : 0));
+    assert.equal(root.findAllByType("NativeOptions").length, tab ? 0 : 1);
+    assert.equal(root.findAllByType("IconButton").length, tab ? 1 : 0);
+    if (tab) assert.equal(root.findByType("IconButton").props.onPress(), "/drawer");
+  }
+});
+
+test("wide layouts and pushed off-bar lists do not claim the phone drawer", async t => {
+  for (const pushed of [false, true]) {
+    const screen = await mount(el(page("clean", pushed, "KeyboardScroll", pushed), { title: "Threads", tab: true, quietLink: true }));
+    t.after(screen.unmount);
+    assert.equal(screen.root.root.findAllByType("IconButton").length, 0);
+  }
+});
 
 test("pushed pages and off-bar tabs put the title in the native bar once and retain the caption", async t => {
   for (const tab of [false, true]) {

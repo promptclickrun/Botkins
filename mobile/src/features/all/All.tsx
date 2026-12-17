@@ -61,7 +61,7 @@ function useTileMetrics() {
     head: Math.max(26, Math.ceil(type.label.lineHeight * scale) + space.sm),
     tile: 2 * PAD + ICON + space.sm + Math.ceil(type.headline.lineHeight * scale) + lines * Math.ceil(type.footnote.lineHeight * scale),
   };
-  return { metrics, lines };
+  return { metrics, lines, phoneDock: shape.phoneDock };
 }
 
 /** A tile's ground: glass over a backdrop, the surface color without one (as the Spaces tab's tiles). */
@@ -90,7 +90,7 @@ function PlaceTile({ id, zone, line, layout, choices, onChoice }: { id: PlaceId;
   return (
     <HoldMenu title={title} actions={choices.map((choice) => ({ id: choice, ...words[choice] }))} onPressAction={({ nativeEvent }) => onChoice(nativeEvent.event as Choice)}>
       <Tap
-        onPress={() => openPlace(id)}
+        onPress={() => openPlace(id, layout.phoneDock ? "dock" : "page")}
         feel="select"
         sink={1}
         hitSlop={0}

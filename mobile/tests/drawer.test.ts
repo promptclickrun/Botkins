@@ -34,9 +34,7 @@ test("Needs you is the same list on the phone as on the computer: inline approva
   assert.deepEqual(list.rows.map((r) => [r.request.id, r.inline]), [["p", true], ["q", false]]);
 });
 
-test("Settings and the computer are one tap away from the first tab: its first button opens the drawer, which holds both", () => {
-  const home = readFileSync(new URL("../src/features/home/BotHome.tsx", import.meta.url), "utf8");
-  assert.match(home, /onList=\{page \? \(\) => router\.back\(\) : openDrawer\}/);
+test("the drawer holds Settings, the computer switcher and search", () => {
   const drawer = readFileSync(new URL("../src/features/home/Drawer.tsx", import.meta.url), "utf8");
   assert.match(drawer, /label="Settings"/);
   assert.match(drawer, /title="Computers"/);

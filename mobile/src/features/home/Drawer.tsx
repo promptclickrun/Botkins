@@ -1,4 +1,4 @@
-// Carousel shortcuts, the shared Inbox count, pinned and recent threads, and computer controls.
+// Phone shortcuts, the shared Inbox count, pinned and recent threads, and computer controls.
 import { type Href, router } from "expo-router";
 import { House, Inbox, LayoutGrid, Search as SearchIcon, Settings, SquarePen, X } from "lucide-react-native";
 import { useCallback, useEffect, useMemo, useRef } from "react";
@@ -14,7 +14,7 @@ import { computerActions } from "@/state/computers";
 import { useBots, useCan, useChats } from "@/state/hooks";
 import { attempt, startBotThread } from "@/state/link";
 import { usePrefs } from "@/state/prefs";
-import { fixedStart, useHomeId } from "@/state/homeTarget";
+import { fixedStart, startBotId, useHomeId } from "@/state/homeTarget";
 import { useProfileHosts } from "@/state/profile";
 import { useApp } from "@/state/store";
 import {
@@ -41,7 +41,7 @@ import { isRoutineChat } from "../../../link-host/routine-chat.mjs";
 import { runComputerChoice } from "./computers";
 import { computerLine, drawerThreads } from "./drawerModel";
 import { useWaitingCount, useWorkAccess } from "./useWorkAccess";
-import { homeBots, pickHomeBot } from "./homeBot";
+import { homeBots, pickHomeBot, showsBotList } from "./homeBot";
 
 /** The drawer's width: most of a phone, never so wide the chat behind can't be tapped to close it. */
 const drawerWidth = (width: number) => Math.min(360, Math.round(width * 0.86));
@@ -58,11 +58,15 @@ export default function Drawer() {
   const bots = useBots();
   const chats = useChats();
   const canChatHere = useCan("agents", "chat");
+  const canCreate = useCan("chats", "create");
   const unified = useApp((state) => state.unified);
   const access = useWorkAccess();
-  const saved = useHomeId(usePrefs(fixedStart), usePrefs(prefs => prefs.homeBot));
+  const fixed = usePrefs(fixedStart);
+  const targetId = useApp(state => startBotId(state, fixed));
+  const listHome = showsBotList(usePrefs(prefs => prefs.mainChat), !!fixed, targetId, bots, access);
+  const saved = useHomeId(fixed, usePrefs(prefs => prefs.homeBot));
   const bot = pickHomeBot(homeBots(bots, unified ? access : undefined), saved);
-  const canChat = unified ? bot && access(bot.id)?.live : canChatHere;
+  const canChat = unified ? bot && access(bot.id)?.live : canChatHere && canCreate;
   const waiting = useWaitingCount(usePrefs(state => state.inboxDismissed));
   const threads = useMemo(() => drawerThreads(chats.map((chat) => ({ id: chat.id, title: chat.title, botId: chat.botId, time: chat.time, pinned: chat.pinned, archived: chat.archived, routine: isRoutineChat(chat) }))), [chats]);
   const unread = useMemo(() => new Set(chats.filter(isUnreadChat).map((chat) => chat.id)), [chats]);
@@ -203,9 +207,9 @@ export default function Drawer() {
         </View>
         <ScrollView contentContainerStyle={{ paddingHorizontal: space.md, paddingBottom: space.xl, gap: space.lg }} showsVerticalScrollIndicator={false}>
           <Group>
-            <Row leading={<House size={20} color={colors.ink} />} title="All bots" onPress={go(() => openOtherMain("carousel"))} />
+            <Row leading={<House size={20} color={colors.ink} />} title="All bots" onPress={go(() => listHome ? router.navigate("/conversation" as Href) : openOtherMain("carousel"))} />
             <Row leading={<Inbox size={20} color={colors.ink} />} title="Inbox" subtitle={waiting ? `${waiting} waiting` : undefined} chevron onPress={go(() => router.navigate("/brief"))} />
-            {bot && <Row leading={<BotAvatar bot={bot} size={28} badge={false} />} title={bot.name} subtitle="On show" onPress={close} />}
+            {bot && canChat && <Row leading={<BotAvatar bot={bot} size={28} badge={false} />} title={bot.name} subtitle="Chat" onPress={go(() => listHome ? openOtherMain("list") : router.navigate("/conversation" as Href))} />}
             <Row leading={<LayoutGrid size={20} color={colors.ink} />} title="All" subtitle="Spaces, projects, work and files" onPress={go(() => router.navigate("/all" as Href))} />
           </Group>
 
@@ -265,13 +269,10 @@ export default function Drawer() {
           </Glass>
         </Animated.View>
       </GestureDetector>
-      {/* The chat behind: a tap here closes the drawer. */}
+      {/* Tapping the screen behind the drawer leaves that screen in place. */}
       <Tap onPress={close} accessibilityLabel="Close drawer" style={{ flex: 1 }} feel="none">
         <View style={{ flex: 1 }} />
       </Tap>
     </View>
   );
 }
-
-/** Opens the drawer, from the first tab's top-left button. */
-export const openDrawer = () => router.push("/drawer" as Href);

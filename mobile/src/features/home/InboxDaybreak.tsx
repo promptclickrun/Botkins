@@ -7,7 +7,7 @@ import { usePart } from '@/state/hooks';
 import { useProfile } from '@/state/profile';
 import { useApp } from '@/state/store';
 import { useAppActive } from '@/state/useAppActive';
-import { Button, Group, Sheet, T, Tap, brand, radius, space, useTheme } from '@/ui';
+import { Button, Group, PhoneMenu, Sheet, T, Tap, brand, radius, space, useTheme } from '@/ui';
 import { useMotion } from '@/ui/useMotion';
 import { inboxClock, inboxHeader } from '../../../../desktop/src/shared/inboxSky';
 import { weatherCredit } from '../../../../desktop/src/shared/inboxWeather';
@@ -110,6 +110,7 @@ export function InboxDaybreak({ viewport, children }: { viewport: ReturnType<typ
         start={{ x: 0.13, y: 0 }} end={{ x: 0.86, y: 0.78 }} style={[StyleSheet.absoluteFill, { opacity: 0.85 }]} />
     </View>
     <View style={styles.top}>
+      <PhoneMenu />
       <T variant="subhead" weight="600" style={{ flex: 1 }}>{view.date}</T>
       {children}
     </View>

@@ -552,7 +552,7 @@ test("Drawer closes via swipe toward its leading edge, cancels midway, and mirro
         drawerThreads: () => ({ pinned: [], recent: [] }),
       },
       "./useWorkAccess": { useWaitingCount: () => 0, useWorkAccess: () => () => undefined },
-      "./homeBot": { homeBots: () => [], pickHomeBot: () => undefined },
+      "./homeBot": { homeBots: () => [], pickHomeBot: () => undefined, showsBotList: () => false },
     }) as { default: React.ComponentType };
 
     const mounted = await mount(el(mod.default));

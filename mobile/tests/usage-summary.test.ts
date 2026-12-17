@@ -92,6 +92,17 @@ test("a member following a Usage link doesn't request an owner report", async ()
   await unmount();
 });
 
+test("More shows the Usage summary and its filters without configuring a native stack header", async t => {
+  const { Usage } = load(measured, ["usage-cost-v2"]);
+  const { root, unmount } = await mount(el(Usage, { dock: true }));
+  t.after(unmount);
+  const page = root.root.findByType("Page");
+  assert.equal(page.props.tab, true);
+  assert.equal(page.props.title, "Usage");
+  assert.equal(page.findAllByType("Segmented").length, 1);
+  assert.equal(page.findAllByType("Screen").length, 0);
+});
+
 test("the legacy limits link opens Plans without requesting a usage report", async () => {
   const { Usage, calls } = load(measured, ["provider-usage-v1"], "limits");
   const { root, unmount } = await mount(el(Usage as never));

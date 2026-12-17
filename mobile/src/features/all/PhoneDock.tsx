@@ -2,14 +2,14 @@ import { router, useIsFocused } from "expo-router";
 import type { BottomTabBarProps } from "expo-router/js-tabs";
 import { ArrowUpDown, ChevronLeft, ChevronRight, LayoutGrid, type LucideIcon, Search, Settings, SlidersHorizontal, SquarePen } from "lucide-react-native";
 import { useEffect, useState } from "react";
-import { BackHandler, Pressable, ScrollView, StyleSheet, useWindowDimensions, View } from "react-native";
+import { Pressable, ScrollView, StyleSheet, useWindowDimensions, View } from "react-native";
 import { useKeyboardState } from "react-native-keyboard-controller";
 import Animated, { LinearTransition } from "react-native-reanimated";
 import { useCanStartThread } from "@/features/home/useWorkAccess";
 import { useCan } from "@/state/hooks";
 import { usePrefs } from "@/state/prefs";
 import { useApp } from "@/state/store";
-import { badgeColors, Glass, space, T, Tap, tint, useMotion, useTheme } from "@/ui";
+import { badgeColors, Glass, space, T, Tap, tint, useBackLayer, useMotion, useTheme } from "@/ui";
 import { phoneDockMetrics } from "@/ui/shape";
 import { openPlace } from "./open";
 import { PLACE_ICONS } from "./placeIcons";
@@ -18,7 +18,7 @@ import { usePlaces } from "./usePlaces";
 
 type Page = "tabs" | "more" | "destinations";
 
-function Destinations({ page, setPage, edit }: { page: Page; setPage: (page: Page) => void; edit: () => void }) {
+function Destinations({ page, setPage }: { page: Page; setPage: (page: Page) => void }) {
   const available = usePlaces();
   const order = usePrefs(p => p.allOrder);
   const hidden = usePrefs(p => p.allHidden);
@@ -46,11 +46,11 @@ function Destinations({ page, setPage, edit }: { page: Page; setPage: (page: Pag
   return <ScrollView key={page} bounces={false} contentContainerStyle={{ padding: space.sm }}>
     {full && row("Back", ChevronLeft, "more")}
     {row("Search", Search, () => router.push("/search"))}
-    {places.map(id => row(placeTitle(id), PLACE_ICONS[id], () => openPlace(id)))}
+    {places.map(id => row(placeTitle(id), PLACE_ICONS[id], () => openPlace(id, "dock")))}
     {full ? <>
       {row(requests ? `Settings (${requests})` : "Settings", Settings, () => router.push("/settings"))}
       {row("Arrange tabs", ArrowUpDown, () => router.push("/settings/tabs"))}
-      {row("Edit destinations", SlidersHorizontal, edit)}
+      {row("Edit destinations", SlidersHorizontal, () => router.navigate("/all"))}
     </> : row("All destinations", LayoutGrid, "destinations")}
   </ScrollView>;
 }
@@ -69,14 +69,7 @@ export function PhoneDock({ state, descriptors, emitter, navigateToTab, insets }
   const current = state.routes[state.index]?.key;
   useEffect(() => { setPage("tabs"); }, [current, focused, keyboard]);
   const back = () => setPage(page === "destinations" ? "more" : "tabs");
-  useEffect(() => {
-    if (page === "tabs" || !focused) return;
-    const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
-      setPage(page === "destinations" ? "more" : "tabs");
-      return true;
-    });
-    return () => subscription.remove();
-  }, [page, focused]);
+  useBackLayer("pane", back, open && focused);
   if (keyboard) return null;
   const { routes } = state;
   const more = routes.find(route => route.name === "all");
@@ -91,7 +84,7 @@ export function PhoneDock({ state, descriptors, emitter, navigateToTab, insets }
     <View pointerEvents="box-none" style={{ position: "absolute", bottom, height: maxHeight, left: insets.left + pad, right: insets.right + pad, flexDirection: "row", alignItems: "flex-end", gap: space.sm }}>
       <Animated.View layout={motion ? LinearTransition.duration(200) : undefined} style={{ flex: 1, maxHeight, borderRadius: 32, overflow: "hidden" }}>
         <Glass style={{ borderRadius: 32, overflow: "hidden", maxHeight }}>
-          {open && more ? <Destinations page={page} setPage={setPage} edit={() => select(more.key)} /> : (
+          {open && more ? <Destinations page={page} setPage={setPage} /> : (
             <View role="tablist" style={{ flexDirection: "row", padding: 4, height: size }}>
               {routes.map(route => {
                 const { title, tabBarBadge: count, tabBarIcon } = descriptors[route.key]!.options;

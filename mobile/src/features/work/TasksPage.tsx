@@ -235,7 +235,7 @@ function NeedCard({
   );
 }
 
-export default function TasksPage() {
+export default function TasksPage({ dock = false }: { dock?: boolean } = {}) {
   const { colors } = useTheme();
   const synced = useReady();
   const allBots = useBots();
@@ -463,7 +463,7 @@ export default function TasksPage() {
   const remaining = allShown.length - shown.length;
 
   return (
-    <TaskPage viewKey={mode} pinned={synced && activeAll.length > 0 && (
+    <TaskPage tab={dock} title={dock ? "Tasks" : undefined} actions={dock ? add : undefined} viewKey={mode} pinned={synced && activeAll.length > 0 && (
       <LiquidSegmented
         options={VIEW_MODES.map((m) => ({
           value: m.value,
@@ -474,7 +474,7 @@ export default function TasksPage() {
         accessibilityLabel="Tasks view"
       />
     )}>
-      <Stack.Screen options={{ headerTitle: "Tasks", headerRight: () => add }} />
+      {!dock && <Stack.Screen options={{ headerTitle: "Tasks", headerRight: () => add }} />}
       {!synced ? (
         <Loading />
       ) : activeAll.length === 0 ? (

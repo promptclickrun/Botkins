@@ -9,7 +9,7 @@
 // a slide carries the face to a new place in the row. The plain logic is homeBot.ts, strip.ts and
 // rowDrag.ts.
 import { router, useIsFocused } from "expo-router";
-import { ChevronDown, Menu } from "lucide-react-native";
+import { ChevronDown, ChevronLeft, Menu } from "lucide-react-native";
 import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { View, Animated as RNAnimated, Easing, useAnimatedValue, useWindowDimensions } from "react-native";
 import { GestureDetector, GestureStateManager, usePanGesture } from "react-native-gesture-handler";
@@ -29,9 +29,8 @@ import { useWorkAccess } from "./useWorkAccess";
 import { useApp } from "@/state/store";
 import { applyCanonicalCarouselOrder, canonicalBotRef, SYNC_SETTINGS_CAP } from "../../../link-host/settings-sync.mjs";
 import { unscopeId } from "@/state/unified";
-import { BackdropLayer, BotAvatar, Dot, EmptyState, Glass, haptic, IconButton, LinkBanner, Loading, radius, space, T, Tap, useEdgePaneRegistration, useShape, useTheme } from "@/ui";
+import { BackdropLayer, BotAvatar, Dot, EmptyState, Glass, haptic, IconButton, LinkBanner, Loading, openDrawer, radius, space, T, Tap, useEdgePaneRegistration, useShape, useTheme } from "@/ui";
 import Home from "./Home";
-import { openDrawer } from "./Drawer";
 import { carouselOrder, movedOrder, rememberCarousel, homeBots, homeChat, pickHomeBot } from "./homeBot";
 import { applyPlan, DRAG } from "./drag";
 import { centreFor, driftSpeed, landingSlot, placeOf, ROW_DRAG, rowPlan, slotAfterMove } from "./rowDrag";
@@ -199,8 +198,8 @@ type BotRowProps = {
   onMove?: (id: string, to: number) => boolean;
   /** Every face can move, the first too (unified view: the row is the phone's own order). Otherwise the primary bot stays first. */
   free?: boolean;
-  /** The row's first button: the list of bots, or back to it. */
-  onList: () => void;
+  /** Only a carousel opened from the bot list has a previous page. */
+  back?: boolean;
   /** The person is reading back up the chat: the row and its buttons are tucked away, and one small pill stays (TUCK in strip.ts). */
   tucked?: boolean;
   /** The small pill was tapped: bring the row back. */
@@ -208,7 +207,7 @@ type BotRowProps = {
 };
 
 /** The row of bots, the name of the one on show, and where it is among the others. */
-function BotRow({ bots, chosen, unread, onPick, width, onWidth, menu, hasGoal, onMove, free = false, onList, tucked = false, onOpen }: BotRowProps) {
+function BotRow({ bots, chosen, unread, onPick, width, onWidth, menu, hasGoal, onMove, free = false, back, tucked = false, onOpen }: BotRowProps) {
   const { colors } = useTheme();
   const { width: windowWidth, height: windowHeight } = useWindowDimensions();
   const faceSize = rowFaceSize(windowWidth, windowHeight);
@@ -497,8 +496,7 @@ function BotRow({ bots, chosen, unread, onPick, width, onWidth, menu, hasGoal, o
       <RNAnimated.View pointerEvents={tucked ? "none" : "box-none"} accessibilityElementsHidden={tucked} importantForAccessibility={tucked ? "no-hide-descendants" : "auto"} style={away}>
       <View style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: space.sm }}>
         <View style={{ width: sideWidth, alignItems: "flex-start" }}>
-          {/* The drawer: Home (all bots), Needs you, threads, New, Search, Settings and the computer, one tap away (Drawer.tsx). */}
-          <IconButton icon={Menu} label="Menu" variant="soft" size={STRIP.button} onPress={onList} />
+          <IconButton icon={back ? ChevronLeft : Menu} label={back ? "Back" : "Menu"} variant="soft" size={STRIP.button} onPress={back ? () => router.back() : openDrawer} />
         </View>
         <View onLayout={(event) => onWidth(Math.round(event.nativeEvent.layout.width))} style={{ flex: 1, height: faceSize }}>
           {width > 0 && (
@@ -593,11 +591,6 @@ export default function BotHome({ page }: { /** Opened as a page from the list o
   const { colors } = useTheme();
   const shape = useShape();
   const focused = useIsFocused();
-  // On the root first tab (nothing to pop back to), a leading-edge swipe opens the Threads drawer.
-  useEdgePaneRegistration({
-    active: focused && !page,
-    leading: { open: openDrawer, label: "Threads" },
-  });
   const synced = useReady();
   const bots = useBots();
   const chats = useChats();
@@ -641,6 +634,7 @@ export default function BotHome({ page }: { /** Opened as a page from the list o
   const botId = bot?.id;
   const viewer = botId && unified ? access(botId) : undefined;
   const canChat = unified ? !!viewer : canCreate;
+  useEdgePaneRegistration({ active: focused && !page && !!bot && canChat, leading: { open: openDrawer, label: "Menu" } });
   const want = botId && canChat ? homeChat(chats, botId, viewer?.main ?? main, viewer?.personId ?? person) : undefined;
   const canMake = unified ? viewer?.live : online && canCreate;
   const chatId = want && "id" in want ? want.id : undefined;
@@ -673,7 +667,7 @@ export default function BotHome({ page }: { /** Opened as a page from the list o
       </Waiting>
     );
   // No bots yet, or a role that may not chat: Home has the first steps and the bots' pages.
-  if (!bot || !canChat) return <Home />;
+  if (!bot || !canChat) return <Home back={page} />;
 
   const pushCarousel = (orderedBots: Bot[]) => {
     if (!canSyncCarousel || !online || !api.setPreferences) return;
@@ -720,8 +714,7 @@ export default function BotHome({ page }: { /** Opened as a page from the list o
       hasGoal={parts?.hasGoal}
       onMove={canArrange && online ? move : undefined}
       free={unified}
-      // The drawer (Home, the list of bots, is its first row). Opened from that list as a page, the button goes back.
-      onList={page ? () => router.back() : openDrawer}
+      back={page}
       tucked={parts?.tucked}
       onOpen={parts?.onOpen}
     />

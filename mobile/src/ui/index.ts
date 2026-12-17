@@ -9,6 +9,7 @@ export { clampThreadsMenuWidth, foldGap, IPAD_TAB_HEIGHT, iPadTabBottom, listWid
 export { TwoUp } from "./TwoUp";
 export { useShape } from "./useShape";
 export { PageRoot, usePageRoot } from "./pageRoot";
+export { PhoneMenu, openDrawer } from "./PhoneMenu";
 export { Button, IconButton } from "./Button";
 export { ColorPicker } from "./ColorPicker";
 export { Field } from "./Field";

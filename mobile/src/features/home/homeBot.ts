@@ -1,5 +1,6 @@
 // The first tab shows the chosen bot, last used bot or first available bot.
 import type { Bot, ChatSummary } from "@/link/types";
+import type { Prefs } from "@/state/prefs";
 import type { AccessFor } from "./briefActivity";
 import { chatForTap } from "@/features/chat/habits";
 
@@ -7,6 +8,13 @@ type Listed = Pick<Bot, "id" | "hidden" | "pinned">;
 
 export function canUseChat(viewer: ReturnType<AccessFor>) {
   return !!viewer && viewer.view && viewer.chat && viewer.createChat && viewer.viewChats;
+}
+
+/** The drawer must target the same Chat layout as the first tab, even with a fixed startup bot. */
+export function showsBotList(look: Prefs["mainChat"], fixed: boolean, targetId: string | null, bots: readonly Listed[], access: AccessFor) {
+  if (look === "list") return true;
+  if (!fixed) return look === "brief";
+  return !targetId || !bots.some(bot => bot.id === targetId && !bot.hidden) || !canUseChat(access(targetId));
 }
 
 /**

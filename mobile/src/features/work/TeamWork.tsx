@@ -11,7 +11,7 @@ import { useBots, useCan, useChats, useOnline, usePart } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
 import { Button, EmptyState, Field, Group, IconButton, Label, Page, ReviewSheet, Row, space, T, useTextPrompt, useTheme } from "@/ui";
 
-export default function TeamWork({ tasks = false }: { tasks?: boolean }) {
+export default function TeamWork({ tasks = false, dock = false }: { tasks?: boolean; dock?: boolean }) {
   const { projectId, taskId } = useLocalSearchParams<{ projectId?: string; taskId?: string }>();
   const [picked, pick] = useState(projectId ?? "");
   useEffect(() => pick(projectId ?? ""), [projectId, taskId]);
@@ -21,7 +21,7 @@ export default function TeamWork({ tasks = false }: { tasks?: boolean }) {
   const project = projects.find((item) => item.id === picked) ?? projects[0];
   const title = tasks ? "Tasks" : "Projects";
   return (
-    <Page title={title}>
+    <Page tab={dock} title={title}>
       {!shared || !project || (tasks && !seeTasks) ? <EmptyState title={"No " + title.toLowerCase() + " shared with your role"} /> : (
         <>
           <Label>Shared projects</Label>
