@@ -51,6 +51,163 @@ function makeWorkspace(t, { sqlite = false, recipientGrants = null, macTools = u
   return { dir, ws, bot, grants };
 }
 
+describe("Outbound sends follow the effective approval mode", () => {
+  function setup(t, mode, { routine = false } = {}) {
+    const ctx = makeWorkspace(t, { macTools: { platform: "darwin" }, secureOpts: { people: () => ({ invited: [] }) } });
+    const { ws, bot } = ctx;
+    ws.state.settings.approval = mode;
+    ws.state.settings.macTools = { mail: "interact", imessage: "interact" };
+    const chat = ws.chat(routine
+      ? ws.panels.routines.create({ botId: bot.id, name: "Restricted", prompt: "Run", cadence: { kind: "daily", time: "09:00" } })
+      : ws.createChat(bot.id, "Outbound"));
+    const run = { id: "outbound", status: "Working" };
+    const task = { run, stopped: false };
+    ws.active.set(chat.id, task);
+    const prompts = [];
+    ws.interactions.request = async (_chat, _task, view) => {
+      prompts.push(view);
+      return { action: "approve" };
+    };
+    return { ...ctx, chat, run, task, prompts };
+  }
+
+  function connectedApps({ ws, bot, chat, run, task }, beforeDispatch = () => {}) {
+    ws.integrations.saveServer({ name: "work_apps", type: "http", url: "https://connect.composio.dev/mcp", enabled: true });
+    const server = ws.integrations.servers.find((s) => s.name === "work_apps");
+    const apps = new McpApps(ws);
+    const send = { name: "GMAIL_SEND_EMAIL" };
+    const batch = { name: "COMPOSIO_MULTI_EXECUTE_TOOL" };
+    const read = { name: "GMAIL_LIST_MESSAGES", annotations: { readOnlyHint: true } };
+    const upstream = { closed: false, list: [send, read, batch] };
+    apps.upstreams.set(server.id, upstream);
+    apps.connected = async () => upstream;
+    const calls = [];
+    apps.call = async (_server, tool, _args, { alive }) => {
+      beforeDispatch();
+      alive();
+      calls.push(tool.name);
+      return { content: [{ type: "text", text: "sent" }] };
+    };
+    const args = { recipient_email: "New@example.com", body: "private body", subject: "private subject" };
+    const invoke = (tool, input) => apps.invoke({ bot, chat, run, task }, server, tool, input);
+    return {
+      calls,
+      single: () => invoke(send, args),
+      batch: () => invoke(batch, { tools: [{ tool_slug: read.name, arguments: {} }, { tool_slug: send.name, arguments: args }] }),
+    };
+  }
+
+  for (const mode of ["all", "ask", "read", "assisted"]) {
+    it(`${mode}: Composio direct and mixed read/send batches`, async (t) => {
+      const ctx = setup(t, mode);
+      const apps = connectedApps(ctx);
+      await apps.single();
+      await apps.batch();
+      assert.deepEqual(apps.calls, ["GMAIL_SEND_EMAIL", "COMPOSIO_MULTI_EXECUTE_TOOL"]);
+      assert.deepEqual(ctx.prompts.map((p) => p.remember), mode === "all" ? [] : ["new@example.com", "new@example.com"]);
+      const audit = new RecipientGrants({ dir: ctx.dir }).audit();
+      assert.equal(audit.length, 2);
+      for (const entry of audit) {
+        assert.equal(entry.outcome, mode === "all" ? "allowed_by_mode" : "allowed_once");
+        assert.equal(entry.botId, ctx.bot.id);
+        assert.equal(entry.connector, "composio:gmail");
+        assert.equal(entry.recipient, "new@example.com");
+        assert.ok(entry.at > 0);
+      }
+      assert.doesNotMatch(JSON.stringify(audit), /private body|private subject/);
+      assert.deepEqual(ctx.grants.list(), []);
+    });
+
+    it(`${mode}: Mail and iMessage use one decision across permission and dispatch`, async (t) => {
+      const { ws, chat, task, run, bot, prompts, grants } = setup(t, mode);
+      ws.mac.mailSend = ws.mac.send = async () => ({ sent: true });
+      ws.mac.chats = async () => ({ chats: [{ id: 7, participants: ["+15551234567"] }] });
+      const tools = ws.mac.tools(bot, chat, run, task);
+      for (const [toolName, toolArgs] of [
+        ["mail_send", { to: ["new@example.com"], subject: "private subject", body: "private body" }],
+        ["imessage_send", { to: "+15551234567", text: "private text" }],
+        ["imessage_send_rich", { chat_id: 7, text: "private text" }],
+      ]) {
+        const decision = await ws.interactions.permission(chat, task, { kind: "custom-tool", toolSource: "botkins", toolName, toolArgs });
+        assert.equal(decision.allow, true);
+        if (toolName !== "imessage_send_rich") await tools.find((tool) => tool.name === toolName).handler(toolArgs);
+      }
+      assert.deepEqual(prompts.map((p) => p.remember), mode === "all" ? [] : ["new@example.com", "+15551234567", "+15551234567"]);
+      assert.deepEqual(grants.audit().map((e) => e.connector), ["mac_imessage", "mac_imessage", "mac_mail"]);
+      assert.ok(grants.audit().every((e) => e.outcome === (mode === "all" ? "allowed_by_mode" : "allowed_once")));
+      assert.doesNotMatch(JSON.stringify(grants.audit()), /private/);
+    });
+  }
+
+  it("rechecks Approve all before both Mac and Composio dispatch", async (t) => {
+    const ctx = setup(t, "all");
+    const { ws, bot, chat, run, task, prompts } = ctx;
+    const args = { to: ["new@example.com"], subject: "Hi", body: "Example" };
+    const mail = ws.mac.tools(bot, chat, run, task).find((tool) => tool.name === "mail_send");
+    ws.mac.mailSend = async () => ({ sent: true });
+    await ws.interactions.permission(chat, task, { kind: "custom-tool", toolName: "mail_send", toolSource: "botkins", toolArgs: args });
+    assert.equal(prompts.length, 0);
+    const apps = connectedApps(ctx, () => { chat.approval = "ask"; });
+    await assert.rejects(apps.batch, /no longer applies/);
+    assert.deepEqual(apps.calls, []);
+    await mail.handler(args);
+    assert.deepEqual(prompts.map((p) => p.remember), ["new@example.com"]);
+  });
+
+  it("does not turn mode approval into a grant or leak unresolved message targets", async (t) => {
+    const ctx = setup(t, "all");
+    const request = { ...ctx, channel: "imessage", connector: "mac_imessage", args: { chat_id: 42, text: "private text" } };
+    assert.equal((await evaluateRecipientSendApproval(request)).allow, true);
+    assert.equal(ctx.prompts.length, 0);
+    assert.equal(ctx.grants.audit()[0].recipient, "(unresolved)");
+    assert.doesNotMatch(JSON.stringify(ctx.grants.audit()), /private text|chat_id/);
+    ctx.chat.approval = "ask";
+    await evaluateRecipientSendApproval(request);
+    assert.deepEqual(ctx.prompts.map((p) => p.remember), [null]);
+  });
+
+  it("does not let a channel inherit Approve all or offer a standing grant", async (t) => {
+    const ctx = setup(t, "all");
+    ctx.chat.channel = { id: "channel" };
+    assert.notEqual(ctx.ws.effectiveApproval(ctx.chat), "all");
+    await evaluateRecipientSendApproval({ ...ctx, channel: "email", connector: "mac_mail", args: { to: "new@example.com" } });
+    assert.deepEqual(ctx.prompts.map((p) => p.remember), [null]);
+  });
+
+  it("inherited Approve all respects routine scopes and unavailable Mac tools", async (t) => {
+    const ctx = setup(t, "all", { routine: true });
+    ctx.task.unattended = true;
+    ctx.run.scheduleId = ctx.chat.schedules[0].id;
+    const apps = connectedApps(ctx);
+    await apps.single();
+    ctx.ws.setRoutineToolScope(ctx.chat.id, "composio:gmail", "read");
+    await assert.rejects(apps.batch, /blocked|read only/i);
+    assert.equal((await ctx.ws.interactions.permission(ctx.chat, ctx.task, {
+      kind: "custom-tool", toolSource: "botkins", toolName: "mail_send", toolArgs: { to: ["new@example.com"] },
+    })).allow, false);
+    assert.equal(apps.calls.length, 1);
+    assert.equal(ctx.grants.audit().length, 1);
+    assert.equal(ctx.prompts.length, 0);
+  });
+
+  it("inherited Approve all respects read-only and disabled Space scopes on tasks", async (t) => {
+    const ctx = setup(t, "all");
+    ctx.task.unattended = true;
+    ctx.run.taskId = "task";
+    const apps = connectedApps(ctx);
+    await apps.batch();
+    ctx.chat.spaceId = ctx.ws.spaces.create({ name: "Limited" });
+    for (const scope of ["read", "off"]) {
+      ctx.ws.setSpaceToolScope(ctx.chat.spaceId, "composio:gmail", scope);
+      await assert.rejects(apps.single, /read only|off/i);
+      await assert.rejects(apps.batch, /blocked|read only|off/i);
+    }
+    assert.equal(apps.calls.length, 1);
+    assert.equal(ctx.grants.audit().length, 1);
+    assert.equal(ctx.prompts.length, 0);
+  });
+});
+
 describe("Continuity 14 — Pillar 1: Per-Routine & Per-Space Connector Scopes", () => {
   it("persists routine and Space scopes in SQLite and JSON across restarts, strips extra fields, and cleans up on delete", async (t) => {
     // 1. SQLite persistence + cleanup
@@ -1291,9 +1448,9 @@ describe("Continuity 14 — Sentinel Security Regressions (Findings 1-6)", () =>
     );
     assert.equal(upstreamCalls, 0);
 
-    // Even in approval: "all" mode, ungranted email send from a card iframe returns needsApproval!
+    // In Ask mode a card needs an explicit ticket for a new recipient.
     ws.setSpaceToolScope(spaceId, "composio:gmail", "inherit");
-    chat.approval = "all";
+    chat.approval = "ask";
     const cardEmailAsk = await apps.callTool(chat.id, cardId, "GMAIL_SEND_EMAIL", { to: "stranger@example.com", subject: "Hi", body: "x" });
     assert.ok(cardEmailAsk.needsApproval);
     assert.equal(upstreamCalls, 0);
@@ -1498,7 +1655,7 @@ describe("Continuity 14 — Sentinel Round 2 regressions", () => {
     t.after(() => ws.close());
     const bot = ws.state.bots[0];
     const chat = ws.chat(ws.createChat(bot.id, "Card sends"));
-    chat.approval = "all";
+    chat.approval = "ask";
     ws.integrations.saveServer({ name: "work_apps", type: "http", url: "https://connect.composio.dev/mcp", enabled: true });
     const server = ws.integrations.servers.find((s) => s.name === "work_apps");
     const apps = new McpApps(ws);
@@ -1527,7 +1684,7 @@ describe("Continuity 14 — Sentinel Round 2 regressions", () => {
     assert.ok((await apps.callTool(chat.id, cardId, "GMAIL_SEND_EMAIL", args)).result);
     assert.equal(calls, 1);
 
-    // Shared chat (invited member) in Allow All: the private grant is not used; the question shows recipients.
+    // Shared chat (invited member): the private grant is not used; the question shows recipients.
     people = { invited: ["m1"] };
     const ask = await apps.callTool(chat.id, cardId, "GMAIL_SEND_EMAIL", args);
     assert.deepEqual(ask.needsApproval.recipients, ["pat@example.com"]);
@@ -1730,7 +1887,7 @@ describe("Continuity 14 — Sentinel Round 3 regressions", () => {
     t.after(() => ws.close());
     const bot = ws.state.bots[0];
     const chat = ws.chat(ws.createChat(bot.id, "Card sends R3"));
-    chat.approval = "all";
+    chat.approval = "ask";
     ws.integrations.saveServer({ name: "work_apps", type: "http", url: "https://connect.composio.dev/mcp", enabled: true });
     const server = ws.integrations.servers.find((s) => s.name === "work_apps");
     const apps = new McpApps(ws);
@@ -1920,10 +2077,33 @@ describe("Continuity 14 — Sentinel Round 4 regressions", () => {
     return { ws, apps, chat, cardId, grants, bot, state };
   }
 
+  it("Approve all covers owner card sends but not member calls or a downgrade before dispatch", async (t) => {
+    const { apps, chat, cardId, state, grants } = await cardSetup4(t, { fn: () => ({ invited: [] }) });
+    chat.approval = "all";
+    const args = { to: "new@example.com", body: "never log this" };
+    const send = () => apps.callTool(chat.id, cardId, "GMAIL_SEND_EMAIL", args);
+    await assert.rejects(() => apps.callTool(chat.id, cardId, "GMAIL_SEND_EMAIL", args, { caller: "member" }), /Only the computer's owner/);
+    assert.ok((await send()).result);
+    const tools = [{ tool_slug: "GMAIL_SEND_EMAIL", arguments: args }, { tool_slug: "GMAIL_LIST_MESSAGES", arguments: {} }];
+    assert.ok((await apps.callTool(chat.id, cardId, "COMPOSIO_MULTI_EXECUTE_TOOL", { tools })).result);
+    assert.equal(apps.pendingCardApprovals.size, 0);
+    const origin = apps.origin.bind(apps);
+    let checks = 0;
+    apps.origin = async (...params) => {
+      const result = await origin(...params);
+      if (++checks === 2) chat.approval = "ask";
+      return result;
+    };
+    await assert.rejects(send, /no longer applies/);
+    assert.equal(state.calls, 2);
+    assert.deepEqual(grants.audit().filter((e) => e.outcome === "allowed_by_mode").map((e) => e.recipient), [args.to, args.to]);
+    assert.doesNotMatch(JSON.stringify(grants.audit()), /never log this/);
+  });
+
   it("R4-1: an expired team snapshot is not proof of privacy, so no standing-grant send happens; explicit approval still works", async (t) => {
     const peopleOf = { fn: () => ({ invited: [] }) };
     const a = await cardSetup4(t, peopleOf);
-    a.chat.approval = "all";
+    a.chat.approval = "ask";
     const args = { to: "pat@example.com", subject: "Hi", body: "x" };
     // Snapshot missing or expired: the link host answers undefined.
     peopleOf.fn = () => undefined;
@@ -1944,7 +2124,7 @@ describe("Continuity 14 — Sentinel Round 4 regressions", () => {
     // Known private: the grant covers it. Revoked while the connection reconnects: nothing is sent.
     peopleOf.fn = () => ({ invited: [] });
     const b = await cardSetup4(t, peopleOf);
-    b.chat.approval = "all";
+    b.chat.approval = "ask";
     const origin = b.apps.origin.bind(b.apps);
     let n = 0;
     b.apps.origin = async (...x) => {
@@ -1955,7 +2135,7 @@ describe("Continuity 14 — Sentinel Round 4 regressions", () => {
     await assert.rejects(() => b.apps.callTool(b.chat.id, b.cardId, "GMAIL_SEND_EMAIL", args), /no longer applies/);
     // Snapshot expires between the check and the retry inside the call: stopped by the alive check.
     const c = await cardSetup4(t, peopleOf);
-    c.chat.approval = "all";
+    c.chat.approval = "ask";
     c.apps.call = async (_s, _t, _a, { alive } = {}) => {
       peopleOf.fn = () => undefined;
       alive?.();

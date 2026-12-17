@@ -457,7 +457,7 @@ export class Interactions {
     if (task.run?.inbox) this.ws.inbox.validate(task.run, task);
     // A Botkins Router reviewer (desktop/router.mjs) reads and reports: anything else is refused, never asked.
     if (chat.readOnlyWorker && (!request.readOnly || request.sandboxEscape)) return { allow: false };
-    // Route outbound Mail / iMessage send approvals through per-recipient standing grants ONLY when
+    // Route outbound Mail / iMessage send approvals through the recipient gate ONLY when
     // provenance is Botkins's own local tool (never foreign MCP, hooks, managed approvals, or sandbox
     // escalations), AFTER verifying readOnlyWorker and connector scopes.
     if (
@@ -511,8 +511,8 @@ export class Interactions {
         resolvedChat,
       });
       if (decision.allow) {
-        task._recipientApproved ??= new Set();
-        task._recipientApproved.add(canonicalRecipientApprovalKey(request.toolName, toolArgs));
+        task._recipientApproved ??= new Map();
+        task._recipientApproved.set(canonicalRecipientApprovalKey(request.toolName, toolArgs), decision);
       }
       return decision;
     }
