@@ -204,7 +204,7 @@ export default function Drawer() {
         <ScrollView contentContainerStyle={{ paddingHorizontal: space.md, paddingBottom: space.xl, gap: space.lg }} showsVerticalScrollIndicator={false}>
           <Group>
             <Row leading={<House size={20} color={colors.ink} />} title="All bots" onPress={go(() => openOtherMain("carousel"))} />
-            <Row leading={<Inbox size={20} color={colors.ink} />} title="Inbox" subtitle={waiting ? `${waiting} waiting` : undefined} chevron onPress={go(() => router.push("/brief"))} />
+            <Row leading={<Inbox size={20} color={colors.ink} />} title="Inbox" subtitle={waiting ? `${waiting} waiting` : undefined} chevron onPress={go(() => router.navigate("/brief"))} />
             {bot && <Row leading={<BotAvatar bot={bot} size={28} badge={false} />} title={bot.name} subtitle="On show" onPress={close} />}
             <Row leading={<LayoutGrid size={20} color={colors.ink} />} title="All" subtitle="Spaces, projects, work and files" onPress={go(() => router.navigate("/all" as Href))} />
           </Group>

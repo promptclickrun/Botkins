@@ -1,8 +1,9 @@
-// The start screen and All stay on the bar. Every tab can move.
+// Chat, Inbox and More always stay on the bar. Every tab can move.
 
 /** Projects uses the studio route so /projects still opens the standalone list. */
 export const TABS = [
-  { id: "index", label: "Bot" },
+  { id: "index", label: "Chat" },
+  { id: "inbox", label: "Inbox" },
   { id: "chats", label: "Threads" },
   { id: "projects", label: "Projects" },
   { id: "spaces", label: "Spaces" },
@@ -11,65 +12,80 @@ export const TABS = [
   { id: "all", label: "All" },
 ] as const;
 export type TabId = (typeof TABS)[number]["id"];
-/** A tab a person can put on the bar or take off it. The start screen and All always stay. */
-export type PinId = Exclude<TabId, "index" | "all">;
+/** The tabs that never leave the bar: Chat, Inbox and More (All). */
+export const PERMANENT: readonly TabId[] = ["index", "inbox", "all"];
+/** A tab a person can put on the bar or take off it. */
+export type PinId = Exclude<TabId, "index" | "inbox" | "all">;
 
 export const PINNABLE: PinId[] = ["chats", "projects", "spaces", "work", "market"];
-/** iPhone shows five tabs: the bot, All, and three of the person's own. */
-export const BAR_MAX = 3;
-export const USUAL_BAR: PinId[] = ["chats", "projects"];
-
-// Projects is a phone-only pin. Desktop sync must neither erase it nor replace the new default.
-export function barFromSidebar(saved: readonly PinId[], incoming: readonly PinId[]): PinId[] {
-  const index = saved.indexOf("projects");
-  if (index < 0) return barOf(incoming);
-  if (saved.join() === USUAL_BAR.join() && incoming.join() === "chats,work") return USUAL_BAR;
-  const next = barOf(incoming).filter((id) => id !== "projects").slice(0, BAR_MAX - 1);
-  return [...next.slice(0, index), "projects", ...next.slice(index)];
-}
-/**
- * The bar phones started with while Home was a tab of its own. Home is the first tab's other look
- * now (`prefs.mainChat`), so it is no longer a tab to pin: a phone still on this bar gets the usual one.
- */
-const HOME_USUAL = ["home", "work"];
+/** iPhone shows five tabs: Chat, Inbox, More and two of the person's own. */
+export const BAR_MAX = 2;
+export const USUAL_BAR: PinId[] = ["chats"];
+/** Saved bars before this version had the start screen as their only first tab. */
+export const BAR_VERSION = 2;
 
 export const isPin = (id: unknown): id is PinId => PINNABLE.includes(id as PinId);
+const isPermanent = (id: unknown): id is TabId => PERMANENT.includes(id as TabId);
 
-/** A saved bar made whole: names it doesn't know dropped, each tab once, three at most. */
+/** A saved bar made whole: names it doesn't know dropped, each tab once, two at most. */
 export function barOf(saved: unknown): PinId[] {
-  if (!Array.isArray(saved) || saved.join() === HOME_USUAL.join()) return USUAL_BAR;
+  if (!Array.isArray(saved)) return [...USUAL_BAR];
   return saved.filter(isPin).filter((id, at, all) => all.indexOf(id) === at).slice(0, BAR_MAX);
 }
 
+/** A saved layout made whole. It keeps the place of each permanent tab and each pin. */
+export function barLayoutOf(saved: unknown): TabId[] {
+  if (!Array.isArray(saved)) return [];
+  const layout = [...new Set(saved.filter((id): id is TabId => isPermanent(id) || isPin(id)))];
+  return PERMANENT.every(id => layout.includes(id)) ? layout : [];
+}
+
+// ---- Bars saved before Chat and Inbox were separate tabs (no `barVersion`).
+
+const OLD_DEFAULTS = ["chats,projects", "chats,work", "home,work"];
 /** The five tabs before the bar could be changed, in their usual order ("index" was Home). */
 const OLD_USUAL = ["index", "chats", "spaces", "work", "market"];
 
 /**
  * The bar for a phone that saved the old order of five tabs. A person who had put them in their own
- * order keeps the first three of it; one who never did gets the usual bar.
+ * order keeps the first pins of it; one who never did gets the usual bar.
  */
 export function barFromOrder(saved: unknown): PinId[] {
-  if (!Array.isArray(saved)) return USUAL_BAR;
+  if (!Array.isArray(saved)) return [...USUAL_BAR];
   const kept = saved.filter((id): id is string => typeof id === "string" && OLD_USUAL.includes(id)).filter((id, at, all) => all.indexOf(id) === at);
   const order = [...kept, ...OLD_USUAL.filter((id) => !kept.includes(id))];
-  if (order.join() === OLD_USUAL.join()) return USUAL_BAR;
+  if (order.join() === OLD_USUAL.join()) return [...USUAL_BAR];
   // "index" was Home then, and Home is no tab to pin: the rest keep their order.
-  return barOf(order.filter((id) => id !== "index"));
+  return barOf(order);
 }
 
-/** Keep the positions of the two permanent tabs local. All and the desktop sidebar can
- * still change which pins fill the other slots, and in which order. */
-export function barLayoutOf(saved: unknown): TabId[] {
-  if (!Array.isArray(saved)) return [];
-  const layout = saved.filter((id): id is TabId => id === "index" || id === "all" || isPin(id));
-  return layout.includes("index") && layout.includes("all") ? [...new Set(layout)] : [];
+/**
+ * The saved bar and layout, upgraded once. An untouched old default becomes Chat, Inbox, Threads,
+ * More. Keep a chosen order and put Inbox beside Chat in the old start screen's slot.
+ */
+export function readBar(saved: { bar?: unknown; barLayout?: unknown; tabOrder?: unknown; barVersion?: unknown }): { bar: PinId[]; barLayout: TabId[] } {
+  if (saved.barVersion === BAR_VERSION) return { bar: barOf(saved.bar), barLayout: barLayoutOf(saved.barLayout) };
+  const layout = Array.isArray(saved.barLayout) ? saved.barLayout.filter((id): id is TabId => id === "index" || id === "all" || isPin(id)) : [];
+  const oldLayout = layout.includes("index") && layout.includes("all") ? [...new Set(layout)] : [];
+  if (!Array.isArray(saved.bar)) return { bar: barFromOrder(saved.tabOrder), barLayout: [] };
+  const untouched = OLD_DEFAULTS.includes(saved.bar.join()) && !oldLayout.length;
+  if (untouched) return { bar: [...USUAL_BAR], barLayout: [] };
+  // A third pin added to the old default takes priority over the inherited Projects pin.
+  const pins = [...new Set(saved.bar.filter(isPin))];
+  const bar = pins.length > BAR_MAX && pins[0] === "chats" && pins[1] === "projects" && !oldLayout.length
+    ? barOf(pins.filter(id => id !== "projects")) : barOf(pins);
+  if (!oldLayout.length) return { bar, barLayout: [] };
+  const barLayout = oldLayout.filter(id => !isPin(id) || bar.includes(id));
+  barLayout.splice(barLayout.indexOf("index") + 1, 0, "inbox");
+  return { bar, barLayout };
 }
 
-export function barTabs(bar: readonly PinId[], _brief = false, layout?: readonly TabId[]): TabId[] {
-  if (!layout?.length) return ["index", ...bar, "all"];
+/** The tabs on the bar, in order. Pins fill the pin places of a saved layout. */
+export function barTabs(bar: readonly PinId[], layout?: readonly TabId[]): TabId[] {
+  if (!layout?.length) return ["index", "inbox", ...bar, "all"];
   let next = 0;
   const tabs = layout.filter(id => !isPin(id) || bar.includes(id)).map(id => isPin(id) ? bar[next++] : id);
-  // Extra pins go after the last pin, or before a trailing All on a two-tab bar.
+  // Extra pins go after the last pin, or before a trailing All when the bar has no pin yet.
   const last = tabs.findLastIndex(isPin);
   tabs.splice(last >= 0 ? last + 1 : tabs.at(-1) === "all" ? tabs.length - 1 : tabs.length, 0, ...bar.slice(next));
   return tabs;
@@ -81,7 +97,7 @@ export function moveTab(tabs: readonly TabId[], id: TabId, to: number | null): T
   const next = tabs.filter(tab => tab !== id);
   if (to === null) return next;
   next.splice(Math.max(0, to), 0, id);
-  if (next.length > BAR_MAX + 2) {
+  if (next.length > BAR_MAX + PERMANENT.length) {
     const bumped = next.findLastIndex(tab => tab !== id && isPin(tab));
     next.splice(bumped, 1);
   }
@@ -107,13 +123,4 @@ export const withoutPin = (bar: readonly PinId[], id: PinId): PinId[] => bar.fil
 export function withPinMoved(bar: readonly PinId[], id: PinId, by: -1 | 1): PinId[] | null {
   const to = bar.indexOf(id) + by;
   return bar.includes(id) && to >= 0 && to < bar.length ? withPin(bar, id, to).bar : null;
-}
-
-/**
- * The word under the first tab: the bot's name when it is one short word, as the other labels are
- * (a long label widens its tab into the next one), otherwise its first word, otherwise "Bot".
- */
-export function botTabLabel(name: string | undefined): string {
-  const first = (name ?? "").trim().split(/\s+/)[0] ?? "";
-  return first.length > 0 && first.length <= 8 ? first : "Bot";
 }

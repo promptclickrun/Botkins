@@ -2,7 +2,7 @@
 // 1. Downloadable avatar faces referenced by bots (auto-install missing face-<sha256> IDs)
 // 2. Appearance (mode, lightTheme, darkTheme, backdrop, thinkingStyle, font, textSize + textSizePicked, agentMessages, agentBubbleColor).
 //    Animations stays per device: the phone's switch never moves the computer's, nor the reverse.
-// 3. Menu layout / All-page arrangement (`bar`, `allOrder` <-> host `settings.sidebar`)
+// The phone's navigation and the computer's sidebar are independent.
 // 4. Chat display (`work`, `updates`, `completionPosition`, `botTap`, `markdown`, `highlight`, `wrapCode`, `timestamps`).
 //    Work in chat goes to a computer with "work-in-chat-v1" as `work`, and to an older one as the old
 //    pair (`steps`, `thinking`); either comes back as `work` (syncedWork in desktop/src/shared/workStory.ts).
@@ -29,16 +29,12 @@ import {
   cleanChatDisplay,
   hostAppearanceToMobilePrefs,
   missingDownloadedFaceIds,
-  mobileMenuToSidebar,
   mobilePrefsToHostAppearance,
   mobileTextSizeToDesktop,
-  sidebarToMobileMenu,
   SYNC_SETTINGS_CAP,
   WORK_IN_CHAT_CAP,
 } from "../../link-host/settings-sync.mjs";
 import { pairOfWork, syncedSwitches, syncedWork } from "../../../desktop/src/shared/workStory";
-import { barFromSidebar } from "@/state/tabs";
-import { placeOrder } from "@/features/all/places";
 
 let applyingRemote = false;
 
@@ -89,11 +85,6 @@ export function pushMobilePrefsPatch(patch: Partial<Prefs>, before: Prefs) {
   const appearance = mobilePrefsToHostAppearance(patch as Record<string, unknown>, before) as Partial<Appearance> | null;
   if (appearance && canWriteOwnerSettings()) {
     out.appearance = appearance;
-  }
-  if ((patch.bar !== undefined || patch.allOrder !== undefined) && canWriteOwnerSettings()) {
-    const currentSidebar = useApp.getState().parts.settings?.sidebar;
-    const after = { bar: patch.bar ?? before.bar, allOrder: patch.allOrder ?? before.allOrder };
-    out.sidebar = mobileMenuToSidebar(after, currentSidebar);
   }
   if (Object.keys(out).length > 0) {
     pushSyncedPreferences(out);
@@ -177,7 +168,6 @@ export function mobileBotCarouselRefs(bot: { id: string; hostId?: string }, fall
 
 // Track the last seen JSON snapshots from the host so we only reconcile when host values actually change.
 let lastAppearanceJson = "";
-let lastSidebarJson = "";
 let lastChatDisplayJson = "";
 let lastChipOrderJson = "";
 let lastTaskFiltersJson = "";
@@ -186,7 +176,6 @@ const faceRequests = new Map<string, FaceRequest>();
 
 export function resetSettingsSyncCursors() {
   lastAppearanceJson = "";
-  lastSidebarJson = "";
   lastChatDisplayJson = "";
   lastChipOrderJson = "";
   lastTaskFiltersJson = "";
@@ -268,31 +257,6 @@ export function applyHostSettingsSync(state: ReturnType<typeof useApp.getState>)
             (diff as Record<string, unknown>)[k] = v;
           }
         }
-        if (Object.keys(diff).length) {
-          applyingRemote = true;
-          try {
-            setPrefs(diff);
-          } finally {
-            applyingRemote = false;
-          }
-        }
-      }
-    }
-  }
-
-  // 3. Sync Menu Layout / Sidebar (owner)
-  if (isOwner && settings.sidebar && Array.isArray(settings.sidebar.order) && Array.isArray(settings.sidebar.hidden)) {
-    const json = JSON.stringify({ order: settings.sidebar.order, hidden: settings.sidebar.hidden });
-    if (json !== lastSidebarJson) {
-      lastSidebarJson = json;
-      const cur = usePrefs.getState();
-      const mapped = sidebarToMobileMenu(settings.sidebar, { allOrder: cur.allOrder });
-      if (mapped) {
-        const nextBar = barFromSidebar(cur.bar, mapped.bar);
-        const nextOrder = placeOrder(mapped.allOrder);
-        const diff: Partial<Prefs> = {};
-        if (nextBar.join() !== cur.bar.join()) diff.bar = nextBar;
-        if (nextOrder.join() !== placeOrder(cur.allOrder).join()) diff.allOrder = nextOrder;
         if (Object.keys(diff).length) {
           applyingRemote = true;
           try {

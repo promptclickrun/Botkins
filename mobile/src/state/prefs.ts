@@ -10,7 +10,7 @@ import { TEXT_SIZE_DEFAULT } from "@/ui/textSize";
 import { normalizeAgentBubbleColor } from "@/features/chat/agentBubble";
 import { cleanSavedFilters, isSwimlaneMode, type SavedTaskFilter, type SwimlaneMode } from "@/features/work/factory";
 import { DEFAULT_AVATAR_ANIMATIONS, readAvatarAnimations } from "./avatarPrefs";
-import { barFromOrder, barLayoutOf, barOf, type PinId, type TabId, USUAL_BAR } from "./tabs";
+import { BAR_VERSION, readBar, type PinId, type TabId, USUAL_BAR } from "./tabs";
 
 const KEY = "botkins.prefs.v1";
 
@@ -50,7 +50,7 @@ export type Prefs = {
   /** What the Marketplace tab showed last: apps (Composio) or plugins. */
   /** Notices shown one time and closed (a plugin the computer switched off): one key for each computer, plugin and place. */
   toldNotices: string[];
-  /** Up to three ordered pins in addition to the start screen and All. */
+  /** Optional pins alongside Chat, Inbox and More. */
   bar: PinId[];
   barLayout: TabId[];
   /** The order of All's tiles, by a place's id. A place it doesn't name follows in the usual order. */
@@ -166,9 +166,7 @@ export function readPrefs(saved: Record<string, unknown>): Prefs {
     avatarAnimations: readAvatarAnimations(saved.avatarAnimations),
     todayOpen: typeof saved.todayOpen === "boolean" ? saved.todayOpen : defaults.todayOpen,
     toldNotices: Array.isArray(saved.toldNotices) ? saved.toldNotices.filter((key): key is string => typeof key === "string" && key.length <= 700).slice(-400) : defaults.toldNotices,
-    // A phone from before the bar could be changed saved the order of its five tabs.
-    bar: Array.isArray(saved.bar) ? barOf(saved.bar) : barFromOrder(saved.tabOrder),
-    barLayout: barLayoutOf(saved.barLayout),
+    ...readBar(saved),
     allOrder: ids(saved.allOrder).slice(0, 60),
     allHidden: ids(saved.allHidden).slice(0, 60),
     carouselOrders: botOrders(saved.carouselOrders),
@@ -210,6 +208,10 @@ export function readPrefs(saved: Record<string, unknown>): Prefs {
   };
 }
 
+export function startPath({ mainChat }: Pick<Prefs, "mainChat">) {
+  return mainChat === "brief" ? "/brief" : "/conversation";
+}
+
 export async function loadPrefs() {
   try {
     const saved = await readKept(KEY);
@@ -228,7 +230,7 @@ export function onPrefsPatch(listener: PrefsPatchListener) {
     patchListeners.delete(listener);
   };
 }
-const writes = preferenceWrites(usePrefs, value => keep(KEY, JSON.stringify(value)), (patch, before) => {
+const writes = preferenceWrites(usePrefs, value => keep(KEY, JSON.stringify({ ...value, barVersion: BAR_VERSION })), (patch, before) => {
   for (const listener of patchListeners) listener(patch, before);
 });
 export const setPrefs: typeof writes.write = (patch, edit, ready) =>

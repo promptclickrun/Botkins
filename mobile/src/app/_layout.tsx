@@ -87,7 +87,8 @@ export default function RootLayout() {
     if (booted && cover === "unknown") setCover(launchCovered({ paired, hydrated, synced }) ? "on" : "off");
   }, [booted, cover, paired, hydrated, synced]);
   const covering = cover === "on";
-  const waitingHome = useHomeBotWait(useMemo(() => homeBots(bots), [bots]));
+  const startsInChat = usePrefs(prefs => prefs.mainChat === "carousel");
+  const waitingHome = useHomeBotWait(useMemo(() => homeBots(bots), [bots]), covering && startsInChat && (pathname === "/" || pathname === "/conversation"));
   const elapsedMs = useElapsedMarks(covering, LAUNCH_MARKS);
   const holding = covering && launchHolds({ paired, hydrated, synced, link, waitingHome, elapsedMs });
   const coverGone = useCallback(() => setCover("off"), []);
@@ -202,10 +203,10 @@ export default function RootLayout() {
               <Stack.Screen name="demo" options={half} />
             </Stack.Protected>
             <Stack.Protected guard={paired} redirectTo="/welcome">
+              <Stack.Screen name="index" options={{ headerShown: false, animation: "none" }} />
               <Stack.Screen name="(tabs)" options={{ headerShown: false, gestureEnabled: false, fullScreenGestureEnabled: false, contentStyle: { backgroundColor: screenBg } }} />
               {/* A tab that is not on the bar, opened from All as a page (src/features/all/PlacePage.tsx). */}
               <Stack.Screen name="place/[id]" />
-              <Stack.Screen name="brief" />
               <Stack.Screen name="inbox-update" options={half} />
               {/* The row of bots draws its own top, under the clock, as it does in its tab. */}
               <Stack.Screen name="main" options={{ headerShown: false, contentStyle: { backgroundColor: screenBg } }} />
@@ -429,7 +430,7 @@ export default function RootLayout() {
           </Stack>
           </DecisionBackdrop>
           </EdgeSwipeHost>
-          {cover === "off" && pathname === "/" && paired && !demo && profileLoaded && !profilePrompt && !pendingProfile && <StartPrompt />}
+          {cover === "off" && (pathname === "/brief" || pathname === "/conversation") && paired && !demo && profileLoaded && !profilePrompt && !pendingProfile && <StartPrompt />}
           <ToastHost />
         </ThemeProvider>
         </TagFontReady.Provider>

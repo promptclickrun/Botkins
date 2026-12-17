@@ -1,5 +1,8 @@
 import { MenuView } from "@react-native-menu/menu";
-import { Bell, ChevronsUpDown, CircleCheck, FolderClosed, Inbox, MessageCircle, MessagesSquare, SquarePen, Users } from "lucide-react-native";
+import { Bell, ChevronsUpDown, CircleCheck, Inbox, MessageCircle, SquarePen, Users } from "lucide-react-native";
+import { PLACE_ICONS } from "@/features/all/placeIcons";
+import { usePlaces } from "@/features/all/usePlaces";
+import { barTabs, isPin } from "@/state/tabs";
 import { useMemo, useState } from "react";
 import { Modal, ScrollView, View, useWindowDimensions } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -21,6 +24,7 @@ import { useWorkAccess } from "./useWorkAccess";
 type Screen = Prefs["mainChat"];
 const labels = { brief: "Inbox", carousel: "Chat", list: "Bots" };
 const icons = { brief: Inbox, carousel: MessageCircle, list: Users };
+const dockIcons = { ...PLACE_ICONS, index: MessageCircle, inbox: Inbox, all: ChevronsUpDown };
 const options: Screen[] = ["brief", "carousel", "list"];
 
 // A preview never mounts a real chat, reads messages or creates a Main chat.
@@ -30,7 +34,11 @@ function Preview({ screen, bots, bot }: { screen: Screen; bots: Bot[]; bot?: Bot
   const name = bot?.name ?? "Your bot";
   const line = { flexDirection: "row", alignItems: "center", gap: space.sm } as const;
   const first = screen === "carousel" ? name : labels[screen];
-  const dock = [icons[screen], MessagesSquare, FolderClosed, ChevronsUpDown];
+  const bar = usePrefs(p => p.bar);
+  const layout = usePrefs(p => p.barLayout);
+  const available = usePlaces();
+  const dock = barTabs(bar, layout).filter(id => !isPin(id) || available.includes(id));
+  const active = screen === "brief" ? "inbox" : "index";
   return <View accessible accessibilityLabel={screen === "carousel" ? `Preview of ${name}'s chat` : `${first} preview`}
     style={{ backgroundColor: colors.canvas, borderRadius: 22, overflow: "hidden", gap: space.sm, paddingBottom: space.md }}>
     {screen === "brief" ? <>
@@ -57,9 +65,12 @@ function Preview({ screen, bots, bot }: { screen: Screen; bots: Bot[]; bot?: Bot
     </View>}
     <View style={{ ...line, paddingHorizontal: space.md }}>
       <View style={{ ...line, flex: 1, padding: 4, backgroundColor: colors.surface, borderRadius: 28 }}>
-        {dock.map((Icon, index) => <View key={index} style={{ flex: 1, alignItems: "center", paddingVertical: 6, borderRadius: 20, backgroundColor: !index ? tint(colors.ink, 0.1) : undefined }}>
-          {!index && bot && screen === "carousel" ? <BotAvatar bot={bot} size={20} still /> : <Icon size={18} color={colors.ink} />}
-        </View>)}
+        {dock.map(id => {
+          const Icon = dockIcons[id];
+          return <View key={id} style={{ flex: 1, alignItems: "center", paddingVertical: 6, borderRadius: 20, backgroundColor: id === active ? tint(colors.ink, 0.1) : undefined }}>
+            <Icon size={18} color={colors.ink} />
+          </View>;
+        })}
       </View>
       <View style={{ backgroundColor: colors.surface, padding: 10, borderRadius: 22 }}><SquarePen size={18} color={colors.ink} /></View>
     </View>

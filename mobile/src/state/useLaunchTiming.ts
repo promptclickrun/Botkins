@@ -13,16 +13,16 @@ const WAIT_MARKS = [HOME_BOT_WAIT_MS];
  * Whether the first tab still waits for its saved bot (waitingForHomeBot): unified view, the bot
  * isn't among `shown` yet and a computer is still connecting. HOME_BOT_WAIT_MS at most.
  */
-export function useHomeBotWait(shown: readonly { id: string }[]): boolean {
+export function useHomeBotWait(shown: readonly { id: string }[], enabled = true): boolean {
   const fixed = usePrefs(fixedStart);
   const saved = useHomeId(fixed, usePrefs(prefs => prefs.homeBot));
   const targetHost = useApp(state => state.browsingHome ? undefined : fixed?.host);
   const unified = useApp((state) => state.unified);
   const unifiedHosts = useApp((state) => state.unifiedHosts);
   const facts = { saved, shown, unified, unifiedHosts, targetHost };
-  const could = waitingForHomeBot({ ...facts, elapsedMs: 0 });
+  const could = enabled && waitingForHomeBot({ ...facts, elapsedMs: 0 });
   const elapsedMs = useElapsedMarks(could, WAIT_MARKS);
-  return waitingForHomeBot({ ...facts, elapsedMs });
+  return could && waitingForHomeBot({ ...facts, elapsedMs });
 }
 
 /**

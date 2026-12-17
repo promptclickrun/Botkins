@@ -3,7 +3,6 @@ import Brief from "./Brief";
 import { InboxDaybreak, useCoastViewport } from "./InboxDaybreak";
 import { InboxTodos } from "./InboxTodos";
 
-// Both the optional start tab and the standalone Inbox route use the same page.
 export default function InboxPage() {
   const viewport = useCoastViewport();
   const [newItem, create] = useState(0);

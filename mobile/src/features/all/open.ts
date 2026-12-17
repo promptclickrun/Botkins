@@ -24,10 +24,10 @@ export function openPlace(id: PlaceId) {
 
 /**
  * Back to the Chats list from a page over it, when a chat is left for good: its tab when Chats is on
- * the bar, otherwise the first screen.
+ * the bar, otherwise Chat.
  */
 export function backToChats() {
-  router.dismissTo((onBar("chats") ? "/chats" : "/") as Href);
+  router.dismissTo((onBar("chats") ? "/chats" : "/conversation") as Href);
 }
 
 /** Push the full list over Inbox or Carousel without changing the first tab. */

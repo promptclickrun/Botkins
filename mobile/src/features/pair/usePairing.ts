@@ -3,6 +3,7 @@ import { useState } from "react";
 import { LinkError } from "@/link/client";
 import type { PairTarget } from "@/link/pairing";
 import { pairWith } from "@/state/link";
+import { startPath, usePrefs } from "@/state/prefs";
 import { askPersonName } from "./askName";
 import { showToast } from "@/state/store";
 import { haptic } from "@/ui";
@@ -26,7 +27,7 @@ export function usePairing() {
       const pairing = await pairWith(target, person);
       haptic.success();
       showToast("Paired with " + pairing.name, "success");
-      router.dismissTo("/");
+      router.dismissTo(startPath(usePrefs.getState()));
       return true;
     } catch (reason) {
       haptic.warn();

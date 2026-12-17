@@ -5,7 +5,7 @@
 // actions. The phone's own bar takes no drag, so "On your bar" is where the bar is arranged.
 // The plain logic is places.ts and grid.ts.
 import { type Href, router, useScrollToTop } from "expo-router";
-import { ArrowUpDown, Search as SearchIcon, Inbox } from "lucide-react-native";
+import { ArrowUpDown, Search as SearchIcon } from "lucide-react-native";
 import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { useWindowDimensions, View } from "react-native";
 import Animated, { useAnimatedRef, useAnimatedScrollHandler, useSharedValue } from "react-native-reanimated";
@@ -137,7 +137,6 @@ function AllFrame({ children, scroll, scrollEnabled }: { children: ReactNode; sc
   useScrollToTop(scroll.ref);
   const { colors } = useTheme();
   const backdrop = usePrefs((prefs) => prefs.backdrop);
-  const hasBrief = usePrefs((prefs) => prefs.mainChat === "brief");
   const hasBackdrop = backdrop !== "clean";
   const insets = useSafeAreaInsets();
   // Beside the side rail on iPhone Duo, and with no room for a tab bar that is in the rail.
@@ -168,7 +167,6 @@ function AllFrame({ children, scroll, scrollEnabled }: { children: ReactNode; sc
         right={right}
         actions={
           <>
-            {!hasBrief && <IconButton icon={Inbox} label="Inbox" size={44} variant="glass" onPress={() => router.push("/brief")} />}
             <IconButton icon={ArrowUpDown} label="Arrange tabs" size={44} variant="glass" onPress={() => router.push("/settings/tabs" as Href)} />
             <SettingsButton />
           </>

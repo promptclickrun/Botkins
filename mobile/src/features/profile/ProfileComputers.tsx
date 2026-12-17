@@ -5,7 +5,7 @@ import { Link2, Monitor, Plus, UserRound } from "lucide-react-native";
 import { useState } from "react";
 import { Alert, View } from "react-native";
 import type { ProfileHost } from "@/link/profile";
-import { usePrefs } from "@/state/prefs";
+import { startPath, usePrefs } from "@/state/prefs";
 import { removeProfileHost, selectProfileHost, syncLocalPairings, useProfile } from "@/state/profile";
 import { useApp } from "@/state/store";
 import { Badge, EmptyState, Group, IconButton, IconTile, Loading, Page, Row, space, T, useTheme } from "@/ui";
@@ -34,7 +34,7 @@ export default function ProfileComputers() {
   const choose = async (host: ProfileHost) => {
     setRevealedId(null);
     const pairing = await selectProfileHost(host);
-    if (pairing) router.dismissTo("/");
+    if (pairing) router.dismissTo(startPath(usePrefs.getState()));
   };
 
   const confirmRemove = (serverId: string) => {

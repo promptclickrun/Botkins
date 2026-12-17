@@ -60,8 +60,8 @@ test("a computer without spaces shows no Spaces tile, and keeps the pin for one 
   const before = { bar: ["spaces", "work"] as const, order: [], hidden: [] };
   const items = allItems(before, without);
   assert.deepEqual(groups(items).bar, ["work"]);
-  const saved = savedFrom(moved(items, "chats", "bar", 0, CAPS), before, without);
-  assert.deepEqual(saved.bar, ["chats", "work", "spaces"]);
+  const saved = savedFrom(moved(items, "wiki", "more", 0, CAPS), before, without);
+  assert.deepEqual(saved.bar, ["work", "spaces"]);
   assert.ok(saved.allOrder.includes("spaces"));
 });
 
@@ -69,13 +69,13 @@ test("a drop saves the bar, the order and what is hidden", () => {
   const before = { bar: ["chats", "work"] as const, order: [], hidden: [] };
   const items = allItems(before, ALL, true);
   const pinned = savedFrom(moved(items, "market", "bar", 1, CAPS), before, ALL);
-  assert.deepEqual(pinned.bar, ["chats", "market", "work"]);
+  assert.deepEqual(pinned.bar, ["chats", "market"]);
   assert.deepEqual(pinned.allHidden, []);
   assert.equal(pinned.allOrder.length, PLACES.length);
   const full = allItems({ bar: pinned.bar, order: pinned.allOrder, hidden: [] }, ALL, true);
   const bumped = savedFrom(moved(full, "spaces", "bar", 0, CAPS), { bar: pinned.bar, order: pinned.allOrder, hidden: [] }, ALL);
-  assert.deepEqual(bumped.bar, ["spaces", "chats", "market"]);
-  assert.equal(bumped.allOrder[0], "work", "the tab that came off the bar is first in More");
+  assert.deepEqual(bumped.bar, ["spaces", "chats"]);
+  assert.equal(bumped.allOrder[0], "market", "the tab that came off the bar is first in More");
   const hid = savedFrom(moved(items, "wiki", "hidden", 0, CAPS), before, ALL);
   assert.deepEqual(hid.allHidden, ["wiki"]);
   const again = allItems({ bar: hid.bar, order: hid.allOrder, hidden: hid.allHidden }, ALL);

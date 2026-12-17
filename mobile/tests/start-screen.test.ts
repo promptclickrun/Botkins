@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { act, createElement as el } from "react";
 import { mount, phoneModule } from "./render-phone";
 import { useApp } from "../src/state/store";
+import { barTabs } from "../src/state/tabs";
 import { browseHome, startBotId } from "../src/state/homeTarget";
 import { homeChatIdOf } from "../src/state/bootCacheLogic";
 import { buildUnifiedHostsStatus } from "../src/state/unified";
@@ -39,6 +40,23 @@ function preferences(saved: string | null, locked = false) {
   return { ...prefs, restart: () => preferences(saved) };
 }
 
+test("the old default upgrades once and an explicit Projects pin survives every start mode and restart", async () => {
+  const prefs = preferences(JSON.stringify({ bar: ["chats", "projects"], mainChat: "list" }));
+  await prefs.loadPrefs();
+  assert.deepEqual(barTabs(prefs.usePrefs.getState().bar), ["index", "inbox", "chats", "all"]);
+  const barLayout = ["all", "chats", "inbox", "projects", "index"] as const;
+  for (const mainChat of ["carousel", "list", "brief"] as const) {
+    prefs.setPrefs({ bar: ["chats", "projects"], barLayout: [...barLayout] });
+    prefs.setPrefs({ mainChat });
+    await new Promise(resolve => setImmediate(resolve));
+    const again = prefs.restart();
+    await again.loadPrefs();
+    const saved = again.usePrefs.getState();
+    assert.deepEqual(barTabs(saved.bar, saved.barLayout), barLayout);
+    assert.equal(saved.mainChat, mainChat);
+  }
+});
+
 test("a legacy start preference skips the prompt, including explicitly saved Inbox", async () => {
   for (const mainChat of ["brief", "carousel", "list"]) {
     const prefs = preferences(JSON.stringify({ mainChat, bar: ["work"], allHidden: ["wiki"], homeBot: "a" }));
@@ -70,11 +88,13 @@ async function picker(prefs: ReturnType<typeof preferences>, settings = false) {
     "react-native-safe-area-context": { useSafeAreaInsets: () => ({ top: 0, bottom: 0 }) },
     "@react-native-menu/menu": { MenuView: "Menu" },
     "lucide-react-native": new Proxy({}, { get: (_, key) => String(key) }),
+    "@/features/all/placeIcons": { PLACE_ICONS: { chats: "ThreadsIcon", market: "MarketIcon", projects: "ProjectsIcon" } },
+    "@/features/all/usePlaces": { usePlaces: () => ["market", "projects", "chats"] },
     "@/state/hooks": { useBots: () => bots, useBot: (id: string) => bots.find(b => b.id === id) },
     "@/state/prefs": prefs, "@/state/useAppActive": { useAppActive: () => true },
     "@/features/settings/changes": { changeAppearance: prefs.setPrefs },
     "./InboxCoast": { InboxCoast: "Coast" }, "./useWorkAccess": { useWorkAccess: () => () => viewer },
-    "@/ui": { BotAvatar: "Face", Button: "Button", Glass: "Glass", Row: "Row", space: {}, T: "T", Tap: "Tap", tint: () => "", useMotion: () => false, useTheme: () => ({ colors: {} }) },
+    "@/ui": { BotAvatar: "Face", Button: "Button", Glass: "Glass", Row: "Row", space: {}, T: "T", Tap: "Tap", tint: () => "highlight", useMotion: () => false, useTheme: () => ({ colors: {} }) },
   });
   const view = await mount(el(settings ? component.StartScreenSetting : component.StartPrompt));
   const tree = view.root.root;
@@ -84,6 +104,24 @@ async function picker(prefs: ReturnType<typeof preferences>, settings = false) {
   });
   return { ...view, tree, tap };
 }
+
+test("the preview highlights the launch tab without rearranging a default or personal bar", async () => {
+  useApp.setState({ synced: true, pairing: { serverId: "one" } as never });
+  for (const custom of [false, true]) {
+    const prefs = preferences(custom ? JSON.stringify({ bar: ["projects", "chats"], barLayout: ["all", "projects", "index", "chats"] }) : null);
+    await prefs.loadPrefs();
+    const view = await picker(prefs, true);
+    await view.tap("Start screen");
+    const expected = custom ? ["ChevronsUpDown", "ProjectsIcon", "MessageCircle", "Inbox", "ThreadsIcon"] : ["MessageCircle", "Inbox", "ThreadsIcon", "ChevronsUpDown"];
+    for (const label of ["Inbox", "Chat", "Bots"]) {
+      await view.tap(label);
+      const icons = view.tree.findAll(node => node.props.size === 18 && expected.includes(String(node.type)));
+      assert.deepEqual(icons.map(node => node.type), expected);
+      assert.deepEqual(icons.filter(node => node.parent?.props.style.backgroundColor === "highlight").map(node => node.type), [label === "Inbox" ? "Inbox" : "MessageCircle"]);
+    }
+    await view.unmount();
+  }
+});
 
 test("a real presentation counts once even if interrupted; preview and dismissal leave the existing bar alone", async () => {
   useApp.setState({ synced: false, pairing: { serverId: "one" } as never });

@@ -57,7 +57,7 @@ export function placeOrder(saved: readonly unknown[]): PlaceId[] {
 
 export type Zone = "bar" | "more" | "hidden";
 export const ZONE_TITLES: Record<Zone, string> = { bar: "On your bar", more: "Off your bar", hidden: "Hidden" };
-/** Pinning a fourth tab takes the last one off the bar. */
+/** Pinning beyond capacity takes the last optional tab off the bar. */
 export const CAPS: GridCap[] = [{ zone: "bar", max: BAR_MAX, spill: "more" }];
 
 /** What All shows and saves. */
