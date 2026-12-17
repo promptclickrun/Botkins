@@ -1,7 +1,8 @@
 // Settings › Advanced › Image generation, as on the computer (desktop src/ImageGenSettings.tsx): which
 // provider makes pictures when a bot is asked for one, its model, a key (in, never out) or a server's
 // address, the default shape, and "Make a test image" with the picture or the failure shown in place.
-// The words are shared with the desktop app (desktop/src/shared/imageGen.ts).
+// The words are shared with the desktop app (desktop/src/shared/imageGen.ts). With several computers
+// joined, every call here goes to the Settings computer (IMAGE_SETTINGS_METHODS in src/state/unified.ts).
 import { Image } from "expo-image";
 import { type Href, router } from "expo-router";
 import { ImagePlus } from "lucide-react-native";

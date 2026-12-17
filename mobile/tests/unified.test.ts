@@ -952,6 +952,20 @@ test("Shop wallet calls follow Settings, never a scoped permission id or a fallb
   }
 });
 
+test("Image generation settings follow Settings, never model text or a fallback computer", () => {
+  const ctx = { primaryId: "phone-host", settingsHostId: "selected", poolIds: ["phone-host", "selected", "other"] };
+  for (const [method, args] of [
+    ["images.settings", [false]],
+    ["images.set", [{ provider: "fal", models: { fal: scopeId("other", "flux") } }]],
+    ["images.setKey", ["fal", "fal-key"]],
+    ["images.test", []],
+  ] as [string, unknown[]][]) {
+    assert.deepEqual(routeMobileCall(method, args, ctx), { kind: "single", hostId: "selected", args }, method);
+    assert.deepEqual(routeMobileCall(method, args, { ...ctx, settingsHostId: null }), { kind: "single", hostId: "phone-host", args }, method);
+    assert.equal(routeMobileCall(method, args, { ...ctx, poolIds: ["phone-host"] }).kind, "unavailable", method);
+  }
+});
+
 test("routeMobileCall routes usage, usageTurns, usagePrices, and exportUsage* to settingsHostId", () => {
   const ctx = {
     primaryId: "host-mac",
