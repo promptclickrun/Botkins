@@ -1145,6 +1145,7 @@ export interface WorkflowStepRun {
 
 export interface WorkflowRun {
   hostId?: string;
+  hostName?: string;
   id: string;
   workflowId: string;
   workflowName: string;

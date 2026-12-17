@@ -52,8 +52,12 @@ type Props = {
 const clock = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
 const date = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
 
+function workflowLabel(run: NonNullable<InboxRow["workflow"]>) {
+  return [run.workflowName, run.hostName].filter(Boolean).join(" · ");
+}
+
 function nameOf({ request, bot, task, workflow }: InboxRow) {
-  if (workflow) return workflow.workflowName;
+  if (workflow) return workflowLabel(workflow);
   return request?.sourceBotName || bot?.name || request?.botName || request?.hostName || (task ? "Task" : "Your bot");
 }
 
@@ -181,16 +185,23 @@ function DismissSheet({ needs, single, close, dismiss, open }: {
   needs: InboxRow[]; single?: string; close: () => void; dismiss: (refs: string[]) => void; open: boolean;
 }) {
   // Never expand a selection on refresh or keep a copy of a request that lost access.
-  const [initial] = useState(() => single ? [single] : needs.map(decisionRef));
+  const [batch, setBatch] = useState(() => single ? [single] : needs.map(decisionRef));
   const [selected, setSelected] = useState(() => new Set(single ? [single] : []));
   const current = new Map(needs.map(item => [decisionRef(item), item]));
-  const rows = initial.flatMap(ref => {
+  const rows = batch.flatMap(ref => {
     const item = current.get(ref);
     return item ? [{ ref, item }] : [];
   });
   const picked = rows.filter(row => selected.has(row.ref)).map(row => row.ref);
   const all = picked.length === rows.length;
-  useLayoutEffect(() => { if (!rows.length) close(); }, [rows.length, close]);
+  useLayoutEffect(() => {
+    if (!rows.length) return close();
+    // Reconnecting is a new arrival, even when the round has the same ID.
+    if (rows.length < batch.length) {
+      setBatch(rows.map(row => row.ref));
+      setSelected(new Set(picked));
+    }
+  });
   const title = single ? "Dismiss from Inbox?" : "Select items to dismiss";
   return <FrostSheet title={title} open={open} close={close}>
     <div className="inbox-title"><h2>{title}</h2></div>
@@ -549,7 +560,7 @@ function WorkflowDecision({ run, fail }: { run: NonNullable<InboxRow["workflow"]
     catch (error) { fail(error); setBusy(false); }
   };
   return <div className="inbox-review">
-    <A2uiSurface chatId="" surface={statusSurface({ id: `workflow-${run.id}`, title: pending.label, caption: run.workflowName, summary: pending.message })} />
+    <A2uiSurface chatId="" surface={statusSurface({ id: `workflow-${run.id}`, title: pending.label, caption: workflowLabel(run), summary: pending.message })} />
     <textarea aria-label="Decision note" placeholder="Optional note" value={note} onChange={e => setNote(e.target.value)} />
     <div className="inbox-actions">
       <button type="button" disabled={busy} className="btn soft" onClick={() => void decide("rejected")}>Reject</button>

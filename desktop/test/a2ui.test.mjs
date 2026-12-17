@@ -67,6 +67,9 @@ import {
 import { finishReply } from "../desktop/transcript.mjs";
 import { SILENT } from "../desktop/link/silent-reply.mjs";
 import { Workflows } from "../desktop/workflows.mjs";
+import { withInboxActions } from "../desktop/inbox-actions.mjs";
+import { inboxNeeds } from "../src/inboxQueue.ts";
+import { decisionRef } from "../src/shared/inboxDecisions.ts";
 import { validateWorkflow } from "../desktop/workflow-fields.mjs";
 import { remoteArgs } from "../desktop/link/methods.mjs";
 import { authorize } from "../desktop/link/team.mjs";
@@ -1139,6 +1142,46 @@ test("updating an existing A2UI surface promotes it onto the new non-interim rep
   ]);
   assert.equal(chat.messages.length, lenBeforeSilent);
   assert.equal(chat.messages[7].a2uiSurfaces?.[0]?.dataModel?.status, "35% used");
+});
+
+test("a workflow can renew a dismissed approval on the same card, including the next day", async t => {
+  const today = new Date().setHours(12, 0, 0, 0);
+  t.mock.timers.enable({ apis: ["Date"], now: today });
+  const { ws } = makeFakeWorkspace();
+  const chat = ws.chat("chat-main");
+  const post = async message => {
+    const wf = ws.workflows.create({ name: "Publish", enabled: true, nodes: [
+      { id: "start", kind: "trigger", triggerKind: "manual", config: {} },
+      { id: "post", kind: "output", config: { destination: "chat", botName: "Alfie", template: "Review", a2ui: [{ version: "1.0", ...message }] } },
+    ], edges: [{ from: "start", to: "post", branch: "default" }] });
+    const run = ws.workflows.runManual(wf.id, { triggeredBy: "owner" });
+    await ws.workflows.waitForRun(run.id);
+    assert.equal(run.status, "completed");
+    return chat.messages.at(-1).a2uiSurfaces[0];
+  };
+  const hidden = new Set();
+  const rows = () => inboxNeeds({ chats: withInboxActions([chat], []), tasks: [], requests: [] }, Date.now(), hidden);
+  const surfaceId = "gate";
+  const first = await post({ createSurface: { surfaceId, catalogId: A2UI_BOTKINS_CATALOG_ID,
+    components: [{ id: "root", component: "ApprovalCard", title: { "@path": "/title" }, approveAction: { event: { name: "approve" } } }],
+    dataModel: { title: "Review first" } } });
+  const [original] = rows();
+  assert.equal(original.action.kind, "approval");
+  hidden.add(decisionRef(original));
+  first.updatedAt += 1;
+  assert.equal(rows().length, 0, "local edits keep the dismissal");
+  for (const elapsed of [500, 86400000]) {
+    t.mock.timers.tick(elapsed);
+    const card = await post({ updateDataModel: { surfaceId, path: "/title", value: `Review ${elapsed}` } });
+    assert.equal(card.createdAt, first.createdAt);
+    const visible = rows();
+    assert.equal(visible.length, 1, `a workflow output after ${elapsed}ms gets a fresh round`);
+    assert.equal(visible[0].action.key, original.action.key);
+    assert.equal(visible[0].action.revision, Date.now());
+    hidden.add(decisionRef(visible[0]));
+    assert.equal(rows().length, 0);
+  }
+  assert.equal(chat.messages.some(m => m.receipt), false);
 });
 
 test("workflow chat output promotes updated A2UI surfaces onto the new workflow message and hides vacated card-only shells", async () => {

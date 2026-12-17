@@ -1364,8 +1364,9 @@ try {
         id: "inbox-queue",
         hostName: "Inbox.tsx (FrostSheet Needs you queue)",
         initialState: {
+          settings: { sidebar: { hidden: ["Tasks"] } },
           workflows: [wf],
-          workflowRuns: [run],
+          workflowRuns: [{ ...run, hostName: "Studio" }],
           tasks: [
             {
               id: "t-inb-1",
@@ -1413,6 +1414,25 @@ try {
       await queue.waitFor();
       await shot("start");
 
+      // Only the Inbox count changes. The same pending decisions still belong to Work.
+      const inboxButton = p.locator("button.team-inbox");
+      await expect(inboxButton.locator(".count-badge")).toHaveText("4");
+      await expect(queue.locator(".brief-decision").filter({ hasText: "Approve release push" })).toContainText("Release Gate · Studio");
+      await queue.getByRole("button", { name: "Select", exact: true }).click();
+      await p.getByRole("button", { name: "Select all", exact: true }).click();
+      await p.getByRole("button", { name: "Dismiss 4", exact: true }).click();
+      await expect(inboxButton.locator(".count-badge")).toHaveCount(0);
+      await p.getByRole("navigation", { name: "Workspace" }).getByRole("button", { name: "All", exact: true }).click();
+      await expect(p.getByText("4 need you", { exact: true })).toBeVisible();
+      await p.getByRole("navigation", { name: "Workspace" }).getByRole("button", { name: "Work", exact: true }).click();
+      await expect(p.locator('.side-list[aria-label="Work"] .count-badge.waiting, .work-tabs .count-badge.waiting')).toHaveText("1");
+      await expect(inboxButton.locator(".count-badge")).toHaveCount(0);
+      assert.equal(interactions.snapshot().length, 2);
+      assert.equal(r.wakes, 0);
+      await inboxButton.click();
+      await p.getByRole("button", { name: "Restore dismissed (4)", exact: true }).click();
+      await expect(inboxButton.locator(".count-badge")).toHaveText("4");
+
       const startBtn = queue.getByRole("button", { name: "Respond", exact: true }).first();
       r.launcher = await measure(startBtn);
       assert.ok(r.launcher.hit && r.launcher.inView);
@@ -1441,6 +1461,7 @@ try {
           await dialog.getByRole("button", { name: "Approve", exact: true }).click();
           r.stepsCompleted.push("task-review");
         } else if (text.includes("Approve release push")) {
+          await expect(dialog).toContainText("Release Gate · Studio");
           await dialog.locator("textarea").fill("Ship it.");
           await dialog.getByRole("button", { name: "Approve", exact: true }).click();
           r.stepsCompleted.push("workflow-approval");
