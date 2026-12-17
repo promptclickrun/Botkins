@@ -122,11 +122,25 @@ try {
   // Create a new bot instead: the form, which can still start from an agent. Back keeps the choices.
   await button("Create a new bot instead").click();
   await heading("Create your first bot").waitFor();
+  await button("Open Bot Studio").click();
+  const studio = page.getByRole("dialog", { name: "Bot Studio" });
+  await studio.getByRole("radio", { name: /^(Pip|Wisp)$/, checked: false }).first().click();
+  await studio.getByRole("button", { name: "Save", exact: true }).click();
   await page.getByRole("button", { name: /^Start from From scratch/ }).click();
   await page.getByRole("button", { name: "Import", exact: true }).click();
   const group = page.getByRole("group", { name: "Your GitHub Copilot agents" });
   await expect(group.getByRole("button", { name: "Huge", exact: true })).toBeDisabled();
   await group.getByRole("button", { name: "Reviewer", exact: true }).click();
+  await page.getByRole("button", { name: /^Start from Reviewer/ }).click();
+  const confirmations = [];
+  page.once("dialog", prompt => {
+    confirmations.push(prompt.message());
+    return prompt.dismiss();
+  });
+  await page.getByRole("dialog", { name: "Start from" }).getByRole("button", { name: "Trip Planner", exact: true }).click();
+  assert.equal(confirmations.length, 1);
+  assert.match(confirmations[0], /Trip Planner/, "the agent kept the custom look, so replacing it still needs confirmation");
+  await page.keyboard.press("Escape");
   await expect(page.getByLabel("Name", { exact: true })).toHaveValue("Reviewer");
   await expect(page.getByLabel("Role", { exact: true })).toHaveValue("Reviews a change for bugs and missed cases");
   await expect(page.getByRole("textbox", { name: "Instructions", exact: true })).toHaveValue("Review the diff. Report findings by severity.");

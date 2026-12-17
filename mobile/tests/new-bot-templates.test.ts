@@ -42,13 +42,18 @@ async function editor(t: TestContext, template?: string, replies: Array<() => un
     "@/features/home/useWorkAccess": phoneModule("../src/features/home/useWorkAccess", { "@/state/link": link }) };
   const market = phoneModule("../src/features/market/data", modules);
   const picker = phoneModule("../src/features/bots/MarketTemplates", { ...modules, "@/features/market/data": market });
+  const opened: unknown[] = [];
+  let blocked = false;
   const NewBot = phoneModule("../src/features/bots/NewBot", { ...modules, "@/features/market/data": market,
-    "expo-router": { useLocalSearchParams: () => ({ template }), usePreventRemove: () => () => {} },
+    "expo-router": { useLocalSearchParams: () => ({ template }),
+      usePreventRemove: prevent => { blocked = prevent; return () => { blocked = false; }; },
+      router: { replace: route => { if (!blocked) opened.push(route); } },
+    },
     "react-native": { View: "View", useWindowDimensions: () => ({ width: 390, height: 844 }), Alert: { alert: (title, text, actions) => prompts.push({ title, actions }) } },
     "react-native-keyboard-controller": { KeyboardAwareScrollView: "Scroll", KeyboardAvoidingView: "Footer" },
     "react-native-safe-area-context": { useSafeAreaInsets: () => ({ bottom: 32 }) },
     "lucide-react-native": new Proxy({}, { get: (_, key) => String(key) }), "@/state/files": {},
-    "@/data/botLook": { randomLook: () => ({}), sameLook: (a, b) => a === b, lookForHost: look => look },
+    "@/data/botLook": { randomLook: () => ({}), sameLook: (a, b) => a === b, lookForHost: look => look, cleanLook: look => look },
     "./BotStudio": { Studio: "Studio" }, "./TemplateBundle": { TemplateBundle: "TemplateBundle" },
     "./MarketTemplates": picker }).default;
   const screen = await mount(el(NewBot));
@@ -61,8 +66,48 @@ async function editor(t: TestContext, template?: string, replies: Array<() => un
   const computer = async title => { await press({ title: "Computer" }); await press({ title }); };
   const name = () => tree.findByProps({ label: "Name" }).props.value;
   const update = () => act(async () => publish());
-  return { pool, calls, replies, tree, press, close, open, back, computer, name, update, market, modules, prompts };
+  return { pool, calls, replies, tree, press, close, open, back, computer, name, update, market, modules, prompts, opened };
 }
+
+test("a picker tap during creation cannot block opening the new bot or submit a duplicate", async t => {
+  const pending = Promise.withResolvers<string>();
+  const { tree, press, opened, calls } = await editor(t, undefined, [() => pending.promise]);
+  await act(async () => tree.findByProps({ label: "Name" }).props.onChangeText("Mira"));
+  const create = tree.findByProps({ title: "Create bot" }).props.onPress;
+  await act(async () => { create(); create(); });
+  await press({ title: "Start from" });
+  assert.equal(tree.findByType("Sheet").props.title, "New bot");
+  await act(async () => pending.resolve("fresh"));
+  assert.deepEqual(opened, [{ pathname: "/bot/[id]", params: { id: "fresh" } }]);
+  assert.equal(calls.filter(([, method]) => method === "addBot").length, 1);
+});
+
+test("a failed creation leaves the draft editable and allows another attempt", async t => {
+  const { tree, press, opened } = await editor(t, undefined, [() => undefined, () => "retry"]);
+  await act(async () => tree.findByProps({ label: "Name" }).props.onChangeText("Mira"));
+  await press({ title: "Create bot" });
+  await press({ title: "About" });
+  assert.equal(tree.findByType("Sheet").props.title, "About");
+  await act(async () => tree.findByType("Sheet").props.onAction());
+  await press({ title: "Create bot" });
+  assert.deepEqual(opened, [{ pathname: "/bot/[id]", params: { id: "retry" } }]);
+});
+
+test("a template without a look keeps a custom avatar protected from the next starter", async t => {
+  const { tree, press, open, prompts, back } = await editor(t);
+  const custom = { head: "pip", palette: "original" };
+  await press({ accessibilityLabel: "Open Bot Studio" });
+  await act(async () => tree.findByType("Studio").props.save(custom));
+  await open();
+  await press({ title: "b" });
+  assert.equal(prompts.length, 0);
+  await press({ title: "Start from" });
+  await press({ title: "Trip Planner" });
+  assert.equal(prompts[0]?.title, "Replace your edits?");
+  await back();
+  await press({ accessibilityLabel: "Open Bot Studio" });
+  assert.deepEqual(tree.findByType("Studio").props.saved, custom);
+});
 
 test("Quick sheet retains expanded edits and waits for consent before replacing them", async t => {
   const { press, tree, back, name, prompts, calls } = await editor(t);
