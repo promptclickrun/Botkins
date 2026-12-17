@@ -1,5 +1,5 @@
-// All: the tab, where every workspace place is a tile with a summary of what is going on
-// there. "On your bar" holds the tabs a person pins; "More" the rest;
+// All: the destination editor, where each tile summarizes a workspace place.
+// "On your bar" holds the tabs a person pins; "Off your bar" the rest;
 // "Hidden" what they put away. Hold a tile, then move, to put it in order, onto the bar or off it
 // (TileGrid.tsx); a still hold opens its menu with the same choices, and VoiceOver has them as
 // actions. The phone's own bar takes no drag, so "On your bar" is where the bar is arranged.

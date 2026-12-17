@@ -1,4 +1,4 @@
-// Hold and move any tab. The start screen and All can move anywhere but stay reachable.
+// Hold and move any tab. The start screen and menu stay reachable.
 import { Bot, ChevronsUpDown, Folders, GripHorizontal, Inbox, Layers, LayoutGrid, type LucideIcon, MessagesSquare, Store, Zap } from "lucide-react-native";
 import { StyleSheet, View } from "react-native";
 import Animated from "react-native-reanimated";
@@ -6,13 +6,12 @@ import { useSortScroll } from "@/features/spaces/useSortScroll";
 import { SortArea, SortCell, SortHandle, type SortItem, useSorter } from "@/features/spaces/sortable";
 import { setPrefs, usePrefs } from "@/state/prefs";
 import { usePlaces } from "@/features/all/usePlaces";
+import { ZONE_TITLES } from "@/features/all/places";
 import { BAR_MAX, barTabs, isPin, moveTab, PINNABLE, type TabId, TABS, USUAL_BAR } from "@/state/tabs";
 import { Button, Label, Page, radius, space, T, useShape, useTheme } from "@/ui";
 
 const ICONS: Record<TabId, LucideIcon> = { index: Bot, all: LayoutGrid, chats: MessagesSquare, projects: Folders, spaces: Layers, work: Zap, market: Store };
 const LABELS = Object.fromEntries(TABS.map((tab) => [tab.id, tab.label])) as Record<TabId, string>;
-type Zone = "bar" | "more";
-const HEADS: Record<Zone, string> = { bar: "On your bar", more: "More" };
 
 export default function Tabs() {
   const { colors, control } = useTheme();
@@ -59,7 +58,7 @@ export default function Tabs() {
               if (item.kind === "head")
                 return (
                   <SortCell key={item.key} item={item} style={{ paddingTop: item.zone === "more" ? space.lg : 0 }}>
-                    <Label>{item.zone === "bar" ? HEADS.bar + " · " + bar.length + " of " + (BAR_MAX + 2) : HEADS.more}</Label>
+                    <Label>{item.zone === "bar" ? ZONE_TITLES.bar + " · " + bar.length + " of " + (BAR_MAX + 2) : ZONE_TITLES.more}</Label>
                   </SortCell>
                 );
               if (item.kind !== "row") return null;
@@ -106,7 +105,7 @@ export default function Tabs() {
           </View>
         </SortArea>
         <T variant="footnote" color="muted" style={{ paddingHorizontal: space.xs }}>
-          {`Your start screen and ${menu} stay on the bar. Drag other tabs to More to take them off.`}
+          {`Your start screen and ${menu} stay on the bar. Drag other tabs to “${ZONE_TITLES.more}” to unpin them.`}
         </T>
         <Button title="Usual tabs" variant="secondary" wide disabled={usual} onPress={() => setPrefs({ bar: USUAL_BAR, barLayout: [] })} />
       </Animated.ScrollView>

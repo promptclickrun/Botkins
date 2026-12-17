@@ -9,6 +9,7 @@ import { useCan } from "@/state/hooks";
 import { usePrefs } from "@/state/prefs";
 import { useApp } from "@/state/store";
 import { badgeColors, Glass, space, T, Tap, tint, useMotion, useTheme } from "@/ui";
+import { phoneDockMetrics } from "@/ui/shape";
 import { openPlace } from "./open";
 import { PLACE_ICONS } from "./placeIcons";
 import { placeGroups, placeTitle } from "./places";
@@ -80,10 +81,7 @@ export function PhoneDock({ state, descriptors, emitter, navigateToTab, insets }
   if (keyboard) return null;
   const { routes } = state;
   const more = routes.find(route => route.name === "all");
-  const narrow = width - insets.left - insets.right < 375;
-  const size = narrow ? 52 : 56;
-  const pad = narrow ? 8 : 16;
-  const bottom = Math.max(6, insets.bottom - 8);
+  const { size, pad, bottom } = phoneDockMetrics(width, insets);
   const maxHeight = height - insets.top - bottom - space.md;
   const select = (key: string) => {
     const event = emitter.emit({ type: "tabPress", target: key, canPreventDefault: true });
