@@ -429,11 +429,12 @@ export const workspace = {
     },
   },
   providers: {
-    summary: "List model providers, and sign them in and out",
+    summary: "List model providers, update them, and sign them in and out",
     details: "A provider is where a bot's model runs: GitHub Copilot, Codex (ChatGPT), Claude Code, OpenCode, an agent that speaks ACP, or an endpoint that takes a key (OpenRouter, Azure Foundry, an OpenAI endpoint). Each signs in to your own account or key; no browser is needed on this host.",
     commands: {
       list: {
-        summary: "List the providers and whether each is signed in",
+        summary: "Show provider sign-ins, versions and available updates",
+        details: "For GitHub Copilot, the version is the SDK that Botkins uses. Run `botkins providers update copilot` to update it when idle.",
         usage: "botkins providers list [--refresh]",
         options: { refresh: { type: "boolean", about: "Ask each provider again instead of using what was learned a moment ago" } },
         async run(context) {

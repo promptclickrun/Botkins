@@ -195,7 +195,7 @@ export function detectBinaryCopy(binaryPath, { bundled = false, declaredPackage 
 /** Builds a stable cache key for a declarative version channel. */
 export function channelKey(channel) {
   if (!channel || typeof channel !== "object") return "";
-  if (channel.kind === "npm" && channel.package) return "npm:" + (channel.registry || DEFAULT_NPM_REGISTRY) + ":" + channel.package;
+  if (channel.kind === "npm" && channel.package) return "npm:" + (channel.registry || DEFAULT_NPM_REGISTRY) + ":" + channel.package + (channel.major ? `@${channel.major}` : "");
   if (channel.kind === "github-release" && channel.repo) return "github:" + channel.repo;
   if (channel.kind === "text" && channel.url) return "text:" + channel.url;
   return "";
@@ -217,7 +217,14 @@ export async function fetchLatestVersion(channel, { fetchImpl = globalThis.fetch
       const res = await fetchImpl(url, { headers: { Accept: "application/json" }, signal });
       if (!res?.ok) return null;
       const data = await res.json();
-      return parseVersion(data?.latest ?? data?.["dist-tags"]?.latest ?? data?.version ?? "");
+      const tag = data?.latest ?? data?.["dist-tags"]?.latest ?? data?.version ?? "";
+      if (channel.major && (!semver.valid(tag) || !semver.satisfies(tag, `${channel.major}.x`))) {
+        // Keep offering compatible fixes even when the publisher moves latest to the next major.
+        const versions = await fetchImpl(`${base}/${encoded}`, { headers: { Accept: "application/vnd.npm.install-v1+json" }, signal });
+        if (!versions.ok) return null;
+        return semver.maxSatisfying(Object.keys((await versions.json()).versions ?? {}), `${channel.major}.x`);
+      }
+      return parseVersion(tag);
     }
     if (channel.kind === "github-release" && typeof channel.repo === "string" && channel.repo.trim()) {
       const repo = channel.repo.trim().replace(/^\/+|\/+$/g, "");
@@ -267,6 +274,9 @@ export function npmPackageFromCommand(command) {
  */
 export function buildUpdatePlan(copy, meta, { platform = process.platform, home = homedir() } = {}) {
   const install = meta?.install ?? null;
+  if (typeof install?.update === "function") {
+    return { canUpdate: true, kind: "managed", command: `Update ${install.channel.package} in Botkins data` };
+  }
   const declaredPkg = install?.npmPackage || npmPackageFromCommand(install?.command) || (install?.channel?.kind === "npm" ? install.channel.package : "");
 
   if (copy.binarySource === "bundled") {
@@ -479,8 +489,9 @@ export class ProviderCliUpdates {
     }
 
     // Channel priority: provider's declared channel, else auto-detected npm package from the binary in use.
-    const channel = meta.install?.channel ?? (copy.npmPackage ? { kind: "npm", package: copy.npmPackage } : null);
+    let channel = meta.install?.channel ?? (copy.npmPackage ? { kind: "npm", package: copy.npmPackage } : null);
     const plan = buildUpdatePlan(copy, meta, { platform: this.platform, home: this.home });
+    if (plan.kind === "managed" && installedVersion) channel = { ...channel, major: semver.major(installedVersion) };
     return { meta, copy, installedVersion, channel, plan };
   }
 
@@ -813,7 +824,13 @@ export class ProviderCliUpdates {
 
         this.setJobState(provider.id, { state: "updating", message: `Updating ${provider.name}...`, error: undefined });
         try {
-          await this.executePlan(current.plan, provider);
+          if (current.plan.kind === "managed") {
+            const comparison = compareCliVersions(current.installedVersion, latestBefore);
+            if (!comparison.valid) throw new Error("Could not determine a compatible SDK version.");
+            if (comparison.updateAvailable) await current.meta.install.update(latestBefore, waitIfBusy);
+          } else {
+            await this.executePlan(current.plan, provider);
+          }
         } catch (error) {
           throw new Error(plainUpdateError(provider.name, current.plan.prefix || current.copy.binaryPath, error));
         }
@@ -823,14 +840,19 @@ export class ProviderCliUpdates {
 
         // Restart the provider process and clear cached binary location so the new copy takes over.
         this.setJobState(provider.id, { state: "restarting", message: `Restarting ${provider.name}...`, error: undefined });
-        await provider.stop?.().catch(() => {});
+        // Managed providers already started and verified their candidate before committing it.
+        if (current.plan.kind !== "managed") await provider.stop?.().catch(() => {});
         current.meta?.resetLocate?.();
         this.providers.invalidate(provider.id);
 
         // Respawn / re-probe status so long-lived app-servers boot on the newly installed binary.
         const statusAfter = await provider.status().catch(() => null);
         const verified = await this.inspectProvider(provider, { preferBinary: true });
-        const afterVersion = parseVersion(statusAfter?.version) || verified?.installedVersion || "";
+        // An SDK's runtime reports a different version from the package we just installed.
+        const afterVersion = current.plan.kind === "managed" ? verified?.installedVersion : parseVersion(statusAfter?.version) || verified?.installedVersion || "";
+        if (current.plan.kind === "managed" && (!afterVersion || semver.lt(afterVersion, latestBefore))) {
+          throw new Error(`Could not verify ${provider.name} SDK ${latestBefore}.`);
+        }
         const afterPath = verified?.copy?.binaryPath ?? current.copy.binaryPath;
         const afterSource = verified?.copy?.binarySource ?? current.copy.binarySource;
 

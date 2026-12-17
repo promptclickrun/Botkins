@@ -26,9 +26,9 @@ import { EmptyState, Group, IconTile, Label, Loading, Page, ProviderIcon, Row, s
 import { defaultProviderOf, describeChoice } from "./shared";
 import { COMPUTER_USE_MODEL_CAP, MODEL_INHERIT, MODEL_TITLE } from "../../../../desktop/src/shared/computerUseMode";
 import { providerBadge } from "./status";
-import { availableModels, cliStatus, modelCountLabel } from "./providerSummary";
+import { availableModels, cliStatus, hasProviderUpdate, modelCountLabel } from "./providerSummary";
 
-// Tracks one-time CLI update notices per provider@version so the toast never nags repeatedly.
+// Tracks one-time update notices per provider@version so the toast never nags repeatedly.
 const seenCliUpdateNotices = new Set<string>();
 
 const COMPACT_RESUME_CHOICES = [0, 30, 60, 120, 240];
@@ -69,19 +69,19 @@ export default function Providers() {
   const [refreshingModels, setRefreshingModels] = useState(false);
   const connectedCount = providers?.filter((p) => p.enabled && p.connected).length ?? 0;
 
-  // One-time non-nagging toast when an enabled provider CLI has an update available.
   useEffect(() => {
     if (!canCheck || !live || !providers) return;
     const hostKey = providersHostId ?? "primary";
-    const outdated = providers.filter((p) => p.enabled && p.cliUpdate?.updateAvailable && p.cliUpdate.latestVersion && (p.cliUpdate.binarySource !== "bundled" || p.cliUpdate.canUpdate));
+    const outdated = providers.filter((p) => p.enabled && p.cliUpdate?.latestVersion && hasProviderUpdate(p.cliUpdate));
     const fresh = outdated.filter((p) => !seenCliUpdateNotices.has(`${hostKey}:${p.id}@${p.cliUpdate!.latestVersion}`));
     if (!fresh.length) return;
     for (const p of fresh) seenCliUpdateNotices.add(`${hostKey}:${p.id}@${p.cliUpdate!.latestVersion}`);
     const first = fresh[0];
+    const name = first.id === "copilot" ? `${first.name} SDK` : first.name;
     const message =
       fresh.length === 1
-        ? `${first.name} update available: ${first.cliUpdate!.installedVersion ?? ""} -> ${first.cliUpdate!.latestVersion}`.replace("  ->", " ->")
-        : `${fresh.length} provider CLI updates available`;
+        ? `${name} update available: ${first.cliUpdate!.installedVersion ?? ""} -> ${first.cliUpdate!.latestVersion}`.replace("  ->", " ->")
+        : `${fresh.length} provider updates available`;
     showToast(message, "info");
   }, [canCheck, live, providers, providersHostId]);
   const reload = async (includeModels: boolean) => {
@@ -154,7 +154,7 @@ export default function Providers() {
                           subtitleLines={0}
                           subtitle={
                             enabled
-                              ? [p.error ? "Unavailable" : providerBadge(p).label, p.connected && p.plan, count, canCheck && (p.cliUpdate?.updateAvailable || p.cliUpdate?.error) && cliStatus(p.cliUpdate)]
+                              ? [p.error ? "Unavailable" : providerBadge(p).label, p.connected && p.plan, count, canCheck && (p.cliUpdate?.updateAvailable || p.cliUpdate?.error) && cliStatus(p.cliUpdate, p.id)]
                                   .filter(Boolean)
                                   .join(" · ")
                               : "Off"
@@ -174,7 +174,7 @@ export default function Providers() {
               title={refreshing ? "Checking…" : "Check for updates"}
               titleLines={0}
               subtitleLines={0}
-              subtitle={!canCheck ? "Update Botkins on your computer to check CLI versions" : lastCheck ? `Checked ${new Date(lastCheck).toLocaleString()}` : undefined}
+              subtitle={!canCheck ? "Update Botkins on your computer to check provider versions" : lastCheck ? `Checked ${new Date(lastCheck).toLocaleString()}` : undefined}
               disabled={!live || refreshing || refreshingModels || !canCheck}
               onPress={() => void reload(false)}
             />

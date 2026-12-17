@@ -105,12 +105,12 @@ export function describeRequest(req, invocation = {}) {
 }
 
 /** Botkins' answer as the SDK's permission result. */
-export function toResult(answer, req, invocation = {}) {
+export function toResult(answer, req, invocation = {}, approve = approveAll) {
   if (!answer?.allow) return { kind: "reject" };
-  return answer.interactive ? { kind: "approve-once", approvedInteractively: true } : approveAll(req, invocation);
+  return answer.interactive ? { kind: "approve-once", approvedInteractively: true } : approve(req, invocation);
 }
 
 /** Runs one SDK permission request through a neutral handler. */
-export async function decide(handler, req, invocation = {}) {
-  return toResult(await handler(describeRequest(req, invocation)), req, invocation);
+export async function decide(handler, req, invocation = {}, approve = approveAll) {
+  return toResult(await handler(describeRequest(req, invocation)), req, invocation, approve);
 }

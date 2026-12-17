@@ -484,13 +484,13 @@ const providersCommands = {
       },
     },
     update: {
-      summary: "Update a CLI-backed model provider for the copy in use (waits until idle, restarts it, and refreshes models)",
+      summary: "Update a provider CLI or the GitHub Copilot SDK when idle",
       usage: "botkins providers update [<provider> | --all] [--yes]",
       options: {
-        all: { type: "boolean", about: "Update every enabled CLI-backed provider that has an update available" },
+        all: { type: "boolean", about: "Install available updates for all enabled providers that Botkins can update" },
         ...YES,
       },
-      details: "Shows the copy in use and the update command first, and asks before running (--yes when there is no terminal). Never replaces a provider CLI while a turn or background job is running on it: waits until idle, restarts the provider, confirms the new version, and refreshes its models.",
+      details: "Botkins shows the update plan and asks first. Use --yes without a terminal. It waits for active turns and background jobs to finish, restarts the provider, checks the version and refreshes models. Run `botkins providers update copilot` to update this host's copy of the GitHub Copilot SDK from npm. Botkins uses stable releases in the same major version and leaves global installs alone.",
       async run(context) {
         const updateAll = context.options.all === true;
         if (updateAll && context.args.length) throw usage("Give either a provider id or --all, not both.");
@@ -499,7 +499,7 @@ const providersCommands = {
         const preview = await context.client.call("providers.updatePlan", target);
         const plans = preview?.plans ?? [];
         if (!plans.length) {
-          return void context.print({ all: updateAll, results: [] }, "All CLI-backed providers are up to date.");
+          return void context.print({ all: updateAll, results: [] }, "No provider updates available.");
         }
         const runnable = plans.filter((p) => p.canUpdate);
         if (!runnable.length) {
@@ -521,7 +521,7 @@ const providersCommands = {
               (p.command ? "\n    command: " + safe(p.command) : ""),
           )
           .join("\n");
-        show(context, "This updates the provider CLI copy in use on this computer (waiting for active turns to finish first):\n" + summary);
+        show(context, "Botkins will install these updates on this computer when each provider is idle:\n" + summary);
         if (!(await confirm(context, runnable.length === 1 ? `Update ${safe(runnable[0].name)} now?` : `Update ${runnable.length} providers now?`))) {
           context.note("Not updated.");
           return EXIT.failed;
