@@ -101,7 +101,7 @@ export default function Search() {
       if (!viewer?.chat || (carousel && inbox !== "1" && !canUseChat(viewer))) router.push({ pathname: "/bot/[id]", params: { id: item.target } });
       else if (carousel && inbox !== "1") {
         browseHome(item.target, fixedStart(usePrefs.getState()), setPrefs);
-        router.navigate("/" as Href);
+        router.navigate("/conversation");
       } else void openBotChat(item.target, undefined, viewer, openThread);
     } else if (item.kind === "project") router.push({ pathname: "/projects/[id]", params: { id: item.target } } as unknown as Href);
     else if (item.kind === "place") openPlace(item.target as Parameters<typeof openPlace>[0]);

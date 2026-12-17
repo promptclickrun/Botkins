@@ -20,7 +20,7 @@ export function startBotId(state: AppState, target: StartBot | null) {
 }
 
 export function fixedStart(prefs: Pick<Prefs, "mainChat" | "startBot">) {
-  return prefs.mainChat === "carousel" ? prefs.startBot : null;
+  return prefs.mainChat === "list" ? null : prefs.startBot;
 }
 
 export function useHomeId(fixed: StartBot | null, last: string | null) {

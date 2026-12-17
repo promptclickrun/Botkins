@@ -1,5 +1,5 @@
 // Cross-device settings sync on mobile:
-// - Host -> phone sync for appearance, menu layout (sidebar <-> bar/allOrder), chatDisplay, and downloadable faces
+// - Host -> phone sync for appearance, chatDisplay and downloadable faces. Navigation stays local.
 // - Phone -> host sync without echo loops
 // - Unified multi-host fan-out for synced preferences
 // - Member-safe per-person storage for chatDisplay and carouselOrder over LinkHost
@@ -131,7 +131,7 @@ test("mobile settingsSync reconciles incoming host settings, auto-downloads miss
   const faceKey = "face-" + "a".repeat(64);
   syncMod.startSettingsSync();
 
-  // Incoming host update applies appearance, sidebar -> bar/allOrder, chatDisplay, and triggers missing face download without pushing back.
+  // Incoming host update applies appearance and chatDisplay without pushing back.
   useApp.setState({
     synced: true,
     link: "online",
@@ -196,7 +196,10 @@ test("mobile settingsSync reconciles incoming host settings, auto-downloads miss
   assert.equal(prefsStore.getState().agentMessages, "bubbles");
   assert.equal(prefsStore.getState().agentBubbleColor, "#2563eb");
   assert.equal(prefsStore.getState().avatarAnimations, true, "Animations stays per device: the computer's switch never moves the phone's");
-  assert.deepEqual(prefsStore.getState().bar, ["market", "chats"]);
+  assert.deepEqual(prefsStore.getState().bar, ["chats", "work"]);
+  assert.equal(prefsStore.getState().allOrder[0], "chats");
+  prefsStub.setPrefs({ bar: ["chats"], allOrder: ["market", "work"] });
+  assert.deepEqual(pushed, [], "mobile navigation never edits the desktop sidebar");
   assert.equal(chatStore.getState().work, "lines", "an older computer's pair (folded steps, hidden thinking) is Work in chat Lines");
   assert.equal(chatStore.getState().updates, false);
   assert.equal(chatStore.getState().botTap, "new");

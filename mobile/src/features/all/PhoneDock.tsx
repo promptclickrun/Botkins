@@ -1,6 +1,6 @@
 import { router, useIsFocused } from "expo-router";
 import type { BottomTabBarProps } from "expo-router/js-tabs";
-import { ArrowUpDown, ChevronLeft, ChevronRight, Inbox, LayoutGrid, type LucideIcon, Search, Settings, SlidersHorizontal, SquarePen } from "lucide-react-native";
+import { ArrowUpDown, ChevronLeft, ChevronRight, LayoutGrid, type LucideIcon, Search, Settings, SlidersHorizontal, SquarePen } from "lucide-react-native";
 import { useEffect, useState } from "react";
 import { BackHandler, Pressable, ScrollView, StyleSheet, useWindowDimensions, View } from "react-native";
 import { useKeyboardState } from "react-native-keyboard-controller";
@@ -23,7 +23,6 @@ function Destinations({ page, setPage, edit }: { page: Page; setPage: (page: Pag
   const order = usePrefs(p => p.allOrder);
   const hidden = usePrefs(p => p.allHidden);
   const bar = usePrefs(p => p.bar);
-  const inbox = usePrefs(p => p.mainChat === "brief");
   const requests = useApp(state => {
     const team = state.parts.team;
     return state.parts.meta?.you?.kind !== "member" && team && "requests" in team ? team.requests.length : 0;
@@ -31,8 +30,8 @@ function Destinations({ page, setPage, edit }: { page: Page; setPage: (page: Pag
   const { colors } = useTheme();
   const full = page === "destinations";
   // Respect a saved order. On a new phone, put Files within reach alongside Work and Spaces.
-  const groups = placeGroups({ bar, hidden, order: full || order.length ? order : ["work", "spaces", "files"] }, available);
-  const places = full ? [...groups.bar, ...groups.more] : groups.more.slice(0, inbox ? 4 : 3);
+  const groups = placeGroups({ bar, hidden, order: full || order.length ? order : ["projects", "work", "spaces", "files"] }, available);
+  const places = full ? [...groups.bar, ...groups.more] : groups.more.slice(0, 4);
   const row = (title: string, Icon: LucideIcon, action: (() => void) | Page) => (
     <Tap key={title} sink={1} feel="select" hitSlop={0} accessibilityLabel={title} onPress={() => {
       if (typeof action === "string") return setPage(action);
@@ -47,7 +46,6 @@ function Destinations({ page, setPage, edit }: { page: Page; setPage: (page: Pag
   return <ScrollView key={page} bounces={false} contentContainerStyle={{ padding: space.sm }}>
     {full && row("Back", ChevronLeft, "more")}
     {row("Search", Search, () => router.push("/search"))}
-    {!inbox && row("Inbox", Inbox, () => router.push("/brief"))}
     {places.map(id => row(placeTitle(id), PLACE_ICONS[id], () => openPlace(id)))}
     {full ? <>
       {row(requests ? `Settings (${requests})` : "Settings", Settings, () => router.push("/settings"))}

@@ -6,6 +6,7 @@ import type { JoinAttempt, JoinTarget, Pairing } from "@/link/client";
 import { checkTeamJoin, findTeamInvite, joinWithPairing, startTeamJoin } from "@/state/link";
 import { trackResource } from "@/state/ledger";
 import { forget, keep, readKept } from "@/state/keep";
+import { startPath, usePrefs } from "@/state/prefs";
 import { askPersonName } from "./askName";
 import { useApp } from "@/state/store";
 import { useAppActive } from "@/state/useAppActive";
@@ -71,7 +72,7 @@ export default function Join() {
     await forget(JOIN_ATTEMPT_KEY).catch(() => {});
     setView({ phase: "approved", pairing, teamName: target?.name });
     haptic.success();
-    setTimeout(() => router.dismissTo("/"), 1200);
+    setTimeout(() => router.dismissTo(startPath(usePrefs.getState())), 1200);
   }
 
   async function receive(next: JoinViewState) {

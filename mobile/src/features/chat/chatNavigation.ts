@@ -4,11 +4,11 @@
 export type ChatParams = { id: string; draft?: string; board?: string; at?: string; pin?: string; sheet?: "1"; expanded?: "1" };
 export type ChatHref = { pathname: "/chat/[id]"; params: ChatParams };
 export type StackRoute = { name: string; params?: Record<string, unknown> };
-export type StackState = { routes: readonly StackRoute[]; index?: number };
+export type StackState = { routes: readonly StackRoute[]; index?: number; activeTab?: string };
 
 export type ChatRouter = {
   push: (href: ChatHref) => void;
-  dismissTo: (href: ChatHref | "/") => void;
+  dismissTo: (href: ChatHref | "/conversation" | "/brief") => void;
   setParams: (params: Record<string, string | undefined>) => void;
 };
 
@@ -44,9 +44,8 @@ export function navigateToChat(
 ): "noop" | "params" | "dismissTo" | "push" {
   const href: ChatHref = { pathname: "/chat/[id]", params };
   if (options?.resetToHome) {
-    // Resetting to Home clears transient `/open/*` screens and any prior chat below it;
-    // the synchronous `state` snapshot predates `dismissTo("/")`, so push directly after it.
-    nav.dismissTo("/");
+    // Pop to the tab stack itself. The bare root is a launch redirect and isn't on the stack.
+    nav.dismissTo(state?.activeTab === "brief" ? "/brief" : "/conversation");
     nav.push(href);
     return "push";
   }

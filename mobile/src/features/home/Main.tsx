@@ -1,13 +1,13 @@
-// Keep the saved start screen. A new phone starts on the team brief after setup.
+// Chat opens the list when an explicit target is missing. Never substitute another bot.
 import { openOtherMain } from "@/features/all/open";
 import { useBots, useCan } from "@/state/hooks";
+import { fixedStart, startBotId } from "@/state/homeTarget";
 import { usePrefs } from "@/state/prefs";
 import { useApp } from "@/state/store";
 import { canUseChat } from "./homeBot";
 import { useWorkAccess } from "./useWorkAccess";
 import BotHome from "./BotHome";
 import Home from "./Home";
-import Brief from "./InboxPage";
 
 export default function Main() {
   const look = usePrefs((prefs) => prefs.mainChat);
@@ -18,7 +18,11 @@ export default function Main() {
   const access = useWorkAccess();
   const canChat = useCan("chats", "create");
   const hasRow = unified ? bots.some(bot => !bot.hidden && canUseChat(access(bot.id))) : anyBot && canChat;
-  if (look === "brief") return anyBot ? <Brief /> : <Home />;
-  if (look === "list") return <Home onMain={hasRow ? () => openOtherMain("list") : undefined} />;
+  const target = usePrefs(fixedStart);
+  const id = useApp(state => startBotId(state, target));
+  const available = id && bots.some(bot => bot.id === id && !bot.hidden) && canUseChat(access(id));
+  if (look === "list" || (target ? !available : look === "brief")) {
+    return <Home onMain={hasRow ? () => openOtherMain("list") : undefined} />;
+  }
   return <BotHome />;
 }

@@ -57,9 +57,9 @@ function createStackHarness(initialRoutes: { name: string; params?: Record<strin
       calls.push({ op: "push", arg: href });
       dispatch({ type: "PUSH", payload: { name: "chat/[id]", params: href.params } });
     },
-    dismissTo(href: ChatHref | "/") {
+    dismissTo(href: ChatHref | "/conversation" | "/brief") {
       calls.push({ op: "dismissTo", arg: href });
-      if (href === "/") dispatch({ type: "POP_TO", payload: { name: "(tabs)" } });
+      if (typeof href === "string") dispatch({ type: "POP_TO", payload: { name: "(tabs)" } });
       else dispatch({ type: "POP_TO", payload: { name: "chat/[id]", params: href.params } });
     },
     setParams(params: Record<string, string | undefined>) {
@@ -298,8 +298,9 @@ test("deep link resetToHome over existing chat clears /open/chat/[id] without du
   ]);
 
   // showChat(id) calls navigateToChat({ id }, router, state, { resetToHome: true }).
-  const result = navigateToChat({ id: "alfie" }, stack.nav, stack.state, { resetToHome: true });
+  const result = navigateToChat({ id: "alfie" }, stack.nav, { ...stack.state, activeTab: "brief" }, { resetToHome: true });
   assert.equal(result, "push");
+  assert.equal(stack.calls[0].arg, "/brief");
   assert.deepEqual(stack.calls.map((c) => c.op), ["dismissTo", "push"]);
   assert.deepEqual(stack.routeIds(), ["(tabs)", "chat:alfie"]);
   stack.nav.goBack();
