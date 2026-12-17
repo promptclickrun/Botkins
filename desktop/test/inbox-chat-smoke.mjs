@@ -52,7 +52,7 @@ async function openInbox(unified, clock = false) {
       snapshot: async () => structuredClone(state), subscribe(cb) { subscribers.add(cb); return () => subscribers.delete(cb); },
       providers: async () => [{ id: "codex", default: true, enabled: true, connected: true, installed: true, name: "ChatGPT" }],
       models: async () => [], installedFaces: async () => [],
-      importableAgents: async () => [],
+      importableAgents: async target => target?.hostId ? [{ key: "agent", name: `From ${target.hostId}`, role: "Planner", providerName: "Local" }] : [],
       addBot: async input => {
         const id = input.hostId === "second" ? "rh~second~added" : "added";
         events.push(["createBot", input.name, input.hostId]);
@@ -600,7 +600,13 @@ async function directory() {
   await inbox.getByRole("button", { name: "All bots" }).click();
   for (const name of ["Scout", "Fern", "Reed"]) await expect(list).toContainText(name);
   await list.getByRole("button", { name: "New bot" }).click();
-  await target.selectOption("second");
+  await form.getByRole("button", { name: /^Start from/ }).click();
+  await page.getByRole("button", { name: "Import", exact: true }).click();
+  const imports = page.getByRole("dialog", { name: "Import" });
+  await imports.getByLabel("Computer").selectOption("second");
+  await expect(imports.getByRole("button", { name: "From second" })).toBeVisible();
+  await imports.getByRole("button", { name: "Cancel" }).click();
+  await expect(target).toHaveValue("second");
   await form.locator('[name="name"]').fill("Piper");
   await form.locator('[name="role"]').fill("Writer");
   await form.locator('[name="instructions"]').fill("Draft headlines for review.");
@@ -610,6 +616,7 @@ async function directory() {
   await page.evaluate(() => { window.fixture.remote.unifiedHosts[1].state = "online"; window.publish(); });
   await expect(target).toHaveValue("second");
   await expect(submit).toBeEnabled();
+  page.once("dialog", prompt => prompt.accept());
   await form.getByRole("button", { name: "Cancel" }).click();
   await list.getByRole("button", { name: "Back to Inbox" }).click();
   await expect(inbox.locator(".inbox-bot")).toHaveCount(2);

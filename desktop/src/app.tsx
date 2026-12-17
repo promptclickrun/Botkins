@@ -532,6 +532,11 @@ function App() {
   const [draftRefs, setDraftRefs] = useState<Record<string, RailRef[]>>({});
   const [sending, setSending] = useState(false);
   const dialog = useRef<HTMLDialogElement>(null);
+  const closeBotForm = useRef<() => void>(null);
+  function requestDialogClose() {
+    if (modal === "bot" && closeBotForm.current) closeBotForm.current();
+    else setModal("");
+  }
   // The side menu collapsed to icons; shown at once, then kept with the preferences.
   const [collapsedNow, setCollapsedNow] = useState<boolean | undefined>(() => startScreen === "carousel" ? true : undefined);
   const collapsed = collapsedNow ?? !!state?.settings.sidebar?.collapsed;
@@ -2181,7 +2186,10 @@ function App() {
           const box = event.currentTarget.getBoundingClientRect();
           if (event.clientX < box.left || event.clientX > box.right || event.clientY < box.top || event.clientY > box.bottom) setModal("");
         }}
-        onCancel={() => setModal("")}
+        onCancel={event => {
+          event.preventDefault();
+          requestDialogClose();
+        }}
       >
         {modal !== "settings" && <div className="sectionhead">
           <h2>
@@ -2196,7 +2204,7 @@ function App() {
                   ? "Model"
                   : ""}
           </h2>
-          <button aria-label="Close dialog" onClick={() => setModal("")}>
+          <button aria-label="Close dialog" onClick={requestDialogClose}>
             <X size={19} />
           </button>
         </div>}
@@ -2259,6 +2267,7 @@ function App() {
         {modal === "bot" && (
           <BotForm
             key={botStart?.id ?? "blank"}
+            closeRef={closeBotForm}
             remote={state.remote}
             members={state.inboxMembers}
             creationAllowed={canCreateBot}

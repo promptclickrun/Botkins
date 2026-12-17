@@ -25,7 +25,7 @@ async function editor(t: TestContext, template?: string, replies: Array<() => un
   publish();
   const calls: unknown[][] = [];
   const callHost = async (host: string, method: string, ...args: unknown[]) => {
-    if (method === "importableAgents") return [];
+    if (method === "importableAgents") return [{ key: host, providerName: "Local", name: `Agent on ${host}`, role: "Writer", instructions: "Help." }];
     calls.push([host, method, ...args]);
     const reply = replies.shift();
     return reply ? reply() : method === browse ? { agents: [sample(host)] } : sample(host);
@@ -44,12 +44,20 @@ async function editor(t: TestContext, template?: string, replies: Array<() => un
   const picker = phoneModule("../src/features/bots/MarketTemplates", { ...modules, "@/features/market/data": market });
   const opened: unknown[] = [];
   let blocked = false;
+  const Alert = { alert: (title, text, actions) => prompts.push({ title, actions }) };
+  let dismiss: () => void;
   const NewBot = phoneModule("../src/features/bots/NewBot", { ...modules, "@/features/market/data": market,
+    "@/ui/useDraftExit": phoneModule("../src/ui/useDraftExit", { "react-native": { Alert }, "expo-router": {} }),
     "expo-router": { useLocalSearchParams: () => ({ template }),
-      usePreventRemove: prevent => { blocked = prevent; return () => { blocked = false; }; },
+      usePreventRemove: (prevent, guard) => {
+        blocked = prevent;
+        const repeat = () => opened.push("dismiss");
+        dismiss = () => blocked ? guard({ repeat }) : repeat();
+        return () => { blocked = false; };
+      },
       router: { replace: route => { if (!blocked) opened.push(route); } },
     },
-    "react-native": { View: "View", useWindowDimensions: () => ({ width: 390, height: 844 }), Alert: { alert: (title, text, actions) => prompts.push({ title, actions }) } },
+    "react-native": { View: "View", useWindowDimensions: () => ({ width: 390, height: 844 }), Alert },
     "react-native-keyboard-controller": { KeyboardAwareScrollView: "Scroll", KeyboardAvoidingView: "Footer" },
     "react-native-safe-area-context": { useSafeAreaInsets: () => ({ bottom: 32 }) },
     "lucide-react-native": new Proxy({}, { get: (_, key) => String(key) }), "@/state/files": {},
@@ -66,8 +74,47 @@ async function editor(t: TestContext, template?: string, replies: Array<() => un
   const computer = async title => { await press({ title: "Computer" }); await press({ title }); };
   const name = () => tree.findByProps({ label: "Name" }).props.value;
   const update = () => act(async () => publish());
-  return { pool, calls, replies, tree, press, close, open, back, computer, name, update, market, modules, prompts, opened };
+  return { pool, calls, replies, tree, press, close, open, back, computer, name, update, market, modules, prompts, opened, dismiss: () => act(async () => { dismiss(); }) };
 }
+
+test("native dismissal goes back from a detail, then asks before losing a draft", async t => {
+  const { press, open, dismiss, prompts, opened, name } = await editor(t);
+  await open();
+  await press({ title: "Trip Planner" });
+  await press({ label: "Suggested names" });
+  await press({ title: "Juniper" });
+  await press({ label: "Expand instructions" });
+  await dismiss();
+  assert.equal(prompts.length, 0);
+  await dismiss();
+  assert.equal(prompts[0].title, "Discard your changes?");
+  assert.equal(name(), "Juniper");
+  assert.deepEqual(opened, []);
+  await act(async () => { prompts[0].actions.find(a => a.text === "Discard").onPress(); });
+  assert.deepEqual(opened, ["dismiss"]);
+});
+
+test("Included keeps the main editor compact without losing the selected template's bundle", async t => {
+  const bundle = { skills: [{ name: "Routes" }], routines: [{ name: "Morning" }, { name: "Evening" }] };
+  const { tree, press, back, calls } = await editor(t, "sample", [() => ({ ...sample("Scout"), bundle }), () => "bot"]);
+  assert.equal(tree.findAllByType("TemplateBundle").length, 0);
+  await press({ title: "Included", subtitle: "1 skill, 2 routines" });
+  assert.deepEqual(tree.findByType("TemplateBundle").props.bundle, bundle);
+  await back();
+  await press({ title: "Create bot" });
+  assert.deepEqual(calls.find(([, method]) => method === "addBot")[2].bundle, bundle);
+});
+
+test("Import can switch computers and shows only that computer's agents", async t => {
+  const { tree, press, computer, name } = await editor(t);
+  await press({ title: "Start from" });
+  await press({ title: "Import" });
+  assert.ok(tree.findByProps({ title: "Agent on b" }));
+  await computer("c");
+  assert.equal(tree.findAllByProps({ title: "Agent on b" }).length, 0);
+  await press({ title: "Agent on c" });
+  assert.equal(name(), "Agent on c");
+});
 
 test("a picker tap during creation cannot block opening the new bot or submit a duplicate", async t => {
   const pending = Promise.withResolvers<string>();
@@ -123,22 +170,22 @@ test("Quick sheet retains expanded edits and waits for consent before replacing 
   assert.equal(prompts[0].title, "Replace your edits?");
   await back();
   assert.equal(name(), "Juniper");
-  assert.equal(tree.findByProps({ label: "Instructions" }).props.value, "Compare train fares.");
+  assert.equal(tree.findByProps({ accessibilityLabel: "Instructions" }).props.value, "Compare train fares.");
   assert.equal(tree.findByType("Footer").findByProps({ title: "Create bot" }).props.disabled, false);
   assert.deepEqual(calls, [], "built-in choices do not load the marketplace");
   await press({ title: "Start from" });
   await press({ title: "Start from scratch" });
   await act(async () => prompts.at(-1).actions.find(a => a.text === "Replace").onPress());
-  assert.equal(tree.findByProps({ label: "Instructions" }).props.value, "");
+  assert.equal(tree.findByProps({ accessibilityLabel: "Instructions" }).props.value, "");
   assert.equal(name(), "Juniper", "a chosen name stays when switching away from a starter");
 });
 
 test("editing while Marketplace is opening wins over a late template", async t => {
   const pending = Promise.withResolvers();
   const { tree } = await editor(t, "sample", [() => pending.promise]);
-  await act(async () => tree.findByProps({ label: "Instructions" }).props.onChangeText("Keep this."));
+  await act(async () => tree.findByProps({ accessibilityLabel: "Instructions" }).props.onChangeText("Keep this."));
   await act(async () => pending.resolve(sample("late")));
-  assert.equal(tree.findByProps({ label: "Instructions" }).props.value, "Keep this.");
+  assert.equal(tree.findByProps({ accessibilityLabel: "Instructions" }).props.value, "Keep this.");
 });
 
 test("the standalone Market still loads the primary list and legacy detail independently of the picker", async t => {

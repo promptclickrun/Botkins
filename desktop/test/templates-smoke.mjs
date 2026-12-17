@@ -88,6 +88,11 @@ try {
   await picker.getByRole("button", { name: "Start from scratch" }).click();
   await page.keyboard.press("Escape");
   await expect(dialog.getByRole("textbox", { name: "Instructions" })).toHaveValue("Plan a weekend in the mountains.");
+  const discard = [];
+  page.once("dialog", prompt => { discard.push(prompt.message()); return prompt.dismiss(); });
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeVisible();
+  await expect.poll(() => discard).toEqual(["Discard your changes?"]);
   await start.click();
   page.once("dialog", prompt => prompt.accept());
   await picker.getByRole("button", { name: "Start from scratch" }).click();
@@ -99,6 +104,7 @@ try {
   await page.getByRole("button", { name: "Import from file…", exact: true }).click();
   // Importing picks the template and closes the menu; reopen it to see the choice.
   const mine = await openTemplates();
+  await expect(templates.getByRole("group", { name: "All starters" }).getByRole("button", { name: "Trip Planner" })).toBeVisible();
   await expect(mine.getByRole("button", { name: "Fact Finder", exact: true })).toHaveAttribute("aria-pressed", "true");
   await page.keyboard.press("Escape");
   await expect(templates).toHaveCount(0);
@@ -107,7 +113,11 @@ try {
   await expect(dialog.getByLabel("Name", { exact: true })).toHaveValue("Fact Finder");
   await expect(dialog.getByLabel("Role", { exact: true })).toHaveValue("Checks claims");
   await expect(dialog.getByRole("textbox", { name: "Instructions", exact: true })).toHaveValue("Check every claim against a primary source.");
-  await expect(dialog.locator(".template-bundle")).toContainText("check-source");
+  const details = page.getByRole("dialog", { name: "Included" });
+  const contents = dialog.getByRole("button", { name: /Included.*1 skill/ });
+  await contents.click();
+  await expect(details.locator(".template-bundle")).toContainText("check-source");
+  await details.getByRole("button", { name: "Done" }).click();
   await shoot("create-bot-templates");
   await dialog.getByRole("button", { name: "Create bot", exact: true }).click();
   await expect.poll(async () => (await snapshot()).bots.find((b) => b.name === "Fact Finder")?.summary).toBe("Finds the source");
@@ -119,10 +129,10 @@ try {
   await add.click();
   await openTemplates();
   await mine.getByRole("button", { name: "Fact Finder", exact: true }).click();
-  await expect(dialog.locator(".template-bundle")).toContainText("check-source");
+  await expect(contents).toBeVisible();
   await openTemplates();
   await templates.getByRole("button", { name: /Archive Guide/ }).click();
-  await expect(dialog.locator(".template-bundle")).toHaveCount(0);
+  await expect(contents).toHaveCount(0);
   await expect(dialog.getByLabel("Role", { exact: true })).toHaveValue("Research assistant");
   await openTemplates();
   const options = templates.getByRole("button", { name: "Options for template Scout", exact: true });

@@ -2296,7 +2296,7 @@ declare global {
           },
       ): Promise<string>;
       /** The person's existing agents that can become bots. */
-      importableAgents(): Promise<ImportableAgent[]>;
+      importableAgents(target?: { hostId: string }): Promise<ImportableAgent[]>;
       /** Makes a bot of each agent, in the order given. Returns the new bots' ids. */
       importAgents(keys: string[]): Promise<string[]>;
       "link.pullRequests"(where: { chatId: string }, query?: string): Promise<ReturnType<Calls["link.pullRequests"]>>;

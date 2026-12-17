@@ -1,5 +1,5 @@
-import { type ReactNode, useEffect, useEffectEvent, useRef, useState } from "react";
-import { ArrowLeft, Bot as BotIcon, ChevronRight, Download, Ellipsis, Expand, Laptop, Layers, LayoutTemplate, Pencil, Plus, Shuffle, Trash2, Upload } from "lucide-react";
+import { type ReactNode, type Ref, useEffect, useEffectEvent, useImperativeHandle, useRef, useState } from "react";
+import { ArrowLeft, Bot as BotIcon, ChevronRight, Download, Ellipsis, Expand, Laptop, Layers, LayoutTemplate, Package, Pencil, Plus, Shuffle, Trash2, Upload } from "lucide-react";
 import { Button } from "glisse";
 import { BotStudio } from "./BotStudio";
 import { BotAvatar } from "./Avatar";
@@ -12,7 +12,7 @@ import { errorText, Sheet } from "./SettingsRows";
 import LoadingGrid from "./LoadingGrid";
 import Skeleton from "./Skeleton";
 import { type Starter, STARTERS } from "../desktop/starters.mjs";
-import { suggestedNamesForStarter } from "./shared/starterPrompts";
+import { suggestedNamesForStarter, templateContentsLabel } from "./shared/starterPrompts";
 import { allowed } from "./shared/teamRoles";
 import "./agents.css";
 import "./settings.css";
@@ -23,11 +23,12 @@ type Picker = "Start from" | "Templates" | "Import";
 const INSTRUCTIONS_MAX = 30_000;
 
 export default function BotForm({
-  created, fail, cancel, saved = [], agents, taken, remote, members, creationAllowed = true, start, firstRun,
+  created, fail, cancel, closeRef, saved = [], agents, taken, remote, members, creationAllowed = true, start, firstRun,
 }: {
   created: (id: string, after?: { setUp: boolean }) => void;
   fail: (e: unknown) => void;
   cancel?: () => void;
+  closeRef?: Ref<() => void>;
   saved?: BotTemplate[];
   agents?: ImportableAgent[];
   taken?: (BotLook | undefined)[];
@@ -62,16 +63,25 @@ export default function BotForm({
   const [busy, setBusy] = useState(false);
   const [studio, setStudio] = useState(false);
   const [expanded, setExpanded] = useState(false);
+  const [showIncluded, setShowIncluded] = useState(false);
   const [picking, setPicking] = useState(false);
   const bundle = market?.bundle ?? chosen?.bundle;
+  const included = templateContentsLabel(bundle);
   const bundlesSupported = supportsTemplateBundles(remote);
   const canCreate = creationAllowed && !lostTarget && !busy && (!bundle || bundlesSupported) && !!name.trim() && !!role.trim() && !!instructions.trim();
+
+  const editedText = name !== (source?.name ?? "") || role !== (source?.role ?? "") || summary !== (source?.summary ?? "") ||
+    instructions !== (source?.instructions ?? "");
+  const editedLook = !sameLook(look, initialLook);
+  function requestClose() {
+    if (!busy && (!(editedText || editedLook) || window.confirm("Discard your changes?"))) cancel?.();
+  }
+  useImperativeHandle(closeRef, () => requestClose);
 
   function pick(next?: Start) {
     const nextLook = next && !("key" in next) && next.look ? formLook(next.look) : undefined;
     const changesLook = nextLook && !sameLook(look, nextLook);
-    const edited = name !== (source?.name ?? "") || role !== (source?.role ?? "") || summary !== (source?.summary ?? "") ||
-      instructions !== (source?.instructions ?? "") || (changesLook && !sameLook(look, initialLook));
+    const edited = editedText || (changesLook && editedLook);
     if (edited && !window.confirm(`Replace your edits with ${next?.name ?? "a blank bot"}?`)) return;
     setSource(next);
     if (changesLook) {
@@ -91,6 +101,23 @@ export default function BotForm({
     setLook(next);
   }
 
+  const computer = (id: string) => (onlineUnifiedHosts.length > 1 || lostTarget) && (
+    <label className="botform-option" htmlFor={id}>
+      <Laptop size={18} />
+      <span>Computer<small>{lostTarget ? "Computer unavailable" : onlineUnifiedHosts.find(h => h.id === targetHost)?.name}</small></span>
+      <ChevronRight size={16} />
+      <select id={id} aria-label="Computer" value={targetHost} onChange={e => {
+        if (agent) {
+          if (!window.confirm("Switch computers? This keeps your text and look but disconnects the imported agent from this draft.")) return;
+          setSource(undefined);
+        }
+        setTargetHost(e.target.value);
+      }}>
+        {lostTarget && <option value={targetHost} disabled>Computer unavailable</option>}
+        {onlineUnifiedHosts.map(h => <option key={h.id} value={h.id}>{h.local ? h.name + " (this computer)" : h.name}</option>)}
+      </select>
+    </label>
+  );
   const editor = (
     <textarea
       aria-label="Instructions"
@@ -146,20 +173,14 @@ export default function BotForm({
                 <span>Start from<small>{source?.name ?? "From scratch"}</small></span>
                 <ChevronRight size={16} />
               </button>
-              {(onlineUnifiedHosts.length > 1 || lostTarget) && (
-                <label className="botform-option" htmlFor="botform-target-host">
-                  <Laptop size={18} />
-                  <span>Computer<small>{lostTarget ? "Computer unavailable" : onlineUnifiedHosts.find(h => h.id === targetHost)?.name}</small></span>
-                  <ChevronRight size={16} />
-                  <select id="botform-target-host" aria-label="Computer" value={targetHost} onChange={(e) => setTargetHost(e.target.value)}>
-                    {lostTarget && <option value={targetHost} disabled>Computer unavailable</option>}
-                    {onlineUnifiedHosts.map((h) => (
-                      <option key={h.id} value={h.id}>{h.local ? h.name + " (this computer)" : h.name}</option>
-                    ))}
-                  </select>
-                </label>
+              {computer("botform-target-host")}
+              {included && (
+                <button type="button" className="botform-option" aria-haspopup="dialog" onClick={() => setShowIncluded(true)}>
+                  <Package size={18} /><span>Included<small>{included}</small></span><ChevronRight size={16} />
+                </button>
               )}
             </div>
+            {included && !bundlesSupported && <p className="template-note">Update the app on your computer to include these items when creating this bot.</p>}
           </div>
           <div className="botform-fields">
             <div className="botform-identity">
@@ -204,10 +225,9 @@ export default function BotForm({
               <textarea name="summary" rows={1} aria-label="About" maxLength={240} placeholder="A line about what this bot is for" value={summary} onChange={e => setSummary(e.target.value)} />
             </label>
           </div>
-          <TemplateBundle bundle={bundle} supported={bundlesSupported} />
         </div>
         <footer className="botform-foot">
-          {cancel && <Button type="button" variant="glass" onClick={cancel}>Cancel</Button>}
+          {cancel && <Button type="button" variant="glass" onClick={requestClose} disabled={busy}>Cancel</Button>}
           <Button type="submit" variant="filled" disabled={!canCreate}>{busy ? "Creating…" : "Create bot"}</Button>
         </footer>
       </form>
@@ -219,8 +239,16 @@ export default function BotForm({
           <div className="botform-expanded">{editor}</div>
         </Sheet>
       )}
+      {showIncluded && (
+        <Sheet title="Included" close={() => setShowIncluded(false)} submit={() => setShowIncluded(false)} footer={
+          <button type="button" className="set-button primary" onClick={() => setShowIncluded(false)}>Done</button>
+        }>
+          <TemplateBundle bundle={bundle} supported={bundlesSupported} />
+        </Sheet>
+      )}
       {picking && (
         <StartPicker remote={remote} saved={saved} agents={agents} source={source} pick={pick} close={() => setPicking(false)}
+          computer={computer("botform-import-host")} hostId={remote?.unified ? targetHost : undefined} lostTarget={lostTarget}
           deleted={id => setSource(current => current && "source" in current && current.id === id ? undefined : current)} />
       )}
       {studio && (
@@ -236,7 +264,7 @@ export default function BotForm({
   );
 }
 
-function StartPicker({ remote, saved, agents, source, pick, close, deleted }: {
+function StartPicker({ remote, saved, agents, source, pick, close, deleted, computer, hostId, lostTarget }: {
   remote?: State["remote"];
   saved: BotTemplate[];
   agents?: ImportableAgent[];
@@ -244,8 +272,12 @@ function StartPicker({ remote, saved, agents, source, pick, close, deleted }: {
   pick: (next?: Start) => void;
   close: () => void;
   deleted: (id: string) => void;
+  computer: ReactNode;
+  hostId?: string;
+  lostTarget: boolean;
 }) {
   const [page, setPage] = useState<Picker>("Start from");
+  const starterLabel = page === "Templates" ? "All starters" : "Starters";
   const [menu, setMenu] = useState("");
   const [error, setError] = useState("");
   function show(next: Picker) {
@@ -277,18 +309,14 @@ function StartPicker({ remote, saved, agents, source, pick, close, deleted }: {
               <Upload size={18} /><span>Import<small>From a file or an existing agent</small></span><ChevronRight size={16} />
             </button>
           </div>
-          <div className="template-section" role="group" aria-label="Starters">
-            <span className="template-heading">Starters</span>
-            {STARTERS.map(s => (
-              <button type="button" key={s.id} className="template-item" aria-label={s.name} aria-pressed={source === s} onClick={() => pick(s)}>
-                <BotAvatar look={s.look} size={36} />
-                <span><strong>{s.name}</strong><small>{s.summary}</small></span>
-              </button>
-            ))}
-          </div>
         </>
       )}
-      {page === "Import" && <ImportOptions agents={agents} source={source} pick={pick} />}
+      {page === "Import" && (
+        <>
+          {computer && <div className="botform-options">{computer}</div>}
+          {!lostTarget && <ImportOptions key={hostId} hostId={hostId} agents={agents} source={source} pick={pick} />}
+        </>
+      )}
       {page === "Templates" && (
         <>
           {error && <p className="set-status error-text" role="alert">{error}</p>}
@@ -331,23 +359,34 @@ function StartPicker({ remote, saved, agents, source, pick, close, deleted }: {
           </div>
         </>
       )}
+      {page !== "Import" && (
+        <div className="template-section" role="group" aria-label={starterLabel}>
+          <span className="template-heading">{starterLabel}</span>
+          {STARTERS.map(s => (
+            <button type="button" key={s.id} className="template-item" aria-label={s.name} aria-pressed={source === s} onClick={() => pick(s)}>
+              <BotAvatar look={s.look} size={36} />
+              <span><strong>{s.name}</strong><small>{s.summary}</small></span>
+            </button>
+          ))}
+        </div>
+      )}
     </Sheet>
   );
 }
 
-function ImportOptions({ agents: given, source, pick }: { agents?: ImportableAgent[]; source?: Start; pick: (next: Start) => void }) {
+function ImportOptions({ agents: given, source, pick, hostId }: { agents?: ImportableAgent[]; source?: Start; pick: (next: Start) => void; hostId?: string }) {
   const [agents, setAgents] = useState(given);
   const [error, setError] = useState("");
   const [reading, setReading] = useState(false);
   const mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;
-    if (!given) void window.botkins.importableAgents().then(
+    if (!given) void window.botkins.importableAgents(hostId ? { hostId } : undefined).then(
       list => { if (mounted.current) setAgents(list); },
       e => { if (mounted.current) setError(errorText(e)); },
     );
     return () => { mounted.current = false; };
-  }, [given]);
+  }, [given, hostId]);
   async function importOne() {
     setReading(true);
     try {

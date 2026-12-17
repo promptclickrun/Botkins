@@ -2,7 +2,7 @@ import { router, useNavigation, usePreventRemove } from "expo-router";
 import { useState } from "react";
 import { Alert } from "react-native";
 
-function confirmDiscard(discard: () => void) {
+export function confirmDiscard(discard: () => void) {
   Alert.alert("Discard your changes?", undefined, [
     { text: "Keep editing", style: "cancel" },
     { text: "Discard", style: "destructive", onPress: discard },
