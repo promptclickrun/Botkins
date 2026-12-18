@@ -169,10 +169,25 @@ export type KeyedProvider = {
   /** Where to get a key. */
   keyUrl?: string;
 };
+/** The Copilot runtime (the CLI the SDK drives), from a host with runtime updates. Its presence turns on the runtime controls. */
+export type ProviderRuntimeUpdate = {
+  installedVersion?: string;
+  latestVersion?: string;
+  /** system: a Copilot CLI found on this computer; managed: installed by Botkins; bundled: shipped in the SDK. */
+  source: "system" | "managed" | "bundled";
+  /** stable by default; prerelease only when the owner opts in. */
+  channel: "stable" | "prerelease";
+  updateAvailable: boolean;
+};
+export type ProviderCliUpdateOptions = { channel?: "stable" | "prerelease" };
 export type ProviderCliUpdate = {
   installedVersion?: string;
   latestVersion?: string;
+  /** installedVersion and latestVersion are the SDK's; updateAvailable covers the SDK or the runtime. */
   updateAvailable: boolean;
+  /** The SDK alone, when `runtime` is present. */
+  sdkUpdateAvailable?: boolean;
+  runtime?: ProviderRuntimeUpdate;
   binaryPath?: string;
   realPath?: string;
   binarySource: "npm" | "homebrew" | "native" | "bundled" | "unknown";
@@ -194,6 +209,8 @@ export type ProviderCliUpdateResult = {
   binarySource?: string;
   modelsRefreshed?: boolean;
   modelCount?: number;
+  /** The runtime after the update, from a host with runtime updates. */
+  runtime?: ProviderRuntimeUpdate;
 };
 export type ProviderStatus = {
   id: string;
@@ -4102,7 +4119,8 @@ export type Calls = {
   providerConfigure(providerId: string, config: KeyedConfig): ProviderStatus;
   /** Installs a provider's command-line tool with the command the computer names for it (`install.command`). Read it like a sign-in. */
   installProvider(providerId: string): { session: string };
-  updateProviderCli(providerId: string): ProviderCliUpdateResult;
+  /** `options.channel` ("provider-runtime-update-v1"): the Copilot runtime's release channel; omitted keeps the saved one. */
+  updateProviderCli(providerId: string, options?: ProviderCliUpdateOptions): ProviderCliUpdateResult;
   providerServices(id: string, query?: string): ProviderService[];
   connectProviderService(id: string, serviceId: string, how: { key: string } | { method: string }): { done?: boolean; instructions?: string; code?: { attempt: string; instructions: string } };
   disconnectProviderService(id: string, serviceId: string): void;

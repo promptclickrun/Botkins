@@ -1914,6 +1914,8 @@ export type State = {
       installedVersion?: string;
       latestVersion?: string;
       updateAvailable: boolean;
+      sdkUpdateAvailable?: boolean;
+      runtime?: ProviderRuntimeUpdate;
       canUpdate: boolean;
       state: "idle" | "waiting-for-idle" | "updating" | "restarting" | "error";
       message?: string;
@@ -3058,7 +3060,7 @@ declare global {
       /** The harnesses that are programs of their own (Pi), with whether each is installed. Missing on an older app. */
       harnesses?(): Promise<HarnessStatus[]>;
       installProvider(id: string): Promise<{ session: string }>;
-      updateProviderCli(id: string): Promise<ProviderCliUpdateResult>;
+      updateProviderCli(id: string, options?: ProviderCliUpdateOptions): Promise<ProviderCliUpdateResult>;
       providerSignInRead(session: string, after: number): Promise<ProviderSignInView>;
       providerSignInCancel(session: string): Promise<unknown>;
       providerSignInInput(session: string, text: string): Promise<void>;
@@ -4111,10 +4113,25 @@ export type KeyedProvider = {
   /** Where to get a key. */
   keyUrl?: string;
 };
+/** The Copilot runtime (the CLI the SDK drives), from a host with runtime updates. Its presence turns on the runtime controls. */
+export type ProviderRuntimeUpdate = {
+  installedVersion?: string;
+  latestVersion?: string;
+  /** system: a Copilot CLI found on this computer; managed: installed by Botkins; bundled: shipped in the SDK. */
+  source: "system" | "managed" | "bundled";
+  /** stable by default; prerelease only when the owner opts in. */
+  channel: "stable" | "prerelease";
+  updateAvailable: boolean;
+};
+export type ProviderCliUpdateOptions = { channel?: "stable" | "prerelease" };
 export type ProviderCliUpdate = {
   installedVersion?: string;
   latestVersion?: string;
+  /** installedVersion and latestVersion are the SDK's; updateAvailable covers the SDK or the runtime. */
   updateAvailable: boolean;
+  /** The SDK alone, when `runtime` is present. */
+  sdkUpdateAvailable?: boolean;
+  runtime?: ProviderRuntimeUpdate;
   binaryPath?: string;
   realPath?: string;
   binarySource: "npm" | "homebrew" | "native" | "bundled" | "unknown";
@@ -4136,6 +4153,8 @@ export type ProviderCliUpdateResult = {
   binarySource?: string;
   modelsRefreshed?: boolean;
   modelCount?: number;
+  /** The runtime after the update, from a host with runtime updates. */
+  runtime?: ProviderRuntimeUpdate;
 };
 export type ProviderStatus = {
   signInWays?: { guided: boolean; token: boolean };

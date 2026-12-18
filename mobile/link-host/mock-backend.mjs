@@ -5093,8 +5093,9 @@ export class MockBackend {
       }
       return [...MODELS.filter((m) => on[m.provider]?.enabled), ...keyed].map((m) => ({ ...m, ...details[m.provider + "/" + m.id] }));
     },
-    updateProviderCli(id) {
+    updateProviderCli(id, options) {
       const target = PROVIDERS.find((p) => p.id === id);
+      if (options !== undefined && options?.channel !== "stable" && options?.channel !== "prerelease") throw new Error("Choose stable or prerelease updates.");
       if (!target) throw new Error("Unknown model provider");
       if (KEYED[id]) throw new Error(target.name + " doesn't use a separate CLI tool.");
       this.cliUpdated ??= new Set();

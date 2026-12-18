@@ -188,7 +188,15 @@ Review the plan and confirm. Without an interactive terminal, add `--yes`. Botki
 
 Botkins manages a separate copy of `@microsoft/copilot-sdk` on each host. It checks the npm registry for stable releases in the same major version as the bundled SDK. It does not install anything globally or change your Copilot CLI. If the updated SDK fails to start, Botkins falls back to the bundled SDK.
 
-On desktop or the owner's paired phone, open **Settings → Model providers → GitHub Copilot** and choose **Install when idle**. If you see **Updates with Botkins**, update Botkins on that host first.
+The Copilot runtime is the program the SDK drives, and a new model can need a newer runtime than the one running. On a host that reports the runtime, Botkins finds a Copilot CLI already on the computer, or uses one it manages, and falls back to the runtime bundled with the SDK. `botkins providers update copilot` then updates the SDK and the runtime together. Botkins uses stable runtimes by default. To get preview runtimes, opt in once:
+
+```sh
+botkins providers update copilot --channel prerelease
+```
+
+Botkins keeps the choice. Run it again with `--channel stable` to go back.
+
+On desktop or the owner's paired phone, open **Settings → Model providers → GitHub Copilot**. It shows the SDK version, the runtime version, where the runtime comes from and its channel. Choose **Install when idle** to install available updates, or turn on **Prerelease runtimes** to opt in. If you see **Updates with Botkins**, update Botkins on that host first.
 
 Use `botkins providers update codex` for the Codex CLI. To install all available updates that Botkins can apply to enabled providers, run `botkins providers update --all`.
 

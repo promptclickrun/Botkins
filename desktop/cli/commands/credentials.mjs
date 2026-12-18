@@ -485,18 +485,23 @@ const providersCommands = {
     },
     update: {
       summary: "Update a provider CLI or the GitHub Copilot SDK when idle",
-      usage: "botkins providers update [<provider> | --all] [--yes]",
+      usage: "botkins providers update [<provider> | --all] [--channel stable|prerelease] [--yes]",
       options: {
         all: { type: "boolean", about: "Install available updates for all enabled providers that Botkins can update" },
+        channel: { type: "string", value: "stable|prerelease", about: "The GitHub Copilot runtime's release channel. Botkins keeps the choice" },
         ...YES,
       },
-      details: "Botkins shows the update plan and asks first. Use --yes without a terminal. It waits for active turns and background jobs to finish, restarts the provider, checks the version and refreshes models. Run `botkins providers update copilot` to update this host's copy of the GitHub Copilot SDK from npm. Botkins uses stable releases in the same major version and leaves global installs alone.",
+      details: "Botkins shows the update plan and asks first. Use --yes without a terminal. It waits for active turns and background jobs to finish, restarts the provider, checks the version and refreshes models. Run `botkins providers update copilot` to update this host's copy of the GitHub Copilot SDK from npm. Botkins uses stable releases in the same major version and leaves global installs alone. On a host that reports the Copilot runtime, the same command also updates the runtime; `--channel prerelease` opts in to preview runtimes and `--channel stable` goes back.",
       async run(context) {
         const updateAll = context.options.all === true;
         if (updateAll && context.args.length) throw usage("Give either a provider id or --all, not both.");
         if (!updateAll && context.args.length !== 1) throw usage("Name the provider to update, or pass --all.");
         const target = updateAll ? "all" : context.args[0];
-        const preview = await context.client.call("providers.updatePlan", target);
+        const channel = context.options.channel;
+        if (channel !== undefined && channel !== "stable" && channel !== "prerelease") throw usage("Use --channel stable or --channel prerelease.");
+        if (channel && updateAll) throw usage("Give --channel with one provider, not --all.");
+        const withChannel = channel ? [{ channel }] : [];
+        const preview = await context.client.call("providers.updatePlan", target, ...withChannel);
         const plans = preview?.plans ?? [];
         if (!plans.length) {
           return void context.print({ all: updateAll, results: [] }, "No provider updates available.");
@@ -517,6 +522,13 @@ const providersCommands = {
                 : p.installedVersion
                   ? ` (${safe(p.installedVersion)})`
                   : "") +
+              (p.runtime
+                ? "\n    runtime: " +
+                  (p.runtime.installedVersion && p.runtime.latestVersion && p.runtime.updateAvailable
+                    ? `${safe(p.runtime.installedVersion)} -> ${safe(p.runtime.latestVersion)}`
+                    : safe(p.runtime.installedVersion ?? "unknown")) +
+                  (p.runtime.source ? " (" + safe(p.runtime.source) + ", " + safe(p.runtime.channel ?? "stable") + ")" : "")
+                : "") +
               (p.binaryPath ? "\n    copy in use: " + safe(p.binaryPath) : "") +
               (p.command ? "\n    command: " + safe(p.command) : ""),
           )
@@ -526,7 +538,7 @@ const providersCommands = {
           context.note("Not updated.");
           return EXIT.failed;
         }
-        const outcome = await context.client.call("providers.update", target, { agreed: true });
+        const outcome = await context.client.call("providers.update", target, { agreed: true, ...(channel && { channel }) });
         const results = outcome?.results ?? [];
         const failed = results.filter((r) => !r.ok);
         context.print(outcome, () =>
@@ -534,8 +546,9 @@ const providersCommands = {
             .map((r) => {
               if (!r.ok) return `${safe(r.name || r.id)}: failed (${safe(r.error)})`;
               const ver = r.previousVersion && r.version ? `${safe(r.previousVersion)} -> ${safe(r.version)}` : r.version ? safe(r.version) : "updated";
+              const runtime = r.runtime?.installedVersion ? ` · runtime ${safe(r.runtime.installedVersion)}` : "";
               const models = r.modelsRefreshed ? ` · refreshed ${r.modelCount} model${r.modelCount === 1 ? "" : "s"}` : "";
-              return `${safe(r.name)}: ${ver}${models}`;
+              return `${safe(r.name)}: ${ver}${runtime}${models}`;
             })
             .join("\n"),
         );
