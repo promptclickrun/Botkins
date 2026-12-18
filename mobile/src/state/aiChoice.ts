@@ -3,19 +3,22 @@ import { keep, readKept } from './keep';
 
 const key='phone.aiDisclosures.v1';
 let generation=0;
+let withdrawn=false;
 let serial:Promise<unknown>=Promise.resolve();
 const listeners = new Set<()=>void>();
 export function onWithdrawal(stop:()=>void){listeners.add(stop);return ()=>{listeners.delete(stop);};}
 export async function withdrawAI() {
   generation++;
+  withdrawn=true;
   for(const stop of listeners)stop();
   await keep(key,'[]');
+  withdrawn=false;
 }
 export function authorizeAI(host:string,recipient:string,scope:'voice'|'screen'|'chat') {
   if(Platform.OS!=='ios') return Promise.resolve(true);
   const version=generation;
   const op=serial.then(async()=>{
-    if(!host || !recipient || generation!==version)return false;
+    if(!host || !recipient || withdrawn || generation!==version)return false;
     const id=JSON.stringify([host,recipient,scope]);
     const saved=JSON.parse(await readKept(key) || '[]') as string[];
     if(!Array.isArray(saved))return false;

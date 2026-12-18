@@ -20,7 +20,9 @@ export function confirmOnce(bot:string, tool:string, source:DeviceSource, args:u
   return new Promise<boolean>(done=>{
     const timer=setTimeout(()=>done(false),Math.min(60000,ms));
     const settle=(allow:boolean)=>{clearTimeout(timer);done(allow && AppState.currentState==="active");};
-    Alert.alert(`${bot} wants to use ${SOURCE_NAMES[source]}`,`${tool.replace(/^phone_/,"").replaceAll("_"," ")}\n${JSON.stringify(args).slice(0,500)}`,[
+    const detail=JSON.stringify(args);
+    if(detail.length>1800){settle(false);return;}
+    Alert.alert(`${bot} wants to use ${SOURCE_NAMES[source]}`,`${tool.replace(/^phone_/,"").replaceAll("_"," ")}\n${detail}`,[
       {text:"Don't allow",style:"cancel",onPress:()=>settle(false)}, {text:"Allow once",onPress:()=>settle(true)}
     ],{cancelable:true,onDismiss:()=>settle(false)});
   });

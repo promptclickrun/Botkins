@@ -14,7 +14,7 @@ export function AgentLimits(){
   const supported=useHostCapability('device-policy-v1',host);
   const [agent,setAgent]=useState('*');
   const [open,setOpen]=useState(false);
-  const limits=useDevicePrefs(s=>s.limits);
+  const limits=useDevicePrefs(s=>s.limits)??[];
   const sources=useDevicePrefs(s=>s.sources);
   const available=bots.filter(b=>!b.hidden && (parseScopedId(b.id)?.hostId??host)===host);
   const name=available.find(b=>unscopeId(b.id)===agent)?.name;

@@ -37,6 +37,24 @@ function fakeFetch({ turnstile = true, github = 201 } = {}) {
 }
 
 const post = (body, headers = {}) => new Request("https://relay.test/v1/feedback", { method: "POST", headers: { "content-type": "application/json", ...headers }, body });
+it('public clips require explicit approval, an enabled bucket, a signed report and validated MP4 bytes before any write', async()=>{
+  const pc=computer();
+  const external=fakeFetch();
+  let writes=0;
+  const mediaEnv=env({FEEDBACK_CLIPS:{put:()=>{writes++;}},FEEDBACK_CLIP_ORIGIN:'https://media.test'});
+  for(const approve of [false,true]){
+    const signed=JSON.parse(pc.body(report({publicClip:{publish:approve,sha256:'0'.repeat(64)}})));
+    const payload={...signed,v:2,media:'bm90IHZpZGVv'};
+    const request=()=>new Request('https://relay.test/v2/feedback',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(payload)});
+    assert.equal((await handleFeedback(request(),env(),true,'n',external.fetcher)).status,503);
+    assert.equal((await handleFeedback(request(),mediaEnv,true,'n',external.fetcher)).status,400);
+    payload.sig='invalid';
+    assert.equal((await handleFeedback(request(),mediaEnv,true,'n',external.fetcher)).status,400);
+    payload.sig='A'.repeat(86);
+    assert.equal((await handleFeedback(request(),mediaEnv,true,'n',external.fetcher)).status,401);
+  }
+  assert.equal(writes,0);assert.equal(external.calls.length,0);
+});
 const report = (change = {}) => JSON.stringify({ kind: "bug", title: "Chat list jumps", body: "Opening a chat scrolls the list to the top.", app: "Botkins iOS", version: "0.17.16", platform: "iOS 26.1", ...change });
 
 describe("reports", () => {

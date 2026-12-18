@@ -418,6 +418,7 @@ export class DeviceTools {
     if (tool.source === "messages" && (!attended || !botId || !chatId || phones.length !== 1 || phones[0].memberId || !this.isLive(phones[0].id))) return Promise.reject(new Error("Open a private chat with one Messages-enabled iPhone connected."));
     const device = phones.find((phone) => !alarm || phone.id === args.deviceId);
     if (device && !this.permitted(device.id, tool, botId, attended)) return Promise.reject(new Error("This bot cannot use that phone permission here."));
+    if (device && tool.source==='messages' && args.contact && !this.permitted(device.id,{source:'contacts',level:'read'},botId,attended)) return Promise.reject(new Error('Contact lookup is off. Leave the recipient blank for manual entry.'));
     if (!device) {
       if (alarm) return Promise.reject(new Error("The selected phone doesn't allow alarm changes. Choose Set and cancel in Device access on that phone."));
       const need = tool.level === "interact" ? "Read and interact" : "Read";

@@ -587,6 +587,7 @@ export const WORKSPACE = {
 /** The phone link's own calls: every `link.*` name of `LinkHost` (desktop/link/server.mjs). */
 export const LINK = {
   "link.feedback.send": cmd("feedback"),
+  "link.screenAssist": no("phone's own"), // Only a paired iPhone with its picker and session can share a frame.
   "link.devices.list": cmd("devices list"),
   "link.devices.rename": cmd("devices rename"),
   "link.devices.setPerson": cmd("devices set-person"),

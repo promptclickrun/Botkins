@@ -46,6 +46,7 @@ export async function runDeviceTool(tool: string, args: unknown, context: RunCon
     };
     if (!await check(spec.source, spec.level)) throw new DeviceError("That request wasn't authorized on this phone.");
     if (spec.source === "messages" && (args as { contact?:string })?.contact && !await check("contacts","read")) throw new DeviceError("Contact access is off. Leave the recipient blank for manual entry.");
+    if(!active())throw new DeviceError('This phone request ended.');
     const result = await run(args, { ...context, isCurrent:active });
     if (!active()) throw new DeviceError("This phone request ended.");
     return { ok: true, result: result ?? null };
