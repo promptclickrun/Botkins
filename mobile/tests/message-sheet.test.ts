@@ -207,6 +207,23 @@ test("a second request while a sheet is open is refused, and the next one after 
   assert.deepEqual(fake.composed.map((request) => request.body), ["first", "third"]);
 });
 
+test("reject malformed attachments and a request expiring during native lookup", async () => {
+  let clock = 100;
+  const fake = fakeNative();
+  const sheet = sheetWith(fake, { now: () => clock });
+  assert.deepEqual(await sheet.compose(sheet.personRequest(), {body: "hi", attachments: {} as never}), {status: "invalid", reason: "attachments"});
+  const staged = await sheet.stage({ data: text("hi"), name: "note.txt", type: "text/plain" });
+  assert.ok(staged.ok);
+  const caps = fake.native.capabilities;
+  fake.native.capabilities = async () => { clock += MESSAGE_REQUEST_MS + 1; return caps(); };
+  const draft = {body: "hi", attachments: [staged.attachment]};
+  const request = sheet.compose(sheet.personRequest(), draft);
+  await sheet.discard(draft.attachments);
+  assert.deepEqual(await request, {status: "unavailable", reason: "not-requested"});
+  assert.equal(fake.files.size, 0);
+  assert.equal(fake.composed.length, 0);
+});
+
 test("attachments come only from staging, are checked, used once, and any missing one fails the whole request", async () => {
   let clock = 5_000_000;
   const fake = fakeNative();

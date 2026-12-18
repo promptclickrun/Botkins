@@ -148,6 +148,18 @@ public final class BotkinsMessagesModule: Module {
     }
     // UIKit refuses a presentation it can't make without calling the completion.
     if controller.presentingViewController == nil, !controller.isBeingPresented { lifecycle.notPresented() }
+    else { watchPresentation(session) }
+  }
+
+  // UIKit doesn't always deliver a dismissal callback when the scene is torn down.
+  @MainActor
+  private func watchPresentation(_ expected: ComposeSession) {
+    DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self, weak expected] in
+      guard let self, let expected, self.session === expected else { return }
+      let sheet = expected.controller
+      expected.lifecycle.check(stillThere: sheet?.presentingViewController != nil || sheet?.isBeingPresented == true)
+      if self.session === expected { self.watchPresentation(expected) }
+    }
   }
 
   /// The open request, if its sheet is still on screen or on its way. A sheet that went away without a
@@ -178,10 +190,20 @@ public final class BotkinsMessagesModule: Module {
   private static func presenter(_ appContext: AppContext?) -> UIViewController? {
     guard let top = appContext?.utilities?.currentViewController(),
           let window = top.viewIfLoaded?.window,
-          window.windowScene?.activationState == .foregroundActive,
+          let scene = window.windowScene, scene.activationState == .foregroundActive,
           top.presentedViewController == nil, !top.isBeingPresented, !top.isBeingDismissed,
           !(top is MFMessageComposeViewController) else { return nil }
-    return top
+    var chain: [PresenterLink] = []
+    var item = window.rootViewController
+    while let current = item {
+      let bundle = Bundle(for: type(of: current))
+      chain.append(PresenterLink(appOwned: bundle == .main || bundle.bundlePath.hasPrefix(Bundle.main.bundlePath + "/"),
+                                 transitioning: current.isBeingPresented || current.isBeingDismissed || current.transitionCoordinator != nil,
+                                 isAlert: current is UIAlertController))
+      item = current.presentedViewController
+    }
+    let overlay = scene.windows.contains { $0 !== window && !$0.isHidden && $0.alpha > 0 && $0.windowLevel > window.windowLevel && $0.isKeyWindow }
+    return PresenterCheck.problem(foreground: true, chain: chain, overlayBusy: overlay) == nil ? top : nil
   }
 
   private static func stagingRoot() -> URL {

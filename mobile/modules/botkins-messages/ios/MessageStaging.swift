@@ -140,6 +140,35 @@ final class ComposeLifecycle {
 
   /// The sheet never reached the screen.
   func notPresented() { settle(.busy("presenter")) }
+
+  /// One look at the screen while the sheet is open (the native half looks every second). A sheet that
+  /// is gone without a word from its delegate or its dismissal ends the request, with the delegate's
+  /// result if it gave one. A sheet still there, however long, is left alone.
+  func check(stillThere: Bool) {
+    if !stillThere { interrupted() }
+  }
+}
+
+/// One view controller in the foreground window's modal chain, root first, as UIKit describes it.
+struct PresenterLink: Equatable {
+  /// Its class comes from the app (its own binary or a framework inside it), not from iOS.
+  var appOwned: Bool
+  /// It is on its way in or out, or a transition is running on it.
+  var transitioning: Bool
+  var isAlert: Bool = false
+}
+
+enum PresenterCheck {
+  /// nil when the sheet may be presented from the last link, else why not. The root is the app's
+  /// window and may be anything; every controller presented over it must be the app's own screen (an
+  /// alert, a share sheet, a picker or another system sheet means the person is busy with it). Any
+  /// visible window above the app's with something on it also counts as busy.
+  static func problem(foreground: Bool, chain: [PresenterLink], overlayBusy: Bool) -> String? {
+    guard foreground, !chain.isEmpty else { return "presenter" }
+    if overlayBusy || chain.contains(where: { $0.transitioning || $0.isAlert }) { return "presenter" }
+    if chain.dropFirst().contains(where: { !$0.appOwned }) { return "presenter" }
+    return nil
+  }
 }
 
 struct StagedMessage {

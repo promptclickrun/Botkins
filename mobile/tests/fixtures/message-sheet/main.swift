@@ -73,6 +73,15 @@ let killed = lifecycle(); killed.interrupted(); killed.dismissed()
 let lateResult = lifecycle(); lateResult.finished(.cancelled); lateResult.interrupted(); lateResult.dismissed()
 let neverShown = lifecycle(); neverShown.notPresented(); neverShown.dismissed()
 out["settled"] = settled
+let rootController = PresenterLink(appOwned: true, transitioning: false)
+let systemSheet = PresenterLink(appOwned: false, transitioning: false)
+precondition(PresenterCheck.problem(foreground: true, chain: [rootController], overlayBusy: false) == nil)
+precondition(PresenterCheck.problem(foreground: true, chain: [rootController, systemSheet], overlayBusy: false) != nil)
+let lost = lifecycle()
+lost.check(stillThere: true)
+precondition(!lost.isSettled)
+lost.check(stillThere: false)
+precondition(lost.isSettled)
 
 // From many threads at once, still one answer.
 var raced = 0

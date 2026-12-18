@@ -61,23 +61,28 @@ export function createMessageSheet(env: MessageSheetEnv): MessageSheet {
   const native = env.platform === "ios" ? env.native : null;
   const requests = new WeakMap<MessageRequest, number>();
   const staged = new Map<string, StagedAttachment & { at: number }>();
+  /** The files of the request in progress: no other request, refusal or discard may touch them. */
+  const reserved = new Set<string>();
   let pending = false;
 
   const unavailable = (): MessageOutcome => ({ status: "unavailable", reason: env.platform === "ios" ? "update" : "platform" });
 
+  /** Forgets the files and removes them from the native staging folder, except those reserved. */
   async function release(ids: readonly string[]) {
-    const known = ids.filter((id) => staged.delete(id));
-    if (!known.length || !native) return;
+    const free = [...new Set(ids)].filter((id) => !reserved.has(id));
+    for (const id of free) staged.delete(id);
+    if (!free.length || !native) return;
     try {
-      await native.discard(known);
+      await native.discard(free);
     } catch {
       // The native half sweeps what is left when the app starts again.
     }
   }
 
-  function sweep() {
+  /** The ids of staged files past their time, which then go through release like any other. */
+  function expired(): string[] {
     const cutoff = now() - MESSAGE_STAGED_MS;
-    for (const [id, item] of staged) if (item.at < cutoff) staged.delete(id);
+    return [...staged].filter(([id, item]) => item.at < cutoff && !reserved.has(id)).map(([id]) => id);
   }
 
   /** The native half's answer, checked: anything but a plain `true` counts as no. */
@@ -136,53 +141,72 @@ export function createMessageSheet(env: MessageSheetEnv): MessageSheet {
     return { ok: true, attachment };
   }
 
+  /** Removes the files from native staging even when this side already forgot them (expired). */
   async function discard(attachments: readonly StagedAttachment[]) {
-    await release((attachments ?? []).map((item) => item?.id).filter((id): id is string => typeof id === "string"));
+    const list = Array.isArray(attachments) ? attachments : [];
+    await release(list.map((item) => item?.id).filter((id): id is string => typeof id === "string" && id.length > 0));
   }
 
   async function compose(request: MessageRequest, draft: MessageDraftInput): Promise<MessageOutcome> {
-    const attachments = Array.isArray(draft?.attachments) ? draft.attachments : [];
+    const given = draft?.attachments;
+    const attachments = Array.isArray(given) ? given : [];
     const ids = attachments.map((item) => item?.id).filter((id): id is string => typeof id === "string");
-    // Whatever happens next, each staged file is used by this request only.
-    const refuse = async (outcome: MessageOutcome) => {
-      await release(ids);
+    // Whatever happens next, each staged file is used by this request only. Files reserved by the
+    // request in progress are never released here, so a second tap can't take the first one's.
+    const refuse = async (outcome: MessageOutcome, also: readonly string[] = []) => {
+      await release([...ids, ...also]);
       return outcome;
     };
+    const tapFresh = (at: number | undefined): at is number => at !== undefined && now() >= at && now() - at <= MESSAGE_REQUEST_MS;
 
+    // Everything up to the reservation below runs without an await.
     const at = requests.get(request);
     requests.delete(request);
-    if (at === undefined || now() - at > MESSAGE_REQUEST_MS || now() < at) return refuse({ status: "unavailable", reason: "not-requested" });
+    if (!tapFresh(at)) return refuse({ status: "unavailable", reason: "not-requested" });
     if (!native) return refuse(unavailable());
     if (pending) return refuse({ status: "busy", reason: "in-progress" });
     if (!env.isActive()) return refuse({ status: "unavailable", reason: "inactive" });
 
+    if (given !== undefined && !Array.isArray(given)) return refuse({ status: "invalid", reason: "attachments" });
     const numbers = recipientNumbers(draft?.recipients ?? ([] as MessageRecipient[]));
     if (!numbers) return refuse({ status: "invalid", reason: "recipient" });
     const body = draft?.body ?? "";
     const problem = requestProblem(body, attachments, numbers.length);
     if (problem) return refuse(problem);
-    sweep();
+    const old = expired();
     for (const [index, item] of attachments.entries()) {
-      const known = staged.get(item.id);
+      const known = old.includes(item.id) ? undefined : staged.get(item.id);
       if (!known || known.name !== item.name || known.type !== item.type || known.size !== item.size) {
-        return refuse({ status: "invalid", reason: "attachment-missing", index });
+        return refuse({ status: "invalid", reason: "attachment-missing", index }, old);
       }
     }
 
     pending = true;
+    for (const id of ids) reserved.add(id);
+    const unreserve = () => {
+      for (const id of ids) reserved.delete(id);
+    };
     try {
+      await release(old);
       const caps = await nativeCapabilities();
-      if (!caps) return await refuse(unavailable());
-      if (caps.busy) return await refuse({ status: "busy", reason: "in-progress" });
-      if (!caps.active || !env.isActive()) return await refuse({ status: "unavailable", reason: "inactive" });
-      if (!caps.protectedData) return await refuse({ status: "unavailable", reason: "locked" });
-      if (!caps.text) return await refuse({ status: "unavailable", reason: "cannot-send-text" });
-      if (attachments.length && !caps.attachments) return await refuse({ status: "unavailable", reason: "attachments-unsupported" });
+      const stop = async (outcome: MessageOutcome) => {
+        unreserve();
+        return refuse(outcome);
+      };
+      if (!caps) return await stop(unavailable());
+      if (caps.busy) return await stop({ status: "busy", reason: "in-progress" });
+      if (!caps.active || !env.isActive()) return await stop({ status: "unavailable", reason: "inactive" });
+      if (!caps.protectedData) return await stop({ status: "unavailable", reason: "locked" });
+      if (!caps.text) return await stop({ status: "unavailable", reason: "cannot-send-text" });
+      if (attachments.length && !caps.attachments) return await stop({ status: "unavailable", reason: "attachments-unsupported" });
       const unsupported = attachments.findIndex((item) => !caps.types.includes(item.type));
-      if (unsupported !== -1) return await refuse({ status: "invalid", reason: "attachment-unsupported", index: unsupported });
+      if (unsupported !== -1) return await stop({ status: "invalid", reason: "attachment-unsupported", index: unsupported });
+      // The checks above waited on the native half: the tap must still be fresh at handoff.
+      if (!tapFresh(at)) return await stop({ status: "unavailable", reason: "not-requested" });
 
       // From here the native half owns the staged files: it removes them as it reads them.
       for (const id of ids) staged.delete(id);
+      unreserve();
       let raw: unknown;
       try {
         raw = await native.compose({ recipients: numbers, body, attachments: ids });
@@ -192,6 +216,7 @@ export function createMessageSheet(env: MessageSheetEnv): MessageSheet {
       }
       return outcomeOf(raw);
     } finally {
+      unreserve();
       pending = false;
     }
   }
