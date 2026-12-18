@@ -31,7 +31,7 @@ import { usePickerHost } from "@/features/models/ModelPickerHost";
 import { api, attempt, hostView, loadEarlier, primeChat, reactToMessage, startBotThread } from "@/state/link";
 import { StopExternalTask } from "@/features/work/StopExternalTask";
 import { parseScopedId } from "@/state/unified";
-import { ScreenHelp } from './ScreenHelp';
+import { ScreenHelp, useScreenAction } from './ScreenHelp';
 import { activeFor, visualTurn, useAssist, stopAssist } from '@/state/assist';
 import { authorizeAI } from '@/state/aiChoice';
 import { detectClientTimeZone } from "@/state/timezones";
@@ -1012,6 +1012,11 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
 
   // A project's own chat ("project-chat-v1"): the person picks the agent, and its model, for each message.
   const projectChat = !!chat?.projectChat;
+  const screenAction = useScreenAction(
+    focused && canChat && chat && planHost && !member && !chat.botIds?.length && !projectChat && !chat.hostDispatch &&
+    !chat.archived && !chat.panelId && !chat.invited?.length && (chat.createdBy ?? OWNER) === OWNER && picker.access.capabilities?.includes('screenAssist')
+      ? { host: planHost, chatId, botId: chat.botId } : undefined,
+  );
   const chatProject = projectChat ? projects?.find((item) => item.id === chat?.projectId) : undefined;
   const agents = useMemo(() => projectAgents(allBots, settings, chatProject), [allBots, settings, chatProject]);
   const agentPick = useAgentPicks((state) => state.picks[chatId]);
@@ -1633,12 +1638,13 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
               ) : canChat ? (
                 <View onTouchStartCapture={outsideTap.cancel} hitSlop={{ bottom: 12 }} style={{ paddingHorizontal: space.md, gap: space.sm }}>
                   <TalkBar chatId={chatId} botId={chat?.botId} />
-                  {planHost && !group && !member && !projectChat && picker.access.capabilities?.includes('screenAssist') && <ScreenHelp host={planHost} chatId={chatId} botId={chat.botId}/>}
-                  <VoiceDock chatId={chatId} hero={!!bar} active={focused} />
+                  {!docked && planHost && screenAction?.sharing && <ScreenHelp host={planHost} chatId={chatId} botId={chat.botId}/>}
+                  <VoiceDock chatId={chatId} hero={!!bar} active={focused} screenAction={screenAction} />
                   {!docked && <CompactionPill chatId={chatId} />}
                   {!docked && !!typingLabel && <TypingRow label={typingLabel} />}
                   {!docked && <ComposerWithDraft
                     key={chatId}
+                    onShareScreen={screenAction && !screenAction.sharing ? screenAction.onPress : undefined}
                     coveredByDecision={!!openRequest}
                     chatId={chatId}
                     botId={chat.botId}

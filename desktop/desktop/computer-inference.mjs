@@ -153,9 +153,13 @@ async function send(ws, { choice, api }, body, signal) {
 
 // SSE frames and UTF-8 characters can both span reads. Returning from the generator
 // cancels the body, which also stops the work behind the gateway.
-async function* events(response, signal) {
+async function* events(response, signal, provider) {
   await requireSuccess(response);
-  if (!response.body || !/^text\/event-stream\b/i.test(response.headers.get("content-type"))) {
+  // The ChatGPT plan streams Responses events without a Content-Type header
+  // (see harness/chatgpt.mjs). Still require well-formed, completed events.
+  const type = response.headers.get("content-type");
+  const planStream = provider === "codex" && type === null && response.status === 200;
+  if (!response.body || (!planStream && !/^text\/event-stream\b/i.test(type))) {
     await response.body?.cancel();
     throw new ComputerModelError(`The computer-use model did not return a stream (HTTP ${response.status}).`);
   }
@@ -234,7 +238,7 @@ export async function* streamComputerModel(ws, selection, { system, prompt, imag
     signal?.throwIfAborted();
     const response = await waitFor(send(ws, target, requestBody(target, system, prompt, images), signal), signal);
     let wrote = false, complete = false;
-    for await (const event of events(response, signal)) {
+    for await (const event of events(response, signal, target.choice.provider)) {
       signal?.throwIfAborted();
       const counts = event.message?.usage ?? event.response?.usage ?? event.usage;
       if (counts) usage = { ...usage, ...counts };

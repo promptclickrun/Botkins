@@ -1,4 +1,4 @@
-// The voice dock's control row (VoiceDock.tsx, dockControls.ts): at most three controls in every mode, in
+// The voice dock's control row (VoiceDock.tsx, dockControls.ts): three base controls at most, in
 // one slot order; Speaker and Keyboard from the long-press menu; two lines from the shared phase rules.
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -32,7 +32,7 @@ test("the row has three controls or fewer in every mode, Mute and End always in 
 function dock(state: Record<string, unknown>) {
   const session = create(() => ({ muted: false, speaker: false, interrupted: 0, ...state }));
   const { VoiceDock } = phoneModule("../src/features/voice/VoiceDock", {
-    "lucide-react-native": { Hand: "interrupt", Mic: "mic", MicOff: "mic-off", PhoneOff: "end" },
+    "lucide-react-native": { Hand: "interrupt", Mic: "mic", MicOff: "mic-off", PhoneOff: "end", ScreenShare: "share", ScreenShareOff: "stop-share" },
     "react-native": { View: "View", Animated: { View: "AnimatedView" } },
     "@/state/hooks": { useBot: () => ({ id: "a", name: "Mira" }) },
     "@/state/store": { useApp: () => "demo" },
@@ -112,6 +112,31 @@ for (const hero of [false, true]) {
     assert.equal(menu.findAll((node) => node.props.testID === "voice-controls" || node.props.testID === "voice-hold").length, 0);
   });
 }
+
+test("only the large, live voice dock has a one-tap share / stop icon next to the mic", async (t) => {
+  const { VoiceDock, session } = dock({ live: false });
+  const onPress = t.mock.fn();
+  const render = (hero: boolean, sharing = false) => createElement(VoiceDock, { chatId: "chat", hero, screenAction: { sharing, onPress } });
+  startLiveCall("chat", "a");
+  const tree = await mount(render(true));
+  t.after(tree.unmount);
+  const buttons = () => tree.root.root.findByProps({ testID: "voice-controls" }).findAllByType("IconButton");
+  const icons = () => buttons().map(b => b.props.icon);
+  assert.deepEqual(icons(), ["mic", "end"]);
+  await act(async () => session.setState({ live: true }));
+  assert.deepEqual(icons(), ["mic", "share", "end"]);
+  assert.equal(buttons()[1].props.size, 44);
+  await act(async () => { buttons()[1].props.onPress(); });
+  assert.equal(onPress.mock.callCount(), 1);
+  await act(async () => tree.root.update(render(true, true)));
+  assert.deepEqual(icons(), ["mic", "stop-share", "end"]);
+  assert.equal(buttons()[1].props.label, "Stop sharing screen");
+  await act(async () => { buttons()[1].props.onPress(); });
+  assert.equal(onPress.mock.callCount(), 2);
+  await act(async () => tree.root.update(render(false)));
+  assert.deepEqual(icons(), ["mic", "end"]);
+  await act(async () => { buttons().at(-1)!.props.onPress(); });
+});
 
 test("a failed call shows Close and the error on line 2", async (t) => {
   const failed = dock({ failed: true, live: false, phase: "offline", status: "ended", blocked: "Microphone is blocked. Allow it in the phone's Settings." });

@@ -506,6 +506,7 @@ export function Composer({
   onSend,
   onStop,
   onGoal,
+  onShareScreen,
   working,
   placeholder,
   model,
@@ -537,6 +538,7 @@ export function Composer({
   onSend: (options: SendOptions, mentions: DraftMention[]) => Promise<boolean>;
   onStop: () => void;
   onGoal?: () => void;
+  onShareScreen?: () => void;
   working: boolean;
   placeholder: string;
   model: ModelPill;
@@ -922,6 +924,13 @@ export function Composer({
     addFiles(pictures);
   };
   const attachAction = (id: string) => {
+    if (id === "share-screen") {
+      if (!attachBlocked && onShareScreen) {
+        inputRef.current?.blur();
+        onShareScreen();
+      }
+      return;
+    }
     if (attachBlocked || files.length >= MAX_FILES) return;
     if (id === "sketch") {
       inputRef.current?.blur();
@@ -1127,6 +1136,7 @@ export function Composer({
                   { id: "library", title: "Photo library", image: "photo", attributes: { disabled: files.length >= MAX_FILES } },
                   { id: "file", title: "Choose files", image: "folder", attributes: { disabled: files.length >= MAX_FILES } },
                   { id: "sketch", title: "Draw a sketch", image: "pencil.tip", attributes: { disabled: files.length >= MAX_FILES } },
+                  ...(onShareScreen ? [{ id: "share-screen", title: "Share screen", image: "rectangle.on.rectangle" }] : []),
                   // Only while the clipboard holds a picture.
                   ...(showPasteRow(clipboardHasPicture, attachBlocked) ? [{ id: "paste", title: "Paste", subtitle: "The picture you copied", image: "doc.on.clipboard", attributes: { disabled: files.length >= MAX_FILES } }] : []),
                 ]}
