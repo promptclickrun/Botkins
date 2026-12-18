@@ -1,0 +1,305 @@
+// Standalone hooks (desktop/hooks.mjs): saved, matched, run and logged like a plugin's hooks, with
+// no plugin. Every command here is a fixture written into a temporary folder; no person's hook runs.
+import test, { after } from "node:test";
+import assert from "node:assert/strict";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { combineHooks, filesOf, Hooks, HOOK_EVENTS, hookRevision, matches, normalizeHook } from "../desktop/hooks.mjs";
+import { newStops, pluginSession } from "../desktop/plugin-runtime.mjs";
+
+const root = mkdtempSync(join(tmpdir(), "botkins-hooks-"));
+after(() => rmSync(root, { recursive: true, force: true }));
+let n = 0;
+const SECRET = "sk-live-0123456789abcdef";
+
+function workspace({ bots = ["b1", "b2"], secrets = [SECRET] } = {}) {
+  const dir = join(root, "ws-" + ++n);
+  mkdirSync(dir, { recursive: true });
+  const notes = [];
+  const ws = {
+    dir,
+    state: { bots: bots.map((id) => ({ id, name: id.toUpperCase() })) },
+    notified: 0,
+    notify() { this.notified++; },
+    activeSecrets: () => secrets,
+    pluginNote: (chatId, line) => notes.push({ chatId, line }),
+    plugins: { stops: new Map(), stopsFor(id) { if (!this.stops.has(id)) this.stops.set(id, newStops()); return this.stops.get(id); } },
+  };
+  return { ws, notes };
+}
+
+/** A node script hook that logs what it was told to $HOOK_DATA/seen.jsonl and prints `answer`. */
+function script(dir, name, body) {
+  const file = join(dir, name + ".mjs");
+  writeFileSync(file, body);
+  return JSON.stringify(process.execPath) + " " + JSON.stringify(file);
+}
+const echo = (dir, answer = {}) => script(dir, "echo-" + ++n, [
+  'import { appendFileSync } from "node:fs";',
+  'let d = ""; process.stdin.on("data", (b) => (d += b)).on("end", () => {',
+  '  appendFileSync(process.env.HOOK_DATA + "/seen.jsonl", d + "\\n");',
+  "  console.log(" + JSON.stringify(JSON.stringify(answer)) + ");",
+  "});",
+].join("\n"));
+
+test("normalizeHook validates events, conditions, scope and timeouts", () => {
+  assert.deepEqual(HOOK_EVENTS.slice(0, 3), ["sessionStart", "userPromptSubmitted", "preToolUse"]);
+  const hook = normalizeHook({ name: " Format ", event: "PostToolUse", command: "prettier --write", conditions: { tools: ["edit", "write"], files: ["*.ts"] }, bots: "all", timeoutSec: 99 });
+  assert.equal(hook.name, "Format");
+  assert.equal(hook.event, "postToolUse");
+  assert.equal(hook.timeoutSec, 30);
+  assert.deepEqual(hook.conditions, { tools: ["edit", "write"], files: ["*.ts"] });
+  assert.throws(() => normalizeHook({ name: "x", event: "Notification", command: "true" }), /event/);
+  assert.throws(() => normalizeHook({ name: "x", event: "agentStop", command: "" }), /command/);
+  assert.throws(() => normalizeHook({ name: "x", event: "agentStop", command: "a\0b" }), /command/);
+  assert.throws(() => normalizeHook({ name: "x", event: "agentStop", command: "x".repeat(4001) }), /command/);
+  assert.throws(() => normalizeHook({ name: "x", event: "agentStop", command: "true", conditions: { tools: ["edit"] } }), /tool events/);
+  assert.throws(() => normalizeHook({ name: "x", event: "preToolUse", command: "true", bots: [] }), /bot/);
+  assert.equal(hookRevision(hook), hookRevision({ ...hook, name: "Renamed" }), "a rename is not a new command");
+  assert.notEqual(hookRevision(hook), hookRevision({ ...hook, command: "prettier -w" }));
+});
+
+test("conditions match tool names and file paths, including patches", () => {
+  assert.deepEqual(filesOf({ path: "src/a.ts" }), ["src/a.ts"]);
+  assert.deepEqual(filesOf({ patchText: "*** Begin Patch\n*** Update File: src/b.tsx\n*** Add File: c.md\n" }).sort(), ["c.md", "src/b.tsx"]);
+  const hook = { event: "postToolUse", conditions: { tools: ["edit", "write*"], files: ["**/*.ts", "*.md"] } };
+  assert.equal(matches(hook, { toolName: "edit", toolArgs: { filePath: "/w/src/x.ts" } }), true);
+  assert.equal(matches(hook, { toolName: "Write_File", toolArgs: { path: "README.md" } }), true);
+  assert.equal(matches(hook, { toolName: "edit", toolArgs: { path: "x.js" } }), false);
+  assert.equal(matches(hook, { toolName: "shell", toolArgs: { path: "x.ts" } }), false);
+  assert.equal(matches({ event: "postToolUse" }, { toolName: "anything" }), true);
+  assert.equal(matches({ event: "preToolUse", conditions: { files: ["*.ts"] } }, { toolName: "shell", toolArgs: { command: "ls" } }), false);
+});
+
+test("hooks persist across a restart and edits keep history and scope", () => {
+  const { ws } = workspace();
+  const hooks = new Hooks(ws);
+  const made = hooks.create({ name: "Lint", event: "postToolUse", command: "true", bots: ["b1"] }, { by: "owner" });
+  assert.equal(made.enabled, true);
+  assert.ok(made.revision);
+  hooks.update(made.id, { name: "Lint all", bots: "all" });
+  hooks.setEnabled(made.id, false);
+  const again = new Hooks(ws);
+  const [only] = again.list();
+  assert.equal(only.name, "Lint all");
+  assert.equal(only.bots, "all");
+  assert.equal(only.enabled, false);
+  again.remove(made.id);
+  assert.equal(new Hooks(ws).list().length, 0);
+  assert.throws(() => again.update("nope", {}), /can't be found/);
+});
+
+test("a hook for all bots includes bots added later; a scoped hook does not", () => {
+  const { ws } = workspace();
+  const hooks = new Hooks(ws);
+  hooks.create({ name: "All", event: "agentStop", command: "true", bots: "all" });
+  hooks.create({ name: "One", event: "agentStop", command: "true", bots: ["b1"] });
+  ws.state.bots.push({ id: "b3", name: "B3" });
+  assert.deepEqual(hooks.forBot("b3").map((h) => h.name), ["All"]);
+  assert.deepEqual(hooks.forBot("b1").map((h) => h.name).sort(), ["All", "One"]);
+});
+
+test("a hook that runs gets the event, its own data folder and no host secrets; output and logs are redacted", async () => {
+  const { ws } = workspace();
+  const dir = join(ws.dir, "scripts");
+  mkdirSync(dir, { recursive: true });
+  process.env.BOTKINS_TEST_LEAK = "must-not-reach";
+  const command = script(dir, "env", [
+    'let d = ""; process.stdin.on("data", (b) => (d += b)).on("end", () => {',
+    "  const x = JSON.parse(d);",
+    `  console.error("boom ${SECRET}");`,
+    "  console.log(JSON.stringify({ additionalContext: [x.prompt, process.env.BOTKINS_TEST_LEAK ?? 'clean', process.env.BOTKINS_HOOK_ID, '" + SECRET + "'].join('|') }));",
+    "});",
+  ].join("\n"));
+  const hooks = new Hooks(ws);
+  const hook = hooks.create({ name: "Ctx", event: "userPromptSubmitted", command });
+  const session = hooks.session({ id: "b1" }, { id: "c1" });
+  const out = await session.handlers.onUserPromptSubmitted({ prompt: "hi", workingDirectory: ws.dir });
+  assert.equal(out.additionalContext, "hi|clean|" + hook.id + "|[redacted]");
+  const [run] = hooks.runs(hook.id).runs;
+  assert.equal(run.outcome, "ok");
+  assert.equal(run.chatId, "c1");
+  assert.equal(run.event, "userPromptSubmitted");
+  assert.ok(!JSON.stringify(hooks.runs(hook.id)).includes(SECRET));
+  assert.ok(!readFileSync(join(ws.dir, "hook-runs.jsonl"), "utf8").includes(SECRET));
+  delete process.env.BOTKINS_TEST_LEAK;
+});
+
+test("failures, timeouts and bad output are logged with a redacted reason and never block by accident", async () => {
+  const { ws } = workspace();
+  const dir = join(ws.dir, "scripts");
+  mkdirSync(dir, { recursive: true });
+  const hooks = new Hooks(ws);
+  const fails = hooks.create({ name: "Fails", event: "postToolUse", command: script(dir, "fail", `console.error("bad ${SECRET}"); process.exit(3);`) });
+  const slow = hooks.create({ name: "Slow", event: "postToolUse", command: script(dir, "slow", "setTimeout(() => {}, 5000);"), timeoutSec: 0.25 });
+  const junk = hooks.create({ name: "Junk", event: "postToolUse", command: script(dir, "junk", "console.log('not json');") });
+  const session = hooks.session({ id: "b1" }, { id: "c1" });
+  const out = await session.handlers.onPostToolUse({ toolName: "edit", toolArgs: {}, toolResult: { textResultForLlm: "ok" } });
+  assert.equal(out, undefined);
+  const failed = hooks.runs(fails.id).runs[0];
+  assert.equal(failed.outcome, "failed");
+  assert.equal(failed.code, 3);
+  assert.match(failed.error, /bad \[redacted\]/);
+  assert.equal(hooks.runs(slow.id).runs[0].outcome, "timedOut");
+  assert.equal(hooks.runs(junk.id).runs[0].outcome, "ok");
+  assert.match(hooks.runs(junk.id).runs[0].note, /no JSON/);
+  const failingPre = hooks.create({ name: "Pre fails", event: "preToolUse", command: script(dir, "pre", "process.exit(1)") });
+  const pre = await hooks.session({ id: "b1" }, { id: "c1" }).handlers.onPreToolUse({ toolName: "edit", toolArgs: {} });
+  assert.equal(pre, undefined, "a failing standalone pre-tool hook does not deny on its own");
+  assert.equal(hooks.runs(failingPre.id).runs[0].outcome, "failed");
+});
+
+test("conditions decide which hooks run, and a hook switched off mid-session stops at once", async () => {
+  const { ws } = workspace();
+  const hooks = new Hooks(ws);
+  const ts = hooks.create({ name: "TS", event: "postToolUse", command: echo(ws.dir), conditions: { tools: ["edit"], files: ["*.ts"] } });
+  const session = hooks.session({ id: "b1" }, { id: "c1" });
+  await session.handlers.onPostToolUse({ toolName: "edit", toolArgs: { path: "a.js" } });
+  assert.equal(hooks.runs(ts.id).runs.length, 0);
+  await session.handlers.onPostToolUse({ toolName: "edit", toolArgs: { path: "a.ts" } });
+  assert.equal(hooks.runs(ts.id).runs.length, 1);
+  hooks.setEnabled(ts.id, false);
+  await session.handlers.onPostToolUse({ toolName: "edit", toolArgs: { path: "a.ts" } });
+  assert.equal(hooks.runs(ts.id).runs.length, 1);
+  hooks.setEnabled(ts.id, true);
+  hooks.update(ts.id, { command: echo(ws.dir, { additionalContext: "new" }) });
+  const out = await session.handlers.onPostToolUse({ toolName: "edit", toolArgs: { path: "a.ts" } });
+  assert.equal(out?.additionalContext, undefined, "an edited command is a new revision: an open session doesn't run it");
+  const fresh = await hooks.session({ id: "b1" }, { id: "c1" }).handlers.onPostToolUse({ toolName: "edit", toolArgs: { path: "a.ts" } });
+  assert.equal(fresh.additionalContext, "new");
+});
+
+test("a session only has handlers for events with hooks, and none for another bot", () => {
+  const { ws } = workspace();
+  const hooks = new Hooks(ws);
+  hooks.create({ name: "Stop", event: "agentStop", command: "true", bots: ["b1"] });
+  assert.deepEqual(Object.keys(hooks.session({ id: "b1" }, { id: "c" }).handlers), ["onAgentStop"]);
+  assert.equal(hooks.session({ id: "b2" }, { id: "c" }), undefined);
+});
+
+test("a hook cannot trigger itself: re-entry is skipped and logged", async () => {
+  const { ws } = workspace();
+  const hooks = new Hooks(ws);
+  let release;
+  const gate = new Promise((resolve) => (release = resolve));
+  let calls = 0;
+  hooks.run = async () => { calls++; await gate; return { output: "{}", code: 0, ms: 1, stderr: "" }; };
+  const hook = hooks.create({ name: "Loop", event: "userPromptSubmitted", command: "true" });
+  const session = hooks.session({ id: "b1" }, { id: "c1" });
+  const first = session.handlers.onUserPromptSubmitted({ prompt: "a" });
+  await session.handlers.onUserPromptSubmitted({ prompt: "b" });
+  release();
+  await first;
+  assert.equal(calls, 1);
+  const outcomes = hooks.runs(hook.id).runs.map((r) => r.outcome).sort();
+  assert.deepEqual(outcomes, ["ok", "skipped"]);
+  assert.match(hooks.runs(hook.id).runs.find((r) => r.outcome === "skipped").note, /already running/);
+});
+
+test("agentStop blocks share the turn's limit with plugins", async () => {
+  const { ws, notes } = workspace();
+  const hooks = new Hooks(ws);
+  hooks.run = async () => ({ output: JSON.stringify({ decision: "block", reason: "again" }), code: 0, ms: 1, stderr: "" });
+  hooks.create({ name: "Nag", event: "agentStop", command: "true" });
+  const session = hooks.session({ id: "b1" }, { id: "c1" });
+  const answers = [];
+  for (let i = 0; i < 5; i++) answers.push((await session.handlers.onAgentStop({ stopHookActive: i > 0 }))?.decision ?? null);
+  assert.deepEqual(answers, ["block", "block", "block", null, null]);
+  assert.equal(notes.length, 1);
+  assert.match(notes[0].line, /Nag/);
+});
+
+test("combineHooks runs plugin hooks then standalone hooks once each, passing changes along", async () => {
+  const order = [];
+  const plugin = { handlers: {
+    onUserPromptSubmitted: async (input) => { order.push("plugin:" + input.prompt); return { modifiedPrompt: input.prompt + "+p", additionalContext: "from plugin" }; },
+    onPreToolUse: async () => { order.push("plugin-pre"); return { permissionDecision: "deny", permissionDecisionReason: "no" }; },
+  } };
+  const own = { handlers: {
+    onUserPromptSubmitted: async (input) => { order.push("hook:" + input.prompt); return { additionalContext: "from hook" }; },
+    onPreToolUse: async () => { order.push("hook-pre"); return undefined; },
+    onAgentStop: async () => ({ decision: "block", reason: "go" }),
+  } };
+  const both = combineHooks(plugin, own);
+  const prompt = await both.handlers.onUserPromptSubmitted({ prompt: "x" });
+  assert.deepEqual(order, ["plugin:x", "hook:x+p"]);
+  assert.equal(prompt.modifiedPrompt, "x+p");
+  assert.equal(prompt.additionalContext, "from plugin\n\nfrom hook");
+  assert.equal((await both.handlers.onPreToolUse({ toolName: "t", toolArgs: {} })).permissionDecision, "deny");
+  assert.equal((await both.handlers.onAgentStop({})).decision, "block");
+  assert.equal(combineHooks(plugin, undefined), plugin);
+  assert.equal(combineHooks(undefined, own), own);
+  assert.equal(combineHooks(undefined, undefined), undefined);
+});
+
+test("a plugin's hooks and a standalone hook for the same event each run exactly once", async () => {
+  const { ws } = workspace();
+  const pluginDir = join(ws.dir, "plugin");
+  mkdirSync(pluginDir, { recursive: true });
+  writeFileSync(join(pluginDir, "plugin.json"), JSON.stringify({ name: "p" }));
+  writeFileSync(join(pluginDir, "hooks.json"), JSON.stringify({ hooks: { postToolUse: [{ command: 'node -e "process.stdin.resume();process.stdin.on(\'end\',()=>{require(\'fs\').appendFileSync(process.env.PLUGIN_DATA+\'/n\',\'p\');console.log(\'{}\')})"' }] } }));
+  const pluginSpec = pluginSession([{ id: "p", folder: pluginDir, status: "ready", enabled: true, bots: "all" }], { dir: ws.dir, chatId: "c1", botId: "b1" });
+  const hooks = new Hooks(ws);
+  const hook = hooks.create({ name: "Own", event: "postToolUse", command: echo(ws.dir) });
+  const both = combineHooks(pluginSpec.hooks, hooks.session({ id: "b1" }, { id: "c1" }));
+  await both.handlers.onPostToolUse({ toolName: "edit", toolArgs: {}, toolResult: { textResultForLlm: "" } });
+  const dataDir = join(ws.dir, ".botkins-plugin-data");
+  const [pluginData] = existsSync(dataDir) ? (await import("node:fs")).readdirSync(dataDir) : [];
+  assert.equal(readFileSync(join(dataDir, pluginData, "n"), "utf8"), "p");
+  assert.equal(readFileSync(join(hooks.dataDir(hook.id), "seen.jsonl"), "utf8").trim().split("\n").length, 1);
+});
+
+test("a real post-edit formatter rewrites only the matched file in an isolated folder", async () => {
+  const { ws } = workspace();
+  const project = join(ws.dir, "project");
+  mkdirSync(project, { recursive: true });
+  writeFileSync(join(project, "a.ts"), "const a = 1;   \nconst b = 2;\t\n");
+  writeFileSync(join(project, "b.js"), "keep   \n");
+  // Trims trailing whitespace in the file the edit touched, as a formatter would.
+  const command = script(ws.dir, "fmt", [
+    'import { readFileSync, writeFileSync } from "node:fs";',
+    'import { resolve } from "node:path";',
+    'let d = ""; process.stdin.on("data", (b) => (d += b)).on("end", () => {',
+    "  const x = JSON.parse(d);",
+    "  const file = resolve(x.workingDirectory, x.toolArgs.path);",
+    '  writeFileSync(file, readFileSync(file, "utf8").replace(/[ \\t]+$/gm, ""));',
+    '  console.log(JSON.stringify({ additionalContext: "Formatted " + x.toolArgs.path }));',
+    "});",
+  ].join("\n"));
+  const hooks = new Hooks(ws);
+  hooks.create({ name: "Format TS", event: "postToolUse", command, conditions: { tools: ["edit", "write"], files: ["*.ts"] } });
+  const session = hooks.session({ id: "b1" }, { id: "c1" });
+  const out = await session.handlers.onPostToolUse({ toolName: "edit", toolArgs: { path: "a.ts" }, workingDirectory: project, toolResult: { textResultForLlm: "ok" } });
+  await session.handlers.onPostToolUse({ toolName: "edit", toolArgs: { path: "b.js" }, workingDirectory: project, toolResult: { textResultForLlm: "ok" } });
+  assert.equal(out.additionalContext, "Formatted a.ts");
+  assert.equal(readFileSync(join(project, "a.ts"), "utf8"), "const a = 1;\nconst b = 2;\n");
+  assert.equal(readFileSync(join(project, "b.js"), "utf8"), "keep   \n");
+});
+
+test("test runs use a sample event, record a test run, and never touch a chat", async () => {
+  const { ws } = workspace();
+  const hooks = new Hooks(ws);
+  const hook = hooks.create({ name: "Echo", event: "preToolUse", command: echo(ws.dir, { permissionDecision: "ask", permissionDecisionReason: "check" }) });
+  const result = await hooks.test(hook.id);
+  assert.equal(result.outcome, "ok");
+  assert.deepEqual(result.result, { permissionDecision: "ask", permissionDecisionReason: "check" });
+  const seen = JSON.parse(readFileSync(join(hooks.dataDir(hook.id), "seen.jsonl"), "utf8").trim());
+  assert.equal(seen.toolName, "edit");
+  assert.equal(seen.botkinsTest, true);
+  assert.equal(hooks.runs(hook.id).runs[0].trigger, "test");
+});
+
+test("history is capped per hook and survives a restart", async () => {
+  const { ws } = workspace();
+  const hooks = new Hooks(ws);
+  hooks.run = async () => ({ output: "{}", code: 0, ms: 1, stderr: "" });
+  const hook = hooks.create({ name: "Many", event: "postToolUse", command: "true" });
+  const session = hooks.session({ id: "b1" }, { id: "c1" });
+  for (let i = 0; i < 60; i++) await session.handlers.onPostToolUse({ toolName: "x" });
+  hooks.flush();
+  assert.equal(hooks.runs(hook.id).runs.length, 50);
+  const again = new Hooks(ws);
+  assert.equal(again.runs(hook.id).runs.length, 50);
+  assert.equal(again.list()[0].lastRun.outcome, "ok");
+});
