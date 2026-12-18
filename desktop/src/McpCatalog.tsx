@@ -77,9 +77,8 @@ export function useMcpCatalog(state: State) {
   const supported = supportsMcpCatalog(state);
   const where = catalogKey(target);
   const accounts = supportsAccounts(target);
-  const [loaded, setLoaded] = useState(() => ({ where, catalog: cache.get(where) }));
-  const catalog = loaded.where === where ? loaded.catalog : cache.get(where);
-  const [error, setError] = useState("");
+  const [loaded, setLoaded] = useState(() => ({ where, catalog: cache.get(where), error: "" }));
+  const { catalog, error } = loaded.where === where ? loaded : { catalog: cache.get(where), error: "" };
   const [revision, setRevision] = useState(0);
   // The window is told when a tool server changes; that is when an entry's state can change.
   const stamp = JSON.stringify(target.targetState.mcpServers ?? []);
@@ -96,11 +95,11 @@ export function useMcpCatalog(state: State) {
     let live = true;
     fetchMcpCatalog(where).then(
       (next) => {
-        if (!live) return;
-        setLoaded({ where, catalog: next });
-        setError("");
+        if (live) setLoaded({ where, catalog: next, error: "" });
       },
-      (e) => live && setError(errorText(e)),
+      (e) => {
+        if (live) setLoaded({ where, catalog: cache.get(where), error: errorText(e) });
+      },
     );
     return () => {
       live = false;
