@@ -828,6 +828,47 @@ test("bots get the tools a phone allows, at the level it allows", async () => {
   }
 });
 
+test("sealed Apple Home calls require fresh v2 consent and stay on the chosen phone without pushes", async () => {
+  const { link, call, until, done, paired, parts, sent } = await setup();
+  const second = await pair(fetcher, { hosts: ["127.0.0.1:" + link.port], code: link.startPairing().code }, { name: "Other", platform: "ios" });
+  const client = new LinkClient(second, { fetch: fetcher, onParts() {}, onState() {} });
+  const ctx = { botId: "bot-mira", chatId: "chat-launch", attended: true };
+  const ceiling = { homekit: "interact" };
+  const v1 = { v: 2, ceiling, overrides: [] };
+  const v2 = { ...v1, homekitV2: true };
+  const list = () => link.deviceTools(ctx.botId).map(t => t.name).sort();
+  client.start();
+  try {
+    assert.ok(parts.meta.capabilities.includes("device-homekit-v2"));
+    await call("link.device.sources", ceiling, v1);
+    assert.deepEqual(list(), ["phone_home_control"]);
+    await client.call("link.device.sources", ceiling, v2);
+    assert.ok(list().includes("phone_home_list"));
+    const pending = link.callDeviceTool("phone_home_status", { homeId: "demo" }, ctx);
+    const [ask] = link.device.asks();
+    assert.equal(ask.deviceId, second.deviceId);
+    await assert.rejects(call("link.device.answer", ask.id, { ok: true, result: { homes: [] } }), /no longer open/);
+    await call("link.device.sources", ceiling, v2);
+    await until(() => parts.phones[paired.deviceId].sources._policy?.homekitV2, "both iPhones to sync");
+    assert.deepEqual(parts.asks, []);
+    await client.call("link.device.answer", ask.id, { ok: true, result: { homes: [] } });
+    assert.deepEqual(await pending, { deviceId: second.deviceId, homes: [] });
+    await assert.rejects(link.callDeviceTool("phone_home_list", {}, ctx), /Choose/);
+    const pendingScene = assert.rejects(link.callDeviceTool("phone_home_run_scene", {
+      deviceId: paired.deviceId, homeId: "demo", sceneId: "evening",
+    }, ctx), /changed/);
+    await until(() => parts.asks?.[0]?.tool === "phone_home_run_scene", "scene request on the selected iPhone");
+    const staleId = parts.asks[0].id;
+    await call("link.device.sources", ceiling, v1);
+    await pendingScene;
+    await assert.rejects(call("link.device.answer", staleId, { ok: true, result: { status: "applied" } }), /no longer open/);
+    assert.deepEqual(sent, []);
+  } finally {
+    client.stop();
+    await done();
+  }
+});
+
 test("alarm asks stay on the selected connected owner phone and require a matching receipt", async () => {
   const { link, call, until, done, paired, parts, sent } = await setup();
   const other = await pair(fetcher, { hosts: ["127.0.0.1:" + link.port], code: link.startPairing().code }, { name: "Second phone", platform: "android" });

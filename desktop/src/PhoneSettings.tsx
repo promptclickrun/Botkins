@@ -33,9 +33,14 @@ export function notified(status: Pick<PhoneLink, "push">, deviceId: string) {
 }
 /** What a phone lets bots use on it, as it chose on the phone. */
 export function shared(status: Pick<PhoneLink, "sources">, deviceId: string) {
-  const sources = Object.entries(status.sources?.[deviceId] ?? {}).filter(([, level]) => level === "read" || level === "interact");
+  const policy = status.sources?.[deviceId]?._policy;
+  const homeV2 = typeof policy === "object" && policy?.homekitV2 === true;
+  const sources = Object.entries(status.sources?.[deviceId] ?? {}).filter(([name, level]) => (level === "read" || level === "interact") && (name !== "homekit" || homeV2 || level === "interact"));
   if (!sources.length) return "Bots may use nothing on this phone.";
-  return "Bots may " + list(sources.map(([source, level]) => (level === "interact" ? "read and change " : "read ") + (SOURCE_NAMES[source] ?? source))) + ".";
+  return "Bots may " + list(sources.map(([source, level]) => {
+    if (source === "homekit" && !homeV2) return "control Apple Home accessories by name";
+    return (level === "interact" ? "read and change " : "read ") + (SOURCE_NAMES[source] ?? source);
+  })) + ".";
 }
 
 export default function PhoneSettings({ state }: { state: State }) {

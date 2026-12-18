@@ -13,6 +13,7 @@
     "activity-steps.d.mts",
     "activity-steps.mjs",
     "activityModel.mjs",
+    "apple-home.mjs",
     "avatar-activity.d.mts",
     "avatar-activity.mjs",
     "bot-skills.d.mts",

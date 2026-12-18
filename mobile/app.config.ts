@@ -23,7 +23,7 @@ const config: ExpoConfig = {
     supportsTablet: true,
     infoPlist: {
       NSRemindersFullAccessUsageDescription: remindersPermission,
-      NSHomeKitUsageDescription: "Let the bots you allow control your lights, fans, switches and outlets in Apple Home by name. Your home inventory stays on this iPhone.",
+      NSHomeKitUsageDescription: "Let your chosen bots read Apple Home rooms, accessories, scenes and live values. With Interact, bots can also run scenes and control supported accessories.",
       // The native stack sets the icon color for the visible screen, including on iOS 27.
       UIViewControllerBasedStatusBarAppearance: true,
       // The desktop link is plain HTTP on the local network (or a tailnet); every message on it

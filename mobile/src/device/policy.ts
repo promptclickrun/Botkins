@@ -10,6 +10,16 @@ export function scopePolicy(sources:DeviceSources, limits:Limit[] = [], host?:st
   const overrides = scoped.map(({host:_host,...l})=>l);
   return {v:2,ceiling,overrides};
 }
+
+/** Only advertise a new Home grant to a host that can enforce it. A v1 host
+ * rejects the whole policy if even one override uses an unknown choice. */
+export function devicePolicyForHost(sources: DeviceSources, limits: Limit[], host: string, homekitV2: boolean) {
+  const policy = scopePolicy(sources, limits, host);
+  if (homekitV2 && sources.homekit) return { ...policy, homekitV2: true };
+  for (const rule of policy.overrides) if (rule.source === "homekit" && rule.choice === "read") rule.choice = "off";
+  return policy;
+}
+
 export function grantFor(sources:DeviceSources, limits:Limit[] = [], host:string|undefined, agent:string|undefined, source:DeviceSource, level:string) {
   const policy = scopePolicy(sources,limits,host);
   const grant=resolve(policy,source,{agent});

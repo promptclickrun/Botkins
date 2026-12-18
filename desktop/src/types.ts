@@ -4256,7 +4256,7 @@ export type PhoneLink = {
   /** The phones that get notifications, and what each wants to hear of. Never where they are sent. */
   push?: { deviceId: string; name: string; prefs: { replies?: boolean; requests?: boolean; routines?: boolean; previews?: boolean; activities?: boolean; updates?: boolean; spaces?: boolean; goalLetters?: boolean; bots?: BotNotificationFilter; mutedBots?: string[] } }[];
   /** What each phone lets bots use on it, by phone id and source: "read", or "interact" for read and change. */
-  sources?: Record<string, Record<string, "off" | "read" | "interact">>;
+  sources?: Record<string, Record<string, "off" | "read" | "interact" | { homekitV2?: boolean }>>;
   /**
    * Whether the computer is announced on the local network, so a phone finds it by name: "on",
    * "starting", "off", "failed", or "blocked" when macOS has not allowed Botkins to use the local network.

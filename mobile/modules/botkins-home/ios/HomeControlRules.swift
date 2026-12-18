@@ -71,6 +71,14 @@ final class HomeCommandGate: @unchecked Sendable {
   private var refuseUntil: TimeInterval = 0
   private var closed = false
 
+  // Reads don't reserve the write slot, but a cancel can arrive before the main queue
+  // even sees the read. Honor the same cancellation tombstones on both sides of loading.
+  func permitsRead(_ id: String, now: TimeInterval) -> Bool {
+    lock.lock()
+    defer { lock.unlock() }
+    return !closed && now >= refuseUntil && (cancelled[id] ?? 0) <= now
+  }
+
   func begin(_ id: String, now: TimeInterval) -> Ticket? {
     lock.lock()
     defer { lock.unlock() }
