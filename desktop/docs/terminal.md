@@ -198,6 +198,8 @@ botkins providers update copilot --channel prerelease
 
 Botkins remembers the channel. If both channels offer the same release, the prerelease channel prefers the preview. For example, it chooses `1.0.129-5` over `1.0.129`. It never chooses a preview of an older release.
 
+If the preview fails to download or start, Botkins keeps the working runtime and your prerelease choice. Run `botkins providers update copilot` to retry.
+
 Run the command with `--channel stable` to switch back. If the only stable release is older, Botkins keeps the current runtime. Run `botkins providers list --refresh` to see the active version, its source, the selected channel and any fallback reason.
 
 On desktop or the owner's paired phone, open **Settings → Model providers → GitHub Copilot**. It shows the SDK version, the runtime version, where the runtime comes from and its channel. Choose **Install when idle** to install available updates, or turn on **Prerelease runtimes** to opt in. If you see **Updates with Botkins**, update Botkins on that host first.

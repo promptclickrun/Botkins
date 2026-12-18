@@ -297,28 +297,55 @@ test("a refreshed registry with no compatible tags cannot install a cached previ
   assert.equal(await provider.client(), client);
 });
 
-test("a failed preview download leaves the saved preference, source and retry visible", async t => {
+test("a failed first preview download remembers the opt-in and retries after restart without a channel", async t => {
   const dir = await directory(t);
-  const store = new CopilotSdkStore(dir);
-  await store.activate(null, { channel: "prerelease" });
   const { provider, updates } = await runtimeHost(t, dir);
   const client = await provider.client();
+  assert.equal((await updates.checkOne("copilot")).runtime.channel, "stable");
   provider.sdkStore.fetch = async () => new Response(null, { status: 503 });
-  await assert.rejects(updates.update("copilot", { wait: true }), /503/);
+  await assert.rejects(updates.update("copilot", { channel: "prerelease", wait: true }), /503/);
   const failure = updates.snapshot("copilot");
   assert.equal(failure.state, "error");
+  assert.equal(failure.runtime.channel, "prerelease");
+  assert.equal(failure.runtime.latestVersion, previewVersion);
+  assert.equal(failure.runtime.updateAvailable, true);
   assert.equal(failure.updateAvailable, true);
   assert.equal(failure.runtime.source, "bundled");
   assert.equal(failure.runtime.installedVersion, stableVersion);
   assert.match(failure.runtime.fallbackReason, /prerelease/i);
   assert.equal((await updates.checkOne("copilot")).runtime.fallbackReason, failure.runtime.fallbackReason);
   assert.equal(await provider.client(), client);
-  await store.current();
-  assert.equal(store.channel, "prerelease");
-  assert.equal(store.runtime, null);
+  await provider.stop();
+  const restarted = await runtimeHost(t, dir);
+  assert.deepEqual(await restarted.catalog(), ["standard"]);
+  const retry = await restarted.updates.update("copilot", { wait: true });
+  assert.equal(retry.runtime.channel, "prerelease");
+  assert.equal(retry.runtime.installedVersion, previewVersion);
+  assert.equal(retry.runtime.updateAvailable, false);
+  assert.equal(retry.runtime.fallbackReason, undefined);
+  assert.deepEqual(await restarted.catalog(), ["standard", "preview-only"]);
 });
 
-test("a mismatched preview cannot replace the running client or the saved selection", async t => {
+test("a preview that cannot start leaves the managed stable runtime selected on the new channel", async t => {
+  const dir = await directory(t);
+  const store = new CopilotSdkStore(dir, { fetchImpl: packageRegistry(dir) });
+  const stable = await store.installRuntime(stableVersion, "stable");
+  await store.activate(null, { runtime: stableVersion, channel: "stable" });
+  const { provider, updates } = await runtimeHost(t, dir);
+  provider.sdk = fakeSdk([], stableVersion, new Map([[stable.path, stableVersion]]));
+  const original = await provider.client();
+  await assert.rejects(updates.update("copilot", { channel: "prerelease", wait: true }), /incompatible protocol/);
+  const { runtime } = updates.snapshot("copilot");
+  assert.equal(runtime.source, "managed");
+  assert.equal(runtime.installedVersion, stableVersion);
+  assert.equal(runtime.updateAvailable, true);
+  assert.equal(await provider.client(), original);
+  await store.current();
+  assert.equal(store.channel, "prerelease");
+  assert.deepEqual(await store.managed(), stable);
+});
+
+test("a mismatched preview saves only the requested channel, never the rejected runtime", async t => {
   for (const reported of [stableVersion, `${previewVersion}-other`]) {
     const dir = await directory(t);
     const { provider, updates, catalog } = await runtimeHost(t, dir, { reported });
@@ -328,7 +355,12 @@ test("a mismatched preview cannot replace the running client or the saved select
     assert.deepEqual(await catalog(), ["standard"]);
     assert.equal(updates.snapshot("copilot").runtime.source, "bundled");
     assert.match(updates.snapshot("copilot").runtime.fallbackReason, /prerelease/i);
-    await assert.rejects(readFile(provider.sdkStore.pointer), { code: "ENOENT" });
+    assert.equal(updates.snapshot("copilot").runtime.channel, "prerelease");
+    assert.equal(updates.snapshot("copilot").runtime.updateAvailable, true);
+    const store = new CopilotSdkStore(dir);
+    await store.current();
+    assert.equal(store.channel, "prerelease");
+    assert.equal(store.runtime, null);
   }
 });
 
@@ -360,10 +392,10 @@ test("combined updates verify the new pair before committing, preserve the old p
   await assert.rejects(update(), /runtime|CLI/);
   assert.equal(await provider.client(), previous);
   assert.equal(log.at(-1).stopped, true);
-  assert.equal(commits.length, 0);
+  assert.deepEqual(commits, [[null, { channel: "prerelease", runtime: null }]], "only the old pair can be saved on failure");
   versions.set(path, "1.4.0-2");
-  const result = await update();
-  assert.deepEqual(commits, [["2.99.0", { channel: "prerelease", runtime: "1.4.0-2" }]]);
+  const result = await updates.update(provider.id, { wait: true });
+  assert.deepEqual(commits[1], ["2.99.0", { channel: "prerelease", runtime: "1.4.0-2" }]);
   assert.equal(previous.stopped, true);
   assert.equal(result.version, "2.99.0");
   assert.equal(result.runtime.installedVersion, "1.4.0-2");
@@ -376,7 +408,7 @@ test("combined updates verify the new pair before committing, preserve the old p
   assert.equal(blocked.canUpdate, false);
   assert.match(blocked.reason, /older|compatible stable/i);
   await assert.rejects(updates.update(provider.id, { wait: true, channel: "stable" }), /older|compatible stable/i);
-  assert.equal(commits.length, 1);
+  assert.equal(commits.length, 2);
   assert.equal((await provider.status()).version, "1.4.0-2");
   latest = "1.4.0";
   versions.set(path, latest);

@@ -933,9 +933,11 @@ export class ProviderCliUpdates {
           }
         } catch (error) {
           if (runtime) {
+            // The channel can be saved even when its new runtime never started.
+            const running = current.meta.runningRuntime?.() ?? current.runtime;
             const prior = this.byProvider.get(provider.id)?.runtime;
-            const latest = runtime.channel === current.runtime.channel ? runtime.latestVersion : prior?.latestVersion;
-            const kept = runtimeUpdate(current.runtime, latest);
+            const latest = runtime.channel === running.channel ? runtime.latestVersion : prior?.latestVersion;
+            const kept = runtimeUpdate(running, latest);
             kept.fallbackReason = available.reason ?? `Couldn't apply the ${runtime.channel} update. Botkins kept the previous runtime.`;
             failedUpdate = { runtime: kept, sdkUpdateAvailable: available.sdkUpdateAvailable,
               updateAvailable: available.sdkUpdateAvailable || kept.updateAvailable };
@@ -1027,6 +1029,7 @@ export class ProviderCliUpdates {
         };
       } catch (error) {
         const message = String(error?.message ?? error ?? `Couldn't update ${provider.name}.`);
+        if (failedUpdate) this.checks.delete(provider.id);
         this.setJobState(provider.id, {
           state: "error",
           ...failedUpdate,

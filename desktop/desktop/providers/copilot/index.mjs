@@ -828,33 +828,38 @@ export class CopilotProvider extends ModelProvider {
     if (target) await this.client();
     const previous = this.connection;
     const channel = target?.channel ?? this.runtimeChannel;
-    const copy = version ? await this.sdkStore.install(version) :
-      { sdk: this.sdk, version: this.sdkVersion ?? null, runtimeVersion: this.sdkRuntimeVersion };
-    let runtime = this.runningRuntime;
-    if (target?.version && !meetsRuntimeFloor(target.version, runtime.version, channel)) {
+    const active = { sdk: this.sdk, version: this.sdkVersion ?? null, runtimeVersion: this.sdkRuntimeVersion };
+    const current = this.runningRuntime;
+    if (target?.version && !meetsRuntimeFloor(target.version, current.version, channel)) {
       throw new Error("The selected Copilot CLI is older or incompatible.");
     }
     if (!version && !target?.version) {
-      if (!validRuntime(runtime.version, channel)) throw new Error("No compatible stable Copilot CLI is available.");
+      if (!validRuntime(current.version, channel)) throw new Error("No compatible stable Copilot CLI is available.");
       // Save the channel without starting a second copy of the same runtime.
       await waitIfBusy?.();
-      return this.activate(copy, runtime, channel, previous);
+      return this.activate(active, current, channel, previous);
     }
+    let runtime = current;
+    if (channel !== this.runtimeChannel) {
+      const [local] = await this.runtimes(channel);
+      if (target?.version && local.version === target.version) runtime = local;
+      // Opt-in survives a failed download or handshake. Only the working pair
+      // is safe to persist here. Stable must wait until a preview is replaced.
+      if (channel === "prerelease") {
+        await waitIfBusy?.();
+        await this.activate(active, current, channel, previous);
+      }
+    }
+    const copy = version ? await this.sdkStore.install(version) : active;
     // The SDK and CLI tags can move independently between a check and a download.
     // Never replace a newer compatible bundle with the registry's older CLI.
-    if (target?.version) {
-      if (channel !== this.runtimeChannel) {
-        const [local] = await this.runtimes(channel);
-        if (local.version === target.version) runtime = local;
-      }
-      if (runtime.version !== target.version && !meetsRuntimeFloor(copy.runtimeVersion, target.version, channel)) {
-        if (!meetsRuntimeFloor(target.version, copy.runtimeVersion, channel)) throw new Error("No compatible Copilot CLI for the selected SDK.");
-        runtime = await this.sdkStore.installRuntime(target.version, channel);
-        if (runtime.version !== target.version) throw new Error("The installed Copilot CLI does not match the selected runtime.");
-      }
+    if (target?.version && runtime.version !== target.version && !meetsRuntimeFloor(copy.runtimeVersion, target.version, channel)) {
+      if (!meetsRuntimeFloor(target.version, copy.runtimeVersion, channel)) throw new Error("No compatible Copilot CLI for the selected SDK.");
+      runtime = await this.sdkStore.installRuntime(target.version, channel);
+      if (runtime.version !== target.version) throw new Error("The installed Copilot CLI does not match the selected runtime.");
     }
     const [selected] = runtimeCandidates(copy.runtimeVersion, channel, runtime);
-    if (target && !meetsRuntimeFloor(selected.version, target.version || this.runningRuntime.version, channel)) {
+    if (target && !meetsRuntimeFloor(selected.version, target.version || current.version, channel)) {
       throw new Error("No compatible Copilot CLI for the selected SDK.");
     }
     // Keep the old client alive until the new runtime answers. A turn can start during download.
