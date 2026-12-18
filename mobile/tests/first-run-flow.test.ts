@@ -20,6 +20,8 @@ type World = {
   keychain?: boolean;
   sources?: string[];
   stage?: "access" | "next" | "new";
+  /** Holds the next write until resolved, as a slow keychain would. */
+  gate?: Promise<void>;
 };
 
 async function render(world: World, screen: "Next" | "Access" | "FirstRun" = "Next") {
@@ -34,7 +36,14 @@ async function render(world: World, screen: "Next" | "Access" | "FirstRun" = "Ne
     "zustand": require("zustand"),
     "expo-router": { router: { dismissTo() {} } },
     "./keep": {
-      keep: async (_: string, v: string) => { const ok = world.keychain !== false; writes.push({ stage: JSON.parse(v).stage, ok }); if (!ok) throw new Error("keychain"); },
+      keep: async (_: string, v: string) => {
+        const gate = world.gate;
+        world.gate = undefined;
+        if (gate) await gate;
+        const ok = world.keychain !== false;
+        writes.push({ stage: JSON.parse(v).stage, ok });
+        if (!ok) throw new Error("keychain");
+      },
       readKept: async () => null,
     },
     "./store": { useApp: { getState: () => ({ pairing: { serverId: "mac" }, hostedDemo: null }) } },
@@ -279,5 +288,46 @@ test("a failed first-connection write is superseded by a successful Done: next s
   assert.deepEqual(v.writes.map((w) => w.stage), ["access", "next"]);
   assert.equal(v.store.useFirstRun.getState().stage, "next");
   assert.equal(v.find("AccessList"), undefined);
+  await v.unmount();
+});
+
+test("Try again pressed while a newer Done is saving never replays access", async () => {
+  const v = await render(owner({ keychain: false, stage: "new", models: [] }), "FirstRun");
+  await v.settle();
+  assert.deepEqual(v.writes, [{ stage: "access", ok: false }]);
+  // Storage is back but slow: Done's write waits.
+  let release!: () => void;
+  await v.change({ keychain: true, gate: new Promise<void>((r) => { release = r; }) });
+  await act(async () => void (v.find("AccessList").props.onDone as () => void)());
+  // While saving, the obsolete Try again is gone and a stray retry does nothing.
+  assert.equal(v.find("Button", (p) => p.title === "Try again"), undefined, "no stale Try again while Done saves");
+  assert.equal(await v.store.retrySave(), false);
+  await act(async () => release());
+  await v.settle();
+  assert.deepEqual(v.writes, [{ stage: "access", ok: false }, { stage: "next", ok: true }], "no stale access write");
+  assert.equal(v.store.useFirstRun.getState().stage, "next");
+  assert.equal(v.store.useFirstRun.getState().unsaved, false);
+  assert.equal(v.find("AccessList"), undefined, "no stuck Done");
+  assert.ok(v.find("Row", starter));
+  await v.unmount();
+});
+
+test("a slow Done that fails can be retried as next, once", async () => {
+  const v = await render(owner({ keychain: false, stage: "new", models: [] }), "FirstRun");
+  await v.settle();
+  let release!: () => void;
+  await v.change({ gate: new Promise<void>((r) => { release = r; }) });
+  await act(async () => void (v.find("AccessList").props.onDone as () => void)());
+  assert.equal(await v.store.retrySave(), false, "nothing to retry while Done saves");
+  await act(async () => release());
+  await v.settle();
+  assert.deepEqual(v.writes.map((w) => [w.stage, w.ok]), [["access", false], ["next", false]]);
+  assert.equal(v.find("AccessList").props.done, false, "Done offered again");
+  await v.change({ keychain: true });
+  await v.press("Button", (p) => p.title === "Try again");
+  await v.settle();
+  assert.deepEqual(v.writes.map((w) => w.stage), ["access", "next", "next"]);
+  assert.equal(v.store.useFirstRun.getState().stage, "next");
+  assert.ok(v.find("Row", starter));
   await v.unmount();
 });

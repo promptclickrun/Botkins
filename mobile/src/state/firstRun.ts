@@ -54,6 +54,10 @@ let latest = 0;
  */
 async function transition(t: Transition): Promise<boolean> {
   const turn = ++latest;
+  // Starting newer progress makes any held retry obsolete at once, before any await: a Try again
+  // pressed while this saves has nothing old to replay. (A retry holds its transition as `t`.)
+  failed = null;
+  if (useFirstRun.getState().unsaved) useFirstRun.setState({ unsaved: false });
   const apply = () => useFirstRun.setState({ stage: t.record.stage, host: t.record.host, ...(t.record.stage === "done" && { finishedNow: true }) });
   if (t.shown) apply();
   const ok = await write(encodeFirstRun(t.record));
