@@ -32,7 +32,7 @@ import {
   resolveRecipeStudio,
   validateRecipeLiveData,
 } from "./link/a2ui-recipe.mjs";
-import { getRecipe, listRecipes, matchesPreUaxBuiltin, pinnedStudioRecipe, recipeAccess } from "./a2ui-recipes.mjs";
+import { getRecipe, listRecipes, matchesPreUaxPin, pinnedStudioRecipe, recipeAccess } from "./a2ui-recipes.mjs";
 import { canUseRecipeLibrary, changeRecipe, checkRecipeEvents, privateRecipeChat, requireRecipeEvent, requireRecipeOwner } from "./recipe-agent.mjs";
 import { RecipeMarketHost } from "./recipe-market-host.mjs";
 import { recipeRequestMarker, requestRecipeWorkflow } from "./recipe-workflow.mjs";
@@ -562,7 +562,7 @@ export function applyBotA2uiRecipe(ws, bot, chat, run, args = {}) {
         throw new Error(`Surface "${requestedSurfaceId}" belongs to another bot and cannot be updated.`);
       }
       const pinned = existing.surface.recipe;
-      if (matchesPreUaxBuiltin(record, pinned)) {
+      if (matchesPreUaxPin(record, pinned)) {
         provenance.version = pinned.version;
         provenance.sha256 = pinned.sha256;
       }

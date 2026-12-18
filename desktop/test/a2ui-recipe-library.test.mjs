@@ -14,6 +14,7 @@ import { pathToFileURL } from "node:url";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { build } from "esbuild";
+import { requireRecipeEvent } from "../desktop/recipe-agent.mjs";
 
 import {
   A2UI_BANNER_SEGMENT_TONES,
@@ -612,6 +613,73 @@ test("Part C: all 6 built-in curated editorial recipes validate, expand, apply, 
 
 // ── Part C: Local Host Recipe Registry (a2ui-recipes.mjs) ───────────────────
 
+// The twelve ID-only patches had no literal underscores in their old component keys.
+// Model the original layout without changing item IDs, action names or data paths.
+function beforeIdMigration(envelope) {
+  const old = structuredClone(envelope);
+  old.version = envelope.version.replace(/\.1$/, ".0");
+  const key = id => id.replaceAll("_", "-");
+  for (const c of old.components) {
+    c.id = key(c.id);
+    if (c.child) c.child = key(c.child);
+    if (Array.isArray(c.children)) c.children = c.children.map(key);
+    else if (c.children) c.children.componentId = key(c.children.componentId);
+    for (const tab of c.tabs ?? []) tab.child = key(tab.child);
+  }
+  return old;
+}
+
+for (const [id, version, sourceComponentId, name] of [
+  ["botkins/question-card", "1.0.1", "question-card", "question_card.submit"],
+  ["botkins/approval-request", "1.0.1", "approval-card:approve", "approve_request"],
+  ["botkins/package-tracker", "1.0.1", "save-dropoff-btn", "update_dropoff"],
+  ["botkins/morning-brief", "1.0.1", "btn-plan-day", "plan_day"],
+  ["botkins/home-scene", "1.0.1", "apply-btn", "apply_home_scene"],
+  ["coltcoan/calendar-brief", "1.1.1", "btn-prep", "prep_next_meeting"],
+]) {
+  test(`Marketplace ID-only upgrade preserves ${id} pins only for the exact two layouts`, t => {
+    const { ws, cleanup } = makeFakeWorkspace();
+    t.after(cleanup);
+    const next = JSON.parse(readFileSync(new URL(`../../recipes/${id}/${version}.recipe.json`, import.meta.url)));
+    const old = beforeIdMigration(next);
+    const [publisher, slug] = id.split("/");
+    const dir = join(ws.dir, "a2ui-recipes", publisher);
+    mkdirSync(dir, { recursive: true });
+    const install = recipe => writeFileSync(join(dir, `${slug}.recipe.json`), canonicalRecipeJson(recipe));
+    const chat = ws.state.chats[0], bot = ws.state.bots[0];
+    const run = { chatId: chat.id, id: "r", status: "Working" };
+    ws.state.runs.push(run);
+    const render = (surfaceId, dataModel = next.sampleData) => applyBotA2uiRecipe(ws, bot, chat, run, { recipe: id, dataModel, surfaceId });
+    install(old);
+    const { recipe: pin } = render("saved");
+    assert.equal(pin.sha256, computeRecipeDigest(old));
+    const original = structuredClone(run.a2uiSurfaces[0].components);
+    install(next);
+    const model = { ...next.sampleData, [next.sampleData.eyebrow ? "eyebrow" : "carrier"]: "Updated" };
+    const refreshed = render("saved", model);
+    assert.equal(refreshed.mode, "updateDataModel");
+    assert.deepEqual(refreshed.recipe, pin);
+    assert.deepEqual(run.a2uiSurfaces[0].recipe, pin);
+    assert.deepEqual(run.a2uiSurfaces[0].components, original);
+    assert.deepEqual(run.a2uiSurfaces[0].dataModel, model);
+    assert.equal(requireRecipeEvent(ws, chat, run.a2uiSurfaces[0], { sourceComponentId, name }), sourceComponentId.split(":")[0]);
+    assert.throws(() => requireRecipeEvent(ws, chat, run.a2uiSurfaces[0], { sourceComponentId: sourceComponentId.replaceAll("-", "_"), name }), /not available/);
+    assert.equal(render("new").recipe.sha256, computeRecipeDigest(next));
+    writeFileSync(join(dir, `${slug}.meta.json`), JSON.stringify({ source: "local" }));
+    assert.throws(() => render("saved"), /pinned/);
+    writeFileSync(join(dir, `${slug}.meta.json`), JSON.stringify({ source: "marketplace" }));
+    install({ ...next, title: "Different bytes, same version" });
+    assert.throws(() => render("saved"), /pinned/);
+    install(next);
+    const saved = run.a2uiSurfaces.find(s => s.surfaceId === "saved");
+    for (const wrong of [{ version: "0.9.0" }, { recipeId: "other/card" }, { sha256: "0".repeat(64) }]) {
+      saved.recipe = { ...pin, ...wrong };
+      assert.throws(() => render("saved"), /pinned/);
+    }
+    assert.deepEqual(saved.dataModel, model);
+  });
+}
+
 test("old built-in cards keep their exact pins and actions on data refresh, but unrelated digests cannot update", t => {
   const { ws, cleanup } = makeFakeWorkspace();
   t.after(cleanup);
@@ -619,17 +687,7 @@ test("old built-in cards keep their exact pins and actions on data refresh, but 
   const run = { chatId: chat.id, id: "r", status: "Working" };
   ws.state.runs.push(run);
   for (const { envelope } of loadBuiltinRecipes().values()) {
-    const old = structuredClone(envelope);
-    old.version = "1.0.0";
-    // These six layouts changed only their component keys and references.
-    const key = id => id.replaceAll("_", "-");
-    for (const c of old.components) {
-      c.id = key(c.id);
-      if (c.child) c.child = key(c.child);
-      if (Array.isArray(c.children)) c.children = c.children.map(key);
-      else if (c.children) c.children.componentId = key(c.children.componentId);
-      for (const tab of c.tabs ?? []) tab.child = key(tab.child);
-    }
+    const old = beforeIdMigration(envelope);
     const surfaceId = `old:${old.id}`;
     const pin = { recipeId: old.id, version: old.version, sha256: computeRecipeDigest(old) };
     const msg = { role: "assistant", botId: bot.id, text: "Old", a2uiSurfaces: [{ surfaceId, ownerBotId: bot.id,
