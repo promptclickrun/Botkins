@@ -919,7 +919,8 @@ export class ProviderCliUpdates {
         if (runtime) {
           const actual = semver.valid(statusAfter?.version) || verified?.runtime?.installedVersion;
           if (!actual || actual !== verified?.runtime?.installedVersion || runtime.channel !== verified.runtime.channel ||
-              (runtime.updateAvailable && actual !== runtime.latestVersion)) {
+              (runtime.channel === "stable" && semver.prerelease(actual)) ||
+              (runtime.updateAvailable && semver.lt(actual, runtime.latestVersion))) {
             throw new Error(`Could not verify the running ${provider.name} CLI runtime.`);
           }
           afterRuntime = { ...runtime, installedVersion: actual, source: verified.runtime.source,
@@ -951,7 +952,7 @@ export class ProviderCliUpdates {
           console.error(provider.name + " post-update model refresh:", error?.message ?? error);
         }
 
-        const latestFinal = afterVersion || latestBefore;
+        const latestFinal = runtime ? latestBefore : afterVersion || latestBefore;
         const compareFinal = compareCliVersions(afterVersion, latestFinal);
         this.checks.delete(provider.id);
         this.setJobState(provider.id, {

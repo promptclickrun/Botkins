@@ -41,6 +41,22 @@ test("PATH probes are read-only, reject project shims and ignore unrelated or in
   assert.equal(await readFile(file, "utf8"), "fixture");
 });
 
+test("the SDK cannot silently reuse a rejected CLI override for its in-process fallback", async t => {
+  const original = process.env.COPILOT_CLI_PATH;
+  t.after(() => {
+    if (original === undefined) delete process.env.COPILOT_CLI_PATH;
+    else process.env.COPILOT_CLI_PATH = original;
+  });
+  const baseDirectory = await directory(t);
+  process.env.COPILOT_CLI_PATH = join(baseDirectory, "unusable");
+  const provider = new CopilotProvider({ baseDirectory, sdk: fakeSdk([], "1.0.0", new Map()), platform: "linux" });
+  provider.inProcess = () => true;
+  const client = await provider.client();
+  assert.equal(client.options.runtime.env.COPILOT_CLI_PATH, undefined);
+  assert.equal(process.env.COPILOT_CLI_PATH, join(baseDirectory, "unusable"));
+  await provider.stop();
+});
+
 test("the managed CLI is a verified native package, and SDK, CLI and opt-in share one atomic selection", async t => {
   const dir = await directory(t);
   let archive;
@@ -246,4 +262,23 @@ test("an SDK-only update keeps a newer system CLI and refuses account drift befo
   assert.equal(log.at(-1).options.runtime.path, path);
   assert.deepEqual(commits, [["2.99.0", { channel: "stable", runtime: null }]]);
   await provider.stop();
+});
+
+test("a newer bundled CLI in an SDK update satisfies an older registry target without a downgrade", async t => {
+  const baseDirectory = await directory(t);
+  const log = [];
+  const provider = new CopilotProvider({ baseDirectory, platform: "darwin" });
+  provider.sdk = fakeSdk(log, "1.1.0");
+  provider.sdkRuntimeVersion = "1.1.0";
+  provider.sdkStore.system = async () => null;
+  provider.sdkStore.install = async version => ({ version, sdk: fakeSdk(log, "1.3.0"), runtimeVersion: "1.3.0" });
+  provider.sdkStore.installRuntime = () => assert.fail("unnecessary runtime download");
+  provider.sdkStore.activate = async (_version, selection) => assert.equal(selection.runtime, null);
+  const updates = new ProviderCliUpdates({ providers: new Providers([provider]), fetchImpl: async url =>
+    Response.json({ latest: url.includes("@github") ? "1.2.0" : "2.99.0" }) });
+  t.after(() => provider.stop());
+  const result = await updates.update(provider.id, { wait: true });
+  assert.equal(result.version, "2.99.0");
+  assert.equal(result.runtime.installedVersion, "1.3.0");
+  assert.equal(result.runtime.updateAvailable, false);
 });

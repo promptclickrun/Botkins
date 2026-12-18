@@ -35,7 +35,8 @@ import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeF
 import { join } from "node:path";
 import * as bundledSdk from "@microsoft/copilot-sdk";
 import { CopilotSdkStore } from "./sdk-store.mjs";
-import { bundledCliVersion, cliVersion, runtimeCandidates } from "./cli-runtime.mjs";
+import semver from "semver";
+import { bundledCliVersion, cliVersion, runtimeCandidates, validRuntime } from "./cli-runtime.mjs";
 import { WidgetProof, WidgetProofError } from "../widget-proof.mjs";
 import { ModelProvider, ProviderSession, typedSchema, usageData } from "../provider.mjs";
 export { typedSchema };
@@ -828,10 +829,16 @@ export class CopilotProvider extends ModelProvider {
       await waitIfBusy?.();
       return this.activate(copy, runtime, channel, previous);
     }
-    if (target?.version && target.version !== copy.runtimeVersion) {
+    // The SDK and CLI tags can move independently between a check and a download.
+    // Never replace a newer compatible bundle with the registry's older CLI.
+    if (target?.version && (!validRuntime(copy.runtimeVersion, channel) || semver.gt(target.version, copy.runtimeVersion))) {
       runtime = await this.sdkStore.installRuntime(target.version, channel);
     }
     const [selected] = runtimeCandidates(copy.runtimeVersion, channel, runtime);
+    if (target?.version && (semver.major(selected.version) !== semver.major(target.version) ||
+        semver.lt(selected.version, target.version) || !validRuntime(selected.version, channel))) {
+      throw new Error("No compatible Copilot CLI for the selected SDK.");
+    }
     // Keep the old client alive until the new runtime answers. A turn can start during download.
     await waitIfBusy?.();
     const candidate = await this.startClient({}, copy.sdk, selected);
@@ -839,7 +846,7 @@ export class CopilotProvider extends ModelProvider {
     try {
       await handshake(async () => {
         await candidate.ping("botkins");
-        if (target) await verifyRuntime(candidate, target.version ?? selected.version);
+        if (target) await verifyRuntime(candidate, selected.version);
         const oldAuth = await (await previous)?.getAuthStatus?.();
         if (oldAuth) {
           const auth = await candidate.getAuthStatus();
@@ -957,7 +964,9 @@ export class CopilotProvider extends ModelProvider {
     const github = this.githubOptions({ loadSavedAccount });
     const make = (runtime) =>
       new Client({ mode: "coding-agent", runtime, ...(logLevel && { observability: { logLevel } }), ...(github && { github }) });
-    const inProcess = !selected?.path && (sdk === bundledSdk || !this.sdkStore) && this.inProcess();
+    // The native host always inherits COPILOT_CLI_PATH. Only spawned stdio lets
+    // us clear it on fallback without touching process-wide settings.
+    const inProcess = !selected?.path && !process.env.COPILOT_CLI_PATH && (sdk === bundledSdk || !this.sdkStore) && this.inProcess();
     let client = make(inProcess ? Runtime.forInProcess(base) : spawned());
     try {
       if (selected?.path) await handshake(() => client.start());
