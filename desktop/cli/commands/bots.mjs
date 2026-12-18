@@ -148,16 +148,15 @@ const proactiveText = (view) =>
   [
     named(view.name) + ": the Proactive agent is " + (view.enabled ? "on" : "off") + (view.enabled && !view.computerOn ? " but paused (the computer's switch is off: `botkins preferences set proactive.enabled on`)" : view.enabled && !view.setUp ? " but not set up yet (`botkins bots proactive " + shellWord(view.name) + " on` finishes its setup)" : "") + ".",
     "Looks out for: " + (view.people?.length ? view.people.map((person) => named(person.name) + (person.on ? "" : " (off)") + (person.notify ? "" : " (not notified)")).join(", ") : "nobody yet") + ".",
-    "Checks for changes every " + view.every + " minutes. " + (view.sweepHours ? "Looks around its own sources every " + view.sweepHours + " hours." : "Never looks around its own sources.") + " At most " + view.maxPerDay + " alerts a day.",
+    "Checks for changes every " + view.every + " minutes. " + (view.sweepHours ? "Looks around its own sources every " + view.sweepHours + " hours." : "Never looks around its own sources.") + " Preferred alerts per day: " + view.maxPerDay + ".",
     ...(view.activeHours ? ["Active hours: " + (view.activeHours.enabled ? `${safe(view.activeHours.from)}-${safe(view.activeHours.to)} (${view.activeHours.days?.map(day => weekdays[day]).join(",") ?? "every day"})` : "off") + "."] : []),
     "Alerts go to " + (view.deliver === "feed" ? "each person's Feed" : "its chat with each person") + ". Watches: " + (view.watch.length ? view.watch.join(", ") : "nothing") + ".",
     ...(view.nextReviewAt ? ["Planned follow-up: " + new Date(view.nextReviewAt).toLocaleString()] : []),
     ...(view.learning?.rated ? ["Rated suggestions: " + view.learning.rated,
       ...view.learning.preferred.map((r) => "Preferred approach: " + safe(r)), ...view.learning.retired.map((r) => "Less helpful: " + safe(r))] : []),
     ...(view.instructions ? ["Rules: " + safe(view.instructions).replace(/\s+/g, " ").slice(0, 200)] : []),
-    ...(view.pings !== undefined && view.enabled ? ["Alerts today: " + view.pings + " of " + view.maxPerDay + "."] : []),
+    ...(view.pings !== undefined && view.enabled ? ["Alerts today: " + view.pings + "."] : []),
     ...(view.checkStatus ? [checkTime(view.checkStatus)] : []),
-    ...(view.activeHours && view.running && view.pings >= view.maxPerDay ? ["Further findings go quietly to your private Feed or wait for a fresh check."] : []),
   ].join("\n");
 
 const agentLine = (agent) => agent.added ? "a bot already" : agent.problem ? "can't be added" : "new";
@@ -334,7 +333,7 @@ export const botsCommands = {
           notify: { type: "string", value: "on|off", about: "Whether that person is notified of an alert. Off still delivers it, quietly" },
           every: { type: "string", value: "minutes", about: "Minutes between its checks for changes: 15, 30, 60 or 120 (a check with nothing new uses no model)" },
           "look-around": { type: "string", value: "hours", about: "Hours between its looks around its own sources: 0 (never), 1, 2, 3, 6 or 12 (each look uses the model)" },
-          "max-alerts": { type: "string", value: "n", about: "Daily alert limit per person: 3, 6, 10 or 20. Checks continue quietly after the limit" },
+          "max-alerts": { type: "string", value: "n", about: "Preferred alerts per day per person: 3, 6, 10 or 20. The bot can send more when needed" },
           "active-hours": { type: "string", value: "HH:MM-HH:MM|off", about: "Only check in this window, e.g. 07:00-22:00, in the computer's Proactive time zone. Overnight windows are allowed" },
           "active-days": { type: "string", value: "list|all", about: "Opening days for active hours, e.g. mon,wed,fri or all" },
           deliver: { type: "string", value: "chat|feed", about: "Where alerts go: the bot's chat with the person, or their Feed" },

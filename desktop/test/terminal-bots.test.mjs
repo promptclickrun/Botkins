@@ -307,7 +307,8 @@ test("bots proactive sets the host's hours and bots traces explains skipped chec
   assert.deepEqual(activeHours, { enabled: true, from: "07:00", to: "22:00", days: [1, 3, 5] });
   assert.ok(checkStatus.nextAt && checkStatus.zone);
   const view = (await edit()).out;
-  assert.match(view, /Alerts today: 0 of 6/);
+  assert.match(view, /Alerts today: 0\./);
+  assert.match(view, /Preferred alerts per day: 6/);
   assert.match(view, /(?:Next check|Paused until) .*\d\d:\d\d/);
   assert.match(view, /07:00-22:00.*mon,wed,fri/);
   const changed = (await edit("--active-hours", "22:00-06:00", "--json")).json();
@@ -319,8 +320,8 @@ test("bots proactive sets the host's hours and bots traces explains skipped chec
   assert.equal((await edit("--active-hours", "off", "--json")).json().activeHours.enabled, false);
   const agent = ws.proactive, gate = agent.gate(id), { chat } = agent.routine(id);
   const now = Date.now();
-  agent.canInterrupt(gate, agent.config(id), now);
-  gate.pings = 6;
+  Object.assign(gate, { day: agent.view(id).day, pings: 7 });
+  assert.doesNotMatch((await edit()).out, /go quietly|wait for a fresh check|7 of 6/);
   const check = () => assert.equal(agent.wake(id, "scheduled", now), null);
   check(); check();
   ws.active.set(chat.id, {});
@@ -330,7 +331,8 @@ test("bots proactive sets the host's hours and bots traces explains skipped chec
   check();
   const list = await botkins(["bots", "traces", "Nova"]);
   assert.equal(list.exit, 0, list.err);
-  for (const name of ["quiet_hours", "busy", "rate_limit"]) assert.equal(list.out.split(name + ":defer").length, 2, list.out);
+  for (const name of ["quiet_hours", "busy", "no_changes"]) assert.equal(list.out.split(name + ":defer").length, 2, list.out);
+  assert.doesNotMatch(list.out, /rate_limit/);
   const key = list.out.match(/trc_\w+/)?.[0];
   assert.ok(key, list.out);
   assert.match((await botkins(["bots", "traces", "Nova", "--run", key])).out, /Filters: \w+=defer/);

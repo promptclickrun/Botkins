@@ -2748,6 +2748,7 @@ export type ProactivePatch = Partial<Omit<ProactiveBotSettings, "people" | "paus
  */
 export type ProactiveBot = Partial<ProactiveBotSettings> & {
   enabled: boolean;
+  alertPolicy?: "agent";
   person?: string;
   mine?: boolean;
   taken?: boolean;

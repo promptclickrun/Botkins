@@ -174,16 +174,17 @@ export function checkStatusWords(status: ProactiveCheckStatus | undefined, now: 
   return { title: "Next check", reason: "none scheduled", line: "No check scheduled" };
 }
 
-/** What happens at the daily limit, in the contract's terms: checks go on, and more findings arrive quietly or wait. */
+/** Only older hosts redirect alerts when they reach the daily limit. */
 export const ALERT_CAP_NOTE = "Checks continue. New findings go to your private Feed without a notification, or wait for a fresh check.";
 
-/** Today's alerts against the daily limit. Reaching it never stops checks. */
-export function alertsTodayWords(pings: unknown, maxPerDay: number) {
+/** Show the delivery count, not a quota, when the host lets the agent decide. */
+export function alertsTodayWords(pings: unknown, maxPerDay: number, policy?: "agent") {
   const count = typeof pings === "number" && Number.isFinite(pings) && pings >= 0 ? Math.floor(pings) : 0;
-  const capped = maxPerDay > 0 && count >= maxPerDay;
+  const capped = policy !== "agent" && maxPerDay > 0 && count >= maxPerDay;
+  const value = policy === "agent" ? String(count) : count + " of " + maxPerDay;
   return {
-    value: count + " of " + maxPerDay,
-    line: "Alerts today: " + count + " of " + maxPerDay,
+    value,
+    line: "Alerts today: " + value,
     capped,
     note: capped ? ALERT_CAP_NOTE : undefined,
   };

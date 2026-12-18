@@ -3786,7 +3786,7 @@ export class MockBackend {
           people[who] = { on: true, notify: true, ...people[who], ...own };
         }
       }
-      const next = (bots[id] = { ...start, ...shared, people });
+      const next = (bots[id] = { ...start, ...shared, people, alertPolicy: "agent" });
       if (next.enabled) delete next.pausedBy;
       // So that the demo has something to show: a person the bot now looks out for gets one made-up alert, with an offer.
       if (this.state.proactive.enabled && next.enabled && next.setUp && next.people[person]?.on && ![...this.proactiveAlerts.values()].some((alert) => alert.botId === id && alert.person === person)) this.demoAlert(bot, person);

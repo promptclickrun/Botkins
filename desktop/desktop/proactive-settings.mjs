@@ -97,7 +97,7 @@ export function botProactiveField(value, current = defaultBotProactive) {
     setUp: next.setUp,
     every: pick(EVERY, next.every, "how often it checks, in minutes"),
     sweepHours: pick(SWEEP_HOURS, next.sweepHours, "how often it looks around, in hours (0 for never)"),
-    maxPerDay: pick(MAX_PER_DAY, next.maxPerDay, "the most alerts a day"),
+    maxPerDay: pick(MAX_PER_DAY, next.maxPerDay, "the preferred number of alerts per day"),
     activeHours: activeHoursField(next.activeHours),
     deliver: pick(PROACTIVE_DELIVER, next.deliver, "where alerts go"),
     watch: [...new Set(next.watch)],

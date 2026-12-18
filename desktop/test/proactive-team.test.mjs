@@ -191,7 +191,7 @@ test("a saved workspace from before is brought over: the routine and its history
 
 // ── Several people ──────────────────────────────────────────────────────────────────────────────
 
-test("one bot looks out for several people: each has their own routine, gate state and cap", async (t) => {
+test("one bot looks out for several people: each has their own routine, gate state and count", async (t) => {
   const { ws, seen } = setup(t, { team: team() });
   ws.proactive.setBot("pip", wizard(["owner", "m_avery", "m_blake"], { maxPerDay: 3 }));
   assert.equal(managed(ws).length, 3);
@@ -218,13 +218,14 @@ test("one bot looks out for several people: each has their own routine, gate sta
   failedRun(ws, "o2", chatOf(ws, "pip", "owner"), "Owner backups");
   seen.reply = proposal("Backups need attention.");
   await tick(ws, "pip", "m_avery");
-  assert.equal(seen.prompts.length, 3, "Avery keeps checking at the cap");
-  assert.equal(gates.m_avery.pings, 3);
-  assert.equal(ws.state.runs.find(r => r.proactive).notify, false);
-  assert.equal(ws.board.items[0]?.spaceId, ws.spaces.forCards("m_avery", "feed").id);
-  assert.equal(ws.proactiveTraces("pip", { topic: "rate_limit" }).length, 0, "a member's status is not in the owner's traces");
+  assert.equal(seen.prompts.length, 3);
+  assert.equal(gates.m_avery.pings, 4);
+  const delivered = ws.state.runs.find(r => r.proactive);
+  assert.notEqual(delivered.notify, false);
+  assert.equal(ws.chat(delivered.delivery.chatId).createdBy, "m_avery");
+  assert.equal(ws.proactiveTraces("pip", { runId: delivered.id }).length, 0, "a member's status is not in the owner's traces");
   await tick(ws, "pip", "owner");
-  assert.equal(seen.prompts.length, 4, "the owner is not capped");
+  assert.equal(seen.prompts.length, 4);
   assert.equal(gates.owner.pings, 2);
 });
 
@@ -406,8 +407,7 @@ test("a member added while paused sees their own status before the first routine
   const { ws } = setup(t, { team: current });
   ws.proactive.setBot("pip", wizard(["owner"]));
   const ownerGate = ws.proactive.gate("pip");
-  ws.proactive.canInterrupt(ownerGate, ws.proactive.config("pip"), Date.now());
-  ownerGate.pings = 3;
+  Object.assign(ownerGate, { day: ws.proactive.view("pip").day, pings: 3 });
   ws.proactive.setBot("pip", { enabled: false, people: { m_blake: { on: true, notify: true } } });
   const memberParts = () => filterParts({ bots: [{ id: "pip" }], chats: ws.state.chats, proactive: ws.snapshot().proactive }, blake, current);
   const paused = memberParts().proactive.bots.pip;

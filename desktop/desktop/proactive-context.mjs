@@ -47,6 +47,10 @@ export function currentContext(ws, botId, person) {
   return personalEvidence(ws, botId, person, { includeActive: true });
 }
 
+export function decisionProfile(ws, bot) {
+  return [bot.instructions, profileContext(ws, bot.id)].filter(Boolean).join("\n");
+}
+
 export function decisionContext(ws, bot, check, gate, { deciding = false } = {}) {
   const owner = check.person === "owner";
   const history = gate.learning?.history ?? [];
@@ -68,7 +72,7 @@ export function decisionContext(ws, bot, check, gate, { deciding = false } = {})
   const { preferences, partsOff, synthesis, people } = readOwnerProactiveContext(ws, bot.id);
   Object.assign(context, { preferences, partsOff, synthesis, people, feedTaste: readFeedTaste(ws, bot.id).trim(), notes: enabled("note_list") ? workingNotes(ws, bot) : [] });
   if (deciding) {
-    context.profile = [bot.instructions, profileContext(ws, bot.id)].filter(Boolean).join("\n");
+    context.profile = decisionProfile(ws, bot);
     const memory = new Set(ws.memory.entries(bot.id).filter((line) => !isPreciseLocationText(line)));
     if (enabled("memory_search")) {
       // One scan for the entire batch, before ranking. The search UI's recent
