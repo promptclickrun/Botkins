@@ -144,6 +144,26 @@ test("a bot limited to read can see typed Home data but cannot smuggle an action
   }
 });
 
+test("targeted Home reads omit unrelated rooms, empty homes and scenes, while discovery can list scenes", async t => {
+  const { link } = devices(t);
+  homeAccess(link, "one", "read");
+  const room = { id: "r", name: "Study" };
+  const home = { id: "h", name: "Demo", rooms: [room, { id: "other", name: "private" }], scenes: [{ id: "s", name: "private" }],
+    accessories: [{ id: "lamp", name: "Desk", roomId: room.id, reachable: true, services: [] }] };
+  const unrelated = { ...home, id: "other", name: "private", accessories: [] };
+  const read = (tool, query) => {
+    const pending = link.call(tool, query, ctx);
+    link.answer("one", link.asks()[0].id, { ok: true, result: { homes: [home, unrelated] } });
+    return pending;
+  };
+  for (const tool of discovery) for (const filter of [{ roomId: "r" }, { accessoryId: "lamp" }]) {
+    const { homes } = await read(tool, filter);
+    assert.deepEqual(homes, [{ ...home, rooms: [room], scenes: [] }]);
+  }
+  assert.deepEqual((await read("phone_home_status", {})).homes[0].scenes, []);
+  assert.deepEqual((await read("phone_home_list", {})).homes, [home, unrelated]);
+});
+
 test("Home v2 writes require an unambiguous target and a single supported typed operation", async t => {
   const { link } = devices(t);
   homeAccess(link, "one", "interact");

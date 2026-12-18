@@ -1,6 +1,13 @@
 // Only these scalar operations may cross the Link. The iPhone also checks the actual
 // HomeKit service, characteristic, supported range and permissions before each write.
 export const HOME_ACTIONS = ["power", "brightness", "position", "speed", "hue", "saturation", "targetTemperature"];
+export const isHomeTool = name => /(?:^|[_-])phone_home_(?:list|status|control|set|run_scene)$/i.test(String(name ?? "").trim());
+
+// Receipts can be shared with people invited after the original private turn.
+export function homeReceipt(step) {
+  const { input, output, progress, more, ...receipt } = step;
+  return { ...receipt, label: step.name };
+}
 const id = value => typeof value === "string" && /^[a-zA-Z0-9._:-]{1,128}$/.test(value);
 const text = value => typeof value === "string" && value.length <= 256 && !!value.trim() && !/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/.test(value);
 
@@ -52,24 +59,40 @@ function characteristic(input, live) {
   return result;
 }
 
+// Apply the same projection before a response leaves the phone and before the host
+// delivers it. Accessory filters also restrict the surrounding catalog metadata.
+export function homeView(homes, request, live) {
+  const { homeId, roomId, accessoryId } = request;
+  const scoped = !!(roomId || accessoryId);
+  return homes.flatMap(home => {
+    requireField(!homeId || home.id === homeId);
+    if (scoped && !home.accessories.length) return [];
+    if (!scoped && !live) return [home];
+    const rooms = new Set();
+    for (const accessory of home.accessories) {
+      requireField((!roomId || accessory.roomId === roomId) && (!accessoryId || accessory.id === accessoryId));
+      if (accessory.roomId) rooms.add(accessory.roomId);
+    }
+    return [{ ...home, rooms: home.rooms.filter(room => rooms.has(room.id)), scenes: [] }];
+  });
+}
+
 // Allowlist the result at every level. A native diagnostic, stale value, or arbitrary
 // field from the phone must not become tool output. Bind IDs to the answering phone.
 export function homeReading(ask, input) {
-  const { homeId, roomId, accessoryId, offset = 0, limit = 50 } = ask.args;
+  const { offset = 0, limit = 50 } = ask.args;
   const { homes, nextOffset } = input;
   requireField(Array.isArray(homes) && (nextOffset == null || (Number.isSafeInteger(nextOffset) && nextOffset > offset)));
   let count = 0;
   return {
     deviceId: ask.deviceId,
     ...(nextOffset != null && { nextOffset }),
-    homes: homes.map(home => {
-      requireField(!homeId || home.id === homeId);
+    homes: homeView(homes.map(home => {
       return {
         ...named(home), rooms: home.rooms.map(named), scenes: home.scenes.map(named),
         accessories: home.accessories.map(accessory => {
           const { reachable } = accessory;
-          requireField(++count <= limit && typeof reachable === "boolean" && (accessory.roomId == null || id(accessory.roomId)) &&
-            (!roomId || accessory.roomId === roomId) && (!accessoryId || accessory.id === accessoryId));
+          requireField(++count <= limit && typeof reachable === "boolean" && (accessory.roomId == null || id(accessory.roomId)));
           const live = reachable && ask.tool === "phone_home_status";
           return {
             ...named(accessory), reachable, ...(accessory.roomId && { roomId: accessory.roomId }),
@@ -80,6 +103,6 @@ export function homeReading(ask, input) {
           };
         }),
       };
-    }),
+    }), ask.args, ask.tool === "phone_home_status"),
   };
 }

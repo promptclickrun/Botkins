@@ -83,6 +83,22 @@ const synthetic = {
   token: "native-only",
 };
 
+test("a filtered read drops unrelated metadata before the phone answers Link", async () => {
+  const target = synthetic.homes[0];
+  const limited = { ...target, rooms: [...target.rooms, { id: "room-b", name: "Not requested" }], accessories: [target.accessories[0]] };
+  const empty = { ...target, id: "other", name: "Not requested", accessories: [] };
+  for (const tool of ["phone_home_status", "phone_home_list"]) {
+    reset({ homes: [limited, empty] });
+    const response = await run(tool, { accessoryId: LAMP });
+    assert.equal(response.ok, true);
+    const { homes } = (response as { result: any }).result;
+    assert.equal(homes.length, 1);
+    assert.deepEqual(homes[0].rooms, [{ id: "room-a", name: "Den" }]);
+    assert.deepEqual(homes[0].scenes, []);
+    assert.equal(homes[0].accessories[0].id, LAMP);
+  }
+});
+
 test("v2 is offered only on a binary whose native module has the new methods", () => {
   assert.equal(HOME_V2, "device-homekit-v2");
   assert.equal(APPLE_ACCESS.homekit, "device-homekit-v1", "v1 stays the control capability");
@@ -100,9 +116,10 @@ test("v2 is offered only on a binary whose native module has the new methods", (
 
 test("list returns allowlisted structure; status returns live typed readings with sanitized errors", async () => {
   reset(synthetic);
-  const listed = await run("phone_home_list", { offset: 0, limit: 4 });
+  const listContext = context();
+  const listed = await run("phone_home_list", { offset: 0, limit: 4 }, listContext);
   assert.equal(listed.ok, true, JSON.stringify(listed));
-  assert.deepEqual(calls[0], { method: "snapshot", input: { id: "ask-1", offset: 0, limit: 4, live: false } });
+  assert.deepEqual(calls[0], { method: "snapshot", input: { id: listContext.askId, offset: 0, limit: 4, live: false } });
   const home = (listed as { result: any }).result.homes[0];
   assert.deepEqual(Object.keys((listed as { result: any }).result).sort(), ["homes", "nextOffset"]);
   assert.deepEqual(home.rooms, [{ id: "room-a", name: "Den" }]);
@@ -117,9 +134,10 @@ test("list returns allowlisted structure; status returns live typed readings wit
   assert.deepEqual(lamp[1], { id: "c-bright", type: "brightness", readable: true, writable: true, action: "brightness", unit: "percent", min: 0, max: 100, step: 1 });
 
   reset(synthetic);
-  const status = await run("phone_home_status", { homeId: H1 });
+  const statusContext = context();
+  const status = await run("phone_home_status", { homeId: H1 }, statusContext);
   assert.equal(status.ok, true);
-  assert.deepEqual(calls[0].input, { id: "ask-2", homeId: H1, offset: 0, limit: 50, live: true });
+  assert.deepEqual(calls[0].input, { id: statusContext.askId, homeId: H1, offset: 0, limit: 50, live: true });
   const live = (status as { result: any }).result.homes[0].accessories;
   assert.equal(live[0].services[0].characteristics[0].value, true);
   assert.deepEqual(live[2].services[0].characteristics[0], { id: "c-temp", type: "currentTemperature", readable: true, writable: false, value: 21.5, unit: "celsius" });
