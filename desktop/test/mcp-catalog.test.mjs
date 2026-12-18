@@ -1209,6 +1209,26 @@ test("a Himalaya account: password in the vault, never in its config; read only 
   await assert.rejects(catalog.addMail({ provider: "other", email: "jordan@fastmail.com", imap: "evil.example:993", smtp: "evil.example:465", serverId }, null, MEMBER), /only goes to the server/);
   await assert.rejects(catalog.addMail({ provider: "fastmail", email: "jordan@fastmail.com", username: "someone", serverId }, null, MEMBER), /only goes to the server/);
   assert.match(readFileSync(server.args[1], "utf8"), /imap\.fastmail\.com/, "a refused edit leaves the config as it was");
+  // A changed label is kept; a blank one falls back to the address.
+  const label = () => ws.integrations.server(serverId).label;
+  await catalog.addMail({ provider: "fastmail", email: "jordan@fastmail.com", label: "Work", serverId }, null, MEMBER);
+  assert.equal(label(), "Work");
+  await catalog.addMail({ provider: "fastmail", email: "jordan@fastmail.com", label: "", serverId }, null, MEMBER);
+  assert.equal(label(), "jordan@fastmail.com");
+  // The default label sent back unchanged by the edit form follows a changed address.
+  await catalog.addMail({ provider: "fastmail", email: "jordan@example.com", label: "jordan@fastmail.com", serverId }, SECRET, MEMBER);
+  assert.equal(label(), "jordan@example.com");
+});
+
+test("an edit replaces a sent label, and one that leaves it out keeps it", (t) => {
+  const { ws, catalog } = setup(t);
+  const id = catalog.add("cloudflare", { label: "Work", bots: "all" }, MEMBER).serverId;
+  assert.equal(catalog.add("cloudflare", { label: "Home" }, MEMBER).serverId, id);
+  assert.equal(ws.integrations.server(id).label, "Home");
+  // The Settings editor sends no label.
+  const { label, ...rest } = ws.integrations.server(id);
+  ws.integrations.saveServer({ ...rest, name: rest.name }, { by: MEMBER });
+  assert.equal(ws.integrations.server(id).label, "Home");
 });
 
 test("the owner's private account never replaces or edits the shared one", async (t) => {

@@ -370,17 +370,19 @@ export function mcpCatalog(getIntegrations, { install = installHimalaya } = {}) 
       const program = await install(integrations.ws.dir);
       const id = existing?.id ?? randomUUID();
       const path = configPath(integrations.ws.dir, own ? person : "shared", id);
+      const before = existing ? readAccount(path) : null;
       // A kept password goes only where it was typed for: the same program, config, servers and username.
       // Organize and Send change only Himalaya's own flags, so they keep it. Anything else asks for it again.
       if (existing && password == null) {
-        const before = readAccount(path);
         const where = (s) => [s.username, s.imap, s.smtp, s.starttls].join(" ");
         const now = { username: settings.username, imap: settings.imap.host + ":" + settings.imap.port, smtp: settings.smtp.host + ":" + settings.smtp.port, starttls: settings.starttls && !settings.plain };
         if (!before || where(before) !== where(now) || existing.command !== program || existing.args?.[1] !== path || !existing.env?.[PASSWORD_ENV])
           throw new Error("Enter the password for " + settings.email + " again. A saved password only goes to the server it was saved for.");
       }
       writeAccount(path, accountToml(settings, passwordCommand()));
-      const label = typeof mail.label === "string" && mail.label.trim() ? mail.label.trim() : settings.email;
+      // The label defaults to the address, and a default the edit form sends back unchanged follows a new address.
+      const given = typeof mail.label === "string" ? mail.label.trim() : "";
+      const label = given && !(before?.email && given === before.email) ? given : settings.email;
       const name = existing?.name ?? freeName(entry, integrations.servers, own ? person : null);
       const args = serverArgs(path, { organize: mail.organize === true, send: mail.send === true });
       const kept = existing && password == null;

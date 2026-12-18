@@ -522,6 +522,8 @@ export class Integrations {
    * Adds or edits a server. `person` (a member id) makes it that member's own account: only their
    * turns use it, and only they or the owner may change it. `app` names the catalog app it is an
    * account of. Both are kept from the stored server on an edit: a server never changes hands.
+   * `label` names the account ("Work"): a sent one replaces it (blank clears it), and an edit that
+   * leaves it out, like the Settings editor's, keeps it.
    * Names must be unique across everyone, so a member's account is named after them.
    */
   saveServer(data, options = {}) {
@@ -531,7 +533,7 @@ export class Integrations {
     // ("owner" as `person` is the owner's own account, used only in the owner's turns; no `person` is shared.)
     const person = existing ? existing.person : by !== "owner" ? by : typeof data?.person === "string" && data.person ? data.person : undefined;
     const app = existing ? existing.app : typeof data?.app === "string" && /^[a-z0-9][a-z0-9-]{0,47}$/.test(data.app) ? data.app : undefined;
-    const label = existing ? existing.label : typeof data?.label === "string" && data.label.trim() ? data.label.trim().slice(0, 60) : undefined;
+    const label = typeof data?.label === "string" ? data.label.trim().slice(0, 60) || undefined : existing?.label;
     const bots = data?.bots === undefined ? undefined : installBots(this.ws.state, data.bots);
     // A new account may come with its id already chosen (its Himalaya config is named after it).
     const id = existing?.id ?? (typeof options.id === "string" && /^[0-9a-f-]{36}$/.test(options.id) && !this.servers.some((s) => s.id === options.id) ? options.id : randomUUID());
