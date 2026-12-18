@@ -1238,7 +1238,7 @@ export function buildGoalLetterA2UIMessages({ goal, brief, bot, read = false }) 
   const bodyText = String(brief.content ?? brief.preview ?? "").trim();
   const nextStep = String(brief.nextStep ?? "").trim();
 
-  const headerChildren = ["badge-kind"];
+  const headerChildren = ["badge_kind"];
   const components = [
     {
       id: "root",
@@ -1249,30 +1249,30 @@ export function buildGoalLetterA2UIMessages({ goal, brief, bot, read = false }) 
       id: "col",
       component: "Column",
       children: [
-        "header-row",
+        "header_row",
         "eyebrow",
         "title",
         "body",
-        ...(nextStep ? ["div-step", "step-label", "step-text"] : []),
-        "div-actions",
+        ...(nextStep ? ["div_step", "step_label", "step_text"] : []),
+        "div_actions",
         "actions",
       ],
     },
     {
-      id: "header-row",
+      id: "header_row",
       component: "Row",
       justify: "spaceBetween",
       align: "center",
       children: headerChildren,
     },
     {
-      id: "badge-kind",
+      id: "badge_kind",
       component: "Badge",
       label: goal.category ? `Goal Letter · ${goal.category}` : "Goal Briefing Letter",
       tone: "accent",
     },
     {
-      id: "status-read",
+      id: "status_read",
       component: "StatusBadge",
       label: { "@path": "/readLabel" },
       tone: isRead ? "neutral" : "positive",
@@ -1297,30 +1297,30 @@ export function buildGoalLetterA2UIMessages({ goal, brief, bot, read = false }) 
       text: bodyText,
     },
   ];
-  headerChildren.push("status-read");
+  headerChildren.push("status_read");
 
   if (nextStep) {
     components.push(
-      { id: "div-step", component: "Divider", axis: "horizontal" },
-      { id: "step-label", component: "Text", variant: "caption", text: "One concrete next step" },
-      { id: "step-text", component: "Text", variant: "h5", text: nextStep },
+      { id: "div_step", component: "Divider", axis: "horizontal" },
+      { id: "step_label", component: "Text", variant: "caption", text: "One concrete next step" },
+      { id: "step_text", component: "Text", variant: "h5", text: nextStep },
     );
   }
 
   components.push(
-    { id: "div-actions", component: "Divider", axis: "horizontal" },
+    { id: "div_actions", component: "Divider", axis: "horizontal" },
     {
       id: "actions",
       component: "Row",
       justify: "start",
       align: "center",
-      children: ["btn-read", "btn-progress"],
+      children: ["btn_read", "btn_progress"],
     },
     {
-      id: "btn-read",
+      id: "btn_read",
       component: "Button",
       variant: isRead ? "borderless" : "primary",
-      child: "btn-read-label",
+      child: "btn_read_label",
       action: {
         event: {
           name: "goal_letter_mark_read",
@@ -1329,16 +1329,16 @@ export function buildGoalLetterA2UIMessages({ goal, brief, bot, read = false }) 
       },
     },
     {
-      id: "btn-read-label",
+      id: "btn_read_label",
       component: "Text",
       variant: "body",
       text: { "@path": "/readButtonLabel" },
     },
     {
-      id: "btn-progress",
+      id: "btn_progress",
       component: "Button",
       variant: "default",
-      child: "btn-progress-label",
+      child: "btn_progress_label",
       action: {
         event: {
           name: "goal_letter_discuss",
@@ -1347,7 +1347,7 @@ export function buildGoalLetterA2UIMessages({ goal, brief, bot, read = false }) 
       },
     },
     {
-      id: "btn-progress-label",
+      id: "btn_progress_label",
       component: "Text",
       variant: "body",
       text: "Work on next step",

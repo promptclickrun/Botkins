@@ -44,13 +44,13 @@ function localSurface(surfaceId: string, choices: Choice[], reply: (prompt: stri
   ];
   const actions = new Map<string, () => void>();
   function add(component: string, fields: Record<string, unknown>) {
-    const id = `item-${children.length}`;
+    const id = `item_${children.length}`;
     components.push({ id, component, ...fields });
     children.push(id);
     return id;
   }
   function button(label: string, action: object, variant: "borderless" | "primary" | "default") {
-    const child = `label-${children.length}`;
+    const child = `label_${children.length}`;
     components.push({ id: child, component: "Text", text: label });
     return add("Button", { child, variant, action });
   }

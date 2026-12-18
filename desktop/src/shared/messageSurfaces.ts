@@ -54,7 +54,7 @@ export function workflowSurface(card: WorkflowCard, options: WorkflowOptions) {
   const children = column.children;
   if (!Array.isArray(children)) throw new Error("Missing workflow card content.");
   const button = (id: string, text: string, variant = "default", action: object = { event: { name: id } }) => {
-    surface.components.push({ id, component: "Button", child: `${id}-label`, variant, action }, { id: `${id}-label`, component: "Text", text });
+    surface.components.push({ id, component: "Button", child: `${id}_label`, variant, action }, { id: `${id}_label`, component: "Text", text });
     children.push(id);
   };
   if (card.link?.url) button("link", card.link.label || "View comment", "borderless", { functionCall: { "@call": "openUrl", args: { url: card.link.url } } });

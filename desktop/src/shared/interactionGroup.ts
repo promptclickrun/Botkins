@@ -33,10 +33,22 @@ export type GroupBinding = {
   sync: (change: ReturnType<typeof draftChange>, next: Draft) => void;
 };
 
+/** A group card's component ID. Request IDs are arbitrary strings, so cards are keyed by position, never by request ID. */
+function groupCardId(index: number) {
+  return `request_${index}`;
+}
+
+/** The exact item a projected card stands for, or nothing. Only the canonical form of an in-range index matches. */
+function groupCardItem(group: Group, id: string) {
+  const match = /^request_(0|[1-9]\d{0,8})$/.exec(id);
+  const index = match ? Number(match[1]) : -1;
+  return index >= 0 && index < group.items.length && groupCardId(index) === id ? group.items[index] : undefined;
+}
+
 export function bindGroupCard(binding: GroupBinding, id: string, kind: GroupItem["kind"]) {
   const { group, draft, busy, edit, sync } = binding;
-  const item = group.items.find(child => child.id === id && child.kind === kind);
-  if (!item) return null;
+  const item = groupCardItem(group, id);
+  if (!item || item.kind !== kind) return null;
   const fields = groupSteps(item).map(step => {
     const field = groupField(item, step, draft);
     const select = (next: Draft) => sync(draftChange(group, item, step, next), next);
@@ -58,8 +70,8 @@ export function groupReceipt(requestId: string, text: string) {
     surfaceId: `receipt-${requestId}`, version: "1.0" as const, catalogId: "https://botkins.app/a2ui/catalog/v1.json", dataModel: {},
     components: [
       { id: "root", component: "Collapsible", label, child: "decisions" },
-      { id: "decisions", component: "Column", children: lines.map((_, i) => `line-${i}`) },
-      ...lines.map((line, i) => ({ id: `line-${i}`, component: "Text", text: line, variant: "body" })),
+      { id: "decisions", component: "Column", children: lines.map((_, i) => `line_${i}`) },
+      ...lines.map((line, i) => ({ id: `line_${i}`, component: "Text", text: line, variant: "body" })),
     ],
   };
 }
@@ -68,10 +80,10 @@ export function groupSurface(group: Group) {
   return {
     surfaceId: `requests-${group.groupId}`, version: "1.0" as const, catalogId: "https://botkins.app/a2ui/catalog/v1.json", dataModel: {},
     components: [
-      { id: "root", component: "Column", children: group.items.map(item => item.id) },
-      ...group.items.map(item => item.kind === "permission"
-        ? { id: item.id, component: "ApprovalCard", title: item.title, risk: item.risk, summary: item.summary }
-        : { id: item.id, component: "QuestionCard", questions: questionSteps(item) }),
+      { id: "root", component: "Column", children: group.items.map((_, i) => groupCardId(i)) },
+      ...group.items.map((item, i) => item.kind === "permission"
+        ? { id: groupCardId(i), component: "ApprovalCard", title: item.title, risk: item.risk, summary: item.summary }
+        : { id: groupCardId(i), component: "QuestionCard", questions: questionSteps(item) }),
     ],
   };
 }

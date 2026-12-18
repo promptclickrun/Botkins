@@ -114,11 +114,11 @@ export function checkRecipeCompatibility(
 ): RecipeCompatibility;
 export function validateMarketplaceRecipe(
   rawInput: unknown,
-  opts?: { currentCatalogVersion?: number },
+  opts?: { currentCatalogVersion?: number; stored?: boolean },
 ): { valid: boolean; errors: RecipeValidationError[]; recipe?: MarketplaceRecipeEnvelope; compatible?: boolean };
 export function expandRecipeToPreviewSurface(
   recipe: MarketplaceRecipeEnvelope,
-  opts?: { surfaceId?: string; hostCatalogVersion?: number; clientCatalogVersion?: number },
+  opts?: { surfaceId?: string; hostCatalogVersion?: number; clientCatalogVersion?: number; stored?: boolean },
 ): {
   surface: A2uiSurface | null;
   updateRequired: boolean;

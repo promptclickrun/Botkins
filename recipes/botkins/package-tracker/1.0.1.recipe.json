@@ -3,7 +3,7 @@
   "schemaVersion": 1,
   "protocolVersion": "1.0",
   "id": "botkins/package-tracker",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "title": "Package Tracker",
   "description": "Live shipment card with delivery progress stages, drop-off location picker, arrival alert toggle, and carrier map link.",
   "author": {
@@ -76,7 +76,7 @@
     {
       "id": "root",
       "component": "Column",
-      "children": ["hero", "stages", "divider", "dropoff", "alert-toggle", "actions"]
+      "children": ["hero", "stages", "divider", "dropoff", "alert_toggle", "actions"]
     },
     {
       "id": "hero",
@@ -112,7 +112,7 @@
       "options": { "@path": "/dropoffOptions" }
     },
     {
-      "id": "alert-toggle",
+      "id": "alert_toggle",
       "component": "CheckBox",
       "label": "Ping me when it is 1 stop away",
       "value": { "@path": "/notifyOneStop" }
@@ -122,10 +122,10 @@
       "component": "Row",
       "justify": "start",
       "align": "center",
-      "children": ["save-dropoff-btn", "refresh-btn", "map-btn"]
+      "children": ["save_dropoff_btn", "refresh_btn", "map_btn"]
     },
     {
-      "id": "save-dropoff-btn",
+      "id": "save_dropoff_btn",
       "component": "Button",
       "variant": "primary",
       "labelTemplate": "Leave at {{deliverySpotLabel}}",
@@ -141,10 +141,10 @@
       }
     },
     {
-      "id": "refresh-btn",
+      "id": "refresh_btn",
       "component": "Button",
       "variant": "default",
-      "child": "refresh-label",
+      "child": "refresh_label",
       "action": {
         "event": {
           "name": "refresh_delivery",
@@ -155,16 +155,16 @@
       }
     },
     {
-      "id": "refresh-label",
+      "id": "refresh_label",
       "component": "Text",
       "variant": "body",
       "text": "Refresh stop"
     },
     {
-      "id": "map-btn",
+      "id": "map_btn",
       "component": "Button",
       "variant": "borderless",
-      "child": "map-label",
+      "child": "map_label",
       "action": {
         "functionCall": {
           "@call": "openUrl",
@@ -175,7 +175,7 @@
       }
     },
     {
-      "id": "map-label",
+      "id": "map_label",
       "component": "Text",
       "variant": "body",
       "text": "Open live map"

@@ -26,7 +26,7 @@ import type { A2uiActionPayload, A2uiSurface as A2uiSurfaceData } from "../src/l
 import { contrast, themeById, type ThemeDef } from "../src/ui/themes";
 import { mount, phoneModule } from "./render-phone";
 
-const recipePath = new URL("../../recipes/botkins/question-card/1.0.0.recipe.json", import.meta.url).pathname;
+const recipePath = new URL("../../recipes/botkins/question-card/1.0.1.recipe.json", import.meta.url).pathname;
 
 function loadMobileSurface(opts: {
   width?: number;

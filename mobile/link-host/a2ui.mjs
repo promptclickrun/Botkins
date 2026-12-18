@@ -234,6 +234,29 @@ export function getA2uiRendererCapabilities(extraCatalogIds = [], inlineCatalogs
 const BUILTIN_ACTION_NAMES = new Set(["dispatch", "dismiss"]);
 const UAX31_IDENT_RE = /^[\p{XID_Start}_][\p{XID_Continue}]*$/u;
 const FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
+// v1.0 common_types.json#/$defs/ComponentId. IDs are exact keys, not display text.
+// Never trim or normalize: two distinct keys could otherwise select the same action.
+function componentIdError(id, where, legacyIds) {
+  if (typeof id !== "string" || !id.trim() || id.length > A2UI_LIMITS.maxComponentIdLength) {
+    return `${where} must be a non-empty string (max ${A2UI_LIMITS.maxComponentIdLength} chars).`;
+  }
+  if (!UAX31_IDENT_RE.test(id) && !legacyIds?.has(id)) {
+    return `${where} must be a UAX #31 component ID (XID_Start or _, then XID_Continue). Use names like item_1, without spaces or hyphens.`;
+  }
+}
+
+// Future catalog layouts still share the v1.0 ID contract, even before we can render them.
+export function validateComponentIds(comp, index, options = {}) {
+  const where = `components[${index}]`;
+  const idError = componentIdError(comp.id, `${where}.id`, options.legacyComponentIds);
+  if (idError) throw new Error(idError);
+  for (const { field, id } of childRefsOfComponent(comp, options.registry, options.surfaceCatalogId)) {
+    const error = componentIdError(id, `${where}.${field}`, options.legacyComponentIds);
+    if (error) throw new Error(error);
+  }
+}
+
 const RETURN_TYPES = new Set(["string", "number", "boolean", "array", "object", "validationResult", "any", "void"]);
 const ALLOWED_CALLERS = new Set(["rendererOnly", "agentOnly", "rendererOrAgent"]);
 const TONE_VALUES = new Set(["neutral", "positive", "warning", "negative", "accent"]);
@@ -1777,9 +1800,7 @@ export function validateA2uiComponent(raw, index, options = {}) {
   const where = `components[${index}]`;
   if (!isPlainObject(raw)) throw new Error(`${where} must be an object.`);
   const comp = sanitizeJsonValue(raw);
-  if (typeof comp.id !== "string" || !comp.id.trim() || comp.id.length > A2UI_LIMITS.maxComponentIdLength) {
-    throw new Error(`${where}.id must be a non-empty string (max ${A2UI_LIMITS.maxComponentIdLength} chars).`);
-  }
+  validateComponentIds(comp, index, { registry, surfaceCatalogId, legacyComponentIds: options.legacyComponentIds });
   if (typeof comp.component !== "string" || !comp.component.trim()) {
     const hint = typeof comp.type === "string" && comp.type.trim()
       ? ` Rename "type" to "component": {"id": "${comp.id}", "component": "${comp.type}", ...}.`
@@ -1930,7 +1951,18 @@ function throwProblems(problems) {
 /** Validates each component, adding every failure to `problems`; returns the components that passed. */
 function validateComponentList(list, options, problems) {
   const out = [];
+  // Report malformed definitions before references to them, even for parent-first lists.
+  const invalid = new Set();
   list.forEach((c, i) => {
+    if (!isPlainObject(c)) return;
+    const error = componentIdError(c.id, `components[${i}].id`, options.legacyComponentIds);
+    if (error) {
+      invalid.add(i);
+      problems.push(error);
+    }
+  });
+  list.forEach((c, i) => {
+    if (invalid.has(i)) return;
     try {
       out.push(validateA2uiComponent(c, i, options));
     } catch (err) {
@@ -2135,14 +2167,19 @@ export function validateA2uiMessages(messages, options = {}) {
   }
   const registry = options.registry || buildCatalogRegistry(options.inlineCatalogs || options.extraCatalogs || []);
   const surfaceCatalogById = new Map(options.surfaceCatalogById || []);
+  const previous = new Map(options.previousComponentIds);
   const out = [];
   const problems = [];
   messages.forEach((m, i) => {
     if (isPlainObject(m?.createSurface) && typeof m.createSurface.surfaceId === "string" && m.createSurface.surfaceId.trim()) {
       surfaceCatalogById.set(m.createSurface.surfaceId.trim(), m.createSurface.catalogId || A2UI_BASIC_CATALOG_ID);
+      previous.delete(m.createSurface.surfaceId.trim());
     }
     try {
-      out.push(validateA2uiMessage(m, { ...options, registry, surfaceCatalogById }));
+      // Only updates to a still-live pre-migration surface may reuse its original keys.
+      const id = m?.updateComponents?.surfaceId;
+      const legacyComponentIds = (typeof id === "string" && previous.get(id.trim())) || options.legacyComponentIds;
+      out.push(validateA2uiMessage(m, { ...options, registry, surfaceCatalogById, legacyComponentIds }));
     } catch (err) {
       const where = messages.length > 1 ? `messages[${i}] ` : "";
       const list = err instanceof A2uiValidationError ? err.problems : [String(err?.message ?? err)];
@@ -3261,6 +3298,22 @@ export function pendingA2uiDecisions(surface, data = surface.dataModel) {
 
 function childRefsOfComponent(c, registry, surfaceCatalogId) {
   const refs = [];
+  // Only declared slots are references in custom catalogs. A field named content
+  // can just as easily be prose, and a field named children can be a single ID.
+  const cat = registry?.get(c["@catalogId"] || surfaceCatalogId);
+  const def = cat && !cat.builtin ? cat.components?.[c.component] : null;
+  if (def?.childSlots) {
+    for (const [field, kind] of Object.entries(def.childSlots)) {
+      const value = c[field];
+      if (kind === "single" && typeof value === "string") refs.push({ field, id: value });
+      else if (kind === "list" && Array.isArray(value)) {
+        for (const id of value) refs.push({ field, id });
+      } else if (kind === "list" && typeof value?.componentId === "string") {
+        refs.push({ field: `${field}.componentId`, id: value.componentId });
+      }
+    }
+    return refs;
+  }
   if (typeof c.child === "string") refs.push({ field: "child", id: c.child });
   if (Array.isArray(c.children)) {
     for (const cid of c.children) refs.push({ field: "children", id: cid });
@@ -3269,7 +3322,7 @@ function childRefsOfComponent(c, registry, surfaceCatalogId) {
   }
   if (Array.isArray(c.tabs)) {
     for (const tab of c.tabs) {
-      if (typeof tab.child === "string") refs.push({ field: "tabs.child", id: tab.child });
+      if (typeof tab?.child === "string") refs.push({ field: "tabs.child", id: tab.child });
     }
   }
   if (c.component === "CardDeck" && Array.isArray(c.steps)) {
@@ -3282,21 +3335,6 @@ function childRefsOfComponent(c, registry, surfaceCatalogId) {
   if (typeof c.trigger === "string") refs.push({ field: "trigger", id: c.trigger });
   if (typeof c.content === "string") refs.push({ field: "content", id: c.content });
 
-  // Custom catalog ComponentId / ChildList slots
-  const cat = registry?.get(c["@catalogId"] || surfaceCatalogId);
-  const compDef = cat && !cat.builtin ? cat.components?.[c.component] : null;
-  if (compDef?.childSlots) {
-    for (const [propName, kind] of Object.entries(compDef.childSlots)) {
-      if (["child", "children", "trigger", "content"].includes(propName)) continue;
-      const val = c[propName];
-      if (kind === "single" && typeof val === "string") refs.push({ field: propName, id: val });
-      else if (kind === "list" && Array.isArray(val)) {
-        for (const cid of val) if (typeof cid === "string") refs.push({ field: propName, id: cid });
-      } else if (kind === "list" && isPlainObject(val) && typeof val.componentId === "string") {
-        refs.push({ field: `${propName}.componentId`, id: val.componentId });
-      }
-    }
-  }
   return refs;
 }
 
@@ -3305,13 +3343,15 @@ function childRefsOfComponent(c, registry, surfaceCatalogId) {
  * no cycles, and catalog composition constraints (`allowedParents` / `allowedChildren`).
  * Returns `{ valid, errors }`.
  */
-export function validateSurfaceTree(surface, registry = null) {
+export function validateSurfaceTree(surface, registry = null, legacyComponentIds) {
   const errors = [];
   const components = Array.isArray(surface?.components) ? surface.components : [];
   const surfaceCatalogId = surface?.catalogId || A2UI_BASIC_CATALOG_ID;
   const reg = registry || buildCatalogRegistry(surface?.inlineCatalogs || []);
   const byId = new Map();
-  for (const c of components) {
+  for (const [index, c] of components.entries()) {
+    const error = componentIdError(c.id, `components[${index}].id`, legacyComponentIds);
+    if (error) errors.push(error);
     if (byId.has(c.id)) errors.push(`Duplicate component id "${c.id}".`);
     byId.set(c.id, c);
   }
@@ -3385,13 +3425,18 @@ export function applyA2uiMessages(existingSurfaces, rawMessages, meta = {}, opti
   const allCatalogs = [...(options.extraCatalogs || []), ...inlineCatalogs];
   const map = new Map();
   const surfaceCatalogById = new Map();
+  const previousComponentIds = new Map();
   for (const s of existingSurfaces ?? []) {
     map.set(s.surfaceId, structuredClone(s));
+    if (!s.deleted) {
+      const legacy = (s.components ?? []).filter(c => !UAX31_IDENT_RE.test(c.id)).map(c => c.id);
+      if (legacy.length) previousComponentIds.set(s.surfaceId, new Set(legacy));
+    }
     surfaceCatalogById.set(s.surfaceId, s.catalogId || A2UI_BASIC_CATALOG_ID);
     if (Array.isArray(s.inlineCatalogs)) allCatalogs.push(...s.inlineCatalogs);
   }
   const registry = buildCatalogRegistry(allCatalogs);
-  const messages = validateA2uiMessages(rawMessages, { ...options, registry, surfaceCatalogById });
+  const messages = validateA2uiMessages(rawMessages, { ...options, registry, surfaceCatalogById, previousComponentIds });
   const touchedIds = new Set();
   const createdIds = new Set();
   const deletedIds = new Set();
@@ -3500,7 +3545,8 @@ export function applyA2uiMessages(existingSurfaces, rawMessages, meta = {}, opti
       treeProblems.push(`Surface "${id}" has no components. Include components with a "root" component.`);
       continue;
     }
-    const treeCheck = validateSurfaceTree(surface, registry);
+    const legacyIds = createdIds.has(id) ? options.legacyComponentIds : previousComponentIds.get(id);
+    const treeCheck = validateSurfaceTree(surface, registry, legacyIds);
     if (!treeCheck.valid) treeProblems.push(...treeCheck.errors.map((e) => `Surface "${id}" tree error: ${e}`));
     if (byteSize(surface) > A2UI_LIMITS.maxPayloadBytes) {
       treeProblems.push(`Surface "${id}" exceeds maximum stored size of ${A2UI_LIMITS.maxPayloadBytes} bytes.`);

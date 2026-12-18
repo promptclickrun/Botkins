@@ -10,7 +10,8 @@ const digest = (text) => createHash("sha256").update(text, "utf8").digest("hex")
 // Only fixed buttons reachable in the sample view. A hidden control, a template row,
 // a modal opener and a local state transition must never double as a workflow request.
 export function recipeButtons(recipe, data, stateId) {
-  const components = resolveRecipeStudio(recipe, data, stateId);
+  // Workflow grants may point to a button in a pre-migration installed recipe.
+  const components = resolveRecipeStudio(recipe, data, stateId, { stored: true });
   const byId = new Map(components.map(c => [c.id, c]));
   const openers = new Set(components.filter(c => c.component === "Modal").map(c => c.trigger));
   const visible = new Set(["root"]);

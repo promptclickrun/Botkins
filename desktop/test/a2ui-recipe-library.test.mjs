@@ -7,7 +7,7 @@
 //           recipe_library tool (list/get/save/ifMatch/routine boundaries), Desktop SSR render checks
 import test from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -123,7 +123,7 @@ function makeMinimalValidRecipe(overrides = {}) {
       ui: { open: false },
     },
     components: [
-      { id: "root", component: "Column", children: ["eyebrow", "title", "fold", "open-btn"] },
+      { id: "root", component: "Column", children: ["eyebrow", "title", "fold", "open_btn"] },
       { id: "eyebrow", component: "Text", variant: "eyebrow", text: { "@path": "/eyebrow" } },
       { id: "title", component: "Text", variant: "h2", text: { "@path": "/title" } },
       {
@@ -137,9 +137,9 @@ function makeMinimalValidRecipe(overrides = {}) {
       },
       { id: "detail", component: "Text", variant: "meta", text: { "@path": "/detail" } },
       {
-        id: "open-btn",
+        id: "open_btn",
         component: "Button",
-        child: "open-btn-label",
+        child: "open_btn_label",
         action: {
           functionCall: {
             "@call": "openUrl",
@@ -147,7 +147,7 @@ function makeMinimalValidRecipe(overrides = {}) {
           },
         },
       },
-      { id: "open-btn-label", component: "Text", variant: "body", text: "Open note" },
+      { id: "open_btn_label", component: "Text", variant: "body", text: "Open note" },
     ],
     ...overrides,
   };
@@ -269,9 +269,9 @@ test("Part A: capabilities advertise catalogVersion >= 2 and editorial atoms val
             expandedLabel: "Hide quiet blocks",
             defaultOpen: false,
             openPath: "/quietOpen",
-            child: "col-body",
+            child: "col_body",
           },
-          { id: "col-body", component: "Text", variant: "body", text: "Deep work 1:00 PM - 3:00 PM" },
+          { id: "col_body", component: "Text", variant: "body", text: "Deep work 1:00 PM - 3:00 PM" },
         ],
         dataModel: { quietOpen: false },
       },
@@ -392,7 +392,7 @@ test("Part B: strict duplicate-key parser, envelope validation, dataSchema bound
   const orphanRecipe = makeMinimalValidRecipe({
     components: [
       ...recipe.components,
-      { id: "orphan-text", component: "Text", text: "Unreachable" },
+      { id: "orphan_text", component: "Text", text: "Unreachable" },
     ],
   });
   const orphanCheck = validateRecipe(orphanRecipe);
@@ -423,7 +423,7 @@ test("Part B: size/depth limits and security gates reject HTML/JS/CSS, inline ca
 
   const cssComp = validateRecipe(makeMinimalValidRecipe({
     components: base.components.map((c) =>
-      c.id === "open-btn-label" ? { ...c, text: "<style>body{display:none}</style>" } : c,
+      c.id === "open_btn_label" ? { ...c, text: "<style>body{display:none}</style>" } : c,
     ),
   }));
   assert.equal(cssComp.valid, false);
@@ -439,7 +439,7 @@ test("Part B: size/depth limits and security gates reject HTML/JS/CSS, inline ca
   // 3) RPC function calls rejected.
   const rpcComp = validateRecipe(makeMinimalValidRecipe({
     components: base.components.map((c) =>
-      c.id === "open-btn"
+      c.id === "open_btn"
         ? { ...c, action: { functionCall: { "@call": "copyToClipboard", args: { text: "hi" } } } }
         : c,
     ),
@@ -450,7 +450,7 @@ test("Part B: size/depth limits and security gates reject HTML/JS/CSS, inline ca
   for (const badEvent of ["dispatch", "workflow_run", "trigger_workflow", "resume_workflow"]) {
     const wfComp = validateRecipe(makeMinimalValidRecipe({
       components: base.components.map((c) =>
-        c.id === "open-btn" ? { ...c, action: { event: { name: badEvent } } } : c,
+        c.id === "open_btn" ? { ...c, action: { event: { name: badEvent } } } : c,
       ),
     }));
     assert.equal(wfComp.valid, false, `Expected event "${badEvent}" to be rejected`);
@@ -459,7 +459,7 @@ test("Part B: size/depth limits and security gates reject HTML/JS/CSS, inline ca
   // 5) Permission flags rejected.
   const permComp = validateRecipe(makeMinimalValidRecipe({
     components: base.components.map((c) =>
-      c.id === "open-btn" ? { ...c, allowMembers: true } : c,
+      c.id === "open_btn" ? { ...c, allowMembers: true } : c,
     ),
   }));
   assert.equal(permComp.valid, false);
@@ -467,14 +467,14 @@ test("Part B: size/depth limits and security gates reject HTML/JS/CSS, inline ca
   // 6) Data-supplied action descriptors rejected (both in component and in action.event.context).
   const dataActionComp = validateRecipe(makeMinimalValidRecipe({
     components: base.components.map((c) =>
-      c.id === "open-btn" ? { ...c, action: { "@path": "/dynamicAction" } } : c,
+      c.id === "open_btn" ? { ...c, action: { "@path": "/dynamicAction" } } : c,
     ),
   }));
   assert.equal(dataActionComp.valid, false);
 
   const nestedCtxAction = validateRecipe(makeMinimalValidRecipe({
     components: base.components.map((c) =>
-      c.id === "open-btn"
+      c.id === "open_btn"
         ? { ...c, action: { event: { name: "select", context: { action: { event: { name: "dispatch" } } } } } }
         : c,
     ),
@@ -533,7 +533,7 @@ test("Part B: size/depth limits and security gates reject HTML/JS/CSS, inline ca
   // 10) Component count limit (> 150) rejected.
   const manyComps = [{ id: "root", component: "Column", children: [] }];
   for (let i = 0; i < 151; i++) {
-    const cid = `t-${i}`;
+    const cid = `t_${i}`;
     manyComps[0].children.push(cid);
     manyComps.push({ id: cid, component: "Text", text: `Line ${i}` });
   }
@@ -611,6 +611,67 @@ test("Part C: all 6 built-in curated editorial recipes validate, expand, apply, 
 });
 
 // ── Part C: Local Host Recipe Registry (a2ui-recipes.mjs) ───────────────────
+
+test("old built-in cards keep their exact pins and actions on data refresh, but unrelated digests cannot update", t => {
+  const { ws, cleanup } = makeFakeWorkspace();
+  t.after(cleanup);
+  const chat = ws.state.chats[0], bot = ws.state.bots[0];
+  const run = { chatId: chat.id, id: "r", status: "Working" };
+  ws.state.runs.push(run);
+  for (const { envelope } of loadBuiltinRecipes().values()) {
+    const old = structuredClone(envelope);
+    old.version = "1.0.0";
+    // These six layouts changed only their component keys and references.
+    const key = id => id.replaceAll("_", "-");
+    for (const c of old.components) {
+      c.id = key(c.id);
+      if (c.child) c.child = key(c.child);
+      if (Array.isArray(c.children)) c.children = c.children.map(key);
+      else if (c.children) c.children.componentId = key(c.children.componentId);
+      for (const tab of c.tabs ?? []) tab.child = key(tab.child);
+    }
+    const surfaceId = `old:${old.id}`;
+    const pin = { recipeId: old.id, version: old.version, sha256: computeRecipeDigest(old) };
+    const msg = { role: "assistant", botId: bot.id, text: "Old", a2uiSurfaces: [{ surfaceId, ownerBotId: bot.id,
+      catalogId: A2UI_BOTKINS_CATALOG_ID, recipe: pin, components: old.components, dataModel: {} }] };
+    chat.messages.push(msg);
+    const args = { recipe: old.id, surfaceId, dataModel: old.sampleData };
+    const result = applyBotA2uiRecipe(ws, bot, chat, run, args);
+    assert.deepEqual(result.recipe, pin);
+    assert.deepEqual(msg.a2uiSurfaces[0].components, old.components);
+    assert.deepEqual(msg.a2uiSurfaces[0].dataModel, old.sampleData);
+    msg.a2uiSurfaces[0].recipe.sha256 = "0".repeat(64);
+    assert.throws(() => applyBotA2uiRecipe(ws, bot, chat, run, args), /pinned/);
+  }
+});
+
+test("immutable pre-migration drafts remain readable and renderable without accepting new invalid drafts", t => {
+  const { ws, cleanup } = makeFakeWorkspace();
+  t.after(cleanup);
+  const old = makeMinimalValidRecipe({ components: [
+    { id: "root", component: "Column", children: ["old-text", "old_text"] },
+    { id: "old-text", component: "Text", text: "Original" }, { id: "old_text", component: "Text", text: "Distinct" },
+  ], studio: { states: [{ id: "state-1", label: "Done", patch: { "old-text": { text: "Done" } } }] } });
+  assert.throws(() => saveLocalRecipe(ws, { envelope: old }), /UAX/);
+  const digest = computeRecipeDigest(old), dir = join(ws.dir, "a2ui-recipes");
+  mkdirSync(join(dir, "blobs"), { recursive: true });
+  const blob = join(dir, "blobs", `${digest}.recipe.json`);
+  writeFileSync(blob, canonicalRecipeJson(old));
+  writeFileSync(join(dir, "index.json"), JSON.stringify({ recipes: { [old.id]: {
+    activeVersion: old.version, source: "local", versions: { [old.version]: { digest } },
+  } } }));
+  const chat = ws.state.chats[0], bot = ws.state.bots[0];
+  const run = { chatId: chat.id, id: "r", status: "Working" };
+  ws.state.runs.push(run);
+  const args = { recipe: old.id, dataModel: old.sampleData, surfaceId: "local-note" };
+  const result = applyBotA2uiRecipe(ws, bot, chat, run, args);
+  assert.equal(result.recipe.sha256, digest);
+  assert.deepEqual(run.a2uiSurfaces[0].components, old.components);
+  assert.equal(applyBotA2uiRecipe(ws, bot, chat, run, args).mode, "updateDataModel");
+  assert.equal(readFileSync(blob, "utf8"), canonicalRecipeJson(old));
+  writeFileSync(blob, canonicalRecipeJson({ ...old, title: "Changed" }));
+  assert.throws(() => getRecipe(ws, old.id), /integrity mismatch/);
+});
 
 test("Part C: a2ui-recipes.mjs manages content-addressed local drafts, atomic index, ifMatch locking, and routine boundaries", () => {
   const { ws, cleanup } = makeFakeWorkspace();
@@ -745,7 +806,7 @@ test("Part C: render_ui recipe mode expands with provenance, enforces pinned upd
     assert.equal(createRes.mode, "createSurface");
     assert.equal(createRes.surfaceId, "daily-brief-today");
     assert.equal(createRes.recipe.recipeId, "botkins/daily-brief");
-    assert.equal(createRes.recipe.version, "1.0.0");
+    assert.equal(createRes.recipe.version, "1.0.1");
     assert.equal(createRes.recipe.sha256, getRes.recipe.sha256);
 
     // Commit turn 1 message & attach surface (PR #514 flow).

@@ -15,6 +15,7 @@ import {
   fetchSignedRecipeCatalog,
   fetchVerifiedRecipeAsset,
   checkRecipeCompatibility,
+  validateMarketplaceRecipe,
 } from "../desktop/link/recipe-market.mjs";
 import {
   RecipeMarketHost,
@@ -142,6 +143,25 @@ function studio(t, options = {}) {
   const host = new RecipeMarketHost({ dir, workspace, fetchImpl: () => assert.fail("Unexpected network request"), ...options });
   return { host, workspace };
 }
+
+test("a pre-UAX installed Marketplace recipe still previews offline without authorizing an install or changing bytes", async t => {
+  const old = makeSampleRecipe();
+  old.components[0].children[0] = old.components[1].id = "old-title";
+  const server = makeFixtureServer([makeSampleRecipe({ id: "acme/other" })]);
+  const { host, workspace } = studio(t, { fetchImpl: server.fetchImpl, publicKey: PUBLIC_KEY_SPKI_B64 });
+  const dir = path.join(workspace.dir, "a2ui-recipes", "acme");
+  fs.mkdirSync(dir, { recursive: true });
+  const bytes = JSON.stringify(old, null, 2);
+  fs.writeFileSync(path.join(dir, "daily-check.recipe.json"), bytes);
+  assert.equal(validateMarketplaceRecipe(bytes).valid, false);
+  assert.equal(validateMarketplaceRecipe({ ...old, minCatalogVersion: 999 }).valid, false);
+  assert.throws(() => host.draftPreview(bytes), /UAX/);
+  const preview = await host.preview(old.id);
+  assert.equal(preview.reviewToken, null);
+  assert.equal(preview.sha256, sha256(bytes));
+  assert.deepEqual(preview.surface.components, old.components);
+  assert.deepEqual(getRecipe(workspace, old.id).envelope, old);
+});
 
 test("Card Studio reviews the exact private copy, pins its SHA, and saves owner preferences outside the export", async (t) => {
   const { host, workspace } = studio(t);

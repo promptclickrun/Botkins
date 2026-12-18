@@ -1354,7 +1354,7 @@ const STUDIO_DISPLAY = new Set([
 ]);
 const STUDIO_EVENT = /^[a-z][a-z0-9_.:-]{0,127}$/;
 
-function validateStudio(studio, components, errors) {
+function validateStudio(studio, components, errors, legacyComponentIds) {
   const fail = (path, message) => errors.push({ path, message });
   function record(value, path, allowed) {
     if (!isPlainObject(value)) {
@@ -1422,7 +1422,7 @@ function validateStudio(studio, components, errors) {
         }
       }
       try {
-        validateA2uiComponent({ ...target, ...patch }, index, { surfaceCatalogId: A2UI_BOTKINS_CATALOG_ID });
+        validateA2uiComponent({ ...target, ...patch }, index, { surfaceCatalogId: A2UI_BOTKINS_CATALOG_ID, legacyComponentIds });
       } catch (err) {
         fail(pp, err.message);
       }
@@ -1505,8 +1505,8 @@ function resolveValidatedStudio(recipe, data, stateId) {
 }
 
 /** Resolve one view from the original envelope. Omit stateId for the base view. */
-export function resolveRecipeStudio(recipe, data, stateId) {
-  const checked = validateRecipe(recipe);
+export function resolveRecipeStudio(recipe, data, stateId, options = {}) {
+  const checked = validateRecipe(recipe, options);
   if (!checked.valid) throw new Error(`Invalid recipe: ${formatRecipeErrors(checked.errors)}`);
   const live = validateRecipeLiveData(checked.recipe, data);
   if (!live.valid) throw new Error(`Invalid data: ${formatRecipeErrors(live.errors)}`);
@@ -1647,6 +1647,10 @@ export function validateRecipe(input, opts = {}) {
   }
 
   // Components validation: A2UI v1.0 schema, Basic+Botkins only, unique IDs, reachable root, no cycles/orphans, safety gates.
+  // Installed bytes pin Studio patches, receipts and workflow grants to the original keys.
+  // Only the storage reader opts in. Never take this option from the recipe envelope.
+  const legacyComponentIds = opts.stored === true && Array.isArray(raw.components)
+    ? new Set(raw.components.map(c => c?.id)) : undefined;
   const validatedComponents = [];
   if (!Array.isArray(raw.components) || raw.components.length === 0) {
     errors.push({ path: "/components", message: "components must be a non-empty array." });
@@ -1675,6 +1679,7 @@ export function validateRecipe(input, opts = {}) {
       try {
         const clean = validateA2uiComponent(comp, idx, {
           allowUnknownComponents: false,
+          legacyComponentIds,
           surfaceCatalogId: A2UI_BOTKINS_CATALOG_ID,
         });
         validatedComponents.push(clean);
@@ -1687,7 +1692,7 @@ export function validateRecipe(input, opts = {}) {
       const treeCheck = validateSurfaceTree({
         catalogId: A2UI_BOTKINS_CATALOG_ID,
         components: validatedComponents,
-      });
+      }, null, legacyComponentIds);
       if (!treeCheck.valid) {
         for (const msg of treeCheck.errors) {
           errors.push({ path: "/components", message: msg });
@@ -1727,7 +1732,7 @@ export function validateRecipe(input, opts = {}) {
     }
   }
 
-  if (!errors.length && raw.studio !== undefined) validateStudio(raw.studio, validatedComponents, errors);
+  if (!errors.length && raw.studio !== undefined) validateStudio(raw.studio, validatedComponents, errors, legacyComponentIds);
   if (errors.length > 0) {
     return { valid: false, errors, recipe: null };
   }
@@ -1784,7 +1789,7 @@ export function expandRecipeToA2uiMessages(recipeInput, dataModel, opts = {}) {
     ? opts.catalogVersion
     : A2UI_BOTKINS_CATALOG_VERSION;
 
-  const validated = validateRecipe(recipeInput);
+  const validated = validateRecipe(recipeInput, { stored: opts.stored });
   if (!validated.valid || !validated.recipe) {
     throw new Error(`Invalid recipe: ${formatRecipeErrors(validated.errors)}`);
   }
@@ -1834,7 +1839,8 @@ export function expandRecipeToA2uiMessages(recipeInput, dataModel, opts = {}) {
   }
 
   // Final strict A2UI v1.0 wire validation.
-  const cleanMessages = validateA2uiMessages(messages);
+  const legacyComponentIds = opts.stored === true ? new Set(recipe.components.map(c => c.id)) : undefined;
+  const cleanMessages = validateA2uiMessages(messages, { legacyComponentIds });
 
   return {
     surfaceId,
