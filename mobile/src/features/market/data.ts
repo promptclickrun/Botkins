@@ -4,7 +4,8 @@
 import { useEffect } from "react";
 import { create } from "zustand";
 import type { FeaturedSkill, MarketAgent, MarketRecipeListResult, McpCatalog } from "@/link/types";
-import { useCan, useCapability, useOnline, usePart } from "@/state/hooks";
+import { useCan, useCapability, useHostCapability, useOnline, usePart } from "@/state/hooks";
+import { APP_ACCOUNTS, catalogForHost } from "../../../../desktop/src/shared/appAccounts";
 import { api } from "@/state/link";
 import { type AppState, useApp } from "@/state/store";
 import { installHost } from "@/state/unified";
@@ -20,6 +21,13 @@ type CatalogSlot = { host?: string; catalog?: McpCatalog; error?: string };
 const useCatalogStore = create<CatalogSlot>(() => ({}));
 const EMPTY_CATALOG: CatalogSlot = {};
 
+function catalogViewer(state: AppState) {
+  const host = installHost(state);
+  const meta = state.parts.meta;
+  if (!host || !meta || (meta.serverId && meta.serverId !== host)) return;
+  return JSON.stringify([host, meta.you?.kind === "member" ? meta.you.memberId : "owner", meta.capabilities.includes(APP_ACCOUNTS)]);
+}
+
 let running: Promise<void> | undefined;
 let again = false;
 
@@ -29,16 +37,17 @@ export function loadMcpCatalog(): Promise<void> {
     again = true;
     return running;
   }
-  const host = installHost(useApp.getState());
+  const host = catalogViewer(useApp.getState());
+  if (!host) return Promise.resolve();
   running = api["mcpCatalog.list"]()
     .then(
       (catalog) => {
-        if (installHost(useApp.getState()) === host) useCatalogStore.setState({ host, catalog, error: undefined });
+        if (catalogViewer(useApp.getState()) === host) useCatalogStore.setState({ host, catalog, error: undefined });
       },
       (error: unknown) => {
-        if (installHost(useApp.getState()) !== host) return;
+        if (catalogViewer(useApp.getState()) !== host) return;
         const message = error instanceof Error ? error.message : "The apps didn't load.";
-        useCatalogStore.setState((was) => (was.host === host ? { ...was, error: message } : { host, error: message }));
+        useCatalogStore.setState((was) => (was.host === host ? { ...was, error: message } : { host, catalog: undefined, error: message }));
       },
     )
     .finally(() => {
@@ -53,10 +62,11 @@ export function loadMcpCatalog(): Promise<void> {
 
 /** The apps catalog on this computer, asked again when its tools change. */
 export function useMcpCatalog() {
-  const supported = useCapability(CATALOG_CAPABILITY);
+  const supported = useHostCapability(CATALOG_CAPABILITY);
+  const accounts = useHostCapability(APP_ACCOUNTS);
   const allowed = useCan("mcp", "view");
   const online = useOnline();
-  const host = useApp(installHost);
+  const host = useApp(catalogViewer);
   const tools = usePart("mcp");
   const ready = supported && allowed && online && !!host;
   useEffect(() => {
@@ -64,8 +74,8 @@ export function useMcpCatalog() {
     const timer = setTimeout(() => void loadMcpCatalog(), 120);
     return () => clearTimeout(timer);
   }, [ready, host, tools]);
-  const slot = useCatalogStore((state) => (state.host === host ? state : EMPTY_CATALOG));
-  return { supported, allowed, catalog: slot.catalog, error: slot.error };
+  const slot = useCatalogStore((state) => (allowed && supported && host && state.host === host ? state : EMPTY_CATALOG));
+  return { supported, allowed, accounts, viewer: host, catalog: catalogForHost(slot.catalog, accounts), error: slot.error };
 }
 
 // A number for each version of a part, so a key can say "the skills changed".

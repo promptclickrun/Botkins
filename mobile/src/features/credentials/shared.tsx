@@ -254,7 +254,8 @@ export const byName = (a: Credential, b: Credential) => a.name.localeCompare(b.n
 
 export type SecretFieldProps = Omit<TextInputProps, "value" | "onChangeText" | "secureTextEntry" | "multiline"> & {
   label: string;
-  value: string;
+  /** Omit for write-only inputs. The native field stays masked and owns the text. */
+  value?: string;
   onChangeText: (value: string) => void;
   error?: string;
   /** A tall field when shown (a note). */
@@ -263,7 +264,7 @@ export type SecretFieldProps = Omit<TextInputProps, "value" | "onChangeText" | "
 export function SecretField({ label, value, onChangeText, error, area, placeholder, ...props }: SecretFieldProps) {
   const { colors, dark, type } = useTheme();
   const [shown, setShown] = useState(false);
-  const typing = value.length > 0;
+  const typing = !!value?.length;
   const visible = shown && typing;
   return (
     <View style={{ gap: 6 }}>

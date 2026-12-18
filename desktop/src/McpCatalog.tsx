@@ -5,7 +5,9 @@ import { Group, Sheet, errorText } from "./SettingsRows";
 import { BrandIcon, brandColor } from "./BrandIcon";
 import { appBadge, appChips, appsBlocks, connectsLines } from "./marketLogic";
 import { InstallBotsPicker, resolveInstallTarget, validInstallBots, type InstallBotsSelection } from "./InstallBotsPicker";
-import { teamCan } from "./teamAccess";
+import { memberTeam, teamCan } from "./teamAccess";
+import { APP_ACCOUNTS, catalogForHost } from "./shared/appAccounts";
+import { AppAccounts } from "./AppAccounts";
 import type { McpCatalog, McpCatalogEntry, State } from "./types";
 import "./plugins.css";
 import "./marketapps.css";
@@ -26,6 +28,17 @@ export function supportsMcpCatalog(state: State) {
   return (!using || !!using.capabilities?.includes(MCP_CATALOG)) && typeof api["mcpCatalog.list"] === "function";
 }
 
+function supportsAccounts(target: ReturnType<typeof resolveInstallTarget>) {
+  const using = target.remoteHost;
+  return target.hostId === "local"
+    ? typeof api["mcpCatalog.addMail"] === "function" && typeof api["mcpCatalog.removeAccount"] === "function"
+    : !!using?.capabilities?.includes(APP_ACCOUNTS);
+}
+
+function catalogKey(target: ReturnType<typeof resolveInstallTarget>) {
+  return JSON.stringify([target.hostId, memberTeam(target.targetState)?.me.memberId ?? target.isMember, supportsAccounts(target)]);
+}
+
 // ── The list, kept while the view is closed, read again when the tools change ─────────────────
 
 const cache = new Map<string, McpCatalog>();
@@ -41,7 +54,7 @@ function fetchMcpCatalog(where: string) {
   if (active) return active;
   const pending = api["mcpCatalog.list"]()
     .then((next) => {
-      cache.set(where, next);
+      if (inflight.get(where) === pending) cache.set(where, next);
       return next;
     })
     .finally(() => {
@@ -54,7 +67,7 @@ function fetchMcpCatalog(where: string) {
 /** Quietly warms the apps catalog into memory before the user opens Marketplace. */
 export function warmMcpCatalog(state: State) {
   if (!supportsMcpCatalog(state)) return;
-  const where = resolveInstallTarget(state).hostId;
+  const where = catalogKey(resolveInstallTarget(state));
   if (cache.has(where)) return;
   void fetchMcpCatalog(where).catch(() => {});
 }
@@ -62,25 +75,29 @@ export function warmMcpCatalog(state: State) {
 export function useMcpCatalog(state: State) {
   const target = resolveInstallTarget(state);
   const supported = supportsMcpCatalog(state);
-  const where = target.hostId;
-  const [catalog, setCatalog] = useState<McpCatalog | undefined>(() => cache.get(where));
+  const where = catalogKey(target);
+  const accounts = supportsAccounts(target);
+  const [loaded, setLoaded] = useState(() => ({ where, catalog: cache.get(where) }));
+  const catalog = loaded.where === where ? loaded.catalog : cache.get(where);
   const [error, setError] = useState("");
   const [revision, setRevision] = useState(0);
   // The window is told when a tool server changes; that is when an entry's state can change.
   const stamp = JSON.stringify(target.targetState.mcpServers ?? []);
   useEffect(() => {
-    const reload = () => setRevision((n) => n + 1);
+    const reload = () => {
+      inflight.delete(where);
+      setRevision((n) => n + 1);
+    };
     reloads.add(reload);
     return () => void reloads.delete(reload);
-  }, []);
+  }, [where]);
   useEffect(() => {
     if (!supported) return;
     let live = true;
-    setCatalog(cache.get(where));
     fetchMcpCatalog(where).then(
       (next) => {
         if (!live) return;
-        setCatalog(next);
+        setLoaded({ where, catalog: next });
         setError("");
       },
       (e) => live && setError(errorText(e)),
@@ -89,7 +106,7 @@ export function useMcpCatalog(state: State) {
       live = false;
     };
   }, [supported, where, stamp, revision]);
-  return { supported, catalog, error, reload: () => setRevision((n) => n + 1) };
+  return { supported, catalog: supported ? catalogForHost(catalog, accounts) : undefined, error, reload: reloadMcpCatalog };
 }
 
 // ── Pieces ────────────────────────────────────────────────────────────────────────────────────
@@ -157,7 +174,9 @@ export function FeaturedCard({ entry, open }: { entry: McpCatalogEntry; open: (i
  * a carousel with "See all" (one grid once a category is chosen or a search is typed). `after`
  * follows the cards (the Composio row).
  */
-export function CatalogBrowser({ catalog, error, retry, open, after, label = "Search apps" }: { catalog?: McpCatalog; error: string; retry: () => void; open: (id: string) => void; after?: React.ReactNode; label?: string }) {
+export function CatalogBrowser({ state, catalog, error, retry, open, after, label = "Search apps" }: { state: State; catalog?: McpCatalog; error: string; retry: () => void; open: (id: string) => void; after?: React.ReactNode; label?: string }) {
+  const target = resolveInstallTarget(state);
+  const accounts = supportsAccounts(target);
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState("all");
   const entries = catalog?.entries ?? [];
@@ -181,7 +200,7 @@ export function CatalogBrowser({ catalog, error, retry, open, after, label = "Se
           ))}
         </div>
       )}
-      {error && !catalog && (
+      {error && (!catalog || accounts) && (
         <p className="set-status error-text plugin-error" role="alert">
           <span>{error}</span>
           <button type="button" className="set-link" onClick={retry}>
@@ -204,6 +223,15 @@ export function CatalogBrowser({ catalog, error, retry, open, after, label = "Se
           >
             Clear
           </button>
+        </div>
+      ) : accounts ? (
+        <div className="catalog-account-list" key={catalogKey(target)}>
+          <p className="set-status">Bots use your accounts in your chats. If you have none for an app, they use the shared account.</p>
+          {blocks.map(block => block.kind === "category" && (
+            <Group key={block.id} title={block.name}>
+              {block.entries.map(entry => <AppAccounts key={entry.id} entry={entry} target={target} open={open} reload={retry} />)}
+            </Group>
+          ))}
         </div>
       ) : (
         blocks.map((block) =>
@@ -543,6 +571,11 @@ export function CatalogEntryPage({ state, catalog, id, back, backLabel = "Back t
         </p>
       )}
 
+      {supportsAccounts(target) ? <>
+        <AppAccounts key={catalogKey(target) + entry.id} entry={entry} target={target} reload={reload} />
+        {stdio && <WhatRuns entry={entry} />}
+        {!inSettings && !!entry.accounts?.length && <button type="button" className="set-link" onClick={openSettings}>Open in MCP servers</button>}
+      </> : <>
       {entry.added && entry.serverId && (
         <Group>
           <div className="set-row">
@@ -662,6 +695,7 @@ export function CatalogEntryPage({ state, catalog, id, back, backLabel = "Back t
           </div>
         )
       )}
+      </>}
     </div>
   );
 }
@@ -686,7 +720,7 @@ export function CatalogSheet({ state, close }: { state: State; close: () => void
         {open ? (
           <CatalogEntryPage state={state} catalog={catalog} id={open} back={() => setOpen(undefined)} backLabel="Back to catalog" inSettings reload={reload} />
         ) : (
-          <CatalogBrowser catalog={catalog} error={error} retry={reload} open={setOpen} />
+          <CatalogBrowser state={state} catalog={catalog} error={error} retry={reload} open={setOpen} />
         )}
       </div>
     </Sheet>

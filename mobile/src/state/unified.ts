@@ -951,7 +951,7 @@ const PLUGIN_METHODS = new Set([
 ]);
 export const INSTALL_METHODS = new Set([
   "saveSkill", "skills.upload", "addSkillFolderAt", "skillsCatalog.install", "market.skillInstall", "market.packInstall",
-  "saveMcpServer", "importMcpServers", "mcpCatalog.add",
+  "saveMcpServer", "importMcpServers", "mcpCatalog.add", "mcpCatalog.addMail",
 ]);
 export const WALLET_PROFILE_METHODS = new Set(["walletProfile", "walletSaveProfile"]);
 export const SHOP_WALLET_METHODS = new Set(["shopWalletStatus", "shopWalletAction"]);
@@ -961,7 +961,7 @@ export const SETTINGS_HOST_METHODS = new Set([
   ...INSTALL_METHODS,
   ...PLUGIN_METHODS,
   "readSkill", "removeSkill", "setSkillEnabled", "listFolders", "removeSkillFolder", "skillsCatalog.preview", "skillsCatalog.search", "skillsCatalog.featured",
-  "mcpCatalog.list", "setMcpServerEnabled", "removeMcpServer", "testMcpServer", "signInMcpServer", "cancelMcpSignIn", "link.adoptMcpSignIn",
+  "mcpCatalog.list", "mcpCatalog.removeAccount", "setMcpServerEnabled", "removeMcpServer", "testMcpServer", "signInMcpServer", "cancelMcpSignIn", "link.adoptMcpSignIn",
   ...RECIPE_DRAFT_METHODS,
   ...WALLET_PROFILE_METHODS,
   ...SHOP_WALLET_METHODS,
@@ -1290,7 +1290,7 @@ export function routeMobileCall(
   const liveSettings = (method === "link.voice.options" && args[0] === "live") ||
     (method === "link.voice.set" && !!(args[0] as { live?: unknown } | null)?.live);
   const libraryOnly = PERSONALITY_CALLS.has(method) && args[0] === null;
-  if (libraryOnly || liveSettings || INSTALL_METHODS.has(method) || PLUGIN_METHODS.has(method) || RECIPE_DRAFT_METHODS.has(method) || WALLET_PROFILE_METHODS.has(method) || SHOP_WALLET_METHODS.has(method) || IMAGE_SETTINGS_METHODS.has(method) || isComputerUseSettingsCall(method, args) || (method === "setModel" && args[0] === "avatar")) {
+  if (libraryOnly || liveSettings || method === "mcpCatalog.list" || method === "mcpCatalog.removeAccount" || INSTALL_METHODS.has(method) || PLUGIN_METHODS.has(method) || RECIPE_DRAFT_METHODS.has(method) || WALLET_PROFILE_METHODS.has(method) || SHOP_WALLET_METHODS.has(method) || IMAGE_SETTINGS_METHODS.has(method) || isComputerUseSettingsCall(method, args) || (method === "setModel" && args[0] === "avatar")) {
     const hostId = ctx.settingsHostId ?? ctx.primaryId;
     if (!ctx.poolIds.includes(hostId)) return { kind: "unavailable", hostId, error: "That computer is not connected." };
     const options = args[1] as { botIds?: string[] } | undefined;

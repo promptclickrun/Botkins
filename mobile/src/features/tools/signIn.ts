@@ -8,8 +8,8 @@
 import * as Clipboard from "expo-clipboard";
 import * as WebBrowser from "expo-web-browser";
 import { Alert } from "react-native";
-import type { McpAuth } from "@/link/types";
-import { api } from "@/state/link";
+import type { Calls, McpAuth } from "@/link/types";
+import { api, callHost, hostView } from "@/state/link";
 import { useApp } from "@/state/store";
 
 export const PHONE_SIGN_IN = "startMcpSignIn";
@@ -38,23 +38,27 @@ function showCode(code: string): Promise<boolean> {
 }
 
 /** Signs a tool in. Resolves the tool's sign-in state once it is done, or undefined when it was cancelled. Throws what went wrong. */
-export async function signInTool(id: string): Promise<McpAuth | undefined> {
-  const capabilities = (useApp.getState().parts.meta as { capabilities?: string[] } | undefined)?.capabilities;
-  if (!phoneSignIn(capabilities)) return await api.signInMcpServer(id);
-  const { url, redirect, code } = await api["link.startMcpSignIn"](id);
+export async function signInTool(id: string, host?: string): Promise<McpAuth | undefined> {
+  // Account IDs are native to the selected computer. Keep the callback on that same Link
+  // even if Settings changes computers while the browser is open.
+  const capabilities = host ? hostView(host).parts.meta?.capabilities : useApp.getState().parts.meta?.capabilities;
+  const cancel = () => host ? callHost<boolean>(host, "cancelMcpSignIn", id) : api.cancelMcpSignIn(id);
+  const finish = (answer: string) => host ? callHost<ReturnType<Calls["link.finishMcpSignIn"]>>(host, "link.finishMcpSignIn", id, answer) : api["link.finishMcpSignIn"](id, answer);
+  if (!phoneSignIn(capabilities)) return host ? callHost<McpAuth>(host, "signInMcpServer", id) : api.signInMcpServer(id);
+  const { url, redirect, code } = await (host ? callHost<ReturnType<Calls["link.startMcpSignIn"]>>(host, "link.startMcpSignIn", id) : api["link.startMcpSignIn"](id));
   if (!/^https:\/\//i.test(url)) {
-    void api.cancelMcpSignIn(id).catch(() => {});
+    void cancel().catch(() => {});
     throw new Error("That sign-in page can't be opened.");
   }
   const typed = codeOf(code);
   if (code !== undefined) {
     if (!typed) {
-      void api.cancelMcpSignIn(id).catch(() => {});
+      void cancel().catch(() => {});
       throw new Error("That sign-in code can't be shown.");
     }
     await Clipboard.setStringAsync(typed).catch(() => {});
     if (!(await showCode(typed))) {
-      void api.cancelMcpSignIn(id).catch(() => {});
+      void cancel().catch(() => {});
       return undefined;
     }
     // The page is only where the code is typed: nothing comes back from it. The computer sees the sign-in done.
@@ -63,7 +67,7 @@ export async function signInTool(id: string): Promise<McpAuth | undefined> {
     for (;;) {
       let done: Awaited<ReturnType<(typeof api)["link.finishMcpSignIn"]>>;
       try {
-        done = await api["link.finishMcpSignIn"](id, "");
+        done = await finish("");
       } catch (error) {
         // Cancel on the tool's page ends the wait as a cancel, not as an error.
         if (/cancel/i.test(error instanceof Error ? error.message : String(error))) return undefined;
@@ -75,9 +79,9 @@ export async function signInTool(id: string): Promise<McpAuth | undefined> {
   const result = await WebBrowser.openAuthSessionAsync(url, redirect);
   const answer = answerOf(result, redirect);
   if (!answer) {
-    void api.cancelMcpSignIn(id).catch(() => {});
+    void cancel().catch(() => {});
     return undefined;
   }
-  const done = await api["link.finishMcpSignIn"](id, answer);
+  const done = await finish(answer);
   return done && "pending" in done ? undefined : done;
 }

@@ -1,15 +1,15 @@
-// Market › Apps: the computer's own apps catalog, with a search, a chip for each category, the
-// featured apps in a wide carousel, and each category as a carousel of cards ("See all" opens it as a
-// grid). On a Mac its Mail and Messages come first; Composio is one card at the end, never a gate.
+// Each app owns its account rows. Older computers retain the featured shelves and grid.
 import { router } from "expo-router";
 import { LayoutGrid, Monitor } from "lucide-react-native";
 import { useMemo, useState } from "react";
 import { ScrollView, View } from "react-native";
 import type { McpCatalogEntry } from "@/link/types";
-import { useMember, usePart } from "@/state/hooks";
-import { Button, Chip, Group, IconTile, Page, Row, space, T } from "@/ui";
+import { useCan, useMember, usePart } from "@/state/hooks";
+import { Button, Chip, Group, IconTile, Page, Row, space, T, Tap } from "@/ui";
+import { accountGroups, accountInfo } from "../../../../desktop/src/shared/appAccounts";
+import { BrandIcon } from "./art";
 import { appChips, appsBlocks } from "./catalog";
-import { AppCard, CARD, FeaturedAppCard, SectionHead, Shelf } from "./catalogParts";
+import { AppCard, CARD, FeaturedAppCard, SectionHead, Shelf, toolHref } from "./catalogParts";
 import { loadMcpCatalog, useMcpCatalog } from "./data";
 import { RowSkeleton, SearchField } from "./parts";
 
@@ -38,18 +38,48 @@ function Grid({ entries }: { entries: McpCatalogEntry[] }) {
   );
 }
 
+function AccountRow({ entry, owner, canAdd }: { entry: McpCatalogEntry; owner: boolean; canAdd: boolean }) {
+  return (
+    <View style={{ gap: space.sm, padding: space.lg }}>
+      <Tap onPress={() => router.push(toolHref(entry.id))} hitSlop={0}>
+        <View style={{ flexDirection: "row", gap: space.md, alignItems: "center" }}>
+          <BrandIcon id={entry.id} name={entry.name} size={36} />
+          <View style={{ flex: 1 }}>
+            <T variant="headline">{entry.name}</T>
+            <T variant="footnote" color="muted">{entry.description}</T>
+          </View>
+        </View>
+        {accountGroups(entry.accounts, owner).map(group => (
+          <View key={group.title} style={{ marginTop: space.md, gap: space.xs }}>
+            <T variant="caption" color="muted">{group.title}</T>
+            {group.accounts.map(account => {
+              const { name, status, detail } = accountInfo(entry, account, owner);
+              return <View key={account.serverId}>
+                <T variant="subhead" weight="600">{name} · {status}</T>
+                {!!detail && <T variant="footnote" color="muted">{detail}</T>}
+              </View>;
+            })}
+          </View>
+        ))}
+      </Tap>
+      {canAdd && <Button title="Add account" variant="secondary" size="sm" accessibilityLabel={`Add account to ${entry.name}`} onPress={() => router.push({ pathname: "/market/tool", params: { id: entry.id, add: "1" } })} />}
+    </View>
+  );
+}
+
 export default function Apps() {
   const [query, setQuery] = useState("");
   const [picked, setPicked] = useState("all");
   const [refreshing, setRefreshing] = useState(false);
-  const { supported, allowed, catalog, error } = useMcpCatalog();
+  const { supported, allowed, accounts, catalog, error } = useMcpCatalog();
   const member = useMember();
+  const canAdd = useCan("mcp", "use");
   const mac = usePart("meta")?.platform === "darwin" && !member;
   const entries = useMemo(() => catalog?.entries ?? [], [catalog]);
   const chips = useMemo(() => appChips(entries), [entries]);
   // A chosen category that the catalog no longer has is All again.
   const chip = chips.some((item) => item.key === picked) ? picked : "all";
-  const blocks = useMemo(() => appsBlocks(entries, { mac, query, category: chip, featured: true }), [entries, mac, query, chip]);
+  const blocks = useMemo(() => appsBlocks(entries, { mac, query, category: chip, featured: !accounts }), [entries, mac, query, chip, accounts]);
   const direct = supported && allowed;
   const narrowed = !!query.trim() || chip !== "all";
 
@@ -118,6 +148,12 @@ export default function Apps() {
               </Shelf>
             </View>
           );
+        if (accounts) return (
+          <View key={block.id}>
+            <SectionHead title={block.name} />
+            <Group>{block.entries.map(entry => <AccountRow key={entry.id} entry={entry} owner={!member} canAdd={canAdd} />)}</Group>
+          </View>
+        );
         // One category chosen: all of it, as a grid. Otherwise a carousel with "See all".
         const full = chip !== "all";
         return (
