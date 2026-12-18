@@ -643,6 +643,18 @@ export class Integrations {
     }
     return this.oauth.token(server, { reason: request.reason, client: this.client(server), ...(request.serverId && { rejectedAccessToken: request.rejectedAccessToken }) });
   }
+  /**
+   * Changes only the arguments of a stdio server whose command stays the same, keeping its stored
+   * values. For a catalog account's own switches (Himalaya Mail's Organize and Send), where the
+   * value goes to the same program either way.
+   */
+  setServerArgs(id, args) {
+    const server = this.server(id);
+    if (server.type !== "stdio" || !Array.isArray(args) || args.some((a) => typeof a !== "string")) throw new Error("Invalid arguments for " + server.name);
+    server.args = [...args];
+    this.changed();
+    this.ws.releaseServerSessions?.();
+  }
   setServerEnabled(id, enabled) {
     this.server(id).enabled = enabled === true;
     this.changed();

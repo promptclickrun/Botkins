@@ -237,6 +237,9 @@ export const WORKSPACE = {
   "mcpCatalog.list": cmd("tools catalog"),
   // A key comes from a hidden question or --secrets; a program's line is shown and needs a yes.
   "mcpCatalog.add": cmd("tools connect"),
+  // The password is asked for without showing it; it goes to the vault and is never a word on the line.
+  "mcpCatalog.addMail": cmd("tools mail"),
+  "mcpCatalog.removeAccount": cmd("tools forget"),
   "piPackages.browse": cmd("pi browse"),
   "piPackages.preview": cmd("pi show"),
   "piPackages.list": cmd("pi list"),
@@ -737,6 +740,8 @@ export const CHANGES = {
   "market.recipeUninstall": 0,
   // By the catalog entry's id, never a key.
   "mcpCatalog.add": 0,
+  "mcpCatalog.addMail": (_, result) => result?.serverId,
+  "mcpCatalog.removeAccount": 0,
   "piPackages.install": 0,
   "piPackages.setEnabled": 0,
   "piPackages.remove": 0,
