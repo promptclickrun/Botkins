@@ -605,7 +605,7 @@ export class BotkinsSession extends OpenCodeSession {
         this.appliedRules = structuredClone(rules);
       }
       if (!spec.sourcesOnly && this.mode !== "plan") {
-        const variables = shellEnv(await provider.shellBase(), spec.botId);
+        const variables = shellEnv(await provider.shellBase(), spec.botId, spec.shellHome);
         if (!isDeepStrictEqual(this.appliedEnv, variables)) {
           await api.put("/api/session/" + this.sessionId + "/environment", { variables });
           this.appliedEnv = variables;
@@ -903,7 +903,7 @@ export class BotkinsSession extends OpenCodeSession {
     // Shell commands run with the person's own environment (home, git and gh settings), as on the
     // Botkins legacy harness; the engine itself stays in Botkins' folders.
     if (!this.spec.sourcesOnly && this.mode !== "plan") {
-      const variables = shellEnv(await this.provider.shellBase(), this.spec.botId);
+      const variables = shellEnv(await this.provider.shellBase(), this.spec.botId, this.spec.shellHome);
       await api.put("/api/session/" + info.id + "/environment", { variables });
       this.appliedEnv = variables;
     } else {

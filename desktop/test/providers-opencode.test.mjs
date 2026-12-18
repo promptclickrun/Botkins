@@ -7,6 +7,7 @@ import { createServer } from "node:http";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Workspace } from "./starter.mjs";
+import { personHome } from "../desktop/person-home.mjs";
 import { Providers, defineTool } from "../desktop/providers/index.mjs";
 import { CopilotProvider } from "../desktop/providers/copilot/index.mjs";
 import { BRIDGE_PREFIX, OpenCodeProvider, OpenCodeSession, sessionRules } from "../desktop/providers/opencode/index.mjs";
@@ -409,6 +410,36 @@ test("a turn creates a session in the bot's folder, streams the reply and its wo
   // When the session closes, its bridge leaves the folder.
   await session.close();
   assert.deepEqual(log.removed, [bridgeName]);
+});
+
+test("OpenCode applies the member home without a bot id and clears it on owner resume", async (t) => {
+  const { provider, dir, log, sent } = await setup(t);
+  const member = personHome(dir, "member").env;
+  for (const shellHome of [null, member, null]) {
+    const session = await provider.openSession(spec({ shellHome, established: log.sessions.size > 0 }));
+    await session.send({ prompt: "Hi" });
+    await session.close();
+  }
+  assert.equal(log.sessions.size, 1);
+  assert.deepEqual(sent("PUT", /\/environment$/).map(([, , body]) => body.variables), [member, {}]);
+});
+
+test("an engine without per-session environments cannot start a member shell", async (t) => {
+  const { provider, dir, sent } = await setup(t);
+  const api = await provider.server();
+  const put = api.put.bind(api);
+  t.mock.method(api, "put", async (path, ...args) => {
+    if (path.endsWith("/environment")) throw Object.assign(new Error("unsupported"), { status: 405 });
+    return put(path, ...args);
+  });
+  const session = await provider.openSession(spec({ shellHome: personHome(dir, "member").env }));
+  await assert.rejects(session.send({ prompt: "Hi" }), /home/i);
+  assert.equal(sent("POST", /\/prompt$/).length, 0);
+  await session.close();
+  const owner = await provider.openSession(spec({ shellHome: null, established: true }));
+  await owner.send({ prompt: "Hi" });
+  assert.equal(sent("POST", /\/prompt$/).length, 1);
+  await owner.close();
 });
 
 test("a conversation finds its session again, follows a model change, and one OpenCode has lost continues from the transcript", async (t) => {

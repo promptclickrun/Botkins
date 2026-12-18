@@ -5,6 +5,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { Workspace } from "./starter.mjs";
+import { personHome } from "../desktop/person-home.mjs";
 import { Providers, defineTool } from "../desktop/providers/index.mjs";
 import { CopilotProvider } from "../desktop/providers/copilot/index.mjs";
 import { AcpProvider, BRIDGE } from "../desktop/providers/acp/index.mjs";
@@ -128,6 +129,27 @@ test("ACP isolates simultaneous callers even when both processes use the same se
   assert.deepEqual(await Promise.all([send("nova"), send("pip")]), ["nova", "pip"]);
   assert.equal(await send("nova"), "nova");
   assert.deepEqual(spawned, ["nova", "pip"]);
+});
+
+test("ACP keeps a separate process per home even without a bot id, including session cleanup", async (t) => {
+  const { provider, dir } = setup(t);
+  const member = personHome(dir, "member").env;
+  const other = personHome(dir, "other").env;
+  const agents = [];
+  provider.spawn = async (_, env) => {
+    const agent = fakeAgent();
+    agents.push({ env, ...agent });
+    return agent.peer;
+  };
+  for (const [sessionId, shellHome] of [["owner", null], ["one", member], ["two", other], ["again", { ...member }]]) {
+    const session = await provider.openSession(spec({ sessionId, shellHome }));
+    await session.send({ prompt: "Hi" });
+    await session.close();
+  }
+  assert.equal(agents.length, 3);
+  for (const key of Object.keys(member)) assert.deepEqual(agents.map(({ env }) => env[key]), [process.env[key], member[key], other[key]], key);
+  await provider.deleteSession("one");
+  assert.deepEqual(agents.map(({ sent }) => sent("session/close").length), [0, 1, 0]);
 });
 
 test("an ACP agent says whether it is installed and signed in, and what models it has", async (t) => {

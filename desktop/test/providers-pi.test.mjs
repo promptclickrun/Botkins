@@ -14,6 +14,7 @@ import { execFileSync } from "node:child_process";
 import { Providers } from "../desktop/providers/index.mjs";
 import { ModelProvider } from "../desktop/providers/provider.mjs";
 import { recordActivity } from "../desktop/activity.mjs";
+import { personHome } from "../desktop/person-home.mjs";
 import { pass, until, watching } from "./quiet-turns.mjs";
 
 const skip = process.platform === "win32" && "The stand-in is a shell script.";
@@ -243,6 +244,21 @@ test("errorText reads the provider's message out of Pi's error and keeps any oth
   assert.equal(errorText("The plan said no."), "The plan said no.");
   assert.equal(errorText("Odd {not json"), "Odd {not json");
   assert.equal(errorText(undefined), "");
+});
+
+test("Pi starts a new process on a home change and keeps the owner's defaults", { skip }, async (t) => {
+  const { provider, dir, seen } = setup();
+  t.after(() => provider.stop());
+  const member = personHome(dir, "member").env;
+  for (const shellHome of [member, { ...member }, null]) {
+    const session = await provider.openSession(spec({ shellHome, mcpServers: {} }));
+    await session.send({ prompt: "Hi" });
+    await session.close();
+  }
+  const starts = seen().filter(entry => entry.started).map(entry => entry.started.home);
+  assert.equal(starts.length, 2);
+  assert.deepEqual(starts[0], member);
+  for (const key of Object.keys(member)) assert.equal(starts[1][key], process.env[key], key);
 });
 
 test("the next turn reuses the running Pi, and a new model goes to it with set_model", { skip }, async () => {

@@ -16,6 +16,7 @@ import { spawn } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
+import { Worker } from "node:worker_threads";
 import { ModelProvider, ProviderSession, usageData } from "../provider.mjs";
 import { setProviderBilling } from "../../pricing/index.mjs";
 import { cliEnv, findBinary, run, versionOf } from "../cli.mjs";
@@ -200,13 +201,19 @@ class ClaudeSession extends ProviderSession {
     for (const handler of this.handlers) handler({ type, data, ...(id && { id }), ...(agentId && { agentId }) });
   }
   /** The Claude Code session behind this one: its record, and whether it holds a conversation to resume. */
-  async target() {
+  async target({ resumeKnown = false } = {}) {
     const { provider, spec } = this;
-    const record = provider.sessions.get(spec.sessionId) ?? { ref: uuidFor(spec.sessionId), dir: spec.folder, turns: [] };
+    const home = spec.shellHome?.HOME;
+    const saved = provider.sessions.get(spec.sessionId);
+    const known = saved?.home === home ? saved : null;
+    const record = known ?? { ref: uuidFor(home ? JSON.stringify([spec.sessionId, home]) : spec.sessionId), dir: spec.folder, turns: [], ...(home && { home }) };
+    // A normal follow-up already recovers missing sessions. Avoid starting a metadata worker on every turn.
+    if (home && known && resumeKnown) return { record, exists: true };
     // Asked of Claude Code itself: a first turn that failed may or may not have saved a session.
     return { record, exists: await this.exists(record) };
   }
   async exists(record) {
+    if (record.home) return !!(await this.provider.sessionFile("getSessionInfo", record, { dir: record.dir }));
     try {
       return !!(await (await this.provider.sdk()).getSessionInfo(record.ref, { dir: record.dir }));
     } catch {
@@ -224,10 +231,11 @@ class ClaudeSession extends ProviderSession {
     const binary = await provider.locate();
     // What Claude Code says this model can do; unknown models get the plain options.
     const info = ((await provider.capabilities().catch(() => null))?.models ?? []).find((m) => m.value === this.model.model);
-    const baseEnv = await provider.env();
+    const env = { ...await provider.env(), BOTKINS_BOT_ID: spec.botId, ENABLE_TOOL_SEARCH: "false", ...spec.shellHome };
+    if (spec.shellHome) env.CLAUDE_CONFIG_DIR = join(spec.shellHome.HOME, ".claude");
     return {
       cwd: spec.folder,
-      env: { ...baseEnv, BOTKINS_BOT_ID: spec.botId, ENABLE_TOOL_SEARCH: "false" },
+      env,
       ...(binary && { pathToClaudeCodeExecutable: binary }),
       model: this.model.model,
       ...(info?.supportsFastMode && this.model.fastMode === "fast" && { settings: { fastMode: true } }),
@@ -263,7 +271,7 @@ class ClaudeSession extends ProviderSession {
     const { provider, spec } = this;
     const { query } = await provider.sdk();
     this.bridge ??= await provider.bridge.open(spec.handlers ? [...spec.tools, ...this.skills.tools] : []);
-    const { record: initialRecord, exists: initialExists } = await this.target();
+    const { record: initialRecord, exists: initialExists } = await this.target({ resumeKnown: true });
     const runTurn = async (record, exists, lost) => {
       const abort = new AbortController();
       const turn = (this.turn = { text: [], streamed: 0, seen: 0, any: false, live: null, last: null, abort, userId: randomUUID(), failure: "", stderr: "", context: 0, jobs: new Map(), level: null, requests: [], open: new Map() });
@@ -347,7 +355,7 @@ class ClaudeSession extends ProviderSession {
       },
       create: async () => {
         const freshRecord = initialExists
-          ? { ref: randomUUID(), dir: spec.folder, turns: [] }
+          ? { ...initialRecord, ref: randomUUID(), dir: spec.folder, turns: [] }
           : initialRecord;
         const lost = (initialExists || spec.established) && spec.hasReplies ? transcriptContext(spec) : "";
         return runTurn(freshRecord, false, lost);
@@ -355,8 +363,8 @@ class ClaudeSession extends ProviderSession {
     });
     const { record, turn, result, text } = ran;
     if (!spec.temporary && (result || turn.last)) {
-      const turns = [...(provider.sessions.get(this.id)?.turns ?? record.turns ?? []), { user: turn.userId, last: turn.last }].slice(-400);
-      provider.sessions.set(this.id, { ref: record.ref, dir: spec.folder, turns });
+      const turns = [...(record.turns ?? []), { user: turn.userId, last: turn.last }].slice(-400);
+      provider.sessions.set(this.id, { ...record, dir: spec.folder, turns });
     }
     if (turn.stopped) return { text };
     if (turn.timeout) throw turn.timeout;
@@ -1125,9 +1133,27 @@ export class ClaudeProvider extends ModelProvider {
   async openSession(spec) {
     return new ClaudeSession(this, spec);
   }
+  // Unlike query(), the SDK's file helpers read the calling process's home and take no env option.
+  async sessionFile(method, { ref, home }, options) {
+    if (!home || this.fakeSdk) return (await this.sdk())[method](ref, options);
+    const worker = new Worker(new URL("./session-file-worker.mjs", import.meta.url), {
+      env: { HOME: home, USERPROFILE: home, CLAUDE_CONFIG_DIR: join(home, ".claude") },
+      execArgv: [], workerData: { method, ref, options },
+    });
+    try {
+      return await new Promise((resolve, reject) => {
+        worker.once("message", resolve);
+        worker.once("error", reject);
+        worker.once("exit", () => reject(new Error("Claude stopped before finishing the session file operation.")));
+      });
+    } finally {
+      await worker.terminate();
+    }
+  }
   async deleteSession(sessionId) {
     const record = this.sessions.get(sessionId) ?? { ref: uuidFor(sessionId) };
     this.sessions.delete(sessionId);
+    if (record.home) return this.sessionFile("deleteSession", record, record.dir ? { dir: record.dir } : undefined);
     const { deleteSession } = await this.sdk();
     await deleteSession?.(record.ref, record.dir ? { dir: record.dir } : undefined).catch(() => {});
   }
@@ -1146,10 +1172,9 @@ export class ClaudeProvider extends ModelProvider {
       if (!upToMessageId) return null;
       turns = turns.slice(0, index);
     }
-    const { forkSession } = await this.sdk();
-    const forked = await forkSession(record.ref, { ...(record.dir && { dir: record.dir }), ...(upToMessageId && { upToMessageId }) });
+    const forked = await this.sessionFile("forkSession", record, { ...(record.dir && { dir: record.dir }), ...(upToMessageId && { upToMessageId }) });
     const id = randomUUID();
-    this.sessions.set(id, { ref: forked.sessionId, dir: record.dir, turns: [...turns] });
+    this.sessions.set(id, { ...record, ref: forked.sessionId, turns: [...turns] });
     return id;
   }
 }

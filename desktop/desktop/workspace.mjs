@@ -5888,6 +5888,7 @@ export class Workspace {
       // Skills and MCP servers reflect this bot's switches in Settings.
       skills: allowSkills ? this.integrations.skillsFor(bot, { member: access.member }) : { directories: [], disabled: [] },
       mcpServers,
+      shellHome: personHome(this.dir, personOfChat(chat))?.env ?? null,
       // A remote MCP server that signs in with OAuth gets its token from the vault when it asks.
       mcpAuth: async (request) => {
         if (!allowMcp) return null;

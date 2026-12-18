@@ -56,7 +56,7 @@ export class LegacySession extends ProviderSession {
    */
   compatible(spec) {
     const sent = tools => (tools ?? []).map(({ name, description, parameters }) => ({ name, description: description ?? "", parameters: parameters ?? null }));
-    return ["botId", "folder", "sourcesOnly", "temporary", "coding", "unattended", "autonomous", "skills", "instructions", "context", "cacheRetention", "compaction", "inference", "mcpServers", "servers", "skillList", "packages", "model", "maxOutputTokens", "outputSchema"].every(key => isDeepStrictEqual(this.spec[key], spec[key])) &&
+    return ["botId", "folder", "shellHome", "sourcesOnly", "temporary", "coding", "unattended", "autonomous", "skills", "instructions", "context", "cacheRetention", "compaction", "inference", "mcpServers", "servers", "skillList", "packages", "model", "maxOutputTokens", "outputSchema"].every(key => isDeepStrictEqual(this.spec[key], spec[key])) &&
       isDeepStrictEqual(sent(this.spec.tools), sent(spec.tools));
   }
 
@@ -223,7 +223,7 @@ export class LegacySession extends ProviderSession {
     if (error) throw new Error("Botkins couldn't load its session extension: " + error.error);
     const customTools = [...this.tools.values()].map(tool => this.cancellable({ ...tool, execute: (...args) => this.tools.get(tool.name).execute(...args) }));
     if (!spec.sourcesOnly) {
-      const env = await cliEnv({ BOTKINS_BOT_ID: spec.botId }, provider.env);
+      const env = await cliEnv({ BOTKINS_BOT_ID: spec.botId, ...spec.shellHome }, provider.env);
       customTools.push(this.cancellable(harnessShell(createBashToolDefinition(cwd, { spawnHook: ctx => ({ ...ctx, env: { ...env } }) }), cwd)));
       customTools.push(this.cancellable(harnessRead(createReadToolDefinition(cwd))));
     }

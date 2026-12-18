@@ -130,9 +130,9 @@ export function connectionRoutes(inference) {
  * gh and other tools read the person's home folder and settings. Only the engine server runs in
  * Botkins' own folders. Values are strings, as the engine takes them.
  */
-export function shellEnv(base, botId) {
+export function shellEnv(base, botId, shellHome) {
   const env = {};
-  for (const [key, value] of Object.entries(base ?? {})) if (typeof value === "string" && SHELL_ALLOWED.test(key)) env[key] = value;
+  for (const [key, value] of Object.entries({ ...base, ...shellHome })) if (typeof value === "string" && SHELL_ALLOWED.test(key)) env[key] = value;
   if (botId) {
     env.BOTKINS_BOT_ID = botId;
     if (base?.BOTKINS_SOCKET) env.BOTKINS_SOCKET = base.BOTKINS_SOCKET;

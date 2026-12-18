@@ -2,6 +2,8 @@
 // sessions, account flows, and a conversation moving to a second provider.
 import test from "node:test";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { personHome } from "../desktop/person-home.mjs";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Workspace } from "./starter.mjs";
@@ -139,6 +141,48 @@ test("a Copilot install binds its own bot without granting permission or losing 
   assert.deepEqual(second, { modifiedArgs: { command: "export BOTKINS_BOT_ID='pip'; " + command } });
   assert.deepEqual(await hook("nova", { permissionDecision: "deny" })(input), { permissionDecision: "deny" });
   assert.equal(await b({ toolName: "bash", toolArgs: { command: "pwd" } }), undefined);
+});
+
+test("workspace sessions get the chat creator's home, without granting a member the bot id", async (t) => {
+  const { ws, copilot } = warm(t);
+  const open = t.mock.method(copilot, "openSession");
+  for (const person of [undefined, "owner", "member"]) {
+    const id = ws.createChat("pip", "Test", undefined, person);
+    await ws.send(id, "Hi");
+    const [spec] = open.mock.calls.at(-1).arguments;
+    assert.equal(spec.sessionId, id);
+    assert.deepEqual(spec.shellHome, personHome(ws.dir, person)?.env ?? null);
+    if (person === "member") assert.equal(spec.botId, undefined);
+  }
+});
+
+test("Copilot quotes member shell paths after plugin edits and drops the hook for the owner", async (t) => {
+  const { copilot, log, dir } = warm(t);
+  const spec = { sessionId: "home", folder: dir, model: { model: "auto" }, tools: [], instructions: "" };
+  const shellHome = personHome(join(dir, "A's $dollar & space"), "member").env;
+  const session = await copilot.openSession({ ...spec, shellHome });
+  const hook = log.configs.get("home").hooks.handlers.onPreToolUse;
+  const command = `printf '%s\\n' ${Object.keys(shellHome).map(key => `"$${key}"`).join(" ")}`;
+  const result = await hook({ toolName: "bash", toolArgs: { command } });
+  if (process.platform !== "win32") {
+    const output = execFileSync("sh", ["-c", result.modifiedArgs.command], { encoding: "utf8" });
+    assert.deepEqual(output.trimEnd().split("\n"), Object.values(shellHome));
+  }
+  assert.equal(await hook({ toolName: "read", toolArgs: { command } }), undefined);
+  assert.equal((await hook({ toolName: "shell", toolArgs: "not JSON" })).permissionDecision, "deny");
+  await session.close();
+  await (await copilot.openSession({ ...spec, shellHome: null })).close();
+  assert.deepEqual(log.disconnected, ["home"]);
+  assert.equal(log.configs.get("home").hooks, undefined);
+
+  const pluginHooks = { handlers: { onPreToolUse: () => ({ permissionDecision: "ask", modifiedArgs: JSON.stringify({ command: "gh auth status", timeout: 10 }) }) } };
+  const options = sessionOptions({ ...spec, shellHome, pluginHooks }, {});
+  const changed = await options.hooks.handlers.onPreToolUse({ toolName: "powershell", toolArgs: { command: "original" } });
+  assert.equal(changed.permissionDecision, "ask");
+  const args = JSON.parse(changed.modifiedArgs);
+  assert.equal(args.timeout, 10);
+  for (const [key, value] of Object.entries(shellHome)) assert.ok(args.command.includes(`$env:${key}='${value.replaceAll("'", "''")}'; `));
+  assert.ok(args.command.endsWith("gh auth status"));
 });
 
 test("a plugin revision invalidates a warm Copilot session and callbacks reach SDK options", async (t) => {

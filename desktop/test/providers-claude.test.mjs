@@ -3,7 +3,7 @@
 // runs with, its events, approvals, resuming, forking, and a whole chat through the workspace.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Workspace } from "./starter.mjs";
 import { Providers, defineTool } from "../desktop/providers/index.mjs";
@@ -11,6 +11,7 @@ import { CopilotProvider } from "../desktop/providers/copilot/index.mjs";
 import { BRIDGE, ClaudeProvider, describeRequest, permissionSettings, projectInstructions } from "../desktop/providers/claude/index.mjs";
 import { ToolBridge } from "../desktop/providers/toolbridge.mjs";
 import { uuidFor } from "../desktop/providers/sessions.mjs";
+import { personHome } from "../desktop/person-home.mjs";
 import { fakeClient, tempDir } from "./fake-copilot.mjs";
 import { pass, until, watching } from "./quiet-turns.mjs";
 
@@ -155,6 +156,49 @@ const spec = (over = {}) => ({
   history: () => [],
   handlers: null,
   ...over,
+});
+
+test("Claude queries use the member's home without changing the owner's environment", async (t) => {
+  const { provider, dir, log } = setup(t);
+  const member = personHome(dir, "member").env;
+  const base = await provider.env();
+  const refs = [];
+  for (const shellHome of [member, member, null]) {
+    const session = await provider.openSession(spec({ shellHome }));
+    await session.send({ prompt: "Hi" });
+    const { env, sessionId, resume } = log.queries.at(-1).options;
+    refs.push([sessionId, resume]);
+    for (const key of Object.keys(member)) assert.equal(env[key], (shellHome ?? base)[key], key);
+    assert.equal(env.CLAUDE_CONFIG_DIR, shellHome ? join(member.HOME, ".claude") : base.CLAUDE_CONFIG_DIR);
+    await session.close();
+  }
+  assert.ok(refs[0][0]);
+  assert.deepEqual(refs[1], [undefined, refs[0][0]]);
+  assert.deepEqual(refs[2], [uuidFor("chat-1"), undefined]);
+});
+
+test("Claude finds a member transcript on disk without reading or deleting another home's copy", async (t) => {
+  const dir = realpathSync(tempDir(t));
+  const sessionId = crypto.randomUUID();
+  const provider = new ClaudeProvider({ dataDir: dir });
+  const shellHome = personHome(dir, "member").env;
+  const other = personHome(dir, "other").env;
+  const session = await provider.openSession(spec({ sessionId, shellHome, folder: dir }));
+  const { record } = await session.target();
+  const files = [shellHome, other].map(({ HOME }) => {
+    const project = join(HOME, ".claude", "projects", dir.replace(/[^a-zA-Z0-9]/g, "-"));
+    mkdirSync(project, { recursive: true });
+    const file = join(project, record.ref + ".jsonl");
+    writeFileSync(file, JSON.stringify({ type: "user", uuid: crypto.randomUUID(), sessionId: record.ref, cwd: dir, message: { role: "user", content: "Test" }, timestamp: new Date().toISOString(), parentUuid: null, isSidechain: false }) + "\n");
+    return file;
+  });
+  assert.equal((await session.target()).exists, true);
+  provider.sessions.set(sessionId, record);
+  const copy = await provider.forkSession(sessionId);
+  const fork = await provider.openSession(spec({ sessionId: copy, shellHome, folder: dir }));
+  assert.equal((await fork.target()).exists, true);
+  await provider.deleteSession(sessionId);
+  assert.deepEqual(files.map(file => existsSync(file)), [false, true]);
 });
 
 test("the Claude account, its plan and the model list come from Claude Code", async (t) => {

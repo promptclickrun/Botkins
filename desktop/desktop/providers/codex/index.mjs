@@ -226,6 +226,7 @@ class CodexSession extends ProviderSession {
       config: {
         ...threadConfig(await serversWithTokens(spec), this.bridge),
         ...(spec.botId && !spec.sourcesOnly && { "shell_environment_policy.set.BOTKINS_BOT_ID": spec.botId }),
+        ...(spec.shellHome && !spec.sourcesOnly && Object.fromEntries(Object.entries(spec.shellHome).map(([key, value]) => ["shell_environment_policy.set." + key, value]))),
         ...(spec.sourcesOnly && { "features.shell_tool": false, "features.unified_exec": false, "features.multi_agent": false,
           "features.apps": false, "features.plugins": false, "features.computer_use": false, web_search: "disabled" }),
       },

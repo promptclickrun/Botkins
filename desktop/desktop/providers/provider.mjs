@@ -21,6 +21,7 @@
 //                 as its past (the command-line backends, see sessions.mjs transcriptContext).
 //   temporary     True for a disposable session, such as the one behind the "/" menu of a new chat.
 //   folder        Working directory for file and shell tools.
+//   shellHome     Member's HOME, USERPROFILE and XDG overrides for tools. Null keeps the owner's environment.
 //   coding        True when the folder is a project folder (load its instruction files, git context).
 //   sourcesOnly   A proactive check. Offer only the supplied read tools in harnesses with a tool selector.
 //   model         { model, source?, reasoningEffort? } chosen for this conversation.
