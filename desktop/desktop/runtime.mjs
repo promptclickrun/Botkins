@@ -270,6 +270,8 @@ const SIMULATOR_TOUCH = "simulator-touch-v1";
 const CHAT_GOAL = "chat-goal-v1";
 const CHAT_PLAN = "chat-plan-v1";
 const MARKDOWN_FILES = "markdown-files-v1";
+const ORCHESTRATION_RULES = 'orchestration-rules-v1';
+CAPABILITIES.push(ORCHESTRATION_RULES);
 CAPABILITIES.push(INBOX_TODOS, EXTERNAL_AGENTS_CAPABILITY, SIMULATOR_TOUCH, CHAT_GOAL, CHAT_PLAN, MARKDOWN_FILES, RECIPE_DRAFT_CAPABILITY, RECIPE_WORKFLOW_CAPABILITY, WALLET_PROFILE_CAPABILITY, SHOP_WALLET_CAPABILITY, HOME_WIDGETS, WIDGET_ICONS, WIDGET_LAYOUTS, "install-bots-v1", COMPUTER_USE_MODEL_CAP);
 /**
  * What a paired device is told this app supports. A feature whose calls the link does not carry
@@ -277,6 +279,7 @@ CAPABILITIES.push(INBOX_TODOS, EXTERNAL_AGENTS_CAPABILITY, SIMULATOR_TOUCH, CHAT
  */
 export const linkCapabilities = (methods = REMOTE_METHODS) =>
   carriedCapabilities(methods).filter(name =>
+    (name !== ORCHESTRATION_RULES || ['models', 'previewOrchestration', 'setPreferences'].every(call => methods.has(call))) &&
     (name !== "generated-avatars-v1" || AVATAR_METHODS.every(call => methods.has(call))) &&
     (name !== AVATAR_MODEL_CAP || [...AVATAR_METHODS, "models", "setModel"].every(call => methods.has(call))) &&
     (name !== "personalities-v1" || [...PERSONALITY_METHODS, "botProfile", "setBotProfile"].every(call => methods.has(call))) &&
@@ -907,6 +910,8 @@ export async function createRuntime({ host, dataDir, trial = false, stallStacks,
     // Models and providers on hold for a quota or a sign-out, and ending one early ("model-failover-v1").
     modelHolds: () => workspace.modelHolds(),
     clearModelHold: (key) => workspace.clearModelHold(key),
+    // What delegated work would run on under the orchestration rules ("orchestration-rules-v1"), saved or draft.
+    previewOrchestration: (input) => workspace.previewOrchestration(input),
     setPreferences: (patch) => {
       const before = workspace.state.settings.background;
       const hadNativeBrowser = workspace.state.settings.nativeBrowser === true;

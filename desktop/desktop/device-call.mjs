@@ -82,6 +82,10 @@ export function deviceCall({ workspace, handlers, folders }) {
     // A gadget's send is a person's words too, but spoken and transcribed: it never runs a script command.
     const checked = context.gadget || name === 'respond' ? await deviceArgs(folders, name, args) : asPerson(name, await deviceArgs(folders, name, args));
     const principal = context.principal;
+    if ((name === 'previewOrchestration' || (name === 'setPreferences' && Object.hasOwn(checked[0] ?? {}, 'orchestrationRules'))) &&
+        (principal?.kind !== 'owner' || context.browser || context.gadget)) {
+      throw new Error('Only the owner can manage delegation rules from a phone or computer.');
+    }
     if ((AVATAR_METHODS.includes(name) || (name === "setModel" && args[0] === "avatar")) && (principal?.kind !== "owner" || context.gadget || context.browser)) {
       throw new Error("Only the owner can manage avatar generation from a phone or computer.");
     }

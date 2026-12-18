@@ -1,4 +1,5 @@
 import type { WalletProfile } from "./shared/walletProfile";
+import type { OrchestrationPreview, OrchestrationPreviewInput, OrchestrationRule } from "./shared/orchestrationRules";
 import type { MarketPersonality, PersonalityAction, PersonalityLibrary } from "./shared/personalities";
 export type { MarketPersonality, Personality, PersonalityAction, PersonalityLibrary } from "./shared/personalities";
 import type { ProactiveAction, ProactiveAlert } from "./shared/proactiveCard";
@@ -2264,6 +2265,8 @@ declare global {
       modelHolds(): Promise<ModelHold[]>;
       /** Ends one hold early; answers the holds left. */
       clearModelHold(key: string): Promise<ModelHold[]>;
+      /** What delegated work would run on under the saved rules, or under `rules` when given ("orchestration-rules-v1", the owner's). */
+      previewOrchestration(input: OrchestrationPreviewInput): Promise<OrchestrationPreview>;
       setPreferences(
         patch: Partial<Omit<Preferences, "model" | "computerUseModel" | "avatarModel" | "appearance" | "notifications" | "chatDisplay" | "proactive" | "workspacePrune" | "tasksMax" | "tasksPerBot" | "repliesMax" | "quickChat" | "holdDictate">> & {
           notifications?: Partial<Omit<NotificationSettings, "quietHours">> & { quietHours?: Partial<NotificationSettings["quietHours"]> };
@@ -4401,6 +4404,8 @@ export type Preferences = {
   routineModel?: ModelChoice;
   /** The Default subagents model ("subagent-models-v1"): a subagent uses it when its bot names no model, before the parent chat's. */
   subagentModel?: ModelChoice;
+  /** The owner's orchestration rules for delegated work ("orchestration-rules-v1", owner-only; src/shared/orchestrationRules.ts). Missing on an older computer. */
+  orchestrationRules?: OrchestrationRule[];
   /** The Default computer-use model ("computer-use-model-v1", the owner's): standard and real-time computer use run on it, else on the current chat's model. */
   computerUseModel?: ModelChoice;
   /**

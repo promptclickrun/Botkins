@@ -260,6 +260,53 @@ test("a rate-limited turn goes on once on the backup model, says so, and the cha
   assert.equal(b.prompts.length, 2);
 });
 
+test('delegated retries use the destination policy, never the primary effort or a redirect back to it', async t => {
+  const primary = new Limited('copilot', { fail: 1 });
+  const backup = new Limited('claude');
+  const { ws } = setup(t, [primary, backup]);
+  t.after(() => ws.close());
+  await ws.setModel('global', null, { provider: 'copilot', model: 'm1', reasoningEffort: 'high' });
+  await ws.setModel('backup', null, { provider: 'claude', model: 'm1' });
+  const id = ws.createChat('pip');
+  ws.setPreferences({ orchestrationRules: [
+    { id: 'preferred', role: 'task', preferredModel: 'copilot/m1' },
+    { id: 'retry', role: 'task', provider: 'claude', defaultEffort: 'low', allowedEfforts: ['low'] },
+  ] });
+  await ws.send(id, 'first task', { taskId: 'task' });
+  assert.equal(ws.state.runs[0].status, 'Completed', ws.state.runs[0].detail);
+  assert.equal(primary.specs[0].model.reasoningEffort, 'high');
+  assert.equal(backup.specs[0].model.reasoningEffort, 'low');
+  assert.equal(ws.state.runs[0].orchestration.model, 'claude/m1');
+  assert.match(ws.state.runs[0].orchestration.fallback, /retry/);
+  ws.setPreferences({ orchestrationRules: [{ id: 'other', role: 'task', provider: 'copilot', defaultEffort: 'high' }] });
+  await ws.send(id, 'second task', { taskId: 'task' });
+  assert.equal(backup.specs.length, 2);
+  assert.equal(backup.specs[1].model.reasoningEffort, undefined);
+  assert.equal(ws.state.runs[0].orchestration.model, 'claude/m1');
+  assert.equal(ws.effectiveModel(ws.chat(id)).provider, 'copilot');
+});
+
+test('a rule edit while a worker waits prevents a stale model from starting', async t => {
+  const primary = new Limited('copilot');
+  const { ws } = setup(t, [primary]);
+  t.after(() => ws.close());
+  await ws.setModel('global', null, { provider: 'copilot', model: 'm1', reasoningEffort: 'high' });
+  const id = ws.createChat('pip');
+  const chat = ws.chat(id), run = { id: 'job', chatId: id, agents: [] }, task = { run };
+  ws.active.set(id, task);
+  const acquire = ws.agentWork.acquire.bind(ws.agentWork);
+  ws.agentWork.acquire = async (...args) => {
+    await acquire(...args);
+    ws.setPreferences({ orchestrationRules: [{ id: 'limit', allowedEfforts: ['low'], defaultEffort: 'low' }] });
+  };
+  try {
+    const result = JSON.parse(await ws.subagents.runTool(chat, ws.bot('pip'), run, task, { async: false, task: 'waiting', model: 'copilot/m1', reasoning_effort: 'high' }));
+    assert.equal(primary.specs.length, 0, 'do not silently start on a now-disallowed choice');
+    assert.equal(result.status, 'Failed');
+    assert.match(result.error, /rules changed|policy changed/i);
+  } finally { ws.active.delete(id); }
+});
+
 test("a held dispatch uses the destination's compatible backup before sending once, without changing the bot", async t => {
   const primary = new Limited("copilot"), backup = new Limited("claude");
   const { ws } = setup(t, [primary, backup]);

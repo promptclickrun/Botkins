@@ -75,6 +75,7 @@ export function directory(a: Access): Section[] {
     models(scope, title, modelPicker(scope), words, a.agents && a.manage && offersScope(entry, a.capabilities, owner));
   }
   models("holds", "On hold", "/models/holds", "limits", owner && has("model-failover-v1"));
+  models("orchestration", "Orchestration rules", "/models/orchestration", "delegation delegated subagents tasks teammates reasoning effort thinking allowed", owner && a.manage && has("orchestration-rules-v1"));
   models("limits", "Plans & limits", "/settings/limits", "subscription quota banked credits resets", owner);
   models("decision", "Decision model", "/models/decision", "project coordinator classifier sensitivity", owner && a.manage && has("decision-routing-v1"));
   models("pool", "Model pool", "/models/router-pool", "routing tier", owner && has("model-router-v1"));
@@ -148,6 +149,7 @@ export function allowsRoute(access: Access, name: string, scope?: string) {
   if (name === "settings/bubble") return visible("window");
   if (name === "models/router-pool") return visible("router");
   if (name === "models/defaults") return visible("defaults");
+  if (name === "models/orchestration-rule") return visible("orchestration");
   return rows.some(row => row.href === "/" + name.replace(/\/index$/, ""));
 }
 

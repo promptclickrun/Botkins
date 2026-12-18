@@ -85,29 +85,83 @@ The shipped tables:
 - Existing platform limits still apply (e.g. 16 subagents per reply, 8 in parallel, 8 teammate asks per reply,
   subagents cannot start subagents).
 
+## Owner rules for delegated work
+
+`settings.orchestrationRules` is an ordered list on this computer. It starts empty.
+It applies to every bot, including bots outside Router chats. It does not change the
+model or thinking level of a person's own turn. The Router still plans the work.
+`desktop/desktop/orchestration.mjs` resolves each handoff against the live catalog.
+
+For example, to give one provider's build tasks a default thinking level and limit
+the alternatives, save a rule like this with your provider's actual IDs and levels:
+
+```json
+{
+  "id": "build-on-lab",
+  "provider": "lab-2",
+  "family": "nova",
+  "role": "pipeline",
+  "workType": "build",
+  "defaultEffort": "medium",
+  "allowedEfforts": ["low", "medium"]
+}
+```
+
+- Omit a selector to match all values. `provider` is an instance ID. Choose `model`
+  for an exact catalog ID or `family` for a case-insensitive prefix ending at a
+  separator. Both check the resolved ID of an alias. `botId` selects the bot doing
+  the work. `workType` matches a pipeline stage ID or a tool's `work_type`.
+- `role` is `subagent`, `teammate`, `task`, `pipeline`, `draft`, `review`, `revise`
+  or `escalate`. Reviews include critics and judges. Repairs use `escalate`.
+- More selectors win. At equal counts, exact models beat families, then longer
+  family prefixes win. Later entries break ties. Each preference resolves separately:
+  a narrow default does not remove a wider allowed list. `enabled: false` skips a rule.
+- `preferredModel` names `provider/model`. Follow at most one redirect. Check the
+  destination's capabilities and re-match its rules. Only the redirect's own effort
+  preferences can fill in missing destination preferences. Do not carry over the
+  previous model's reasoning level. Router workers keep their eligibility, distinct
+  reviewer and pool constraints. A missing preferred model falls back with a reason.
+- `defaultEffort` is the normal choice. `allowedEfforts` limits agent choices. A
+  disallowed request uses the supported default or a safe lower level. If there is no
+  safe supported level, fail rather than raise the effort. Omit the field entirely on
+  models that manage their own thinking. Recheck the current rules on retries.
+
+In a private chat, `orchestration_rules` lists the rules, searches capabilities with
+`query`, and previews a concrete model. `orchestration_rule_set` proposes one rule
+or removes one by ID. Saving requires the owner's review of the change, even in
+Approve all. `confirm_override: true` asks for approval of the exact choice for a
+single dispatch or a named task and its stages. It is not evidence of approval.
+Neither write path is available to unattended turns. The host records the bot on
+reviewed edits. The desktop and phone preview saved or unsaved rules through
+`previewOrchestration` without starting a model session.
+
+Look for `orchestration` on the run, its agents, teammate entries and Router worker
+steps. It records the role, effective `provider/model`, effort, matching rule IDs,
+source and any fallback. With no applicable rules, ordinary routing still applies.
+
 ## Precedence (who picks the model)
 
 From highest to lowest:
 
 | # | Source                                                                                                                                                | Applies to                       |
 | - | ----------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------- |
-| 1 | The owner's model choice for the specific target chat (`chat.model`)                                                                                  | task chats, stage chats          |
-| 2 | This dispatch's own explicit choice: `model`, `reasoning_effort` or `pattern` on `subagent_run` or `ask_teammate`, or `model`/`reasoning_effort` on `task_create`/`task_update` | the one child or task |
-| 3 | A dedicated review/security specialist bot's configured model (`role` matches review/security/audit) when asked as a teammate without an explicit override | specialist teammate asks         |
-| 4 | The inherited router policy (the router scores this specific task/ask and picks its model, effort and pattern; wins over established agents' default models and the workspace default) | routed jobs only |
-| 5 | The target bot's default model or Default subagents model                                                                                             | non-routed runs                  |
-| 6 | The workspace default model                                                                                                                           | everything else                  |
+| 1 | Owner choice for this target chat, owner-pinned task or host-confirmed exception | That dispatch or task |
+| 2 | Matching owner preferences and allowed levels | Delegated work only |
+| 3 | Agent-requested model and permitted effort, or an explicit pattern | One child or task |
+| 4 | Dedicated specialist's configured model when asked without an explicit choice | Specialist teammate asks |
+| 5 | Inherited Router policy | Routed jobs |
+| 6 | Target bot's default model or Default subagents model | Non-routed runs |
+| 7 | Workspace default model | Remaining work |
 
 Notes:
 
-- A model or reasoning effort that the catalog does not offer fails the call with a message. It is never quietly
-  replaced, and the trace never says the router ran when it did not.
+- A requested model or effort that the catalog does not offer fails the call unless a rule supplies a safe,
+  traced alternative. A human exception cannot add an unsupported capability.
 - `pattern` without a routed parent fails ("pattern needs a Botkins Router chat").
 - A dispatch choice is held for that dispatch only. For a teammate ask, the choice is on the ask's view. For a task,
   the choice is on `task.model`, and it is put on the task chat as `chat.dispatchModel` only while that run works.
   The bot's model, reasoning, persona, permissions and tools do not change. Tests check this.
-- When the router is off, nothing is inherited, and `task.routerPolicy` is not passed on. Behavior is the same as
-  before this change.
+- When the router is off, `task.routerPolicy` is not passed on. Owner delegation rules still apply.
 
 ## Where the policy goes
 

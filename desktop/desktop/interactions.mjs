@@ -355,6 +355,14 @@ export class Interactions {
       throw new Error('Confirm private entry on the device you used or on the local computer.');
     }
     const { view } = entry;
+    // A generic approval (including a bot's control socket) is not an app review.
+    // Only device-call.mjs supplies the trusted responder, outside the answer.
+    if (view.orchestration && answer.action !== 'cancel') {
+      if (!human || person !== 'owner' || (responder?.local !== true && !responder?.device))
+        throw new Error('Only the owner can decide a delegation rule or exception in the app.');
+      if (answer.action === 'approve' && answer.reviewed !== true)
+        throw new Error('Open the app to review this delegation change first.');
+    }
     if (view.recheck) {
       if (human && (this.ws.closing || person !== "owner" || entry.task.stopped || entry.task.ended || answer.action !== "answer" || !view.choices.includes(answer.value)))
         throw new Error("Choose whether to recheck the requests.");

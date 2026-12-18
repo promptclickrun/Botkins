@@ -1349,7 +1349,7 @@ const SETTINGS_ONLY = new Set([
     return capability === "node-remote-v1" || (capability === "credentials-v1" && !HOST_SCOPED_CALLS.has(name));
   }),
   "clearApprovals", "setSourceRecordTypes", "setBackgroundSync",
-  "workspaceStats", "workspacePrune", "cacheInfo", "clearCache", "clearNativeBrowserProfile", "testNotification", "modelHolds", "clearModelHold",
+  "workspaceStats", "workspacePrune", "cacheInfo", "clearCache", "clearNativeBrowserProfile", "testNotification", "modelHolds", "clearModelHold", "previewOrchestration",
   "voiceSettings", "voiceOptions", "setVoice", "setVoiceKey", "localVoiceModels", "installLocalVoiceModel",
   "removeLocalVoiceModel", "cancelLocalVoiceModel", "previewLocalVoiceModel",
   "phoneLink", "startPhonePairing", "cancelPhonePairing", "setPhonePerson", "removePhone", "renamePhone",

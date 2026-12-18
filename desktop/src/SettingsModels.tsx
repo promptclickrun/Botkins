@@ -3,6 +3,8 @@ import { ChevronRight, X } from "lucide-react";
 import { BotAvatar } from "./Avatar";
 import { hasDecisionRouting } from "./DecisionRouting";
 import ModelHolds from "./ModelHolds";
+import { OrchestrationRules } from "./OrchestrationRules";
+import { ORCHESTRATION_RULES_CAP } from "./shared/orchestrationRules";
 import ModelPicker, { ModelBadge } from "./ModelPicker";
 import { pickerHost } from "./ModelPickerHost";
 import { CompactOnResumeSettings } from "./Preferences";
@@ -175,6 +177,8 @@ export function SettingsModels({ page, state, bots, preferences, bot, change, op
       {page === "defaults" && <>
         {hasDecisionRouting(state) && <Group><SettingsLink page="decision" open={open} value={state.settings.decisionModel?.model ?? "Off"} /></Group>}
         {supports("compaction-models-v1") && <Group title="Compaction"><CompactOnResumeSettings settings={preferences} change={change} fail={fail} /></Group>}
+        {owner && <OrchestrationRules rules={settings.orchestrationRules ?? []} models={catalog.models} bots={bots} supported={supports(ORCHESTRATION_RULES_CAP) && !!window.botkins.previewOrchestration}
+          hostName={state.remote?.using?.name} hostId={hostId} save={(orchestrationRules) => change({ orchestrationRules })} />}
         {supports("model-failover-v1") && <ModelHolds holds={readHolds ? holds : state.modelHolds ?? []} models={catalog.models} onClear={setHolds} canClear fail={fail} />}
       </>}
     </>}

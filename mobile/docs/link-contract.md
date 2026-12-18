@@ -1017,6 +1017,16 @@ Throughput and stuck tasks are worked out on each device from `task.stageHistory
 
 `settings.appearance.thinkingStyle` syncs like `backdrop` through `setPreferences`. It accepts `coast`, `current` or `orbit`. Missing or invalid saved values use `coast`. `avatarAnimations` remains local to each device.
 
+## Orchestration rules (`orchestration-rules-v1`)
+
+The owner's lasting guidance for the model and thinking level of delegated work: subagents, teammate asks, tasks and pipeline stages. The main chat never uses them.
+
+- **Setting.** `settings.orchestrationRules` is a list (default `[]`, at most 64) saved whole through `setPreferences({ orchestrationRules })`. It is owner-only: `MEMBER_PREFERENCE_FIELDS` excludes it, so members neither read nor write it.
+- **Rule.** `{ id, enabled?, provider?, model? | family?, role?, workType?, botId?, preferredModel?, defaultEffort?, allowedEfforts?, by?, updatedAt? }`. Unconstrained fields are omitted. A rule needs at least one of `preferredModel` (`provider/model`), `defaultEffort` or `allowedEfforts` (at most 32). Identifiers are ASCII without whitespace, up to 160 characters. `family` is a case-insensitive model id prefix that ends at a separator. `role` is one of `subagent`, `teammate`, `task`, `pipeline`, `draft`, `review`, `revise`, `escalate`. When both are set, `defaultEffort` must be one of `allowedEfforts`.
+- **Who saved it.** The host stamps `by: { kind: "bot", id, name? }` and `updatedAt` on owner-approved bot proposals. It ignores client stamps and retains its own on unchanged rules. A manual edit clears the bot attribution. A bot's saved rule shows "Saved by <bot>".
+- **Preview.** `previewOrchestration({ botId?, role?, workType?, provider?, model?, effort?, rules? })` → `{ provider?, model?, effort?, matched: string[], fallback? }`. It is owner-only and read-only and uses the same resolver as dispatch. `rules` previews an unsaved draft. `fallback` says in plain words why a disallowed choice fell back.
+- **Clients.** Settings › All defaults on the computer and Model defaults › Orchestration rules on the phone list, add, change, switch off and remove rules. Thinking choices come from the model catalog. Older hosts have no editor. The terminal supports `botkins orchestration list|preview`.
+
 ## Time zones and opt-in phone geofences (`timezones-v1`, `geofences-v1`)
 
 - **Owner time zones (`timezones-v1`).** `settings.timezones` holds `{ home, work }` as validated IANA time zone strings (up to 64 characters, checked via `Intl.DateTimeFormat`) or `null`. Setting `timezones` via `setPreferences` is owner-only (`MEMBER_PREFERENCE_FIELDS` excludes it), and `filterParts` strips it for team members. Clients attach their current IANA time zone as `options.tz` on owner `send` calls; the host validates it and stores `Message.tz` on owner human messages in owner-only chats (`filterParts` strips `Message.tz` for team members). Precedence on turns and default routines is `Message.tz`, then `settings.timezones.home`, then the computer's local time zone.

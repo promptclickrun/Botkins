@@ -258,6 +258,9 @@ export function ModelDefaults() {
   // The Backup model and what is on hold, on a computer that has them ("model-failover-v1").
   const failover = useHostCapability("model-failover-v1");
   const backup = describeChoice(settings?.backupModel, models, defaultProviderOf(providers));
+  // The owner's rules for delegated work ("orchestration-rules-v1"), on their own page.
+  const orchestration = useHostCapability("orchestration-rules-v1") && !member && canManageSettings;
+  const orchestrationCount = settings?.orchestrationRules?.length ?? 0;
 
   return (
     <Page title="Model defaults">
@@ -396,6 +399,9 @@ export function ModelDefaults() {
           />
         )}
         {failover && <Row title="On hold" chevron onPress={() => router.push("/models/holds")} />}
+        {orchestration && (
+          <Row title="Orchestration rules" subtitle={orchestrationCount ? orchestrationCount + (orchestrationCount === 1 ? " rule" : " rules") : "None"} chevron onPress={() => router.push("/models/orchestration")} />
+        )}
       </Group>
       {(routineModels || subagentModels || computerUseModels || avatarModels || compactionModels || upkeepModels || failover) && (
         <T variant="footnote" color="muted" style={{ marginTop: -space.md, paddingHorizontal: space.lg }}>

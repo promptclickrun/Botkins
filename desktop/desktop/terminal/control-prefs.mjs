@@ -387,6 +387,11 @@ export function prefsApi({ workspace, handlers }) {
     return { harness: value };
   };
   return {
+    // The socket cannot attest an owner gesture. Edits go through Settings or a reviewed proposal.
+    "orchestration.list": () => workspace.state.settings.orchestrationRules ?? [],
+    /** What delegated work would run on: { botId?, role?, workType?, provider?, model?, effort? }. */
+    "orchestration.preview": ([input]) => handlers.previewOrchestration(input && typeof input === "object" && !Array.isArray(input) ? input : {}),
+
     // ── Preferences ──
     /** The preferences by their keys: all of them, or the one named. */
     "preferences.get": ([key]) => {
