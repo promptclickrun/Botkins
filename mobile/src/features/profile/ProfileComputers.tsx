@@ -1,5 +1,6 @@
 // Profile › Computers: one row per profile host with a compact status Badge.
 // Swipe or long press reveals Remove, which always opens the confirmation Alert before any API call.
+import { afterConnection } from "@/state/firstRun";
 import { router, Stack } from "expo-router";
 import { Link2, Monitor, Plus, UserRound } from "lucide-react-native";
 import { useState } from "react";
@@ -34,7 +35,7 @@ export default function ProfileComputers() {
   const choose = async (host: ProfileHost) => {
     setRevealedId(null);
     const pairing = await selectProfileHost(host);
-    if (pairing) router.dismissTo(startPath(usePrefs.getState()));
+    if (pairing) await afterConnection(startPath(usePrefs.getState()));
   };
 
   const confirmRemove = (serverId: string) => {

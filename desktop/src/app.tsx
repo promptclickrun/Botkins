@@ -89,7 +89,7 @@ import { MenuPlaces } from "./MenuPlaces";
 import { hasSpaces } from "./spaces";
 import Welcome from "./Welcome";
 import FirstBot from "./FirstBot";
-import { SetupConnect, SetupNode, SetupTeam, type SetupPath } from "./SetupChoice";
+import { SetupConnect, SetupNode, SetupPhone, SetupTeam, type SetupPath } from "./SetupChoice";
 import { ProfileSetupInline } from "./ProfileSettings";
 import RequestPanel from "./RequestPanel";
 import { ProfileMigrationPrompt, useMigrationPrompt } from "./ProfileSettings";
@@ -487,7 +487,7 @@ function App() {
   const [setupPath, setSetupPathNow] = useState<SetupPath | "">(() => {
     try {
       const saved = sessionStorage.getItem(SETUP_KEY);
-      return saved === "computer" || saved === "team" || saved === "node" ? saved : "";
+      return saved === "phone" || saved === "computer" || saved === "team" || saved === "node" ? saved : "";
     } catch {
       return "";
     }
@@ -1383,9 +1383,11 @@ function App() {
   // provider, so it opens straight into the window. While the list loads, or every provider is still
   // starting, nothing is known yet, so an onboarded person isn't shown the welcome in the meantime.
   const isNodeHost = !!state?.nodeHost?.enabled && !state?.remote?.using;
-  const onboarded = !!state && (!!state.settings.onboarded || isNodeHost || state.chats.some(c => !c.main || c.messages.length > 0));
   const enabledProviders = providers?.filter((p) => p.enabled) ?? [];
   const connectedProviders = enabledProviders.filter(isConnected);
+  // Setup finished on a paired phone (a provider and a bot made there) counts as finished here too.
+  const phoneFinished = !!state && !state.remote?.using && state.bots.length > 0 && connectedProviders.length > 0;
+  const onboarded = !!state && (!!state.settings.onboarded || isNodeHost || phoneFinished || state.chats.some(c => !c.main || c.messages.length > 0));
   const settled = !!providers && !(enabledProviders.length > 0 && enabledProviders.every((p) => p.starting));
   // A first launch opens on the choice of where the bots run (src/SetupChoice.tsx), unless the window
   // already uses another computer or a team: their bots are already there.
@@ -1398,6 +1400,9 @@ function App() {
   useEffect(() => {
     if (welcome) setModal("");
   }, [welcome]);
+  useEffect(() => {
+    if (phoneFinished && !state?.settings.onboarded) void api.setPreferences({ onboarded: true }).catch(() => {});
+  }, [phoneFinished]);
   // With Spaces, Today is a space; without them (another computer, an older Botkins) there are no space pages.
   const spaces = !!state && hasSpaces(state);
   const openedSpace = page === "Space" ? state?.spaces?.find((s) => s.id === spaceId) : undefined;
@@ -1454,6 +1459,7 @@ function App() {
   // workspace has a bot.
   const noBots = !state.bots.length && !isNodeHost && !state.remote?.using && !memberTeam(state);
   const setting = firstRun || noBots;
+  if (setting && setupPath === "phone") return <SetupPhone back={() => setSetupPath("")} state={state} />;
   if (setting && setupPath === "computer") return <SetupConnect back={() => setSetupPath("")} />;
   if (setting && setupPath === "team") return <SetupTeam back={() => setSetupPath("")} initialJoin={teamJoinUrl || undefined} />;
   if (setting && setupPath === "node")

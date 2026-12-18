@@ -5,8 +5,13 @@ import type { ProviderStatus } from "./types";
 import ProviderIcon from "./ProviderIcon";
 import { BrandTrio } from "./BrandBots";
 import { FirstRunFrame, type OtherPath } from "./FirstRun";
-import { SETUP_PROVIDERS, currentProviders, describe, isConnected, plainError, reloadProviders, signInLabel, toolName, useProviders } from "./providers";
-import { PROVIDER_GROUP_COPY, splitOnboardingProviders } from "./onboardingChoices";
+import { SETUP_PROVIDERS, currentProviders, describe, isConnected, plainError, refreshModels, reloadProviders, signInLabel, toolName, useModelCatalog, useProviders } from "./providers";
+import { PROVIDER_GROUP_COPY, splitOnboardingProviders } from "./shared/onboardingChoices";
+import { chatReadiness, SETUP_PROBLEM_WORDS } from "./shared/guidedSetup";
+import { ProviderInstall } from "./ProviderSetup";
+import { ProviderKeyed } from "./ProviderKeyed";
+import { Services } from "./ProviderSettings";
+import { useAsk } from "./Pages";
 import "./settings.css";
 import "./models.css";
 
@@ -139,7 +144,13 @@ export default function Welcome({
   later?: () => void;
 }) {
   const { providers, error, reload } = useProviders();
+  const catalog = useModelCatalog();
+  const dialogs = useAsk();
   const { waiting, problem, setProblem, signIn, cancel } = useProviderSignIn();
+  /** The provider whose setup (a key, a local server, services, an install) is open in place. */
+  const [open, setOpen] = useState("");
+  const [setupBusy, setSetupBusy] = useState("");
+  const [checking, setChecking] = useState(false);
   const [finishing, setFinishing] = useState(false);
   /** The provider being switched on. */
   const [adding, setAdding] = useState("");
@@ -148,7 +159,10 @@ export default function Welcome({
   const title = useRef<HTMLHeadingElement>(null);
   const card = useRef<HTMLDivElement>(null);
   const { subscription: main, freeOrLocal, more } = splitOnboardingProviders(providers);
-  const connected = !!providers?.some(isConnected);
+  // Continue needs a chat model the computer lists, not only a connected flag or a saved key.
+  const ready = chatReadiness(providers, catalog.loading ? undefined : catalog.models);
+  const connected = ready.state === "ready";
+  const anyConnected = !!providers?.some(isConnected);
   const loaded = !!providers || !!error;
   // Focus lands on Get started once something is connected. Before that it rests on the title:
   // putting it on one provider's button would single that provider out.
@@ -175,10 +189,28 @@ export default function Welcome({
   async function choose(p: ProviderStatus) {
     const now = await switchOn(p);
     if (now?.enabled && now.installed && !now.connected && !now.starting && !now.error && now.signIn === "browser") await signIn(now);
+    else if (now?.enabled && !now.connected) setOpen(now.id);
+  }
+  /** Asks the computer for its providers and chat models again. Sends no message. */
+  async function check(id?: string) {
+    setChecking(true);
+    setProblem(undefined);
+    try {
+      await refreshModels(id ? { provider: id } : undefined);
+      await reloadProviders(true);
+    } catch (e) {
+      setProblem({ text: plainError(e), provider: id ?? "" });
+    } finally {
+      setChecking(false);
+    }
   }
   /** Another provider, from More providers: it is switched on and its row takes the focus. */
   async function add(p: ProviderStatus) {
-    if (await switchOn(p)) requestAnimationFrame(() => card.current?.querySelector<HTMLElement>(`[data-provider-row="${p.id}"]`)?.focus());
+    const now = await switchOn(p);
+    if (now) {
+      if (!now.connected) setOpen(now.id);
+      requestAnimationFrame(() => card.current?.querySelector<HTMLElement>(`[data-provider-row="${p.id}"]`)?.focus());
+    }
   }
   const plans = () => void api.openLink(COPILOT_PLANS).catch(() => {});
   const mark = (p: ProviderStatus) => (p.id === "copilot" ? <GitHubMark size={14} /> : <ProviderIcon provider={p.id} name={p.name} size={14} />);
@@ -212,12 +244,12 @@ export default function Welcome({
     if (!p.installed)
       return (
         p.install && (
-          <button className="welcome-secondary" aria-label={"Get " + toolName(p)} onClick={() => void api.openLink(p.install!.url).catch(() => {})}>
+          <button className="welcome-secondary" aria-label={"Get " + toolName(p)} aria-expanded={open === p.id} onClick={() => setOpen(open === p.id ? "" : p.id)}>
             Get it
           </button>
         )
       );
-    if (p.connected)
+    if (p.connected && (p.signIn === "browser" || modelsFor(p.id)))
       return (
         <span className="welcome-provider-state on">
           <Check size={15} aria-hidden="true" />
@@ -241,7 +273,50 @@ export default function Welcome({
           {signInLabel(p)}
         </button>
       );
-    return <span className="welcome-provider-state">Set up in Settings</span>;
+    // A key, a local server or a provider's model services: set up here, in the row.
+    if (p.signIn === "key" || p.signIn === "services" || p.connected)
+      return (
+        <button className="welcome-secondary" aria-expanded={open === p.id} aria-label={"Set up " + p.name} onClick={() => setOpen(open === p.id ? "" : p.id)}>
+          {open === p.id ? "Close" : "Set up"}
+        </button>
+      );
+    return null;
+  }
+  const modelsFor = (id: string) => !catalog.loading && chatReadiness(providers, catalog.models, id).state === "ready";
+  /** The setup a provider needs, open in its row: an install, a key and settings, or model services. */
+  function setup(p: ProviderStatus) {
+    if (open !== p.id) return null;
+    const mine = chatReadiness(providers, catalog.loading ? undefined : catalog.models, p.id);
+    return (
+      <div className="welcome-setup" aria-label={p.name + " setup"} role="group">
+        {!p.installed ? (
+          <ProviderInstall provider={p} available windows={/Windows/i.test(navigator.userAgent)} onInstalled={() => reloadProviders(true)} />
+        ) : p.signIn === "key" && p.keyed ? (
+          <ProviderKeyed provider={p} keyed={p.keyed} ask={dialogs.ask} busy={setupBusy} setBusy={setSetupBusy} />
+        ) : p.signIn === "services" && !p.starting && !p.error ? (
+          <Services provider={p} ask={dialogs.ask} />
+        ) : null}
+        {p.installed && (
+          <div className="welcome-check">
+            {mine.state === "ready" ? (
+              <span className="welcome-provider-state on" role="status">
+                <Check size={15} aria-hidden="true" />
+                Chat model available
+              </span>
+            ) : mine.state === "no-models" ? (
+              <span className="welcome-check-problem" role="alert">
+                <CircleAlert size={15} aria-hidden="true" />
+                {SETUP_PROBLEM_WORDS["no-models"].text}
+              </span>
+            ) : null}
+            <button className="welcome-secondary" disabled={checking || !!setupBusy} onClick={() => void check(p.id)}>
+              {checking ? <LoaderCircle size={14} className="spin" aria-hidden="true" /> : null}
+              Check models
+            </button>
+          </div>
+        )}
+      </div>
+    );
   }
   // The three main choices are described in the same few words, so their rows are the same.
   const about = (p: ProviderStatus) => (SETUP_PROVIDERS.includes(p.id) ? "Your " + p.name + " plan" : describe(p));
@@ -265,6 +340,7 @@ export default function Welcome({
           <small>{line(p)}</small>
         </span>
         <span className="welcome-provider-action">{action(p)}</span>
+        {setup(p)}
         {waiting === p.id && (
           <p className="welcome-note" role="status">
             Your browser opened {p.id === "copilot" ? "github.com" : "a sign-in page for " + p.name}. Finish signing in there, then come back.
@@ -347,7 +423,7 @@ export default function Welcome({
                 </ul>
               ) : (
                 <p className="welcome-group-empty">
-                  Run local models with Ollama, LM Studio, or another OpenAI-compatible server in Settings › Model providers.
+                  Run local models with Ollama, LM Studio, or another OpenAI-compatible server under More providers.
                 </p>
               )}
             </div>
@@ -362,6 +438,18 @@ export default function Welcome({
         </div>
       )}
 
+      {anyConnected && !connected && !open && ready.state !== "loading" && ready.state !== "starting" && (
+        <div className="welcome-problem" role="alert">
+          <CircleAlert size={16} />
+          <span>
+            {SETUP_PROBLEM_WORDS["no-models"].text}{" "}
+            <button className="set-link" disabled={checking} onClick={() => void check()}>
+              Check models
+            </button>
+          </span>
+        </div>
+      )}
+      {dialogs.node}
       {connected && (
         <div className="welcome-action">
           <button

@@ -11,6 +11,7 @@ import "./remotehosts.css";
 import type { State } from "./types";
 import type { OtherPath } from "./FirstRun";
 import { ProfileSetupInline } from "./ProfileSettings";
+import PhoneSettings from "./PhoneSettings";
 
 const api = window.botkins;
 
@@ -53,6 +54,31 @@ function Problem({ text }: { text: string }) {
       <span>{text}</span>
     </div>
   ) : null;
+}
+
+/**
+ * Pair my phone, before any provider is connected: phone access and the pairing code, as in
+ * Settings › Phone. The phone can then finish setup (a provider, the first bot); once this computer
+ * has a bot and a connected provider, the first run ends here by itself.
+ */
+export function SetupPhone({ back, state }: { back: () => void; state: State }) {
+  const title = useRef<HTMLHeadingElement>(null);
+  useEffect(() => title.current?.focus(), []);
+  return (
+    <WelcomeFrame label="setup-phone-title">
+      <div className="welcome-card setup-card">
+        <SetupBack back={back} />
+        <h1 id="setup-phone-title" ref={title} tabIndex={-1}>
+          Pair my phone
+        </h1>
+        <p className="welcome-lede">Turn on phone access to see the QR code and the pairing code. You can finish setup from your phone.</p>
+        <div className="setup-step">
+          <PhoneSettings state={state} />
+        </div>
+        <p className="welcome-foot">You can change this later in Settings › Phone.</p>
+      </div>
+    </WelcomeFrame>
+  );
 }
 
 /** Connect to another computer: its pairing link (or address and code), then the window uses it. */

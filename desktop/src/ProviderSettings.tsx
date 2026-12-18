@@ -616,7 +616,7 @@ export default function ProviderSettings({
 }
 
 /** OpenCode's model services: the connected ones, and Connect a service… */
-function Services({ provider, ask }: { provider: ProviderStatus; ask: Ask }) {
+export function Services({ provider, ask }: { provider: ProviderStatus; ask: Ask }) {
   const [list, setList] = useState<ProviderService[]>();
   const [error, setError] = useState("");
   const [connecting, setConnecting] = useState(false);

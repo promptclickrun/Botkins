@@ -1,3 +1,4 @@
+import { afterConnection } from "@/state/firstRun";
 import { router } from "expo-router";
 import { useState } from "react";
 import { LinkError } from "@/link/client";
@@ -27,7 +28,7 @@ export function usePairing() {
       const pairing = await pairWith(target, person);
       haptic.success();
       showToast("Paired with " + pairing.name, "success");
-      router.dismissTo(startPath(usePrefs.getState()));
+      await afterConnection(startPath(usePrefs.getState()));
       return true;
     } catch (reason) {
       haptic.warn();

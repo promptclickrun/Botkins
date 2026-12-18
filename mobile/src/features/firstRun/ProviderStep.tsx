@@ -1,0 +1,133 @@
+// The first launch's provider step on the phone, for the computer's owner only (design B). Each
+// supported way is actionable here: a switched-off provider turns on in place, sign-in and install
+// run in the existing sheet (/models/signin), a key, a local server or free services open the
+// provider's own page. Success means the computer lists a chat model for that provider; no test
+// message is sent. The bot draft stays in the caller while this runs.
+import { type Href, router } from "expo-router";
+import { CircleAlert, CircleCheck, RefreshCw } from "lucide-react-native";
+import { useState } from "react";
+import { ScrollView, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import type { ProviderStatus } from "@/link/types";
+import { refresh, useHostCapability, useHostMember, useModelsFor, useProvidersFor, useProvidersHostId } from "@/state/hooks";
+import { api, callHost } from "@/state/link";
+import { Button, Group, Loading, Row, ProviderIcon, space, T, useTheme } from "@/ui";
+import { chatReadiness, SETUP_PROBLEM_WORDS, setupProblem } from "../../../../desktop/src/shared/guidedSetup";
+import { PROVIDER_GROUP_COPY, splitOnboardingProviders } from "../../../../desktop/src/shared/onboardingChoices";
+import { providerAction, SIGNIN_CAPABILITY } from "../models/signin";
+
+export function ProviderStep({ hostName, draft, back, done, skip }: { hostName: string; draft: unknown; back: () => void; done: () => void; skip: () => void }) {
+  const { colors } = useTheme();
+  const insets = useSafeAreaInsets();
+  const providers = useProvidersFor(undefined);
+  const models = useModelsFor(undefined);
+  const hostId = useProvidersHostId();
+  const member = useHostMember(hostId);
+  const capable = useHostCapability(SIGNIN_CAPABILITY, hostId);
+  const [chosen, setChosen] = useState<string>();
+  const [busy, setBusy] = useState("");
+  const [problem, setProblem] = useState<string>();
+  const ready = chatReadiness(providers.value, models.value, chosen);
+  const any = chatReadiness(providers.value, models.value);
+
+  if (member) return <View style={{ padding: space.xl, paddingTop: insets.top + space.huge }}><T>Only the owner of {hostName} can set up providers.</T></View>;
+  if (!providers.value) return providers.error ? (
+    <View style={{ padding: space.xl, paddingTop: insets.top + space.huge, gap: space.lg }}>
+      <T>Botkins couldn't check the providers on {hostName}.</T>
+      <Button title="Try again" icon={RefreshCw} onPress={() => void providers.reload()} />
+    </View>
+  ) : <Loading label="Checking providers…" />;
+
+  /** Turns a provider on (when needed) and opens its own way in, without Settings. */
+  async function start(p: ProviderStatus) {
+    setChosen(p.id);
+    setProblem(undefined);
+    setBusy(p.id);
+    try {
+      if (!p.enabled) {
+        if (hostId) await callHost(hostId, "setProviderEnabled", p.id, true);
+        else await api.setProviderEnabled(p.id, true);
+        await refresh("providers", hostId);
+      }
+    } catch (error) {
+      setProblem(SETUP_PROBLEM_WORDS[setupProblem(error instanceof Error ? error.message : String(error))].text);
+      return;
+    } finally {
+      setBusy("");
+    }
+    const action = providerAction({ ...p, enabled: true }, capable);
+    if (action.kind === "install") return router.push({ pathname: "/models/signin", params: { id: p.id, mode: "install" } } as unknown as Href);
+    if (action.kind === "signin") return router.push({ pathname: "/models/signin", params: { id: p.id, mode: "signin" } } as unknown as Href);
+    if (action.kind === "token") return router.push({ pathname: "/models/signin", params: { id: p.id, mode: "token" } } as unknown as Href);
+    // A key, a local server, free services or a guide: the provider's own page has every field.
+    if (action.kind !== "none") return router.push({ pathname: "/models/[id]", params: { id: p.id } } as unknown as Href);
+    await check();
+  }
+
+  /** Asks the computer for its providers and chat models again. Never sends a message. */
+  async function check() {
+    setBusy("check");
+    setProblem(undefined);
+    try {
+      await refresh("providers", hostId);
+      await refresh("models", hostId);
+    } catch (error) {
+      setProblem(SETUP_PROBLEM_WORDS[setupProblem(error instanceof Error ? error.message : String(error))].text);
+    } finally {
+      setBusy("");
+    }
+  }
+
+  const { subscription, freeOrLocal, more } = splitOnboardingProviders(providers.value);
+  const status = chosen ? ready : any;
+  const name = (id?: string) => providers.value?.find((p) => p.id === id)?.name ?? "The provider";
+  const row = (p: ProviderStatus) => (
+    <Row key={p.id} title={p.name} subtitle={p.enabled && p.connected ? "Connected" : p.enabled && !p.installed ? "Install on " + hostName : undefined}
+      leading={<ProviderIcon provider={p.id} name={p.name} size={32} tile />} chevron
+      value={busy === p.id ? "…" : p.enabled && p.connected ? undefined : p.signIn === "browser" ? "Sign in" : p.signIn === "key" ? "Set up" : "Choose"}
+      disabled={!!busy} onPress={() => void start(p)} />
+  );
+
+  return (
+    <View style={{ flex: 1 }}>
+      <ScrollView contentContainerStyle={{ padding: space.xl, paddingTop: insets.top + space.lg, paddingBottom: 160, gap: space.lg }}>
+        {draft != null && <Button title="Starters" variant="ghost" size="sm" onPress={back} style={{ alignSelf: "flex-start" }} />}
+        <View style={{ gap: space.sm }}>
+          <T variant="display" accessibilityRole="header">Connect a model provider</T>
+          <T color="muted">Choose one for {hostName}. You only need to do this once.</T>
+        </View>
+        {status.state === "ready" ? (
+          <View accessibilityRole="summary" style={{ flexDirection: "row", gap: space.md, alignItems: "center", backgroundColor: colors.surface, padding: space.lg, borderRadius: 16 }}>
+            <CircleCheck size={22} color={colors.success} />
+            <View style={{ flex: 1 }}>
+              <T variant="headline">{name(status.provider)} connected</T>
+              <T variant="footnote" color="muted">Chat model available</T>
+            </View>
+          </View>
+        ) : (
+          <>
+            <Group>{subscription.map(row)}</Group>
+            {freeOrLocal.length > 0 && <T variant="headline" accessibilityRole="header">{PROVIDER_GROUP_COPY.freeOrLocal.title}</T>}
+            {freeOrLocal.length > 0 && <Group>{freeOrLocal.map(row)}</Group>}
+            {more.length > 0 && <T variant="headline" accessibilityRole="header">More providers</T>}
+            {more.length > 0 && <Group>{more.map(row)}</Group>}
+          </>
+        )}
+        {(problem || status.state === "no-models" || status.state === "failed") && (
+          <View accessibilityRole="alert" style={{ flexDirection: "row", gap: space.sm, alignItems: "flex-start" }}>
+            <CircleAlert size={18} color={colors.danger} />
+            <T variant="subhead" color="danger" style={{ flex: 1 }}>
+              {problem ?? (status.state === "no-models" ? SETUP_PROBLEM_WORDS["no-models"].text : SETUP_PROBLEM_WORDS[setupProblem(status.state === "failed" ? status.error : "")].text)}
+              {draft != null ? " Your bot draft is saved." : ""}
+            </T>
+          </View>
+        )}
+      </ScrollView>
+      <View style={{ position: "absolute", left: 0, right: 0, bottom: 0, gap: space.sm, paddingHorizontal: space.xl, paddingTop: space.md, paddingBottom: Math.max(insets.bottom, space.md) + space.sm, backgroundColor: colors.canvas }}>
+        {status.state === "ready" ? <Button title="Continue" size="lg" wide onPress={done} />
+          : <Button title="Check models" icon={RefreshCw} size="lg" wide loading={busy === "check"} disabled={!!busy} onPress={() => void check()} />}
+        <Button title="Not now" variant="ghost" wide onPress={skip} />
+      </View>
+    </View>
+  );
+}

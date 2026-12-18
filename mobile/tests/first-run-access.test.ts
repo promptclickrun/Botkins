@@ -1,0 +1,106 @@
+// The guided first launch's device access list (src/features/firstRun/AccessList.tsx), compiled and
+// mounted with stand-in native views: design B's groups and order, no request on view, Allow runs
+// the shared grant, a refusal offers Settings, and Done sits in a safe-area footer outside the list.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { act, createElement as el } from "react";
+import { mount, phoneModule } from "./render-phone";
+
+const host = (name: string) => (props: Record<string, unknown>) => el(name, props, props.children as never);
+
+async function render(options: { grant?: (source: string, level: string) => unknown; levels?: Record<string, string>; bottom?: number } = {}) {
+  const asked: string[] = [];
+  const granted: string[][] = [];
+  const opened: string[] = [];
+  const levels = options.levels ?? {};
+  const rn = {
+    View: host("View"), ScrollView: host("ScrollView"), Platform: { OS: "ios" },
+    AppState: { addEventListener: () => ({ remove() {} }) },
+    Linking: { openSettings: async () => { opened.push("settings"); } },
+    ActionSheetIOS: { showActionSheetWithOptions: (_: unknown, pick: (i: number) => void) => pick(0) },
+    Alert: { alert() {} },
+  };
+  const icon = () => null;
+  const ui = {
+    Button: (props: Record<string, unknown>) => el("Button", props),
+    IconTile: () => null, MascotPair: () => null, T: host("T"), Tap: host("Tap"),
+    radius: { lg: 20, pill: 999 }, space: { xs: 4, sm: 8, md: 12, lg: 16, xl: 20, xxl: 24, huge: 32 },
+    tint: (c: string) => c, useTheme: () => ({ colors: { success: "green", line: "grey", canvas: "white", surface: "s", ink: "k", danger: "r" } }),
+  };
+  const sourceUi = new Proxy({}, { get: (_, source: string) => ({ icon, color: "x", check: async () => { asked.push("check:" + source); return { state: "granted" }; }, ask: async () => { asked.push("ask:" + source); return { state: "granted" }; } }) });
+  const grant = {
+    grantSource: async (source: string, level: string) => { granted.push([source, level]); return options.grant ? options.grant(source, level) : { access: { state: "granted" }, saved: true }; },
+    usable: (a?: { state: string }) => a?.state === "granted" || a?.state === "limited" || a?.state === "asked",
+  };
+  const AccessList = phoneModule("../src/features/firstRun/AccessList", {
+    "lucide-react-native": new Proxy({}, { get: () => icon }),
+    "react-native": rn,
+    "react-native-safe-area-context": { useSafeAreaInsets: () => ({ top: 47, bottom: options.bottom ?? 34, left: 0, right: 0 }) },
+    "@/device/tools": { SOURCE_NAMES: new Proxy({}, { get: (_, s: string) => s[0].toUpperCase() + s.slice(1) }), levelsOf: (s: string) => (s === "calendar" ? ["off", "read", "interact"] : ["off", "read"]) },
+    "@/state/devicePrefs": { useDevicePrefs: Object.assign((pick: (s: unknown) => unknown) => pick({ sources: levels }), { getState: () => ({ sources: levels }) }) },
+    "@/ui": ui,
+    "../device/grant": grant,
+    "../device/sources": { SOURCE_UI: sourceUi },
+  }).AccessList;
+  let done = 0;
+  const view = await mount(el(AccessList, { host: "Studio Mac", sources: ["photos", "alarms", "calendar", "location", "mail"], done: false, onDone: () => done++ }));
+  return { ...view, asked, granted, opened, done: () => done };
+}
+
+const texts = (node: { findAll: (p: (n: { type: unknown }) => boolean) => Array<{ props: { children?: unknown } }> }) =>
+  node.findAll((n) => n.type === "T").map((n) => [n.props.children].flat().join(""));
+
+test("design B groups, in order, and viewing the list asks for nothing", async () => {
+  const { root, asked, unmount } = await render();
+  const shown = texts(root.root);
+  assert.ok(shown.includes("Studio Mac connected"));
+  assert.ok(shown.includes("What can your bots use?"));
+  const order = ["Planning & people", "Calendar", "Alarms", "Personal data & media", "Location", "Photos", "Actions on this phone", "Mail"].map((t) => shown.indexOf(t));
+  assert.ok(order.every((i, n) => i >= 0 && (n === 0 || i > order[n - 1])), JSON.stringify(order));
+  assert.deepEqual(asked.filter((a) => a.startsWith("ask:")), [], "nothing is requested on view");
+  assert.deepEqual(asked, [], "only sources already on are checked");
+  await unmount();
+});
+
+test("Done sits in a safe-area footer outside the scrolling list", async () => {
+  const { root, unmount } = await render({ bottom: 34 });
+  const scroll = root.root.findByType("ScrollView" as never);
+  const done = root.root.findByType("Button" as never);
+  assert.equal(done.props.title, "Done");
+  // Not inside the list.
+  assert.throws(() => scroll.findByType("Button" as never));
+  const footerOf = (r: typeof root) => r.root.findAll((n) => (n.type as unknown) === "View" && n.props.accessibilityLabel === "Done footer")[0];
+  const footer = footerOf(root);
+  assert.ok(footer.findByType("Button" as never), "Done is in the footer");
+  const style = footer.props.style;
+  assert.equal(style.position, "absolute");
+  assert.equal(style.bottom, 0);
+  assert.equal(style.left, 0);
+  assert.equal(style.right, 0);
+  assert.equal(style.paddingBottom, 34 + 8, "clears the home indicator");
+  // A phone without a home indicator still keeps a margin.
+  await unmount();
+  const flat = await render({ bottom: 0 });
+  assert.equal(footerOf(flat.root).props.style.paddingBottom, 12 + 8);
+  await flat.unmount();
+});
+
+test("Allow asks for one source, picks the level where there are two, and shows Allowed", async () => {
+  const { root, granted, unmount } = await render();
+  const allow = (name: string) => root.root.findAll((n) => (n.type as unknown) === "Tap" && n.props.accessibilityLabel === "Allow " + name)[0];
+  await act(async () => allow("Photos").props.onPress());
+  await act(async () => allow("Calendar").props.onPress());
+  assert.deepEqual(granted, [["photos", "read"], ["calendar", "read"]]);
+  await unmount();
+});
+
+test("a refusal offers Settings and never saves", async () => {
+  const { root, opened, unmount } = await render({ grant: () => ({ access: { state: "denied" }, refused: true, saved: false }) });
+  const tap = () => root.root.findAll((n) => (n.type as unknown) === "Tap" && String(n.props.accessibilityLabel).endsWith("Photos"))[0];
+  await act(async () => tap().props.onPress());
+  assert.equal(tap().props.accessibilityLabel, "Settings Photos");
+  assert.ok(texts(root.root).includes("Off in iOS Settings"));
+  await act(async () => tap().props.onPress());
+  assert.deepEqual(opened, ["settings"]);
+  await unmount();
+});
