@@ -653,6 +653,7 @@ test("CLI models --refresh [--provider <id>], providers list version/update colu
 
 test("terminal list and confirmation show runtime-only updates without a fictitious SDK upgrade", async t => {
   const sdk = "2.10.0";
+  let prerelease = "1.4.0-1";
   let runtime = { installedVersion: "1.2.0", source: "system", channel: "stable" };
   const changes = [];
   const provider = new FakeProvider("copilot", { name: "GitHub Copilot", cli: () => ({
@@ -670,7 +671,7 @@ test("terminal list and confirmation show runtime-only updates without a fictiti
   const providers = new Providers([provider]);
   const workspace = new Workspace(tempDir(t), providers, () => {}, {
     cliUpdateAutoCheck: false,
-    cliUpdateFetch: async url => Response.json(url.includes("@github") ? { latest: "1.3.0", prerelease: "1.4.0-1" } : { latest: sdk }),
+    cliUpdateFetch: async url => Response.json(url.includes("@github") ? { latest: "1.3.0", prerelease } : { latest: sdk }),
   });
   t.after(() => workspace.close());
   const handlers = controlApi({ runtime: { workspace, handlers: {}, link: null, phone: null, providers }, log: null, signIns: { token: () => false } });
@@ -687,6 +688,17 @@ test("terminal list and confirmation show runtime-only updates without a fictiti
   assert.match(await run("update", "copilot", "--channel", "prerelease", "--yes"), /runtime 1\.4\.0-1/i);
   assert.deepEqual(changes, [{ sdk: null, version: "1.4.0-1", channel: "prerelease" }]);
   assert.match(await run("list"), /runtime 1\.4\.0-1/i);
+  runtime = { installedVersion: "1.3.0", source: "bundled", channel: "prerelease" };
+  provider.versionNow = runtime.installedVersion;
+  prerelease = undefined;
+  const fallback = await run("list", "--refresh");
+  assert.match(fallback, /runtime 1\.3\.0 \(bundled, prerelease\)/i);
+  assert.match(fallback, /No compatible prerelease/i);
+  assert.doesNotMatch(fallback, /up to date/i);
+  const kept = await run("update", "copilot", "--yes");
+  assert.match(kept, /No compatible prerelease/i);
+  assert.doesNotMatch(kept, /command: Update/i);
+  assert.equal(changes.length, 1, "no replacement while the preview is unavailable");
 });
 
 test("CLI update reports EACCES permission failures and shadowed duplicate binaries plainly", async (t) => {

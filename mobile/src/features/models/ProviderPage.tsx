@@ -204,7 +204,8 @@ function Detail({ provider, sourceHostId, stale }: { provider: ProviderStatus; s
     { title: sdk ? "SDK version" : "Version", value: versionValue },
     { title: "Copy in use", value: copyValue },
     { title: "Runtime version", value: runtime && (runtime.installedVersion ?? "Unknown") },
-    { title: "Runtime source", value: runtime && [runtimeSourceLabel(runtime.source), runtime.channel === "prerelease" && "Prerelease"].filter(Boolean).join(" · ") },
+    { title: "Runtime source", value: runtime && runtimeSourceLabel(runtime.source) },
+    { title: "Runtime channel", value: runtime && (runtime.channel === "prerelease" ? "Prerelease" : "Stable") },
   ].filter((fact): fact is { title: string; value: string } => !!fact.value);
 
   return (
@@ -257,6 +258,7 @@ function Detail({ provider, sourceHostId, stale }: { provider: ProviderStatus; s
               subtitle={[
                 cliBusy && cli.message,
                 runtime ? !cliBusy && pendingUpdates(cli) : cli.updateAvailable && cli.latestVersion,
+                !cliBusy && runtime?.fallbackReason,
                 runtime?.updateAvailable && !cliBusy && "Newer Copilot models can need a newer runtime",
                 cli.checkedAt && `Checked ${new Date(cli.checkedAt).toLocaleString()}`,
               ].filter(Boolean).join(" · ")}

@@ -106,6 +106,19 @@ test("a runtime-only update installs from the phone and reports the new runtime"
   await view.unmount();
 });
 
+test("the phone separates the selected channel from a fallback runtime and explains why it is running", async () => {
+  const { ProviderPage } = page(copilot({ binarySource: "bundled", canUpdate: true, updateAvailable: false, installedVersion: "2.0.1", latestVersion: "2.0.1", checkedAt: 1,
+    runtime: { ...runtime, source: "managed", latestVersion: "1.0.1", channel: "prerelease", updateAvailable: false, fallbackReason: "No compatible prerelease is available." } }));
+  const view = await mount(el(ProviderPage as never));
+  assert.equal(titled(view, "Runtime source")?.props.subtitle, "Managed by Botkins");
+  assert.equal(titled(view, "Runtime version")?.props.subtitle, "1.0.1");
+  assert.equal(titled(view, "Runtime channel")?.props.subtitle, "Prerelease");
+  assert.equal(titled(view, "Prerelease runtimes")?.props.toggled, true);
+  assert.ok(rows(view).some(n => String(n.props.subtitle).includes("No compatible prerelease is available.")));
+  assert.equal(titled(view, "SDK and runtime are up to date"), undefined);
+  await view.unmount();
+});
+
 test("prerelease runtimes are an explicit opt-in on the phone", async () => {
   const { ProviderPage, updates, alerts } = page(
     copilot({ binarySource: "bundled", canUpdate: true, updateAvailable: false, sdkUpdateAvailable: false, installedVersion: "2.0.1", latestVersion: "2.0.1", checkedAt: 1, runtime: { ...runtime, latestVersion: "1.0.1", updateAvailable: false } }),

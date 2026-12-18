@@ -450,7 +450,7 @@ export const workspace = {
                 u.sdkUpdateAvailable && `SDK ${u.installedVersion} -> ${u.latestVersion}`,
                 u.runtime.updateAvailable && `runtime ${u.runtime.installedVersion} -> ${u.runtime.latestVersion}`,
               ].filter(Boolean);
-              return changes.join(", ") || (u.latestVersion && u.runtime.latestVersion ? "up to date" : "check unavailable");
+              return changes.join(", ") || (u.runtime.fallbackReason ? "fallback" : u.latestVersion && u.runtime.latestVersion ? "up to date" : "check unavailable");
             }
             if (u.updateAvailable && u.installedVersion && u.latestVersion) return `${u.installedVersion} -> ${u.latestVersion}`;
             if (u.updateAvailable && u.latestVersion) return `-> ${u.latestVersion}`;
@@ -469,7 +469,7 @@ export const workspace = {
                   : entry.cliUpdate?.installedVersion ?? entry.version ?? "",
                 updateCell(entry),
                 [entry.account, entry.plan].filter(Boolean).join(", "),
-                entry.cliUpdate?.error ?? entry.error ?? (entry.connected ? (entry.token ?? "") : entry.message ?? ""),
+                entry.cliUpdate?.error ?? entry.error ?? entry.cliUpdate?.runtime?.fallbackReason ?? (entry.connected ? (entry.token ?? "") : entry.message ?? ""),
               ]),
             ),
           );

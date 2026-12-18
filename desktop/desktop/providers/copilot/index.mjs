@@ -35,7 +35,7 @@ import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeF
 import { join } from "node:path";
 import * as bundledSdk from "@microsoft/copilot-sdk";
 import { CopilotSdkStore } from "./sdk-store.mjs";
-import semver from "semver";
+import { meetsRuntimeFloor } from "../runtime-versions.mjs";
 import { bundledCliVersion, cliVersion, runtimeCandidates, validRuntime } from "./cli-runtime.mjs";
 import { WidgetProof, WidgetProofError } from "../widget-proof.mjs";
 import { ModelProvider, ProviderSession, typedSchema, usageData } from "../provider.mjs";
@@ -777,19 +777,24 @@ export class CopilotProvider extends ModelProvider {
     });
     await this.selection;
   }
-  async runtimes() {
+  async runtimes(channel) {
     await this.selectSdk();
     if (!this.sdkStore?.system) return [{ source: "bundled", version: this.sdkRuntimeVersion }];
-    this.candidates ??= Promise.all([this.sdkStore.managed(), this.sdkStore.system().catch(() => null)])
-      .then(copies => runtimeCandidates(this.sdkRuntimeVersion, this.runtimeChannel, ...copies));
-    return this.candidates;
+    // One PATH probe serves both startup and an explicit channel switch.
+    this.candidates ??= Promise.all([this.sdkStore.managed(), this.sdkStore.system().catch(() => null)]);
+    return runtimeCandidates(this.sdkRuntimeVersion, channel ?? this.runtimeChannel, ...await this.candidates);
+  }
+  runtimeStatus(runtime) {
+    if (!runtime) return null;
+    return { installedVersion: runtime.version, source: runtime.source, channel: this.runtimeChannel,
+      ...(runtime.fallbackReason && { fallbackReason: runtime.fallbackReason }) };
   }
   async runtimeInfo() {
     const selected = this.runningRuntime ?? (await this.runtimes())[0];
     const client = await this.connection?.catch(() => null);
     const runtime = this.runningRuntime ?? selected;
-    const installedVersion = client ? await handshake(() => verifyRuntime(client)).catch(() => runtime.version) : runtime.version;
-    return { installedVersion, source: runtime.source, channel: this.runtimeChannel };
+    if (client && !runtime.path) runtime.version = await handshake(() => verifyRuntime(client)).catch(() => runtime.version);
+    return this.runtimeStatus(runtime);
   }
   async activate(copy, selected, channel, previous, candidate) {
     if (this.isBusy() || this.connection !== previous) throw new Error("Copilot changed during the update. Try again when idle.");
@@ -799,7 +804,10 @@ export class CopilotProvider extends ModelProvider {
       await this.switching;
       this.runtimeChannel = channel;
       this.candidates = null;
-      if (!candidate) return;
+      if (!candidate) {
+        this.runningRuntime = { ...selected, fallbackReason: undefined };
+        return;
+      }
       // Publish the whole pair before releasing callers waiting in client().
       const relay = this.relayed;
       this.relayed = null;
@@ -823,20 +831,30 @@ export class CopilotProvider extends ModelProvider {
     const copy = version ? await this.sdkStore.install(version) :
       { sdk: this.sdk, version: this.sdkVersion ?? null, runtimeVersion: this.sdkRuntimeVersion };
     let runtime = this.runningRuntime;
+    if (target?.version && !meetsRuntimeFloor(target.version, runtime.version, channel)) {
+      throw new Error("The selected Copilot CLI is older or incompatible.");
+    }
     if (!version && !target?.version) {
-      // A preview channel can currently point at stable. Do not start a second
-      // in-process runtime just to save a preference.
+      if (!validRuntime(runtime.version, channel)) throw new Error("No compatible stable Copilot CLI is available.");
+      // Save the channel without starting a second copy of the same runtime.
       await waitIfBusy?.();
       return this.activate(copy, runtime, channel, previous);
     }
     // The SDK and CLI tags can move independently between a check and a download.
     // Never replace a newer compatible bundle with the registry's older CLI.
-    if (target?.version && (!validRuntime(copy.runtimeVersion, channel) || semver.gt(target.version, copy.runtimeVersion))) {
-      runtime = await this.sdkStore.installRuntime(target.version, channel);
+    if (target?.version) {
+      if (channel !== this.runtimeChannel) {
+        const [local] = await this.runtimes(channel);
+        if (local.version === target.version) runtime = local;
+      }
+      if (runtime.version !== target.version && !meetsRuntimeFloor(copy.runtimeVersion, target.version, channel)) {
+        if (!meetsRuntimeFloor(target.version, copy.runtimeVersion, channel)) throw new Error("No compatible Copilot CLI for the selected SDK.");
+        runtime = await this.sdkStore.installRuntime(target.version, channel);
+        if (runtime.version !== target.version) throw new Error("The installed Copilot CLI does not match the selected runtime.");
+      }
     }
     const [selected] = runtimeCandidates(copy.runtimeVersion, channel, runtime);
-    if (target?.version && (semver.major(selected.version) !== semver.major(target.version) ||
-        semver.lt(selected.version, target.version) || !validRuntime(selected.version, channel))) {
+    if (target && !meetsRuntimeFloor(selected.version, target.version || this.runningRuntime.version, channel)) {
       throw new Error("No compatible Copilot CLI for the selected SDK.");
     }
     // Keep the old client alive until the new runtime answers. A turn can start during download.
@@ -876,7 +894,11 @@ export class CopilotProvider extends ModelProvider {
         ...(this.sdkStore && { prepare: () => this.client(),
           update: (version, waitIfBusy, target) => this.updateSdk(version, waitIfBusy, target),
           runtimeChannel: { kind: "npm", package: "@github/copilot" } }) },
-      ...(this.sdkStore && { runtime: () => this.runtimeInfo() }),
+      ...(this.sdkStore && {
+        runtime: () => this.runtimeInfo(),
+        runningRuntime: () => this.runtimeStatus(this.runningRuntime),
+        localRuntimeVersion: async channel => (await this.runtimes(channel))[0].version,
+      }),
       binary: async () => ({ file: null, bundled: true }),
       // Compare the shipped SDK with its own releases, even before the first connection.
       version: async () => {
@@ -922,16 +944,21 @@ export class CopilotProvider extends ModelProvider {
   async start(options = {}) {
     const runtimes = await this.runtimes();
     const selected = this.sdk;
+    let fallbackReason = this.sdkStore?.runtime && !runtimes.some(r => r.source === "managed")
+      ? "The saved Copilot runtime is missing or incompatible." : undefined;
     for (const runtime of runtimes) {
       let client;
       try {
         client = await this.startClient(options, selected, runtime);
         if (runtime.path) await handshake(() => verifyRuntime(client, runtime.version));
-        this.runningRuntime = runtime;
+        this.runningRuntime = { ...runtime, fallbackReason };
         return client;
       } catch (error) {
         await client?.stop?.().catch(() => {});
-        if (runtime.path) continue;
+        if (runtime.path) {
+          fallbackReason = "Botkins couldn't start or verify the selected Copilot runtime.";
+          continue;
+        }
         if (!this.sdkVersion || this.sdk !== selected) throw error;
         this.sdk = bundledSdk;
         this.sdkVersion = null;

@@ -405,7 +405,7 @@ export default function ProviderSettings({
                 <small className="provider-version" data-runtime-version>
                   Copilot runtime {runtime.installedVersion ?? "unknown"}
                   {runtimeSourceLabel(runtime.source) && " · " + runtimeSourceLabel(runtime.source)}
-                  {runtime.channel === "prerelease" && " · Prerelease"}
+                  {runtime.channel === "prerelease" ? " · Prerelease channel" : " · Stable channel"}
                 </small>
               )}
             </div>
@@ -435,6 +435,7 @@ export default function ProviderSettings({
                   {!runtime && cli.updateAvailable && cli.latestVersion && !cliBusy && ` · ${cli.latestVersion}`}
                 </span>
                 {pending && !cliBusy && <small data-pending-updates>{pending}</small>}
+                {runtime?.fallbackReason && !cliBusy && <small role="status">{runtime.fallbackReason}</small>}
                 {runtime?.updateAvailable && !cliBusy && <small>Newer Copilot models can need a newer runtime. Install it to use them here.</small>}
                 {cliBusy && cli.message && <small role="status">{cli.message}</small>}
                 {!!cli.checkedAt && <small>Checked {ago(cli.checkedAt, now)}</small>}

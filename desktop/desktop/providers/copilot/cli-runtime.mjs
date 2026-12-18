@@ -2,7 +2,9 @@ import { readFileSync } from "node:fs";
 import { realpath } from "node:fs/promises";
 import { dirname, isAbsolute, join } from "node:path";
 import semver from "semver";
-import { cliEnv, findBinary, run, versionOf } from "../cli.mjs";
+import { cliEnv, findBinary, run } from "../cli.mjs";
+import { compareRuntimes, meetsRuntimeFloor, validRuntime } from "../runtime-versions.mjs";
+export { validRuntime };
 
 // The SDK's package version is unrelated to the CLI it ships. This is only the cold-start
 // estimate. Once connected, status.get on the SDK client is authoritative.
@@ -17,19 +19,13 @@ export const runtimeTarget = () => {
   return `${os}-${process.arch}`;
 };
 export const executable = process.platform === "win32" ? "copilot.exe" : "copilot";
-export const cliVersion = text => semver.valid(versionOf(text).replace(/\.+$/, "")) ?? "";
-
-export function validRuntime(version, channel) {
-  return typeof version === "string" && semver.valid(version) === version &&
-    (channel === "prerelease" || (channel === "stable" && !semver.prerelease(version)));
-}
+export const cliVersion = version => validRuntime(version, "prerelease") ? version : "";
 
 // Prefer an already validated managed install on ties. Never let an old PATH entry
 // downgrade the SDK. The SDK still negotiates protocol compatibility on start().
 export function runtimeCandidates(bundled, channel, ...copies) {
-  const eligible = copies.filter(copy => copy?.path && validRuntime(copy.version, channel) &&
-    (!bundled || (semver.major(copy.version) === semver.major(bundled) && semver.gte(copy.version, bundled))));
-  return [...eligible.sort((a, b) => semver.rcompare(a.version, b.version)), { source: "bundled", version: bundled }];
+  const eligible = copies.filter(copy => copy?.path && meetsRuntimeFloor(copy.version, bundled, channel));
+  return [...eligible.sort((a, b) => compareRuntimes(b.version, a.version, channel)), { source: "bundled", version: bundled }];
 }
 
 export async function discoverSystemCli({ locate = findBinary, probe = run } = {}) {
@@ -50,7 +46,8 @@ export async function discoverSystemCli({ locate = findBinary, probe = run } = {
   const env = { PATH, ...(process.platform === "win32" && { SystemRoot: process.env.SystemRoot }) };
   const result = await probe(path, ["--version", "--no-auto-update"], { env, timeoutMs: 5000 });
   const output = result.stdout || result.stderr;
-  const version = cliVersion(output);
+  // Only the banner has prose and punctuation. The SDK's status.get must match exactly.
+  const version = cliVersion(/(?:^|\s)v?(\d+\.\d+\.\d+\S*)/.exec(output)?.[1].replace(/\.$/, ""));
   if (result.code !== 0 || !version || !/\bGitHub Copilot\b/i.test(output)) return null;
   return { source: "system", path, version };
 }
