@@ -13,7 +13,7 @@ import { rowTop } from "@/features/home/strip";
 import { Glass, IconButton, radius, space, Tap, useTheme } from "@/ui";
 import { EDGE_SWIPE, edgeStripHitSlop, leadingDirection, shouldCommitEdgeSwipe, shouldDismissSheetDown } from "@/ui/edgeSwipe";
 
-export type SheetHeader = (content?: ReactNode) => ReactNode;
+export type SheetHeader = (content?: ReactNode, botHeader?: (close: ReactNode, expand: ReactNode) => ReactNode) => ReactNode;
 
 export function InboxChatSheet({ children, initiallyExpanded = false }: { children: (height: number, header: SheetHeader) => ReactNode; initiallyExpanded?: boolean }) {
   const { colors } = useTheme();
@@ -71,7 +71,7 @@ export function InboxChatSheet({ children, initiallyExpanded = false }: { childr
       }
     },
   });
-  // Drag anywhere on the compact header. The list owns every scroll below it.
+  // On individual chats the close control keeps the sheet drag. The title owns bot switching.
   const pan = usePanGesture({
     activeOffsetY: [-10, 10], failOffsetX: [-14, 14],
     onUpdate: event => {
@@ -108,7 +108,12 @@ export function InboxChatSheet({ children, initiallyExpanded = false }: { childr
     transform: [{ translateY: pull.value }],
     borderTopLeftRadius: Math.min(radius.xl, top.value), borderTopRightRadius: Math.min(radius.xl, top.value),
   }));
-  const header: SheetHeader = content => (
+  const header: SheetHeader = (content, botHeader) => botHeader ? botHeader(
+    <GestureDetector gesture={pan}>
+      <View collapsable={false}><IconButton label="Close chat" icon={X} size={44} onPress={close} /></View>
+    </GestureDetector>,
+    !full && <IconButton label="Expand chat" icon={Maximize2} size={44} onPress={expand} />,
+  ) : (
     <GestureDetector gesture={pan}>
       <View collapsable={false} style={{ paddingLeft: insets.left + space.sm, paddingRight: insets.right + space.sm, paddingBottom: space.xs }}>
         <Glass style={{ flexDirection: "row", alignItems: "center", minHeight: 50, borderRadius: radius.pill, paddingHorizontal: space.xs }}>

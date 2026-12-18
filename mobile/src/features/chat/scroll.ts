@@ -56,7 +56,7 @@ export function latestMessageKeys(rows: readonly { key: string; kind: string }[]
 }
 
 function createLatestMessageScroll() {
-  const controls = createStore(() => ({ away: false, tucked: false }));
+  const controls = createStore(() => ({ away: false, showLatest: false }));
   const heights = new Map<string, number>();
   let keys: string[] = [];
   let clearance = 0;
@@ -70,10 +70,10 @@ function createLatestMessageScroll() {
     if (edge === undefined && reading && keys.length) return; // wait for the new rows to lay out
     const away = reading && edge !== undefined && offset > 0 && offset >= edge;
     const before = controls.getState();
-    const tucked = away && (before.tucked || movingBack || jumped);
+    const showLatest = away && (before.showLatest || movingBack || jumped);
     if (away && jumped) jumped = false;
     if (!away && !reading) jumped = false;
-    if (away !== before.away || tucked !== before.tucked) controls.setState({ away, tucked });
+    if (away !== before.away || showLatest !== before.showLatest) controls.setState({ away, showLatest });
   };
   // A layout pass computes the boundary once. Scroll events only compare against it.
   const layout = () => {
@@ -117,10 +117,6 @@ function createLatestMessageScroll() {
       gesture = gesture && coasts;
     },
     endMomentum() { gesture = false; },
-    openCarousel() {
-      gesture = false;
-      controls.setState({ tucked: false });
-    },
     jumpToMessage() {
       gesture = false;
       reading = true;

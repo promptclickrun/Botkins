@@ -643,7 +643,7 @@ export default function Appearance() {
         <Row
           leading={<IconTile icon={Tag} color={brand.rose} />}
           title="Name tag"
-          subtitle={nameTag ? "Bot names stay visible in the row" : "Shows while you change bots, then fades"}
+          subtitle={nameTag ? "Show the bot’s name in the Chat tab" : "Show the name only while switching bots"}
           subtitleLines={2}
           toggled={nameTag}
           onToggle={(next) => setPrefs({ nameTag: next })}

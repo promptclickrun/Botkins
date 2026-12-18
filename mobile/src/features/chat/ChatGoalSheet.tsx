@@ -30,7 +30,7 @@ function Mark({ status }: { status: ChatGoal["status"] }) {
 }
 
 export function ChatGoalTarget({ goal, onPress }: { goal: ChatGoal; onPress: () => void }) {
-  return <Tap accessibilityRole="button" accessibilityLabel={`Goal: ${labels[goal.status]}`} onPress={onPress}
+  return <Tap accessibilityRole="button" accessibilityLabel={`Goal: ${labels[goal.status]}`} onPress={onPress} hitSlop={0}
     style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}><Mark status={goal.status} /></Tap>;
 }
 

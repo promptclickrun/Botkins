@@ -721,7 +721,7 @@ test("Composer places dock in-bounds above composer-surface and ChatScreen avoid
   // Verify ChatScreen wiring: no top-banner WorkerLedger, no floating fallback when composer is
   // hidden, and no double keyboard + composerDock offset.
   const chatScreenSrc = readFileSync(resolve(__dirname, "../src/features/chat/ChatScreen.tsx"), "utf8");
-  const bannersMatch = chatScreenSrc.match(/setBanners\([\s\S]*?<\/View>\s*\n\s*\{\/\* Dynamic progressive/);
+  const bannersMatch = chatScreenSrc.match(/setBanners\([\s\S]*?<\/(?:Animated\.)?View>\s*\n\s*\{\/\* Dynamic progressive/);
   assert.ok(bannersMatch, "top banners overlay block exists in ChatScreen.tsx");
   assert.equal(bannersMatch[0].includes("WorkerLedger"), false, "WorkerLedger is no longer mounted in the top banners stack");
   assert.match(chatScreenSrc, /<Composer[\s\S]*?dock=\{workerDock\}/, "Composer receives workerDock");

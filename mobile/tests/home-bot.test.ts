@@ -3,7 +3,7 @@
 // without a phone. How the row looks and feels is for a device.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { edgeRoom, faceScale, faceShown, frostOf, frostUnder, rowFaceSize, indexAt, middleOf, offsetOf, pillWords, STRIP, TUCK } from "../src/features/home/strip";
+import { edgeRoom, faceScale, faceShown, frostUnder, indexAt, middleOf, offsetOf, STRIP, headerSlots, finishPull } from "../src/features/home/strip";
 import { chatDockRoom, phoneDockMetrics } from "../src/ui/shape";
 
 test("the bot in the middle of the row is the one on show, whatever the row's width", () => {
@@ -29,20 +29,20 @@ test("the bot on show is drawn large; the others small, whole and close together
   assert.equal(faceScale(0), 1);
   assert.equal(Math.round(faceScale(1) * STRIP.face), STRIP.small);
   assert.equal(Math.round(faceScale(-3) * STRIP.face), STRIP.small);
-  assert.ok(STRIP.face >= STRIP.small * 2.5, "the difference is plain to see");
+  assert.ok(STRIP.face >= STRIP.small * 2, "the difference is plain to see");
   // Nothing is behind the row but the chat, so no face is seen through: size alone says which bot is on show.
   assert.equal(faceShown(0), 1);
   assert.equal(faceShown(1), 1);
   assert.equal(faceShown(-2), 1);
   // Only a face leaving at the row's end fades, over its last slot.
-  assert.equal(faceShown(2.5), 0.5);
-  assert.equal(faceShown(3), 0);
+  assert.equal(faceShown(3.5), 0.5);
+  assert.equal(faceShown(3), 1);
   assert.equal(faceShown(9), 0);
   // Half way between two bots, both are on their way: neither is whole, neither is small.
   assert.ok(faceScale(0.5) > faceScale(1) && faceScale(0.5) < 1);
 
   // With the second of eight bots on show, on a 440-point phone: where each bot's middle is in the row.
-  const row = 440 - 2 * 8 - 2 * STRIP.side;
+  const row = 440 - 2 * 8;
   const at = (index: number) => middleOf(index, offsetOf(1), row) - row / 2;
   assert.equal(at(1), 0);
   // The bots beside the large face stand clear of it, with space between.
@@ -51,17 +51,12 @@ test("the bot on show is drawn large; the others small, whole and close together
   // Beyond them the small faces are a slot apart, close together, with space between.
   assert.equal(at(3) - at(2), STRIP.slot);
   assert.ok(STRIP.slot - STRIP.small >= 10 && STRIP.slot - STRIP.small <= 18);
-  // Two bots show whole on each side of the one on show.
-  assert.ok(at(3) + STRIP.small / 2 <= row / 2, "the second neighbor is cut off");
-  // On a 393-point phone the second is whole too, or all but a point or two.
-  assert.ok(at(3) + STRIP.small / 2 <= (393 - 2 * 8 - 2 * STRIP.side) / 2 + 6);
+  assert.ok(at(4) + STRIP.small / 2 <= (393 - 2 * 8) / 2, "the third neighbor is cut off");
   // Mid-swipe the bots move apart smoothly: a bot never jumps as another takes the middle.
   for (let offset = 0; offset < offsetOf(4); offset += 3) {
     const step = middleOf(2, offset + 3, row) - middleOf(2, offset, row);
     assert.ok(Math.abs(step) <= 3 * (1 + STRIP.push / STRIP.slot) + 0.001, "a bot jumped at " + offset);
   }
-  assert.deepEqual(pillWords({ name: " Pip ", role: " Chief of staff " }), { name: "Pip", role: "Chief of staff" });
-  assert.deepEqual(pillWords({ name: "Pip" }), { name: "Pip", role: "" });
 });
 
 test("the message box leaves the tab bar's room once, and only the home indicator's on a page", () => {
@@ -82,20 +77,7 @@ test("the message box leaves the tab bar's room once, and only the home indicato
   assert.equal(chatDockRoom({ bottom: 0, tabRoom: 64, pane: false, nativeTabInset: true, pad: 8 }), 0);
 });
 
-test("the frost adapts tightly to the carousel, collapsed pill, and bottom chat chrome", () => {
-  const top = 66;
-  const rowTop = 54;
-  const frost = frostOf(top);
-  // Expanded carousel: whole to the middle of the buttons, gone right where the name pill begins.
-  assert.equal(frost.expanded.whole, rowTop + STRIP.face / 2, "the buttons are centered on the raised faces");
-  assert.equal(frost.expanded.end, rowTop + STRIP.face - STRIP.tuck, "clears right where the tucked name pill starts");
-  assert.equal(frostOf(4).expanded.whole, STRIP.face / 2, "with no top inset the row starts at the screen edge");
-
-  // Collapsed pill: retracts behind the status bar and upper half of the pill so chat beside/below the pill stays crisp.
-  assert.ok(frost.tucked.whole > 0 && frost.tucked.whole < top, "status bar stays frosted when tucked");
-  assert.ok(frost.tucked.end > top && frost.tucked.end < top + TUCK.pill, "tucked blur finishes before the bottom of the pill");
-  assert.ok(frost.expanded.end - frost.tucked.end >= 45, "collapsing to pill reclaims substantial reading space");
-
+test("the frost follows the measured bottom chat chrome", () => {
   // Bottom chrome: tight behind composer (and optional status capsule), finishing before the scroll-to-latest button (dock + 8).
   const composerOnly = frostUnder(62);
   assert.deepEqual(composerOnly, { whole: 40, end: 66 });
@@ -137,17 +119,26 @@ test("in unified view any bot can take the first place, one computer's ahead of 
   assert.deepEqual(movedOrder(["A1", "B1"], "A1", 9), ["B1", "A1"]);
 });
 
-test("landscape keeps the bot row, its voice anchor and frost compact", () => {
-  for (const [width, height] of [[1210, 834], [844, 390]]) {
-    const face = rowFaceSize(width, height);
-    assert.equal(face, 56);
-    assert.equal(Math.round(faceScale(1, face) * face), STRIP.small);
-    const landscapeFrost = frostOf(4, face);
-    assert.equal(landscapeFrost.expanded.end, (face + STRIP.button) / 2);
-    assert.ok(landscapeFrost.tucked.end < landscapeFrost.expanded.end, "tucking in landscape also shrinks the top frost");
+test("the glass header budgets pane width for the title, context meter and every fixed control", () => {
+  for (const width of [288, 304, 344, 359, 377, 414, 800]) {
+    for (const expand of [true, false]) for (const goal of [true, false]) for (const context of [true, false]) {
+      const { meter, target, views } = headerSlots(width, true, expand, true, goal, context);
+      const buttons = 3 + [expand, meter, target, views].filter(Boolean).length;
+      assert.ok(width - 10 - 44 * buttons >= 100, `profile squeezed at ${width}`);
+      if (context && width >= 344) assert.ok(meter);
+      if (goal && width >= 414) assert.ok(target);
+      if (width >= 800) assert.ok(views);
+    }
   }
-  assert.equal(rowFaceSize(390, 844), STRIP.face);
-  assert.equal(rowFaceSize(834, 1210), STRIP.face);
+});
+
+test("a short drag never changes state and cancellation restores the starting position", () => {
+  for (const open of [true, false]) {
+    const direction = open ? -1 : 1;
+    assert.equal(finishPull(open, direction * 23, false), open);
+    assert.equal(finishPull(open, direction * 24, false), !open);
+    assert.equal(finishPull(open, direction * 54, true), open);
+  }
 });
 
 test("the row sits as close to the top as is safe on every phone, and the message box close to the bottom", async () => {
@@ -162,10 +153,6 @@ test("the row sits as close to the top as is safe on every phone, and the messag
   // No top inset (a sheet, iPad Split View, an iPhone on its side): not flush with the edge.
   assert.equal(rowTopGap(0), 4);
   assert.equal(rowTop(0), 4);
-  // The raised faces still fit under the safe area: the lift is never more than the room above the row.
-  for (const top of [0, 24, 47, 59]) assert.ok(rowTop(top) - Math.min(12, rowTop(top)) >= 0);
-  // The frost follows the row's real top.
-  assert.equal(frostOf(rowTop(59)).expanded.whole, rowTop(59) - 12 + STRIP.face / 2);
 
   // Bottom: 4 points over a tab bar (the system's bar is the edge), the old 8 on a page, which
   // chatDockRoom takes out of the home indicator's room.
