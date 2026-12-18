@@ -103,6 +103,9 @@ public final class BotkinsScreenModule: Module {
     }.runOnQueue(.main)
 
     AsyncFunction("resume") { (promise: Promise) in
+      guard UIApplication.shared.applicationState == .active, UIApplication.shared.isProtectedDataAvailable else {
+        return promise.reject("ERR_SCREEN_INACTIVE", "Open Botkins to resume sharing.")
+      }
       guard let engine = self.live(promise) else { return }
       engine.resume(promise)
     }.runOnQueue(.main)
@@ -148,13 +151,20 @@ public final class BotkinsScreenModule: Module {
     }.runOnQueue(.main)
 
     AsyncFunction("exportReplay") { (options: ScreenExportOptions, promise: Promise) in
+      guard UIApplication.shared.applicationState == .active, UIApplication.shared.isProtectedDataAvailable else {
+        return promise.reject("ERR_SCREEN_INACTIVE", "Open Botkins to save a replay.")
+      }
       guard let engine = self.live(promise) else { return }
       engine.exportReplay(seconds: options.seconds, promise)
     }.runOnQueue(.main)
 
-    AsyncFunction("discardReplay") { (uri: String) in
+    AsyncFunction("discardReplay") { (uri: String, promise: Promise) in
+      #if canImport(ScreenCaptureKit)
+      if #available(iOS 27.0, *), let engine = self.engine as? ScreenEngine { engine.discard(uri, promise); return }
+      #endif
       ReplayFiles.remove(uri: uri)
-    }
+      promise.resolve(nil)
+    }.runOnQueue(.main)
   }
 
   private func live(_ promise: Promise) -> ScreenSession? {
@@ -222,24 +232,33 @@ enum ReplayFiles {
     try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.protectionKey: FileProtectionType.complete])
     var values = URLResourceValues()
     values.isExcludedFromBackup = true
-    try? dir.setResourceValues(values)
+    try dir.setResourceValues(values)
     return dir.appendingPathComponent(UUID().uuidString + ".mp4")
   }
 
-  static func protect(_ url: URL) {
-    try? FileManager.default.setAttributes([.protectionKey: FileProtectionType.complete], ofItemAtPath: url.path)
+  static func protect(_ url: URL) throws -> Int {
+    try FileManager.default.setAttributes([.protectionKey: FileProtectionType.complete], ofItemAtPath: url.path)
     var copy = url
     var values = URLResourceValues()
     values.isExcludedFromBackup = true
-    try? copy.setResourceValues(values)
+    try copy.setResourceValues(values)
+    let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
+    guard attributes[.protectionKey] as? FileProtectionType == .complete,
+          try copy.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup == true,
+          let size = attributes[.size] as? Int, size > 0 else { throw CocoaError(.fileWriteUnknown) }
+    return size
   }
 
   /// Removes a file, only inside the replay folder.
-  static func remove(uri: String) {
-    guard let url = URL(string: uri), url.isFileURL else { return }
+  @discardableResult
+  static func remove(uri: String) -> Bool {
+    guard let url = URL(string: uri), url.isFileURL else { return true }
     let file = url.standardizedFileURL
-    guard file.deletingLastPathComponent().path == folder.standardizedFileURL.path else { return }
-    try? FileManager.default.removeItem(at: file)
+    guard file.deletingLastPathComponent().path == folder.standardizedFileURL.path,
+          file.pathExtension == "mp4", UUID(uuidString: file.deletingPathExtension().lastPathComponent) != nil else { return true }
+    do { try FileManager.default.removeItem(at: file); return true }
+    catch let error as CocoaError where error.code == .fileNoSuchFile { return true }
+    catch { return false }
   }
 
   static func removeAll() {
@@ -259,8 +278,22 @@ enum Mono {
 }
 
 #if canImport(ScreenCaptureKit)
+/// The picker is a singleton. Its answer must belong to the attempt that installed this observer.
 @available(iOS 27.0, *)
-final class ScreenEngine: NSObject, ScreenSession, SCContentSharingPickerObserver, SCStreamDelegate, SCStreamOutput, SCClipBufferingOutputDelegate {
+private final class PickerAttempt: NSObject, SCContentSharingPickerObserver {
+  let answer: (SCContentFilter?, Error?) -> Void
+  init(answer: @escaping (SCContentFilter?, Error?) -> Void) { self.answer = answer }
+  func contentSharingPicker(_ picker: SCContentSharingPicker, didCancelFor stream: SCStream?) {
+    if stream == nil { answer(nil, nil) }
+  }
+  func contentSharingPickerStartDidFailWithError(_ error: Error) { answer(nil, error) }
+  func contentSharingPicker(_ picker: SCContentSharingPicker, didUpdateWith filter: SCContentFilter, for stream: SCStream?) {
+    if stream == nil { answer(filter, nil) }
+  }
+}
+
+@available(iOS 27.0, *)
+final class ScreenEngine: NSObject, ScreenSession, SCStreamDelegate, SCStreamOutput, SCClipBufferingOutputDelegate {
   private struct Pending {
     let generation: Int
     let scope: String
@@ -279,12 +312,15 @@ final class ScreenEngine: NSObject, ScreenSession, SCContentSharingPickerObserve
   private var status = "idle"
   private var scope: String?
   private var pending: Pending?
+  private var pickerAttempt: PickerAttempt?
   private var stream: SCStream?
   private var clip: SCClipBufferingOutput?
   private var replayWanted = false
   private var replayState = "off"
   private var replayStartedAt: Double?
-  private var exports: [String: Double] = [:]
+  private var files = ReplayFilesInUse()
+  private var retryDeletes = Set<String>()
+  private var drain = DispatchGroup()
 
   private let store = StillStore()
   private let views = ExternalViews()
@@ -294,6 +330,7 @@ final class ScreenEngine: NSObject, ScreenSession, SCContentSharingPickerObserve
   private var seq = 0
   private var phase = AppPhase.active
   private var phaseSince = Mono.now()
+  private var validAfter = Mono.now()
   private var dropped = ["stale": 0, "blank": 0, "transition": 0]
 
   init(emit: @escaping (String, [String: Any]) -> Void) {
@@ -312,6 +349,7 @@ final class ScreenEngine: NSObject, ScreenSession, SCContentSharingPickerObserve
     watch(UIApplication.didBecomeActiveNotification) { $0.enter(.active) }
     // The phone locked: the session ends, and its frames with it.
     watch(UIApplication.protectedDataWillBecomeUnavailableNotification) { $0.end(reason: "locked", keepExports: false) }
+    watch(UIApplication.protectedDataDidBecomeAvailableNotification) { $0.retryCleanup() }
     let state = UIApplication.shared.applicationState
     phase = state == .active ? .active : state == .background ? .background : .inactive
   }
@@ -336,13 +374,19 @@ final class ScreenEngine: NSObject, ScreenSession, SCContentSharingPickerObserve
         return
       }
       self.generation += 1
+      self.drain = DispatchGroup()
       self.status = "picking"
       self.pending = Pending(generation: self.generation, scope: wanted, replay: options.replay, framesPerSecond: options.framesPerSecond, maxEdge: options.maxEdge, promise: promise)
       self.sendState()
       let generation = self.generation
-      DispatchQueue.main.async {
+      let observer = PickerAttempt { [weak engine = self] filter, error in
+        engine?.queue.async { [weak engine] in engine?.pickerAnswer(generation, filter: filter, error: error) }
+      }
+      self.pickerAttempt = observer
+      DispatchQueue.main.async { [weak observer] in
+        guard let observer, self.queue.sync(execute: { self.pickerAttempt === observer }) else { return }
         let picker = SCContentSharingPicker.shared
-        guard picker.isAvailable else {
+        guard UIApplication.shared.applicationState == .active, UIApplication.shared.isProtectedDataAvailable, picker.isAvailable else {
           self.queue.async { self.failPicking(generation, code: "ERR_SCREEN_UNAVAILABLE", message: "Screen sharing isn't available on this iPhone.") }
           return
         }
@@ -350,7 +394,7 @@ final class ScreenEngine: NSObject, ScreenSession, SCContentSharingPickerObserve
         configuration.showsMicrophoneControl = false
         configuration.showsCameraControl = false
         picker.defaultConfiguration = configuration
-        picker.add(self)
+        picker.add(observer)
         picker.isActive = true
         if wanted == "app" { picker.presentForCurrentApplication() } else { picker.present() }
       }
@@ -359,10 +403,12 @@ final class ScreenEngine: NSObject, ScreenSession, SCContentSharingPickerObserve
 
   /// The picker answers only the request that opened it; anything else (Control Center, a late answer) is ignored.
   private func settlePicker() {
+    guard let observer = pickerAttempt else { return }
+    pickerAttempt = nil
     DispatchQueue.main.async {
       let picker = SCContentSharingPicker.shared
       picker.isActive = false
-      picker.remove(self)
+      picker.remove(observer)
     }
   }
 
@@ -375,30 +421,24 @@ final class ScreenEngine: NSObject, ScreenSession, SCContentSharingPickerObserve
     sendState(ended: code == "ERR_SCREEN_CANCELLED" ? "cancelled" : "failed")
   }
 
-  func contentSharingPicker(_ picker: SCContentSharingPicker, didCancelFor stream: SCStream?) {
-    queue.async { if let generation = self.pending?.generation { self.failPicking(generation, code: "ERR_SCREEN_CANCELLED", message: "Screen sharing was cancelled.") } }
-  }
-
-  func contentSharingPickerStartDidFailWithError(_ error: Error) {
-    queue.async { if let generation = self.pending?.generation { self.failPicking(generation, code: Self.code(of: error), message: "Screen sharing couldn't start.") } }
-  }
-
-  func contentSharingPicker(_ picker: SCContentSharingPicker, didUpdateWith filter: SCContentFilter, for stream: SCStream?) {
-    queue.async {
-      guard stream == nil, let pending = self.pending, self.status == "picking" else { return }
-      let chosen = filter.style == .display ? "display" : "app"
-      if pending.scope == "app", chosen != "app" {
-        self.failPicking(pending.generation, code: "ERR_SCREEN_SCOPE", message: "Only Botkins can be shared here.")
-        return
-      }
-      if chosen == "display", !Capabilities.declaresScreenCaptureBackground() {
-        self.failPicking(pending.generation, code: "ERR_SCREEN_BUILD", message: "This build can't share the whole screen.")
-        return
-      }
-      self.pending = nil
-      self.settlePicker()
-      self.start(filter: filter, scope: chosen, pending: pending)
+  private func pickerAnswer(_ generation: Int, filter: SCContentFilter?, error: Error?) {
+    guard let pending, pending.generation == generation, status == "picking" else { return }
+    guard let filter else {
+      failPicking(generation, code: error.map(Self.code(of:)) ?? "ERR_SCREEN_CANCELLED", message: "Screen sharing didn't start.")
+      return
     }
+    let chosen = filter.style == .display ? "display" : "app"
+    if pending.scope == "app", chosen != "app" {
+      failPicking(generation, code: "ERR_SCREEN_SCOPE", message: "Only Botkins can be shared here.")
+      return
+    }
+    if chosen == "display", !Capabilities.declaresScreenCaptureBackground() {
+      failPicking(generation, code: "ERR_SCREEN_BUILD", message: "This build can't share the whole screen.")
+      return
+    }
+    self.pending = nil
+    settlePicker()
+    start(filter: filter, scope: chosen, pending: pending)
   }
 
   private func start(filter: SCContentFilter, scope chosen: String, pending: Pending) {
@@ -427,12 +467,16 @@ final class ScreenEngine: NSObject, ScreenSession, SCContentSharingPickerObserve
     if pending.replay { addClip(to: made) }
     sendState()
     let generation = pending.generation
+    let starting = drain
+    starting.enter()
     made.startCapture { [weak self] error in
-      guard let self else { return }
+      guard let self else { starting.leave(); return }
       self.queue.async {
+        defer { starting.leave() }
         guard generation == self.generation, made === self.stream else {
           // Stopped or replaced while starting: this stream is not the session any more.
-          made.stopCapture { _ in }
+          starting.enter()
+          made.stopCapture { _ in starting.leave() }
           pending.promise.reject("ERR_SCREEN_STOPPED", "Screen sharing was stopped.")
           return
         }
@@ -442,6 +486,7 @@ final class ScreenEngine: NSObject, ScreenSession, SCContentSharingPickerObserve
           pending.promise.reject(code, "Screen sharing couldn't start.")
           return
         }
+        self.validAfter = Mono.now()
         self.status = "live"
         self.sendState()
         pending.promise.resolve(self.sessionInfo())
@@ -459,8 +504,10 @@ final class ScreenEngine: NSObject, ScreenSession, SCContentSharingPickerObserve
       }
       self.status = "paused"
       self.forgetFrames()
-      if let clip = self.clip, let stream = self.stream { try? stream.removeClipBufferingOutput(clip) }
-      self.clip = nil
+      guard self.detachClip() else {
+        promise.reject("ERR_REPLAY_STOP", "The recording couldn't pause. Sharing stopped.")
+        return
+      }
       if self.replayWanted { self.replayState = "paused" }
       self.sendState()
       promise.resolve(self.sessionInfo())
@@ -469,10 +516,11 @@ final class ScreenEngine: NSObject, ScreenSession, SCContentSharingPickerObserve
 
   func resume(_ promise: Promise) {
     queue.async {
-      guard self.status == "paused", let stream = self.stream else {
+      guard self.status == "paused", self.phase == .active, let stream = self.stream else {
         promise.resolve(self.sessionInfo())
         return
       }
+      self.validAfter = Mono.now()
       self.status = "live"
       self.gate.reset()
       if self.replayWanted { self.addClip(to: stream) }
@@ -484,7 +532,7 @@ final class ScreenEngine: NSObject, ScreenSession, SCContentSharingPickerObserve
   func stop(reason: String, keepExports: Bool, _ promise: Promise) {
     queue.async {
       self.end(reason: reason, keepExports: keepExports)
-      promise.resolve(nil)
+      self.drain.notify(queue: self.queue) { promise.resolve(nil) }
     }
   }
 
@@ -506,11 +554,13 @@ final class ScreenEngine: NSObject, ScreenSession, SCContentSharingPickerObserve
     replayStartedAt = nil
     status = "idle"
     forgetFrames()
-    if !keepExports {
-      for uri in exports.keys { ReplayFiles.remove(uri: uri) }
-      exports.removeAll()
+    // A kept file is now owned by the caller and its expiry deadline, not by the next session.
+    for uri in files.end(keepExports: keepExports) { unlink(uri) }
+    if let old {
+      let stopping = drain
+      stopping.enter()
+      old.stopCapture { _ in stopping.leave() }
     }
-    old?.stopCapture { _ in }
     if was != "idle" { sendState(ended: reason) }
   }
 
@@ -543,6 +593,10 @@ final class ScreenEngine: NSObject, ScreenSession, SCContentSharingPickerObserve
 
   private func enter(_ next: AppPhase) {
     let now = Mono.now()
+    if next == .active { retryCleanup() }
+    if next == .background && (status == "picking" || status == "starting") {
+      end(reason: "interrupted", keepExports: false)
+    }
     if next == .returning, scope == "display", status == "live" {
       // Coming back to Botkins: the views seen in other apps are picked now, before Botkins'
       // own screen replaces them in the stream.
@@ -553,20 +607,24 @@ final class ScreenEngine: NSObject, ScreenSession, SCContentSharingPickerObserve
       if pick.marked != nil || !pick.candidates.isEmpty {
         emit("returned", [
           "generation": generation,
-          "marked": pick.marked.map { meta(store.marked ?? $0) } ?? NSNull(),
+          "marked": store.marked.map { meta($0) } ?? NSNull(),
           "candidates": store.candidates.map { meta($0) },
         ])
       }
     }
     phase = next
     phaseSince = now
+    validAfter = now
     // Frames from before the change never stand for what is on screen after it.
     if status == "live" {
       store.block()
       lastGrid = nil
       parked = nil
       gate.reset()
-      if next == .background, scope == "app" { views.clear() }
+      if next == .background {
+        views.clear()
+        store.offer(candidates: [], marked: nil, now: now)
+      }
     }
   }
 
@@ -578,7 +636,7 @@ final class ScreenEngine: NSObject, ScreenSession, SCContentSharingPickerObserve
     guard let attachments = CMSampleBufferGetSampleAttachmentsArray(sampleBuffer, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]],
           let info = attachments.first,
           let raw = info[.status] as? Int,
-          let frameStatus = SCFrameStatus(rawValue: raw) else { return }
+          let frameStatus = SCFrameStatus(rawValue: raw) else { blocked(now: Mono.now()); return }
     let now = Mono.now()
     switch frameStatus {
     case .idle:
@@ -588,19 +646,20 @@ final class ScreenEngine: NSObject, ScreenSession, SCContentSharingPickerObserve
       } else if parked == nil {
         store.seen(at: now)
       }
-    case .blank, .suspended:
+    case .blank, .suspended, .stopped:
       blocked(now: now)
     case .complete, .started:
-      let displayMs = (info[.displayTime] as? UInt64).map(Mono.ms) ?? now
+      guard let displayMs = (info[.displayTime] as? UInt64).map(Mono.ms),
+            let buffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { blocked(now: now); return }
       if now - displayMs > FrameLogic.staleAfterMs {
         dropped["stale", default: 0] += 1
+        blocked(now: now)
         return
       }
-      guard let buffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
-      if FrameLogic.source(phase: phase, phaseSince: phaseSince, now: now) == .transition {
+      if FrameLogic.sampleSource(phase: phase, phaseSince: phaseSince, validAfter: validAfter, capturedAt: displayMs, now: now) == nil {
         dropped["transition", default: 0] += 1
         views.interrupt(at: now)
-        parked = (buffer, displayMs)
+        parked = nil
         return
       }
       guard gate.admit(now) else {
@@ -610,25 +669,24 @@ final class ScreenEngine: NSObject, ScreenSession, SCContentSharingPickerObserve
       }
       parked = nil
       process(buffer, displayMs: displayMs, now: now)
-    default:
-      return
+    @unknown default:
+      blocked(now: now)
     }
   }
 
   private func blocked(now: Double) {
     dropped["blank", default: 0] += 1
+    validAfter = now
+    forgetFrames()
     store.block()
-    if phase == .background { views.clear() }
-    lastGrid = nil
-    parked = nil
     emit("frame", ["generation": generation, "valid": false, "reason": "blank", "at": now])
   }
 
   private func process(_ buffer: CVPixelBuffer, displayMs: Double, now: Double) {
-    let source = FrameLogic.source(phase: phase, phaseSince: phaseSince, now: now)
-    if source == .transition || (scope == "app" && source != .app) { return }
+    guard let source = FrameLogic.sampleSource(phase: phase, phaseSince: phaseSince, validAfter: validAfter, capturedAt: displayMs, now: now),
+          scope == "display" || source == .app else { blocked(now: now); return }
     let image = CIImage(cvPixelBuffer: buffer)
-    guard let grid = lumaGrid(image) else { return }
+    guard let grid = lumaGrid(image) else { blocked(now: now); return }
     if FrameLogic.isBlank(grid) {
       blocked(now: now)
       return
@@ -639,11 +697,11 @@ final class ScreenEngine: NSObject, ScreenSession, SCContentSharingPickerObserve
       store.seen(at: now)
       return
     }
-    guard let jpeg = ci.jpegRepresentation(of: image, colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!, options: [kCGImageDestinationLossyCompressionQuality as CIImageRepresentationOption: 0.6]) else { return }
+    guard let jpeg = ci.jpegRepresentation(of: image, colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!, options: [kCGImageDestinationLossyCompressionQuality as CIImageRepresentationOption: 0.6]) else { blocked(now: now); return }
     seq += 1
     let still = Still(id: store.newId(), session: generation, seq: seq, capturedAt: displayMs, seenAt: now, source: source, change: change, width: CVPixelBufferGetWidth(buffer), height: CVPixelBufferGetHeight(buffer), jpeg: jpeg)
-    store.addLatest(still)
-    if source == .external { views.observe(still) }
+    guard store.addLatest(still) else { blocked(now: now); return }
+    if source == .external { views.observe(still, availableBytes: StillStore.byteBudget - store.bytes) }
     var body = meta(still)
     body["valid"] = true
     emit("frame", body)
@@ -691,7 +749,7 @@ final class ScreenEngine: NSObject, ScreenSession, SCContentSharingPickerObserve
   func still(id: String, _ promise: Promise) {
     queue.async {
       let now = Mono.now()
-      guard self.status == "live" || self.status == "paused", let still = self.store.find(id: id, now: now) else {
+      guard self.status == "live", let still = self.store.find(id: id, now: now) else {
         promise.resolve(nil)
         return
       }
@@ -740,6 +798,35 @@ final class ScreenEngine: NSObject, ScreenSession, SCContentSharingPickerObserve
 
   // MARK: Replay
 
+  private func unlink(_ uri: String) {
+    if ReplayFiles.remove(uri: uri) { retryDeletes.remove(uri) }
+    else { retryDeletes.insert(uri) }
+  }
+
+  func discard(_ uri: String, _ promise: Promise) {
+    queue.async {
+      self.files.discard(uri)
+      self.unlink(uri)
+      promise.resolve(nil)
+    }
+  }
+
+  private func retryCleanup() {
+    for uri in retryDeletes { unlink(uri) }
+  }
+
+  /// Invalidate outstanding completions even when the system can't detach. If removal failed,
+  /// stop the stream rather than leave an untracked recording behind the paused indicator.
+  private func detachClip() -> Bool {
+    let old = clip
+    clip = nil
+    replayStartedAt = nil
+    for uri in files.cancelWriters() { unlink(uri) }
+    guard let old, let stream else { return true }
+    do { try stream.removeClipBufferingOutput(old); return true }
+    catch { end(reason: "interrupted", keepExports: false); return false }
+  }
+
   private func addClip(to stream: SCStream) {
     let output = SCClipBufferingOutput(delegate: self)
     do {
@@ -762,10 +849,11 @@ final class ScreenEngine: NSObject, ScreenSession, SCContentSharingPickerObserve
       self.replayWanted = on
       if on, self.clip == nil, self.status == "live" { self.addClip(to: stream) }
       if !on {
-        if let clip = self.clip { try? stream.removeClipBufferingOutput(clip) }
-        self.clip = nil
+        guard self.detachClip() else {
+          promise.reject("ERR_REPLAY_STOP", "The recording couldn't be detached. Sharing stopped.")
+          return
+        }
         self.replayState = "off"
-        self.replayStartedAt = nil
       }
       self.sendState()
       promise.resolve(self.sessionInfo())
@@ -784,6 +872,7 @@ final class ScreenEngine: NSObject, ScreenSession, SCContentSharingPickerObserve
   func clipBufferingOutput(_ output: SCClipBufferingOutput, didFailWithError error: Error) {
     queue.async {
       guard output === self.clip else { return }
+      for uri in self.files.cancelWriters() { self.unlink(uri) }
       self.clip = nil
       self.replayState = "failed"
       self.replayStartedAt = nil
@@ -795,6 +884,7 @@ final class ScreenEngine: NSObject, ScreenSession, SCContentSharingPickerObserve
   func clipBufferingOutputDidStopBuffering(_ output: SCClipBufferingOutput) {
     queue.async {
       guard output === self.clip else { return }
+      for uri in self.files.cancelWriters() { self.unlink(uri) }
       self.clip = nil
       self.replayState = "off"
       self.replayStartedAt = nil
@@ -804,7 +894,7 @@ final class ScreenEngine: NSObject, ScreenSession, SCContentSharingPickerObserve
 
   func exportReplay(seconds requested: Double, _ promise: Promise) {
     queue.async {
-      guard self.status == "live", let clip = self.clip, self.replayState == "buffering" else {
+      guard self.phase == .active, self.status == "live", let clip = self.clip, self.replayState == "buffering" else {
         promise.reject("ERR_REPLAY_OFF", "Replay isn't recording.")
         return
       }
@@ -818,27 +908,37 @@ final class ScreenEngine: NSObject, ScreenSession, SCContentSharingPickerObserve
       let seconds = FrameLogic.replaySeconds(requested)
       let buffered = self.replayStartedAt.map { min(FrameLogic.replayMaxSeconds, (Mono.now() - $0) / 1000) } ?? 0
       let generation = self.generation
+      let uri = url.absoluteString
+      let writer = self.drain
+      writer.enter()
+      self.files.begin(uri)
       clip.exportClip(to: url, duration: seconds) { error in
         self.queue.async {
-          guard error == nil, generation == self.generation, self.status != "idle" else {
-            try? FileManager.default.removeItem(at: url)
+          defer { writer.leave() }
+          guard error == nil, generation == self.generation, self.status == "live",
+                clip === self.clip, self.replayState == "buffering" else {
+            self.files.discard(uri)
+            self.unlink(uri)
             promise.reject(error.map(Self.code(of:)) ?? "ERR_SCREEN_STOPPED", "The replay couldn't be saved.")
             return
           }
-          ReplayFiles.protect(url)
-          let uri = url.absoluteString
-          self.exports[uri] = Date().timeIntervalSince1970 * 1000 + ReplayFiles.ttlMs
-          self.queue.asyncAfter(deadline: .now() + ReplayFiles.ttlMs / 1000) {
-            guard self.exports.removeValue(forKey: uri) != nil else { return }
-            ReplayFiles.remove(uri: uri)
+          guard let bytes = try? ReplayFiles.protect(url), self.files.finish(uri) else {
+            self.files.discard(uri)
+            self.unlink(uri)
+            promise.reject("ERR_REPLAY_EXPORT", "The replay couldn't be protected.")
+            return
           }
-          let bytes = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int) ?? 0
+          self.queue.asyncAfter(deadline: .now() + ReplayFiles.ttlMs / 1000) { [weak engine = self] in
+            guard let engine else { ReplayFiles.remove(uri: uri); return }
+            engine.files.discard(uri)
+            engine.unlink(uri)
+          }
           promise.resolve([
             "uri": uri,
             "generation": generation,
             "seconds": min(seconds, buffered),
             "bytes": bytes,
-            "expiresAt": self.exports[uri] ?? 0,
+            "expiresAt": Date().timeIntervalSince1970 * 1000 + ReplayFiles.ttlMs,
           ])
         }
       }
@@ -858,6 +958,7 @@ final class ScreenEngine: NSObject, ScreenSession, SCContentSharingPickerObserve
       "status": status,
       "generation": generation,
       "scope": scope ?? NSNull(),
+      "validAfter": validAfter,
       "replay": replayState,
       "stills": store.count,
       "bytes": store.bytes,

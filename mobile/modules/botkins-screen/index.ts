@@ -39,6 +39,8 @@ export type NativeScreenState = {
   bytes: number;
   ended?: ScreenEnd | null;
   dropped?: { stale: number; blank: number; transition: number };
+  /** Excludes samples captured before the current live interval. Monotonic milliseconds. */
+  validAfter?: number;
 };
 
 export type FrameSource = "app" | "external" | "transition";

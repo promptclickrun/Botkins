@@ -23,6 +23,7 @@ import type {
   ScreenScope,
   ScreenStatus,
 } from "../../modules/botkins-screen";
+import type { LinkState } from "../link/client";
 
 export type { FrameChange, FrameSource, NativeFrame as ScreenFrame, ReplayExport, ScreenCapabilities, ScreenEnd, ScreenScope, StillKind } from "../../modules/botkins-screen";
 
@@ -94,7 +95,19 @@ export type ScreenCaptureDeps = {
   native: NativeScreenModule | null;
   /** Botkins is in front and active. */
   appActive: () => boolean;
+  ownerLink: (host: string) => LinkState | "missing";
 };
+
+/** The unified link stays online as long as any computer is reachable. It cannot authorize a session. */
+export function captureLink(state: {
+  unified: boolean;
+  unifiedHosts: readonly { id: string; included: boolean; state: LinkState }[];
+  pairing: { serverId: string } | null;
+  link: LinkState;
+}, host: string): LinkState | "missing" {
+  if (!state.unified) return state.pairing?.serverId === host ? state.link : "missing";
+  return state.unifiedHosts.find((entry) => entry.id === host && entry.included)?.state ?? "missing";
+}
 
 const IDLE: ScreenView = { status: "idle", generation: 0, scope: null, owner: null, replay: "off", ended: null, latest: null, blocked: false };
 const NO_NATIVE: ScreenCapabilities = {
@@ -110,11 +123,17 @@ const strip = <T extends { jpeg?: string }>(frame: T): Omit<T, "jpeg"> => {
   return rest;
 };
 
-export function createScreenCapture({ native, appActive }: ScreenCaptureDeps) {
+export function createScreenCapture({ native, appActive, ownerLink }: ScreenCaptureDeps) {
   let view: ScreenView = IDLE;
   let lastSeq = 0;
   let materialSeq = 0;
-  let starting = false;
+  let starting: { owner: ScreenOwner; sent: boolean; cancelled: boolean } | null = null;
+  let stopping = false;
+  let resuming = false;
+  // A pause/resume or replay off/on keeps the generation, but invalidates work already across the bridge.
+  let pixels = 0;
+  let buffer = 0;
+  let blockedThrough = -1;
   const exports = new Set<string>();
   const viewListeners = new Set<(view: ScreenView) => void>();
   const frameListeners = new Set<{ generation: number; listener: (frame: Omit<NativeFrame, "jpeg">) => void }>();
@@ -126,18 +145,20 @@ export function createScreenCapture({ native, appActive }: ScreenCaptureDeps) {
     for (const listener of viewListeners) listener(view);
   };
 
-  const live = (generation: number) => generation === view.generation && (view.status === "live" || view.status === "paused");
+  const live = (generation: number) => !stopping && generation === view.generation && (view.status === "live" || view.status === "paused");
+  const online = () => !!view.owner && ownerLink(view.owner.host) === "online";
+  const readable = (generation: number) => live(generation) && view.status === "live" && !view.blocked && online();
 
   /** A frame of this generation, newer than any seen. Older ones are late callbacks. */
   const accept = (frame: Omit<NativeFrame, "jpeg">) => {
     // Only a running, unpaused session takes frames: one that arrives after a pause or stop was sent before it.
-    if (frame.generation !== view.generation || view.status !== "live") {
+    if (!live(frame.generation) || view.status !== "live" || !online() || frame.source === "transition" || frame.capturedAt <= blockedThrough) {
       dropped.stale++;
       return false;
     }
     if (frame.seq <= lastSeq) {
       if (frame.seq < lastSeq) dropped.late++;
-      return frame.seq === lastSeq;
+      return false;
     }
     lastSeq = frame.seq;
     if (frame.change === "first" || frame.change === "material") materialSeq = frame.seq;
@@ -146,19 +167,26 @@ export function createScreenCapture({ native, appActive }: ScreenCaptureDeps) {
   };
 
   /** A frame read back from the native side: only this generation's, and never one older than the newest seen. */
-  const checked = (generation: number, frame: NativeFrame | null) => {
-    if (!frame || !live(generation) || frame.generation !== generation) return null;
-    if (frame.kind === "latest" && frame.seq < lastSeq) return null;
-    if (frame.kind === "latest") accept(strip(frame));
+  const checked = (generation: number, epoch: number, frame: NativeFrame | null) => {
+    if (!frame || epoch !== pixels || !readable(generation) || frame.generation !== generation || frame.source === "transition" || frame.capturedAt <= blockedThrough) return null;
+    if (frame.kind === "latest") {
+      if (frame.seq < lastSeq) return null;
+      if (frame.seq > lastSeq && !accept(strip(frame))) return null;
+    }
     return frame;
   };
 
   const forget = () => {
-    lastSeq = 0;
+    pixels++;
+    buffer++;
     materialSeq = 0;
   };
 
   const ended = (reason: ScreenEnd | null) => {
+    if (starting) starting.cancelled = true;
+    session = null;
+    frameListeners.clear();
+    returnListeners.clear();
     forget();
     set({ status: "idle", scope: null, owner: null, replay: "off", ended: reason, latest: null, blocked: false });
   };
@@ -171,25 +199,34 @@ export function createScreenCapture({ native, appActive }: ScreenCaptureDeps) {
 
   native?.addListener("state", (state) => {
     // The picker opened by `start` names its new generation first: the view follows it from then on.
-    if (starting && state.generation > view.generation && (state.status === "picking" || state.status === "starting")) {
+    if (stopping || starting?.cancelled) return;
+    if (starting?.sent && state.generation > view.generation && (state.status === "picking" || state.status === "starting")) {
       set({ status: state.status, generation: state.generation, scope: state.scope });
       return;
     }
-    if (state.generation !== view.generation) return;
+    if (state.generation !== view.generation || view.status === "idle") return;
     if (state.status === "idle") {
-      if (view.status !== "idle") {
-        void discardExports();
-        ended(state.ended ?? "system");
-      }
+      ended(state.ended ?? "system");
+      void discardExports();
       return;
     }
-    if (state.status === "paused" && view.status !== "paused") forget();
-    set({ status: state.status, scope: state.scope, replay: state.replay, ...(state.status === "paused" ? { latest: null, blocked: false } : {}) });
+    // Only the matching begin/resume promise can grant access. A delayed state event cannot.
+    if (state.status === "paused" && view.status === "live") {
+      forget();
+      set({ status: "paused", replay: state.replay, latest: null, blocked: false });
+    } else if (state.status === view.status && state.replay !== view.replay) {
+      if (view.replay === "buffering") buffer++;
+      set({ replay: state.replay });
+    }
   });
 
   native?.addListener("frame", (event: FrameEvent) => {
     if (!event.valid) {
-      if (event.generation === view.generation && view.status === "live") set({ latest: null, blocked: true });
+      if (live(event.generation) && view.status === "live") {
+        pixels++;
+        blockedThrough = Math.max(blockedThrough, event.at);
+        set({ latest: null, blocked: true });
+      }
       return;
     }
     const { valid: _valid, ...frame } = event;
@@ -198,18 +235,36 @@ export function createScreenCapture({ native, appActive }: ScreenCaptureDeps) {
   });
 
   native?.addListener("returned", (event) => {
-    if (!live(event.generation)) return;
+    if (!readable(event.generation) || event.candidates.some((f) => f.capturedAt <= blockedThrough) ||
+        (event.marked && event.marked.capturedAt <= blockedThrough)) return;
     for (const each of returnListeners) if (each.generation === event.generation) each.listener(event);
   });
 
   async function stopNative(reason: ScreenEnd, keepExports: boolean) {
-    // Kept exports are the caller's from here on, so the end of the session doesn't remove them.
+    if (stopping) return;
+    stopping = true;
+    const sent = starting?.sent ?? true;
+    // Invalidate first. A pending read/export must not escape while an older file is being unlinked.
+    ended(reason);
     if (keepExports) exports.clear();
-    else await discardExports();
     try {
-      await native?.stop({ reason, keepExports });
+      await Promise.all([sent ? native?.stop({ reason, keepExports }) : undefined, discardExports()]);
     } finally {
-      if (view.status !== "idle") ended(reason);
+      stopping = false;
+    }
+  }
+
+  async function pauseNative() {
+    if (starting || resuming) return stopNative("disconnected", false);
+    if (view.status !== "live" || !native || stopping) return;
+    const generation = view.generation;
+    forget();
+    set({ status: "paused", latest: null, blocked: false, replay: view.replay === "off" ? "off" : "paused" });
+    try {
+      const state = await native.pause();
+      if (live(generation) && state.status !== "paused") await stopNative("interrupted", false);
+    } catch {
+      if (live(generation)) await stopNative("interrupted", false);
     }
   }
 
@@ -224,20 +279,22 @@ export function createScreenCapture({ native, appActive }: ScreenCaptureDeps) {
       owner,
       current: () => live(generation),
       async frame({ maxAgeMs = 2000, image = true } = {}) {
-        if (!live(generation) || view.status !== "live") return null;
-        return checked(generation, await native!.latestFrame({ maxAgeMs, image }));
+        if (!readable(generation)) return null;
+        return checked(generation, pixels, await native!.latestFrame({ maxAgeMs, image }));
       },
       async hold({ maxAgeMs = 2000, image = true } = {}) {
-        if (!live(generation) || view.status !== "live") return null;
-        return checked(generation, await native!.holdLatest({ maxAgeMs, image }));
+        if (!readable(generation)) return null;
+        return checked(generation, pixels, await native!.holdLatest({ maxAgeMs, image }));
       },
       async still(id) {
-        if (!live(generation)) return null;
-        return checked(generation, await native!.still(id));
+        if (!readable(generation)) return null;
+        const epoch = pixels;
+        const result = await native!.still(id);
+        return result?.kind === "latest" ? null : checked(generation, epoch, result);
       },
       async mark(id) {
-        if (!live(generation) || view.status !== "live") return null;
-        return checked(generation, await native!.markCandidate(id));
+        if (!readable(generation)) return null;
+        return checked(generation, pixels, await native!.markCandidate(id));
       },
       async release(id) {
         if (live(generation)) await native!.release(id);
@@ -247,30 +304,44 @@ export function createScreenCapture({ native, appActive }: ScreenCaptureDeps) {
         return materialSeq > since.seq;
       },
       async pause() {
-        const state = await acting().pause();
-        if (live(generation)) {
-          forget();
-          set({ status: state.status, replay: state.replay, latest: null, blocked: false });
-        }
+        acting();
+        await pauseNative();
       },
       async resume() {
         if (!appActive()) throw new ScreenCaptureError("background", "Open Botkins to resume screen sharing.");
-        const state = await acting().resume();
-        if (live(generation)) set({ status: state.status, replay: state.replay });
+        const nat = acting();
+        if (!online()) throw new ScreenCaptureError("stale", "Reconnect to this computer before resuming.");
+        if (view.status !== "paused" || resuming) return;
+        resuming = true;
+        try {
+          const state = await nat.resume();
+          if (!live(generation)) return;
+          if (!online() || !appActive() || state.generation !== generation || state.status !== "live") return stopNative("interrupted", false);
+          blockedThrough = Math.max(blockedThrough, state.validAfter ?? 0);
+          set({ status: "live", replay: state.replay });
+        } finally {
+          resuming = false;
+        }
       },
       async stop({ keepExports = false } = {}) {
         if (live(generation)) await stopNative("user", keepExports);
       },
       async setReplay(on) {
-        const state = await acting().setReplay(on);
-        if (live(generation)) set({ replay: state.replay });
+        const nat = acting();
+        if (on && (!appActive() || !online())) throw new ScreenCaptureError("background", "Open Botkins and reconnect before recording.");
+        const epoch = ++buffer;
+        if (!on) set({ replay: "off" });
+        const state = await nat.setReplay(on);
+        if (live(generation) && epoch === buffer) set({ replay: state.replay });
       },
       async exportReplay({ trigger, seconds = 15 }) {
         if (trigger !== "tap") throw new ScreenCaptureError("not-tap", "Only a tap can save a replay.");
+        if (!appActive()) throw new ScreenCaptureError("background", "Open Botkins to save a replay.");
         const nat = acting();
-        if (view.replay !== "buffering") throw new ScreenCaptureError("replay-off", "Replay isn't recording.");
+        if (!online() || view.status !== "live" || view.replay !== "buffering") throw new ScreenCaptureError("replay-off", "Replay isn't recording.");
+        const epoch = buffer;
         const made = await nat.exportReplay({ seconds });
-        if (!live(generation) || made.generation !== generation) {
+        if (!live(generation) || epoch !== buffer || !online() || view.status !== "live" || view.replay !== "buffering" || made.generation !== generation) {
           await nat.discardReplay(made.uri).catch(() => undefined);
           return null;
         }
@@ -322,27 +393,41 @@ export function createScreenCapture({ native, appActive }: ScreenCaptureDeps) {
       if (options.trigger !== "tap") throw new ScreenCaptureError("not-tap", "Only a tap can start screen sharing.");
       if (!appActive()) throw new ScreenCaptureError("background", "Open Botkins to share your screen.");
       if (!native) throw new ScreenCaptureError("unsupported", "This build can't share the screen.");
-      if (starting || view.status !== "idle") throw new ScreenCaptureError("busy", "Screen sharing is already on.");
-      const can = await this.capabilities();
-      if (!(options.scope === "app" ? can.inApp : can.fullDisplay)) throw new ScreenCaptureError("unsupported", "This iPhone can't share the screen this way.");
-      starting = true;
+      if (starting || stopping || resuming || view.status !== "idle") throw new ScreenCaptureError("busy", "Screen sharing is already on.");
+      const owner = Object.freeze({ ...options.owner });
+      if (ownerLink(owner.host) !== "online") throw new ScreenCaptureError("stale", "Connect to this computer before sharing.");
+      const attempt = { owner, sent: false, cancelled: false };
+      starting = attempt;
+      const request = { scope: options.scope, replay: !!options.replay, framesPerSecond: options.framesPerSecond ?? 1, maxEdge: options.maxEdge ?? 960 };
       try {
-        await discardExports();
+        const can = await this.capabilities();
+        if (attempt.cancelled || !appActive() || ownerLink(owner.host) !== "online") return null;
+        if (!(request.scope === "app" ? can.inApp : can.fullDisplay)) throw new ScreenCaptureError("unsupported", "This iPhone can't share the screen this way.");
         forget();
-        set({ ...IDLE, generation: view.generation, ended: null });
-        const state = await native.begin({ scope: options.scope, replay: !!options.replay, framesPerSecond: options.framesPerSecond ?? 1, maxEdge: options.maxEdge ?? 960 });
-        if (state.status !== "live" || !state.scope) return null;
-        set({ status: "live", generation: state.generation, scope: state.scope, owner: options.owner, replay: state.replay, ended: null, latest: null, blocked: false });
-        session = handle(state.generation, state.scope, options.owner);
-        return session;
-      } catch (error) {
-        if (CANCELLED.has(codeOf(error))) {
-          set({ ended: codeOf(error) === "ERR_SCREEN_DECLINED" ? "declined" : "cancelled" });
+        lastSeq = 0;
+        blockedThrough = -1;
+        attempt.sent = true;
+        const state = await native.begin(request);
+        if (attempt.cancelled) return null;
+        if (ownerLink(owner.host) !== "online" || state.status !== "live" || !state.scope || (request.scope === "app" && state.scope !== "app")) {
+          await stopNative("mismatch", false);
           return null;
         }
+        blockedThrough = state.validAfter ?? -1;
+        session = handle(state.generation, state.scope, owner);
+        set({ status: "live", generation: state.generation, scope: state.scope, owner, replay: state.replay, ended: null, latest: null, blocked: false });
+        return session;
+      } catch (error) {
+        if (error instanceof ScreenCaptureError) throw error;
+        if (attempt.cancelled && view.ended !== "cancelled" && view.ended !== "failed") return null;
+        if (CANCELLED.has(codeOf(error))) {
+          ended(codeOf(error) === "ERR_SCREEN_DECLINED" ? "declined" : "cancelled");
+          return null;
+        }
+        ended("failed");
         throw new ScreenCaptureError("failed", "Screen sharing couldn't start.");
       } finally {
-        starting = false;
+        starting = null;
       }
     },
 
@@ -351,24 +436,34 @@ export function createScreenCapture({ native, appActive }: ScreenCaptureDeps) {
      * computer was chosen, the owner no longer matches, or something interrupted it.
      */
     async invalidate(reason: ScreenEnd) {
-      if (view.status === "idle") return;
+      if (view.status === "idle" && !starting) return;
       await stopNative(reason, false);
     },
 
     /** Pauses for a passing reason (the link dropped); frames are flushed, and only a tap resumes. */
-    async suspend() {
-      if (view.status !== "live" || !native) return;
-      const generation = view.generation;
-      const state = await native.pause();
-      if (live(generation)) {
-        forget();
-        set({ status: state.status, replay: state.replay, latest: null, blocked: false });
+    suspend: pauseNative,
+
+    /** App switches don't end display sharing. They do invalidate reads of the preceding view. */
+    async phaseChanged() {
+      if (starting && !starting.sent && !appActive()) return this.invalidate("interrupted");
+      if (view.status === "live") {
+        pixels++;
+        if (view.latest) set({ latest: null });
       }
+      await this.checkOwnerLink();
+    },
+
+    async checkOwnerLink() {
+      const owner = starting?.owner ?? view.owner;
+      if (!owner || stopping || starting?.cancelled) return;
+      const link = ownerLink(owner.host);
+      if (link === "revoked" || link === "missing") await this.invalidate(link === "revoked" ? link : "mismatch");
+      else if (link !== "online") await pauseNative();
     },
 
     /** Stops the session if it belongs to another owner. */
     async ensureOwner(owner: ScreenOwner) {
-      if (view.status !== "idle" && !sameOwner(owner, view.owner)) await this.invalidate("mismatch");
+      if ((starting || view.status !== "idle") && !sameOwner(owner, starting?.owner ?? view.owner)) await this.invalidate("mismatch");
     },
 
     discardReplay(uri: string) {
