@@ -43,7 +43,7 @@ function preferences(saved: string | null, locked = false) {
 test("the old default upgrades once and an explicit Projects pin survives every start mode and restart", async () => {
   const prefs = preferences(JSON.stringify({ bar: ["chats", "projects"], mainChat: "list" }));
   await prefs.loadPrefs();
-  assert.deepEqual(barTabs(prefs.usePrefs.getState().bar), ["index", "inbox", "chats", "all"]);
+  assert.deepEqual(barTabs(prefs.usePrefs.getState().bar), ["index", "chats", "inbox", "all"]);
   const barLayout = ["all", "chats", "inbox", "projects", "index"] as const;
   for (const mainChat of ["carousel", "list", "brief"] as const) {
     prefs.setPrefs({ bar: ["chats", "projects"], barLayout: [...barLayout] });
@@ -112,7 +112,7 @@ test("the preview highlights the launch tab without rearranging a default or per
     await prefs.loadPrefs();
     const view = await picker(prefs, true);
     await view.tap("Start screen");
-    const expected = custom ? ["ChevronsUpDown", "ProjectsIcon", "MessageCircle", "Inbox", "ThreadsIcon"] : ["MessageCircle", "Inbox", "ThreadsIcon", "ChevronsUpDown"];
+    const expected = custom ? ["ChevronsUpDown", "ProjectsIcon", "MessageCircle", "Inbox", "ThreadsIcon"] : ["MessageCircle", "ThreadsIcon", "Inbox", "ChevronsUpDown"];
     for (const label of ["Inbox", "Chat", "Bots"]) {
       await view.tap(label);
       const icons = view.tree.findAll(node => node.props.size === 18 && expected.includes(String(node.type)));
