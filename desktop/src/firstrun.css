@@ -390,3 +390,6 @@
     padding: 28px 22px;
   }
 }
+.welcome-setup .welcome-check > .welcome-provider-state {
+  margin-right: auto;
+}
