@@ -165,15 +165,30 @@ export function extractDirectFetchArgUrls(rawName, input, out = new Set()) {
  * Spec §6.1: true only for a normal owner-created chat with zero invited members and no non-1:1 system flags.
  */
 export function isOwnerOnlyChat(ws, chat) {
-  if (!chat || typeof chat !== "object") return false;
-  if ((chat.createdBy ?? "owner") !== "owner") return false;
+  return isPrivateChatOf(ws, chat, "owner");
+}
+
+/** Whether `person` ("owner" or a member id) is the only person in a normal chat they started. */
+export function isPrivateChatOf(ws, chat, person) {
+  if (!chat || typeof chat !== "object" || !person) return false;
+  if ((chat.createdBy ?? "owner") !== person) return false;
   if (chat.channel || chat.temporary || chat.helper || chat.panelId || chat.hostDispatch || chat.subagent) return false;
   if (typeof ws?.chatPeople === "function") {
     const people = ws.chatPeople(chat.id);
-    if (!people || (people.createdBy ?? "owner") !== "owner") return false;
+    if (!people || (people.createdBy ?? "owner") !== person) return false;
     if (Array.isArray(people.invited) && people.invited.length > 0) return false;
   }
   return true;
+}
+
+/**
+ * The person whose devices a turn uses ("owner" or a member id): whoever wrote the turn's message.
+ * A turn with no human message yet belongs to the chat's starter.
+ */
+export function turnPerson(chat, task) {
+  const last = chat?.messages?.findLast?.((message) => message.role === "user");
+  if (task?.author || last) return (task?.author ?? last.author)?.memberId ?? "owner";
+  return chat?.createdBy ?? "owner";
 }
 
 // A verified same-owner turn can consult this bot's context without making its

@@ -261,7 +261,9 @@ export default function DeviceAccess() {
   const policy = useHostCapability("device-policy-v1");
   const home = useHostCapability(APPLE_ACCESS.homekit);
   const reminders = useHostCapability(APPLE_ACCESS.reminders);
-  const member = useHostMember();
+  // A member's own phone serves their bots on a computer with "member-device-v1".
+  const ownPhone = useHostCapability("member-device-v1");
+  const member = useHostMember() && !ownPhone;
 
   return (
     <Page title="Device access" caption="Bots can use what you turn on here.">

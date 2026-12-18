@@ -604,7 +604,7 @@ test("geofence payload validation rejects coordinates/radius/unknown fields, deb
   assert.deepEqual(okProactive.bots, [bot.id]);
 });
 
-test("Round 1 P0-1 & P1-6: phone_location and resolve_location enforce interactive owner-only chat and tool policy at dispatch", async (t) => {
+test("Round 1 P0-1 & P1-6: phone_location reads the turn person's phone only in their private chat, and tool policy applies at dispatch", async (t) => {
   const { ws } = makeWorkspace(t);
   const bot = ws.state.bots[0];
   const ownerChat = ws.chat(ws.createChat(bot.id));
@@ -613,8 +613,9 @@ test("Round 1 P0-1 & P1-6: phone_location and resolve_location enforce interacti
   ws.peopleOf = (chatId) => (chatId === sharedChat.id ? { invited: ["m1"] } : { invited: [] });
 
   let phoneCalled = 0;
+  const asked = [];
   ws.phone.source = () => ({
-    tools: () => [{ name: "phone_location", readOnly: true, description: "loc", parameters: { type: "object", properties: {} } }],
+    tools: (_botId, person) => (asked.push(person), [{ name: "phone_location", readOnly: true, description: "loc", parameters: { type: "object", properties: {} } }]),
     call: async () => {
       phoneCalled++;
       return JSON.stringify({ detail: "city", city: "Austin", region: "TX" });
@@ -624,20 +625,25 @@ test("Round 1 P0-1 & P1-6: phone_location and resolve_location enforce interacti
   const liveRun = { id: "r-live", chatId: ownerChat.id, botId: bot.id, status: "Working" };
   const routineRun = { id: "r-routine", chatId: ownerChat.id, botId: bot.id, status: "Working", scheduleId: 1 };
 
-  // canUsePhoneLocation & policyFor fail closed for member/shared/routine turns
+  // A member's own private chat reads the member's phone; shared and routine turns fail closed.
   assert.equal(canUsePhoneLocation(ws, ownerChat, liveRun), true);
-  assert.equal(canUsePhoneLocation(ws, memberChat, liveRun), false);
+  assert.equal(canUsePhoneLocation(ws, memberChat, liveRun), true);
   assert.equal(canUsePhoneLocation(ws, sharedChat, liveRun), false);
   assert.equal(canUsePhoneLocation(ws, ownerChat, routineRun), false);
+  // The member writing in the owner's chat is not that chat's only person.
+  assert.equal(canUsePhoneLocation(ws, ownerChat, liveRun, { author: { memberId: "m1" } }), false);
 
-  assert.equal(policyFor(ws, bot, memberChat, liveRun, null, "phone_location"), "denied");
+  assert.notEqual(policyFor(ws, bot, memberChat, liveRun, null, "phone_location"), "denied");
   assert.equal(policyFor(ws, bot, sharedChat, liveRun, null, "phone_location"), "denied");
   assert.equal(policyFor(ws, bot, ownerChat, routineRun, null, "phone_location"), "denied");
+  assert.equal(policyFor(ws, bot, memberChat, liveRun, null, "resolve_location"), "denied");
 
-  // PhoneTools.tools omits phone_location for member & shared chats
-  assert.equal(ws.phone.tools(bot, memberChat, liveRun, {}).some((tool) => tool.name === "phone_location"), false);
+  // PhoneTools.tools asks the link for the turn person's own phones.
+  asked.length = 0;
+  assert.equal(ws.phone.tools(bot, memberChat, liveRun, {}).some((tool) => tool.name === "phone_location"), true);
   assert.equal(ws.phone.tools(bot, sharedChat, liveRun, {}).some((tool) => tool.name === "phone_location"), false);
   assert.equal(ws.phone.tools(bot, ownerChat, liveRun, {}).some((tool) => tool.name === "phone_location"), true);
+  assert.deepEqual(asked, ["m1", "owner", "owner"]);
 
   // readLocation respects bot/host tool policy (P1-6): when phone_location is off, step 3 is skipped
   ws.setBotToolPolicy(bot.id, "phone_location", "off", { scope: "tool" });

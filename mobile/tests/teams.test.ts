@@ -131,7 +131,13 @@ test("member parts contain only visible, owned and scrubbed data", () => {
   assert.equal(filtered["chat:chat-owner"], null);
   assert.deepEqual(filtered.panels, ownerOnly.panels);
   assert.deepEqual(filtered.board, ownerOnly.board);
-  for (const value of ["credentials", "phones", "asks", "voice", "host", "projects", "tasks"]) assert.equal(value in filtered, false, value + " is absent");
+  for (const value of ["credentials", "voice", "host", "projects", "tasks"]) assert.equal(value in filtered, false, value + " is absent");
+  // A member gets only their own phones' switches and asks ("member-device-v1"), never the owner's.
+  assert.deepEqual(filtered.phones, {});
+  assert.deepEqual(filtered.asks, []);
+  const withPhone = filterParts({ ...ownerOnly, phones: { ...ownerOnly.phones, mine: { sources: { calendar: "read" } } }, asks: [...ownerOnly.asks, { id: "ask-mine", deviceId: "mine" }] }, principal, team, { memberDevices: [{ id: "mine" }] });
+  assert.deepEqual(withPhone.phones, { mine: { sources: { calendar: "read" } } });
+  assert.deepEqual(withPhone.asks, [{ id: "ask-mine", deviceId: "mine" }]);
   const safe = JSON.stringify(filtered);
   for (const secret of ["secret stream", "secret command", "secret value", "secret default", "secret credential", "secret token", "/secret"]) assert.ok(!safe.includes(secret), secret + " is removed");
   assert.equal(filtered.plugins[0].config[1].value, "https://example.com", "ordinary plugin settings stay visible");

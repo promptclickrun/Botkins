@@ -18,16 +18,16 @@
 import { defineTool } from "./providers/index.mjs";
 import { turnLive } from "./child-work.mjs";
 import { isRoutineChat } from "./link/routine-chat.mjs";
-import { isOwnerOnlyChat } from "./continuity-guard.mjs";
+import { isPrivateChatOf, turnPerson } from "./continuity-guard.mjs";
 import { evaluateToolScopeDecision, isDeniedByTurn, policyFor } from "./tool-policy.mjs";
 
 /**
- * Location reads (`phone_location` and step 3 of `resolve_location`) are strictly restricted to
- * live, interactive, owner-only chats — never member/shared/channel chats, routines, tasks,
- * proactive checks, panels, helpers, or workflow runs.
+ * Location reads (`phone_location` and step 3 of `resolve_location`) are restricted to live,
+ * interactive chats that only the turn's person is in, and read that person's own phone. Never
+ * shared/channel chats, routines, tasks, proactive checks, panels, helpers, or workflow runs.
  */
-export function canUsePhoneLocation(ws, chat, run) {
-  if (!chat || !isOwnerOnlyChat(ws, chat)) return false;
+export function canUsePhoneLocation(ws, chat, run, task) {
+  if (!chat || !isPrivateChatOf(ws, chat, turnPerson(chat, task))) return false;
   if (chat.helper || isRoutineChat(chat)) return false;
   if (
     run?.panelId ||
@@ -70,10 +70,13 @@ export class PhoneTools {
     this.ws = ws;
     this.source = typeof source === "function" ? source : () => source;
   }
-  /** What some paired phone allows now: [{ name, description, parameters, readOnly, source }]. */
-  listed(botId) {
+  /**
+   * What some phone of `person` allows now: [{ name, description, parameters, readOnly, source }].
+   * `person` is "owner" or a member's id: a bot uses the phones of whoever it is working for.
+   */
+  listed(botId, person) {
     try {
-      return listedPhoneTools(this.source()?.tools?.(botId));
+      return listedPhoneTools(this.source()?.tools?.(botId, person));
     } catch {
       // A link that is locked or still starting has no tools to offer.
       return [];
@@ -90,9 +93,10 @@ export class PhoneTools {
    * Returns parsed location object or null when unavailable/disabled/denied.
    */
   async readLocation({ detail = "city", botId, chatId, task, run } = {}) {
-    if (!this.listed().some((t) => t.name === "phone_location")) return null;
     const chat = chatId ? this.ws.state?.chats?.find((c) => c.id === chatId) : null;
-    if (!canUsePhoneLocation(this.ws, chat, run)) return null;
+    const person = turnPerson(chat, task);
+    if (!this.listed(undefined, person).some((t) => t.name === "phone_location")) return null;
+    if (!canUsePhoneLocation(this.ws, chat, run, task)) return null;
     const bot = botId ? this.ws.state?.bots?.find((b) => b.id === botId) : null;
     const policy = policyFor(this.ws, bot, chat, run, task, "phone_location", { tool: { name: "phone_location", family: "phone" } });
     if (policy === "denied" || policy === "off") return null;
@@ -103,7 +107,7 @@ export class PhoneTools {
     const gone = new AbortController();
     const watch = setInterval(() => !active() && gone.abort(), WATCH_MS);
     try {
-      const result = await link.call("phone_location", { detail: detail === "exact" ? "exact" : "city" }, { signal: gone.signal, botId, chatId });
+      const result = await link.call("phone_location", { detail: detail === "exact" ? "exact" : "city" }, { signal: gone.signal, botId, chatId, person });
       if (typeof result === "string") {
         try {
           return JSON.parse(result);
@@ -122,12 +126,15 @@ export class PhoneTools {
     // the person to open their phone.
     if (run?.scheduleId != null || run?.proactive || run?.recovery?.proactiveCheck || isRoutineChat(chat)) return [];
     const attended = !(chat.helper || run?.panelId || run?.taskId || run?.workflowRunId);
-    const allowLocation = canUsePhoneLocation(this.ws, chat, run);
+    // The phones of the person this turn works for: the owner's, or a member's own.
+    const person = turnPerson(chat, task);
+    const privateChat = () => isPrivateChatOf(this.ws, chat, person);
+    const allowLocation = canUsePhoneLocation(this.ws, chat, run, task);
     const privateApple = tool => tool.source === "homekit" || tool.source === "reminders";
-    const canUseApple = () => !!bot?.id && attended && !run?.reaction && !run?.upkeep && isOwnerOnlyChat(this.ws, chat);
-    return this.listed(bot?.id)
+    const canUseApple = () => !!bot?.id && attended && !run?.reaction && !run?.upkeep && privateChat();
+    return this.listed(bot?.id, person)
       .filter(tool => !privateApple(tool) || (canUseApple() && !isDeniedByTurn(this.ws, bot, chat, run, task, tool.name)))
-      .filter((tool) => (tool.readOnly === true || attended) && (tool.name !== "phone_location" || allowLocation) && (tool.name !== "phone_messages_compose" || isOwnerOnlyChat(this.ws, chat)))
+      .filter((tool) => (tool.readOnly === true || attended) && (tool.name !== "phone_location" || allowLocation) && (tool.name !== "phone_messages_compose" || privateChat()))
       .filter((tool) => tool.source !== "alarms" || !isDeniedByTurn(this.ws, bot, chat, run, task, tool.name))
       .map((tool) => {
         const sourceName = tool.source || tool.name.slice("phone_".length).split("_")[0];
@@ -148,8 +155,8 @@ export class PhoneTools {
           skipPermission: tool.readOnly === true || (sourceName === "homekit" && tool.name === "phone_home_control"),
           handler: async (args) => {
             if (tool.name === "phone_location") {
-              if (!canUsePhoneLocation(this.ws, chat, run)) {
-                throw new Error("Phone location reads are only available during interactive owner chats.");
+              if (!canUsePhoneLocation(this.ws, chat, run, task)) {
+                throw new Error("Phone location reads are only available during interactive private chats.");
               }
               const policy = policyFor(this.ws, bot, chat, run, task, "phone_location", { tool: { name: "phone_location", family: "phone" } });
               if (policy === "denied" || policy === "off") {
@@ -163,7 +170,7 @@ export class PhoneTools {
             const link = this.source();
             if (!link?.call) throw new Error("The phone link isn't running.");
             let input = args && typeof args === "object" ? args : {};
-            if (privateApple(tool) && !canUseApple()) throw new Error("Use Apple Home or Reminders in a private owner chat.");
+            if (privateApple(tool) && !canUseApple()) throw new Error("Use Apple Home or Reminders in a private chat.");
             if (sourceName === "alarms" || privateApple(tool)) {
               // Keep the phone offered for this turn even if another connects during approval.
               const ids = tool.parameters.properties?.deviceId?.enum;
@@ -175,9 +182,9 @@ export class PhoneTools {
             const gone = new AbortController();
             const watch = setInterval(() => !active() && gone.abort(), WATCH_MS);
             try {
-              const result = await link.call(tool.name, input, { signal: gone.signal, botId: bot?.id, chatId: chat.id, attended: attended && isOwnerOnlyChat(this.ws, chat) });
+              const result = await link.call(tool.name, input, { signal: gone.signal, botId: bot?.id, chatId: chat.id, attended: attended && privateChat(), person });
               if (privateApple(tool) && (!active() || !canUseApple())) throw new Error("This iPhone request is no longer active.");
-              if (sourceName === "alarms" && !isOwnerOnlyChat(this.ws, chat)) throw new Error("Alarm results require a private owner chat.");
+              if (sourceName === "alarms" && !privateChat()) throw new Error("Alarm results require a private chat.");
               return typeof result === "string" ? result : JSON.stringify(result ?? null);
             } finally {
               clearInterval(watch);
