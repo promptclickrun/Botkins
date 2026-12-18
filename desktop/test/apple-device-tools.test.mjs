@@ -175,8 +175,32 @@ test("Home is private and interactive in both the deferred policy and the agent 
       assert.ok(isDeniedByTurn(ws, bot, chat, run, task, name), name);
     }
   }
-  assert.deepEqual(bridge.tools(bot, chat, {}, { ...task, subagent: true }), []);
+  for (const flag of ["subagent", "unattended", "readOnlyWorker", "recovering"]) {
+    const worker = { ...task, [flag]: true };
+    assert.deepEqual(bridge.tools(bot, chat, {}, worker), []);
+    assert.equal(isDeniedByTurn(ws, bot, chat, {}, worker, "phone_home_status"), true);
+  }
   assert.deepEqual(bridge.tools(bot, { ...chat, subagent: true }, {}, task), []);
+});
+
+test("normal recovery metadata permits Home; resuming a cached handler and waiting after policy revocation do not", async t => {
+  const { link } = devices(t);
+  homeAccess(link, "one", "interact");
+  const task = { stopped: false }, policy = { families: {}, tools: {} };
+  const ws = { state: { settings: {} }, active: new Map([["chat", task]]), getBotToolPolicy: () => policy };
+  const bridge = new PhoneTools(ws, () => link);
+  const tools = bridge.tools({ id: "bot" }, { id: "chat" }, { recovery: { extra: "normal interactive checkpoint" } }, task);
+  assert.equal(tools.length, 5);
+  const control = tools.find(t => t.name === "phone_home_run_scene");
+  task.recovering = true;
+  await assert.rejects(control.handler(scene), /not allowed/);
+  assert.deepEqual(link.asks(), []);
+  task.recovering = false;
+  const result = control.handler(scene);
+  assert.equal(link.asks().length, 1);
+  policy.tools.phone_home_run_scene = "off";
+  await assert.rejects(result, /Stopped|not allowed|turned off/);
+  assert.deepEqual(link.asks(), []);
 });
 
 test("a pending Home request cannot survive a phone owner change or a revoked bot rule", async t => {

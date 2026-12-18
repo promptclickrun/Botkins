@@ -165,7 +165,8 @@ export class PhoneTools {
             }
             const active = () => !(task?.stopped || this.ws.closing || !run || !turnLive(this.ws, chat, task));
             if (!active()) throw new Error("This turn is no longer active");
-            const check = evaluateToolScopeDecision(this.ws, bot, chat, run, task, tool.name, { tool: def });
+            const permission = () => evaluateToolScopeDecision(this.ws, bot, chat, run, task, tool.name, { tool: def });
+            const check = permission();
             if (!check.allowed) throw new Error(check.reason || `Tool "${tool.name}" is not allowed in this turn.`);
             const link = this.source();
             if (!link?.call) throw new Error("The phone link isn't running.");
@@ -180,10 +181,17 @@ export class PhoneTools {
             }
             // A phone can take most of a minute to answer: stopping the turn stops the wait.
             const gone = new AbortController();
-            const watch = setInterval(() => !active() && gone.abort(), WATCH_MS);
+            const watch = setInterval(() => {
+              try {
+                if (!active() || (privateApple(tool) && (!canUseApple() || !permission().allowed))) gone.abort();
+              } catch { gone.abort(); }
+            }, WATCH_MS);
             try {
               const result = await link.call(tool.name, input, { signal: gone.signal, botId: bot?.id, chatId: chat.id, attended: attended && privateChat(), person });
               if (privateApple(tool) && (!active() || !canUseApple())) throw new Error("This iPhone request is no longer active.");
+              // A grant can change while the iPhone is answering, including between timer ticks.
+              const current = permission();
+              if (!current.allowed) throw new Error(current.reason || "This phone tool is no longer allowed here.");
               if (sourceName === "alarms" && !privateChat()) throw new Error("Alarm results require a private chat.");
               return typeof result === "string" ? result : JSON.stringify(result ?? null);
             } finally {

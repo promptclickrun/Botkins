@@ -820,8 +820,9 @@ export function isDeniedByTurn(context, bot, chat, run, task, toolName, family =
   const unattended = isHelper || isPanelRefresh || isRoutine || isTask || isWorkflow || !!run?.inbox?.unattended;
 
   // This includes discovery. A read-only classification never authorizes a background Home request.
-  if (PHONE_SOURCE_BY_TOOL.get(toolName) === "homekit" && (unattended || isSubagent || task?.subagent || run?.upkeep || run?.reaction ||
-      run?.routineId || run?.workflowId || isRoutineChat(chat) || !isPrivateChatOf(context, chat, turnPerson(chat, task)))) return true;
+  if (PHONE_SOURCE_BY_TOOL.get(toolName) === "homekit" && (unattended || isSubagent || task?.subagent || task?.recovering ||
+      task?.unattended || task?.readOnlyWorker || run?.upkeep || run?.reaction || run?.widgetId || run?.routineId || run?.workflowId ||
+      isRoutineChat(chat) || !isPrivateChatOf(context, chat, turnPerson(chat, task)))) return true;
 
   if (PHONE_SOURCE_BY_TOOL.get(toolName) === "alarms" &&
       (unattended || run?.upkeep || run?.reaction || task?.subagent || isRoutineChat(chat) || !isPrivateChatOf(context, chat, turnPerson(chat, task)))) return true;
