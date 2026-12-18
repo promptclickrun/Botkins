@@ -178,7 +178,7 @@ A paired phone does all of this too, from the provider's page in Settings › Mo
 
 ## Update a model provider
 
-Run `botkins providers list --refresh` to check versions and available updates. To update the GitHub Copilot SDK without updating Botkins, run:
+Run `botkins providers list --refresh` to check versions and available updates. To update GitHub Copilot without updating Botkins, run:
 
 ```sh
 botkins providers update copilot
@@ -188,7 +188,9 @@ Review the plan and confirm. Without an interactive terminal, add `--yes`. Botki
 
 Botkins manages a separate copy of `@microsoft/copilot-sdk` on each host. It checks the npm registry for stable releases in the same major version as the bundled SDK. It does not install anything globally or change your Copilot CLI. If the updated SDK fails to start, Botkins falls back to the bundled SDK.
 
-The Copilot runtime is the program the SDK drives, and a new model can need a newer runtime than the one running. On a host that reports the runtime, Botkins finds a Copilot CLI already on the computer, or uses one it manages, and falls back to the runtime bundled with the SDK. `botkins providers update copilot` then updates the SDK and the runtime together. Botkins uses stable runtimes by default. To get preview runtimes, opt in once:
+The SDK runs the Copilot CLI. A new model may need a newer CLI even when the SDK is current. Botkins checks both versions and updates whichever needs it. It uses the newest compatible CLI it finds on this computer or in its own data folder, with the SDK's bundled runtime as a fallback. Updates go only into Botkins' data folder. If the new runtime fails verification, the previous client stays active.
+
+Botkins uses stable releases by default. To include prerelease runtimes, opt in once:
 
 ```sh
 botkins providers update copilot --channel prerelease

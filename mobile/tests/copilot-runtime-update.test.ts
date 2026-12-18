@@ -20,7 +20,7 @@ const copilot = (cliUpdate: ProviderStatus["cliUpdate"]): ProviderStatus => ({
   cliUpdate,
 });
 
-function page(provider: ProviderStatus) {
+function page(provider: ProviderStatus, hookOverrides: Record<string, unknown> = {}) {
   const updates: unknown[][] = [];
   const toasts: string[] = [];
   const alerts: Array<{ title: string; buttons?: Array<{ text: string; onPress?: () => void }> }> = [];
@@ -62,6 +62,7 @@ function page(provider: ProviderStatus) {
       useOnline: () => true,
       useProvidersFor: () => ({ value: [provider], loading: false, reload: async () => {} }),
       useProvidersHostId: () => "host-b",
+      ...hookOverrides,
     },
     "@/state/hostListError": { hostListErrorMessage: () => ({ title: "Offline" }) },
     "@/state/link": { api: {}, attempt: (p: unknown) => p, callHost: async () => {} },
@@ -120,6 +121,37 @@ test("prerelease runtimes are an explicit opt-in on the phone", async () => {
     await alerts.at(-1)!.buttons!.find((b) => b.text === "Use prereleases")!.onPress!();
   });
   assert.deepEqual(updates[0], ["copilot", "host-b", { channel: "prerelease" }]);
+  await view.unmount();
+});
+
+test("a prerelease confirmation cannot follow Settings from A to B after the pool collapses", async () => {
+  const sent: unknown[][] = [];
+  const state = { unified: true, pairing: { serverId: "host-b" }, settingsHostId: "host-a", providersHostId: "host-a" };
+  const hooks = phoneModule("../src/state/hooks", {
+    "@/ui/useOnShow": {}, "./useAppActive": {}, "./sessionActivity": {}, "@/ui/avatarEngine": {},
+    "./store": { useApp: { getState: () => state, setState() {} }, onComputerChange() {} },
+    "./link": {
+      api: {
+        updateProviderCli: async (...args: unknown[]) => { sent.push(["proxy", ...args]); return { state: "updating" }; },
+        providers: async () => [], models: async () => [],
+      },
+      callHost: async (...args: unknown[]) => { sent.push(args); return { state: "updating" }; },
+    },
+  }) as typeof import("../src/state/hooks");
+  const { ProviderPage, alerts, toasts } = page(
+    copilot({ binarySource: "bundled", canUpdate: true, updateAvailable: true, runtime }),
+    { useProvidersHostId: () => state.providersHostId, updateProviderCli: hooks.updateProviderCli },
+  );
+  const view = await mount(el(ProviderPage as never));
+  act(() => titled(view, "Prerelease runtimes")!.props.onToggle(true));
+  const confirm = alerts.at(-1)!.buttons!.find(b => b.text === "Use prereleases")!;
+  state.unified = false;
+  state.providersHostId = state.settingsHostId = "host-b";
+  await act(async () => confirm.onPress!());
+  assert.deepEqual(sent, [], "neither the old host nor the new primary may receive the stale confirmation");
+  assert.match(toasts.at(-1)!, /couldn't start|computer changed/i);
+  await hooks.updateProviderCli("copilot", "host-b", { channel: "stable" });
+  assert.deepEqual(sent, [["host-b", "updateProviderCli", "copilot", { channel: "stable" }]]);
   await view.unmount();
 });
 

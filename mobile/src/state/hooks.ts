@@ -412,17 +412,16 @@ export async function refreshModels(options?: { provider?: string; hostId?: stri
  * (or bound to `hostId`), then refreshes provider statuses so live progress appears immediately.
  */
 export async function updateProviderCli(providerId: string, hostId?: string | null, options?: ProviderCliUpdateOptions): Promise<ProviderCliUpdateResult> {
-  const { unified } = useApp.getState();
-  const targetHostId = hostId !== undefined ? hostId : currentAskedHostId();
+  // Native alerts outlive the page that opened them. Never apply an old approval
+  // to the new Settings computer, even if the pool is down to a single pairing.
+  const targetHostId = currentAskedHostId();
+  if (!targetHostId || (hostId !== undefined && hostId !== targetHostId)) {
+    throw new Error("The Settings computer changed. Open the provider again.");
+  }
   // Older computers take the provider alone, so options go only with a channel (shown only when the computer reports the runtime).
   const args = options?.channel ? [providerId, { channel: options.channel }] : [providerId];
-  const result =
-    unified && targetHostId
-      ? await callHost<ProviderCliUpdateResult>(targetHostId, "updateProviderCli", ...args)
-      : options?.channel
-        ? await api.updateProviderCli(providerId, { channel: options.channel })
-        : await api.updateProviderCli(providerId);
-  void refresh("providers", targetHostId).catch(() => undefined);
+  const result = await callHost<ProviderCliUpdateResult>(targetHostId, "updateProviderCli", ...args);
+  if (targetHostId === currentAskedHostId()) void refresh("providers", targetHostId).catch(() => undefined);
   return result;
 }
 // The models and providers of one computer of the unified view, kept apart for each computer. A picker

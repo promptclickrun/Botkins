@@ -4119,7 +4119,7 @@ export type Calls = {
   providerConfigure(providerId: string, config: KeyedConfig): ProviderStatus;
   /** Installs a provider's command-line tool with the command the computer names for it (`install.command`). Read it like a sign-in. */
   installProvider(providerId: string): { session: string };
-  /** `options.channel` ("provider-runtime-update-v1"): the Copilot runtime's release channel; omitted keeps the saved one. */
+  /** Send options.channel only when cliUpdate.runtime is present. Omit it to keep the host's choice. */
   updateProviderCli(providerId: string, options?: ProviderCliUpdateOptions): ProviderCliUpdateResult;
   providerServices(id: string, query?: string): ProviderService[];
   connectProviderService(id: string, serviceId: string, how: { key: string } | { method: string }): { done?: boolean; instructions?: string; code?: { attempt: string; instructions: string } };

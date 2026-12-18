@@ -198,6 +198,7 @@ test("The phone sends a runtime channel only with one, over Link and to another 
   assert.deepEqual(remoteArgs("updateProviderCli", ["copilot"]), ["copilot"]);
   assert.deepEqual(remoteArgs("updateProviderCli", ["copilot", { channel: "prerelease" }]), ["copilot", { channel: "prerelease" }]);
   assert.throws(() => remoteArgs("updateProviderCli", ["copilot", { channel: "beta" }]), /Choose stable or prerelease updates/);
+  assert.throws(() => remoteArgs("updateProviderCli", ["codex", { channel: "prerelease" }]), /Choose stable or prerelease updates/);
   assert.throws(() => remoteArgs("updateProviderCli", ["copilot", { channel: "stable", version: "9" }]), /Choose stable or prerelease updates/);
   const backend = new MockBackend({ speed: 0.01 });
   const host = new LinkHost({ relay: false, dir: tempDir(t), backend, port: 0, extraHosts: ["127.0.0.1"] });

@@ -484,7 +484,7 @@ const providersCommands = {
       },
     },
     update: {
-      summary: "Update a provider CLI or the GitHub Copilot SDK when idle",
+      summary: "Update a provider CLI or the GitHub Copilot SDK and runtime when idle",
       usage: "botkins providers update [<provider> | --all] [--channel stable|prerelease] [--yes]",
       options: {
         all: { type: "boolean", about: "Install available updates for all enabled providers that Botkins can update" },
@@ -503,6 +503,7 @@ const providersCommands = {
         const withChannel = channel ? [{ channel }] : [];
         const preview = await context.client.call("providers.updatePlan", target, ...withChannel);
         const plans = preview?.plans ?? [];
+        if (channel && !plans[0]?.runtime) throw usage("This host doesn't support a Copilot runtime channel for that provider.");
         if (!plans.length) {
           return void context.print({ all: updateAll, results: [] }, "No provider updates available.");
         }
@@ -517,7 +518,8 @@ const providersCommands = {
             (p) =>
               "  " +
               safe(p.name) +
-              (p.installedVersion && p.latestVersion
+              (p.runtime ? " SDK" : "") +
+              (p.installedVersion && p.latestVersion && (!p.runtime || p.sdkUpdateAvailable)
                 ? ` (${safe(p.installedVersion)} -> ${safe(p.latestVersion)})`
                 : p.installedVersion
                   ? ` (${safe(p.installedVersion)})`
@@ -545,10 +547,10 @@ const providersCommands = {
           results
             .map((r) => {
               if (!r.ok) return `${safe(r.name || r.id)}: failed (${safe(r.error)})`;
-              const ver = r.previousVersion && r.version ? `${safe(r.previousVersion)} -> ${safe(r.version)}` : r.version ? safe(r.version) : "updated";
+              const ver = r.previousVersion && r.version && r.previousVersion !== r.version ? `${safe(r.previousVersion)} -> ${safe(r.version)}` : r.version ? safe(r.version) : "updated";
               const runtime = r.runtime?.installedVersion ? ` · runtime ${safe(r.runtime.installedVersion)}` : "";
               const models = r.modelsRefreshed ? ` · refreshed ${r.modelCount} model${r.modelCount === 1 ? "" : "s"}` : "";
-              return `${safe(r.name)}: ${ver}${runtime}${models}`;
+              return `${safe(r.name)}: ${r.runtime ? "SDK " : ""}${ver}${runtime}${models}`;
             })
             .join("\n"),
         );

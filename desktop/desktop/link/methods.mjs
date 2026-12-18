@@ -2880,7 +2880,8 @@ function providerArgs(method, args) {
       if (args.length === 1 || args[1] === undefined || args[1] === null) return [provider];
       const options = args[1];
       if (!plain(options)) throw new Error("Choose a valid model provider.");
-      if ( Object.keys(options).some((key) => key !== "channel") || (options.channel !== undefined && options.channel !== "stable" && options.channel !== "prerelease")) {
+      if (Object.keys(options).some((key) => key !== "channel") ||
+          (options.channel !== undefined && (provider !== "copilot" || !["stable", "prerelease"].includes(options.channel)))) {
         throw new Error("Choose stable or prerelease updates.");
       }
       return options.channel ? [provider, { channel: options.channel }] : [provider];

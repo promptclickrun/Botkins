@@ -96,7 +96,7 @@ export function cliStatus(cli?: ProviderUpdate, providerId?: string) {
     if (both) return "SDK and runtime updates available";
     if (cli.runtime.updateAvailable) return "Runtime update available";
     if (sdkUpdate(cli)) return cli.canUpdate ? "SDK update available" : "Newer SDK available";
-    return cli.checkedAt ? "SDK and runtime are up to date" : "Version check unavailable";
+    return cli.checkedAt && cli.latestVersion && cli.runtime.latestVersion && cli.runtime.installedVersion ? "SDK and runtime are up to date" : "Version check unavailable";
   }
   if (cli.binarySource === "bundled" && !cli.canUpdate) {
     if (cli.updateAvailable) return "Newer SDK available";

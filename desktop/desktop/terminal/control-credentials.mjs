@@ -331,6 +331,7 @@ export function credentialsApi({ workspace, handlers, signIns }) {
     async "providers.updatePlan"([ref, options = {}]) {
       const channel = runtimeChannel(options);
       if (ref === undefined || ref === null || ref === "all") {
+        if (channel) throw new ControlError("Choose a release channel for one provider, not --all.", "BAD_ARGUMENT");
         await workspace.cliUpdates?.checkAll({ force: true }).catch(() => {});
         const plans = [];
         for (const p of providers.list) {
