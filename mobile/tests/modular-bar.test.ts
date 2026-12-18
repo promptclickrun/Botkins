@@ -300,12 +300,15 @@ test("More expands in place, follows saved choices and grants, and keeps the edi
   const { screen, visited, labels, tap, before } = await mountPhoneDock();
   t.after(screen.unmount);
   await tap("More");
-  assert.deepEqual(labels(), ["Search", "Wiki", "Tasks", "Work", "Spaces", "All destinations", "New thread"]);
+  assert.deepEqual(labels(), ["Search", "Wiki", "Tasks", "Work", "Spaces", "Settings", "All destinations", "New thread"]);
+  await tap("Settings");
+  assert.deepEqual(visited, ["/settings"]);
+  await tap("More");
   await tap("All destinations");
   assert.ok(labels().includes("Projects") && !labels().includes("Files"));
   await tap("Back");
   await tap("Tasks");
-  assert.deepEqual(visited, ["/all:tasks"]);
+  assert.deepEqual(visited, ["/settings", "/all:tasks"]);
   for (const [label, route] of [["Usage", "/all:usage"], ["Projects", "/all:projects"], ["Threads", "/chats"]]) {
     await tap("More");
     await tap("All destinations");
