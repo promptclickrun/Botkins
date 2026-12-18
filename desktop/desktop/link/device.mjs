@@ -19,6 +19,8 @@ import { Failure } from "./tools.mjs";
 import { cleanPolicy, resolve as policyFor, allowsLevel, SOURCE_RULES } from "./device-policy.mjs";
 import { ALARM_TITLE_MAX, alarmId, alarmTime, isAlarmId, isPhoneAlarm } from "./phone-alarms.mjs";
 
+const OWNER = "owner";
+
 export const DEVICE_SOURCES = ["alarms", "calendar", "reminders", "homekit", "contacts", "health", "location", "photos", "music", "mail", "messages"];
 export const DEVICE_LEVELS = ["off", "read", "interact"];
 const RANK = { off: 0, read: 1, interact: 2 };
@@ -313,7 +315,9 @@ export const isAlarmTool = (name) => BY_NAME.get(name)?.source === "alarms";
 const SOURCE_NAMES = { alarms: "Alarms", calendar: "Calendar", reminders: "Reminders", homekit: "Apple Home", contacts: "Contacts", health: "Health", location: "Location", photos: "Photos", music: "Apple Music", mail: "Mail", messages: "Messages" };
 const appleSource = source => source === "reminders" || source === "homekit";
 export const isAppleDeviceTool = name => appleSource(BY_NAME.get(String(name))?.source);
-const ownerIPhone = device => device?.kind === "phone" && !device.memberId && device.platform === "ios";
+/** Whether a paired device belongs to `person`: "owner" or a team member's id. */
+const ownedBy = (device, person = OWNER) => !!device && (person === OWNER ? !device.memberId : device.memberId === person);
+const personIPhone = (device, person) => device?.kind === "phone" && device.platform === "ios" && ownedBy(device, person);
 
 function phoneParameters(tool, phones, needsSelection) {
   const { properties, required } = tool.parameters;
@@ -390,22 +394,26 @@ export class DeviceTools {
     this.pending = new Map(); // ask id → { ask, tool, resolve, reject, timers }
   }
 
-  /** The phones that allow `source` at `level`, most recently seen first. */
-  phones(source, level) {
+  /**
+   * The phones of `person` (the owner, or a member's id) that allow `source` at `level`, most
+   * recently seen first. A bot only ever reaches the phones of the person it is working for.
+   */
+  phones(source, level, person = OWNER) {
     const phones = this.store.data.devices.filter((device) => {
-      if (appleSource(source) && (!ownerIPhone(device) || !this.isLive(device.id) || !this.store.sources(device.id)._policy)) return false;
+      if (!ownedBy(device, person)) return false;
+      if (appleSource(source) && (!personIPhone(device, person) || !this.isLive(device.id) || !this.store.sources(device.id)._policy)) return false;
       return RANK[this.store.sources(device.id)[source] ?? "off"] >= RANK[level] &&
-        (source !== "alarms" || (device.kind === "phone" && !device.memberId && this.isLive(device.id)));
+        (source !== "alarms" || (device.kind === "phone" && this.isLive(device.id)));
     });
     // Keep schema choices stable as phones take turns syncing.
     return source === "alarms" || appleSource(source) ? phones : phones.sort((a, b) => (b.lastSeenAt ?? 0) - (a.lastSeenAt ?? 0));
   }
 
-  /** The tools some paired phone allows now. `readOnly` tools only look; the rest add or change something on the phone. */
-  tools(botId) {
-    const needsSelection = this.phones("alarms", "read").length > 1;
+  /** The tools some phone of `person` allows now. `readOnly` tools only look; the rest add or change something on the phone. */
+  tools(botId, person = OWNER) {
+    const needsSelection = this.phones("alarms", "read", person).length > 1;
     return DEVICE_TOOLS.flatMap((tool) => {
-      const phones = this.phones(tool.source, tool.level).filter(phone =>
+      const phones = this.phones(tool.source, tool.level, person).filter(phone =>
         !appleSource(tool.source) || botId === undefined || this.permitted(phone.id, tool, botId, true));
       if (!phones.length) return [];
       const parameters = tool.source === "alarms" ? phoneParameters(tool, phones, needsSelection)
@@ -417,7 +425,8 @@ export class DeviceTools {
   permitted(deviceId, tool, botId, attended) {
     const policy = this.store.sources(deviceId)._policy;
     if (!policy) return tool.source !== "messages" && !appleSource(tool.source);
-    if (appleSource(tool.source) && (!ownerIPhone(this.store.device(deviceId)) || !this.isLive(deviceId) || !botId || attended !== true)) return false;
+    const device = this.store.device(deviceId);
+    if (appleSource(tool.source) && (!personIPhone(device, device?.memberId ?? OWNER) || !this.isLive(deviceId) || !botId || attended !== true)) return false;
     const grant = policyFor(policy, tool.source, { agent: botId });
     return allowsLevel(grant, tool.level) && (!grant.ask || (attended === true && !!botId));
   }
@@ -433,8 +442,8 @@ export class DeviceTools {
     }
     const replaced = JSON.stringify(this.store.sources(deviceId)._policy) !== JSON.stringify(clean._policy);
     const device = this.store.device(deviceId);
-    if ((clean.reminders || clean.homekit) && !ownerIPhone(device)) throw new Failure("Only an owner's iPhone can share Apple Home or Reminders.");
-    if (clean.alarms && (device?.kind !== "phone" || device.memberId)) throw new Failure("Only an owner's phone can share alarms.");
+    if ((clean.reminders || clean.homekit) && !personIPhone(device, device?.memberId ?? OWNER)) throw new Failure("Only an iPhone can share Apple Home or Reminders.");
+    if (clean.alarms && device?.kind !== "phone") throw new Failure("Only a phone can share alarms.");
     this.store.setSources(deviceId, clean);
     for (const entry of this.pending.values()) {
       if (entry.ask.deviceId === deviceId && entry.tool.source === "alarms" && RANK[clean.alarms ?? "off"] < RANK[entry.tool.level]) entry.reject(new Error("Alarm access was withdrawn on this phone."));
@@ -449,7 +458,7 @@ export class DeviceTools {
     // Rebuilds include membership changes. Never leave a queued private action on a
     // phone after another person was invited to the chat.
     for (const { ask, tool, reject } of this.pending.values()) {
-      if (appleSource(tool.source) && !this.privateChat(ask.chatId, ask.botId)) reject(new Error("This iPhone request is no longer private."));
+      if (appleSource(tool.source) && !this.privateChat(ask.chatId, ask.botId, ask.person ?? OWNER)) reject(new Error("This iPhone request is no longer private."));
     }
     return [...this.pending.values()].map((entry) => entry.ask);
   }
@@ -458,29 +467,29 @@ export class DeviceTools {
    * Runs a tool on a phone and resolves with its result. Rejects with an Error a bot can read: no
    * phone allows it, the phone didn't answer, or the phone said no.
    */
-  call(name, args = {}, { botId, chatId, signal, attended = false } = {}) {
+  call(name, args = {}, { botId, chatId, signal, attended = false, person = OWNER } = {}) {
     const tool = BY_NAME.get(String(name));
     if (!tool) return Promise.reject(new Error("There is no phone tool named " + String(name).slice(0, 60) + "."));
     if (args === null || typeof args !== "object" || Array.isArray(args)) return Promise.reject(new Error("The arguments must be an object."));
     const alarm = tool.source === "alarms";
     if (alarm) {
       try {
-        args = alarmArgs(tool, args, this.phones("alarms", "read"), this.now());
+        args = alarmArgs(tool, args, this.phones("alarms", "read", person), this.now());
       } catch (error) {
         return Promise.reject(error);
       }
     }
-    const phones = this.phones(tool.source, tool.level);
+    const phones = this.phones(tool.source, tool.level, person);
     const apple = appleSource(tool.source);
     if (apple) {
-      if (!botId || !chatId || !attended || !this.privateChat(chatId, botId)) return Promise.reject(new Error("Use this iPhone tool in a private owner chat."));
+      if (!botId || !chatId || !attended || !this.privateChat(chatId, botId, person)) return Promise.reject(new Error("Use this iPhone tool in a private chat."));
       if (Object.keys(args).some(key => !Object.hasOwn(tool.parameters.properties, key))) return Promise.reject(new Error("Unknown iPhone tool argument."));
       if (args.deviceId === undefined && phones.length > 1) return Promise.reject(new Error("Choose the intended iPhone by deviceId."));
       const selected = args.deviceId === undefined ? phones[0] : phones.find(p => p.id === args.deviceId);
       if (!selected) return Promise.reject(new Error(`Connect the selected iPhone and allow ${SOURCE_NAMES[tool.source]} in Device access.`));
       args = { ...args, deviceId: selected.id };
     }
-    if (tool.source === "messages" && (!attended || !botId || !chatId || phones.length !== 1 || phones[0].memberId || !this.isLive(phones[0].id))) return Promise.reject(new Error("Open a private chat with one Messages-enabled iPhone connected."));
+    if (tool.source === "messages" && (!attended || !botId || !chatId || phones.length !== 1 || !this.isLive(phones[0].id))) return Promise.reject(new Error("Open a private chat with one Messages-enabled iPhone connected."));
     const device = phones.find((phone) => (!alarm && !apple) || phone.id === args.deviceId);
     if (device && !this.permitted(device.id, tool, botId, attended)) return Promise.reject(new Error("This bot cannot use that phone permission here."));
     if (device && tool.source==='messages' && args.contact && !this.permitted(device.id,{source:'contacts',level:'read'},botId,attended)) return Promise.reject(new Error('Contact lookup is off. Leave the recipient blank for manual entry.'));
@@ -507,7 +516,7 @@ export class DeviceTools {
     if (signal?.aborted) return Promise.reject(new Error("Stopped."));
 
     const id = randomBytes(9).toString("base64url");
-    const ask = { id, deviceId: device.id, tool: tool.name, args, at: this.now(), ...(botId && { botId }), ...(chatId && { chatId }) };
+    const ask = { id, deviceId: device.id, tool: tool.name, args, at: this.now(), ...(botId && { botId }), ...(chatId && { chatId }), ...(person !== OWNER && { person }) };
     if (attended) ask.attended = true;
     return new Promise((resolve, reject) => {
       const done = (settle, value) => {
@@ -558,7 +567,7 @@ export class DeviceTools {
     if (answer?.ok !== true) return entry.reject(new Error(entry.tool.source === "homekit" ? "Apple Home couldn't verify the change. Check access and the exact accessory and room names." : typeof answer?.error === "string" && answer.error ? answer.error.slice(0, 400) : "The phone couldn't do that."));
     let result = answer.result ?? null;
     if (!this.permitted(deviceId, entry.tool, entry.ask.botId, entry.ask.attended) ||
-        (appleSource(entry.tool.source) && !this.privateChat(entry.ask.chatId, entry.ask.botId))) return entry.reject(new Error("Device access changed."));
+        (appleSource(entry.tool.source) && !this.privateChat(entry.ask.chatId, entry.ask.botId, entry.ask.person ?? OWNER))) return entry.reject(new Error("Device access changed."));
     if (entry.tool.source === "homekit") {
       if (result?.status !== "applied") return entry.reject(new Error("Apple Home didn't verify the change."));
       result = { status: "applied" };

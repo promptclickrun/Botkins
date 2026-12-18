@@ -17,6 +17,14 @@ import { parseScopedId } from "./unified";
 // As long as the computer waits for a tool the person finishes by hand (HANDS_MS in link-host/device.mjs).
 const MAX_AGE = 150_000;
 
+/** "member-device-v1": the computer lets a member's own phone serve that member's bots. */
+export const MEMBER_DEVICE = "member-device-v1";
+type Host = { pairing?: { member?: boolean } | null; parts: { meta?: PhoneState["parts"]["meta"] } };
+/** Who this pairing is on its computer: "owner" or a member's id. */
+const personOf = (host: Host) => (host.parts.meta?.you?.kind === "member" ? host.parts.meta.you.memberId : "owner");
+/** A member pairing to a computer too old to route bots to a member's own phone. */
+const memberBlocked = (host: Host) => (!!host.pairing?.member || host.parts.meta?.you?.kind === "member") && !host.parts.meta?.capabilities?.includes(MEMBER_DEVICE);
+
 const started = new Set<string>();
 let queue: Promise<unknown> = Promise.resolve();
 
@@ -40,7 +48,7 @@ function selectedTarget(ask: DeviceAsk) {
   if (isAppleSource(source)) {
     const agent = parseScopedId(ask.botId);
     const chat = host?.parts.chats?.find(row => (parseScopedId(row.id)?.rawId ?? row.id) === ask.chatId);
-    if (!chat || chat.invited?.length || (chat.createdBy && chat.createdBy !== "owner") || chat.hostDispatch) return null;
+    if (!chat || !host || chat.invited?.length || (chat.createdBy ?? "owner") !== personOf(host) || chat.hostDispatch) return null;
     // Only secondary computers use scoped IDs in unified view.
     const primary = serverId === state.pairing?.serverId;
     if (Platform.OS !== "ios" || ask.attended !== true || !ask.chatId || !ask.botId || !Number.isFinite(age) || age < -5000 ||
@@ -48,7 +56,7 @@ function selectedTarget(ask: DeviceAsk) {
         (primary ? !!scoped || !!agent : !state.unified || !scoped || agent?.hostId !== serverId)) return null;
   }
   if (!serverId || serverId !== selectedHost(state) || state.hostedDemo || host?.link !== "online" || !host.synced || host.pairing?.serverId !== serverId ||
-      host.pairing.deviceId !== ask.deviceId || host.pairing.member || host.parts.meta?.you?.kind === "member" ||
+      host.pairing.deviceId !== ask.deviceId || memberBlocked(host) ||
       !host.parts.meta?.capabilities?.includes(cap) || age >= (spec?.hands ? MAX_AGE : 45_000)) return null;
   const id = scoped?.rawId ?? ask.id;
   return host.parts.asks?.some((item) => (item.id === ask.id || item.id === id) && item.deviceId === ask.deviceId && item.tool === ask.tool) ? { serverId, id } : null;
@@ -104,7 +112,7 @@ async function handle(ask: DeviceAsk): Promise<boolean> {
   const live = () => {
     const now=useApp.getState();
     const peer=now.unified ? pooledEntries().find(p=>p.pairing?.serverId===host) : now;
-    return !!peer && !now.hostedDemo && !peer.pairing?.member && peer.pairing?.serverId===host && peer.pairing?.deviceId===ask.deviceId && peer.link==='online' && (isCurrent?.() ?? true) &&
+    return !!peer && !now.hostedDemo && !memberBlocked(peer) && peer.pairing?.serverId===host && peer.pairing?.deviceId===ask.deviceId && peer.link==='online' && (isCurrent?.() ?? true) &&
       (now.parts.asks??[]).some(x=>x.id===ask.id && x.tool===ask.tool && x.botId===ask.botId && x.chatId===ask.chatId && x.deviceId===ask.deviceId && x.at===ask.at && x.attended===ask.attended && JSON.stringify(x.args)===JSON.stringify(ask.args));
   };
   const context = { askId: ask.id, deviceId: ask.deviceId, isCurrent: live, host, agent, at:ask.at, attended:ask.attended };
@@ -211,7 +219,7 @@ function syncSources(force = false) {
 }
 
 async function syncHostSources(state: PhoneState, host: PhoneState | ReturnType<typeof pooledEntries>[number], force: boolean) {
-  if (!host.synced || host.link !== "online" || !host.pairing || host.pairing.member || host.parts.meta?.you?.kind === "member" || !host.parts.meta?.capabilities?.includes("device-v1")) return;
+  if (!host.synced || host.link !== "online" || !host.pairing || memberBlocked(host) || !host.parts.meta?.capabilities?.includes("device-v1")) return;
   const { deviceId, serverId } = host.pairing;
   if (sending.has(serverId)) return;
   const primary = state.pairing?.serverId === serverId;

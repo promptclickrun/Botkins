@@ -20,13 +20,13 @@ function devices(t) {
   return { link, active, grant, phones, tools: () => link.tools().map(t => t.name) };
 }
 
-test("Home and Reminders require current owner iOS policy; Calendar and legacy grants cannot enable them", t => {
+test("Home and Reminders require current iOS policy; Calendar and legacy grants cannot enable them", t => {
   const { link, grant, tools, phones } = devices(t);
   link.setSources("one", { ...all, calendar: "interact" });
   assert.equal(tools().some(n => /phone_(home|reminder)/.test(n)), false);
-  for (const data of [{ platform: "android" }, { platform: "ios", memberId: "member" }, { kind: "gadget" }]) {
+  for (const data of [{ platform: "android" }, { platform: "ios", kind: "gadget" }]) {
     Object.assign(phones[1], data);
-    assert.throws(() => grant("two"), /owner/);
+    assert.throws(() => grant("two"), /iPhone/);
   }
   grant("one", { reminders: "read" });
   assert.deepEqual(tools(), ["phone_reminder_lists", "phone_reminders", "phone_reminder_get"]);
@@ -110,4 +110,31 @@ test("an invite while an Apple command is pending withdraws the ask and invalida
   assert.deepEqual(link.asks(), []);
   await assert.rejects(request, /private/);
   assert.throws(() => link.answer("one", ask.id, { ok: true, result: {} }), /no longer open/);
+});
+
+test("a member's turn reaches only that member's own phone, and the owner's turn only the owner's", async t => {
+  const phones = [
+    { id: "own", name: "Owner phone", kind: "phone", platform: "ios" },
+    { id: "sam", name: "Sam's phone", kind: "phone", platform: "ios", memberId: "m_sam" },
+  ];
+  const settings = new Map(phones.map(d => [d.id, { calendar: "read" }]));
+  const store = { data: { devices: phones }, device: id => phones.find(d => d.id === id), sources: id => settings.get(id) ?? {}, setSources(id, next) { settings.set(id, next); } };
+  const link = new DeviceTools({ store, isLive: () => true });
+  t.after(() => link.dispose());
+  assert.ok(link.tools("bot", "m_sam").some(tool => tool.name === "phone_calendar_events"));
+  assert.equal(link.tools("bot", "m_other").length, 0, "another member has no phone here");
+  const call = link.call("phone_calendar_events", { from: "2026-12-18", to: "2026-12-19" }, { ...ctx, person: "m_sam" });
+  const [ask] = link.asks();
+  assert.equal(ask.deviceId, "sam");
+  assert.equal(ask.person, "m_sam");
+  assert.throws(() => link.answer("own", ask.id, { ok: true, result: [] }), /no longer open/);
+  link.answer("sam", ask.id, { ok: true, result: [] });
+  await call;
+  settings.set("sam", {});
+  await assert.rejects(link.call("phone_calendar_events", { from: "2026-12-18", to: "2026-12-19" }, { ...ctx, person: "m_sam" }), /No phone allows/);
+  link.call("phone_calendar_events", { from: "2026-12-18", to: "2026-12-19" }, ctx).catch(() => {});
+  assert.equal(link.asks().at(-1).deviceId, "own");
+  // A member's phone may share alarms now; a gadget still may not.
+  link.setSources("sam", { alarms: "read" });
+  assert.throws(() => link.setSources("gadget", { alarms: "read" }), /phone/);
 });

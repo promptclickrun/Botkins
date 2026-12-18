@@ -553,10 +553,12 @@ const POLICY = {
   "link.voice.speak": ["agents", "chat"],
   "link.voice.live": ["agents", "chat"],
   "link.voice.endLive": ["agents", "chat"],
-  "link.device.sources": "owner",
+  // A person's own phone: its switches, and answers to what bots ask of it. The link binds each to the
+  // calling device (server.mjs), so a member only ever reaches their own phone ("member-device-v1").
+  "link.device.sources": ["agents", "chat"],
   "link.screenAssist": "owner",
-  "link.device.answer": "owner",
-  "link.device.file": "owner",
+  "link.device.answer": ["agents", "chat"],
+  "link.device.file": ["agents", "chat"],
   "link.device.geofence": "owner",
   "link.browser.state": "owner",
   "link.browser.answer": "owner",
@@ -2276,6 +2278,10 @@ export function filterParts(parts, principal, team, extra = {}) {
     active: (live.active ?? []).filter((id) => ownChats.has(id)),
   };
   out.runs = (parts.runs ?? []).filter((run) => ownChats.has(run.chatId));
+  // A member's own phones: their switches, and what bots ask of them. Never anyone else's.
+  const myDevices = new Set((extra.memberDevices ?? []).map((device) => device.id));
+  if ("phones" in parts) out.phones = Object.fromEntries(Object.entries(parts.phones ?? {}).filter(([id]) => myDevices.has(id)));
+  if ("asks" in parts) out.asks = (parts.asks ?? []).filter((ask) => myDevices.has(ask.deviceId));
   // Subagents and teammate workers ("child-work-v1") go with their parent chat.
   if (Array.isArray(parts.childWork)) out.childWork = parts.childWork.filter((child) => ownChats.has(child.chatId));
   for (const name of Object.keys(parts)) {

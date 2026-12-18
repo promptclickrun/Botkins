@@ -17,7 +17,7 @@
 
 import { createHash } from "node:crypto";
 import { RESTRICTED_READ_ONLY_TOOLS } from "./channels/security.mjs";
-import { canReadPersonalContext, isOwnerOnlyChat } from "./continuity-guard.mjs";
+import { canReadPersonalContext, isOwnerOnlyChat, isPrivateChatOf, turnPerson } from "./continuity-guard.mjs";
 import { turnAccess, teamToolAllowed } from "./team-turn.mjs";
 import { agentOriginOf } from "./child-work.mjs";
 import { isRoutineChat } from "./link/routine-chat.mjs";
@@ -532,7 +532,6 @@ const OWNER_ONLY_TOOLS = new Set([
   "node_screen_capture",
   "node_screen_input",
   "node_notify",
-  "phone_location",
   "resolve_location",
 ]);
 
@@ -823,7 +822,7 @@ export function isDeniedByTurn(context, bot, chat, run, task, toolName, family =
   const unattended = isHelper || isPanelRefresh || isRoutine || isTask || isWorkflow || !!run?.inbox?.unattended;
 
   if (PHONE_SOURCE_BY_TOOL.get(toolName) === "alarms" &&
-      (unattended || access?.member || run?.upkeep || run?.reaction || task?.subagent || isRoutineChat(chat) || !isOwnerOnlyChat(context, chat))) return true;
+      (unattended || run?.upkeep || run?.reaction || task?.subagent || isRoutineChat(chat) || !isPrivateChatOf(context, chat, turnPerson(chat, task)))) return true;
 
   // A verified same-owner dispatch may read the destination bot's personal context.
   if (family === "memory" || family === "profile" || family === "people") {
@@ -910,8 +909,9 @@ export function isDeniedByTurn(context, bot, chat, run, task, toolName, family =
   // A reaction is not a request to run a script.
   if (run?.reaction && family === "scriptCommands") return true;
 
-  // Owner location resolution and phone location reads are strictly owner-only (never accessible in member/shared/channel chats).
-  if ((toolName === "resolve_location" || toolName === "phone_location") && !isOwnerOnlyChat(context, chat)) return true;
+  // Owner location resolution is owner-only. A phone location read reads the turn person's own phone, only in a chat they alone are in.
+  if (toolName === "resolve_location" && !isOwnerOnlyChat(context, chat)) return true;
+  if (toolName === "phone_location" && !isPrivateChatOf(context, chat, turnPerson(chat, task))) return true;
   // Fresh phone location reads never run in unattended, routine, proactive, task, panel, helper, or workflow turns.
   if (
     toolName === "phone_location" &&
