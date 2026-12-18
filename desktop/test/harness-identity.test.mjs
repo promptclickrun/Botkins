@@ -131,7 +131,7 @@ for (const engine of binary ? ["legacy", "botkins"] : ["legacy"]) {
         sent = true;
         const name = request.tools.find(tool => tool.name.endsWith("subagent_run"))?.name;
         assert.ok(name);
-        return { name, arguments: { task: "Inspect the fixture.", model: altModel, readonly: true } };
+        return { name, arguments: { async: false, task: "Inspect the fixture.", model: altModel, readonly: true } };
       });
       assert.ok(child, "the child reached the endpoint on its own model");
     }, options);

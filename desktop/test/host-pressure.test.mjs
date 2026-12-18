@@ -224,7 +224,7 @@ test('a burst of chats queues before session open; Stop drops only its waiter an
     if (id.includes('-sub-')) return { data: { content: 'child reply' } };
     seen.add(id);
     if (seen.size === 1) {
-      const result = JSON.parse(await session.tool('subagent_run', { task: 'assist' }));
+      const result = JSON.parse(await session.tool('subagent_run', { async: false, task: 'assist' }));
       ready.resolve(result.reply);
     }
     await held.promise;

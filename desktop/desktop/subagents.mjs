@@ -8,7 +8,7 @@
 //   (via `recordCanvas` / `recordActivity`), so Desktop and Mobile Activity Island show live
 //   child status and drill-down steps without any harness-specific plugin.
 // - Children run in ephemeral, isolated sessions (`temporary: true`, `helper: true`, `subagent: true`)
-//   with no subagent recursion and automatic abort when the parent turn stops.
+//   with no recursion. The chat owns the worker and wakes the parent for uncollected results.
 import { randomUUID } from "node:crypto";
 import { existsSync, statSync } from "node:fs";
 import { isAbsolute, resolve } from "node:path";
@@ -98,6 +98,21 @@ function resolveSubagentFolder(ws, chat, cwd) {
   return target;
 }
 
+// One-shot requests have no later turn. Jobs that publish or settle on the parent's
+// reply need the result inline by default. An explicit async choice still wins.
+function backgroundByDefault(chat, run) {
+  return !(chat?.hostDispatch || chat?.temporary || run?.inbox || run?.taskId || run?.chatTaskId ||
+    run?.workflowRunId || run?.scheduleId != null || run?.goalRevision || (chat?.thread && !chat.thread.reportedAt));
+}
+
+function launchGuidance(chat, run) {
+  if (chat?.hostDispatch || chat?.temporary || run?.inbox)
+    return "This request has no follow-up turn. Workers return results inline by default. Collect results before replying.";
+  if (!backgroundByDefault(chat, run))
+    return "This turn delivers the job's result. Workers return results inline by default. Collect any required results before finishing.";
+  return "Workers run in the background by default and return IDs immediately. Do independent work, then end the turn. Each uncollected result wakes you in this chat to continue. Do not poll.";
+}
+
 export class Subagents {
   constructor(ws) {
     this.ws = ws;
@@ -126,12 +141,11 @@ export class Subagents {
     if (chat?.helper || chat?.subagent || chat?.panelId || run?.panelId) return "";
     return (
       "\n\n## Subagents\n" +
-      "subagent_run hands a focused task to an isolated worker (`tasks` runs up to " + MAX_PARALLEL + " in parallel; `async: true` runs it in the background for subagent_status, subagent_wait and subagent_stop). " +
+      "subagent_run hands a focused task to an isolated worker (`tasks` runs up to " + MAX_PARALLEL + " in parallel). " +
       (this.ws.state.settings.subagentModel?.model
         ? "It runs on the default subagents model (" + modelName(this.ws.state.settings.subagentModel) + ") unless you pass `model`: any model of any provider switched on here (\"provider/model\" or the model's name). "
         : "It runs on your model unless you pass `model`: any model of any provider switched on here (\"provider/model\" or the model's name). Give simple or bulk work a cheaper, faster model. ") +
-      (chat?.hostDispatch ? "Collect results with subagent_wait before replying. Unfinished workers stop when this request ends. " :
-        "You can finish this turn before the worker. Any result you have not collected will come back to this chat. ") + "Prefer these over your harness's own subagent tools."
+      launchGuidance(chat, run) + " Prefer these over your harness's own subagent tools."
     );
   }
 
@@ -177,8 +191,7 @@ export class Subagents {
         description:
           "Run one or more isolated Botkins subagents using Botkins' configured providers and models. " +
           "Pass `task` for a single child, or `tasks` (up to " + MAX_PARALLEL + ") to run independent children in parallel. " +
-          (chat?.hostDispatch ? "Collect results before replying. Unfinished workers stop when this request ends. " : "A child keeps working after this turn. Its undelivered result comes back to this chat. ") +
-          "By default waits up to four minutes; pass `async: true` to return immediately with IDs for subagent_status/subagent_wait.",
+          launchGuidance(chat, run),
         parameters: {
           type: "object",
           properties: {
@@ -192,7 +205,7 @@ export class Subagents {
             pattern: { type: "string", enum: ROUTER_PATTERNS, description: "Only in a Botkins Router chat: single, cascade (a cheaper read-only draft first, then this worker) or critique (a read-only draft and two reviews first). Left out, the router picks." },
             expecting: { type: "string", description: "Expected output shape (e.g. 'one-line summary', 'JSON list')." },
             constraints: { type: "string", description: "Constraints the subagent must respect." },
-            async: { type: "boolean", description: "When true, start in the background and return subagent IDs immediately." },
+            async: { type: "boolean", default: backgroundByDefault(chat, run), description: "True returns worker IDs immediately. Set false only if you need the result inline (up to four minutes)." },
             tasks: {
               type: "array",
               description: "Run multiple independent subagents in parallel (max " + MAX_PARALLEL + ").",
@@ -384,7 +397,7 @@ export class Subagents {
     const handles = prepared.map((spec) => this._spawn(chat, bot, run, task, bucket, spec));
     // A routed child that runs Cascade or Critique: its read-only pre-work then the child (see _spawn's `plan`).
 
-    if (args.async === true) {
+    if (args.async === true || (args.async == null && backgroundByDefault(chat, run))) {
       const launched = handles.map((h) => ({ id: h.id, label: h.label, status: h.status, ...(h.model && { model: h.model }) }));
       return JSON.stringify(isBatch ? { async: true, subagents: launched } : { async: true, ...launched[0] });
     }
@@ -479,7 +492,10 @@ export class Subagents {
       model: record.model ?? modelName(effective),
       ...(effective?.reasoningEffort && { reasoningEffort: effective.reasoningEffort }),
     });
-    task = this.ws.childWork.begin(chat, run, task, id, "Subagent", spec.label);
+    // A group speaker's view is temporary. Save the wake on the real chat and
+    // route it back to this speaker, even if the next message names another bot.
+    const owner = chat.group && !spec.routerWorker ? this.ws.chat(chat.id) : chat;
+    task = this.ws.childWork.begin(owner, run, task, id, "Subagent", spec.label, owner !== chat ? bot.id : undefined);
     if (spec.profile) task.pluginProfile = spec.profile;
     // Mark the actual child task before openSession so workspace.policyFor() & sessionTools() enforce read-only
     // tool filtering (both direct tools and deferred tool_call) on real Critique reviewers.
@@ -644,7 +660,7 @@ export class Subagents {
 
     record.promise = execute().finally(() => this.ws.agentWork.release(task)).then((result) => {
       if (spec.plan) this.ws.router?.settleDispatch(run, spec.plan, id);
-      this.ws.childWork.finish(chat, id, result);
+      this.ws.childWork.finish(owner, id, result);
       return result;
     }).catch(error => {
       // Even if cleanup throws, never strand a dispatch waiting for the worker to close.
@@ -686,7 +702,11 @@ export class Subagents {
 
   report(run, rec) {
     const chat = this.ws.state.chats.find((c) => c.id === run.chatId);
-    if (rec.status !== "Running" && chat && this.ws.active.get(chat.id)?.run === run && !this.ws.active.get(chat.id).ended) this.ws.childWork.received(chat, rec.id);
+    const parent = chat && this.ws.active.get(chat.id);
+    if (rec.status !== "Running" && parent?.run === run && !parent.ended) {
+      // Status can return the final result while the child session is still closing.
+      this.ws.childWork.received(chat, rec.id, true);
+    }
     return { ...this._summary(rec), ...(rec.status === "Running" && { message: chat?.hostDispatch ? "Still running. Use subagent_wait before replying." : "Still running. You'll get the result in this chat when it finishes." }) };
   }
 

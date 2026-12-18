@@ -59,6 +59,11 @@ for eight 40 ms reads, the first visible chunk with a long token, and median tim
 recovery saves with 5,000 completed runs. Run `node test/botkins-live.mjs` for the pinned
 engine and real gateway with a local model stub. Neither measurement includes model inference time.
 
+In an interactive chat, `subagent_run` starts one or more workers in the background by default.
+Continue independent work and end the turn when only the workers remain. Botkins wakes the
+parent with each uncollected result. Use `async: false` if the calling turn needs the answer
+inline. See [child work and delivery](../../docs/tool-reliability.md) for one-shot and automated turns.
+
 ### Code Mode
 
 With the default Botkins harness selected, turn on **Code Mode** under Settings › General › Harness

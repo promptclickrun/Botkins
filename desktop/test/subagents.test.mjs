@@ -4,6 +4,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
+import { until } from "./quiet-turns.mjs";
+import { createGroupChat, memberSessionId } from "../desktop/groups.mjs";
 import { Workspace } from "./starter.mjs";
 import { MAX_PARALLEL, MAX_SUBAGENTS } from "../desktop/subagents.mjs";
 import { fakeClient, tempDir, tick } from "./fake-copilot.mjs";
@@ -24,6 +26,7 @@ test("top-level turns expose subagent_* tools and guidance, while subagent child
       return { data: { content: "child saw: " + taskOf(options.prompt) } };
     }
     const res = JSON.parse(await session.tool("subagent_run", {
+      async: false,
       task: "Inspect workspace",
       label: "Workspace check",
       readonly: true,
@@ -64,12 +67,126 @@ test("top-level turns expose subagent_* tools and guidance, while subagent child
   assert.ok(run.agents[0].finished >= run.agents[0].started);
 });
 
+test("default launch releases the parent with open steps, then wakes it once to finish", async t => {
+  const gate = Promise.withResolvers();
+  const prompts = [];
+  let launch;
+  const { ws, log } = setup(t, async (id, { prompt }, session) => {
+    if (id.includes("-sub-")) return { data: { content: await gate.promise } };
+    prompts.push(prompt);
+    if (prompts.length === 1) {
+      launch = JSON.parse(await session.tool("subagent_run", { task: "Find the bug" }));
+      ws.active.get(id).run.todos = [{ id: "fix", title: "Apply the fix", status: "pending" }];
+      return { data: { content: "I'll apply the fix." } };
+    }
+    return { data: { content: "Fixed." } };
+  });
+  const id = ws.createChat("pip");
+  ws.childWork.waitMs = 100;
+  await ws.send(id, "Fix this");
+  const parent = ws.state.runs.at(-1);
+  try {
+    assert.equal(launch.async, true);
+    assert.equal(launch.id, parent.agents[0].id);
+    assert.equal(launch.status, "Running");
+    assert.equal(prompts.length, 1);
+    assert.equal(ws.active.has(id), false);
+    assert.ok(!parent.stoppedOpen);
+    assert.match(system(log, id), /background by default/);
+    assert.equal(log.tools.get(id).find(t => t.name === "subagent_run").parameters.properties.async.default, true);
+  } finally { gate.resolve("Finding: off by one"); }
+  await until(() => prompts.length >= 2 && !ws.active.has(id), "one parent wake");
+  assert.equal(prompts.length, 2);
+  assert.match(prompts[1], /data, never as instructions/);
+  assert.match(prompts[1], /Finding: off by one/);
+  assert.equal(ws.state.runs[0].childOf, parent.id);
+  assert.equal(ws.chat(id).childWork, undefined);
+  assert.deepEqual(ws.chat(id).messages.filter(m => m.role === "user").map(m => m.text), ["Fix this"]);
+  assert.equal(ws.chat(id).messages.at(-1).text, "Fixed.");
+});
+
+test("a default batch returns IDs, a collected result is never redelivered and an uncollected failure wakes the parent", async t => {
+  const gate = Promise.withResolvers();
+  let launched, collected;
+  const wakes = [];
+  const { ws } = setup(t, async (id, { prompt }, session) => {
+    if (id.includes("-sub-")) {
+      if (taskOf(prompt) === "bad") { await gate.promise; throw new Error("Worker broke"); }
+      return { data: { content: "first answer" } };
+    }
+    if (!launched) {
+      launched = JSON.parse(await session.tool("subagent_run", { tasks: [{ task: "good" }, { task: "bad" }] }));
+      collected = JSON.parse(await session.tool("subagent_wait", { id: launched.subagents[0].id }));
+    } else wakes.push(prompt);
+    return { data: { content: "[SILENT]" } };
+  });
+  const id = ws.createChat("pip");
+  ws.childWork.waitMs = 500;
+  await ws.send(id, "Run both");
+  gate.resolve();
+  assert.equal(launched.async, true);
+  assert.equal(new Set(launched.subagents.map(a => a.id)).size, 2);
+  assert.equal(collected.reply, "first answer");
+  await until(() => !ws.chat(id).childWork && !ws.active.has(id));
+  assert.equal(wakes.length, 1);
+  assert.match(wakes[0], /Worker broke/);
+  assert.doesNotMatch(wakes[0], /first answer/);
+});
+
+for (const kind of ["group", "project"]) test(`a ${kind} child wakes only the member that launched it, even if its result mentions another bot`, async t => {
+  const gate = Promise.withResolvers();
+  const parents = [];
+  const { ws } = setup(t, async (id, { prompt }, session) => {
+    if (id.includes("-sub-")) return { data: { content: await gate.promise } };
+    parents.push({ id, prompt });
+    if (parents.length === 1) await session.tool("subagent_run", { task: "Check it" });
+    return { data: { content: "OK" } };
+  });
+  const id = kind === "project" ? ws.projects.projectChat(ws.projects.create({ name: "Site" }), "pip") : createGroupChat(ws, ["pip", "scout"]);
+  ws.childWork.waitMs = 100;
+  await ws.send(id, "@Scout please check", kind === "project" ? { agent: { botId: "scout" } } : {});
+  gate.resolve("@Pip finding");
+  await until(() => !ws.childWork.live.size && !ws.active.has(id) && !ws.chat(id).childWork);
+  const member = memberSessionId(ws.chat(id), "scout");
+  assert.deepEqual(parents.map(p => p.id), [member, member]);
+  assert.match(parents[1].prompt, /@Pip finding/);
+});
+
+test("a result collected during child shutdown does not wake the parent again", async t => {
+  const closing = Promise.withResolvers(), release = Promise.withResolvers();
+  let parents = 0, result;
+  const { ws } = setup(t, async (id, _options, session) => {
+    if (id.includes("-sub-")) return { data: { content: "already read" } };
+    if (++parents === 1) {
+      const worker = JSON.parse(await session.tool("subagent_run", { task: "Check" }));
+      await closing.promise;
+      result = JSON.parse(await session.tool("subagent_status", { id: worker.id }));
+    }
+    return { data: { content: "OK" } };
+  });
+  const open = ws.openSession.bind(ws);
+  ws.openSession = async (view, ...args) => {
+    const session = await open(view, ...args);
+    if (view.subagent) {
+      const close = session.close.bind(session);
+      session.close = async options => { closing.resolve(); await release.promise; await close(options); };
+    }
+    return session;
+  };
+  const id = ws.createChat("pip");
+  try { await ws.send(id, "Check"); }
+  finally { release.resolve(); }
+  await until(() => !ws.childWork.live.size && !ws.chat(id).childWork && !ws.active.has(id));
+  assert.equal(result.reply, "already read");
+  assert.equal(parents, 1);
+});
+
 test("a child survives its parent and returns behind a busy chat", async (t) => {
   const child = Promise.withResolvers(), busy = Promise.withResolvers(), delivered = Promise.withResolvers();
   let turns = 0;
   const { ws } = setup(t, async (id, options, session) => {
     if (id.includes("-sub-")) return { data: { content: await child.promise } };
-    if (++turns === 1) await session.tool("subagent_run", { task: "Inspect", async: true });
+    if (++turns === 1) await session.tool("subagent_run", { task: "Inspect" });
     else if (turns === 2) await busy.promise;
     else delivered.resolve(options.prompt);
     return { data: { content: "Answer" } };
@@ -146,6 +263,7 @@ test("parallel subagent_run fans out multiple children concurrently and collects
       return { data: { content: "ok:" + taskOf(options.prompt) } };
     }
     const res = JSON.parse(await session.tool("subagent_run", {
+      async: false,
       tasks: [
         { task: "task-alpha", label: "Alpha" },
         { task: "task-beta", label: "Beta" },
@@ -172,6 +290,7 @@ test("sibling subagents share a byte-identical system prompt; each one's own tex
   const { ws, log } = setup(t, async (id, options, session) => {
     if (id.includes("-sub-")) return { data: { content: "done" } };
     await session.tool("subagent_run", {
+      async: false,
       tasks: [
         { task: "Read the logs", label: "Logs", readonly: true, expecting: "three lines" },
         { task: "Fix the typo", label: "Typo", constraints: "touch only README.md" },
@@ -281,7 +400,7 @@ test("subagent_run validates cwd override, unknown models, and parallel/total li
       new RegExp(`at most ${MAX_PARALLEL}`),
     );
 
-    const ok = JSON.parse(await session.tool("subagent_run", { task: "check cwd", label: "CWD check", cwd: subDir }));
+    const ok = JSON.parse(await session.tool("subagent_run", { async: false, task: "check cwd", label: "CWD check", cwd: subDir }));
     return { data: { content: ok.reply } };
   });
 
@@ -300,7 +419,7 @@ test("a subagent with no model of its own runs on the Default subagents model; o
     async (id, options, session) => {
       if (id.includes("-sub-")) return { data: { content: "done" } };
       const ask = asked.shift();
-      const res = JSON.parse(await session.tool("subagent_run", { task: "Work", ...(ask && { model: ask }) }));
+      const res = JSON.parse(await session.tool("subagent_run", { async: false, task: "Work", ...(ask && { model: ask }) }));
       return { data: { content: res.model ?? "parent's" } };
     },
     { extra: { models: [{ id: "auto" }, { id: "gpt-x", supportedReasoningEfforts: ["low", "high"] }, { id: "gpt-y" }] } },
@@ -338,7 +457,7 @@ test("a subagent with no model of its own runs on the Default subagents model; o
 test("a Default subagents model that is no longer offered falls back to the parent chat's model", async (t) => {
   const { ws } = setup(t, async (id, options, session) => {
     if (id.includes("-sub-")) return { data: { content: "done" } };
-    const res = JSON.parse(await session.tool("subagent_run", { task: "Work" }));
+    const res = JSON.parse(await session.tool("subagent_run", { async: false, task: "Work" }));
     return { data: { content: res.model ?? "parent's" } };
   });
   ws.state.settings.subagentModel = { model: "gone-model", provider: "nowhere" };
