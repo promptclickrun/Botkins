@@ -65,8 +65,8 @@ function Destinations({ page, setPage }: { page: Page; setPage: (page: Page) => 
     {full && row("Back", ChevronLeft, "more")}
     {row("Search", Search, () => router.push("/search"))}
     {places.map(id => row(placeTitle(id), PLACE_ICONS[id], () => openPlace(id, "dock")))}
+    {row(requests ? `Settings (${requests})` : "Settings", Settings, () => router.push("/settings"))}
     {full ? <>
-      {row(requests ? `Settings (${requests})` : "Settings", Settings, () => router.push("/settings"))}
       {row("Arrange tabs", ArrowUpDown, () => router.push("/settings/tabs"))}
       {row("Edit destinations", SlidersHorizontal, () => router.navigate("/all"))}
     </> : row("All destinations", LayoutGrid, "destinations")}
