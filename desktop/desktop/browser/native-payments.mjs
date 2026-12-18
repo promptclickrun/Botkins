@@ -4,6 +4,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { prepareDocumentLink } from "./link-webmcp.mjs";
 import { orderProof } from "./order-proof.mjs";
+import { nativeOrderSummary } from './native-order-summary.mjs';
 import { checkoutHelp } from './checkout-help.mjs';
 import { settlePage } from './ax.mjs';
 import { extractSecretNeedles, installNavigationGuard, isApprovedSubmitOrigin, parseAllowedUrl } from "./policy.mjs";
@@ -419,7 +420,8 @@ function cardValues(fields, card) {
 const frameKey = f => [f.id, f.parentId, f.loaderId, f.securityOrigin, f.url, f.urlFragment].join("\n");
 // Only fixed source is serialized. All values travel as separate CDP arguments.
 const protectedMerchant = `function(href, origin) { return (${linkMerchant}).call(this, href, origin, ${prepareDocumentLink}); }`;
-const nativeProof = `function(options, target) { return (${orderProof})(options, target, ${mirrored}, ${orderAction}, ${submitGroup}); }`;
+const nativeProof = `function(options, target) { return (${orderProof})(options, target, ${mirrored}, ${orderAction}, ${submitGroup},
+  options.nativeCard ? ${nativeOrderSummary} : null); }`;
 const protectedDocument = `function(options) { return (${checkoutDocument})(options, ${nativeProof}, ${mirrored}, ${orderAction}, ${submitGroup}); }`;
 
 class Checkout {
@@ -431,7 +433,7 @@ class Checkout {
     this.signal = signal;
     this.group = randomUUID();
     this.origin = args.origin;
-    this.proof = { origin: args.origin, tabId: tab.id, expectedOrder: args.expectedOrder,
+    this.proof = { origin: args.origin, tabId: tab.id, expectedOrder: args.expectedOrder, nativeCard: card && !args.savedCardReview,
       expectedAmount: args.expectedAmount, currency: args.currency,
       // Review only: the stated order, used solely when the page has no item markers.
       ...(args.phase === "review" && args.claimedOrder && { claimedOrder: JSON.parse(JSON.stringify(args.claimedOrder)) }) };
@@ -1032,7 +1034,7 @@ export class NativePayments {
         if (!["review", "fill", "submit"].includes(args.phase) ||
             (args.phase !== "review" && pin?.id !== reviewedId)) return refused('checkout_changed');
         const proof = await checkout.readProof(args.phase === "review" ? "quote" : "recheck");
-        if (!proof?.checkout) return refused('order_mismatch');
+        if (!proof?.checkout) return refused(proof?.refused === 'total_unreadable' ? 'total_unreadable' : 'order_mismatch');
         const check = await checkout.verify(proof.checkout.amount);
         if (check.refused || !check.value) return refused(REFUSALS.has(check.refused) ? check.refused : 'total_unreadable');
         const frameIds = new Set(checkout.pinned.map(f => f.frame.id));

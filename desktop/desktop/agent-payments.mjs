@@ -293,11 +293,15 @@ export class AgentPayments {
     if (state.manual && state.credentialType === "card") return manualFillTarget(state);
     const bridge = this.#browserBridge();
     if (!bridge?.paymentInspect) throw new Error("Update the browser to verify itemized checkout before payment.");
+    // A structured native summary supplies its own lines. A bare dollar sign
+    // still needs the requested currency, and the page must corroborate the name.
+    const claim = state.claim ?? (state.browserDeviceId === 'native' && state.credentialType === 'card' &&
+      { merchantName: state.merchantName, currency: state.currency });
     const inspect = () => bridge.paymentInspect(state.browserDeviceId, {
       tabId: state.tabId, origin: state.tabOrigin, phase, credentialType: state.credentialType,
       ...(state.localCard && phase !== 'receipt' && { wallet: true, walletTarget: state.walletTarget }),
       ...(phase === "receipt" && { checkoutId: state.order.checkoutId }),
-      ...(phase === "review" && state.claim && { claimedOrder: state.claim }),
+      ...(phase === "review" && claim && { claimedOrder: claim }),
     }, { signal: phase === "receipt" ? AbortSignal.timeout(8000) : state.controller.signal }).catch(err => {
       if (err?.secretTabProtected) {
         state.secretTabProtected = true;
