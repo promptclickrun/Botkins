@@ -733,7 +733,9 @@ Existing `reactToMessage` and `boardAct` calls handle feedback at the delivery s
 
 `setBotProactive` accepts a shared `activeHours` setting: `{ enabled, from, to, days? }`. The two times are distinct 24-hour `HH:MM` values in the computer's Proactive time zone. The start is inclusive and the end exclusive. `days` lists opening weekdays (0 is Sunday, 6 is Saturday). Omit it for every day. A Friday 22:00 to 06:00 window includes early Saturday. The default is off. Older clients can omit the setting without changing it. Only offer edits on hosts advertising this capability.
 
-The recipient's activity includes `checkStatus: { zone, nextAt?, paused? }`. `nextAt` is the next eligible check in Unix milliseconds. `paused` is `active_hours`, `quiet_hours`, `busy` or `off`. When no check can be scheduled, omit `nextAt`. `pings` counts today's alerts in `zone`. Reaching `maxPerDay` does not pause checks. Further findings go to a private Feed without a notification or stay held if delivery would not be private.
+The recipient's activity includes `checkStatus: { zone, nextAt?, paused? }`. `nextAt` is the next eligible check in Unix milliseconds. `paused` is `active_hours`, `quiet_hours`, `busy` or `off`. When no check can be scheduled, omit `nextAt`. `pings` counts today's alerts in `zone`.
+
+When a bot entry includes the read-only field `alertPolicy: "agent"`, `maxPerDay` is a preference the agent sees with today's count. The count can exceed that preference. The host delivers selected alerts to the configured destination regardless of the count or citation audit. A shared or unavailable Feed falls back to the recipient's private chat. Quiet hours, mutes, exclusions, permissions and duplicate checks still apply. Older hosts omit `alertPolicy` and may route additional alerts quietly to a private Feed or hold them for a fresh check.
 
 ### Several people, setup and offers (`proactive-team-v1`)
 

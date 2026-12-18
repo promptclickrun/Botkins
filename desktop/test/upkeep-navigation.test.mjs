@@ -34,7 +34,7 @@ test("Proactive shows the paused clock and edits opening days; upkeep reports to
       const bot = { id: "pip", name: "Pip" };
       // An older computer can still send a budget hold and legacy limit fields: neither offers a limit.
       const line = { outcome: "held", reason: "verifier_unavailable", budgetReached: true, detailCode: "budget_reached", at: 1, runId: "r" };
-      const entry = { enabled: true, setUp: true, people: { owner: { on: true } }, chatId: "c", log: [line], pings: 3, maxPerDay: 3,
+      const entry = { enabled: true, setUp: true, people: { owner: { on: true } }, chatId: "c", log: [line], pings: 4, maxPerDay: 3, alertPolicy: "agent",
         activeHours: { enabled: true, from: "22:00", to: "06:00", days: [1, 5] },
         checkStatus: { zone: "UTC", paused: "active_hours", nextAt: Date.UTC(2027, 0, 1, 22) } };
       const state = { bots: [bot], runs: [], settings: {}, chats: [{ id: "c", title: "Routine" }], streams: {},
@@ -52,7 +52,7 @@ test("Proactive shows the paused clock and edits opening days; upkeep reports to
         const updated = { id: "updated", capabilities: [...old.capabilities, "proactive-active-hours-v1"] };
         const remote = id === "single" ? { using: old } : { unified: true, unifiedHosts: [old, updated], hosts: [{ ...updated, id: "paired" }] };
         const team = member ? { me: { memberId: "m1", name: "Member", role: { perms: { agents: ["view"] } } } } : undefined;
-        const mine = { ...entry, people: { m1: { on: true, notify: false } }, pings: 0, checkStatus: { zone: "UTC", paused: "off" } };
+        const mine = { ...entry, alertPolicy: undefined, people: { m1: { on: true, notify: false } }, pings: 0, checkStatus: { zone: "UTC", paused: "off" } };
         const proactive = { enabled: !member, bots: { pip: member ? mine : entry } };
         root.render(<BotProactive key={id} bot={{ ...bot, hostId: id }} state={{ ...state, remote, team, proactive, chats: [] }} />);
       };
@@ -60,7 +60,8 @@ test("Proactive shows the paused clock and edits opening days; upkeep reports to
   });
   await page.addScriptTag({ content: outputFiles[0].text });
   const panel = page.locator('section[aria-labelledby="bot-proactive-title"]');
-  await panel.getByText("Alerts today: 3 of 3", { exact: true }).waitFor();
+  await panel.getByText("Alerts today: 4", { exact: true }).waitFor();
+  await panel.getByText(/Guidance for the bot/).waitFor();
   await panel.getByText(/Paused until .*22:00.*outside active hours/).waitFor();
   assert.equal(await panel.getByRole("button", { name: "Check now" }).isDisabled(), true);
   assert.equal(await panel.getByLabel("From", { exact: true }).inputValue(), "22:00");

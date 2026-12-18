@@ -131,42 +131,128 @@ test("each proactive bot keeps its own seen signals, alerts a day, look-around c
   failedRun(ws, "worse", ws.createChat("patch"), "Backups");
   seen.reply = proposal("Backups failed.");
   await tick(ws, "pip");
-  assert.equal(seen.prompts.length, 3, "pip keeps checking past the alert limit");
-  assert.equal(ws.proactive.view("pip").pings, 3);
-  assert.equal(ws.board.items[0].kind, "feed");
+  assert.equal(seen.prompts.length, 3, "pip keeps checking past the daily preference");
+  assert.equal(ws.proactive.view("pip").pings, 4);
+  assert.equal(ws.state.runs.find(r => r.proactive).delivery.to, "chat");
   await tick(ws, "scout");
-  assert.equal(seen.prompts.length, 3, "quiet delivery also deduplicates across bots");
+  assert.equal(seen.prompts.length, 3, "the receipt still deduplicates across bots");
 });
 
-test("at the cap a verified signal goes only to the private Feed with a receipt, no push and no chat", async t => {
+for (const detailCode of ["unsupported_claim", "uncited_claim", "invalid_verdict", "invalid_json"]) {
+  test(`#1155: ${detailCode} keeps the agent's alert after the daily count with a shared Feed`, async t => {
+    const current = team();
+    const { ws, seen } = setup(t, { team: current });
+    on(ws, "pip", { deliver: "feed", sweepHours: 0, watch: ["runs"], maxPerDay: 3 });
+    const p = ws.proactive, gate = p.gate("pip");
+    Object.assign(gate, { day: p.view("pip").day, pings: 3 });
+    current.spaces = { [ws.spaces.forCards("owner", "feed").id]: { access: "link" } };
+    failedRun(ws, "report", ws.createChat("patch"), "Report");
+    seen.reply = prompt => JSON.stringify({ candidates: [{ notify: true, title: "Report failed", body: "Check the latest run.",
+      refs: [packet(prompt)[0].id] }] });
+    if (detailCode === "unsupported_claim") {
+      stubVerifier(ws, () => ({ unsupported: "title", notify: false }));
+    } else {
+      ws.upkeep.runPassModel = async (_, { prompt }) => {
+        const { candidates: [row] } = JSON.parse(prompt);
+        if (detailCode === "invalid_json") return { text: "broken audit reply" };
+        const verdicts = detailCode === "uncited_claim" ? [{ id: row.id, sources: [], claims: [] }] : [];
+        return { text: JSON.stringify({ verdicts }) };
+      };
+    }
+    await tick(ws, "pip");
+    const run = ws.state.runs.find(r => r.proactive);
+    const trace = ws.proactiveTrace("pip", run.id);
+    const [selected] = trace.candidates;
+    assert.equal(selected.detailCode, detailCode);
+    assert.equal(selected.auditDropped, true);
+    assert.equal(trace.outcome, "alerted", JSON.stringify(trace.filters));
+    assert.equal(selected.status, "selected");
+    assert.equal(selected.title, "Report failed");
+    assert.equal(selected.body, "Check the latest run.");
+    assert.equal(selected.verification, undefined);
+    assert.ok(trace.filters.every(f => f.result === "pass"));
+    assert.equal(run.delivery.to, "chat");
+    assert.equal(ws.chat(run.delivery.chatId).messages.at(-1).text, "Report failed\n\nCheck the latest run.");
+    assert.equal(ws.board.items.length, 0);
+    assert.notEqual(run.notify, false);
+    assert.equal(gate.overflow, undefined);
+    assert.equal(gate.pings, 4);
+    assert.ok(gate.told["run:report"]);
+    await tick(ws, "pip", "manual");
+    assert.equal(gate.alerts.length, 1, "a fallback is still a receipt");
+  });
+}
+
+test("#1155: an unrelated change in audit context cannot veto an invalid-verdict fallback", async t => {
+  const { ws, seen } = setup(t);
+  on(ws, "pip", { sweepHours: 0, maxPerDay: 3 });
+  Object.assign(ws.proactive.gate("pip"), { day: ws.proactive.view("pip").day, pings: 4 });
+  failedRun(ws, "job", ws.createChat("patch"), "Build");
+  seen.reply = proposal("Build failed");
+  ws.upkeep.runPassModel = async (_, { prompt }) => {
+    const { candidates: [row] } = JSON.parse(prompt);
+    ws.memory.save("pip", "An unrelated new interest in pottery.");
+    return { text: JSON.stringify({ verdicts: [{ id: row.id, notify: false }] }) };
+  };
+  await tick(ws, "pip");
+  const run = ws.state.runs.find(r => r.proactive);
+  const trace = ws.proactiveTrace("pip", run.id);
+  assert.equal(trace.candidates[0].detailCode, "invalid_verdict");
+  assert.equal(trace.candidates[0].reason, "unverified");
+  assert.equal(trace.outcome, "alerted", JSON.stringify(trace.filters));
+  assert.equal(trace.filters.some(f => f.name === "rate_limit" || f.name === "freshness"), false);
+  assert.equal(trace.candidates[0].title, "Build failed");
+  assert.match(trace.candidates[0].body, /This affects the next step/);
+  assert.match(ws.chat(run.delivery.chatId).messages.at(-1).text, /^Build failed/);
+});
+
+test("#1155: invalid audit cannot bypass withdrawn evidence or expose a deferred preview", async t => {
+  const { ws, seen } = setup(t);
+  on(ws, "pip", { sweepHours: 0 });
+  failedRun(ws, "job", ws.createChat("patch"), "Build");
+  seen.reply = proposal("Private build details");
+  ws.upkeep.runPassModel = async () => {
+    ws.state.runs.find(r => r.id === "job").status = "Completed";
+    return { text: "broken audit reply" };
+  };
+  await tick(ws, "pip");
+  const run = ws.state.runs.find(r => r.proactive);
+  const trace = ws.proactiveTrace("pip", run.id);
+  assert.equal(trace.outcome, "deferred");
+  assert.ok(trace.filters.some(f => f.name === "freshness"));
+  assert.doesNotMatch(JSON.stringify(trace), /Private build details/);
+  assert.equal(run.delivery, undefined);
+});
+
+test("the daily count informs the agent without redirecting or muting a selected chat alert", async t => {
   const { ws, seen } = setup(t);
   on(ws, "pip", { sweepHours: 0, maxPerDay: 3, watch: ["runs"] });
-  const p = ws.proactive, gate = p.gate("pip"), config = p.config("pip");
-  assert.equal(p.canInterrupt(gate, config, Date.now()), true);
-  gate.pings = 3;
-  assert.equal(p.canInterrupt(gate, config, Date.now()), false);
+  const p = ws.proactive, gate = p.gate("pip");
+  Object.assign(gate, { day: p.view("pip").day, pings: 3 });
+  assert.equal(p.view("pip").alertPolicy, "agent");
   const { chat, entry } = p.routine("pip");
   failedRun(ws, "one", ws.createChat("patch"), "Report");
   seen.reply = proposal("The report failed.");
   await tick(ws, "pip");
   const run = ws.state.runs.find(r => r.proactive);
-  assert.equal(run?.delivery?.to, "feed");
-  assert.equal(run.notify, false);
-  assert.equal(desktopNote({ type: "turn", run, chat }, { settings: ws.state.settings }), null);
+  assert.equal(run?.delivery?.to, "chat");
+  assert.notEqual(run.notify, false);
+  assert.equal(desktopNote({ type: "turn", run, chat }, { settings: ws.state.settings }).chatId, run.delivery.chatId);
+  assert.match(seen.prompts[0], /today: 3\. Daily preference: 3/);
   assert.equal(entry.deliver.to, "chat");
   assert.equal(entry.notify, undefined);
-  assert.equal(ws.state.chats.some(c => c.messages.some(m => m.proactiveRunId)), false);
-  assert.equal(ws.board.items[0].proactiveRunId, run.id);
+  assert.equal(ws.chat(run.delivery.chatId).messages.at(-1).proactiveRunId, run.id);
+  assert.equal(ws.board.items.length, 0);
   const trace = ws.proactiveTraces("pip", { runId: run.id })[0];
-  assert.equal(trace.delivery.itemId, ws.board.items[0].id);
-  assert.ok(trace.filters.some(f => f.name === "rate_limit"));
+  assert.equal(trace.delivery.chatId, run.delivery.chatId);
+  assert.ok(!trace.filters.some(f => f.name === "rate_limit"));
   assert.equal(trace.candidates[0].status, "selected");
-  assert.equal(gate.pings, 3);
-  assert.match(gate.log[0].decision, /Feed/);
+  assert.equal(gate.pings, 4);
+  assert.equal(gate.log[0].outcome, "alerted");
   assert.ok(gate.told["run:one"]);
   await tick(ws, "pip");
   assert.equal(seen.prompts.length, 1);
-  assert.equal(ws.board.items.length, 1);
+  assert.equal(gate.alerts.length, 1);
   gate.day = "2001-01-01";
   assert.equal(p.view("pip").pings, 0, "the panel resets even before a wake");
   failedRun(ws, "two", ws.createChat("patch"), "Archive");
@@ -201,7 +287,7 @@ test("skipped wakes trace transitions once without manufacturing a run, includin
   skip(night + 8 * HOUR);
   skip(night + 24 * HOUR);
   const rows = ws.proactiveTraces("pip", {}).reverse();
-  assert.deepEqual(rows.map(r => r.filters[0].name), ["no_changes", "rate_limit", "busy", "closing", "quiet_hours", "no_changes", "quiet_hours"]);
+  assert.deepEqual(rows.map(r => r.filters[0].name), ["no_changes", "busy", "closing", "quiet_hours", "no_changes", "quiet_hours"]);
   assert.ok(rows.every(r => !r.runId && r.outcome === "deferred" && !r.sources.length && !r.candidates.length));
   assert.equal(seen.prompts.length, 0);
 });
@@ -217,55 +303,38 @@ test("restarting while paused does not record another identical skip", t => {
   assert.equal(reopened.proactiveTraces("pip", { topic: "active_hours" }).length, 1);
 });
 
-test("a non-private Feed holds only pointers; new signals still wake and yesterday's finding is checked again", async t => {
+test("old overflow pointers get a fresh check after restart even above the daily preference", async t => {
   const current = team();
-  const { ws, seen, dir } = setup(t, { team: current });
+  const { ws, dir } = setup(t, { team: current });
   on(ws, "pip", { sweepHours: 0, watch: ["runs"], maxPerDay: 3 });
   const p = ws.proactive, gate = p.gate("pip");
-  p.canInterrupt(gate, p.config("pip"), Date.now());
-  gate.pings = 3;
+  Object.assign(gate, { day: p.view("pip").day, pings: 3, overflow: { keys: ["run:held", "run:resolved"] } });
   const feed = ws.spaces.forCards("owner", "feed");
   current.spaces = { [feed.id]: { access: "link" } };
   const first = ws.createChat("patch");
   failedRun(ws, "held", first, "Report");
-  seen.reply = proposal("First draft should not be replayed.");
-  await tick(ws, "pip", "manual");
-  const run = ws.state.runs.find(r => r.proactive);
-  assert.equal(run.notify, false);
-  assert.equal(run.delivery, undefined);
-  assert.equal(ws.state.chats.some(c => c.messages.some(m => m.proactiveRunId)), false);
-  assert.equal(ws.board.items.length, 0);
-  assert.equal(ws.proactiveTrace("pip", run.id).candidates[0].status, "held");
-  assert.deepEqual(gate.overflow.keys, ["run:held"]);
-  assert.ok(!JSON.stringify(gate.overflow).includes("First draft"));
   assert.equal("overflow" in p.view("pip"), false);
-  await tick(ws, "pip");
-  assert.equal(seen.prompts.length, 1, "no polling the held signal");
   failedRun(ws, "resolved", ws.createChat("patch"), "Archive");
-  seen.reply = proposal("Another draft.");
-  await tick(ws, "pip");
-  assert.equal(seen.prompts.length, 2);
-  assert.doesNotMatch(seen.prompts[1], /Report/);
   ws.state.runs.find(r => r.id === "resolved").status = "Completed";
-  gate.day = "2001-01-01";
   ws.save();
   const restarted = setup(t, { team: current, dir });
   restarted.seen.reply = proposal("The report still needs attention.");
   await tick(restarted.ws, "pip");
   assert.match(restarted.seen.prompts[0], /Report/);
-  assert.doesNotMatch(restarted.seen.prompts[0], /Archive|First draft/);
+  assert.doesNotMatch(restarted.seen.prompts[0], /Archive/);
   const delivered = restarted.ws.state.runs.find(r => r.proactive);
   assert.equal(delivered.delivery.to, "chat");
   assert.match(restarted.ws.chat(delivered.delivery.chatId).messages.at(-1).text, /still needs attention/);
   assert.equal(restarted.ws.proactive.gate("pip").overflow, undefined);
+  await tick(restarted.ws, "pip");
+  assert.equal(restarted.seen.prompts.length, 1, "no polling after delivery");
 });
 
 test("past spend never pauses checks after the daily alert count, and quiet checks still report cost", async t => {
   const { ws, seen } = setup(t);
   on(ws, "pip", { sweepHours: 1, maxPerDay: 3 });
   const gate = ws.proactive.gate("pip");
-  ws.proactive.canInterrupt(gate, ws.proactive.config("pip"), Date.now());
-  gate.pings = 3;
+  Object.assign(gate, { day: ws.proactive.view("pip").day, pings: 3 });
   ws.upkeep.recordSpend("pip", 20);
   assert.equal(ws.proactive.view("pip").checkStatus.paused, undefined);
   seen.reply = () => {
@@ -280,12 +349,11 @@ test("past spend never pauses checks after the daily alert count, and quiet chec
   assert.equal(seen.prompts.length, 1, "no second sweep on an idle tick");
 });
 
-test("a costly follow-up still reaches the private Feed once without an extra interruption", async t => {
+test("a costly follow-up honors a muted private Feed and counts the delivery once", async t => {
   const { ws, seen } = setup(t);
-  on(ws, "pip", { sweepHours: 1, maxPerDay: 3, watch: ["runs"] });
+  on(ws, "pip", { deliver: "feed", people: { owner: { on: true, notify: false } }, sweepHours: 1, maxPerDay: 3, watch: ["runs"] });
   const p = ws.proactive, gate = p.gate("pip");
-  p.canInterrupt(gate, p.config("pip"), Date.now());
-  gate.pings = 3;
+  Object.assign(gate, { day: p.view("pip").day, pings: 3 });
   failedRun(ws, "over", ws.createChat("patch"), "Report");
   seen.reply = prompt => {
     const run = ws.state.runs.find(r => r.proactive);
@@ -299,7 +367,11 @@ test("a costly follow-up still reaches the private Feed once without an extra in
   assert.equal(calls.length, 1);
   assert.equal(ws.upkeep.dailySpendUsd("pip"), 2);
   assert.ok(gate.seen["run:over"]);
-  assert.equal(gate.log[0].outcome, "silent");
+  assert.equal(gate.log[0].outcome, "alerted");
+  assert.equal(gate.pings, 4);
+  const run = ws.state.runs.find(r => r.proactive);
+  assert.equal(run.notify, false);
+  assert.equal(ws.proactiveTrace("pip", run.id).outcome, "alerted");
   assert.equal(ws.board.items.length, 1);
   assert.equal(ws.board.items[0].title, "Check the report.");
 });
@@ -313,11 +385,10 @@ test("an extra check crossing home midnight delivers against the new day without
   for (const [i, notify] of [true, false].entries()) {
     on(ws, "pip", { people: { owner: { on: true, notify } }, maxPerDay: 3, watch: ["runs"], sweepHours: 0 });
     const gate = p.gate("pip");
-    p.canInterrupt(gate, p.config("pip"), now);
-    gate.pings = 3;
+    Object.assign(gate, { day: p.view("pip").day, pings: 3 });
     failedRun(ws, `roll-${i}`, ws.createChat("patch"), `Report ${i}`);
     seen.reply = prompt => {
-      assert.equal(ws.state.runs.find(r => r.proactive).recovery.proactiveCheck.capped, true);
+      assert.equal(ws.state.runs.find(r => r.proactive).recovery.proactiveCheck.extraCheck, true);
       now += 2000;
       return proposal(`Check report ${i}.`)(prompt);
     };
@@ -360,7 +431,7 @@ test("a geofence receipt counts only bots whose owner check actually started", a
   assert.equal(seen.options.length, 0);
 });
 
-test("a cap reached while a check runs still redirects it; closing active hours prevents verification", async t => {
+test("reaching the daily count mid-check does not redirect it; closing active hours still prevents verification", async t => {
   const { ws, seen } = setup(t);
   on(ws, "pip", { sweepHours: 1, maxPerDay: 3, watch: ["runs"] });
   const p = ws.proactive, gate = p.gate("pip");
@@ -370,8 +441,8 @@ test("a cap reached while a check runs still redirects it; closing active hours 
     return proposal("Build needs attention.")(prompt);
   };
   await tick(ws, "pip");
-  assert.equal(ws.state.runs.find(r => r.proactive).delivery.to, "feed");
-  assert.equal(ws.state.runs.find(r => r.proactive).notify, false);
+  assert.equal(ws.state.runs.find(r => r.proactive).delivery.to, "chat");
+  assert.notEqual(ws.state.runs.find(r => r.proactive).notify, false);
   const calls = stubVerifier(ws);
   failedRun(ws, "later", ws.createChat("patch"), "Archive");
   seen.reply = prompt => {
@@ -383,7 +454,7 @@ test("a cap reached while a check runs still redirects it; closing active hours 
   assert.equal(ws.state.runs.find(r => r.proactive).delivery, undefined);
   assert.equal(ws.proactiveTraces("pip", { topic: "active_hours" })[0].outcome, "deferred");
   assert.equal(gate.seen["run:later"], undefined);
-  assert.equal(ws.board.items.length, 1);
+  assert.equal(ws.board.items.length, 0);
 });
 
 test("active hours are validated, preserved across unrelated patches, and migrate off by default", () => {
@@ -515,7 +586,7 @@ test("first eligible tick after quiet hours sweeps even with a recent manual rea
   assert.equal(ws.proactive.wake("pip", "scheduled", end + HOUR / 4), null);
 });
 
-test("the gate wakes the bot once per signal, sweeps on its clock, and keeps quiet hours and the cap", async (t) => {
+test("the gate wakes the bot once per signal, sweeps on its clock, and keeps quiet hours", async (t) => {
   const { ws, seen } = setup(t);
   ws.setPreferences({ proactive: { enabled: true } });
   on(ws, "pip", { sweepHours: 0, maxPerDay: 3 });
@@ -550,7 +621,7 @@ test("the gate wakes the bot once per signal, sweeps on its clock, and keeps qui
   ws.state.proactive.bots.pip.people.owner.pings = 3;
   ws.state.proactive.bots.pip.people.owner.lastSweepAt = 0;
   await go();
-  assert.equal(seen.prompts.length, 4, "the day's cap does not hold back the sweep");
+  assert.equal(seen.prompts.length, 4, "the daily count does not hold back the sweep");
   assert.equal(ws.proactive.view("pip").pings, 3);
 
   ws.state.proactive.bots.pip.people.owner.pings = 0;
@@ -1259,7 +1330,7 @@ test("a quiet decision can schedule one grounded follow-up, which rechecks the u
   assert.equal(ws.proactive.wake("pip", "scheduled", at), null, "a forgotten fact cancels a pending review");
 });
 
-test("a persisted in-flight check resumes once after restart, and refuses a late result after reset", async (t) => {
+test("a legacy capped check resumes without a forced mute and refuses a late result after reset", async (t) => {
   const { ws, seen, dir } = setup(t);
   ws.setPreferences({ proactive: { enabled: true } });
   on(ws, "pip", { sweepHours: 0 });
@@ -1268,6 +1339,10 @@ test("a persisted in-flight check resumes once after restart, and refuses a late
   seen.reply = async (prompt) => { started.resolve(); await finish.promise; return proposal("A French rehearsal", "prepare")(prompt); };
   const pending = tick(ws, "pip");
   await started.promise;
+  const oldRun = ws.state.runs.find(r => r.proactive);
+  oldRun.notify = false;
+  Object.assign(oldRun.recovery.proactiveCheck, { capped: true, extraCheck: true });
+  ws.save();
   const copyWorkspace = (fromDir, toDir) => {
     for (const name of ["workspace.db", "workspace.db-wal", "workspace.db-shm", "workspace.json"]) {
       const src = join(fromDir, name);
@@ -1280,6 +1355,9 @@ test("a persisted in-flight check resumes once after restart, and refuses a late
   await Promise.all(restarted.ws.resumeActive());
   assert.deepEqual(restarted.ws.resumeActive(), []);
   const gate = restarted.ws.proactive.gate("pip");
+  const resumed = restarted.ws.state.runs.find(r => r.id === oldRun.id);
+  assert.notEqual(resumed.notify, false);
+  assert.equal(resumed.delivery.to, "chat");
   assert.equal(gate.log.length, 1);
   assert.equal(gate.log[0].reason, "context");
   assert.equal(gate.learning.history.length, 1);

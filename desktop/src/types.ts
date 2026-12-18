@@ -4639,6 +4639,7 @@ export type ProactiveBotSettings = {
  */
 export type ProactiveBot = Partial<ProactiveBotSettings> & {
   enabled: boolean;
+  alertPolicy?: "agent";
   person?: string;
   mine?: boolean;
   taken?: boolean;

@@ -118,6 +118,7 @@ test("the list of bots with an agent follows the computer's switch and the bots'
   const listed = proactiveBots(part, [{ id: "a" }, { id: "b" }, { id: "c" }, { id: "d" }]);
   assert.deepEqual(listed.map((item) => item.bot.id), ["b", "c"]);
   assert.equal(proactiveSummary(listed[0].p), "Every 1 hour · 2 of 6 alerts today");
+  assert.equal(proactiveSummary({ ...listed[0].p, alertPolicy: "agent", pings: 7 }), "Every 1 hour · 7 alerts today");
   assert.equal(isPaused(part, part.bots.b), true, "on, but the computer's switch is off");
   assert.equal(isPaused({ ...part, enabled: true }, part.bots.b), false);
   assert.equal(isPaused(part, part.bots.a), false, "an agent that is off is not paused");
@@ -489,7 +490,11 @@ test("the next check in the computer's zone, with the weekday when it is another
   assert.equal(checkStatusWords({ zone: "UTC", nextAt: at("2024-01-05T14:30:00Z") }, now, "UTC")?.line, "Next check 14:30");
 });
 
-test("alerts today against the limit, and Check now outside active hours", () => {
+test("agent-selected alerts show the actual count without a limit warning", () => {
+  assert.deepEqual(alertsTodayWords(7, 6, "agent"), { value: "7", line: "Alerts today: 7", capped: false, note: undefined });
+});
+
+test("older hosts still report a limit, and Check now respects active hours", () => {
   assert.deepEqual(alertsTodayWords(2, 6), { value: "2 of 6", line: "Alerts today: 2 of 6", capped: false, note: undefined });
   assert.deepEqual(alertsTodayWords(undefined, 6).value, "0 of 6", "an older computer may leave pings out");
   const capped = alertsTodayWords(6, 6);
