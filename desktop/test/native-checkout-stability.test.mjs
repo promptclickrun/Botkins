@@ -8,12 +8,13 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { findChromiumExecutable } from '../desktop/browser/chromium.mjs';
 import { NativeBrowserEngine } from '../desktop/browser/native-engine.mjs';
+import { checkoutOrder } from '../desktop/link-checkout.mjs';
 
 const chromium = { skip: !findChromiumExecutable() };
 
-// Synthetic Blocks-style form. Supply explicit order markers to isolate browser
-// cleanup and destination binding from the separate unmarked-summary parser.
-async function checkout(t, { wallet = false, hydrate = '' } = {}) {
+// The stability cases use explicit markers. Summary cases replace the entire
+// itemization and omit every order marker, including the checkout ID.
+async function checkout(t, { wallet = false, hydrate = '', summary, sidebar = false } = {}) {
   let loads = 0;
   let processor;
   const serve = (req, res) => {
@@ -24,17 +25,19 @@ async function checkout(t, { wallet = false, hydrate = '' } = {}) {
       </form><script>document.oninput = () => parent.postMessage('edited', '*')</script>`);
     if (req.url !== '/checkout') return res.end('<!doctype html><p>Help</p>');
     loads++;
-    res.end(`<!doctype html><form class="wc-block-checkout" method="post" data-checkout-id="fixture"
-      data-one-time="true" data-merchant-name="Fixture" data-currency="USD">
+    res.end(`<!doctype html><title>Fixture checkout</title><main class="wc-block-checkout">
+      <form class="wc-block-checkout__form" method="post" ${summary ? '' :
+        'data-checkout-id="fixture" data-one-time="true" data-merchant-name="Fixture" data-currency="USD"'}>
       <fieldset><legend>Contact</legend><input autocomplete="email" type="email"></fieldset>
       <fieldset><legend>Shipping</legend><input autocomplete="section-shipping shipping given-name"></fieldset>
       <label><input type="radio" name="payment" checked>Card</label>
       <iframe id="card" src="${processor}/fields"></iframe><iframe id="help" src="/help"></iframe>
-      <div class="wc-block-components-order-summary">
+      ${summary ? (sidebar ? '' : summary) : `<div class="wc-block-components-order-summary">
         <div data-line-item data-has-variants="false" data-quantity="1" data-unit-amount="1200"><span class="item-name">Notebook</span> × 1 $12.00</div>
         <div data-testid="subtotal">Subtotal $12.00</div><div class="delivery-summary">Ground</div>
         <div class="shipping-total">Shipping $3.00</div><div id="order-total">Total $15.00</div>
-      </div><button type="button">Place order</button></form>
+      </div>`}<button type="button">Place order</button></form>
+      ${sidebar ? summary : ''}</main>
       <script>window.edits = window.clicks = 0;
         onmessage = e => { if (e.data === 'edited' && e.origin === '${processor}') edits++ };
         document.querySelector('button').onclick = () => clicks++;
@@ -73,6 +76,183 @@ async function checkout(t, { wallet = false, hydrate = '' } = {}) {
     frame.onload = () => resolve(true); frame.src = ${JSON.stringify(src)};
   })`);
   return { engine, args, tab, processor, activity, simulate, inspect, profile, script, changeFrame };
+}
+
+const item = (name, count, line, unit) => `<div class="wc-block-components-order-summary-item">
+  <div class="wc-block-components-order-summary-item__image">
+    <div class="wc-block-components-order-summary-item__quantity"><span aria-hidden="true">${count}</span><span class="screen-reader-text">${count} items</span></div>
+  </div>
+  <div class="wc-block-components-order-summary-item__description">
+    <h3 class="wc-block-components-product-name">${name}</h3>
+    ${unit ? `<span class="wc-block-components-order-summary-item__individual-prices price wc-block-components-product-price"><span class="wc-block-components-product-price__value">${unit}</span></span>` : ''}
+  </div>
+  <span class="wc-block-components-order-summary-item__total-price"><span class="screen-reader-text">Total price for ${count} items:</span>
+    <span class="price wc-block-components-product-price"><span class="wc-block-components-formatted-money-amount wc-block-components-product-price__value">${line}</span></span>
+  </span></div>`;
+const row = (label, value, kind = '') => `<div class="wc-block-components-totals-item ${kind}">
+  <span class="wc-block-components-totals-item__label">${label}</span>
+  <div class="wc-block-components-totals-item__value"><span class="wc-block-components-formatted-money-amount">${value}</span></div></div>`;
+const notebook = item('Notebook', 1, '$12.00', '$12.00');
+const ground = row('UPS 2nd Day Air', '$3.00', 'wc-block-components-totals-shipping');
+const tax = row('Tax', '$1.30');
+const coupon = row('Discount', '−$2.00', 'wc-block-components-totals-discount');
+const footer = value => row('Total', value, 'wc-block-components-totals-footer-item');
+const summaryHtml = ({ items = notebook, subtotal = '$12.00', shipping = ground, extra = '', total = 'USD $15.00', split = false } = {}) =>
+  `<aside class="wc-block-components-checkout-order-summary__content">
+    <div class="wc-block-components-order-summary"><div class="wc-block-components-order-summary__content">${items}</div></div>
+    ${split ? '</aside><aside>' : ''}
+    ${row('Subtotal', subtotal)}${shipping}${extra}${footer(total)}</aside>`;
+
+for (const wallet of [false, true]) {
+  const mode = wallet ? 'Wallet' : 'Link card';
+  test(`${mode}: read an unmarked item and named rate without a supplied cart`, chromium, async t => {
+    const f = await checkout(t, { wallet, summary: summaryHtml() });
+    const r = await f.inspect();
+    assert.ok(r.supported, r.refusalCode);
+    assert.match(r.checkout.checkoutId, /^dom_[a-p]{64}$/);
+    assert.deepEqual(checkoutOrder(r, f.args.origin, 'card'), {
+      checkoutId: r.checkout.checkoutId, origin: f.args.origin, merchantName: '127.0.0.1', expressCheckout: false,
+      currency: 'usd', amount: 1500, delivery: 'UPS 2nd Day Air',
+      lineItems: [{ name: 'Notebook', variant: null, quantity: 1, unitAmount: 1200 }],
+      totals: [{ type: 'subtotal', displayText: 'Subtotal', amount: 1200 }, { type: 'shipping', displayText: 'UPS 2nd Day Air', amount: 300 }],
+    });
+    assert.deepEqual((await f.inspect('fill', r.walletTarget)).checkout, r.checkout);
+    assert.deepEqual((await f.inspect('submit', r.walletTarget)).checkout, r.checkout);
+    assert.deepEqual(await f.activity(), { loads: 1, edits: 0, clicks: 0 });
+  });
+
+  test(`${mode}: take a named rate from the shipping section and bind the visible variant`, chromium, async t => {
+    const items = notebook.replace('</h3>', '</h3><div class="wc-block-components-product-details">Blue</div>');
+    const shipping = `<div class="wc-block-components-totals-shipping">${row('Parcel service', '$3.00')}</div>`;
+    const f = await checkout(t, { wallet, summary: summaryHtml({ items, shipping, total: '$15.00' }) });
+    const r = await f.engine.paymentInspect({ ...f.args, phase: 'review', claimedOrder: { merchantName: 'Fixture', currency: 'usd' } });
+    assert.ok(r.supported, r.refusalCode);
+    assert.equal(r.checkout.merchantName, 'Fixture');
+    assert.equal(r.checkout.delivery, 'Parcel service');
+    assert.equal(r.checkout.lineItems[0].variant, 'Blue');
+    await f.simulate(`document.querySelector('.wc-block-components-product-details').textContent = 'Red'`);
+    assert.equal((await f.inspect('fill', r.walletTarget)).refusalCode, 'order_mismatch');
+    assert.deepEqual(await f.activity(), { loads: 1, edits: 0, clicks: 0 });
+  });
+
+  test(`${mode}: reconcile multiple lines, quantity, free shipping, tax and a coupon`, chromium, async t => {
+    const summary = summaryHtml({ items: notebook + item('Pencils', 3, '$4.50'), subtotal: '$16.50',
+      shipping: row('Free shipping', 'Free'), extra: tax + coupon, total: '$15.80' });
+    const f = await checkout(t, { wallet, summary, sidebar: true });
+    const r = await f.engine.paymentInspect({ ...f.args, phase: 'review', claimedOrder: { merchantName: 'Fixture', currency: 'usd' } });
+    assert.ok(r.supported, r.refusalCode);
+    const order = checkoutOrder(r, f.args.origin, 'card');
+    assert.equal(order.amount, 1580);
+    assert.deepEqual(order.lineItems, [{ name: 'Notebook', variant: null, quantity: 1, unitAmount: 1200 },
+      { name: 'Pencils', variant: null, quantity: 3, unitAmount: 150 }]);
+    assert.deepEqual(order.totals.map(r => [r.type, r.amount]), [['subtotal', 1650], ['shipping', 0], ['tax', 130], ['discount', -200]]);
+    assert.equal(order.delivery, 'Free shipping');
+    assert.deepEqual((await f.inspect('submit', r.walletTarget)).checkout, r.checkout);
+    assert.deepEqual(await f.activity(), { loads: 1, edits: 0, clicks: 0 });
+  });
+
+  test(`${mode}: ambiguous or inconsistent unmarked evidence refuses before review`, chromium, async t => {
+    const f = await checkout(t, { wallet, summary: summaryHtml() });
+    for (const [reason, html] of Object.entries({
+      extraPrice: summaryHtml({ items: notebook.replace('</h3>', '</h3><span class="product-price">$99.00</span>') }),
+      invisiblePrice: summaryHtml({ items: notebook.replace('class="wc-block-components-product-price__value"', 'class="wc-block-components-product-price__value" style="opacity:0"') }),
+      extraTotal: summaryHtml({ extra: '<div>Total: USD $17.00</div>' }),
+      separated: summaryHtml({ split: true }),
+      wrongCount: summaryHtml({ items: notebook.replace('for 1 items', 'for 2 items') }),
+      hiddenCount: summaryHtml({ items: notebook.replace('aria-hidden="true"', 'hidden').replace('<span class="screen-reader-text">1 items</span>', '') }),
+      unknownFee: summaryHtml({ shipping: row('Express processing fee', '$3.00') }),
+      missingItem: summaryHtml({ items: '' }), missingShipping: summaryHtml({ shipping: '', total: 'USD $12.00' }),
+      unaccounted: summaryHtml({ extra: '<div><span>Gift wrap</span><span>$6.00</span></div>' }),
+      extraDiscount: summaryHtml({ extra: coupon + coupon, total: 'USD $11.00' }),
+      wrongRate: summaryHtml({ shipping: row('Free shipping', '$3.00') }),
+      total: summaryHtml({ total: 'USD $15.01' }), subtotal: summaryHtml({ subtotal: '$11.00' }),
+      conflictingUnit: summaryHtml({ items: item('Notebook', 2, '$12.00', '$5.99') }),
+      fractionalCent: summaryHtml({ items: item('Notebook', 7, '$12.00') }),
+      quantity: summaryHtml({ items: notebook.replace('1 items', '2 items') }),
+      missingQuantity: summaryHtml({ items: notebook.replace('__quantity', '__unknown') }),
+      duplicate: summaryHtml({ extra: footer('USD $15.00') }), rates: summaryHtml({ extra: ground, total: 'USD $18.00' }),
+      unknown: summaryHtml({ extra: row('Fee', '$1.00'), total: 'USD $16.00' }),
+      currency: summaryHtml({ subtotal: 'CA$12.00' }), secret: summaryHtml({ items: item('tok_fixture', 1, '$12.00') }),
+      recurring: summaryHtml({ items: item('Monthly delivery', 1, '$12.00') }),
+    })) {
+      await f.simulate(`document.querySelectorAll('aside').forEach(el => el.remove());
+        document.querySelector('form').insertAdjacentHTML('beforeend', ${JSON.stringify(html)}); true`);
+      const r = await f.engine.paymentInspect({ ...f.args, phase: 'review', claimedOrder: {
+        currency: 'usd', lineItems: [{ name: 'Notebook', quantity: 1, unitAmount: 1200 }], totals: [{ type: 'shipping', amount: 300, displayText: 'Shipping' }] } });
+      assert.equal(r.supported, false, reason);
+      assert.equal(r.checkout, undefined, reason);
+      assert.match(r.refusalCode, /^(order|total)_unreadable$/, reason);
+    }
+    assert.deepEqual(await f.activity(), { loads: 1, edits: 0, clicks: 0 });
+  });
+
+  test(`${mode}: refuse a repriced summary after credential dispatch but before the click`, chromium, async t => {
+    const f = await checkout(t, { wallet, summary: summaryHtml() });
+    const r = await f.inspect();
+    assert.ok(r.supported, r.refusalCode);
+    const send = f.engine.cdp.send.bind(f.engine.cdp);
+    f.engine.cdp.send = async (method, params, ...rest) => {
+      if (method === 'Runtime.callFunctionOn' && params.arguments?.[0]?.value?.phase === 'submit') {
+        await f.simulate(`document.querySelector('.wc-block-components-totals-footer-item .wc-block-components-formatted-money-amount').textContent = 'USD $19.00'`);
+      }
+      return send(method, params, ...rest);
+    };
+    const card = { number: '0'.repeat(16), expMonth: 4, expYear: 2040, cvc: '0'.repeat(3) };
+    const result = await f.engine.paymentCardFill({ ...f.args, card, submit: true, expectedOrder: r.checkout,
+      walletTarget: r.walletTarget, expectedAmount: 1500, currency: 'usd' });
+    assert.deepEqual(Object.keys(card), []);
+    assert.equal(result.submitRefused, 'order_mismatch');
+    assert.ok(result.filled && result.secretTabProtected && !result.submitted);
+    assert.equal(result.pageTotal, null);
+    assert.deepEqual(await f.activity(), { loads: 1, edits: 3, clicks: 0 });
+  });
+
+  test(`${mode}: bind a compact line price and shipping description across rechecks`, chromium, async t => {
+    const items = `<div class="order-summary-item"><span class="item-name">Book</span>
+      <span class="item-quantity">2</span><span class="formatted-money-amount">$12.00</span></div>`;
+    const shipping = row('Shipping', '$3.00').replace('</div></div>', '</div><div class="totals-item__description">Postal service</div></div>');
+    const f = await checkout(t, { wallet, summary: summaryHtml({ items, shipping }) });
+    const r = await f.inspect();
+    assert.ok(r.supported, r.refusalCode);
+    assert.deepEqual(r.checkout.lineItems, [{ name: 'Book', variant: null, quantity: 2, unitAmount: 600 }]);
+    assert.equal(r.checkout.delivery, 'Postal service');
+    await f.simulate(`document.querySelector('.item-quantity').textContent = '3'`);
+    assert.equal((await f.inspect('submit', r.walletTarget)).refusalCode, 'order_mismatch');
+    assert.deepEqual(await f.activity(), { loads: 1, edits: 0, clicks: 0 });
+  });
+
+  test(`${mode}: pin a differently prefixed summary and allow only one synthetic submit`, chromium, async t => {
+    const summary = summaryHtml().replaceAll('wc-block-components-', 'store-');
+    const f = await checkout(t, { wallet, summary });
+    const r = await f.inspect();
+    assert.ok(r.supported, r.refusalCode);
+    const submit = async () => {
+      const card = { number: '0'.repeat(16), expMonth: 4, expYear: 2040, cvc: '0'.repeat(3) };
+      try {
+        return await f.engine.paymentCardFill({ ...f.args, card, submit: true, expectedOrder: r.checkout,
+          walletTarget: r.walletTarget, expectedAmount: 1500, currency: 'usd' });
+      } finally { assert.deepEqual(Object.keys(card), []); }
+    };
+    await f.simulate(`document.querySelector('.store-product-name').textContent = 'Other'`);
+    assert.equal((await f.inspect('submit', r.walletTarget)).refusalCode, 'order_mismatch');
+    await f.simulate(`document.querySelector('.store-product-name').textContent = 'Notebook';
+      document.querySelector('.store-totals-shipping .store-totals-item__label').textContent = 'Ground'`);
+    assert.equal((await submit()).submitRefused, 'order_mismatch');
+    assert.deepEqual(await f.activity(), { loads: 1, edits: 0, clicks: 0 });
+    await f.simulate(`document.querySelector('.store-totals-shipping .store-totals-item__label').textContent = 'UPS 2nd Day Air'`);
+    const result = await submit();
+    assert.ok(result.submitted && result.secretTabProtected);
+    assert.ok(!JSON.stringify(result).includes('0'.repeat(16)));
+    await assert.rejects(submit(), { secretTabProtected: true });
+    assert.deepEqual(await f.activity(), { loads: 1, edits: 3, clicks: 1 });
+    const receipt = () => f.engine.paymentInspect({ ...f.args, phase: 'receipt', checkoutId: r.checkout.checkoutId });
+    await f.simulate(`document.querySelector('button').remove();
+      document.querySelector('main').insertAdjacentHTML('afterbegin', '<h1>Order confirmed</h1><p>Order number: ABC-5123</p>');
+      document.querySelector('.store-product-name').textContent = 'Different item'`);
+    assert.equal((await receipt()).receipt, undefined);
+    await f.simulate(`document.querySelector('.store-product-name').textContent = 'Notebook'`);
+    assert.equal((await receipt()).receipt?.orderId, 'ABC-5123');
+  });
 }
 
 for (const wallet of [false, true]) {
