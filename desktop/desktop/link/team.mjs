@@ -3,7 +3,7 @@ import { random } from "./crypto.mjs";
 import { SILENT } from "./silent-reply.mjs";
 import { isRoutineChat } from "./routine-chat.mjs";
 import { isGeofenceRoutineChat, isGeofenceWorkflow, sanitizeMessageForMember, withoutWidgetCards } from "./parts.mjs";
-import { carouselOrderField, chatChipOrderField, chatDisplayField, COMPUTER_USE_MODEL_CAP, isComputerUseSettingsCall } from "./settings-sync.mjs";
+import { AVATAR_MODEL_CAP, carouselOrderField, chatChipOrderField, chatDisplayField, COMPUTER_USE_MODEL_CAP, isComputerUseSettingsCall } from "./settings-sync.mjs";
 import { taskFiltersField } from "./task-factory.mjs";
 import { memberCanAccessTask, memberCanInterjectTask } from "./task-roles.mjs";
 
@@ -1737,6 +1737,7 @@ export function authorize(principal, team, method, args = [], lookups = {}) {
     return BROWSER_ALLOWED_METHODS.has(method) ? "" : "A browser extension can only sync its browser tasks and send browser results.";
   }
   if (isComputerUseSettingsCall(method, args) && (principal?.kind !== "owner" || lookups.gadget)) return "Change computer-use settings on the owner's phone or computer.";
+  if (method === "setModel" && args[0] === "avatar" && (principal?.kind !== "owner" || lookups.gadget)) return "Choose the avatar model on the owner's phone or computer.";
   if (lookups.gadget) {
     if (method === "setModel" && args[0] === "decision") {
       return "Change computer-use settings on the owner's phone or computer.";
@@ -2346,7 +2347,7 @@ export function filterParts(parts, principal, team, extra = {}) {
     out.team.people = out.team.people.filter((person) => known.has(person.id));
   }
   const ownAvatar = avatarOf(team, principal.memberId);
-  const capabilities = parts.meta?.capabilities?.filter((name) => name !== COMPUTER_USE_MODEL_CAP && name !== "personalities-v1" && name !== "generated-avatars-v1");
+  const capabilities = parts.meta?.capabilities?.filter((name) => name !== COMPUTER_USE_MODEL_CAP && name !== AVATAR_MODEL_CAP && name !== "personalities-v1" && name !== "generated-avatars-v1");
   out.meta = { ...(parts.meta ?? {}), ...(capabilities && { capabilities }), you: { kind: "member", memberId: principal.memberId, name: principal.name, ...(ownAvatar && { avatar: ownAvatar }) } };
   return out;
 }

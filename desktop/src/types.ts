@@ -2246,9 +2246,12 @@ declare global {
        * view (a bot's or chat's own); without it, the computer Settings applies to.
        */
       models(options?: { refresh?: boolean; provider?: string; hostId?: string; computerUse?: boolean }): Promise<ModelInfo[]>;
-      /** "computerUse" is the Default computer-use model ("computer-use-model-v1", the owner's); null follows the current chat's model. */
+      /**
+       * "computerUse" is the Default computer-use model ("computer-use-model-v1", the owner's); null follows the current chat's model.
+       * "avatar" is the owner's Avatar generation model ("avatar-generation-v2"): a regular model, never Router; null is Automatic.
+       */
       setModel(
-        scope: "global" | "routines" | "subagents" | "computerUse" | "compaction" | "upkeep" | "backup" | "botBackup" | "bot" | "chat",
+        scope: "global" | "routines" | "subagents" | "computerUse" | "avatar" | "compaction" | "upkeep" | "backup" | "botBackup" | "bot" | "chat",
         id: string | null | { hostId: string },
         value: ModelChoice | null,
         fastMode?: FastMode | null,
@@ -2260,7 +2263,7 @@ declare global {
       /** Ends one hold early; answers the holds left. */
       clearModelHold(key: string): Promise<ModelHold[]>;
       setPreferences(
-        patch: Partial<Omit<Preferences, "model" | "computerUseModel" | "appearance" | "notifications" | "chatDisplay" | "proactive" | "workspacePrune" | "tasksMax" | "tasksPerBot" | "repliesMax" | "quickChat" | "holdDictate">> & {
+        patch: Partial<Omit<Preferences, "model" | "computerUseModel" | "avatarModel" | "appearance" | "notifications" | "chatDisplay" | "proactive" | "workspacePrune" | "tasksMax" | "tasksPerBot" | "repliesMax" | "quickChat" | "holdDictate">> & {
           notifications?: Partial<Omit<NotificationSettings, "quietHours">> & { quietHours?: Partial<NotificationSettings["quietHours"]> };
           appearance?: Partial<Appearance>;
           chatDisplay?: Partial<import("../desktop/link/settings-sync.mjs").SyncedChatDisplay>;
@@ -4380,6 +4383,11 @@ export type Preferences = {
   subagentModel?: ModelChoice;
   /** The Default computer-use model ("computer-use-model-v1", the owner's): standard and real-time computer use run on it, else on the current chat's model. */
   computerUseModel?: ModelChoice;
+  /**
+   * The owner's Avatar generation model ("avatar-generation-v2"): Bot Studio draws avatars on it. Unset is Automatic: a
+   * faster model with Low thinking on the default model's provider and source when there is one, else the default model.
+   */
+  avatarModel?: ModelChoice;
   /** The Decision model ("decision-routing-v1"): routes project messages that name no bot. Off when unset. */
   decisionModel?: DecisionModel;
   decisionSensitivity?: DecisionSensitivity;

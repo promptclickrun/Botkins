@@ -5,7 +5,7 @@
 //
 // The Botkin is drawn the way the app draws it: bundled heads use pre-rendered kit palettes
 // (assets/<head>-<palette>.png) or composite their 5 layers (assets/<head>-layer-<role>.png) for
-// custom 4-color palettes, and downloaded marketplace faces load their manifest and layers from
+// custom 4-color palettes, and Marketplace and generated faces load their manifest and layers from
 // the shared App Group (`faces/<faceId>/`). Eyes are drawn on top in the shape that fits the moment.
 import ActivityKit
 import ImageIO
@@ -76,7 +76,7 @@ private final class ManifestBox: NSObject {
 }
 
 /// Resolves head artwork, eye geometry, and ink color for both bundled heads (including custom
-/// 4-color palettes) and downloaded marketplace faces mirrored into the shared App Group.
+/// 4-color palettes) and installed faces mirrored into the shared App Group.
 private enum BotkinArt {
   private static let renderSize: CGFloat = 192
   private static let imageCache: NSCache<NSString, UIImage> = {

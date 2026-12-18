@@ -208,6 +208,12 @@ test("a setting the host refuses goes back to what it was", async (t) => {
 test("the host hides unsupported avatar generation and only owner devices can access private faces", async t => {
   const { link, linkBackend, phone: page } = await runtimeOn(t, fakeHost(), { link: { port: 0, announce: false } });
   assert.ok(linkBackend.capabilities.includes("generated-avatars-v1"));
+  assert.ok(linkBackend.capabilities.includes("avatar-generation-v2"));
+  for (const method of [...AVATAR_METHODS, "setModel", "models"]) {
+    const caps = linkCapabilities(new Set([...REMOTE_METHODS].filter(name => name !== method)));
+    assert.ok(!caps.includes("avatar-generation-v2"));
+  }
+  await assert.rejects(linkBackend.call("setModel", ["avatar", null, null], { principal: { kind: "member", memberId: "m" } }), /owner/);
   for (const method of AVATAR_METHODS) {
     assert.ok(!linkCapabilities(new Set([...REMOTE_METHODS].filter(name => name !== method))).includes("generated-avatars-v1"));
     await assert.rejects(linkBackend.call(method, [{}], { principal: { kind: "member", memberId: "m" } }), /owner/);
@@ -221,6 +227,8 @@ test("the host hides unsupported avatar generation and only owner devices can ac
   assert.deepEqual(await phone.call("avatars.list", {}), []);
   assert.equal(await phone.call("avatars.read", { id: "face-" + "1".repeat(64), format: "layers" }), null);
   await assert.rejects(phone.call("avatars.generate", { description: "x".repeat(201) }), /200/);
+  await assert.rejects(phone.call("avatars.generate", { refine: "a".repeat(48) }), /expired/);
+  await assert.rejects(phone.call("avatars.generate", { refine: "a".repeat(48), description: "Other" }), /preview/);
   await assert.rejects(phone.call("avatars.save", { token: "a".repeat(48), source: "not a preview" }), /expired/);
 });
 

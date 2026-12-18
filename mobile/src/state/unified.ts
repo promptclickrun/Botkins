@@ -7,7 +7,7 @@
 // task, run, project, panel, and space carries `hostId` and `hostName` metadata so the UI can
 // badge them cleanly and `api` calls route directly to the right computer without switching hosts.
 import type { LinkState, Pairing } from "@/link/client";
-import { COMPUTER_USE_MODEL_CAP, isComputerUseSettingsCall } from "../../link-host/settings-sync.mjs";
+import { AVATAR_MODEL_CAP, COMPUTER_USE_MODEL_CAP, isComputerUseSettingsCall } from "../../link-host/settings-sync.mjs";
 import type {
   AgentRequest,
   BoardItem,
@@ -557,12 +557,12 @@ export function mergeUnifiedParts(
 
   const merged: Partial<Parts> = { ...target.parts };
   if (settingsHostId && settingsHostId !== target.pairing.serverId) {
-    // A fallback host can supply general display settings, but not another computer's computer-use controls.
+    // A fallback host can supply general display settings, but not another computer's computer-use or avatar model controls.
     if (merged.settings) {
-      const { computerUseModel: _model, realtimeComputerUse: _live, ...settings } = merged.settings;
+      const { computerUseModel: _model, realtimeComputerUse: _live, avatarModel: _avatar, ...settings } = merged.settings;
       merged.settings = settings;
     }
-    if (merged.meta?.capabilities) merged.meta = { ...merged.meta, capabilities: merged.meta.capabilities.filter(name => name !== COMPUTER_USE_MODEL_CAP) };
+    if (merged.meta?.capabilities) merged.meta = { ...merged.meta, capabilities: merged.meta.capabilities.filter(name => name !== COMPUTER_USE_MODEL_CAP && name !== AVATAR_MODEL_CAP) };
   }
   const bots: Bot[] = [];
   const sections: Section[] = [];
@@ -1290,7 +1290,7 @@ export function routeMobileCall(
   const liveSettings = (method === "link.voice.options" && args[0] === "live") ||
     (method === "link.voice.set" && !!(args[0] as { live?: unknown } | null)?.live);
   const libraryOnly = PERSONALITY_CALLS.has(method) && args[0] === null;
-  if (libraryOnly || liveSettings || INSTALL_METHODS.has(method) || PLUGIN_METHODS.has(method) || RECIPE_DRAFT_METHODS.has(method) || WALLET_PROFILE_METHODS.has(method) || SHOP_WALLET_METHODS.has(method) || IMAGE_SETTINGS_METHODS.has(method) || isComputerUseSettingsCall(method, args)) {
+  if (libraryOnly || liveSettings || INSTALL_METHODS.has(method) || PLUGIN_METHODS.has(method) || RECIPE_DRAFT_METHODS.has(method) || WALLET_PROFILE_METHODS.has(method) || SHOP_WALLET_METHODS.has(method) || IMAGE_SETTINGS_METHODS.has(method) || isComputerUseSettingsCall(method, args) || (method === "setModel" && args[0] === "avatar")) {
     const hostId = ctx.settingsHostId ?? ctx.primaryId;
     if (!ctx.poolIds.includes(hostId)) return { kind: "unavailable", hostId, error: "That computer is not connected." };
     const options = args[1] as { botIds?: string[] } | undefined;

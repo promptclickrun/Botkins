@@ -28,6 +28,7 @@ test("a drawing request stays on the selected computer even when its description
   const view = remoteWindow({ remote, host: {}, local: () => assert.fail("wrong computer") });
   const draw = () => view.call("avatars.generate", [{ hostId: "art", description: "rh~other~cloud" }], "other");
   await draw();
+  await assert.rejects(view.call("avatars.generate", [{ hostId: "art", refine: "a".repeat(48) }], "other"), /update/i);
   unified = false;
   await assert.rejects(draw(), /computer changed/);
   assert.deepEqual(sent, [{ id: "art", name: "avatars.generate", args: [{ description: "rh~other~cloud" }] }]);
@@ -63,6 +64,45 @@ test("only a saved preview becomes a private, recolorable face after restart", a
   const render = botkinRenderer(undefined, desktop.source);
   assert.match(render.svg({ head: entry.id, palette: "original" }, "ready"), /5168bc/i);
   await assert.rejects(renderGeneratedFace(entry.id, { ...drawing, name: "Other" }), /did not match/);
+});
+
+test("only a completed local token can be refined; Stop and failure leave the source saveable", async t => {
+  const dataDir = mkdtempSync(join(tmpdir(), "avatar-refine-"));
+  const source = { ...drawing, name: "Plum" };
+  let calls = 0;
+  const studio = avatarStudio({ dataDir, draw: async ({ description, compile, refine, signal }) => {
+    assert.equal(description, "Plum");
+    if (!refine) return compile(source);
+    assert.equal(refine.drawing.name, "Plum");
+    calls++;
+    if (calls === 1) return new Promise(resolve => signal.addEventListener("abort", () => resolve(refine)));
+    if (calls === 2) throw new Error("Refine failed");
+    return compile(drawing);
+  }});
+  t.after(() => { studio.close(); rmSync(dataDir, { recursive: true, force: true }); });
+  const original = studio.generate({ description: "Plum" });
+  const request = { refine: original.token };
+  const finished = async job => {
+    let result = await studio.result(job);
+    while (result.pending) result = await studio.result({ ...job, stage: result.stage });
+    return result;
+  };
+  assert.throws(() => studio.generate(request), /Wait/);
+  assert.throws(() => studio.generate({ ...request, description: "secret" }), /preview/);
+  assert.throws(() => studio.generate({ ...request, drawing }), /preview/);
+  const initial = await finished(original);
+  const pending = studio.generate(request);
+  await new Promise(resolve => setImmediate(resolve));
+  studio.cancel(pending);
+  await assert.rejects(finished(pending), /expired/);
+  await assert.rejects(finished(studio.generate(request)), /Refine failed/);
+  const better = studio.generate(request);
+  assert.notEqual(better.token, original.token);
+  assert.notEqual((await finished(better)).id, initial.id);
+  assert.equal(studio.save(original).id, initial.id);
+  assert.equal(studio.save(better).name, "Berry");
+  studio.cancel(original);
+  assert.throws(() => studio.generate(request), /expired/);
 });
 
 test("a damaged private face falls back in the renderer without suppressing other lookups", async t => {

@@ -384,6 +384,8 @@ Plugins add skills, tools (MCP servers), hooks, agents and commands to bots (`pl
 
 ## Generated avatars
 
+On `avatar-generation-v2` computers, the owner can choose an Avatar generation default and refine a finished preview. The computer validates the first drawing locally and repairs a rejected drawing once. Refine starts a separate job with the selected preview's token, never app-provided markup.
+
 Only owner devices receive the generation capability. In unified mode, a computer's cached bots wait for its live metadata before starting a private lookup. A failed read skips that face without a Marketplace request. Other faces continue loading, and reconnecting retries the affected computer.
 
 `BotStudio.tsx` opens the same generator from New bot and a bot's profile. The selected computer advertises `generated-avatars-v1` only with the complete set of calls in [the Link contract](docs/link-contract.md#bot-studio-generated-avatars-v1). The phone previews PNGs and stores the host's WebP layers separately from downloads. `settingsSync.ts` restores missing faces from their owning host before trying the public catalog. Changing the bot still requires the Studio's Save action.
@@ -503,6 +505,8 @@ On iPhone, add the **Custom** widget from Botkins, then choose the saved widget 
 Android uses WorkManager while at least one saved widget has scheduled updates. Keep `expo-background-task` out of iOS autolinking and startup. Its native app delegate registers a processing task even when JavaScript has no scheduled work. Both operating systems decide when to deliver background work. Stale meetings lose their Join action. Removing a saved widget stops updates. Remove the empty launcher slot on the phone.
 
 ## Notifications and Live Activities
+
+`WidgetFaces.swift` mirrors both `generated-avatars` and `downloaded-faces` into the shared `faces` folder at launch and on inventory changes. Both libraries use content IDs. Prune only after reading both directories. The extension draws the WebP layers and eyes locally. Do not send artwork or file paths through ActivityKit.
 
 When a notification opens another chat over an Inbox chat sheet, `navigateToChat` opens it expanded with its own header. Close returns to the original sheet. On iPhone, swipe in from the leading edge of either a compact or expanded chat to do the same. An interrupted swipe keeps the draft and reading position. Swipes starting on messages still reply or show timestamps. Ordinary chat pages use native Back. Android keeps both system back edges.
 

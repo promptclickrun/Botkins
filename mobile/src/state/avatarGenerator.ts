@@ -4,7 +4,7 @@ import { useHostCapability, useHostMember } from "./hooks";
 import { useApp } from "./store";
 import { callHost } from "./link";
 import { installAvatar } from "./faceFiles";
-import { AVATAR_CAP, generateAvatar, loadAvatarBatch, type AvatarEntry, type AvatarLayers } from "../../../desktop/src/shared/generatedAvatar";
+import { AVATAR_CAP, generateAvatar, loadAvatarBatch, REFINE_CAP, type AvatarEntry, type AvatarInput, type AvatarLayers } from "../../../desktop/src/shared/generatedAvatar";
 
 export async function fetchGeneratedAvatar(hostId: string, id: string) {
   if (getFaces().get(id)?.generated) return true;
@@ -19,6 +19,7 @@ export function useAvatarGenerator(computer?: string | null) {
   // A missing New bot target (null) must never fall back to another computer.
   const hostId = computer === undefined ? primary : computer ?? undefined;
   const supported = useHostCapability(AVATAR_CAP, hostId);
+  const canRefine = useHostCapability(REFINE_CAP, hostId);
   const member = useHostMember(hostId);
   const ready = useApp(state => !!hostId && !state.pendingBaselines?.includes(hostId) && (state.unified
     ? state.unifiedHosts.some(host => host.id === hostId && host.included && host.state === "online")
@@ -45,13 +46,13 @@ export function useAvatarGenerator(computer?: string | null) {
     return () => { live = false; };
   }, [hostId, available, ready]);
   const yours = available && library?.hostId === hostId ? library.entries.filter(e => installed.has(e.id)) : [];
-  function generate(description: string, signal: AbortSignal, progress?: (step: number) => void) {
-    if (!hostId || !available) throw Error("Reconnect to a computer that supports generated avatars.");
+  function generate(input: AvatarInput, signal: AbortSignal, progress?: (step: number) => void) {
+    if (!hostId || !available || (typeof input !== "string" && !canRefine)) throw Error("Reconnect to a computer that supports this avatar option.");
     return generateAvatar({
       "avatars.generate": input => callHost(hostId, "avatars.generate", input),
       "avatars.result": input => callHost(hostId, "avatars.result", input),
       "avatars.cancel": input => callHost(hostId, "avatars.cancel", input),
-    }, {}, description, signal, progress);
+    }, {}, input, signal, progress);
   }
   async function save(token: string) {
     if (!hostId || !available) throw Error("Reconnect to the computer that drew this avatar.");
@@ -60,5 +61,5 @@ export function useAvatarGenerator(computer?: string | null) {
     setLibrary(current => ({ hostId, entries: [entry, ...(current?.hostId === hostId ? current.entries.filter(e => e.id !== entry.id) : [])] }));
     return entry.id;
   }
-  return { hostId, available, yours, generate, save };
+  return { hostId, available, canRefine: available && canRefine, yours, generate, save };
 }

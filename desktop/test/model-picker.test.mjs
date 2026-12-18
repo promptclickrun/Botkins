@@ -145,3 +145,21 @@ test("editor and default pickers cannot promote a selection or invent an inherit
   assert.notEqual(favoriteKey("a", { id: "same", provider: "one" }), favoriteKey("b", { id: "same", provider: "one" }));
   assert.notEqual(favoriteKey("a", { id: "same", provider: "one" }), favoriteKey("a", { id: "same", provider: "two" }));
 });
+
+test("the avatar model is the owner's, needs both avatar capabilities, never offers Router and clears to Automatic", () => {
+  const both = ["avatar-generation-v2", "generated-avatars-v1", "model-router-v1"];
+  assert.deepEqual(pickerScopes("avatar", { ...owner, capabilities: both }, {}), ["avatar"]);
+  assert.deepEqual(pickerScopes("avatar", owner, {}), ["avatar"], "this computer");
+  assert.deepEqual(pickerScopes("avatar", { ...owner, capabilities: ["generated-avatars-v1"] }, {}), [], "an older computer");
+  assert.deepEqual(pickerScopes("avatar", { ...owner, capabilities: ["avatar-generation-v2"] }, {}), [], "no generated avatars");
+  assert.deepEqual(pickerScopes("avatar", { ...owner, member: true, memberId: "sam", capabilities: both }, {}), [], "a member with manage rights");
+  assert.equal(routerAllowed("avatar", { ...owner, capabilities: both }), false);
+  const choice = { model: "quick", provider: "codex", reasoningEffort: "low" };
+  const empty = pickerTarget("avatar", { settings });
+  assert.deepEqual([empty.saved, empty.inherited, empty.id, empty.source], [null, undefined, null, "Automatic"]);
+  assert.equal(pickerChange(empty, null), undefined, "nothing to clear");
+  assert.deepEqual(pickerChange(empty, choice), { scope: "avatar", id: null, value: choice });
+  const saved = pickerTarget("avatar", { settings: { ...settings, avatarModel: choice } });
+  assert.deepEqual(pickerChange(saved, { ...choice, reasoningEffort: "high" }), { scope: "avatar", id: null, value: { ...choice, reasoningEffort: "high" } });
+  assert.deepEqual(pickerChange(saved, null, "fast"), { scope: "avatar", id: null, value: null }, "Fast never rides along");
+});

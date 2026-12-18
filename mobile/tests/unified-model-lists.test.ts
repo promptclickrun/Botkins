@@ -526,3 +526,50 @@ test("when the Settings host itself is offline in unified mode, useModelsFor ret
   assert.equal(ok.error, undefined);
   assert.equal(ok.loading, false);
 });
+
+test("the avatar picker offers Automatic and regular models only, and writes its own scope to the bound computer", async (t) => {
+  const models = [
+    { id: "quick", name: "Quick One", provider: "codex", available: true, efforts: ["low", "high"], defaultEffort: "high" },
+    { id: "router", name: "Botkins Router", provider: "botkins-router", available: true, efforts: [] },
+  ];
+  const { useApp, hooks } = createHooksHarness(async (_, method) => method === "models" ? models : []);
+  useApp.setState({ parts: { ...useApp.getState().parts, settings: { model: { model: "quick", provider: "codex" } } } });
+  const writes: unknown[][] = [];
+  const access = { member: false, manage: true, chat: true, routine: true, capabilities: ["avatar-generation-v2", "generated-avatars-v1", "model-router-v1"] };
+  let settings: Record<string, unknown> = { model: { model: "quick", provider: "codex" } };
+  const Picker = loadModelPicker(hooks, { scope: "avatar" }, {
+    "./ModelPickerHost": { usePickerHost: () => ({ id: "host-a", live: true, unified: true, settings, access }) },
+    "@/state/link": { callHost: async (...args: unknown[]) => { writes.push(args); }, attempt: (p: Promise<unknown>) => p },
+  });
+  const { root, unmount } = await mount(el(Picker));
+  t.after(unmount);
+  await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+  const labels = () => root.root.findAll((n) => typeof n.props.accessibilityLabel === "string").map((n) => n.props.accessibilityLabel as string);
+  const tap = (label: RegExp) => act(async () => root.root.findAll((n) => label.test(n.props.accessibilityLabel ?? ""))[0]!.props.onPress());
+  const sheet = () => root.root.findByType("Sheet" as never).props;
+  assert.ok(labels().some((l) => /^Automatic, A faster model with Low thinking/.test(l)), "Automatic comes first and says what it does");
+  assert.equal(labels().some((l) => /Botkins Router/.test(l)), false, "Router is never the avatar model");
+  assert.equal(root.root.findAllByType("FastSwitch" as never).length, 0, "Fast belongs to chats, not the avatar model");
+  await tap(/^Quick One/);
+  await act(async () => root.root.findByType("ThinkingSlider" as never).props.onChange("low"));
+  await act(async () => sheet().onAction());
+  assert.deepEqual(writes, [["host-a", "setModel", "avatar", null, { model: "quick", provider: "codex", reasoningEffort: "low" }]]);
+  await unmount();
+
+  // Saved: choosing Automatic clears it with null.
+  settings = { ...settings, avatarModel: { model: "quick", provider: "codex", reasoningEffort: "low" } };
+  const again = await mount(el(Picker));
+  t.after(again.unmount);
+  await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+  await act(async () => again.root.root.findAll((n) => /^Automatic,/.test(n.props.accessibilityLabel ?? ""))[0]!.props.onPress());
+  await act(async () => again.root.root.findByType("Sheet" as never).props.onAction());
+  assert.deepEqual(writes.at(-1), ["host-a", "setModel", "avatar", null, null]);
+
+  // A member, or a computer without the setting, can't open it.
+  for (const denied of [{ ...access, member: true, memberId: "sam" }, { ...access, capabilities: ["generated-avatars-v1"] }]) {
+    const Denied = loadModelPicker(hooks, { scope: "avatar" }, { "./ModelPickerHost": { usePickerHost: () => ({ id: "host-a", live: true, settings, access: denied }) } });
+    const view = await mount(el(Denied));
+    assert.equal(view.root.root.findByType("EmptyState" as never).props.title, "You can't change this model");
+    await view.unmount();
+  }
+});

@@ -158,6 +158,10 @@ Use `respond(id, {action: "submitGroup", groupId, revision, submissionId, respon
 
 ## Bot Studio (`generated-avatars-v1`)
 
+With `avatar-generation-v2`, the selected computer's owner can set `setModel("avatar", null, choice)` using a regular model from that computer (not Router), or `null` for Automatic. `settings.avatarModel` is independent of chat defaults. Automatic prefers a faster model and Low reasoning when available within the default model's provider and source. An explicit choice never switches plans on failure.
+
+Generation returns the first valid drawing, with one repair for a rejected drawing. Only on explicit request, `avatars.generate({refine: token})` starts a new job using a finished preview and its original description on that host. Pass either `refine` or `description`, never both. No drawing or image is accepted from the client. Keep the previous preview until the replacement is ready. Older computers still accept the original generation request; hide the new controls there.
+
 Only an owner's paired phone or computer can use these calls. Member snapshots omit the capability. Hide generation on older hosts. Keep each request on the computer that owns the bot or was selected in New bot. The host uses its default model. No raw model SVG or user-selected filesystem path crosses this interface.
 
 - `avatars.generate({description})` starts a drawing from 1 to 200 characters and returns a temporary `{token}`. `avatars.result({token, stage})` waits up to 15 seconds for progress or completion. A pending result includes stage 0 (drawing) or 1 (checking); a finished result includes `id`, `name` and a PNG preview. Stop requesting results on dismissal and send `avatars.cancel({token})` for unfinished work. The host expires previews after 30 minutes or on restart.

@@ -170,6 +170,7 @@ const INHERIT_LABELS = {
   routines: "Use each bot's default",
   subagents: "Use the parent chat's model",
   computerUse: "Use the current chat's model",
+  avatar: "Automatic",
   compaction: "Use the chat's model",
   upkeep: "Use the bot's cheap model",
   backup: "No backup model",
@@ -639,6 +640,8 @@ function Editor({ target, host, targets, switchTo, inheritLabel, bot, done, onCh
                       ? "Whichever model the chat that starts it runs on"
                       : scope === "computerUse"
                         ? "Whichever model the chat that asks for computer use runs on"
+                      : scope === "avatar"
+                        ? "A faster model with Low thinking on your default model's plan, else the default model"
                       : scope === "compaction"
                         ? "Whichever model the chat runs on"
                         : scope === "upkeep"

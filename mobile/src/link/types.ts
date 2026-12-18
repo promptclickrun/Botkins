@@ -2284,6 +2284,11 @@ export type Preferences = {
   subagentModel?: ModelChoice;
   /** Owner-only Default computer-use model ("computer-use-model-v1"); otherwise follows the current chat's model. */
   computerUseModel?: ModelChoice;
+  /**
+   * The owner's Avatar generation model ("avatar-generation-v2"): Bot Studio draws avatars on it. Unset is Automatic: a
+   * faster model with Low thinking on the default model's provider and source when there is one, else the default model.
+   */
+  avatarModel?: ModelChoice;
   /** The Decision model ("decision-routing-v1"): routes project messages that name no bot. Off when unset. */
   decisionModel?: DecisionModel;
   decisionSensitivity?: DecisionSensitivity;
@@ -2579,6 +2584,7 @@ export type UsageExportRequest = { days: number; harness?: string; botId?: strin
 /**
  * `capabilities` names what this computer's link can do beyond the basics: "credentials-v1",
  * "computer-use-model-v1" (owner-only computer-use model and live toggle on the selected computer),
+ * "avatar-generation-v2" (owner-only Avatar generation model, `setModel("avatar")`, and refining a finished preview; with "generated-avatars-v1"),
  * "wallet-profile-v1" (the owner's contact details and addresses, independent of Stripe Link),
  * "shop-wallet-v1" (owner-only native shop checkout: per-shop spending permissions and orders, in minor units),
  * "pr-panel-v1" (owner-only pull request details and per-file patches),
@@ -3857,7 +3863,7 @@ export type TelemetryStatus = { enabled: boolean; chosen: boolean; locked: "DO_N
 
 /** The desktop's calls a phone may make (link-host/methods.mjs), with their arguments and answers. */
 export type Calls = {
-  setPreferences(patch: Partial<Omit<Preferences, "model" | "computerUseModel" | "appearance" | "sidebar" | "providers" | "proactive" | "workspacePrune">> & { appearance?: Partial<Appearance>; sidebar?: Partial<NonNullable<Preferences["sidebar"]>>; proactive?: Partial<ProactiveSettings>; workspacePrune?: Partial<WorkspacePruneSettings> }): void;
+  setPreferences(patch: Partial<Omit<Preferences, "model" | "computerUseModel" | "avatarModel" | "appearance" | "sidebar" | "providers" | "proactive" | "workspacePrune">> & { appearance?: Partial<Appearance>; sidebar?: Partial<NonNullable<Preferences["sidebar"]>>; proactive?: Partial<ProactiveSettings>; workspacePrune?: Partial<WorkspacePruneSettings> }): void;
   appInfo(): { version: string; electron: string; chrome: string; platform: string };
   // ---- Usage and diagnostics ("telemetry-v1"; the owner's devices only).
   telemetryStatus(): TelemetryStatus;
@@ -4030,8 +4036,8 @@ export type Calls = {
   respond(requestId: string, answer: RequestAnswer): void;
   clearApprovals(chatId?: string): void;
   models(options?: { refresh?: boolean; provider?: string; computerUse?: boolean }): ModelInfo[];
-  /** "routines" is the Default routines model ("routine-models-v1"), "subagents" the Default subagents model ("subagent-models-v1"), "compaction" the Default compaction model ("compaction-models-v1"), "upkeep" the Default upkeep model ("upkeep-v1"), "backup" the Backup model and "botBackup" a bot's own ("model-failover-v1"); null clears them. */
-  setModel(scope: "global" | "routines" | "subagents" | "computerUse" | "compaction" | "upkeep" | "backup" | "botBackup" | "bot" | "chat" | "decision", id: string | null, value: ModelChoice | DecisionModel | null, fastMode?: FastMode | null): void;
+  /** "routines" is the Default routines model ("routine-models-v1"), "subagents" the Default subagents model ("subagent-models-v1"), "compaction" the Default compaction model ("compaction-models-v1"), "upkeep" the Default upkeep model ("upkeep-v1"), "avatar" the owner's Avatar generation model ("avatar-generation-v2", never Router; null is Automatic), "backup" the Backup model and "botBackup" a bot's own ("model-failover-v1"); null clears them. */
+  setModel(scope: "global" | "routines" | "subagents" | "computerUse" | "avatar" | "compaction" | "upkeep" | "backup" | "botBackup" | "bot" | "chat" | "decision", id: string | null, value: ModelChoice | DecisionModel | null, fastMode?: FastMode | null): void;
   /** Models and providers on hold for a quota or a sign-out ("model-failover-v1"), soonest to end first. */
   modelHolds(): ModelHold[];
   /** Ends one hold early, by its key (the owner's); answers the holds left. */
@@ -4045,7 +4051,8 @@ export type Calls = {
   "claudeArtifacts.revokeBotApproval"(botId: string): { available: boolean; installed: boolean; signedIn: boolean; subscription: boolean; version?: string; account?: string; plan?: string; reason?: string; model: "haiku" | "sonnet" | "opus"; models: ("haiku" | "sonnet" | "opus")[]; grants: { botId: string; botName: string; grantedAt: number }[] };
   /** Image generation ("image-gen-v1"): its settings, a provider's key (in, never out), a test picture, and Try again on a chat's item. */
   "images.settings"(refresh?: boolean): ImageSettings;
-  "avatars.generate"(input: { description: string }): import("../../../desktop/src/shared/generatedAvatar").AvatarJob;
+  /** With "avatar-generation-v2", `{ refine: token }` starts a new job from a finished preview on that computer. Send one field, never both. */
+  "avatars.generate"(input: { description: string } | { refine: string }): import("../../../desktop/src/shared/generatedAvatar").AvatarJob;
   "avatars.result"(input: { token: string; stage: number }): import("../../../desktop/src/shared/generatedAvatar").AvatarResult;
   "avatars.save"(input: { token: string }): import("../../../desktop/src/shared/generatedAvatar").AvatarEntry;
   "avatars.cancel"(input: { token: string }): void;
