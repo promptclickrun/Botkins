@@ -181,6 +181,8 @@ const config: ExpoConfig = {
     "./plugins/withShortcuts.js",
     // Background live voice foreground service and Picture-in-Picture config on Android.
     "./plugins/withBackgroundVoice.js",
+    // Sharing the whole screen keeps running in other apps (modules/botkins-screen, iOS 27).
+    "./plugins/withScreenCapture.js",
     // Android release signing with the Play upload key (plugins/withAndroidRelease.js).
     "./plugins/withAndroidRelease.js",
   ],

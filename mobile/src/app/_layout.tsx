@@ -31,6 +31,7 @@ import { chatRouteId } from "@/features/chat/chatNavigation";
 import { backdropBaseColor, DecisionBackdrop, EdgeSwipeHost, screenSwipeOptions, ToastHost, useRootBackHandler, useShape, useTheme } from "@/ui";
 import { isSheet } from "@/ui/onShow";
 import { LaunchCover } from "@/ui/LaunchCover";
+import { ScreenShareBar } from "@/ui/ScreenShareBar";
 import { PerfProbe } from "@/dev/PerfProbe";
 import { homeBots } from "@/features/home/homeBot";
 import { StartPrompt } from "@/features/home/StartScreen";
@@ -431,6 +432,7 @@ export default function RootLayout() {
           </DecisionBackdrop>
           </EdgeSwipeHost>
           {cover === "off" && (pathname === "/brief" || pathname === "/conversation") && paired && !demo && profileLoaded && !profilePrompt && !pendingProfile && <StartPrompt />}
+          <ScreenShareBar />
           <ToastHost />
         </ThemeProvider>
         </TagFontReady.Provider>
