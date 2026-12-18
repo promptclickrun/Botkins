@@ -16,10 +16,16 @@ export const screenCapture = createScreenCapture({
 
 if (NativeScreen) {
   onComputerChange(() => void screenCapture.invalidate("mismatch"));
+  // The link rests while Botkins is in the background (backgroundRelay.ts), which is not a lost
+  // connection: a full-display session keeps running in other apps. Offline counts in front.
+  const offlineInFront = () => useApp.getState().link === "offline" && AppState.currentState === "active";
   useApp.subscribe((state, before) => {
     if (state.link === before.link) return;
     if (state.link === "revoked") void screenCapture.invalidate("revoked");
-    else if (state.link === "offline") void screenCapture.suspend();
+    else if (offlineInFront()) void screenCapture.suspend();
+  });
+  AppState.addEventListener("change", () => {
+    if (offlineInFront()) void screenCapture.suspend();
   });
 }
 

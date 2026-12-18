@@ -88,7 +88,7 @@ public final class BotkinsScreenModule: Module {
     AsyncFunction("begin") { (options: ScreenBeginOptions, promise: Promise) in
       #if canImport(ScreenCaptureKit)
       if #available(iOS 27.0, *) {
-        let engine = (self.engine as? ScreenEngine) ?? ScreenEngine { [weak self] name, body in self?.sendEvent(name, body) }
+        let engine = (self.engine as? ScreenEngine) ?? ScreenEngine { [weak module = self] name, body in module?.sendEvent(name, body) }
         self.engine = engine
         engine.begin(options, promise)
         return
@@ -190,7 +190,7 @@ enum Capabilities {
       result["inApp"] = available
       result["fullDisplay"] = available && background
       result["replay"] = available
-      result["reason"] = available ? (background ? NSNull() : "build") : "unavailable"
+      result["reason"] = available ? (background ? NSNull() as Any : "build") : "unavailable"
     }
     #else
     result["reason"] = "build"
@@ -300,10 +300,10 @@ final class ScreenEngine: NSObject, ScreenSession, SCContentSharingPickerObserve
     self.emit = emit
     super.init()
     let center = NotificationCenter.default
-    let watch = { (name: Notification.Name, handle: @escaping (ScreenEngine) -> Void) in
-      self.observers.append(center.addObserver(forName: name, object: nil, queue: nil) { [weak self] _ in
-        guard let self else { return }
-        self.queue.async { handle(self) }
+    let watch = { [unowned self] (name: Notification.Name, handle: @escaping (ScreenEngine) -> Void) in
+      observers.append(center.addObserver(forName: name, object: nil, queue: nil) { [weak engine = self] _ in
+        guard let engine else { return }
+        engine.queue.async { handle(engine) }
       })
     }
     watch(UIApplication.willResignActiveNotification) { $0.enter(.inactive) }
@@ -531,6 +531,7 @@ final class ScreenEngine: NSObject, ScreenSession, SCContentSharingPickerObserve
       case -3817: reason = "user"
       case -3821: reason = "system"
       case -3824: reason = "background-mode"
+      case -3804, -3805: reason = "interrupted"
       case -3801: reason = "declined"
       default: reason = "failed"
       }
