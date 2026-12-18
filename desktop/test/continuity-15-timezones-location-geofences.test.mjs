@@ -207,10 +207,15 @@ test("owner turns stamp message.tz, inject per-turn metadata outside cached syst
   assert.equal(sentPrompts[2].includes("America/Chicago"), false);
   assert.equal(sentPrompts[2].includes("Europe/London"), false);
   assert.equal(sentPrompts[2].includes("[Time zone:"), false);
-  assert.equal(ws.sessionPrompt(memberChat, bot, { id: "stub-m", chatId: memberChat.id, botId: bot.id }).instructions.includes("resolve_location"), false);
+  // A member's own private chat resolves the member's location, never the owner's home or places.
+  assert.equal(ws.sessionPrompt(memberChat, bot, { id: "stub-m", chatId: memberChat.id, botId: bot.id }).instructions.includes("resolve_location"), true);
   const memberSessionId = [...fake.log.configs.keys()][1];
-  const memberTools = fake.log.tools.get(memberSessionId) ?? [];
-  assert.equal(memberTools.some((tool) => tool.name === "resolve_location"), false);
+  const memberSession = fake.log.sessions.get(memberSessionId);
+  const memberLoc = JSON.parse(await memberSession.tool("resolve_location", { stated_in_chat: "Denver" }));
+  assert.equal(memberLoc.source, "stated_in_chat");
+  const memberFallback = JSON.parse(await memberSession.tool("resolve_location", {}));
+  assert.equal(memberFallback.found, false);
+  assert.equal(JSON.stringify(memberFallback).includes("742 Evergreen Terrace"), false);
 
   // Shared chat with invited member: filterParts strips message.tz for member view
   const filtered = filterParts(
@@ -290,7 +295,7 @@ test("location resolution order follows stated -> message -> phone_read (interac
 
   // Non-owner chat fails closed and never invokes phone_read
   const nonOwner = await resolveLocation({
-    ownerOnly: false,
+    privateChat: false,
     interactive: true,
     statedInChat: "Austin",
     readPhoneLocation,
@@ -303,7 +308,7 @@ test("location resolution order follows stated -> message -> phone_read (interac
 
   // 1. stated_in_chat wins over everything else
   const s1 = await resolveLocation({
-    ownerOnly: true,
+    privateChat: true,
     interactive: true,
     statedInChat: "Denver Airport",
     messageLocation: { city: "Chicago" },
@@ -317,7 +322,7 @@ test("location resolution order follows stated -> message -> phone_read (interac
 
   // 2. message_location wins when not stated in chat
   const s2 = await resolveLocation({
-    ownerOnly: true,
+    privateChat: true,
     interactive: true,
     messageLocation: { city: "Chicago", region: "IL" },
     readPhoneLocation,
@@ -330,7 +335,7 @@ test("location resolution order follows stated -> message -> phone_read (interac
 
   // 3. phone_read runs on interactive owner turns
   const s3 = await resolveLocation({
-    ownerOnly: true,
+    privateChat: true,
     interactive: true,
     readPhoneLocation,
     lastSeen: { label: "Home", event: "enter", at: 1000 },
@@ -342,7 +347,7 @@ test("location resolution order follows stated -> message -> phone_read (interac
 
   // 3b. Unattended/routine/proactive run NEVER invokes phone_read; falls through to step 4 (last_seen)
   const s4Unattended = await resolveLocation({
-    ownerOnly: true,
+    privateChat: true,
     interactive: false,
     readPhoneLocation,
     lastSeen: { label: "Work", event: "enter", at: 2000 },
@@ -355,7 +360,7 @@ test("location resolution order follows stated -> message -> phone_read (interac
 
   // 4. phone_read failure falls through cleanly to last_seen
   const s4Fallback = await resolveLocation({
-    ownerOnly: true,
+    privateChat: true,
     interactive: true,
     readPhoneLocation: async () => { throw new Error("phone offline"); },
     lastSeen: { label: "Gym", event: "enter", at: 3000 },
@@ -366,7 +371,7 @@ test("location resolution order follows stated -> message -> phone_read (interac
 
   // 5. home_address when earlier sources are absent
   const s5 = await resolveLocation({
-    ownerOnly: true,
+    privateChat: true,
     interactive: false,
     homeAddress: "742 Evergreen Terrace, Springfield",
   });
@@ -375,7 +380,7 @@ test("location resolution order follows stated -> message -> phone_read (interac
   assert.equal(s5.sensitive, true);
 
   // 6. none when nothing is available
-  const s6 = await resolveLocation({ ownerOnly: true, interactive: false });
+  const s6 = await resolveLocation({ privateChat: true, interactive: false });
   assert.equal(s6.found, false);
   assert.equal(s6.source, "none");
 
@@ -636,7 +641,8 @@ test("Round 1 P0-1 & P1-6: phone_location reads the turn person's phone only in 
   assert.notEqual(policyFor(ws, bot, memberChat, liveRun, null, "phone_location"), "denied");
   assert.equal(policyFor(ws, bot, sharedChat, liveRun, null, "phone_location"), "denied");
   assert.equal(policyFor(ws, bot, ownerChat, routineRun, null, "phone_location"), "denied");
-  assert.equal(policyFor(ws, bot, memberChat, liveRun, null, "resolve_location"), "denied");
+  assert.notEqual(policyFor(ws, bot, memberChat, liveRun, null, "resolve_location"), "denied");
+  assert.equal(policyFor(ws, bot, sharedChat, liveRun, null, "resolve_location"), "denied");
 
   // PhoneTools.tools asks the link for the turn person's own phones.
   asked.length = 0;

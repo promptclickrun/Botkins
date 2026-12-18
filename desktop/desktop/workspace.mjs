@@ -325,6 +325,8 @@ import { Upkeep } from "./upkeep.mjs";
 import {
   canReadPersonalContext,
   isOwnerOnlyChat,
+  isPrivateChatOf,
+  turnPerson,
   isPreciseLocationText,
   stripPreciseLocationLines,
 } from "./continuity-guard.mjs";
@@ -2690,12 +2692,13 @@ export class Workspace {
   }
 
   /**
-   * Validates a turn-scoped owner `message.location` payload in an owner-only chat.
-   * Stored strictly in memory (`this.turnLocations`) for step 2 of `resolve_location` and never persisted.
+   * Validates a turn-scoped `message.location` payload from the writer's own device, in a chat only
+   * they are in (the owner's or a member's). Stored strictly in memory (`this.turnLocations`) for
+   * step 2 of `resolve_location` and never persisted.
    */
   ownerMessageLocation(chat, opts = {}) {
-    if (!chat || !isOwnerOnlyChat(this, chat)) return null;
-    if (opts.author?.memberId || opts.from || opts.agentOrigin) return null;
+    if (!chat || !isPrivateChatOf(this, chat, opts.author?.memberId ?? "owner")) return null;
+    if (opts.from || opts.agentOrigin) return null;
     if (opts.scheduleId != null || opts.panelId || opts.taskId || opts.proactive || opts.proactiveCheck || opts.reaction || opts.workflowRunId || opts.helper || opts.internal) {
       return null;
     }
@@ -2735,8 +2738,9 @@ export class Workspace {
   }
 
   /**
-   * Owner-only `resolve_location` tool exposing the exact 5-step Spec resolution order:
-   * stated_in_chat -> message_location -> phone_read (interactive owner turns only) -> last_seen -> home_address.
+   * `resolve_location` for the person whose turn it is, in a chat only they are in, following the 5-step Spec order:
+   * stated_in_chat -> message_location -> phone_read (their own phone, interactive turns only) -> last_seen -> home_address.
+   * Steps 4 and 5 are the owner's (geofences from the owner's phone, USER.md), so a member's turn skips them.
    */
   resolveLocationTool(bot, chat, run, task) {
     return defineTool("resolve_location", {
@@ -2753,9 +2757,11 @@ export class Workspace {
         additionalProperties: false,
       },
       handler: async (args = {}) => {
-        const ownerOnly = isOwnerOnlyChat(this, chat);
+        const person = turnPerson(chat, task);
+        const privateChat = isPrivateChatOf(this, chat, person);
+        const ownerOnly = privateChat && person === "owner";
         const interactive = Boolean(
-          ownerOnly &&
+          privateChat &&
           !chat.helper &&
           !run?.panelId &&
           run?.scheduleId == null &&
@@ -2765,7 +2771,7 @@ export class Workspace {
           !run?.workflowRunId &&
           !isRoutineChat(chat),
         );
-        const latestMsgLoc = ownerOnly
+        const latestMsgLoc = privateChat
           ? (this.turnLocations.get(run?.id) ?? chat.messages.findLast((m) => m.role === "user" && m.location)?.location ?? null)
           : null;
         let homeAddress = null;
@@ -2777,7 +2783,7 @@ export class Workspace {
           }
         }
         const result = await resolveLocation({
-          ownerOnly,
+          privateChat,
           interactive,
           statedInChat: args?.stated_in_chat,
           messageLocation: latestMsgLoc,
@@ -3886,7 +3892,7 @@ export class Workspace {
       HARNESS_NOTICES +
       (chat.helper ? "" : scratchGuidance(this.dir)) +
       (chat.helper ? "" : "\nConfirm an action only after its tool succeeds." + ROUTINE_CONFIRM) +
-      (interactive && ownerOnly ? LOCATION_GUIDANCE : "") +
+      (interactive && !external && isPrivateChatOf(this, chat, chat.createdBy ?? "owner") ? LOCATION_GUIDANCE : "") +
       (interactive
         ? REACTION_GUIDANCE +
           (chat.hostDispatch ? "" : deliveryGuidance(folder, !chat.createdBy || chat.createdBy === "owner")) +
@@ -4768,8 +4774,8 @@ export class Workspace {
           ...(accounts ? this.mac.tools(bot, chat, run, task) : []),
           // Tools the person switched on under Device access on their phone.
           ...this.phone.tools(bot, chat, run, task),
-          // Owner-only location resolution helper following the 5-step Spec order.
-          ...(isOwnerOnlyChat(this, chat) && !chat.helper && !run?.panelId ? [this.resolveLocationTool(bot, chat, run, task)] : []),
+          // Location resolution for the turn's person, in a chat only they are in, following the 5-step Spec order.
+          ...(isPrivateChatOf(this, chat, turnPerson(chat, task)) && !chat.helper && !run?.panelId ? [this.resolveLocationTool(bot, chat, run, task)] : []),
           // Paired Chromium browser extensions (Chrome / Edge), for driving the person's signed-in browser profile.
           ...(access.member ? [] : this.browser.tools(bot, chat, run, task)),
           // Native desktop computer use (bundled MIT cua-driver), only when enabled in Settings and in owner chats.

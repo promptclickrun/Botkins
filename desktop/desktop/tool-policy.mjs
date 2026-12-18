@@ -17,7 +17,7 @@
 
 import { createHash } from "node:crypto";
 import { RESTRICTED_READ_ONLY_TOOLS } from "./channels/security.mjs";
-import { canReadPersonalContext, isOwnerOnlyChat, isPrivateChatOf, turnPerson } from "./continuity-guard.mjs";
+import { canReadPersonalContext, isPrivateChatOf, turnPerson } from "./continuity-guard.mjs";
 import { turnAccess, teamToolAllowed } from "./team-turn.mjs";
 import { agentOriginOf } from "./child-work.mjs";
 import { isRoutineChat } from "./link/routine-chat.mjs";
@@ -532,7 +532,6 @@ const OWNER_ONLY_TOOLS = new Set([
   "node_screen_capture",
   "node_screen_input",
   "node_notify",
-  "resolve_location",
 ]);
 
 // Only named tools may run on another agent's behalf. In particular, board jobs, edits,
@@ -825,7 +824,8 @@ export function isDeniedByTurn(context, bot, chat, run, task, toolName, family =
       (unattended || run?.upkeep || run?.reaction || task?.subagent || isRoutineChat(chat) || !isPrivateChatOf(context, chat, turnPerson(chat, task)))) return true;
 
   // A verified same-owner dispatch may read the destination bot's personal context.
-  if (family === "memory" || family === "profile" || family === "people") {
+  // `resolve_location` sits under Profile for settings, but reads the turn person's own device (checked below).
+  if ((family === "memory" || family === "profile" || family === "people") && toolName !== "resolve_location") {
     if (context?.chatPeople && chat) {
       if (!canReadPersonalContext(context, chat, task)) return true;
       if (chat.hostDispatch && !DISPATCH_CONTEXT_READS.has(toolName)) return true;
@@ -845,7 +845,7 @@ export function isDeniedByTurn(context, bot, chat, run, task, toolName, family =
   const isMcpFamily = family === "composio" || family === "mcp" || isMcpServerFamily(family);
   if (access?.member) {
     if (!teamToolAllowed(context, chat, task, toolName, family)) return true;
-    if (OWNER_ONLY_FAMILIES.has(family) || OWNER_ONLY_TOOLS.has(toolName)) return true;
+    if ((OWNER_ONLY_FAMILIES.has(family) && toolName !== "resolve_location") || OWNER_ONLY_TOOLS.has(toolName)) return true;
     if (family === "plugins" && !access.plugins) return true;
     if (isMcpFamily && !access.mcp) return true;
   } else {
@@ -909,9 +909,8 @@ export function isDeniedByTurn(context, bot, chat, run, task, toolName, family =
   // A reaction is not a request to run a script.
   if (run?.reaction && family === "scriptCommands") return true;
 
-  // Owner location resolution is owner-only. A phone location read reads the turn person's own phone, only in a chat they alone are in.
-  if (toolName === "resolve_location" && !isOwnerOnlyChat(context, chat)) return true;
-  if (toolName === "phone_location" && !isPrivateChatOf(context, chat, turnPerson(chat, task))) return true;
+  // Location resolves for the turn's person from their own device, only in a chat they alone are in.
+  if ((toolName === "resolve_location" || toolName === "phone_location") && !isPrivateChatOf(context, chat, turnPerson(chat, task))) return true;
   // Fresh phone location reads never run in unattended, routine, proactive, task, panel, helper, or workflow turns.
   if (
     toolName === "phone_location" &&
