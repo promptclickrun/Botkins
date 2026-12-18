@@ -132,7 +132,8 @@ enum HomeCatalog {
   enum Reading { case value(Any), error(String) }
 
   /// Reads every characteristic at once and answers once with what arrived, at most `readSeconds` later.
-  private final class Batch {
+  /// Touched only on the main queue.
+  private final class Batch: @unchecked Sendable {
     var readings: [UUID: Reading] = [:]
     var left: Int
     var done: ((([UUID: Reading]) -> Void))?

@@ -163,8 +163,8 @@ public final class BotkinsHomeModule: Module {
     begin(input.id, foregroundOnly: true, answer: answer) { controller, ticket in
       guard let write = HomeCatalog.target(controller.inventory.homes, input), write.accessory.isReachable else { return controller.finish(ticket, false) }
       controller.submit(ticket) {
-        write.characteristic.writeValue(write.value) { error in
-          DispatchQueue.main.async { [weak controller] in
+        write.characteristic.writeValue(write.value) { [weak controller] error in
+          DispatchQueue.main.async {
             guard let controller, controller.command?.ticket == ticket else { return }
             guard error == nil, controller.usable, controller.inventory.ready else { return controller.finish(ticket, false) }
             HomeCatalog.verify([write]) { [weak controller] ok in controller?.finish(ticket, ok) }
@@ -179,8 +179,8 @@ public final class BotkinsHomeModule: Module {
     begin(input.id, foregroundOnly: true, answer: answer) { controller, ticket in
       guard let scene = HomeCatalog.scene(controller.inventory.homes, input) else { return controller.finish(ticket, false) }
       controller.submit(ticket) {
-        scene.home.executeActionSet(scene.set) { error in
-          DispatchQueue.main.async { [weak controller] in
+        scene.home.executeActionSet(scene.set) { [weak controller] error in
+          DispatchQueue.main.async {
             guard let controller, controller.command?.ticket == ticket else { return }
             guard error == nil, controller.usable, controller.inventory.ready else { return controller.finish(ticket, false) }
             HomeCatalog.verify(scene.checks) { [weak controller] ok in controller?.finish(ticket, ok) }
