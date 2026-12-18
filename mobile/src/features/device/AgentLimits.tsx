@@ -1,4 +1,4 @@
-import {useState} from 'react';
+import {useEffect,useState} from 'react';
 import {Alert,Platform} from 'react-native';
 import {Group,Row,Label,Segmented} from '@/ui';
 import {usePart,useHostCapability} from '@/state/hooks';
@@ -6,7 +6,19 @@ import {useApp} from '@/state/store';
 import {parseScopedId,unscopeId} from '@/state/unified';
 import {type Limit,setAgentLimit,useDevicePrefs} from '@/state/devicePrefs';
 import {SOURCE_NAMES,SOURCES,levelsOf} from '@/device/tools';
-import {withdrawAI} from '@/state/aiChoice';
+import {appChoice,enableAI,withdrawAI} from '@/state/aiChoice';
+
+function SharingChoice(){
+  const [off,setOff]=useState(false);
+  useEffect(()=>{void appChoice().then(value=>setOff(value==='deny')).catch(()=>{});},[]);
+  async function change(){
+    try {
+      if(off) setOff(!await enableAI());
+      else {await withdrawAI();setOff(true);}
+    } catch { Alert.alert('Unable to save this change.'); }
+  }
+  return <Row title={off?'Allow AI sharing':'Withdraw AI sharing permission'} subtitle={off?'Off for all models on this iPhone':'End live access and turn off AI sharing on this iPhone'} onPress={()=>void change()}/>;
+}
 
 export function AgentLimits(){
   const bots=usePart('bots')??[];
@@ -34,6 +46,6 @@ export function AgentLimits(){
           <Segmented options={options} value={current??'inherit'} onChange={v=>void setAgentLimit(host,agent,source,v==='inherit'?undefined:v as Limit['choice']).catch(()=>Alert.alert('Could not save that rule.'))}/></Group>;
       })}
     </>}
-    {Platform.OS==='ios' && <Row title="Withdraw AI sharing permission" subtitle="End live access and ask again next time" onPress={()=>void withdrawAI().then(()=>Alert.alert('Permission withdrawn'),()=>Alert.alert('Unable to save this change.'))}/>}
+    {Platform.OS==='ios' && <SharingChoice />}
   </Group></>;
 }
