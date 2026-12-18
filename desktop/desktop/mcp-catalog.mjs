@@ -34,6 +34,8 @@ import { installBots } from "./link/install-bots.mjs";
 import { accountToml, allowsOf, configPath, HIMALAYA_APP, installHimalaya, MAIL_PROVIDERS, mailSettings, PASSWORD_ENV, passwordCommand, readAccount, serverArgs, writeAccount } from "./himalaya.mjs";
 
 export const MCP_CATALOG_CAPABILITY = "mcp-catalog-v1";
+/** Accounts per person on each app, and Himalaya Mail (mcpCatalog.addMail, mcpCatalog.removeAccount). */
+export const APP_ACCOUNTS_CAPABILITY = "app-accounts-v1";
 export { MCP_CATALOG_METHODS };
 
 /** The categories, in the order a client shows them. */
@@ -367,19 +369,26 @@ export function mcpCatalog(getIntegrations, { install = installHimalaya } = {}) 
       writeAccount(path, accountToml(settings, passwordCommand()));
       const label = typeof mail.label === "string" && mail.label.trim() ? mail.label.trim() : settings.email;
       const name = existing?.name ?? freeName(entry, integrations.servers, own ? person : null);
+      const args = serverArgs(path, { organize: mail.organize === true, send: mail.send === true });
+      // Organize and Send change only Himalaya's own flags, never where the password goes: the kept
+      // password stays when they change. A new program or config path still needs it typed again.
+      const kept = existing && password == null && existing.command === program && existing.args?.[1] === path ? existing.env?.[PASSWORD_ENV] : undefined;
+      if (existing && password == null && !kept) throw new Error("Enter the password for " + settings.email + " again.");
       const data = {
+        ...(existing && { id: existing.id }),
         name,
         type: "stdio",
         enabled: true,
         command: program,
-        args: serverArgs(path, { organize: mail.organize === true, send: mail.send === true }),
-        // A kept password is refused by the vault once the command changes, so an edit that moves the program asks again.
+        args: existing && kept ? existing.args : args,
         env: { [PASSWORD_ENV]: password ?? null },
         app: HIMALAYA_APP,
         label,
         ...(own && { person }),
       };
-      const serverId = integrations.saveServer(existing ? data : { ...data, bots: installBots(integrations.ws.state, mail.bots) }, { by: person, id });
+      let serverId = integrations.saveServer(existing ? data : { ...data, bots: installBots(integrations.ws.state, mail.bots) }, { by: person, id });
+      // Then the flags, which the stored password doesn't depend on (Integrations.setServerArgs keeps it).
+      if (existing && kept) integrations.setServerArgs(serverId, args);
       return { serverId, next: "done" };
     },
     /** Removes one account the caller may remove: their own, or (owner) any. */

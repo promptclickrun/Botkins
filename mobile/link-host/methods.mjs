@@ -49,6 +49,8 @@ export const PI_PACKAGE_METHODS = ["piPackages.browse", "piPackages.preview", "p
  * adding an entry as a tool server with its keys. A stdio entry needs `confirm`, its exact command line.
  */
 export const MCP_CATALOG_METHODS = ["mcpCatalog.list", "mcpCatalog.add"];
+/** App accounts ("app-accounts-v1"): a person's own account of a catalog app, and Himalaya Mail (desktop/mcp-catalog.mjs). */
+export const APP_ACCOUNT_METHODS = ["mcpCatalog.addMail", "mcpCatalog.removeAccount"];
 /**
  * Marketplace format version 2 ("marketplace-v2-v1", desktop/catalog-v2.mjs): the catalog's skills,
  * packs and version 3 templates, each review, and its install. Installs are the owner's (team.mjs).
@@ -341,6 +343,7 @@ export const REMOTE_METHODS = new Set([
   "chat.confirmRecipeWorkflow",
   "chat.saveWidget",
   ...MCP_CATALOG_METHODS,
+  ...APP_ACCOUNT_METHODS,
   ...PI_PACKAGE_METHODS,
   ...COMPOSIO_METHODS,
   // The views of MCP Apps in chats ("mcp-apps-v1")
@@ -915,6 +918,24 @@ function pluginArgs(method, args) {
  */
 function catalogArgs(method, args) {
   if (method === "skillsCatalog.featured" || method === "mcpCatalog.list") return [];
+  if (method === "mcpCatalog.removeAccount") {
+    if (typeof args[0] !== "string" || !/^[0-9a-f-]{36}$/.test(args[0])) refuse("Choose an account.");
+    return [args[0]];
+  }
+  if (method === "mcpCatalog.addMail") {
+    const [mail, password, options] = args;
+    if (!plain(mail)) refuse("Enter the mail account's settings.");
+    const out = {};
+    for (const key of ["provider", "email", "username", "imap", "smtp", "label", "serverId"]) {
+      if (mail[key] === undefined || mail[key] === null) continue;
+      if (typeof mail[key] !== "string" || mail[key].length > 300) refuse("Check the mail account's settings.");
+      out[key] = mail[key];
+    }
+    for (const key of ["starttls", "organize", "send"]) if (mail[key] !== undefined) out[key] = mail[key] === true;
+    if (mail.bots !== undefined) out.bots = pluginBots(mail.bots);
+    if (password != null && (typeof password !== "string" || password.length > 4000)) refuse("Type the password itself: a saved credential can't be used there.");
+    return [out, password ?? null, { shared: plain(options) && options.shared === true }];
+  }
   if (method !== "mcpCatalog.add") return null;
   const [id, options] = args;
   if (typeof id !== "string" || !/^[a-z0-9][a-z0-9-]{0,47}$/.test(id)) refuse("Choose an app from the catalog.");
@@ -932,6 +953,11 @@ function catalogArgs(method, args) {
   if (given.confirm !== undefined) {
     if (typeof given.confirm !== "string" || given.confirm.length > 400) refuse("Confirm the command again.");
     out.confirm = given.confirm;
+  }
+  if (given.shared !== undefined) out.shared = given.shared === true;
+  if (given.label !== undefined) {
+    if (typeof given.label !== "string" || given.label.length > 60) refuse("Name the account in up to 60 characters.");
+    out.label = given.label;
   }
   return [id, out];
 }

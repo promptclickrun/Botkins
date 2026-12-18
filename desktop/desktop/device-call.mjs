@@ -45,7 +45,16 @@ const FOR_A_PERSON = {
   // MCP App card callbacks carry the authenticated calling person ("owner" or member id) for private-owner checks.
   "mcpApps.callTool": 5,
   "mcpApps.readResource": 3,
+  // App accounts ("app-accounts-v1"): a member's list shows only their accounts, and what they add is theirs.
+  "mcpCatalog.list": 0,
+  "mcpCatalog.add": 2,
+  "mcpCatalog.addMail": 3,
+  "mcpCatalog.removeAccount": 1,
+  saveMcpServer: 1,
 };
+
+/** The generic MCP server calls that name one server: a member may make them only on an account of their own. */
+const SERVER_CALLS = new Set(["setMcpServerEnabled", "removeMcpServer", "testMcpServer", "signInMcpServer", "cancelMcpSignIn", "signOutMcpServer"]);
 
 /**
  * The arguments of a call as a person's: a message the person sends, or a turn they send again, may be a script command
@@ -169,6 +178,11 @@ export function deviceCall({ workspace, handlers, folders }) {
         if (wfNodesHaveCreds(savedWf?.nodes)) {
           throw new Error("Only the owner can run a workflow with attached credentials.");
         }
+      }
+      // A member reaches only the servers that are theirs (Integrations.saveServer checks the same on an edit).
+      if (SERVER_CALLS.has(name)) {
+        const server = workspace.integrations.servers.find((item) => item.id === checked[0]);
+        if (!server || server.person !== member.memberId) throw new Error("Only its owner can change that tool.");
       }
       const names = name === "removeSkill" || name === "setSkillEnabled" ? [checked[0]] : name === "skills.upload" ? checked[0]?.replace : name === "skillsCatalog.install" ? checked[1] : [];
       const scripts = workspace.state.skills?.scripts ?? {};
