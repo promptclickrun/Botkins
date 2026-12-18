@@ -16,17 +16,20 @@ try {
   const status = await updates.checkOne(provider.id, { force: true });
   assert.ok(status.canUpdate && status.latestVersion);
   if (!status.updateAvailable) {
-    console.log("No newer compatible SDK published; skipped install.");
+    console.log("No newer compatible SDK or CLI published; skipped install.");
   } else {
     await provider.client();
     const result = await updates.update(provider.id, { wait: true });
     assert.equal(result.version, status.latestVersion);
+    if (status.runtime.updateAvailable) assert.equal(result.runtime.installedVersion, status.runtime.latestVersion);
     assert.equal((await (await provider.client()).ping("updated")).message, "pong: updated");
     await provider.stop();
     provider = make();
     assert.equal((await (await provider.client()).ping("restart")).message, "pong: restart");
     assert.equal(await provider.cliInfo().version(), result.version);
-    console.log(`Updated ${result.previousVersion} -> ${result.version} and verified restart.`);
+    assert.equal((await provider.status()).version, result.runtime.installedVersion);
+    assert.equal((await (await provider.relay().runtime()).getStatus()).version, result.runtime.installedVersion);
+    console.log(`Verified SDK ${result.version} and CLI ${result.runtime.installedVersion} on restart and through the relay.`);
   }
 } finally {
   await provider.stop();

@@ -1803,7 +1803,7 @@ export async function createRuntime({ host, dataDir, trial = false, stallStacks,
     providerSignInCancel: (session) => signIns.cancel(String(session)),
     providerUseToken: (id, token, options) => signIns.useToken(String(id), token, { service: typeof options?.service === "string" ? options.service : undefined }),
     installProvider: (id) => signIns.install(String(id), { abandonedMs: PHONE_PATIENCE_MS }),
-    updateProviderCli: (id) => workspace.updateProviderCli(String(id), { wait: false }),
+    updateProviderCli: (id, options) => workspace.updateProviderCli(String(id), { wait: false, channel: options?.channel }),
     setProviderEnabled: (id, enabled) => workspace.setProviderEnabled(id, enabled),
     // The settings of OpenRouter, Azure Foundry or an OpenAI endpoint (their whole settings are replaced), answered with the provider's new status.
     // The key itself goes through providerUseToken. A provider whose settings and key are complete is switched on.
