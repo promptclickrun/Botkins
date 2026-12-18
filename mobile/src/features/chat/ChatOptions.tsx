@@ -12,10 +12,11 @@ type Props = {
   started: boolean;
   actions: MenuAction[];
   onClose: () => void;
+  onViews?: () => void;
   onPick: (id: string) => void;
 };
 
-export function ChatOptions({ main, started, contextSummary, actions, onClose, onPick }: Props) {
+export function ChatOptions({ main, started, contextSummary, actions, onClose, onPick, onViews }: Props) {
   const { colors, dark } = useTheme();
   const insets = useSafeAreaInsets();
   const [pending, setPending] = useState<"clearCanvas" | "archive" | "reset" | "more">();
@@ -74,6 +75,7 @@ export function ChatOptions({ main, started, contextSummary, actions, onClose, o
                 <T variant="footnote" weight="600" color="muted" accessibilityRole="header" style={heading}>Chat</T>
                 {started && <Row title="Find in chat" leading={<Search {...icon} />} onPress={() => onPick("find")} />}
                 <Row title="Threads" leading={<MessagesSquare {...icon} />} onPress={() => onPick("threads")} />
+                {onViews && <Row title="Chat views" onPress={onViews} />}
                 {goal && <Row title={goal.title} leading={<Target {...icon} />} onPress={() => onPick("goal")} />}
                 {clear && <Row title={clear.title} subtitle="Hide messages. Keep context." subtitleLines={0} leading={<Eraser {...icon} />} onPress={() => setPending("clearCanvas")} />}
                 {archive && <Row title={archive.title} subtitle="Move this chat out of your list." subtitleLines={0} leading={<Archive {...icon} />} onPress={() => setPending("archive")} />}

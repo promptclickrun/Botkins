@@ -2,32 +2,39 @@
 // scrolls sideways and snaps slot by slot, and the bot whose slot is in the middle is the one on
 // show, drawn large. The small faces stand close together; the ones beside the large face are
 // pushed out of its way, so the row shows as many bots as it can. The functions are worklets:
-// BotHome.tsx runs them on the UI thread as the row scrolls. No React Native imports, so
+// BotRail.tsx runs them on the UI thread as the row scrolls. No React Native imports, so
 // tests/home-bot.test.ts runs them too.
 
 export const STRIP = {
   /** One bot's slot: a small face and the space to the next. The row snaps by this much. */
-  slot: 48,
+  slot: 46,
   /** How far the bots on either side of the large face stand aside for it. */
-  push: 25,
-  /** The bot on show, and the others beside it: well over twice the size, so there is no doubt which bot the chat is with. */
-  face: 88,
-  small: 34,
-  /** How far the name's pill sits up over the foot of the large face. */
-  tuck: 12,
+  push: 12,
+  face: 64,
+  small: 32,
   /** Faces this many slots from the middle, or nearer, show whole; a face further off is on its way out of the row. */
-  whole: 2,
-  /** The round buttons at the row's ends: All bots at the start, the chat's menu at the end, with the chat's context ring as its edge. */
-  button: 48,
-  /** With the name tag off (Settings › Appearance): how long it stays once a bot is on show, and how long it takes to go. */
-  tagStaysMs: 2500,
-  tagFadeMs: 350,
-  /** The room each end of the row keeps for its button. */
-  side: 56,
+  whole: 3,
+  idleMs: 5000,
+  travelMs: 320,
+  slop: 8,
+  pull: 24,
 } as const;
 
-/** Keep landscape chat tall enough to read while leaving room for a finger on each bot. */
-export const rowFaceSize = (width: number, height: number) => width > height ? 56 : STRIP.face;
+/** Reserve independent hit targets before fitting optional controls into the measured pane. */
+export function headerSlots(width: number, leading: boolean, expand: boolean, switcher: boolean, goal: boolean, context: boolean) {
+  // Two 4 pt insets and the glass border. Always keep the menu and a usable profile target.
+  const fixed = 1 + Number(leading) + Number(expand) + Number(switcher);
+  const room = Math.floor((width - 10 - 108) / 44) - fixed;
+  const meter = context && room > 0;
+  const target = goal && room > Number(meter);
+  const views = room > Number(meter) + Number(target);
+  return { meter, target, views };
+}
+
+export function finishPull(open: boolean, dy: number, canceled: boolean) {
+  "worklet";
+  return canceled ? open : open ? dy > -STRIP.pull : dy >= STRIP.pull;
+}
 
 /** The scroll offset that puts the bot at `index` in the middle of the row. */
 export const offsetOf = (index: number) => {
@@ -87,28 +94,6 @@ export const faceShown = (away: number) => {
   return Math.max(0, 1 - (off - STRIP.whole));
 };
 
-/** The words of the pill under the bot on show: its name, and what it is for when the computer says. */
-export function pillWords(bot: { name: string; role?: string }): { name: string; role: string } {
-  return { name: bot.name.trim() || "Your bot", role: (bot.role ?? "").trim() };
-}
-
-/**
- * The top of the bot chat while the person reads back. Scrolled up, the row of bots and its two
- * buttons tuck away and the chat has the whole top of the screen; at the latest message they come
- * back. One small pill stays to bring them back while scrolled. Tune these first if the motion
- * feels wrong on a phone.
- */
-export const TUCK = {
-  /** How long the row takes to tuck away or return (ms), and how far it lifts as it goes. */
-  ms: 260,
-  lift: 22,
-  /** The small pill's height. */
-  pill: 34,
-} as const;
-
-/** Lift the expanded faces and buttons into the space above the row, up to the screen edge. */
-export const rowLift = (top: number) => Math.min(12, top);
-
 /**
  * The gap between the safe area's top and the row, kept as small as is safe (Guardrail 3, more chat
  * on screen). The safe area already clears the Dynamic Island (59 pt) and the notch (47 to 50 pt);
@@ -129,25 +114,6 @@ export type FrostSpan = {
   /** Progressive blur fades out completely by this many points in from the screen's edge. */
   end: number;
 };
-
-/**
- * The frost behind the top of the row: when expanded, the chat blurs under the clock and buttons
- * and clears right where the name tag begins (`STRIP.tuck` up from the foot of the face); when
- * tucked to the small centered Glass pill, it retracts to a compact edge frost behind the status
- * bar and upper edge of the pill so scrolled chat text stays crisp across the screen.
- */
-export function frostOf(top: number, size: number = STRIP.face): { expanded: FrostSpan; tucked: FrostSpan } {
-  const lift = rowLift(top);
-  const rowTop = top - lift;
-  const expandedEnd = Math.max(rowTop + size - STRIP.tuck, rowTop + (size + STRIP.button) / 2);
-  const expandedWhole = Math.min(expandedEnd, rowTop + size / 2);
-  const tuckedEnd = Math.max(0, top + Math.round(TUCK.pill * 0.45));
-  const tuckedWhole = Math.max(0, Math.min(tuckedEnd, top - 10));
-  return {
-    expanded: { whole: expandedWhole, end: expandedEnd },
-    tucked: { whole: tuckedWhole, end: tuckedEnd },
-  };
-}
 
 /**
  * The frost under the floating bottom chrome (composer + optional quiet status line), `chrome`

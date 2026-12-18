@@ -27,6 +27,7 @@ export function ContextMeter({ chatId, context, compact }: { chatId: string; con
       feel="select"
       sink={0.9}
       testID="chat-context"
+      hitSlop={0}
       accessibilityRole="button"
       accessibilityLabel={"Context " + percent + "% used" + (cacheLabel ? ", " + cacheLabel : "")}
       accessibilityHint="Shows what fills the context window"

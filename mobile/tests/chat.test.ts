@@ -234,52 +234,51 @@ test("a Today card sent with a message is read back out of it, and other message
   for (const text of ["> just a quote\n\nhello", "hello", "", "> Idea · not bold"]) assert.deepEqual(splitBoardQuote(text), { card: null, rest: text });
 });
 
-test("switching agents and settling long chats never hides the carousel or shows the arrow", () => {
+test("switching agents and settling long chats never shows the arrow", () => {
   const first = createChatViewport().latest;
   first.track(["reply"], 28);
   first.measure("reply", 80);
   first.beginDrag(0);
   first.scrolled(200);
-  assert.deepEqual(first.controls.getState(), { away: true, tucked: true });
+  assert.deepEqual(first.controls.getState(), { away: true, showLatest: true });
 
   const next = createChatViewport().latest;
   next.track(["reply"], 28);
   for (const y of [1800, 1300, 860, 320, 0]) {
     next.scrolled(y);
     next.measure("reply", 70);
-    assert.deepEqual(next.controls.getState(), { away: false, tucked: false });
+    assert.deepEqual(next.controls.getState(), { away: false, showLatest: false });
   }
 });
 
-test("both controls wait for the last pixel of a tall reply to pass the composer", () => {
+test("the arrow waits for the last pixel of a tall reply to pass the composer", () => {
   const latest = createChatViewport().latest;
   latest.track(["status", "reply"], 28 + 24); // dock clearance and one row separator
   latest.measure("status", 50);
   latest.measure("reply", 1400);
   latest.beginDrag(0);
   latest.scrolled(1501);
-  assert.deepEqual(latest.controls.getState(), { away: false, tucked: false });
+  assert.deepEqual(latest.controls.getState(), { away: false, showLatest: false });
   latest.endDrag(1501, true);
   latest.scrolled(1502); // the same swipe is coasting
   latest.endMomentum();
-  assert.deepEqual(latest.controls.getState(), { away: true, tucked: true });
-  latest.openCarousel();
+  assert.deepEqual(latest.controls.getState(), { away: true, showLatest: true });
   latest.beginDrag(1502);
   latest.scrolled(1502);
-  assert.deepEqual(latest.controls.getState(), { away: true, tucked: false });
+  assert.deepEqual(latest.controls.getState(), { away: true, showLatest: true });
   latest.scrolled(1550);
-  assert.equal(latest.controls.getState().tucked, true);
+  assert.equal(latest.controls.getState().showLatest, true);
   latest.scrolled(1501);
-  assert.deepEqual(latest.controls.getState(), { away: false, tucked: false });
+  assert.deepEqual(latest.controls.getState(), { away: false, showLatest: false });
   latest.endDrag(1501, false);
-  latest.measure("reply", 900); // a layout change without scrolling back cannot tuck the carousel or pop the arrow
-  assert.deepEqual(latest.controls.getState(), { away: true, tucked: false });
-  latest.jumpToMessage(); // programmatic jumps into history tuck and show the arrow once scrolled past the latest message
+  latest.measure("reply", 900); // a layout change without scrolling back cannot pop the arrow
+  assert.deepEqual(latest.controls.getState(), { away: true, showLatest: false });
+  latest.jumpToMessage(); // programmatic jumps into history show the arrow once scrolled past the latest message
   latest.scrolled(1200);
-  assert.deepEqual(latest.controls.getState(), { away: true, tucked: true });
+  assert.deepEqual(latest.controls.getState(), { away: true, showLatest: true });
   latest.followLatest();
   latest.scrolled(1400);
-  assert.deepEqual(latest.controls.getState(), { away: false, tucked: false });
+  assert.deepEqual(latest.controls.getState(), { away: false, showLatest: false });
 });
 
 test("an optimistic send or streaming reply takes precedence over the last saved message", () => {

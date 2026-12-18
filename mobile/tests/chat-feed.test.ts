@@ -288,7 +288,7 @@ test("following, holding, going back to the latest, jumping and paging ask the l
   await act(async () => props().onScrollBeginDrag({ nativeEvent: { contentOffset: { y: 19_300 }, contentSize: { height: 20_000 }, layoutMeasurement: { height: 700 } } }));
   assert.deepEqual(positions, ["history"]);
   await act(async () => list.scrollTo(18_000));
-  assert.deepEqual(viewport.latest.controls.getState(), { away: true, tucked: true }, "the newest message is behind the message box: the button shows and the carousel tucks");
+  assert.deepEqual(viewport.latest.controls.getState(), { away: true, showLatest: true }, "the newest message is behind the message box: the button shows");
   await act(async () => screen.root.update(el(Screen, { position: "history" })));
   assert.deepEqual(props().maintainScrollAtEnd, feedModel.FEED_FOLLOW, "the list keeps its own hold: it follows only from its end");
 
