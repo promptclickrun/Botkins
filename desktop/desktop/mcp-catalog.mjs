@@ -234,6 +234,8 @@ function freeName(entry, servers, person = null) {
 /** One account of an app as a client sees it: whose it is, and its state. Never a secret. */
 function accountOf(entry, server, viewer, dataDir) {
   const mine = server.person ? server.person === viewer : viewer === "owner";
+  // Mail settings: the address for the owner or the account's own person; the rest only to whoever may edit it (`mine`).
+  const mail = entry.id === HIMALAYA_APP && (mine || viewer === "owner") ? readAccount(configPath(dataDir, server.person ?? "shared", server.id)) : null;
   return {
     serverId: server.id,
     serverName: server.name,
@@ -245,7 +247,9 @@ function accountOf(entry, server, viewer, dataDir) {
     ...stateOf(entry, server),
     ...(entry.id === HIMALAYA_APP && {
       allows: allowsOf(server.args),
-      ...((mine || viewer === "owner") && { email: readAccount(configPath(dataDir, server.person ?? "shared", server.id))?.email ?? null }),
+      ...((mine || viewer === "owner") && { email: mail?.email ?? null }),
+      // { provider, email, username, imap, smtp, starttls } for the edit form, or null when its config is gone.
+      ...(mine && { mail }),
     }),
   };
 }
@@ -265,8 +269,7 @@ const isAccountOf = (entry, server) => server.app === entry.id || (!server.app &
  */
 export function mcpCatalog(getIntegrations, { install = installHimalaya } = {}) {
   /** The shared account of an entry, or the caller's own (the one `add` configures again). */
-  const target = (entry, servers, person, shared) =>
-    servers.find((server) => isAccountOf(entry, server) && (shared || person === "owner" ? !server.person : server.person === person));
+  const target = (entry, servers, person, shared) => servers.find((server) => isAccountOf(entry, server) && (shared ? !server.person : server.person === person));
   return {
     /** Every entry with its accounts that the caller may see, and the categories in order. */
     list(person = "owner") {
@@ -357,23 +360,30 @@ export function mcpCatalog(getIntegrations, { install = installHimalaya } = {}) 
       const entry = byId.get(HIMALAYA_APP);
       if (!mail || typeof mail !== "object") throw new Error("Enter the mail account's settings.");
       const settings = mailSettings(mail);
-      const own = person !== "owner" || !shared;
       const existing = mail.serverId ? integrations.server(mail.serverId) : null;
-      if (existing && (existing.app !== HIMALAYA_APP || (existing.person ?? null) !== (own ? person : null)))
+      // An edit keeps the account's owner: the owner may change the shared one or their own, a member only theirs.
+      if (existing && (existing.app !== HIMALAYA_APP || (person === "owner" ? existing.person && existing.person !== "owner" : existing.person !== person)))
         throw new Error("That isn't your " + entry.name + " account.");
+      const own = existing ? !!existing.person : person !== "owner" || !shared;
       if (password != null && (typeof password !== "string" || !password || password.length > 4000 || /[\0\r\n]/.test(password))) throw new Error("That password can't be used. Paste it again.");
       if (!existing && !password) throw new Error("Enter the password for " + settings.email + ".");
       const program = await install(integrations.ws.dir);
       const id = existing?.id ?? randomUUID();
       const path = configPath(integrations.ws.dir, own ? person : "shared", id);
+      // A kept password goes only where it was typed for: the same program, config, servers and username.
+      // Organize and Send change only Himalaya's own flags, so they keep it. Anything else asks for it again.
+      if (existing && password == null) {
+        const before = readAccount(path);
+        const where = (s) => [s.username, s.imap, s.smtp, s.starttls].join(" ");
+        const now = { username: settings.username, imap: settings.imap.host + ":" + settings.imap.port, smtp: settings.smtp.host + ":" + settings.smtp.port, starttls: settings.starttls && !settings.plain };
+        if (!before || where(before) !== where(now) || existing.command !== program || existing.args?.[1] !== path || !existing.env?.[PASSWORD_ENV])
+          throw new Error("Enter the password for " + settings.email + " again. A saved password only goes to the server it was saved for.");
+      }
       writeAccount(path, accountToml(settings, passwordCommand()));
       const label = typeof mail.label === "string" && mail.label.trim() ? mail.label.trim() : settings.email;
       const name = existing?.name ?? freeName(entry, integrations.servers, own ? person : null);
       const args = serverArgs(path, { organize: mail.organize === true, send: mail.send === true });
-      // Organize and Send change only Himalaya's own flags, never where the password goes: the kept
-      // password stays when they change. A new program or config path still needs it typed again.
-      const kept = existing && password == null && existing.command === program && existing.args?.[1] === path ? existing.env?.[PASSWORD_ENV] : undefined;
-      if (existing && password == null && !kept) throw new Error("Enter the password for " + settings.email + " again.");
+      const kept = existing && password == null;
       const data = {
         ...(existing && { id: existing.id }),
         name,

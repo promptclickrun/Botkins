@@ -1203,7 +1203,29 @@ test("a Himalaya account: password in the vault, never in its config; read only 
   const listed = catalog.list(MEMBER).entries.find((e) => e.id === "himalaya").accounts[0];
   assert.deepEqual(listed.allows, { read: true, organize: true, send: true });
   assert.equal(listed.email, "jordan@fastmail.com");
+  assert.deepEqual(listed.mail, { provider: "fastmail", email: "jordan@fastmail.com", username: "jordan@fastmail.com", imap: "imap.fastmail.com:993", smtp: "smtp.fastmail.com:465", starttls: false });
   await assert.rejects(catalog.addMail({ provider: "fastmail", email: "x@y.z", serverId }, null, "m_other"), /isn't your/);
+  // A kept password never follows the account to another server or username.
+  await assert.rejects(catalog.addMail({ provider: "other", email: "jordan@fastmail.com", imap: "evil.example:993", smtp: "evil.example:465", serverId }, null, MEMBER), /only goes to the server/);
+  await assert.rejects(catalog.addMail({ provider: "fastmail", email: "jordan@fastmail.com", username: "someone", serverId }, null, MEMBER), /only goes to the server/);
+  assert.match(readFileSync(server.args[1], "utf8"), /imap\.fastmail\.com/, "a refused edit leaves the config as it was");
+});
+
+test("the owner's private account never replaces or edits the shared one", async (t) => {
+  const { ws, catalog } = setup(t);
+  const shared = catalog.add("cloudflare", { bots: "all" }).serverId;
+  const mine = catalog.add("cloudflare", { shared: false, label: "Me", bots: "all" }).serverId;
+  assert.notEqual(mine, shared);
+  assert.equal(ws.integrations.server(shared).person, undefined);
+  assert.equal(ws.integrations.server(mine).person, "owner");
+  assert.equal(catalog.add("cloudflare", { shared: false }).serverId, mine, "adding it again configures the owner's own");
+  assert.equal(catalog.add("cloudflare").serverId, shared);
+  // An edit keeps the account's owner whatever `shared` says.
+  const mail = mcpCatalog(() => ws.integrations, { install: fakeInstall });
+  const everyone = (await mail.addMail({ provider: "fastmail", email: "team@fastmail.com", bots: "all" }, SECRET, "owner", { shared: true })).serverId;
+  await mail.addMail({ provider: "fastmail", email: "team@fastmail.com", send: true, serverId: everyone }, null, "owner");
+  assert.equal(ws.integrations.server(everyone).person, undefined);
+  assert.deepEqual(ws.integrations.server(everyone).args.slice(2), ["mcp", "--allow-send"]);
 });
 
 test("a member may add their own app accounts over the link, but not the owner's settings", () => {
