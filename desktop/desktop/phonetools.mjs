@@ -152,7 +152,7 @@ export class PhoneTools {
           parameters: tool.parameters,
           // Home has a device grant and optional per-agent Ask each time. It is still a write:
           // explicit tool denials, chat permissions and the live phone policy apply at dispatch.
-          skipPermission: tool.readOnly === true || (sourceName === "homekit" && tool.name === "phone_home_control"),
+          skipPermission: tool.readOnly === true || (sourceName === "homekit" && ["phone_home_control", "phone_home_set", "phone_home_run_scene"].includes(tool.name)),
           handler: async (args) => {
             if (tool.name === "phone_location") {
               if (!canUsePhoneLocation(this.ws, chat, run, task)) {

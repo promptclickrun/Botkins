@@ -450,7 +450,6 @@ const UNATTENDED_DENIED_TOOLS = new Set([
   "mail_send",
   "mail_mark_read",
   // phone interact tools
-  "phone_home_control",
   "phone_reminder_create",
   "phone_reminder_update",
   "phone_reminder_delete",
@@ -819,6 +818,10 @@ export function isDeniedByTurn(context, bot, chat, run, task, toolName, family =
   // Apply this at the shared policy boundary so deferred calls see the same tools.
   if (chat?.hostDispatch && (family === "sidepane" || toolName === "show_app" || toolName === "render_ui" || toolName === "render_card")) return true;
   const unattended = isHelper || isPanelRefresh || isRoutine || isTask || isWorkflow || !!run?.inbox?.unattended;
+
+  // This includes discovery. A read-only classification never authorizes a background Home request.
+  if (PHONE_SOURCE_BY_TOOL.get(toolName) === "homekit" && (unattended || isSubagent || task?.subagent || run?.upkeep || run?.reaction ||
+      run?.routineId || run?.workflowId || isRoutineChat(chat) || !isPrivateChatOf(context, chat, turnPerson(chat, task)))) return true;
 
   if (PHONE_SOURCE_BY_TOOL.get(toolName) === "alarms" &&
       (unattended || run?.upkeep || run?.reaction || task?.subagent || isRoutineChat(chat) || !isPrivateChatOf(context, chat, turnPerson(chat, task)))) return true;

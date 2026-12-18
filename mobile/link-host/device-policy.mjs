@@ -32,7 +32,7 @@ export const SOURCE_RULES = Object.freeze({
   alarms: Object.freeze({ levels: ["read", "interact"] }),
   calendar: Object.freeze({ levels: ["read", "interact"] }),
   reminders: Object.freeze({ levels: ["read", "interact"], capability: "device-reminders-v1" }),
-  homekit: Object.freeze({ levels: ["interact"], capability: "device-homekit-v1" }),
+  homekit: Object.freeze({ levels: ["read", "interact"], capability: "device-homekit-v1" }),
   contacts: Object.freeze({ levels: ["read", "interact"] }),
   health: Object.freeze({ levels: ["read", "interact"] }),
   location: Object.freeze({ levels: ["read"], session: true }),
@@ -110,7 +110,8 @@ export function cleanPolicy(raw, { hosted = false } = {}) {
     seen.set(JSON.stringify([kept.host ?? "", kept.person, kept.agent, kept.source]), kept);
   }
   overrides.push(...seen.values());
-  return { v: POLICY_VERSION, ceiling, overrides };
+  // A v1 control grant promised not to share inventory. Never infer v2 from its level.
+  return { v: POLICY_VERSION, ceiling, overrides, ...(ceiling.homekit && raw.homekitV2 === true && { homekitV2: true }) };
 }
 
 /**
@@ -178,6 +179,7 @@ export function hostPolicy(policy, host) {
   return {
     v: POLICY_VERSION,
     ceiling: clean.ceiling,
+    ...(clean.homekitV2 && { homekitV2: true }),
     overrides: clean.overrides.filter((entry) => entry.host === host).map(({ host: _host, ...rest }) => rest),
   };
 }

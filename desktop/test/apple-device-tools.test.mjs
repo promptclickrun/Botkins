@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { DeviceTools } from "../desktop/link/device.mjs";
 import { PhoneTools } from "../desktop/phonetools.mjs";
+import { isDeniedByTurn, isToolVerifiedReadOnly } from "../desktop/tool-policy.mjs";
 
 const ctx = { chatId: "chat", botId: "bot", attended: true };
 const all = { reminders: "interact", homekit: "interact" };
@@ -67,7 +68,7 @@ test("an agent deny, missing identity, background helper or revoked grant cannot
   assert.throws(() => link.answer("one", ask.id, { ok: true, result: {} }), /no longer open/);
 });
 
-test("HomeKit cannot export an accessory value, room, match or native error through a Link reply", async t => {
+test("a HomeKit write cannot export an accessory value, room, match or native error through a Link reply", async t => {
   const { link, grant } = devices(t);
   grant("one");
   const control = () => link.call("phone_home_control", { accessory: "Desk", power: false }, ctx);
@@ -77,6 +78,105 @@ test("HomeKit cannot export an accessory value, room, match or native error thro
   const second = control();
   link.answer("one", link.asks()[0].id, { ok: false, error: "private" });
   await assert.rejects(second, error => !error.message.includes("private"));
+});
+
+const discovery = ["phone_home_list", "phone_home_status"];
+const mutations = ["phone_home_control", "phone_home_run_scene", "phone_home_set"];
+function homeAccess(link, id, level, overrides = [], homekitV2 = true) {
+  const ceiling = { homekit: level };
+  link.setSources(id, ceiling, { v: 2, ceiling, overrides, homekitV2 });
+}
+const target = { homeId: "h", accessoryId: "a", serviceId: "s", characteristicId: "c" };
+const set = { ...target, action: "brightness", value: 0 };
+const scene = { homeId: "h", sceneId: "evening" };
+
+test("only a consenting v2 phone offers discovery, and a downgrade invalidates pending reads", async t => {
+  const { link, grant, tools } = devices(t);
+  grant("one", { homekit: "interact" });
+  assert.deepEqual(tools(), ["phone_home_control"]);
+  homeAccess(link, "two", "read");
+  const list = link.tools("bot").find(x => x.name === "phone_home_list");
+  assert.deepEqual(list?.parameters.properties.deviceId.enum, ["two"]);
+  assert.equal(list.readOnly, true);
+  assert.ok(!list.parameters.required.includes("deviceId"));
+  await assert.rejects(link.call(list.name, { deviceId: "one" }, ctx));
+  const pending = link.call(list.name, {}, ctx);
+  const [ask] = link.asks();
+  assert.deepEqual(ask.args, { deviceId: "two" });
+  homeAccess(link, "two", "read", [], false);
+  await assert.rejects(pending, /changed/);
+  assert.deepEqual(tools(), ["phone_home_control"]);
+  homeAccess(link, "two", "interact");
+  const command = link.call("phone_home_run_scene", scene, ctx);
+  homeAccess(link, "two", "interact", [], false);
+  await assert.rejects(command, /changed/);
+  assert.deepEqual(link.asks(), []);
+});
+
+test("a bot limited to read can see typed Home data but cannot smuggle an action or receive raw diagnostics", async t => {
+  const { link } = devices(t);
+  homeAccess(link, "one", "interact", [{ person: "owner", agent: "bot", source: "homekit", choice: "read" }]);
+  assert.deepEqual(link.tools("bot").map(t => t.name).sort(), discovery);
+  assert.equal(link.tools("other").length, 5);
+  for (const name of mutations) await assert.rejects(link.call(name, name === mutations[0] ? { accessory: "Desk", power: true } : name === mutations[1] ? scene : set, ctx));
+  for (const name of discovery) {
+    for (const input of [{ power: true }, { limit: 51 }, { offset: -1 }, { homeId: " " }, { accessoryId: 1 }]) await assert.rejects(link.call(name, input, ctx));
+    assert.equal(link.asks().length, 0);
+    const read = link.call(name, { homeId: "h", limit: 1 }, ctx);
+    const [ask] = link.asks();
+    assert.equal(ask.tool, name);
+    const characteristic = { id: "c", type: "brightness", readable: true, writable: true, action: "brightness", unit: "%", min: 0, max: 100, step: 1 };
+    const value = name === "phone_home_status" ? { value: 0 } : {};
+    const service = { id: "s", name: "Lamp", type: "lightbulb", characteristics: [{ ...characteristic, ...value, diagnostics: "private" }] };
+    const accessory = { id: "a", roomId: "r", name: "Lamp", reachable: true, services: [service], serial: "private" };
+    const home = { id: "h", name: "Demo", rooms: [{ id: "r", name: "Office" }], scenes: [{ id: "evening", name: "Evening" }], accessories: [accessory] };
+    link.answer("one", ask.id, { ok: true, result: { homes: [home], nextOffset: 1, deviceId: "wrong", nativeError: "private" } });
+    const reply = await read;
+    assert.equal(reply.deviceId, "one");
+    assert.equal(reply.nextOffset, 1);
+    assert.deepEqual(reply.homes[0].accessories[0].services[0].characteristics, [{ ...characteristic, ...value }]);
+    assert.doesNotMatch(JSON.stringify(reply), /private/);
+    for (const result of [{ status: "applied" }, { homes: [{}] }, { homes: [{ ...home, id: "other" }] }]) {
+      const invalid = link.call(name, { homeId: "h" }, ctx);
+      link.answer("one", link.asks()[0].id, { ok: true, result });
+      await assert.rejects(invalid, /Apple Home/);
+    }
+  }
+});
+
+test("Home v2 writes require an unambiguous target and a single supported typed operation", async t => {
+  const { link } = devices(t);
+  homeAccess(link, "one", "interact");
+  for (const patch of [{ action: "unlock" }, { characteristicId: "" }, { value: false }, { value: 101 }, { action: "power", value: 1 }, { value: NaN }]) {
+    await assert.rejects(link.call("phone_home_set", { ...set, ...patch }, ctx));
+  }
+  await assert.rejects(link.call("phone_home_run_scene", { sceneId: "evening" }, ctx));
+  assert.equal(link.asks().length, 0);
+  for (const [tool, args] of [["phone_home_run_scene", scene], ["phone_home_set", set]]) {
+    const promise = link.call(tool, args, ctx);
+    const [ask] = link.asks();
+    assert.deepEqual(ask.args, { ...args, deviceId: "one" });
+    link.answer("one", ask.id, { ok: true, result: { status: "applied", homes: ["private"] } });
+    assert.deepEqual(await promise, { status: "applied" });
+  }
+});
+
+test("Home is private and interactive in both the deferred policy and the agent bridge", t => {
+  const { link } = devices(t);
+  homeAccess(link, "one", "interact");
+  const task = { stopped: false }, ws = { state: { settings: {} }, active: new Map([["chat", task]]) };
+  const chat = { id: "chat" }, bot = { id: "bot" }, bridge = new PhoneTools(ws, () => link);
+  const offered = bridge.tools(bot, chat, { id: "run" }, task);
+  assert.equal(offered.length, 5);
+  for (const name of [...discovery, ...mutations]) {
+    assert.equal(isToolVerifiedReadOnly(name), discovery.includes(name));
+    assert.equal(offered.find(tool => tool.name === name)?.readOnly, discovery.includes(name));
+    for (const run of [{ scheduleId: 0 }, { taskId: "t" }, { workflowRunId: "w" }, { upkeep: true }, { panelId: "p" }, { reaction: true }, { proactive: true }]) {
+      assert.ok(isDeniedByTurn(ws, bot, chat, run, task, name), name);
+    }
+  }
+  assert.deepEqual(bridge.tools(bot, chat, {}, { ...task, subagent: true }), []);
+  assert.deepEqual(bridge.tools(bot, { ...chat, subagent: true }, {}, task), []);
 });
 
 test("agent bridge binds the listed phone even if another device connects before dispatch", async t => {
