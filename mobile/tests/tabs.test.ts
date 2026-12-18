@@ -5,7 +5,7 @@ import { BAR_VERSION, barLayoutOf, moveTab, barFromOrder, barOf, barTabs, readBa
 test("untouched defaults upgrade, deliberate pins and layouts survive", () => {
   for (const bar of [undefined, ["home", "work"], ["chats", "work"], ["chats", "projects"]]) {
     const saved = readBar({ bar });
-    assert.deepEqual(barTabs(saved.bar, saved.barLayout), ["index", "inbox", "chats", "all"]);
+    assert.deepEqual(barTabs(saved.bar, saved.barLayout), ["index", "chats", "inbox", "all"]);
   }
   const custom = readBar({ bar: ["chats", "projects"], barLayout: ["all", "chats", "index", "projects", "index"] });
   assert.deepEqual(barTabs(custom.bar, custom.barLayout), ["all", "chats", "index", "inbox", "projects"]);
@@ -13,6 +13,14 @@ test("untouched defaults upgrade, deliberate pins and layouts survive", () => {
   assert.deepEqual(readBar({ bar: ["projects", "work", "spaces"] }).bar, ["projects", "work"]);
   assert.deepEqual(readBar({ bar: ["chats", "projects", "market"] }).bar, ["chats", "market"]);
   assert.deepEqual(readBar({ bar: ["chats", "projects"], barVersion: BAR_VERSION }).bar, ["chats", "projects"]);
+});
+
+test("only the default moves Threads ahead of Inbox, including after a restart", () => {
+  const saved = readBar({ barVersion: BAR_VERSION, bar: ["chats"], barLayout: [] });
+  assert.deepEqual(barTabs(saved.bar, saved.barLayout), ["index", "chats", "inbox", "all"]);
+  const manual = ["index", "inbox", "chats", "all"] as const;
+  assert.deepEqual(barTabs(USUAL_BAR, manual), manual);
+  assert.deepEqual(barTabs(["chats", "projects"]), ["index", "inbox", "chats", "projects", "all"]);
 });
 
 test("a saved bar drops unknown and duplicate pins and respects an empty choice", () => {
@@ -50,11 +58,11 @@ test("a pinned tab moves one place along and stops at either end", () => {
 
 test("every tab can move, but only pins can leave the bar", () => {
   const layout = moveTab(moveTab(barTabs(USUAL_BAR), "index", 3), "all", 0);
-  assert.deepEqual(layout, ["all", "inbox", "chats", "index"]);
+  assert.deepEqual(layout, ["all", "chats", "inbox", "index"]);
   assert.deepEqual(barTabs(USUAL_BAR, barLayoutOf([...layout, "unknown", "index"])), layout);
-  assert.deepEqual(barTabs(["projects", "chats"], layout), ["all", "inbox", "projects", "chats", "index"]);
+  assert.deepEqual(barTabs(["projects", "chats"], layout), ["all", "projects", "chats", "inbox", "index"]);
   for (const id of ["index", "inbox", "all"] as const) assert.deepEqual(moveTab(layout, id, null), layout);
   assert.deepEqual(moveTab(layout, "chats", null), ["all", "inbox", "index"]);
-  assert.deepEqual(moveTab([...layout, "work"], "market", 0), ["market", "all", "inbox", "chats", "index"]);
+  assert.deepEqual(moveTab([...layout, "work"], "market", 0), ["market", "all", "chats", "inbox", "index"]);
   assert.deepEqual(barLayoutOf(["chats", "index", "all"]), []);
 });

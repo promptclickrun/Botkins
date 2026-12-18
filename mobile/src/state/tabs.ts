@@ -60,7 +60,7 @@ export function barFromOrder(saved: unknown): PinId[] {
 }
 
 /**
- * The saved bar and layout, upgraded once. An untouched old default becomes Chat, Inbox, Threads,
+ * The saved bar and layout, upgraded once. An untouched old default becomes Chat, Threads, Inbox,
  * More. Keep a chosen order and put Inbox beside Chat in the old start screen's slot.
  */
 export function readBar(saved: { bar?: unknown; barLayout?: unknown; tabOrder?: unknown; barVersion?: unknown }): { bar: PinId[]; barLayout: TabId[] } {
@@ -82,7 +82,11 @@ export function readBar(saved: { bar?: unknown; barLayout?: unknown; tabOrder?: 
 
 /** The tabs on the bar, in order. Pins fill the pin places of a saved layout. */
 export function barTabs(bar: readonly PinId[], layout?: readonly TabId[]): TabId[] {
-  if (!layout?.length) return ["index", "inbox", ...bar, "all"];
+  if (!layout?.length) {
+    // Only the usual bar changes. Older custom pin sets may have no explicit layout.
+    if (bar.length === 1 && bar[0] === "chats") return ["index", "chats", "inbox", "all"];
+    return ["index", "inbox", ...bar, "all"];
+  }
   let next = 0;
   const tabs = layout.filter(id => !isPin(id) || bar.includes(id)).map(id => isPin(id) ? bar[next++] : id);
   // Extra pins go after the last pin, or before a trailing All when the bar has no pin yet.
