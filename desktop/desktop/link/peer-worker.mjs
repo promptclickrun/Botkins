@@ -1,6 +1,6 @@
 // ICE, DTLS, SCTP, chunking and pongs run independently of the workspace. Only
 // session identifiers, signaling and sealed bytes cross this boundary, never Link keys.
-import { MessageChannel, Worker, parentPort, workerData } from "node:worker_threads";
+import { dispatch, LinkTransport } from "./transport.mjs";
 import { PeerHost } from "./peer.mjs";
 import { Failure } from "./tools.mjs";
 
@@ -8,15 +8,18 @@ export class WorkerPeerHost extends PeerHost {
   pending = new Map();
   sequence = 0;
 
+  constructor(options) {
+    super(options);
+    this.transport = options.transport ?? new LinkTransport();
+  }
+
   start() {
     const { gatherMs, handshakeMs, disconnectGraceMs, maxPeers } = this;
-    const worker = this.worker = new Worker(new URL(import.meta.url), {
-      execArgv: [], workerData: { peerTransport: true, gatherMs, handshakeMs, disconnectGraceMs, maxPeers },
-    });
+    const worker = this.worker = this.transport.open("peer", { gatherMs, handshakeMs, disconnectGraceMs, maxPeers });
+    dispatch(worker, request => this.serve(request));
     worker.on("message", message => {
-      if (this.worker !== worker) return message.port?.close();
-      const { id, peer, log, port, error, value } = message;
-      if (port) return void this.dispatch(message);
+      if (this.worker !== worker || message.request) return;
+      const { id, peer, log, error, value } = message;
       if (log) return this.log(log);
       if (peer) {
         if (peer.closed) this.peers.delete(peer.id);
@@ -26,14 +29,12 @@ export class WorkerPeerHost extends PeerHost {
       const call = this.pending.get(id);
       if (!call) return;
       this.pending.delete(id);
-      if (!this.pending.size) worker.unref();
       clearTimeout(call.timer);
       if (error) call.reject(new Failure(error));
       else call.resolve(value);
     });
     worker.on("error", error => this.reset(worker, error.message));
     worker.on("exit", () => this.reset(worker, "Peer transport stopped."));
-    worker.unref();
     return worker;
   }
 
@@ -64,34 +65,10 @@ export class WorkerPeerHost extends PeerHost {
     const owner = session && { id: session.id, deviceId: session.deviceId };
     const call = Promise.withResolvers();
     worker.postMessage({ id, method, owner, input, policy });
-    worker.ref();
     call.timer = setTimeout(() => this.reset(worker, "Peer transport timed out."), method === "closeAll" ? 1000 : this.handshakeMs + 5000);
     call.timer.unref();
     this.pending.set(id, call);
     return call.promise;
-  }
-
-  async dispatch({ port, session, body, from, state, follow }) {
-    const controller = new AbortController();
-    const gone = Promise.withResolvers();
-    port.once("close", () => { controller.abort(); gone.resolve(); });
-    const push = follow ? {
-      closed: controller.signal,
-      ready: () => Atomics.load(state, 0) === 1,
-      send: part => {
-        if (Atomics.compareExchange(state, 0, 1, 0) === 1) port.postMessage({ part });
-      },
-    } : undefined;
-    try {
-      if (Atomics.load(state, 0) === -1) return;
-      const { status, body: answer } = await this.serve({ route: "rpc", session, from, body: Buffer.from(body), push, gone: gone.promise });
-      port.postMessage({ status, body: answer });
-    } catch (error) {
-      this.log("peer: rpc error: " + error.message);
-      port.postMessage({ status: 500, body: Buffer.from('{"error":"failed"}') });
-    } finally {
-      port.close();
-    }
   }
 
   offer(session, input) { return this.call("offer", session, input); }
@@ -109,61 +86,42 @@ export class WorkerPeerHost extends PeerHost {
   }
 }
 
-if (workerData?.peerTransport) void runTransport();
-
-async function runTransport() {
-  // Load before accepting offers so revocation cannot overtake the first async import.
-  const { RTCPeerConnection } = await import("werift");
-  let inFlight = 0, pendingBytes = 0;
-  const transport = new PeerHost({
-    ...workerData, RTCPeerConnection, fromEnv: false, allowDefaultStun: false,
-    log: log => parentPort.postMessage({ log }),
-    onPeer: ({ id, sessionId, deviceId, open, closed }) => parentPort.postMessage({ peer: { id, sessionId, deviceId, open, closed } }),
-    async serve({ session, from, body, push, gone }) {
-      if (inFlight >= 64 || pendingBytes + body.length > 24 * 1024 * 1024) return { status: 429, body: Buffer.from('{"error":"busy"}') };
-      inFlight++;
-      pendingBytes += body.length;
-      const { port1, port2 } = new MessageChannel();
-      const state = new Int32Array(new SharedArrayBuffer(4));
-      const result = Promise.withResolvers();
-      let timer;
-      // Give the host one push credit at a time, only while the channel can drain.
-      function credit() {
-        if (push.closed.aborted) return;
-        if (push.ready()) Atomics.store(state, 0, 1);
-        else timer = setTimeout(credit, 20);
-      }
-      if (push) credit();
-      port1.on("message", ({ status, body, part }) => {
-        if (part) {
-          push.send(Buffer.from(part));
-          credit();
-        } else result.resolve({ status, body: Buffer.from(body) });
-      });
-      port1.once("close", () => result.resolve({ status: 503 }));
-      try {
-        parentPort.postMessage({ port: port2, session, from, body, state, follow: !!push }, [port2]);
-        return await Promise.race([result.promise, gone]);
-      } finally {
-        Atomics.store(state, 0, -1);
-        clearTimeout(timer);
-        port1.close();
-        inFlight--;
-        pendingBytes -= body.length;
-      }
-    },
-  });
-  parentPort.on("message", async ({ id, method, owner, input, policy }) => {
-    if (method === "closeSession" || method === "closeDevice") return transport[method](id);
+export function runPeer(channel, options) {
+  const loaded = import("werift").then(({ RTCPeerConnection }) => createPeer(channel, options, RTCPeerConnection));
+  channel.once("close", () => void loaded.then(peer => peer.closeAll(), () => {}));
+  channel.on("message", async ({ id, method, owner, input, policy }) => {
+    if (!method) return;
     try {
+      const transport = await loaded;
+      if (method === "closeSession" || method === "closeDevice") return transport[method](id);
       if (method === "offer") {
         transport.explicitIceServers = policy.iceServers;
         transport.iceTransportPolicy = policy.iceTransportPolicy;
       }
       const value = await transport[method](owner, input);
-      parentPort.postMessage({ id, value });
+      channel.postMessage({ id, value });
     } catch (error) {
-      parentPort.postMessage({ id, error: error instanceof Failure ? error.message : "Peer connection setup failed." });
+      channel.postMessage({ id, error: error instanceof Failure ? error.message : "Peer connection setup failed." });
     }
+  });
+}
+
+function createPeer(channel, options, RTCPeerConnection) {
+  let inFlight = 0, pendingBytes = 0;
+  return new PeerHost({
+    ...options, RTCPeerConnection, fromEnv: false, allowDefaultStun: false,
+    log: log => channel.postMessage({ log }),
+    onPeer: ({ id, sessionId, deviceId, open, closed }) => channel.postMessage({ peer: { id, sessionId, deviceId, open, closed } }),
+    async serve({ session, from, body, push, gone }) {
+      if (inFlight >= 64 || pendingBytes + body.length > 24 * 1024 * 1024) return { status: 429, body: Buffer.from('{"error":"busy"}') };
+      inFlight++;
+      pendingBytes += body.length;
+      try {
+        return await channel.serve({ route: "rpc", session, from, body, push, gone });
+      } finally {
+        inFlight--;
+        pendingBytes -= body.length;
+      }
+    },
   });
 }

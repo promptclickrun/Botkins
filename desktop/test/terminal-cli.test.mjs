@@ -413,7 +413,7 @@ test("doctor checks the computer with the service stopped, and more with it runn
   const work = { pressured: true, signal: "memory", limit: null, running: 30, waiting: 5 };
   const held = await examine({ paths, client: fakeService({ doctor: { ...seen, health: { agentWork: work } } }).client, env: {}, fetcher: down, freePort: async () => true, node: "24.1.0" });
   const replies = held.checks.find((entry) => entry.name === "Replies at once");
-  assert.deepEqual([replies.ok, replies.detail], [null, "30 running, 5 waiting. No limit: new replies start while memory allows; new replies held back because memory is low."]);
+  assert.deepEqual([replies.ok, replies.detail], [null, "30 running, 5 waiting. No configured limit; new replies held back because memory is low."]);
   assert.match(replies.fix, /repliesMax/);
   const easy = await examine({ paths, client: fakeService({ doctor: { ...seen, health: { agentWork: { ...work, pressured: false, signal: "cpu", limit: 9, running: 3, waiting: 0 } } } }).client, env: {}, fetcher: down, freePort: async () => true, node: "24.1.0" });
   assert.equal(easy.checks.find((entry) => entry.name === "Replies at once").detail, "3 running, 0 waiting. Up to 9 (your limit).");

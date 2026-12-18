@@ -1,18 +1,16 @@
-// One network loop per seat. Signing, failover, replay and encrypted RPC dispatch
+// Network I/O runs in the Link process. Signing, failover, replay and encrypted RPC dispatch
 // stay with RelayHost. A blocked workspace cannot delay pings or expire a live seat.
-import { Worker, parentPort, workerData } from "node:worker_threads";
+import { LinkTransport } from "./transport.mjs";
 
 const MAX_PENDING = 16 * 1024 * 1024;
 const MAX_FRAMES = 512;
 const bytes = data => typeof data === "string" ? Buffer.byteLength(data) : data.byteLength;
 
 export class RelaySocket {
-  constructor(url, protocols) {
-    // Count both message queues as well as the socket's actual write buffer.
-    this.counts = new Int32Array(new SharedArrayBuffer(4 * Int32Array.BYTES_PER_ELEMENT));
-    const worker = this.worker = new Worker(new URL(import.meta.url), {
-      execArgv: [], workerData: { relaySocket: true, url, protocols, counts: this.counts },
-    });
+  constructor(url, protocols, transport = new LinkTransport()) {
+    const worker = this.worker = transport.open("relay", { url, protocols });
+    this.outgoing = 0;
+    this.buffered = 0;
     const finish = code => {
       if (this.worker !== worker) return;
       this.worker = null;
@@ -20,24 +18,25 @@ export class RelaySocket {
       void worker.terminate();
       this.onclose?.({ code });
     };
-    worker.on("message", ({ type, data }) => {
+    worker.on("message", ({ type, data, written }) => {
       if (this.worker !== worker) return;
       if (type === "open") this.onopen?.();
       else if (type === "close") finish(data);
       else if (type === "rtt") this.rtt?.(data);
-      else if (type === "frame") {
-        Atomics.sub(this.counts, 2, bytes(data));
-        Atomics.sub(this.counts, 3, 1);
+      else if (type === "buffered") {
+        this.outgoing -= written;
+        this.buffered = data;
+      } else if (type === "frame") {
+        worker.postMessage({ type: "received", size: bytes(data) });
         this.onmessage?.({ data });
       }
     });
     worker.on("error", () => finish(1006));
     worker.on("exit", () => finish(1006));
-    worker.unref();
   }
 
   get bufferedAmount() {
-    return Atomics.load(this.counts, 0) + Atomics.load(this.counts, 1);
+    return this.outgoing + this.buffered;
   }
 
   heartbeat(interval, timeout, onRtt) {
@@ -49,7 +48,7 @@ export class RelaySocket {
     if (!this.worker || this.closing) throw new Error("The relay socket is closed.");
     const size = bytes(data);
     if (this.bufferedAmount + size > MAX_PENDING) throw new Error("The relay socket is busy.");
-    Atomics.add(this.counts, 0, size);
+    this.outgoing += size;
     this.worker.postMessage({ type: "send", data });
   }
 
@@ -61,9 +60,11 @@ export class RelaySocket {
   }
 }
 
-if (workerData?.relaySocket) {
-  const { url, protocols, counts } = workerData;
-  const socket = new WebSocket(url, protocols);
+export function runSocket(channel, { url, protocols }) {
+  let incoming = 0, frames = 0;
+  let socket;
+  try { socket = new WebSocket(url, protocols); }
+  catch { return channel.postMessage({ type: "close", data: 1006 }); }
   socket.binaryType = "arraybuffer";
   let beat, dead, sent, drain, ended;
   const end = code => {
@@ -72,45 +73,55 @@ if (workerData?.relaySocket) {
     clearInterval(beat);
     clearTimeout(dead);
     clearTimeout(drain);
-    parentPort.postMessage({ type: "close", data: code });
-    parentPort.close();
+    channel.postMessage({ type: "close", data: code });
   };
-  function buffered() {
+  channel.once("close", () => {
+    end(1000);
+    socket.close();
+  });
+  function buffered(written = 0) {
     clearTimeout(drain);
-    Atomics.store(counts, 1, socket.bufferedAmount);
+    channel.postMessage({ type: "buffered", data: socket.bufferedAmount, written });
     if (socket.bufferedAmount) drain = setTimeout(buffered, 20);
   }
-  socket.onopen = () => parentPort.postMessage({ type: "open" });
+  socket.onopen = () => channel.postMessage({ type: "open" });
   socket.onclose = ({ code }) => end(code);
   socket.onerror = () => end(1006);
   socket.onmessage = ({ data }) => {
     clearTimeout(dead);
+    const started = sent;
+    sent = null;
     if (data === "pong") {
-      if (sent != null) parentPort.postMessage({ type: "rtt", data: performance.now() - sent });
-      sent = null;
+      if (started != null) channel.postMessage({ type: "rtt", data: performance.now() - started });
       return;
     }
     const size = bytes(data);
-    if (Atomics.add(counts, 2, size) + size > MAX_PENDING || Atomics.add(counts, 3, 1) >= MAX_FRAMES) {
+    if ((incoming += size) > MAX_PENDING || ++frames > MAX_FRAMES) {
       socket.close(4010);
       return end(4010);
     }
-    parentPort.postMessage({ type: "frame", data }, typeof data === "string" ? [] : [data]);
+    channel.postMessage({ type: "frame", data });
   };
-  parentPort.on("message", ({ type, data, interval, timeout, code }) => {
-    if (type === "close") {
+  channel.on("message", ({ type, data, interval, timeout, code, size }) => {
+    if (ended) return;
+    if (type === "received") {
+      incoming -= size;
+      frames--;
+    } else if (type === "close") {
       clearInterval(beat);
-      socket.close(code);
+      try { socket.close(code); } catch { socket.close(); }
     } else if (type === "heartbeat") {
+      clearInterval(beat);
       beat = setInterval(() => {
+        if (socket.readyState !== WebSocket.OPEN || sent != null) return;
         sent = performance.now();
         socket.send("ping");
         dead = setTimeout(() => { socket.close(); end(1006); }, timeout);
       }, interval);
     } else if (type === "send") {
+      if (socket.readyState !== WebSocket.OPEN) return end(1006);
       socket.send(data);
-      buffered();
-      Atomics.sub(counts, 0, bytes(data));
+      buffered(bytes(data));
     }
   });
 }

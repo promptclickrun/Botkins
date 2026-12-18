@@ -84,7 +84,7 @@ export const PREFERENCES = {
   autoSummarize: { type: "turns", about: "Turns between a chat's summaries into a new title, on the Default routines model: off, or 5 to 30" },
   tasksMax: { type: "limit", min: TASK_LIMITS.tasksMax.min, max: TASK_LIMITS.tasksMax.max, about: "Task Board tasks that run at once on this computer: a number, unlimited, or default ($BOTKINS_TASKS_MAX, else unlimited)" },
   tasksPerBot: { type: "limit", min: TASK_LIMITS.tasksPerBot.min, max: TASK_LIMITS.tasksPerBot.max, about: "Task Board tasks that one bot runs at once, each in its own chat: a number, unlimited, or default ($BOTKINS_TASKS_PER_BOT, else unlimited)" },
-  repliesMax: { type: "limit", min: REPLY_LIMIT.min, max: REPLY_LIMIT.max, about: "Replies that run at once on this computer, all chats together: a number, unlimited, or default ($BOTKINS_REPLIES_MAX, else unlimited: replies start while this computer has memory for them)" },
+  repliesMax: { type: "limit", min: REPLY_LIMIT.min, max: REPLY_LIMIT.max, about: "Replies that run at once on this computer, all chats together: a number, unlimited, or default ($BOTKINS_REPLIES_MAX, else unlimited)" },
   tasksCreatorReviewExisting: switches("Hand existing bot-created tasks currently in Review to their creator bot"),
   approval: choice(["ask", "read", "assisted", "all"], "How tool requests are approved: ask for each, read-only tools without asking, the provider decides, or all without asking"),
   clarify: { type: "list", values: Object.keys(clarificationPrompts), about: "When a bot asks a clarifying question: any of " + Object.keys(clarificationPrompts).join(", ") + ", or none" },

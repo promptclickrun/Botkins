@@ -116,6 +116,7 @@ import { MCP_CATALOG_CAPABILITY, MCP_CATALOG_METHODS, mcpCatalog } from "./mcp-c
 import { zip } from "./zip.mjs";
 import { LinkPreviews } from "./linkpreview.mjs";
 // Phone access: the Botkins link, copied unchanged from the Botkins repo (desktop/link/README.md).
+import { electronNodeExecutable } from "./electron-node.mjs";
 import { LinkHost, PROTOCOL, qrPath } from "./link/index.mjs";
 import { DEFAULT_RELAY_URL } from "./link/relay.mjs";
 import { env } from "./home.mjs";
@@ -2260,6 +2261,7 @@ export async function createRuntime({ host, dataDir, trial = false, stallStacks,
   const validPort = (port, least) => Number.isInteger(port) && port >= least && port < 65536;
   const linkPort = validPort(linkOptions.port, 0) ? linkOptions.port : validPort(Number(env("LINK_PORT")), 1) ? Number(env("LINK_PORT")) : undefined;
   link = new LinkHost({
+    transportExecPath: electronNodeExecutable(),
     dir: join(dataDir, "link"),
     // Old phone uploads are removed only when no chat or task/epic still names them (upload-references.mjs).
     uploadReferences: (paths) =>
