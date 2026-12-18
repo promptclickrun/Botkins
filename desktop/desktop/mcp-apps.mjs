@@ -25,6 +25,7 @@
 //   - Composio: COMPOSIO_MANAGE_CONNECTIONS from the computer's Composio tool, recognized by the server
 //     and the tool's name, puts a Connect card in the chat for each app it started connecting
 //     (desktop/connects.mjs) and tells the model so, without the sign-in page.
+import { personHome } from "./person-home.mjs";
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { writeAtomic } from "./atomic-write.mjs";
@@ -743,7 +744,7 @@ export class McpApps {
       });
     }
     const integrations = this.ws.integrations;
-    const config = { ...(server.type === "stdio" ? { type: "stdio", command: server.command, args: [...(server.args ?? [])], env: integrations.open(server.env), ...(server.cwd && existsSync(server.cwd) && { workingDirectory: server.cwd }) } : { type: server.type, url: server.url, headers: integrations.open(server.headers) }) };
+    const config = { ...(server.type === "stdio" ? { type: "stdio", command: server.command, args: [...(server.args ?? [])], env: { ...(server.person ? personHome(this.ws.dir, server.person)?.env : {}), ...integrations.open(server.env) }, ...(server.cwd && existsSync(server.cwd) && { workingDirectory: server.cwd }) } : { type: server.type, url: server.url, headers: integrations.open(server.headers) }) };
     const auth = server.oauth
       ? async (reason) => {
           const token = await integrations.oauth.token(server, { reason, client: integrations.client?.(server) });
@@ -1365,9 +1366,11 @@ export class McpApps {
    * idle-closed server is served at once, and its tools connect when called. Only a server with no rows
    * yet (first contact) is waited on, for at most `firstListMs`.
    */
-  async prepare(bot, { routeAll = false, allowServer = null, mustRouteServer = null, extraServers = [] } = {}) {
+  async prepare(bot, { routeAll = false, allowServer = null, mustRouteServer = null, extraServers = [], person = "owner" } = {}) {
     const off = new Set(bot?.mcpOff ?? []);
-    const candidates = (this.ws.integrations?.servers ?? []).filter((server) => server.enabled && !off.has(server.id));
+    // Only the servers of the person whose turn it is: the shared ones, and their own accounts (Integrations.serversOf).
+    const own = this.ws.integrations?.serversOf?.(person) ?? this.ws.integrations?.servers ?? [];
+    const candidates = own.filter((server) => server.enabled && !off.has(server.id));
     const seenNames = new Set(candidates.map((s) => s.name));
     for (const extra of Array.isArray(extraServers) ? extraServers : []) {
       if (!extra?.name || seenNames.has(extra.name)) continue;

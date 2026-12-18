@@ -68,6 +68,7 @@ import { defineTool, Providers } from "./providers/index.mjs";
 import { ProviderCliUpdates } from "./providers/cli-updates.mjs";
 import { CopilotProvider } from "./providers/copilot/index.mjs";
 import { Integrations } from "./integrations.mjs";
+import { personHome, personOfChat } from "./person-home.mjs";
 import { forgetBotSwitches } from "./link/install-bots.mjs";
 import { Plugins } from "./plugins.mjs";
 import { pluginTools } from "./plugin-tools.mjs";
@@ -5298,7 +5299,7 @@ export class Workspace {
         : this.mcpServerPolicy(bot, typeof server === "string" ? server : server?.name).setting !== "off";
     };
     let routing = access.mcp && !drafting(run) && run?.mode !== "plan" && !check && !run?.widgetId && !task?.compactRequested
-      ? this.mcpApps.prepare(bot, { routeAll: expectDeferred, allowServer: allowMcpServer, mustRouteServer: mustRouteMcpServer })
+      ? this.mcpApps.prepare(bot, { routeAll: expectDeferred, allowServer: allowMcpServer, mustRouteServer: mustRouteMcpServer, person: personOfChat(chat) })
       : null;
     routing?.catch(() => {});
     const previous = task?.recovering && run?.recovery?.botId === bot.id ? run.recovery.route : null;
@@ -5626,9 +5627,9 @@ export class Workspace {
     // Always/On demand/Off policy as Botkins tools. Each server stays on the side it began the
     // session on (`prompt.record.routes`), changing the tool list at most once.
     const routed = allowMcp
-      ? await (routing ?? this.mcpApps.prepare(bot, { routeAll: isDeferred, allowServer: allowMcpServer, mustRouteServer: mustRouteMcpServer }))
+      ? await (routing ?? this.mcpApps.prepare(bot, { routeAll: isDeferred, allowServer: allowMcpServer, mustRouteServer: mustRouteMcpServer, person: personOfChat(chat) }))
       : new Map();
-    const ownServers = allowMcp ? this.integrations.serversFor(bot, { liveOAuth }) : {};
+    const ownServers = allowMcp ? this.integrations.serversFor(bot, { liveOAuth, person: personOfChat(chat) }) : {};
     for (const name of Object.keys(ownServers)) {
       const rec = (this.integrations?.servers ?? []).find((s) => s.name === name);
       if (!allowMcpServer(rec ?? { name, ...(ownServers[name] ?? {}), _directConfig: ownServers[name] })) delete ownServers[name];
@@ -5666,7 +5667,7 @@ export class Workspace {
       const seenServers = new Set();
       const offIds = new Set(bot?.mcpOff ?? []);
       const serverNames = [
-        ...(this.integrations?.servers ?? []).filter((s) => s?.enabled && !offIds.has(s.id) && allowMcpServer(s)).map((s) => s.name),
+        ...(this.integrations?.serversOf(personOfChat(chat)) ?? []).filter((s) => s?.enabled && !offIds.has(s.id) && allowMcpServer(s)).map((s) => s.name),
         ...Object.keys(ownServers),
         ...Object.keys(pluginMcpServers),
       ];
