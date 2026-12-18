@@ -16,17 +16,20 @@ import { chatReadiness, SETUP_PROBLEM_WORDS, setupProblem } from "../../../../de
 import { PROVIDER_GROUP_COPY, splitOnboardingProviders } from "../../../../desktop/src/shared/onboardingChoices";
 import { providerAction, SIGNIN_CAPABILITY } from "../models/signin";
 
-export function ProviderStep({ hostName, draft, back, done, skip }: { hostName: string; draft: unknown; back: () => void; done: () => void; skip: () => void }) {
+export function ProviderStep({ hostName, hostId: target, draft, back, done, skip }: { hostName: string; hostId: string | null; draft: unknown; back: () => void; done: () => void; skip: () => void }) {
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
-  const providers = useProvidersFor(undefined);
-  const models = useModelsFor(undefined);
-  const hostId = useProvidersHostId();
+  // The computer the bot is made on: its providers and models, not another paired computer's.
+  const providers = useProvidersFor(target);
+  const models = useModelsFor(target);
+  const settingsHost = useProvidersHostId();
+  const hostId = target ?? settingsHost;
   const member = useHostMember(hostId);
   const capable = useHostCapability(SIGNIN_CAPABILITY, hostId);
   const [chosen, setChosen] = useState<string>();
   const [busy, setBusy] = useState("");
   const [problem, setProblem] = useState<string>();
+  // Gated by the provider the owner picked here, until they pick another one.
   const ready = chatReadiness(providers.value, models.value, chosen);
   const any = chatReadiness(providers.value, models.value);
 
@@ -91,7 +94,7 @@ export function ProviderStep({ hostName, draft, back, done, skip }: { hostName: 
   return (
     <View style={{ flex: 1 }}>
       <ScrollView contentContainerStyle={{ padding: space.xl, paddingTop: insets.top + space.lg, paddingBottom: 160, gap: space.lg }}>
-        {draft != null && <Button title="Starters" variant="ghost" size="sm" onPress={back} style={{ alignSelf: "flex-start" }} />}
+        <Button title="Back" variant="ghost" size="sm" onPress={back} style={{ alignSelf: "flex-start" }} accessibilityLabel="Back to starters" />
         <View style={{ gap: space.sm }}>
           <T variant="display" accessibilityRole="header">Connect a model provider</T>
           <T color="muted">Choose one for {hostName}. You only need to do this once.</T>

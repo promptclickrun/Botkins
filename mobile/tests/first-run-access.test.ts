@@ -8,14 +8,17 @@ import { mount, phoneModule } from "./render-phone";
 
 const host = (name: string) => (props: Record<string, unknown>) => el(name, props, props.children as never);
 
-async function render(options: { grant?: (source: string, level: string) => unknown; levels?: Record<string, string>; bottom?: number } = {}) {
+async function render(options: { grant?: (source: string, level: string, opts?: unknown) => unknown; levels?: Record<string, string>; bottom?: number; os?: Record<string, string>; homeV2?: boolean; aiAllowed?: boolean; sources?: string[] } = {}) {
   const asked: string[] = [];
-  const granted: string[][] = [];
+  const granted: unknown[][] = [];
+  const foreground: Array<(s: string) => void> = [];
+  // The phone's own answer per source, changeable mid-test (as if changed in Settings).
+  const os: Record<string, string> = options.os ?? {};
   const opened: string[] = [];
   const levels = options.levels ?? {};
   const rn = {
     View: host("View"), ScrollView: host("ScrollView"), Platform: { OS: "ios" },
-    AppState: { addEventListener: () => ({ remove() {} }) },
+    AppState: { addEventListener: (_: string, fn: (s: string) => void) => { foreground.push(fn); return { remove() {} }; } },
     Linking: { openSettings: async () => { opened.push("settings"); } },
     ActionSheetIOS: { showActionSheetWithOptions: (_: unknown, pick: (i: number) => void) => pick(0) },
     Alert: { alert() {} },
@@ -27,9 +30,10 @@ async function render(options: { grant?: (source: string, level: string) => unkn
     radius: { lg: 20, pill: 999 }, space: { xs: 4, sm: 8, md: 12, lg: 16, xl: 20, xxl: 24, huge: 32 },
     tint: (c: string) => c, useTheme: () => ({ colors: { success: "green", line: "grey", canvas: "white", surface: "s", ink: "k", danger: "r" } }),
   };
-  const sourceUi = new Proxy({}, { get: (_, source: string) => ({ icon, color: "x", check: async () => { asked.push("check:" + source); return { state: "granted" }; }, ask: async () => { asked.push("ask:" + source); return { state: "granted" }; } }) });
+  const sourceUi = new Proxy({}, { get: (_, source: string) => ({ icon, color: "x", check: async () => { asked.push("check:" + source); return { state: os[source] ?? "granted" }; }, ask: async () => { asked.push("ask:" + source); return { state: "granted" }; } }) });
   const grant = {
-    grantSource: async (source: string, level: string) => { granted.push([source, level]); return options.grant ? options.grant(source, level) : { access: { state: "granted" }, saved: true }; },
+    grantSource: async (source: string, level: string, opts?: unknown) => { granted.push([source, level, opts]); return options.grant ? options.grant(source, level, opts) : { access: { state: "granted" }, saved: true }; },
+    levelsFor: (source: string, homeV2: boolean) => (source === "calendar" ? ["read", "interact"] : source === "homekit" ? (homeV2 ? ["read", "interact"] : ["interact"]) : ["read"]),
     usable: (a?: { state: string }) => a?.state === "granted" || a?.state === "limited" || a?.state === "asked",
   };
   const AccessList = phoneModule("../src/features/firstRun/AccessList", {
@@ -43,8 +47,9 @@ async function render(options: { grant?: (source: string, level: string) => unkn
     "../device/sources": { SOURCE_UI: sourceUi },
   }).AccessList;
   let done = 0;
-  const view = await mount(el(AccessList, { host: "Studio Mac", sources: ["photos", "alarms", "calendar", "location", "mail"], done: false, onDone: () => done++ }));
-  return { ...view, asked, granted, opened, done: () => done };
+  const view = await mount(el(AccessList, { host: "Studio Mac", sources: options.sources ?? ["photos", "alarms", "calendar", "location", "mail"], homeV2: options.homeV2, aiAllowed: options.aiAllowed, done: false, onDone: () => done++ }));
+  const toForeground = () => act(async () => { for (const fn of foreground) fn("active"); await new Promise((r) => setTimeout(r, 0)); });
+  return { ...view, asked, granted, opened, os, toForeground, done: () => done };
 }
 
 const texts = (node: { findAll: (p: (n: { type: unknown }) => boolean) => Array<{ props: { children?: unknown } }> }) =>
@@ -90,7 +95,7 @@ test("Allow asks for one source, picks the level where there are two, and shows 
   const allow = (name: string) => root.root.findAll((n) => (n.type as unknown) === "Tap" && n.props.accessibilityLabel === "Allow " + name)[0];
   await act(async () => allow("Photos").props.onPress());
   await act(async () => allow("Calendar").props.onPress());
-  assert.deepEqual(granted, [["photos", "read"], ["calendar", "read"]]);
+  assert.deepEqual(granted.map((g) => g.slice(0, 2)), [["photos", "read"], ["calendar", "read"]]);
   await unmount();
 });
 
@@ -103,4 +108,43 @@ test("a refusal offers Settings and never saves", async () => {
   await act(async () => tap().props.onPress());
   assert.deepEqual(opened, ["settings"]);
   await unmount();
+});
+
+test("after a refusal, coming back from Settings checks the asked level again and offers Allow without granting", async () => {
+  const view = await render({ os: { photos: "denied" }, grant: () => ({ access: { state: "denied" }, refused: true, saved: false }) });
+  const tap = () => view.root.root.findAll((n) => (n.type as unknown) === "Tap" && String(n.props.accessibilityLabel).endsWith("Photos"))[0];
+  await act(async () => tap().props.onPress());
+  assert.equal(tap().props.accessibilityLabel, "Settings Photos");
+  // Still refused in Settings: the foreground check runs and the row stays on Settings.
+  view.asked.length = 0;
+  await view.toForeground();
+  assert.deepEqual(view.asked, ["check:photos"], "the refused source is checked on foreground");
+  assert.equal(tap().props.accessibilityLabel, "Settings Photos");
+  // Allowed in Settings now: the row offers Allow again; nothing was saved by itself.
+  view.os.photos = "granted";
+  await view.toForeground();
+  assert.equal(tap().props.accessibilityLabel, "Allow Photos");
+  assert.ok(texts(view.root.root).includes("Allowed in Settings. Tap Allow to use it."));
+  assert.equal(view.granted.length, 1, "no automatic grant");
+  await view.unmount();
+});
+
+test("Apple Home uses Device access's levels and saves with the computer's policy version", async () => {
+  const v2 = await render({ sources: ["homekit"], homeV2: true });
+  const allow = (r: typeof v2) => r.root.root.findAll((n) => (n.type as unknown) === "Tap" && n.props.accessibilityLabel === "Allow Homekit")[0];
+  await act(async () => allow(v2).props.onPress());
+  assert.deepEqual(v2.granted, [["homekit", "read", { homeV2: true }]], "v2 offers Read first");
+  await v2.unmount();
+  const legacy = await render({ sources: ["homekit"], homeV2: false });
+  await act(async () => allow(legacy).props.onPress());
+  assert.deepEqual(legacy.granted, [["homekit", "interact", { homeV2: false }]], "older computers get control by name only");
+  await legacy.unmount();
+});
+
+test("Reminders and Apple Home show pending AI sharing once allowed", async () => {
+  const view = await render({ sources: ["reminders", "calendar"], levels: { reminders: "read", calendar: "read" }, aiAllowed: false });
+  const shown = texts(view.root.root);
+  assert.ok(shown.includes("Waiting for AI sharing"));
+  assert.equal(shown.filter((t) => t === "Waiting for AI sharing").length, 1, "only the sources that need it");
+  await view.unmount();
 });

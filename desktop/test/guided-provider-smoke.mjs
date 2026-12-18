@@ -45,6 +45,21 @@ try {
   await row.getByText("Chat model available").waitFor();
   await page.getByRole("button", { name: "Continue", exact: true }).waitFor();
   if (shots) await page.screenshot({ path: join(shots, "provider-recovered.png") });
+  // Chosen provider B with no chat models: a working provider A never opens Continue by itself.
+  await app.evaluate(() => {
+    globalThis.__providers = globalThis.__providers.map((p) => (p.id === "codex" ? { ...p, enabled: true, connected: true } : p));
+    globalThis.__models = [{ id: "gpt-5.5", name: "GPT-5.5", provider: "codex", providerName: "ChatGPT", efforts: [], available: true }];
+  });
+  await page.reload();
+  await setUpHere(page);
+  await page.locator('[data-provider-row="openai-api"]').getByRole("button", { name: "Set up OpenAI endpoint" }).click();
+  await page.locator('[data-provider-row="openai-api"]').getByRole("button", { name: "Set up OpenAI endpoint" }).click();
+  await expect(page.getByRole("button", { name: "Continue", exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: "Use ChatGPT instead" }).waitFor();
+  if (shots) await page.screenshot({ path: join(shots, "provider-chosen-gate.png") });
+  // Switching explicitly to the working provider opens Continue.
+  await page.getByRole("button", { name: "Use ChatGPT instead" }).click();
+  await page.getByRole("button", { name: "Continue", exact: true }).waitFor();
   assert.deepEqual(errors, []);
   console.log("guided provider smoke: ok");
 } finally {

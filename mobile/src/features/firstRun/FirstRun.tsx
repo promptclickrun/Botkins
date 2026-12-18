@@ -1,33 +1,48 @@
 // The phone's guided first launch after the first real connection (design B): device access, then
 // a fresh look at the bots and rights decides home, waiting, or the first bot. Provider setup shows
-// only for an owner whose computer lacks a chat model, and the bot draft is kept while it runs.
-// src/features/firstRun/logic.ts keeps the stage; desktop/src/shared/guidedSetup.ts the decisions.
+// only for the target computer's owner when it lacks a chat model, and the bot draft is kept while
+// it runs. src/features/firstRun/logic.ts keeps the stage and the first bot's transitions;
+// desktop/src/shared/guidedSetup.ts the readiness and routing decisions.
 import { type Href, router } from "expo-router";
 import { CircleAlert, RefreshCw } from "lucide-react-native";
 import { useEffect, useRef, useState } from "react";
 import { ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { DeviceSource } from "@/link/types";
-import { accessReviewed, finishFirstRun, useFirstRun } from "@/state/firstRun";
+import { accessReviewed, finishFirstRun, retrySave, useFirstRun } from "@/state/firstRun";
 import { useBots, useModelsFor, useProvidersFor } from "@/state/hooks";
 import { wake } from "@/state/link";
 import { startPath, usePrefs } from "@/state/prefs";
-import { useApp } from "@/state/store";
+import { showToast, useApp } from "@/state/store";
 import { BotAvatar, Button, Group, Loading, MascotPair, Row, space, T, useTheme } from "@/ui";
 import { STARTERS } from "../../../link-host/starters.mjs";
-import { afterAccess, chatReadiness } from "../../../../desktop/src/shared/guidedSetup";
-import { useEligibleSources } from "../device/grant";
+import { afterAccess, chatReadiness, isChatModel } from "../../../../desktop/src/shared/guidedSetup";
+import { useAIAllowed, useEligibleSources } from "../device/grant";
 import { useWorkViewers } from "../home/useWorkAccess";
-import { openStage } from "./logic";
+import { type Draft, type FirstBotPhase, firstBotView, memberReadiness, newBotParams, openStage } from "./logic";
 import { AccessList } from "./AccessList";
 import { ProviderStep } from "./ProviderStep";
 
 const EVERYDAY = STARTERS.filter((s) => s.everyday);
 
-/** Leaves setup for the person's home, once, and records it finished. */
-function goHome() {
-  void finishFirstRun();
+/** Leaves setup for the person's home once setup is recorded as over. */
+async function goHome(repair = false) {
+  if (!(await finishFirstRun())) return false;
   router.replace(startPath(usePrefs.getState()) as Href);
+  if (repair) showToast("Your computer needs a model provider. Open Settings › Model providers to fix it.", "info");
+  return true;
+}
+
+function SaveProblem() {
+  const unsaved = useFirstRun((s) => s.unsaved);
+  const [busy, setBusy] = useState(false);
+  if (!unsaved) return null;
+  return (
+    <View accessibilityRole="alert" style={{ flexDirection: "row", alignItems: "center", gap: space.sm, paddingHorizontal: space.xl, paddingVertical: space.sm }}>
+      <T variant="footnote" color="danger" style={{ flex: 1 }}>Botkins couldn't save your progress on this phone.</T>
+      <Button title="Try again" size="sm" variant="secondary" loading={busy} onPress={async () => { setBusy(true); await retrySave(); setBusy(false); }} />
+    </View>
+  );
 }
 
 export default function FirstRun() {
@@ -40,52 +55,74 @@ export default function FirstRun() {
     if (record.loaded && !stage) router.replace(startPath(usePrefs.getState()) as Href);
   }, [record.loaded, stage]);
   if (!stage) return <Loading />;
-  return stage === "access" ? <Access hostName={hostName} /> : <Next hostName={hostName} />;
+  return (
+    <View style={{ flex: 1 }}>
+      {stage === "access" ? <Access hostName={hostName} /> : <Next hostName={hostName} />}
+      <SaveProblem />
+    </View>
+  );
 }
 
-function Access({ hostName }: { hostName: string }) {
-  const { sources } = useEligibleSources();
+export function Access({ hostName }: { hostName: string }) {
+  const { sources, homeV2 } = useEligibleSources();
+  const aiAllowed = useAIAllowed();
   const [done, setDone] = useState(false);
-  const finish = () => {
+  const finish = async () => {
     if (done) return;
     setDone(true);
-    void accessReviewed();
+    // Moves on only once kept; a failed save stays here with Try again.
+    if (!(await accessReviewed())) setDone(false);
   };
   // No source applies here: continue without an empty step. Unknown is never "none".
   useEffect(() => {
     if (sources && !sources.length) void accessReviewed();
   }, [sources]);
   if (!sources || !sources.length) return <Loading label="Checking this phone…" />;
-  return <AccessList host={hostName} sources={sources as DeviceSource[]} onDone={finish} done={done} />;
+  return <AccessList host={hostName} sources={sources as DeviceSource[]} homeV2={homeV2} aiAllowed={aiAllowed} onDone={() => void finish()} done={done} />;
 }
 
-type Draft = { starter?: string } | null;
-
-function Next({ hostName }: { hostName: string }) {
+export function Next({ hostName }: { hostName: string }) {
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
   const bots = useBots();
   const link = useApp((s) => s.link);
   const synced = useApp((s) => s.synced);
-  const owner = useApp((s) => s.parts.meta?.you?.kind !== "member" && !!s.parts.meta);
   const { botHosts, status } = useWorkViewers();
+  const primary = useApp((s) => s.pairing?.serverId ?? null);
+  // The computer a new bot is made on, as New bot picks it, and this person's role there.
+  const target = botHosts.find((h) => h.id === primary) ?? botHosts[0];
+  const owner = target?.personId === "owner";
+  const providers = useProvidersFor(target?.id);
+  const models = useModelsFor(target?.id);
+  const ready = owner ? chatReadiness(providers.value, models.value) : memberReadiness(models.value, isChatModel);
   const visible = bots.filter((b) => !b.hidden).length;
-  const providers = useProvidersFor(undefined);
-  const models = useModelsFor(undefined);
-  const ready = chatReadiness(owner ? providers.value : [], owner ? models.value : []);
-  const decision = afterAccess({ status: synced ? status : link === "offline" ? "offline" : "unknown", bots: visible, canCreate: botHosts.length > 0, owner, ready });
-  const [draft, setDraft] = useState<Draft>(null);
-  const [setup, setSetup] = useState(false);
+  const decision = afterAccess({ status: synced ? status : link === "offline" ? "offline" : "unknown", bots: visible, canCreate: botHosts.length > 0, owner, ready: owner ? chatReadiness(providers.value, models.value) : { state: "loading" } });
+  const [phase, setPhase] = useState<FirstBotPhase>({ at: "starters" });
+  const view = firstBotView(phase, ready, owner, !!(models.error || providers.error));
   const left = useRef(false);
 
-  // Bots or no rights: straight to the person's home, once.
+  // Bots or no rights: straight to the person's home, once. Existing bots on a computer without a
+  // working provider tell the owner how to repair it.
   useEffect(() => {
     if (left.current) return;
     if (decision.to === "home" || decision.to === "empty-home") {
       left.current = true;
-      goHome();
+      void goHome(decision.to === "home" && !!decision.repair).then((ok) => { if (!ok) left.current = false; });
     }
   }, [decision.to]);
+  // A pick that needs provider setup stays there until its own Continue or Back.
+  useEffect(() => {
+    if (phase.at === "pending" && (view === "provider" || view === "owner-help")) setPhase({ at: "provider", draft: phase.draft });
+  }, [view, phase]);
+  // A picked starter opens New bot once, when the computer lists a chat model.
+  useEffect(() => {
+    if (view !== "open" || phase.at !== "pending" || left.current) return;
+    left.current = true;
+    router.push({ pathname: "/bot/new", params: newBotParams(phase.draft) } as unknown as Href);
+    // Back from New bot returns to the starters with the draft remembered.
+    setPhase({ at: "starters", last: phase.draft });
+    left.current = false;
+  }, [view, phase]);
 
   if (decision.to === "wait")
     return (
@@ -102,15 +139,39 @@ function Next({ hostName }: { hostName: string }) {
       </View>
     );
   if (decision.to !== "first-bot") return <Loading />;
-  if (setup || (draft && decision.provider))
-    return <ProviderStep hostName={hostName} draft={draft} back={() => setSetup(false)}
-      done={() => (draft ? router.replace({ pathname: "/bot/new", params: { ...(draft.starter && { starter: draft.starter }), firstRun: "1" } } as unknown as Href) : setSetup(false))} skip={goHome} />;
+  const draft = phase.at === "starters" ? phase.last ?? null : phase.draft;
+  const toStarters = () => setPhase({ at: "starters", ...(draft && { last: draft }) });
+  if (view === "provider")
+    return (
+      <ProviderStep hostName={target?.name ?? hostName} hostId={target?.id ?? null} draft={draft} back={toStarters}
+        done={() => (draft ? setPhase({ at: "pending", draft }) : toStarters())} skip={() => void goHome()} />
+    );
+  if (view === "owner-help")
+    return (
+      <View style={{ flex: 1, padding: space.xl, paddingTop: insets.top + space.huge, gap: space.lg }}>
+        <T variant="title1" accessibilityRole="header">Ask the owner to add a model</T>
+        <T color="muted">{target?.name ?? hostName} has no AI model you can use yet. Its owner can connect one in Botkins on that computer.</T>
+        <Button title="Check again" icon={RefreshCw} variant="secondary" onPress={() => void models.reload()} />
+        <Button title="Go to home" size="lg" onPress={() => void goHome()} />
+        <Button title="Back" variant="ghost" onPress={toStarters} />
+      </View>
+    );
+  if (view === "checking" || view === "check-failed")
+    return (
+      <View style={{ flex: 1, padding: space.xl, paddingTop: insets.top + space.huge, gap: space.lg }}>
+        {view === "checking" ? <Loading label={"Checking models on " + (target?.name ?? hostName) + "…"} /> : (
+          <>
+            <T variant="title1" accessibilityRole="header">Couldn't check models</T>
+            <T color="muted">Botkins couldn't read the AI models on {target?.name ?? hostName}. Your bot draft is saved.</T>
+            <Button title="Try again" icon={RefreshCw} size="lg" onPress={() => void Promise.all([providers.reload(), models.reload()])} />
+          </>
+        )}
+        <Button title="Back" variant="ghost" onPress={toStarters} />
+      </View>
+    );
 
-  const pick = (starter?: string) => {
-    const next = { ...(starter && { starter }) };
-    setDraft(next);
-    if (!decision.provider) router.replace({ pathname: "/bot/new", params: { ...(starter && { starter }), firstRun: "1" } } as unknown as Href);
-  };
+  const pick = (starter?: string) => setPhase({ at: "pending", draft: { ...(starter && { starter }) } });
+  const needsProvider = owner && decision.provider;
   return (
     <View style={{ flex: 1 }}>
       <ScrollView contentContainerStyle={{ padding: space.xl, paddingTop: insets.top + space.lg, paddingBottom: 120, gap: space.lg }}>
@@ -126,17 +187,19 @@ function Next({ hostName }: { hostName: string }) {
           ))}
         </Group>
         <Button title="Make my own" variant="secondary" onPress={() => pick()} />
-        <Button title="Import existing agents" variant="ghost" onPress={() => router.push("/bot/agents" as Href)} />
-        {owner && decision.provider && (
+        <Button title="Import existing agents" variant="ghost" onPress={() => router.push({ pathname: "/bot/agents", params: { firstRun: "1" } } as unknown as Href)} />
+        {needsProvider && (
           <View style={{ flexDirection: "row", gap: space.sm, alignItems: "center" }}>
             <CircleAlert size={16} color={colors.muted} />
-            <T variant="footnote" color="muted" style={{ flex: 1 }}>{hostName} needs a model provider first. You'll set one up next.</T>
+            <T variant="footnote" color="muted" style={{ flex: 1 }}>{target?.name ?? hostName} needs a model provider first. You'll set one up next.</T>
           </View>
         )}
       </ScrollView>
       <View style={{ position: "absolute", left: 0, right: 0, bottom: 0, paddingHorizontal: space.xl, paddingTop: space.md, paddingBottom: Math.max(insets.bottom, space.md) + space.sm, backgroundColor: colors.canvas }}>
-        <Button title="Not now" variant="ghost" size="lg" wide onPress={goHome} />
+        <Button title="Not now" variant="ghost" size="lg" wide onPress={() => void goHome()} />
       </View>
     </View>
   );
 }
+
+export type { Draft };

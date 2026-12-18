@@ -59,6 +59,7 @@ import ModelPicker, { chatDefault, isRoutineChat, modelLabel } from "./ModelPick
 import { ModelPickerState, pickerHost } from "./ModelPickerHost";
 import ProviderIcon from "./ProviderIcon";
 import { canRedeemBankedResets, isConnected, listHost, useModelCatalog, useProviders } from "./providers";
+import { phoneFinishedSetup } from "./shared/guidedSetup";
 import { AvatarAnimations, botActivity } from "./Avatar";
 import { ThinkingAppearance } from "./ThinkingSlider";
 import ChatView, { type SideAnswer } from "./ChatView";
@@ -1385,8 +1386,10 @@ function App() {
   const isNodeHost = !!state?.nodeHost?.enabled && !state?.remote?.using;
   const enabledProviders = providers?.filter((p) => p.enabled) ?? [];
   const connectedProviders = enabledProviders.filter(isConnected);
-  // Setup finished on a paired phone (a provider and a bot made there) counts as finished here too.
-  const phoneFinished = !!state && !state.remote?.using && state.bots.length > 0 && connectedProviders.length > 0;
+  // Setup finished on a paired phone counts here too: a bot made there and a provider that lists a
+  // chat model on this computer, not just a connected flag. It ends the first run once, in place.
+  const ownModels = useModelCatalog();
+  const phoneFinished = !!state && phoneFinishedSetup({ onboarded: !!state.settings.onboarded, remote: !!state.remote?.using, bots: state.bots.length, providers, models: ownModels.loading ? undefined : ownModels.models });
   const onboarded = !!state && (!!state.settings.onboarded || isNodeHost || phoneFinished || state.chats.some(c => !c.main || c.messages.length > 0));
   const settled = !!providers && !(enabledProviders.length > 0 && enabledProviders.every((p) => p.starting));
   // A first launch opens on the choice of where the bots run (src/SetupChoice.tsx), unless the window
@@ -1400,8 +1403,12 @@ function App() {
   useEffect(() => {
     if (welcome) setModal("");
   }, [welcome]);
+  // The phone already opened the first chat there; here the window just opens on the bot, once.
+  const phoneDone = useRef(false);
   useEffect(() => {
-    if (phoneFinished && !state?.settings.onboarded) void api.setPreferences({ onboarded: true }).catch(() => {});
+    if (!phoneFinished || phoneDone.current) return;
+    phoneDone.current = true;
+    void api.setPreferences({ onboarded: true }).then(() => mainChat(state!.bots[0].id), () => (phoneDone.current = false)).catch(() => {});
   }, [phoneFinished]);
   // With Spaces, Today is a space; without them (another computer, an older Botkins) there are no space pages.
   const spaces = !!state && hasSpaces(state);

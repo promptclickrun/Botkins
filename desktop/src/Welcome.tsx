@@ -149,6 +149,8 @@ export default function Welcome({
   const { waiting, problem, setProblem, signIn, cancel } = useProviderSignIn();
   /** The provider whose setup (a key, a local server, services, an install) is open in place. */
   const [open, setOpen] = useState("");
+  /** The provider the person chose here. Continue follows it until they choose another. */
+  const [chosen, setChosen] = useState("");
   const [setupBusy, setSetupBusy] = useState("");
   const [checking, setChecking] = useState(false);
   const [finishing, setFinishing] = useState(false);
@@ -160,8 +162,11 @@ export default function Welcome({
   const card = useRef<HTMLDivElement>(null);
   const { subscription: main, freeOrLocal, more } = splitOnboardingProviders(providers);
   // Continue needs a chat model the computer lists, not only a connected flag or a saved key.
-  const ready = chatReadiness(providers, catalog.loading ? undefined : catalog.models);
+  const ready = chatReadiness(providers, catalog.loading ? undefined : catalog.models, chosen || undefined);
   const connected = ready.state === "ready";
+  // Another provider that works, offered only as an explicit switch while the chosen one doesn't.
+  const anyReady = chatReadiness(providers, catalog.loading ? undefined : catalog.models);
+  const working = chosen && !connected && anyReady.state === "ready" && anyReady.provider !== chosen ? anyReady : null;
   const anyConnected = !!providers?.some(isConnected);
   const loaded = !!providers || !!error;
   // Focus lands on Get started once something is connected. Before that it rests on the title:
@@ -173,6 +178,7 @@ export default function Welcome({
 
   /** Switches a provider on and gives back its status as it is then. */
   async function switchOn(p: ProviderStatus) {
+    setChosen(p.id);
     setAdding(p.id);
     setProblem(undefined);
     try {
@@ -244,7 +250,7 @@ export default function Welcome({
     if (!p.installed)
       return (
         p.install && (
-          <button className="welcome-secondary" aria-label={"Get " + toolName(p)} aria-expanded={open === p.id} onClick={() => setOpen(open === p.id ? "" : p.id)}>
+          <button className="welcome-secondary" aria-label={"Get " + toolName(p)} aria-expanded={open === p.id} onClick={() => { setChosen(p.id); setOpen(open === p.id ? "" : p.id); }}>
             Get it
           </button>
         )
@@ -268,7 +274,7 @@ export default function Welcome({
           </button>
         </>
       ) : (
-        <button className="welcome-secondary welcome-signin" disabled={!!waiting || !!adding} onClick={() => void signIn(p)}>
+        <button className="welcome-secondary welcome-signin" disabled={!!waiting || !!adding} onClick={() => { setChosen(p.id); void signIn(p); }}>
           {mark(p)}
           {signInLabel(p)}
         </button>
@@ -276,7 +282,7 @@ export default function Welcome({
     // A key, a local server or a provider's model services: set up here, in the row.
     if (p.signIn === "key" || p.signIn === "services" || p.connected)
       return (
-        <button className="welcome-secondary" aria-expanded={open === p.id} aria-label={"Set up " + p.name} onClick={() => setOpen(open === p.id ? "" : p.id)}>
+        <button className="welcome-secondary" aria-expanded={open === p.id} aria-label={"Set up " + p.name} onClick={() => { setChosen(p.id); setOpen(open === p.id ? "" : p.id); }}>
           {open === p.id ? "Close" : "Set up"}
         </button>
       );
@@ -442,10 +448,19 @@ export default function Welcome({
         <div className="welcome-problem" role="alert">
           <CircleAlert size={16} />
           <span>
-            {SETUP_PROBLEM_WORDS["no-models"].text}{" "}
-            <button className="set-link" disabled={checking} onClick={() => void check()}>
+            {chosen ? (providers?.find((p) => p.id === chosen)?.name ?? "This provider") + ": " : ""}
+            {SETUP_PROBLEM_WORDS[ready.state === "failed" ? "other" : "no-models"].text}{" "}
+            <button className="set-link" disabled={checking} onClick={() => void check(chosen || undefined)}>
               Check models
             </button>
+            {working && (
+              <>
+                {" "}
+                <button className="set-link" onClick={() => setChosen(working.provider)}>
+                  {"Use " + (providers?.find((p) => p.id === working.provider)?.name ?? "the working provider") + " instead"}
+                </button>
+              </>
+            )}
           </span>
         </div>
       )}

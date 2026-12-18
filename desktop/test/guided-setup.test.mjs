@@ -91,3 +91,16 @@ test("design B groups keep their order and drop what this phone can't offer", ()
   const all = ["alarms", "calendar", "reminders", "homekit", "contacts", "health", "location", "photos", "music", "mail", "messages"];
   assert.equal(groupSources(all).flatMap((g) => g.sources).length, all.length);
 });
+
+test("phone-finished setup needs a bot and a listed chat model, never a connected flag alone", async () => {
+  const { phoneFinishedSetup } = await import("../src/shared/guidedSetup.ts");
+  const providers = [on("codex")];
+  const base = { onboarded: false, remote: false, bots: 1, providers };
+  assert.equal(phoneFinishedSetup({ ...base, models: [] }), false, "connected with no models");
+  assert.equal(phoneFinishedSetup({ ...base, models: undefined }), false, "models unknown");
+  assert.equal(phoneFinishedSetup({ ...base, models: [model("gpt-5.5", "codex")] }), true);
+  assert.equal(phoneFinishedSetup({ ...base, bots: 0, models: [model("gpt-5.5", "codex")] }), false);
+  // Never hijacks a workspace that is set up already, or another computer in use.
+  assert.equal(phoneFinishedSetup({ ...base, onboarded: true, models: [model("gpt-5.5", "codex")] }), false);
+  assert.equal(phoneFinishedSetup({ ...base, remote: true, models: [model("gpt-5.5", "codex")] }), false);
+});

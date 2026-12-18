@@ -113,3 +113,12 @@ export const ACCESS_GROUPS: { id: AccessGroup; title: string; sources: readonly 
 export function groupSources<S extends string>(eligible: readonly S[]): { id: AccessGroup; title: string; sources: S[] }[] {
   return ACCESS_GROUPS.map((g) => ({ id: g.id, title: g.title, sources: g.sources.filter((s): s is S => (eligible as readonly string[]).includes(s)) })).filter((g) => g.sources.length > 0);
 }
+
+/**
+ * Whether setup finished on a paired phone counts as finished on this computer: not onboarded yet,
+ * not using another computer, a bot exists, and a provider lists a chat model here. A connected flag
+ * alone never counts. A workspace that was set up already never runs this.
+ */
+export function phoneFinishedSetup(input: { onboarded: boolean; remote: boolean; bots: number; providers?: readonly SetupProvider[]; models?: readonly SetupModel[] }) {
+  return !input.onboarded && !input.remote && input.bots > 0 && chatReadiness(input.providers, input.models).state === "ready";
+}

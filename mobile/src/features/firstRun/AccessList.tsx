@@ -1,22 +1,26 @@
 // The first launch's device access (design B): grouped rows with an Allow button each, and Done in
 // its own safe-area footer outside the list. Viewing the list asks nothing. Allow runs the same
-// check, request and save as Tools › Device access (../device/grant.ts).
+// check, request and save as Tools › Device access (../device/grant.ts), with its Apple Home levels.
+// A refusal remembers the level asked for: back from Settings, it is checked again and the row
+// offers Allow anew. Nothing turns on until the person taps Allow again.
 import { Check, CircleCheck, ExternalLink } from "lucide-react-native";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ActionSheetIOS, Alert, AppState, Linking, Platform, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { levelsOf, SOURCE_NAMES } from "@/device/tools";
+import { SOURCE_NAMES } from "@/device/tools";
 import type { DeviceLevel, DeviceSource } from "@/link/types";
 import { useDevicePrefs } from "@/state/devicePrefs";
 import { Button, IconTile, MascotPair, radius, space, T, Tap, tint, useTheme } from "@/ui";
 import { groupSources } from "../../../../desktop/src/shared/guidedSetup";
-import { grantSource, type Held, type On, usable } from "../device/grant";
+import { grantSource, type Held, levelsFor, type On, usable } from "../device/grant";
 import { SOURCE_UI } from "../device/sources";
 import { ACCESS_FOOT, ACCESS_FOOT_IOS, ACCESS_SUBTITLE, ACCESS_TITLE, ROW_WORDS } from "./words";
 
 const openSettings = () => void Linking.openSettings().catch(() => {});
+/** Sources whose data reaches bots only once AI sharing is allowed on this phone. */
+const NEEDS_AI = new Set<DeviceSource>(["reminders", "homekit"]);
 
-/** The choice for a source with both levels, in its own words. Resolves null when dismissed. */
+/** The choice for a source with two levels, in its own words. Resolves null when dismissed. */
 function chooseLevel(source: DeviceSource): Promise<On | null> {
   const name = SOURCE_NAMES[source];
   const read = ROW_WORDS[source].off;
@@ -35,68 +39,81 @@ function chooseLevel(source: DeviceSource): Promise<On | null> {
   });
 }
 
-type RowHeld = Held & { saveFailed?: boolean };
+/** What a row knows: the phone's answer, the level last asked for, and whether saving failed. */
+export type RowHeld = Held & { asked?: On; saveFailed?: boolean };
 
-function AccessRow({ source, level, held, busy, onAllow }: { source: DeviceSource; level: DeviceLevel; held: RowHeld; busy: boolean; onAllow: () => void }) {
-  const { colors } = useTheme();
-  const ui = SOURCE_UI[source];
-  const name = SOURCE_NAMES[source];
+/** A row's button and line, from the saved level and what the phone said. Plain, for tests. */
+export function rowState(source: DeviceSource, level: DeviceLevel, held: RowHeld, aiAllowed: boolean | undefined) {
   const words = ROW_WORDS[source];
   const state = held.access?.state;
   const on = level !== "off";
-  const refused = held.refused || (on && state === "denied");
+  // Refused and still not allowed by the phone: Settings. Allowed since then: Allow again.
+  const refused = !!held.refused || (on && state === "denied");
+  const label = refused ? "Settings" : held.saveFailed ? "Retry" : on ? (state === "limited" ? "Limited" : "Allowed") : "Allow";
   const detail = refused ? (Platform.OS === "ios" ? "Off in iOS Settings" : "Off in Settings")
     : held.saveFailed ? "Couldn't save. Try again."
-    : !on ? words.off
+    : !on ? (held.asked && usable(held.access) ? "Allowed in Settings. Tap Allow to use it." : words.off)
+    : NEEDS_AI.has(source) && aiAllowed === false ? "Waiting for AI sharing"
     : state === "limited" ? "Selected items only"
     : state === "asked" ? "Managed in Health"
     : level === "interact" && words.interact ? words.interact : words.off;
-  const label = busy ? "Allow" : refused ? "Settings" : held.saveFailed ? "Retry" : on ? (state === "limited" ? "Limited" : "Allowed") : "Allow";
-  const action = refused ? openSettings : on && !held.saveFailed ? undefined : onAllow;
-  const result = refused ? "off" : on ? "allowed" : "not allowed";
+  return { label, detail, refused, allowed: on && !held.saveFailed && !refused, pending: on && NEEDS_AI.has(source) && aiAllowed === false };
+}
+
+function AccessRow({ source, level, held, busy, aiAllowed, onAllow }: { source: DeviceSource; level: DeviceLevel; held: RowHeld; busy: boolean; aiAllowed: boolean | undefined; onAllow: () => void }) {
+  const { colors } = useTheme();
+  const ui = SOURCE_UI[source];
+  const name = SOURCE_NAMES[source];
+  const row = rowState(source, level, held, aiAllowed);
+  const action = row.refused ? openSettings : row.allowed ? undefined : onAllow;
   return (
     <View style={{ flexDirection: "row", alignItems: "center", gap: space.md, paddingVertical: space.md, paddingHorizontal: space.lg, minHeight: 64 }}>
       <IconTile icon={ui.icon} color={ui.color} size={36} />
       <View style={{ flex: 1, gap: 2 }}>
         <T variant="headline">{name}</T>
-        <T variant="footnote" color={refused || held.saveFailed ? "danger" : "muted"}>{detail}</T>
+        <T variant="footnote" color={row.refused || held.saveFailed ? "danger" : "muted"}>{row.detail}</T>
       </View>
       <Tap
         onPress={action}
         disabled={busy || !action}
         accessibilityRole="button"
-        accessibilityLabel={(on && !held.saveFailed && !refused ? name + ", " : label + " ") + (on && !held.saveFailed && !refused ? result : name)}
+        accessibilityLabel={row.allowed ? name + ", " + (row.pending ? "allowed, waiting for AI sharing" : "allowed") : row.label + " " + name}
         accessibilityState={{ disabled: busy || !action, busy }}
-        accessibilityHint={refused ? "Opens Settings" : undefined}
+        accessibilityHint={row.refused ? "Opens Settings" : undefined}
         style={{ minHeight: 44, minWidth: 76, paddingHorizontal: space.md, borderRadius: radius.pill, alignItems: "center", justifyContent: "center", flexDirection: "row", gap: 4,
-          backgroundColor: on && !held.saveFailed && !refused ? tint(colors.success, 0.14) : colors.canvas, borderWidth: on && !refused ? 0 : 1, borderColor: colors.line }}
+          backgroundColor: row.allowed ? tint(colors.success, 0.14) : colors.canvas, borderWidth: row.allowed ? 0 : 1, borderColor: colors.line }}
       >
-        {on && !held.saveFailed && !refused && <Check size={14} color={colors.success} strokeWidth={2.6} />}
-        {refused && <ExternalLink size={13} color={colors.ink} strokeWidth={2.2} />}
-        <T variant="subhead" weight="600" color={on && !held.saveFailed && !refused ? "success" : "ink"}>{label}</T>
+        {row.allowed && <Check size={14} color={colors.success} strokeWidth={2.6} />}
+        {row.refused && <ExternalLink size={13} color={colors.ink} strokeWidth={2.2} />}
+        <T variant="subhead" weight="600" color={row.allowed ? "success" : "ink"}>{row.label}</T>
       </Tap>
     </View>
   );
 }
 
-export function AccessList({ host, sources, onDone, done }: { host: string; sources: DeviceSource[]; onDone: () => void; done: boolean }) {
+export function AccessList({ host, sources, homeV2 = false, aiAllowed, onDone, done }: { host: string; sources: DeviceSource[]; homeV2?: boolean; aiAllowed?: boolean; onDone: () => void; done: boolean }) {
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
   const levels = useDevicePrefs((state) => state.sources);
   const [held, setHeld] = useState<Partial<Record<DeviceSource, RowHeld>>>({});
+  const heldNow = useRef(held);
+  heldNow.current = held;
   const [busy, setBusy] = useState<DeviceSource | null>(null);
   const pending = useRef(false);
   const [footer, setFooter] = useState(0);
   const groups = groupSources(sources);
 
-  // Only sources the person already turned on, or refused here, are checked. Nothing is asked.
+  // Checks only sources already on, or asked for here. Never requests anything.
   const look = useCallback(async () => {
     const now = useDevicePrefs.getState().sources;
     const found = await Promise.all(sources.map(async (source) => {
       const level = now[source] ?? "off";
-      if (level === "off") return [source, undefined] as const;
+      const asked = heldNow.current[source]?.asked;
+      if (level === "off" && !asked) return [source, undefined] as const;
       try {
-        return [source, { access: await SOURCE_UI[source].check(level as On) }] as const;
+        const access = await SOURCE_UI[source].check(level === "off" ? asked! : (level as On));
+        // A refusal stands until the phone allows it; then the row offers Allow again.
+        return [source, { access, refused: level === "off" && !usable(access) && !!heldNow.current[source]?.refused }] as const;
       } catch {
         return [source, undefined] as const;
       }
@@ -109,12 +126,7 @@ export function AccessList({ host, sources, onDone, done }: { host: string; sour
   }, [sources]);
   useEffect(() => {
     void look();
-    const sub = AppState.addEventListener("change", (state) => {
-      if (state !== "active") return;
-      // A refusal is cleared when Settings now allows it.
-      setHeld((all) => Object.fromEntries(Object.entries(all).map(([k, v]) => [k, { ...v, refused: v?.refused && !usable(v.access) ? v.refused : false }])));
-      void look();
-    });
+    const sub = AppState.addEventListener("change", (state) => state === "active" && void look());
     return () => sub.remove();
   }, [look]);
 
@@ -123,11 +135,11 @@ export function AccessList({ host, sources, onDone, done }: { host: string; sour
     pending.current = true;
     setBusy(source);
     try {
-      const options = levelsOf(source).filter((l): l is On => l !== "off");
+      const options = levelsFor(source, homeV2);
       const level = options.length > 1 ? await chooseLevel(source) : options[0];
       if (!level) return;
-      const result = await grantSource(source, level);
-      setHeld((all) => ({ ...all, [source]: { access: result.access, refused: result.refused, saveFailed: usable(result.access) && !result.saved } }));
+      const result = await grantSource(source, level, { homeV2 });
+      setHeld((all) => ({ ...all, [source]: { access: result.access, refused: result.refused, asked: level, saveFailed: usable(result.access) && !result.saved } }));
     } finally {
       pending.current = false;
       setBusy(null);
@@ -154,10 +166,8 @@ export function AccessList({ host, sources, onDone, done }: { host: string; sour
             <T variant="headline" color="ink2" accessibilityRole="header" style={{ paddingHorizontal: space.xs }}>{group.title}</T>
             <View style={{ backgroundColor: colors.surface, borderRadius: radius.lg, overflow: "hidden" }}>
               {group.sources.map((source, i) => (
-                <View key={source} style={i ? { borderTopWidth: 1, borderTopColor: colors.line, marginLeft: space.lg + 36 + space.md } : undefined}>
-                  <View style={i ? { marginLeft: -(space.lg + 36 + space.md) } : undefined}>
-                    <AccessRow source={source} level={levels[source] ?? "off"} held={held[source] ?? {}} busy={busy === source} onAllow={() => void allow(source)} />
-                  </View>
+                <View key={source} style={i ? { borderTopWidth: 1, borderTopColor: colors.line } : undefined}>
+                  <AccessRow source={source} level={levels[source] ?? "off"} held={held[source] ?? {}} busy={busy === source} aiAllowed={aiAllowed} onAllow={() => void allow(source)} />
                 </View>
               ))}
             </View>

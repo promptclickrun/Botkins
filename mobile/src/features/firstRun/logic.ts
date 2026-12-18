@@ -48,3 +48,36 @@ export function openStage(record: FirstRunRecord, host: string | undefined): "ac
 export function resumesOver(pathname: string): boolean {
   return pathname === "/" || pathname === "/brief" || pathname === "/conversation" || pathname === "/welcome";
 }
+
+// ---- The first bot, after device access ----
+// The person's path is explicit state: the starters, a starter picked and waiting on a chat model
+// ("pending"), or provider setup with the draft kept. What shows follows from it and the target
+// computer's readiness, so a model list arriving never moves the screen by itself.
+
+export type Draft = { starter?: string };
+export type FirstBotPhase = { at: "starters"; last?: Draft } | { at: "pending"; draft: Draft } | { at: "provider"; draft: Draft | null };
+export type Readiness = { state: "loading" | "ready" | "starting" | "no-provider" | "no-models" | "failed" };
+export type FirstBotView = "starters" | "checking" | "check-failed" | "provider" | "owner-help" | "open";
+
+/**
+ * What the first-bot step shows. A pick opens New bot only once the target computer lists a chat
+ * model. Unknown models wait, and a failed read offers Try again. Without a model, the owner gets
+ * provider setup and anyone else is asked to get help from the owner. Provider setup stays until its
+ * own Continue or Back.
+ */
+export function firstBotView(phase: FirstBotPhase, ready: Readiness, owner: boolean, readError: boolean): FirstBotView {
+  if (phase.at === "starters") return "starters";
+  if (phase.at === "provider") return owner ? "provider" : "owner-help";
+  if (ready.state === "ready") return "open";
+  if (ready.state === "loading" || ready.state === "starting") return readError ? "check-failed" : "checking";
+  return owner ? "provider" : "owner-help";
+}
+
+/** Readiness for someone who isn't the computer's owner: only the models they can see count. */
+export function memberReadiness(models: readonly { id: string; available?: boolean; provider?: string }[] | undefined, isChat: (m: { id: string; available?: boolean; provider?: string }) => boolean): Readiness {
+  if (!models) return { state: "loading" };
+  return models.some(isChat) ? { state: "ready" } : { state: "no-provider" };
+}
+
+/** New bot's route params for a draft started in setup. */
+export const newBotParams = (draft: Draft) => ({ ...(draft.starter && { starter: draft.starter }), firstRun: "1" });
