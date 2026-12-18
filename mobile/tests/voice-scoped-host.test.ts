@@ -505,6 +505,9 @@ test("LiveSessionController routes start, history, ask_bot send, and endLive str
   const phoneVoiceStore = create(() => ({ speed: 1, liveInput: "conversation" as const }));
 
   const { LiveSessionController } = phoneModule("../src/features/voice/live/session", {
+    "@/state/aiChoice": {authorizeAI:async()=>true,onWithdrawal:()=>()=>{}},
+    "@/state/assist": {activeFor:()=>undefined},
+    "@/device/policy": {grantFor:()=>({allowed:true,ask:false})},
     "@/state/devicePrefs": { loadDevicePrefs: async () => {}, useDevicePrefs: devicePrefsStore },
     "@/state/link": env.linkStub,
     "@/state/store": env.storeStub,
@@ -1008,6 +1011,9 @@ test("LiveSessionController startup parallelizes prefs, transport, and bounded l
     });
 
     const { LiveSessionController } = phoneModule("../src/features/voice/live/session", {
+      "@/state/aiChoice": {authorizeAI:async()=>true,onWithdrawal:()=>()=>{}},
+      "@/state/assist": {activeFor:()=>undefined},
+      "@/device/policy": {grantFor:()=>({allowed:true,ask:false})},
       "@/state/devicePrefs": {
         loadDevicePrefs: async () => {
           await tick(DEVICE_PREFS_MS);
@@ -1124,6 +1130,9 @@ test("LiveSessionController startup parallelizes prefs, transport, and bounded l
       return undefined;
     });
     const { LiveSessionController } = phoneModule("../src/features/voice/live/session", {
+      "@/state/aiChoice": {authorizeAI:async()=>true,onWithdrawal:()=>()=>{}},
+      "@/state/assist": {activeFor:()=>undefined},
+      "@/device/policy": {grantFor:()=>({allowed:true,ask:false})},
       "@/state/devicePrefs": {
         loadDevicePrefs: async () => {
           await tick(DEVICE_PREFS_MS);

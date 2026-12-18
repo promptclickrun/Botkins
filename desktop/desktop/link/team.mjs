@@ -554,6 +554,7 @@ const POLICY = {
   "link.voice.live": ["agents", "chat"],
   "link.voice.endLive": ["agents", "chat"],
   "link.device.sources": "owner",
+  "link.screenAssist": "owner",
   "link.device.answer": "owner",
   "link.device.file": "owner",
   "link.device.geofence": "owner",

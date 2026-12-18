@@ -21,6 +21,7 @@
 
 import { base64url, verifyEd25519 } from "./pure.ts";
 import { pemToPkcs8 } from "./push.ts";
+import {reserve} from './public-clip.ts';
 
 export const FEEDBACK_PREFIX = "botkins-feedback-v1:";
 export const MAX_BODY = 32 * 1024;
@@ -117,6 +118,8 @@ export function corsFor(origin: string | null): Record<string, string> {
 }
 
 export type FeedbackEnv = {
+  FEEDBACK_CLIPS?: R2Bucket;
+  FEEDBACK_CLIP_ORIGIN?: string;
   GITHUB_APP_ID?: string;
   GITHUB_APP_INSTALLATION_ID?: string;
   /** PEM text of the app's PKCS#8 private key. */
@@ -232,7 +235,9 @@ export async function handleFeedback(request: Request, env: FeedbackEnv, limited
   if (!app || !repo) return fail("feedback_off", 503);
   if (!(request.headers.get("content-type") ?? "").toLowerCase().startsWith("application/json")) return fail("bad_request", 400);
 
-  const raw = await readCapped(request, MAX_BODY);
+  const video = new URL(request.url).pathname==='/v2/feedback';
+  if(video && !env.FEEDBACK_CLIPS)return fail('feedback_off',503);
+  const raw = await readCapped(request, video?2500000:MAX_BODY);
   if (raw === null) return fail("too_large", 413);
   let body: unknown;
   try {
@@ -240,7 +245,7 @@ export async function handleFeedback(request: Request, env: FeedbackEnv, limited
   } catch {
     return fail("bad_request", 400);
   }
-  if (!isObject(body) || body.v !== 1 || typeof body.report !== "string") return fail("bad_request", 400);
+  if (!isObject(body) || body.v !== (video?2:1) || typeof body.report !== "string" || body.report.length>MAX_BODY || (video && typeof body.key!=='string')) return fail("bad_request", 400);
 
   let source: Source;
   let limitKey: string;
@@ -265,6 +270,14 @@ export async function handleFeedback(request: Request, env: FeedbackEnv, limited
   if (limited && !(await env.FEEDBACK.limit({ key: limitKey })).success) return fail("rate_limited", 429);
 
   const issue = issueFor(report, source);
+  let reservation:Awaited<ReturnType<typeof reserve>>|undefined;
+  if(video){
+    try { reservation=await reserve(env,body.report,String(body.key),body.media); }
+    catch { return fail('invalid_or_duplicate_clip',400); }
+    const {objectId:_o,deviceId:_d,...safe}=report;
+    issue.body=issueFor(safe,source).body+`\n\n[Public screen clip (expires in seven days)](${reservation.url})`;
+  }
+  let published=false;
   try {
     const token = await installationToken(app, fetcher);
     if (!token) return fail("github_failed", 502);
@@ -284,9 +297,15 @@ export async function handleFeedback(request: Request, env: FeedbackEnv, limited
     const created = (await response.json()) as { number?: number; html_url?: string };
     console.log(JSON.stringify({ event: "feedback", source, status: 201 }));
     told(env, waitUntil, "created", source, 201);
-    return Response.json({ number: created.number, url: created.html_url }, { status: 201, headers: { "cache-control": "no-store", ...cors } });
+    if(reservation){
+      if (!created.number || created.html_url!==`https://github.com/${repo}/issues/${created.number}`) return fail('github_failed',502);
+      await reservation.publish();published=true;
+    }
+    return Response.json({ number: created.number, url: created.html_url, ...(published&&{clipPublished:true}) }, { status: 201, headers: { "cache-control": "no-store", ...cors } });
   } catch {
     console.log(JSON.stringify({ event: "feedback", source, status: "unreachable" }));
     return fail("github_failed", 502);
+  } finally {
+    if(reservation&&!published)await reservation.clear().catch(()=>{});
   }
 }

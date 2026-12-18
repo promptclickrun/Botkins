@@ -43,12 +43,13 @@ export const PHONE_TOOLS = {
   phone_music_add_playlist: { source: "music", level: "interact", args: ["playlistId", "songIds"], label: "Added songs to an Apple Music playlist" },
   phone_music_add_library: { source: "music", level: "interact", args: ["id", "type"], label: "Added music to your library" },
   phone_mail_compose: { source: "mail", level: "interact", args: ["to", "cc", "bcc", "subject", "body", "html"], hands: true, label: "Opened an email for you" },
+  phone_messages_compose: { source: "messages", level: "interact", args: ["to", "contact", "body", "picture"], hands: true, label: "Opened a text for you" },
 } satisfies Record<string, PhoneTool>;
 
 export type PhoneToolName = keyof typeof PHONE_TOOLS;
 
-export const SOURCES: DeviceSource[] = ["alarms", "calendar", "contacts", "health", "location", "photos", "music", "mail"];
-export const SOURCE_NAMES: Record<DeviceSource, string> = { alarms: "Alarms", calendar: "Calendar", contacts: "Contacts", health: "Health", location: "Location", photos: "Photos", music: "Apple Music", mail: "Mail" };
+export const SOURCES: DeviceSource[] = ["alarms", "calendar", "contacts", "health", "location", "photos", "music", "mail", "messages"];
+export const SOURCE_NAMES: Record<DeviceSource, string> = { alarms: "Alarms", calendar: "Calendar", contacts: "Contacts", health: "Health", location: "Location", photos: "Photos", music: "Apple Music", mail: "Mail", messages: "Messages" };
 
 const RANK: Record<DeviceLevel, number> = { off: 0, read: 1, interact: 2 };
 

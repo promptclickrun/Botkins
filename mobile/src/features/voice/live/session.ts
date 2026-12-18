@@ -2,6 +2,9 @@
 // controller, so transcript/history, tools and turn control cannot drift between devices.
 import type { Calls, LiveProvider } from "@/link/types";
 import { loadDevicePrefs, useDevicePrefs } from "@/state/devicePrefs";
+import { authorizeAI, onWithdrawal } from '@/state/aiChoice';
+import { activeFor, visualTurn, cancelQuestion } from '@/state/assist';
+import { grantFor } from '@/device/policy';
 import { callHost, holdBackgroundLink } from "@/state/link";
 import { showToast, useApp } from "@/state/store";
 import { unscopeId } from "@/state/unified";
@@ -200,6 +203,11 @@ export class LiveSessionController {
       return;
     }
     const plan = planFor(provider, this.options.kit);
+    if (!useApp.getState().hostedDemo && !await authorizeAI(hostId,provider,'voice')) {
+      this.end('Live voice needs your permission.');return;
+    }
+    if(this.ended || !this.sameComputer())return;
+    this.offs.push(onWithdrawal(()=>this.end('Permission withdrawn.')));
     if (!plan) {
       this.end(UPDATE_APP);
       return;
@@ -246,20 +254,32 @@ export class LiveSessionController {
       }
     };
     const inputItem = (item: string) => {
+      if (activeFor(hostId,chatId,this.rawBotId))cancelQuestion();
       if (this.sessionId && this.options.savesTurns && provider !== "codex") history().start("input-" + item);
     };
-    const run = chatTools(chatAccess(chatId, hostId), undefined, (text) => {
+    const regular = chatTools(chatAccess(chatId, hostId), undefined, (text) => {
       if (this.options.savesTurns && this.sessionId) return history().claim();
       if (!lastSpeech || lastSpeech.id === claimed || lastSpeech.text.trim() !== text.trim()) return;
       claimed = lastSpeech.id;
       return claimed;
     });
+    const run:typeof regular = async(name,args)=>{
+      const screen = activeFor(hostId,chatId,this.rawBotId);
+      if(!screen || name!=='ask_bot' || typeof args.message!=='string')return regular(name,args);
+      if(this.ended || !this.sameComputer())return 'The call ended.';
+      try { return await visualTurn(screen,args.message,true); }
+      catch { return 'No reliable current view. Ask the person to show the relevant screen again. Do not infer a step from history.'; }
+    };
     let held: LiveTransport | null = null;
     try {
       // Load local voice prefs and optional bounded location concurrently so neither serializes call startup.
       const voicePrefsReady = loadPhoneVoice().catch(() => {});
       const contextReady = boundedLiveContext(
-        () => loadDevicePrefs().then(() => useApp.getState().hostedDemo ? {} : useDevicePrefs.getState().sources),
+        () => loadDevicePrefs().then(() => {
+          const {sources,limits}=useDevicePrefs.getState();
+          const access=grantFor(sources,limits,hostId,this.rawBotId,'location','read');
+          return useApp.getState().hostedDemo || !access.allowed || access.ask ? {} : sources;
+        }),
         readLocation,
       ).catch(() => undefined);
       // Keep the local track closed until the saved input mode is known. No
@@ -389,6 +409,7 @@ export class LiveSessionController {
 
   /** The dock shows listening at once; the transport stops the voice after. */
   interrupt() {
+    if(this.hostId && activeFor(this.hostId,this.options.chatId,this.rawBotId))cancelQuestion();
     if (this.state.status === "speaking" || this.state.status === "thinking") this.update({ status: "listening", botSound: false });
     this.transport?.interrupt();
   }
@@ -396,6 +417,7 @@ export class LiveSessionController {
   /** Holding the strip is the person's turn: it interrupts the bot, and the dock shows listening at once. */
   press() {
     if (this.state.holding || !this.started || this.ended) return;
+    if(this.hostId && activeFor(this.hostId,this.options.chatId,this.rawBotId))cancelQuestion();
     const speaking = this.state.status === "speaking" || this.state.status === "thinking";
     this.update(speaking ? { holding: true, status: "listening", botSound: false } : { holding: true });
     this.transport?.press();
@@ -408,6 +430,7 @@ export class LiveSessionController {
   }
 
   end(reason?: string) {
+    if(this.hostId && activeFor(this.hostId,this.options.chatId,this.rawBotId))cancelQuestion();
     if (this.ended) return;
     this.ended = true;
     this.releaseBackgroundHold?.();

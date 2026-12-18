@@ -10,6 +10,7 @@ import { RoomFlow, WEDGED_CLOSE, WEDGED_REASON } from "./flow.ts";
 import { DurableObject } from "cloudflare:workers";
 import { HOST_GROUP_LENGTH, HOST_PROTOCOL, HOST_PROTOCOL_V3, PHONE_PROTOCOL, hex, hostProof, hostProofV3, networkOf, sha256, unhex } from "./pure.ts";
 import { handleFeedback } from "./feedback.ts";
+import { readPublicClip } from './public-clip.ts';
 import {
   GITHUB_AGENT_SLUG_DEFAULT,
   GITHUB_CLAIM_MAX,
@@ -176,6 +177,11 @@ export default {
     if (url.pathname === "/v1/push") return handlePush(request, env, limited, network);
     // Bug reports and feature requests become GitHub issues: its own checks, in ./feedback.ts.
     if (url.pathname === "/v1/feedback") return handleFeedback(request, env, limited, network, fetch, (promise) => ctx.waitUntil(promise));
+    if (url.pathname === '/v2/feedback') return handleFeedback(request, env, limited, network, fetch, promise=>ctx.waitUntil(promise));
+    if (url.pathname.startsWith('/v2/feedback/')) {
+      if (limited && !(await env.REQUESTS.limit({key:network})).success) return plain('Too many requests',429);
+      return readPublicClip(request,env);
+    }
     // GitHub App webhooks ("Botkins Agent"): HMAC-verified, rate-limited, deduped, fanned out to bound & subscribed hosts.
     if (url.pathname === GITHUB_EVENTS_PATH) return handleGitHubWebhook(request, env, limited, network);
     // GitHub App installation OAuth setup callback ("Botkins Agent"): binds installation_id -> room.

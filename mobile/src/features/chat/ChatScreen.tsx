@@ -31,6 +31,9 @@ import { usePickerHost } from "@/features/models/ModelPickerHost";
 import { api, attempt, hostView, loadEarlier, primeChat, reactToMessage, startBotThread } from "@/state/link";
 import { StopExternalTask } from "@/features/work/StopExternalTask";
 import { parseScopedId } from "@/state/unified";
+import { ScreenHelp } from './ScreenHelp';
+import { activeFor, visualTurn, useAssist, stopAssist } from '@/state/assist';
+import { authorizeAI } from '@/state/aiChoice';
 import { detectClientTimeZone } from "@/state/timezones";
 import { isRoutineChat } from "../../../link-host/routine-chat.mjs";
 import { effectiveModel, effortLabel, findModel, modelName } from "@/state/models";
@@ -838,6 +841,9 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
     }
   }, [requestedPin, chat, destinationPin, finishJump, phonePinsLoaded]);
   const focused = useIsFocused();
+  useEffect(()=>{
+    if(focused && chat && planHost && useAssist.getState().active && !activeFor(planHost,chatId,chat.botId))stopAssist();
+  },[focused,planHost,chatId,chat?.botId]);
   const [viewsOpen, setViewsOpen] = useState(false);
   const [optionsOpen, setOptionsOpen] = useState(false);
   const dismissRail = useRef<(() => void) | null>(null);
@@ -1055,6 +1061,21 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   };
   /** `fromComposer`: what the person wrote, so a pinned card and a quote go with it. A reply's own buttons send plain text. */
   const send = (value: string, options?: SendOptions, fromComposer = true, mentions: DraftMention[] = []): Promise<boolean> => {
+    const screen = chat && planHost && activeFor(planHost,chatId,chat.botId);
+    if (fromComposer && screen) {
+      if(!value.trim() || options?.attachments?.length || options?.refs?.length || pinned || quote || mentions.length || value.startsWith('/')) {
+        showToast('Send a screen question by itself, or end screen help first.','error');
+        return Promise.resolve(false);
+      }
+      return visualTurn(screen,value.trim()).then(()=>{clearSentDraft(true);return true;},error=>{showToast(error?.message || 'The screen is unavailable.','error');return false;});
+    }
+    if (planHost && choice && !useApp.getState().hostedDemo) {
+      return authorizeAI(planHost,[choice.provider??info?.provider,choice.model,choice.source].filter(Boolean).join(' / '),'chat')
+        .then(ok=>ok && sendNormal(value,options,fromComposer,mentions));
+    }
+    return sendNormal(value,options,fromComposer,mentions);
+  };
+  const sendNormal = (value:string,options?:SendOptions,fromComposer=true,mentions:DraftMention[]=[]):Promise<boolean> => {
     const typed = value.trim();
     // Expand picked pull requests into links without moving them in the prompt.
     const composed = withRail(typed, fromComposer ? options?.refs : undefined);
@@ -1612,6 +1633,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
               ) : canChat ? (
                 <View onTouchStartCapture={outsideTap.cancel} hitSlop={{ bottom: 12 }} style={{ paddingHorizontal: space.md, gap: space.sm }}>
                   <TalkBar chatId={chatId} botId={chat?.botId} />
+                  {planHost && !group && !member && !projectChat && picker.access.capabilities?.includes('screenAssist') && <ScreenHelp host={planHost} chatId={chatId} botId={chat.botId}/>}
                   <VoiceDock chatId={chatId} hero={!!bar} active={focused} />
                   {!docked && <CompactionPill chatId={chatId} />}
                   {!docked && !!typingLabel && <TypingRow label={typingLabel} />}

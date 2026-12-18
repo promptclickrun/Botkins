@@ -1392,7 +1392,7 @@ export function createRelay({
   async function forwardPush(request, route = "/v1/push", off = "push_off") {
     if (request.method !== "POST") return Response.json({ error: "method_not_allowed" }, { status: 405 });
     if (pushUpstream === "off") return Response.json({ error: off }, { status: 503 });
-    const body = await readCappedText(request, MAX_PUSH_BODY);
+    const body = await readCappedText(request, route === '/v2/feedback' ? 2500000 : MAX_PUSH_BODY);
     if (body === null) return Response.json({ error: "too_large" }, { status: 413 });
     try {
       const upstream = await fetch(pushUpstream.replace(/\/+$/, "") + route, {
@@ -1626,6 +1626,10 @@ export function createRelay({
     }
     // A computer's signed bug report or feature request goes on to the upstream relay, which holds
     // the GitHub token and checks the signature. This relay never sees a token of its own.
+    if (url.pathname === '/v2/feedback') {
+      if (!allowed('requests',network)) return plain('Too many requests',429);
+      return forwardPush(request,'/v2/feedback','feedback_off');
+    }
     if (url.pathname === "/v1/feedback") {
       if (!allowed("requests", network)) return Response.json({ error: "rate_limited" }, { status: 429 });
       return forwardPush(request, "/v1/feedback", "feedback_off");

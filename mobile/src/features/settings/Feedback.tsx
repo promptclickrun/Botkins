@@ -1,6 +1,7 @@
 import * as Application from "expo-application";
 import Constants from "expo-constants";
 import { Check } from "lucide-react-native";
+import {BugReplay,useLocalClip,publicConfirmation} from './BugReplay';
 import { useState } from "react";
 import { Linking, Platform, View } from "react-native";
 import { useOnline, usePart } from "@/state/hooks";
@@ -28,6 +29,8 @@ export default function Feedback() {
   const [busy, setBusy] = useState(false);
   const [sent, setSent] = useState<{ number: number; url: string } | null>(null);
   const [diagnostics, setDiagnostics] = useState(true);
+  const {clip,select}=useLocalClip();
+  const canClip=Platform.OS==='ios' && meta?.capabilities.includes('feedback-clips-v1') && meta?.you?.kind!=='member';
   const ids = useTelemetry();
   const { colors } = useTheme();
 
@@ -36,9 +39,13 @@ export default function Feedback() {
   const ready = title.trim().length >= 4 && body.trim().length >= 4 && online && supported && !busy;
 
   async function send() {
+    if(busy)return;
     setBusy(true);
     try {
+      const publicClip=clip ? await publicConfirmation(clip,title,body) : undefined;
+      if(clip && (!publicClip || kind!=='bug' || !canClip))return;
       const answer = await api["link.feedback.send"]({
+        ...(publicClip && {publicClip}),
         kind,
         title: title.trim(),
         body: body.trim(),
@@ -47,11 +54,12 @@ export default function Feedback() {
           app: Platform.OS === "ios" ? "Botkins iOS" : "Botkins Android",
           version: build && build !== version ? version + " (" + build + ")" : version,
           platform: (Platform.OS === "ios" ? "iOS " : "Android ") + String(Platform.Version),
-          ...(ids.objectId && { objectId: ids.objectId }),
-          ...(ids.deviceId && { deviceId: ids.deviceId }),
+          ...(!clip && ids.objectId && { objectId: ids.objectId }),
+          ...(!clip && ids.deviceId && { deviceId: ids.deviceId }),
         }),
       });
       feature("feedback_sent");
+      select(null);
       setSent(answer);
       setTitle("");
       setBody("");
@@ -86,7 +94,7 @@ export default function Feedback() {
             { value: "feature", label: "Feature request" },
           ]}
           value={kind}
-          onChange={setKind}
+          onChange={k=>{if(!busy){select(null);setKind(k);}}}
         />
         <Field label="Title" placeholder={kind === "bug" ? "What went wrong, in a few words" : "What you'd like, in a few words"} value={title} onChangeText={setTitle} maxLength={120} returnKeyType="next" />
         <Field
@@ -97,6 +105,7 @@ export default function Feedback() {
           maxLength={8000}
           area
         />
+        {canClip && kind==='bug' && <BugReplay clip={clip} select={select} busy={busy}/>}
         <Tap
           onPress={() => setDiagnostics((on) => !on)}
           feel="select"
@@ -124,13 +133,13 @@ export default function Feedback() {
           <T variant="callout" style={{ flex: 1 }}>You agree to include app analytics for diagnostics</T>
         </Tap>
         <T variant="footnote" color="muted">
-          {diagnostics
+          {clip ? (diagnostics?'Public report with app version and platform.':'Public report without diagnostics.') : diagnostics
             ? "Posts a public GitHub issue with this text, the app version (" + (version || "unknown") + "), your platform, your Object ID and this phone's Device ID. Leave out anything private."
             : "Posts a public GitHub issue with this text only. Leave out anything private."}
         </T>
         {!supported && !!meta && <T variant="footnote" color="danger">Update Botkins on your computer to send feedback from here.</T>}
         {!online && <T variant="footnote" color="danger">Connect to your computer to send feedback.</T>}
-        <Button title={kind === "bug" ? "Report bug" : "Send request"} onPress={() => void send()} loading={busy} disabled={!ready} wide />
+        <Button title={clip ? "Review public submission" : kind === "bug" ? "Report bug" : "Send request"} onPress={() => void send()} loading={busy} disabled={!ready} wide />
       </View>
     </Page>
   );
