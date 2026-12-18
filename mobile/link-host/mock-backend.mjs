@@ -1665,7 +1665,7 @@ export class MockBackend {
     // What this stand-in app supports itself, beyond the link's own list.
     // "files-v1": a file out and in as text, without a dialog. "folders-v1": the folder browser.
     // "artifacts-v1": what the bots made or were given, from an index the app keeps (here: made up).
-    this.capabilities = ["main-chat-v1", SYNC_SETTINGS_CAP, WORK_IN_CHAT_CAP, CHAT_DISPLAY_SWITCHES_CAP, "message-reactions-v1", "client-message-id-v1", "voice-turns-v1", "voice-history-v1", "quiet-replies-v1", "routine-delivery-v1", "routine-owner-v1", ...(process.env.BOTKINS_DEV_NO_OUTPUT === "off" ? [] : ["routine-no-output-v1"]), "routine-scripts-v1", "routine-models-v1", "subagent-models-v1", "model-failover-v1", "routine-silent-v1", "routine-notify-targets-v1", "routine-self-destruct-v1", "routine-light-context-v1", "proactive-agent-v2", "proactive-learning-v1", "proactive-team-v1", "background-sync-v1", "proactive-traces-v1", "self-improvement-v1", "upkeep-v1", "continuity-v1", ...(process.env.BOTKINS_DEV_MEMORY_IMPORT === "off" ? [] : ["memory-import-v1"]), ...(process.env.BOTKINS_DEV_TIMEZONES === "off" ? [] : ["timezones-v1"]), "people-graph-v1", "bot-profile-files-v1", "bot-voice-context-v1", "feed-brief-v1", "goal-workspaces-v1", "models-v2", ...(process.env.BOTKINS_DEV_MODELS_REFRESH === "off" ? [] : ["models-refresh-v1"]), ...(process.env.BOTKINS_DEV_PROVIDER_CLI_UPDATE === "off" ? [] : ["provider-cli-update-v1"]), "fast-mode-v1", "side-pane-v1", "files-v1", "folders-v1", "project-artifacts-v1", "artifacts-v1", "secure-input-v1", "chat-title-regeneration-v1", ...(process.env.BOTKINS_DEV_EXPORT === "off" ? [] : ["chat-export-v1"]), ...(process.env.BOTKINS_DEV_USAGE === "off" ? [] : ["provider-usage-v1", "chatgpt-banked-resets-v1"])];
+    this.capabilities = ["main-chat-v1", SYNC_SETTINGS_CAP, WORK_IN_CHAT_CAP, CHAT_DISPLAY_SWITCHES_CAP, "message-reactions-v1", "client-message-id-v1", "voice-turns-v1", "voice-history-v1", "quiet-replies-v1", "routine-delivery-v1", "routine-owner-v1", ...(process.env.BOTKINS_DEV_NO_OUTPUT === "off" ? [] : ["routine-no-output-v1"]), "routine-scripts-v1", "routine-models-v1", "subagent-models-v1", "model-failover-v1", "orchestration-rules-v1", "routine-silent-v1", "routine-notify-targets-v1", "routine-self-destruct-v1", "routine-light-context-v1", "proactive-agent-v2", "proactive-learning-v1", "proactive-team-v1", "background-sync-v1", "proactive-traces-v1", "self-improvement-v1", "upkeep-v1", "continuity-v1", ...(process.env.BOTKINS_DEV_MEMORY_IMPORT === "off" ? [] : ["memory-import-v1"]), ...(process.env.BOTKINS_DEV_TIMEZONES === "off" ? [] : ["timezones-v1"]), "people-graph-v1", "bot-profile-files-v1", "bot-voice-context-v1", "feed-brief-v1", "goal-workspaces-v1", "models-v2", ...(process.env.BOTKINS_DEV_MODELS_REFRESH === "off" ? [] : ["models-refresh-v1"]), ...(process.env.BOTKINS_DEV_PROVIDER_CLI_UPDATE === "off" ? [] : ["provider-cli-update-v1"]), "fast-mode-v1", "side-pane-v1", "files-v1", "folders-v1", "project-artifacts-v1", "artifacts-v1", "secure-input-v1", "chat-title-regeneration-v1", ...(process.env.BOTKINS_DEV_EXPORT === "off" ? [] : ["chat-export-v1"]), ...(process.env.BOTKINS_DEV_USAGE === "off" ? [] : ["provider-usage-v1", "chatgpt-banked-resets-v1"])];
     this.capabilities.push("chat-goal-v1", "markdown-files-v1");
     if (process.env.BOTKINS_DEV_GEOFENCES !== "off") {
       this.geofenceEvents = [];
@@ -3160,6 +3160,21 @@ export class MockBackend {
       const { appearance, ...rest } = patch ?? {};
       const settings = this.state.settings;
       if ("computerUseModel" in rest) throw new Error("Choose a computer-use model with setModel.");
+      // The owner's orchestration rules ("orchestration-rules-v1"): a whole list, stamped like the computer stamps it.
+      if ("orchestrationRules" in rest) {
+        if (!Array.isArray(rest.orchestrationRules) || rest.orchestrationRules.length > 64) throw new Error("Keep at most 64 rules.");
+        const before = new Map((settings.orchestrationRules ?? []).map((rule) => [rule.id, rule]));
+        rest.orchestrationRules = rest.orchestrationRules.map((rule) => {
+          if (!rule || typeof rule.id !== "string" || !(rule.preferredModel || rule.defaultEffort || rule.allowedEfforts?.length)) throw new Error("Give each rule a preferred model, a default thinking level or allowed levels.");
+          const { by, updatedAt, ...fields } = rule;
+          const old = before.get(rule.id);
+          if (old) {
+            const { by: oldBy, updatedAt: oldAt, ...oldFields } = old;
+            if (JSON.stringify(oldFields) === JSON.stringify(fields)) return old;
+          }
+          return { ...fields, by: { kind: "person", id: "owner" }, updatedAt: Date.now() };
+        });
+      }
       for (const key of ["computerUse", "realtimeComputerUse"]) {
         if (key in rest && typeof rest[key] !== "boolean") throw new Error("Choose on or off");
       }
@@ -5214,6 +5229,19 @@ export class MockBackend {
     modelHolds() {
       this.state.modelHolds ??= [{ kind: "quota", key: "model:copilot/gpt-5", provider: "copilot", model: "gpt-5", since: Date.now(), until: Date.now() + 6 * 60 * 60 * 1000, strikes: 1, reason: "429 Too Many Requests" }];
       return this.state.modelHolds;
+    },
+    /** The demo's preview of a dispatch under the rules ("orchestration-rules-v1"): each field that a rule names must match; later rules win. */
+    previewOrchestration(input = {}) {
+      const rules = (input.rules ?? this.state.settings.orchestrationRules ?? []).filter((rule) => rule.enabled !== false);
+      const family = (id, prefix) => !!id && id.toLowerCase().startsWith(prefix.toLowerCase()) && (id.length === prefix.length || /[-._/:@ ]/.test(id[prefix.length]));
+      const hit = rules.filter((r) => (!r.provider || r.provider === input.provider) && (!r.model || r.model === input.model) && (!r.family || family(input.model, r.family)) && (!r.role || r.role === input.role) && (!r.workType || r.workType === input.workType) && (!r.botId || r.botId === input.botId));
+      let provider = input.provider, model = input.model, effort = input.effort, fallback;
+      for (const rule of hit) if (rule.preferredModel) { const at = rule.preferredModel.indexOf("/"); provider = rule.preferredModel.slice(0, at); model = rule.preferredModel.slice(at + 1); }
+      const allowed = hit.findLast((rule) => rule.allowedEfforts)?.allowedEfforts;
+      const preferred = hit.findLast((rule) => rule.defaultEffort)?.defaultEffort;
+      if (effort && allowed && !allowed.includes(effort)) { fallback = effort + " isn't allowed here"; effort = undefined; }
+      effort ??= preferred;
+      return { ...(provider && { provider }), ...(model && { model }), ...(effort && { effort }), matched: hit.map((rule) => rule.id), ...(fallback && { fallback }) };
     },
     clearModelHold(key) {
       const before = this.handlers.modelHolds.call(this);

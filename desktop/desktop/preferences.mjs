@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { orchestrationRules } from './orchestration.mjs';
 import { backgroundField } from "./startup.mjs";
 import { defaultQuickChat, quickChatField } from "./quick-chat.mjs";
 import { defaultHoldDictate, holdDictateField } from "./hold-dictate.mjs";
@@ -407,6 +408,7 @@ export function sourceRecordTypesField(value = {}, current = defaultSourceRecord
 
 export const defaultSettings = {
   model: { model: "auto" },
+  orchestrationRules: [],
   appearance: {
     // System, light or dark.
     theme: "system",
@@ -588,10 +590,13 @@ export function clarificationMessage(settings, { autonomous = false } = {}) {
     : "";
 }
 
-export function changeSettings(settings, patch) {
+export function changeSettings(settings, patch, { ruleAuthor } = {}) {
   const next = { ...settings };
   for (const [key, value] of Object.entries(patch)) {
     switch (key) {
+      case 'orchestrationRules':
+        next[key] = orchestrationRules(value, { previous: settings[key], author: ruleAuthor });
+        break;
       case "appearance": {
         if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Invalid appearance choice");
         const appearance = { ...appearanceField(settings.appearance), ...value };

@@ -304,6 +304,8 @@ export default function RootLayout() {
               <Stack.Screen name="models/router" />
               <Stack.Screen name="models/router-pool" />
               <Stack.Screen name="models/holds" />
+              <Stack.Screen name="models/orchestration" />
+              <Stack.Screen name="models/orchestration-rule" />
               <Stack.Screen name="models/[id]" />
               <Stack.Screen name="models/signin" options={{ ...sheet, sheetAllowedDetents: [0.75, 1] }} />
               <Stack.Screen name="projects/index" />

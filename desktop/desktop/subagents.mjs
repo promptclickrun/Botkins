@@ -19,6 +19,8 @@ import { bounded, listenChild, recordChildReasoning, turnLive } from "./child-wo
 import { DEFAULT_HARNESS_ENGINE, validateSelection } from "./preferences.mjs";
 import { canonicalModelId } from "./model-ids.mjs";
 import { ROUTER_PATTERNS } from "./router.mjs";
+import { checkRules, resolveDelegation, scopedRules, workTypeField } from './orchestration.mjs';
+import { confirmDelegation, overrideParameter, workTypeParameter } from './orchestration-tools.mjs';
 
 /** What a subagent_run child is called to a plugin hook (`agentType`, `agentName`); a Copilot `task` child says its agent type. */
 export const SUBAGENT_TYPE = "botkins-subagent";
@@ -75,7 +77,7 @@ async function resolveSubagentModel(ws, spec, effort) {
       .join(", ");
     throw new Error(`Unknown subagent model "${raw}". Available models include: ${sample || "none"}.`);
   }
-  return validateSelection(catalog, { provider: match.provider, model: match.id, ...(effort && { reasoningEffort: effort }) });
+  return validateSelection(catalog, { provider: match.provider, model: match.id, ...(match.source && { source: match.source }), ...(effort && { reasoningEffort: effort }) });
 }
 
 /**
@@ -196,6 +198,8 @@ export class Subagents {
           type: "object",
           properties: {
             task: { type: "string", description: "Task prompt for a single subagent." },
+            work_type: workTypeParameter,
+            confirm_override: overrideParameter,
             ...profileField,
             label: { type: "string", description: "Short label shown in Activity (2-5 words)." },
             model: { type: "string", description: "Optional model for this worker, from any provider switched on here (e.g. 'gemini-4-neon' or 'openrouter/qwen/qwen3-coder'). Defaults to the default subagents model when one is set, else the current chat model. Pick a cheaper model for simple work." },
@@ -213,6 +217,8 @@ export class Subagents {
                 type: "object",
                 properties: {
                   task: { type: "string", description: "Task prompt for this subagent." },
+                  work_type: workTypeParameter,
+                  confirm_override: overrideParameter,
                   ...profileField,
                   label: { type: "string", description: "Short label shown in Activity." },
                   model: { type: "string", description: "Optional model override for this subagent." },
@@ -339,6 +345,7 @@ export class Subagents {
 
     // Validate all specs up front before spawning anything.
     const prepared = [];
+    const policy = this.ws.state.settings.orchestrationRules;
     for (let i = 0; i < specs.length; i++) {
       const item = specs[i] ?? {};
       const body = typeof item.task === "string" ? item.task.trim() : "";
@@ -351,10 +358,11 @@ export class Subagents {
       if (profile && item.pattern && item.pattern !== "single") throw new Error(`Subagent #${i + 1}: use a single worker for a plugin profile.`);
       const pattern = profile ? "single" : item.pattern;
       const effort = optionalText(item.reasoning_effort, 20);
-      // Precedence (docs/router-effort-policy.md): a model named on this dispatch wins; otherwise in a routed job
-      // the router picks the best pool model, reasoning effort and pattern for this subagent task; outside a routed
-      // job the Default subagents model or the parent chat's model applies.
-      const named = await resolveSubagentModel(this.ws, item.model, effort);
+      const scope = { role: 'subagent', botId: bot.id, workType: workTypeField(item.work_type ?? args.work_type) };
+      const governed = scopedRules(this.ws, scope).length > 0;
+      const exception = item.confirm_override === true;
+      // Defer effort validation until the target of an owner preference is known.
+      const named = await resolveSubagentModel(this.ws, item.model, governed && !exception ? undefined : effort);
       const ownerDefault = named ? undefined : await this.defaultModel();
       let modelOverride = named ?? ownerDefault;
       // The Botkins Router: the job's policy picks this child's model, effort and pattern (desktop/router.mjs).
@@ -366,12 +374,23 @@ export class Subagents {
       });
       if (plan?.selection && !named) modelOverride = plan.selection;
       // An effort with no model named: the routed, default or parent model must offer it, else say so (never claim it ran).
-      if (effort && !named) modelOverride = await withEffort(this.ws, modelOverride ?? this.ws.effectiveModel(chat), effort);
+      if (effort && !named && !governed) modelOverride = await withEffort(this.ws, modelOverride ?? this.ws.effectiveModel(chat), effort);
+      let orchestration;
+      if (governed || exception) {
+        const human = exception && await confirmDelegation(this.ws, chat, run, task, named, `Subagent: ${label}\n${body}`);
+        const resolved = await resolveDelegation(this.ws, { ...scope, plan, selection: modelOverride ?? this.ws.effectiveModel(chat),
+          requestedEffort: effort, human, attachments: task.attachments, source: named ? 'agent' : plan ? 'router' : 'default' });
+        modelOverride = resolved.selection;
+        orchestration = resolved.trace;
+      }
+      if (plan) plan.trace.workType = scope.workType;
       if (profile) modelOverride ??= this.ws.effectiveModel(chat);
       if (!plan && item.pattern && item.pattern !== "single") throw new Error(`Subagent #${i + 1}: pattern needs a Botkins Router chat. Leave it out here.`);
       const folderOverride = resolveSubagentFolder(this.ws, chat, item.cwd);
       prepared.push({
+        policy,
         plan,
+        orchestration,
         body,
         profile,
         label,
@@ -418,6 +437,8 @@ export class Subagents {
       body: String(spec.body ?? "").slice(0, TASK_MAX),
       label: cleanLine(spec.label, LABEL_MAX) || "Router worker",
       modelOverride: spec.modelOverride,
+      policy: spec.policy,
+      orchestration: spec.orchestration,
       readonly: spec.readonly === true,
       enforceReadonly: spec.readonly === true,
       routerWorker: spec.routerWorker === true,
@@ -490,6 +511,7 @@ export class Subagents {
       stoppable: true,
       ...(spec.parentAgentId && { parentAgentId: spec.parentAgentId }),
       model: record.model ?? modelName(effective),
+      ...(spec.orchestration && { orchestration: spec.orchestration }),
       ...(effective?.reasoningEffort && { reasoningEffort: effective.reasoningEffort }),
     });
     // A group speaker's view is temporary. Save the wake on the real chat and
@@ -521,6 +543,7 @@ export class Subagents {
         ...(spec.modelOverride && { model: spec.modelOverride }),
         helper: true,
         subagent: true,
+        delegationRules: spec.policy,
         // The child's identity to its own plugin hooks (Workspace childHooks) and to subagentStart/Stop.
         subagentId: id,
         temporary: true,
@@ -589,6 +612,7 @@ export class Subagents {
         const rawPrompt = extra + (whose ? whose + "\n" : "") + this.childTask(spec) + prepared;
         if (spec.profile && !task.pluginAuthorized?.()) throw new Error("This plugin profile is no longer available.");
         const prompt = spec.routerWorker ? this.ws.scrubOutput(rawPrompt) : rawPrompt;
+        checkRules(this.ws, spec.policy);
         let { text } = await session.send({ prompt });
         if (over()) throw new Error(record.stoppedByTool ? "Subagent stopped." : "Parent turn stopped.");
         if (!text) throw new Error("Subagent returned an empty reply.");

@@ -13,6 +13,7 @@ import type {
 import type { AgentCall } from "../../../desktop/src/shared/agentCalls";
 import type { ChatGoal, ChatGoalChange } from "../../../desktop/src/shared/chatGoal";
 import type { WalletProfile } from "../../../desktop/src/shared/walletProfile";
+import type { OrchestrationPreview, OrchestrationPreviewInput, OrchestrationRule } from "../../../desktop/src/shared/orchestrationRules";
 import type { MarketPersonality, PersonalityAction, PersonalityLibrary } from "../../../desktop/src/shared/personalities";
 export type { MarketPersonality, Personality, PersonalityAction, PersonalityLibrary } from "../../../desktop/src/shared/personalities";
 import type { ProactiveAction, ProactiveAlert } from "../../../desktop/src/shared/proactiveCard";
@@ -2300,6 +2301,8 @@ export type Preferences = {
   routineModel?: ModelChoice;
   /** The Default subagents model ("subagent-models-v1"): a subagent uses it when its bot names no model, before the parent chat's. */
   subagentModel?: ModelChoice;
+  /** The owner's orchestration rules for delegated work ("orchestration-rules-v1", owner-only; desktop/src/shared/orchestrationRules.ts). Missing on an older computer. */
+  orchestrationRules?: OrchestrationRule[];
   /** Owner-only Default computer-use model ("computer-use-model-v1"); otherwise follows the current chat's model. */
   computerUseModel?: ModelChoice;
   /**
@@ -4061,6 +4064,8 @@ export type Calls = {
   modelHolds(): ModelHold[];
   /** Ends one hold early, by its key (the owner's); answers the holds left. */
   clearModelHold(key: string): ModelHold[];
+  /** What delegated work would run on under the saved rules, or under `rules` when given ("orchestration-rules-v1", the owner's). */
+  previewOrchestration(input: OrchestrationPreviewInput): OrchestrationPreview;
   providers(refresh?: boolean): ProviderStatus[];
   /** The program harnesses (Pi): installed, version, and how to install. Unknown on an older computer. */
   harnesses(): HarnessStatus[];

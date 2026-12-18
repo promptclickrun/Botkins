@@ -15,6 +15,8 @@ import { agentOriginOf, bounded, listenChild, recordChildReasoning, turnLive } f
 import { createHash, randomUUID } from "node:crypto";
 import { validateSelection } from "./preferences.mjs";
 import { ROUTER_PATTERNS } from "./router.mjs";
+import { resolveDelegation, scopedRules, workTypeField } from './orchestration.mjs';
+import { confirmDelegation, overrideParameter, workTypeParameter } from './orchestration-tools.mjs';
 import { defineTool } from "./providers/provider.mjs";
 import { isGroup } from "./groups.mjs";
 import { externalTeammates, inboxOrigin } from "./external-inbox/tools.mjs";
@@ -460,6 +462,8 @@ export class Teamwork {
             constraints: { type: "string", description: "Limits their answer must respect." },
             model: { type: "string", description: "Optional model for this ask only (\"provider/model\" or its name). The teammate's own model setting doesn't change." },
             reasoning_effort: { type: "string", description: "Optional reasoning effort for this ask's model (e.g. low, medium, high), when the model offers it." },
+            work_type: workTypeParameter,
+            confirm_override: overrideParameter,
             pattern: { type: "string", enum: ROUTER_PATTERNS, description: "Only in a Botkins Router chat: single, cascade (a cheaper read-only draft first) or critique (a read-only draft and two reviews first) before the teammate answers. Left out, the router picks." },
             session: {
               type: "string",
@@ -567,7 +571,7 @@ export class Teamwork {
     if (remote && sessionKind !== "chat") throw new Error("A teammate on another computer answers in its chat session only.");
     if (rawPattern !== undefined && !ROUTER_PATTERNS.includes(rawPattern)) throw new Error("pattern is single, cascade or critique.");
     const effort = typeof rawEffort === "string" && rawEffort.trim() ? rawEffort.trim().slice(0, 20) : undefined;
-    if (remote && (rawModel || effort || rawPattern)) throw new Error("A teammate on another computer runs on its own model there: leave out model, reasoning_effort and pattern.");
+    if (remote && (rawModel || effort || rawPattern || rawArgs.confirm_override || rawArgs.work_type)) throw new Error("A teammate on another computer runs on its own model there: leave out model, reasoning_effort and pattern.");
     const optional = (value) => (typeof value === "string" && value.trim() ? value.trim().slice(0, 2000) : undefined);
     const body = message.trim();
     const rawExpecting = optional(expecting);
@@ -589,7 +593,11 @@ export class Teamwork {
     // router picks the best model, reasoning effort and pattern for this specific ask (without changing the
     // teammate's default). Dedicated review/security specialist bots keep their configured review model unless
     // explicitly overridden on this ask.
-    const named = !remote && rawModel ? await this.dispatchModel(rawModel, effort) : undefined;
+    const scope = { role: 'teammate', botId: helper.id, workType: workTypeField(rawArgs.work_type) };
+    const policy = this.ws.state.settings.orchestrationRules;
+    const governed = !remote && scopedRules(this.ws, scope).length > 0;
+    const exception = rawArgs.confirm_override === true;
+    const named = !remote && rawModel ? await this.dispatchModel(rawModel, governed && !exception ? undefined : effort) : undefined;
     const isReviewerBot = /\b(review|reviewer|security|audit|auditor)\b/i.test(String(helper.role ?? ""));
     const plan = remote ? null : await this.ws.router?.planDispatch(run, {
       kind: "teammate",
@@ -600,7 +608,16 @@ export class Teamwork {
     });
     if (!plan && rawPattern && rawPattern !== "single") throw new Error("pattern needs a Botkins Router chat. Leave it out here.");
     let selection = named ?? plan?.selection ?? undefined;
-    if (effort && !selection) selection = await this.dispatchModel(null, effort, helper.model ?? this.ws.state.settings.model);
+    if (effort && !selection && !governed) selection = await this.dispatchModel(null, effort, helper.model ?? this.ws.state.settings.model);
+    let orchestration;
+    if (governed || exception) {
+      const human = exception && await confirmDelegation(this.ws, chat, run, task, named, `Teammate: ${helper.name}\n${body}`);
+      const resolved = await resolveDelegation(this.ws, { ...scope, plan, selection: selection ?? helper.model ?? this.ws.state.settings.model,
+        requestedEffort: effort, human, attachments: task.attachments, source: named ? 'agent' : plan ? 'router' : 'default' });
+      selection = resolved.selection;
+      orchestration = resolved.trace;
+    }
+    if (plan) plan.trace.workType = scope.workType;
     // Re-check turn liveness after async catalog/router awaits so Stop during planning never starts a teammate.
     if (task.stopped || this.ws.closing || !turnLive(this.ws, chat, task))
       throw new Error("This turn is no longer active");
@@ -618,6 +635,7 @@ export class Teamwork {
       botId: helper.id,
       fromBotId: bot.id,
       from,
+      ...(orchestration && { orchestration }),
       ...(remote && { remote }),
       message: safeBody,
       ...(sessionKind !== "chat" && { session: sessionKind }),
@@ -652,6 +670,7 @@ export class Teamwork {
     const agent = {
       id: entry.id,
       childWork: true,
+      ...(orchestration && { orchestration }),
       name: helper.name,
       prompt: entry.message,
       started: entry.started,
@@ -674,7 +693,7 @@ export class Teamwork {
             await this.ws.agentWork.acquire(task, "helper");
             try {
               if (task.stopped || task.ended || this.ws.closing) throw new Error("This turn has ended.");
-              return await this.helperTurn(chat, bot, helper, run, task, entry, prompt + prepared, holder, agent, { selection });
+              return await this.helperTurn(chat, bot, helper, run, task, entry, prompt + prepared, holder, agent, { selection, policy });
             } finally {
               this.ws.agentWork.release(task);
             }
@@ -902,14 +921,14 @@ export class Teamwork {
   routedHolder(holder, helper, selection) {
     if (!holder || !selection?.model || holder.fresh) return holder;
     const own = helper.model?.provider === "botkins-router" ? this.ws.router?.resolve(helper.model) : helper.model ?? this.ws.state.settings.model;
-    if (own && own.provider === selection.provider && own.model === selection.model && (own.reasoningEffort ?? null) === (selection.reasoningEffort ?? null)) return holder;
+    if (own && own.provider === selection.provider && own.model === selection.model && own.source === selection.source && (own.reasoningEffort ?? null) === (selection.reasoningEffort ?? null)) return holder;
     const slug = createHash("sha256").update([selection.provider ?? "", selection.model, selection.source ?? "", selection.reasoningEffort ?? ""].join("\0")).digest("hex").slice(0, 12);
     const sessionId = holder.sessionId + "-m-" + slug;
     const record = ((holder.record.routes ??= {})[slug] ??= { established: false, sessionId });
     return { sessionId, record };
   }
   /** One teammate's work on one ask, in the session `holder` names (sessionHolder). Returns its reply. */
-  async helperTurn(chat, asker, helper, run, task, entry, prompt, holder = this.sessionHolder(chat, run, helper, "chat"), agent = null, { selection } = {}) {
+  async helperTurn(chat, asker, helper, run, task, entry, prompt, holder = this.sessionHolder(chat, run, helper, "chat"), agent = null, { selection, policy } = {}) {
     const stopped = () => new Error("the reply was stopped");
     const over = () => task.stopped || task.ended;
     if (over()) throw stopped();
@@ -930,6 +949,7 @@ export class Teamwork {
       projectId: chat.projectId,
       folder: chat.folder,
       helper: true,
+      delegationRules: policy,
       ...(chat.hostDispatch && { hostDispatch: true, temporary: true }),
       // This ask's model (named, or the router's pick): on the view only, never on the bot.
       ...(selection && { model: selection }),

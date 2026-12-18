@@ -1165,6 +1165,7 @@ export function controlApi(service) {
         if (parsed && parsed.hostId !== host.id) remoteControl.refuseInactiveScopedId(requestId, "request");
         const rawReqId = parsed ? parsed.rawId : String(requestId);
         const asked = (snapshot.requests ?? []).find((r) => r.id === rawReqId);
+        if (asked?.orchestration && yes) throw new ControlError('Review this delegation change in the app.', 'NEEDS_YES');
         if (asked?.review && yes && mark.reviewed !== true)
           throw new ControlError("This request holds a script. Show all of it to the person, and give `{ \"agreed\": true, \"reviewed\": true }` as the last argument (`botkins chats approve` shows it and asks at a terminal).", "NEEDS_YES");
         await remote().callHost(host.id, "respond", [rawReqId, asked?.review && yes ? { ...answer, reviewed: true } : answer]);
@@ -1173,6 +1174,7 @@ export function controlApi(service) {
       if (parsed && isUnified()) {
         const entry = remoteEntries().find((item) => item.host.id === parsed.hostId);
         const asked = (entry?.snapshot.requests ?? []).find((r) => r.id === parsed.rawId);
+        if (asked?.orchestration && yes) throw new ControlError('Review this delegation change in the app.', 'NEEDS_YES');
         if (asked?.review && yes && mark.reviewed !== true)
           throw new ControlError("This request holds a script. Show all of it to the person, and give `{ \"agreed\": true, \"reviewed\": true }` as the last argument (`botkins chats approve` shows it and asks at a terminal).", "NEEDS_YES");
         await remote().callHost(parsed.hostId, "respond", [parsed.rawId, asked?.review && yes ? { ...answer, reviewed: true } : answer]);
@@ -1180,6 +1182,7 @@ export function controlApi(service) {
       }
       if (parsed) remoteControl.refuseInactiveScopedId(requestId, "request");
       const asked = workspace.interactions.snapshot().find((entry) => entry.id === String(requestId));
+      if (asked?.orchestration && yes) throw new ControlError('Review this delegation change in the app.', 'NEEDS_YES');
       // A request that holds a script (`review`) is answered with a yes only by a caller that showed all of it: `{ agreed: true, reviewed: true }`
       // (the command line's `chats approve` and `chat` print the whole script before they ask at a terminal).
       if (asked?.review && yes && mark.reviewed !== true)

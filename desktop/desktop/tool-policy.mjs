@@ -253,6 +253,8 @@ export const KNOWN_TOOL_FAMILIES = new Map([
   // profile
   ["profile_read", "profile"],
   ["profile_write", "profile"],
+  ['orchestration_rules', 'profile'],
+  ['orchestration_rule_set', 'profile'],
   ["proactive_rule", "profile"],
   ["proactive_trace", "profile"],
   ["resolve_location", "profile"],
@@ -433,6 +435,7 @@ const UNATTENDED_DENIED_TOOLS = new Set([
   "memory_save",
   "memory_forget",
   "profile_write",
+  'orchestration_rule_set',
   "proactive_rule",
   "proactive_trace",
   "wiki_write",

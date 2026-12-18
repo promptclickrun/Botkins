@@ -100,6 +100,8 @@ import { MemoryImporter } from "./memory-import.mjs";
 import { Teamwork, helperSessionId } from "./teamwork.mjs";
 import { activeHandoffRun, agentOriginOf, ChildWork, childWorkDetail, childWorkList } from "./child-work.mjs";
 import { SUBAGENT_TYPE, Subagents } from "./subagents.mjs";
+import { activeRules, checkDispatch, checkRules, jobScope, orchestrationBrief, orchestrationRules, previewOrchestration, resolveDelegation } from './orchestration.mjs';
+import { orchestrationTools } from './orchestration-tools.mjs';
 import { Mentions } from "./mentions.mjs";
 import { Summaries } from "./summaries.mjs";
 import { Wiki } from "./wiki.mjs";
@@ -728,6 +730,13 @@ export class Workspace {
     // A new workspace has no default model yet: it becomes the recommended model of the provider
     // the person connects first (firstDefaultModel). A workspace that already exists keeps its own.
     if (isNew) this.state.settings.modelUnset = true;
+    try {
+      this.state.settings.orchestrationRules = orchestrationRules(this.state.settings.orchestrationRules, { restore: true });
+    } catch {
+      // A corrupt snapshot must not become instructions, nor prevent the owner fixing it in Settings.
+      this.state.settings.orchestrationRules = [];
+      console.error('Invalid saved orchestration rules. Check delegation settings.');
+    }
     // Replies at once: the person's choice, else BOTKINS_REPLIES_MAX, else unlimited (desktop/host-capacity.mjs).
     this.configureReplies();
     // Harness and engine defaults: new workspaces start on Botkins. Deliberate harness or
@@ -1787,9 +1796,12 @@ export class Workspace {
   configureReplies() {
     this.agentWork.configure(this.replyLimits().repliesMax);
   }
-  setPreferences(patch) {
+  previewOrchestration(input) {
+    return previewOrchestration(this, input);
+  }
+  setPreferences(patch, ruleAuthor) {
     const before = this.state.settings;
-    const next = changeSettings(before, patch);
+    const next = changeSettings(before, patch, { ruleAuthor });
     if (patch.realtimeComputerUse === true || (patch.computerUse === true && before.computerUse !== true && next.realtimeComputerUse === true)) {
       this.requireComputerUseDecisionModel(next);
     }
@@ -3019,6 +3031,7 @@ export class Workspace {
       // A routed job's policy or a task's own model waits with its message (send checks both again).
       ...(!options.author?.memberId && policyField(options.routerPolicy) && { routerPolicy: policyField(options.routerPolicy) }),
       ...(!options.author?.memberId && selectionShape(options.dispatchModel) && { dispatchModel: selectionShape(options.dispatchModel) }),
+      ...(options.taskId && { taskId: options.taskId, pipelineStageId: options.pipelineStageId }),
     };
     const list = this.queues.get(chat.id) ?? [];
     if (list.filter((q) => !q.taskReviewId).length >= 20) throw new Error("Up to 20 messages can wait at once.");
@@ -3280,6 +3293,7 @@ export class Workspace {
         ...(next.agent && { agent: next.agent }),
         ...(next.routerPolicy && { routerPolicy: next.routerPolicy }),
         ...(next.dispatchModel && { dispatchModel: next.dispatchModel }),
+        ...(next.taskId && { taskId: next.taskId, pipelineStageId: next.pipelineStageId }),
         ...(rest.length && { merged: rest }),
       }).catch((err) => console.error("Queued turn:", err.message));
       if (next.taskReviewId) this.tasks?.creatorReviewStarted(next.taskReviewId, chatId);
@@ -3394,7 +3408,8 @@ export class Workspace {
       ...(run.recipeEvent && { recipeEvent: true, recipeBotId: run.recipeBotId }),
       // A retried routine or task run is still unattended work: it keeps its read-only memory and wiki.
       ...(run.scheduleId != null && { scheduleId: run.scheduleId }),
-      ...(run.taskId && { taskId: run.taskId }),
+      ...(run.taskId && { taskId: run.taskId, pipelineStageId: run.pipelineStageId,
+        ...this.tasks.dispatchOptions(this.state.tasks?.find(t => t.id === run.taskId) ?? { model: run.dispatchModel, routerPolicy: run.routerPolicy }) }),
       // A script command that a person ran is run again only when a person asks again (the window or a phone), never by a program.
       ...(allowScript === true && run.allowScript === true && message.from?.kind !== "agent" && { allowScript: true }),
     });
@@ -3934,7 +3949,7 @@ export class Workspace {
         project: grants.project(chat.projectId) ? this.projects.context(chat, bot, grants.member) : "",
         space: this.spaces.context(chat),
         team: this.teamwork.brief(bot, chat),
-        subagents: this.subagents.brief(chat),
+        subagents: this.subagents.brief(chat) + (ownerOnly && interactive ? orchestrationBrief(this) : ''),
         router: this.routerBrief(chat),
         wiki: this.wiki.context(),
         // How working notes work, where there is a project or a task to note on (desktop/notes.mjs). No note is in it.
@@ -4027,6 +4042,7 @@ export class Workspace {
       ...safe(() => this.teamwork.tools(probeBot, probeChat, probeRun, probeTask, { catalog: true })),
       ...inboxTools(this, probeBot, probeChat, probeRun, probeTask, true),
       ...safe(() => this.subagents.tools(probeBot, probeChat, probeRun, probeTask)),
+      ...safe(() => orchestrationTools(this, probeChat, probeRun, probeTask, true)),
     ];
     const byName = new Map();
     for (const tool of raw) {
@@ -4806,6 +4822,7 @@ export class Workspace {
                 ...this.teamwork.tools(bot, chat, run, task),
                 ...inboxTools(this, bot, chat, run, task),
                 ...this.subagents.tools(bot, chat, run, task),
+                ...orchestrationTools(this, chat, run, task),
               ]),
         ];
     const turnAllowed = chat.channel ? this.channels.filterToolsForChat(chat, candidates) : candidates;
@@ -5285,7 +5302,32 @@ export class Workspace {
       : null;
     routing?.catch(() => {});
     const previous = task?.recovering && run?.recovery?.botId === bot.id ? run.recovery.route : null;
-    const choice = previous?.choice ?? this.effectiveModel(chat);
+    let choice = previous?.choice ?? this.effectiveModel(chat);
+    // Helpers share their caller's run, but never its task policy. The task's
+    // real choice is known here, including inherited Router jobs and recoveries.
+    const delegated = !chat.helper && !run?.reaction && (run?.taskId || run?.taskReviewId || chat.hostDispatch);
+    const policy = chat.helper ? chat.delegationRules : this.state.settings.orchestrationRules;
+    if (chat.helper && 'delegationRules' in chat) checkRules(this, policy);
+    if (delegated && activeRules(this).length) {
+      const scope = chat.hostDispatch ? { role: 'teammate', botId: bot.id } : jobScope(this, run, bot.id);
+      const same = pin => sameChoice(pin, choice) && pin.source === choice.source && pin.reasoningEffort === choice.reasoningEffort;
+      const human = !chat.hostDispatch && !run.taskReviewId && (same(chat.model) || same(scope.ownerPin));
+      const resolved = await resolveDelegation(this, { ...scope, selection: choice,
+        human, requestedEffort: same(run.dispatchModel) ? run.dispatchModel.reasoningEffort : undefined,
+        attachments: task.attachments ?? task.message?.attachments, retry: !!previous || !!(chat.hostDispatch && chat.model), source: run.router ? 'router' : 'default' });
+      choice = resolved.selection;
+      if (resolved.trace) {
+        run.orchestration = resolved.trace;
+        if (run.router) {
+          const plan = run.router.plan;
+          if (plan && !sameChoice(plan.root, choice)) throw new Error('The task model changed while planning its reviewers. Retry this task.');
+          run.router.parent = { ...choice, role: 'parent' };
+          run.router.orchestration = resolved.trace;
+          const decision = run.route?.findLast(s => s.kind === 'decision');
+          if (decision) Object.assign(decision, { chose: choice.model, choseEffort: choice.reasoningEffort });
+        }
+      }
+    }
     const originId = agentOriginOf(task)?.agentId;
     if (access.agent && !originId) throw new Error("The external agent identity has no ID.");
     // A temporary dispatch and its helpers share an Inbox chat, not a gateway tool catalog.
@@ -5883,6 +5925,11 @@ export class Workspace {
     // per-profile native tool limits, so never forward a prepared profile to it.
     if ((run?.planTurn || task?.pluginProfile || pluginSpec.prompts) && provider.engineFor?.() !== DEFAULT_HARNESS_ENGINE) {
       throw new Error("The Botkins harness changed while opening this session. Try again.");
+    }
+    if (delegated || (chat.helper && 'delegationRules' in chat)) {
+      const needs = chat.helper ? turnNeeds({ tools: current, mcpServers: Object.keys(mcpServers) }) : task.turnNeeds;
+      await checkDispatch(this, policy, choice, needs);
+      if (task.stopped || task.ended || this.closing) throw new Error('The request stopped.');
     }
     const session = await provider.openSession(sessionSpec);
     // For group members, openSession must not pre-populate `through` with chat.messages.length
@@ -7275,7 +7322,7 @@ export class Workspace {
    * { refused } with a sentence when one is set but can't: it is `from` itself, its provider is off,
    * it is on hold too, or it lacks something the turn uses (`needs`, failover.mjs capabilityParity).
    */
-  async backupPlan(bot, from, needs) {
+  async backupPlan(bot, from, needs, delegated = false) {
     const backup = bot?.backupModel ?? this.state.settings.backupModel;
     if (!backup?.model) return { none: true };
     const catalog = await this.models().catch(() => []);
@@ -7289,7 +7336,7 @@ export class Workspace {
     if (held) return { refused: "The backup model, " + name + (held.kind === "quota" ? "," + this.holdReason(held) + " too" : ", is on a provider that isn't signed in either") + " (Botkins tries it again " + holdEnds(held.until) + ").", name };
     const parity = capabilityParity(needs ?? turnNeeds({}), offered, provider);
     if (!parity.ok) return { refused: parity.message, name };
-    return { choice: normalizeBackup(backup, offered, { reasoningEffort: from?.reasoningEffort, fastMode: from?.fastMode }), name };
+    return { choice: normalizeBackup(backup, offered, { reasoningEffort: delegated ? undefined : from?.reasoningEffort, fastMode: from?.fastMode }), name };
   }
 
   holdReason(hold) {
@@ -7303,7 +7350,7 @@ export class Workspace {
     const from = this.withProvider(choice);
     const hold = this.holds.heldFor(from);
     if (!hold) return;
-    const plan = await this.backupPlan(bot, from, task.turnNeeds);
+    const plan = await this.backupPlan(bot, from, task.turnNeeds, !!(task.run?.taskId || task.run?.taskReviewId || task.dispatchView));
     // With no backup that can stand in, the model itself is asked: its limit may be over already.
     if (!plan.choice) return;
     if (returnBackup) return plan.choice;
@@ -7333,7 +7380,7 @@ export class Workspace {
       return false;
     }
     if (run.recovery?.commandStarted && !run.recovery.input) return false;
-    const plan = await this.backupPlan(bot, from, task.turnNeeds);
+    const plan = await this.backupPlan(bot, from, task.turnNeeds, !!(run.taskId || run.taskReviewId));
     if (!plan.choice) {
       // Nothing switches for a person who set no backup: the turn ends with the provider's own words.
       if (plan.refused) task.failoverDetail = name(from) + why + (hold ? " (Botkins tries it again " + holdEnds(hold.until) + ")" : "") + ". " + plan.refused;

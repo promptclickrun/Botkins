@@ -182,6 +182,7 @@ for (const name of [
   "setModel",
   "modelHolds",
   "clearModelHold",
+  "previewOrchestration",
   "setPreferences",
   "sideQuestion",
   "respond",

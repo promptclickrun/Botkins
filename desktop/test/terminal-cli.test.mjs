@@ -683,3 +683,36 @@ test("botkins stop and service stop/restart/uninstall reject positional args and
   assert.match(chatStop.out, /Stopped Demo\./);
   assert.deepEqual(service.calls.at(-1), ["chats.stop", "c-123"]);
 });
+
+test("orchestration rules: the terminal lists and previews, but cannot grant itself owner changes", async () => {
+  const rule = { id: "or_1", role: "subagent", provider: "p1", family: "model-a", defaultEffort: "medium", allowedEfforts: ["low", "medium"], by: { kind: "bot", id: "b1", name: "Pip" } };
+  const service = fakeService({
+    "orchestration.list": [rule],
+    "orchestration.preview": () => ({ provider: "p1", model: "model-a-mini", effort: "medium", matched: ["or_1"], fallback: "max isn't allowed here" }),
+  });
+  const list = await botkins(["orchestration", "list"], { service });
+  assert.equal(list.exit, 0);
+  assert.match(list.out, /subagent p1 model-a\*/);
+  assert.match(list.out, /Pip/);
+
+  const set = await botkins(["orchestration", "set", "--role", "subagent", "--provider", "p1", "--family", "model-a", "--default", "medium", "--allow", "low", "--allow", "medium"], { service });
+  assert.notEqual(set.exit, 0);
+
+  const preview = await botkins(["orchestration", "preview", "--role", "subagent", "--provider", "p1", "--model", "model-a-mini", "--effort", "max"], { service });
+  assert.match(preview.out, /Runs on p1\/model-a-mini · medium · rules or_1 · max isn't allowed here\./);
+  assert.deepEqual(service.calls.at(-1), ["orchestration.preview", { role: "subagent", provider: "p1", model: "model-a-mini", effort: "max" }]);
+
+  const calls = service.calls.length;
+  assert.notEqual((await botkins(["orchestration", "remove", "or_1", "--yes"], { service })).exit, 0);
+  assert.equal(service.calls.length, calls);
+
+  // From a bot's shell, writes are refused before the service is called; reading and previewing still work.
+  const before = service.calls.length;
+  for (const argv of [["orchestration", "set", "--default", "low"], ["orchestration", "remove", "or_1", "--yes"]]) {
+    const fromBot = await botkins(argv, { service, env: { BOTKINS_BOT_SHELL: "1" } });
+    assert.notEqual(fromBot.exit, 0);
+  }
+  assert.equal(service.calls.length, before);
+  assert.equal((await botkins(["orchestration", "list"], { service, env: { BOTKINS_BOT_SHELL: "1" } })).exit, 0);
+  assert.ok(calls > 0);
+});

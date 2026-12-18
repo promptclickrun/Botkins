@@ -232,6 +232,8 @@ const POLICY = {
   // Holds are the computer's provider accounts: a member may see them, only the owner ends one early.
   modelHolds: ["settings", "view"],
   clearModelHold: "owner",
+  // Orchestration rules ("orchestration-rules-v1") are the owner's settings; the preview reads them.
+  previewOrchestration: "owner",
   providers: ["settings", "view"],
   harnesses: ["settings", "view"],
   setProviderEnabled: "owner",
