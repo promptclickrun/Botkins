@@ -8,7 +8,7 @@
 // another one: while one loads the picker shows its loading grid.
 import { friendlyModel } from "../desktop/modelnames.mjs";
 import { useEffect, useSyncExternalStore } from "react";
-import type { ModelChoice, ModelInfo, ProviderCliUpdateResult, ProviderStatus, ProviderUsage, ResetCreditOutcome, State } from "./types";
+import type { ModelChoice, ModelInfo, ProviderCliUpdateOptions, ProviderCliUpdateResult, ProviderStatus, ProviderUsage, ResetCreditOutcome, State } from "./types";
 import { createHostLists, hostListKey, hostListsWatch, listHost, type HostListSignal } from "./shared/hostLists";
 import { CHATGPT_BANKED_RESETS_CAP } from "./shared/resetCredits";
 
@@ -90,8 +90,9 @@ export async function refreshModels(options?: { provider?: string; hostId?: stri
 /**
  * Starts a wait-for-idle CLI update for a CLI-backed model provider and reloads provider statuses.
  */
-export async function updateProviderCli(providerId: string): Promise<ProviderCliUpdateResult> {
-  const result = await api().updateProviderCli(providerId);
+export async function updateProviderCli(providerId: string, options?: ProviderCliUpdateOptions): Promise<ProviderCliUpdateResult> {
+  // Older hosts take the provider alone, so an options argument goes only with a channel.
+  const result = await (options?.channel ? api().updateProviderCli(providerId, { channel: options.channel }) : api().updateProviderCli(providerId));
   void statuses.reload(hostListKey(undefined), false).catch(() => {});
   return result;
 }

@@ -178,7 +178,7 @@ A paired phone does all of this too, from the provider's page in Settings › Mo
 
 ## Update a model provider
 
-Run `botkins providers list --refresh` to check versions and available updates. To update the GitHub Copilot SDK without updating Botkins, run:
+Run `botkins providers list --refresh` to check versions and available updates. To update GitHub Copilot without updating Botkins, run:
 
 ```sh
 botkins providers update copilot
@@ -188,7 +188,17 @@ Review the plan and confirm. Without an interactive terminal, add `--yes`. Botki
 
 Botkins manages a separate copy of `@microsoft/copilot-sdk` on each host. It checks the npm registry for stable releases in the same major version as the bundled SDK. It does not install anything globally or change your Copilot CLI. If the updated SDK fails to start, Botkins falls back to the bundled SDK.
 
-On desktop or the owner's paired phone, open **Settings → Model providers → GitHub Copilot** and choose **Install when idle**. If you see **Updates with Botkins**, update Botkins on that host first.
+The SDK runs the Copilot CLI. A new model may need a newer CLI even when the SDK is current. Botkins checks both versions and updates whichever needs it. It uses the newest compatible CLI it finds on this computer or in its own data folder, with the SDK's bundled runtime as a fallback. Updates go only into Botkins' data folder. If the new runtime fails verification, the previous client stays active.
+
+Botkins uses stable releases by default. To include prerelease runtimes, opt in once:
+
+```sh
+botkins providers update copilot --channel prerelease
+```
+
+Botkins keeps the choice. Run it again with `--channel stable` to go back.
+
+On desktop or the owner's paired phone, open **Settings → Model providers → GitHub Copilot**. It shows the SDK version, the runtime version, where the runtime comes from and its channel. Choose **Install when idle** to install available updates, or turn on **Prerelease runtimes** to opt in. If you see **Updates with Botkins**, update Botkins on that host first.
 
 Use `botkins providers update codex` for the Codex CLI. To install all available updates that Botkins can apply to enabled providers, run `botkins providers update --all`.
 

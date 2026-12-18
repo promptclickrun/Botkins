@@ -26,7 +26,7 @@ import { EmptyState, Group, IconTile, Label, Loading, Page, ProviderIcon, Row, s
 import { defaultProviderOf, describeChoice } from "./shared";
 import { COMPUTER_USE_MODEL_CAP, MODEL_INHERIT, MODEL_TITLE } from "../../../../desktop/src/shared/computerUseMode";
 import { providerBadge } from "./status";
-import { availableModels, cliStatus, hasProviderUpdate, modelCountLabel } from "./providerSummary";
+import { availableModels, cliStatus, hasProviderUpdate, modelCountLabel, pendingUpdates } from "./providerSummary";
 
 // Tracks one-time update notices per provider@version so the toast never nags repeatedly.
 const seenCliUpdateNotices = new Set<string>();
@@ -72,15 +72,17 @@ export default function Providers() {
   useEffect(() => {
     if (!canCheck || !live || !providers) return;
     const hostKey = providersHostId ?? "primary";
-    const outdated = providers.filter((p) => p.enabled && p.cliUpdate?.latestVersion && hasProviderUpdate(p.cliUpdate));
-    const fresh = outdated.filter((p) => !seenCliUpdateNotices.has(`${hostKey}:${p.id}@${p.cliUpdate!.latestVersion}`));
+    const outdated = providers.filter(p => p.enabled && hasProviderUpdate(p.cliUpdate) && (p.cliUpdate?.latestVersion || p.cliUpdate?.runtime?.latestVersion));
+    const key = (p: (typeof outdated)[number]) => `${hostKey}:${p.id}@${p.cliUpdate?.runtime ? pendingUpdates(p.cliUpdate) : p.cliUpdate?.latestVersion}`;
+    const fresh = outdated.filter(p => !seenCliUpdateNotices.has(key(p)));
     if (!fresh.length) return;
-    for (const p of fresh) seenCliUpdateNotices.add(`${hostKey}:${p.id}@${p.cliUpdate!.latestVersion}`);
+    for (const p of fresh) seenCliUpdateNotices.add(key(p));
     const first = fresh[0];
-    const name = first.id === "copilot" ? `${first.name} SDK` : first.name;
+    const name = first.id === "copilot" && !first.cliUpdate?.runtime ? `${first.name} SDK` : first.name;
+    const changes = first.cliUpdate?.runtime ? pendingUpdates(first.cliUpdate) : `${first.cliUpdate!.installedVersion ?? ""} -> ${first.cliUpdate!.latestVersion}`.trim();
     const message =
       fresh.length === 1
-        ? `${name} update available: ${first.cliUpdate!.installedVersion ?? ""} -> ${first.cliUpdate!.latestVersion}`.replace("  ->", " ->")
+        ? `${name} update available: ${changes}`
         : `${fresh.length} provider updates available`;
     showToast(message, "info");
   }, [canCheck, live, providers, providersHostId]);

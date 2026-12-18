@@ -15,6 +15,14 @@ A host serves many clients at once. Each client has its own credential. Pairing 
 
 Send an optional fifth argument `writeId` as `<client-session UUID>:<positive sequence number>`. Increment the sequence for each new choice and reuse the same ID on retry. The host remembers the highest sequence per message, actor and client session even after removal. Older clients without IDs retain arrival ordering.
 
+### Provider updates (`provider-cli-update-v1`)
+
+Only the owner can call `updateProviderCli(providerId)` on the Settings computer that supplied the provider list. Send only the ID for ordinary updates and for older hosts. If the computer changes before confirmation, cancel the request instead of sending it to a different computer.
+
+When GitHub Copilot reports `cliUpdate.runtime`, the same call accepts `updateProviderCli("copilot", { channel: "prerelease" })` after explicit opt-in. Use `"stable"` to return to stable releases. Omitting the channel keeps that computer's choice. The host chooses the executable and version. No other provider accepts a channel.
+
+For Copilot, `cliUpdate.installedVersion`, `latestVersion` and `sdkUpdateAvailable` describe the SDK. `runtime` reports its own versions, `source` (`system`, `managed` or `bundled`), `channel` and `updateAvailable`. The top-level `updateAvailable` covers either update. The call starts a job that waits for idle. Follow provider revisions for the result.
+
 ### Computer-use settings (`computer-use-model-v1`)
 
 The selected Settings computer must advertise `computer-use-model-v1`. Only its owner, on a phone or computer, receives the capability and settings. Ask `models({ computerUse: true })` for its catalog, including computer-use-only models. Call `setModel("computerUse", null, choice)` with the same `ModelChoice` as the subagents default, excluding Botkins Router. `null` clears the choice. Standard and live computer use share this choice; only an unset choice inherits the current chat's model. A saved choice stays visible even if unavailable. It is not replaced with another model.

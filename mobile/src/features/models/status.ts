@@ -1,6 +1,6 @@
 import type { ProviderStatus } from "@/link/types";
 import type { Tone } from "@/ui";
-import { hasProviderUpdate } from "./providerSummary";
+import { hasProviderUpdate, pendingUpdates } from "./providerSummary";
 
 /** Concise update notice for a provider row. */
 export function cliUpdateLine(provider: ProviderStatus): string | null {
@@ -9,6 +9,7 @@ export function cliUpdateLine(provider: ProviderStatus): string | null {
   if (cli.state === "waiting-for-idle") return "Updating when idle…";
   if (cli.state === "updating") return "Updating…";
   if (cli.state === "restarting") return "Restarting…";
+  if (provider.id === "copilot" && cli.runtime) return hasProviderUpdate(cli) ? pendingUpdates(cli) || null : null;
   if (!hasProviderUpdate(cli) || !cli.latestVersion) return null;
   const label = provider.id === "copilot" ? "SDK update available" : "Update available";
   return `${label}: ${cli.installedVersion ? `${cli.installedVersion} -> ` : ""}${cli.latestVersion}`;

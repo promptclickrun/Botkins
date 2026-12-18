@@ -434,7 +434,7 @@ export const workspace = {
     commands: {
       list: {
         summary: "Show provider sign-ins, versions and available updates",
-        details: "For GitHub Copilot, the version is the SDK that Botkins uses. Run `botkins providers update copilot` to update it when idle.",
+        details: "For GitHub Copilot, Botkins shows the SDK and runtime versions separately when the host reports both. Run `botkins providers update copilot` to install available updates when idle.",
         usage: "botkins providers list [--refresh]",
         options: { refresh: { type: "boolean", about: "Ask each provider again instead of using what was learned a moment ago" } },
         async run(context) {
@@ -445,6 +445,13 @@ export const workspace = {
             if (u.state === "updating") return "updating";
             if (u.state === "restarting") return "restarting";
             if (u.state === "error") return "error";
+            if (u.runtime) {
+              const changes = [
+                u.sdkUpdateAvailable && `SDK ${u.installedVersion} -> ${u.latestVersion}`,
+                u.runtime.updateAvailable && `runtime ${u.runtime.installedVersion} -> ${u.runtime.latestVersion}`,
+              ].filter(Boolean);
+              return changes.join(", ") || (u.latestVersion && u.runtime.latestVersion ? "up to date" : "check unavailable");
+            }
             if (u.updateAvailable && u.installedVersion && u.latestVersion) return `${u.installedVersion} -> ${u.latestVersion}`;
             if (u.updateAvailable && u.latestVersion) return `-> ${u.latestVersion}`;
             if (u.installedVersion && u.latestVersion) return "up to date";
@@ -457,7 +464,9 @@ export const workspace = {
                 entry.id,
                 entry.name,
                 !entry.enabled ? "off" : !entry.installed ? "not installed" : entry.connected ? "signed in" : entry.error ? "error" : "signed out",
-                entry.cliUpdate?.installedVersion ?? entry.version ?? "",
+                entry.cliUpdate?.runtime
+                  ? `SDK ${entry.cliUpdate.installedVersion ?? "?"}, runtime ${entry.cliUpdate.runtime.installedVersion ?? "?"} (${entry.cliUpdate.runtime.source}, ${entry.cliUpdate.runtime.channel})`
+                  : entry.cliUpdate?.installedVersion ?? entry.version ?? "",
                 updateCell(entry),
                 [entry.account, entry.plan].filter(Boolean).join(", "),
                 entry.cliUpdate?.error ?? entry.error ?? (entry.connected ? (entry.token ?? "") : entry.message ?? ""),

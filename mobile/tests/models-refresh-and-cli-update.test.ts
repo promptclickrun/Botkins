@@ -163,6 +163,54 @@ test("Copilot advertises a bundled SDK update only when the host can install it"
   assert.equal(providerBadge(older).label, "Connected");
 });
 
+test("Copilot runtime-only updates show on the phone, with SDK and runtime kept apart", () => {
+  const copilot: ProviderStatus = {
+    id: "copilot",
+    name: "GitHub Copilot",
+    description: "GitHub Copilot",
+    enabled: true,
+    default: true,
+    installed: true,
+    connected: true,
+    signIn: "browser",
+    signOut: true,
+    cliUpdate: {
+      binarySource: "bundled",
+      canUpdate: false,
+      updateAvailable: true,
+      sdkUpdateAvailable: false,
+      installedVersion: "2.0.1",
+      latestVersion: "2.0.1",
+      runtime: { installedVersion: "1.0.1", latestVersion: "1.0.2", source: "system", channel: "stable", updateAvailable: true },
+    },
+  };
+  assert.equal(providerLine(copilot), "Runtime 1.0.1 → 1.0.2");
+  assert.equal(providerBadge(copilot).label, "Update");
+  const current = { ...copilot, cliUpdate: { ...copilot.cliUpdate!, updateAvailable: false, runtime: { ...copilot.cliUpdate!.runtime!, latestVersion: "1.0.1", updateAvailable: false } } };
+  assert.equal(cliUpdateLine(current), null);
+  assert.equal(providerBadge(current).label, "Connected");
+  const updating = { ...copilot, cliUpdate: { ...copilot.cliUpdate!, state: "updating" as const } };
+  assert.equal(cliUpdateLine(updating), "Updating…");
+});
+
+test("The phone sends a runtime channel only with one, over Link and to another computer", async (t) => {
+  // The Link boundary keeps the provider alone when no channel is given, so older computers keep working.
+  assert.deepEqual(remoteArgs("updateProviderCli", ["copilot"]), ["copilot"]);
+  assert.deepEqual(remoteArgs("updateProviderCli", ["copilot", { channel: "prerelease" }]), ["copilot", { channel: "prerelease" }]);
+  assert.throws(() => remoteArgs("updateProviderCli", ["copilot", { channel: "beta" }]), /Choose stable or prerelease updates/);
+  assert.throws(() => remoteArgs("updateProviderCli", ["codex", { channel: "prerelease" }]), /Choose stable or prerelease updates/);
+  assert.throws(() => remoteArgs("updateProviderCli", ["copilot", { channel: "stable", version: "9" }]), /Choose stable or prerelease updates/);
+  const backend = new MockBackend({ speed: 0.01 });
+  const host = new LinkHost({ relay: false, dir: tempDir(t), backend, port: 0, extraHosts: ["127.0.0.1"] });
+  await host.setEnabled(true);
+  t.after(() => host.stop());
+  const { client } = await pairClient(host, "Owner iPhone");
+  t.after(() => client.stop());
+  const upd = await client.call("updateProviderCli", "copilot", { channel: "prerelease" });
+  assert.equal((upd as { id: string }).id, "copilot");
+  await assert.rejects(() => client.call("updateProviderCli", "copilot", { channel: "nightly" }), /Choose stable or prerelease updates/);
+});
+
 test("Older host omits models-refresh-v1 and provider-cli-update-v1 capabilities cleanly", async (t) => {
   const prevRefresh = process.env.BOTKINS_DEV_MODELS_REFRESH;
   const prevCli = process.env.BOTKINS_DEV_PROVIDER_CLI_UPDATE;

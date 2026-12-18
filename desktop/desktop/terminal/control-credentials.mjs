@@ -21,6 +21,14 @@
 import { holdsReference } from "../savedcredentials.mjs";
 import { ControlError } from "./socket.mjs";
 
+/** The Copilot runtime's release channel from a caller's options, or undefined to keep the saved one. */
+function runtimeChannel(options) {
+  const channel = options && typeof options === "object" ? options.channel : undefined;
+  if (channel === undefined || channel === null) return undefined;
+  if (channel !== "stable" && channel !== "prerelease") throw new ControlError("Choose stable or prerelease.", "BAD_ARGUMENT");
+  return channel;
+}
+
 const KINDS = ["api-key", "login", "note", "totp", "payment-card", "id-card"];
 const NOT_FROM_HERE = "A saved credential gets another name, website or kind in the app's window or on a paired phone. From here you can give it a new value, or remove it and save it again.";
 // Each field that the app's save takes for a credential that exists, and that is not its value.
@@ -319,9 +327,11 @@ export function credentialsApi({ workspace, handlers, signIns }) {
     "providers.install.read": ([session, after], { signal }) => signIns.read(String(session), { after: Number(after) || 0, signal }),
     "providers.install.input": ([session, line]) => void signIns.input(String(session), line),
     "providers.install.cancel": ([session]) => signIns.cancel(String(session)),
-    /** The update plan for one CLI-backed provider or all outdated CLI-backed providers. Nothing runs. */
-    async "providers.updatePlan"([ref]) {
+    /** The update plan for one CLI-backed provider or all outdated CLI-backed providers. Nothing runs. `options.channel` (Copilot runtime): stable or prerelease. */
+    async "providers.updatePlan"([ref, options = {}]) {
+      const channel = runtimeChannel(options);
       if (ref === undefined || ref === null || ref === "all") {
+        if (channel) throw new ControlError("Choose a release channel for one provider, not --all.", "BAD_ARGUMENT");
         await workspace.cliUpdates?.checkAll({ force: true }).catch(() => {});
         const plans = [];
         for (const p of providers.list) {
@@ -335,7 +345,7 @@ export function credentialsApi({ workspace, handlers, signIns }) {
       }
       const found = provider(ref);
       try {
-        return { all: false, plans: [await workspace.providerCliUpdatePlan(found.id)] };
+        return { all: false, plans: [await (channel ? workspace.providerCliUpdatePlan(found.id, { channel }) : workspace.providerCliUpdatePlan(found.id))] };
       } catch (error) {
         throw new ControlError(String(error?.message ?? error), "BAD_ARGUMENT");
       }
@@ -343,6 +353,8 @@ export function credentialsApi({ workspace, handlers, signIns }) {
     /** Updates one CLI-backed provider (or all outdated ones) for the copy in use, waiting for idle. */
     async "providers.update"([ref, options = {}]) {
       if (!agreedBy(options)) throw needsYes("Updating a provider CLI", "botkins providers update");
+      const channel = runtimeChannel(options);
+      if (channel && ref === "all") throw new ControlError("Choose a release channel for one provider, not --all.", "BAD_ARGUMENT");
       if (ref === "all") {
         await workspace.cliUpdates?.checkAll({ force: true }).catch(() => {});
         const targets = providers.list.filter((p) => {
@@ -361,7 +373,7 @@ export function credentialsApi({ workspace, handlers, signIns }) {
         return { all: true, results };
       }
       const found = provider(ref);
-      const result = await workspace.updateProviderCli(found.id, { wait: true });
+      const result = await workspace.updateProviderCli(found.id, { wait: true, ...(channel && { channel }) });
       return { all: false, results: [{ ok: true, ...result }] };
     },
     /** Takes a model service (OpenCode's) away: its key or sign-in is removed. By the service's id, or by its name. */

@@ -2871,12 +2871,20 @@ function providerArgs(method, args) {
     case "installProvider":
       return [id()];
     case "updateProviderCli": {
-      if (args.length !== 1 || typeof args[0] !== "string") throw new Error("Choose a valid model provider.");
+      if (args.length < 1 || args.length > 2 || typeof args[0] !== "string") throw new Error("Choose a valid model provider.");
       const provider = args[0].trim();
       if (!provider || provider.length > PROVIDER_LIMITS.id || /[\u0000-\u001f\u007f]/.test(provider)) {
         throw new Error("Choose a valid model provider.");
       }
-      return [provider];
+      // The Copilot runtime's release channel; nothing else passes. Omitted keeps the saved channel.
+      if (args.length === 1 || args[1] === undefined || args[1] === null) return [provider];
+      const options = args[1];
+      if (!plain(options)) throw new Error("Choose a valid model provider.");
+      if (Object.keys(options).some((key) => key !== "channel") ||
+          (options.channel !== undefined && (provider !== "copilot" || !["stable", "prerelease"].includes(options.channel)))) {
+        throw new Error("Choose stable or prerelease updates.");
+      }
+      return options.channel ? [provider, { channel: options.channel }] : [provider];
     }
     case "providerConfigure":
       // The settings of a key provider ("keyed-providers-v1"), cut to their shape. The computer checks every value.

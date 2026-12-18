@@ -1689,8 +1689,8 @@ export class Workspace {
     });
   }
   /** Returns the update plan for a CLI-backed provider without running anything (CLI confirmation). */
-  providerCliUpdatePlan(id) {
-    return this.cliUpdates.plan(String(id));
+  providerCliUpdatePlan(id, options) {
+    return this.cliUpdates.plan(String(id), options);
   }
   /** Updates a CLI-backed provider for the binary copy in use, waiting for idle before replacing. */
   updateProviderCli(id, options) {
