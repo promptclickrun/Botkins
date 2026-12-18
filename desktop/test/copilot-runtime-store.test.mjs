@@ -120,7 +120,7 @@ function fakeSdk(log, bundledVersion, versions) {
 
 test("system discovery uses the same spawned path for account, models and first-use relay; rejects mismatches", async t => {
   for (const [version, actual, expected] of [["1.90.0", "1.90.0", "system"], ["1.90.0-1", "1.90.0-1", "bundled"], ["1.90.0", "1.89.0", "bundled"], ["1.90.0", null, "bundled"], ["1.0.0", "1.0.0", "bundled"]]) {
-    const baseDirectory = await directory(t);
+    const baseDirectory = join(await directory(t), "copilot");
     const path = join(baseDirectory, "system", "copilot");
     const log = [];
     const provider = new CopilotProvider({ baseDirectory, platform: "darwin", github: () => ({ useLoggedInUser: false }) });
@@ -143,7 +143,7 @@ test("system discovery uses the same spawned path for account, models and first-
 });
 
 test("combined updates verify the new pair before committing, preserve the old pair on failure, and refresh models", async t => {
-  const baseDirectory = await directory(t);
+  const baseDirectory = join(await directory(t), "copilot");
   const path = join(baseDirectory, "managed", "copilot");
   const log = [], commits = [], versions = new Map();
   const provider = new CopilotProvider({ baseDirectory, platform: "darwin" });
@@ -178,7 +178,9 @@ test("combined updates verify the new pair before committing, preserve the old p
   assert.equal(result.runtime.installedVersion, "1.4.0-2");
   assert.equal(result.modelCount, 1);
   assert.equal(updates.snapshot(provider.id).updateAvailable, false);
-  assert.equal((await provider.startRelay({})).options.runtime.path, path);
+  const relay = await provider.startRelay({});
+  assert.equal(relay.options.runtime.path, path);
+  await relay.stop();
   versions.set(path, "1.3.0");
   const stable = await updates.update(provider.id, { wait: true, channel: "stable" });
   assert.equal(stable.runtime.installedVersion, "1.3.0");

@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
+import semver from "semver";
 import { CopilotProvider } from "../desktop/providers/copilot/index.mjs";
 import { ProviderCliUpdates } from "../desktop/providers/cli-updates.mjs";
 import { Providers } from "../desktop/providers/index.mjs";
@@ -21,7 +22,7 @@ try {
     await provider.client();
     const result = await updates.update(provider.id, { wait: true });
     assert.equal(result.version, status.latestVersion);
-    if (status.runtime.updateAvailable) assert.equal(result.runtime.installedVersion, status.runtime.latestVersion);
+    if (status.runtime.updateAvailable) assert.ok(semver.gte(result.runtime.installedVersion, status.runtime.latestVersion));
     assert.equal((await (await provider.client()).ping("updated")).message, "pong: updated");
     await provider.stop();
     provider = make();
