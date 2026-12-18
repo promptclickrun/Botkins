@@ -406,6 +406,9 @@ const POLICY = {
   signInMcpServer: ["mcp", "use"],
   cancelMcpSignIn: ["mcp", "use"],
   signOutMcpServer: ["mcp", "use"],
+  // A sign-in in the phone's own browser, on the member's own account only (MEMBER_SERVER_CALLS below).
+  "link.startMcpSignIn": ["mcp", "use"],
+  "link.finishMcpSignIn": ["mcp", "use"],
   importMcpServers: "owner",
   credentials: "owner",
   removeCredential: "owner",
@@ -851,6 +854,8 @@ const ISOLATED_CALLS = new Set([
   "wikiTree", "wikiPage", "saveWikiPage", "workflowsList", "projectArtifacts", "artifacts.read", "artifacts.thumbnail",
   "addTodo", "updateTodo", "moveTodo", "deleteTodo", "saveTask", "moveTask",
 ]);
+/** The calls on one tool server (its id first) that a member may make only on an account of their own. */
+const MEMBER_SERVER_CALLS = new Set(["setMcpServerEnabled", "removeMcpServer", "testMcpServer", "signInMcpServer", "cancelMcpSignIn", "signOutMcpServer", "link.startMcpSignIn", "link.finishMcpSignIn"]);
 const SELF_METHODS = new Set([
   "link.push.register",
   "link.push.prefs",
@@ -1811,6 +1816,8 @@ export function authorize(principal, team, method, args = [], lookups = {}) {
     action = "view";
   }
   if (!hasAction(role.perms, scope, action)) return "Your team role can't do that.";
+  // The link's own calls reach the app with no caller, so whose server it is is checked here (the app checks its own calls again).
+  if (MEMBER_SERVER_CALLS.has(method) && lookup("mcpServer", args[0], lookups)?.person !== principal.memberId) return "Only its owner can change that tool.";
   if (method === "inboxTodos" && args[0]?.assignTo !== undefined) return "Only the owner can assign a personal to-do.";
   if (method === "setModel" && !["chat", "bot"].includes(args[0])) return "Only the owner can change shared model defaults.";
   if (scope === "agents" && action === "chat" && !hasAction(role.perms, "chats", "view")) return "Your role needs access to chats.";

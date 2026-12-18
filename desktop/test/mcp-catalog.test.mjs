@@ -1231,7 +1231,13 @@ test("the owner's private account never replaces or edits the shared one", async
 test("a member may add their own app accounts over the link, but not the owner's settings", () => {
   const team = { roles: [{ id: "r", perms: { mcp: ["view", "use"] } }], groups: [{ id: "g", roleId: "r" }], members: [{ id: MEMBER, groupId: "g" }] };
   const member = { kind: "member", memberId: MEMBER };
-  for (const method of ["mcpCatalog.add", "mcpCatalog.addMail", "mcpCatalog.removeAccount", "signInMcpServer"]) assert.equal(authorize(member, team, method, []), "", method);
+  for (const method of ["mcpCatalog.add", "mcpCatalog.addMail", "mcpCatalog.removeAccount"]) assert.equal(authorize(member, team, method, []), "", method);
+  // A sign-in, on the computer or in the phone's browser, only on the member's own account.
+  const mcpServer = (id) => ({ own: { id, person: MEMBER }, shared: { id }, other: { id, person: "m_other" } })[id];
+  for (const method of ["signInMcpServer", "link.startMcpSignIn", "link.finishMcpSignIn"]) {
+    assert.equal(authorize(member, team, method, ["own"], { mcpServer }), "", method);
+    for (const id of ["shared", "other", "gone"]) assert.match(authorize(member, team, method, [id], { mcpServer }), /Only its owner/, method + " " + id);
+  }
   assert.notEqual(authorize(member, team, "importMcpServers", []), "");
   assert.notEqual(authorize(member, team, "credentials", []), "");
   // A password is a string typed by the person; a saved credential's reference is refused.
