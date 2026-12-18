@@ -149,7 +149,15 @@ enum FrameLogic {
     return .material
   }
 
-  /// Where a frame came from, from what Botkins was doing when it arrived.
+  /// A queued or rate-limited buffer must still belong to the same visible interval. Evaluate
+  /// the switch animation at capture time, never at the later time an idle callback processes it.
+  static func sampleSource(phase: AppPhase, phaseSince: Double, validAfter: Double, capturedAt: Double, now: Double) -> FrameSource? {
+    guard capturedAt > validAfter, capturedAt <= now, now - capturedAt <= staleAfterMs else { return nil }
+    let origin = source(phase: phase, phaseSince: phaseSince, now: capturedAt)
+    return origin == .transition ? nil : origin
+  }
+
+  /// Where a frame came from, from what Botkins was doing when it was captured.
   static func source(phase: AppPhase, phaseSince: Double, now: Double) -> FrameSource {
     switch phase {
     case .active: return now - phaseSince >= settleMs ? .app : .transition
@@ -208,12 +216,15 @@ final class StillStore {
 
   var count: Int { latest.count + candidates.count + (marked == nil ? 0 : 1) + (held == nil ? 0 : 1) }
 
-  func addLatest(_ still: Still) {
-    guard still.jpeg.count <= FrameLogic.maxStillBytes else { return }
+  @discardableResult
+  func addLatest(_ still: Still) -> Bool {
+    guard still.jpeg.count <= FrameLogic.maxStillBytes else { block(); return false }
+    expire(now: still.seenAt)
     blocked = false
     latest.append(still)
     if latest.count > Self.latestLimit { latest.removeFirst(latest.count - Self.latestLimit) }
     trim()
+    return true
   }
 
   /// The screen is still showing the newest frame's content.
@@ -253,6 +264,7 @@ final class StillStore {
   func mark(id: String, now: Double) -> Still? {
     guard let still = candidates.first(where: { $0.id == id }), (still.expiresAt ?? .infinity) > now else { return nil }
     marked = still.retagged(.marked, id: newId(), expiresAt: still.expiresAt)
+    trim()
     return marked
   }
 
@@ -260,7 +272,8 @@ final class StillStore {
     expire(now: now)
     if let held, held.id == id { return held }
     if let marked, marked.id == id { return marked }
-    return candidates.first(where: { $0.id == id }) ?? latest.first(where: { $0.id == id })
+    // A latest frame is readable only through newest(maxAgeMs:now:), never as an unexpired still.
+    return candidates.first(where: { $0.id == id })
   }
 
   func release(id: String) {
@@ -292,6 +305,37 @@ final class StillStore {
   }
 }
 
+/// Only completed exports of the current session can be handed to a local preview. In-flight
+/// files always belong to the writer, even when the caller keeps the previously completed clips.
+struct ReplayFilesInUse {
+  private(set) var writers = Set<String>()
+  private(set) var completed = Set<String>()
+
+  mutating func begin(_ uri: String) { writers.insert(uri) }
+
+  mutating func finish(_ uri: String) -> Bool {
+    guard writers.remove(uri) != nil else { return false }
+    completed.insert(uri)
+    return true
+  }
+
+  mutating func discard(_ uri: String) {
+    writers.remove(uri)
+    completed.remove(uri)
+  }
+
+  mutating func cancelWriters() -> Set<String> {
+    defer { writers.removeAll() }
+    return writers
+  }
+
+  mutating func end(keepExports: Bool) -> Set<String> {
+    let pending = cancelWriters()
+    defer { completed.removeAll() }
+    return keepExports ? pending : pending.union(completed)
+  }
+}
+
 /// The distinct views of other apps, newest last: a material change starts a new one, a smaller
 /// change updates the newest. Read once when the person comes back to Botkins.
 final class ExternalViews {
@@ -305,7 +349,11 @@ final class ExternalViews {
 
   private(set) var views: [View] = []
 
-  func observe(_ still: Still) {
+  func observe(_ still: Still, availableBytes: Int = StillStore.byteBudget) {
+    guard still.jpeg.count <= FrameLogic.maxStillBytes else { clear(); return }
+    defer {
+      while !views.isEmpty && views.reduce(0, { $0 + $1.still.jpeg.count }) > availableBytes { views.removeFirst() }
+    }
     switch still.change {
     case .same, .minor, .lower:
       if !views.isEmpty, views[views.count - 1].endedAt == nil {
