@@ -1,11 +1,17 @@
 import { AppState, Platform } from "react-native";
-import { homeKit, type HomeControlRequest } from "../../modules/botkins-home";
+import { HOME_ACTIONS, homeKit, type HomeAction, type HomeCharacteristic, type HomeControlRequest, type HomeKitNative, type HomeSnapshot } from "../../modules/botkins-home";
 import type { Access } from "./access";
-import { checkArgs, DeviceError, optBool, optNumber, reqString } from "./args";
+import { checkArgs, DeviceError, optBool, optNumber, reqString, type Args } from "./args";
 import type { RunContext } from "./run";
-import { argsOf } from "./tools";
+import { argsOf, type PhoneToolName } from "./tools";
 
 const unavailable: Access = { state: "unavailable", reason: "Apple Home isn't available in this build." };
+
+/** Whether this binary's native module has the v2 methods. Reads no Home data. */
+export function homeV2Available(): boolean {
+  const native = homeKit as HomeKitNative | null;
+  return Platform.OS === "ios" && !!native && typeof native.snapshot === "function" && typeof native.runScene === "function" && typeof native.setValue === "function";
+}
 
 export async function homeAccess(request = false): Promise<Access> {
   if (Platform.OS !== "ios" || !homeKit) return unavailable;
@@ -49,3 +55,148 @@ export async function requestHomeControl(raw: unknown, context: RunContext) {
   finally { context.signal?.removeEventListener("abort", revoke); }
   throw new DeviceError("Apple Home couldn't verify that change. Check the accessory and room names before trying again.");
 }
+
+// ---- v2: discovery, live readings, scenes and typed controls.
+// Ids are HomeKit's own UUIDs, scoped home > accessory > service > characteristic on the phone. Every
+// native answer is rebuilt from an allowlist here, so a stray native field, diagnostic or non-scalar
+// value never reaches the Link. No cameras, credentials, pairing or setup codes exist in this path.
+
+const HOME_ID = /^[a-zA-Z0-9._:-]{1,128}$/;
+const UNITS = new Set(["celsius", "fahrenheit", "percent", "arcdegrees", "seconds", "lux", "ppm", "ugm3"]);
+const ERRORS = new Set(["unreachable", "unavailable", "timeout", "failed"]);
+const BAD_TEXT = /[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/;
+const BAD_TEXT_ALL = new RegExp(BAD_TEXT.source, "g");
+const MAX_LIMIT = 50;
+
+function homeId(args: Args, key: string, required: boolean): string | undefined {
+  const value = args[key];
+  if (value === undefined && !required) return undefined;
+  if (typeof value !== "string" || !HOME_ID.test(value)) throw new DeviceError("Use the exact `" + key + "` from phone_home_list. Never a name.");
+  return value;
+}
+
+function actionValue(action: unknown, value: unknown): { action: HomeAction; value: boolean | number } {
+  if (!(HOME_ACTIONS as readonly unknown[]).includes(action)) throw new DeviceError("Use an action phone_home_list shows for that characteristic.");
+  const act = action as HomeAction;
+  if (act === "power") {
+    if (typeof value !== "boolean") throw new DeviceError("Power takes true or false.");
+    return { action: act, value };
+  }
+  if (typeof value !== "number" || !Number.isFinite(value)) throw new DeviceError("That action takes a number.");
+  if ((act === "brightness" || act === "position") && !Number.isInteger(value)) throw new DeviceError("Use a whole percent.");
+  if (act !== "targetTemperature" && (value < 0 || value > (act === "hue" ? 360 : 100))) throw new DeviceError("That value is out of range.");
+  return { action: act, value };
+}
+
+function text(value: unknown): string {
+  if (typeof value !== "string") throw new DeviceError("Apple Home returned an unreadable answer.");
+  const clean = value.replace(BAD_TEXT_ALL, "").trim().slice(0, 256);
+  if (!clean) throw new DeviceError("Apple Home returned an unreadable answer.");
+  return clean;
+}
+const ref = (value: unknown) => {
+  if (typeof value !== "string" || !HOME_ID.test(value)) throw new DeviceError("Apple Home returned an unreadable answer.");
+  return value;
+};
+const list = (value: unknown): unknown[] => {
+  if (!Array.isArray(value)) throw new DeviceError("Apple Home returned an unreadable answer.");
+  return value;
+};
+const named = (item: any) => ({ id: ref(item?.id), name: text(item?.name) });
+
+function characteristic(raw: any, live: boolean): HomeCharacteristic {
+  if (typeof raw?.readable !== "boolean" || typeof raw?.writable !== "boolean") throw new DeviceError("Apple Home returned an unreadable answer.");
+  const out: HomeCharacteristic = { id: ref(raw.id), type: text(raw.type), readable: raw.readable, writable: raw.writable };
+  if (raw.writable && (HOME_ACTIONS as readonly unknown[]).includes(raw.action)) out.action = raw.action;
+  if (UNITS.has(raw.unit)) out.unit = raw.unit;
+  for (const key of ["min", "max", "step"] as const) if (typeof raw[key] === "number" && Number.isFinite(raw[key])) out[key] = raw[key];
+  if (!live) return out;
+  if (raw.error != null) out.error = ERRORS.has(raw.error) ? raw.error : "unavailable";
+  else if (raw.readable && (typeof raw.value === "boolean" || (typeof raw.value === "number" && Number.isFinite(raw.value)))) out.value = raw.value;
+  else if (raw.readable && typeof raw.value === "string" && !BAD_TEXT.test(raw.value) && raw.value.length <= 256) out.value = raw.value;
+  return out;
+}
+
+function snapshotOf(raw: unknown, live: boolean, offset: number, limit: number): HomeSnapshot {
+  const input = raw as { homes?: unknown; nextOffset?: unknown } | null;
+  let count = 0;
+  const homes = list(input?.homes).map((home: any) => ({
+    ...named(home),
+    rooms: list(home.rooms).map(named),
+    scenes: list(home.scenes).map(named),
+    accessories: list(home.accessories).map((accessory: any) => {
+      if (++count > limit || typeof accessory?.reachable !== "boolean") throw new DeviceError("Apple Home returned an unreadable answer.");
+      return {
+        ...named(accessory),
+        ...(accessory.roomId != null && { roomId: ref(accessory.roomId) }),
+        reachable: accessory.reachable,
+        services: list(accessory.services).map((service: any) => ({
+          ...named(service), type: text(service.type),
+          characteristics: list(service.characteristics).map((c) => characteristic(c, live)),
+        })),
+      };
+    }),
+  }));
+  const next = input?.nextOffset;
+  if (next != null && (!Number.isSafeInteger(next) || (next as number) <= offset)) throw new DeviceError("Apple Home returned an unreadable answer.");
+  return { homes, ...(next != null && { nextOffset: next as number }) };
+}
+
+/**
+ * One v2 call. Arguments are checked before anything native runs, including status. Then: the current
+ * request, attended, on this iPhone, with the app in front. Before the call iOS access may still be
+ * loading on a cold start (the native side restores a previously granted manager without prompting);
+ * after it, access must read back as granted and the request must still be current.
+ */
+async function homeCall<R, T>(tool: PhoneToolName, raw: unknown, context: RunContext, build: (args: Args, id: string) => R, call: (native: Required<HomeKitNative>, request: R) => Promise<T>): Promise<T> {
+  const args = checkArgs(raw, argsOf(tool));
+  const id = context.askId;
+  const native = homeKit as Required<HomeKitNative> | null;
+  const current = () => !context.signal?.aborted && context.isCurrent?.() === true && AppState.currentState === "active";
+  if (!homeV2Available() || !native || !id || !context.attended || !context.deviceId || context.deviceId !== args.deviceId || !current()) {
+    throw new DeviceError("The Apple Home request is no longer active on the selected iPhone. Keep Botkins open there.");
+  }
+  const request = build(args, id);
+  const state = () => native.status().catch(() => "unavailable" as const);
+  const before = await state();
+  if ((before !== "granted" && before !== "undetermined") || !current()) throw new DeviceError("Apple Home access isn't available on the selected iPhone right now.");
+  const revoke = () => native.cancel(id);
+  context.signal?.addEventListener("abort", revoke, { once: true });
+  try {
+    const result = await call(native, request);
+    if (current() && await state() === "granted" && current()) return result;
+  } catch { /* Native errors may carry private names. */ }
+  finally { context.signal?.removeEventListener("abort", revoke); }
+  throw new DeviceError(tool === "phone_home_list" || tool === "phone_home_status"
+    ? "Apple Home couldn't read that. Keep Botkins open on the selected iPhone and try again."
+    : "Apple Home couldn't verify that change. Check phone_home_status before trying again.");
+}
+
+function readHome(tool: "phone_home_list" | "phone_home_status") {
+  const live = tool === "phone_home_status";
+  return (raw: unknown, context: RunContext) => homeCall(tool, raw, context, (args, id) => {
+    const scope = { homeId: homeId(args, "homeId", false), roomId: homeId(args, "roomId", false), accessoryId: homeId(args, "accessoryId", false) };
+    const offset = optNumber(args, "offset", { min: 0 }) ?? 0;
+    const limit = optNumber(args, "limit", { min: 1, max: MAX_LIMIT }) ?? MAX_LIMIT;
+    if (!Number.isSafeInteger(offset) || !Number.isInteger(limit)) throw new DeviceError("`offset` and `limit` are whole numbers.");
+    return { id, ...Object.fromEntries(Object.entries(scope).filter(([, v]) => v !== undefined)), offset, limit, live };
+  }, async (native, request) => snapshotOf(await native.snapshot(request), live, request.offset, request.limit));
+}
+
+export const homeTools = {
+  phone_home_list: readHome("phone_home_list"),
+  phone_home_status: readHome("phone_home_status"),
+  phone_home_run_scene: (raw: unknown, context: RunContext) => homeCall("phone_home_run_scene", raw, context,
+    (args, id) => ({ id, homeId: homeId(args, "homeId", true)!, sceneId: homeId(args, "sceneId", true)! }),
+    async (native, request) => {
+      if (await native.runScene(request) !== true) throw new Error("unverified");
+      return { status: "applied" as const };
+    }),
+  phone_home_set: (raw: unknown, context: RunContext) => homeCall("phone_home_set", raw, context,
+    (args, id) => ({ id, homeId: homeId(args, "homeId", true)!, accessoryId: homeId(args, "accessoryId", true)!, serviceId: homeId(args, "serviceId", true)!,
+      characteristicId: homeId(args, "characteristicId", true)!, ...actionValue(args.action, args.value) }),
+    async (native, request) => {
+      if (await native.setValue(request) !== true) throw new Error("unverified");
+      return { status: "applied" as const };
+    }),
+};

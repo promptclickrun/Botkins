@@ -12,7 +12,7 @@ import { confirmOnce, grantFor } from "./policy";
 import type { DeviceSource } from "@/link/types";
 import { musicTools } from "./music";
 import { photosTools } from "./photos";
-import { allows, isAppleSource, type PhoneToolName, SOURCE_NAMES, toolOf } from "./tools";
+import { allows, HOME_V2_TOOLS, isAppleSource, type PhoneToolName, SOURCE_NAMES, toolOf } from "./tools";
 
 /** The ask's id for file transfers, and the live target for connected-only tools. */
 export type RunContext = { askId?: string; deviceId?: string; isCurrent?: () => boolean; host?:string; agent?:string; at?:number; attended?:boolean; signal?: AbortSignal; confirmDelete?: (summary: string) => Promise<boolean> };
@@ -24,6 +24,10 @@ const reminder = (name: keyof typeof import("./reminders").reminderTools): Runne
 export const RUNNERS: Record<PhoneToolName, Runner> = { ...alarmTools, ...calendarTools, ...contactsTools, ...healthTools, ...locationTools, ...photosTools, ...musicTools, ...mailTools,
   phone_messages_compose: async (args, context) => (await import("./messages")).composeMessage(args, context),
   phone_home_control: async (args, context) => (await import("./home")).requestHomeControl(args, context),
+  phone_home_list: async (args, context) => (await import("./home")).homeTools.phone_home_list(args, context),
+  phone_home_status: async (args, context) => (await import("./home")).homeTools.phone_home_status(args, context),
+  phone_home_run_scene: async (args, context) => (await import("./home")).homeTools.phone_home_run_scene(args, context),
+  phone_home_set: async (args, context) => (await import("./home")).homeTools.phone_home_set(args, context),
   phone_reminder_lists: reminder("phone_reminder_lists"),
   phone_reminders: reminder("phone_reminders"),
   phone_reminder_get: reminder("phone_reminder_get"),
@@ -43,11 +47,14 @@ export async function runDeviceTool(tool: string, args: unknown, context: RunCon
       const on = useDevicePrefs.getState().sources[spec.source];
       return { ok: false, error: SOURCE_NAMES[spec.source] + (on ? " is set to read only on this phone." : " is off on this phone.") };
     }
+    // Apple Home v2 needs its own explicit grant; an older control-only grant never allows discovery.
+    const homeV2 = () => (useDevicePrefs.getState() as { homekitV2?: boolean }).homekitV2 === true;
+    if (HOME_V2_TOOLS.includes(tool) && !homeV2()) throw new DeviceError("Apple Home discovery and controls aren't allowed on this phone.");
     const {sources, limits}=useDevicePrefs.getState();
     if (isAppleSource(spec.source) && (!context.host || !context.agent || !context.deviceId || !context.askId || !context.at || !context.isCurrent || !context.signal || context.attended !== true)) {
       throw new DeviceError("This action needs a current iPhone request from an authorized bot.");
     }
-    const active = () => !context.signal?.aborted && useDevicePrefs.getState().sources === sources && useDevicePrefs.getState().limits === limits && (context.isCurrent?.() ?? true);
+    const active = () => !context.signal?.aborted && useDevicePrefs.getState().sources === sources && useDevicePrefs.getState().limits === limits && (!HOME_V2_TOOLS.includes(tool) || homeV2()) && (context.isCurrent?.() ?? true);
     const check = async (source: DeviceSource, level: string) => {
       const grant = grantFor(sources,limits,context.host,context.agent,source,level);
       if (!grant.allowed || !active()) return false;
