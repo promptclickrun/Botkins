@@ -150,7 +150,7 @@ export default function Drawer() {
     const baseSlide = (1 - progress.value) * -(panelWidth + 16) * leadDir;
     const dragSlide = dragOffset.value * closeDir;
     return {
-      opacity: Math.min(1, progress.value * 4),
+      opacity: 1,
       transform: [{ translateX: baseSlide + dragSlide }],
     };
   }, [panelWidth, leadDir, closeDir, reduceMotion]);
@@ -190,6 +190,8 @@ export default function Drawer() {
             tintColor={tint(colors.canvas, dark ? 0.72 : 0.8)}
             style={{
               flex: 1,
+              // The dock must stay covered even before the native glass effect is ready.
+              backgroundColor: colors.canvas,
               paddingTop: insets.top + space.xs,
               paddingBottom: insets.bottom,
               borderTopEndRadius: radius.xl,
