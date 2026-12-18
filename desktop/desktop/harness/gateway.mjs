@@ -546,6 +546,7 @@ export class Gateway {
     const firstMsg = Array.isArray(body?.messages) ? body.messages[0] ?? null : null;
     const effectiveSession = sessionKey || sessionIdFor(systemText, firstMsg);
     const prepared = this.claudeDeferral.prepareRequest(effectiveSession, body);
+    const { thinkingModels } = this.claudeDeferral.ensureSession(effectiveSession);
     if (prepared.contextBreakdown && onBreakdown) onBreakdown(prepared.contextBreakdown);
     const outgoing = prepared.body;
     const onDispatch = (schema) => this.claudeDeferral.notifyRequest(effectiveSession, schema);
@@ -583,7 +584,7 @@ export class Gateway {
     };
     try {
       await this.relay?.start();
-      await claudeTurn(outgoing, { ...run, fastMode, emit, signal, ended: finish, onDispatch, ...(cacheTtl && { cacheTtl }), ...(this.relay && { relay: this.relay }), ...(this.pool && { pool: this.pool }), ...(this.launch && { launch: this.launch }) });
+      await claudeTurn(outgoing, { ...run, thinkingModels, fastMode, emit, signal, ended: finish, onDispatch, ...(cacheTtl && { cacheTtl }), ...(this.relay && { relay: this.relay }), ...(this.pool && { pool: this.pool }), ...(this.launch && { launch: this.launch }) });
     } catch (error) {
       if (finished) return;
       // Before the reply began the failure is the answer; after, it ends the stream as Anthropic's own would.

@@ -138,6 +138,45 @@ test("a request's marks are the same as another's only as far as the two request
   assert.deepEqual(shape({ ...BODY, messages: cached }).marks, two.marks);
 });
 
+test("preloaded Claude runs replay only signed blocks from the same session and unchanged history", async (t) => {
+  const thinkingModels = new Map();
+  const run = pooled(t, { thinkingModels, env: { FAKE_CLAUDE: "signed" } });
+  const body = { ...BODY, model: "opus", output_config: { effort: "xhigh" } };
+  const signed = (i) => ({ role: "assistant", content: [
+    { type: "thinking", thinking: "", signature: "sig-" + i },
+    { type: "redacted_thinking", data: "opaque" },
+    ...CALL.content,
+  ] });
+  await run.turn(body);
+  const messages = [...body.messages, signed(0), result("one")];
+  await run.turn({ ...body, messages });
+  const ahead = await run.ready();
+  await run.turn({ ...body, messages: [...messages, signed(1), result("two")] });
+  assert.equal(run.log().pid, ahead.child.pid);
+  const assistants = run.log().frames.filter((frame) => frame.type === "assistant");
+  assert.deepEqual(assistants.map((frame) => frame.message.model), ["claude-fake", "claude-fake"]);
+  assert.deepEqual(assistants[0].message.content.slice(0, 2), signed(0).content.slice(0, 2));
+  assert.ok([...thinkingModels.keys()].every((key) => /^[a-f0-9]{64}$/.test(key)));
+
+  const replay = (overrides, models = thinkingModels) => {
+    const request = { ...body, messages, ...overrides };
+    const names = toolNames(request.tools);
+    const turns = frames(request.messages, names);
+    const extra = extraBody(request, listedTools(request.tools, names));
+    const shape = outline({ system: request.system[0].text, model: request.model, turns, extra, effort: "xhigh", maxTokens: 0, thinkingModels: models });
+    return JSON.parse(shape.lines[1]).message.model;
+  };
+  assert.equal(replay({}), "claude-fake");
+  assert.equal(replay({}, new Map()), undefined, "another session");
+  assert.equal(replay({ model: "sonnet" }), undefined);
+  assert.equal(replay({ system: [{ type: "text", text: "New prompt" }] }), undefined);
+  assert.equal(replay({ messages: [{ role: "user", content: "Summary" }, ...messages.slice(1)] }), undefined);
+  assert.equal(replay({ messages: [messages[0], signed(1), messages[2]] }), undefined, "different signature");
+  const changed = structuredClone(messages);
+  changed[1].content[1].data = "modified";
+  assert.equal(replay({ messages: changed }), undefined, "different redacted block");
+});
+
 test("while a turn calls tools, each request finds a run that was told it ahead of time and sends only the turns since", async (t) => {
   const run = pooled(t, { rounds: 3 });
   await run.turn({ ...BODY, messages: talk(0) });

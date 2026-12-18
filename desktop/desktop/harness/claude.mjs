@@ -364,6 +364,44 @@ export function sessionIdFor(system, first) {
   return [hex.slice(0, 8), hex.slice(8, 12), "4" + hex.slice(13, 16), "8" + hex.slice(17, 20), hex.slice(20, 32)].join("-");
 }
 
+// Claude Code discards replayed thinking unless message.model names the exact model
+// that signed it. The engine sends only role/content, and "opus" is not that ID.
+// Bind all signed blocks in order to the request that produced them. A changed
+// prompt, tool set, model or compacted history then misses the old prefix mark.
+function thinkingKey(prefix, content) {
+  const parts = [];
+  for (const block of content) {
+    if (block.type === "thinking") {
+      if (!block.signature) return null;
+      parts.push([block.signature, block.thinking ?? ""]);
+    } else if (block.type === "redacted_thinking") {
+      if (!block.data) return null;
+      parts.push([block.data]);
+    }
+  }
+  return parts.length ? createHash("sha256").update(prefix).update(JSON.stringify(parts)).digest("hex") : null;
+}
+
+// Observe only the signed parts of this stream. The session keeps digests and
+// model IDs, never the thinking or signatures. Interrupted replies leave no entry.
+function trackThinking(models, prefix) {
+  const reply = assemble();
+  return (event) => {
+    if (event.type === "message_start" ||
+        (event.type === "content_block_start" && ["thinking", "redacted_thinking"].includes(event.content_block?.type)) ||
+        (event.type === "content_block_delta" && ["thinking_delta", "signature_delta"].includes(event.delta?.type))) {
+      reply.take(event);
+    } else if (event.type === "message_stop") {
+      const message = reply.message();
+      if (!message?.model) return;
+      const key = thinkingKey(prefix, message.content);
+      if (!key) return;
+      models.set(key, message.model);
+      if (models.size > 2048) models.delete(models.keys().next().value);
+    }
+  };
+}
+
 /**
  * A request as the runs that wait know it: one mark for each of its turns. A turn's mark is made
  * from the mark before it and the turn as it is replayed; the first is made from everything else
@@ -375,11 +413,22 @@ export function sessionIdFor(system, first) {
  *   kinds  who spoke each turn ("user" or "assistant")
  *   marks  the mark at each turn
  */
-export function outline({ system, model, effort, maxTokens, extra, fastMode = false, turns }) {
-  const lines = turns.map((frame) => JSON.stringify(frame.type === "user" ? { ...frame, shouldQuery: false } : frame));
+export function outline({ system, model, effort, maxTokens, extra, fastMode = false, turns, thinkingModels }) {
+  const lines = [];
   const marks = [];
   let mark = createHash("sha256").update(JSON.stringify([system, model, EFFORTS.includes(effort) ? effort : null, maxTokens, extra, !!fastMode])).digest("hex");
-  for (const line of lines) marks.push((mark = createHash("sha256").update(mark).update(line).digest("hex")));
+  for (const frame of turns) {
+    let replay = frame;
+    if (frame.type === "user") replay = { ...frame, shouldQuery: false };
+    else if (thinkingModels?.size) {
+      const resolved = thinkingModels.get(thinkingKey(mark, frame.message.content));
+      if (resolved) replay = { ...frame, message: { ...frame.message, model: resolved } };
+    }
+    const line = JSON.stringify(replay);
+    lines.push(line);
+    mark = createHash("sha256").update(mark).update(line).digest("hex");
+    marks.push(mark);
+  }
   return { lines, kinds: turns.map((frame) => frame.type), marks };
 }
 
@@ -939,12 +988,13 @@ function failure(code, detail) {
  *                         the run that was told it ahead of time, and has only its new turns to
  *                         send. Without a pool, or when the hand-over fails, a run is started for
  *                         the request.
+ * @param options.thinkingModels  Session map from signed reply and request digests to served model IDs.
  * @param options.relay    A ClaudeRelay (optional; pass false to bypass relay, or omit to use an ephemeral relay on cold runs).
  * @param options.cacheTtl The time to live ("1h") the relay gives each cache mark of the request
  *                         Claude Code sends: a Botkins session's longer cache (gateway.mjs). Null keeps Claude Code's own.
  * Throws PlanError. A failure after the reply began is thrown too; the caller decides how to tell the runtime.
  */
-export async function claudeTurn(body, { file, fastMode, env, cwd, tmp = runFiles(cwd), bridge, emit, signal, launch = spawn, ended, report, reportMs = 4000, pool, relay, onDispatch, cacheTtl = null, handoverMs = HANDOVER_MS }) {
+export async function claudeTurn(body, { file, fastMode, env, cwd, tmp = runFiles(cwd), bridge, emit, signal, launch = spawn, ended, report, reportMs = 4000, pool, relay, thinkingModels, onDispatch, cacheTtl = null, handoverMs = HANDOVER_MS }) {
   if (!file) throw new PlanError(503, "api_error", "Claude Code isn't installed. Install it from https://code.claude.com/docs/en/setup, then sign in under Settings › Model providers.");
   if (typeof body?.model !== "string" || !body.model) throw new PlanError(400, "invalid_request_error", "No model was named.");
   const names = toolNames(body.tools);
@@ -962,7 +1012,8 @@ export async function claudeTurn(body, { file, fastMode, env, cwd, tmp = runFile
   const maxTokens = Number.isInteger(body.max_tokens) && body.max_tokens > 0 ? body.max_tokens : 0;
   const effort = body.output_config?.effort;
   const where = { file, env, cwd, tmp };
-  const shape = pool ? outline({ system, model: body.model, effort, maxTokens, extra, fastMode, turns }) : null;
+  const shape = pool || thinkingModels ? outline({ system, model: body.model, effort, maxTokens, extra, fastMode, turns, thinkingModels }) : null;
+  const track = thinkingModels && trackThinking(thinkingModels, shape.marks.at(-1));
   // The tool server's address for this request, opened when a run has to be told of it. A run
   // that was told the request ahead of time was given its own.
   let endpoint = null;
@@ -1129,6 +1180,7 @@ export async function claudeTurn(body, { file, fastMode, env, cwd, tmp = runFile
         if (native.type === "content_block_start" && native.content_block?.type === "tool_use" && typeof native.content_block.name === "string")
           native.content_block = { ...native.content_block, name: names.called(native.content_block.name) };
         began = true;
+        track?.(native);
         emit(native);
         if (native.type === "content_block_start" && native.content_block?.type === "tool_use") {
           // The reply calls a tool, so a request with its result follows.
