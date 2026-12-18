@@ -291,7 +291,7 @@ export function mcpCatalog(getIntegrations, { install = installHimalaya } = {}) 
      * to the value typed; on an entry already added, a key left out keeps the stored one. A stdio
      * entry needs `confirm` to be its exact command line, the one shown to the person.
      * `shared` (owner only) adds the account everyone uses; otherwise it is the caller's own.
-     * `label` names an own account ("Work"). Answers { serverId, next }: "sign-in" when the server
+     * `label` names the account ("Work"): a blank one clears it, and one left out keeps it on an edit. Answers { serverId, next }: "sign-in" when the server
      * still needs the browser sign-in (`signInMcpServer`), else "done".
      */
     add(id, options = {}, person = "owner") {
@@ -325,7 +325,7 @@ export function mcpCatalog(getIntegrations, { install = installHimalaya } = {}) 
       };
       // Names are unique on the computer, so a member's account is named after the app and a short mark of theirs.
       const name = existing?.name ?? freeName(entry, integrations.servers, shared ? null : person);
-      const own = { app: entry.id, ...(!shared && { person }), ...(typeof options.label === "string" && options.label.trim() && { label: options.label }) };
+      const own = { app: entry.id, ...(!shared && { person }), ...(typeof options.label === "string" && { label: options.label }) };
       let data;
       if (entry.transport === "stdio") {
         // A server added by hand with another version is moved to the catalog's version, which the person just confirmed.
@@ -380,9 +380,10 @@ export function mcpCatalog(getIntegrations, { install = installHimalaya } = {}) 
           throw new Error("Enter the password for " + settings.email + " again. A saved password only goes to the server it was saved for.");
       }
       writeAccount(path, accountToml(settings, passwordCommand()));
-      // The label defaults to the address, and a default the edit form sends back unchanged follows a new address.
-      const given = typeof mail.label === "string" ? mail.label.trim() : "";
-      const label = given && !(before?.email && given === before.email) ? given : settings.email;
+      // The label defaults to the address. A blank one resets it, one left out keeps the account's own, and
+      // one that is still the old address (sent back or kept) follows a new address.
+      const given = typeof mail.label === "string" ? mail.label.trim() : existing?.label ?? "";
+      const label = given && given !== before?.email ? given : settings.email;
       const name = existing?.name ?? freeName(entry, integrations.servers, own ? person : null);
       const args = serverArgs(path, { organize: mail.organize === true, send: mail.send === true });
       const kept = existing && password == null;
