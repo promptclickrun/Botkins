@@ -73,12 +73,12 @@ export const DEVICE_TOOLS = [
   },
   {
     name: "phone_home_run_scene", source: "homekit", level: "interact",
-    description: "Run a scene only when asked. Use the exact home and scene IDs from phone_home_list on this iPhone. A scene can change multiple accessories. Never guess or automatically retry. Check individual results with phone_home_status.",
+    description: "Run an Apple Home scene only on explicit request. Use the exact home and scene IDs from phone_home_list on this iPhone. A scene can change multiple accessories. Never guess or automatically retry. Check individual results with phone_home_status.",
     parameters: object({ deviceId: string, homeId: homeKey, sceneId: homeKey }, ["homeId", "sceneId"]),
   },
   {
     name: "phone_home_set", source: "homekit", level: "interact",
-    description: "Change one Apple Home characteristic when asked. Copy its IDs and supported action from phone_home_list on this iPhone. Use the advertised unit and range. The phone verifies readback. Never guess or automatically retry.",
+    description: "Change one Apple Home characteristic only on explicit request. Copy its IDs and supported action from phone_home_list on this iPhone. Use the advertised unit and range. The phone verifies readback. Never guess or automatically retry.",
     parameters: object({ deviceId: string, homeId: homeKey, accessoryId: homeKey, serviceId: homeKey, characteristicId: homeKey,
       action: { ...string, enum: HOME_ACTIONS }, value: { anyOf: [boolean, number], description: "Boolean for power. Otherwise a number in the characteristic's unit." },
     }, ["homeId", "accessoryId", "serviceId", "characteristicId", "action", "value"]),
