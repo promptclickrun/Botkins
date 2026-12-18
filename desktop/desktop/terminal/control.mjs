@@ -716,6 +716,12 @@ export function controlApi(service) {
       else if (ref !== undefined) await workspace.setModel("computerUse", null, { ...(await selection(ref, { computerUse: true })), ...(effort && { reasoningEffort: String(effort) }) });
       return state().settings.computerUseModel ?? null;
     },
+    /** The Avatar generation model ("avatar-generation-v2"): `ref` sets it (with a thinking level, `effort`), null is Automatic, nothing reads it. */
+    "models.avatar": async ([ref, effort]) => {
+      if (ref === null || ref === "") await workspace.setModel("avatar", null, null);
+      else if (ref !== undefined) await workspace.setModel("avatar", null, { ...(await selection(ref)), ...(effort && { reasoningEffort: String(effort) }) });
+      return state().settings.avatarModel ?? null;
+    },
     /**
      * The Decision model ("decision-routing-v1", desktop/decisions.mjs): `ref` "provider/model" sets it, null clears it,
      * nothing reads it. `sensitivity` "conservative" or "balanced" sets how sure it must be. Off unless set.

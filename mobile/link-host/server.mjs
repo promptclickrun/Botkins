@@ -33,7 +33,7 @@ import { adaptiveReplyPaceMs, baseParts, CHAT_PAGE, CHUNK_DIRECT_MS, CHUNK_HOLD_
 import { chatPageFor, chatRowsFor, rememberChatPageBase, runRowsFor } from "./run-step-delta.mjs";
 import { jsonFragments, sameFragments } from "./json-cache.mjs";
 import { reasoningPreview } from "./reasoning-preview.mjs";
-import { carouselOrderField, chatChipOrderField, chatDisplayField, COMPUTER_USE_MODEL_CAP, requiresComputerUseModelCapability } from "./settings-sync.mjs";
+import { AVATAR_MODEL_CAP, carouselOrderField, chatChipOrderField, chatDisplayField, COMPUTER_USE_MODEL_CAP, requiresAvatarCapability, requiresComputerUseModelCapability } from "./settings-sync.mjs";
 import { taskFiltersField } from "./task-factory.mjs";
 import { PullRequests } from "./prs.mjs";
 import { Push } from "./push.mjs";
@@ -2804,6 +2804,9 @@ export class LinkHost extends LinkHttp {
     if (refusal) {
       if (principal.kind === "member" && operation(method, args)) this.audit(principal.memberId, "Denied · " + method);
       throw new Failure(refusal);
+    }
+    if (requiresAvatarCapability(method, args) && !this.backend.capabilities?.includes(AVATAR_MODEL_CAP)) {
+      throw new Failure("Update Botkins on this computer to use this avatar option.");
     }
     if (requiresComputerUseModelCapability(method, args) && !this.backend.capabilities?.includes(COMPUTER_USE_MODEL_CAP)) {
       throw new Failure("Update Botkins on this computer to change computer-use settings.");

@@ -269,6 +269,8 @@ async function initializeWidgets() {
   } catch {
     // Unreadable: the next write starts it afresh.
   }
+  // An install can finish while iOS is answering installedWidgets(). Subscribe first.
+  watchFaces(syncFaces);
   syncFaces();
   await readInstalled();
   useApp.subscribe((state, before) => {
@@ -283,7 +285,6 @@ async function initializeWidgets() {
       void freshPanels();
     }
   });
-  watchFaces(syncFaces);
   watchProviderUsage(soon);
   watchSpaceContents(soon);
   AppState.addEventListener("change", (next) => {

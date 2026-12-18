@@ -1,5 +1,7 @@
 export const SYNC_SETTINGS_CAP: "sync-settings-v1";
 export const COMPUTER_USE_MODEL_CAP: "computer-use-model-v1";
+export const AVATAR_MODEL_CAP: "avatar-generation-v2";
+export function requiresAvatarCapability(method: string, args: readonly unknown[]): boolean;
 export function requiresComputerUseModelCapability(method: string, args: readonly unknown[]): boolean;
 export function isComputerUseSettingsCall(method: string, args: readonly unknown[]): boolean;
 export const THINKING_STYLES: readonly ["coast", "current", "orbit"];

@@ -2,7 +2,7 @@ import { ChevronLeft, ChevronRight, RotateCcw, Sparkles } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { BotAvatar } from "./Avatar";
 import { addGeneratedFace, getFaces } from "./downloadedFaces";
-import { AVATAR_CAP, DESCRIPTION_MAX, generateAvatar, IDEAS, loadAvatarBatch, STEPS, type AvatarEntry } from "./shared/generatedAvatar";
+import { AVATAR_CAP, DESCRIPTION_MAX, generateAvatar, IDEAS, loadAvatarBatch, REFINE_CAP, STEPS, type AvatarEntry } from "./shared/generatedAvatar";
 import type { BotLook, State } from "./types";
 import "./generate-avatar.css";
 
@@ -19,8 +19,12 @@ export function avatarSource(remote: State["remote"], hostId?: string) {
 }
 
 export function avatarHost(remote: State["remote"], hostId?: string) {
-  return avatarSource(remote, hostId) ?? undefined;
+  const id = avatarSource(remote, hostId);
+  if (!id) return;
+  const host = remote?.unified ? remote.unifiedHosts?.find(h => h.id === id) : remote?.using;
+  return { id, canRefine: id === "local" || !!host?.capabilities?.includes(REFINE_CAP) };
 }
+export type AvatarHost = NonNullable<ReturnType<typeof avatarHost>>;
 
 export async function loadGeneratedAvatar(hostId: string, id: string) {
   if (getFaces().get(id)?.generated) return true;
@@ -53,8 +57,8 @@ export function useSavedAvatars(hostId?: string) {
   return { rows, error, add };
 }
 
-export function GenerateAvatar({ hostId, look, cancel, saved }: {
-  hostId: string;
+export function GenerateAvatar({ host: { id: hostId, canRefine }, look, cancel, saved }: {
+  host: AvatarHost;
   look: BotLook;
   cancel: () => void;
   saved: (entry: AvatarEntry) => void;
@@ -62,7 +66,8 @@ export function GenerateAvatar({ hostId, look, cancel, saved }: {
   const [text, setText] = useState("");
   const [tries, setTries] = useState<Preview[]>([]);
   const [index, setIndex] = useState(0);
-  const [phase, setPhase] = useState<"edit" | "drawing" | "error" | "result" | "saving">("edit");
+  const [phase, setPhase] = useState<"edit" | "drawing" | "refining" | "error" | "result" | "saving">("edit");
+  const [unchanged, setUnchanged] = useState(false);
   const [error, setError] = useState("");
   const [step, setStep] = useState(0);
   const current = tries[index];
@@ -70,7 +75,8 @@ export function GenerateAvatar({ hostId, look, cancel, saved }: {
   const previews = useRef(new Set<Preview>());
   const panel = useRef<HTMLDialogElement>(null);
   const saving = phase === "saving";
-  const working = phase === "drawing";
+  const refining = phase === "refining";
+  const working = phase === "drawing" || refining;
   const result = phase === "result" || saving;
   useEffect(() => {
     const node = panel.current;
@@ -84,31 +90,45 @@ export function GenerateAvatar({ hostId, look, cancel, saved }: {
     };
   }, []);
 
-  async function generate() {
-    if (!text.trim() || active.current) return;
+  function stopOrClose() {
+    if (saving) return;
+    if (!working || !current) return cancel();
+    active.current?.abort();
+    active.current = null;
+    setPhase("result");
+  }
+  async function generate(refine = false) {
+    if (active.current || (refine ? !canRefine || !current : !text.trim())) return;
     const request = new AbortController();
     active.current = request;
     setStep(0);
-    setPhase("drawing");
+    setPhase(refine ? "refining" : "drawing");
+    setUnchanged(false);
     setError("");
     try {
-      const next = await generateAvatar(window.botkins, { hostId }, text, request.signal, setStep);
+      const next = await generateAvatar(window.botkins, { hostId }, refine ? { refine: current.token } : text, request.signal, setStep);
       if (request.signal.aborted) return next.discard();
-      previews.current.add(next);
+      if (refine && next.id === current.id) {
+        next.discard();
+        setUnchanged(true);
+        setPhase("result");
+        return;
+      }
       const image = new Image();
       image.src = next.preview;
-      await image.decode();
-      if (request.signal.aborted) return;
+      try { await image.decode(); } catch (error) { next.discard(); throw error; }
+      if (request.signal.aborted) return next.discard();
+      previews.current.add(next);
       setIndex(tries.length);
       setTries(prev => [...prev, next]);
       setPhase("result");
     } catch (e) {
       if (!request.signal.aborted) {
         setError(e instanceof Error ? e.message : "The drawing didn't pass the format check. Try a simpler description.");
-        setPhase("error");
+        setPhase(current ? "result" : "error");
       }
     } finally {
-      active.current = null;
+      if (active.current === request) active.current = null;
     }
   }
   async function save() {
@@ -135,11 +155,11 @@ export function GenerateAvatar({ hostId, look, cancel, saved }: {
     <dialog ref={panel} aria-label="Generate avatar" className="avatar-dialog" onCancel={e => {
       e.stopPropagation();
       e.preventDefault();
-      if (!saving) cancel();
-    }} onClick={e => { if (e.target === e.currentTarget && !saving) cancel(); }}>
+      stopOrClose();
+    }} onClick={e => { if (e.target === e.currentTarget) stopOrClose(); }}>
       <div className="avatar-portrait" aria-live="polite">
-        {working ? <div className="avatar-placeholder"><Sparkles size={32} /></div>
-          : result ? <><img src={current.preview} alt={current.name} /><strong>{current.name} <small>New</small></strong></>
+        {working && !refining ? <div className="avatar-placeholder"><Sparkles size={32} /></div>
+          : result || refining ? <><img src={current.preview} alt={current.name} /><strong>{current.name} <small>New</small></strong></>
           : <BotAvatar look={look} size={120} animated={false} />}
       </div>
       <form className="avatar-panel" onSubmit={e => { e.preventDefault(); void (result ? save() : generate()); }}>
@@ -154,25 +174,25 @@ export function GenerateAvatar({ hostId, look, cancel, saved }: {
             <button type="button" key={name} onClick={() => setText(text)}>{name}</button>
           ))}</div>}
           {working && <div className="avatar-progress" role="status">
-            <strong>{STEPS[step]}</strong><span>{step + 1} of 3</span>
+            <strong>{refining && !step ? "Refining the drawing" : STEPS[step]}</strong><span>{step + 1} of 3</span>
             <div>{STEPS.map((label, i) => <i className={i <= step ? "done" : ""} key={label} />)}</div>
           </div>}
           {error && <div role="alert">{phase === "error" && <strong>Couldn't draw that one. </strong>}{error}</div>}
-          {!working && !!tries.length && <div className="avatar-history">
-            {result && <button type="button" className="set-button" disabled={!text.trim() || saving} onClick={() => void generate()}><RotateCcw size={16} />Try again</button>}
-            {phase === "error" && <button type="button" className="set-button" onClick={() => { setPhase("result"); setError(""); }}>Previous result</button>}
-            {tries.length > 1 && result && <>
-              <button type="button" disabled={!index || saving} aria-label="Previous avatar" onClick={() => setIndex(index - 1)}><ChevronLeft size={18} /></button>
+          {result && <div className="avatar-history">
+            <button type="button" className="set-button" disabled={!text.trim() || saving} onClick={() => void generate()}><RotateCcw size={16} />Try again</button>
+            {canRefine && <button type="button" className="set-button" disabled={saving} onClick={() => void generate(true)}><Sparkles size={16} />Refine</button>}
+            {tries.length > 1 && <>
+              <button type="button" disabled={!index || saving} aria-label="Previous avatar" onClick={() => { setUnchanged(false); setError(""); setIndex(index - 1); }}><ChevronLeft size={18} /></button>
               <span>{index + 1} of {tries.length}</span>
-              <button type="button" disabled={index === tries.length - 1 || saving} aria-label="Next avatar" onClick={() => setIndex(index + 1)}><ChevronRight size={18} /></button>
+              <button type="button" disabled={index === tries.length - 1 || saving} aria-label="Next avatar" onClick={() => { setUnchanged(false); setError(""); setIndex(index + 1); }}><ChevronRight size={18} /></button>
             </>}
           </div>}
-          {!working && !error && <p>{result ? "Saved faces appear under Yours and on phones paired with this computer." : "Your default model draws the character. Botkins adds the eyes and expressions."}</p>}
+          {!working && !error && <p role="status">{unchanged ? "The model kept this drawing as it is." : result ? "Saved faces appear under Yours and on phones paired with this computer." : "Describe one character. Botkins adds the eyes and expressions."}</p>}
         </div>
         <footer className="studio-foot">
-          <button type="button" disabled={saving} onClick={cancel}>Cancel</button>
+          <button type="button" disabled={saving} onClick={stopOrClose}>{working && current ? "Stop" : "Cancel"}</button>
           <button type="submit" className="set-button primary" disabled={working || saving || (!result && !text.trim())}>
-            {saving ? "Saving…" : result ? "Save" : working ? "Generating…" : phase === "error" ? "Try again" : "Generate"}
+            {saving ? "Saving…" : result ? "Save" : refining ? "Refining…" : working ? "Generating…" : phase === "error" ? "Try again" : "Generate"}
           </button>
         </footer>
       </form>

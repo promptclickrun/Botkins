@@ -2048,13 +2048,14 @@ export class Workspace {
   /**
    * Sets a model choice. `scope` is "global" (the default model), "routines" (the Default routines
    * model, null clears it), "subagents" (the Default subagents model, null clears it), "computerUse"
-   * (the Default computer-use model, null inherits the chat), "compaction"
+   * (the Default computer-use model, null inherits the chat), "avatar" (the owner's Avatar generation
+   * model, "avatar-generation-v2": a regular model, never Router; null is Automatic), "compaction"
    * (the Default compaction model, null clears it), "backup" (the Backup model, null clears it),
    * "bot" or "chat" (null clears them), and "botBackup" (a bot's own backup model, null clears it).
    * A routine's own model is its chat's.
    */
   async setModel(scope, id, value, fastMode) {
-    const defaults = { routines: "routineModel", subagents: "subagentModel", computerUse: "computerUseModel", compaction: "compactionModel", backup: "backupModel", upkeep: "upkeepModel" };
+    const defaults = { routines: "routineModel", subagents: "subagentModel", computerUse: "computerUseModel", avatar: "avatarModel", compaction: "compactionModel", backup: "backupModel", upkeep: "upkeepModel" };
     // The Decision model ("decision-routing-v1"): a classifier from a keyed provider, never a chat model, so it is
     // checked against the decision models that provider lists (decisionModels), not the chat catalog. null clears it.
     if (scope === "decision") {
@@ -2075,6 +2076,10 @@ export class Workspace {
     if (scope === "computerUse") {
       if (id !== null || value === undefined) throw new Error("Choose a computer-use model or clear it with null.");
       if (isRouterChoice(value) || (value?.model === "router" && !value.provider)) throw new Error("Botkins Router can't be the computer-use model.");
+    }
+    if (scope === "avatar") {
+      if (id !== null || value === undefined) throw new Error("Choose an avatar model or clear it with null for Automatic.");
+      if (isRouterChoice(value) || (value?.model === "router" && !value.provider)) throw new Error("Botkins Router can't be the avatar model.");
     }
     if (fastMode !== undefined && (Object.hasOwn(defaults, scope) || (fastMode !== null && !["off", "fast", "ultrafast"].includes(fastMode))))
       throw new Error("Unknown fast mode or scope");
@@ -6420,7 +6425,7 @@ export class Workspace {
    * harness (Botkins, Copilot SDK or Pi) runs the turn and the model's own plan answers it. `via` is
    * the harness route (this.harness.via); a recovered turn passes the one it ran on.
    */
-  async runnerFor(choice, via, { sessionId = null } = {}) {
+  async runnerFor(choice, via, { sessionId = null, catalog } = {}) {
     // Normalize bare string choices (e.g. legacy "model" or "provider/model") to a selection object
     // so harnesses never receive `selection.model === undefined`.
     if (typeof choice === "string") {
@@ -6449,7 +6454,7 @@ export class Workspace {
     if (!this.providers.isEnabled(owner))
       throw new Error(owner.name + " is switched off. Choose another model for this chat, or switch " + owner.name + " on in Settings › Model providers.");
     const runner = via ? this.harness.runner(choice, via) : null;
-    const hosted = runner ? await this.harness.session(choice, via, { sessionId }) : null;
+    const hosted = runner ? await this.harness.session(choice, via, { sessionId, catalog }) : null;
     return { provider: runner ?? owner, hosted, via };
   }
   /**

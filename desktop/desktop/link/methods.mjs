@@ -951,6 +951,10 @@ export function remoteArgs(method, args, context = {}) {
     if (!plain(input) || args.length !== 1) refuse("Choose an avatar action.");
     if (method === "avatars.list") return [{}];
     if (method === "avatars.generate") {
+      if (Object.hasOwn(input, "refine")) {
+        if (!within(input, ["refine"]) || typeof input.refine !== "string" || !/^[0-9a-f]{48}$/.test(input.refine)) refuse("Choose an avatar preview to refine.");
+        return [{ refine: input.refine }];
+      }
       if (typeof input.description !== "string" || !input.description.trim() || input.description.length > 200 || input.description.includes("\0")) refuse("Describe the avatar in up to 200 characters.");
       return [{ description: input.description.trim() }];
     }

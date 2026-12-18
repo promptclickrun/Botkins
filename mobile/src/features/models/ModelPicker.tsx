@@ -214,7 +214,7 @@ function Editor({ targets, target, host, itemHost, itemHostName, bot, held, swit
     void providersState.reload();
   };
 
-  const inheritTitle = source === "No backup model" ? source : `Use ${scope === "routines" ? "" : "the "}${source.charAt(0).toLowerCase()}${source.slice(1)}`;
+  const inheritTitle = source === "No backup model" || scope === "avatar" ? source : `Use ${scope === "routines" ? "" : "the "}${source.charAt(0).toLowerCase()}${source.slice(1)}`;
   const [edit, setChoice] = useState<ModelChoice | null>();
   const choice = edit === undefined ? saved : edit;
   const [following, setFollowing] = useState<boolean>();
@@ -431,7 +431,7 @@ function Editor({ targets, target, host, itemHost, itemHostName, bot, held, swit
                 <Choice
                   leading={<ProviderIcon provider={fallback.provider} name={fallback.providerLabel} size={16} />}
                   title={inheritTitle}
-                  subtitle={scope === "subagents" ? "Whichever model the chat that starts it runs on" : scope === "computerUse" ? "Whichever model the chat that asks for computer use runs on" : scope === "compaction" ? "Whichever model the chat runs on" : scope === "upkeep" ? "The cheap model chosen from each bot's model" : scope === "backup" ? "A turn whose model can't answer ends and says why" : scope === "botBackup" && !settings?.backupModel ? "None set in Models" : fallback.label}
+                  subtitle={scope === "subagents" ? "Whichever model the chat that starts it runs on" : scope === "computerUse" ? "Whichever model the chat that asks for computer use runs on" : scope === "avatar" ? "A faster model with Low thinking on your default model's plan, else the default model" : scope === "compaction" ? "Whichever model the chat runs on" : scope === "upkeep" ? "The cheap model chosen from each bot's model" : scope === "backup" ? "A turn whose model can't answer ends and says why" : scope === "botBackup" && !settings?.backupModel ? "None set in Models" : fallback.label}
                   selected={choice === null}
                   onPress={() => pick()}
                 />

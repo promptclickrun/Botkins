@@ -8,16 +8,23 @@ export type Access = {
 };
 
 export const modelScopes = [
-  { scope: "routines", title: "Routines", field: "routineModel", capability: "routine-models-v1", inherit: "Bot model, then team default" },
-  { scope: "subagents", title: "Subagents", field: "subagentModel", capability: "subagent-models-v1", inherit: "Parent chat" },
-  { scope: "computerUse", title: "Computer use", field: "computerUseModel", capability: "computer-use-model-v1", inherit: "Current chat's model" },
-  { scope: "compaction", title: "Compaction", field: "compactionModel", capability: "compaction-models-v1", inherit: "Chat model" },
-  { scope: "upkeep", title: "Upkeep", field: "upkeepModel", capability: "upkeep-v1", inherit: "Bot's cheap model" },
-  { scope: "backup", title: "Backup", field: "backupModel", capability: "model-failover-v1", inherit: "No backup" },
+  { scope: "routines", title: "Routines model", field: "routineModel", capabilities: ["routine-models-v1"], inherit: "Bot model, then team default" },
+  { scope: "subagents", title: "Subagents model", field: "subagentModel", capabilities: ["subagent-models-v1"], inherit: "Parent chat" },
+  { scope: "computerUse", title: "Computer use model", field: "computerUseModel", capabilities: ["computer-use-model-v1"], inherit: "Current chat's model" },
+  // Bot Studio's drawing model: the computer must also have generated avatars.
+  { scope: "avatar", title: "Avatar generation", field: "avatarModel", capabilities: ["avatar-generation-v2", "generated-avatars-v1"], inherit: "Automatic" },
+  { scope: "compaction", title: "Compaction model", field: "compactionModel", capabilities: ["compaction-models-v1"], inherit: "Chat model" },
+  { scope: "upkeep", title: "Upkeep model", field: "upkeepModel", capabilities: ["upkeep-v1"], inherit: "Bot's cheap model" },
+  { scope: "backup", title: "Backup model", field: "backupModel", capabilities: ["model-failover-v1"], inherit: "No backup" },
 ] as const;
 
 /** Model defaults only the computer's owner may see and change. */
-export const ownerScopes: readonly string[] = ["upkeep", "computerUse"];
+export const ownerScopes: readonly string[] = ["upkeep", "computerUse", "avatar"];
+
+/** Whether this computer offers a default's picker to this person: its capabilities, and the owner for owner-only ones. */
+export function offersScope(entry: typeof modelScopes[number], capabilities: readonly string[], owner: boolean) {
+  return entry.capabilities.every(name => capabilities.includes(name)) && (!ownerScopes.includes(entry.scope) || owner);
+}
 
 export function modelPicker(scope: "global" | typeof modelScopes[number]["scope"]) {
   return { pathname: "/chat/model", params: { scope } } as const;
@@ -62,9 +69,10 @@ export function directory(a: Access): Section[] {
   const models = group("Models & thinking");
   models("global", "Team default", modelPicker("global"), "default model reasoning effort", a.agents && a.manage);
   models("defaults", "Model defaults", "/settings/defaults", "overrides inheritance", a.agents);
-  for (const { scope, title, capability } of modelScopes) {
-    const words = scope === "backup" ? "fallback failover" : scope === "computerUse" ? "default screen apps vision real-time live stream" : "default";
-    models(scope, title + " model", modelPicker(scope), words, a.agents && a.manage && has(capability) && (!ownerScopes.includes(scope) || owner));
+  for (const entry of modelScopes) {
+    const { scope, title } = entry;
+    const words = scope === "backup" ? "fallback failover" : scope === "computerUse" ? "default screen apps vision real-time live stream" : scope === "avatar" ? "model bot studio avatar drawing generate automatic" : "default";
+    models(scope, title, modelPicker(scope), words, a.agents && a.manage && offersScope(entry, a.capabilities, owner));
   }
   models("holds", "On hold", "/models/holds", "limits", owner && has("model-failover-v1"));
   models("limits", "Plans & limits", "/settings/limits", "subscription quota banked credits resets", owner);

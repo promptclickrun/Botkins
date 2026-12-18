@@ -5157,17 +5157,19 @@ export class MockBackend {
       return PROVIDERS.filter((p) => keyed || !KEYED[p.id]).map((p) => keyedStatus(this, p, { ...this.signIns.status(p, capable), enabled: !!this.state.settings.providers[p.id]?.enabled, ...(capable && KEYED[p.id] && { signInWays: { guided: false, token: true } }) }));
     },
     setModel(scope, id, value, fastMode) {
-      if (scope === "computerUse") {
-        if (id !== null || value === undefined) throw new Error("Choose a computer-use model or clear it with null.");
+      if (scope === "computerUse" || scope === "avatar") {
+        const key = scope === "avatar" ? "avatarModel" : "computerUseModel";
+        const label = scope === "avatar" ? "avatar" : "computer-use";
+        if (id !== null || value === undefined) throw new Error(`Choose a ${label} model or clear it with null.`);
         if (fastMode !== undefined) throw new Error("Unknown fast mode or scope");
-        if (value === null) delete this.state.settings.computerUseModel;
+        if (value === null) delete this.state.settings[key];
         else {
-          if (value.provider === "botkins-router" || (value.model === "router" && !value.provider)) throw new Error("Botkins Router can't be the computer-use model.");
-          const model = this.handlers.models.call(this, { computerUse: true }).find((entry) => entry.id === value.model && (!value.provider || entry.provider === value.provider) && (!value.source || entry.source === value.source));
+          if (value.provider === "botkins-router" || (value.model === "router" && !value.provider)) throw new Error(`Botkins Router can't be the ${label} model.`);
+          const model = this.handlers.models.call(this, { computerUse: scope === "computerUse" }).find((entry) => entry.id === value.model && (!value.provider || entry.provider === value.provider) && (!value.source || entry.source === value.source));
           if (!model?.available) throw new Error("That model is unavailable in your account.");
           const effort = value.reasoningEffort;
           if (effort != null && !model.efforts.includes(effort)) throw new Error("That thinking level is unavailable for " + model.name + ".");
-          this.state.settings.computerUseModel = { model: model.id, provider: model.provider, ...(model.source && { source: model.source }), ...(effort && { reasoningEffort: effort }) };
+          this.state.settings[key] = { model: model.id, provider: model.provider, ...(model.source && { source: model.source }), ...(effort && { reasoningEffort: effort }) };
         }
         return;
       }

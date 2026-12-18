@@ -558,7 +558,7 @@ export function composeUnifiedDesktopState(localSnap, { localName = "This comput
     // defaults and grants of the computer whose catalog they are showing.
     modelPickerHosts: Object.fromEntries(remotes.map(({ host, snapshot }) => {
       const me = snapshot?.team?.me;
-      const keys = ["model", "fastMode", "backupModel", "routineModel", "subagentModel", "computerUseModel", "compactionModel", "upkeepModel"];
+      const keys = ["model", "fastMode", "backupModel", "routineModel", "subagentModel", "computerUseModel", "avatarModel", "compactionModel", "upkeepModel"];
       const defaults = Object.fromEntries(keys.filter((key) => snapshot?.settings?.[key] !== undefined).map((key) => [key, snapshot.settings[key]]));
       return [host.id, { defaults, ...(me && { memberId: me.memberId, agents: me.role?.perms?.agents, today: me.role?.perms?.today }) }];
     })),
@@ -1420,7 +1420,8 @@ export function routeUnifiedCall(name, args = [], { settingsHost = LOCAL_HOST_ID
   if (name === "inboxTodos") return { kind: "unavailable", hostId: settingsHost, error: "Reopen My to-dos on that computer." };
   // Wallet form values never select a computer. Model lists can explicitly name theirs.
   const libraryOnly = PERSONALITY_METHODS.includes(name) && args[0] === null;
-  const target = hostListRoute(name, args) ?? (libraryOnly || SETTINGS_WALLET_CALLS.has(name) || isComputerUseSettingsCall(name, args) ? { hostId: settingsHost, args } : null);
+  const avatarSetting = name === "setModel" && args[0] === "avatar";
+  const target = hostListRoute(name, args) ?? (libraryOnly || avatarSetting || SETTINGS_WALLET_CALLS.has(name) || isComputerUseSettingsCall(name, args) ? { hostId: settingsHost, args } : null);
   if (target) {
     if (target.hostId === LOCAL_HOST_ID) return { kind: "local", args: target.args };
     if (Array.isArray(availableHostIds) && !availableHostIds.includes(target.hostId)) {

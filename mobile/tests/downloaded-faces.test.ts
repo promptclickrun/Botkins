@@ -5,6 +5,15 @@ import { tmpdir } from "node:os";
 import { test } from "node:test";
 import { phoneModule } from "./render-phone";
 import { getFaces, setFaces } from "../src/data/downloadedFaces";
+import { execFileSync } from "node:child_process";
+
+test("iOS mirrors both face libraries for Live Activities and widgets", { skip: process.platform !== "darwin" }, t => {
+  const dir = mkdtempSync(join(tmpdir(), "widget-faces-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const executable = join(dir, "check");
+  execFileSync("xcrun", ["swiftc", "modules/botkins-activity/ios/WidgetFaces.swift", "tests/fixtures/WidgetFacesTest.swift", "-o", executable]);
+  execFileSync(executable);
+});
 
 test("native face files survive relaunch, clean up interrupted installs, and purge offline", async (t) => {
   const home = mkdtempSync(join(tmpdir(), "botkins-mobile-faces-"));

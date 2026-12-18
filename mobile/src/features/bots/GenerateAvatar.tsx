@@ -11,10 +11,10 @@ import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 import Animated, { FadeIn, FadeOut, ReduceMotion, SlideInDown, SlideOutDown, useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Badge, Button, Chip, IconButton, radius, space, T, tint, useTheme } from "@/ui";
-import { DESCRIPTION_MAX, IDEAS, STEPS, type generateAvatar } from "../../../../desktop/src/shared/generatedAvatar";
+import { DESCRIPTION_MAX, IDEAS, STEPS, type AvatarInput, type generateAvatar } from "../../../../desktop/src/shared/generatedAvatar";
 
 type AvatarTry = Awaited<ReturnType<typeof generateAvatar>>;
-type Generate = (description: string, signal: AbortSignal, progress?: (step: number) => void) => Promise<AvatarTry>;
+type Generate = (input: AvatarInput, signal: AbortSignal, progress?: (step: number) => void) => Promise<AvatarTry>;
 type Save = (token: string) => Promise<string>;
 
 const STEP_FILL = [30, 64, 90];
@@ -22,7 +22,7 @@ const STEP_FILL = [30, 64, 90];
 const PANEL_MIN = 300;
 
 export type GenerateError = { title: string; text: string };
-export type GenerateState = { text: string; running: boolean; step: number; tries: AvatarTry[]; at: number; error?: GenerateError; saving: boolean };
+export type GenerateState = { text: string; running: boolean; refining?: boolean; unchanged?: boolean; step: number; tries: AvatarTry[]; at: number; error?: GenerateError; saving: boolean };
 export type Stage = "describe" | "working" | "error" | "result";
 export const FRESH: GenerateState = { text: "", running: false, step: 0, tries: [], at: 0, saving: false };
 
@@ -40,7 +40,7 @@ function halt(job: RefObject<Job | null>) {
 export type GenerateFlow = ReturnType<typeof useGenerateAvatar>;
 
 /** The generator's state for one Studio. Closing, a lost capability or unmounting stops the request and drops its answer. */
-export function useGenerateAvatar({ available, scope, generate, save, onSaved }: { available: boolean; scope?: string; generate: Generate; save: Save; onSaved: (id: string) => void }) {
+export function useGenerateAvatar({ available, canRefine, scope, generate, save, onSaved }: { available: boolean; canRefine: boolean; scope?: string; generate: Generate; save: Save; onSaved: (id: string) => void }) {
   const [open, setOpen] = useState(false);
   const [state, setState] = useState(FRESH);
   const [seen, setSeen] = useState(scope);
@@ -74,17 +74,22 @@ export function useGenerateAvatar({ available, scope, generate, save, onSaved }:
   };
   const close = () => {
     halt(job);
+    if (state.running && state.tries.length) {
+      setState(s => ({ ...s, running: false, refining: false }));
+      return;
+    }
     setOpen(false);
   };
   const setText = (text: string) => setState((s) => ({ ...s, text: text.slice(0, DESCRIPTION_MAX) }));
-  const page = (by: number) => setState((s) => ({ ...s, at: Math.max(0, Math.min(s.tries.length - 1, s.at + by)) }));
+  const page = (by: number) => setState((s) => ({ ...s, unchanged: false, error: undefined, at: Math.max(0, Math.min(s.tries.length - 1, s.at + by)) }));
 
-  const run = () => {
-    if (!shown || job.current || saving.current || !canGenerate(state)) return;
-    const text = state.text;
+  const start = (refining: boolean) => {
+    const source = state.tries[state.at];
+    if (!shown || job.current || saving.current || state.running || (refining ? !source || !canRefine : !canGenerate(state))) return;
+    const input = refining ? { refine: source.token } : state.text;
     const mine: Job = { controller: new AbortController() };
     job.current = mine;
-    setState((s) => ({ ...s, running: true, step: 0, error: undefined }));
+    setState((s) => ({ ...s, running: true, refining, unchanged: false, step: 0, error: undefined }));
     const progress = (step: number) => {
       const next = Math.max(0, Math.min(STEPS.length - 1, Math.floor(step)));
       if (job.current === mine) setState((s) => (s.running && next > s.step ? { ...s, step: next } : s));
@@ -95,18 +100,25 @@ export function useGenerateAvatar({ available, scope, generate, save, onSaved }:
       return true;
     };
     Promise.resolve()
-      .then(() => generate(text, mine.controller.signal, progress))
+      .then(() => generate(input, mine.controller.signal, progress))
       .then((made) => {
         if (!settle()) return made.discard();
+        if (refining && made.id === source.id) {
+          made.discard();
+          setState(s => ({ ...s, running: false, refining: false, unchanged: true }));
+          AccessibilityInfo.announceForAccessibility("The model kept this drawing as it is.");
+          return;
+        }
         previews.current.add(made);
-        setState((s) => ({ ...s, running: false, tries: [...s.tries, made], at: s.tries.length, error: undefined }));
+        setState((s) => ({ ...s, running: false, refining: false, tries: [...s.tries, made], at: s.tries.length, error: undefined }));
         AccessibilityInfo.announceForAccessibility(made.name + " is ready");
       })
       .catch((error: unknown) => {
         if (!settle()) return;
         const text = messageOf(error);
-        setState((s) => ({ ...s, running: false, error: { title: "Couldn't draw that one", text } }));
-        AccessibilityInfo.announceForAccessibility("Couldn't draw that one. " + text);
+        const title = refining ? "Couldn't refine this avatar" : "Couldn't draw that one";
+        setState((s) => ({ ...s, running: false, refining: false, error: { title, text } }));
+        AccessibilityInfo.announceForAccessibility(title + ". " + text);
       });
   };
 
@@ -130,14 +142,14 @@ export function useGenerateAvatar({ available, scope, generate, save, onSaved }:
       });
   };
 
-  return { shown, state, stage: stageOf(state), begin, close, setText, run, keep, page };
+  return { shown, state, stage: stageOf(state), begin, close, setText, run: () => start(false), refine: canRefine ? () => start(true) : undefined, keep, page };
 }
 
 /** What the portrait shows while the panel is open: the drawing in progress or the try on show. Undefined keeps the current look. */
 export function generatedArt(flow: GenerateFlow, size: number): ReactNode | undefined {
   if (!flow.shown) return undefined;
-  if (flow.stage === "working") return <Drawing size={size} />;
-  const pick = flow.stage === "result" ? flow.state.tries[flow.state.at] : undefined;
+  if (flow.stage === "working" && !flow.state.refining) return <Drawing size={size} />;
+  const pick = flow.state.tries[flow.state.at];
   if (!pick) return undefined;
   return (
     <Animated.View key={pick.token} entering={FadeIn.duration(240).reduceMotion(ReduceMotion.System)}>
@@ -162,7 +174,7 @@ export function GeneratedCaption({ flow }: { flow: GenerateFlow }) {
   return (
     <View accessibilityLiveRegion="polite" style={{ minHeight: control.button.sm, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: space.sm, paddingHorizontal: space.lg }}>
       {flow.stage === "working" ? (
-        <T variant="subhead" color="muted">Drawing…</T>
+        <T variant="subhead" color="muted">{flow.state.refining ? "Refining…" : "Drawing…"}</T>
       ) : pick ? (
         <>
           <T variant="headline" numberOfLines={1} style={{ flexShrink: 1 }}>{pick.name}</T>
@@ -191,7 +203,7 @@ export function GeneratePanel({ flow, top }: { flow: GenerateFlow; top: number }
   const leave = SlideOutDown.duration(220).reduceMotion(ReduceMotion.System);
 
   let main: ReactNode;
-  if (stage === "working") main = <Button title="Generating" size="lg" disabled style={{ flex: 1 }} />;
+  if (stage === "working") main = <Button title={state.refining ? "Refining" : "Generating"} size="lg" disabled style={{ flex: 1 }} />;
   else if (stage === "result") main = <Button title={state.saving ? "Saving…" : "Save"} size="lg" disabled={state.saving} onPress={flow.keep} style={{ flex: 1 }} />;
   else if (stage === "error") main = <Button title="Try again" icon={RotateCcw} size="lg" disabled={!ready} onPress={flow.run} style={{ flex: 1 }} />;
   else main = <Button title="Generate" icon={Sparkles} size="lg" disabled={!ready} onPress={flow.run} style={{ flex: 1 }} />;
@@ -213,11 +225,11 @@ export function GeneratePanel({ flow, top }: { flow: GenerateFlow; top: number }
         </View>
         <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: space.xl, paddingTop: space.sm, paddingBottom: space.lg, gap: space.md }} keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive" showsVerticalScrollIndicator={false}>
           {stage === "working" ? (
-            <Working step={state.step} text={state.text} />
+            <Working step={state.step} text={state.refining ? state.tries[state.at].name : state.text} refining={state.refining} />
           ) : (
             <>
               {stage === "describe" && (
-                <T variant="subhead" color="muted">Describe one character. Your default model draws it in the Botkins style.</T>
+                <T variant="subhead" color="muted">Describe one character. Botkins adds the eyes and expressions.</T>
               )}
               {!!state.error && <Notice error={state.error} />}
               <Description flow={flow} />
@@ -230,13 +242,13 @@ export function GeneratePanel({ flow, top }: { flow: GenerateFlow; top: number }
               )}
               {stage === "result" && <Tries flow={flow} ready={ready} />}
               {stage === "result" && (
-                <T variant="subhead" color="muted">Saved faces appear under Yours and on phones paired with this computer.</T>
+                <T variant="subhead" color="muted">{state.unchanged ? "The model kept this drawing as it is." : "Saved faces appear under Yours and on phones paired with this computer."}</T>
               )}
             </>
           )}
         </ScrollView>
         <View style={{ flexDirection: "row", alignItems: "center", gap: space.md, paddingHorizontal: space.xl, paddingTop: space.md, paddingBottom: Math.max(insets.bottom, space.lg), borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.line }}>
-          <Button title="Cancel" variant="ghost" size="lg" onPress={flow.close} />
+          <Button title={state.running && state.tries.length ? "Stop" : "Cancel"} variant="ghost" size="lg" onPress={flow.close} />
           {main}
         </View>
       </Animated.View>
@@ -278,7 +290,7 @@ function Description({ flow }: { flow: GenerateFlow }) {
   );
 }
 
-function Working({ step, text }: { step: number; text: string }) {
+function Working({ step, text, refining }: { step: number; text: string; refining?: boolean }) {
   const { colors } = useTheme();
   const fill = useSharedValue(8);
   useEffect(() => {
@@ -286,14 +298,15 @@ function Working({ step, text }: { step: number; text: string }) {
   }, [step, fill]);
   const bar = useAnimatedStyle(() => ({ width: `${fill.value}%` }));
   const of = "Step " + (step + 1) + " of " + STEPS.length;
+  const label = refining && !step ? "Refining the drawing" : STEPS[step];
   return (
     <View style={{ gap: space.md, paddingTop: space.xs }}>
-      <View accessible accessibilityRole="progressbar" accessibilityLiveRegion="polite" accessibilityLabel={STEPS[step]} accessibilityValue={{ min: 1, max: STEPS.length, now: step + 1, text: of }} style={{ gap: space.md }}>
+      <View accessible accessibilityRole="progressbar" accessibilityLiveRegion="polite" accessibilityLabel={label} accessibilityValue={{ min: 1, max: STEPS.length, now: step + 1, text: of }} style={{ gap: space.md }}>
         <View style={{ height: 6, borderRadius: 3, backgroundColor: colors.line, overflow: "hidden" }}>
           <Animated.View style={[{ height: "100%", borderRadius: 3, backgroundColor: colors.ink }, bar]} />
         </View>
         <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space.md }}>
-          <T variant="headline" style={{ flexShrink: 1 }}>{STEPS[step]}</T>
+          <T variant="headline" style={{ flexShrink: 1 }}>{label}</T>
           <T variant="footnote" color="muted">{of}</T>
         </View>
       </View>
@@ -318,6 +331,7 @@ function Tries({ flow, ready }: { flow: GenerateFlow; ready: boolean }) {
   return (
     <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: space.md }}>
       <Button title="Try again" icon={RotateCcw} variant="secondary" size="sm" disabled={!ready} onPress={flow.run} />
+      {flow.refine && <Button title="Refine" icon={Sparkles} variant="secondary" size="sm" disabled={saving} onPress={flow.refine} />}
       {tries.length > 1 && (
         <View style={{ flexDirection: "row", alignItems: "center", gap: 2 }}>
           <IconButton icon={ChevronLeft} label="Previous try" disabled={at === 0 || saving} onPress={() => flow.page(-1)} color={at === 0 ? colors.faint : colors.ink} />

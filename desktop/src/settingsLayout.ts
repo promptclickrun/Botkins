@@ -86,7 +86,7 @@ export const SECTION_TEXT: Record<SectionId, { label: string; about: string; wor
   overview: { label: "Overview", about: "Team settings and shortcuts.", words: "home quick settings" },
   history: { label: "Recent changes", about: "Review and undo recent preferences.", words: "history undo clock restore" },
   general: { label: "Models & thinking", about: "The team default and thinking level.", words: "general default model fast mode effort reasoning" },
-  defaults: { label: "All defaults", about: "Models for bots, background work and failover.", words: "override model backup failover hold routines subagents compaction compact on resume upkeep background decision classifier routing" },
+  defaults: { label: "All defaults", about: "Models for bots, background work and failover.", words: "override model backup failover hold routines subagents compaction compact on resume upkeep background decision classifier routing avatar generation bot studio drawing" },
   sliders: { label: "Thinking style", about: "Choose how thinking levels look.", words: "slider scene coast current orbit animation" },
   quiet: { label: "Quiet hours", about: "Schedule when notifications are silent.", words: "notifications schedule silence start end overnight" },
   roster: { label: "Team & people", about: "Your bots and teammates.", words: "roster" },

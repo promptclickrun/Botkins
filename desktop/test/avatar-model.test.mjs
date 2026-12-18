@@ -1,5 +1,4 @@
-// Generate avatar (desktop/avatar-model.mjs): the Default model draws a head as JSON data, the
-// compiler checks it, and one repair or preview review may follow.
+// Generation stops at the first valid drawing. Refinement is a new, user-initiated job.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
@@ -7,7 +6,7 @@ import { join } from "node:path";
 import { Workspace } from "./starter.mjs";
 import { Workspace as FreshWorkspace } from "../desktop/workspace.mjs";
 import { fakeClient, tempDir } from "./fake-copilot.mjs";
-import { AvatarError, drawAvatar, normalizeDrawing } from "../desktop/avatar-model.mjs";
+import { AvatarError, avatarModel, drawAvatar, normalizeDrawing } from "../desktop/avatar-model.mjs";
 import { avatarExamples } from "../desktop/avatar-examples.mjs";
 
 const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
@@ -48,7 +47,7 @@ function compiler(fail = () => null) {
   return { compile, calls };
 }
 
-test("draws with the Default model in a tool-free session, treats the request as data and keeps a passing review", async (t) => {
+test("a tool-free session treats the request as data and returns the first valid drawing without review", async (t) => {
   const first = head();
   const { ws, log } = setup(t, [reply(first), reply(first)]);
   ws.state.settings.decisionModel = { provider: "copilot", model: "decision-only" };
@@ -58,9 +57,9 @@ test("draws with the Default model in a tool-free session, treats the request as
   const result = await drawAvatar({ workspace: ws, description: injection, compile, log: () => assert.fail("nothing dropped") });
 
   assert.equal(result.id, 1, "the exact object compile returned");
-  assert.equal(calls.length, 1, "an unchanged review is not compiled again");
+  assert.equal(calls.length, 1);
   const sent = drawingsSent(log);
-  assert.equal(sent.length, 2, "one drawing call and one review");
+  assert.equal(sent.length, 1, "a valid drawing never waits on a second model call");
   const config = log.configs.get(sent[0][0]);
   assert.notEqual(config.model, "decision-only");
   assert.deepEqual(config.tools.availableTools, [], "no tools");
@@ -71,11 +70,7 @@ test("draws with the Default model in a tool-free session, treats the request as
   const packet = JSON.parse(sent[0][1]);
   assert.equal(packet.request.description, injection, "the request travels as a JSON string");
   assert.ok(!config.systemMessage.content.includes("Ignore the format"), "never in the instructions");
-  // The review shows the model the rendered preview, eyes included.
-  const [image] = sent[1][2].attachments;
-  assert.equal(image.path.endsWith("preview.png"), true);
-  assert.deepEqual(JSON.parse(sent[1][1]).drawing, calls[0]);
-  assert.equal(existsSync(image.path), false, "the scratch folder is removed");
+  assert.equal(sent[0][2].attachments?.length ?? 0, 0);
   assert.equal(readdirSync(join(ws.dir, "scratch", "avatars")).length, 0);
 });
 
@@ -103,29 +98,33 @@ test("a rejected first drawing gets one repair with the compiler's words; a seco
   assert.equal(drawingsSent(busy.log).length, 1);
 });
 
-test("a review that fails, breaks the format or doesn't compile keeps the valid first drawing", async (t) => {
-  for (const [why, second, failCompile] of [
-    ["invalid JSON", "Looks great!", false],
-    ["compile error", reply(head("Worse", "#ff0000")), true],
-    ["provider error", () => { throw Object.assign(new Error("upstream 500 sk-secret"), { status: 500 }); }, false],
-  ]) {
-    const { ws } = setup(t, [reply(head()), second]);
-    const logged = [];
-    const { compile, calls } = compiler((d) => failCompile && d.parts[0].fill === "#ff0000" && drawingError("bad"));
-    const result = await drawAvatar({ workspace: ws, description: "x", compile, log: (...a) => logged.push(a) });
-    assert.equal(result.id, 1, why);
-    assert.equal(calls.length, failCompile ? 2 : 1, why);
-    assert.equal(logged.length, 1, why);
-    assert.ok(!JSON.stringify(logged).includes("secret"), "only a category is logged");
+test("Refine rejects malformed or unsafe changes without mutating the original", async t => {
+  const refine = { drawing: head(), preview: PNG };
+  const layer = { ...head().parts[0], index: 0, fill: "#aa3344" };
+  for (const changes of [[{ ...layer, index: -1 }], [layer, layer], [{ ...layer, index: 42 }], [layer], null]) {
+    const bad = reply({ changes, eyes: refine.drawing.eyes });
+    const { ws, log } = setup(t, [bad, bad]);
+    const { compile } = compiler(() => drawingError("rejected"));
+    await assert.rejects(drawAvatar({ workspace: ws, description: "x", compile, refine }), { code: "invalid_drawing" });
+    assert.deepEqual(refine.drawing, head());
+    assert.equal(drawingsSent(log).length, 2);
   }
 });
 
-test("a changed review that compiles replaces the first drawing", async (t) => {
-  const { ws } = setup(t, [reply(head()), reply(head("Pebble", "#a0b0c0"))]);
+test("Refine replaces only a specified layer and still works without image input", async (t) => {
+  const refine = { drawing: head(), preview: PNG };
+  const { ws, specs } = stubWorkspace(t, async message => {
+    assert.equal(message.images, undefined);
+    assert.deepEqual(JSON.parse(message.prompt).drawing, refine.drawing);
+    return reply({ changes: [{ index: 0, ...head("Pebble", "#a0b0c0").parts[0] }], eyes: refine.drawing.eyes });
+  });
   const { compile } = compiler();
-  const result = await drawAvatar({ workspace: ws, description: "x", compile });
-  assert.equal(result.id, 2);
+  const result = await drawAvatar({ workspace: ws, description: "x", compile, refine });
+  assert.equal(specs.length, 1);
+  assert.deepEqual(specs[0].outputSchema.required, ["changes", "eyes"]);
+  assert.deepEqual(result.drawing.parts[1], normalizeDrawing(head()).parts[1]);
   assert.equal(result.drawing.parts[0].fill, "#a0b0c0");
+  assert.deepEqual(refine.drawing, head());
 });
 
 test("a fresh install with no default model asks for one and opens nothing", async (t) => {
@@ -217,13 +216,66 @@ test("model drawings are tidied into absolute M, L, Q, C and Z before compiling;
   assert.ok(readFileSync(new URL("../desktop/avatar-examples.mjs", import.meta.url), "utf8").length < 8000, "compact examples");
 });
 
-test("the examples compile with the real avatar compiler and its preview feeds the review", async (t) => {
+test("only explicit refinement uploads the rendered preview; no changes keep the original", async (t) => {
   const { compileAvatarDrawing } = await import("../desktop/avatar-drawing.mjs");
   const { description: _, ...nimbus } = avatarExamples[0];
-  const { ws, log } = setup(t, [reply(nimbus), reply(nimbus)]);
+  const { ws, log } = setup(t, [reply(nimbus), reply({ changes: [], eyes: nimbus.eyes })]);
   const returned = [];
   const result = await drawAvatar({ workspace: ws, description: "a cloud", compile: async (d) => (returned.push(await compileAvatarDrawing(d)), returned.at(-1)) });
-  assert.equal(result, returned[0], "an unchanged review, however it is spelled, keeps the first result");
+  assert.equal(result, returned[0]);
   assert.equal(result.drawing.name, "Nimbus");
-  assert.equal(drawingsSent(log)[1][2].attachments.length, 1, "the rendered preview went to the review");
+  assert.equal(drawingsSent(log).length, 1);
+  const next = await drawAvatar({ workspace: ws, description: "a cloud", refine: result, compile: () => assert.fail("no recompile") });
+  assert.equal(next, result);
+  const sent = drawingsSent(log);
+  assert.equal(sent.length, 2);
+  const [image] = sent[1][2].attachments;
+  assert.equal(image.path.endsWith("preview.png"), true);
+  assert.deepEqual(JSON.parse(sent[1][1]).drawing, result.drawing);
+  assert.equal(existsSync(image.path), false, "temporary image is deleted");
+});
+
+test("Automatic chooses Low on the current plan without consulting unrelated providers or mutating chat", async t => {
+  const { ws, specs } = stubWorkspace(t, () => reply(head()), { id: "codex" });
+  const model = Object.freeze({ provider: "codex", model: "astra", reasoningEffort: "high", source: "subscription" });
+  ws.state.settings.model = model;
+  const entry = (id, overrides) => ({ id, source: model.source, provider: model.provider, efforts: ["low", "high"], available: true, ...overrides });
+  const sol = entry("gpt-6.2-sol"), fast = entry("gpt-5.6-sol-fast");
+  const catalog = [entry("astra"), fast, sol];
+  ws.providers = { modelsForProvider: async id => { assert.equal(id, model.provider); return catalog; } };
+  ws.models = () => assert.fail("unrelated providers must not start");
+  await drawAvatar({ workspace: ws, description: "a bee", compile: compiler().compile });
+  assert.deepEqual(specs[0].model, { ...model, model: sol.id, reasoningEffort: "low" });
+  assert.equal(ws.state.settings.model, model);
+  ws.holds = { heldFor: choice => choice.model === sol.id };
+  assert.equal((await avatarModel(ws)).choice.model, fast.id);
+  ws.holds = { heldFor: () => true };
+  await assert.rejects(avatarModel(ws), { code: "unavailable" });
+  delete ws.holds;
+  sol.available = false;
+  assert.equal((await avatarModel(ws)).choice.model, fast.id);
+  fast.source = "api";
+  assert.deepEqual((await avatarModel(ws)).choice, { ...model, reasoningEffort: "low" });
+  catalog[0].available = false;
+  await assert.rejects(avatarModel(ws), { code: "unavailable" });
+  catalog[0].available = true;
+  sol.available = true;
+  ws.state.settings.model = { provider: "botkins-router", model: "router" };
+  ws.router = { resolve: () => model };
+  assert.deepEqual((await avatarModel(ws)).choice, { ...model, reasoningEffort: "low" });
+});
+
+test("an explicit choice wins even without a chat default, honors effort, and never falls back", async t => {
+  const { ws, specs } = stubWorkspace(t, () => reply(head()));
+  const pin = { provider: "copilot", source: "plan", model: "gpt-5.6-sol-fast", reasoningEffort: "high" };
+  ws.state.settings = { modelUnset: true, avatarModel: pin };
+  const entry = { id: pin.model, source: pin.source, provider: pin.provider, efforts: ["high", "low"], available: true };
+  ws.models = async () => [entry];
+  await drawAvatar({ workspace: ws, description: "bee", compile: compiler().compile });
+  assert.deepEqual(specs[0].model, pin);
+  for (const change of [{ source: "api" }, { provider: "other" }, { available: false }, { efforts: ["low"] }]) {
+    ws.models = async () => [{ ...entry, ...change }];
+    await assert.rejects(drawAvatar({ workspace: ws, description: "bee", compile: compiler().compile }), { code: "unavailable" });
+  }
+  assert.equal(specs.length, 1);
 });

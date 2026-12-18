@@ -24,7 +24,7 @@ const projectFields = new Set([
   "coordinatorBotId", // migrateCoordinator reads an early coordinator from this field.
   "path", // migrateProject reads the folder from this field in early files.
 ]);
-const computerUseModelFields = new Set(["model", "provider", "source", "reasoningEffort"]);
+const ownerModelFields = new Set(["model", "provider", "source", "reasoningEffort"]);
 
 const digest = text => createHash("sha256").update(text).digest("hex");
 const checkpointDir = file => join(dirname(file), "turn-checkpoints");
@@ -202,8 +202,9 @@ export function readWorkspace(file, options = {}) {
   }
   const settings = state.settings;
   if (settings && Object.hasOwn(settings, "realtimeComputerUse")) settings.realtimeComputerUse = settings.realtimeComputerUse === true;
-  if (settings?.computerUseModel && typeof settings.computerUseModel === "object" && !Array.isArray(settings.computerUseModel)) {
-    takeExtras(settings.computerUseModel, computerUseModelFields);
+  // Owner-only model choices ("computer-use-model-v1", "avatar-generation-v2") keep only a choice's fields.
+  for (const key of ["computerUseModel", "avatarModel"]) {
+    if (settings?.[key] && typeof settings[key] === "object" && !Array.isArray(settings[key])) takeExtras(settings[key], ownerModelFields);
   }
   for (const project of state.projects ?? []) {
     const extra = takeExtras(project, projectFields);

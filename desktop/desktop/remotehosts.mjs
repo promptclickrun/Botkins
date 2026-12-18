@@ -24,7 +24,7 @@ import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { open } from "node:fs/promises";
 import { basename, dirname, isAbsolute } from "node:path";
 import { MAX_MARK_CHATS_READ, REMOTE_METHODS } from "./link/methods.mjs";
-import { COMPUTER_USE_MODEL_CAP, isComputerUseSettingsCall, requiresComputerUseModelCapability } from "./link/settings-sync.mjs";
+import { AVATAR_MODEL_CAP, COMPUTER_USE_MODEL_CAP, isComputerUseSettingsCall, requiresAvatarCapability, requiresComputerUseModelCapability } from "./link/settings-sync.mjs";
 import { safeName } from "./link/uploads.mjs";
 import { cleanBotVoice, effectiveTts } from "./link/voice.mjs";
 import { DIALOG_CALLS, LOCAL_ONLY, OWNER_ONLY, ownerAnswer, ownerArgs, ownerRoute, updateHost } from "./owner-calls.mjs";
@@ -1411,9 +1411,10 @@ export class RemoteHosts {
     name = LINK_NAMES[name] ?? name;
     if (!name.startsWith("link.") && !REMOTE_METHODS.has(name)) throw new Error(blockedSentence(name, host));
     if (state === "revoked") throw new Error(host.name + " no longer knows this computer. Pair again to use it.");
-    if (isComputerUseSettingsCall(name, args)) {
+    if (isComputerUseSettingsCall(name, args) || requiresAvatarCapability(name, args)) {
       if (host.member || parts.meta?.you?.kind === "member") throw new Error(OWNER_ONLY);
       if (state !== "online") throw new Error(host.name + " is not connected right now.");
+      if (requiresAvatarCapability(name, args) && !parts.meta?.capabilities?.includes(AVATAR_MODEL_CAP)) throw new Error(updateHost(host.name));
       if (requiresComputerUseModelCapability(name, args) && !parts.meta?.capabilities?.includes(COMPUTER_USE_MODEL_CAP)) throw new Error(updateHost(host.name));
     }
     if (name === "models" && args.length > 0) {

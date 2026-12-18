@@ -6,6 +6,7 @@ import vm from "node:vm";
 import { Resvg } from "@resvg/resvg-wasm";
 import { AVATAR_LIMITS, KIT_INK, compileAvatarDrawing, validateAvatarDrawing } from "../desktop/avatar-drawing.mjs";
 import { rasterReady } from "../desktop/avatar-raster.mjs";
+import { avatarExamples } from "../desktop/avatar-examples.mjs";
 
 const require = createRequire(import.meta.url);
 const fixture = () => JSON.parse(readFileSync(new URL("fixtures/avatar-drawing.json", import.meta.url), "utf8"));
@@ -212,5 +213,51 @@ test("refuses a hidden shell or eyes the faceplate does not hold", async () => {
     const value = fixture();
     change(value);
     await assert.rejects(compileAvatarDrawing(value), message);
+  }
+});
+
+test("new drawings pass the quality checks when they are well made, saved ones skip them", async () => {
+  const good = [fixture(), ...avatarExamples.map(({ description: _, ...example }) => example)];
+  // Lopsided but fine: the Koi pushed right and down, its eyes off-center on the faceplate.
+  const moved = fixture();
+  for (const part of moved.parts) part.d = part.d.replace(/(\d+(?:\.\d+)?) (\d+(?:\.\d+)?)/g, (_, x, y) => `${Math.min(256, Number(x) + 14)} ${Math.min(256, Number(y) + 18)}`);
+  Object.assign(moved.eyes, { left: 96, right: 144, y: 168 });
+  good.push(moved);
+  for (const value of good) {
+    const checked = await compileAvatarDrawing(value, { checkQuality: true });
+    assert.deepEqual(checked, await compileAvatarDrawing(value), `${value.name}: the check changes nothing it lets through`);
+  }
+});
+
+test("refuses new drawings that are badly framed, lack a distinct shell or misplace the eyes", async () => {
+  const scale = (v, k, dx, dy) => {
+    for (const part of v.parts) part.d = part.d.replace(/(\d+(?:\.\d+)?) (\d+(?:\.\d+)?)/g, (_, x, y) => `${Math.round(Number(x) * k + dx)} ${Math.round(Number(y) * k + dy)}`);
+    v.eyes = { left: Math.round(v.eyes.left * k + dx), right: Math.round(v.eyes.left * k + dx) + Math.max(22, Math.round((v.eyes.right - v.eyes.left) * k)), y: Math.round(v.eyes.y * k + dy) };
+  };
+  const cases = [
+    // The Koi at half size: valid eyes and faceplate, but a thumbnail in the box.
+    [(v) => scale(v, 0.5, 64, 64), /too small/],
+    // Pushed 40 units left, so its outline runs past the canvas edge and is cut off.
+    [(v) => { for (const part of v.parts) part.d = part.d.replace(/(\d+(?:\.\d+)?) (\d+(?:\.\d+)?)/g, (_, x, y) => `${Math.max(0, Number(x) - 40)} ${y}`); Object.assign(v.eyes, { left: 46, right: 90 }); }, /cut off at the left edge/],
+    // Whole, but crowded into the top-left corner.
+    [(v) => scale(v, 0.7, 0, 0), /off-center/],
+    // Only a sliver of shell behind a faceplate that covers the head.
+    [(v) => { v.parts = [{ role: "shell", fill: "#c47758", d: "M28 28L228 28L228 228L28 228Z" }, { role: "paper", fill: "#f4e3ca", d: "M30 30L226 30L226 226L30 226Z" }]; }, /Too little shell/],
+    // A shell the same cream as the faceplate.
+    [(v) => { for (const part of v.parts) if (part.role !== "paper") part.fill = "#efdcc2"; }, /blends into the shell/],
+    // Eyes as close as the drawing allows, on a wide faceplate.
+    [(v) => { v.eyes = { left: 86, right: 108, y: 150 }; }, /too close together/],
+    // Eyes as far apart as the faceplate holds them.
+    [(v) => { v.eyes = { left: 50, right: 145, y: 150 }; }, /too far apart/],
+    // Eyes pushed against the faceplate's left side.
+    [(v) => { v.eyes = { left: 52, right: 92, y: 150 }; }, /off to the left/],
+    // A faceplate patch on the crown, with the eyes on it near the top of the head.
+    [(v) => { v.parts.push({ role: "paper", fill: "#f4e3ca", d: "M60 50L200 50L200 100L60 100Z" }); v.eyes = { left: 105, right: 150, y: 72 }; }, /too high/],
+  ];
+  for (const [change, message] of cases) {
+    const value = fixture();
+    change(value);
+    await assert.rejects(compileAvatarDrawing(value, { checkQuality: true }), (error) => error.name === "AvatarDrawingError" && message.test(error.message), String(change));
+    await assert.doesNotReject(compileAvatarDrawing(value), "without the flag, the old rules alone apply");
   }
 });

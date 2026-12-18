@@ -278,7 +278,7 @@ export class Harness {
    * connections to the gateway and the models each plan offers, so a chat can change model
    * without a new session.
    */
-  async session(selection, route = HOST, { sessionId = null } = {}) {
+  async session(selection, route = HOST, { sessionId = null, catalog: supplied } = {}) {
     if (!selection || typeof selection !== "object" || typeof selection.model !== "string" || !selection.model.trim()) {
       throw new Error("No model selected for this session.");
     }
@@ -289,7 +289,9 @@ export class Harness {
     // A chat on a Claude plan's model is opening: Claude Code is started now, so it has finished
     // starting when the first message comes (harness/claude.mjs).
     if (owner.id === "claude") void this.gateway.warm?.(selection.model);
-    const catalog = await this.providers.models().catch(() => []);
+    // Short, tool-free drawing jobs cannot switch models mid-session. Reuse the owner's
+    // catalog rather than waiting on every unrelated provider to start.
+    const catalog = supplied ?? await this.providers.models().catch(() => []);
     // The URL is part of each session's inference configuration. Concurrent chats can
     // have different speeds, and a speed change invalidates a warm harness connection.
     const speed = selection.fastMode;

@@ -4,6 +4,7 @@
 // which then goes on as before (desktop/main.mjs).
 import { DIALOG_CALLS, ownerArgs, updateHost } from "./owner-calls.mjs";
 import { AVATAR_METHODS } from "./link/methods.mjs";
+import { AVATAR_MODEL_CAP, requiresAvatarCapability } from "./link/settings-sync.mjs";
 import { remoteDialogs } from "./remote-dialogs.mjs";
 import { PENDING_GONE, SWITCHED, remoteLive } from "./remote-live.mjs";
 import { parseScopedId, routeUnifiedCall } from "./unified-hosts.mjs";
@@ -226,6 +227,7 @@ export function remoteWindow({ remote, host, local }) {
         if (!hostId || (!unified && hostId !== (remote.inUse()?.id ?? "local"))) throw new Error("The computer changed. Reopen Bot Studio.");
         const bound = hostId === "local" ? null : unified ? remote.bindHost(hostId) : remote.bind();
         if (bound && !bound.capabilities.includes("generated-avatars-v1")) throw new Error(updateHost(bound.name));
+        if (bound && requiresAvatarCapability(name, args) && !bound.capabilities.includes(AVATAR_MODEL_CAP)) throw new Error(updateHost(bound.name));
         return { handled: true, value: await (bound ? bound.call(name, [request]) : local(name, [request])) };
       }
       const plan = name === "chat.a2uiAction" && /^plan_(read|save|change|accept)$/.test(args[1]?.name);

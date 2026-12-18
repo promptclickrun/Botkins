@@ -56,8 +56,8 @@
 .avatar-ideas button { background: var(--sunken); font-size: calc(14px * var(--text-scale)); }
 .avatar-drawing-body p, .avatar-description small, .avatar-history span, .avatar-progress span { color: var(--muted); margin: 0; font-weight: 400; font-size: calc(13px * var(--text-scale)); }
 .avatar-dialog [role=alert] { overflow-wrap: anywhere; color: var(--danger); }
-.avatar-history button:first-child { margin-right: auto; }
-.avatar-history button:not(:first-child) { padding: 8px; }
+.avatar-history button:not(.set-button) { padding: 8px; }
+.avatar-history button[aria-label="Previous avatar"] { margin-left: auto; }
 .avatar-progress { display: grid; grid-template-columns: 1fr auto; gap: 12px; }
 .avatar-progress div { grid-column: 1/-1; display: flex; gap: 6px; }
 .avatar-progress i { flex: 1; background: var(--line); height: 5px; border-radius: 9px; }

@@ -1396,6 +1396,19 @@ const standIn = () => {
 };
 const harness = (providers, choice = () => "copilot", gate = standIn()) => new Harness({ providers, choice, dir: root, bridge: null, gateway: gate });
 
+test("a drawing job reuses its selected model without enumerating other providers", async () => {
+  const catalog = [{ id: "drawing", provider: "codex", available: true, efforts: ["low"] }];
+  let lists = 0;
+  const providers = registry({ ids: ["codex", "botkins"], models: async () => { lists++; return catalog; } });
+  const h = harness(providers, () => "botkins");
+  const choice = { provider: "codex", model: "drawing", reasoningEffort: "low" };
+  const drawing = await h.session(choice, "botkins", { catalog });
+  assert.equal(lists, 0);
+  const chat = await h.session(choice, "botkins");
+  assert.equal(lists, 1);
+  assert.deepEqual(drawing.model, chat.model);
+});
+
 test("Botkins is the usual choice, and a saved value that is not a harness is that choice", () => {
   assert.deepEqual(HARNESSES, ["botkins", "pi", "provider", "copilot"]);
   assert.equal(harnessField("copilot"), "copilot");

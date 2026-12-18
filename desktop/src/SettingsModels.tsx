@@ -20,9 +20,15 @@ import { ThinkingSlider } from "./ThinkingSlider";
 import { BACKDROPS, backdropOf } from "./themes";
 import type { Bot, ModelChoice, ModelHold, ModelInfo, Preferences, State } from "./types";
 
+/** The owner's Avatar generation model ("avatar-generation-v2", on a computer with Bot Studio's generated avatars). */
+const AVATAR_MODEL_CAPS = ["avatar-generation-v2", "generated-avatars-v1"] as const;
+const AVATAR_MODEL_TITLE = "Avatar generation";
+const AVATAR_MODEL_AUTO = "Automatic";
+const AVATAR_MODEL_HELP = "Bot Studio draws avatars with it. Automatic uses a faster model with Low thinking on your default model's plan when it can.";
+
 type Target = {
-  scope: "global" | "bot" | "routines" | "subagents" | "computerUse" | "compaction" | "upkeep" | "backup";
-  title: string; value?: ModelChoice; inherited?: ModelChoice; help?: string; bot?: Bot; capability?: string; ownerOnly?: boolean;
+  scope: "global" | "bot" | "routines" | "subagents" | "computerUse" | "avatar" | "compaction" | "upkeep" | "backup";
+  title: string; value?: ModelChoice; inherited?: ModelChoice; help?: string; bot?: Bot; capability?: string | readonly string[]; ownerOnly?: boolean;
 };
 
 function PickerSheet({ target, state, bot, close, open }: {
@@ -109,19 +115,20 @@ export function SettingsModels({ page, state, bots, preferences, bot, change, op
     { scope: "routines", title: "Default routines model", value: settings.routineModel, inherited: choice, capability: "routine-models-v1", help: "Otherwise follows the routine's bot." },
     { scope: "subagents", title: "Default subagents model", value: settings.subagentModel, capability: "subagent-models-v1", help: "Otherwise follows the parent chat." },
     { scope: "computerUse", title: MODEL_TITLE, value: settings.computerUseModel, capability: COMPUTER_USE_MODEL_CAP, help: MODEL_HELP, ownerOnly: true },
+    { scope: "avatar", title: AVATAR_MODEL_TITLE, value: settings.avatarModel, capability: AVATAR_MODEL_CAPS, help: AVATAR_MODEL_HELP, ownerOnly: true },
     { scope: "backup", title: "Backup model", value: settings.backupModel, capability: "model-failover-v1", help: "Takes over at a usage limit or sign-out when it can handle the work." },
     { scope: "compaction", title: "Default compaction model", value: settings.compactionModel, capability: "compaction-models-v1", help: "Otherwise uses the chat's model to summarize it." },
     { scope: "upkeep", title: "Default upkeep model", value: settings.upkeepModel, capability: "upkeep-v1", help: "Upkeep and proactive alerts use the bot's low-cost model if you leave this unset." },
   ];
   const owner = !state.remote?.using?.member && !memberTeam(state);
-  const available = overrides.filter((item) => (!item.capability || supports(item.capability)) && (!item.ownerOnly || owner));
+  const available = overrides.filter((item) => [item.capability ?? []].flat().every(supports) && (!item.ownerOnly || owner));
   const count = bots.filter((item) => !item.model).length;
   const { appearance, notifications } = preferences;
   const backdrop = BACKDROPS.find((item) => item.id === backdropOf(appearance.backdrop));
   const row = (item: Target) => <button type="button" key={item.bot?.id ?? item.scope} className="set-row set-row-link" onClick={() => edit(item)}>
     {item.bot && <BotAvatar bot={item.bot} size={32} />}
     <span className="set-label"><span>{item.title}</span>{item.help && <small>{item.help}</small>}</span>
-    <span className="set-value">{item.value ? <ModelBadge choice={item.value} hostId={hostId} /> : item.scope === "backup" ? "Off" : item.scope === "computerUse" ? MODEL_INHERIT : "Default"}</span>
+    <span className="set-value">{item.value ? <ModelBadge choice={item.value} hostId={hostId} /> : item.scope === "backup" ? "Off" : item.scope === "computerUse" ? MODEL_INHERIT : item.scope === "avatar" ? AVATAR_MODEL_AUTO : "Default"}</span>
     <ChevronRight size={16} className="set-chevron" />
   </button>;
   const modelDetail = !choice ? "Connect a provider or choose a model" : !info && catalog.loading ? "Loading models…" : !info?.available ? "Saved model unavailable" :

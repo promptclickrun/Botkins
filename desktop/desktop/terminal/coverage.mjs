@@ -712,6 +712,7 @@ export const CHANGES = {
   "models.routines": null,
   "models.subagents": null,
   "models.computerUse": null,
+  "models.avatar": null,
   "models.decision": null,
   "models.router": null,
   "models.compaction": null,

@@ -152,7 +152,7 @@ type Native = {
   setWidgetData?(json: string): Promise<void>;
   /** Saves it the same way, and asks iOS to draw again only these widget kinds (none: no reload). */
   setWidgetDataFor?(json: string, kinds: string[]): Promise<void>;
-  /** Mirrors downloaded marketplace faces into the App Group so widgets and Live Activities can draw them. */
+  /** Mirrors saved Studio and Marketplace faces into the App Group for widgets and Live Activities. */
   syncWidgetFaces?(): Promise<void>;
   /** What the widgets were last given, or null. */
   getWidgetData?(): Promise<string | null>;
