@@ -3,6 +3,7 @@
 // the store or the activity list.
 import { AppState } from "react-native";
 import { runDeviceTool } from "@/device/run";
+import { scopePolicy } from "@/device/policy";
 import { cleanSources, sameSources, toolOf } from "@/device/tools";
 import { alarmAccess } from "@/features/alarms/phoneAlarms";
 import type { DeviceAnswer, DeviceAsk } from "@/link/types";
@@ -80,7 +81,15 @@ async function handle(ask: DeviceAsk): Promise<boolean> {
   const target = alarm ? alarmTarget(ask) : undefined;
   if (target === null) return false;
   const isCurrent = target ? () => stillOpen(ask.id) && alarmTarget(ask)?.serverId === target.serverId : undefined;
-  const answer = await runDeviceTool(ask.tool, ask.args, { askId: ask.id, deviceId: ask.deviceId, isCurrent });
+  const host = parseScopedId(ask.id)?.hostId ?? useApp.getState().pairing?.serverId;
+  const agent = parseScopedId(ask.botId)?.rawId ?? ask.botId;
+  const live = () => {
+    const now=useApp.getState();
+    const peer=now.unified ? pooledEntries().find(p=>p.pairing?.serverId===host) : now;
+    return !!peer && !now.hostedDemo && !peer.pairing?.member && peer.pairing?.serverId===host && peer.pairing?.deviceId===ask.deviceId && peer.link==='online' && (isCurrent?.() ?? true) &&
+      (now.parts.asks??[]).some(x=>x.id===ask.id && x.tool===ask.tool && x.botId===ask.botId && x.chatId===ask.chatId && x.deviceId===ask.deviceId && x.at===ask.at && JSON.stringify(x.args)===JSON.stringify(ask.args));
+  };
+  const answer = await runDeviceTool(ask.tool, ask.args, { askId: ask.id, deviceId: ask.deviceId, isCurrent: live, host, agent, at:ask.at, attended:ask.attended });
   // The computer may have given up while the tool ran (the app went behind, a slow fix).
   const sent = stillOpen(ask.id) ? await send(ask.id, answer, target, isCurrent) : false;
   const bot = ask.botId ? useApp.getState().parts.bots?.find((candidate) => candidate.id === ask.botId)?.name : undefined;
@@ -154,16 +163,22 @@ async function syncHostSources(state: PhoneState, host: PhoneState | ReturnType<
   else delete sources.alarms;
   const current = useApp.getState();
   if (sending.has(serverId) || state.pairing !== current.pairing || selected !== selectedHost(current) || chosen !== useDevicePrefs.getState().sources) return;
-  const json = JSON.stringify(sources);
+  const limits = useDevicePrefs.getState().limits ?? [];
+  const supported = host.parts.meta.capabilities.includes("device-policy-v1");
+  if (!supported || !host.parts.meta.capabilities.includes("device-messages-v1")) delete sources.messages;
+  const policy = supported ? scopePolicy(sources,limits,serverId) : undefined;
+  if (!supported) for (const rule of limits) if (rule.host===serverId && rule.source!=="screen") delete sources[rule.source];
+  const json = JSON.stringify([sources,policy]);
   const key = pairingKey(serverId, deviceId);
   const sent = lastSent.get(key);
   // The computer reports what it keeps; once it matches there is nothing to do. A copy that still
   // differs right after sending is the computer catching up, so it is given a few seconds.
-  if (!force && host.parts.phones && sameSources(theirs, sources)) return;
+  if (!force && host.parts.phones && sameSources(theirs, sources) && (!policy || sent?.json===json)) return;
   if (!force && sent?.json === json && (!host.parts.phones || Date.now() - sent.at < 8_000)) return;
   sending.add(serverId);
   try {
-    await callHost(serverId, "link.device.sources", sources);
+    if (policy) await callHost(serverId, "link.device.sources", sources, policy);
+    else await callHost(serverId, "link.device.sources", sources);
     lastSent.set(key, { json, at: Date.now() });
   } catch {
     // Sent again at the next change or connection.
@@ -171,7 +186,7 @@ async function syncHostSources(state: PhoneState, host: PhoneState | ReturnType<
     sending.delete(serverId);
   }
   // A switch changed while this was on its way.
-  if (chosen !== useDevicePrefs.getState().sources || state.pairing !== useApp.getState().pairing || selected !== selectedHost(useApp.getState())) syncSources(true);
+  if (chosen !== useDevicePrefs.getState().sources || (useDevicePrefs.getState().limits && limits !== useDevicePrefs.getState().limits) || state.pairing !== useApp.getState().pairing || selected !== selectedHost(useApp.getState())) syncSources(true);
 }
 
 let begun = false;
@@ -208,7 +223,7 @@ export function startDeviceAnswers() {
     else if (state.parts.phones !== before.parts.phones) void syncSources();
   });
   useDevicePrefs.subscribe((state, before) => {
-    if (state.sources !== before.sources) void syncSources(true);
+    if (state.sources !== before.sources || state.limits !== before.limits) void syncSources(true);
   });
   // A mail waits for the app to come to the front.
   AppState.addEventListener("change", (next) => {

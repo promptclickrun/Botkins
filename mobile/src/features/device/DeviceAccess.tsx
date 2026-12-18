@@ -3,6 +3,7 @@ import { ExternalLink, Laptop, Mail, MessageCircle } from "lucide-react-native";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Alert, AppState, Linking, Platform, View } from "react-native";
 import type { Access } from "@/device/access";
+import { AgentLimits } from "./AgentLimits";
 import { levelsOf, SOURCE_NAMES, SOURCES, toolLabel, toolOf } from "@/device/tools";
 import type { DeviceLevel, DeviceSource } from "@/link/types";
 import { BACKGROUND_SYNC } from "@/features/bots/proactive";
@@ -20,7 +21,7 @@ type Held = { access?: Access; refused?: boolean };
 
 const LEVEL_WORDS: Record<DeviceLevel, string> = { off: "Off", read: "Read", interact: "Interact" };
 const MAC_WORDS: Record<DeviceLevel, string> = { off: "Off. Turn it on in Botkins on your Mac", read: "Read", interact: "Read and interact" };
-const PHONE_SOURCES = Platform.OS === "ios" ? SOURCES : SOURCES.filter((source) => source !== "music");
+const PHONE_SOURCES = Platform.OS === "ios" ? SOURCES : SOURCES.filter((source) => source !== "music" && source !== "messages");
 
 const usable = (access: Access | undefined) => access?.state === "granted" || access?.state === "limited" || access?.state === "asked";
 const openSettings = () => void Linking.openSettings().catch(() => {});
@@ -252,6 +253,7 @@ export default function DeviceAccess() {
 
   const old = meta && !meta.capabilities?.includes("device-v1");
   const alarms = useHostCapability(ALARM_CAPABILITY);
+  const messages = useHostCapability("device-messages-v1");
   const member = useHostMember();
 
   return (
@@ -262,9 +264,10 @@ export default function DeviceAccess() {
         </T>
       )}
       {!member && meta && !old && !alarms && <T variant="footnote" color="muted">Update Botkins on your computer to use alarms.</T>}
-      {PHONE_SOURCES.filter((source) => source !== "alarms" || (alarms && !member)).map((source) => (
+      {PHONE_SOURCES.filter((source) => source === "messages" ? messages && !member : source !== "alarms" || (alarms && !member)).map((source) => (
         <SourceCard key={source} source={source} held={held[source] ?? {}} onHeld={onHeld} />
       ))}
+      {!member && <AgentLimits />}
       <MacTools />
       <Activity />
     </Page>

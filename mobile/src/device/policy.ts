@@ -1,0 +1,27 @@
+import { Alert, AppState } from "react-native";
+import type { DeviceSource, DeviceSources } from "@/link/types";
+import type { Limit } from "@/state/devicePrefs";
+import { SOURCE_NAMES } from "./tools";
+import { resolve, allowsLevel } from "../../link-host/device-policy.mjs";
+
+export function scopePolicy(sources:DeviceSources, limits:Limit[] = [], host?:string) {
+  const scoped = limits.filter(l=>!host || l.host===host);
+  const ceiling:Record<string,string> = {...sources};
+  const overrides = scoped.map(({host:_host,...l})=>l);
+  return {v:2,ceiling,overrides};
+}
+export function grantFor(sources:DeviceSources, limits:Limit[] = [], host:string|undefined, agent:string|undefined, source:DeviceSource, level:string) {
+  const policy = scopePolicy(sources,limits,host);
+  const grant=resolve(policy,source,{agent});
+  return { allowed:allowsLevel(grant,level),ask:grant.ask };
+}
+export function confirmOnce(bot:string, tool:string, source:DeviceSource, args:unknown, ms:number) {
+  if (ms<=0 || AppState.currentState!=="active") return Promise.resolve(false);
+  return new Promise<boolean>(done=>{
+    const timer=setTimeout(()=>done(false),Math.min(60000,ms));
+    const settle=(allow:boolean)=>{clearTimeout(timer);done(allow && AppState.currentState==="active");};
+    Alert.alert(`${bot} wants to use ${SOURCE_NAMES[source]}`,`${tool.replace(/^phone_/,"").replaceAll("_"," ")}\n${JSON.stringify(args).slice(0,500)}`,[
+      {text:"Don't allow",style:"cancel",onPress:()=>settle(false)}, {text:"Allow once",onPress:()=>settle(true)}
+    ],{cancelable:true,onDismiss:()=>settle(false)});
+  });
+}

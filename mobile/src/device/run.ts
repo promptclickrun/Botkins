@@ -8,16 +8,20 @@ import { contactsTools } from "./contacts";
 import { healthTools } from "./health";
 import { locationTools } from "./location";
 import { mailTools } from "./mail";
+import { confirmOnce, grantFor } from "./policy";
+import type { DeviceSource } from "@/link/types";
 import { musicTools } from "./music";
 import { photosTools } from "./photos";
 import { allows, type PhoneToolName, SOURCE_NAMES, toolOf } from "./tools";
 
 /** The ask's id for file transfers, and the live target for connected-only tools. */
-export type RunContext = { askId?: string; deviceId?: string; isCurrent?: () => boolean };
+export type RunContext = { askId?: string; deviceId?: string; isCurrent?: () => boolean; host?:string; agent?:string; at?:number; attended?:boolean };
 type Runner = (args: unknown, context: RunContext) => Promise<unknown>;
 
 /** Every tool's runner, by name. tests/device.test.ts checks each name in DEVICE_TOOLS has one. */
-export const RUNNERS: Record<PhoneToolName, Runner> = { ...alarmTools, ...calendarTools, ...contactsTools, ...healthTools, ...locationTools, ...photosTools, ...musicTools, ...mailTools };
+export const RUNNERS: Record<PhoneToolName, Runner> = { ...alarmTools, ...calendarTools, ...contactsTools, ...healthTools, ...locationTools, ...photosTools, ...musicTools, ...mailTools,
+  phone_messages_compose: async (args, context) => (await import("./messages")).composeMessage(args, context),
+};
 
 export async function runDeviceTool(tool: string, args: unknown, context: RunContext = {}): Promise<DeviceAnswer> {
   const spec = toolOf(tool);
@@ -30,7 +34,20 @@ export async function runDeviceTool(tool: string, args: unknown, context: RunCon
       const on = useDevicePrefs.getState().sources[spec.source];
       return { ok: false, error: SOURCE_NAMES[spec.source] + (on ? " is set to read only on this phone." : " is off on this phone.") };
     }
-    const result = await run(args, context);
+    const {sources, limits}=useDevicePrefs.getState();
+    const active = () => useDevicePrefs.getState().sources === sources && useDevicePrefs.getState().limits === limits && (context.isCurrent?.() ?? true);
+    const check = async (source: DeviceSource, level: string) => {
+      const grant = grantFor(sources,limits,context.host,context.agent,source,level);
+      if (!grant.allowed || !active()) return false;
+      if (!grant.ask) return true;
+      if (!context.attended || !context.host || !context.agent || !context.at || !context.askId || !context.isCurrent) return false;
+      const remaining = context.at + (spec.hands ? 150000 : 45000) - Date.now();
+      return await confirmOnce(context.agent, tool, source, args, remaining) && active();
+    };
+    if (!await check(spec.source, spec.level)) throw new DeviceError("That request wasn't authorized on this phone.");
+    if (spec.source === "messages" && (args as { contact?:string })?.contact && !await check("contacts","read")) throw new DeviceError("Contact access is off. Leave the recipient blank for manual entry.");
+    const result = await run(args, { ...context, isCurrent:active });
+    if (!active()) throw new DeviceError("This phone request ended.");
     return { ok: true, result: result ?? null };
   } catch (error) {
     // Only sentences written for a bot go back; anything else could carry what a tool read.

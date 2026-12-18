@@ -89,6 +89,7 @@ export function workspaceActions(backend, inject) {
     frameChat: (id) => backend.frames.chatFor(id),
     adoptMcpSignIn: (...args) => backend.extras.adoptMcpSignIn(...args),
     startMcpSignIn: (...args) => backend.extras.startMcpSignIn(...args),
+    screenAssist: (...args) => backend.extras.screenAssist(...args),
     finishMcpSignIn: (...args) => backend.extras.finishMcpSignIn(...args),
     geofence: (payload, meta) => {
       if (typeof backend.onGeofence !== "function") throw new Error("Unknown workspace action.");

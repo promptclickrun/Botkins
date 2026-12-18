@@ -1,4 +1,5 @@
 import { teamPeople } from "./link/team.mjs";
+import { phoneAssist } from "./phone-assist.mjs";
 import { GOAL_COMMAND } from "./chat-goals.mjs";
 import { installBots } from "./link/install-bots.mjs";
 import { ownerHandlers } from "./link/team-events.mjs";
@@ -2227,6 +2228,7 @@ export async function createRuntime({ host, dataDir, trial = false, stallStacks,
     // A phone that signed in to an MCP server hands the computer its sign-in (reached as "link.adoptMcpSignIn").
     // A tool's sign-in in the phone's own browser, for a computer with no browser to open (desktop/phone-signin.mjs).
     extras: {
+      screenAssist: phoneAssist(workspace),
       adoptMcpSignIn: (serverId, grant) => workspace.integrations.adoptSignIn(serverId, grant),
       startMcpSignIn: (serverId) => phoneSignIn.start(serverId),
       finishMcpSignIn: (serverId, address) => phoneSignIn.finish(serverId, String(address ?? "")),

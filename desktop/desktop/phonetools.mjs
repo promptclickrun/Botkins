@@ -124,7 +124,7 @@ export class PhoneTools {
     const attended = !(chat.helper || run?.panelId || run?.taskId || run?.workflowRunId);
     const allowLocation = canUsePhoneLocation(this.ws, chat, run);
     return this.listed()
-      .filter((tool) => (tool.readOnly === true || attended) && (tool.name !== "phone_location" || allowLocation))
+      .filter((tool) => (tool.readOnly === true || attended) && (tool.name !== "phone_location" || allowLocation) && (tool.name !== "phone_messages_compose" || isOwnerOnlyChat(this.ws, chat)))
       .filter((tool) => tool.source !== "alarms" || !isDeniedByTurn(this.ws, bot, chat, run, task, tool.name))
       .map((tool) => {
         const sourceName = tool.source || tool.name.slice("phone_".length).split("_")[0];
@@ -170,7 +170,7 @@ export class PhoneTools {
             const gone = new AbortController();
             const watch = setInterval(() => !active() && gone.abort(), WATCH_MS);
             try {
-              const result = await link.call(tool.name, input, { signal: gone.signal, botId: bot?.id, chatId: chat.id });
+              const result = await link.call(tool.name, input, { signal: gone.signal, botId: bot?.id, chatId: chat.id, attended: attended && isOwnerOnlyChat(this.ws, chat) });
               if (sourceName === "alarms" && !isOwnerOnlyChat(this.ws, chat)) throw new Error("Alarm results require a private owner chat.");
               return typeof result === "string" ? result : JSON.stringify(result ?? null);
             } finally {

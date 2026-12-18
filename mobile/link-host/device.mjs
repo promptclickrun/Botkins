@@ -16,9 +16,10 @@ import { createHash, randomBytes } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
 import { basename, extname, isAbsolute } from "node:path";
 import { Failure } from "./tools.mjs";
+import { cleanPolicy, resolve as policyFor, allowsLevel, SOURCE_RULES } from "./device-policy.mjs";
 import { ALARM_TITLE_MAX, alarmId, alarmTime, isAlarmId, isPhoneAlarm } from "./phone-alarms.mjs";
 
-export const DEVICE_SOURCES = ["alarms", "calendar", "contacts", "health", "location", "photos", "music", "mail"];
+export const DEVICE_SOURCES = ["alarms", "calendar", "contacts", "health", "location", "photos", "music", "mail", "messages"];
 export const DEVICE_LEVELS = ["off", "read", "interact"];
 const RANK = { off: 0, read: 1, interact: 2 };
 
@@ -254,6 +255,11 @@ export const DEVICE_TOOLS = [
     }, ["id", "type"]),
   },
   {
+    name: "phone_messages_compose", source: "messages", level: "interact", hands: true,
+    description: "Draft a text in the person's iPhone Messages sheet. Only the person can send. Pass numbers in to, or contact for a private on-phone name lookup, or omit both for manual entry. An optional picture is a full path. Submitted does not mean delivered.",
+    parameters: object({ to: { type: "array", items: string, maxItems: 20 }, contact: string, body: string, picture: string }, ["body"]),
+  },
+  {
     name: "phone_mail_compose",
     source: "mail",
     level: "interact",
@@ -321,7 +327,7 @@ export function cleanSources(sources) {
   for (const source of DEVICE_SOURCES) {
     let level = DEVICE_LEVELS.includes(sources?.[source]) ? sources[source] : "off";
     if (source === "location" && level === "interact") level = "read";
-    if (source === "mail" && level === "read") level = "off";
+    if ((source === "mail" || source === "messages") && level === "read") level = "off";
     if (level !== "off") clean[source] = level;
   }
   return clean;
@@ -363,13 +369,25 @@ export class DeviceTools {
     });
   }
 
-  setSources(deviceId, sources) {
-    const clean = cleanSources(sources);
+  permitted(deviceId, tool, botId, attended) {
+    const policy = this.store.sources(deviceId)._policy;
+    if (!policy) return tool.source !== "messages";
+    const grant = policyFor(policy, tool.source, { agent: botId });
+    return allowsLevel(grant, tool.level) && (!grant.ask || (attended === true && !!botId));
+  }
+
+  setSources(deviceId, sources, supplied) {
+    const policy = supplied == null ? null : cleanPolicy(supplied);
+    const clean = cleanSources(policy ? Object.fromEntries(DEVICE_SOURCES.map(s => [s, policy.ceiling[s] === "ask" ? SOURCE_RULES[s].levels.at(-1) : policy.ceiling[s]])) : sources);
+    if (policy) clean._policy = policy;
+    else delete clean.messages;
+    const replaced = JSON.stringify(this.store.sources(deviceId)._policy) !== JSON.stringify(clean._policy);
     const device = this.store.device(deviceId);
     if (clean.alarms && (device?.kind !== "phone" || device.memberId)) throw new Failure("Only an owner's phone can share alarms.");
     this.store.setSources(deviceId, clean);
     for (const entry of this.pending.values()) {
       if (entry.ask.deviceId === deviceId && entry.tool.source === "alarms" && RANK[clean.alarms ?? "off"] < RANK[entry.tool.level]) entry.reject(new Error("Alarm access was withdrawn on this phone."));
+      else if (entry.ask.deviceId === deviceId && (replaced || RANK[clean[entry.tool.source] ?? "off"] < RANK[entry.tool.level])) entry.reject(new Error("Access changed on this phone."));
     }
     this.changed();
     this.onTools();
@@ -384,7 +402,7 @@ export class DeviceTools {
    * Runs a tool on a phone and resolves with its result. Rejects with an Error a bot can read: no
    * phone allows it, the phone didn't answer, or the phone said no.
    */
-  call(name, args = {}, { botId, chatId, signal } = {}) {
+  call(name, args = {}, { botId, chatId, signal, attended = false } = {}) {
     const tool = BY_NAME.get(String(name));
     if (!tool) return Promise.reject(new Error("There is no phone tool named " + String(name).slice(0, 60) + "."));
     if (args === null || typeof args !== "object" || Array.isArray(args)) return Promise.reject(new Error("The arguments must be an object."));
@@ -396,13 +414,20 @@ export class DeviceTools {
         return Promise.reject(error);
       }
     }
-    const device = this.phones(tool.source, tool.level).find((phone) => !alarm || phone.id === args.deviceId);
+    const phones = this.phones(tool.source, tool.level);
+    if (tool.source === "messages" && (!attended || !botId || !chatId || phones.length !== 1 || phones[0].memberId || !this.isLive(phones[0].id))) return Promise.reject(new Error("Open a private chat with one Messages-enabled iPhone connected."));
+    const device = phones.find((phone) => !alarm || phone.id === args.deviceId);
+    if (device && !this.permitted(device.id, tool, botId, attended)) return Promise.reject(new Error("This bot cannot use that phone permission here."));
     if (!device) {
       if (alarm) return Promise.reject(new Error("The selected phone doesn't allow alarm changes. Choose Set and cancel in Device access on that phone."));
       const need = tool.level === "interact" ? "Read and interact" : "Read";
       return Promise.reject(new Error("No phone allows this. The person can switch " + SOURCE_NAMES[tool.source] + " to " + need + " in Botkins on their phone, under Tools › Device access."));
     }
     let file;
+    if (tool.source === "messages" && args.picture != null) {
+      try { file = pictureAt(args.picture); } catch (error) { return Promise.reject(error); }
+      args = { ...args, picture: file.name };
+    }
     if (tool.send) {
       try {
         file = pictureAt(args[tool.send]);
@@ -417,6 +442,7 @@ export class DeviceTools {
 
     const id = randomBytes(9).toString("base64url");
     const ask = { id, deviceId: device.id, tool: tool.name, args, at: this.now(), ...(botId && { botId }), ...(chatId && { chatId }) };
+    if (attended) ask.attended = true;
     return new Promise((resolve, reject) => {
       const done = (settle, value) => {
         const entry = this.pending.get(id);
@@ -465,6 +491,11 @@ export class DeviceTools {
     if (!entry || entry.ask.deviceId !== deviceId) throw new Failure("That question is no longer open.");
     if (answer?.ok !== true) return entry.reject(new Error(typeof answer?.error === "string" && answer.error ? answer.error.slice(0, 400) : "The phone couldn't do that."));
     let result = answer.result ?? null;
+    if (!this.permitted(deviceId, entry.tool, entry.ask.botId, entry.ask.attended)) return entry.reject(new Error("Device access changed."));
+    if (entry.tool.source === "messages") {
+      if (!["submitted", "cancelled", "failed", "invalid", "unavailable", "busy"].includes(result?.status)) return entry.reject(new Error("Invalid Messages result."));
+      result = { status: result.status };
+    }
     if (entry.tool.source === "alarms") {
       if (!confirmedAlarm(entry.ask, result, this.now())) return entry.reject(new Error("The phone didn't confirm the alarm request. Check the alarm list before retrying."));
       result = { ...result, deviceId };

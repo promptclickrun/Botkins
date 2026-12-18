@@ -3625,12 +3625,12 @@ export type ActivityState = { phase: "thinking" | "working" | "waiting" | "needs
 // ---------------------------------------------------------------------------------------------
 // Device access (capability "device-v1"): tools a bot can call that run on a paired phone.
 
-export type DeviceSource = "alarms" | "calendar" | "contacts" | "health" | "location" | "photos" | "music" | "mail";
+export type DeviceSource = "alarms" | "calendar" | "contacts" | "health" | "location" | "photos" | "music" | "mail" | "messages";
 /** off: bots can't use it. read: look only. interact: look, and add or change. */
 export type DeviceLevel = "off" | "read" | "interact";
 export type DeviceSources = Partial<Record<DeviceSource, DeviceLevel>>;
 /** One call of a phone tool, waiting for the phone named in `deviceId` to answer it. */
-export type DeviceAsk = { id: string; deviceId: string; tool: string; args: Record<string, unknown>; at: number; botId?: string; chatId?: string };
+export type DeviceAsk = { id: string; deviceId: string; tool: string; args: Record<string, unknown>; at: number; botId?: string; chatId?: string; attended?: boolean };
 /** A phone's answer: `result` is what the bot gets (it must be JSON, and small); `error` is one plain sentence. */
 export type DeviceAnswer = { ok: true; result: unknown } | { ok: false; error: string };
 
@@ -4707,7 +4707,8 @@ export type Calls = {
   "link.feedback.send"(report: { kind: "bug" | "feature"; title: string; body: string; app?: string; version?: string; platform?: string; diagnostics?: boolean; objectId?: string; deviceId?: string }): { number: number; url: string };
   // ---- Device access ("device-v1")
   /** What bots may use on this phone. The phone holds the switches; the computer offers bots the matching tools. */
-  "link.device.sources"(sources: DeviceSources): void;
+  "link.device.sources"(sources: DeviceSources, policy?: unknown): void;
+  "link.screenAssist"(input: unknown): {route:string; answer?:string};
   /** This phone's answer to one of `Parts.asks`. */
   "link.device.answer"(id: string, answer: DeviceAnswer): void;
   /** The file an ask sends along (a picture to save), as base64. Only for the phone the ask is addressed to, while it is open. */

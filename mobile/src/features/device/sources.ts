@@ -11,6 +11,7 @@ import { askPhotos, chooseMorePhotos, photosAccess } from "@/device/photos";
 import { alarmAccess } from "@/features/alarms/phoneAlarms";
 import type { DeviceLevel, DeviceSource } from "@/link/types";
 import { brand } from "@/ui";
+import { MessageCircle } from "lucide-react-native";
 
 type On = Exclude<DeviceLevel, "off">;
 
@@ -32,6 +33,7 @@ export type SourceUI = {
 };
 
 const mailAccess = async (): Promise<Access> => ((await mailReady()) ? { state: "granted" } : { state: "unavailable", reason: "Set up Mail on this iPhone first" });
+const messagesAccess = async (): Promise<Access> => (await import("../../../modules/botkins-messages")).hasMessageSheet ? {state:"granted"} : {state:"unavailable"};
 
 export const SOURCE_UI: Record<DeviceSource, SourceUI> = {
   alarms: {
@@ -97,5 +99,10 @@ export const SOURCE_UI: Record<DeviceSource, SourceUI> = {
     note: "iPhone doesn't let apps read mail. Reading is set up on your Mac.",
     check: () => mailAccess(),
     ask: () => mailAccess(),
+  },
+  messages: {
+    icon:MessageCircle, color:brand.clay, labels:{interact:"Compose"},
+    says:{off:"Bots can’t draft texts",interact:"Edit or send the draft yourself in Messages"},
+    note:"No access to message history. Names require Contacts.", check:messagesAccess, ask:messagesAccess,
   },
 };

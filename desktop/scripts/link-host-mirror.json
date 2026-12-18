@@ -28,6 +28,8 @@
     "credentials.mjs",
     "crypto.mjs",
     "device.mjs",
+    "device-policy.mjs",
+    "feedback-clip.mjs",
     "domain-match.mjs",
     "face-market.d.mts",
     "face-market.mjs",

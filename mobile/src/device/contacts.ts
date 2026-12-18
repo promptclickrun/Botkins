@@ -26,6 +26,13 @@ async function ready() {
   return Contacts;
 }
 
+export async function contactCandidates(query: string) {
+  const Contacts = await ready();
+  const F = Contacts.ContactField;
+  const cards = await Contacts.Contact.getAllDetails([F.FULL_NAME, F.GIVEN_NAME, F.FAMILY_NAME, F.PHONES] as const);
+  return cards.filter(card => matchContact(card, query)).flatMap(card => (card.phones ?? []).flatMap(phone=>phone.number ? [{contactId:card.id, number:phone.number, label:`${card.fullName ?? query} · ${phone.label ?? "Phone"} ${phone.number}`}] : []));
+}
+
 async function search(raw: unknown) {
   const args = checkArgs(raw, argsOf("phone_contacts_search"));
   const query = reqString(args, "query", 200);

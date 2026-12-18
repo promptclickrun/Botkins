@@ -1,5 +1,7 @@
 # The link contract for clients
 
+`device-policy-v1`: an owner phone may send `{v:2,ceiling,overrides:[{person,agent,source,choice}]}` as the second `link.device.sources` argument. Both ends enforce it. `device-messages-v1` enables a native draft, never sending. `screenAssist` is a cancellable owner-only ephemeral visual question. `feedback-clips-v1` requires separate affirmative public approval.
+
 This is what a client of a Botkins computer builds against: the phone app, and another computer's Botkins app that uses this one ("desktop as a client"). The host's side is `link-host/` (copied into the desktop app as `desktop/link/`). The client's side is `src/link/` in the phone repo. Both sides of every rule below have tests in `tests/` (`link.test.ts`, `devices.test.ts`, `relay.test.ts`).
 
 A host serves many clients at once. Each client has its own credential. Pairing a new client, or removing one, changes nothing for the others.
