@@ -261,7 +261,7 @@ test("silent or hidden voice strips skip animation without interrupting audio or
     "./state": { useVoiceSupported: () => true, useVoiceSettings: () => ({}) },
   });
   function Dock() {
-    const call = useLiveSession({ chatId: "c", botId: "b", computer: "pc", typing: false });
+    const call = useLiveSession({ callId: 1, chatId: "c", botId: "b", computer: "pc", typing: false });
     return el("Dock", { status: call.status });
   }
   const screen = await mount(el(Dock));

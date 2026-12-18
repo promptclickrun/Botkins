@@ -9,7 +9,7 @@ import { showToast, useApp } from "@/state/store";
 import { useAppActive } from "@/state/useAppActive";
 import { haptic, useTheme } from "@/ui";
 import { useMotion } from "@/ui/useMotion";
-import { endLiveCall } from "./liveCall";
+import { endCallIfCurrent } from "./liveCall";
 import { LiveSessionController, type LiveSessionState, phoneLiveKit } from "./live/session";
 import type { LiveStatus } from "./live/types";
 import { livePhase, type VoiceCaption } from "./phase";
@@ -79,11 +79,71 @@ function sameDisplay(a: ReturnType<typeof display>, b: ReturnType<typeof display
     a.captions === b.captions;
 }
 
-/**
- * Runs one iPhone-owned call while this hook is mounted. The provider transport, history writer,
- * tools and audio gate live in LiveSessionController, which the Watch can run without this hook.
- */
-export function useLiveSession({ chatId, botId, computer, typing }: { chatId: string; botId: string; computer?: string; typing: boolean }) {
+type DisplayListener = (state: LiveSessionState) => void;
+type PhoneSession = {
+  key: string;
+  controller: LiveSessionController;
+  views: Set<DisplayListener>;
+  latest: LiveSessionState;
+  dispose(): void;
+};
+
+// A phone has one native duplex endpoint. Even while two routes are mounted, only one
+// controller may consume its mic and write to its speaker. Share the in-flight start too.
+let phone: PhoneSession | undefined;
+function sharePhoneSession(key: string, listen: DisplayListener, create: () => PhoneSession) {
+  if (phone && phone.key !== key) {
+    phone.dispose();
+    phone = undefined;
+  }
+  const starting = !phone;
+  const session = (phone ??= create());
+  session.views.add(listen);
+  listen(session.latest);
+  return {
+    controller: session.controller,
+    starting,
+    release() {
+      session.views.delete(listen);
+      // React tears down the old dock before mounting its replacement in the same commit.
+      if (!session.views.size) queueMicrotask(() => {
+        if (phone === session && !session.views.size) {
+          phone = undefined;
+          session.dispose();
+        }
+      });
+    },
+  };
+}
+
+// Expo holds a tag, not a reference count. Leaving one view must not let the screen sleep
+// underneath the other. Backgrounding still releases the tag even with two views mounted.
+let awake: { users: number; stop(): void } | undefined;
+function holdScreen(host: string | null) {
+  if (!awake) {
+    const handle = trackResource("keep-awake", "useLiveSession", "live-voice", host ?? undefined);
+    const module = keepAwakeModule();
+    void module?.activateKeepAwakeAsync("live-voice").catch(() => {});
+    awake = {
+      users: 0,
+      stop() {
+        handle.release();
+        void module?.deactivateKeepAwake("live-voice").catch(() => {});
+      },
+    };
+  }
+  const held = awake;
+  held.users++;
+  return () => {
+    if (--held.users === 0) {
+      awake = undefined;
+      held.stop();
+    }
+  };
+}
+
+/** A dock owns only its display. Watch calls use a separate WatchConnectivity endpoint. */
+export function useLiveSession({ callId, chatId, botId, computer, typing }: { callId: number; chatId: string; botId: string; computer?: string; typing: boolean }) {
   const unified = useApp((state) => state.unified);
   const primaryId = useApp((state) => state.pairing?.serverId ?? null);
   const host = resolveVoiceTarget(
@@ -123,40 +183,8 @@ export function useLiveSession({ chatId, botId, computer, typing }: { chatId: st
       setState(display({ ...INITIAL, problem: "Pick a live voice in Settings › Voice.", status: "ended" }));
       return;
     }
-    const kit = phoneLiveKit(async (speaker) => {
-      if (callRoutes?.setSpeaker) return callRoutes.setSpeaker(speaker);
-      await audioModule()?.setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true, shouldRouteThroughEarpiece: !speaker }).catch(() => {});
-    });
-    const next = new LiveSessionController({ chatId, botId, computer: host, provider, kit, savesTurns, savesHistory });
-    controller.current = next;
-    const { name, look, dark: isDark } = pipMeta.current;
-    const resolvedLook = lookOf(look ? { id: botId, look } : { id: botId });
-    const pip = createVoicePiPBridge({
-      native: voicePiP,
-      name,
-      dark: isDark,
-      colors: resolveBotPiPColors(look, colorsOf(resolvedLook)),
-      ...(resolvedLook.eyes ? { eyeStyle: resolvedLook.eyes } : {}),
-      onToggleMute: () => {
-        if (controller.current === next) next.toggleMute();
-      },
-      onClose: () => {
-        if (controller.current === next) endLiveCall();
-      },
-    });
-    pip.start({ status: INITIAL.status, muted: INITIAL.muted });
-    let old = display(INITIAL);
-    // The working sound replaces the silence while the bot thinks or runs a tool, and stops as soon as its voice is heard.
-    const workingLevel = phoneWorkingLevel(botId, undefined, undefined, host);
-    // The working sound is not the person: the provider never hears it as them talking over the bot.
-    const offSound = liveWorkingSound.onSound((ms) => {
-      if (controller.current === next) next.holdMic(ms);
-    });
-    const off = next.subscribe((value) => {
-      if (value.status === "thinking" && !value.botSound) liveWorkingSound.start(workingLevel);
-      else void liveWorkingSound.stop();
-      // Android's ongoing call notification only uses status and mute.
-      pip.update({ status: value.status, muted: value.muted, level: Platform.OS === "android" ? 0 : value.level });
+    let old: ReturnType<typeof display> | undefined;
+    const show = (value: LiveSessionState) => {
       const meter = strip.current;
       if (meter.motion && value.metered && stripActive(value, meter.typing)) {
         const target = Math.min(1, Math.sqrt(value.level) * 1.5);
@@ -170,44 +198,70 @@ export function useLiveSession({ chatId, botId, computer, typing }: { chatId: st
         meter.target = -1;
       }
       const current = display(value);
-      if (!sameDisplay(current, old)) {
+      if (!old || !sameDisplay(current, old)) {
         old = current;
         setState(current);
       }
-    });
-    const micHandle = trackResource("mic", "useLiveSession", `live-voice:${provider}`, host);
-    void next.start();
-    return () => {
-      pip.stop();
-      micHandle.release();
-      off();
-      offSound();
-      void liveWorkingSound.stop();
-      controller.current = null;
-      next.end();
-      if (!callRoutes?.endCall) void audioModule()?.setAudioModeAsync({ allowsRecording: false, shouldRouteThroughEarpiece: false }).catch(() => {});
     };
-  }, [ready, chatId, botId, provider, savesHistory, savesTurns, host, level]);
+    const key = JSON.stringify([callId, host, chatId, botId, provider, savesTurns, savesHistory]);
+    const view = sharePhoneSession(key, show, () => {
+      const kit = phoneLiveKit(async (speaker) => {
+        if (callRoutes?.setSpeaker) return callRoutes.setSpeaker(speaker);
+        await audioModule()?.setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true, shouldRouteThroughEarpiece: !speaker }).catch(() => {});
+      });
+      const next = new LiveSessionController({ chatId, botId, computer: host, provider, kit, savesTurns, savesHistory });
+      const { name, look, dark: isDark } = pipMeta.current;
+      const resolvedLook = lookOf(look ? { id: botId, look } : { id: botId });
+      const pip = createVoicePiPBridge({
+        native: voicePiP, name, dark: isDark,
+        colors: resolveBotPiPColors(look, colorsOf(resolvedLook)),
+        ...(resolvedLook.eyes ? { eyeStyle: resolvedLook.eyes } : {}),
+        onToggleMute: () => { if (phone?.controller === next) next.toggleMute(); },
+        onClose: () => { if (phone?.controller === next) endCallIfCurrent(callId); },
+      });
+      pip.start({ status: INITIAL.status, muted: INITIAL.muted });
+      const micHandle = trackResource("mic", "useLiveSession", `live-voice:${provider}`, host);
+      const workingLevel = phoneWorkingLevel(botId, undefined, undefined, host);
+      const offSound = liveWorkingSound.onSound((ms) => next.holdMic(ms));
+      const session: PhoneSession = {
+        key, controller: next, views: new Set(), latest: INITIAL,
+        dispose() {
+          off();
+          offSound();
+          pip.stop();
+          micHandle.release();
+          void liveWorkingSound.stop();
+          next.end();
+          if (!callRoutes?.endCall) void audioModule()?.setAudioModeAsync({ allowsRecording: false, shouldRouteThroughEarpiece: false }).catch(() => {});
+        },
+      };
+      const off = next.subscribe(value => {
+        if (value.status === "thinking" && !value.botSound) liveWorkingSound.start(workingLevel);
+        else void liveWorkingSound.stop();
+        pip.update({ status: value.status, muted: value.muted, level: Platform.OS === "android" ? 0 : value.level });
+        session.latest = value;
+        for (const update of session.views) update(value);
+      });
+      return session;
+    });
+    controller.current = view.controller;
+    if (view.starting) void view.controller.start();
+    return () => {
+      controller.current = null;
+      view.release();
+    };
+  }, [callId, ready, chatId, botId, provider, savesHistory, savesTurns, host, level]);
 
   const keepAwake = useAppActive(ready && state.started && state.status !== "ended");
-  useEffect(() => {
-    if (!keepAwake) return;
-    const awakeHandle = trackResource("keep-awake", "useLiveSession", "live-voice", host ?? undefined);
-    const module = keepAwakeModule();
-    void module?.activateKeepAwakeAsync("live-voice").catch(() => {});
-    return () => {
-      awakeHandle.release();
-      void module?.deactivateKeepAwake("live-voice").catch(() => {});
-    };
-  }, [keepAwake, host]);
+  useEffect(() => keepAwake ? holdScreen(host) : undefined, [keepAwake, host]);
 
   const blocked = !supported ? UPDATE_APP + "." : state.problem;
   const failed = !!blocked && (state.status === "ended" || state.status === "starting" || !controller.current);
   const live = !failed && !!controller.current && state.status !== "starting" && state.status !== "ended";
   const over = state.status === "ended" && !blocked;
   useEffect(() => {
-    if (over) endLiveCall();
-  }, [over]);
+    if (over) endCallIfCurrent(callId);
+  }, [over, callId]);
 
   return {
     status: state.status,

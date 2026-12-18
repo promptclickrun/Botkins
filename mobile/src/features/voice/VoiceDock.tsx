@@ -4,14 +4,14 @@
 // talk) and End. Speaker and Keyboard open from a long press on the dock. The chat above stays as it is
 // and shows what is said.
 import { Hand, Mic, MicOff, PhoneOff } from "lucide-react-native";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { Animated, View } from "react-native";
 import { useBot } from "@/state/hooks";
 import { useApp } from "@/state/store";
 import { BotAvatar, Glass, HoldMenu, IconButton, radius, space, T, Tap, useTheme } from "@/ui";
 import { type DockControl, dockControls, dockMenu } from "./dockControls";
 import { resolveVoiceTarget } from "./host";
-import { endLiveCall, setLiveTyping, useLiveCall } from "./liveCall";
+import { attachVoiceDock, endLiveCall, setLiveTyping, useLiveCall } from "./liveCall";
 import { phaseLine, secondLine } from "./phase";
 import { VoiceAvatarAnchor } from "./VoiceAvatarTransition";
 import { useLiveSession } from "./useLiveSession";
@@ -117,10 +117,10 @@ function Control({ control, call, name, size, soft }: { control: DockControl; ca
   }
 }
 
-function Dock({ chatId, botId, computer, typing, hero }: { chatId: string; botId: string; computer?: string; typing: boolean; /** Agents home tab: replaces the dock bar with a large centered avatar and mic and audio output controls. */ hero?: boolean }) {
+function Dock({ callId, chatId, botId, computer, typing, hero }: { callId: number; chatId: string; botId: string; computer?: string; typing: boolean; /** Agents home tab: replaces the dock bar with a large centered avatar and mic and audio output controls. */ hero?: boolean }) {
   const { colors } = useTheme();
   const bot = useBot(botId);
-  const call = useLiveSession({ chatId, botId, computer, typing });
+  const call = useLiveSession({ callId, chatId, botId, computer, typing });
   const name = bot?.name ?? "Your bot";
   const speaking = call.phase === "speaking";
   // Hands-free, a tap on the bot also stops it while it talks or while a tool is running.
@@ -249,8 +249,12 @@ function Dock({ chatId, botId, computer, typing, hero }: { chatId: string; botId
  * Draws a chat's live voice call, when it has one. It takes the message box's place (the chat's
  * screen leaves the box out while `typing` is off), and the call ends when this goes away.
  */
-export function VoiceDock({ chatId, hero }: { chatId: string; /** On the agents home screen, show the larger avatar + voice controls instead of the standard dock bar. */ hero?: boolean }) {
-  const call = useLiveCall((state) => state.call);
+export function VoiceDock({ chatId, hero, active = true }: { chatId: string; hero?: boolean; active?: boolean }) {
+  // Main Chat can stay mounted underneath Inbox. Only a focused route can join a call.
+  // A sheet or temporary blur must not disconnect a call that already started here.
+  const current = useLiveCall((state) => state.call?.chatId === chatId ? state.call : null);
+  const [joined, setJoined] = useState<number>();
+  const call = active || current?.id === joined ? current : null;
   const primary = useApp((state) => state.pairing?.serverId);
   const unified = useApp((state) => state.unified);
   const computer = call
@@ -258,13 +262,17 @@ export function VoiceDock({ chatId, hero }: { chatId: string; /** On the agents 
     : primary;
   useEffect(() => {
     // A call belongs to the chat on screen: one left over from another chat is dropped.
-    const current = useLiveCall.getState().call;
-    if (current && current.chatId !== chatId) endLiveCall();
-    return () => {
-      if (useLiveCall.getState().call?.chatId === chatId) endLiveCall();
-    };
-  }, [chatId]);
-  if (!call || call.chatId !== chatId) return null;
+    if (!active) return;
+    const previous = useLiveCall.getState().call;
+    if (previous && previous.chatId !== chatId) endLiveCall();
+  }, [chatId, active]);
+  const callId = call?.id;
+  useEffect(() => {
+    if (callId == null) return;
+    setJoined(callId);
+    return attachVoiceDock(callId);
+  }, [callId]);
+  if (!call) return null;
   // A new call, another bot or another computer starts from nothing.
-  return <Dock key={JSON.stringify([computer, chatId, call.botId])} chatId={chatId} botId={call.botId} computer={computer} typing={call.typing} hero={hero} />;
+  return <Dock key={JSON.stringify([computer, call.id])} callId={call.id} chatId={chatId} botId={call.botId} computer={computer} typing={call.typing} hero={hero} />;
 }

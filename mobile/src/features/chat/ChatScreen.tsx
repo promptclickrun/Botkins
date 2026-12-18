@@ -1338,8 +1338,8 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   // The dock's keyboard button puts the message box back with the keyboard up.
   const typingInCall = useLiveCall((state) => state.call?.chatId === chatId && state.call.typing);
   useEffect(() => {
-    if (typingInCall) input.current?.focus();
-  }, [typingInCall]);
+    if (typingInCall && focused) input.current?.focus();
+  }, [typingInCall, focused]);
 
   // The composer rides the keyboard; with the keyboard down it clears the home indicator.
   const keyboard = useReanimatedKeyboardAnimation();
@@ -1612,7 +1612,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
               ) : canChat ? (
                 <View onTouchStartCapture={outsideTap.cancel} hitSlop={{ bottom: 12 }} style={{ paddingHorizontal: space.md, gap: space.sm }}>
                   <TalkBar chatId={chatId} botId={chat?.botId} />
-                  <VoiceDock chatId={chatId} hero={!!bar} />
+                  <VoiceDock chatId={chatId} hero={!!bar} active={focused} />
                   {!docked && <CompactionPill chatId={chatId} />}
                   {!docked && !!typingLabel && <TypingRow label={typingLabel} />}
                   {!docked && <ComposerWithDraft
