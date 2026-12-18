@@ -58,11 +58,6 @@ function SourceCard({ source, held, onHeld, homeV2 }: { source: DeviceSource; he
   const change = async (next: DeviceLevel | "legacy") => {
     if (next === "legacy" || (next === level && selected !== "legacy") || busy) return;
     if (next === "off") {
-      if (source === "homekit" && !await new Promise<boolean>(resolve => Alert.alert(
-        "Turn off Apple Home?", "Bots will lose Apple Home access on this iPhone.",
-        [{ text: "Cancel", style: "cancel", onPress: () => resolve(false) }, { text: "Turn off", style: "destructive", onPress: () => resolve(true) }],
-        { cancelable: true, onDismiss: () => resolve(false) },
-      ))) return;
       await setSourceLevel(source, "off").catch(() => Alert.alert('Could not save this change. Try again before closing Botkins.'));
       onHeld(source, { access: held.access });
       return;
@@ -88,7 +83,7 @@ function SourceCard({ source, held, onHeld, homeV2 }: { source: DeviceSource; he
   const name = SOURCE_NAMES[source];
 
   const summary = oldHome ? (level === "interact" ? "Bots can control accessories by name only." : "Apple Home is off for this computer.")
-    : selected === "legacy" ? "Your existing grant only allows control by name. Choose Read or Interact to share home data."
+    : selected === "legacy" ? "You allow control by name only. Read shares rooms, accessories and live values. Interact also lets bots run scenes and change devices."
     : source === "alarms" && unavailable ? held.access?.reason : ui.says[source === "alarms" && !usable(held.access) ? "off" : level];
   const note = oldHome ? "Update Botkins on both devices for readings and scenes." : ui.note;
   return (

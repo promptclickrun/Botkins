@@ -72,6 +72,7 @@ test("Home discovery negotiates the selected iPhone, withdraws on background, an
     },
   });
   const { startDeviceAnswers, answerPendingAsks } = load("../src/state/device");
+  const { HOME_ACTIONS } = load("../modules/botkins-home");
   const change = async (label: string, trigger: () => void) => {
     const synced = new Promise<void>((resolve, reject) => {
       const timer = setTimeout(() => reject(new Error("No permission update: " + label)), 5000);
@@ -87,6 +88,10 @@ test("Home discovery negotiates the selected iPhone, withdraws on background, an
   await change("read on v1", () => prefs.setState({ sources: { homekit: "read" }, homekitV2: true }));
   assert.deepEqual(offered(), [], "old computer cannot use a read grant");
   await change("read on v2", () => state.setState(s => ({ parts: { ...s.parts, meta: { capabilities: [...caps, "device-homekit-v2"] } } })));
+  assert.deepEqual(offered(), ["phone_home_list", "phone_home_status"]);
+  await change("interact", () => prefs.setState({ sources: { homekit: "interact" } }));
+  assert.deepEqual(host.tools("bot").find(tool => tool.name === "phone_home_set").parameters.properties.action.enum, [...HOME_ACTIONS]);
+  await change("agent limit", () => prefs.setState({ limits: [{ agent: "bot", host: pairing.serverId, person: "owner", source: "homekit", choice: "read" }] }));
   assert.deepEqual(offered(), ["phone_home_list", "phone_home_status"]);
   const ask = (tool: string) => {
     const pending = host.call(tool, {}, { attended: true, chatId: "private", botId: "bot" });

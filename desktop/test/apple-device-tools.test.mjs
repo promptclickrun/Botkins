@@ -179,6 +179,35 @@ test("Home is private and interactive in both the deferred policy and the agent 
   assert.deepEqual(bridge.tools(bot, { ...chat, subagent: true }, {}, task), []);
 });
 
+test("a pending Home request cannot survive a phone owner change or a revoked bot rule", async t => {
+  const { link, phones } = devices(t);
+  homeAccess(link, "one", "read");
+  const read = link.call("phone_home_status", {}, ctx);
+  const [ask] = link.asks();
+  phones[0].memberId = "different";
+  link.answer("one", ask.id, { ok: true, result: { homes: [] } });
+  await assert.rejects(read, /changed/);
+  delete phones[0].memberId;
+  const pending = link.call("phone_home_list", {}, ctx);
+  homeAccess(link, "one", "read", [{ person: "owner", source: "homekit", agent: "bot", choice: "off" }]);
+  await assert.rejects(pending, /changed/);
+  assert.deepEqual(link.asks(), []);
+});
+
+test("a bot with a single eligible v2 iPhone never selects a denied phone", async t => {
+  const { link } = devices(t);
+  homeAccess(link, "one", "read", [{ person: "owner", source: "homekit", agent: "bot", choice: "off" }]);
+  homeAccess(link, "two", "read");
+  assert.deepEqual(link.tools("bot")[0].parameters.properties.deviceId.enum, ["two"]);
+  await assert.rejects(link.call("phone_home_list", { deviceId: "one" }, ctx));
+  const pending = link.call("phone_home_list", {}, ctx);
+  pending.catch(() => {});
+  const [ask] = link.asks();
+  assert.equal(ask?.deviceId, "two");
+  link.answer("two", ask.id, { ok: true, result: { homes: [] } });
+  assert.equal((await pending).deviceId, "two");
+});
+
 test("agent bridge binds the listed phone even if another device connects before dispatch", async t => {
   const { link, grant } = devices(t);
   grant("one");

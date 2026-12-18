@@ -440,16 +440,18 @@ export class DeviceTools {
   }
 
   // Filter before counting eligible phones. A legacy iPhone cannot make a v2 request ambiguous.
-  candidates(tool, person) {
-    return this.phones(tool.source, tool.level, person).filter(phone => supportsTool(this.store.sources(phone.id)._policy, tool));
+  candidates(tool, person, botId) {
+    const phones = this.phones(tool.source, tool.level, person);
+    if (!appleSource(tool.source)) return phones;
+    return phones.filter(phone => botId === undefined ? supportsTool(this.store.sources(phone.id)._policy, tool)
+      : this.permitted(phone.id, tool, botId, true, person));
   }
 
   /** The tools some phone of `person` allows now. `readOnly` tools only look; the rest add or change something on the phone. */
   tools(botId, person = OWNER) {
     const needsSelection = this.phones("alarms", "read", person).length > 1;
     return DEVICE_TOOLS.flatMap((tool) => {
-      const phones = this.candidates(tool, person).filter(phone =>
-        !appleSource(tool.source) || botId === undefined || this.permitted(phone.id, tool, botId, true));
+      const phones = this.candidates(tool, person, botId);
       if (!phones.length) return [];
       const parameters = tool.source === "alarms" ? phoneParameters(tool, phones, needsSelection)
         : appleSource(tool.source) ? phoneParameters(tool, phones, phones.length > 1) : tool.parameters;
@@ -457,12 +459,12 @@ export class DeviceTools {
     });
   }
 
-  permitted(deviceId, tool, botId, attended) {
+  permitted(deviceId, tool, botId, attended, person = OWNER) {
     const policy = this.store.sources(deviceId)._policy;
     if (!policy) return tool.source !== "messages" && !appleSource(tool.source);
     if (!supportsTool(policy, tool)) return false;
     const device = this.store.device(deviceId);
-    if (appleSource(tool.source) && (!personIPhone(device, device?.memberId ?? OWNER) || !this.isLive(deviceId) || !botId || attended !== true)) return false;
+    if (appleSource(tool.source) && (!personIPhone(device, person) || !this.isLive(deviceId) || !botId || attended !== true)) return false;
     const grant = policyFor(policy, tool.source, { agent: botId });
     return allowsLevel(grant, tool.level) && (!grant.ask || (attended === true && !!botId));
   }
@@ -494,7 +496,9 @@ export class DeviceTools {
     // Rebuilds include membership changes. Never leave a queued private action on a
     // phone after another person was invited to the chat.
     for (const { ask, tool, reject } of this.pending.values()) {
-      if (appleSource(tool.source) && !this.privateChat(ask.chatId, ask.botId, ask.person ?? OWNER)) reject(new Error("This iPhone request is no longer private."));
+      if (!appleSource(tool.source)) continue;
+      if (!this.privateChat(ask.chatId, ask.botId, ask.person ?? OWNER)) reject(new Error("This iPhone request is no longer private."));
+      else if (!this.permitted(ask.deviceId, tool, ask.botId, ask.attended, ask.person)) reject(new Error("Device access changed."));
     }
     return [...this.pending.values()].map((entry) => entry.ask);
   }
@@ -515,7 +519,7 @@ export class DeviceTools {
         return Promise.reject(error);
       }
     }
-    const phones = this.candidates(tool, person);
+    const phones = this.candidates(tool, person, args.deviceId === undefined ? botId : undefined);
     const apple = appleSource(tool.source);
     if (apple) {
       if (!botId || !chatId || !attended || !this.privateChat(chatId, botId, person)) return Promise.reject(new Error("Use this iPhone tool in a private chat."));
@@ -523,12 +527,13 @@ export class DeviceTools {
       if (tool.source === "homekit" && !validHomeRequest(tool, args)) return Promise.reject(new Error("Check the Apple Home target, action and value before trying again."));
       if (args.deviceId === undefined && phones.length > 1) return Promise.reject(new Error("Choose the intended iPhone by deviceId."));
       const selected = args.deviceId === undefined ? phones[0] : phones.find(p => p.id === args.deviceId);
+      if (!selected && args.deviceId === undefined && this.phones(tool.source, tool.level, person).length) return Promise.reject(new Error("This bot cannot use that phone permission here."));
       if (!selected) return Promise.reject(new Error(`Connect the selected iPhone and allow ${SOURCE_NAMES[tool.source]} in Device access.`));
       args = { ...args, deviceId: selected.id };
     }
     if (tool.source === "messages" && (!attended || !botId || !chatId || phones.length !== 1 || !this.isLive(phones[0].id))) return Promise.reject(new Error("Open a private chat with one Messages-enabled iPhone connected."));
     const device = phones.find((phone) => (!alarm && !apple) || phone.id === args.deviceId);
-    if (device && !this.permitted(device.id, tool, botId, attended)) return Promise.reject(new Error("This bot cannot use that phone permission here."));
+    if (device && !this.permitted(device.id, tool, botId, attended, person)) return Promise.reject(new Error("This bot cannot use that phone permission here."));
     if (device && tool.source==='messages' && args.contact && !this.permitted(device.id,{source:'contacts',level:'read'},botId,attended)) return Promise.reject(new Error('Contact lookup is off. Leave the recipient blank for manual entry.'));
     if (!device) {
       if (alarm) return Promise.reject(new Error("The selected phone doesn't allow alarm changes. Choose Set and cancel in Device access on that phone."));
@@ -608,7 +613,7 @@ export class DeviceTools {
       return entry.reject(new Error(typeof answer?.error === "string" && answer.error ? answer.error.slice(0, 400) : "The phone couldn't do that."));
     }
     let result = answer.result ?? null;
-    if (!this.permitted(deviceId, entry.tool, entry.ask.botId, entry.ask.attended) ||
+    if (!this.permitted(deviceId, entry.tool, entry.ask.botId, entry.ask.attended, entry.ask.person) ||
         (appleSource(entry.tool.source) && !this.privateChat(entry.ask.chatId, entry.ask.botId, entry.ask.person ?? OWNER))) return entry.reject(new Error("Device access changed."));
     if (entry.tool.source === "homekit" && entry.tool.level === "read") {
       try { result = homeReading(entry.ask, result); }
