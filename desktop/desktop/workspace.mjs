@@ -412,14 +412,8 @@ function recordToolProgress(task, { type, data }) {
 
 /** How long the turn's hot path waits to write the state (Workspace.saveSoon). */
 const SAVE_SOON_MS = 750;
-/** The same while the main thread, which answers the phone link, is busy (desktop/agent-work.mjs). Streaming is not delayed. */
+/** The same while the workspace thread is busy (desktop/agent-work.mjs). Streaming is not delayed. */
 const SAVE_SOON_BUSY_MS = 2000;
-/** Why a turn waits for room on this computer (desktop/agent-work.mjs). */
-const waitingWords = {
-  memory: "Waiting for host capacity: memory is low",
-  "main thread": "Waiting for host capacity: Botkins is busy",
-  cpu: "Waiting for host capacity: the processor is busy",
-};
 /** How many bots get their last chat opened ahead at launch (Workspace.warmRecent). */
 const LAUNCH_WARM_BOTS = 4;
 /** The harnesses Botkins hands a plugin's MCP servers and hooks to. The others get its skills only. */
@@ -731,7 +725,7 @@ export class Workspace {
     // A new workspace has no default model yet: it becomes the recommended model of the provider
     // the person connects first (firstDefaultModel). A workspace that already exists keeps its own.
     if (isNew) this.state.settings.modelUnset = true;
-    // Replies at once: the person's choice, else BOTKINS_REPLIES_MAX, else what this computer allows (desktop/host-capacity.mjs).
+    // Replies at once: the person's choice, else BOTKINS_REPLIES_MAX, else unlimited (desktop/host-capacity.mjs).
     this.configureReplies();
     // Harness and engine defaults: new workspaces start on Botkins. Deliberate harness or
     // engine picks stay untouched. Defaulted existing workspaces move once to Botkins when
@@ -1391,10 +1385,8 @@ export class Workspace {
    */
   turnIntent(task) {
     if (!task) return "";
-    if (this.agentWork.waiting.has(task)) {
-      const reason = this.agentWork.reason(task);
-      if (reason === "limit") return `Waiting for a free slot: ${this.agentWork.ceiling} replies at once is the limit`;
-      return waitingWords[reason] ?? "Waiting for host capacity";
+    if (this.agentWork.reason(task) === "limit") {
+      return `Waiting for a free slot: ${this.agentWork.ceiling} replies at once is the limit`;
     }
     if (task.retryReason === "payload" || (task.run?.recovery?.payloadStage && !task.stream)) return "Compacting conversation";
     if (task.retryReason === "filter" || task.retryReason === "failover") return "Trying another model";
@@ -6938,8 +6930,8 @@ export class Workspace {
     return data;
   }
   async turn(chat, bot, prompt, run, task) {
-    // Register the chat lock synchronously, including while this turn is waiting for
-    // capacity. Board dispatch and shutdown use that lock to await the whole turn.
+    // Register the chat lock synchronously, including while this turn is queued by a
+    // configured limit. Board dispatch and shutdown use that lock to await the whole turn.
     await this.locked(chat.id, () => this.scheduledTurn(chat, bot, prompt, run, task));
     if (task.retry && !this.closing && !task.stopped && !task.forceFinalized) {
       const found = chat.messages.find((m) => m.role === "user" && m.runId === run.id);
@@ -6964,7 +6956,7 @@ export class Workspace {
     }
     try {
       if (task.forceFinalized || task.stopped || this.closing) return;
-      // Clear the capacity message before routing or opening a provider can take time.
+      // Clear the configured limit message before routing or opening a provider can take time.
       if (queued) this.notify();
       await this.admittedTurn(chat, bot, prompt, run, task);
     } finally {

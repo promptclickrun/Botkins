@@ -4,7 +4,7 @@ These modules let a paired phone running Botkins use a desktop app over the loca
 
 | File | What it does |
 | --- | --- |
-| `server.mjs` | `LinkHost`: the HTTP endpoints, pairing, encrypted sessions, calls, and keeping phones in step. The protocol is described at the top of the file. |
+| `server.mjs` | `LinkHost` manages pairing, encrypted sessions, calls and updates to phones. The protocol is described at the top of the file. |
 | `crypto.mjs` | X25519, HKDF-SHA256 and ChaCha20-Poly1305 on Node's own crypto. |
 | `store.mjs` | `link.json`: this computer's identity, the paired phones, the Botkin each bot is shown as, the relay's settings and key, and what each phone set up (where its notifications go, which sources bots may use on it). |
 | `parts.mjs` | Turns the app's whole state into the named parts a phone follows. |
@@ -21,7 +21,8 @@ These modules let a paired phone running Botkins use a desktop app over the loca
 | `uploads.mjs` | Files a phone sends for a message, kept per phone. A photo a phone tool brings over is one of these. |
 | `relay.mjs` | `RelayHost`: the active and standby v3 sockets (with v2 fallback) that let a phone away from the network reach the computer. `RelayLink` remains for legacy callers. Also signs what is sent to the relay's push route. |
 | `peer.mjs` | `PeerHost`: optional WebRTC DataChannel transport (`peer-v1`) using pure-JS `werift`, authenticated Link signaling, ICE/STUN/TURN policy, chunked E2E Link framing and `via: "peer"` grant isolation. |
-| `relay-socket.mjs`, `peer-worker.mjs` | Each relay seat runs its socket and heartbeat on its own worker. A separate worker handles WebRTC and answers peer pings. Link still owns authorization, session keys, replay and workspace calls. Those calls can wait during a stall even when the connection stays up. |
+| `transport.mjs`, `transport-child.mjs` | One child process per enabled Link. The workspace owns authorization, session keys and replay checks. Each stream can send one part at a time across IPC. Disconnects cancel outstanding reads. |
+| `http.mjs`, `relay-socket.mjs`, `peer-worker.mjs` | The child handles direct HTTP, relay sockets and WebRTC. Public discovery, socket heartbeats and peer pongs keep working if the workspace stalls. Encrypted calls and sync updates still depend on the workspace. |
 | `push.mjs` | `Push`: notifications and Live Activities for phones that asked. See "Push notifications". |
 | `device.mjs` | `DeviceTools`: tools that run on a paired phone, and the list of them. See "Tools that run on a phone". |
 | `gadget.mjs` | Gadgets: small devices that talk with a bot. Pairing by introduction, the two small parts a gadget follows, and speech in and out as plain samples. The contract is `gadget/docs/contract.md`. See "Gadgets". |

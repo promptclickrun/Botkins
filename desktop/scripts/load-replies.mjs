@@ -1,12 +1,12 @@
-// How the host's main thread, which answers the phone link, holds up as more replies stream at once.
+// How the workspace thread holds up as more replies stream at once.
 // Run from desktop/: `node scripts/load-replies.mjs [counts] [seconds]`, e.g. `node scripts/load-replies.mjs 8,16,24,32 15`.
 //
 // Each reply is a stand-in model session in this process that streams a text delta every 50 ms and a
 // tool step every 20 deltas, so the host does its real work per event (parsing, checkpoints, change
 // notices, snapshots) without the cost of real agent processes. It reports, per count:
-//  - timer lateness of a 50 ms probe (p50, p99, max): how long a phone request would wait to start;
+//  - timer lateness of a 50 ms probe (p50, p99, max): how long a workspace callback would wait to start;
 //  - the time to build a snapshot (what the link sends a phone after a change);
-//  - event-loop utilization, the host's memory, and what held new replies back (no limit is set).
+//  - event-loop utilization, the host's memory, queue depth and advisory signals.
 // Numbers are for comparing builds and settings on one machine, not absolute.
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";

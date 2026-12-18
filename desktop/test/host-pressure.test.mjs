@@ -7,6 +7,8 @@ import { join } from 'node:path';
 import { Artifacts } from '../desktop/artifacts.mjs';
 import { client } from '../desktop/providers/opencode/index.mjs';
 import { Workspace } from '../desktop/workspace.mjs';
+import { LinkHost } from '../desktop/link/server.mjs';
+import { LinkClient, pair } from '../desktop/remote/link-client.mjs';
 import { SqliteWorkspaceStore } from '../desktop/workspace-sqlite.mjs';
 import { Workspace as Starter } from './starter.mjs';
 import { fakeClient, tick } from './fake-copilot.mjs';
@@ -72,24 +74,19 @@ test('provider framing caps unterminated messages and drains the final reply in 
   assert.deepEqual(seen, expected);
 });
 
-test('nearly-gone memory holds new turns, keeps one running, and lets them start once memory returns', async t => {
-  let free = 1024, now = 0;
-  const loop = { start() {}, stop() {}, read: () => ({ utilization: 0, delay: 0 }) };
-  const work = new AgentWork({ bytes: 8 * 1024 ** 3, free: () => free, cpu: () => false, loop, now: () => now });
-  t.after(() => work.close());
-  await work.acquire({}, 'turn', true);
-  const next = work.acquire({}, 'turn', true);
-  const person = work.acquire({}, 'turn');
-  await new Promise(setImmediate);
-  assert.deepEqual([work.status().running, work.status().waiting, work.status().signal], [1, 2, 'memory']);
-  free = 4 * 1024 ** 3;
-  now += 500; work.sample();
-  await Promise.all([next, person]);
-  assert.equal(work.status().running, 3);
+test('session starts bypass the queue even when memory readings are exhausted', async t => {
+  // The OS reading must never be an admission test, even on a tiny Linux host.
+  t.mock.method(process, 'availableMemory', () => 0);
+  const work = new AgentWork();
+  const tasks = Array.from({ length: 80 }, () => ({}));
+  const pending = tasks.map((task, i) => work.acquire(task, 'turn', i % 2 === 0));
+  t.after(async () => { work.close(); await Promise.allSettled(pending); });
+  assert.deepEqual([work.running.size, work.waiting.size], [80, 0]);
+  await Promise.all(pending);
 });
 
 test('a busy chat cannot monopolize the next helper, and shutdown rejects waiters', async () => {
-  const work = new AgentWork({ bytes: 8 * 2 ** 30, free: () => 8 * 2 ** 30, turns: 2 });
+  const work = new AgentWork({ turns: 2 });
   const first = { run: 'a' };
   await work.acquire(first, 'helper');
   await work.acquire({ run: 'a' }, 'helper');
@@ -103,7 +100,7 @@ test('a busy chat cannot monopolize the next helper, and shutdown rejects waiter
   await assert.rejects(work.acquire({}, 'turn'), /stopped/);
 });
 
-test('relay heartbeats, peer pongs and telemetry progress while the workspace loop is blocked', { timeout: 25000 }, async t => {
+test('a paired phone keeps its session while direct hello, relay and WebRTC respond in another process', { timeout: 25000 }, async t => {
   const { WebSocketServer } = createRequire(new URL('../../mobile/relay/package.json', import.meta.url))('ws');
   const { RTCPeerConnection } = await import('werift');
   const requests = [];
@@ -117,6 +114,7 @@ test('relay heartbeats, peer pongs and telemetry progress while the workspace lo
   let pings = 0;
   sockets.on('connection', socket => socket.on('message', data => {
     if (String(data) === 'ping') { pings++; socket.send('pong'); }
+    else socket.send(data);
   }));
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
@@ -138,14 +136,34 @@ test('relay heartbeats, peer pongs and telemetry progress while the workspace lo
   const answer = once(host, 'message', { signal: AbortSignal.timeout(14000) });
   await pc.setLocalDescription(await pc.createOffer());
   host.postMessage({ type: 'offer', sdp: pc.localDescription.sdp });
-  const [description] = await answer;
-  await pc.setRemoteDescription(description);
+  const [offer] = await answer;
+  await pc.setRemoteDescription(offer.answer);
+  const device = await pair(fetch, { hosts: ['127.0.0.1:' + offer.port], code: offer.code }, { name: 'Phone', platform: 'ios' });
+  let sessions = 0;
+  const phone = new LinkClient(device, {
+    fetch: (url, init) => {
+      if (url.endsWith('/session')) sessions++;
+      return fetch(url, init);
+    },
+    onState() {}, onParts() {},
+  });
+  t.after(() => phone.stop());
+  assert.deepEqual(await phone.call('models'), ['test-model']);
+  assert.equal(sessions, 1);
   const deadline = Date.now() + 10000;
   while (channel.readyState !== 'open' && Date.now() < deadline) await tick(20);
   assert.equal(channel.readyState, 'open');
   const held = once(host, 'message', { signal: AbortSignal.timeout(3000) });
   host.postMessage('block');
-  await held;
+  const [network] = await held;
+  const url = 'http://127.0.0.1:' + network.port + '/botkins/v1/hello';
+  const response = await fetch(url, { signal: AbortSignal.timeout(1500) });
+  assert.equal((await response.json()).serverId, network.serverId);
+  assert.equal((await fetch(url, { headers: { Origin: 'https://invalid.example' } })).status, 403);
+  assert.ok(network.pid > 0 && network.pid !== process.pid);
+  assert.equal(network.relay, network.pid);
+  assert.equal(network.peer, network.pid);
+  const pending = phone.call('models');
   const before = pings;
   const frames = new ChunkAssembler();
   let pong;
@@ -154,9 +172,49 @@ test('relay heartbeats, peer pongs and telemetry progress while the workspace lo
   while (Atomics.load(lock, 0) === 1 && (!pong || pings - before < 2 || !requests.length)) await tick(10);
   assert.equal(Atomics.load(lock, 0), 1, 'all replies arrived before the workspace resumed');
   assert.deepEqual(pong, Buffer.from([FRAME_PONG, 0, 0, 0, 42]));
+  Atomics.store(lock, 0, 2);
+  Atomics.notify(lock, 0);
+  assert.deepEqual(await pending, ['test-model']);
+  assert.equal(sessions, 1, 'the in-flight encrypted call resumed without reconnecting');
+  phone.stop();
+  const closed = once(host, 'message', { signal: AbortSignal.timeout(3000) });
+  host.postMessage('stop');
+  await closed;
   assert.equal(requests.length, 1);
   assert.equal(requests[0].events[0].name, 'telemetry.toggled');
   assert.ok(requests[0].events.every(event => event.name !== 'app.opened'), 'off discarded the old queue');
+});
+
+test('phone access owns one child, recovers the same port after exit and releases it on shutdown', { timeout: 10000 }, async t => {
+  const link = new LinkHost({
+    dir: scratch(t), port: 0, relay: false,
+    backend: { info: () => ({ app: 'Botkins', version: 'test' }), subscribe() {}, snapshot: () => ({}) },
+  });
+  t.after(() => link.stop());
+  assert.equal(link.transport.pid, undefined);
+  await link.setEnabled(true);
+  const hello = 'http://127.0.0.1:' + link.port + '/botkins/v1/hello';
+  const first = link.transport.child;
+  const identity = await (await fetch(hello)).json();
+  assert.equal(identity.pairing, false);
+  link.startPairing();
+  const exit = once(first, 'exit');
+  first.kill();
+  await exit;
+  const deadline = Date.now() + 5000;
+  let next;
+  while (!next && Date.now() < deadline) {
+    await tick(40);
+    next = await fetch(hello).then(r => r.json()).catch(() => null);
+  }
+  assert.equal(next?.serverId, identity.serverId);
+  assert.equal(next?.pairing, true);
+  const child = link.transport.child;
+  assert.notEqual(child.pid, first.pid);
+  await link.setEnabled(false);
+  assert.equal(link.transport.pid, undefined);
+  assert.notEqual(child.exitCode ?? child.signalCode, null);
+  await assert.rejects(fetch(hello));
 });
 
 test('a burst of chats queues before session open; Stop drops only its waiter and a helper can answer a saturated parent', async t => {
@@ -173,7 +231,7 @@ test('a burst of chats queues before session open; Stop drops only its waiter an
     return { data: { content: 'ok' } };
   });
   const ws = new Starter(scratch(t), fake.client, () => {});
-  // With no limit the burst follows this machine's memory; a fixed number keeps it larger than the limit anywhere.
+  // Only a configured limit should exercise the queue.
   ws.agentWork.configure(4);
   const ids = Array.from({length: 16}, () => ws.createChat('pip'));
   const turns = ids.map(id => ws.send(id, 'work'));
@@ -262,4 +320,19 @@ test('service watchdog waits for sustained missing beats, not a missed timer or 
   assert.equal(check(1),false); assert.equal(check(1),false);
   assert.equal(check(1),false); assert.equal(check(1),true);
   assert.equal(check(2),false);
+});
+
+test('overlapping phone starts share the listener and disabling during startup leaves nothing listening', { timeout: 5000 }, async t => {
+  const link = new LinkHost({
+    dir: scratch(t), port: 0, relay: false,
+    backend: { info: () => ({ app: 'Botkins', version: 'test' }), subscribe() {}, snapshot: () => ({}) },
+  });
+  t.after(() => link.stop());
+  await Promise.all([link.setEnabled(true), link.setEnabled(true)]);
+  assert.equal(link.transport.channels.size, 1);
+  await link.setEnabled(false);
+  await Promise.all([link.setEnabled(true), link.setEnabled(false)]);
+  assert.equal(link.enabled, false);
+  assert.equal(link.transport.pid, undefined);
+  assert.equal(link.server, null);
 });

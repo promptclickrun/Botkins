@@ -1072,7 +1072,7 @@ const REPLY_CAPS = [2, 3, 4, 6, 8, 10, 12, 16, 20, 24, 32, 48, 64];
 
 /**
  * Settings › Running › Replies: how many replies run at once on this computer, all chats together (desktop/host-capacity.mjs).
- * Unlimited unless the person picks a cap: replies start while the computer has memory for them. Default clears the
+ * Unlimited unless the person picks a cap. Default clears the
  * setting, so BOTKINS_REPLIES_MAX or unlimited decides. Hidden for an older computer.
  */
 export function ReplySettings({ settings, limits, change, fail }: Props & { limits?: ReplyLimits }) {
@@ -1082,7 +1082,7 @@ export function ReplySettings({ settings, limits, change, fail }: Props & { limi
   const fallback = limits.defaults.repliesMax;
   return (
     <Group title="Replies">
-      <Row label="Replies at once" help="All chats together. Unlimited starts each reply while this computer has memory for it.">
+      <Row label="Replies at once" help="Applies across all chats. Choose Unlimited to let each chat start right away.">
         {(id) => (
           <select id={id} value={saved ?? ""} onChange={(e) => void change({ repliesMax: e.target.value === "" ? null : Number(e.target.value) }).catch(fail)}>
             {fallback === 0 ? <option value="">Unlimited</option> : <option value="">Default ({limitWord(fallback)})</option>}

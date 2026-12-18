@@ -1,8 +1,6 @@
 import { spawn } from "node:child_process";
 import { constants, getPriority, setPriority } from "node:os";
 import { performance } from "node:perf_hooks";
-import { getHeapStatistics } from "node:v8";
-import { START_BYTES, availableMemory, cpuPressure, hostMemory, memoryReserve } from "./host-capacity.mjs";
 
 // Change only children we start. In particular never pass pid 0 (the host itself).
 // Node maps the below-normal priority class to the equivalent nice value on Unix.
@@ -19,30 +17,16 @@ export function spawnAgent(file, args, options) {
   return child;
 }
 
-// Sessions are mostly waiting on I/O. A turn can wait for a helper which can itself
-// wait for router pre-work. Each level needs independent progress even on one core.
-//
-// There is no fixed number of turns unless the person sets one (Replies at once, BOTKINS_REPLIES_MAX,
-// desktop/host-capacity.mjs). A new turn or helper starts whenever the host has room for it:
-//  - Memory: it starts while available memory stays above the reserve after `START_BYTES` for each
-//    turn or helper started in the last 2 s (memory readings take that long to show a new process).
-//    Under the reserve, or with the V8 heap over 85%, new turns wait; helpers of running turns still
-//    start, so those turns can finish. Under half the reserve (or a heap over 92%) helpers wait too,
-//    unless nothing runs at all.
-//  - A busy workspace loop is not a measure of spare capacity in the agent processes. Like a
-//    saturated CPU, it holds only additional background turns (tasks, routines) beyond the first.
-//    Keep sampling for checkpoint pacing, but never put a person's chat behind a renewable hold.
-// Only admission changes: running turns are never paused, and nothing here waits synchronously.
+// A session can share a provider process with many other sessions. The OS schedules
+// the processes. Only an explicit Replies at once setting puts work in the queue.
+// Helpers and routing have independent slots so a turn can wait on its own children.
 const SAMPLE_MS = 500;
-const WINDOW = 10;
-const PACE_MS = 2000;
 const FLOOR = 2;
 const lanes = (turns) => {
-  const small = Math.min(2, Math.ceil(turns / 2));
-  return { turn: turns, helper: turns === Infinity ? Infinity : Math.max(2, Math.ceil(turns / 2)), router: small, auxiliary: small };
+  const helpers = turns === Infinity ? Infinity : Math.max(2, Math.ceil(turns / 2));
+  const small = turns === Infinity ? Infinity : Math.min(2, Math.ceil(turns / 2));
+  return { turn: turns, helper: helpers, router: small, auxiliary: small };
 };
-// Turns and helpers start agent processes, so memory decides when they start.
-const PROCESS = new Set(["turn", "helper"]);
 
 /**
  * How busy the main thread was since the last call (0 to 1). How late the sampler's own timer fired is
@@ -69,18 +53,12 @@ export class AgentWork {
   running = new Map();
   waiting = new Map();
   closed = false;
-  /** Level 1 is advisory for people. Only level 2 holds interactive turns. */
+  // Advisory only. A busy loop can coalesce disk checkpoints, never defer a start.
   signal = null;
-  /** When recent turns and helpers started, for pacing a burst before memory readings show them. */
-  starts = [];
 
-  constructor({ bytes = hostMemory(), free = availableMemory(), cpu = cpuPressure(), loop = loopMonitor(), now = () => performance.now(), turns = 0 } = {}) {
-    this.free = free;
-    this.cpu = cpu;
+  constructor({ loop = loopMonitor(), now = () => performance.now(), turns = 0 } = {}) {
     this.loop = loop;
     this.now = now;
-    this.reserve = memoryReserve(bytes);
-    this.levels = [];
     this.configure(turns);
   }
 
@@ -102,65 +80,41 @@ export class AgentWork {
     return Math.max(1, turns - Math.max(1, Math.floor(turns / 4)));
   }
 
-  get pressured() {
-    return this.signal?.level === 2;
-  }
-
   status() {
     const limited = this.ceiling !== Infinity;
     return {
-      pressured: this.pressured, signal: this.signal?.name ?? null, limit: limited ? this.ceiling : null,
+      pressured: false, signal: this.signal?.name ?? null, limit: limited ? this.ceiling : null,
       limits: Object.fromEntries(Object.entries(this.limits()).map(([lane, n]) => [lane, n === Infinity ? null : n])),
       running: this.running.size, waiting: this.waiting.size,
     };
   }
 
-  /** 3: nearly gone, 2: under the reserve, 1: under twice the reserve, 0: plenty. */
-  readMemory() {
-    const { heap_size_limit, used_heap_size } = getHeapStatistics();
-    const heap = used_heap_size / heap_size_limit;
-    const free = this.free();
-    this.memory = free < this.reserve / 2 || heap > 0.92 ? 3 : free < this.reserve || heap > 0.85 ? 2 : free < 2 * this.reserve ? 1 : 0;
-    this.available = free;
-  }
-
   sample() {
     const t = this.now();
-    const gap = t - (this.sampledAt ?? t);
+    const gap = t - this.sampledAt;
+    if (gap < 0.8 * SAMPLE_MS) return;
     this.sampledAt = t;
-    this.readMemory();
-    // The main thread is judged only on whole intervals: a reading taken a moment after the last (or
-    // the first, as the sampler starts) is all noise.
-    if (gap >= 0.8 * SAMPLE_MS) {
-      const reading = this.loop.read();
-      const utilization = reading.utilization;
-      // A suspended laptop leaves a long gap with an idle loop: not evidence, so the window starts again.
-      // A long gap with a busy loop is a stall, and the timer's lateness is its delay.
-      if (gap > 4 * SAMPLE_MS && utilization < 0.5) this.levels = [];
-      const delay = Math.max(reading.delay, gap > 4 * SAMPLE_MS && utilization < 0.5 ? 0 : gap - SAMPLE_MS);
-      this.levels.push(utilization > 0.9 || delay > 250 ? 2 : utilization > 0.75 || delay > 100 ? 1 : 0);
-      if (this.levels.length > WINDOW) this.levels.shift();
-      this.hot = this.cpu() === true;
-    }
-    const main = this.levels.filter((level) => level === 2).length >= 3 ? 2 : this.levels.slice(-4).some((level) => level > 0) ? 1 : 0;
-    this.backgroundPressure = main === 2 ? "main thread" : this.hot ? "cpu" : null;
-    const memory = Math.min(2, this.memory);
-    this.signal = memory === 2 ? { name: "memory", level: 2 } : main ? { name: "main thread", level: 1 } :
-      memory ? { name: "memory", level: 1 } : this.hot ? { name: "cpu", level: 1 } : null;
-    this.drain();
+    const { utilization, delay } = this.loop.read();
+    const slept = gap > 4 * SAMPLE_MS && utilization < 0.5;
+    if (slept) this.busyUntil = 0;
+    else if (utilization > 0.75 || delay > 100 || gap - SAMPLE_MS > 100) this.busyUntil = t + 4 * SAMPLE_MS;
+    this.signal = t < this.busyUntil ? { name: "main thread", level: 1 } : null;
   }
 
   async acquire(task, lane, background = false) {
     if (this.closed || task.stopped || task.ended) throw new Error("Work stopped before it started.");
     if (!this.timer) {
       this.loop.start();
-      this.sampledAt = undefined;
-      this.levels = [];
-      this.hot = false;
+      this.sampledAt = this.now();
+      this.busyUntil = 0;
       this.timer = setInterval(() => this.sample(), SAMPLE_MS);
       this.timer.unref();
-      this.sample();
-    } else if (PROCESS.has(lane)) this.readMemory();
+    }
+    // Constant time in the default case, including during a burst on a shared engine.
+    if (this.capacity[lane] === Infinity) {
+      this.running.set(task, { lane, background });
+      return;
+    }
     // A burst of automation must not fill the queue for people or dependent work.
     let queued = 0;
     for (const w of this.waiting.values()) if (w.lane === lane && w.background === background) queued++;
@@ -171,8 +125,7 @@ export class AgentWork {
     return promise;
   }
 
-  // Disposable model calls (titles, workflow steps, upkeep) do not pass through
-  // Workspace.turn. A batch of new chats must not also start a model per title.
+  // Titles, workflow steps and upkeep do not pass through Workspace.turn.
   async auxiliary(action, signal) {
     const task = {};
     const cancel = () => this.cancelWaiting(task);
@@ -189,14 +142,6 @@ export class AgentWork {
     }
   }
 
-  /** How many more processes fit above `floor` bytes of available memory, counting those started in the last 2 s. */
-  room(floor) {
-    const t = this.now();
-    while (this.starts.length && !(t - this.starts[0] < PACE_MS)) this.starts.shift();
-    if (this.available === undefined || this.available === Infinity) return Infinity;
-    return Math.floor((this.available - floor) / START_BYTES) - this.starts.length;
-  }
-
   drain() {
     if (this.closed || !this.waiting.size) return;
     const limits = this.limits();
@@ -209,9 +154,6 @@ export class AgentWork {
       if (slot.background) automatic++;
       if (slot.lane === "helper") activeRuns.add(task.run);
     }
-    // New turns keep the whole reserve free; helpers of running turns may use half of it.
-    let room = this.room(this.reserve), helperRoom = this.room(this.reserve / 2);
-    const memory = this.memory ?? 0;
     // FIFO, but let a different chat take the next helper before one chat takes a second.
     for (const spare of [false, true]) {
       for (const [task, slot] of this.waiting) {
@@ -220,18 +162,9 @@ export class AgentWork {
           slot.reason = "limit";
           continue;
         }
-        if (background && (automatic >= automation || (this.backgroundPressure && automatic >= 1))) {
-          slot.reason = automatic >= automation ? "limit" : this.backgroundPressure;
+        if (background && automatic >= automation) {
+          slot.reason = "limit";
           continue;
-        }
-        if (PROCESS.has(lane)) {
-          // Something always runs, so a turn waiting on a helper can finish and free its memory.
-          const idle = used.turn + used.helper === 0;
-          const low = lane === "turn" ? memory >= 2 || room <= 0 : memory >= 3 || helperRoom <= 0;
-          if (!idle && low) {
-            slot.reason = "memory";
-            continue;
-          }
         }
         if (lane === "helper" && !spare && activeRuns.has(task.run)) continue;
         this.waiting.delete(task);
@@ -239,17 +172,11 @@ export class AgentWork {
         used[lane]++;
         if (background) automatic++;
         if (lane === "helper") activeRuns.add(task.run);
-        if (PROCESS.has(lane)) {
-          room--;
-          helperRoom--;
-          this.starts.push(this.now());
-        }
         slot.resolve();
       }
     }
   }
 
-  /** Why a waiting task waits: "limit" (the person's number), "memory", "main thread", "cpu", or null. */
   reason(task) {
     return this.waiting.get(task)?.reason ?? null;
   }
@@ -272,6 +199,7 @@ export class AgentWork {
     if (!this.running.size && !this.waiting.size && this.timer) {
       clearInterval(this.timer);
       this.timer = null;
+      this.signal = null;
       this.loop.stop();
     }
   }
@@ -281,6 +209,7 @@ export class AgentWork {
     clearInterval(this.timer);
     if (this.timer) this.loop.stop();
     this.timer = null;
+    this.signal = null;
     clearImmediate(this.pump);
     for (const task of this.waiting.keys()) this.release(task);
     this.running.clear();
