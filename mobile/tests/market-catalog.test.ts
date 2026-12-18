@@ -84,6 +84,14 @@ test("adding a private account beside a shared one keeps explicit assignments an
   assert.deepEqual(accountPlan(app, draft, true, "all", false), { options: { shared: false, label: "Personal", bots: "all" } });
 });
 
+test("clearing a prefilled account label is distinct from leaving it out when adding again", () => {
+  const app = { ...render, accounts: [mine] };
+  const draft = accountDraft(app, false, mine);
+  draft.label = "  ";
+  assert.deepEqual(accountPlan(app, draft, false, undefined, false, mine), { options: { label: "" } });
+  assert.deepEqual(accountPlan(app, accountDraft(app, false), false, undefined, false), { options: {} });
+});
+
 test("mail requires an address, a new password and valid custom endpoints; presets drop hidden fields", () => {
   const draft = accountDraft(mail, true);
   const plan = () => accountPlan(mail, draft, true, "all", true);

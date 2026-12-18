@@ -110,7 +110,8 @@ export function accountPlan(app: App, draft: AccountDraft, owner: boolean, bots:
   }
   const existing = edit ?? existingAccount(app, shared);
   if (!existing && !bots?.length) return { error: "Choose which bots can use this account." };
-  const fields = { ...(!existing && bots && { bots }), ...(draft.label.trim() && { label: draft.label.trim() }) };
+  const label = draft.label.trim();
+  const fields = { ...(!existing && bots && { bots }), ...((label || edit?.label) && { label }) };
   if (app.auth !== "mail") return { options: { ...scope, ...fields } };
 
   const provider = app.providers?.find(p => p.id === draft.provider);
