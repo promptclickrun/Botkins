@@ -41,9 +41,12 @@ export const SOURCE_UI: Record<DeviceSource, SourceUI> = {
   homekit: {
     icon: House,
     color: brand.honey,
-    labels: { interact: "Allow control" },
-    says: { off: "Bots can't control your home", read: "Your home stays private", interact: "Bots can control accessories when you ask" },
-    note: "Ask for lights, switches, fans or outlets by name. Your home inventory stays on this iPhone.",
+    says: {
+      off: "Bots can't access Apple Home.",
+      read: "Bots can list rooms, accessories and scenes and check live values. They can't make changes.",
+      interact: "Bots can read your home, control supported accessories and run scenes.",
+    },
+    note: "Read and Interact share home details with your chosen AI provider in private chats. Keep Botkins open on this iPhone.",
     check: () => homeAccess(),
     ask: () => homeAccess(true),
   },

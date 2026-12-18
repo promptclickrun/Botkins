@@ -88,6 +88,7 @@ Pair the phone app, and your team goes with you.
 - **Chat, approve and steer** from anywhere. Get notifications and Live Activities, including a compact CarPlay view.
 - **Take the primary Botkin to your Watch.** See its latest conversation and avatar, talk live through the paired iPhone, and hear replies on Watch.
 - **Let bots use your phone, if you allow it.** Choose what bots can do with your calendar, contacts, Health, location, photos and Apple Music. On supported phones, you can also let bots set and cancel Botkins alarms.
+- **Apple Home on iPhone.** In Device access, choose Read to let bots list accessories and scenes and check live values in private chats. Interact also lets them run scenes and control supported accessories. Keep Botkins open on your iPhone. Existing control-only grants remain unchanged until you opt in.
 - **Open from Shortcuts.** Open Botkins, open a selected Botkin's latest or new chat, send a background prompt, or start a voice chat.
 - **Control computer.** Open the live desktop from Home or a screen your bot shows in chat. Use the trackpad, touch, keyboard, and clipboard with an owner check and the access level you choose.
 - **Use it away from home.** Turn on the relay, and your phone reaches your computer from any network.

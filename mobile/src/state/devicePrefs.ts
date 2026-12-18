@@ -17,9 +17,9 @@ export const MAX_ACTIVITY = 20;
 export type DeviceActivity = { id: string; tool: string; botId?: string; bot?: string; at: number; ok: boolean; error?: string };
 
 export type Limit = { host: string; agent: string; person: "owner"; source: DeviceSource | "screen"; choice: DeviceLevel | "ask" };
-type DevicePrefs = { loaded: boolean; sources: DeviceSources; limits: Limit[]; activity: DeviceActivity[] };
+type DevicePrefs = { loaded: boolean; sources: DeviceSources; limits: Limit[]; activity: DeviceActivity[]; homekitV2: boolean };
 
-export const useDevicePrefs = create<DevicePrefs>(() => ({ loaded: false, sources: {}, limits: [], activity: [] }));
+export const useDevicePrefs = create<DevicePrefs>(() => ({ loaded: false, sources: {}, limits: [], activity: [], homekitV2: false }));
 
 let loading: Promise<void> | null = null;
 
@@ -36,7 +36,10 @@ export function loadDevicePrefs(): Promise<void> {
           if (!Array.isArray(saved.limits) || saved.limits.length > 400 || saved.limits.some((x: Limit) => !x?.host || !x.agent || !x.source || x.person !== "owner" || !["ask","off","read","interact"].includes(x.choice))) throw Error();
           next.limits = saved.limits;
           next.sources = cleanSources(saved.sources);
+          next.homekitV2 = !!next.sources.homekit && saved.homekitV2 === true;
         } else next.sources = cleanSources(saved);
+        // The original Allow control switch explicitly promised inventory stayed local.
+        if (next.sources.homekit === "read" && !next.homekitV2) delete next.sources.homekit;
       }
       if (blocked && next.sources) delete next.sources.location;
     } catch {
@@ -58,9 +61,9 @@ function save(key: string, value: unknown) {
 }
 
 let pendingSources = Promise.resolve();
-function encoded(sources: DeviceSources) {
+function encoded(sources: DeviceSources, homekitV2 = useDevicePrefs.getState().homekitV2) {
   const { limits } = useDevicePrefs.getState();
-  return JSON.stringify(limits.length ? { v: 2, sources, limits } : sources);
+  return JSON.stringify(limits.length || homekitV2 ? { v: 2, sources, limits, ...(homekitV2 && { homekitV2 }) } : sources);
 }
 export async function setAgentLimit(host: string, agent: string, source: Limit["source"], choice?: Limit["choice"]) {
   await loadDevicePrefs();
@@ -72,9 +75,32 @@ export async function setAgentLimit(host: string, agent: string, source: Limit["
   pendingSources = op.catch(() => {});
   return op;
 }
+let homeRevision = 0;
+function setHomeLevel(level: DeviceLevel, share: boolean) {
+  const revision = ++homeRevision;
+  const homekitV2 = level !== "off" && share;
+  const sources = () => cleanSources({ ...useDevicePrefs.getState().sources, homekit: level });
+  // Apply revocation immediately. Never announce a wider grant before it is saved.
+  const current = useDevicePrefs.getState();
+  if (level === "off" || (current.sources.homekit === "interact" && (current.homekitV2 || !share))) {
+    useDevicePrefs.setState({ sources: sources(), homekitV2 });
+  } else if (current.sources.homekit === "interact" && level === "read") {
+    // Trading control-only for a read grant must stop control even if storage fails.
+    useDevicePrefs.setState({ sources: cleanSources({ ...current.sources, homekit: "off" }), homekitV2: false });
+  }
+  const write = pendingSources.then(async () => {
+    if (revision !== homeRevision) return;
+    await keep(SOURCES_KEY, encoded(sources(), homekitV2));
+    if (revision === homeRevision) useDevicePrefs.setState({ sources: sources(), homekitV2 });
+  });
+  pendingSources = write.catch(() => {});
+  return write;
+}
+
 let locationRevision = 0;
-export async function setSourceLevel(source: DeviceSource, level: DeviceLevel) {
+export async function setSourceLevel(source: DeviceSource, level: DeviceLevel, options?: { homekitV2?: boolean }) {
   if (!useDevicePrefs.getState().loaded) await loadDevicePrefs();
+  if (source === "homekit") return setHomeLevel(level, level === "read" || options?.homekitV2 === true);
   const version = source === 'location' ? ++locationRevision : 0;
   // Revoke immediately, but never announce a new location grant until saved.
   const grant = source === 'location' && level === 'read';

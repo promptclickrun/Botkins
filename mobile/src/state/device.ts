@@ -3,8 +3,8 @@
 // the store or the activity list.
 import { Alert, AppState, Platform } from "react-native";
 import { runDeviceTool } from "@/device/run";
-import { scopePolicy } from "@/device/policy";
-import { APPLE_ACCESS, cleanSources, isAppleSource, sameSources, toolOf } from "@/device/tools";
+import { devicePolicyForHost } from "@/device/policy";
+import { APPLE_ACCESS, HOME_V2, cleanSources, isAppleSource, sameSources, toolOf } from "@/device/tools";
 import { alarmAccess } from "@/features/alarms/phoneAlarms";
 import type { DeviceAnswer, DeviceAsk } from "@/link/types";
 import { ALARM_CAPABILITY } from "../../link-host/phone-alarms.mjs";
@@ -46,6 +46,10 @@ function selectedTarget(ask: DeviceAsk) {
   const age = Date.now() - ask.at;
   const cap = isAppleSource(source) ? APPLE_ACCESS[source] : ALARM_CAPABILITY;
   if (isAppleSource(source)) {
+    if (source === "homekit") {
+      if (AppState.currentState !== "active") return null;
+      if (ask.tool !== "phone_home_control" && (!host?.parts.meta?.capabilities?.includes(HOME_V2) || useDevicePrefs.getState().homekitV2 !== true)) return null;
+    }
     const agent = parseScopedId(ask.botId);
     const chat = host?.parts.chats?.find(row => (parseScopedId(row.id)?.rawId ?? row.id) === ask.chatId);
     if (!chat || !host || chat.invited?.length || (chat.createdBy ?? "owner") !== personOf(host) || chat.hostDispatch) return null;
@@ -126,8 +130,11 @@ async function handle(ask: DeviceAsk): Promise<boolean> {
     const valid = () => !signal.aborted && live();
     const changed = () => { if (!live()) stop(); };
     const disconnect = useApp.subscribe(changed);
+    const foreground = spec?.source === "homekit" ? AppState.addEventListener?.("change", state => {
+      if (state !== "active") stop();
+    }) : undefined;
     const unwatch = useDevicePrefs.subscribe((prefs, before) => {
-      if (prefs.sources !== before.sources || prefs.limits !== before.limits) stop();
+      if (prefs.sources !== before.sources || prefs.limits !== before.limits || prefs.homekitV2 !== before.homekitV2) stop();
     });
     const withdraw = consent.onWithdrawal(stop);
     const timer = setTimeout(stop, Math.max(0, ask.at + (spec?.hands ? MAX_AGE : 45000) - Date.now()));
@@ -140,6 +147,7 @@ async function handle(ask: DeviceAsk): Promise<boolean> {
       sent = valid() && await send(ask.id, answer, target, valid);
     } finally {
       clearTimeout(timer);
+      foreground?.remove();
       withdraw(); unwatch(); disconnect(); stop();
     }
   } else {
@@ -193,7 +201,7 @@ function pump(): Promise<number> {
 
 // ---- Telling the computer the switches
 
-const lastSent = new Map<string, { json: string; at: number }>();
+const lastSent = new Map<string, { json: string; at: number; sources: ReturnType<typeof cleanSources> }>();
 const sending = new Set<string>();
 
 function selectedHost(state: PhoneState) {
@@ -226,37 +234,49 @@ async function syncHostSources(state: PhoneState, host: PhoneState | ReturnType<
   const selected = selectedHost(state);
   const theirs = host.parts.phones?.[deviceId]?.sources;
   await loadDevicePrefs();
-  const chosen = useDevicePrefs.getState().sources;
+  const { sources: chosen, homekitV2: shareHome } = useDevicePrefs.getState();
   const hasApple = !!(chosen.reminders || chosen.homekit);
   if (!primary && !(selected === serverId && (chosen.alarms || hasApple)) && !theirs?.alarms && !theirs?.reminders && !theirs?.homekit) return;
-  const sources = cleanSources(primary ? chosen : theirs);
-  if (serverId === selected && chosen.alarms && host.parts.meta.capabilities.includes(ALARM_CAPABILITY) && (await alarmAccess()).state === "granted") sources.alarms = chosen.alarms;
-  else delete sources.alarms;
+  const key = pairingKey(serverId, deviceId);
+  const sent = lastSent.get(key);
+  const withdrawing = AppState.currentState === "background" && !!sent?.sources.homekit;
+  // A background transition only withdraws Home. Do not query other device APIs to do it.
+  const sources = cleanSources(withdrawing ? sent.sources : primary ? chosen : theirs);
+  if (!withdrawing) {
+    if (serverId === selected && chosen.alarms && host.parts.meta.capabilities.includes(ALARM_CAPABILITY) && (await alarmAccess()).state === "granted") sources.alarms = chosen.alarms;
+    else delete sources.alarms;
+    delete sources.reminders;
+  }
   delete sources.homekit;
-  delete sources.reminders;
   const caps = host.parts.meta.capabilities;
-  if (serverId === selected && hasApple && Platform.OS === "ios" && caps.includes("device-policy-v1") &&
+  let homekitV2 = false;
+  if (!withdrawing && serverId === selected && hasApple && Platform.OS === "ios" && caps.includes("device-policy-v1") &&
       await (await import("./aiChoice")).appChoice().catch(() => undefined) === "allow") {
     if (chosen.reminders && caps.includes(APPLE_ACCESS.reminders) && (await (await import("@/device/reminders")).remindersAccess()).state === "granted") sources.reminders = chosen.reminders;
-    if (chosen.homekit && caps.includes(APPLE_ACCESS.homekit)) {
-      const access = await (await import("@/device/home")).homeAccess();
-      if (access.state === "granted" || access.state === "undetermined") sources.homekit = chosen.homekit;
+    if (chosen.homekit && caps.includes(APPLE_ACCESS.homekit) && AppState.currentState === "active") {
+      const { homeAccess, homeV2Available } = await import("@/device/home");
+      homekitV2 = shareHome === true && caps.includes(HOME_V2) && homeV2Available();
+      // Before the native manager starts on a cold launch, status is undetermined.
+      // The native controller checks the previous opt-in and current iOS grant on use.
+      if (homekitV2 || chosen.homekit === "interact") {
+        const access = await homeAccess();
+        if (access.state === "granted" || access.state === "undetermined") sources.homekit = chosen.homekit;
+      }
     }
   }
   if ((sources.reminders || sources.homekit) && await (await import("./aiChoice")).appChoice().catch(() => undefined) !== "allow") {
     delete sources.reminders;
     delete sources.homekit;
   }
+  if (AppState.currentState !== "active") delete sources.homekit;
   const current = useApp.getState();
   if (sending.has(serverId) || state.pairing !== current.pairing || selected !== selectedHost(current) || chosen !== useDevicePrefs.getState().sources) return;
   const limits = useDevicePrefs.getState().limits ?? [];
   const supported = host.parts.meta.capabilities.includes("device-policy-v1");
   if (!supported || !host.parts.meta.capabilities.includes("device-messages-v1")) delete sources.messages;
-  const policy = supported ? scopePolicy(sources,limits,serverId) : undefined;
+  const policy = supported ? devicePolicyForHost(sources, limits, serverId, homekitV2) : undefined;
   if (!supported) for (const rule of limits) if (rule.host===serverId && rule.source!=="screen") delete sources[rule.source];
   const json = JSON.stringify([sources,policy]);
-  const key = pairingKey(serverId, deviceId);
-  const sent = lastSent.get(key);
   // The computer reports what it keeps; once it matches there is nothing to do. A copy that still
   // differs right after sending is the computer catching up, so it is given a few seconds.
   if (!force && host.parts.phones && sameSources(theirs, sources) && (!policy || sent?.json===json)) return;
@@ -265,14 +285,16 @@ async function syncHostSources(state: PhoneState, host: PhoneState | ReturnType<
   try {
     if (policy) await callHost(serverId, "link.device.sources", sources, policy);
     else await callHost(serverId, "link.device.sources", sources);
-    lastSent.set(key, { json, at: Date.now() });
+    lastSent.set(key, { json, at: Date.now(), sources });
   } catch {
     // Sent again at the next change or connection.
   } finally {
     sending.delete(serverId);
   }
   // A switch changed while this was on its way.
-  if (chosen !== useDevicePrefs.getState().sources || (useDevicePrefs.getState().limits && limits !== useDevicePrefs.getState().limits) || state.pairing !== useApp.getState().pairing || selected !== selectedHost(useApp.getState())) syncSources(true);
+  if ((sources.homekit && AppState.currentState === "background") || (withdrawing && AppState.currentState === "active") ||
+      chosen !== useDevicePrefs.getState().sources || (useDevicePrefs.getState().limits && limits !== useDevicePrefs.getState().limits) ||
+      state.pairing !== useApp.getState().pairing || selected !== selectedHost(useApp.getState())) syncSources(true);
 }
 
 let begun = false;
@@ -310,10 +332,16 @@ export function startDeviceAnswers() {
     else if (state.parts.phones !== before.parts.phones) void syncSources();
   });
   useDevicePrefs.subscribe((state, before) => {
-    if (state.sources !== before.sources || state.limits !== before.limits) void syncSources(true);
+    if (state.sources !== before.sources || state.limits !== before.limits || state.homekitV2 !== before.homekitV2) void syncSources(true);
   });
   // A mail waits for the app to come to the front.
   AppState.addEventListener("change", (next) => {
+    if (next === "background" && useDevicePrefs.getState().sources.homekit) {
+      const state = useApp.getState();
+      if (!state.hostedDemo && state.pairing) for (const host of state.unified ? pooledEntries() : [state]) {
+        if (host.pairing && lastSent.get(pairingKey(host.pairing.serverId, host.pairing.deviceId))?.sources.homekit) void syncHostSources(state, host, true);
+      }
+    }
     if (next !== "active") return;
     const sources = useDevicePrefs.getState().sources;
     if (sources.alarms || sources.reminders || sources.homekit) void syncSources();

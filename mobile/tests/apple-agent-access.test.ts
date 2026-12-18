@@ -68,6 +68,10 @@ test("one grant runs multiple commands; off, per-agent limits, consent and host 
   assert.equal(await dispatch("second"), 1);
   assert.equal(commands.length, 2);
   assert.deepEqual(alerts, [], "no per-command approval on the normal grant");
+  app.currentState = "background";
+  assert.equal(await dispatch("background"), 0);
+  app.currentState = "active";
+  assert.equal(commands.length, 2, "a background pump cannot invoke HomeKit");
   pref.setState({ sources: {} });
   await dispatch("off");
   assert.equal(answers.at(-1)?.answer.ok, false);
