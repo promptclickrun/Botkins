@@ -113,6 +113,11 @@ export class CopilotSdkStore {
       if (manifest.bin?.[`copilot-${target}`] !== executable) throw new Error("Unexpected Copilot CLI package layout.");
       await chmod(join(stage, "node_modules", pkg, executable), 0o755);
       const dest = join(this.runtimeRoot, version);
+      // Recheck after the download. An incomplete directory can survive a damaged
+      // install, but a usable copy must never be removed under a running client.
+      const existing = await this.managed(version, channel);
+      if (existing) return existing;
+      await rm(dest, { recursive: true, force: true });
       await rename(stage, dest);
       return { source: "managed", path: join(dest, "node_modules", pkg, executable), version };
     } finally { await rm(stage, { recursive: true, force: true }); }

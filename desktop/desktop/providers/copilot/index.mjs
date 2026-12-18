@@ -960,7 +960,8 @@ export class CopilotProvider extends ModelProvider {
     const inProcess = !selected?.path && (sdk === bundledSdk || !this.sdkStore) && this.inProcess();
     let client = make(inProcess ? Runtime.forInProcess(base) : spawned());
     try {
-      await handshake(() => client.start());
+      if (selected?.path) await handshake(() => client.start());
+      else await client.start();
     } catch (error) {
       // On a Mac nothing falls back to the in-process runtime: a sign-in that works by breaking
       // the person's other Copilot programs is worse than an error they can read.
@@ -971,7 +972,7 @@ export class CopilotProvider extends ModelProvider {
       // The in-process runtime is a native library. If it can't load here, a child process still works.
       console.error("Copilot in-process runtime didn't start; using a child process:", error.message);
       client = make(spawned());
-      try { await handshake(() => client.start()); }
+      try { await client.start(); }
       catch (failure) { await client.stop?.().catch(() => {}); throw failure; }
     }
     return client;
@@ -1011,7 +1012,8 @@ export class CopilotProvider extends ModelProvider {
     const runtime = this.spawnedRuntime(Runtime, baseDirectory, this.runningRuntime);
     const client = new Client({ mode: "coding-agent", runtime, models: { requestHandler }, ...(github && { github }) });
     try {
-      await handshake(() => client.start());
+      if (this.runningRuntime?.path) await handshake(() => client.start());
+      else await client.start();
       if (this.runningRuntime?.path) await handshake(() => verifyRuntime(client, this.runningRuntime.version));
       return client;
     } catch (error) { await client.stop?.().catch(() => {}); throw error; }

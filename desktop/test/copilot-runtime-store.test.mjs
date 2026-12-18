@@ -61,6 +61,7 @@ test("the managed CLI is a verified native package, and SDK, CLI and opt-in shar
   const runtime = "1.90.0-2";
   await assert.rejects(store.installRuntime(runtime, "stable"), /version|channel/);
   await assert.rejects(store.installRuntime("../outside", "prerelease"), /version/);
+  await mkdir(join(store.runtimeRoot, runtime, "partial"), { recursive: true });
   const installed = await store.installRuntime(runtime, "prerelease");
   assert.equal(await readFile(installed.path, "utf8"), "test fixture");
   await assert.rejects(readFile(store.pointer), { code: "ENOENT" });
@@ -212,5 +213,37 @@ test("failed activation unblocks a joining chat on the old client while the cand
   assert.equal(switching, null);
   assert.equal(await joining, previous);
   assert.equal(previous.stopped, undefined);
+  await provider.stop();
+});
+
+test("an SDK-only update keeps a newer system CLI and refuses account drift before activation", async t => {
+  const baseDirectory = await directory(t);
+  const path = join(baseDirectory, "copilot");
+  const log = [], versions = new Map([[path, "1.9.0"]]);
+  const provider = new CopilotProvider({ baseDirectory, platform: "darwin" });
+  provider.sdk = fakeSdk(log, "1.1.0", versions);
+  provider.sdkRuntimeVersion = "1.1.0";
+  provider.sdkStore.system = async () => ({ version: "1.9.0", source: "system", path });
+  const previous = await provider.client();
+  const upgraded = fakeSdk(log, "1.2.0", versions);
+  let login = "different";
+  upgraded.CopilotClient.prototype.getAuthStatus = async () => ({ login, isAuthenticated: true });
+  provider.sdkStore.install = async version => ({ version, sdk: upgraded, runtimeVersion: "1.2.0" });
+  provider.sdkStore.installRuntime = () => assert.fail("unexpected CLI install");
+  const commits = [];
+  provider.sdkStore.activate = async (...args) => commits.push(args);
+  const updates = new ProviderCliUpdates({ providers: new Providers([provider]), fetchImpl: async url =>
+    url.includes("@github") ? new Response(null, { status: 503 }) : Response.json({ latest: "2.99.0" }) });
+  const update = () => updates.update(provider.id, { wait: true });
+  await assert.rejects(update(), /signed-in account/);
+  assert.deepEqual(commits, []);
+  assert.equal(await provider.client(), previous);
+  assert.equal(log.at(-1).stopped, true);
+  login = "fixture";
+  const result = await update();
+  assert.equal(result.version, "2.99.0");
+  assert.equal(result.runtime.source, "system");
+  assert.equal(log.at(-1).options.runtime.path, path);
+  assert.deepEqual(commits, [["2.99.0", { channel: "stable", runtime: null }]]);
   await provider.stop();
 });
