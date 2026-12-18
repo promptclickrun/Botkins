@@ -1,5 +1,6 @@
 import { AppState, Platform } from "react-native";
-import { HOME_ACTIONS, homeKit, type HomeAction, type HomeCharacteristic, type HomeControlRequest, type HomeKitNative, type HomeSnapshot } from "../../modules/botkins-home";
+import { homeView } from "../../link-host/apple-home.mjs";
+import { HOME_ACTIONS, homeKit, type HomeAction, type HomeCharacteristic, type HomeControlRequest, type HomeKitNative, type HomeSnapshot, type HomeSnapshotRequest } from "../../modules/botkins-home";
 import type { Access } from "./access";
 import { checkArgs, DeviceError, optBool, optNumber, reqString, type Args } from "./args";
 import type { RunContext } from "./run";
@@ -117,7 +118,8 @@ function characteristic(raw: any, live: boolean): HomeCharacteristic {
   return out;
 }
 
-function snapshotOf(raw: unknown, live: boolean, offset: number, limit: number): HomeSnapshot {
+function snapshotOf(raw: unknown, request: HomeSnapshotRequest): HomeSnapshot {
+  const { live, offset, limit } = request;
   const input = raw as { homes?: unknown; nextOffset?: unknown } | null;
   let count = 0;
   const homes = list(input?.homes).map((home: any) => ({
@@ -139,7 +141,7 @@ function snapshotOf(raw: unknown, live: boolean, offset: number, limit: number):
   }));
   const next = input?.nextOffset;
   if (next != null && (!Number.isSafeInteger(next) || (next as number) <= offset)) throw new DeviceError("Apple Home returned an unreadable answer.");
-  return { homes, ...(next != null && { nextOffset: next as number }) };
+  return { homes: homeView(homes, request, live), ...(next != null && { nextOffset: next as number }) };
 }
 
 /**
@@ -180,7 +182,7 @@ function readHome(tool: "phone_home_list" | "phone_home_status") {
     const limit = optNumber(args, "limit", { min: 1, max: MAX_LIMIT }) ?? MAX_LIMIT;
     if (!Number.isSafeInteger(offset) || !Number.isInteger(limit)) throw new DeviceError("`offset` and `limit` are whole numbers.");
     return { id, ...Object.fromEntries(Object.entries(scope).filter(([, v]) => v !== undefined)), offset, limit, live };
-  }, async (native, request) => snapshotOf(await native.snapshot(request), live, request.offset, request.limit));
+  }, async (native, request) => snapshotOf(await native.snapshot(request), request));
 }
 
 export const homeTools = {

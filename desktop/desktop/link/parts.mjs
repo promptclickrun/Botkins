@@ -3,6 +3,7 @@
 // and only the missing reply and thinking text for its watched chats.
 
 import { interned } from "./json-cache.mjs";
+import { homeReceipt, isHomeTool } from "./apple-home.mjs";
 import { isBackgroundStep } from "./activity-steps.mjs";
 import { formatFeedWork } from "./activityModel.mjs";
 import { isRoutineChat } from "./routine-chat.mjs";
@@ -231,6 +232,7 @@ export function redactLocationStepOutput(name, rawOutput, statusHint = "ok") {
  */
 const clippedStep = (s) =>
   interned(s, (s) => {
+    if (isHomeTool(s?.name)) return homeReceipt(s);
     if (isLocationToolName(s?.name)) {
       const input = redactLocationStepInput(s.name, s.input);
       const output = redactLocationStepOutput(s.name, s.output, s.status === "Failed" ? "error" : "ok");
@@ -537,6 +539,7 @@ export function stepDetail(state, chatId, runId, stepId) {
   const all = [...(run.steps ?? []), ...(run.teamwork ?? []).flatMap((ask) => ask.steps ?? [])];
   const step = all.find((s) => s.id === stepId);
   if (!step) return null;
+  if (isHomeTool(step.name)) return {};
   if (isLocationToolName(step.name)) {
     const input = redactLocationStepInput(step.name, step.input);
     const output = redactLocationStepOutput(step.name, step.output, step.status === "Failed" ? "error" : "ok");

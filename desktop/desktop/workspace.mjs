@@ -222,6 +222,7 @@ import { DeviceSimulators } from "./simulators.mjs";
 import { Interactions } from "./interactions.mjs";
 import { MAX_CONTINUATIONS, mergedPrompt, nextMove, openSteps, senderKey, takeBatch } from "./keep-moving.mjs";
 import { isReactionCall, isReactionStep, recordActivity, visibleActivity } from "./activity.mjs";
+import { isHomeTool } from "./link/apple-home.mjs";
 import {
   compactionTranscript,
   closeRoute,
@@ -1419,6 +1420,7 @@ export class Workspace {
     const all = [...(run.steps ?? []), ...(run.teamwork ?? []).flatMap((ask) => ask.steps ?? [])];
     const step = all.find((s) => s.id === stepId);
     if (!step) return null;
+    if (isHomeTool(step.name)) return {};
     let input = step.input;
     let output = step.output;
     if (this.sqlite && (input === undefined || output === undefined || step.more)) {
