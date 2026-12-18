@@ -281,10 +281,13 @@ enum HomeCatalog {
       guard let write = action as? HMCharacteristicWriteAction<NSCopying>, let service = write.characteristic.service,
             let accessory = service.accessory, let expected = write.targetValue as? NSNumber else { steps.append(.other); continue }
       let characteristic = write.characteristic
-      steps.append(.write(sensitive: setAction(characteristic, in: service) == nil,
-                          authorization: characteristic.properties.contains(HMCharacteristicPropertyRequiresAuthorizationData)))
       let format = format(characteristic)
-      checks.append(Write(accessory: accessory, characteristic: characteristic, value: expected, format: format, step: range(characteristic).step))
+      let bounds = range(characteristic)
+      guard accessory.isReachable, let operation = setAction(characteristic, in: service),
+            let target = HomeRules.sceneValue(expected, for: operation, format: format, range: bounds) else { return nil }
+      steps.append(.write(sensitive: sensitiveServices.contains(service.serviceType),
+                          authorization: characteristic.properties.contains(HMCharacteristicPropertyRequiresAuthorizationData)))
+      checks.append(Write(accessory: accessory, characteristic: characteristic, value: target, format: format, step: bounds.step))
     }
     return HomeRules.sceneSafe(steps) ? Scene(home: home, set: set, checks: checks) : nil
   }

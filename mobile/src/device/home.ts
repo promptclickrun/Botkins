@@ -26,7 +26,7 @@ export async function homeAccess(request = false): Promise<Access> {
 export async function requestHomeControl(raw: unknown, context: RunContext) {
   const args = checkArgs(raw, argsOf("phone_home_control"));
   const id = context.askId;
-  const valid = () => !context.signal?.aborted && context.isCurrent?.() === true;
+  const valid = () => AppState.currentState === "active" && !context.signal?.aborted && context.isCurrent?.() === true;
   const native = homeKit;
   if (Platform.OS !== "ios" || !native || !id || !context.attended || !context.deviceId || context.deviceId !== args.deviceId || !valid()) {
     throw new DeviceError("The Apple Home request is no longer active on the selected iPhone.");

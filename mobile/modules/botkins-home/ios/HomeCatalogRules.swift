@@ -178,6 +178,17 @@ enum HomeRules {
     }
   }
 
+  /// HomeKit can represent a scene's On/Active target as a numeric 0/1. Convert it to
+  /// the same logical operation as a direct request and apply the same range checks.
+  static func sceneValue(_ raw: NSNumber, for action: HomeSetAction, format: HomeFormat, range: HomeRange?) -> NSNumber? {
+    guard var value = HomeValue(raw) else { return nil }
+    if action == .power, case .number(let bit) = value {
+      guard bit == 0 || bit == 1 else { return nil }
+      value = .bool(bit == 1)
+    }
+    return encode(value, for: action, format: format, range: range)
+  }
+
   /// Whether the device's own reading matches what was written.
   static func applied(_ read: Any?, expected: NSNumber, format: HomeFormat, step: Double?) -> Bool {
     guard let read = read as? NSNumber, read.doubleValue.isFinite else { return false }

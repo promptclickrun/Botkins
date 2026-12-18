@@ -10,6 +10,14 @@ import Foundation
     // Inputs: exact ids, a known action and a value of the action's kind.
     precondition(set(["action": "power", "value": true])?.value == .bool(true))
     precondition(set(["action": "lock", "value": false]) == nil, "locks are never written")
+    precondition(HomeSetAction.allCases.map(\.rawValue) == ["power", "brightness", "position", "speed", "hue", "saturation", "targetTemperature"])
+    let gate = HomeCommandGate()
+    precondition(gate.permitsRead("read", now: 0))
+    gate.cancel("read", now: 1)
+    precondition(!gate.permitsRead("read", now: 2), "a cancelled ask cannot start a late inventory read")
+    precondition(gate.permitsRead("another", now: 3))
+    gate.shutdown()
+    precondition(!gate.permitsRead("another", now: 4))
     precondition(set(["action": "brightness", "value": 40])?.value == .number(40))
     precondition(set(["action": "power", "value": 1]) == nil)
     precondition(set(["action": "brightness", "value": true]) == nil)
@@ -78,6 +86,10 @@ import Foundation
     precondition(!HomeRules.sceneSafe([.write(sensitive: false, authorization: true)]))
     precondition(!HomeRules.sceneSafe([.other]), "shortcuts and other action kinds are unknown")
     precondition(!HomeRules.sceneSafe([]))
+    precondition(HomeRules.sceneValue(NSNumber(value: 1), for: .power, format: .int, range: nil) == 1)
+    precondition(HomeRules.sceneValue(NSNumber(value: 2), for: .power, format: .int, range: nil) == nil)
+    precondition(HomeRules.sceneValue(NSNumber(value: 102), for: .brightness, format: .int, range: pct) == nil)
+    precondition(HomeRules.sceneValue(NSNumber(value: 21), for: .targetTemperature, format: .float, range: nil) == nil)
 
     // Pages over accessories.
     precondition(HomeRules.page(total: 7, offset: 0, limit: 3) == HomePage(start: 0, end: 3, next: 3))

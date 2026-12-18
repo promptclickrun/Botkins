@@ -48,7 +48,7 @@ export async function runDeviceTool(tool: string, args: unknown, context: RunCon
       return { ok: false, error: SOURCE_NAMES[spec.source] + (on ? " is set to read only on this phone." : " is off on this phone.") };
     }
     // Apple Home v2 needs its own explicit grant; an older control-only grant never allows discovery.
-    const homeV2 = () => (useDevicePrefs.getState() as { homekitV2?: boolean }).homekitV2 === true;
+    const homeV2 = () => useDevicePrefs.getState().homekitV2 === true;
     if (HOME_V2_TOOLS.includes(tool) && !homeV2()) throw new DeviceError("Apple Home discovery and controls aren't allowed on this phone.");
     const {sources, limits}=useDevicePrefs.getState();
     if (isAppleSource(spec.source) && (!context.host || !context.agent || !context.deviceId || !context.askId || !context.at || !context.isCurrent || !context.signal || context.attended !== true)) {
