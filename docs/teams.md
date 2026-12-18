@@ -33,7 +33,15 @@ The first action in each row is required for every other action in that row. Sav
 | Plugins | `view use install manage uninstall` | Installation can run code on the host. Grant it only to trusted operators. |
 | Settings | `view manage` | Only supported display preferences are editable. Personal choices such as pinned items and read state remain individual. |
 
-The owner alone manages membership, groups, roles, pairing, machine access, accounts, sign-in, credentials, payment controls, channel connections, devices, screen control, browser and simulator administration, app updates and host maintenance. A member can manage their own profile picture, notifications and connection. The built-in Admin role is still a member role.
+The owner alone manages membership, groups, roles, pairing, machine access, shared app accounts, credentials, payment controls, channel connections, devices, screen control, browser and simulator administration, app updates and host maintenance. A member can manage their own profile picture, notifications and connection. The built-in Admin role is still a member role.
+
+## Your own app accounts
+
+Each app in **Apps** is listed once and holds accounts. The owner's account of an app is shared: every bot uses it unless a person has their own. A member whose role has Tools → Use can add their own account of any app, such as their own Cloudflare sign-in or their own mail. In a chat that belongs to that member, bots use the member's account instead of the shared one. Nobody else's turns see it, and other members can't see it in the list. The owner sees every account by name and state, never its keys, and can remove any of them. A member who leaves the team takes their accounts, keys and sign-ins with them.
+
+A member's turns also get a home folder of their own (`<data>/people/<id>/home`) for shell commands and the programs their accounts start. A `wrangler login`, `gh auth login` or mail config written by one member's bot stays theirs. The owner's turns keep the computer's own home. Everyone's bots still run as the same user of the computer, so this separates people's settings, not their files on disk: a command that names another folder by its full path can still read it.
+
+**Himalaya Mail** connects any IMAP, SMTP or JMAP mailbox (Gmail, iCloud, Fastmail, Yahoo, Posteo, Proton Bridge or your own server) through the open-source [Himalaya](https://github.com/pimalaya/himalaya) program. Botkins downloads a pinned release on first use and checks its checksum. The password goes into the vault and never into Himalaya's config file. Bots only read mail until you turn on **Organize** (flag, move, file and delete) or **Send**. From a terminal: `botkins tools mail fastmail me@example.com --organize`.
 
 ## Working together
 

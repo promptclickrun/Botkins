@@ -744,7 +744,7 @@ export class McpApps {
       });
     }
     const integrations = this.ws.integrations;
-    const config = { ...(server.type === "stdio" ? { type: "stdio", command: server.command, args: [...(server.args ?? [])], env: { ...(server.person ? personHome(this.ws.dir, server.person)?.env : {}), ...integrations.open(server.env) }, ...(server.cwd && existsSync(server.cwd) && { workingDirectory: server.cwd }) } : { type: server.type, url: server.url, headers: integrations.open(server.headers) }) };
+    const config = { ...(server.type === "stdio" ? { type: "stdio", command: server.command, args: [...(server.args ?? [])], env: server.person ? { ...personHome(this.ws.dir, server.person)?.env, ...integrations.open(server.env) } : integrations.open(server.env), ...(server.cwd && existsSync(server.cwd) && { workingDirectory: server.cwd }) } : { type: server.type, url: server.url, headers: integrations.open(server.headers) }) };
     const auth = server.oauth
       ? async (reason) => {
           const token = await integrations.oauth.token(server, { reason, client: integrations.client?.(server) });

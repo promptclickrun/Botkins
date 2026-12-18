@@ -15,6 +15,10 @@
 // read folders that stay where they are (linked folders) and plugin folders.
 // MCP servers are stored in the workspace file (mode 0600). Their environment values and headers
 // often hold keys, so the app's page never receives them: it sees the names only.
+//
+// App accounts: a server with `person` is that person's own account of an app (`app`, a catalog
+// id). It reaches only their turns (serversOf), runs in their own home (desktop/person-home.mjs),
+// and only they or the owner may change it. A server with no `person` is shared, for everyone.
 export { parseSkill, slug } from "./link/skill-format.mjs";
 import { parseSkill, slug } from "./link/skill-format.mjs";
 import { applyInstallDefaults, assignInstall, changePrivateSkill, forgetInstall, installBots, renameSharedSkill, sharedSkillOff } from "./link/install-bots.mjs";
@@ -281,7 +285,7 @@ const SEALED = "enc:v1:";
 const serverConfig = (s, open, botExposure, home) => {
   const exposure = botExposure ?? s.exposure;
   return s.type === "stdio"
-    ? { type: "stdio", command: s.command, args: [...(s.args ?? [])], env: { ...(home?.env ?? {}), ...open(s.env) }, tools: ["*"], ...(s.cwd && existsSync(s.cwd) && { workingDirectory: s.cwd }), ...(exposure && { exposure }) }
+    ? { type: "stdio", command: s.command, args: [...(s.args ?? [])], env: home ? { ...home.env, ...open(s.env) } : open(s.env), tools: ["*"], ...(s.cwd && existsSync(s.cwd) && { workingDirectory: s.cwd }), ...(exposure && { exposure }) }
     : { type: s.type, url: s.url, headers: open(s.headers), tools: ["*"], ...(exposure && { exposure }) };
 };
 
