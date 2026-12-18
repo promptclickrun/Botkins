@@ -132,7 +132,16 @@ export function checkoutJournal(dir, order, input) {
   if (!dir) throw new Error("Cannot protect this checkout against duplicate orders.");
   const folder = join(dir, "link-checkouts");
   mkdirSync(folder, { recursive: true, mode: 0o700 });
-  const key = digest([order.origin, order.checkoutId]);
+  // A DOM proof binds the exact text for approval, including cosmetic changes.
+  // Without a merchant ID, an edit or a reload must not buy the same cart twice.
+  // Keep the full order in the approval terms. Only the durable dispatch marker
+  // groups equivalent carts, independent of presentation and line ordering.
+  const proofKey = digest([order.origin, order.checkoutId]);
+  const key = /^dom_[a-p]{64}$/.test(order.checkoutId) && order.lineItems?.length
+    ? digest([order.origin, 'dom-cart', order.currency, order.amount, order.lineItems.map(item =>
+      digest([item.name, item.variant, item.sku, item.quantity, item.unitAmount])).sort()])
+    : proofKey;
+  const previousDispatch = () => key !== proofKey && existsSync(join(folder, proofKey));
   const file = join(folder, key);
   const revision = join(folder, `review-${key}`);
   const previous = existsSync(revision) ? readFileSync(revision, "utf8") : null;
@@ -155,8 +164,9 @@ export function checkoutJournal(dir, order, input) {
       this.idempotencyKey = `botkins_${digest([...terms, { supersedes: digest(id) }])}`;
       return this.idempotencyKey;
     },
-    dispatched: () => existsSync(file),
+    dispatched: () => existsSync(file) || previousDispatch(),
     claim(id) {
+      if (previousDispatch()) throw new Error('Cannot safely retry this checkout. Check the merchant for an existing order first.');
       claim(join(folder, `request-${digest(id)}`));
       const marker = digest(id);
       claim(file, marker);
