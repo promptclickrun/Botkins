@@ -105,6 +105,8 @@ for (const name of [
   "market.recipeDraftExport",
   "mcpCatalog.list",
   "mcpCatalog.add",
+  "mcpCatalog.addMail",
+  "mcpCatalog.removeAccount",
   "piPackages.browse",
   "piPackages.preview",
   "piPackages.list",

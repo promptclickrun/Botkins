@@ -177,13 +177,22 @@ export function writeAccount(path, toml) {
   renameSync(staged, path);
 }
 
-/** Reads back the settings a config was written from, for editing: email and servers, never a secret. */
+/**
+ * Reads back the settings a config was written from, for editing, never a secret: { provider, email,
+ * username, imap, smtp, starttls } with servers as host:port. The provider is the preset whose
+ * servers match, else "other".
+ */
 export function readAccount(path) {
+  let text;
   try {
-    const text = readFileSync(path, "utf8");
-    const pick = (key) => text.match(new RegExp("^" + key.replace(/\./g, "\\.") + ' = "([^"]*)"', "m"))?.[1];
-    return { email: pick("email"), imap: pick("imap.server"), smtp: pick("smtp.server") };
+    text = readFileSync(path, "utf8");
   } catch {
     return null;
   }
+  const pick = (key) => text.match(new RegExp("^" + key.replace(/\./g, "\\.") + ' = "([^"]*)"', "m"))?.[1];
+  const hostPort = (url) => url?.replace(/^[a-z]+:\/\//, "") ?? null;
+  const imap = hostPort(pick("imap.server"));
+  const smtp = hostPort(pick("smtp.server"));
+  const provider = Object.entries(MAIL_PROVIDERS).find(([, p]) => p.imap && p.imap === imap && p.smtp === smtp)?.[0] ?? "other";
+  return { provider, email: pick("email") ?? null, username: pick("imap.sasl.plain.username") ?? null, imap, smtp, starttls: /^smtp\.starttls = true$/m.test(text) };
 }
