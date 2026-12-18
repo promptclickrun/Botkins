@@ -5,14 +5,17 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { test } from "node:test";
 import { act, createContext, createElement as el, type Context } from "react";
-import { groupSurface, type Group, type GroupBinding } from "../../desktop/src/shared/interactionGroup";
+import { bindGroupCard, groupReceipt, groupSurface, requestSurface, type Group, type GroupBinding } from "../../desktop/src/shared/interactionGroup";
+import { taskSurface, workflowSurface } from "../../desktop/src/shared/messageSurfaces";
+import { proactiveSurface } from "../../desktop/src/shared/proactiveCard";
+import { appSurface, projectSurface, statusSurface } from "../../desktop/src/shared/statusSurface";
 import type { A2uiSurface as A2uiSurfaceData } from "../src/link/types";
 import { mount, phoneModule } from "./render-phone";
 import { decisionKit } from "./decision-kit";
 import { findSpills, layoutBoxes } from "./yoga-layout";
 import { handleChatA2uiAction } from "../../desktop/desktop/a2ui-host.mjs";
-import { setDataAtPointer } from "../link-host/a2ui.mjs";
-import { panelSurface, panelText } from "../../desktop/src/shared/legacyCard";
+import { setDataAtPointer, validateSurfaceTree } from "../link-host/a2ui.mjs";
+import { legacyCard, panelSurface, panelText, quickReplies } from "../../desktop/src/shared/legacyCard";
 
 type Calls = {
   actions: unknown[][];
@@ -355,7 +358,7 @@ test("a mixed group routes the ordered catalog cards to staged controls without 
   assert.deepEqual(question.picked, ["One"]);
   question.choose("Two");
   assert.deepEqual(changes, [{ action: "draftGroup", groupId: "g", revision: 2, requestId: "question", stepId: "", indices: [1], skipped: false }]);
-  const mismatched = { ...surface, components: surface.components.map(c => c.id === "permission" ? { ...c, component: "QuestionCard" } : c) };
+  const mismatched = { ...surface, components: surface.components.map(c => c.id === "request_0" ? { ...c, component: "QuestionCard" } : c) };
   await act(async () => screen.root.update(el(A2uiSurface, { chatId: "test", surface: mismatched, rich: true, decision })));
   assert.deepEqual(cards().map(node => node.props.item.id), ["question"]);
   assert.deepEqual(calls.actions, []);
@@ -2867,4 +2870,115 @@ test("Mobile A2uiSurface preview mode isolates all host fallbacks while keeping 
     screen.root.update(el(A2uiSurface, { surface, rich: true, preview: true, previewResetKey: 2 }));
   });
   assert.equal(tree.findAllByType("Tap" as never).find((n) => n.props.accessibilityRole === "checkbox")!.findAllByType("Polyline" as never).length, 0);
+});
+
+const UAX31_ID = /^[\p{XID_Start}_]\p{XID_Continue}*$/u;
+/** Every generated component definition and child reference is a v1.0 ComponentId, unique and resolvable. */
+function assertGeneratedGraph(surface: { surfaceId: string; components: Array<Record<string, unknown>> }, label: string) {
+  const ids = surface.components.map(c => c.id as string);
+  const refs = surface.components.flatMap(c => [
+    ...(typeof c.child === "string" ? [c.child] : []), ...(Array.isArray(c.children) ? c.children as string[] : []),
+  ]);
+  for (const id of [...ids, ...refs]) {
+    assert.ok(typeof id === "string" && id.length <= 128 && UAX31_ID.test(id), `${label}: ${JSON.stringify(id)} is not a UAX #31 component ID`);
+  }
+  assert.equal(new Set(ids).size, ids.length, `${label}: duplicate component IDs`);
+  for (const ref of refs) assert.ok(ids.includes(ref), `${label}: missing ${ref}`);
+  const tree = validateSurfaceTree(surface as never);
+  assert.deepEqual(tree.errors.filter(e => !/UNALLOWED_/.test(e)), [], label);
+}
+
+const ODD_IDS = ["root", "request_1", "a b-c:d/é", "__proto__", "💥", "", "x".repeat(200), "request_0"];
+
+test("group cards get collision-free projection IDs and bind back to the exact original request and draft", async t => {
+  const group: Group = { groupId: "g -/1", revision: 4, items: ODD_IDS.map((id, i) => i % 2
+    ? { id, kind: "question" as const, title: `Pick ${i}`, choices: ["One", "Two"] }
+    : { id, kind: "permission" as const, title: `Allow ${i}?` }) };
+  const surface = groupSurface(group);
+  assert.equal(surface.surfaceId, "requests-g -/1");
+  assertGeneratedGraph(surface, "groupSurface");
+  const cardIds = surface.components.filter(c => c.id !== "root").map(c => c.id);
+  assert.equal(cardIds.length, ODD_IDS.length);
+  const draftKey = JSON.stringify(["request_1", ""]);
+  const changes: unknown[] = [];
+  const binding: GroupBinding = { mode: "group", group, busy: false, draft: { [draftKey]: { picked: ["Two"] } }, edit: () => assert.fail(), sync: change => changes.push(change) };
+  cardIds.forEach((id, i) => {
+    const bound = bindGroupCard(binding, id, group.items[i].kind)!;
+    assert.equal(bound.item, group.items[i]);
+    assert.equal(bindGroupCard(binding, id, group.items[i].kind === "question" ? "permission" : "question"), null);
+  });
+  // Raw request strings never select a card, even when they look like a projection ID.
+  for (const id of ["root", "request_01", "request_8", "request_-1", " request_0", "__proto__"]) {
+    assert.equal(bindGroupCard(binding, id, "permission"), null, id);
+    assert.equal(bindGroupCard(binding, id, "question"), null, id);
+  }
+  const question = bindGroupCard(binding, cardIds[1], "question")!;
+  assert.deepEqual(question.fields[0].picked, ["Two"]);
+  question.fields[0].choose("One");
+  assert.deepEqual(changes, [{ action: "draftGroup", groupId: "g -/1", revision: 4, requestId: "request_1", stepId: "", indices: [0], skipped: false }]);
+
+  const calls = makeCalls();
+  const { A2uiSurface } = loadSurface(calls);
+  const decision = { ...binding, request: { id: "g" } };
+  const screen = await mount(el(A2uiSurface, { chatId: "test", surface, rich: true, decision }));
+  t.after(screen.unmount);
+  const cards = () => screen.root.root.findAllByType("DecisionFields" as never);
+  assert.deepEqual(cards().map(node => node.props.item.id), ODD_IDS);
+  assert.deepEqual(calls.actions, []);
+});
+
+test("shared local projections emit UAX #31 component graphs and keep their surface IDs and routes", async () => {
+  const odd = "a b-c:d/é";
+  const sent: string[] = [];
+  const frames: unknown[] = [];
+  const legacy = legacyCard({ id: odd, title: "Report", replies: ["Go", "Go"], blocks: [
+    { type: "markdown", text: "See [docs](https://example.org)" }, { type: "html", frame: "f", height: 10 },
+  ] }, text => sent.push(text), frame => frames.push(frame));
+  assert.equal(legacy.surface.surfaceId, `card-${odd}`);
+  assertGeneratedGraph(legacy.surface, "legacyCard");
+  const legacyButtons = legacy.surface.components.filter(c => c.component === "Button");
+  await legacy.onAction("chat", { surfaceId: legacy.surface.surfaceId, sourceComponentId: legacyButtons[1].id });
+  await legacy.onAction("chat", { surfaceId: legacy.surface.surfaceId, sourceComponentId: legacyButtons[3].id });
+  assert.deepEqual([frames.length, sent], [1, ["Go"]]);
+  const replies = quickReplies(odd, [{ label: "Yes", prompt: "A", description: "first" }], text => sent.push(text));
+  assert.equal(replies.surface.surfaceId, `options-${odd}`);
+  assertGeneratedGraph(replies.surface, "quickReplies");
+  assertGeneratedGraph(panelSurface({ type: "list", items: ["a", "b"] }), "panelSurface");
+  assertGeneratedGraph(panelText("x", "body"), "panelText");
+
+  const receipt = groupReceipt(odd, "Answered\nAllow: yes\nPick: Two");
+  assert.equal(receipt.surfaceId, `receipt-${odd}`);
+  assertGeneratedGraph(receipt, "groupReceipt");
+  const request = requestSurface({ id: odd, kind: "permission", title: "Allow?" });
+  assert.equal(request.surfaceId, `request-${odd}`);
+  assertGeneratedGraph(request, "requestSurface");
+
+  const acted: string[] = [];
+  const card = { id: odd, title: "Issue", state: "open" as const, needsYou: false, blocks: [], link: { label: "View", url: "https://example.org" }, dispatch: { prompt: "Do it" } };
+  const workflow = workflowSurface(card, { chatId: "c", readOnly: false, openFrame: () => {}, act: async name => { acted.push(name); } });
+  assert.equal(workflow.surface.surfaceId, `card-workflow-${odd}`);
+  assertGeneratedGraph(workflow.surface, "workflowSurface");
+  for (const name of ["dispatch", "dismiss"]) await workflow.onAction("c", { surfaceId: workflow.surface.surfaceId, sourceComponentId: name, name });
+  const decided = workflowSurface({ ...card, needsYou: true }, { chatId: "c", readOnly: false, openFrame: () => {}, act: async name => { acted.push(name); } });
+  assertGeneratedGraph(decided.surface, "workflowSurface decision");
+  await decided.onAction("c", { surfaceId: decided.surface.surfaceId, sourceComponentId: "root:approve", name: "dispatch" });
+  assertGeneratedGraph(workflowSurface({ ...card, state: "open" }, { chatId: "c", readOnly: true, openFrame: () => {}, act: async () => {} }).surface, "workflowSurface read-only");
+  assert.deepEqual(acted, ["dispatch", "dismiss", "dispatch"]);
+  const task = taskSurface(odd, { label: "Running", title: "T", sender: "A", sections: [] }, "B", "now");
+  assert.equal(task.surfaceId, `task-${odd}`);
+  assertGeneratedGraph(task, "taskSurface");
+
+  const chosen: string[] = [];
+  const proactive = proactiveSurface({ alert: { runId: odd, offer: "Take", alternative: "Other", deadlineAt: Date.now() + 86_400_000 },
+    title: "T", body: "B", canReply: true, act: async choice => { chosen.push(choice); } });
+  assert.equal(proactive.surface.surfaceId, `proactive-${odd}`);
+  assertGeneratedGraph(proactive.surface, "proactiveSurface");
+  for (const name of ["take", "alternative"]) await proactive.onAction("c", { surfaceId: proactive.surface.surfaceId, sourceComponentId: name, name });
+  assert.deepEqual(chosen, ["take", "alternative"]);
+
+  const status = statusSurface({ id: odd, title: "T", caption: "c", badge: { label: "Done", tone: "positive" }, bot: { id: "b", name: "B" }, summary: "s", history: "h", error: "e" });
+  assert.equal(status.surfaceId, odd);
+  assertGeneratedGraph(status, "statusSurface");
+  assertGeneratedGraph(projectSurface({ kind: "task", state: "done", title: "P", taskId: odd, botId: "b" }, () => "Bot"), "projectSurface");
+  assertGeneratedGraph(appSurface({ id: odd, server: "s", tool: "t" }, true), "appSurface");
 });

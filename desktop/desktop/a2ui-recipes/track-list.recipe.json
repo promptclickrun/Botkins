@@ -3,7 +3,7 @@
   "schemaVersion": 1,
   "protocolVersion": "1.0",
   "id": "botkins/track-list",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "author": {
     "id": "botkins",
     "name": "Botkins Editorial"
@@ -140,16 +140,16 @@
       "id": "root",
       "component": "Column",
       "children": [
-        "top-meta",
-        "title-group",
-        "mood-banner",
-        "track-list",
-        "liner-fold",
-        "listen-btn"
+        "top_meta",
+        "title_group",
+        "mood_banner",
+        "track_list",
+        "liner_fold",
+        "listen_btn"
       ]
     },
     {
-      "id": "top-meta",
+      "id": "top_meta",
       "component": "Column",
       "children": ["eyebrow", "meta"]
     },
@@ -166,24 +166,24 @@
       "text": { "@path": "/meta" }
     },
     {
-      "id": "title-group",
+      "id": "title_group",
       "component": "Column",
-      "children": ["album-title", "album-lead"]
+      "children": ["album_title", "album_lead"]
     },
     {
-      "id": "album-title",
+      "id": "album_title",
       "component": "Text",
       "variant": "h2",
       "text": { "@path": "/title" }
     },
     {
-      "id": "album-lead",
+      "id": "album_lead",
       "component": "Text",
       "variant": "body",
       "text": { "@path": "/lead" }
     },
     {
-      "id": "mood-banner",
+      "id": "mood_banner",
       "component": "Banner",
       "tone": "dusk",
       "heroValue": { "@path": "/banner/heroValue" },
@@ -193,67 +193,67 @@
       "axisLabels": { "@path": "/banner/axisLabels" }
     },
     {
-      "id": "track-list",
+      "id": "track_list",
       "component": "List",
-      "children": { "componentId": "track-row", "path": "/tracks" }
+      "children": { "componentId": "track_row", "path": "/tracks" }
     },
     {
-      "id": "track-row",
+      "id": "track_row",
       "component": "Row",
       "justify": "spaceBetween",
       "align": "center",
-      "children": ["track-num", "track-info", "track-duration"]
+      "children": ["track_num", "track_info", "track_duration"]
     },
     {
-      "id": "track-num",
+      "id": "track_num",
       "component": "Text",
       "variant": "tabular",
       "text": { "@path": "num" }
     },
     {
-      "id": "track-info",
+      "id": "track_info",
       "component": "Column",
       "weight": 1,
-      "children": ["track-title", "track-artist"]
+      "children": ["track_title", "track_artist"]
     },
     {
-      "id": "track-title",
+      "id": "track_title",
       "component": "Text",
       "variant": "body",
       "text": { "@path": "title" }
     },
     {
-      "id": "track-artist",
+      "id": "track_artist",
       "component": "Text",
       "variant": "meta",
       "text": { "@path": "artist" }
     },
     {
-      "id": "track-duration",
+      "id": "track_duration",
       "component": "Text",
       "variant": "tabular",
       "text": { "@path": "duration" }
     },
     {
-      "id": "liner-fold",
+      "id": "liner_fold",
       "component": "Collapsible",
       "variant": "subtle",
       "label": "Liner notes",
       "expandedLabel": "Hide liner notes",
       "openPath": "/ui/linerNotesOpen",
-      "child": "liner-body"
+      "child": "liner_body"
     },
     {
-      "id": "liner-body",
+      "id": "liner_body",
       "component": "Text",
       "variant": "meta",
       "text": { "@path": "/linerNotes" }
     },
     {
-      "id": "listen-btn",
+      "id": "listen_btn",
       "component": "Button",
       "variant": "default",
-      "child": "listen-btn-label",
+      "child": "listen_btn_label",
       "action": {
         "functionCall": {
           "@call": "openUrl",
@@ -264,7 +264,7 @@
       }
     },
     {
-      "id": "listen-btn-label",
+      "id": "listen_btn_label",
       "component": "Text",
       "variant": "body",
       "text": "Open in Apple Music"

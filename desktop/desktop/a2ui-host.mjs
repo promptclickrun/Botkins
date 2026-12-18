@@ -32,7 +32,7 @@ import {
   resolveRecipeStudio,
   validateRecipeLiveData,
 } from "./link/a2ui-recipe.mjs";
-import { getRecipe, listRecipes, pinnedStudioRecipe, recipeAccess } from "./a2ui-recipes.mjs";
+import { getRecipe, listRecipes, matchesPreUaxBuiltin, pinnedStudioRecipe, recipeAccess } from "./a2ui-recipes.mjs";
 import { canUseRecipeLibrary, changeRecipe, checkRecipeEvents, privateRecipeChat, requireRecipeEvent, requireRecipeOwner } from "./recipe-agent.mjs";
 import { RecipeMarketHost } from "./recipe-market-host.mjs";
 import { recipeRequestMarker, requestRecipeWorkflow } from "./recipe-workflow.mjs";
@@ -370,7 +370,7 @@ export function applyBotA2uiMessages(ws, bot, chat, run, rawMessages, extra = {}
       ...(extra.allowMembers === true ? { allowMembers: true } : {}),
       ...(Array.isArray(extra.inlineCatalogs) ? { inlineCatalogs: extra.inlineCatalogs } : {}),
     },
-    { allowUnknownComponents: extra.allowUnknownComponents === true },
+    { allowUnknownComponents: extra.allowUnknownComponents === true, legacyComponentIds: extra.legacyComponentIds },
   );
 
   if ([...result.touchedIds].some(isPlanSurface) || result.rendererFunctionCalls.some(c => isPlanSurface(c.surfaceId))) {
@@ -562,6 +562,10 @@ export function applyBotA2uiRecipe(ws, bot, chat, run, args = {}) {
         throw new Error(`Surface "${requestedSurfaceId}" belongs to another bot and cannot be updated.`);
       }
       const pinned = existing.surface.recipe;
+      if (matchesPreUaxBuiltin(record, pinned)) {
+        provenance.version = pinned.version;
+        provenance.sha256 = pinned.sha256;
+      }
       if (
         !pinned ||
         pinned.recipeId !== provenance.recipeId ||
@@ -589,7 +593,7 @@ export function applyBotA2uiRecipe(ws, bot, chat, run, args = {}) {
         recipeProvenance: provenance,
         ...(provenance.studio && { recipeView: {
           surfaceId: requestedSurfaceId,
-          components: resolveRecipeStudio(record.envelope, args.dataModel, pinned.stateId),
+          components: resolveRecipeStudio(record.envelope, args.dataModel, pinned.stateId, { stored: true }),
         } }),
       });
       return {
@@ -604,11 +608,13 @@ export function applyBotA2uiRecipe(ws, bot, chat, run, args = {}) {
   const surfaceId = requestedSurfaceId || `${record.id.replace(/\//g, "-")}-${randomUUID().slice(0, 8)}`;
   const expanded = expandRecipeToA2uiMessages(record.envelope, args.dataModel, {
     surfaceId,
+    stored: record.source !== "builtin",
     sendDataModel: true,
   });
   const res = applyBotA2uiMessages(ws, bot, chat, run, expanded.messages, {
     allowMembers: args?.allowMembers === true,
     recipeProvenance: provenance,
+    ...(record.source !== "builtin" && { legacyComponentIds: new Set(record.envelope.components.map(c => c.id)) }),
     recipeRequest: recipeRequestMarker(ws, record, chat, run),
   });
   return {
@@ -1444,7 +1450,7 @@ export function handleChatA2uiAction(ws, chatId, rawPayload, actor = "owner") {
   if (surface.recipe?.studio) {
     const recipe = pinnedStudioRecipe(ws, surface);
     const to = recipeStudioTransition(recipe, recipeSource, action.name);
-    const components = resolveRecipeStudio(recipe, workingSurface.dataModel, to ?? surface.recipe.stateId);
+    const components = resolveRecipeStudio(recipe, workingSurface.dataModel, to ?? surface.recipe.stateId, { stored: true });
     workingSurface = { ...workingSurface, components };
     if (to) {
       // A display transition is repeatable. A one-shot receipt would disable the button forever.
@@ -1518,7 +1524,7 @@ export function handleChatA2uiPatchData(ws, chatId, rawPayload, actor = "owner")
   const nextSurface = {
     ...surface,
     dataModel: nextDataModel,
-    ...(surface.recipe?.studio && { components: resolveRecipeStudio(pinnedStudioRecipe(ws, surface), nextDataModel, surface.recipe.stateId) }),
+    ...(surface.recipe?.studio && { components: resolveRecipeStudio(pinnedStudioRecipe(ws, surface), nextDataModel, surface.recipe.stateId, { stored: true }) }),
     updatedAt: Date.now(),
   };
   found.replace(nextSurface);
@@ -1546,6 +1552,8 @@ const compactFields = (fields) =>
     .replaceAll('{event: {name, context?}} or {functionCall: {"@call": "openUrl", args: {url}}}', "Action")
     .replace(/, (justify|align)\?: [a-zA-Z|]+/g, ", $1?");
 
+const COMPONENT_ID_GUIDE = "Component IDs and references: UAX #31 (XID_Start or _, then XID_Continue). Use item_1, not item-1.";
+
 /**
  * The exact wire format with the field list of every component. It is part of the description a
  * model reads first, on every harness and model size: a model that has to guess a field from the
@@ -1555,8 +1563,9 @@ const RENDER_UI_FORMAT_GUIDE =
   "\n\nRULES (the call is rejected otherwise):\n" +
   "- Each message is {\"version\": \"1.0\", <kind>: {...}} with exactly one kind: createSurface, updateComponents, updateDataModel or deleteSurface.\n" +
   `- createSurface takes only surfaceId, catalogId, components, dataModel, sendDataModel. Never "theme". Set "catalogId": "${A2UI_BOTKINS_CATALOG_ID}" to use any Botkins component; Basic components work there too.\n` +
-  "- components is a flat list. Each is {\"id\", \"component\": \"Name\", ...fields}: the key is \"component\", never \"type\". One has id \"root\". Containers list child ids, not nested objects.\n" +
-  "- Use only the fields listed below. Fields ending in ? are optional. A text, number, boolean or list field can be bound to the data model with {\"@path\": \"/pointer\"}; a field that takes one of a fixed set of words (a|b|c) needs the word itself.\n" +
+  "- Flat components: {\"id\":\"root\",\"component\":\"Name\",...fields}. Use component, never type. Reference children by ID, never nest objects.\n" +
+  `- ${COMPONENT_ID_GUIDE}\n` +
+  "- Only use listed fields. ? means optional. Bind text, numbers, booleans or lists with {\"@path\":\"/pointer\"}. For a|b|c use a literal choice.\n" +
   "- updateDataModel is {surfaceId, path?, value}: it sets the value at a JSON Pointer (no path replaces the whole model). It is not JSON Patch: no \"op\".\n" +
   "- A schedule, day plan, flight, trip, recipe, playlist or contact has a ready recipe: pass recipe (daily-brief, flight-status, trip-day, recipe-card, track-list, contact-card) and dataModel; recipe_library op get shows its dataSchema.\n" +
   "\nCOMPONENTS AND FIELDS (Tone = neutral|positive|warning|negative|accent; Confirm = {prompt, confirmLabel?, cancelLabel?, tone?: Tone}; Action, and every action? field, = {event: {name, context?}} to come back to you, or {functionCall: {\"@call\": \"openUrl\", args: {url}}} to open a link):\n" +
@@ -1674,6 +1683,7 @@ const RECIPE_LIBRARY_DESCRIPTION =
   "In a private owner chat, design writes a new editable .recipe.json file without installing it. Return its path on a MEDIA: line for Card Studio. " +
   "Start from get or create format botkins.a2ui-recipe, schemaVersion 1, protocolVersion '1.0', minCatalogVersion 3, id local/<slug>, version '1.0.0', " +
   "author {id:'local',name:'You'}, title, description, tags, dataSchema, fictional sampleData and components rooted at root. Bind values with @path. Use lowercase events. " +
+  `${COMPONENT_ID_GUIDE} ` +
   "Only when asked, save a local envelope or import a .recipe.json attached to this message. Both require owner review. Never replace a draft unless explicitly requested.";
 
 /** Bot tools (`render_ui`, `a2ui_respond`, `recipe_library`) exposed during chat turns, routines, and tasks. */

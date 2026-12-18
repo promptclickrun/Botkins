@@ -3,7 +3,7 @@
   "schemaVersion": 1,
   "protocolVersion": "1.0",
   "id": "botkins/approval-request",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "title": "Approval Request",
   "description": "Review an outgoing draft message, edit its text, toggle future trust rules, and approve or deny sending.",
   "author": {
@@ -46,29 +46,29 @@
     {
       "id": "root",
       "component": "Column",
-      "children": ["header-row", "approval-card"]
+      "children": ["header_row", "approval_card"]
     },
     {
-      "id": "header-row",
+      "id": "header_row",
       "component": "Row",
       "justify": "spaceBetween",
       "align": "center",
-      "children": ["eyebrow-text", "channel-badge"]
+      "children": ["eyebrow_text", "channel_badge"]
     },
     {
-      "id": "eyebrow-text",
+      "id": "eyebrow_text",
       "component": "Text",
       "variant": "caption",
       "text": { "@path": "/eyebrow" }
     },
     {
-      "id": "channel-badge",
+      "id": "channel_badge",
       "component": "Badge",
       "label": { "@path": "/channelLabel" },
       "tone": "neutral"
     },
     {
-      "id": "approval-card",
+      "id": "approval_card",
       "component": "ApprovalCard",
       "title": { "@path": "/title" },
       "summary": { "@path": "/ruleReason" },
@@ -76,7 +76,7 @@
       "risk": "medium",
       "approveLabel": { "@path": "/approveLabel" },
       "rejectLabel": { "@path": "/rejectLabel" },
-      "child": "draft-details",
+      "child": "draft_details",
       "approveAction": {
         "event": {
           "name": "approve_request",
@@ -101,82 +101,82 @@
       }
     },
     {
-      "id": "draft-details",
+      "id": "draft_details",
       "component": "Column",
-      "children": ["meta-rows", "meta-divider", "message-tabs", "trust-checkbox"]
+      "children": ["meta_rows", "meta_divider", "message_tabs", "trust_checkbox"]
     },
     {
-      "id": "meta-rows",
+      "id": "meta_rows",
       "component": "Column",
-      "children": ["row-to", "row-subject"]
+      "children": ["row_to", "row_subject"]
     },
     {
-      "id": "row-to",
+      "id": "row_to",
       "component": "Row",
       "justify": "start",
       "align": "center",
-      "children": ["label-to", "value-to"]
+      "children": ["label_to", "value_to"]
     },
     {
-      "id": "label-to",
+      "id": "label_to",
       "component": "Text",
       "variant": "caption",
       "text": "To"
     },
     {
-      "id": "value-to",
+      "id": "value_to",
       "component": "Text",
       "variant": "body",
       "weight": 1,
       "text": { "@path": "/recipient" }
     },
     {
-      "id": "row-subject",
+      "id": "row_subject",
       "component": "Row",
       "justify": "start",
       "align": "center",
-      "children": ["label-subject", "value-subject"]
+      "children": ["label_subject", "value_subject"]
     },
     {
-      "id": "label-subject",
+      "id": "label_subject",
       "component": "Text",
       "variant": "caption",
       "text": "Subject"
     },
     {
-      "id": "value-subject",
+      "id": "value_subject",
       "component": "Text",
       "variant": "body",
       "weight": 1,
       "text": { "@path": "/subject" }
     },
     {
-      "id": "meta-divider",
+      "id": "meta_divider",
       "component": "Divider",
       "axis": "horizontal"
     },
     {
-      "id": "message-tabs",
+      "id": "message_tabs",
       "component": "Tabs",
       "tabs": [
         {
           "title": "Preview",
-          "child": "message-preview"
+          "child": "message_preview"
         },
         {
           "title": "Edit",
-          "child": "message-editor"
+          "child": "message_editor"
         }
       ]
     },
     {
-      "id": "message-preview",
+      "id": "message_preview",
       "component": "Text",
       "variant": "body",
       "text": { "@path": "/messageBody" }
     },
     {
-      "id": "message-editor",
+      "id": "message_editor",
       "component": "TextField",
       "variant": "longText",
       "label": "Edit message",
@@ -184,7 +184,7 @@
       "value": { "@path": "/messageBody" }
     },
     {
-      "id": "trust-checkbox",
+      "id": "trust_checkbox",
       "component": "CheckBox",
       "label": { "@path": "/trustRuleLabel" },
       "value": { "@path": "/trustSender" }

@@ -3,7 +3,7 @@
   "schemaVersion": 1,
   "protocolVersion": "1.0",
   "id": "botkins/trip-day",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "author": {
     "id": "botkins",
     "name": "Botkins Editorial"
@@ -180,17 +180,17 @@
       "id": "root",
       "component": "Column",
       "children": [
-        "top-meta",
-        "title-group",
-        "trip-banner",
-        "stops-strip",
-        "logistics-fold",
-        "day-bag",
-        "map-btn"
+        "top_meta",
+        "title_group",
+        "trip_banner",
+        "stops_strip",
+        "logistics_fold",
+        "day_bag",
+        "map_btn"
       ]
     },
     {
-      "id": "top-meta",
+      "id": "top_meta",
       "component": "Column",
       "children": ["eyebrow", "meta"]
     },
@@ -207,7 +207,7 @@
       "text": { "@path": "/meta" }
     },
     {
-      "id": "title-group",
+      "id": "title_group",
       "component": "Column",
       "children": ["headline", "lead"]
     },
@@ -224,7 +224,7 @@
       "text": { "@path": "/lead" }
     },
     {
-      "id": "trip-banner",
+      "id": "trip_banner",
       "component": "Banner",
       "tone": "sage",
       "heroValue": { "@path": "/banner/heroValue" },
@@ -234,58 +234,58 @@
       "axisLabels": { "@path": "/banner/axisLabels" }
     },
     {
-      "id": "stops-strip",
+      "id": "stops_strip",
       "component": "ScheduleStrip",
       "title": "Itinerary",
       "items": { "@path": "/stops" },
       "activeId": { "@path": "/activeStopId" }
     },
     {
-      "id": "logistics-fold",
+      "id": "logistics_fold",
       "component": "Collapsible",
       "variant": "card",
       "label": "Transit & reservation notes",
       "expandedLabel": "Hide transit & reservation notes",
       "openPath": "/ui/logisticsOpen",
-      "child": "logistics-list"
+      "child": "logistics_list"
     },
     {
-      "id": "logistics-list",
+      "id": "logistics_list",
       "component": "List",
-      "children": { "componentId": "logistics-row", "path": "/logistics" }
+      "children": { "componentId": "logistics_row", "path": "/logistics" }
     },
     {
-      "id": "logistics-row",
+      "id": "logistics_row",
       "component": "Row",
       "justify": "spaceBetween",
       "align": "start",
-      "children": ["logistics-key", "logistics-val"]
+      "children": ["logistics_key", "logistics_val"]
     },
     {
-      "id": "logistics-key",
+      "id": "logistics_key",
       "component": "Text",
       "variant": "eyebrow",
       "text": { "@path": "label" }
     },
     {
-      "id": "logistics-val",
+      "id": "logistics_val",
       "component": "Text",
       "variant": "body",
       "weight": 1,
       "text": { "@path": "detail" }
     },
     {
-      "id": "day-bag",
+      "id": "day_bag",
       "component": "Checklist",
       "title": "Day bag",
       "items": { "@path": "/checklist" },
       "showCount": true
     },
     {
-      "id": "map-btn",
+      "id": "map_btn",
       "component": "Button",
       "variant": "default",
-      "child": "map-btn-label",
+      "child": "map_btn_label",
       "action": {
         "functionCall": {
           "@call": "openUrl",
@@ -296,7 +296,7 @@
       }
     },
     {
-      "id": "map-btn-label",
+      "id": "map_btn_label",
       "component": "Text",
       "variant": "body",
       "text": "Open route map"

@@ -408,7 +408,7 @@ for (const project of [false, true]) test(`Recipe buttons in a ${project ? 'proj
   assert.equal(local.surface.recipe.stateId,'checked');
   assert.equal(ws.state.runs.some(r => r.recipeEvent),false);
   const brief = render(getRecipe(ws,'botkins/daily-brief').envelope);
-  const {turn} = ws.chatA2uiAction(chat.id,{surfaceId:brief,name:'prep_day',sourceComponentId:'btn-prep',context:{text:'@Pip'}});
+  const {turn} = ws.chatA2uiAction(chat.id,{surfaceId:brief,name:'prep_day',sourceComponentId:'btn_prep',context:{text:'@Pip'}});
   await turn;
   const event = ws.state.runs.find(r => r.recipeEvent);
   assert.deepEqual(event.speakers,['scout']);

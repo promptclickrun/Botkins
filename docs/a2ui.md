@@ -32,6 +32,12 @@ Both catalogs are advertised in `render_ui` and in Link `Meta.a2uiRendererCapabi
    - Attach inline catalog definitions (`$schema`, `$id`, `catalogId`, `components`, `functions`) via `render_ui({ messages, inlineCatalogs })`.
    - Unknown catalogs or components automatically fall back to a safe plain-text summary + clickable action buttons and never crash.
 
+## Component IDs
+
+Use `root` for the top component. A2UI v1.0 [ComponentId](https://github.com/a2ui-project/a2ui/blob/main/specification/v1_0/json/common_types.json) follows Unicode UAX #31: start with `XID_Start` or `_`, then use `XID_Continue`. Botkins limits each ID to 128 UTF-16 code units. Use `next_step` or `予定2`, not `next-step` or `2step`. References, including list templates, must match the exact ID. Botkins does not normalize Unicode or replace punctuation.
+
+This rule does not change surface IDs, recipe slugs, action names, item keys or data paths. An existing card can still update its original components. New components must use valid IDs. When revising an old recipe, update references and Studio targets together, check for collisions and save a new version. Do not edit a stored blob or signed asset in place.
+
 ## When a card needs a response
 
 Botkins creates the plan review card when a private chat finishes `/plan`. It shows the title and section links. The card body scrolls independently of **Read Plan**, **Accept** and **Change**. Change keeps **Read Plan**, **Cancel** and **Submit** visible while you enter feedback. It sends one request for a revision. Reading, saving and downloading the Markdown file do not start a turn.

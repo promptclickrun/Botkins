@@ -22,6 +22,22 @@ const SHA256_HEX_RE = /^[a-f0-9]{64}$/;
 
 let cachedBuiltins = null;
 
+// Only these six layouts changed ID spelling without changing their data contracts.
+// Keep the stored layout and its pin on data-only updates; never accept a pin by slug alone.
+const preUaxDigests = new Map([
+  ["botkins/contact-card", "b798c62f1de0918f3fba94bacddd2c39dd917c024e4aec6aa5732f8150c5f96b"],
+  ["botkins/daily-brief", "4cef323f581371980eff84ef85997a92711e7380d27d57fa47dcd49dca86ab24"],
+  ["botkins/flight-status", "40a39259035f2487aa92aeda089aba8552e7a9ec6175b7389d15fef57710682c"],
+  ["botkins/recipe-card", "7979881944d75870ffb76de5397567f4044b0455ff55d7b371acafccc895b485"],
+  ["botkins/track-list", "9a962419724d06f3599a4e858eb8cdfa880596bcc6323aef93a667b6f91bc51f"],
+  ["botkins/trip-day", "81abe8632e4ed167fdc04fc0da939378d2e9b603e306e604e65f23a06f0e00a0"],
+]);
+
+export function matchesPreUaxBuiltin(record, pin) {
+  return record.source === "builtin" && record.version === "1.0.1" && pin?.version === "1.0.0" &&
+    pin.recipeId === record.id && preUaxDigests.has(record.id) && pin.sha256 === preUaxDigests.get(record.id);
+}
+
 /** Computes the deterministic SHA-256 hex digest of a canonical recipe envelope. */
 export function computeRecipeDigest(envelope) {
   return createHash("sha256").update(canonicalRecipeJson(envelope), "utf8").digest("hex");
@@ -132,7 +148,7 @@ function readBlobChecked(storeDir, expectedDigest) {
     throw new Error(`Missing content-addressed recipe blob for digest ${expectedDigest}.`);
   }
   const rawText = readFileSync(blobPath, "utf8");
-  const check = validateRecipe(rawText);
+  const check = validateRecipe(rawText, { stored: true });
   if (!check.valid || !check.recipe) {
     throw new Error(`Stored recipe blob ${expectedDigest} failed validation: ${formatRecipeErrors(check.errors)}`);
   }
@@ -212,7 +228,7 @@ function scanInstalledDiskRecipes(storeDir) {
   const readOne = (filePath, metaPath) => {
     try {
       const rawText = readFileSync(filePath, "utf8");
-      const check = validateRecipe(rawText);
+      const check = validateRecipe(rawText, { stored: true });
       if (!check.valid || !check.recipe) return;
       let meta = null;
       if (metaPath && existsSync(metaPath)) {

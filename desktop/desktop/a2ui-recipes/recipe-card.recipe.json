@@ -3,7 +3,7 @@
   "schemaVersion": 1,
   "protocolVersion": "1.0",
   "id": "botkins/recipe-card",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "author": {
     "id": "botkins",
     "name": "Botkins Editorial"
@@ -136,11 +136,11 @@
       "component": "Column",
       "children": [
         "header",
-        "title-group",
-        "timing-banner",
-        "recipe-tabs",
-        "notes-fold",
-        "source-btn"
+        "title_group",
+        "timing_banner",
+        "recipe_tabs",
+        "notes_fold",
+        "source_btn"
       ]
     },
     {
@@ -161,24 +161,24 @@
       "text": { "@path": "/meta" }
     },
     {
-      "id": "title-group",
+      "id": "title_group",
       "component": "Column",
-      "children": ["dish-title", "dish-lead"]
+      "children": ["dish_title", "dish_lead"]
     },
     {
-      "id": "dish-title",
+      "id": "dish_title",
       "component": "Text",
       "variant": "h2",
       "text": { "@path": "/title" }
     },
     {
-      "id": "dish-lead",
+      "id": "dish_lead",
       "component": "Text",
       "variant": "body",
       "text": { "@path": "/lead" }
     },
     {
-      "id": "timing-banner",
+      "id": "timing_banner",
       "component": "Banner",
       "tone": "peach",
       "heroValue": { "@path": "/banner/heroValue" },
@@ -186,64 +186,64 @@
       "stats": { "@path": "/banner/stats" }
     },
     {
-      "id": "recipe-tabs",
+      "id": "recipe_tabs",
       "component": "Tabs",
       "tabs": [
-        { "title": "Ingredients", "child": "ingredients-list" },
-        { "title": "Method", "child": "steps-list" }
+        { "title": "Ingredients", "child": "ingredients_list" },
+        { "title": "Method", "child": "steps_list" }
       ]
     },
     {
-      "id": "ingredients-list",
+      "id": "ingredients_list",
       "component": "Checklist",
       "items": { "@path": "/ingredients" },
       "showCount": true
     },
     {
-      "id": "steps-list",
+      "id": "steps_list",
       "component": "List",
-      "children": { "componentId": "step-row", "path": "/steps" }
+      "children": { "componentId": "step_row", "path": "/steps" }
     },
     {
-      "id": "step-row",
+      "id": "step_row",
       "component": "Row",
       "justify": "start",
       "align": "start",
-      "children": ["step-num", "step-text"]
+      "children": ["step_num", "step_text"]
     },
     {
-      "id": "step-num",
+      "id": "step_num",
       "component": "Text",
       "variant": "tabular",
       "text": { "@path": "stepNumber" }
     },
     {
-      "id": "step-text",
+      "id": "step_text",
       "component": "Text",
       "variant": "body",
       "weight": 1,
       "text": { "@path": "instruction" }
     },
     {
-      "id": "notes-fold",
+      "id": "notes_fold",
       "component": "Collapsible",
       "variant": "subtle",
       "label": "Chef notes & substitutions",
       "expandedLabel": "Hide chef notes",
       "openPath": "/ui/notesOpen",
-      "child": "notes-body"
+      "child": "notes_body"
     },
     {
-      "id": "notes-body",
+      "id": "notes_body",
       "component": "Text",
       "variant": "meta",
       "text": { "@path": "/chefNotes" }
     },
     {
-      "id": "source-btn",
+      "id": "source_btn",
       "component": "Button",
       "variant": "default",
-      "child": "source-btn-label",
+      "child": "source_btn_label",
       "action": {
         "functionCall": {
           "@call": "openUrl",
@@ -254,7 +254,7 @@
       }
     },
     {
-      "id": "source-btn-label",
+      "id": "source_btn_label",
       "component": "Text",
       "variant": "body",
       "text": "View original recipe"

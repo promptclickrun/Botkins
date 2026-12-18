@@ -53,8 +53,8 @@ export function proactiveSurface({ alert, title, body, deadlineAt = alert.deadli
       ...(body ? [{ id: "body", component: "Text", text: body }] : []),
       ...(replies.length ? [{ id: "replies", component: "Row", children: replies.map(reply => reply.id) }] : []),
       ...replies.flatMap(({ id, label }) => [
-        { id, component: "Button", child: `${id}-label`, variant: id === "take" ? "primary" : "default", action: { event: { name: id } } },
-        { id: `${id}-label`, component: "Text", text: label },
+        { id, component: "Button", child: `${id}_label`, variant: id === "take" ? "primary" : "default", action: { event: { name: id } } },
+        { id: `${id}_label`, component: "Text", text: label },
       ]),
     ],
   };

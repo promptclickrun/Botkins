@@ -102,6 +102,7 @@ test("the field table names exactly the properties the validator accepts, and re
   };
   const tools = a2uiTools({ state: { bots: [], chats: [], runs: [] } }, { id: "b" }, { id: "c", messages: [] }, { a2uiSurfaces: [] }, null);
   const description = tools.find((t) => t.name === "render_ui").description;
+  assert.match(description, /UAX #31.*item_1/);
 
   for (const type of [...A2UI_BASIC_COMPONENTS, ...A2UI_BOTKINS_COMPONENTS]) {
     assert.ok(Object.hasOwn(A2UI_COMPONENT_FIELDS, type), `${type} has no entry in A2UI_COMPONENT_FIELDS`);

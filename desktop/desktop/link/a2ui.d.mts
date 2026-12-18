@@ -87,6 +87,7 @@ export function lookupCatalogFunction(
   opts?: { surfaceCatalogId?: string; inlineCatalogs?: Array<Record<string, any>>; extraCatalogs?: Array<Record<string, any>> },
 ): { catalogId: string; name: string; def: { returnType: string; allowedCallers: string; requiresUserActivation: boolean; sideEffecting?: boolean } } | null;
 export function validateFunctionReturnValue(value: unknown, fnDef: any): { valid: boolean; message?: string };
+export function validateComponentIds(comp: Record<string, any>, index: number, options?: Record<string, any>): void;
 export function validateA2uiComponent(raw: unknown, index: number, options?: Record<string, any>): Record<string, any>;
 export function validateA2uiMessage(raw: unknown, options?: Record<string, any>): Record<string, any>;
 export function validateA2uiMessages(messages: unknown, options?: Record<string, any>): Array<Record<string, any>>;
@@ -216,7 +217,7 @@ export function resolveActionEvent(action: any, dataModel: unknown, ctx?: Record
   userMessage?: string;
   context: Record<string, any>;
 } | null;
-export function validateSurfaceTree(surface: A2uiSurfaceState, registry?: Map<string, any>): { valid: boolean; errors: string[] };
+export function validateSurfaceTree(surface: A2uiSurfaceState, registry?: Map<string, any> | null, legacyComponentIds?: ReadonlySet<string>): { valid: boolean; errors: string[] };
 export function applyA2uiMessages(
   existingSurfaces: A2uiSurfaceState[] | undefined,
   rawMessages: unknown,

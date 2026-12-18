@@ -3,7 +3,7 @@
   "schemaVersion": 1,
   "protocolVersion": "1.0",
   "id": "botkins/home-scene",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "title": "Home Scene",
   "description": "Smart home control panel with preset scenes, thermostat stepper, dimmable lights, and a confirmed door lock.",
   "author": {
@@ -130,13 +130,13 @@
       "component": "Row",
       "justify": "start",
       "align": "center",
-      "children": ["apply-btn"]
+      "children": ["apply_btn"]
     },
     {
-      "id": "apply-btn",
+      "id": "apply_btn",
       "component": "Button",
       "variant": "primary",
-      "child": "apply-label",
+      "child": "apply_label",
       "action": {
         "event": {
           "name": "apply_home_scene",
@@ -148,7 +148,7 @@
       }
     },
     {
-      "id": "apply-label",
+      "id": "apply_label",
       "component": "Text",
       "variant": "body",
       "text": "Apply scene"

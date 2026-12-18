@@ -189,8 +189,8 @@ export class RecipeMarketHost {
         const rawBytes = readFileSync(filePath);
         const rawText = rawBytes.toString("utf8");
         // Local blobs use the canonical library schema, including Studio display states.
-        const checked = draft ? validateRecipe(rawText, { allowedPublishers: ["local"] })
-          : validateMarketplaceRecipe(rawText, { currentCatalogVersion: this.hostCatalogVersion });
+        const checked = draft ? validateRecipe(rawText, { allowedPublishers: ["local"], stored: true })
+          : validateMarketplaceRecipe(rawText, { currentCatalogVersion: this.hostCatalogVersion, stored: true });
         if (!checked.valid || !checked.recipe) return;
         const sha256 = sha256Hex(rawBytes);
         if (draft && (checked.recipe.id !== draft.id || sha256 !== draft.digest)) return;
@@ -442,6 +442,7 @@ export class RecipeMarketHost {
       const inst = this.readInstalledRecipe(id);
       if (inst && (!version || inst.version === version)) {
         const expanded = expandRecipeToPreviewSurface(inst.recipe, {
+          stored: true,
           hostCatalogVersion: this.hostCatalogVersion,
           clientCatalogVersion,
         });

@@ -3,7 +3,7 @@
   "schemaVersion": 1,
   "protocolVersion": "1.0",
   "id": "botkins/flight-status",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "author": {
     "id": "botkins",
     "name": "Botkins Editorial"
@@ -152,16 +152,16 @@
       "id": "root",
       "component": "Column",
       "children": [
-        "top-meta",
-        "headline-row",
-        "flight-banner",
-        "flight-steps",
-        "details-fold",
-        "tracker-btn"
+        "top_meta",
+        "headline_row",
+        "flight_banner",
+        "flight_steps",
+        "details_fold",
+        "tracker_btn"
       ]
     },
     {
-      "id": "top-meta",
+      "id": "top_meta",
       "component": "Column",
       "children": ["eyebrow", "meta"]
     },
@@ -178,26 +178,26 @@
       "text": { "@path": "/meta" }
     },
     {
-      "id": "headline-row",
+      "id": "headline_row",
       "component": "Row",
       "justify": "spaceBetween",
       "align": "center",
-      "children": ["route-title", "status-pill"]
+      "children": ["route_title", "status_pill"]
     },
     {
-      "id": "route-title",
+      "id": "route_title",
       "component": "Text",
       "variant": "h2",
       "text": { "@path": "/routeHeadline" }
     },
     {
-      "id": "status-pill",
+      "id": "status_pill",
       "component": "StatusBadge",
       "label": { "@path": "/statusLabel" },
       "tone": "positive"
     },
     {
-      "id": "flight-banner",
+      "id": "flight_banner",
       "component": "Banner",
       "tone": "clear",
       "heroValue": { "@path": "/banner/heroValue" },
@@ -207,54 +207,54 @@
       "axisLabels": { "@path": "/banner/axisLabels" }
     },
     {
-      "id": "flight-steps",
+      "id": "flight_steps",
       "component": "PipelineStepper",
       "title": "Journey",
       "steps": { "@path": "/milestones" }
     },
     {
-      "id": "details-fold",
+      "id": "details_fold",
       "component": "Collapsible",
       "variant": "row",
       "label": "Aircraft, record locator & baggage",
       "expandedLabel": "Hide flight details",
       "openPath": "/ui/detailsOpen",
-      "child": "details-col"
+      "child": "details_col"
     },
     {
-      "id": "details-col",
+      "id": "details_col",
       "component": "Column",
-      "children": ["conf-text", "aircraft-text", "baggage-text", "arrival-note"]
+      "children": ["conf_text", "aircraft_text", "baggage_text", "arrival_note"]
     },
     {
-      "id": "conf-text",
+      "id": "conf_text",
       "component": "Text",
       "variant": "tabular",
       "text": { "@path": "/details/confirmation" }
     },
     {
-      "id": "aircraft-text",
+      "id": "aircraft_text",
       "component": "Text",
       "variant": "body",
       "text": { "@path": "/details/aircraft" }
     },
     {
-      "id": "baggage-text",
+      "id": "baggage_text",
       "component": "Text",
       "variant": "body",
       "text": { "@path": "/details/baggage" }
     },
     {
-      "id": "arrival-note",
+      "id": "arrival_note",
       "component": "Text",
       "variant": "meta",
       "text": { "@path": "/details/arrivalNote" }
     },
     {
-      "id": "tracker-btn",
+      "id": "tracker_btn",
       "component": "Button",
       "variant": "default",
-      "child": "tracker-btn-label",
+      "child": "tracker_btn_label",
       "action": {
         "functionCall": {
           "@call": "openUrl",
@@ -265,7 +265,7 @@
       }
     },
     {
-      "id": "tracker-btn-label",
+      "id": "tracker_btn_label",
       "component": "Text",
       "variant": "body",
       "text": "Open live flight status"

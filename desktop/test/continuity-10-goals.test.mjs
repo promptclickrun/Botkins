@@ -740,7 +740,7 @@ test("Goal Briefing Letter renders as A2UI card with zero-LLM persisted read sta
     chat.id,
     {
       surfaceId: cardRes.surfaceId,
-      sourceComponentId: "btn-read",
+      sourceComponentId: "btn_read",
       name: "goal_letter_mark_read",
       context: { goalId: goal.id, date: "2026-12-08", read: true },
     },
@@ -1298,14 +1298,14 @@ test("Round 1 (4, 5, 6): A2UI letter card toggles read/unread in place, iOS NSE 
   assert.ok(surfaceBefore);
   assert.equal(surfaceBefore.dataModel.readLabel, "New letter");
   assert.equal(surfaceBefore.dataModel.readButtonLabel, "Mark read");
-  const readBtn = surfaceBefore.components.find((c) => c.id === "btn-read");
-  assert.equal(readBtn.action.event.context.read, undefined, "btn-read must not hardcode a static read boolean");
+  const readBtn = surfaceBefore.components.find((c) => c.id === "btn_read");
+  assert.equal(readBtn.action.event.context.read, undefined, "btn_read must not hardcode a static read boolean");
 
   // First click: unread -> read.
   const click1 = handleChatA2uiAction(
     ws,
     chat.id,
-    { surfaceId: cardRes.surfaceId, sourceComponentId: "btn-read", name: "goal_letter_mark_read", context: { goalId: goal.id, date: "2026-12-08" } },
+    { surfaceId: cardRes.surfaceId, sourceComponentId: "btn_read", name: "goal_letter_mark_read", context: { goalId: goal.id, date: "2026-12-08" } },
     "owner",
   );
   assert.equal(click1.read, true);
@@ -1319,7 +1319,7 @@ test("Round 1 (4, 5, 6): A2UI letter card toggles read/unread in place, iOS NSE 
   const click2 = handleChatA2uiAction(
     ws,
     chat.id,
-    { surfaceId: cardRes.surfaceId, sourceComponentId: "btn-read", name: "goal_letter_mark_read", context: { goalId: goal.id, date: "2026-12-08" } },
+    { surfaceId: cardRes.surfaceId, sourceComponentId: "btn_read", name: "goal_letter_mark_read", context: { goalId: goal.id, date: "2026-12-08" } },
     "owner",
   );
   assert.equal(click2.read, false);

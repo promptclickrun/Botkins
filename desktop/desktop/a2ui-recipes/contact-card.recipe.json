@@ -3,7 +3,7 @@
   "schemaVersion": 1,
   "protocolVersion": "1.0",
   "id": "botkins/contact-card",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "author": {
     "id": "botkins",
     "name": "Botkins Editorial"
@@ -110,16 +110,16 @@
       "id": "root",
       "component": "Column",
       "children": [
-        "top-meta",
-        "name-group",
-        "contact-banner",
-        "channels-list",
-        "notes-fold",
-        "site-btn"
+        "top_meta",
+        "name_group",
+        "contact_banner",
+        "channels_list",
+        "notes_fold",
+        "site_btn"
       ]
     },
     {
-      "id": "top-meta",
+      "id": "top_meta",
       "component": "Column",
       "children": ["eyebrow", "meta"]
     },
@@ -136,24 +136,24 @@
       "text": { "@path": "/meta" }
     },
     {
-      "id": "name-group",
+      "id": "name_group",
       "component": "Column",
-      "children": ["full-name", "role-line"]
+      "children": ["full_name", "role_line"]
     },
     {
-      "id": "full-name",
+      "id": "full_name",
       "component": "Text",
       "variant": "h2",
       "text": { "@path": "/fullName" }
     },
     {
-      "id": "role-line",
+      "id": "role_line",
       "component": "Text",
       "variant": "body",
       "text": { "@path": "/roleLine" }
     },
     {
-      "id": "contact-banner",
+      "id": "contact_banner",
       "component": "Banner",
       "tone": "slate",
       "heroValue": { "@path": "/banner/heroValue" },
@@ -161,49 +161,49 @@
       "stats": { "@path": "/banner/stats" }
     },
     {
-      "id": "channels-list",
+      "id": "channels_list",
       "component": "List",
-      "children": { "componentId": "channel-row", "path": "/channels" }
+      "children": { "componentId": "channel_row", "path": "/channels" }
     },
     {
-      "id": "channel-row",
+      "id": "channel_row",
       "component": "Row",
       "justify": "spaceBetween",
       "align": "center",
-      "children": ["channel-kind", "channel-value"]
+      "children": ["channel_kind", "channel_value"]
     },
     {
-      "id": "channel-kind",
+      "id": "channel_kind",
       "component": "Text",
       "variant": "eyebrow",
       "text": { "@path": "kind" }
     },
     {
-      "id": "channel-value",
+      "id": "channel_value",
       "component": "Text",
       "variant": "tabular",
       "text": { "@path": "value" }
     },
     {
-      "id": "notes-fold",
+      "id": "notes_fold",
       "component": "Collapsible",
       "variant": "row",
       "label": "Notes & preferences",
       "expandedLabel": "Hide notes & preferences",
       "openPath": "/ui/notesOpen",
-      "child": "notes-text"
+      "child": "notes_text"
     },
     {
-      "id": "notes-text",
+      "id": "notes_text",
       "component": "Text",
       "variant": "meta",
       "text": { "@path": "/contextNotes" }
     },
     {
-      "id": "site-btn",
+      "id": "site_btn",
       "component": "Button",
       "variant": "default",
-      "child": "site-btn-label",
+      "child": "site_btn_label",
       "action": {
         "functionCall": {
           "@call": "openUrl",
@@ -214,7 +214,7 @@
       }
     },
     {
-      "id": "site-btn-label",
+      "id": "site_btn_label",
       "component": "Text",
       "variant": "body",
       "text": "Open website"

@@ -3,7 +3,7 @@
   "schemaVersion": 1,
   "protocolVersion": "1.0",
   "id": "botkins/question-card",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "title": "Question Card",
   "description": "Compact one-question-at-a-time prompt card with step dots, tabular step count, keyboard focus handoff, answer-preserving Back, skip tracking, and custom replies.",
   "author": {
@@ -58,7 +58,7 @@
     {
       "id": "root",
       "component": "Column",
-      "children": ["eyebrow", "question-card"]
+      "children": ["eyebrow", "question_card"]
     },
     {
       "id": "eyebrow",
@@ -67,7 +67,7 @@
       "text": { "@path": "/eyebrow" }
     },
     {
-      "id": "question-card",
+      "id": "question_card",
       "component": "QuestionCard",
       "@catalogId": "https://botkins.app/a2ui/catalog/v1.json",
       "questions": { "@path": "/questions" },

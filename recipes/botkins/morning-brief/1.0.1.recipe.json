@@ -3,7 +3,7 @@
   "schemaVersion": 1,
   "protocolVersion": "1.0",
   "id": "botkins/morning-brief",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "title": "Morning Brief",
   "description": "Personal morning brief with weather high and low, commute leave-by alert, tappable checklist, and day planning actions.",
   "author": {
@@ -94,7 +94,7 @@
     {
       "id": "root",
       "component": "Column",
-      "children": ["hero", "commute-banner", "items-divider", "checklist", "footer-row"]
+      "children": ["hero", "commute_banner", "items_divider", "checklist", "footer_row"]
     },
     {
       "id": "hero",
@@ -111,7 +111,7 @@
       "items": { "@path": "/weather/range" }
     },
     {
-      "id": "commute-banner",
+      "id": "commute_banner",
       "component": "ActionRow",
       "icon": "locationOn",
       "title": { "@path": "/commute/headline" },
@@ -120,7 +120,7 @@
       "badgeTone": "warning"
     },
     {
-      "id": "items-divider",
+      "id": "items_divider",
       "component": "Divider",
       "axis": "horizontal"
     },
@@ -132,30 +132,30 @@
       "items": { "@path": "/items" }
     },
     {
-      "id": "footer-row",
+      "id": "footer_row",
       "component": "Row",
       "justify": "spaceBetween",
       "align": "center",
-      "children": ["progress-caption", "action-buttons"]
+      "children": ["progress_caption", "action_buttons"]
     },
     {
-      "id": "progress-caption",
+      "id": "progress_caption",
       "component": "Text",
       "variant": "caption",
       "text": { "@path": "/progressCaption" }
     },
     {
-      "id": "action-buttons",
+      "id": "action_buttons",
       "component": "Row",
       "justify": "end",
       "align": "center",
-      "children": ["btn-read-aloud", "btn-plan-day"]
+      "children": ["btn_read_aloud", "btn_plan_day"]
     },
     {
-      "id": "btn-read-aloud",
+      "id": "btn_read_aloud",
       "component": "Button",
       "variant": "default",
-      "child": "btn-read-aloud-label",
+      "child": "btn_read_aloud_label",
       "action": {
         "event": {
           "name": "read_aloud",
@@ -164,16 +164,16 @@
       }
     },
     {
-      "id": "btn-read-aloud-label",
+      "id": "btn_read_aloud_label",
       "component": "Text",
       "variant": "body",
       "text": { "@path": "/readAloudLabel" }
     },
     {
-      "id": "btn-plan-day",
+      "id": "btn_plan_day",
       "component": "Button",
       "variant": "primary",
-      "child": "btn-plan-day-label",
+      "child": "btn_plan_day_label",
       "action": {
         "event": {
           "name": "plan_day",
@@ -182,7 +182,7 @@
       }
     },
     {
-      "id": "btn-plan-day-label",
+      "id": "btn_plan_day_label",
       "component": "Text",
       "variant": "body",
       "text": "Plan my day"
