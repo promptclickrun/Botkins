@@ -182,6 +182,16 @@ lines.on("close", async () => {
     native({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "Hello" } });
     native({ type: "content_block_stop", index: 0 });
     end("end_turn");
+  } else if (mode === "signed") {
+    start();
+    native({ type: "content_block_start", index: 0, content_block: { type: "thinking", thinking: "" } });
+    native({ type: "content_block_delta", index: 0, delta: { type: "signature_delta", signature: "sig-" + results } });
+    native({ type: "content_block_stop", index: 0 });
+    native({ type: "content_block_start", index: 1, content_block: { type: "redacted_thinking", data: "opaque" } });
+    native({ type: "content_block_stop", index: 1 });
+    native({ type: "content_block_start", index: 2, content_block: { type: "tool_use", id: "toolu_fake", name: "mcp__botkins__lookup", input: { query: "x" } } });
+    native({ type: "content_block_stop", index: 2 });
+    end("tool_use");
   } else if (mode === "tool") {
     start();
     native({ type: "content_block_start", index: 0, content_block: { type: "tool_use", id: "toolu_fake", name: "mcp__botkins__lookup", input: {} } });
