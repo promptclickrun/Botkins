@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { createServer as createSecureServer } from 'node:https';
 import { tmpdir } from 'node:os';
@@ -8,7 +9,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { findChromiumExecutable } from '../desktop/browser/chromium.mjs';
 import { NativeBrowserEngine } from '../desktop/browser/native-engine.mjs';
-import { checkoutOrder } from '../desktop/link-checkout.mjs';
+import { checkoutJournal, checkoutOrder, linkOrderTerms } from '../desktop/link-checkout.mjs';
 
 const chromium = { skip: !findChromiumExecutable() };
 
@@ -103,6 +104,27 @@ const summaryHtml = ({ items = notebook, subtotal = '$12.00', shipping = ground,
     ${split ? '</aside><aside>' : ''}
     ${row('Subtotal', subtotal)}${shipping}${extra}${footer(total)}</aside>`;
 
+test('durable DOM cart claims preserve older markers, exclusive writes and unwritten releases', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'checkout-claim-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const cart = { origin: 'https://store.invalid', currency: 'usd', amount: 1000, checkoutId: 'dom_' + 'a'.repeat(64),
+    lineItems: ['A', 'B'].map(name => ({ name, variant: null, quantity: 1, unitAmount: 500 })) };
+  const first = checkoutJournal(dir, cart, {});
+  const rerender = checkoutJournal(dir, { ...cart, lineItems: [...cart.lineItems].reverse(), checkoutId: 'dom_' + 'b'.repeat(64) }, {});
+  assert.notEqual(first.termsKey, rerender.termsKey);
+  first.claim('first');
+  assert.equal(rerender.dispatched(), true);
+  assert.throws(() => rerender.claim('blocked'), /safely retry/);
+  assert.equal(rerender.releaseUnwritten(), false);
+  assert.equal(first.releaseUnwritten(), true);
+  assert.equal(rerender.dispatched(), false);
+  const legacyKey = createHash('sha256').update(JSON.stringify([cart.origin, cart.checkoutId])).digest('hex');
+  writeFileSync(join(dir, 'link-checkouts', legacyKey), 'prior dispatch', { flag: 'wx' });
+  assert.equal(checkoutJournal(dir, cart, {}).dispatched(), true);
+  assert.throws(() => first.claim('new'), /safely retry/);
+  assert.equal(checkoutJournal(dir, { ...cart, checkoutId: 'merchant-id' }, {}).dispatched(), false);
+});
+
 for (const wallet of [false, true]) {
   const mode = wallet ? 'Wallet' : 'Link card';
   test(`${mode}: read an unmarked item and named rate without a supplied cart`, chromium, async t => {
@@ -122,7 +144,7 @@ for (const wallet of [false, true]) {
   });
 
   test(`${mode}: take a named rate from the shipping section and bind the visible variant`, chromium, async t => {
-    const items = notebook.replace('</h3>', '</h3><div class="wc-block-components-product-details">Blue</div>');
+    const items = notebook.replace('</h3>', '</h3><div class="wc-block-components-item-variant">Blue</div>');
     const shipping = `<div class="wc-block-components-totals-shipping">${row('Parcel service', '$3.00')}</div>`;
     const f = await checkout(t, { wallet, summary: summaryHtml({ items, shipping, total: '$15.00' }) });
     const r = await f.engine.paymentInspect({ ...f.args, phase: 'review', claimedOrder: { merchantName: 'Fixture', currency: 'usd' } });
@@ -130,8 +152,100 @@ for (const wallet of [false, true]) {
     assert.equal(r.checkout.merchantName, 'Fixture');
     assert.equal(r.checkout.delivery, 'Parcel service');
     assert.equal(r.checkout.lineItems[0].variant, 'Blue');
-    await f.simulate(`document.querySelector('.wc-block-components-product-details').textContent = 'Red'`);
+    await f.simulate(`document.querySelector('.wc-block-components-item-variant').textContent = 'Red'`);
     assert.equal((await f.inspect('fill', r.walletTarget)).refusalCode, 'order_mismatch');
+    assert.deepEqual(await f.activity(), { loads: 1, edits: 0, clicks: 0 });
+  });
+
+  test(`${mode}: keep personalization and coupon codes out of review and Link, but pin changes`, chromium, async t => {
+    const items = notebook.replace('</h3>', '</h3><div class="wc-block-components-product-details">Gift note: FixtureOnly</div>');
+    const extra = row('Coupon: PRIVATE-FIXTURE', '-$2.00');
+    const f = await checkout(t, { wallet, summary: summaryHtml({ items, extra, total: 'USD $13.00' }) });
+    const r = await f.inspect();
+    assert.ok(r.supported, r.refusalCode);
+    const terms = linkOrderTerms(checkoutOrder(r, f.args.origin, 'card'));
+    assert.ok(!/FixtureOnly|PRIVATE-FIXTURE/.test(JSON.stringify([r, terms])));
+    assert.deepEqual(terms.totals.at(-1), { type: 'discount', display_text: 'Discount', amount: -200 });
+    await f.simulate(`document.querySelector('.wc-block-components-product-details').textContent = 'New note'`);
+    assert.equal((await f.inspect('fill', r.walletTarget)).refusalCode, 'order_mismatch');
+    await f.simulate(`document.querySelector('.wc-block-components-product-details').textContent = 'Gift note: FixtureOnly';
+      document.querySelectorAll('.wc-block-components-totals-item__label')[2].textContent = 'Coupon: DIFFERENT'`);
+    assert.equal((await f.inspect('submit', r.walletTarget)).refusalCode, 'order_mismatch');
+    assert.deepEqual(await f.activity(), { loads: 1, edits: 0, clicks: 0 });
+  });
+
+  test(`${mode}: reject recurring charges outside the item rows`, chromium, async t => {
+    const f = await checkout(t, { wallet, summary: summaryHtml() });
+    for (const terms of ['Billed every four weeks', 'Every 2 months', 'Reorders weekly', 'USD 15.00 / yr',
+      '<select name="billing_frequency"><option selected>Every 14 days</option></select>',
+      '<label><input type="radio" name="purchase_type" checked>Ongoing</label>']) {
+      await f.simulate(`document.querySelector('main').insertAdjacentHTML('beforeend', ${JSON.stringify(`<div id="terms">${terms}</div>`)}); true`);
+      assert.equal((await f.inspect()).refusalCode, 'total_unreadable', terms);
+      await f.simulate(`document.querySelector('#terms').remove()`);
+    }
+    assert.deepEqual(await f.activity(), { loads: 1, edits: 0, clicks: 0 });
+  });
+
+  test(`${mode}: check every secondary total even outside the summary`, chromium, async t => {
+    const f = await checkout(t, { wallet, summary: summaryHtml() });
+    const secondary = html => f.simulate(`document.querySelector('#second')?.remove();
+      document.querySelector('main').insertAdjacentHTML('beforeend', ${JSON.stringify(`<div id="second">${html}</div>`)}); true`);
+    await secondary('Order total: USD 15.00');
+    assert.ok((await f.inspect()).supported);
+    for (const html of ['Total USD 17.00', 'Grand total: USD $17.00', 'Total due: 17.00 USD',
+      '<span>Amount due</span><strong><span>USD 17.00</span></strong>', 'Total: pending', '<span aria-label="Total USD 17.00">$15.00</span>',
+      '<table><tr><th>Total</th><td aria-label="USD 17.00">$15.00</td></tr></table>']) {
+      await secondary(html);
+      assert.equal((await f.inspect()).refusalCode, 'total_unreadable', html);
+    }
+    assert.deepEqual(await f.activity(), { loads: 1, edits: 0, clicks: 0 });
+  });
+
+  test(`${mode}: ignore cosmetic edits only for the durable duplicate guard`, chromium, async t => {
+    const dir = mkdtempSync(join(tmpdir(), 'summary-journal-'));
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    const f = await checkout(t, { wallet, summary: summaryHtml() });
+    const journal = review => checkoutJournal(dir, checkoutOrder(review, f.args.origin, 'card'), { credentialType: 'card' });
+    const before = await f.inspect();
+    assert.ok(before.supported, before.refusalCode);
+    const attempt = journal(before);
+    attempt.claim('synthetic-first-dispatch');
+    await f.simulate(`document.querySelector('.wc-block-components-order-summary-item').insertAdjacentHTML('beforeend', '<small>Help</small>')`);
+    assert.equal((await f.inspect('submit', before.walletTarget)).refusalCode, 'order_mismatch');
+    const after = await f.inspect();
+    assert.ok(after.supported, after.refusalCode);
+    assert.notEqual(before.checkout.checkoutId, after.checkout.checkoutId);
+    const restarted = journal(after);
+    assert.equal(restarted.dispatched(), true);
+    assert.throws(() => restarted.claim('synthetic-new-review'), /safely retry/);
+    await f.simulate(`document.querySelector('.wc-block-components-product-name').textContent = 'Different product'`);
+    assert.equal(journal(await f.inspect()).dispatched(), false);
+    assert.deepEqual(await f.activity(), { loads: 1, edits: 0, clicks: 0 });
+  });
+
+  test(`${mode}: refuse a stale sidebar after the selected shipping rate changes`, chromium, async t => {
+    const rates = `<fieldset class="wc-block-components-shipping-rates-control"><legend>Shipping options</legend>
+      <label><input type="radio" name="rates" checked><span>UPS 2nd Day Air</span> <span>$3.00</span></label>
+      <label><input type="radio" name="rates">Ground $3.00</label></fieldset>`;
+    const f = await checkout(t, { wallet, sidebar: true, summary: summaryHtml() });
+    await f.simulate(`document.querySelector('form').insertAdjacentHTML('afterbegin', ${JSON.stringify(rates)})`);
+    const r = await f.inspect();
+    assert.ok(r.supported, r.refusalCode);
+    await f.simulate(`document.querySelectorAll('[name=rates]')[1].checked = true`);
+    assert.equal((await f.inspect('submit', r.walletTarget)).refusalCode, 'order_mismatch');
+    assert.equal((await f.inspect()).refusalCode, 'total_unreadable');
+    await f.simulate(`document.querySelectorAll('[name=rates]')[1].checked = false`);
+    assert.equal((await f.inspect()).refusalCode, 'total_unreadable');
+    await f.simulate(`document.querySelector('fieldset').outerHTML = '<select name="shipping_method[0]"><option>UPS 2nd Day Air $4.00</option></select>'`);
+    assert.equal((await f.inspect()).refusalCode, 'total_unreadable');
+    await f.simulate(`document.querySelector('select').className = 'shipping-method';
+      document.querySelector('option').textContent = 'UPS 2nd Day Air $3.00'`);
+    const valid = await f.inspect();
+    assert.ok(valid.supported, valid.refusalCode);
+    await f.simulate(`document.querySelector('option').value = 'new-rate'`);
+    assert.equal((await f.inspect('submit', valid.walletTarget)).refusalCode, 'order_mismatch');
+    await f.simulate(`document.querySelector('select').remove()`);
+    assert.equal((await f.inspect('fill', valid.walletTarget)).refusalCode, 'order_mismatch');
     assert.deepEqual(await f.activity(), { loads: 1, edits: 0, clicks: 0 });
   });
 

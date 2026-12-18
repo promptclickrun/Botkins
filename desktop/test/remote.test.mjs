@@ -472,7 +472,7 @@ test("the paired hosts and the one in use are remembered when the app is opened 
   await until("the reopened app to reach the host", () => again.state === "online" && again.snapshot().bots.length > 0);
   assert.equal(again.resume().id, id, "asking twice changes nothing");
   // Renamed here, and pairing again while in use: both are kept, and the window stays on the host.
-  again.rename(id, "Studio");
+  await again.rename(id, "Studio");
   await again.pair({ address: a.address, code: a.link.startPairing().code });
   assert.deepEqual([again.inUse().id, again.list()[0].name, again.list()[0].current], [id, "Studio", true]);
   await until("the host again, with the new credential", () => again.state === "online");

@@ -73,7 +73,7 @@ export function orderProof({ phase, tabId, origin, expectedOrder, expectedAmount
     const free = bare || plainId;
     // A partial structured summary must not fall back to a caller-supplied cart.
     const grouped = (!receipt || prior?.structured) && free && !rows.length &&
-      readSummary?.({ all, clean, text, integer, distinct, fail });
+      readSummary?.({ all, clean, text, integer, distinct, fail, own, visible });
     if (grouped && phase === 'quote') refused.refused = 'total_unreadable';
     if (grouped && totals.length) fail();
     if (receipt && grouped && grouped.snapshot() !== prior.summary) fail();
@@ -124,11 +124,11 @@ export function orderProof({ phase, tabId, origin, expectedOrder, expectedAmount
     // Marker-free: every visible amount labelled exactly as the total (not a
     // subtotal, tax or shipping) inside root. They must all agree.
     const sheets = 'dialog,[role="dialog"],[aria-modal="true"]';
-    const totalLabel = s => /^(?:(?:order|grand) )?total(?: due)?\s*:?$|^amount due\s*:?$/i.test(s.trim());
+    const totalPrefix = /^(?:(?:order |grand )?total(?: due)?|amount due)\b\s*:?\s*/i;
+    const totalLabel = s => totalPrefix.test(s.trim()) && !s.trim().replace(totalPrefix, '');
     const dollars = /^(?:US)?\$\s*(\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?|\d{1,3}(?:,\d{3})+\.\d+)$/;
     const totalHits = root => [...all("*", root).flatMap(el => {
-      const value = grouped ? own(el).replace(/\bUSD\s*(?=\$)|\s*\bUSD$/i, '').trim() : own(el);
-      const m = value.match(/^(.*?)\s*(?:US)?\$\s*(\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?|\d{1,3}(?:,\d{3})+\.\d+)$/);
+      const m = own(el).match(/^(.*?)\s*(?:US)?\$\s*(\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?|\d{1,3}(?:,\d{3})+\.\d+)$/);
       if (!m) return [];
       const prev = el.previousElementSibling;
       const ok = m[1] ? totalLabel(m[1]) : (!!prev && visible(prev) && totalLabel(prev.innerText.replace(/\s+/g, " "))) ||
@@ -144,7 +144,7 @@ export function orderProof({ phase, tabId, origin, expectedOrder, expectedAmount
         return m ? [{ el, amount: price("$" + m[1]) }] : [];
       });
     })];
-    const labelled = root => totalHits(root).map(hit => hit.amount);
+    const labelled = root => grouped ? grouped.otherTotals(root, price, totalPrefix) : totalHits(root).map(hit => hit.amount);
     // Text outside any card sheet. Typing into the sheet must not count as a change.
     const summary = root => all("*", root).filter(el => {
       const sheet = el.closest(sheets);
@@ -167,7 +167,7 @@ export function orderProof({ phase, tabId, origin, expectedOrder, expectedAmount
         return prior.checkout.checkoutId;
       }
       // A marker-free pin also binds the exact checkout text it was read from.
-      const key = shop ? [shop, rawId] : itemless ? [url.pathname, facts, seen] : [url.pathname, facts];
+      const key = shop ? [shop, rawId] : itemless ? [url.pathname, facts, seen, ...(rate ? [rate] : [])] : [url.pathname, facts];
       const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify(key)));
       return (shop ? "shop_" : "dom_") + Array.from(new Uint8Array(hash), n => String.fromCharCode(97 + (n >> 4), 97 + (n & 15))).join("");
     };
@@ -251,7 +251,8 @@ export function orderProof({ phase, tabId, origin, expectedOrder, expectedAmount
         (itemless && !receipt && adjustments.length)) fail();
     const delivery = distinct([...all("[data-delivery]").map(el => clean(el.dataset.delivery, 240)),
       ...all('[data-testid="delivery-summary"],.delivery-summary').map(text)], true);
-    const method = all('[data-testid="shipping-method"],.shipping-method,[data-review-section="shipping-method"] .review-block__content');
+    const method = all('[data-testid="shipping-method"],.shipping-method,[data-review-section="shipping-method"] .review-block__content')
+      .filter(el => !grouped || !grouped.rateContainer(el));
     const address = all('[data-testid="shipping-address"],.shipping-address,[data-review-section="shipping-address"] .review-block__content');
     const parts = delivery ? [delivery] : [];
     if ((!receipt && !itemless && !delivery) || method.length || address.length) parts.push(distinct(method.map(text)), distinct(address.map(text)));
@@ -282,7 +283,7 @@ export function orderProof({ phase, tabId, origin, expectedOrder, expectedAmount
       if (!area) fail();
     }
     const plain = free && !totals.length;
-    const cart = grouped && grouped.read(price, totalLabel);
+    const { cart, rate } = grouped ? grouped.read(price, totalLabel, area) : {};
     if (plain) {
       const shown = labelled(area);
       if (cart) shown.push(cart.amount);
@@ -353,14 +354,14 @@ export function orderProof({ phase, tabId, origin, expectedOrder, expectedAmount
     const pin = prior;
     const matches = pin && pin.tabId === tabId && pin.href === url.href && pin.rawId === rawId && pin.button === button &&
       pin.buttons?.length === buttons.length && buttons.every((el, i) => pin.buttons[i] === el) && pin.summary === seen && pin.structured === !!grouped &&
-      pin.scope === scope && pin.form === form && same(pin.destination, destination) && same(pin.facts, facts) && !pin.used;
+      pin.scope === scope && pin.form === form && same(pin.rate, rate) && same(pin.destination, destination) && same(pin.facts, facts) && !pin.used;
     if (phase === "recheck") {
       if (!matches || !pin.checkout) fail();
       return { supportsOrderGuard: true, checkout: pin.checkout };
     }
     if (phase === "quote") {
       if (pin?.used) fail();
-      const next = { tabId, href: url.href, rawId, button, buttons, form, scope, destination, facts, bare: itemless, structured: !!grouped, summary: seen };
+      const next = { tabId, href: url.href, rawId, button, buttons, form, scope, destination, facts, rate, bare: itemless, structured: !!grouped, summary: seen };
       globalThis.__botkinsOrderPin = next;
       return identify(facts).then(checkoutId => {
         next.checkout = { checkoutId, ...facts };
