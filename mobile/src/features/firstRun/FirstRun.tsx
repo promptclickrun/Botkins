@@ -25,12 +25,14 @@ import { ProviderStep } from "./ProviderStep";
 
 const EVERYDAY = STARTERS.filter((s) => s.everyday);
 
-/** Leaves setup for the person's home once setup is recorded as over. */
-async function goHome(repair = false) {
-  if (!(await finishFirstRun())) return false;
-  router.replace(startPath(usePrefs.getState()) as Href);
-  if (repair) showToast("Your computer needs a model provider. Open Settings › Model providers to fix it.", "info");
-  return true;
+/** Leaves setup for the person's home once setup is recorded as over, then (on Try again too) once. */
+function goHome(repair = false) {
+  return finishFirstRun({
+    then: () => {
+      router.replace(startPath(usePrefs.getState()) as Href);
+      if (repair) showToast("Your computer needs a model provider. Open Settings › Model providers to fix it.", "info");
+    },
+  });
 }
 
 function SaveProblem() {
@@ -47,13 +49,14 @@ function SaveProblem() {
 
 export default function FirstRun() {
   const record = useFirstRun();
+  // While a write failed, the screen stays where it is with Try again; nothing else replaces the route.
   const host = useApp((s) => s.pairing?.serverId);
   const hostName = useApp((s) => s.pairing?.name ?? "Your computer");
   const stage = openStage(record, host);
   // Another computer, a demo or finished setup: nothing to do here.
   useEffect(() => {
-    if (record.loaded && !stage) router.replace(startPath(usePrefs.getState()) as Href);
-  }, [record.loaded, stage]);
+    if (record.loaded && !stage && !record.unsaved && !record.finishedNow) router.replace(startPath(usePrefs.getState()) as Href);
+  }, [record.loaded, stage, record.unsaved, record.finishedNow]);
   if (!stage) return <Loading />;
   return (
     <View style={{ flex: 1 }}>
@@ -73,9 +76,14 @@ export function Access({ hostName }: { hostName: string }) {
     // Moves on only once kept; a failed save stays here with Try again.
     if (!(await accessReviewed())) setDone(false);
   };
-  // No source applies here: continue without an empty step. Unknown is never "none".
+  // No source applies here: continue without an empty step, once. A failed save waits for Try again.
+  // Unknown is never "none".
+  const skipped = useRef(false);
   useEffect(() => {
-    if (sources && !sources.length) void accessReviewed();
+    if (sources && !sources.length && !skipped.current) {
+      skipped.current = true;
+      void accessReviewed();
+    }
   }, [sources]);
   if (!sources || !sources.length) return <Loading label="Checking this phone…" />;
   return <AccessList host={hostName} sources={sources as DeviceSource[]} homeV2={homeV2} aiAllowed={aiAllowed} onDone={() => void finish()} done={done} />;
@@ -107,22 +115,26 @@ export function Next({ hostName }: { hostName: string }) {
     if (left.current) return;
     if (decision.to === "home" || decision.to === "empty-home") {
       left.current = true;
-      void goHome(decision.to === "home" && !!decision.repair).then((ok) => { if (!ok) left.current = false; });
+      // A failed save keeps this screen with Try again, which finishes the same way.
+      void goHome(decision.to === "home" && !!decision.repair);
     }
   }, [decision.to]);
-  // A pick that needs provider setup stays there until its own Continue or Back.
+  // An owner's pick that needs provider setup stays there until its own Continue or Back.
   useEffect(() => {
     if (phase.at === "pending" && (view === "provider" || view === "owner-help")) setPhase({ at: "provider", draft: phase.draft });
-  }, [view, phase]);
-  // A picked starter opens New bot once, when the computer lists a chat model.
+  }, [view, phase, owner]);
+  // A picked starter opens New bot once, when the computer lists a chat model: right away, after the
+  // owner's Continue, or after a member's Check again finds one on the same computer.
   useEffect(() => {
-    if (view !== "open" || phase.at !== "pending" || left.current) return;
+    if (view !== "open" || left.current) return;
+    if (phase.at !== "pending" && !(phase.at === "provider" && !owner && phase.draft)) return;
     left.current = true;
-    router.push({ pathname: "/bot/new", params: newBotParams(phase.draft) } as unknown as Href);
+    const draft = phase.draft!;
+    router.push({ pathname: "/bot/new", params: newBotParams(draft) } as unknown as Href);
     // Back from New bot returns to the starters with the draft remembered.
-    setPhase({ at: "starters", last: phase.draft });
+    setPhase({ at: "starters", last: draft });
     left.current = false;
-  }, [view, phase]);
+  }, [view, phase, owner]);
 
   if (decision.to === "wait")
     return (
@@ -151,7 +163,8 @@ export function Next({ hostName }: { hostName: string }) {
       <View style={{ flex: 1, padding: space.xl, paddingTop: insets.top + space.huge, gap: space.lg }}>
         <T variant="title1" accessibilityRole="header">Ask the owner to add a model</T>
         <T color="muted">{target?.name ?? hostName} has no AI model you can use yet. Its owner can connect one in Botkins on that computer.</T>
-        <Button title="Check again" icon={RefreshCw} variant="secondary" onPress={() => void models.reload()} />
+        {!!models.error && <T variant="footnote" color="danger" accessibilityRole="alert">Botkins couldn't check the models. Try again.</T>}
+        <Button title="Check again" icon={RefreshCw} variant="secondary" loading={models.loading} onPress={() => void models.reload().catch(() => {})} />
         <Button title="Go to home" size="lg" onPress={() => void goHome()} />
         <Button title="Back" variant="ghost" onPress={toStarters} />
       </View>

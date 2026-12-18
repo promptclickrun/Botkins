@@ -67,7 +67,9 @@ export type FirstBotView = "starters" | "checking" | "check-failed" | "provider"
  */
 export function firstBotView(phase: FirstBotPhase, ready: Readiness, owner: boolean, readError: boolean): FirstBotView {
   if (phase.at === "starters") return "starters";
-  if (phase.at === "provider") return owner ? "provider" : "owner-help";
+  // The owner's setup stays until its own Continue or Back. A member's help screen follows the models:
+  // their Check again re-evaluates the kept pick for the same computer.
+  if (phase.at === "provider" && owner) return "provider";
   if (ready.state === "ready") return "open";
   if (ready.state === "loading" || ready.state === "starting") return readError ? "check-failed" : "checking";
   return owner ? "provider" : "owner-help";

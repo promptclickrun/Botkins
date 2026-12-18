@@ -38,23 +38,41 @@ function write(value: string): Promise<boolean> {
   return next;
 }
 
+/** A failed transition: the stage it was writing and what follows once kept. Retried as it was. */
+type Transition = { record: FirstRunRecord; shown: boolean; then?: () => void };
+let failed: Transition | null = null;
+let retrying = false;
+
 /**
  * Records a stage. `shown` is applied on screen at once (the first connection must not lose its
- * setup); otherwise the screen moves only once the stage is kept.
+ * setup); otherwise the screen moves only once the stage is kept. `then` runs once, after the write
+ * is kept. A failed write is held with its `then` for `retrySave`, which replays that transition.
  */
-async function set(record: FirstRunRecord, shown: boolean): Promise<boolean> {
-  const apply = () => useFirstRun.setState({ stage: record.stage, host: record.host, ...(record.stage === "done" && { finishedNow: true }) });
-  if (shown) apply();
-  const ok = await write(encodeFirstRun(record));
-  if (ok && !shown) apply();
-  useFirstRun.setState({ unsaved: !ok });
-  return ok;
+async function transition(t: Transition): Promise<boolean> {
+  const apply = () => useFirstRun.setState({ stage: t.record.stage, host: t.record.host, ...(t.record.stage === "done" && { finishedNow: true }) });
+  if (t.shown) apply();
+  const ok = await write(encodeFirstRun(t.record));
+  if (!ok) {
+    failed = t;
+    useFirstRun.setState({ unsaved: true });
+    return false;
+  }
+  if (failed === t || failed?.record.stage === t.record.stage) failed = null;
+  if (!t.shown) apply();
+  useFirstRun.setState({ unsaved: !!failed });
+  t.then?.();
+  return true;
 }
 
-/** Tries the current stage's write again. */
-export function retrySave(): Promise<boolean> {
-  const { stage, host } = useFirstRun.getState();
-  return set({ stage, host }, true);
+/** Tries the failed transition again, once at a time: the same stage and the same next step. */
+export async function retrySave(): Promise<boolean> {
+  if (!failed || retrying) return false;
+  retrying = true;
+  try {
+    return await transition(failed);
+  } finally {
+    retrying = false;
+  }
 }
 
 /**
@@ -67,7 +85,7 @@ export async function afterConnection(fallback: string): Promise<"setup" | "home
   const current = useFirstRun.getState();
   if (beginsSetup(current, pairing?.serverId, !!hostedDemo)) {
     // Shown at once; a failed write is offered again on the setup screen.
-    await set({ stage: "access", host: pairing!.serverId }, true);
+    await transition({ record: { stage: "access", host: pairing!.serverId }, shown: true });
     router.dismissTo("/first-run");
     return "setup";
   }
@@ -76,6 +94,9 @@ export async function afterConnection(fallback: string): Promise<"setup" | "home
 }
 
 /** Done on Device access: moves on only once kept, so an interruption never skips or replays it. */
-export const accessReviewed = () => set({ stage: "next", host: useFirstRun.getState().host }, false);
-/** Setup is over: home, a new bot or an import. Kept before the screen moves. */
-export const finishFirstRun = () => set({ stage: "done" }, false);
+export const accessReviewed = () => transition({ record: { stage: "next", host: useFirstRun.getState().host }, shown: false });
+/**
+ * Setup is over. `then` (the way out: home, or a new bot's chat) runs once, when the stage is kept,
+ * including after Try again. With `shown`, the stage applies at once for a bot that already exists.
+ */
+export const finishFirstRun = (options: { then?: () => void; shown?: boolean } = {}) => transition({ record: { stage: "done" }, shown: !!options.shown, then: options.then });

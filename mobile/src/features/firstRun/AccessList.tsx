@@ -14,7 +14,7 @@ import { Button, IconTile, MascotPair, radius, space, T, Tap, tint, useTheme } f
 import { groupSources } from "../../../../desktop/src/shared/guidedSetup";
 import { grantSource, type Held, levelsFor, type On, usable } from "../device/grant";
 import { SOURCE_UI } from "../device/sources";
-import { ACCESS_FOOT, ACCESS_FOOT_IOS, ACCESS_SUBTITLE, ACCESS_TITLE, ROW_WORDS } from "./words";
+import { ACCESS_FOOT, ACCESS_FOOT_IOS, ACCESS_SUBTITLE, ACCESS_TITLE, levelWords, ROW_WORDS } from "./words";
 
 const openSettings = () => void Linking.openSettings().catch(() => {});
 /** Sources whose data reaches bots only once AI sharing is allowed on this phone. */
@@ -23,8 +23,8 @@ const NEEDS_AI = new Set<DeviceSource>(["reminders", "homekit"]);
 /** The choice for a source with two levels, in its own words. Resolves null when dismissed. */
 function chooseLevel(source: DeviceSource): Promise<On | null> {
   const name = SOURCE_NAMES[source];
-  const read = ROW_WORDS[source].off;
-  const both = ROW_WORDS[source].interact ?? "Read and change";
+  const read = levelWords(source, "read");
+  const both = levelWords(source, "interact");
   return new Promise((resolve) => {
     if (Platform.OS === "ios")
       return ActionSheetIOS.showActionSheetWithOptions(
@@ -43,7 +43,7 @@ function chooseLevel(source: DeviceSource): Promise<On | null> {
 export type RowHeld = Held & { asked?: On; saveFailed?: boolean };
 
 /** A row's button and line, from the saved level and what the phone said. Plain, for tests. */
-export function rowState(source: DeviceSource, level: DeviceLevel, held: RowHeld, aiAllowed: boolean | undefined) {
+export function rowState(source: DeviceSource, level: DeviceLevel, held: RowHeld, aiAllowed: boolean | undefined, homeV2 = true, homeLegacy = false) {
   const words = ROW_WORDS[source];
   const state = held.access?.state;
   const on = level !== "off";
@@ -56,15 +56,18 @@ export function rowState(source: DeviceSource, level: DeviceLevel, held: RowHeld
     : NEEDS_AI.has(source) && aiAllowed === false ? "Waiting for AI sharing"
     : state === "limited" ? "Selected items only"
     : state === "asked" ? "Managed in Health"
-    : level === "interact" && words.interact ? words.interact : words.off;
+    : source === "homekit" && (homeLegacy || !homeV2) ? words.legacy!
+    : levelWords(source, level as On, homeV2);
   return { label, detail, refused, allowed: on && !held.saveFailed && !refused, pending: on && NEEDS_AI.has(source) && aiAllowed === false };
 }
 
-function AccessRow({ source, level, held, busy, aiAllowed, onAllow }: { source: DeviceSource; level: DeviceLevel; held: RowHeld; busy: boolean; aiAllowed: boolean | undefined; onAllow: () => void }) {
+function AccessRow({ source, level, held, busy, aiAllowed, homeV2, onAllow }: { source: DeviceSource; level: DeviceLevel; held: RowHeld; busy: boolean; aiAllowed: boolean | undefined; homeV2: boolean; onAllow: () => void }) {
   const { colors } = useTheme();
   const ui = SOURCE_UI[source];
   const name = SOURCE_NAMES[source];
-  const row = rowState(source, level, held, aiAllowed);
+  // Control by name, saved before v2 (Device access calls it "By name"), stays distinct.
+  const homeLegacy = useDevicePrefs((state) => source === "homekit" && level === "interact" && !state.homekitV2);
+  const row = rowState(source, level, held, aiAllowed, homeV2, homeLegacy);
   const action = row.refused ? openSettings : row.allowed ? undefined : onAllow;
   return (
     <View style={{ flexDirection: "row", alignItems: "center", gap: space.md, paddingVertical: space.md, paddingHorizontal: space.lg, minHeight: 64 }}>
@@ -167,7 +170,7 @@ export function AccessList({ host, sources, homeV2 = false, aiAllowed, onDone, d
             <View style={{ backgroundColor: colors.surface, borderRadius: radius.lg, overflow: "hidden" }}>
               {group.sources.map((source, i) => (
                 <View key={source} style={i ? { borderTopWidth: 1, borderTopColor: colors.line } : undefined}>
-                  <AccessRow source={source} level={levels[source] ?? "off"} held={held[source] ?? {}} busy={busy === source} aiAllowed={aiAllowed} onAllow={() => void allow(source)} />
+                  <AccessRow source={source} level={levels[source] ?? "off"} held={held[source] ?? {}} busy={busy === source} aiAllowed={aiAllowed} homeV2={homeV2} onAllow={() => void allow(source)} />
                 </View>
               ))}
             </View>

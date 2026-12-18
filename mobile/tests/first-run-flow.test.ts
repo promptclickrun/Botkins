@@ -16,17 +16,32 @@ type World = {
   providers?: unknown[];
   models?: unknown[];
   modelsError?: string;
-  accessSaved?: boolean;
+  /** Simulated keychain: false makes the next writes fail. */
+  keychain?: boolean;
+  sources?: string[];
+  stage?: "access" | "next";
 };
 
-async function render(world: World, screen: "Next" | "Access" = "Next") {
+async function render(world: World, screen: "Next" | "Access" | "FirstRun" = "Next") {
   const pushes: unknown[] = [];
   const replaces: unknown[] = [];
   const toasts: string[] = [];
   const reloads: string[] = [];
-  let finished = 0;
-  let reviewed = 0;
+  const writes: Array<{ stage: string; ok: boolean }> = [];
   let rerender = () => {};
+  // The real first-run store, over a keychain this test controls.
+  const store = phoneModule("../src/state/firstRun", {
+    "zustand": require("zustand"),
+    "expo-router": { router: { dismissTo() {} } },
+    "./keep": {
+      keep: async (_: string, v: string) => { const ok = world.keychain !== false; writes.push({ stage: JSON.parse(v).stage, ok }); if (!ok) throw new Error("keychain"); },
+      readKept: async () => null,
+    },
+    "./store": { useApp: { getState: () => ({ pairing: { serverId: "mac" }, hostedDemo: null }) } },
+    "@/features/firstRun/logic": logic,
+  });
+  await store.loadFirstRun(0);
+  store.useFirstRun.setState({ stage: world.stage ?? "next", host: "mac", loaded: true, unsaved: false });
   const listeners = new Set<() => void>();
   const ui = {
     BotAvatar: () => null, Loading: (p: { label?: string }) => el("Loading", p), MascotPair: () => null,
@@ -43,35 +58,31 @@ async function render(world: World, screen: "Next" | "Access" = "Next") {
     "lucide-react-native": new Proxy({}, { get: () => () => null }),
     "react-native": { View: host("View"), ScrollView: host("ScrollView") },
     "react-native-safe-area-context": { useSafeAreaInsets: () => ({ top: 0, bottom: 0 }) },
-    "@/state/firstRun": {
-      accessReviewed: async () => { reviewed++; return world.accessSaved !== false; },
-      finishFirstRun: async () => { finished++; return true; },
-      retrySave: async () => true,
-      useFirstRun: (pick: (s: unknown) => unknown) => pick({ unsaved: false }),
-    },
+    "@/state/firstRun": store,
     "@/state/hooks": {
       useBots: () => { useWorld(); return Array.from({ length: world.bots }, (_, i) => ({ id: "b" + i })); },
       useProvidersFor: () => { useWorld(); return { value: world.providers, error: undefined, loading: false, reload: async () => void reloads.push("providers") }; },
       useModelsFor: () => { useWorld(); return { value: world.models, error: world.modelsError, loading: false, reload: async () => void reloads.push("models") }; },
     },
-    "@/state/link": { wake: () => {} },
     "@/state/prefs": { startPath: () => "/", usePrefs: { getState: () => ({}) } },
     "@/state/store": { showToast: (t: string) => toasts.push(t), useApp: (pick: (s: unknown) => unknown) => pick({ link: "online", synced: true, pairing: { serverId: "mac", name: "Studio Mac" } }) },
+    "@/state/link": { wake: () => {} },
     "@/ui": ui,
     "../../../link-host/starters.mjs": { STARTERS: [{ id: "helper", name: "Helper", summary: "Everyday", everyday: true, look: {} }] },
     "../../../../desktop/src/shared/guidedSetup": { afterAccess, chatReadiness, isChatModel },
-    "../device/grant": { useAIAllowed: () => true, useEligibleSources: () => ({ sources: ["calendar"], homeV2: false }) },
+    "../device/grant": { useAIAllowed: () => true, useEligibleSources: () => ({ sources: world.sources ?? ["calendar"], homeV2: false }) },
     "../home/useWorkAccess": { useWorkViewers: () => ({ status: "live", botHosts: [{ id: "mac", name: "Studio Mac", personId: world.personId }] }) },
     "./logic": logic,
     "./AccessList": { AccessList: (p: Record<string, unknown>) => el("AccessList", p) },
     "./ProviderStep": { ProviderStep: (p: Record<string, unknown>) => el("ProviderStep", p) },
   });
-  const view = await mount(el(module[screen], { hostName: "Studio Mac" }));
+  const view = await mount(el(screen === "Next" ? module.Next : screen === "Access" ? module.Access : module.default, { hostName: "Studio Mac" }));
   rerender = () => { for (const f of listeners) f(); };
   const change = (next: Partial<World>) => act(async () => { Object.assign(world, next); rerender(); });
   const find = (type: string, pred: (p: Record<string, unknown>) => boolean = () => true) => view.root.root.findAll((n) => (n.type as unknown) === type && pred(n.props))[0];
   const press = (type: string, pred: (p: Record<string, unknown>) => boolean) => act(async () => { await (find(type, pred).props.onPress as () => unknown)(); });
-  return { ...view, pushes, replaces, toasts, reloads, change, find, press, finished: () => finished, reviewed: () => reviewed };
+  const settle = () => act(async () => { for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 0)); });
+  return { ...view, pushes, replaces, toasts, reloads, writes, store, change, find, press, settle };
 }
 
 const owner = (extra: Partial<World> = {}): World => ({ personId: "owner", bots: 0, providers: [{ id: "codex", enabled: true, connected: true }], models: [{ id: "gpt", provider: "codex", available: true }], ...extra });
@@ -131,13 +142,15 @@ test("a member without a model gets owner help and a way home, never provider se
   assert.equal(v.find("ProviderStep"), undefined);
   assert.ok(v.find("T", (p) => String(p.children).startsWith("Ask the owner")));
   await v.press("Button", (p) => p.title === "Go to home");
-  assert.equal(v.finished(), 1);
+  await v.settle();
+  assert.deepEqual(v.writes, [{ stage: "done", ok: true }]);
   assert.deepEqual(v.replaces, ["/"]);
   await v.unmount();
 });
 
 test("existing bots go home once, with the owner's repair note when no provider works", async () => {
   const v = await render(owner({ bots: 2, providers: [{ id: "codex", enabled: true, connected: false }], models: [] }));
+  await v.settle();
   assert.deepEqual(v.replaces, ["/"]);
   assert.equal(v.toasts.length, 1);
   assert.match(v.toasts[0], /model provider/);
@@ -151,17 +164,7 @@ test("Import carries the setup context", async () => {
   await v.unmount();
 });
 
-test("Done on access moves on only once the stage is kept", async () => {
-  const v = await render(owner({ accessSaved: false }), "Access");
-  const list = () => v.find("AccessList");
-  await act(async () => (list().props.onDone as () => void)());
-  await act(async () => new Promise((r) => setTimeout(r, 0)));
-  assert.equal(v.reviewed(), 1);
-  assert.equal(list().props.done, false, "Done is offered again after a failed save");
-  await v.unmount();
-});
-
-test("stage writes report failure and Try again keeps them; Done never advances unsaved", async () => {
+test("stage writes report failure and Done never advances unsaved", async () => {
   let fail = true;
   const kept: string[] = [];
   const state = phoneModule("../src/state/firstRun", {
@@ -181,11 +184,74 @@ test("stage writes report failure and Try again keeps them; Done never advances 
   assert.equal(state.useFirstRun.getState().stage, "next");
   assert.equal(state.useFirstRun.getState().unsaved, false);
   assert.deepEqual(kept.map((v) => JSON.parse(v).stage), ["next"]);
-  // A retry rewrites whatever is current.
-  fail = true;
-  state.useFirstRun.setState({ stage: "next", host: "mac" });
+  // Nothing failed: Try again has nothing to replay and writes nothing.
   assert.equal(await state.retrySave(), false);
-  fail = false;
-  assert.equal(await state.retrySave(), true);
-  assert.deepEqual(kept.map((v) => JSON.parse(v).stage), ["next", "next"]);
+  assert.deepEqual(kept.map((v) => JSON.parse(v).stage), ["next"]);
+});
+
+test("Try again on a failed finish saves done (not next) and goes home once", async () => {
+  const v = await render(owner({ bots: 1, keychain: false }), "FirstRun");
+  await v.settle();
+  assert.deepEqual(v.writes, [{ stage: "done", ok: false }]);
+  assert.deepEqual(v.replaces, [], "no navigation while unsaved");
+  assert.equal(v.store.useFirstRun.getState().stage, "next");
+  const retry = () => v.find("Button", (p) => p.title === "Try again");
+  assert.ok(retry(), "Try again is shown");
+  await v.change({ keychain: true });
+  await v.press("Button", (p) => p.title === "Try again");
+  await v.settle();
+  assert.deepEqual(v.writes, [{ stage: "done", ok: false }, { stage: "done", ok: true }]);
+  assert.equal(v.store.useFirstRun.getState().stage, "done");
+  assert.equal(v.store.useFirstRun.getState().unsaved, false);
+  assert.deepEqual(v.replaces, ["/"], "home once, with no competing replace");
+  await v.unmount();
+});
+
+test("Done on access with a failed save stays, then Try again saves next once", async () => {
+  const v = await render(owner({ keychain: false, stage: "access" }), "FirstRun");
+  await act(async () => (v.find("AccessList").props.onDone as () => void)());
+  await v.settle();
+  assert.deepEqual(v.writes, [{ stage: "next", ok: false }]);
+  assert.equal(v.store.useFirstRun.getState().stage, "access");
+  assert.equal(v.find("AccessList").props.done, false, "Done offered again");
+  await v.change({ keychain: true });
+  await v.press("Button", (p) => p.title === "Try again");
+  await v.settle();
+  assert.deepEqual(v.writes.map((w) => w.stage), ["next", "next"], "retries next, never access");
+  assert.equal(v.store.useFirstRun.getState().stage, "next");
+  assert.equal(v.find("AccessList"), undefined, "moved on to the bot step");
+  await v.unmount();
+});
+
+test("no eligible sources: one write on failure, Try again advances once", async () => {
+  const v = await render(owner({ keychain: false, stage: "access", sources: [] }), "FirstRun");
+  await v.settle();
+  await v.change({});
+  await v.settle();
+  assert.deepEqual(v.writes, [{ stage: "next", ok: false }], "no repeat writes");
+  await v.change({ keychain: true });
+  await v.press("Button", (p) => p.title === "Try again");
+  await v.settle();
+  assert.deepEqual(v.writes.map((w) => w.stage), ["next", "next"]);
+  assert.equal(v.store.useFirstRun.getState().stage, "next");
+  await v.unmount();
+});
+
+test("a member's Check again re-evaluates the kept pick and opens New bot once", async () => {
+  const v = await render({ personId: "member-1", bots: 0, providers: undefined, models: [] });
+  await v.press("Row", starter);
+  assert.ok(v.find("T", (p) => String(p.children).startsWith("Ask the owner")));
+  // A failed check: still help, with the error, and no owner controls.
+  await v.change({ modelsError: "offline" });
+  assert.ok(v.find("T", (p) => String(p.children).startsWith("Botkins couldn't check")));
+  assert.equal(v.find("ProviderStep"), undefined);
+  // The recheck finds a chat model on the same computer.
+  await v.change({ modelsError: undefined });
+  await v.press("Button", (p) => p.title === "Check again");
+  assert.deepEqual(v.reloads, ["models"]);
+  await v.change({ models: [{ id: "gpt", provider: "codex", available: true }] });
+  assert.deepEqual(v.pushes, [{ pathname: "/bot/new", params: { starter: "helper", firstRun: "1" } }]);
+  await v.change({});
+  assert.equal(v.pushes.length, 1, "once");
+  await v.unmount();
 });

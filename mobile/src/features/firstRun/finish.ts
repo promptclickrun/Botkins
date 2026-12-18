@@ -12,8 +12,8 @@ let opened = "";
 export async function openFirstChat(botId: string) {
   if (opened === botId) return;
   opened = botId;
-  // Setup counts as over even if the save fails: the bot exists, so setup never replays on it.
-  await finishFirstRun();
+  // The bot exists, so setup counts as over at once; a failed save is offered again from Home.
+  await finishFirstRun({ shown: true });
   router.replace(startPath(usePrefs.getState()) as Href);
   try {
     await openBotChat(botId);

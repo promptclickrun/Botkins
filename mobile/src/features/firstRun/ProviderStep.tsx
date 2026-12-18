@@ -11,6 +11,8 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { ProviderStatus } from "@/link/types";
 import { refresh, useHostCapability, useHostMember, useModelsFor, useProvidersFor, useProvidersHostId } from "@/state/hooks";
 import { api, callHost } from "@/state/link";
+import { useApp } from "@/state/store";
+import { activeSettingsHostId } from "@/state/unified";
 import { Button, Group, Loading, Row, ProviderIcon, space, T, useTheme } from "@/ui";
 import { chatReadiness, SETUP_PROBLEM_WORDS, setupProblem } from "../../../../desktop/src/shared/guidedSetup";
 import { PROVIDER_GROUP_COPY, splitOnboardingProviders } from "../../../../desktop/src/shared/onboardingChoices";
@@ -24,6 +26,13 @@ export function ProviderStep({ hostName, hostId: target, draft, back, done, skip
   const models = useModelsFor(target);
   const settingsHost = useProvidersHostId();
   const hostId = target ?? settingsHost;
+  // The sign-in sheet and provider page work on the Settings computer. They open only when it is
+  // the bot's computer; otherwise setup stops here with a way to continue on that computer.
+  const sameHost = () => {
+    if (!target) return true;
+    const { unified, settingsHostId, pairing } = useApp.getState();
+    return activeSettingsHostId({ unified, settingsHost: settingsHostId, primaryHostId: pairing?.serverId ?? null }) === target;
+  };
   const member = useHostMember(hostId);
   const capable = useHostCapability(SIGNIN_CAPABILITY, hostId);
   const [chosen, setChosen] = useState<string>();
@@ -48,6 +57,7 @@ export function ProviderStep({ hostName, hostId: target, draft, back, done, skip
     setBusy(p.id);
     try {
       if (!p.enabled) {
+        // Always on the bot's computer, never the Settings one.
         if (hostId) await callHost(hostId, "setProviderEnabled", p.id, true);
         else await api.setProviderEnabled(p.id, true);
         await refresh("providers", hostId);
@@ -59,12 +69,14 @@ export function ProviderStep({ hostName, hostId: target, draft, back, done, skip
       setBusy("");
     }
     const action = providerAction({ ...p, enabled: true }, capable);
-    if (action.kind === "install") return router.push({ pathname: "/models/signin", params: { id: p.id, mode: "install" } } as unknown as Href);
-    if (action.kind === "signin") return router.push({ pathname: "/models/signin", params: { id: p.id, mode: "signin" } } as unknown as Href);
-    if (action.kind === "token") return router.push({ pathname: "/models/signin", params: { id: p.id, mode: "token" } } as unknown as Href);
+    if (action.kind === "none") return void (await check());
+    // Rechecked after the awaits above: the Settings computer may have changed meanwhile.
+    if (!sameHost()) return setProblem("Settings is managing another computer. Choose " + hostName + " in Settings, then try again.");
+    const at = target ? { hostId: target } : {};
+    if (action.kind === "install" || action.kind === "signin" || action.kind === "token")
+      return router.push({ pathname: "/models/signin", params: { id: p.id, mode: action.kind, ...at } } as unknown as Href);
     // A key, a local server, free services or a guide: the provider's own page has every field.
-    if (action.kind !== "none") return router.push({ pathname: "/models/[id]", params: { id: p.id } } as unknown as Href);
-    await check();
+    router.push({ pathname: "/models/[id]", params: { id: p.id, ...at } } as unknown as Href);
   }
 
   /** Asks the computer for its providers and chat models again. Never sends a message. */
