@@ -623,7 +623,7 @@ export async function createRuntime({ host, dataDir, trial = false, stallStacks,
     // each permission. A host with no window says they aren't there, as any computer but a Mac does.
     ...(host.headless && { macTools: { platform: "headless" } }),
     // Tools a bot runs on a paired phone (desktop/phonetools.mjs). The link is made further down.
-    phoneTools: () => (link ? { tools: () => link.deviceTools(), call: (name, args, options) => link.callDeviceTool(name, args, options) } : null),
+    phoneTools: () => (link ? { tools: botId => link.deviceTools(botId), call: (name, args, options) => link.callDeviceTool(name, args, options) } : null),
     // Tools a bot runs on paired Chromium extensions or the built-in isolated Chromium browser (desktop/browser/router.mjs).
     browserTools: () => browserRouter,
     // Host battery status probe for the background upkeep runner (desktop/upkeep.mjs).

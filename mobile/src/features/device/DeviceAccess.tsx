@@ -4,7 +4,9 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Alert, AppState, Linking, Platform, View } from "react-native";
 import type { Access } from "@/device/access";
 import { AgentLimits } from "./AgentLimits";
-import { levelsOf, SOURCE_NAMES, SOURCES, toolLabel, toolOf } from "@/device/tools";
+import { APPLE_ACCESS, isAppleSource, levelsOf, SOURCE_NAMES, SOURCES, toolLabel, toolOf } from "@/device/tools";
+import { homeAccess } from "@/device/home";
+import { remindersAvailable } from "@/device/reminders";
 import type { DeviceLevel, DeviceSource } from "@/link/types";
 import { BACKGROUND_SYNC } from "@/features/bots/proactive";
 import { connectionTrust, sourceTrust, TRUST_OPTIONS, trustSummary } from "@/features/tools/shared";
@@ -21,7 +23,7 @@ type Held = { access?: Access; refused?: boolean };
 
 const LEVEL_WORDS: Record<DeviceLevel, string> = { off: "Off", read: "Read", interact: "Interact" };
 const MAC_WORDS: Record<DeviceLevel, string> = { off: "Off. Turn it on in Botkins on your Mac", read: "Read", interact: "Read and interact" };
-const PHONE_SOURCES = Platform.OS === "ios" ? SOURCES : SOURCES.filter((source) => source !== "music" && source !== "messages");
+const PHONE_SOURCES = Platform.OS === "ios" ? SOURCES : SOURCES.filter((source) => source !== "music" && source !== "messages" && !isAppleSource(source));
 
 const usable = (access: Access | undefined) => access?.state === "granted" || access?.state === "limited" || access?.state === "asked";
 const openSettings = () => void Linking.openSettings().catch(() => {});
@@ -211,6 +213,7 @@ export default function DeviceAccess() {
   const meta = usePart("meta");
   const sources = useDevicePrefs((state) => state.sources);
   const [held, setHeld] = useState<Partial<Record<DeviceSource, Held>>>({});
+  const [homeAvailable, setHomeAvailable] = useState(false);
   const onHeld = useCallback((source: DeviceSource, next: Held) => setHeld((all) => ({ ...all, [source]: next })), []);
 
   const heldNow = useRef(held);
@@ -221,6 +224,7 @@ export default function DeviceAccess() {
   // Recheck when the person returns from Settings. Check alarm support even while off.
   const look = useCallback(async () => {
     const levels = useDevicePrefs.getState().sources;
+    if (Platform.OS === "ios") setHomeAvailable((await homeAccess()).state !== "unavailable");
     const found = await Promise.all(
       PHONE_SOURCES.map(async (source) => {
         const level = levels[source] ?? "off";
@@ -254,6 +258,9 @@ export default function DeviceAccess() {
   const old = meta && !meta.capabilities?.includes("device-v1");
   const alarms = useHostCapability(ALARM_CAPABILITY);
   const messages = useHostCapability("device-messages-v1");
+  const policy = useHostCapability("device-policy-v1");
+  const home = useHostCapability(APPLE_ACCESS.homekit);
+  const reminders = useHostCapability(APPLE_ACCESS.reminders);
   const member = useHostMember();
 
   return (
@@ -264,10 +271,14 @@ export default function DeviceAccess() {
         </T>
       )}
       {!member && meta && !old && !alarms && <T variant="footnote" color="muted">Update Botkins on your computer to use alarms.</T>}
-      {PHONE_SOURCES.filter((source) => source === "messages" ? messages && !member : source !== "alarms" || (alarms && !member)).map((source) => (
+      {PHONE_SOURCES.filter(source => {
+        if (source === "homekit") return !member && policy && home && homeAvailable;
+        if (source === "reminders") return !member && policy && reminders && remindersAvailable();
+        return source === "messages" ? messages && !member : source !== "alarms" || (alarms && !member);
+      }).map((source) => (
         <SourceCard key={source} source={source} held={held[source] ?? {}} onHeld={onHeld} />
       ))}
-      {!member && <AgentLimits />}
+      {!member && <AgentLimits appleHome={homeAvailable && home} reminders={Platform.OS === "ios" && reminders && remindersAvailable()} />}
       <MacTools />
       <Activity />
     </Page>

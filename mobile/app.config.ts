@@ -1,5 +1,7 @@
 import type { ExpoConfig } from "expo/config";
 
+const remindersPermission = "Let Botkins find and manage reminders for the bots you allow in Device access. You confirm each deletion on this iPhone.";
+
 const config: ExpoConfig = {
   name: "Botkins",
   slug: "botkins",
@@ -20,6 +22,8 @@ const config: ExpoConfig = {
     buildNumber: process.env.BOTKINS_BUILD ?? "1",
     supportsTablet: true,
     infoPlist: {
+      NSRemindersFullAccessUsageDescription: remindersPermission,
+      NSHomeKitUsageDescription: "Let the bots you allow control your lights, fans, switches and outlets in Apple Home by name. Your home inventory stays on this iPhone.",
       // The native stack sets the icon color for the visible screen, including on iOS 27.
       UIViewControllerBasedStatusBarAppearance: true,
       // The desktop link is plain HTTP on the local network (or a tailnet); every message on it
@@ -50,6 +54,8 @@ const config: ExpoConfig = {
       BotkinsAppGroup: "group.app.botkins.mobile",
     },
     entitlements: {
+      // The capability belongs to the app. Access stays off until enabled on this iPhone.
+      "com.apple.developer.homekit": true,
       // To let a bot's request break through a Focus, turn on "Time Sensitive Notifications" for the
       // app's identifier in the Apple developer account (it can't be done through the API), remake the
       // profile, and add `"com.apple.developer.usernotifications.time-sensitive": true` here. The
@@ -156,7 +162,7 @@ const config: ExpoConfig = {
     // Notifications. A build for TestFlight (scripts/testflight.sh sets BOTKINS_BUILD) uses Apple's production service.
     ["expo-notifications", { mode: process.env.BOTKINS_BUILD ? "production" : "development", enableBackgroundRemoteNotifications: true }],
     // Device access (Tools › Device access): what bots may use on this phone, each switched on by the person.
-    ["expo-calendar", { calendarPermission: "Botkins reads and changes your calendar for your bots, when you turn on Calendar under Device access.", remindersPermission: "Botkins reads and changes your reminders for your bots, when you turn on Calendar under Device access." }],
+    ["expo-calendar", { calendarPermission: "Botkins reads and changes your calendar for your bots, when you turn on Calendar under Device access.", remindersPermission }],
     ["expo-contacts", { contactsPermission: "Botkins looks up and changes your contacts for your bots, when you turn on Contacts under Device access." }],
     ["expo-location", {
       locationWhenInUsePermission: "Botkins uses your approximate location for local weather when you enable it in Inbox. You can also pick a place or share your location with bots through Device access.",

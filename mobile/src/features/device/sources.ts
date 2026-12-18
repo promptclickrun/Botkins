@@ -11,7 +11,9 @@ import { askPhotos, chooseMorePhotos, photosAccess } from "@/device/photos";
 import { alarmAccess } from "@/features/alarms/phoneAlarms";
 import type { DeviceLevel, DeviceSource } from "@/link/types";
 import { brand } from "@/ui";
-import { MessageCircle } from "lucide-react-native";
+import { House, ListChecks, MessageCircle } from "lucide-react-native";
+import { homeAccess } from "@/device/home";
+import { askReminders, remindersAccess } from "@/device/reminders";
 
 type On = Exclude<DeviceLevel, "off">;
 
@@ -36,6 +38,23 @@ const mailAccess = async (): Promise<Access> => ((await mailReady()) ? { state: 
 const messagesAccess = async (): Promise<Access> => (await import("../../../modules/botkins-messages")).hasMessageSheet ? {state:"granted"} : {state:"unavailable"};
 
 export const SOURCE_UI: Record<DeviceSource, SourceUI> = {
+  homekit: {
+    icon: House,
+    color: brand.honey,
+    labels: { interact: "Allow control" },
+    says: { off: "Bots can't control your home", read: "Your home stays private", interact: "Bots can control accessories when you ask" },
+    note: "Ask for lights, switches, fans or outlets by name. Your home inventory stays on this iPhone.",
+    check: () => homeAccess(),
+    ask: () => homeAccess(true),
+  },
+  reminders: {
+    icon: ListChecks,
+    color: brand.clay,
+    says: { off: "Bots can't see your reminders", read: "Bots can find reminders and read their notes", interact: "Bots can also create, edit, complete and reopen reminders" },
+    note: "Separate from Calendar. You confirm deletions on this iPhone. Shared lists may be visible to others.",
+    check: remindersAccess,
+    ask: askReminders,
+  },
   alarms: {
     icon: AlarmClock,
     color: brand.honey,

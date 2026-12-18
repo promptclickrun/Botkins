@@ -19,7 +19,7 @@ import { Failure } from "./tools.mjs";
 import { cleanPolicy, resolve as policyFor, allowsLevel, SOURCE_RULES } from "./device-policy.mjs";
 import { ALARM_TITLE_MAX, alarmId, alarmTime, isAlarmId, isPhoneAlarm } from "./phone-alarms.mjs";
 
-export const DEVICE_SOURCES = ["alarms", "calendar", "contacts", "health", "location", "photos", "music", "mail", "messages"];
+export const DEVICE_SOURCES = ["alarms", "calendar", "reminders", "homekit", "contacts", "health", "location", "photos", "music", "mail", "messages"];
 export const DEVICE_LEVELS = ["off", "read", "interact"];
 const RANK = { off: 0, read: 1, interact: 2 };
 
@@ -43,7 +43,46 @@ const HEALTH_LOGS = ["water", "weight", "caffeine", "mindfulMinutes", "bodyFat"]
  * Every phone tool: its source, the level it needs, and what a bot is told. `hands` marks a tool
  * the person finishes on the phone, which only works while the app is open there.
  */
+const reminderFields = {
+  title: { ...string, maxLength: 500 }, listId: { ...string, description: "Exact list id from phone_reminder_lists. Omit on create for the default list." },
+  notes: { ...string, description: "Plain text. An empty string clears notes." },
+  due: { ...string, description: "YYYY-MM-DD for all day, or an ISO date-time with Z or a UTC offset." },
+  alertMinutes: { type: "integer", minimum: 0, maximum: 40320, description: "Minutes before the due time. Zero alerts at the due time." },
+  priority: { type: "integer", minimum: 0, maximum: 9, description: "0 none, 1 high, 5 medium, 9 low." },
+};
+const reminderId = { ...string, description: "Exact reminder id from this iPhone. Never use the title as an id." };
 export const DEVICE_TOOLS = [
+  {
+    name: "phone_home_control", source: "homekit", level: "interact",
+    description: "Control an Apple Home accessory directly through the person's iPhone when they ask. Use its exact name, plus room or home to disambiguate. Set power on a light, fan, outlet or switch, or set light brightness, not both. The phone verifies the change. Never guess at an ambiguous device or retry an unverified write automatically.",
+    parameters: object({ deviceId: string, accessory: string, room: string, home: string, power: boolean, brightness: { type: "integer", minimum: 0, maximum: 100 } }, ["accessory"]),
+  },
+  {
+    name: "phone_reminder_lists", source: "reminders", level: "read",
+    description: "List the person's Apple Reminders lists, their ids and which are writable on this iPhone.",
+    parameters: object({ deviceId: string }),
+  },
+  {
+    name: "phone_reminders", source: "reminders", level: "read",
+    description: "Find Apple Reminders on this iPhone. Defaults to open reminders. Filter by list id, text, completion or due range. A date-only end includes that day. Returns ids to read or change a reminder.",
+    parameters: object({ deviceId: string, listId: string, query: string, status: { ...string, enum: ["open", "completed", "all"] }, from: when, to: when, limit: { type: "integer", minimum: 1, maximum: 200 } }),
+  },
+  {
+    name: "phone_reminder_get", source: "reminders", level: "read", description: "Read one Apple Reminder by id on this iPhone.",
+    parameters: object({ deviceId: string, id: reminderId }, ["id"]),
+  },
+  {
+    name: "phone_reminder_create", source: "reminders", level: "interact", description: "Create one reminder in Apple Reminders on this iPhone. Set alertMinutes for a notification. Check the list before retrying an unconfirmed change.",
+    parameters: object({ deviceId: string, ...reminderFields }, ["title"]),
+  },
+  {
+    name: "phone_reminder_update", source: "reminders", level: "interact", description: "Change one Apple Reminder by id. Send only changed fields. Use completed true to complete, false to reopen. Use clearDue or clearAlert to remove the date or alert.",
+    parameters: object({ deviceId: string, id: reminderId, ...reminderFields, completed: boolean, clearDue: boolean, clearAlert: boolean }, ["id"]),
+  },
+  {
+    name: "phone_reminder_delete", source: "reminders", level: "interact", hands: true, description: "Delete one Apple Reminder by exact id after confirmation on the iPhone. For a finished task, mark it complete instead.",
+    parameters: object({ deviceId: string, id: reminderId }, ["id"]),
+  },
   {
     name: "phone_alarm_list", source: "alarms", level: "read",
     description: "List Botkins alarms on the selected connected phone. Returns their IDs, titles and times (at, epoch milliseconds). This cannot read the Clock app.",
@@ -271,13 +310,16 @@ export const DEVICE_TOOLS = [
 ];
 const BY_NAME = new Map(DEVICE_TOOLS.map((tool) => [tool.name, tool]));
 export const isAlarmTool = (name) => BY_NAME.get(name)?.source === "alarms";
-const SOURCE_NAMES = { alarms: "Alarms", calendar: "Calendar", contacts: "Contacts", health: "Health", location: "Location", photos: "Photos", music: "Apple Music", mail: "Mail" };
+const SOURCE_NAMES = { alarms: "Alarms", calendar: "Calendar", reminders: "Reminders", homekit: "Apple Home", contacts: "Contacts", health: "Health", location: "Location", photos: "Photos", music: "Apple Music", mail: "Mail", messages: "Messages" };
+const appleSource = source => source === "reminders" || source === "homekit";
+export const isAppleDeviceTool = name => appleSource(BY_NAME.get(String(name))?.source);
+const ownerIPhone = device => device?.kind === "phone" && !device.memberId && device.platform === "ios";
 
-function alarmParameters(tool, phones, needsSelection) {
+function phoneParameters(tool, phones, needsSelection) {
   const { properties, required } = tool.parameters;
   const choices = phones.map(({ name, id }) => `${JSON.stringify(name)}: ${id}`).join(", ");
   const deviceId = { ...string, enum: phones.map((phone) => phone.id), description: `Select the intended phone by ID. Ask if unclear. Connected phones: ${choices}.` };
-  return object({ ...properties, deviceId }, needsSelection ? [...required, "deviceId"] : required);
+  return object({ ...properties, deviceId }, needsSelection ? [...(required ?? []), "deviceId"] : required);
 }
 
 function alarmArgs(tool, args, phones, now) {
@@ -327,7 +369,7 @@ export function cleanSources(sources) {
   for (const source of DEVICE_SOURCES) {
     let level = DEVICE_LEVELS.includes(sources?.[source]) ? sources[source] : "off";
     if (source === "location" && level === "interact") level = "read";
-    if ((source === "mail" || source === "messages") && level === "read") level = "off";
+    if ((source === "mail" || source === "messages" || source === "homekit") && level === "read") level = "off";
     if (level !== "off") clean[source] = level;
   }
   return clean;
@@ -343,35 +385,39 @@ export class DeviceTools {
    * @param onTools  () => the list of tools changed (a phone changed a switch, or was removed)
    * @param botName  (botId) => the bot's name, for the notification
    */
-  constructor({ store, push, uploads, isLive = () => false, changed = () => {}, onTools = () => {}, botName = () => undefined, log = () => {}, now = Date.now }) {
-    Object.assign(this, { store, push, uploads, isLive, changed, onTools, botName, log, now });
+  constructor({ store, push, uploads, isLive = () => false, privateChat = () => false, changed = () => {}, onTools = () => {}, botName = () => undefined, log = () => {}, now = Date.now }) {
+    Object.assign(this, { store, push, uploads, isLive, privateChat, changed, onTools, botName, log, now });
     this.pending = new Map(); // ask id → { ask, tool, resolve, reject, timers }
   }
 
   /** The phones that allow `source` at `level`, most recently seen first. */
   phones(source, level) {
     const phones = this.store.data.devices.filter((device) => {
+      if (appleSource(source) && (!ownerIPhone(device) || !this.isLive(device.id) || !this.store.sources(device.id)._policy)) return false;
       return RANK[this.store.sources(device.id)[source] ?? "off"] >= RANK[level] &&
         (source !== "alarms" || (device.kind === "phone" && !device.memberId && this.isLive(device.id)));
     });
     // Keep schema choices stable as phones take turns syncing.
-    return source === "alarms" ? phones : phones.sort((a, b) => (b.lastSeenAt ?? 0) - (a.lastSeenAt ?? 0));
+    return source === "alarms" || appleSource(source) ? phones : phones.sort((a, b) => (b.lastSeenAt ?? 0) - (a.lastSeenAt ?? 0));
   }
 
   /** The tools some paired phone allows now. `readOnly` tools only look; the rest add or change something on the phone. */
-  tools() {
+  tools(botId) {
     const needsSelection = this.phones("alarms", "read").length > 1;
     return DEVICE_TOOLS.flatMap((tool) => {
-      const phones = this.phones(tool.source, tool.level);
+      const phones = this.phones(tool.source, tool.level).filter(phone =>
+        !appleSource(tool.source) || botId === undefined || this.permitted(phone.id, tool, botId, true));
       if (!phones.length) return [];
-      const parameters = tool.source === "alarms" ? alarmParameters(tool, phones, needsSelection) : tool.parameters;
+      const parameters = tool.source === "alarms" ? phoneParameters(tool, phones, needsSelection)
+        : appleSource(tool.source) ? phoneParameters(tool, phones, phones.length > 1) : tool.parameters;
       return [{ name: tool.name, description: tool.description, readOnly: tool.level === "read", source: tool.source, parameters }];
     });
   }
 
   permitted(deviceId, tool, botId, attended) {
     const policy = this.store.sources(deviceId)._policy;
-    if (!policy) return tool.source !== "messages";
+    if (!policy) return tool.source !== "messages" && !appleSource(tool.source);
+    if (appleSource(tool.source) && (!ownerIPhone(this.store.device(deviceId)) || !this.isLive(deviceId) || !botId || attended !== true)) return false;
     const grant = policyFor(policy, tool.source, { agent: botId });
     return allowsLevel(grant, tool.level) && (!grant.ask || (attended === true && !!botId));
   }
@@ -380,9 +426,14 @@ export class DeviceTools {
     const policy = supplied == null ? null : cleanPolicy(supplied);
     const clean = cleanSources(policy ? Object.fromEntries(DEVICE_SOURCES.map(s => [s, policy.ceiling[s] === "ask" ? SOURCE_RULES[s].levels.at(-1) : policy.ceiling[s]])) : sources);
     if (policy) clean._policy = policy;
-    else delete clean.messages;
+    else {
+      delete clean.messages;
+      delete clean.reminders;
+      delete clean.homekit;
+    }
     const replaced = JSON.stringify(this.store.sources(deviceId)._policy) !== JSON.stringify(clean._policy);
     const device = this.store.device(deviceId);
+    if ((clean.reminders || clean.homekit) && !ownerIPhone(device)) throw new Failure("Only an owner's iPhone can share Apple Home or Reminders.");
     if (clean.alarms && (device?.kind !== "phone" || device.memberId)) throw new Failure("Only an owner's phone can share alarms.");
     this.store.setSources(deviceId, clean);
     for (const entry of this.pending.values()) {
@@ -395,6 +446,11 @@ export class DeviceTools {
 
   /** The calls waiting on a phone, as the "asks" part carries them. */
   asks() {
+    // Rebuilds include membership changes. Never leave a queued private action on a
+    // phone after another person was invited to the chat.
+    for (const { ask, tool, reject } of this.pending.values()) {
+      if (appleSource(tool.source) && !this.privateChat(ask.chatId, ask.botId)) reject(new Error("This iPhone request is no longer private."));
+    }
     return [...this.pending.values()].map((entry) => entry.ask);
   }
 
@@ -415,8 +471,17 @@ export class DeviceTools {
       }
     }
     const phones = this.phones(tool.source, tool.level);
+    const apple = appleSource(tool.source);
+    if (apple) {
+      if (!botId || !chatId || !attended || !this.privateChat(chatId, botId)) return Promise.reject(new Error("Use this iPhone tool in a private owner chat."));
+      if (Object.keys(args).some(key => !Object.hasOwn(tool.parameters.properties, key))) return Promise.reject(new Error("Unknown iPhone tool argument."));
+      if (args.deviceId === undefined && phones.length > 1) return Promise.reject(new Error("Choose the intended iPhone by deviceId."));
+      const selected = args.deviceId === undefined ? phones[0] : phones.find(p => p.id === args.deviceId);
+      if (!selected) return Promise.reject(new Error(`Connect the selected iPhone and allow ${SOURCE_NAMES[tool.source]} in Device access.`));
+      args = { ...args, deviceId: selected.id };
+    }
     if (tool.source === "messages" && (!attended || !botId || !chatId || phones.length !== 1 || phones[0].memberId || !this.isLive(phones[0].id))) return Promise.reject(new Error("Open a private chat with one Messages-enabled iPhone connected."));
-    const device = phones.find((phone) => !alarm || phone.id === args.deviceId);
+    const device = phones.find((phone) => (!alarm && !apple) || phone.id === args.deviceId);
     if (device && !this.permitted(device.id, tool, botId, attended)) return Promise.reject(new Error("This bot cannot use that phone permission here."));
     if (device && tool.source==='messages' && args.contact && !this.permitted(device.id,{source:'contacts',level:'read'},botId,attended)) return Promise.reject(new Error('Contact lookup is off. Leave the recipient blank for manual entry.'));
     if (!device) {
@@ -455,7 +520,7 @@ export class DeviceTools {
         settle(value);
       };
       const onAbort = () => done(reject, new Error("Stopped."));
-      const asleep = !alarm && !this.push?.present(device.id);
+      const asleep = !alarm && !apple && !this.push?.present(device.id);
       const timers = [
         setTimeout(() => done(reject, new Error(tool.hands ? "The person didn't finish this on their phone in time." : "The phone didn't answer. It may be off, out of reach, or Botkins may need to be opened on it.")), tool.hands ? HANDS_MS : ANSWER_MS),
       ];
@@ -490,9 +555,18 @@ export class DeviceTools {
   answer(deviceId, id, answer) {
     const entry = this.pending.get(String(id));
     if (!entry || entry.ask.deviceId !== deviceId) throw new Failure("That question is no longer open.");
-    if (answer?.ok !== true) return entry.reject(new Error(typeof answer?.error === "string" && answer.error ? answer.error.slice(0, 400) : "The phone couldn't do that."));
+    if (answer?.ok !== true) return entry.reject(new Error(entry.tool.source === "homekit" ? "Apple Home couldn't verify the change. Check access and the exact accessory and room names." : typeof answer?.error === "string" && answer.error ? answer.error.slice(0, 400) : "The phone couldn't do that."));
     let result = answer.result ?? null;
-    if (!this.permitted(deviceId, entry.tool, entry.ask.botId, entry.ask.attended)) return entry.reject(new Error("Device access changed."));
+    if (!this.permitted(deviceId, entry.tool, entry.ask.botId, entry.ask.attended) ||
+        (appleSource(entry.tool.source) && !this.privateChat(entry.ask.chatId, entry.ask.botId))) return entry.reject(new Error("Device access changed."));
+    if (entry.tool.source === "homekit") {
+      if (result?.status !== "applied") return entry.reject(new Error("Apple Home didn't verify the change."));
+      result = { status: "applied" };
+    }
+    if (entry.tool.source === "reminders") {
+      if (!result || typeof result !== "object" || Array.isArray(result)) return entry.reject(new Error("The phone didn't verify the Reminders result."));
+      result = { ...result, deviceId };
+    }
     if (entry.tool.source === "messages") {
       if (!["submitted", "cancelled", "failed", "invalid", "unavailable", "busy"].includes(result?.status)) return entry.reject(new Error("Invalid Messages result."));
       result = { status: result.status };

@@ -15,6 +15,13 @@ export type PhoneTool = {
 };
 
 export const PHONE_TOOLS = {
+  phone_home_control: { source: "homekit", level: "interact", args: ["deviceId", "accessory", "room", "home", "power", "brightness"], label: "Controlled an Apple Home accessory" },
+  phone_reminder_lists: { source: "reminders", level: "read", args: ["deviceId"], label: "Listed your reminder lists" },
+  phone_reminders: { source: "reminders", level: "read", args: ["deviceId", "listId", "query", "status", "from", "to", "limit"], label: "Found reminders" },
+  phone_reminder_get: { source: "reminders", level: "read", args: ["deviceId", "id"], label: "Read a reminder" },
+  phone_reminder_create: { source: "reminders", level: "interact", args: ["deviceId", "title", "listId", "notes", "due", "alertMinutes", "priority"], label: "Created a reminder" },
+  phone_reminder_update: { source: "reminders", level: "interact", args: ["deviceId", "id", "title", "listId", "notes", "due", "alertMinutes", "priority", "completed", "clearDue", "clearAlert"], label: "Updated a reminder" },
+  phone_reminder_delete: { source: "reminders", level: "interact", hands: true, args: ["deviceId", "id"], label: "Deleted a reminder" },
   phone_alarm_list: { source: "alarms", level: "read", args: ["deviceId"], label: "Listed your Botkins alarms" },
   phone_alarm_create: { source: "alarms", level: "interact", args: ["deviceId", "title", "at"], label: "Set an alarm" },
   phone_alarm_cancel: { source: "alarms", level: "interact", args: ["deviceId", "id"], label: "Cancelled an alarm" },
@@ -48,8 +55,10 @@ export const PHONE_TOOLS = {
 
 export type PhoneToolName = keyof typeof PHONE_TOOLS;
 
-export const SOURCES: DeviceSource[] = ["alarms", "calendar", "contacts", "health", "location", "photos", "music", "mail", "messages"];
-export const SOURCE_NAMES: Record<DeviceSource, string> = { alarms: "Alarms", calendar: "Calendar", contacts: "Contacts", health: "Health", location: "Location", photos: "Photos", music: "Apple Music", mail: "Mail", messages: "Messages" };
+export const SOURCES: DeviceSource[] = ["alarms", "homekit", "calendar", "reminders", "contacts", "health", "location", "photos", "music", "mail", "messages"];
+export const SOURCE_NAMES: Record<DeviceSource, string> = { alarms: "Alarms", calendar: "Calendar", reminders: "Reminders", homekit: "Apple Home", contacts: "Contacts", health: "Health", location: "Location", photos: "Photos", music: "Apple Music", mail: "Mail", messages: "Messages" };
+export const APPLE_ACCESS = { homekit: "device-homekit-v1", reminders: "device-reminders-v1" } as const;
+export const isAppleSource = (source?: DeviceSource): source is keyof typeof APPLE_ACCESS => source === "reminders" || source === "homekit";
 
 const RANK: Record<DeviceLevel, number> = { off: 0, read: 1, interact: 2 };
 

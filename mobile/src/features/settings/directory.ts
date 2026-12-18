@@ -103,7 +103,7 @@ export function directory(a: Access): Section[] {
   safety("approvals", "Approvals", "/settings/approvals", "ask first allow yolo tools", owner);
   safety("access", "Bot permissions", "/settings/access", "projects folders files access", owner && a.access);
   safety("credentials", "Credential Vault", "/credentials", "credentials keys secrets passwords vault 1password bitwarden proton grants audit totp autofill", owner && has("credentials-v1"));
-  safety("device", "Device access", "/tools/device", "calendar contacts health location photos music mail", !a.hostedDemo);
+  safety("device", "Device access", "/tools/device", "calendar contacts health location photos music mail apple home homekit reminders", !a.hostedDemo);
   const scopes = group("Bot permissions");
   for (const section of ["bots", "routines", "spaces", "recipients", "codes"]) {
     scopes("permissions-" + section, section === "codes" ? "Verification codes" : section[0].toUpperCase() + section.slice(1), { pathname: "/settings/permissions/[section]", params: { section } }, "permissions scopes", permissions);

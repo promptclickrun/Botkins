@@ -12,6 +12,11 @@ let legacy: unknown[] | undefined;
 let pending: Promise<boolean> | undefined;
 let writes: Promise<void> = Promise.resolve();
 const listeners = new Set<() => void>();
+const choiceListeners = new Set<() => void>();
+export function onAIChoiceChange(listener: () => void) {
+  choiceListeners.add(listener);
+  return () => { choiceListeners.delete(listener); };
+}
 
 export function onWithdrawal(stop: () => void) {
   listeners.add(stop);
@@ -30,6 +35,7 @@ export async function withdrawAI() {
   legacy = undefined;
   const write = save('deny');
   for (const stop of listeners) stop();
+  for (const changed of choiceListeners) changed();
   await write;
 }
 
@@ -51,6 +57,7 @@ function ask() {
     if (current !== generation) return false;
     decision = next;
     legacy = undefined;
+    for (const changed of choiceListeners) changed();
     return yes;
   }).finally(() => { pending = undefined; });
   return pending;
