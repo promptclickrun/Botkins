@@ -12,7 +12,18 @@ export const useAssist=create<View>(()=>({}));
 const {getState:get,setState:set}=useAssist;
 let serial=0;
 const id=()=>`${Date.now()}-${++serial}`;
-const request=(t:Target,data:object)=>callHost<{route:string;answer?:string}>(t.host,'link.screenAssist',{chatId:unscopeId(t.chatId),botId:unscopeId(t.botId),...data});
+async function request(t: Target, data: {action: 'route' | 'ask' | 'cancel'; id: string; [key: string]: unknown}) {
+  try {
+    return await callHost<{route:string;answer?:string}>(t.host,'link.screenAssist',{chatId:unscopeId(t.chatId),botId:unscopeId(t.botId),...data});
+  } catch (error) {
+    // Link deliberately hides internal failures. Explain the failed step without exposing host details.
+    if (error instanceof Error && error.message === "That didn't work on your computer.") {
+      if (data.action === 'route') throw Error('Screen sharing couldn’t start. Check the computer-use model on your computer.');
+      if (data.action === 'ask') throw Error('Your computer couldn’t answer this screen question. Try again or stop sharing to send a regular message.');
+    }
+    throw error;
+  }
+}
 const permitted=(t:Target)=> !useDevicePrefs.getState().limits?.some(x=>x.host===t.host && x.source==='screen' && (x.agent==='*'||x.agent===unscopeId(t.botId)) && x.choice==='off');
 export function activeFor(host:string,chat:string,bot:string){
   const s=get().active;

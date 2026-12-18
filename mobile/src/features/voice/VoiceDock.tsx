@@ -1,9 +1,9 @@
 // The voice dock: a chat's message box, turned into its live voice call. The bot stands on the
 // dock's top edge, large; under it two lines (what the bot is doing, then the error, an ask or the live
-// caption), then at most three controls: Mute, Interrupt while the bot speaks (the hold strip in push to
+// caption), then Mute, optional screen sharing in the large dock, Interrupt (the hold strip in push to
 // talk) and End. Speaker and Keyboard open from a long press on the dock. The chat above stays as it is
 // and shows what is said.
-import { Hand, Mic, MicOff, PhoneOff } from "lucide-react-native";
+import { Hand, Mic, MicOff, PhoneOff, ScreenShare, ScreenShareOff } from "lucide-react-native";
 import { useEffect, useState } from "react";
 import { Animated, View } from "react-native";
 import { useBot } from "@/state/hooks";
@@ -117,7 +117,9 @@ function Control({ control, call, name, size, soft }: { control: DockControl; ca
   }
 }
 
-function Dock({ callId, chatId, botId, computer, typing, hero }: { callId: number; chatId: string; botId: string; computer?: string; typing: boolean; /** Agents home tab: replaces the dock bar with a large centered avatar and mic and audio output controls. */ hero?: boolean }) {
+type ScreenAction = { sharing: boolean; onPress: () => void };
+
+function Dock({ callId, chatId, botId, computer, typing, hero, screenAction }: { callId: number; chatId: string; botId: string; computer?: string; typing: boolean; hero?: boolean; screenAction?: ScreenAction }) {
   const { colors } = useTheme();
   const bot = useBot(botId);
   const call = useLiveSession({ callId, chatId, botId, computer, typing });
@@ -188,6 +190,7 @@ function Dock({ callId, chatId, botId, computer, typing, hero }: { callId: numbe
   );
 
   if (hero) {
+    const share = call.live && !call.failed && screenAction;
     return (
       <View testID="voice-dock-hero" accessibilityActions={a11yActions} onAccessibilityAction={onA11yAction} style={{ alignItems: "center", gap: space.md, paddingTop: space.xs, paddingBottom: space.xs }}>
         {/* Wrap only the region above the buttons so HoldMenu's long-press never steals HoldStrip in push-to-talk. */}
@@ -207,9 +210,18 @@ function Dock({ callId, chatId, botId, computer, typing, hero }: { callId: numbe
             </View>
           </View>
         </HoldMenu>
-        <View testID="voice-controls" style={{ alignSelf: call.push ? "stretch" : "center", marginHorizontal: call.push ? space.md : 0 }}>
-          <Glass style={{ flexDirection: "row", alignItems: "center", gap: space.sm, padding: space.xs, borderRadius: radius.pill, overflow: "hidden" }}>
-            {row}
+        <View testID="voice-controls" style={{ alignSelf: call.push ? "stretch" : "center", marginHorizontal: call.push && !share ? space.md : 0 }}>
+          <Glass style={{ flexDirection: "row", alignItems: "center", gap: share && call.push ? space.xs : space.sm, padding: space.xs, borderRadius: radius.pill, overflow: "hidden" }}>
+            {row[0]}
+            {!!share && <IconButton
+              testID="voice-share-screen" size={CONTROL}
+              icon={share.sharing ? ScreenShareOff : ScreenShare}
+              label={share.sharing ? "Stop sharing screen" : "Share screen"}
+              accessibilityState={{ selected: share.sharing }}
+              color={share.sharing ? colors.accent : undefined}
+              onPress={share.onPress}
+            />}
+            {row.slice(1)}
           </Glass>
         </View>
       </View>
@@ -249,7 +261,7 @@ function Dock({ callId, chatId, botId, computer, typing, hero }: { callId: numbe
  * Draws a chat's live voice call, when it has one. It takes the message box's place (the chat's
  * screen leaves the box out while `typing` is off), and the call ends when this goes away.
  */
-export function VoiceDock({ chatId, hero, active = true }: { chatId: string; hero?: boolean; active?: boolean }) {
+export function VoiceDock({ chatId, hero, active = true, screenAction }: { chatId: string; hero?: boolean; active?: boolean; screenAction?: ScreenAction }) {
   // Main Chat can stay mounted underneath Inbox. Only a focused route can join a call.
   // A sheet or temporary blur must not disconnect a call that already started here.
   const current = useLiveCall((state) => state.call?.chatId === chatId ? state.call : null);
@@ -274,5 +286,5 @@ export function VoiceDock({ chatId, hero, active = true }: { chatId: string; her
   }, [callId]);
   if (!call) return null;
   // A new call, another bot or another computer starts from nothing.
-  return <Dock key={JSON.stringify([computer, call.id])} callId={call.id} chatId={chatId} botId={call.botId} computer={computer} typing={call.typing} hero={hero} />;
+  return <Dock key={JSON.stringify([computer, call.id])} callId={call.id} chatId={chatId} botId={call.botId} computer={computer} typing={call.typing} hero={hero} screenAction={active ? screenAction : undefined} />;
 }

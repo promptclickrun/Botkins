@@ -187,6 +187,24 @@ function loadComposer(overrides: {
   return { ComposerMod, hapticCalls, drafts: split.drafts };
 }
 
+test("Share screen lives in Attachments after sketch and does not pick, upload or send a file", async t => {
+  const share = t.mock.fn();
+  const upload = t.mock.fn(async () => ({ path: "unexpected" }));
+  const { ComposerMod } = loadComposer({ upload });
+  const props = { chatId: "screen", bots: new Map(), model: { name: "Model" }, value: "draft", onChange() {},
+    inputRef: createRef(), onSend: t.mock.fn(), keyboardProgress: { value: 0 } };
+  const tree = await mount(el(ComposerMod.Composer, { ...props, onShareScreen: share }));
+  t.after(tree.unmount);
+  const menu = () => tree.root.root.findByType("MenuView" as never).props;
+  assert.deepEqual(menu().actions.map((a: { title: string }) => a.title), ["Take photo", "Photo library", "Choose files", "Draw a sketch", "Share screen"]);
+  await act(async () => menu().onPressAction({ nativeEvent: { event: "share-screen" } }));
+  assert.equal(share.mock.callCount(), 1);
+  assert.equal(upload.mock.callCount(), 0);
+  assert.equal(props.onSend.mock.callCount(), 0);
+  await act(async () => tree.root.update(el(ComposerMod.Composer, props)));
+  assert.equal(menu().actions.some((a: { id: string }) => a.id === "share-screen"), false);
+});
+
 test("Photo library sends a photo, video and animated GIF together and restores the files if send fails", async t => {
   const assets = [
     { uri: "file:///IMG_031.HEIC", type: "image", mimeType: "image/heic" },

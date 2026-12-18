@@ -122,6 +122,7 @@ final class SettleOnce<Value> {
 final class ComposeLifecycle {
   private let settle: SettleOnce<MessageOutcome>
   private(set) var outcome: MessageOutcome?
+  private var attemptedDismissal = false
 
   init(settle: @escaping (MessageOutcome) -> Void) { self.settle = SettleOnce(settle) }
 
@@ -141,11 +142,16 @@ final class ComposeLifecycle {
   /// The sheet never reached the screen.
   func notPresented() { settle(.busy("presenter")) }
 
-  /// One look at the screen while the sheet is open (the native half looks every second). A sheet that
-  /// is gone without a word from its delegate or its dismissal ends the request, with the delegate's
-  /// result if it gave one. A sheet still there, however long, is left alone.
-  func check(stillThere: Bool) {
-    if !stillThere { interrupted() }
+  /// UIKit may ignore a dismissal during a transition. Once Messages has a result,
+  /// retry without animation if the sheet is still there on the next observation.
+  /// An unfinished draft can stay open indefinitely. Never guess that it was sent.
+  func check(stillThere: Bool, transitioning: Bool = false, dismiss: (Bool) -> Void = { _ in }) {
+    guard !isSettled else { return }
+    guard stillThere else { return interrupted() }
+    guard outcome != nil, !transitioning else { return }
+    let animate = !attemptedDismissal
+    attemptedDismissal = true
+    dismiss(animate)
   }
 }
 

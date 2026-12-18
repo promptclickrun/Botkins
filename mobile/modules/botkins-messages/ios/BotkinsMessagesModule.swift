@@ -14,26 +14,51 @@ struct MessageRequestRecord: Record {
 
 /// The sheet's delegate and its presentation's. Holds the one request until it settles. UIKit calls it
 /// on the main thread only.
+@MainActor
 private final class ComposeSession: NSObject, MFMessageComposeViewControllerDelegate, UIAdaptivePresentationControllerDelegate {
   let lifecycle: ComposeLifecycle
   weak var controller: MFMessageComposeViewController?
 
   init(lifecycle: ComposeLifecycle) { self.lifecycle = lifecycle }
 
-  func messageComposeViewController(_ controller: MFMessageComposeViewController, didFinishWith result: MessageComposeResult) {
+  nonisolated func messageComposeViewController(_ controller: MFMessageComposeViewController, didFinishWith result: MessageComposeResult) {
+    let outcome: MessageOutcome
     switch result {
     // "sent" only means the person tapped Send and Messages took the message; it says nothing about delivery.
-    case .sent: lifecycle.finished(.submitted)
-    case .cancelled: lifecycle.finished(.cancelled)
-    case .failed: lifecycle.finished(.failed("compose-failed"))
-    @unknown default: lifecycle.finished(.failed("unknown-result"))
+    case .sent: outcome = .submitted
+    case .cancelled: outcome = .cancelled
+    case .failed: outcome = .failed("compose-failed")
+    @unknown default: outcome = .failed("unknown-result")
     }
-    // The answer goes out once the sheet is gone, so the next request finds a free presenter.
-    guard controller.presentingViewController != nil else { return lifecycle.dismissed() }
-    controller.dismiss(animated: true) { [lifecycle] in lifecycle.dismissed() }
+    // The delegate protocol does not declare a MainActor requirement. Keep the
+    // result ahead of dismissal callbacks without handing UIKit objects across queues.
+    if Thread.isMainThread { MainActor.assumeIsolated { finish(outcome) } }
+    else { DispatchQueue.main.async { self.finish(outcome) } }
+  }
+
+  private func finish(_ outcome: MessageOutcome) {
+    guard lifecycle.outcome == nil, !lifecycle.isSettled else { return }
+    lifecycle.finished(outcome)
+    // Let MessageUI finish handling the X/Send action before starting our own transition.
+    DispatchQueue.main.async { [weak self] in self?.checkPresentation() }
+  }
+
+  func checkPresentation() {
+    guard let sheet = controller else { return lifecycle.interrupted() }
+    let presenter = sheet.presentingViewController
+    let moving = sheet.isBeingPresented || sheet.isBeingDismissed || sheet.transitionCoordinator != nil
+    lifecycle.check(stillThere: presenter != nil || moving, transitioning: moving) { animated in
+      // Calling dismiss on the composer itself can close only a child it presented.
+      // Use the actual presenter, but never dismiss a replacement modal.
+      guard let presenter, presenter.presentedViewController === sheet else { return }
+      presenter.dismiss(animated: animated) { [weak sheet, lifecycle] in
+        if sheet?.presentingViewController == nil { lifecycle.dismissed() }
+      }
+    }
   }
 
   func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
+    guard presentationController.presentedViewController === controller else { return }
     lifecycle.dismissed()
   }
 }
@@ -140,12 +165,14 @@ public final class BotkinsMessagesModule: Module {
     let session = ComposeSession(lifecycle: lifecycle)
     session.controller = controller
     controller.messageComposeDelegate = session
-    controller.presentationController?.delegate = session
     self.session = session
     presenter.present(controller, animated: true) {
       // The presenter left the window while the sheet was on its way, so it never showed.
-      if controller.presentingViewController == nil { lifecycle.notPresented() }
+      if controller.presentingViewController == nil, lifecycle.outcome == nil { lifecycle.notPresented() }
     }
+    // The presentation controller may be replaced when UIKit adapts the sheet.
+    // Do not displace MessageUI's own delegate if it installed one.
+    if controller.presentationController?.delegate == nil { controller.presentationController?.delegate = session }
     // UIKit refuses a presentation it can't make without calling the completion.
     if controller.presentingViewController == nil, !controller.isBeingPresented { lifecycle.notPresented() }
     else { watchPresentation(session) }
@@ -156,8 +183,7 @@ public final class BotkinsMessagesModule: Module {
   private func watchPresentation(_ expected: ComposeSession) {
     DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self, weak expected] in
       guard let self, let expected, self.session === expected else { return }
-      let sheet = expected.controller
-      expected.lifecycle.check(stillThere: sheet?.presentingViewController != nil || sheet?.isBeingPresented == true)
+      expected.checkPresentation()
       if self.session === expected { self.watchPresentation(expected) }
     }
   }
@@ -179,8 +205,9 @@ public final class BotkinsMessagesModule: Module {
   private func endSession(dismiss: Bool) {
     guard let session else { return }
     self.session = nil
-    if dismiss, let controller = session.controller, controller.presentingViewController != nil {
-      controller.dismiss(animated: false)
+    if dismiss, let controller = session.controller, let presenter = controller.presentingViewController,
+       presenter.presentedViewController === controller {
+      presenter.dismiss(animated: false)
     }
     session.lifecycle.interrupted()
   }

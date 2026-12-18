@@ -376,6 +376,7 @@ test("MessageStaging.swift: rules, staging and one settle per sheet", { skip: !s
       { status: "busy", reason: "presenter" },
     ]);
     assert.equal(seen.raced, 1);
+    assert.deepEqual(seen.closeAttempts, [true, false]);
   } finally {
     rmSync(out, { recursive: true, force: true });
   }

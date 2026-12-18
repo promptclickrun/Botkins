@@ -83,6 +83,35 @@ precondition(!lost.isSettled)
 lost.check(stillThere: false)
 precondition(lost.isSettled)
 
+// X during presentation, followed by one dropped UIKit dismissal. A draft the
+// person is still editing must never be dismissed by the presentation watch.
+var closeAttempts: [Bool] = []
+var closed: [MessageOutcome] = []
+let draft = ComposeLifecycle { closed.append($0) }
+func observe(_ attached: Bool, moving: Bool = false) {
+  draft.check(stillThere: attached, transitioning: moving) { animated in closeAttempts.append(animated) }
+}
+observe(true)
+precondition(closeAttempts.isEmpty)
+draft.finished(.cancelled)
+observe(true, moving: true)
+precondition(closeAttempts.isEmpty)
+observe(true)
+precondition(closeAttempts == [true] && closed.isEmpty)
+draft.finished(.submitted)
+observe(true, moving: true)
+observe(true)
+precondition(closeAttempts == [true, false] && closed.isEmpty)
+observe(false)
+observe(true)
+draft.dismissed()
+precondition(closeAttempts == [true, false] && closed == [.cancelled])
+let next = ComposeLifecycle { closed.append($0) }
+next.finished(.submitted)
+next.check(stillThere: true) { animate in precondition(animate); next.dismissed() }
+precondition(closed == [.cancelled, .submitted])
+out["closeAttempts"] = closeAttempts
+
 // From many threads at once, still one answer.
 var raced = 0
 let lock = NSLock()

@@ -16,7 +16,7 @@ export function phoneAssist(ws, check = checkComputerModel, infer = streamComput
     const bot = ws.state.bots.find(b => b.id === botId);
     const valid = () => bot && chat && chat.botId === bot.id && !chat.botIds?.length && !chat.projectChat && !chat.archived && isOwnerOnlyChat(ws, chat);
     if (!valid()) throw Error('Screen assistance needs a private chat.');
-    const selected = () => ws.state.settings.computerUseModel ?? ws.chosenModel(chat);
+    const selected = () => ws.state.settings.computerUseModel ?? ws.effectiveModel(chat);
     const pinned = JSON.stringify(selected());
     if (!['route','ask'].includes(action)) throw Error('Unknown screen request.');
     if (action === 'ask') old?.controller.abort();
@@ -36,8 +36,8 @@ export function phoneAssist(ws, check = checkComputerModel, infer = streamComput
       let answer='';
       for await (const text of infer(ws,choice,{botId,chatId,system,signal,images:[{mimeType:'image/jpeg',data:jpeg}],prompt:`Prior steps (may be outdated): ${context}\nCurrent question: ${question}`})) {
         if (!valid() || signal.aborted || pinned!==JSON.stringify(selected())) throw Error('Screen session ended.');
-        answer+=text;
-        if(answer.length>1600) break;
+        // Bound the text, but let the decoder verify the final event even on a long reply.
+        if (answer.length < 1600) answer += text.slice(0, 1600 - answer.length);
       }
       if (signal.aborted || !answer.trim()) throw Error('No current screen answer.');
       return {route,answer:answer.trim().slice(0,1600)};
