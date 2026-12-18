@@ -42,24 +42,34 @@ function write(value: string): Promise<boolean> {
 type Transition = { record: FirstRunRecord; shown: boolean; then?: () => void };
 let failed: Transition | null = null;
 let retrying = false;
+/** Counts transitions as they start. Only the newest may hold a retry, move the screen or run `then`. */
+let latest = 0;
 
 /**
  * Records a stage. `shown` is applied on screen at once (the first connection must not lose its
  * setup); otherwise the screen moves only once the stage is kept. `then` runs once, after the write
  * is kept. A failed write is held with its `then` for `retrySave`, which replays that transition.
+ * A newer transition supersedes an older one: its success drops the older failed retry with its
+ * `then`, and an older write that finishes later never moves the screen or keeps a retry.
  */
 async function transition(t: Transition): Promise<boolean> {
+  const turn = ++latest;
   const apply = () => useFirstRun.setState({ stage: t.record.stage, host: t.record.host, ...(t.record.stage === "done" && { finishedNow: true }) });
   if (t.shown) apply();
   const ok = await write(encodeFirstRun(t.record));
+  const current = turn === latest;
   if (!ok) {
-    failed = t;
-    useFirstRun.setState({ unsaved: true });
+    if (current) {
+      failed = t;
+      useFirstRun.setState({ unsaved: true });
+    }
     return false;
   }
-  if (failed === t || failed?.record.stage === t.record.stage) failed = null;
+  if (!current) return true;
+  // The newest progress is kept: any earlier failure, and its follow-up, no longer applies.
+  failed = null;
   if (!t.shown) apply();
-  useFirstRun.setState({ unsaved: !!failed });
+  useFirstRun.setState({ unsaved: false });
   t.then?.();
   return true;
 }

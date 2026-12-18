@@ -19,7 +19,7 @@ type World = {
   /** Simulated keychain: false makes the next writes fail. */
   keychain?: boolean;
   sources?: string[];
-  stage?: "access" | "next";
+  stage?: "access" | "next" | "new";
 };
 
 async function render(world: World, screen: "Next" | "Access" | "FirstRun" = "Next") {
@@ -41,7 +41,9 @@ async function render(world: World, screen: "Next" | "Access" | "FirstRun" = "Ne
     "@/features/firstRun/logic": logic,
   });
   await store.loadFirstRun(0);
-  store.useFirstRun.setState({ stage: world.stage ?? "next", host: "mac", loaded: true, unsaved: false });
+  // "new": a fresh install whose first real connection runs the real afterConnection.
+  if (world.stage === "new") await store.afterConnection("/");
+  else store.useFirstRun.setState({ stage: world.stage ?? "next", host: "mac", loaded: true, unsaved: false });
   const listeners = new Set<() => void>();
   const ui = {
     BotAvatar: () => null, Loading: (p: { label?: string }) => el("Loading", p), MascotPair: () => null,
@@ -253,5 +255,29 @@ test("a member's Check again re-evaluates the kept pick and opens New bot once",
   assert.deepEqual(v.pushes, [{ pathname: "/bot/new", params: { starter: "helper", firstRun: "1" } }]);
   await v.change({});
   assert.equal(v.pushes.length, 1, "once");
+  await v.unmount();
+});
+
+test("a failed first-connection write is superseded by a successful Done: next stays, no replay of access", async () => {
+  const v = await render(owner({ keychain: false, stage: "new", models: [] }), "FirstRun");
+  await v.settle();
+  assert.deepEqual(v.writes, [{ stage: "access", ok: false }]);
+  assert.equal(v.store.useFirstRun.getState().stage, "access", "setup still opens");
+  assert.ok(v.find("Button", (p) => p.title === "Try again"));
+  // Storage is back; the person taps Done, not Try again.
+  await v.change({ keychain: true });
+  await act(async () => (v.find("AccessList").props.onDone as () => void)());
+  await v.settle();
+  assert.deepEqual(v.writes, [{ stage: "access", ok: false }, { stage: "next", ok: true }]);
+  assert.equal(v.store.useFirstRun.getState().stage, "next");
+  assert.equal(v.store.useFirstRun.getState().unsaved, false);
+  assert.equal(v.find("Button", (p) => p.title === "Try again"), undefined, "Try again is gone");
+  assert.ok(v.find("Row", starter), "the starters show");
+  // A stale retry can't write access or move back.
+  assert.equal(await v.store.retrySave(), false);
+  await v.settle();
+  assert.deepEqual(v.writes.map((w) => w.stage), ["access", "next"]);
+  assert.equal(v.store.useFirstRun.getState().stage, "next");
+  assert.equal(v.find("AccessList"), undefined);
   await v.unmount();
 });
