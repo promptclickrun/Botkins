@@ -1,9 +1,9 @@
 import { router, useIsFocused } from "expo-router";
 import type { BottomTabBarProps } from "expo-router/js-tabs";
 import { ArrowUpDown, ChevronLeft, ChevronRight, LayoutGrid, type LucideIcon, Search, Settings, SlidersHorizontal, SquarePen } from "lucide-react-native";
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, useWindowDimensions, View } from "react-native";
-import { useKeyboardState } from "react-native-keyboard-controller";
+import { KeyboardController, KeyboardEvents } from "react-native-keyboard-controller";
 import Animated, { LinearTransition } from "react-native-reanimated";
 import { useCanStartThread } from "@/features/home/useWorkAccess";
 import { useCan } from "@/state/hooks";
@@ -17,6 +17,24 @@ import { placeGroups, placeTitle } from "./places";
 import { usePlaces } from "./usePlaces";
 
 type Page = "tabs" | "more" | "destinations";
+
+// Restore the dock behind the departing keyboard. Android can send only the final event.
+function useDockCovered() {
+  const [covered, setCovered] = useState(() => KeyboardController.isVisible());
+  useLayoutEffect(() => {
+    const show = () => setCovered(true);
+    const hide = () => setCovered(false);
+    const subscriptions = [
+      KeyboardEvents.addListener("keyboardWillShow", show),
+      KeyboardEvents.addListener("keyboardWillHide", hide),
+      KeyboardEvents.addListener("keyboardDidShow", show),
+      KeyboardEvents.addListener("keyboardDidHide", hide),
+    ];
+    setCovered(KeyboardController.isVisible());
+    return () => subscriptions.forEach(subscription => subscription.remove());
+  }, []);
+  return covered;
+}
 
 function Destinations({ page, setPage }: { page: Page; setPage: (page: Page) => void }) {
   const available = usePlaces();
@@ -61,16 +79,15 @@ export function PhoneDock({ state, descriptors, emitter, navigateToTab, insets }
   const badge = badgeColors(theme);
   const { width, height } = useWindowDimensions();
   const canStart = useCanStartThread(useCan("chats", "create"));
-  const keyboard = useKeyboardState(value => value.isVisible);
+  const keyboard = useDockCovered();
   const focused = useIsFocused();
   const motion = useMotion();
   const [page, setPage] = useState<Page>("tabs");
-  const open = page !== "tabs";
+  const open = !keyboard && page !== "tabs";
   const current = state.routes[state.index]?.key;
   useEffect(() => { setPage("tabs"); }, [current, focused, keyboard]);
   const back = () => setPage(page === "destinations" ? "more" : "tabs");
   useBackLayer("pane", back, open && focused);
-  if (keyboard) return null;
   const { routes } = state;
   const more = routes.find(route => route.name === "all");
   const { size, pad, bottom } = phoneDockMetrics(width, insets);
@@ -79,10 +96,13 @@ export function PhoneDock({ state, descriptors, emitter, navigateToTab, insets }
     const event = emitter.emit({ type: "tabPress", target: key, canPreventDefault: true });
     if (key !== current && !event.defaultPrevented) navigateToTab(key);
   };
-  return <View pointerEvents="box-none" accessibilityViewIsModal={open} onAccessibilityEscape={open ? back : undefined} style={StyleSheet.absoluteFill}>
+  // Move offscreen instead of detaching and rebuilding the native glass and tab controls.
+  return <View pointerEvents={keyboard ? "none" : "box-none"} aria-hidden={keyboard}
+    accessibilityViewIsModal={open} onAccessibilityEscape={open ? back : undefined}
+    style={[StyleSheet.absoluteFill, keyboard && { transform: [{ translateY: height }] }]}>
     {open && <Pressable accessibilityLabel="Close menu" accessibilityRole="button" style={StyleSheet.absoluteFill} onPress={() => setPage("tabs")} />}
     <View pointerEvents="box-none" style={{ position: "absolute", bottom, height: maxHeight, left: insets.left + pad, right: insets.right + pad, flexDirection: "row", alignItems: "flex-end", gap: space.sm }}>
-      <Animated.View layout={motion ? LinearTransition.duration(200) : undefined} style={{ flex: 1, maxHeight, borderRadius: 32, overflow: "hidden" }}>
+      <Animated.View layout={motion && !keyboard ? LinearTransition.duration(200) : undefined} style={{ flex: 1, maxHeight, borderRadius: 32, overflow: "hidden" }}>
         <Glass style={{ borderRadius: 32, overflow: "hidden", maxHeight }}>
           {open && more ? <Destinations page={page} setPage={setPage} /> : (
             <View role="tablist" style={{ flexDirection: "row", padding: 4, height: size }}>

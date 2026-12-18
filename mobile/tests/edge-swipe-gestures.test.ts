@@ -557,6 +557,8 @@ test("Drawer closes via swipe toward its leading edge, cancels midway, and mirro
     }) as { default: React.ComponentType };
 
     const mounted = await mount(el(mod.default));
+    const panel = mounted.root.root.findByType("Glass").props.style;
+    assert.equal(panel.backgroundColor, COLORS.canvas, "the dock must stay covered even before the native glass renders");
     const dismissPan = h.pans[h.pans.length - 1]!;
     assert.equal(dismissPan.activeOffsetX, rtl ? 14 : -14);
     assert.equal(dismissPan.failOffsetX, rtl ? -EDGE_SWIPE.FAIL_OPPOSITE_X : EDGE_SWIPE.FAIL_OPPOSITE_X);

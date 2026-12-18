@@ -230,13 +230,21 @@ test("a wide iPhone window (the Duo opened) keeps the native tabs; the tablet ba
   assert.equal(screen.root.root.findAllByType("NativeTabs").length, 1);
 });
 
-test("More expands in place, follows saved choices and grants, and keeps the editor reachable", async t => {
+async function mountPhoneDock() {
   const visited: string[] = [];
+  const listeners = new Map<string, () => void>();
+  const keyboard = (event: string) => act(async () => { listeners.get(event)?.(); });
   const router = { push: (path: string) => visited.push(path), navigate: (to: string | { pathname: string; params: { destination: string } }) => visited.push(typeof to === "string" ? to : `${to.pathname}:${to.params.destination}`) };
   const { PhoneDock } = phoneModule("../src/features/all/PhoneDock", {
     "expo-router": { router, useIsFocused: () => true },
     "react-native": { ...native, Pressable: "Pressable", StyleSheet: { absoluteFill: {} }, BackHandler: { addEventListener: () => ({ remove() {} }) } },
-    "react-native-keyboard-controller": { useKeyboardState: () => false },
+    "react-native-keyboard-controller": {
+      KeyboardController: { isVisible: () => false },
+      KeyboardEvents: { addListener(event: string, listener: () => void) {
+        listeners.set(event, listener);
+        return { remove: () => listeners.delete(event) };
+      } },
+    },
     "@/features/home/useWorkAccess": phoneModule("../src/features/home/useWorkAccess", {
       "@/state/link": { pooledEntries: () => [{ pairing: { serverId: "other" }, synced: true, link: "online", parts: { meta: { serverId: "other" } } }] },
     }),
@@ -253,10 +261,44 @@ test("More expands in place, follows saved choices and grants, and keeps the edi
   const descriptors = Object.fromEntries(routes.map(({ name }) => [name, { options: { title: name === "all" ? "More" : name } }]));
   const screen = await mount(el(PhoneDock, { state: { routes, index: 3 }, descriptors, insets,
     emitter: { emit: ({target}: {target: string}) => { visited.push("press:" + target); return {}; } }, navigateToTab: (key: string) => visited.push(key) }));
-  t.after(screen.unmount);
   const buttons = () => screen.root.root.findAllByType("Tap");
   const labels = () => buttons().map(node => node.props.accessibilityLabel);
   const tap = (label: string) => act(async () => { buttons().find(node => node.props.accessibilityLabel === label)!.props.onPress(); });
+  return { screen, visited, keyboard, listeners, labels, tap, before };
+}
+
+test("the Chat dock returns at keyboard dismissal without remounting, even after a quick refocus", async () => {
+  const { screen, keyboard, listeners, tap } = await mountPhoneDock();
+  const dock = () => screen.root.root.findByType("View").props;
+  const tabList = () => screen.root.root.findByProps({ role: "tablist" });
+  const tabs = tabList();
+  await keyboard("keyboardWillShow");
+  assert.ok(dock().style[1].transform[0].translateY >= native.useWindowDimensions().height);
+  assert.equal(dock().pointerEvents, "none");
+  assert.equal(dock()["aria-hidden"], true);
+  assert.equal(tabList(), tabs);
+  await keyboard("keyboardWillHide");
+  assert.ok(!dock().style[1]);
+  assert.equal(dock().pointerEvents, "box-none");
+  assert.equal(dock()["aria-hidden"], false);
+  assert.equal(tabList(), tabs);
+  await keyboard("keyboardWillShow");
+  assert.equal(dock().pointerEvents, "none");
+  await keyboard("keyboardDidHide");
+  assert.equal(dock().pointerEvents, "box-none");
+  assert.equal(tabList(), tabs);
+  await tap("More");
+  await keyboard("keyboardWillShow");
+  await keyboard("keyboardWillHide");
+  assert.equal(dock().accessibilityViewIsModal, false);
+  assert.ok(tabList());
+  await screen.unmount();
+  assert.equal(listeners.size, 0);
+});
+
+test("More expands in place, follows saved choices and grants, and keeps the editor reachable", async t => {
+  const { screen, visited, labels, tap, before } = await mountPhoneDock();
+  t.after(screen.unmount);
   await tap("More");
   assert.deepEqual(labels(), ["Search", "Wiki", "Tasks", "Work", "Spaces", "All destinations", "New thread"]);
   await tap("All destinations");
