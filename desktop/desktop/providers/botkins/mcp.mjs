@@ -22,18 +22,22 @@ function record(config) {
 }
 
 /** Expands home-relative paths the same way the Pi stdio transport does. */
-function expandHome(path) {
-  if (path === "~") return homedir();
-  return path.startsWith("~/") || (process.platform === "win32" && path.startsWith("~\\")) ? join(homedir(), path.slice(2)) : path;
+function expandHome(path, home) {
+  if (path === "~") return home;
+  return path.startsWith("~/") || (process.platform === "win32" && path.startsWith("~\\")) ? join(home, path.slice(2)) : path;
 }
 
 /** Passes resolved Botkins settings to the transport without inheriting the host environment. */
-export async function mcpTransportFactory() {
+export async function mcpTransportFactory(shellHome) {
   const { StdioTransport, StreamableHttpTransport } = await import("@earendil-works/pi-mcp");
-  return ({ config }, cwd, authProvider) => config.url
-    ? new StreamableHttpTransport({ url: config.url, headers: config.headers, authProvider })
-    : new StdioTransport({ command: expandHome(config.command), args: config.args?.map(expandHome), cwd: resolve(cwd, expandHome(config.cwd ?? ".")),
+  return ({ config }, cwd, authProvider) => {
+    if (config.url) return new StreamableHttpTransport({ url: config.url, headers: config.headers, authProvider });
+    // Only a personal server receives the member's home from integrations. Shared servers keep their own paths.
+    const home = shellHome && config.env?.HOME === shellHome.HOME ? shellHome.HOME : homedir();
+    const expand = path => expandHome(path, home);
+    return new StdioTransport({ command: expand(config.command), args: config.args?.map(expand), cwd: resolve(cwd, expand(config.cwd ?? ".")),
       env: config.env, inheritEnv: false, stderr: "pipe" });
+  };
 }
 
 /** Register only these records. The calling extension must disable its default file config loader. */

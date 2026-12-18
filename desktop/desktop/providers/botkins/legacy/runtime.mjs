@@ -209,7 +209,7 @@ export class LegacySession extends ProviderSession {
     const factories = [pi => this.extension(pi)];
     const hasServers = Object.keys(this.servers).length > 0;
     // Pi's MCP extension spills oversized output before tool_result and exposes no spill option.
-    if (hasServers) factories.push({ name: "mcp", factory: createMcpExtension({ createTransport: await mcpTransportFactory(), loadConfig: () => ({ servers: [], errors: [] }), logPath: join(agentDir, "mcp.log"),
+    if (hasServers) factories.push({ name: "mcp", factory: createMcpExtension({ createTransport: await mcpTransportFactory(spec.shellHome), loadConfig: () => ({ servers: [], errors: [] }), logPath: join(agentDir, "mcp.log"),
       credentials: { forServer: () => ({ load: () => undefined, save() {}, withRefreshLock: fn => fn() }), tokens: () => undefined, remove: () => false } }) });
     // Reviewed Marketplace packages load as Pi's `-e` sources do: their extensions, prompt templates
     // and skills, and nothing of the person's own Pi setup or of the project's .pi folder.

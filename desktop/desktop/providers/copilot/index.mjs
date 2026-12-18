@@ -156,6 +156,10 @@ function sessionHooks({ pluginHooks, botId, shellHome, sourcesOnly }) {
   async function onPreToolUse(input, invocation) {
     const result = await handlers?.onPreToolUse?.(input, invocation);
     if (result?.permissionDecision === "deny" || !/^(bash|shell|powershell)$/i.test(input.toolName)) return result;
+    // With an explicit hook ask, Copilot runs the original command after approval, ignoring modifiedArgs.
+    if (shellHome && result?.permissionDecision === "ask") {
+      return { permissionDecision: "deny", permissionDecisionReason: "Copilot can't keep this member's home folder when a plugin asks for approval. The command didn't run." };
+    }
     const value = result?.modifiedArgs ?? input.toolArgs;
     let args = value;
     if (typeof value === "string") {

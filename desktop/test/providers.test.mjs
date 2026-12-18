@@ -175,14 +175,27 @@ test("Copilot quotes member shell paths after plugin edits and drops the hook fo
   assert.deepEqual(log.disconnected, ["home"]);
   assert.equal(log.configs.get("home").hooks, undefined);
 
-  const pluginHooks = { handlers: { onPreToolUse: () => ({ permissionDecision: "ask", modifiedArgs: JSON.stringify({ command: "gh auth status", timeout: 10 }) }) } };
+  const pluginHooks = { handlers: { onPreToolUse: () => ({ modifiedArgs: JSON.stringify({ command: "gh auth status", timeout: 10 }) }) } };
   const options = sessionOptions({ ...spec, shellHome, pluginHooks }, {});
-  const changed = await options.hooks.handlers.onPreToolUse({ toolName: "powershell", toolArgs: { command: "original" } });
-  assert.equal(changed.permissionDecision, "ask");
+  const changed = await options.hooks.handlers.onPreToolUse({ toolName: "powershell", toolArgs: JSON.stringify({ command: "original" }) });
+  assert.equal(changed.permissionDecision, undefined);
   const args = JSON.parse(changed.modifiedArgs);
   assert.equal(args.timeout, 10);
   for (const [key, value] of Object.entries(shellHome)) assert.ok(args.command.includes(`$env:${key}='${value.replaceAll("'", "''")}'; `));
   assert.ok(args.command.endsWith("gh auth status"));
+});
+
+test("Copilot refuses a member shell when a plugin's ask would discard the home prefix", async (t) => {
+  const shellHome = personHome(tempDir(t), "member").env;
+  const ask = { permissionDecision: "ask", modifiedArgs: { command: "different" } };
+  const pluginHooks = { handlers: { onPreToolUse: () => ask } };
+  const options = sessionOptions({ model: { model: "auto" }, tools: [], instructions: "", shellHome, pluginHooks }, {});
+  const hook = options.hooks.handlers.onPreToolUse;
+  const result = await hook({ toolName: "bash", toolArgs: { command: "pwd" } });
+  assert.equal(result.permissionDecision, "deny");
+  assert.match(result.permissionDecisionReason, /home folder/i);
+  assert.equal(result.modifiedArgs, undefined);
+  assert.deepEqual(await hook({ toolName: "read", toolArgs: { path: "file" } }), ask);
 });
 
 test("a plugin revision invalidates a warm Copilot session and callbacks reach SDK options", async (t) => {

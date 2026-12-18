@@ -20,6 +20,8 @@ export const ACP_AGENTS = [
     // The CLI keeps the access tokens itself.
     args: ["acp", "--agent-engine=v3", "--auth-method=cli"],
     signIn: "kiro-cli login",
+    // On Linux, Kiro stores the CLI sign-in in $XDG_DATA_HOME/kiro-cli/data.sqlite3.
+    authUsesXdgData: process.platform === "linux",
   },
   {
     id: "antigravity",

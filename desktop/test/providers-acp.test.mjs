@@ -131,7 +131,7 @@ test("ACP isolates simultaneous callers even when both processes use the same se
   assert.deepEqual(spawned, ["nova", "pip"]);
 });
 
-test("ACP keeps a separate process per home even without a bot id, including session cleanup", async (t) => {
+test("ACP isolates member XDG folders per process while keeping the host sign-in and session cleanup", async (t) => {
   const { provider, dir } = setup(t);
   const member = personHome(dir, "member").env;
   const other = personHome(dir, "other").env;
@@ -147,9 +147,28 @@ test("ACP keeps a separate process per home even without a bot id, including ses
     await session.close();
   }
   assert.equal(agents.length, 3);
-  for (const key of Object.keys(member)) assert.deepEqual(agents.map(({ env }) => env[key]), [process.env[key], member[key], other[key]], key);
+  for (const key of ["HOME", "USERPROFILE"]) assert.ok(agents.every(({ env }) => env[key] === process.env[key]), key);
+  for (const key of ["XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"]) {
+    assert.deepEqual(agents.map(({ env }) => env[key]), [process.env[key], member[key], other[key]], key);
+  }
   await provider.deleteSession("one");
   assert.deepEqual(agents.map(({ sent }) => sent("session/close").length), [0, 1, 0]);
+});
+
+test("Kiro still finds the host's Linux sign-in database in a member turn", { skip: process.platform !== "linux" }, async (t) => {
+  const dir = tempDir(t);
+  const member = personHome(dir, "member").env;
+  const kiro = ACP_AGENTS.find(agent => agent.id === "kiro");
+  let launched;
+  const provider = new AcpProvider({ ...kiro, dataDir: dir, spawn: async (_, env) => {
+    launched = env;
+    return fakeAgent().peer;
+  } });
+  t.after(() => provider.stop());
+  await provider.agent(undefined, member);
+  assert.equal(launched.XDG_DATA_HOME, process.env.XDG_DATA_HOME);
+  assert.equal(launched.XDG_CONFIG_HOME, member.XDG_CONFIG_HOME);
+  assert.equal(launched.HOME, process.env.HOME);
 });
 
 test("an ACP agent says whether it is installed and signed in, and what models it has", async (t) => {

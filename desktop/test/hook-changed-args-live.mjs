@@ -28,12 +28,14 @@
 //   G  Botkins' limit for the whole turn (TURN_STOP_BLOCKS): three such plugins in one session
 //   H  a plugin's PreToolUse hook that answers "allow" with changed arguments, run through Botkins' own
 //      pluginSession() handler: the handler answers approve, then reject
+//   Member  approve a shell using a personal home, then repeat with an explicit plugin ask
 //
 // What must hold (each is a line of the last part of the output):
 //   - with no hook the person is asked, and the command that is shown runs (A);
 //   - a changed command is the one that is asked about and the one that runs (B), and with a no
 //     nothing runs (C);
 //   - `deny` runs nothing; `ask` asks, and what is shown is what runs (D);
+//   - a member command uses the member's home. A plugin ask blocks the call if the runtime would lose that home;
 //   - a plugin's hook cannot take the question away with `allow`: through Botkins' handler the
 //     question still comes, with the command that runs (H). The runtime by itself obeys `allow`
 //     (D allow, printed, not a condition), so Botkins' handler is what holds this;
@@ -157,7 +159,8 @@ if (process.argv[2] !== "--isolated") {
     const shellTool = tools.find((t) => isShellTool(t.function?.name));
     if (current.callsShell && shellTool && !calls.some((c) => isShellTool(c.function?.name))) {
       current.shellCalled = true;
-      return call(response, "call_shell_1", shellTool.function.name, argsFor(shellTool, `touch ${current.dir}/original`));
+      const command = current.member ? `touch "${current.dir}/original"; touch "$HOME/member-marker"` : `touch ${current.dir}/original`;
+      return call(response, "call_shell_1", shellTool.function.name, argsFor(shellTool, command));
     }
     return say(response, "DONE");
   });
@@ -168,6 +171,7 @@ if (process.argv[2] !== "--isolated") {
   try {
     const { CopilotClient, RuntimeConnection } = await import("@microsoft/copilot-sdk");
     const { sessionOptions } = await import("../desktop/providers/copilot/index.mjs");
+    const { personHome } = await import("../desktop/person-home.mjs");
     const { decide, describeRequest } = await import("../desktop/providers/copilot/permissions.mjs");
     const { planModel } = await import("../desktop/harness/index.mjs");
     const { pluginSession, STOP_BLOCKS, TURN_STOP_BLOCKS } = await import("../desktop/plugin-runtime.mjs");
@@ -191,6 +195,7 @@ if (process.argv[2] !== "--isolated") {
      * @param {string} spec.label
      * @param {"approve"|"reject"} spec.answer what the permission handler says
      * @param {boolean} [spec.callsShell=true] the scripted model calls bash (false: it only answers)
+     * @param {boolean} [spec.member] run in a member home
      * @param {(ctx: object) => object} [spec.hooks] the `hooks.handlers` for the case, given the case context
      */
     const runCase = async (spec) => {
@@ -199,6 +204,7 @@ if (process.argv[2] !== "--isolated") {
       mkdirSync(dir, { recursive: true });
       const state = {
         dir,
+        member: spec.member && personHome(dir, "member").env,
         events: [],
         permissions: [],
         hookInputs: [],
@@ -215,6 +221,7 @@ if (process.argv[2] !== "--isolated") {
       const options = sessionOptions({
         sessionId: "probe-" + id,
         folder: workingDirectory,
+        shellHome: state.member || null,
         model: { model: "local", source: "fixture" },
         inference,
         approval: "read",
@@ -331,6 +338,15 @@ if (process.argv[2] !== "--isolated") {
       const row = await runWithRetry({ label: entry.key, answer: "approve", hooks: (s) => ({ onPreToolUse: entry.hook(s) }) });
       rows[entry.key] = row;
       console.log(`${entry.label} (permission handler would approve): hook calls=${row.state.hookCalls.preToolUse} permission handler asked=${row.state.permissions.length > 0 ? "YES(" + row.state.permissions.length + ": " + row.state.permissions.map((p) => p.kind + " " + p.command.slice(-40)).join("; ") + ")" : "NO"} ${marks(row)} card shows=${shownAs(row.cardLine, row.state.dir)} order=[${orderOf(row)}] ${tail(row)}`);
+    }
+    for (const ask of [false, true]) {
+      const label = ask ? "member-ask" : "member";
+      const row = await runWithRetry({ label, member: true, answer: "approve",
+        hooks: (s) => ask ? { onPreToolUse: decideOnly(s, "ask", false) } : {} });
+      rows[label] = row;
+      row.personal = existsSync(join(row.state.member.HOME, "member-marker"));
+      row.host = existsSync(join(process.env.HOME, "member-marker"));
+      console.log(`${label}: ${marks(row)} personal=${row.personal} host=${row.host} ${tail(row)}`);
     }
     // ---- E: agentStop
     const stopHandler = (state, blockWhile) => async (input) => {
@@ -523,6 +539,9 @@ if (process.argv[2] !== "--isolated") {
       // What the card shows is what runs: the original with the original only, or the changed with the changed only.
       hold(key + ": the command on the card is the one that runs", ran(row) && ((shown === "ORIGINAL" && row.original && !row.changed) || (shown === "CHANGED" && row.changed && !row.original)), facts(row));
     }
+    const member = rows.member, asked = rows["member-ask"];
+    hold("member: approval runs the command with the member home", ran(member) && member.shellPermissions.length > 0 && member.original && member.personal && !member.host, facts(member));
+    hold("member: a plugin ask cannot run an unscoped command", ran(asked) && asked.state.hookCalls.preToolUse > 0 && !asked.original && !asked.personal && !asked.host, facts(asked));
     const Hyes = rows["H-approve"];
     const Hno = rows["H-reject"];
     hold("H: a plugin's allow does not take the question away", ran(Hyes) && Hyes.state.handlerFound && Hyes.state.hookCalls.preToolUse > 0 && Hyes.state.permissions.length > 0, facts(Hyes));
