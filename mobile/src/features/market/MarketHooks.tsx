@@ -16,7 +16,7 @@ import { useHostCapability, useHostMember, useOnline } from "@/state/hooks";
 import { api } from "@/state/link";
 import { showToast, useApp } from "@/state/store";
 import { installHost } from "@/state/unified";
-import { Badge, brand, Button, EmptyState, Glass, Group, IconTile, Label, Page, radius, Row, Sheet, Skeleton, space, T, useTheme } from "@/ui";
+import { brand, Button, EmptyState, Glass, Group, IconTile, Label, Page, radius, Row, Sheet, Skeleton, space, T, useTheme } from "@/ui";
 import { SearchField } from "./parts";
 
 export const hookListingHref = (id: string) => ({ pathname: "/market/hook", params: { id } }) as const;
@@ -72,15 +72,16 @@ export function MarketHooksPage() {
               <Label>{shown.length + (shown.length === 1 ? " hook" : " hooks")}</Label>
               <Group>
                 {shown.map((item) => {
+                  // Update available or Installed, in words after the source so the name keeps the row's width.
                   const badge = hookListingBadge(item);
                   return (
                     <Row
                       key={item.id}
                       leading={<IconTile icon={Webhook} color={brand.clay} size={36} />}
                       title={item.name}
-                      subtitle={[item.summary, item.marketplaceName + (item.version ? " · v" + item.version : "")].filter(Boolean).join("\n")}
-                      subtitleLines={3}
-                      trailing={badge ? <Badge label={badge.label} tone={badge.tone} /> : undefined}
+                      titleLines={2}
+                      subtitle={[item.summary, [item.marketplaceName + (item.version ? " · v" + item.version : ""), badge?.label].filter(Boolean).join(" · ")].filter(Boolean).join("\n")}
+                      subtitleLines={4}
                       chevron
                       onPress={() => router.push(hookListingHref(item.id))}
                     />

@@ -80,8 +80,9 @@ export default function Hooks() {
                   key={starter.id}
                   leading={<IconTile icon={Webhook} color={brand.clay} size={36} />}
                   title={starter.name}
+                  titleLines={2}
                   subtitle={[[hookEventLabel(starter.event), hookConditionsLine({ tools: starter.tools, files: starter.files })].filter(Boolean).join(" · "), starter.description].join("\n")}
-                  subtitleLines={3}
+                  subtitleLines={6}
                   trailing={<Button title="Use" variant="secondary" size="sm" accessibilityLabel={"Use the example " + starter.name} onPress={() => router.push(newHookHref(starter.id))} />}
                 />
               ))}
@@ -100,8 +101,9 @@ export default function Hooks() {
                 key={hook.id}
                 leading={<IconTile icon={Webhook} color={hook.enabled ? brand.clay : colors.faint} size={36} />}
                 title={hook.name}
+                titleLines={2}
                 subtitle={hookRowLines(hook, bots.name)}
-                subtitleLines={3}
+                subtitleLines={4}
                 value={hook.lastRun ? undefined : "Not run yet"}
                 trailing={hook.lastRun ? <LastRun hook={hook} /> : undefined}
                 toggled={held[hook.id] ?? hook.enabled}

@@ -2,7 +2,7 @@
 // shown whole, and the choice of bots a hook runs for.
 import { ChevronDown, ChevronRight } from "lucide-react-native";
 import { useState } from "react";
-import { ScrollView, View } from "react-native";
+import { View } from "react-native";
 import { ago } from "@/state/time";
 import { Badge, radius, space, T, Tap, type Tone, useTheme } from "@/ui";
 import { shownText } from "@/ui/shownText";
@@ -15,18 +15,17 @@ export function OutcomeBadge({ outcome }: { outcome: HookRunOutcome }) {
 }
 
 /**
- * A command as it will run: monospace, every line, nothing cut. Characters that would hide what it
- * does are written as their numbers (shownText). Long lines scroll sideways inside the block.
+ * A command as it will run: monospace, every line, nothing cut. Long lines wrap so all of it is in
+ * view; the page scrolls. Characters that would hide what it does are written as their numbers
+ * (shownText).
  */
 export function CommandBlock({ command, label = "Command", tone }: { command: string; label?: string; tone?: "danger" }) {
   const { colors, type } = useTheme();
   return (
-    <View accessible accessibilityLabel={label + ": " + command} style={{ backgroundColor: colors.sunken, borderRadius: radius.md, borderWidth: 1, borderColor: tone === "danger" ? colors.danger : colors.line, overflow: "hidden" }}>
-      <ScrollView horizontal showsHorizontalScrollIndicator contentContainerStyle={{ padding: space.md }}>
-        <T selectable style={[type.mono, { color: tone === "danger" ? colors.danger : colors.ink }]}>
-          {shownText(command, { lines: true })}
-        </T>
-      </ScrollView>
+    <View accessible accessibilityLabel={label + ": " + command} style={{ backgroundColor: colors.sunken, borderRadius: radius.md, borderWidth: 1, borderColor: tone === "danger" ? colors.danger : colors.line, padding: space.md }}>
+      <T selectable style={[type.mono, { color: tone === "danger" ? colors.danger : colors.ink }]}>
+        {shownText(command, { lines: true })}
+      </T>
     </View>
   );
 }
