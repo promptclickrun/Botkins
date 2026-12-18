@@ -18,9 +18,9 @@ export type HookDraft = {
 
 export type HookStarter = { id: string; name: string; description: string; event: HookEvent; command: string; tools?: string[]; files?: string[] };
 
-// Each reads the event from standard input as JSON (the plugin hook contract) with a one-line Node
-// program, so it works wherever Botkins runs. Only the last line a hook prints is read as its answer.
-const READ_PATH = `node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const a=JSON.parse(s).toolArgs||{};process.stdout.write(a.path||a.filePath||a.file_path||"")})'`;
+// The commands read the event from standard input as JSON (the plugin hook contract). Only the last
+// line a hook prints is read as its answer. The formatter is the Marketplace example's
+// (test/fixtures/hook-marketplace/hooks/format-typescript.json).
 
 /** Shown on an empty Hooks page. Using one fills in the editor; nothing is saved until Save. */
 export const HOOK_STARTERS: HookStarter[] = [
@@ -29,25 +29,24 @@ export const HOOK_STARTERS: HookStarter[] = [
     name: "Format TypeScript after edits",
     description: "Runs Prettier on each TypeScript file a bot edits.",
     event: "postToolUse",
-    tools: ["edit", "write"],
+    tools: ["edit", "write", "patch"],
     files: ["*.ts", "*.tsx"],
-    command: `npx prettier --write "$(${READ_PATH})"`,
+    command: `node -e 'let d="";process.stdin.on("data",b=>d+=b).on("end",()=>{const a=JSON.parse(d).toolArgs||{};const f=a.path||a.filePath;if(f)require("child_process").spawnSync("npx",["--no-install","prettier","--write",f],{stdio:"ignore"})})'`,
   },
   {
     id: "block-env",
     name: "Block edits to .env files",
-    description: "Denies any edit to a .env file, so keys stay as you left them.",
+    description: "Denies any change to a .env file, so keys stay as you left them.",
     event: "preToolUse",
-    tools: ["edit", "write"],
     files: [".env", ".env.*"],
     command: `echo '{"permissionDecision":"deny","permissionDecisionReason":"Edits to .env files are blocked by a hook."}'`,
   },
   {
-    id: "remind-tests",
-    name: "Remind the bot to run tests",
-    description: "Sends the bot back once to run the tests before it finishes.",
+    id: "tests-pass",
+    name: "Keep going until tests pass",
+    description: "Sends the bot back to work while npm test fails, at most 3 times in a row.",
     event: "agentStop",
-    command: `node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{if(!JSON.parse(s).stopHookActive)console.log(JSON.stringify({decision:"block",reason:"Run the tests before you finish, and say whether they passed."}))})'`,
+    command: `npm test --silent >/dev/null 2>&1 || echo '{"decision":"block","reason":"Tests fail. Fix them before you finish."}'`,
   },
 ];
 

@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
-import { ChevronRight, LayoutTemplate, Package, Sparkles, Wrench } from "lucide-react";
+import { ChevronRight, LayoutTemplate, Package, Sparkles, Webhook, Wrench } from "lucide-react";
 import type { Bot, MarketAgentTemplate, MarketRecipeSummary, State } from "./types";
 import PluginsSettings, { type MarketView } from "./PluginsSettings";
 import { AgentPage, BotArt, BotCard, supportsAgentTemplates, useInstall } from "./MarketAgents";
 import { supportsTemplateBundles } from "./TemplateBundle";
+import { hooksMarketAllowed } from "./MarketHooks";
 import { CatalogEntryPage, FeaturedCard, AppCard, useMcpCatalog } from "./McpCatalog";
 import { DESKTOP_A2UI_CATALOG_VERSION, RecipeCard, RecipeDetailView, supportsRecipeMarket } from "./MarketRecipes";
 import { useFeaturedSkills, useMarketAgents } from "./marketCache";
@@ -158,6 +159,7 @@ function Discover({
   const hero = popular[0];
   const more: { view: MarketView; title: string; sub: string; icon: typeof Wrench; tile: string }[] = [
     { view: "plugins", title: "Plugins", sub: "Skills, tools, hooks and commands in one install.", icon: Wrench, tile: "clay" },
+    ...(hooksMarketAllowed(state) ? [{ view: "hooks" as MarketView, title: "Hooks", sub: "Commands that run at chat events, reviewed before install.", icon: Webhook, tile: "clay" }] : []),
     ...(recipesAllowed ? [{ view: "recipes" as MarketView, title: "Recipes", sub: "Card layouts your bots can send.", icon: LayoutTemplate, tile: "tide" }] : []),
     { view: "pi", title: "Pi packages", sub: "Extensions for the Pi harness.", icon: Package, tile: "tide" },
   ];
