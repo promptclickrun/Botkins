@@ -105,12 +105,12 @@ function backgroundByDefault(chat, run) {
     run?.workflowRunId || run?.scheduleId != null || run?.goalRevision || (chat?.thread && !chat.thread.reportedAt));
 }
 
-function launchGuidance(chat, run) {
-  if (chat?.hostDispatch || chat?.temporary || run?.inbox)
+// A chat can alternate between a person and a job. Keep its cached instructions
+// and tool schema stable. Only the handler resolves an omitted async flag.
+function launchGuidance(chat) {
+  if (chat?.hostDispatch || chat?.temporary)
     return "This request has no follow-up turn. Workers return results inline by default. Collect results before replying.";
-  if (!backgroundByDefault(chat, run))
-    return "This turn delivers the job's result. Workers return results inline by default. Collect any required results before finishing.";
-  return "Workers run in the background by default and return IDs immediately. Do independent work, then end the turn. Each uncollected result wakes you in this chat to continue. Do not poll.";
+  return "In interactive chats, workers run in the background by default and return IDs immediately. Do independent work, then end the turn. Each uncollected result wakes you here. Do not poll. One-shot requests and jobs that finish with your reply default to inline results.";
 }
 
 export class Subagents {
@@ -145,7 +145,7 @@ export class Subagents {
       (this.ws.state.settings.subagentModel?.model
         ? "It runs on the default subagents model (" + modelName(this.ws.state.settings.subagentModel) + ") unless you pass `model`: any model of any provider switched on here (\"provider/model\" or the model's name). "
         : "It runs on your model unless you pass `model`: any model of any provider switched on here (\"provider/model\" or the model's name). Give simple or bulk work a cheaper, faster model. ") +
-      launchGuidance(chat, run) + " Prefer these over your harness's own subagent tools."
+      launchGuidance(chat) + " Prefer these over your harness's own subagent tools."
     );
   }
 
@@ -191,7 +191,7 @@ export class Subagents {
         description:
           "Run one or more isolated Botkins subagents using Botkins' configured providers and models. " +
           "Pass `task` for a single child, or `tasks` (up to " + MAX_PARALLEL + ") to run independent children in parallel. " +
-          launchGuidance(chat, run),
+          launchGuidance(chat),
         parameters: {
           type: "object",
           properties: {
@@ -205,7 +205,7 @@ export class Subagents {
             pattern: { type: "string", enum: ROUTER_PATTERNS, description: "Only in a Botkins Router chat: single, cascade (a cheaper read-only draft first, then this worker) or critique (a read-only draft and two reviews first). Left out, the router picks." },
             expecting: { type: "string", description: "Expected output shape (e.g. 'one-line summary', 'JSON list')." },
             constraints: { type: "string", description: "Constraints the subagent must respect." },
-            async: { type: "boolean", default: backgroundByDefault(chat, run), description: "True returns worker IDs immediately. Set false only if you need the result inline (up to four minutes)." },
+            async: { type: "boolean", description: "True returns worker IDs immediately. False waits for inline results for up to four minutes. Omit to use the chat or job default." },
             tasks: {
               type: "array",
               description: "Run multiple independent subagents in parallel (max " + MAX_PARALLEL + ").",

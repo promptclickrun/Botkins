@@ -93,7 +93,7 @@ test("default launch releases the parent with open steps, then wakes it once to 
     assert.equal(ws.active.has(id), false);
     assert.ok(!parent.stoppedOpen);
     assert.match(system(log, id), /background by default/);
-    assert.equal(log.tools.get(id).find(t => t.name === "subagent_run").parameters.properties.async.default, true);
+    assert.match(log.tools.get(id).find(t => t.name === "subagent_run").description, /background by default/);
   } finally { gate.resolve("Finding: off by one"); }
   await until(() => prompts.length >= 2 && !ws.active.has(id), "one parent wake");
   assert.equal(prompts.length, 2);
@@ -103,6 +103,25 @@ test("default launch releases the parent with open steps, then wakes it once to 
   assert.equal(ws.chat(id).childWork, undefined);
   assert.deepEqual(ws.chat(id).messages.filter(m => m.role === "user").map(m => m.text), ["Fix this"]);
   assert.equal(ws.chat(id).messages.at(-1).text, "Fixed.");
+});
+
+test("the same chat collects a job's result inline and launches a person's worker in the background", async t => {
+  const results = [];
+  const { ws } = setup(t, async (id, { prompt }, session) => {
+    if (id.includes("-sub-")) return { data: { content: "checked" } };
+    if (prompt.includes("result data from earlier")) return { data: { content: "[SILENT]" } };
+    results.push(JSON.parse(await session.tool("subagent_run", { task: "Check it" })));
+    return { data: { content: "OK" } };
+  });
+  const id = ws.createChat("pip");
+  const taskId = ws.tasks.save({ title: "Job", botId: "pip" });
+  await ws.send(id, "As a task", { taskId });
+  assert.equal(results[0].reply, "checked");
+  assert.equal(ws.chat(id).childWork, undefined);
+  await ws.send(id, "With the person");
+  await until(() => !ws.chat(id).childWork && !ws.active.has(id));
+  assert.equal(results[1].async, true);
+  assert.equal(results.length, 2);
 });
 
 test("a default batch returns IDs, a collected result is never redelivered and an uncollected failure wakes the parent", async t => {

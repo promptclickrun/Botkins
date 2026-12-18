@@ -3867,7 +3867,7 @@ export class Workspace {
     if (Number.isFinite(model?.contextWindow) && model.contextWindow > 0) return model.contextWindow;
     return null;
   }
-  instructionParts(chat, bot, { deferredToolsLine = "", lightContext = false, model = null, external = false, run } = {}) {
+  instructionParts(chat, bot, { deferredToolsLine = "", lightContext = false, model = null, external = false } = {}) {
     const grants = turnGrants(this, chat, this.active.get(chat.id));
     const interactive = !chat.helper && !chat.panelId;
     const ownerOnly = !external && isOwnerOnlyChat(this, chat);
@@ -3926,7 +3926,7 @@ export class Workspace {
         project: grants.project(chat.projectId) ? this.projects.context(chat, bot, grants.member) : "",
         space: this.spaces.context(chat),
         team: this.teamwork.brief(bot, chat),
-        subagents: this.subagents.brief(chat, run),
+        subagents: this.subagents.brief(chat),
         router: this.routerBrief(chat),
         wiki: this.wiki.context(),
         // How working notes work, where there is a project or a task to note on (desktop/notes.mjs). No note is in it.
@@ -5643,7 +5643,7 @@ export class Workspace {
     const lightContext = Boolean(routineEntry?.lightContext === true);
     // What the session was told when it began, or what it begins with now (desktop/session-prompts.mjs).
     const prompt = this.sessionPrompt(chat, bot, provider, hosted?.model ?? choice, providerSessionId, providerEstablished, {
-      run, deferredToolsLine: prepared.deferredPromptLine,
+      deferredToolsLine: prepared.deferredPromptLine,
       lightContext,
       external: !!access.agent,
     });
@@ -6230,9 +6230,9 @@ export class Workspace {
    * profile or the model changed. Returns { key, record, instructions, live, note }: `note` tells
    * the session what changed in the live parts since it was last told, or is "".
    */
-  sessionPrompt(chat, bot, provider, model, sessionId = chat.sessionId ?? chat.id, established = !!chat.established, { deferredToolsLine = "", lightContext = false, external = false, run } = {}) {
+  sessionPrompt(chat, bot, provider, model, sessionId = chat.sessionId ?? chat.id, established = !!chat.established, { deferredToolsLine = "", lightContext = false, external = false } = {}) {
     const key = provider.id + ":" + sessionId;
-    const parts = this.instructionParts(chat, bot, { deferredToolsLine, lightContext, model, external, run });
+    const parts = this.instructionParts(chat, bot, { deferredToolsLine, lightContext, model, external });
     const rest = [
       provider.id, model?.model ?? "", model?.source ?? "",
       toolLoadingFor(this.state.settings, provider.id),
