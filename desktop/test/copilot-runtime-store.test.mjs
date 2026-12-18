@@ -10,6 +10,7 @@ import { discoverSystemCli, runtimeCandidates } from "../desktop/providers/copil
 import { CopilotProvider } from "../desktop/providers/copilot/index.mjs";
 import { Providers } from "../desktop/providers/index.mjs";
 import { fetchLatestVersion, ProviderCliUpdates } from "../desktop/providers/cli-updates.mjs";
+import { Workspace } from "../desktop/workspace.mjs";
 
 async function directory(t) {
   const dir = await mkdtemp(join(tmpdir(), "copilot-runtime-"));
@@ -233,6 +234,33 @@ test("a saved prerelease choice repairs a bundled stable selection, survives res
   assert.equal(store.runtime, null);
 });
 
+test("the first provider status explains a missing saved preview even when the cold check predicted the bundled CLI", async t => {
+  const dir = await directory(t);
+  await new CopilotSdkStore(dir).activate(null, { channel: "prerelease", runtime: previewVersion });
+  const { updates, log } = await runtimeHost(t, dir);
+  const workspace = new Workspace(dir, updates.providers, () => {}, { cliUpdates: updates });
+  t.after(() => workspace.close());
+
+  const [cold] = await updates.checkAll();
+  assert.equal(log.length, 0, "the passive update check did not start Copilot");
+  assert.equal(cold.runtime.source, "bundled");
+  assert.equal(cold.runtime.installedVersion, stableVersion);
+  assert.equal(cold.runtime.latestVersion, previewVersion);
+
+  const [first] = await workspace.providerStatuses(false);
+  const { runtime } = first.cliUpdate;
+  assert.match(runtime.fallbackReason, /missing or incompatible/i);
+  assert.equal(runtime.updateAvailable, true);
+  assert.equal(updates.summary()[0].runtime.fallbackReason, runtime.fallbackReason);
+
+  await workspace.updateProviderCli("copilot", { wait: true });
+  const [repaired] = await workspace.providerStatuses(false);
+  assert.equal(repaired.cliUpdate.runtime.source, "managed");
+  assert.equal(repaired.cliUpdate.runtime.installedVersion, previewVersion);
+  assert.equal(repaired.cliUpdate.runtime.fallbackReason, undefined);
+  assert.deepEqual(updates.summary(), []);
+});
+
 test("a same-base system preview is opt-in and a failed startup reports the actual fallback", async t => {
   const dir = await directory(t);
   const system = { source: "system", version: previewVersion, path: join(dir, "copilot") };
@@ -430,6 +458,7 @@ test("an unavailable, malformed, older or incompatible preview saves the prefere
     assert.equal(result.runtime.updateAvailable, false);
     assert.match(result.runtime.fallbackReason, /prerelease/i);
     assert.equal((await updates.checkOne("copilot")).runtime.fallbackReason, result.runtime.fallbackReason);
+    assert.equal(updates.snapshot("copilot").runtime.fallbackReason, result.runtime.fallbackReason);
     assert.equal(await provider.client(), previous);
     assert.equal(log.length, 1);
     const saved = new CopilotSdkStore(dir);

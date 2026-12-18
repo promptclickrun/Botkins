@@ -652,6 +652,10 @@ export class ProviderCliUpdates {
         const runtime = runtimeUpdate(active, entry.runtime.latestVersion);
         return { ...entry, runtime, updateAvailable: entry.sdkUpdateAvailable || runtime.updateAvailable };
       }
+      // Startup can confirm the predicted copy but only then explain why it was used.
+      if (active?.fallbackReason && active.fallbackReason !== entry.runtime.fallbackReason) {
+        return { ...entry, runtime: { ...entry.runtime, fallbackReason: active.fallbackReason } };
+      }
     }
     return { ...entry };
   }
