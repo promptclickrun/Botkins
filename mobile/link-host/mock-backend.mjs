@@ -3160,7 +3160,8 @@ export class MockBackend {
       const { appearance, ...rest } = patch ?? {};
       const settings = this.state.settings;
       if ("computerUseModel" in rest) throw new Error("Choose a computer-use model with setModel.");
-      // The owner's orchestration rules ("orchestration-rules-v1"): a whole list, stamped like the computer stamps it.
+      // The owner's orchestration rules ("orchestration-rules-v1"): a whole list. As on the computer, only a bot's
+      // rules carry `by`/`updatedAt`: an unchanged one keeps them, and a rule the owner edits or adds has none.
       if ("orchestrationRules" in rest) {
         if (!Array.isArray(rest.orchestrationRules) || rest.orchestrationRules.length > 64) throw new Error("Keep at most 64 rules.");
         const before = new Map((settings.orchestrationRules ?? []).map((rule) => [rule.id, rule]));
@@ -3172,7 +3173,7 @@ export class MockBackend {
             const { by: oldBy, updatedAt: oldAt, ...oldFields } = old;
             if (JSON.stringify(oldFields) === JSON.stringify(fields)) return old;
           }
-          return { ...fields, by: { kind: "person", id: "owner" }, updatedAt: Date.now() };
+          return fields;
         });
       }
       for (const key of ["computerUse", "realtimeComputerUse"]) {

@@ -47,18 +47,24 @@ test("the Link: preview is the owner's, members never see or change rules", () =
   assert.ok(!("orchestrationRules" in (parts.settings ?? {})), "a member's snapshot has no rules");
 });
 
-test("the demo computer saves the whole list, stamps new and edited rules and keeps the others' stamps", async () => {
+test("the demo computer saves the whole list: the owner's saves are unstamped and a bot's untouched rule keeps its stamp", async () => {
   const backend = new MockBackend();
   assert.ok(backend.capabilities.includes(CAP));
   const r1 = { id: "r1", provider: "p1", defaultEffort: "medium" };
   await backend.call("setPreferences", [{ orchestrationRules: [r1] }]);
   const [saved] = backend.state.settings.orchestrationRules;
-  assert.deepEqual(saved.by, { kind: "person", id: "owner" });
+  assert.deepEqual(saved, r1, "a manual save carries no stamp");
   const stamped = { ...saved, by: { kind: "bot", id: "b1", name: "Pip" }, updatedAt: 5 };
   backend.state.settings.orchestrationRules = [stamped];
   await backend.call("setPreferences", [{ orchestrationRules: upsertRule([stamped], { id: "r2", role: "review", defaultEffort: "low" }) }]);
   assert.deepEqual(backend.state.settings.orchestrationRules[0], stamped, "an unchanged bot rule keeps its stamp");
-  assert.equal(backend.state.settings.orchestrationRules[1].by.kind, "person");
+  const added = backend.state.settings.orchestrationRules[1];
+  assert.ok(!("by" in added) && !("updatedAt" in added), "a rule the owner adds has no stamp");
+  // Editing the bot's rule makes it the owner's: the stamp goes, even when the client sends it back.
+  const edited = { ...stamped, defaultEffort: "low" };
+  await backend.call("setPreferences", [{ orchestrationRules: upsertRule(backend.state.settings.orchestrationRules, edited) }]);
+  const after = backend.state.settings.orchestrationRules[0];
+  assert.deepEqual(after, { ...r1, defaultEffort: "low" }, "an edited bot rule loses its stamp");
   await assert.rejects(backend.call("setPreferences", [{ orchestrationRules: [{ id: "r3", provider: "p1" }] }]), /preferred model/);
   const preview = await backend.call("previewOrchestration", [{ provider: "p1", model: "x", effort: "max" }]);
   assert.deepEqual(preview, { provider: "p1", model: "x", effort: "max", matched: ["r1"] });

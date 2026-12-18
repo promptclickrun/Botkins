@@ -25,7 +25,7 @@ export const ROLE_LABELS: Record<RuleRole, string> = {
   escalate: "Router escalations",
 };
 
-/** Who saved a rule, stamped by the computer on a new or edited rule. Clients never set it. */
+/** The bot that saved a rule with its own tool, stamped by the computer. The owner's rules have none. Clients never set it. */
 export type RuleAuthor = { kind: "person" | "bot"; id: string; name?: string };
 
 export type OrchestrationRule = {
