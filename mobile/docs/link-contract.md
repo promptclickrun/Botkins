@@ -24,7 +24,7 @@ Only the owner can call `updateProviderCli(providerId)` on the Settings computer
 
 When GitHub Copilot reports `cliUpdate.runtime`, the same call accepts `updateProviderCli("copilot", { channel: "prerelease" })` after explicit opt-in. Use `"stable"` to return to stable releases. Omitting the channel keeps that computer's choice. The host chooses the executable and version. No other provider accepts a channel.
 
-For Copilot, `cliUpdate.installedVersion`, `latestVersion` and `sdkUpdateAvailable` describe the SDK. `runtime` reports its own versions, `source` (`system`, `managed` or `bundled`), `channel` and `updateAvailable`. The top-level `updateAvailable` covers either update. The call starts a job that waits for idle. Follow provider revisions for the result.
+For Copilot, `cliUpdate.installedVersion`, `latestVersion` and `sdkUpdateAvailable` describe the SDK. `runtime.channel` is the selected channel. `runtime.installedVersion` and `runtime.source` (`system`, `managed` or `bundled`) describe the active CLI. An optional `runtime.fallbackReason` explains why the selected runtime is unavailable. Show it separately from the channel. `runtime.latestVersion` and `runtime.updateAvailable` refer to the CLI on that channel. The top-level `updateAvailable` covers either update. The call starts a job that waits for idle. Follow provider revisions for the result.
 
 ### Computer-use settings (`computer-use-model-v1`)
 

@@ -177,6 +177,7 @@ export type ProviderRuntimeUpdate = {
   source: "system" | "managed" | "bundled";
   /** stable by default; prerelease only when the owner opts in. */
   channel: "stable" | "prerelease";
+  fallbackReason?: string;
   updateAvailable: boolean;
 };
 export type ProviderCliUpdateOptions = { channel?: "stable" | "prerelease" };

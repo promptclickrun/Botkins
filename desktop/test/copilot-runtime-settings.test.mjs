@@ -175,6 +175,17 @@ test("prerelease runtimes need confirmation, and stable goes back without asking
   assert.equal(globalThis.__ASKED__.length, 2);
 });
 
+test("a prerelease preference does not label the stable fallback as a running preview", () => {
+  const render = open({ binarySource: "bundled", canUpdate: true, updateAvailable: false, installedVersion: "2.0.1", latestVersion: "2.0.1", checkedAt: 1,
+    runtime: { ...runtime, latestVersion: "1.0.1", source: "bundled", channel: "prerelease", updateAvailable: false, fallbackReason: "No compatible prerelease is available." } });
+  const page = text(render()).join("");
+  assert.match(page, /Copilot runtime 1\.0\.1 · Bundled with the SDK/);
+  assert.match(page, /Prerelease channel/);
+  assert.match(page, /No compatible prerelease is available/);
+  assert.doesNotMatch(page, /up to date/);
+  assert.equal(find(render(), n => n.type === "SwitchRow").props.checked, true);
+});
+
 test("errors and progress come from the host; older hosts keep the SDK-only page", async () => {
   const busy = open({ binarySource: "bundled", canUpdate: true, updateAvailable: true, sdkUpdateAvailable: false, installedVersion: "2.0.1", latestVersion: "2.0.1", state: "updating", message: "Installing Copilot runtime 1.0.2…", runtime });
   const busyText = text(busy()).join("");

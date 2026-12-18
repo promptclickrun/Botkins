@@ -529,7 +529,8 @@ const providersCommands = {
                   (p.runtime.installedVersion && p.runtime.latestVersion && p.runtime.updateAvailable
                     ? `${safe(p.runtime.installedVersion)} -> ${safe(p.runtime.latestVersion)}`
                     : safe(p.runtime.installedVersion ?? "unknown")) +
-                  (p.runtime.source ? " (" + safe(p.runtime.source) + ", " + safe(p.runtime.channel ?? "stable") + ")" : "")
+                  (p.runtime.source ? " (" + safe(p.runtime.source) + ", " + safe(p.runtime.channel ?? "stable") + ")" : "") +
+                  (p.runtime.fallbackReason ? "\n    " + safe(p.runtime.fallbackReason) : "")
                 : "") +
               (p.binaryPath ? "\n    copy in use: " + safe(p.binaryPath) : "") +
               (p.command ? "\n    command: " + safe(p.command) : ""),
@@ -550,7 +551,8 @@ const providersCommands = {
               const ver = r.previousVersion && r.version && r.previousVersion !== r.version ? `${safe(r.previousVersion)} -> ${safe(r.version)}` : r.version ? safe(r.version) : "updated";
               const runtime = r.runtime?.installedVersion ? ` · runtime ${safe(r.runtime.installedVersion)}` : "";
               const models = r.modelsRefreshed ? ` · refreshed ${r.modelCount} model${r.modelCount === 1 ? "" : "s"}` : "";
-              return `${safe(r.name)}: ${r.runtime ? "SDK " : ""}${ver}${runtime}${models}`;
+              const fallback = r.runtime?.fallbackReason ? ` · ${safe(r.runtime.fallbackReason)}` : "";
+              return `${safe(r.name)}: ${r.runtime ? "SDK " : ""}${ver}${runtime}${models}${fallback}`;
             })
             .join("\n"),
         );

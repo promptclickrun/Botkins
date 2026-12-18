@@ -166,6 +166,12 @@ async function fixture(t, {
   provider.sdkStore.activate = async (managedSdk, options) => {
     state.activations.push({ managedSdk, ...options });
     assert.equal(managedSdk, null, "runtime-only activation keeps the SDK pointer unchanged");
+    if (!candidate) {
+      assert.equal(options.channel, "prerelease");
+      assert.equal(options.runtime, provider.sdkStore.runtime, "only the channel changes before download");
+      provider.sdkStore.channel = options.channel;
+      return;
+    }
     assert.equal(options.runtime, candidate.version);
     state.managed = { ...candidate, channel: options.channel };
     provider.sdkStore.runtime = options.runtime;
