@@ -2,22 +2,99 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {phoneModule} from './render-phone';
 
-test('iOS decisions bind the host, destination and path; denial and withdrawal fail closed',async()=>{
-  let saved='', prompts=0,accept=true;
-  const policy=phoneModule('../src/state/aiChoice',{
-    'react-native':{Platform:{OS:'ios'},AppState:{currentState:'active'},Alert:{alert:(_title:string,_text:string,buttons:any[])=>{prompts++;buttons[accept?1:0].onPress();}}},
-    './keep':{keep:async(_key:string,value:string)=>{saved=value},readKept:async()=>saved},
-  });
-  assert.ok(await policy.authorizeAI('a','one','voice'));
-  assert.ok(await policy.authorizeAI('a','one','voice'));
-  assert.equal(prompts,1);
-  accept=false;
-  for(const [host,service,scope] of [['b','one','voice'],['a','two','voice'],['a','one','screen']])assert.equal(await policy.authorizeAI(host,service,scope),false);
-  let stopped=0;
-  policy.onWithdrawal(()=>stopped++);
+function sharing(saved: string | null = null) {
+  const state = { saved, prompts: 0, accept: true, active: 'active', platform: 'ios', fail: false };
+  function launch() {
+    return phoneModule('../src/state/aiChoice', {
+      'react-native': {
+        Platform: { OS: state.platform }, AppState: { get currentState() { return state.active; } },
+        Alert: { alert: (_title: string, _text: string, buttons: any[]) => { state.prompts++; buttons[state.accept ? 1 : 0].onPress(); } },
+      },
+      './keep': {
+        keep: async (_key: string, value: string) => { if (state.fail) throw Error('locked'); state.saved = value; },
+        readKept: async () => state.saved,
+      },
+    }, state.platform === 'android' ? 'android' : 'ios');
+  }
+  return { state, launch };
+}
+
+test('one app decision covers simultaneous requests, model switches, different computers, voice, screen and restarts', async () => {
+  const { state, launch } = sharing();
+  const policy = launch();
+  const initial = await Promise.all(['chat', 'screen', 'voice'].map(scope => policy.authorizeAI('a', 'one', scope)));
+  assert.deepEqual(initial, [true, true, true]);
+  assert.equal(state.prompts, 1);
+  state.accept = false;
+  for (let i = 0; i < 32; i++) assert.ok(await policy.authorizeAI(`host-${i}`, `provider-${i} / model-${i}`, 'chat'));
+  assert.ok(await launch().authorizeAI('b', 'another', 'voice'));
+  assert.equal(state.prompts, 1);
+  assert.deepEqual(JSON.parse(state.saved!), {v: 2, app: 'allow'});
+});
+
+test('upgrading retains a prior approval across models without silently adding a new recipient', async () => {
+  const { state, launch } = sharing(JSON.stringify([JSON.stringify(['a', 'provider / one / direct', 'chat'])]));
+  const policy = launch();
+  assert.ok(await policy.authorizeAI('a', 'provider / two / direct', 'chat'));
+  assert.equal(state.prompts, 0);
+  assert.ok(await policy.authorizeAI('b', 'another', 'voice'));
+  assert.ok(await launch().authorizeAI('c', 'third', 'screen'));
+  assert.equal(state.prompts, 1);
+});
+
+test('decline and withdrawal stay off until explicitly enabled; no repeat popups', async () => {
+  const { state, launch } = sharing();
+  state.accept = false;
+  assert.equal(await launch().authorizeAI('a','one','chat'),false);
+  const policy = launch();
+  state.accept = true;
+  assert.equal(await policy.authorizeAI('a','two','screen'),false);
+  assert.equal(state.prompts, 1);
+  assert.ok(await policy.enableAI());
+  let stopped = 0;
+  policy.onWithdrawal(() => stopped++);
   await policy.withdrawAI();
-  assert.equal(stopped,1);
-  assert.equal(await policy.authorizeAI('a','one','voice'),false);
+  assert.equal(stopped, 1);
+  assert.equal(await launch().authorizeAI('b','three','voice'),false);
+  assert.equal(state.prompts, 2);
+});
+
+test('a delayed answer cannot undo withdrawal or re-enable access on the next launch', async () => {
+  let saved: string | null = null;
+  let allow!: () => void;
+  let shown!: () => void;
+  const visible = new Promise<void>(resolve => { shown = resolve; });
+  const policy = phoneModule('../src/state/aiChoice', {
+    'react-native': {
+      Platform: { OS: 'ios' }, AppState: { currentState: 'active' },
+      Alert: { alert: (_title: string, _text: string, buttons: any[]) => { allow = buttons[1].onPress; shown(); } },
+    },
+    './keep': { keep: async (_key: string, value: string) => { saved = value; }, readKept: async () => saved },
+  });
+  const request = policy.authorizeAI('a','one','chat');
+  await visible;
+  await policy.withdrawAI();
+  allow();
+  assert.equal(await request, false);
+  const next = sharing(saved);
+  assert.equal(await next.launch().authorizeAI('a','two','voice'), false);
+  assert.equal(next.state.prompts, 0);
+});
+
+test('background, unreadable and unsaved choices cannot grant access; Android is unchanged', async () => {
+  const { state, launch } = sharing();
+  state.active = 'background';
+  assert.equal(await launch().authorizeAI('a','one','chat'),false);
+  state.saved = 'bad';
+  state.active = 'active';
+  assert.equal(await launch().authorizeAI('a','one','chat'),false);
+  assert.equal(state.prompts, 0);
+  state.saved = null;
+  state.fail = true;
+  assert.equal(await launch().authorizeAI('a','one','chat'),false);
+  state.platform = 'android';
+  assert.ok(await launch().authorizeAI('a','one','chat'));
+  assert.equal(state.prompts, 1);
 });
 
 test('voice and typing share a goal but a new screen, selected still and interrupted turn stay distinct',async()=>{
