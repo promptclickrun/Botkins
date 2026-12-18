@@ -17,6 +17,8 @@ enum HomeCatalog {
   ]
   private static let fans: Set<String> = [HMServiceTypeFan, HMServiceTypeVentilationFan, HMServiceTypeAirPurifier]
   private static let activePower: Set<String> = fans.union([HMServiceTypeHeaterCooler, HMServiceTypeHumidifierDehumidifier])
+  /// Power State is written only on these. An unknown service's power is read only.
+  private static let powerState: Set<String> = [HMServiceTypeLightbulb, HMServiceTypeOutlet, HMServiceTypeSwitch, HMServiceTypeFan]
 
   private static let serviceNames: [String: String] = [
     HMServiceTypeLightbulb: "lightbulb", HMServiceTypeFan: "fan", HMServiceTypeVentilationFan: "ventilationFan",
@@ -99,7 +101,7 @@ enum HomeCatalog {
     let format = format(characteristic)
     let numeric = format == .int || format == .float
     switch characteristic.characteristicType {
-    case HMCharacteristicTypePowerState: return format == .bool ? .power : nil
+    case HMCharacteristicTypePowerState: return powerState.contains(kind) && format == .bool ? .power : nil
     case HMCharacteristicTypeActive: return activePower.contains(kind) && format == .int ? .power : nil
     case HMCharacteristicTypeBrightness: return kind == HMServiceTypeLightbulb && numeric ? .brightness : nil
     case HMCharacteristicTypeHue: return kind == HMServiceTypeLightbulb && numeric ? .hue : nil
@@ -111,8 +113,11 @@ enum HomeCatalog {
     }
   }
 
+  /// Hidden, authorization-data and non-scalar characteristics are neither listed nor read.
   private static func shown(_ characteristic: HMCharacteristic) -> Bool {
-    !characteristic.properties.contains(HMCharacteristicPropertyHidden) && format(characteristic) != .other
+    let properties = characteristic.properties
+    return !properties.contains(HMCharacteristicPropertyHidden) && !properties.contains(HMCharacteristicPropertyRequiresAuthorizationData) &&
+      format(characteristic) != .other
   }
 
   private static func shown(_ service: HMService) -> Bool {
@@ -283,12 +288,12 @@ enum HomeCatalog {
     return HomeRules.sceneSafe(steps) ? Scene(home: home, set: set, checks: checks) : nil
   }
 
-  /// Whether every write reads back as intended.
+  /// Whether every write reads back as intended, from the value each fresh read returned.
   static func verify(_ writes: [Write], _ done: @escaping @MainActor (Bool) -> Void) {
     read(writes.map { ($0.characteristic, $0.accessory) }) { readings in
       done(!writes.isEmpty && writes.allSatisfy { write in
-        guard case .value? = readings[write.characteristic.uniqueIdentifier] else { return false }
-        return HomeRules.applied(write.characteristic.value, expected: write.value, format: write.format, step: write.step)
+        guard case .value(let value)? = readings[write.characteristic.uniqueIdentifier] else { return false }
+        return HomeRules.applied(value, expected: write.value, format: write.format, step: write.step)
       })
     }
   }
