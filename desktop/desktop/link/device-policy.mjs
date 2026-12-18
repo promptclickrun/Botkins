@@ -31,6 +31,8 @@ const OFF = Object.freeze({ level: "off", ask: false });
 export const SOURCE_RULES = Object.freeze({
   alarms: Object.freeze({ levels: ["read", "interact"] }),
   calendar: Object.freeze({ levels: ["read", "interact"] }),
+  reminders: Object.freeze({ levels: ["read", "interact"], capability: "device-reminders-v1" }),
+  homekit: Object.freeze({ levels: ["interact"], capability: "device-homekit-v1" }),
   contacts: Object.freeze({ levels: ["read", "interact"] }),
   health: Object.freeze({ levels: ["read", "interact"] }),
   location: Object.freeze({ levels: ["read"], session: true }),

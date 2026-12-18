@@ -2,6 +2,11 @@
 
 `device-policy-v1`: an owner phone may send `{v:2,ceiling,overrides:[{person,agent,source,choice}]}` as the second `link.device.sources` argument. Both ends enforce it. `device-messages-v1` enables a native draft, never sending. `screenAssist` is a cancellable owner-only ephemeral visual question. `feedback-clips-v1` requires separate affirmative public approval.
 
+`device-homekit-v1` and `device-reminders-v1` require `device-policy-v1`, an owner iPhone, a live Link to the selected computer and a private interactive chat. A capability advertises host support only. The phone advertises its own authorized sources. Both ends check agent identity and grant. Pin `deviceId` to a listed phone, never fall back to another one. If multiple iPhones qualify, require a choice.
+
+- `homekit` offers Off or Allow control. `phone_home_control` takes an exact `accessory` name, optional `room` and `home`, and either `power` (boolean) or `brightness` (integer percent). A successful command returns only `{status:"applied"}`. Never return inventory, identifiers, values or native errors. Ask each time is optional, not a second step on the normal grant.
+- `reminders` Read allows `phone_reminder_lists`, `phone_reminders` and `phone_reminder_get`. Interact adds `phone_reminder_create`, `phone_reminder_update` (including `completed` true or false) and `phone_reminder_delete`. A deletion requires a local confirmation tied to the reminder and list. Use exact ids. A date without a time is a local calendar date; timed due dates need an offset. Recurring reminders are read-only. Recheck the list before retrying an unconfirmed change.
+
 This is what a client of a Botkins computer builds against: the phone app, and another computer's Botkins app that uses this one ("desktop as a client"). The host's side is `link-host/` (copied into the desktop app as `desktop/link/`). The client's side is `src/link/` in the phone repo. Both sides of every rule below have tests in `tests/` (`link.test.ts`, `devices.test.ts`, `relay.test.ts`).
 
 A host serves many clients at once. Each client has its own credential. Pairing a new client, or removing one, changes nothing for the others.

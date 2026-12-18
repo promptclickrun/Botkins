@@ -71,9 +71,9 @@ export class PhoneTools {
     this.source = typeof source === "function" ? source : () => source;
   }
   /** What some paired phone allows now: [{ name, description, parameters, readOnly, source }]. */
-  listed() {
+  listed(botId) {
     try {
-      return listedPhoneTools(this.source()?.tools?.());
+      return listedPhoneTools(this.source()?.tools?.(botId));
     } catch {
       // A link that is locked or still starting has no tools to offer.
       return [];
@@ -123,7 +123,10 @@ export class PhoneTools {
     if (run?.scheduleId != null || run?.proactive || run?.recovery?.proactiveCheck || isRoutineChat(chat)) return [];
     const attended = !(chat.helper || run?.panelId || run?.taskId || run?.workflowRunId);
     const allowLocation = canUsePhoneLocation(this.ws, chat, run);
-    return this.listed()
+    const privateApple = tool => tool.source === "homekit" || tool.source === "reminders";
+    const canUseApple = () => !!bot?.id && attended && !run?.reaction && !run?.upkeep && isOwnerOnlyChat(this.ws, chat);
+    return this.listed(bot?.id)
+      .filter(tool => !privateApple(tool) || (canUseApple() && !isDeniedByTurn(this.ws, bot, chat, run, task, tool.name)))
       .filter((tool) => (tool.readOnly === true || attended) && (tool.name !== "phone_location" || allowLocation) && (tool.name !== "phone_messages_compose" || isOwnerOnlyChat(this.ws, chat)))
       .filter((tool) => tool.source !== "alarms" || !isDeniedByTurn(this.ws, bot, chat, run, task, tool.name))
       .map((tool) => {
@@ -140,8 +143,9 @@ export class PhoneTools {
           sourceMeta,
           description: tool.description,
           parameters: tool.parameters,
-          // Only a tool the link itself marks as looking skips the approval.
-          skipPermission: tool.readOnly === true,
+          // Home has a device grant and optional per-agent Ask each time. It is still a write:
+          // explicit tool denials, chat permissions and the live phone policy apply at dispatch.
+          skipPermission: tool.readOnly === true || (sourceName === "homekit" && tool.name === "phone_home_control"),
           handler: async (args) => {
             if (tool.name === "phone_location") {
               if (!canUsePhoneLocation(this.ws, chat, run)) {
@@ -159,10 +163,11 @@ export class PhoneTools {
             const link = this.source();
             if (!link?.call) throw new Error("The phone link isn't running.");
             let input = args && typeof args === "object" ? args : {};
-            if (sourceName === "alarms") {
+            if (privateApple(tool) && !canUseApple()) throw new Error("Use Apple Home or Reminders in a private owner chat.");
+            if (sourceName === "alarms" || privateApple(tool)) {
               // Keep the phone offered for this turn even if another connects during approval.
               const ids = tool.parameters.properties?.deviceId?.enum;
-              if (!Array.isArray(ids)) throw new Error("Refresh the available phones before using alarms.");
+              if (!Array.isArray(ids)) throw new Error("Refresh the available phones before using this tool.");
               if (input.deviceId === undefined && ids.length === 1 && !tool.parameters.required?.includes("deviceId")) input = { ...input, deviceId: ids[0] };
               if (!ids.includes(input.deviceId)) throw new Error("Select a phone by deviceId from this tool's connected phones.");
             }
@@ -171,6 +176,7 @@ export class PhoneTools {
             const watch = setInterval(() => !active() && gone.abort(), WATCH_MS);
             try {
               const result = await link.call(tool.name, input, { signal: gone.signal, botId: bot?.id, chatId: chat.id, attended: attended && isOwnerOnlyChat(this.ws, chat) });
+              if (privateApple(tool) && (!active() || !canUseApple())) throw new Error("This iPhone request is no longer active.");
               if (sourceName === "alarms" && !isOwnerOnlyChat(this.ws, chat)) throw new Error("Alarm results require a private owner chat.");
               return typeof result === "string" ? result : JSON.stringify(result ?? null);
             } finally {
