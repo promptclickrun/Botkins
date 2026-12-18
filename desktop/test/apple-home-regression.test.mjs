@@ -206,3 +206,33 @@ test("scene and capability writes return only acknowledgement and an answer can 
   link.answer("iphone-1", setAsk.id, { ok: true, result: { status: "applied", accessory: "private" } });
   assert.deepEqual(await set, { status: "applied" });
 });
+
+test("Home discovery is unavailable during automatic turn recovery", t => {
+  const { link } = fixture(t);
+  grant(link, "read");
+  const task = { id: "turn", stopped: false, recovering: true };
+  const ws = { state: { settings: {} }, active: new Map([["chat", task]]) };
+  const bridge = new PhoneTools(ws, () => link);
+  assert.deepEqual(bridge.tools({ id: "bot" }, { id: "chat" }, { id: "run" }, task), []);
+});
+
+test("a queued Home read cannot return after its host tool policy is turned off", async t => {
+  const { link } = fixture(t);
+  grant(link, "read");
+  const task = { id: "turn", stopped: false };
+  const policy = { families: {}, tools: {} };
+  const ws = {
+    state: { settings: {} }, active: new Map([["chat", task]]),
+    getBotToolPolicy: () => policy, getHostToolPolicy: () => ({ families: {} }),
+  };
+  const bridge = new PhoneTools(ws, () => link);
+  const list = bridge.tools({ id: "bot" }, { id: "chat" }, { id: "run" }, task)
+    .find(tool => tool.name === "phone_home_list");
+  assert.ok(list);
+  const pending = list.handler({ deviceId: "iphone-1" });
+  pending.catch(() => {});
+  const [ask] = link.asks();
+  policy.tools.phone_home_list = "off";
+  link.answer("iphone-1", ask.id, { ok: true, result: { homes: [] } });
+  await assert.rejects(pending, /turned off|not allowed/i);
+});
