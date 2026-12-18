@@ -4957,6 +4957,8 @@ export class Workspace {
       const searchTool = createClaudeGatewaySearchTool({
         ws: this,
         bot,
+        chat,
+        task,
         sessionKey: claudeSessionKey,
         gateway: this.harness?.gateway ?? null,
         deferredTools,
@@ -5646,10 +5648,13 @@ export class Workspace {
     if (pluginEntriesToRoute.length > 0) {
       const pluginExtraServers = this.pluginServers(bot, pluginSpec, pluginEntriesToRoute);
       const pluginNames = new Set(pluginExtraServers.map((s) => s.name));
+      // Only the plugin servers given here: a stored account with the same name never stands in for one.
       const pluginRouted = await this.mcpApps.prepare(bot, {
         routeAll: true,
+        stored: false,
         allowServer: (server) => pluginNames.has(server.name),
         extraServers: pluginExtraServers,
+        person: personOfChat(chat),
       });
       for (const [name, entry] of pluginRouted) {
         if (!routed.has(name)) routed.set(name, entry);
@@ -6550,7 +6555,7 @@ export class Workspace {
       if (this.accessForTurn(chat, null).mcp) {
         const routeAll = toolLoadingFor(this.state.settings, this.harness?.effective?.() ?? "") === "deferred";
         const allowServer = (server) => this.mcpServerPolicy(bot, server?.name).setting !== "off";
-        void this.mcpApps.prepare(bot, { routeAll, allowServer }).catch(() => {});
+        void this.mcpApps.prepare(bot, { routeAll, allowServer, person: personOfChat(chat) }).catch(() => {});
       }
       const { provider } = await this.runnerFor(this.effectiveModel(chat));
       await provider.warm({ coding: provider.id === BOTKINS && !!this.projects.folderFor(chat) });

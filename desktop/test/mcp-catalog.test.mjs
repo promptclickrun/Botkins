@@ -1276,3 +1276,51 @@ test("a member may add their own app accounts over the link, but not the owner's
   // A password is a string typed by the person; a saved credential's reference is refused.
   assert.throws(() => remoteArgs("mcpCatalog.addMail", [{ provider: "gmail", email: "a@b.c" }, { ref: "x" }]), /Type the password/);
 });
+
+test("a shared server from before accounts (no app tag) gives way to a member's own account, by its catalog address or package", async (t) => {
+  const { ws, catalog } = setup(t);
+  const integrations = ws.integrations;
+  // Seeded as an older Botkins saved them: no `app`, no `person`. One HTTP by address (with a trailing slash), one stdio by package.
+  const legacyHttp = integrations.saveServer({ name: "cloudflare", type: "http", url: "https://mcp.cloudflare.com/mcp/", oauth: {}, bots: "all" });
+  const legacyDeepwiki = integrations.saveServer({ name: "deepwiki", type: "http", url: "https://mcp.deepwiki.com/mcp", bots: "all" });
+  const legacyStdio = integrations.saveServer({ name: "airtable", type: "stdio", command: "npx", args: ["-y", "airtable-mcp-server@1.14.0"], env: { AIRTABLE_API_KEY: SECRET }, bots: "all" });
+  // An unrelated server by hand, named like a catalog app but at another address: never shadowed.
+  const unrelated = integrations.saveServer({ name: "my-cloudflare", type: "http", url: "https://example.com/cloudflare/mcp", bots: "all" });
+  for (const id of [legacyHttp, legacyDeepwiki, legacyStdio]) assert.equal(integrations.server(id).app, undefined, "seeded untagged");
+  const mine = {
+    cloudflare: catalog.add("cloudflare", { bots: "all" }, MEMBER).serverId,
+    deepwiki: catalog.add("deepwiki", { bots: "all" }, MEMBER).serverId,
+    airtable: catalog.add("airtable", { bots: "all", keys: { key: SECRET + "-member" }, confirm: commandLine(entry("airtable")) }, MEMBER).serverId,
+  };
+  const ids = (person) => integrations.serversOf(person).map((s) => s.id).sort();
+  const names = (person) => Object.keys(integrations.serversFor({}, { person })).sort();
+  // The member's turns: their own three and the unrelated one; none of the legacy shared ones.
+  assert.deepEqual(ids(MEMBER), [mine.cloudflare, mine.deepwiki, mine.airtable, unrelated].sort());
+  assert.deepEqual(names(MEMBER), [integrations.server(mine.cloudflare).name, integrations.server(mine.deepwiki).name, integrations.server(mine.airtable).name, "my-cloudflare"].sort());
+  // Owner and another member keep the shared ones.
+  for (const person of ["owner", "m_other"]) {
+    assert.deepEqual(ids(person), [legacyHttp, legacyDeepwiki, legacyStdio, unrelated].sort(), person);
+    assert.deepEqual(names(person), ["airtable", "cloudflare", "deepwiki", "my-cloudflare"], person);
+  }
+  // The list agrees: the member's top-level state is their own account, still with the shared one shown.
+  const row = (person, id) => catalog.list(person).entries.find((e) => e.id === id);
+  for (const app of ["cloudflare", "deepwiki", "airtable"]) {
+    assert.equal(row(MEMBER, app).serverId, mine[app], app + " uses the member's own");
+    assert.equal(row(MEMBER, app).accounts.length, 2);
+  }
+  // Routed (through Botkins): only the member's own servers come back for a member's turn.
+  ws.mcpApps.connect = () => ({ key: "k", list: null, used: Date.now(), tools: () => new Promise(() => {}), call: () => new Promise(() => {}), read: async () => ({ contents: [] }), close: async () => {} });
+  for (const server of integrations.servers) ws.mcpApps.catalog.replace(ws.mcpApps.identity(server), [{ name: "ping", inputSchema: { type: "object" } }]);
+  const routed = async (person) => [...(await ws.mcpApps.prepare(ws.state.bots[0], { routeAll: true, person })).values()].map(({ server }) => server.id).sort();
+  assert.deepEqual(await routed(MEMBER), ids(MEMBER));
+  assert.deepEqual(await routed("owner"), ids("owner"));
+  // Configuring the shared account again changes nothing for the member, and keeps it untagged and shared.
+  catalog.add("cloudflare", { bots: "all" });
+  assert.equal(integrations.server(legacyHttp).person, undefined);
+  assert.deepEqual(ids(MEMBER), [mine.cloudflare, mine.deepwiki, mine.airtable, unrelated].sort());
+  // Removing the member's own account brings the shared one back, with its key still in the vault.
+  catalog.removeAccount(mine.airtable, MEMBER);
+  catalog.removeAccount(mine.cloudflare, MEMBER);
+  assert.deepEqual(ids(MEMBER), [mine.deepwiki, legacyHttp, legacyStdio, unrelated].sort());
+  assert.equal(integrations.serversFor({}, { person: MEMBER }).airtable.env.AIRTABLE_API_KEY, SECRET);
+});

@@ -38,6 +38,7 @@ import {
 } from "./learned-skills.mjs";
 import { reachable } from "./terminal/reach.mjs";
 import { personHome } from "./person-home.mjs";
+import { appOf } from "./mcp-catalog.mjs";
 import { createHash, randomUUID } from "node:crypto";
 import { cpSync, existsSync, lstatSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
@@ -742,11 +743,17 @@ export class Integrations {
    * the owner's, for everyone. A server with `person` is that person's own account and reaches
    * only their turns. When a person has their own account of an app (`app`, the catalog id), it
    * replaces the shared one of the same app in their turns, so a bot never sees two Cloudflares.
+   * A shared server from before accounts has no `app`: its catalog address or package says which
+   * app it is (appOf, the rule Apps lists it by).
    */
   serversOf(person = "owner") {
     const own = this.servers.filter((s) => s.person === person);
     const ownApps = new Set(own.map((s) => s.app).filter(Boolean));
-    return this.servers.filter((s) => (s.person ? s.person === person : !(s.app && ownApps.has(s.app))));
+    return this.servers.filter((s) => (s.person ? s.person === person : !(ownApps.size && ownApps.has(appOf(s)))));
+  }
+  /** Whether a stored server is one this person's turns may use now (serversOf). */
+  usableBy(server, person = "owner") {
+    return !!server && this.serversOf(person).includes(server);
   }
   /** Removes every account that belongs to a member who left the team, with its vault entries. */
   forgetPerson(person) {

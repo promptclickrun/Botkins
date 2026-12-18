@@ -25,7 +25,7 @@
 //   - Composio: COMPOSIO_MANAGE_CONNECTIONS from the computer's Composio tool, recognized by the server
 //     and the tool's name, puts a Connect card in the chat for each app it started connecting
 //     (desktop/connects.mjs) and tells the model so, without the sign-in page.
-import { personHome } from "./person-home.mjs";
+import { personHome, personOfChat } from "./person-home.mjs";
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { writeAtomic } from "./atomic-write.mjs";
@@ -1366,10 +1366,11 @@ export class McpApps {
    * idle-closed server is served at once, and its tools connect when called. Only a server with no rows
    * yet (first contact) is waited on, for at most `firstListMs`.
    */
-  async prepare(bot, { routeAll = false, allowServer = null, mustRouteServer = null, extraServers = [], person = "owner" } = {}) {
+  async prepare(bot, { routeAll = false, allowServer = null, mustRouteServer = null, extraServers = [], person = "owner", stored = true } = {}) {
     const off = new Set(bot?.mcpOff ?? []);
     // Only the servers of the person whose turn it is: the shared ones, and their own accounts (Integrations.serversOf).
-    const own = this.ws.integrations?.serversOf?.(person) ?? this.ws.integrations?.servers ?? [];
+    // `stored: false` routes only `extraServers` (a plugin pass), never a stored server that shares a name.
+    const own = !stored ? [] : this.ws.integrations?.serversOf?.(person) ?? this.ws.integrations?.servers ?? [];
     const candidates = own.filter((server) => server.enabled && !off.has(server.id));
     const seenNames = new Set(candidates.map((s) => s.name));
     for (const extra of Array.isArray(extraServers) ? extraServers : []) {
@@ -1487,9 +1488,12 @@ export class McpApps {
    * `mcp_server_state` (spec 3.9): [{ name, family, reason }]. A tool_search that names a server's family and finds
    * none of its tools reports this, so the model reads why instead of an empty result. Reads memory only.
    */
-  searchStatus(bot) {
+  searchStatus(bot, chat = null, task = null) {
     const off = new Set(bot?.mcpOff ?? []);
-    return (this.ws.integrations?.servers ?? []).map((server) => {
+    // Only this chat's person's servers, and none in a turn without MCP access: another person's account never shows.
+    if (chat && this.ws.accessForTurn?.(chat, task)?.mcp === false) return [];
+    const servers = this.ws.integrations?.serversOf?.(personOfChat(chat)) ?? this.ws.integrations?.servers ?? [];
+    return servers.map((server) => {
       const ident = this.identity(server);
       const policyOff = this.ws.mcpServerPolicy?.(bot, server.name)?.setting === "off";
       return { name: server.name, family: ident.family, reason: unavailableReason({ tools: this.catalog.toolsFor(ident.id), state: this.catalog.state(ident.id), enabled: !!server.enabled, off: off.has(server.id) || policyOff }) };
@@ -1502,8 +1506,11 @@ export class McpApps {
     const names = new Set();
     const background = isBackgroundTurn(chat, run);
     const allServers = this.ws.integrations?.servers ?? [];
+    const person = personOfChat(chat);
     for (const { server, tools } of routed?.values() ?? []) {
       if (background && !isMcpServerAllowedInBackground(server)) continue;
+      // A stored server reaches only the turns of the person who uses it (Integrations.serversOf).
+      if (!server._directConfig && this.ws.integrations?.usableBy && !this.ws.integrations.usableBy(allServers.find((item) => item.id === server.id), person)) continue;
       const ident = this.identity(server);
       const rawServer = server._directConfig ?? server;
       let serverHost = "";
@@ -1799,6 +1806,7 @@ export class McpApps {
     } else {
       current = allServers.find((item) => item.id === server.id);
       if (!current || !current.enabled) return "is switched off";
+      if (this.ws.integrations?.usableBy && !this.ws.integrations.usableBy(current, personOfChat(chat))) return "isn't an account this chat uses";
       if (bot?.mcpOff?.includes(server.id)) return "is off for this bot";
       if (background && !isMcpServerAllowedInBackground(current)) return "is denied for background sync";
     }

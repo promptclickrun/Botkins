@@ -257,6 +257,9 @@ function accountOf(entry, server, viewer, dataDir) {
 /** Whether a server is an account of this entry: tagged with it, or (shared, from before accounts) the same address or package. */
 const isAccountOf = (entry, server) => server.app === entry.id || (!server.app && !server.person && serverFor(entry, [server]) === server);
 
+/** The catalog app a server is an account of, by the same rule as the list (isAccountOf), or undefined. */
+export const appOf = (server) => server?.app ?? CATALOG.find((entry) => isAccountOf(entry, server))?.id;
+
 /**
  * The calls. `getIntegrations()` is the workspace's Integrations (desktop/integrations.mjs): its
  * `saveServer` seals every header and environment value into the vault, and `publicServers` shows
