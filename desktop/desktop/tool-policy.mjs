@@ -186,6 +186,7 @@ export const TOOL_FAMILIES = [
   { id: "payments", label: "Agent payments", description: "One-order Wallet purchases and Stripe Link checkout.", aliases: ["link_payments", "linkWallet"] },
   { id: "plugins", label: "Plugins", description: "Search and propose Botkins plugins." },
   { id: "mcp", label: "MCP servers", description: "Default policy for tools from connected MCP servers." },
+  { id: "hooks", label: "Hooks", description: "List and propose lifecycle hooks that run a command at chat events.", aliases: ["lifecycle_hooks"] },
   { id: "scriptCommands", label: "Script commands", description: "List and propose approved shell script commands.", aliases: ["script_commands"] },
   { id: "updates", label: "App updates", description: "Check for and install Botkins app updates." },
 ];
@@ -417,6 +418,14 @@ export const KNOWN_TOOL_FAMILIES = new Map([
   // plugins
   ["search_plugins", "plugins"],
   ["propose_plugin", "plugins"],
+  // hooks (desktop/hook-tools.mjs)
+  ["hook_list", "hooks"],
+  ["hook_runs", "hooks"],
+  ["hook_add", "hooks"],
+  ["hook_update", "hooks"],
+  ["hook_test", "hooks"],
+  ["hook_disable", "hooks"],
+  ["hook_delete", "hooks"],
   // scriptCommands
   ["script_command_list", "scriptCommands"],
   ["script_command_create", "scriptCommands"],
@@ -475,7 +484,7 @@ const UNATTENDED_DENIED_TOOLS = new Set([
 ]);
 
 /** Families omitted completely in unattended runs (helper, panel refresh, routine, task, workflow). */
-const UNATTENDED_DENIED_FAMILIES = new Set(["plugins", "scriptCommands", "secureInputs", "payments", "merchant"]);
+const UNATTENDED_DENIED_FAMILIES = new Set(["plugins", "hooks", "scriptCommands", "secureInputs", "payments", "merchant"]);
 
 /** Families omitted in helper, panel refresh, routine, or task runs (allowed in interactive workflow agent turns only if module allows). */
 const NON_INTERACTIVE_DENIED_FAMILIES = new Set(["updates", "sidepane", "reactions", "payments", "merchant"]);
@@ -497,6 +506,7 @@ const PANEL_REFRESH_DENIED_FAMILIES = new Set([
   "secureInputs",
   "payments",
   "scriptCommands",
+  "hooks",
   "plugins",
   "notes",
   "browser",
@@ -505,7 +515,7 @@ const PANEL_REFRESH_DENIED_FAMILIES = new Set([
 const PANEL_REFRESH_DENIED_TOOLS = new Set(["render_card", "today_routine", "today_remove", "ask_user", "ask_person"]);
 
 /** Tools restricted to the host owner (denied in member turns). */
-const OWNER_ONLY_FAMILIES = new Set(["memory", "profile", "people", "notes", "scriptCommands", "browser", "computerUse", "claudeArtifacts", "payments", "merchant"]);
+const OWNER_ONLY_FAMILIES = new Set(["memory", "profile", "people", "notes", "scriptCommands", "hooks", "browser", "computerUse", "claudeArtifacts", "payments", "merchant"]);
 const OWNER_ONLY_TOOLS = new Set([
   "task_inbox",
   "workflow_inbox",

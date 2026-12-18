@@ -1,0 +1,128 @@
+# Hooks
+
+A hook runs a shell command on this computer when something happens in a chat: a message is sent, a tool is about to run, a tool finished, the bot ends its turn. Use one to format files after the bot edits them, block edits to files you care about, add context to every message, or send the bot back to work until the tests pass.
+
+Hooks stand on their own. You don't need a plugin. They use the same events and answers as plugin hooks, so a hook written for a plugin works here too.
+
+## Make a hook
+
+- **In the app.** Open **Settings → Hooks** on the computer, or **More → Hooks** on the phone. Choose **New hook**, pick the event, write the command, and choose the bots. **Test** runs it once with a sample event.
+- **By asking a bot.** Say what you want, such as "format TypeScript files after every edit". The bot proposes the hook with `hook_add`. You see the whole command, its event, conditions and bots on a card, and nothing is saved until you approve it.
+- **From the command line.** `botkins hooks add --name "Format TS" --event postToolUse --tools edit,write --files '*.ts' --command-file format.sh`. See [the terminal guide](terminal.md#hooks).
+- **From a Marketplace.** Open **Marketplace → Hooks**, choose a hook, read the command, choose the bots and install it. Installing never runs it.
+
+Only the computer's owner can make, change, test or install hooks, from the computer or the owner's paired phone. Team members can't, and a gadget can only list them.
+
+## Events
+
+| Event | When | What the answer can do |
+| --- | --- | --- |
+| `sessionStart` | Once when a chat's session opens | Add context before the first message |
+| `userPromptSubmitted` | Each message to the bot | Add context, rewrite (`modifiedPrompt`) or block (`decision: "block"`) |
+| `preToolUse` | Before each tool call | Change the arguments (`modifiedArgs`), ask you (`permissionDecision: "ask"`) or deny (`"deny"`). It can't allow a call by itself |
+| `postToolUse` | After a tool call that worked | Add guidance, replace the result (`modifiedResult`) |
+| `postToolUseFailure` | After a tool call that failed | Add guidance |
+| `agentStop` | The bot ends its turn | Send it back to work (`decision: "block"`, `reason`), at most 3 times in a row |
+| `subagentStart` | The bot starts a subagent | Add context to the subagent's task |
+| `subagentStop` | A subagent answers | Rewrite its reply (`modifiedResponse`) |
+| `sessionEnd` | The session closes | Nothing |
+| `errorOccurred` | A model request fails | Nothing |
+
+`UserPromptSubmit`, `Stop` and other capitalizations are read as these names.
+
+## Conditions
+
+Tool events (`preToolUse`, `postToolUse`, `postToolUseFailure`) can run only for some calls:
+
+- **Tools.** Names or globs, such as `edit`, `write*` or `shell`. Matching ignores case.
+- **Files.** Globs, such as `*.ts`, `src/**/*.tsx` or `.env`. A pattern without `/` matches the file name in any folder. Botkins reads the file from the call's `path`, `filePath`, `file_path`, `file`, `paths` or `files` argument, or from the `*** Update File:` lines of a patch.
+
+With both, a call must match a tool and a file. A hook with no conditions runs for every call.
+
+## What a command gets
+
+- **Standard input:** the event as one JSON object. For a tool event: `toolName`, `toolArgs`, `toolCallId`, `workingDirectory`, `chatId`, `botId`, and `toolResult` or `error` after the call.
+- **Folder:** the chat's working folder, or the hook's own folder when the chat has none.
+- **Environment:** your `PATH`, `HOME`, user and locale, plus `HOOK_DATA` (a folder that the hook keeps across runs), `BOTKINS_HOOK_ID`, `BOTKINS_HOOK_EVENT`, `BOTKINS_CHAT_ID` and `BOTKINS_BOT_ID`. Botkins' own keys, tokens and sockets are never passed.
+- **Answer:** print nothing, or one JSON object on the last line of standard output. Exit with 0. Any other exit code, a timeout or output that isn't JSON is a run that did nothing.
+- **Time limit:** 10 seconds by default, from 0.25 to 30.
+
+The command runs with your account's access. Read a hook before you turn it on.
+
+## A formatter example
+
+```sh
+node -e 'let d="";process.stdin.on("data",b=>d+=b).on("end",()=>{const a=JSON.parse(d).toolArgs||{};const f=a.path||a.filePath;if(f)require("child_process").spawnSync("npx",["--no-install","prettier","--write",f],{stdio:"ignore"})})'
+```
+
+Event `postToolUse`, tools `edit, write, patch`, files `*.ts, *.tsx`.
+
+## History and failures
+
+Each hook keeps its last 50 runs: the outcome (Ran, Failed, Timed out, Couldn't start, Skipped), the event, the chat, the tool, how long it took and what its answer did. A failed run keeps the last 1,000 characters of its error output. Any saved credential or active secret in it is replaced by `[redacted]` before it's saved or shown. If Botkins can't read the secrets, the error is withheld.
+
+## Safety rules
+
+- **Each hook runs once per event.** Plugin hooks run first, then standalone hooks, in the order you added them. A change one makes (a rewritten message or changed arguments) is passed to the next. A denied call stops there.
+- **No loops.** A hook that's still running for a chat isn't started again by its own work, such as a formatter whose write triggers another edit event. A hook that runs more than 120 times in a minute is held back. Both show as Skipped in its history.
+- **A limit on keeping a turn going.** An `agentStop` hook can send the bot back to work 3 times in a row. All hooks and plugins together can do it 6 times in one turn. Botkins says so in the turn's activity when it stops one.
+- **A failing hook doesn't decide.** A standalone `preToolUse` hook that fails, times out or prints no JSON doesn't deny the call. (A plugin's failing `preToolUse` hook still denies, as before.)
+- **Changes apply at once.** A hook you switch off, remove, take from a bot or change stops running in open sessions immediately. A changed command runs from the next turn.
+- **Not in turns nobody watches by bots.** Bots can't propose or test hooks in routines, tasks, workflow runs or panel refreshes. Hooks you made do run in those turns, as plugin hooks do.
+- **Not for outside agents or upkeep.** A turn for an external agent runs no hooks, as it runs no plugins. Botkins' own background upkeep (memory sweeps, retros) runs no standalone hooks.
+
+## Where hooks run
+
+Hooks run where plugin hooks run:
+
+| Harness | Hooks |
+| --- | --- |
+| Botkins (default engine) | All events |
+| Botkins legacy engine | All events |
+| Pi | All events. Pi has no subagents of its own |
+| GitHub Copilot | All events, through the Copilot SDK's hook handlers |
+| Claude, Codex, OpenCode, ACP | None. These harnesses use plugin skills only |
+
+`subagentStart` and `subagentStop` run around Botkins' own subagents (`subagent_run`) on every harness above. A subagent's session runs the other events with its `agentId`, and no session events of its own. A turn without plugin access, such as an outside agent's, runs no hooks.
+
+## Share a hook in a Marketplace
+
+A Marketplace catalog in format version 2 can list hooks next to skills, packs and templates. Add a `hooks` entry in `.github/plugin/marketplace.json`:
+
+```json
+{
+  "name": "format-typescript",
+  "version": "1.0.0",
+  "source": "./hooks/format-typescript.json",
+  "summary": "Run Prettier on a TypeScript file after the bot edits it.",
+  "category": "development",
+  "author": "Your name",
+  "license": "MIT"
+}
+```
+
+`name` uses lowercase letters, numbers and dashes. `source` must be `./hooks/<name>.json`. The file is:
+
+```json
+{
+  "format": "botkins.hook",
+  "version": 1,
+  "name": "Format TypeScript",
+  "description": "Prettier on each edited .ts or .tsx file.",
+  "event": "postToolUse",
+  "conditions": { "tools": ["edit", "write", "patch"], "files": ["*.ts", "*.tsx"] },
+  "command": "…",
+  "timeoutSec": 20
+}
+```
+
+Only these keys are read. A file with other keys, a command with hidden characters, or an event Botkins doesn't have is refused. The person who installs chooses the bots. Botkins reads the file at the catalog's commit, shows the command whole, and installs exactly what was shown, even if the catalog changes after the review. A working example is in [`test/fixtures/hook-marketplace`](../test/fixtures/hook-marketplace).
+
+## For developers
+
+- Store and runner: `desktop/hooks.mjs`. Hooks are saved in `hooks.json`, runs in `hook-runs.jsonl`, and each hook's folder in `.botkins-hook-data/` in the workspace folder.
+- The command runs through `runHookProcess` and its answer is read by `parseHookOutput` in `desktop/plugin-runtime.mjs`, the same code plugin hooks use.
+- `combineHooks` joins a turn's plugin and standalone handlers in `Workspace.openSession`, so every harness gets one set.
+- Bot tools: `desktop/hook-tools.mjs` (family `hooks`, owner only, never in unattended turns).
+- Link calls (`hooks-v1`): `hooks.list`, `hooks.create`, `hooks.update`, `hooks.setEnabled`, `hooks.remove`, `hooks.test`, `hooks.runs`. Marketplace (`hooks-market-v1`): `market.hookPreview`, `market.hookInstall`. Shared client types: `src/shared/hooks.ts`.
+- Tests never run a person's hook. They use fixture commands in temporary folders or replace `Hooks.run`: `test/hooks.test.mjs`, `test/hook-tools.test.mjs`, `test/hooks-workspace.test.mjs`, `test/hooks-market.test.mjs`.

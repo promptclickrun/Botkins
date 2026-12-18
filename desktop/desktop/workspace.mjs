@@ -71,6 +71,7 @@ import { Integrations } from "./integrations.mjs";
 import { forgetBotSwitches } from "./link/install-bots.mjs";
 import { Plugins } from "./plugins.mjs";
 import { combineHooks, Hooks } from "./hooks.mjs";
+import { hookTools } from "./hook-tools.mjs";
 import { pluginTools } from "./plugin-tools.mjs";
 import { commandNames, matchScriptCommand, RESERVED_COMMANDS, runScriptCommand, scriptChoice, scriptCommandTools } from "./script-commands.mjs";
 import { SecureInputs } from "./secure-input.mjs";
@@ -4018,6 +4019,7 @@ export class Workspace {
       ...safe(() => usageTools(this, probeBot, probeChat, probeRun, probeTask)),
       ...safe(() => pluginTools(this, probeBot, probeChat, probeRun, probeTask)),
       ...safe(() => scriptCommandTools(this, probeBot, probeChat, probeRun, probeTask)),
+      ...safe(() => hookTools(this, probeBot, probeChat, probeRun, probeTask)),
       ...safe(() => this.secureInputs.tools(probeBot, probeChat, probeRun, probeTask, { catalog: true })),
       ...safe(() => this.agentPayments.tools(probeBot, probeChat, probeRun, probeTask, { catalog: true })),
       ...safe(() => this.merchant.tools(probeBot, probeChat, probeRun, probeTask, { catalog: true })),
@@ -4783,6 +4785,8 @@ export class Workspace {
           ...(access.plugins ? pluginTools(this, bot, chat, run, task) : []),
           // A script command that a bot proposes: the person is shown the whole script (desktop/script-commands.mjs). The owner's alone.
           ...(access.member ? [] : scriptCommandTools(this, bot, chat, run, task)),
+          // Standalone hooks a bot proposes: the person sees the whole command (desktop/hook-tools.mjs). The owner's alone.
+          ...(access.member ? [] : hookTools(this, bot, chat, run, task)),
           ...this.secureInputs.tools(bot, chat, run, task),
           ...this.agentPayments.tools(bot, chat, run, task),
           ...(access.member ? [] : this.merchant.tools(bot, chat, run, task)),
