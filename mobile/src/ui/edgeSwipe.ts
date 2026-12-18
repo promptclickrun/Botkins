@@ -295,6 +295,8 @@ export const FULL_SCREEN_SWIPE_EXCLUDED: ReadonlySet<string> = new Set([
   "work/activity",
   "market/apps",
   "market/skills",
+  // A hook's command and errors scroll sideways.
+  "hooks/[id]",
   "market/agents",
   "market/plugins",
   "market/category/[id]",

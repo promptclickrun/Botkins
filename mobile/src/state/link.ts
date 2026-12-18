@@ -36,6 +36,8 @@ import {
   rescopeMobileResult,
   resolveMergedSpaceTarget,
   resolvePrimaryHostChange,
+  HOOK_MARKET_METHODS,
+  HOOK_METHODS,
   INSTALL_METHODS,
   PERSONALITY_CALLS,
   routeMobileCall,
@@ -188,6 +190,9 @@ function guardHostCall(method: string, args: unknown[], caps: string[] | undefin
   if (PERSONALITY_CALLS.has(method) && !caps?.includes("personalities-v1")) {
     return { args, reject: new LinkError("remote", "Update the app on that computer to use personalities.") };
   }
+  if (HOOK_METHODS.has(method) && !caps?.includes("hooks-v1")) return { args, reject: new LinkError("remote", "Update the app on that computer to set up hooks from here.") };
+  if (method !== "market.catalog" && HOOK_MARKET_METHODS.has(method) && !caps?.includes("hooks-market-v1"))
+    return { args, reject: new LinkError("remote", "Update the app on that computer to install hooks from Market.") };
   if (INSTALL_METHODS.has(method) && args.some(arg => arg && typeof arg === "object" && "bots" in arg) && !caps?.includes("install-bots-v1"))
     return { args, reject: new LinkError("remote", "Update the app on your computer to choose bots.") };
   if (requiresAvatarCapability(method, args) && !caps?.includes(AVATAR_MODEL_CAP)) {

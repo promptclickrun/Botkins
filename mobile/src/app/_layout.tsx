@@ -298,6 +298,8 @@ export default function RootLayout() {
               <Stack.Screen name="tools/[id]" options={tall} />
               <Stack.Screen name="skills/index" />
               <Stack.Screen name="skills/[name]" options={tall} />
+              <Stack.Screen name="hooks/index" />
+              <Stack.Screen name="hooks/[id]" />
               <Stack.Screen name="models/index" />
               <Stack.Screen name="models/defaults" />
               <Stack.Screen name="models/decision" />
@@ -341,6 +343,8 @@ export default function RootLayout() {
               <Stack.Screen name="market/pi" />
               <Stack.Screen name="market/composio" />
               <Stack.Screen name="market/tool" options={tall} />
+              <Stack.Screen name="market/hooks" />
+              <Stack.Screen name="market/hook" options={tall} />
               <Stack.Screen name="settings/index" />
               <Stack.Screen name="settings/connections" />
               <Stack.Screen name="settings/people" />

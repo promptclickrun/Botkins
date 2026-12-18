@@ -15,7 +15,7 @@ import type { ChatGoal, ChatGoalChange } from "../../../desktop/src/shared/chatG
 import type { WalletProfile } from "../../../desktop/src/shared/walletProfile";
 import type { OrchestrationPreview, OrchestrationPreviewInput, OrchestrationRule } from "../../../desktop/src/shared/orchestrationRules";
 import type { MarketPersonality, PersonalityAction, PersonalityLibrary } from "../../../desktop/src/shared/personalities";
-import type { Hook, HookEvent, HookInput, HookRun, HookTestResult, MarketHookPreview } from "../../../desktop/src/shared/hooks";
+import type { Hook, HookEvent, HookInput, HookRun, HookTestResult, MarketHookListing, MarketHookPreview } from "../../../desktop/src/shared/hooks";
 export type { MarketPersonality, Personality, PersonalityAction, PersonalityLibrary } from "../../../desktop/src/shared/personalities";
 import type { ProactiveAction, ProactiveAlert } from "../../../desktop/src/shared/proactiveCard";
 export type { ProactiveAlert } from "../../../desktop/src/shared/proactiveCard";
@@ -3265,7 +3265,7 @@ export type Parts = {
   skills: { folders: { id: string; path: string }[]; plugins: { id: string; path: string }[]; disabled: string[] };
   templates: BotTemplate[];
   /** Each number goes up when what it names changes. `artifacts` (what bots made, "artifacts-v1") is missing on a computer without that index. */
-  revs: { wiki: number; providers: number; artifacts?: number; feedBrief?: number };
+  revs: { wiki: number; providers: number; artifacts?: number; feedBrief?: number; /** Goes up with each hook saved or run ("hooks-v1"), the owner's only. */ hooks?: number };
   /** The credentials saved or linked on the computer (never their values). */
   credentials?: Credential[];
   /** Choices made on the computer about what phones may do. */
@@ -3979,6 +3979,11 @@ export type Calls = {
   "hooks.test"(id: string): HookTestResult;
   "hooks.runs"(id: string, limit?: number): { runs: HookRun[] };
   /** A Marketplace hook's review and install ("hooks-market-v1"). The install never runs it. */
+  /**
+   * The Marketplace catalog ("marketplace-v2-v1"). The phone reads only its hooks ("hooks-market-v1");
+   * an older computer lists none.
+   */
+  "market.catalog"(): { hooks?: MarketHookListing[]; errors?: { marketplace: string; error: string }[] };
   "market.hookPreview"(id: string): MarketHookPreview;
   "market.hookInstall"(token: string, options?: { bots?: "all" | string[]; enabled?: boolean }): Hook;
   /** A bot's compiled voice context digest, the owner's alone. Needs "bot-voice-context-v1". */
