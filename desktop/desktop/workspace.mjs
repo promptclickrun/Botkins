@@ -2856,6 +2856,7 @@ export class Workspace {
     const run = { id: randomUUID(), chatId, ...(chat.main && { forkId: chat.activeFork }), title: "Reaction" + (emoji ? " " + emoji : ""), time, status: "Working", detail: "", reaction: true, notify: false };
     // `childOf`: the run that started the child. A live voice that asked for that run says this reply too (desktop/voicedesk.mjs).
     if (child) Object.assign(run, { title: child.kind + " result", taskId: child.taskId, panelId: child.panelId, scheduleId: child.scheduleId, ...(child.runId && { childOf: child.runId }) });
+    if (child?.parentBotId) run.childBotId = child.parentBotId;
     // A project coordinator woken by result cards (desktop/coordinator.mjs): it answers in the project chat, as itself.
     if (agent && chat.projectChat) {
       this.projects.projectAgent(chat, agent.botId);
@@ -7634,8 +7635,8 @@ export class Workspace {
   /** Who answers a group's message: the bots it names, or all in turn; in a project chat, the one agent picked for it. */
   speakersOf(chat, prompt, run, author) {
     if (run?.inbox) return this.state.bots.filter(b => b.id === run.inbox.botId && chat.botIds.includes(b.id));
-    if (run?.recipeEvent) {
-      const id = run.recipeBotId;
+    if (run?.childBotId || run?.recipeEvent) {
+      const id = run.childBotId ?? run.recipeBotId;
       if (!chat.botIds?.includes(id) || !this.coordinator.authorCanUseBot(author, id)) return [];
       return this.state.bots.filter(b => b.id === id);
     }
@@ -7886,7 +7887,8 @@ export class Workspace {
   /** Whether a turn is one that keeps the work moving: a person's turn in a one-bot chat, not a routine, a Proactive run or Plan mode. */
   keepsMoving(chat, run, check, routine) {
     return !check && !routine && run.panelId == null && run.taskId == null && !run.proactive && !run.reaction &&
-      !chat.helper && !chat.temporary && !isGroup(chat) && chat.mode !== "plan" && !drafting(run);
+      !chat.helper && !chat.temporary && !isGroup(chat) && chat.mode !== "plan" && !drafting(run) &&
+      !this.childWork.hasPendingSubagent(chat, run);
   }
   /**
    * After a reply: gives the bot another turn in the same session and run while its plan has open steps
@@ -7903,6 +7905,8 @@ export class Workspace {
         // The plan as it is now: the last change may still have been being read when the reply ended.
         if (task.todoRead) await this.readSessionTodos(session, chat, run, task);
         const blocked = task.stopped || this.closing || !!this.queues.get(chat.id)?.some(item => !item.taskReviewId) || this.interactions.openFor(task).length > 0;
+        // A continuation may itself have launched a worker. Its result is the next wake.
+        if (this.childWork.hasPendingSubagent(chat, run)) return false;
         const move = nextMove({ text, todos: run.todos, chain, blocked });
         if (move.move === "stop") return !!(task.stopped || this.closing);
         chain.count++;
@@ -8362,6 +8366,7 @@ export class Workspace {
         }
       } else {
         catchUpText = catchUp(chat, bot, this.state.bots, this.speakerNamer(chat), unseenFrom) + (run.coordinatorWake ? COORDINATOR_WAKE_NOTE : "");
+        if (run.childBotId) catchUpText += "\n\n" + task.message.text;
       }
       // In a project chat, unseen user attachments (including the current turn's) ride along as
       // real session attachments so the answering agent sees images and files directly.

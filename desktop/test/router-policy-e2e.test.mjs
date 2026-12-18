@@ -105,7 +105,7 @@ test("e2e: one Ultra job across a parent, a Critique subagent, a teammate and a 
     }
     if (entry.id.includes("-team-")) return "teammate says ok";
     if (/start the job/.test(entry.prompt)) {
-      await session.tool("subagent_run", { task: "a huge refactor of the storage layer" });
+      await session.tool("subagent_run", { async: false, task: "a huge refactor of the storage layer" });
       await session.tool("ask_teammate", { teammate: "Scout", message: "a hard review of the plan" });
       await session.tool("task_create", { title: "hard follow-up", details: "a hard fix", assignee: "scout", status: "later" });
       return "started";

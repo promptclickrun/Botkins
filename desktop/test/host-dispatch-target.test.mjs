@@ -251,6 +251,21 @@ test("source Stop cancels an in-flight local ask and its destination approval", 
   assert.ok(!existsSync(task.temporaryFolder));
 });
 
+test("a one-shot dispatch collects its worker inline by default", async t => {
+  const { ws, call } = setup(t, async (id, _options, session) => {
+    if (id.includes("-sub-")) return { data: { content: "checked" } };
+    const worker = JSON.parse(await session.tool("subagent_run", { task: "Check the log" }));
+    return { data: { content: worker.reply } };
+  });
+  const body = payload();
+  await call("submit", body);
+  const [task] = ws.hostDispatch.live.values();
+  await task.done;
+  assert.deepEqual(await call("status", body), { status: "answered", reply: "checked" });
+  assert.equal(ws.childWork.live.size, 0);
+  assert.equal(ws.chat(task.run.chatId).childWork, undefined);
+});
+
 test("an uncollected worker closes before the dispatch scratch folder is removed", { timeout: 8000 }, async t => {
   const started = Promise.withResolvers();
   let stoppedInFolder = false;

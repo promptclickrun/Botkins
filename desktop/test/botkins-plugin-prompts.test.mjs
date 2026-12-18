@@ -82,7 +82,7 @@ test("a profile goes only to the selected child and can narrow but never grant t
   let answer;
   const { ws, chat, sent } = await setup(t, { respond: async session => {
     if (session.spec.temporary) return "checked";
-    answer = JSON.parse(await launch(session).handler({ profile: "checker", task: "Check this", readonly: true }));
+    answer = JSON.parse(await launch(session).handler({ async: false, profile: "checker", task: "Check this", readonly: true }));
   } });
   ws.chat(chat).approval = "ask";
   ws.state.settings.codeMode = true;
@@ -120,7 +120,7 @@ test("validate every profile before launching a batch; never silently run a gene
         try { await run.handler({ tasks: [{ task: "first" }, { task: "second", profile }] }); }
         catch (error) { errors.push(error.message); }
       }
-      await run.handler({ tasks: [{ task: "Check", profile: "plain" }, { task: "Other" }] });
+      await run.handler({ async: false, tasks: [{ task: "Check", profile: "plain" }, { task: "Other" }] });
     },
   });
   await ws.send(chat, "Run a batch");
@@ -136,7 +136,7 @@ test("a batch profile supplies the prompt and tool limits unless a task names it
     extra: { "agents/writer.md": "---\ntools: [Write]\n---\nDraft the brief." },
     respond: async session => {
       if (session.spec.temporary) return "done";
-      await launch(session).handler({ profile: "checker", tasks: [
+      await launch(session).handler({ async: false, profile: "checker", tasks: [
         { task: "First" }, { task: "Middle", profile: "writer" }, { task: "Last" },
       ] });
     },
@@ -207,7 +207,7 @@ test("profiles skip unprofiled router drafts and reject a Botkins legacy child b
     respond: async session => {
       if (session.spec.temporary) return;
       const run = launch(session);
-      await run.handler({ task: "With profile", profile: "plain" });
+      await run.handler({ async: false, task: "With profile", profile: "plain" });
       provider.engineFor = () => "legacy";
       provider.openSession = spec => provider.mainEngine.openSession(spec);
       try { await run.handler({ tasks: [{ task: "First" }, { task: "Second", profile: "plain" }] }); }
@@ -304,7 +304,7 @@ test("malformed tool restrictions grant nothing, even under approve-all", async 
   const { ws, chat, sent } = await setup(t, {
     extra: { "agents/empty.md": "---\ntools:\n  shell: {}\n---\nReview the text." },
     respond: async session => {
-      if (!session.spec.temporary) await launch(session).handler({ task: "Review", profile: "empty" });
+      if (!session.spec.temporary) await launch(session).handler({ async: false, task: "Review", profile: "empty" });
     },
   });
   ws.chat(chat).approval = "all";
@@ -321,7 +321,7 @@ test("a tool-limited profile intersects host policy and never fans out to a wide
     extra: { "agents/reader.md": "---\ntools: [wiki_read, wiki_search, subagent_run, Bash]\n---\nLook up the relevant page." },
     respond: async session => {
       if (session.spec.temporary) return;
-      await launch(session).handler({ profile: "reader", task: "Read" });
+      await launch(session).handler({ async: false, profile: "reader", task: "Read" });
     },
   });
   ws.setBotToolPolicy("pip", "wiki_search", "off", { scope: "tool" });

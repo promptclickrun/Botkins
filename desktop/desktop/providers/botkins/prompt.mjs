@@ -221,8 +221,7 @@ function buildIdentitySection({ unattended, autonomous, profile, modelLabel, tra
     "* Reuse results to save round trips. Run dependent or conflicting calls in order.",
     "* Chain related shell commands with `&&` instead of separate calls.",
     "* Suppress verbose output (use `--quiet`, `--no-pager`, pipe to `grep`/`head` when appropriate).",
-    "* Batching does not replace investigation; take as many turns as needed to understand before acting.",
-    "* Default subagents to waiting for their result (`subagent_run` default); use `async: true` only while doing independent work, not to poll while idle.",
+    "* When a background worker will wake you, continue independent work, then end the turn. Do not poll or keep the turn open just to wait.",
   ].join("\n");
 
   const parts = [
@@ -447,15 +446,6 @@ function buildRuntimeGuidance({ profile, coding, unattended, autonomous, patch }
 
 function buildLastInstructions({ unattended, autonomous, coding }) {
   const parts = [];
-  if (coding) {
-    parts.push(
-      [
-        "<tool_calling>",
-        "When you launch a background subagent (`subagent_run` with `async: true`), treat it as a parallelism opportunity: immediately continue with your own independent tool calls rather than polling with `subagent_status`. The background subagent runs autonomously; use the time to make progress on other parts of the task.",
-        "</tool_calling>",
-      ].join("\n"),
-    );
-  }
   parts.push(
     "Your goal is to deliver complete, working solutions. If your first approach doesn't fully solve the problem, iterate with alternative approaches. Don't settle for partial fixes. Verify your changes actually work before considering the task done.",
   );

@@ -237,7 +237,7 @@ test("router off: nothing inherits, no decision call, subagents and tasks run as
     reply: async (entry, session) => {
       if (/Subagent:|Task:/.test(entry.prompt) || entry.id.includes("-sub-")) return "child done";
       if (/please delegate/.test(entry.prompt)) {
-        await session.tool("subagent_run", { task: "a hard child job" });
+        await session.tool("subagent_run", { async: false, task: "a hard child job" });
         await session.tool("task_create", { title: "follow-up", assignee: "scout", status: "later" });
         return "delegated";
       }
@@ -259,7 +259,7 @@ test("routed parent → subagent: the child inherits the job, picks its own mode
     answer: byWords,
     reply: async (entry, session) => {
       if (/please delegate/.test(entry.prompt)) {
-        const out = JSON.parse(await session.tool("subagent_run", { tasks: [{ task: "rename one variable" }, { task: "a huge migration of the storage layer" }] }));
+        const out = JSON.parse(await session.tool("subagent_run", { async: false, tasks: [{ task: "rename one variable" }, { task: "a huge migration of the storage layer" }] }));
         return "delegated: " + out.results.map((r) => r.status).join(",");
       }
     },
@@ -305,7 +305,7 @@ test("explicit choices win: a dispatch's model and effort, then the owner's suba
     answer: byWords,
     reply: async (entry, session) => {
       if (/please delegate/.test(entry.prompt)) {
-        seen.push(JSON.parse(await session.tool("subagent_run", { task: "a hard job", model: "copilot/small-1", reasoning_effort: "high" })));
+        seen.push(JSON.parse(await session.tool("subagent_run", { async: false, task: "a hard job", model: "copilot/small-1", reasoning_effort: "high" })));
         await assert.rejects(session.tool("subagent_run", { task: "x", model: "copilot/mid-1", reasoning_effort: "xhigh" }), /thinking level is unavailable/);
         await assert.rejects(session.tool("subagent_run", { task: "x", pattern: "sometimes" }), /single, cascade or critique/);
         return "ok";
@@ -530,7 +530,7 @@ test("workspace router default does not override an inherited Lite job or a pinn
     answer: byWords,
     reply: async (entry, session) => {
       if (/make pinned and sub/.test(entry.prompt)) {
-        await session.tool("subagent_run", { task: "a hard patch", model: "copilot/mid-1", pattern: "cascade" });
+        await session.tool("subagent_run", { async: false, task: "a hard patch", model: "copilot/mid-1", pattern: "cascade" });
         await session.tool("task_create", { title: "lite child task", details: "a simple check", assignee: "scout", status: "later" });
         await session.tool("task_create", { title: "pinned child task", details: "a hard fix", assignee: "scout", status: "later", model: "copilot/small-1" });
         return "done";
@@ -693,7 +693,7 @@ test("an attachment's needs filter a dispatched child's model: a picture never g
     ],
     reply: async (entry, session) => {
       if (/look at it/.test(entry.prompt) && !/Subagent:/.test(entry.prompt)) {
-        await session.tool("subagent_run", { task: "describe the picture briefly" });
+        await session.tool("subagent_run", { async: false, task: "describe the picture briefly" });
         return "ok";
       }
     },
