@@ -49,6 +49,12 @@ Use Node 24 and the [package setup](README.md#build-from-source). Run the releva
 (cd mobile && node --import tsx --test tests/ledger.test.ts tests/energy-readout.test.ts)
 ```
 
+### Measure artifact lookups over Link
+
+Run `node desktop/scripts/bench-artifact-lookups.mjs` from the repository root with Node 24. Use the same script in both checkouts. It creates a temporary index with 84,001 rows across 12,000 chats and uses loopback only.
+
+For each role, compare the update client alone (`idle`), the lookup client alone (`alone`) and both together (`concurrent`). Each lookup run sends six `artifacts.resolve` batches, one read and one thumbnail request. A second client requests the revision part with `link.sync` on its own thread. The script reports membership checks, heartbeat delays of at least two seconds, maximum lateness and Link round trips in milliseconds. With eight samples per run, the nearest-rank p95 is the slowest call.
+
 ### Measure on a phone
 
 Use a release build on the same physical phone. Match brightness, signal strength, power mode and starting temperature. Record the build number and separate foreground use from screen-off time.

@@ -86,15 +86,17 @@ export class Mentions {
    */
   memberFiles(memberId) {
     const artifacts = this.ws.artifacts;
-    const rows = artifacts.rows.filter((row) => row.chatId && this.ws.inChat(row.chatId, memberId));
+    const inChat = artifacts.memberAccess(memberId);
+    const allowed = (row) => inChat(row.chatId);
     // The index keeps real paths, so a path that reaches the file through a link is made real first.
     return (path) => {
-      if (!rows.length) return false;
+      let real;
       try {
-        return !!artifacts.entry(realpathSync(path), rows);
+        real = realpathSync(path);
       } catch {
         return false;
       }
+      return !!artifacts.entry(real, allowed);
     };
   }
   /**

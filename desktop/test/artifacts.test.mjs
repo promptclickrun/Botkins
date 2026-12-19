@@ -249,6 +249,102 @@ test("a team member opens the uploads and MEDIA: files of chats they are in, and
   assert.equal(Buffer.from(index.read(loose).data, "base64").toString(), "secret");
 });
 
+test("lookups check only candidate chats, once per request, and recheck after an invite changes", (t) => {
+  const { index, ws, put, dir } = fixture(t);
+  const visible = new Set(["a", "b"]);
+  const checks = [];
+  ws.inChat = (chat, person) => { checks.push(chat); return person === "m" && visible.has(chat); };
+  const shared = put("shared.txt");
+  const other = put("other.txt");
+  const first = index.record(shared, { botId: "pip", chatId: "b", source: "upload", time: 1 });
+  const second = index.record(other, { botId: "pip", chatId: "b", source: "upload", time: 2 });
+  index.record(shared, { botId: "ivy", chatId: "c", source: "tool", time: 3 });
+  index.record(shared, { botId: "pip", source: "export", time: 4 });
+  ws.state.chats.push({ id: "d", botId: "pip" });
+  index.record(put("unrelated.txt"), { botId: "pip", chatId: "d", source: "media" });
+  const query = { chatId: "a", paths: [shared, other, join(dir, "missing"), shared] };
+  const ids = () => index.resolve(query, "m").items.map(item => item?.id ?? null);
+  assert.deepEqual(ids(), [first.id, second.id, null, first.id]);
+  assert.deepEqual(checks.splice(0), ["a", "b"]);
+  assert.throws(() => index.resolve(query, "stranger"), /unavailable/);
+  assert.deepEqual(checks.splice(0), ["a"]);
+  assert.equal(index.read(first.id, {}, "m").artifact.id, first.id);
+  assert.deepEqual(checks.splice(0), ["b"]);
+  visible.delete("b");
+  assert.deepEqual(ids(), [null, null, null, null]);
+  assert.deepEqual(checks.splice(0), ["a", "b"]);
+  assert.throws(() => index.read(first.id, {}, "m"), /unavailable/);
+  assert.equal(index.thumbnail(second.id, {}, undefined, "m"), null);
+  assert.deepEqual(checks.splice(0), ["b", "b"]);
+  visible.add("b");
+  assert.equal(ids()[0], first.id);
+  visible.delete("a");
+  assert.throws(() => ids(), /unavailable/);
+});
+
+test("a project attachment grants only its id and loses access as soon as it is detached", (t) => {
+  const { index, ws, put } = fixture(t);
+  const path = put("project.txt");
+  const { id } = index.record(path, { botId: "pip", chatId: "a", source: "upload" });
+  ws.inChat = () => false;
+  ws.teamOf = () => ({
+    members: [{ id: "m", groupId: "g" }], groups: [{ id: "g", roleId: "r" }],
+    roles: [{ id: "r", projects: ["p"], perms: { projects: ["view", "files"] } }],
+  });
+  ws.state.projects = [{ id: "p", artifacts: [id] }];
+  assert.equal(index.open(id, "m").artifact.id, id);
+  assert.equal(index.open(path, "m"), null);
+  ws.state.projects[0].artifacts = [];
+  assert.equal(index.open(id, "m"), null);
+});
+
+test("same-path matches prefer this chat, then time and id, without reordering unscoped reads", (t) => {
+  const { index, ws, put, dir } = fixture(t);
+  mkdirSync(join(dir, "docs"));
+  const path = realpathSync(put("docs/report.txt"));
+  const add = (botId, chatId, time, source) => index.record(path, { botId, chatId, source, time }).id;
+  const sibling = add("pip", "b", 50, "media");
+  const latest = add("ivy", "c", 100, "media");
+  const tied = [add("pip", "a", 1, "media"), add("pip", "a", 1, "upload")];
+  const winner = tied.sort((a, b) => a.localeCompare(b))[0];
+  ws.inChat = () => true;
+  const resolve = (chatId, person) => index.resolve({ chatId, paths: [path] }, person).items[0]?.id;
+  assert.equal(resolve("a"), winner);
+  assert.equal(resolve("a", "m"), winner);
+  assert.equal(resolve("b", "m"), sibling);
+  assert.equal(index.open(path, "m").artifact.id, latest);
+  const group = { id: "group", botId: "pip" };
+  ws.state.chats.push(group);
+  assert.equal(resolve(group.id, "m"), sibling);
+  group.botIds = ["pip", "ivy"];
+  assert.equal(resolve(group.id, "m"), latest);
+  assert.equal(resolve("a", "m"), winner);
+  symlinkSync(realpathSync(join(dir, "docs")), join(dir, "alias"), "junction");
+  const alias = join(dir, "alias", "report.txt");
+  assert.equal(index.resolve({ chatId: "a", paths: [alias] }, "m").items[0].id, winner);
+  assert.equal(index.open(alias, "m").artifact.id, sibling, "an unscoped alias uses original index order");
+});
+
+test("nested shares keep index order for open and chat priority for resolve, including revoked child ids", (t) => {
+  const { index, ws, dir, put } = fixture(t);
+  mkdirSync(join(dir, "outer", "inner"), { recursive: true });
+  const path = realpathSync(put("outer/inner/doc.txt"));
+  const invited = new Set(["a", "b"]);
+  ws.inChat = chat => invited.has(chat);
+  index.record(join(dir, "outer"), { botId: "pip", chatId: "b", source: "tool", time: 2 });
+  index.record(join(dir, "outer", "inner"), { botId: "pip", chatId: "a", source: "tool", time: 1 });
+  const fromOuter = index.open(path, "m").artifact;
+  const resolve = () => index.resolve({ chatId: "a", paths: [path] }, "m").items[0];
+  assert.equal(fromOuter.chatId, "b");
+  assert.equal(resolve().chatId, "a");
+  assert.equal(index.read(fromOuter.id, {}, "m").artifact.path, path);
+  invited.delete("b");
+  assert.equal(index.open(fromOuter.id, "m"), null);
+  assert.equal(index.open(path, "m").artifact.chatId, "a");
+  invited.clear();
+  assert.equal(index.open(path, "m"), null);
+});
+
 test("folder browsing pages children without adding them to the top level or following links outside", (t) => {
   const { index, dir, put } = fixture(t);
   const folder = join(dir, "folder");

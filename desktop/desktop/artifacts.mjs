@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import { accessSync, constants, copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, writeFileSync } from "node:fs";
 import { writeAtomic } from "./atomic-write.mjs";
 import { tracked } from "./stall-watch.mjs";
-import { isAbsolute, join, relative, sep } from "node:path";
+import { dirname, isAbsolute, join, relative, sep } from "node:path";
 import { absoluteFilePath, chunk, fileDetails, nameKind, publicFile, thumbnail } from "./artifact-files.mjs";
 import { safeName } from "./link/uploads.mjs";
 import { byFolderThenName, firstAfter } from "./link/workspace-paths.mjs";
@@ -69,14 +69,29 @@ export class Artifacts {
   }
 
   reindex() {
+    this.indexedRows = this.rows;
+    this.indexedLength = 0;
     this.byPath = new Map();
+    this.positionById = new Map();
     for (const row of this.rows) this.indexRow(row);
   }
 
   indexRow(row) {
+    this.positionById.set(row.id, this.indexedLength++);
     let rows = this.byPath.get(row.path);
     if (!rows) this.byPath.set(row.path, rows = []);
     rows.push(row);
+  }
+
+  // A replacement or prune can be visible to project reads before the next save.
+  ensureIndex() {
+    if (this.rows !== this.indexedRows || this.rows.length !== this.indexedLength) this.reindex();
+  }
+
+  rowById(id) {
+    const position = this.positionById.get(id);
+    const row = position === undefined ? undefined : this.rows[position];
+    return row?.id === id ? row : undefined;
   }
 
   persist(replace) {
@@ -159,6 +174,7 @@ export class Artifacts {
     if (!info || !this.ws.state.bots.some((bot) => bot.id === botId)) return null;
     const chat = chatId && this.chat(chatId);
     if (chatId && (!chat || !belongs(chat, botId))) return null;
+    this.ensureIndex();
     let row = this.byPath.get(info.path)?.find((r) => r.botId === botId && r.chatId === chatId && r.source === source && r.messageIndex === messageIndex);
     if (row && row.identity === info.identity && row.version === info.version && row.time === time && row.url === url && row.title === title) return this.describe(row, info);
     if (!row) {
@@ -201,37 +217,48 @@ export class Artifacts {
     return { info, artifact };
   }
 
-  entry(id, allowed = this.rows, chatId) {
+  entry(id, allowed = () => true, chatId) {
     if (typeof id !== "string" || id.length > 4096) return null;
+    this.ensureIndex();
     if (id.startsWith("child:")) {
+      let base, child;
       try {
-        const [base, child] = fromKey(id.slice(6));
-        const row = allowed.find((r) => r.id === base);
-        if (row && typeof child === "string" && !isAbsolute(child) && !child.split(/[\\/]/).includes("..")) return this.child(row, join(row.path, child));
-      } catch { /* Invalid or stale id. */ }
-      return null;
+        [base, child] = fromKey(id.slice(6));
+      } catch { return null; }
+      const row = this.rowById(base);
+      if (!row || !allowed(row) || typeof child !== "string" || isAbsolute(child) || child.split(/[\\/]/).includes("..")) return null;
+      return this.child(row, join(row.path, child));
     }
+    const priority = (a, b) => (chatId ? Number(b.chatId === chatId) - Number(a.chatId === chatId) : 0) || byTime(a, b);
     const path = absoluteFilePath(id);
-    const exact = allowed.filter((r) => r.id === id || (path && r.path === path)).sort((a, b) =>
-      (chatId ? Number(b.chatId === chatId) - Number(a.chatId === chatId) : 0) || byTime(a, b));
-    for (const row of exact) {
+    const exact = path ? [...(this.byPath.get(path) ?? [])] : [];
+    const named = this.rowById(id);
+    if (named && named.path !== path) exact.push(named);
+    for (const row of exact.sort(priority)) {
+      if (!allowed(row)) continue;
       const found = this.root(row);
       if (found) return found;
     }
-    if (path) {
-      // macOS exposes /var and /tmp through system aliases. Match the canonical
-      // spelling only after checking existence and the shared folder's bounds.
-      const canonical = fileDetails(path)?.path;
-      if (canonical && canonical !== path) {
-        const row = allowed.find((r) => r.path === canonical);
-        if (row) return this.root(row);
-      }
-      for (const row of allowed) {
-        if (beneath(row.path, path)) {
-          const entry = this.child(row, path);
-          if (entry) return entry;
-        }
-      }
+    if (!path) return null;
+    const canonical = fileDetails(path)?.path;
+    if (!canonical) return null;
+    // System aliases may name an indexed root, but cannot extend a shared folder.
+    if (canonical !== path) {
+      const rows = this.byPath.get(canonical) ?? [];
+      const row = (chatId ? rows.toSorted(priority) : rows).find(allowed);
+      return row ? this.root(row) : null;
+    }
+    // Nested shares used to be visited in index order for open, chat order for resolve.
+    const parents = [];
+    for (let at = path; dirname(at) !== at; ) {
+      at = dirname(at);
+      for (const row of this.byPath.get(at) ?? []) parents.push(row);
+    }
+    parents.sort(chatId ? priority : (a, b) => this.positionById.get(a.id) - this.positionById.get(b.id));
+    for (const row of parents) {
+      if (!allowed(row)) continue;
+      const entry = this.child(row, path);
+      if (entry) return entry;
     }
     return null;
   }
@@ -293,11 +320,12 @@ export class Artifacts {
 
   list({ botId, chatId, kind, folder, cursor } = {}) {
     if (typeof botId !== "string" || (kind !== undefined && !["files", "media"].includes(kind))) throw new Error("Choose a bot and a valid filter.");
-    const allowed = this.rows.filter((r) => r.botId === botId && (!chatId || r.chatId === chatId));
+    const allowed = (r) => r.botId === botId && (!chatId || r.chatId === chatId);
     if (folder) return this.folderPage({ botId, chatId, kind, folder, cursor, allowed });
     const items = [];
     const gone = new Set();
-    for (const row of allowed) {
+    for (const row of this.rows) {
+      if (!allowed(row)) continue;
       const found = this.root(row);
       if (found) items.push(found.artifact);
       else gone.add(row.id);
@@ -351,7 +379,7 @@ export class Artifacts {
     let describe;
     if (indexed?.info.kind === "folder") {
       const id = indexed.artifact.id;
-      const row = allowed.find((r) => r.id === (id.startsWith("child:") ? fromKey(id.slice(6))[0] : id));
+      const row = this.rowById(id.startsWith("child:") ? fromKey(id.slice(6))[0] : id);
       // The shared folder itself, checked once for the whole page rather than once for each entry.
       const root = this.root(row);
       if (root?.info.kind !== "folder") throw unavailable();
@@ -388,12 +416,14 @@ export class Artifacts {
     return { items, nextCursor: remaining && last ? asKey([scope, last.kind, last.name]) : null, remaining };
   }
 
-  /**
-   * The rows a team member may open: those recorded in a chat they are in (an upload, a bot's MEDIA:
-   * file or a file it wrote there). Nothing else in the index, and no other file on the computer.
-   */
-  memberRows(memberId) {
-    return this.rows.filter((r) => r.chatId && this.ws.inChat(r.chatId, memberId));
+  // Invitations can change without an index revision. Share decisions only within one synchronous call.
+  memberAccess(memberId) {
+    const checked = new Map();
+    return (chatId) => {
+      if (!chatId) return false;
+      if (!checked.has(chatId)) checked.set(chatId, this.ws.inChat(chatId, memberId));
+      return checked.get(chatId);
+    };
   }
 
   /** An indexed file, or for the owner any readable file by path. `memberId` limits it to that member's chats. */
@@ -404,7 +434,8 @@ export class Artifacts {
       this.ws.state.projects?.some(p => projectAllowed(role, p.id) && p.artifacts?.includes(id))) {
       return this.entry(id);
     }
-    return this.entry(id, this.memberRows(memberId));
+    const inChat = this.memberAccess(memberId);
+    return this.entry(id, row => inChat(row.chatId));
   }
 
   read(id, options, memberId) {
@@ -453,9 +484,9 @@ export class Artifacts {
   resolve({ chatId, paths }, memberId) {
     const chat = this.chat(chatId);
     if (!chat || !Array.isArray(paths) || paths.length < 1 || paths.length > 20) throw new Error("Choose a chat and up to 20 paths.");
-    if (memberId && !this.ws.inChat(chatId, memberId)) throw unavailable();
-    const rows = memberId ? this.memberRows(memberId) : this.rows;
-    const allowed = rows.filter((r) => belongs(chat, r.botId)).sort((a, b) => Number(b.chatId === chatId) - Number(a.chatId === chatId) || byTime(a, b));
+    const inChat = memberId && this.memberAccess(memberId);
+    if (inChat && !inChat(chatId)) throw unavailable();
+    const allowed = row => belongs(chat, row.botId) && (!inChat || inChat(row.chatId));
     const ownerChat = !memberId && (!chat.createdBy || chat.createdBy === "owner");
     return {
       items: paths.map((path) => {
