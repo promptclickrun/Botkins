@@ -484,3 +484,108 @@ test("unified-hosts scopes coordinator, brief updatedBy and message projectCard 
   assert.equal(card.taskId, scopeId("h1", "task1"));
   assert.equal(card.botId, scopeId("h1", "pip"));
 });
+
+test("a coordinator's thread_start prompt carries a display-only handoff mark, never a sender", async (t) => {
+  const { ws, log } = setup(t);
+  const id = ws.projects.create({ name: "Site" });
+  ws.coordinator.set(id, { botId: "pip" });
+  const project = ws.chat(ws.projects.projectChat(id));
+  const run = { id: "r" };
+  const task = { run };
+  ws.active.set(project.id, task);
+  const tool = ws.coordinator.tools(ws.bot("pip"), project, run, task).find((x) => x.name === "thread_start");
+  const started = JSON.parse(await tool.handler({ bot: "scout", prompt: "Research competitors", where: "chat" }));
+  ws.active.delete(project.id);
+  await settle(ws);
+  const first = ws.chat(started.chatId).messages.find((m) => m.role === "user");
+  assert.deepEqual(first.handoffFrom, { kind: "bot", botId: "pip", name: "Pip", chatId: project.id, via: "thread" });
+  assert.equal("from" in first, false, "who spoke is unchanged");
+  assert.equal(first.automatic, undefined);
+  const threadRun = ws.state.runs.find((r) => r.id === first.runId);
+  for (const key of ["from", "agentOrigin", "handoffFrom"]) assert.equal(key in threadRun, false, key + " stays off the run");
+  const prompt = log.sent.find(([session, text]) => text.includes("Research competitors") && !session.includes(project.id))?.[1];
+  assert.ok(prompt, "the thread's bot got the prompt");
+  assert.doesNotMatch(prompt, /handoffFrom|"via"/, "the model prompt carries no display metadata");
+});
+
+test("only a coordinator's thread is marked, and an outside agent's mark or a bad shape wins over it", async (t) => {
+  const { ws } = setup(t);
+  const id = ws.projects.create({ name: "Site" });
+  ws.coordinator.set(id, { botId: "pip" });
+  const handoffFrom = { kind: "bot", botId: "pip", name: "Pip", chatId: ws.projects.projectChat(id) };
+  const firstOf = (chatId) => ws.chat(chatId).messages.find((m) => m.role === "user");
+  const person = await ws.coordinator.startThread(id, { botId: "scout", prompt: "Look", where: "chat" }, { by: "person", handoffFrom });
+  const pipeline = await ws.coordinator.startThread(id, { botId: "scout", prompt: "Stage", where: "chat" }, { by: "pipeline", handoffFrom });
+  await settle(ws);
+  assert.equal(firstOf(person.chatId).handoffFrom, undefined);
+  assert.equal(firstOf(pipeline.chatId).handoffFrom, undefined);
+  // A job thread sends its prompt from the job record (desktop/jobs.mjs), after any setup.
+  const job = await ws.coordinator.startThread(id, { botId: "scout", prompt: "Fix it", where: "checkout" }, { by: "coordinator", handoffFrom });
+  await settle(ws);
+  assert.equal(firstOf(job.chatId).handoffFrom?.botId, "pip");
+  assert.equal("from" in firstOf(job.chatId), false);
+  // Queued behind a busy turn: the mark waits with the message and lands when it is sent.
+  const busy = await ws.coordinator.startThread(id, { botId: "scout", prompt: "First", where: "chat" }, { by: "coordinator", handoffFrom });
+  ws.submit(busy.chatId, "Second", { delivery: "queue", handoffFrom: { ...handoffFrom, via: "thread" } });
+  ws.submit(busy.chatId, "Forged", { delivery: "queue", handoffFrom: { ...handoffFrom, via: "task" } });
+  assert.equal(ws.queues.get(busy.chatId)?.[0]?.handoffFrom?.botId, "pip", "the queued item keeps the mark");
+  const queued = ws.snapshot().queued[busy.chatId];
+  assert.equal(queued[0].handoffFrom?.botId, "pip", "the pending card gets the same sender before delivery");
+  assert.equal(queued[1].handoffFrom, undefined);
+  await settle(ws);
+  const byText = (text) => ws.chat(busy.chatId).messages.find((m) => m.role === "user" && m.text === text);
+  assert.equal(byText("First").handoffFrom?.via, "thread");
+  assert.equal(byText("Second").handoffFrom?.botId, "pip");
+  assert.equal(byText("Forged").handoffFrom, undefined, "only the thread shape is kept");
+});
+
+test("a client can't set the handoff mark through the Link", async () => {
+  const { deviceSendOptions, projectPromptOptions } = await import("../desktop/link/methods.mjs");
+  const handoffFrom = { kind: "bot", botId: "pip", name: "Pip", via: "thread" };
+  assert.equal("handoffFrom" in deviceSendOptions({ handoffFrom, quote: "q" }, undefined, { principal: { kind: "owner" } }), false);
+  assert.equal("handoffFrom" in projectPromptOptions({ handoffFrom, prompt: "p" }), false);
+});
+
+test("Try again keeps a coordinator's handoff mark on the first and joined messages, and adds none elsewhere", async (t) => {
+  const { ws, log } = setup(t);
+  const id = ws.projects.create({ name: "Site" });
+  ws.coordinator.set(id, { botId: "pip" });
+  const handoffFrom = { kind: "bot", botId: "pip", name: "Pip", chatId: ws.projects.projectChat(id) };
+  const mark = { ...handoffFrom, via: "thread" };
+  const { chatId } = await ws.coordinator.startThread(id, { botId: "scout", prompt: "Coordinator ask", where: "chat" }, { by: "coordinator", handoffFrom });
+  await settle(ws);
+  const chat = ws.chat(chatId);
+  const first = chat.messages.find((m) => m.role === "user" && m.text === "Coordinator ask");
+  const run = ws.state.runs.find((r) => r.id === first.runId);
+  // The turn began with two more bubbles: a coordinator follow-up and the person's own words.
+  chat.messages.push(
+    { role: "user", text: "Coordinator follow-up", steeredRunId: run.id, joined: true, handoffFrom: mark },
+    { role: "user", text: "Person aside", steeredRunId: run.id, joined: true },
+  );
+  run.status = "Stopped";
+  const before = chat.messages.length;
+  const sent = log.sent.length;
+  await ws.retry(run.id);
+  await settle(ws);
+  const again = chat.messages.slice(before).filter((m) => m.role === "user");
+  const byText = (text) => again.find((m) => m.text === text);
+  assert.deepEqual(byText("Coordinator ask")?.handoffFrom, mark, "the retried first message keeps the mark");
+  assert.deepEqual(byText("Coordinator follow-up")?.handoffFrom, mark, "the retried joined message keeps the mark");
+  assert.equal(byText("Person aside")?.handoffFrom, undefined, "the person's joined words stay the person's");
+  for (const m of again) assert.equal("from" in m, false, "who spoke is unchanged");
+  const retried = ws.state.runs.find((r) => r.id === byText("Coordinator ask").runId);
+  assert.notEqual(retried.id, run.id);
+  for (const key of ["from", "agentOrigin", "handoffFrom"]) assert.equal(key in retried, false, key + " stays off the run");
+  const prompt = log.sent.slice(sent).map(([, text]) => text).join("\n");
+  assert.match(prompt, /Coordinator ask/);
+  assert.doesNotMatch(prompt, /handoffFrom|"via"/, "the model prompt carries no display metadata");
+  // An ordinary person message retried gets no mark.
+  const plain = ws.createChat("scout");
+  await ws.send(plain, "Just me");
+  await settle(ws);
+  const own = ws.state.runs.find((r) => r.chatId === plain);
+  own.status = "Stopped";
+  await ws.retry(own.id);
+  await settle(ws);
+  for (const m of ws.chat(plain).messages.filter((m) => m.role === "user")) assert.equal(m.handoffFrom, undefined);
+});

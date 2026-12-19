@@ -505,7 +505,7 @@ export function checkedAgentFrom(raw, state) {
 
 /** Both the Link and the receiving app check the caller. Author, script and routing grants are the app's alone. */
 export function deviceSendOptions(options, state, { principal, deviceKind, gadget, browser }) {
-  const { from, agentOrigin: _origin, author: _author, allowScript: _script, routerPolicy: _policy, dispatchModel: _model, hookChain: _hookChain, ...rest } = options;
+  const { from, agentOrigin: _origin, author: _author, allowScript: _script, routerPolicy: _policy, dispatchModel: _model, hookChain: _hookChain, handoffFrom: _handoff, ...rest } = options;
   if (from?.kind !== "agent") return rest;
   if (principal?.kind !== "owner" || gadget || browser || ![undefined, "phone", "desktop"].includes(deviceKind))
     throw new Error("Only the owner's phone or computer can send a message from an outside agent.");
@@ -515,7 +515,7 @@ export function deviceSendOptions(options, state, { principal, deviceKind, gadge
 /** Project launches have no wire sender. Only the host can supply a sender or a pipeline's turn and topic. */
 export function projectPromptOptions(options) {
   if (!options || typeof options !== "object" || Array.isArray(options)) return {};
-  const { from, agentOrigin: _origin, author: _author, turn: _turn, topic: _topic, ...prompt } = options;
+  const { from, agentOrigin: _origin, author: _author, turn: _turn, topic: _topic, handoffFrom: _handoff, ...prompt } = options;
   if (from?.kind === "agent") throw new Error("A project prompt cannot take an agent identity from its caller.");
   return prompt;
 }

@@ -487,6 +487,16 @@ function matchesSteerTarget(task, { agent }) {
     sameChoice(choice, agent.model) && choice.source === agent.model.source && choice.reasoningEffort === agent.model.reasoningEffort);
 }
 
+/**
+ * Display-only handoff mark: the bot that wrote a prompt that runs under someone else's identity (a coordinator's
+ * thread_start runs as the person). Only the host sets it (the Link strips it), it never reaches the run, the
+ * model or any check that reads `from`, and a real sender mark (`from`, an outside agent) always wins.
+ */
+function displayHandoff({ handoffFrom: h, from, agentOrigin } = {}) {
+  if (from || agentOrigin || h?.kind !== "bot" || typeof h.botId !== "string" || typeof h.name !== "string" || h.via !== "thread") return {};
+  return { handoffFrom: { kind: "bot", botId: h.botId, name: h.name, ...(typeof h.chatId === "string" && { chatId: h.chatId }), via: "thread" } };
+}
+
 function canSteerComputer(task, item) {
   return !!task?.computerSteer && !item.author?.memberId && !item.from && !item.agentOrigin &&
     !item.attachments?.length && !item.mentions?.length && !item.quote && item.text.length <= 4000;
@@ -1614,6 +1624,7 @@ export class Workspace {
                 id: item.id,
                 text,
                 ...(from && { from }),
+                ...displayHandoff(item),
                 ...(attachments?.length && { attachments }),
                 ...((steerFailed || otherTarget) && { steerFailed: true }),
               }];
@@ -2440,7 +2451,7 @@ export class Workspace {
   }
   send(chatId, text, options = {}) {
     if (this.closing) throw new Error("Botkins is closing");
-    const { attachments: files, quote: rawQuote, mentions: rawMentions, promptTags, voiceId, clientMessageId, author, from, also: rawAlso, proactiveCheck, merged: rawMerged, allowScript, keepTitle, agent: rawAgent, routerPolicy: rawPolicy, dispatchModel: rawDispatchModel, taskResult, ...context } = options;
+    const { attachments: files, quote: rawQuote, mentions: rawMentions, promptTags, voiceId, clientMessageId, author, from, also: rawAlso, proactiveCheck, merged: rawMerged, allowScript, keepTitle, agent: rawAgent, routerPolicy: rawPolicy, dispatchModel: rawDispatchModel, taskResult, handoffFrom, ...context } = options;
     delete context.inbox;
     if (options[inboxAdmission]) context.inbox = options[inboxAdmission];
     delete context[inboxAdmission];
@@ -2643,6 +2654,7 @@ export class Workspace {
       ...(tz && { tz }),
       ...(author && { author }),
       ...((from || agentSent) && { from: from ?? agentSent }),
+      ...displayHandoff({ handoffFrom, from: from ?? agentSent }),
       ...(also.length && { also }),
       ...(attachments.length && { attachments }),
       ...(quote && { quote }),
@@ -2838,6 +2850,7 @@ export class Workspace {
         ...(itemTz && { tz: itemTz }),
         ...(item.author && { author: item.author }),
         ...((item.from || item.agentOrigin) && { from: item.from ?? item.agentOrigin }),
+        ...displayHandoff(item),
         ...(typeof item.quote === "string" && item.quote.trim() && { quote: item.quote.trim().slice(0, 4000) }),
         ...(attachments.length && { attachments }),
         ...(refs.list.length && { mentions: refs.list, context: refs.context }) };
@@ -3037,6 +3050,7 @@ export class Workspace {
       // read after a restart is still its sender's (desktop/keep-moving.mjs senderKey).
       ...(options.from && { from: options.from }),
       ...(options.agentOrigin && { agentOrigin: options.agentOrigin }),
+      ...displayHandoff(options),
       // The hooks whose run sent this message (desktop/hooks.mjs chains): its turn doesn't run them again.
       ...(Array.isArray(options.hookChain) && options.hookChain.length && { hookChain: options.hookChain }),
       ...(chat.projectChat && options.agent && { agent: projectAgentChoice(options.agent) }),
@@ -3126,6 +3140,7 @@ export class Workspace {
             ...(steerTz && { tz: steerTz }),
             ...(item.author && { author: item.author }),
             ...((item.from || item.agentOrigin) && { from: item.from ?? item.agentOrigin }),
+            ...displayHandoff(item),
             ...(item.quote && { quote: item.quote }), ...(attachments.length && { attachments }),
             ...(refs.list.length && { mentions: refs.list, context: refs.context }) }, item.voiceId);
           if (!item.from && !item.agentOrigin) this.recordHumanMentions(chat, item.text, { senderId: item.author?.memberId ?? "owner", senderName: item.author?.name });
@@ -3293,6 +3308,7 @@ export class Workspace {
         author: next.author,
         ...(next.from && { from: next.from }),
         ...(next.agentOrigin && { agentOrigin: next.agentOrigin }),
+        ...displayHandoff(next),
         ...(next.notify === false && { notify: false }),
         ...(next.recipeEvent && { recipeEvent: true, recipeBotId: next.recipeBotId }),
         ...(next.title && { title: next.title }),
@@ -3339,6 +3355,7 @@ export class Workspace {
             time,
             ...(next.author && { author: next.author }),
             ...((next.from || next.agentOrigin) && { from: next.from ?? next.agentOrigin }),
+            ...displayHandoff(next),
             ...(next.attachments?.length && { attachments: next.attachments }),
             ...(next.quote && { quote: next.quote }),
           }, next.voiceId);
@@ -3401,7 +3418,7 @@ export class Workspace {
     // A turn that began with several messages begins with all of them again.
     const merged = chat.messages
       .filter((m) => m.role === "user" && m.steeredRunId === runId && m.joined)
-      .map(({ text, quote, attachments, mentions, promptTags, author, from, tz }) => ({ text, quote, attachments, mentions, promptTags, author, ...(from && { from }), ...(tz && { tz }) }))
+      .map(({ text, quote, attachments, mentions, promptTags, author, from, tz, handoffFrom }) => ({ text, quote, attachments, mentions, promptTags, author, ...(from && { from }), ...displayHandoff({ handoffFrom, from }), ...(tz && { tz }) }))
       .filter((item) => this.canSend(chat, item));
     return this.submit(chat.id, message.text, {
       attachments,
@@ -3413,6 +3430,8 @@ export class Workspace {
       // not become the owner's because the owner pressed Try again.
       ...(message.from && { from: message.from }),
       ...(run.agentOrigin && { agentOrigin: run.agentOrigin }),
+      // A coordinator's handoff stays its handoff on the new transcript (display only, see displayHandoff).
+      ...displayHandoff({ handoffFrom: message.handoffFrom, from: message.from, agentOrigin: run.agentOrigin }),
       ...(message.tz && { tz: message.tz }),
       ...(merged.length && { merged }),
       ...(message.also?.length && { also: message.also }),

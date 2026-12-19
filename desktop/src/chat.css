@@ -861,25 +861,50 @@
   letter-spacing: -.03em;
   margin: 0 0 10px;
 }
-.task-message-card > details { border-top: 1px solid var(--line); }
-.task-message-card > details:first-of-type { margin-top: 12px; }
-.task-message-card > details:last-child:not([open]) { margin-bottom: -10px; }
-.task-message-card > details[open] { padding-bottom: 10px; }
-.task-message-card > details > summary {
+.task-message-card details { border-top: 1px solid var(--line); }
+.task-message-card details[open] { padding-bottom: 10px; }
+.task-message-card details > summary {
   cursor: pointer;
   padding: 12px 0;
   font-size: calc(14px * var(--text-scale));
   font-weight: 600;
 }
-.incoming-call-body {
-  margin: 4px 0 10px;
-  color: var(--ink);
+.handoff-card { min-width: 0; max-width: 100%; padding: 14px 16px; overflow-wrap: anywhere; }
+:root body .handoff-card .a2ui-surface,
+.handoff-card .a2ui-botkins-card {
+  background: none;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  box-shadow: none;
+  backdrop-filter: none;
+  border-radius: 0;
 }
-.incoming-call-title {
-  display: block;
-  margin-bottom: 2px;
+.handoff-card .a2ui-column { gap: 8px; min-width: 0; }
+.handoff-card .a2ui-botkins-card-head { flex-wrap: wrap; }
+.handoff-card .a2ui-botkins-card-head > strong { flex: 1 1 180px; min-width: 0; }
+.handoff-body, .handoff-text { min-width: 0; max-width: 100%; line-height: 1.5; }
+.handoff-plain { white-space: pre-wrap; }
+.handoff-security { display: block; color: var(--ink-2); margin-bottom: 6px; }
+.handoff-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 40px;
+  margin: 10px 0 -6px;
+  padding: 6px 0;
+  border-top: 1px solid var(--line);
+  color: var(--accent-text);
+  font-size: calc(14px * var(--text-scale));
   font-weight: 600;
+  cursor: pointer;
 }
+.handoff-toggle::after { content: ""; width: 6px; height: 6px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
+.handoff-toggle[aria-expanded="true"]::after { transform: rotate(225deg); }
+.handoff-toggle[aria-expanded="true"] { margin: 0 0 6px; }
+.queued-row.queued-handoff { flex-wrap: wrap; max-width: 100%; background: none; }
+.queued-handoff .handoff-card { flex: 1 0 100%; box-sizing: border-box; }
 .turn-tag {
   display: inline-flex;
   align-items: center;

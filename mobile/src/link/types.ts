@@ -506,6 +506,8 @@ export type Message = TaskMessageFields & {
   author?: { memberId: string; name: string };
   /** Structured sender metadata when another bot, or an agent outside Botkins, sent this message. */
   from?: MessageFrom;
+  /** Display only. A coordinator can start a thread on behalf of the original author. */
+  handoffFrom?: Omit<BotMessageFrom, "via"> & { via: "thread" };
   /** A person's message delivered into a turn that was under way (a steer): that turn's run. The desktop app records it today. */
   steeredRunId?: string;
   /** A proactive alert the bot sent on its own: the run that made it (a 👍 or 👎 on it teaches the bot). */
@@ -1027,7 +1029,7 @@ export type ChatSummary = {
   schedules?: ChatSchedule[];
   count: number;
   /** An interim preview identifies its turn so a Live Activity never reuses a previous turn's update. */
-  last?: Pick<Message, "role" | "text" | "time" | "botId" | "from" | "interim" | "runId">;
+  last?: Pick<Message, "role" | "text" | "time" | "botId" | "from" | "handoffFrom" | "interim" | "runId">;
   hostId?: string;
   hostName?: string;
 };
@@ -1588,7 +1590,7 @@ export type CompactionState = {
   finishedAt?: number;
   error?: string;
 };
-export type QueuedMessage = { clientMessageId?: string; id: string; text: string; steerFailed?: boolean };
+export type QueuedMessage = Pick<Message, "from" | "handoffFrom" | "time" | "attachments"> & { clientMessageId?: string; id: string; text: string; steerFailed?: boolean };
 /** What is happening right now, per chat. */
 export type Live = {
   /**

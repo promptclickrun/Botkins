@@ -1,4 +1,5 @@
 import { cardBadge, cardCaption, cardTrail, trailTime, type ProjectCard } from "./projectCoordinator";
+import { handoffCut, handoffPreview } from "./handoff";
 
 type Status = {
   id: string;
@@ -9,29 +10,46 @@ type Status = {
   summary?: string;
   history?: string;
   error?: string;
+  compact?: boolean;
 };
 
-export function statusSurface({ id, title, caption, badge, bot, summary, history, error }: Status) {
+export function statusSurface({ id, title, caption, badge, bot, summary, history, error, compact }: Status) {
+  const preview = compact && summary ? handoffPreview(summary) : undefined;
+  const cut = preview && summary ? handoffCut(summary, preview) : 0;
+  const fold = compact && (!!preview || !!history);
   const content = [
     ...(bot ? [{ id: "bot", component: "BotAvatar", botId: bot.id, name: bot.name, size: "sm", animated: false }] : []),
     { id: "title", component: "Text", variant: "h3", text: title },
     ...(caption ? [{ id: "caption", component: "Text", variant: "caption", text: caption }] : []),
     ...(badge ? [{ id: "status", component: "Badge", label: badge.label, tone: badge.tone }] : []),
-    ...(summary ? [{ id: "summary", component: "Text", text: summary }] : []),
-    ...(history ? [{ id: "history", component: "Text", variant: "caption", text: history }] : []),
+  ];
+  const description = [
+    ...(summary ? [{ id: "summary", component: "Text", text: preview ?? summary }] : []),
+    ...(fold ? [{ id: "more", component: "Collapsible", label: "Show details", expandedLabel: "Hide details", defaultOpen: false, child: "details" }] : []),
     ...(error ? [{ id: "error", component: "Text", text: error }] : []),
   ];
+  const extra = [
+    ...(preview && summary ? [{ id: "rest", component: "Text", text: summary.slice(cut) }] : []),
+    ...(history ? [{ id: "history", component: "Text", variant: "caption", text: history }] : []),
+  ];
+  const slot = compact && description.length ? [{ id: "handoffBody", component: "Column", children: description.map(item => item.id) }] : [];
   return { surfaceId: id, version: "1.0" as const, catalogId: "https://botkins.app/a2ui/catalog/v1.json", dataModel: {}, components: [
     { id: "root", component: "Card", child: "body" },
-    { id: "body", component: "Column", children: content.map(item => item.id) }, ...content,
+    { id: "body", component: "Column", children: [...content, ...(slot.length ? slot : description), ...(fold ? [] : extra)].map(item => item.id) },
+    ...content, ...slot, ...description,
+    ...(fold ? [{ id: "details", component: "Column", children: extra.map(item => item.id) }] : []), ...extra,
   ] };
+}
+
+export function projectHistory(card: ProjectCard) {
+  return cardTrail(card).map(item => `${item.label} ${trailTime(item.at)}`).join(" · ");
 }
 
 export function projectSurface(card: ProjectCard, name: (id: string) => string | undefined) {
   const bot = card.botId && name(card.botId);
-  const history = cardTrail(card).map(item => `${item.label} ${trailTime(item.at)}`).join(" · ");
-  return statusSurface({ id: `project-${card.key ?? card.taskId ?? card.chatId ?? card.at}`, title: card.title,
-    caption: [cardCaption(card, name), card.branch].filter(Boolean).join(" · "), summary: card.summary, badge: cardBadge(card),
+  const history = projectHistory(card);
+  return statusSurface({ id: `project-${card.key ?? card.taskId ?? card.chatId ?? card.at}`, title: card.title, compact: true,
+    caption: [cardCaption(card, name), card.branch, card.at && trailTime(card.at)].filter(Boolean).join(" · "), summary: card.summary, badge: cardBadge(card),
     ...(card.botId && bot && { bot: { id: card.botId, name: bot } }), ...(history && { history: `History: ${history}` }) });
 }
 

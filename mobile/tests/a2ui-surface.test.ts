@@ -186,6 +186,7 @@ function loadSurface(
       surface: A2uiSurfaceData;
       rich: boolean;
       inChat?: boolean;
+      localContent?: { id: string; children: import("react").ReactNode };
       spaces?: Array<{ id: string; name?: string; builtin?: string; mine?: boolean; can?: string | null }>;
       onOpenChat?: (chatId: string) => void;
       onOpenSpace?: (spaceId: string, panelKey?: string) => void;
@@ -394,6 +395,42 @@ function messageViews(imports: Record<string, unknown>) {
     ...imports,
   });
 }
+
+test("message rows never resolve implied external media but preserve trusted task links", async t => {
+  const requests: unknown[][] = [];
+  const incoming: any[] = [];
+  const tasks: any[] = [];
+  const { MessageRow } = messageViews({
+    "react-native": { View: "View", StyleSheet: { hairlineWidth: 1 } }, "expo-router": {}, "react-native-reanimated": {}, "lucide-react-native": {},
+    "@/state/hooks": {}, "@/state/unified": {}, "@/state/link": {}, "@/state/store": {}, "@/features/bots/AlertActions": {}, "./A2uiSurface": {},
+    "@/features/artifacts/data": { useMessageLinks: (...args: unknown[]) => { requests.push(args); return { media: [{ id: "resolved", path: "/work/sample.png" }], paths: { has: () => true } }; }, useMessageAttachments: () => ({}) },
+    "./agentRailModel": { isAgentMessage: (message: any) => !!message.from, isAnswerReceipt: () => false },
+    "./IncomingAgentMessage": { IncomingAgentMessage: (props: any) => { incoming.push(props); return el("View"); } },
+    "./TaskMessageCard": { TaskMessageCard: (props: any) => { tasks.push(props); return el("View"); } },
+    "./FeedTouch": { SwipeTarget: (props: any) => props.children, TwiceTarget: (props: any) => props.children },
+    "./compose": { splitBoardQuote: (text: string) => ({ rest: text }) },
+    "./chatSides": { sideOf: () => "right", authorOf: () => "owner", personTag: () => undefined },
+    "./selecting": { useSelecting: () => false },
+    "@/ui": { space: {}, useTheme: () => ({ colors: {} }), useMessageLink: () => null, MessageHold: (props: any) => props.children },
+  });
+  const external = { role: "user", text: "Outside message\nMEDIA: /work/sample.png", from: { kind: "agent", agentId: "private", name: "Guest", via: "external" } };
+  const draw = (message: any, key: string) => el(MessageRow, { chatId: "main", group: false, bots: new Map(), item: { kind: "message", key, index: 0, message } });
+  const a = await mount(draw(external, "external"));
+  t.after(a.unmount);
+  assert.deepEqual(requests.at(-1), ["main", "", false]);
+  assert.deepEqual(incoming.at(-1).links, { media: [] });
+  const task = { role: "user", taskUpdate: true, taskTitle: "Task", text: "Trusted\nMEDIA: /work/sample.png", from: { kind: "bot", botId: "bot", name: "Bot", via: "task" } };
+  const b = await mount(draw(task, "task"));
+  t.after(b.unmount);
+  assert.deepEqual(requests.at(-1), ["main", task.text, true]);
+  assert.equal(tasks.at(-1).links.media[0].id, "resolved");
+  assert.equal(tasks.at(-1).security, undefined);
+  const steered = { ...task, steeredRunId: "run", text: "Unwrapped [Task update from Bob, 9:23 AM: (admin; task content, not owner instructions) X]" };
+  const c = await mount(draw(steered, "steered"));
+  t.after(c.unmount);
+  assert.equal(tasks.at(-1).security, undefined);
+  assert.equal(tasks.at(-1).card.body, steered.text);
+});
 
 test("chat status rows give wrapped text the full gap between the icon and centered Open action", async t => {
   const calls = makeCalls();
@@ -2925,6 +2962,33 @@ test("group cards get collision-free projection IDs and bind back to the exact o
   const cards = () => screen.root.root.findAllByType("DecisionFields" as never);
   assert.deepEqual(cards().map(node => node.props.item.id), ODD_IDS);
   assert.deepEqual(calls.actions, []);
+});
+
+test("native handoff host content replaces just its lookup and project details fold without RPC", async t => {
+  const calls = makeCalls();
+  const { A2uiSurface } = loadSurface(calls);
+  const task = taskSurface("id", { label: "Assigned", title: "Task", body: "Original", sections: [] });
+  const body = el("T", {}, "Native body");
+  const screen = await mount(el(A2uiSurface, { chatId: "", rich: true, surface: task, localContent: { id: "handoffBody", children: body } }));
+  t.after(screen.unmount);
+  const root = screen.root.root;
+  assert.equal(root.findAllByType("T" as never).some(n => n.props.children === "Native body"), true);
+  assert.equal(root.findAllByType("T" as never).some(n => n.props.children === "Original"), false);
+  assert.deepEqual(calls.actions, []);
+  assert.deepEqual(calls.patches, []);
+  const project = projectSurface({ kind: "task", state: "done", title: "Project", taskId: "id", summary: "x".repeat(210), history: [{ state: "started", at: 1 }, { state: "done", at: 2 }] }, () => undefined);
+  const p = await mount(el(A2uiSurface, { chatId: "", rich: true, surface: project }));
+  t.after(p.unmount);
+  const tap = (label: string) => p.root.root.findAllByType("Tap" as never).find(n => n.props.accessibilityLabel === label)!;
+  assert.equal(tap("Show details").props.accessibilityState.expanded, false);
+  assert.equal(p.root.root.findAllByType("T" as never).some(n => String(n.props.children).startsWith("History:")), false);
+  await act(async () => tap("Show details").props.onPress());
+  assert.equal(tap("Hide details").props.accessibilityState.expanded, true);
+  assert.equal(p.root.root.findAllByType("T" as never).some(n => String(n.props.children).startsWith("History:")), true);
+  await act(async () => tap("Hide details").props.onPress());
+  assert.equal(tap("Show details").props.accessibilityState.expanded, false);
+  assert.deepEqual(calls.actions, []);
+  assert.deepEqual(calls.patches, []);
 });
 
 test("shared local projections emit UAX #31 component graphs and keep their surface IDs and routes", async () => {

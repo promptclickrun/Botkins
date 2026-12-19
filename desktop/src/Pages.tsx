@@ -1341,8 +1341,9 @@ const ThreadRow = memo(function ThreadRow({
   const names = members.length > 1 ? members.map((m) => m.name).join(", ") : b.name;
   // On a card the quiet line says who spoke last, as the phone does: "You: …" or "Gordie: …".
   // A message another bot or an outside agent sent is theirs, never "You": it carries no author.
-  const speaker = lastMessage?.from?.name?.trim()
-    ? lastMessage.from.name.trim()
+  const sender = (lastMessage?.from ?? lastMessage?.handoffFrom)?.name?.trim();
+  const speaker = sender
+    ? sender
     : lastMessage?.role === "user"
       ? lastMessage.author?.name ?? "You"
       : (lastMessage?.botId && bots.find((x) => x.id === lastMessage.botId)?.name) || names;

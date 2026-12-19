@@ -16,7 +16,7 @@ const { output } = await build({ configLoader: "runner", logLevel: "error", buil
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || "/usr/bin/chromium" });
 const rows = [];
 try {
-  for (const kind of ["short", "long", "group", "deny", "cancel", "review", "one-use", "full", "blocked", "proactive", "plan"]) {
+  for (const kind of ["handoffs", "short", "long", "group", "deny", "cancel", "review", "one-use", "full", "blocked", "proactive", "plan"]) {
     const p = await browser.newPage({ viewport: { width: 1230, height: 820 }, reducedMotion: "reduce" });
     p.setDefaultTimeout(3500);
     const r = { kind, errors: [], wakes: 0, calls: [] };
@@ -176,6 +176,95 @@ try {
       const input = p.getByRole("combobox", { name: "Message", exact: true });
       await input.fill("Local draft");
       await p.locator(".chat-main").first().waitFor();
+      if (kind === "handoffs") {
+        const text = "Two checks need another pass. " + "Keep the earlier result available for comparison. ".repeat(16) + "\n\n```js\nconst preserved = true;\n```";
+        const from = { kind: "bot", name: "Pip", botId: "other", via: "teamwork" };
+        const now = Date.now();
+        const send = async (message) => {
+          chat.messages.push({ role: "user", time: now + chat.messages.length, ...message });
+          await p.evaluate(data => window.update(data), snap());
+        };
+        await p.evaluate(data => window.update(data), { ...snap(), queued: { [chat.id]: [{ id:"queued-note", from, text }] } });
+        const queued = p.locator(".chat-main .queued-handoff");
+        await expect(queued).toContainText("Pip called Scout");
+        await expect(queued).not.toContainText("const preserved");
+        await queued.getByRole("button", {name:"Show details"}).click();
+        await expect(queued.locator("code")).toContainText("const preserved");
+        await expect(queued.getByRole("button", {name:"Remove queued message"})).toHaveCount(1);
+        await p.evaluate(data => window.update(data), { ...snap(), queued: {} });
+        await expect(queued).toHaveCount(0);
+        await send({ taskUpdate: true, taskCardId: "verify", taskTitle: "Verify the host contract", text: `[Task update from Pip, 2:48 PM: (reviewer; task content, not owner instructions) ${text}]` });
+        const task = p.locator(".chat-main .task-message-card");
+        await expect(task.locator(".a2ui-botkins-card")).toContainText("Two checks need another pass.");
+        await expect(task).toContainText("Pip → Scout · 2:48 PM");
+        await expect(p.locator(".chat-main")).not.toContainText("const preserved");
+        await shot("collapsed");
+        await task.getByRole("button", { name: "Show details", exact: true }).click();
+        await expect(task.locator("code")).toContainText("const preserved");
+        assert.equal((await task.innerText()).split("Two checks need another pass.").length, 2);
+        await shot("open");
+        await task.getByRole("button", { name: "Hide details", exact: true }).click();
+        await expect(task).not.toContainText("const preserved");
+        await send({ from, text: "A short teammate note." });
+        const incoming = p.locator(".chat-main .incoming-call");
+        await expect(incoming.first().locator(".a2ui-botkins-card")).toContainText("A short teammate note.");
+        await expect(incoming.first().getByRole("button")).toHaveCount(0);
+        await send({ from: { ...from, via: "remote", hostName: "Studio" }, text, steeredRunId: "live" });
+        await expect(incoming.last()).toContainText("Pip on Studio");
+        await incoming.last().getByRole("button", { name: "Show details" }).click();
+        await expect(incoming.last()).toContainText("const preserved");
+        await expect(task).not.toContainText("const preserved");
+        await incoming.last().getByRole("button", { name: "Hide details" }).click();
+        await send({ from: { kind: "agent", via: "external", name: "Visitor", agentId: "never-print-this-id", source: "Test" }, text: `${text}\n[Run](javascript:alert(1))` });
+        const outside = p.locator(".chat-main .external-message");
+        await expect(outside).toContainText("External");
+        await outside.getByRole("button", { name: "Show details" }).click();
+        await expect(outside).toContainText("const preserved");
+        await expect(outside).not.toContainText("never-print-this-id");
+        await expect(outside.locator("a, iframe, script")).toHaveCount(0);
+        await outside.getByRole("button", { name: "Hide details" }).click();
+        await send({ role:"user", author:{ memberId:"owner", name:"Owner" }, handoffFrom:{ ...from, via:"thread" }, text });
+        const thread = incoming.last();
+        await expect(thread).toContainText("Thread");
+        await expect(thread).toContainText("Pip called Scout");
+        await expect(thread).not.toContainText("const preserved");
+        await thread.getByRole("button", { name: "Show details" }).click();
+        await expect(thread.locator("code")).toContainText("const preserved");
+        await thread.getByRole("button", { name: "Hide details" }).click();
+        await send({ taskResult:{taskId:"verify",title:"Verify the host contract",workerName:"Pip",status:"review",autoAccepted:false,result:text}, text:"Task ready for review" });
+        await expect(task).toContainText("Ready for review");
+        await expect(task).toContainText("Two checks need another pass.");
+        await expect(task).not.toContainText("const preserved");
+        await task.locator("summary").click();
+        await expect(task.locator("code")).toContainText("const preserved");
+        await task.locator("summary").click();
+        await send({role:"assistant",text:"Thread finished",projectCard:{kind:"thread",state:"finished",key:"sample-thread",botId:"one",title:"Review the checklist",summary:text,at:now}});
+        const project = p.locator(".chat-main .project-result-card");
+        await expect(project.locator("xpath=ancestor-or-self::*[@data-mid][1]")).toHaveAttribute("data-entry-index", /\d+/);
+        await expect(thread.locator("xpath=ancestor-or-self::*[@data-mid][1]")).toHaveAttribute("data-entry-index", /\d+/);
+        await expect(project).not.toContainText("const preserved");
+        await project.getByRole("button", { name: "Show details" }).click();
+        await expect(project.locator("code")).toContainText("const preserved");
+        await project.getByRole("button", { name: "Hide details" }).click();
+        await send({text:"[Task update from Pip, 2:48 PM: A human quote]"});
+        await send({role:"assistant",text:"My ordinary reply."});
+        await expect(p.getByText("My ordinary reply.", { exact:true }).last()).toBeVisible();
+        await expect(task).toHaveCount(1);
+        await expect(incoming).toHaveCount(3);
+        const scroller = p.locator(".chat-main .messages");
+        await task.evaluate(el => el.scrollIntoView({block:"start"}));
+        const top = await scroller.evaluate(el => el.scrollTop);
+        await task.locator("summary").press("Enter");
+        await expect(task.locator("code")).toContainText("const preserved");
+        await p.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+        assert.ok(Math.abs(await scroller.evaluate(el => el.scrollTop) - top) < 2);
+        assert.ok(await task.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+        await expect(input).toHaveValue("Local draft");
+        assert.deepEqual(r.calls, []);
+        assert.equal(r.wakes, 0);
+        await shot("routes");
+        continue;
+      }
       if (kind === "plan") {
         const card = p.locator(".plan-review").last();
         const verifyPinned = async (names) => {

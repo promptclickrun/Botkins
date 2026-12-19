@@ -106,3 +106,15 @@ export function incomingCallLine(from: Exclude<IncomingFrom, { kind: "agent" }>,
   const sender = (from.name || nameOf(bots, from.botId, "A bot")).trim() + (from.hostName ? " on " + from.hostName : "");
   return steeredRunId ? "Live update from " + sender : sender + " called " + called;
 }
+
+/** Keep external identities separate from local bot IDs, including on a delayed or queued handoff. */
+export function handoffHeader(from: IncomingFrom & { via: string }, calledBotId: string | undefined, bots: readonly Named[], time?: string, steer?: string) {
+  if (from.kind === "agent") {
+    const { name, detail } = externalAgentIdentity(from);
+    return { title: name, label: "External agent", caption: [detail, time].filter(Boolean).join(" · ") };
+  }
+  const via = from.via === "thread" ? "Thread" : from.via === "remote" ? "Remote" : from.via === "task" ? "Task Board" : "Teamwork";
+  const target = steer && calledBotId && calledBotId !== from.botId ? bots.find(bot => bot.id === calledBotId)?.name : undefined;
+  return { title: incomingCallLine(from, calledBotId, bots, steer), label: steer ? "Live update" : "Message",
+    caption: [via, target && `To ${target}`, time].filter(Boolean).join(" · ") };
+}
