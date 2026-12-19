@@ -1,5 +1,5 @@
-// Synthetic wire examples. Keep these literal: a host or a client can replay them without
-// importing the implementation under test. Times are Unix ms; all IDs are host-local.
+// Synthetic reference payloads, not live RPC examples. Keep these literal so a host or
+// client can replay them without importing the implementation. IDs are host-local; times are Unix ms.
 export const owner = {
   hostId: 'h1', principal: { kind: 'owner' }, device: 'phone', synced: true,
   capabilities: ['continuous-improvement-v1'], firstBotId: 'b1', ownerBotIds: ['b1', 'b2'], privateContext: true,
@@ -51,6 +51,13 @@ export const resolution = {
 };
 export const order = {
   version: 1, ...scope, matterId: 'a', revision: 1, lastDeliveryId: 'd1', resolution: null,
+};
+export const correction = {
+  resolutionId: 'r2', deliveryId: 'd1', matterId: 'a', sourceRevision: 'v1', at: 300,
+  outcome: 'corrected', summary: 'Only the first charge was expected',
+};
+export const nextDelivery = {
+  ...delivery, deliveryId: 'd2', at: 350, sourceRevision: 'v2', fact: 'Second charge posted',
 };
 export const roundTrip = value => JSON.parse(JSON.stringify(value));
 
