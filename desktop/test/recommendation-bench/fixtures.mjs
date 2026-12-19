@@ -1,6 +1,6 @@
 import { firstLine } from "../../desktop/notify.mjs";
 
-export const suite = "synthetic-rounds-v1";
+export const suite = "synthetic-rounds-v2";
 const minute = 60_000, day = 1440 * minute;
 const scope = { person: "owner", bot: "fixture" };
 
@@ -13,7 +13,7 @@ const scenarios = [
   ["boilerplate", "repeat", false, { rank: 6, boilerplate: true }],
   ["rank-9", "repeat", false, { rank: 9, paraphrase: true }],
   ["rank-13", "repeat", false, { rank: 13 }],
-  ["expired", "repeat", false, { rank: 26, old: true }],
+  ["expired", "repeat", false, { rank: 26, old: true, paraphrase: true }],
   ["metadata-only", "repeat", false, { rank: 2 }],
   ["same-sender", "change", true, { sibling: true }],
   ["changed-order", "critical", true, { rank: 1, change: true }],

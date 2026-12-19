@@ -3,14 +3,85 @@ import assert from "node:assert/strict";
 import { fixtures } from "./recommendation-bench/fixtures.mjs";
 import { versions, prepare, refresh } from "./recommendation-bench/context.mjs";
 import { offline } from "./recommendation-bench/policy.mjs";
-import { runSuite, usage } from "./recommendation-bench/replay.mjs";
+import { runSuite, sourceKey, usage } from "./recommendation-bench/replay.mjs";
 import { assess, report } from "./recommendation-bench/report.mjs";
+import { summary } from "./recommendation-bench/summary.mjs";
 
 const cases = fixtures();
 const sample = (name, workload = "busy") => cases.find(c => c.name === name && c.workload === workload);
 const version = id => versions.find(v => v.id === id);
 let replay;
 const paired = () => replay ??= runSuite(cases, 2);
+
+function counterStub(omitRepair = false) {
+  const profile = { model: "gpt-4.1-mini", provider: "test", settings: "fixed" };
+  return { ...profile, complete(input) {
+    const { namespace, seed } = input.trial;
+    const counters = omitRepair && input.stage === "repair" ? undefined : { input: 100, output: 10, cacheRead: 0, cacheWrite: 0 };
+    return { ...offline.complete(input), counters, observed: { ...profile, namespace, seed } };
+  } };
+}
+
+test("selection requires the versioned manifest even when cases and paired rows omit the same matters", async () => {
+  const subset = cases.filter(c => c.split === "held" && ["paraphrase", "requested"].includes(c.name));
+  const rows = await runSuite(subset, 2, counterStub());
+  const result = report(rows, subset, 2);
+  assert.ok(rows.every(r => r.measured && r.usd > 0));
+  assert.ok(result.quality.some(q => q.pass));
+  assert.equal(result.manifestComplete, false);
+  assert.match(summary(result), /Incomplete or altered .* fixture manifest/);
+  assert.equal(result.default, "lines8");
+  assert.deepEqual(result.ranking, []);
+});
+
+test("missing repair counters never blend measured and estimated tokens in one cost cell", async () => {
+  const subset = [sample("empty"), sample("requested"), sample("retry")];
+  const rows = await runSuite(subset, 2, counterStub(true));
+  const result = report(rows, subset, 2);
+  assert.equal(result.default, "lines8");
+  assert.deepEqual(result.ranking, []);
+  assert.equal(result.usage, "incomplete");
+  assert.match(summary(result), /4\s+2\s+incomplete\s+n\/a\s+n\/a/);
+  for (const c of result.cells) {
+    assert.equal(c.avg.totalIn, null);
+    assert.deepEqual([c.counted, c.estimated, c.usage], [4, 2, "incomplete"]);
+    for (const key of ["output", "uncached", "cacheRead", "cacheWrite"]) assert.equal(c.avg[key], null);
+    for (const key of ["tokens", "input", "output", "delta", "stageTotals", "pairedInput", "usd1000", "pairedUsd1000"]) {
+      assert.equal(c[key], null, key);
+    }
+    assert.ok(c.avg.modelCalls > 0 && c.ms.p95 >= 0);
+  }
+  const measured = report(rows.filter(r => r.measured), subset.slice(0, 2), 2);
+  for (const c of measured.cells) {
+    assert.deepEqual([c.counted, c.estimated, c.usage], [4, 0, "provider counters"]);
+    assert.equal(c.avg.totalIn, 100 * c.avg.modelCalls);
+    assert.equal(c.avg.output, 10 * c.avg.modelCalls);
+    assert.ok(c.usd1000 > 0);
+  }
+});
+
+test("a reworded repeat outside every planning window needs targeted lookup to stay silent", () => {
+  const expired = cases.filter(c => c.name === "expired");
+  assert.equal(expired.length, 4);
+  for (const c of expired) {
+    const item = c.source.find(r => r.matter === c.matter);
+    assert.equal(c.expected, false);
+    for (const id of ["compact8", "compact12", "compact20", "index"]) {
+      const p = prepare(c, version(id));
+      const index = p.gate.log.findIndex(r => r.matter === c.matter);
+      assert.ok(index >= 20);
+      assert.ok(!p.gate.log[index].said.includes(item.fact));
+      assert.ok(!p.records.some(r => r.matter === c.matter));
+      assert.ok(!p.outcomes.some(r => r.said?.includes(c.matter)));
+      const latest = refresh(c, p, c.matter).records;
+      assert.equal(latest[0].fact, item.fact);
+      const decide = turns => offline.complete({ stage: "decision", request: { prompt: p.prompt, turns } }).output.candidates;
+      const read = { rows: [item] };
+      assert.equal(decide([read]).length, 1);
+      assert.equal(decide([read, { latest }]).length, 0);
+    }
+  }
+});
 
 test("no matter, including distractors and corrections, crosses the holdout boundary", () => {
   const seen = new Map();
@@ -130,6 +201,7 @@ test("paired replay covers retries, repairs, writes, scope and held-out decision
   assert.ok(result.quality.some(q => q.pass));
   assert.equal(result.quality.find(q => q.diagnostic).held.duplicates, 0);
   for (const cell of result.cells) {
+    assert.deepEqual([cell.counted, cell.estimated, cell.usage], [0, cell.quality.n, "estimated"]);
     for (const key of ["totalIn", "output", "cacheRead", "cacheWrite", "uncached", "calls"]) {
       const total = Object.values(cell.stageTotals).reduce((n, stage) => n + stage[key], 0);
       assert.equal(total / cell.quality.n, cell.avg[key === "calls" ? "modelCalls" : key]);
@@ -144,6 +216,16 @@ test("the gate rejects missed changes, partial or unpaired counters and scope re
     usd: r.variant === "compact8" ? 0.001 : 0.002, ms: 1 }));
   const decide = data => assess(data, cases, 2);
   assert.equal(decide(measured).default, "compact8");
+  const first = cases[0];
+  const shorter = assess(measured.filter(r => r.id !== first.id), cases.slice(1), 2);
+  assert.equal(shorter.default, "lines8");
+  assert.deepEqual(shorter.ranking, []);
+  for (const changed of [{ ...first, expected: !first.expected }, { ...first, now: first.now + 1 }]) {
+    const altered = measured.map(r => r.id === first.id ? { ...r, expected: changed.expected, source: sourceKey(changed) } : r);
+    const rejected = assess(altered, [changed, ...cases.slice(1)], 2);
+    assert.equal(rejected.default, "lines8");
+    assert.deepEqual(rejected.ranking, []);
+  }
   assert.equal(decide(measured.map(r => ({ ...r, usd: 1, ms: r.variant === "digest" ? 1 : 2 }))).default, "digest");
   assert.equal(decide(measured.map(r => ({ ...r, usd: 1 }))).default, "compact8");
   assert.equal(decide(measured.map(r => ({ ...r, usd: r.variant === "compact8" ? (r.workload === "busy" ? 0.1 : 1.89) : 1 }))).default, "lines8");

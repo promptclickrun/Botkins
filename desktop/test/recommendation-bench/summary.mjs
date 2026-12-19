@@ -15,6 +15,18 @@ const table = (columns, rows) => {
 export function summary(result) {
   const { cells, quality } = result;
   const name = c => `${c.workload}/${c.mode}/${c.variant}`;
+  const verdict = `Review default: ${result.default}. ${result.reason}. No production change.`;
+  // The offline comparison below assumes all layouts and both workloads. A
+  // diagnostic subset or counter adapter may have no valid paired intervals.
+  if (!result.manifestComplete || result.counted || cells.length !== quality.length * 4 || cells.some(c => !c.delta)) {
+    return [
+      `Recommendation replay | ${result.suite} | ${result.trials} rounds`, verdict,
+      "Counts are whole rounds. Mixed counter and estimate cells have unavailable token aggregates.",
+      table("Provider/Model/Load/Cache/Layout Counted Estimated Usage In Out", cells.map(c => [
+        `${c.provider}/${c.model}/${name(c)}`, c.counted, c.estimated, c.usage,
+        c.avg.totalIn == null ? "n/a" : whole(c.avg.totalIn), c.avg.output == null ? "n/a" : whole(c.avg.output)])),
+    ].join("\n");
+  }
   const prices = projections.map(model => {
     const r = shippedTable().get(model);
     return `${model}: ${[r.input, r.output, r.cacheRead, r.cacheWrite].map(v => Number((v * 1e6).toFixed(6))).join(" / ")}`;
@@ -27,13 +39,13 @@ export function summary(result) {
   const busy = id => sorted.find(c => c.workload === "busy" && c.mode === "warm" && c.variant === id).avg;
   return [
     `Recommendation replay | ${result.suite} | Node ${process.versions.node} | ${cells[0].provider}/${cells[0].model}`,
-    `Review default: ${result.default}. ${result.reason}. No production change.`,
+    verdict,
     "From desktop: npm ci --offline --ignore-scripts (with a populated cache) or use installed locked dependencies.",
     "Run: node test/recommendation-bench/run.mjs (add --json for all aggregates, including per-stage totals)",
     `Regression: node --test test/recommendation-bench.test.mjs`,
     "",
     `${result.trials} local rounds = ${result.matters} distinct matters x ${result.repeats} repeats x cold/warm x ${quality.length} layouts.`,
-    `Each cost cell: ${cells[0].quality.n} rounds, ${cells[0].quality.matters} matters. Same synthetic sources and settings (${result.settings}).`,
+    `Each cost cell: ${cells[0].counted} counter rounds, ${cells[0].estimated} estimated rounds, ${cells[0].quality.matters} matters. Same sources and settings (${result.settings}).`,
     `Provider-counter rounds: ${result.counted}. Actual provider tokens, cache use, spend and latency: unavailable.`,
     "Measured: stub and tool invocations, decisions, serialized write bytes and local wall time. External calls: 0.",
     "Estimated: UTF-8 bytes / 4 rounded up per request or response. Prefix sharing starts at 1024 estimated tokens",
@@ -48,6 +60,7 @@ export function summary(result) {
     "The real candidate evaluator runs with one exact-key control and a stubbed citation audit, not a live host.",
     "No bank, learning, connector, live summarization or delivery. Contention is an ordered event replay.",
     "Held-out matters use different IDs, facts and wording. Scenarios share templates. Intervals are descriptive.",
+    "The expired repeat is reworded and older than all three compact windows. Only a full fixture manifest can rank layouts.",
     "Compact = newest delivered records. Digest = newest per matter. Index = four timestamps, keys and revisions.",
     "Inline keeps the clock early. Overlap keeps redundant outcomes. Otherwise structured layouts put stable",
     "instructions first and remove covered outcomes. Lines8-refresh isolates lookup without changing planning.",

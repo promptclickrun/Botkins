@@ -1,11 +1,11 @@
-Recommendation replay | synthetic-rounds-v1 | Node 26.12.1 | offline/visibility-v1
+Recommendation replay | synthetic-rounds-v2 | Node 26.12.1 | offline/visibility-v1
 Review default: lines8. No complete paired provider counters and prices. No production change.
 From desktop: npm ci --offline --ignore-scripts (with a populated cache) or use installed locked dependencies.
 Run: node test/recommendation-bench/run.mjs (add --json for all aggregates, including per-stage totals)
 Regression: node --test test/recommendation-bench.test.mjs
 
 5760 local rounds = 96 distinct matters x 3 repeats x cold/warm x 10 layouts.
-Each cost cell: 144 rounds, 48 matters. Same synthetic sources and settings (deterministic-v1).
+Each cost cell: 0 counter rounds, 144 estimated rounds, 48 matters. Same sources and settings (deterministic-v1).
 Provider-counter rounds: 0. Actual provider tokens, cache use, spend and latency: unavailable.
 Measured: stub and tool invocations, decisions, serialized write bytes and local wall time. External calls: 0.
 Estimated: UTF-8 bytes / 4 rounded up per request or response. Prefix sharing starts at 1024 estimated tokens
@@ -21,6 +21,7 @@ matches visible matter + fact text or the latest structured fact. A due repeat o
 The real candidate evaluator runs with one exact-key control and a stubbed citation audit, not a live host.
 No bank, learning, connector, live summarization or delivery. Contention is an ordered event replay.
 Held-out matters use different IDs, facts and wording. Scenarios share templates. Intervals are descriptive.
+The expired repeat is reworded and older than all three compact windows. Only a full fixture manifest can rank layouts.
 Compact = newest delivered records. Digest = newest per matter. Index = four timestamps, keys and revisions.
 Inline keeps the clock early. Overlap keeps redundant outcomes. Otherwise structured layouts put stable
 instructions first and remove covered outcomes. Lines8-refresh isolates lookup without changing planning.
@@ -62,8 +63,8 @@ quiet/cold/compact20                 4013  -119   90   -27       229  1643   214
 quiet/cold/digest                    3898  -234   90   -26       228  1587   2083  3878  5932  1.228  10.326  -0.266..-0.023
 quiet/cold/index                     3891  -240   89   -28       235  1552   2104  3686  5684  1.233  10.391  -0.265..-0.014
 quiet/cold/compact12-inline          3889  -242   89   -27       239  1573   2077  3863  5871  1.227  10.318  -0.267..-0.024
-quiet/cold/compact12-overlap         4282   151   89   -27       183  1776   2323  4497  6666  1.323  11.133   -0.166..0.067
-quiet/cold/compact12-inline-overlap  4282   151   89   -27       183  1776   2323  4497  6666  1.323  11.133   -0.166..0.067
+quiet/cold/compact12-overlap         4282   151   89   -27       183  1776   2323  4497  6666  1.323  11.133   -0.165..0.067
+quiet/cold/compact12-inline-overlap  4282   151   89   -27       183  1776   2323  4497  6666  1.323  11.133   -0.165..0.067
 quiet/cold/lines8-refresh            3859  -272   87   -30       211  1557   2091  3706  5704  1.215  10.242  -0.282..-0.032
 quiet/warm/lines8                    4131     0  117     0       251  1557   2323  4284  5637  1.372  11.681    0.000..0.000
 quiet/warm/compact8                  3875  -257   89   -28       224  2725    925  3796  5796  0.874   6.293  -0.620..-0.375
@@ -73,10 +74,10 @@ quiet/warm/digest                    3898  -234   90   -26       228  2739    93
 quiet/warm/index                     3891  -240   89   -28       235  2704    952  3686  5684  0.887   6.417  -0.611..-0.359
 quiet/warm/compact12-inline          3889  -242   89   -27       239  1573   2077  3863  5871  1.227  10.318  -0.267..-0.024
 quiet/warm/compact12-overlap         4282   151   89   -27       183  2928   1171  4497  6666  0.977   7.158  -0.511..-0.278
-quiet/warm/compact12-inline-overlap  4282   151   89   -27       183  1776   2323  4497  6666  1.323  11.133   -0.166..0.067
+quiet/warm/compact12-inline-overlap  4282   151   89   -27       183  1776   2323  4497  6666  1.323  11.133   -0.165..0.067
 quiet/warm/lines8-refresh            3859  -272   87   -30       211  1557   2091  3706  5704  1.215  10.242  -0.282..-0.032
-busy/cold/lines8                     5924     0  117     0       172  1776   3976  6846  7052  2.024  17.711    0.000..0.000
-busy/cold/compact8                   5499  -426   89   -28       147  1845   3507  4303  7183  1.788  15.479  -0.449..-0.022
+busy/cold/lines8                     5924     0  117     0       172  1776   3976  6846  7052  2.024  17.710    0.000..0.000
+busy/cold/compact8                   5499  -426   89   -28       147  1845   3507  4303  7183  1.788  15.479  -0.449..-0.021
 busy/cold/compact12                  5580  -345   89   -27       161  1851   3568  4377  7298  1.820  15.759   -0.418..0.010
 busy/cold/compact20                  6292   367   90   -27       182  2229   3880  5082  8030  1.991  17.110   -0.246..0.182
 busy/cold/digest                     5602  -322   90   -26       157  1893   3552  4441  7433  1.818  15.715   -0.420..0.008
@@ -85,7 +86,7 @@ busy/cold/compact12-inline           5580  -345   89   -27       161  1851   356
 busy/cold/compact12-overlap          6330   406   89   -27       186  2229   3915  5144  8059  2.006  17.248   -0.233..0.198
 busy/cold/compact12-inline-overlap   6330   406   89   -27       186  2229   3915  5144  8059  2.006  17.248   -0.233..0.198
 busy/cold/lines8-refresh             5403  -522   87   -30       155  1776   3472  4211  7091  1.767  15.320  -0.471..-0.042
-busy/warm/lines8                     5924     0  117     0       172  1776   3976  6846  7052  2.024  17.711    0.000..0.000
+busy/warm/lines8                     5924     0  117     0       172  1776   3976  6846  7052  2.024  17.710    0.000..0.000
 busy/warm/compact8                   5499  -426   89   -28       147  2997   2355  4303  7183  1.443  11.504  -0.795..-0.367
 busy/warm/compact12                  5580  -345   89   -27       161  3003   2416  4377  7298  1.474  11.785  -0.764..-0.336
 busy/warm/compact20                  6292   367   90   -27       182  3381   2728  5082  8030  1.646  13.136  -0.592..-0.164
@@ -126,46 +127,46 @@ busy/lines8-refresh              410   2.54   1.96   0.04    0.04        552    
 Local wall time in ms, including in-memory writes, excluding pricing and cache simulation. Nearest-rank tails.
 Timing varies with scheduling and runtime warmup. No inference or network time. Maxima retained, not trimmed.
 Load/Cache/Layout                    p50ms  p95ms   MaxMs                            Slowest  MaxTokens                  Largest
-quiet/cold/lines8                    0.692  5.374  86.462        development/quiet/identical       6728  development/quiet/retry
-quiet/cold/compact8                  0.618  4.143  12.089        development/quiet/identical       6772         held/quiet/retry
-quiet/cold/compact12                 0.606  4.711  10.353               held/quiet/requested       6772         held/quiet/retry
-quiet/cold/compact20                 0.612  4.770  31.422        development/quiet/identical       6772         held/quiet/retry
-quiet/cold/digest                    0.645  4.218  10.891     development/quiet/old-reminder       6772         held/quiet/retry
-quiet/cold/index                     0.612  4.352  45.411        development/quiet/identical       6900         held/quiet/retry
-quiet/cold/compact12-inline          0.645  3.728  12.915                 held/quiet/foreign       6772         held/quiet/retry
-quiet/cold/compact12-overlap         0.619  3.241   8.143        development/quiet/held-only       7262         held/quiet/retry
-quiet/cold/compact12-inline-overlap  0.608  4.021  76.276        development/quiet/identical       7262         held/quiet/retry
-quiet/cold/lines8-refresh            0.600  3.178  22.810            development/quiet/empty       6787  development/quiet/retry
-quiet/warm/lines8                    0.663  1.775   8.529          development/quiet/rank-13       6728  development/quiet/retry
-quiet/warm/compact8                  0.601  3.900   8.612            development/quiet/empty       6772         held/quiet/retry
-quiet/warm/compact12                 0.568  2.657  11.091    development/quiet/changed-order       6772         held/quiet/retry
-quiet/warm/compact20                 0.577  1.756   4.242     development/quiet/old-reminder       6772         held/quiet/retry
-quiet/warm/digest                    0.585  1.768  10.955        development/quiet/requested       6772         held/quiet/retry
-quiet/warm/index                     0.566  1.131   3.766          development/quiet/foreign       6900         held/quiet/retry
-quiet/warm/compact12-inline          0.580  3.003   8.547  development/quiet/acted-elsewhere       6772         held/quiet/retry
-quiet/warm/compact12-overlap         0.578  2.048   5.887      development/quiet/same-sender       7262         held/quiet/retry
-quiet/warm/compact12-inline-overlap  0.597  1.924   5.882      development/quiet/silent-only       7262         held/quiet/retry
-quiet/warm/lines8-refresh            0.565  1.936   7.247                   held/quiet/empty       6787  development/quiet/retry
-busy/cold/lines8                     1.108  4.265   7.364       development/busy/same-sender      10193   development/busy/retry
-busy/cold/compact8                   0.955  4.187  15.053              held/busy/silent-only      10376   development/busy/retry
-busy/cold/compact12                  0.767  4.001  19.491             development/busy/retry      10488   development/busy/retry
-busy/cold/compact20                  0.832  4.397   6.871             development/busy/empty      11586   development/busy/retry
-busy/cold/digest                     0.802  1.959   8.667        development/busy/concurrent      10625   development/busy/retry
-busy/cold/index                      0.840  4.208  14.228    development/busy/foreign-source      10243   development/busy/retry
-busy/cold/compact12-inline           0.924  3.705  12.853            held/busy/changed-order      10488   development/busy/retry
-busy/cold/compact12-overlap          0.787  2.005   6.195             development/busy/reply      11701   development/busy/retry
-busy/cold/compact12-inline-overlap   0.785  3.796  11.219             development/busy/retry      11701   development/busy/retry
-busy/cold/lines8-refresh             0.725  3.919  10.306      development/busy/old-reminder      10252   development/busy/retry
-busy/warm/lines8                     1.133  5.351  13.224                held/busy/held-only      10193   development/busy/retry
-busy/warm/compact8                   0.906  5.756  10.585             held/busy/old-reminder      10376   development/busy/retry
-busy/warm/compact12                  0.742  4.007  13.618          held/busy/acted-elsewhere      10488   development/busy/retry
-busy/warm/compact20                  0.857  4.640   8.833                    held/busy/retry      11586   development/busy/retry
-busy/warm/digest                     0.788  4.034  17.201             development/busy/retry      10625   development/busy/retry
-busy/warm/index                      0.701  3.492  10.374          development/busy/reopened      10243   development/busy/retry
-busy/warm/compact12-inline           0.821  4.031  14.981             development/busy/empty      10488   development/busy/retry
-busy/warm/compact12-overlap          0.770  4.430   8.877                  held/busy/expired      11701   development/busy/retry
-busy/warm/compact12-inline-overlap   0.802  2.971  11.026             held/busy/old-reminder      11701   development/busy/retry
-busy/warm/lines8-refresh             0.796  4.234   9.873                  held/busy/not-due      10252   development/busy/retry
+quiet/cold/lines8                    0.670  1.602   5.531            development/quiet/empty       6728  development/quiet/retry
+quiet/cold/compact8                  0.597  1.749   8.822                 held/quiet/rank-13       6772         held/quiet/retry
+quiet/cold/compact12                 0.578  1.342   3.620  development/quiet/acted-elsewhere       6772         held/quiet/retry
+quiet/cold/compact20                 0.570  1.239   8.315           held/quiet/metadata-only       6772         held/quiet/retry
+quiet/cold/digest                    0.587  1.183  11.330       development/quiet/paraphrase       6772         held/quiet/retry
+quiet/cold/index                     0.563  1.090   1.725     development/quiet/old-reminder       6900         held/quiet/retry
+quiet/cold/compact12-inline          0.613  1.257  11.867     development/quiet/old-reminder       6772         held/quiet/retry
+quiet/cold/compact12-overlap         0.579  1.197   2.473              held/quiet/concurrent       7262         held/quiet/retry
+quiet/cold/compact12-inline-overlap  0.580  1.374  12.308               held/quiet/requested       7262         held/quiet/retry
+quiet/cold/lines8-refresh            0.538  1.011   2.623     development/quiet/old-reminder       6787  development/quiet/retry
+quiet/warm/lines8                    0.627  1.160   5.554         development/quiet/reopened       6728  development/quiet/retry
+quiet/warm/compact8                  0.561  1.337   5.365         held/quiet/acted-elsewhere       6772         held/quiet/retry
+quiet/warm/compact12                 0.557  1.077   7.046            held/quiet/old-reminder       6772         held/quiet/retry
+quiet/warm/compact20                 0.565  1.034   5.513            development/quiet/reply       6772         held/quiet/retry
+quiet/warm/digest                    0.532  1.019   4.721      development/quiet/same-sender       6772         held/quiet/retry
+quiet/warm/index                     0.536  1.054   5.367    development/quiet/metadata-only       6900         held/quiet/retry
+quiet/warm/compact12-inline          0.528  1.084   4.395               held/quiet/requested       6772         held/quiet/retry
+quiet/warm/compact12-overlap         0.549  1.097   4.618         development/quiet/reopened       7262         held/quiet/retry
+quiet/warm/compact12-inline-overlap  0.547  1.041   3.579            development/quiet/reply       7262         held/quiet/retry
+quiet/warm/lines8-refresh            0.512  0.883   1.774       development/quiet/correction       6787  development/quiet/retry
+busy/cold/lines8                     1.042  1.618   6.603             held/busy/old-reminder      10193   development/busy/retry
+busy/cold/compact8                   0.735  1.773  14.189                   held/busy/rank-9      10376   development/busy/retry
+busy/cold/compact12                  0.754  1.637   9.480             development/busy/retry      10488   development/busy/retry
+busy/cold/compact20                  0.796  1.566   3.401              held/busy/silent-only      11586   development/busy/retry
+busy/cold/digest                     0.749  1.572   3.737           held/busy/foreign-source      10625   development/busy/retry
+busy/cold/index                      0.720  2.026   5.850                    held/busy/retry      10243   development/busy/retry
+busy/cold/compact12-inline           0.728  1.519   7.201        development/busy/correction      10488   development/busy/retry
+busy/cold/compact12-overlap          0.755  1.682   3.216                held/busy/held-only      11701   development/busy/retry
+busy/cold/compact12-inline-overlap   0.725  1.642   8.949       development/busy/first-check      11701   development/busy/retry
+busy/cold/lines8-refresh             0.666  1.667   7.081        development/busy/correction      10252   development/busy/retry
+busy/warm/lines8                     0.966  1.506   3.682               held/busy/correction      10193   development/busy/retry
+busy/warm/compact8                   0.718  1.525   5.698               held/busy/correction      10376   development/busy/retry
+busy/warm/compact12                  0.741  1.516   7.052         development/busy/held-only      10488   development/busy/retry
+busy/warm/compact20                  0.779  1.720   8.550       development/busy/silent-only      11586   development/busy/retry
+busy/warm/digest                     0.709  1.716   9.883                  held/busy/foreign      10625   development/busy/retry
+busy/warm/index                      0.697  1.538  10.832             development/busy/reply      10243   development/busy/retry
+busy/warm/compact12-inline           0.738  3.904  10.452                   held/busy/rank-9      10488   development/busy/retry
+busy/warm/compact12-overlap          0.781  1.555  13.863                 held/busy/reopened      11701   development/busy/retry
+busy/warm/compact12-inline-overlap   0.725  1.524   9.702                held/busy/identical      11701   development/busy/retry
+busy/warm/lines8-refresh             0.686  1.643   6.861          development/busy/reopened      10252   development/busy/retry
 
 Lookup with unchanged planning: 0 failed held-out matters out of 48.
 Busy compact12: removing overlap saved 750 estimated input tokens per round.

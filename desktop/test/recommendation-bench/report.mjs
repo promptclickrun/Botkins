@@ -1,5 +1,5 @@
 import { versions } from "./context.mjs";
-import { suite } from "./fixtures.mjs";
+import { fixtures, suite } from "./fixtures.mjs";
 import { sourceKey, projections } from "./replay.mjs";
 
 const baseline = versions[0].id;
@@ -54,16 +54,28 @@ function paired(rows, control, value) {
 
 const byPair = rows => new Map(rows.map(r => [r.pair, r]));
 const finite = n => Number.isFinite(n) && n >= 0;
-function complete(rows, cases, repeats) {
+
+// Selection always uses the shipped suite, never a caller's diagnostic subset.
+// Order matters because the preceding case seeds the warm cache. sourceKey
+// includes the suite version and source inputs, but never the expected label.
+const labels = ["id", "split", "workload", "expected", "kind"];
+const manifest = fixtures().map(c => ({ c, source: sourceKey(c) }));
+function matchesManifest(cases) {
+  return cases.length === manifest.length && manifest.every(({ c, source }, i) => {
+    const supplied = cases[i];
+    return supplied && [...labels, "name", "matter"].every(k => supplied[k] === c[k]) && sourceKey(supplied) === source;
+  });
+}
+
+function complete(rows, repeats) {
   if (!Number.isInteger(repeats) || repeats < 2 || !rows.length) return false;
   const required = new Map();
-  for (const c of cases) {
-    const source = sourceKey(c);
+  for (const entry of manifest) {
     for (const mode of ["cold", "warm"]) for (let i = 0; i < repeats; i++) {
-      required.set(`${c.id}/${mode}/${i}`, { c, source });
+      required.set(`${entry.c.id}/${mode}/${i}`, entry);
     }
   }
-  if (required.size !== cases.length * 2 * repeats || rows.length !== required.size * versions.length) return false;
+  if (required.size !== manifest.length * 2 * repeats || rows.length !== required.size * versions.length) return false;
   const seen = new Set();
   const { provider, model, settings } = rows[0];
   if (!provider || provider === "offline" || !model || !settings) return false;
@@ -73,7 +85,7 @@ function complete(rows, cases, repeats) {
     seen.add(key);
     const match = required.get(r.pair);
     return match && r.source === match.source && r.pair === `${r.id}/${r.mode}/${r.repeat}` &&
-      ["id", "split", "workload", "expected", "kind"].every(k => r[k] === match.c[k]) &&
+      labels.every(k => r[k] === match.c[k]) &&
       provider === r.provider && model === r.model && settings === r.settings &&
       r.measured === true && typeof r.notify === "boolean" && typeof r.leak === "boolean" &&
       [r.usd, r.ms, r.totalIn, r.output, r.cacheRead, r.cacheWrite, r.uncached].every(finite) &&
@@ -97,10 +109,12 @@ export function assess(rows, cases, repeats) {
       all.duplicates < [...control.values()].filter(r => r.kind === "repeat" && r.notify).length;
     return { variant: id, all, held, pass, diagnostic: !!lookupOnly, lostHeldRecall: lost, reduced };
   });
-  const keep = reason => ({ default: baseline, reason, quality, ranking: [] });
+  const manifestComplete = matchesManifest(cases);
+  const keep = reason => ({ default: baseline, reason, quality, ranking: [], manifestComplete });
+  if (!manifestComplete) return keep(`Incomplete or altered ${suite} fixture manifest`);
   const passing = quality.filter(q => q.pass && !q.diagnostic);
   if (!passing.length) return keep("No candidate cleared quality gates");
-  if (!complete(rows, cases, repeats)) return keep("No complete paired provider counters and prices");
+  if (!complete(rows, repeats)) return keep("No complete paired provider counters and prices");
   // Resolve exact ties by p95, then prefer the simpler fixed representation,
   // smaller fixed windows before grouping and a separate index.
   const ranking = passing.map(({ variant }) => {
@@ -114,24 +128,36 @@ export function assess(rows, cases, repeats) {
     if (list.every(r => r.usd === competitor.get(r.pair).usd)) continue;
     if (paired(list, competitor, r => r.usd).interval95[1] >= 0) return keep("Paired cost differences inconclusive");
   }
-  return { default: best.variant, reason: "Paired counter pricing, p95 latency, then simplicity", quality, ranking };
+  return { default: best.variant, reason: "Paired counter pricing, p95 latency, then simplicity", quality, ranking, manifestComplete };
 }
 
 function simplicity(id) {
   return ["compact8", "compact12-inline-overlap", "compact12-inline", "compact12-overlap", "compact12", "compact20", "digest", "index"].indexOf(id);
 }
 
+function coverage(rows) {
+  const counted = rows.filter(r => r.measured).length;
+  const estimated = rows.length - counted;
+  return { counted, estimated, usage: !counted ? "estimated" : estimated ? "incomplete" : "provider counters" };
+}
+
 function summarize(rows, control) {
-  const keys = ["totalIn", "output", "cacheRead", "cacheWrite", "uncached", "historyTokens", "modelCalls", "toolCalls",
+  const counts = coverage(rows);
+  const mixed = counts.usage === "incomplete";
+  // A missing request counter makes the entire round an estimate. Never pool
+  // that estimate with measured usage, even when the same repair is missing in
+  // both arms. Local calls, timing and the estimate-only price scenarios survive.
+  const usageKeys = ["totalIn", "output", "cacheRead", "cacheWrite", "uncached"];
+  const keys = [...usageKeys, "historyTokens", "modelCalls", "toolCalls",
     "toolTokens", "retries", "repairs", "retrievals", "retrievalTokens", "writes", "writeBytes", "writeMs"];
-  const avg = Object.fromEntries(keys.map(key => [key, average(rows, key)]));
-  const matched = rows.every(r => {
+  const avg = Object.fromEntries(keys.map(key => [key, mixed && usageKeys.includes(key) ? null : average(rows, key)]));
+  const matched = !mixed && rows.every(r => {
     const b = control.get(r.pair);
     return b && ["source", "provider", "model", "settings", "measured"].every(k => b[k] === r[k]);
   });
   const delta = matched ? Object.fromEntries(keys.map(key => [key, mean(rows.map(r => r[key] - control.get(r.pair)[key]))])) : null;
-  const stages = {};
-  for (const r of rows) for (const [name, values] of Object.entries(r.stages)) {
+  const stages = mixed ? null : {};
+  if (!mixed) for (const r of rows) for (const [name, values] of Object.entries(r.stages)) {
     const totals = stages[name] ??= {};
     for (const [key, n] of Object.entries(values)) totals[key] = (totals[key] ?? 0) + n;
   }
@@ -142,9 +168,9 @@ function summarize(rows, control) {
   };
   const measured = rows.every(r => r.measured && finite(r.usd));
   const { provider, model, variant, workload, mode } = rows[0];
-  return { provider, model, variant, workload, mode, quality: score(rows), avg, delta, stageTotals: stages,
-    tokens: distribution(r => r.totalIn + r.output), ms: distribution(r => r.ms),
-    input: distribution(r => r.totalIn), output: distribution(r => r.output),
+  return { provider, model, variant, workload, mode, ...counts, quality: score(rows), avg, delta, stageTotals: stages,
+    tokens: mixed ? null : distribution(r => r.totalIn + r.output), ms: distribution(r => r.ms),
+    input: mixed ? null : distribution(r => r.totalIn), output: mixed ? null : distribution(r => r.output),
     pairedInput: matched ? paired(rows, control, r => r.totalIn) : null,
     usd1000: measured ? average(rows, "usd") * 1000 : null,
     pairedUsd1000: measured && matched && rows.every(r => finite(control.get(r.pair).usd)) ? paired(rows, control, r => r.usd * 1000) : null,
@@ -158,9 +184,8 @@ function summarize(rows, control) {
 export function report(rows, cases, repeats) {
   const control = byPair(rows.filter(r => r.variant === baseline));
   const groups = Map.groupBy(rows, r => `${r.provider}/${r.model}/${r.variant}/${r.workload}/${r.mode}`);
-  const counted = rows.filter(r => r.measured).length;
-  return { suite, matters: cases.length, repeats, trials: rows.length, counted,
-    usage: counted === rows.length ? "provider counters" : counted ? "incomplete" : "estimated",
+  return { suite, matters: cases.length, repeats, trials: rows.length, ...coverage(rows),
+    estimateOnly: ["historyTokens", "toolTokens", "retrievalTokens", "projections"],
     providerLatency: !rows.length || rows[0].provider === "offline" ? null : "included in round ms",
     settings: rows[0]?.settings, ...assess(rows, cases, repeats),
     cells: [...groups.values()].map(group => summarize(group, control)) };
