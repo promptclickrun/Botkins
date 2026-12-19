@@ -324,6 +324,8 @@ export function baseParts(state, info, looks = {}, link = {}) {
       ...(Number.isFinite(state.feedBriefRevision) && { feedBrief: state.feedBriefRevision }),
       // Standalone hooks ("hooks-v1"): an open Hooks page reads its list and history again. The owner's only (team.mjs sends a member none).
       ...(Number.isFinite(state.hooks?.revision) && { hooks: state.hooks.revision }),
+      // The learning policy ("learning-policy-v1"): its revision only, -1 while held. The owner's only (team.mjs sends a member none).
+      ...(Number.isFinite(state.learningPolicy?.revision) && { learningPolicy: state.learningPolicy.revision }),
     },
     credentials: link.credentials ?? [],
     // A host with no window of its own says so, with whether it has a display now; and a level that was

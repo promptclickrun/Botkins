@@ -1912,6 +1912,8 @@ export type State = {
   wiki?: { revision: number };
   /** Standalone hooks: read them with `hooks.list` when the revision changes ("hooks-v1"). */
   hooks?: { revision: number; count?: number };
+  /** The learning policy's revision ("learning-policy-v1"), -1 while held for recovery. Read learningPolicy() again when it moves. */
+  learningPolicy?: { revision: number };
   /** Goes up when a model provider's status or models may have changed (ask providers() and models() again). */
   providers?: {
     revision: number;
@@ -5668,7 +5670,7 @@ export type LearningReceipt = {
   changeIds?: string[];
 };
 export type LearningPolicyView =
-  | { v: 1; available: false }
+  | { v: 1; available: false; recovery?: { reason: "unreadable" | "malformed" | "unsupported"; at: string; message: string } }
   | {
       v: 1;
       available: true;
@@ -5683,10 +5685,10 @@ export type LearningPolicyView =
       agents: { id: string; on: boolean; learning: boolean }[];
       receipts: LearningReceipt[];
     };
-/** One write to the learning policy. Send a new requestId per intent and reuse it for retries. A setup answer goes alone. */
+/** One write to the learning policy. Send a new requestId per intent and reuse it for retries, always with the revision it was made against. A setup answer goes alone. */
 export type LearningPolicyChange = {
   requestId: string;
-  expectedRevision?: number;
+  expectedRevision: number;
   setup?: "yes" | "no" | "skip" | "skipped";
   /** The first agent of a setup answer. */
   botId?: string;

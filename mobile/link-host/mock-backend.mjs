@@ -4377,42 +4377,49 @@ export class MockBackend {
       if (patch?.reset === true) (this.learningReset ??= new Set()).add(id);
       return this.handlers.botLearning.call(this, id);
     },
-    // The computer's learning policy ("learning-policy-v1"): the same answers as desktop/learning-policy.mjs, in memory.
+    // The computer's learning policy ("learning-policy-v1"): the same answers as desktop/learning-policy.mjs, in memory,
+    // held to the same cases (desktop/test/fixtures/learning-policy-cases.mjs).
     learningPolicy() {
-      const p = (this.learningPolicyState ??= { revision: 1, consent: { state: "unset" }, showUpdates: false, requests: new Map(), receipts: [] });
+      const p = (this.learningPolicyState ??= { revision: 0, consent: { state: "unset" }, showUpdates: false, optedOut: [], requests: new Map(), receipts: [] });
       const on = p.consent.state === "yes";
+      const owned = this.state.bots.filter((b) => (b.createdBy ?? "owner") === "owner");
       return { v: 1, available: true, revision: p.revision, consent: { ...p.consent }, needsAnswer: p.consent.state === "unset", on, showUpdates: p.showUpdates,
-        agents: this.state.bots.map((b) => ({ id: b.id, on: b.learning?.on !== false, learning: on && b.learning?.on !== false })), receipts: p.receipts.slice(-50).reverse() };
+        agents: owned.map((b) => ({ id: b.id, on: !p.optedOut.includes(b.id), learning: on && !p.optedOut.includes(b.id) })), receipts: p.receipts.slice(-50).reverse() };
     },
     setLearningPolicy(change) {
       this.handlers.learningPolicy.call(this);
       const p = this.learningPolicyState;
-      if (typeof change?.requestId !== "string" || change.requestId.length < 8) throw new Error("Give a request id (8 to 128 letters, digits or . : - _).");
-      const key = JSON.stringify({ ...change, requestId: undefined, expectedRevision: undefined });
-      const seen = p.requests.get(change.requestId);
+      if (typeof change?.requestId !== "string" || !/^[^\s\x00-\x1f\x7f]{1,200}$/u.test(change.requestId)) throw new Error("Give a request id (1 to 200 characters, no spaces).");
+      if (!Number.isInteger(change.expectedRevision) || change.expectedRevision < 0) throw new Error("Give expectedRevision: the revision this change was made against.");
+      const { requestId, expectedRevision, ...rest } = change;
+      if (rest.setup === "skipped") rest.setup = "skip";
+      const canonical = (v) => Array.isArray(v) ? "[" + v.map(canonical).join(",") + "]" : v && typeof v === "object" ? "{" + Object.keys(v).sort().filter((k) => v[k] !== undefined).map((k) => JSON.stringify(k) + ":" + canonical(v[k])).join(",") + "}" : JSON.stringify(v);
+      const key = canonical(rest);
+      const seen = p.requests.get(requestId);
       if (seen) {
         if (seen.key !== key) throw new Error("That request id was already used for a different change.");
         return { applied: false, reason: "retry", revision: seen.revision, view: this.handlers.learningPolicy.call(this) };
       }
-      if (change.expectedRevision !== undefined && change.expectedRevision !== p.revision) return { applied: false, reason: "conflict", view: this.handlers.learningPolicy.call(this) };
+      if (rest.setup !== undefined && p.consent.state !== "unset") return { applied: false, reason: "answered", revision: p.revision, view: this.handlers.learningPolicy.call(this) };
+      if (expectedRevision !== p.revision) return { applied: false, reason: "conflict", revision: p.revision, view: this.handlers.learningPolicy.call(this) };
       const at = new Date().toISOString();
-      let reason;
-      if (change.setup !== undefined) {
-        if (p.consent.state !== "unset") reason = "answered";
-        else p.consent = { state: change.setup === "skip" ? "skipped" : change.setup, at, source: "setup" };
+      const before = canonical([p.consent.state, p.showUpdates, p.optedOut]);
+      if (rest.setup !== undefined) {
+        p.consent = { state: rest.setup === "skip" ? "skipped" : rest.setup, at, source: "setup" };
+        if (rest.setup === "yes" && rest.botId) p.optedOut = p.optedOut.filter((id) => id !== rest.botId);
       }
-      if (typeof change.learn === "boolean") p.consent = { state: change.learn ? "yes" : "no", at, source: "settings" };
-      if (typeof change.showUpdates === "boolean") p.showUpdates = change.showUpdates;
-      if (change.agent) {
-        const bot = this.bot(change.agent.botId);
-        bot.learning = change.agent.on ? (({ on, ...rest }) => (Object.keys(rest).length ? rest : undefined))(bot.learning ?? {}) : { ...bot.learning, on: false };
+      if (typeof rest.learn === "boolean" && p.consent.state !== (rest.learn ? "yes" : "no")) p.consent = { state: rest.learn ? "yes" : "no", at, source: "settings" };
+      if (typeof rest.showUpdates === "boolean") p.showUpdates = rest.showUpdates;
+      if (rest.agent) {
+        const bot = this.bot(rest.agent.botId);
+        if ((bot.createdBy ?? "owner") !== "owner") throw new Error("Learning applies only to the owner's agents.");
+        p.optedOut = rest.agent.on ? p.optedOut.filter((id) => id !== bot.id) : [...new Set([...p.optedOut, bot.id])].sort();
       }
-      if (!reason) {
-        p.revision += 1;
-        p.receipts.push({ id: "lrc_mock_" + p.revision, at, kind: change.setup !== undefined ? "setup" : change.agent ? "agent" : change.showUpdates !== undefined ? "showUpdates" : "learn", revision: p.revision });
-      }
-      p.requests.set(change.requestId, { key, revision: p.revision });
-      return { applied: !reason, ...(reason && { reason }), revision: p.revision, view: this.handlers.learningPolicy.call(this) };
+      if (canonical([p.consent.state, p.showUpdates, p.optedOut]) === before) return { applied: true, revision: p.revision, view: this.handlers.learningPolicy.call(this) };
+      p.revision += 1;
+      p.receipts.push({ id: "lrc_mock_" + p.revision, at, kind: rest.setup !== undefined ? "setup" : rest.agent ? "agent" : rest.showUpdates !== undefined ? "showUpdates" : "learn", revision: p.revision });
+      p.requests.set(requestId, { key, revision: p.revision });
+      return { applied: true, revision: p.revision, view: this.handlers.learningPolicy.call(this) };
     },
     upkeepRuns(botId, limit) {
       const n = typeof limit === "number" && limit > 0 ? limit : 50;

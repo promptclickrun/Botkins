@@ -1694,6 +1694,8 @@ export const OWNER_DEVICE_ONLY = new Set([
   "avatars.generate", "avatars.result", "avatars.cancel", "avatars.save", "avatars.list", "avatars.read",
   "personalities", "setPersonality", "market.personalityList", "market.personalityPreview",
   "artifacts.saveMarkdown",
+  // The owner's learning consent and per-agent switches ("learning-policy-v1"): their own phone or computer only.
+  "learningPolicy", "setLearningPolicy",
   "market.recipeDraftPreview", "market.recipeDraftInstall", "market.recipeDraftExport",
   "chat.confirmRecipeWorkflow",
   "chat.saveWidget",
