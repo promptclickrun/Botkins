@@ -233,7 +233,7 @@ export function deviceCall({ workspace, handlers, folders }) {
       if (name === "forkChat") return workspace.forkChat(checked[0], checked[1], member.memberId);
       if (name === "createChat") return workspace.createChat(checked[0], undefined, undefined, member.memberId);
       if (name === "mentionables") return workspace.mentions.candidates(checked[0], checked[1], member.memberId);
-      // A member opens only the artifacts of chats they are in (desktop/artifacts.mjs memberRows).
+      // Pass the member through for current chat and project checks in Artifacts.
       if (name === "artifacts.resolve") return handlers[name](checked[0], member.memberId);
       if (name === "artifacts.read" || name === "artifacts.thumbnail") return handlers[name](checked[0], checked[1], member.memberId);
       if (name === "createRoutine") return workspace.panels.routines.createWithModel(checked[0] ?? {}, undefined, member.memberId);
