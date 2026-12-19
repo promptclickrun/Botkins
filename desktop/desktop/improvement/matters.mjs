@@ -281,12 +281,15 @@ export class Matters {
   }
 
   /**
-   * The source row the context may use (the assignee's own first), then its matter.
-   * null: no such source for any bot the context may act for. {unseen}: no watch or alert yet.
+   * The source row the context may use, then its matter. The assignee's own observation
+   * wins. Otherwise the owner may hand over another bot's, only when every such row is the
+   * same event. null: none, or ambiguous. {unseen}: no watch or alert yet.
    */
   trackTarget(ctx, sourceId, botId, ownOnly) {
     const rows = this.sources.filter(s => s.sourceId === sourceId && this.may(ctx, s.botId));
-    const s = rows.find(row => row.botId === botId) ?? (ownOnly ? undefined : rows[0]);
+    const own = rows.find(row => row.botId === botId);
+    const events = new Set(rows.map(row => row.matterId));
+    const s = own ?? (ownOnly || events.size !== 1 ? undefined : rows[0]);
     if (!s) return null;
     const m = this.matter(s.matterId);
     return m ? Object.assign(structuredClone(m), { source: s }) : { matterId: s.matterId, revision: 0, unseen: true, source: s };
@@ -366,8 +369,9 @@ export class Matters {
       return { applied: false, reason: message === "Terminal watch" ? "terminal" : message === "Revision conflict" ? "revision" : "invalid" };
     }
     return this.commit(() => {
+      // Only the assignee's own observation of this exact event; otherwise just the watch changes.
       if (next.sourceRevision !== current.sourceRevision) this.sources = this.sources.map(s =>
-        s.sourceId === next.sourceId && s.botId === next.botId ? { ...s, sourceRevision: next.sourceRevision, at: this.now() } : s);
+        s.sourceId === next.sourceId && s.botId === next.botId && s.matterId === next.matterId ? { ...s, sourceRevision: next.sourceRevision, at: this.now() } : s);
       this.put(next);
       return { applied: true, matter: next };
     });

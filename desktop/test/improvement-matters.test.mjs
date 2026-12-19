@@ -518,3 +518,53 @@ test("review 2.3: a reply binds only in a chat the real Workspace audience check
   f.m.ws = { save() {}, state: { chats: [] }, chatPeople: Workspace.prototype.chatPeople };
   assert.equal(f.m.answerTurn(f.work, stray, stray.messages[1].runId, yes).applied, false);
 });
+
+// Two bots observed the same source ID for unrelated orders: b1 for order A, b2 for order B.
+function collide(first = "b1") {
+  const f = store();
+  const views = { b1: { eventKey: "order-A", sourceRevision: "rev-A" }, b2: { eventKey: "order-B", sourceRevision: "rev-B" } };
+  const ids = {};
+  for (const botId of first === "b1" ? ["b1", "b2"] : ["b2", "b1"]) {
+    ids[botId] = f.m.observe(f.work, { botId, sourceId: "s1", evidenceKey: "shop-mail", ...views[botId] }).matterId;
+  }
+  return { f, a: ids.b1, b: ids.b2 };
+}
+
+test("review 3.1: a check on a reassigned watch never rewrites another event's source row", () => {
+  const { f, a, b } = collide();
+  const rowOf = (m, botId) => JSON.stringify(m.sources.find(s => s.sourceId === "s1" && s.botId === botId));
+  const bBefore = rowOf(f.m, "b2");
+  const aBefore = rowOf(f.m, "b1");
+  assert.equal(f.m.mutate(f.phone, trackCmd(f, { sourceId: "s1" }, "k-a")).targetId, a);
+  f.m.mutate(f.phone, cmd(f, "reassign", { matterId: a, botId: "b2", expectedRevision: 1 }, "k-move"));
+  const [check] = f.m.due(5_000);
+  assert.equal(f.m.finishCheck(check, { kind: "verified", sourceRevision: "new-A", nextCheckAt: 7_000 }).applied, true);
+  assert.equal(f.m.matter(a).sourceRevision, "new-A", "the watch itself moves on");
+  assert.equal(rowOf(f.m, "b2"), bBefore, "order B's observation is untouched");
+  assert.equal(rowOf(f.m, "b1"), aBefore, "no observation by the current assignee, so no source row changes");
+  const g = f.reload();
+  assert.equal(rowOf(g.m, "b2"), bBefore, "byte-for-byte after save and reload");
+  const tracked = g.m.track(g.work, { botId: "b2", sourceId: "s1", title: "Order B", next: "Check", nextCheckAt: 8_000 });
+  assert.deepEqual([tracked.matter.matterId, tracked.matter.sourceRevision], [b, "rev-B"]);
+});
+
+test("review 3.2: an owner fallback to another bot's source refuses ambiguous events and keeps own-source precedence", () => {
+  for (const first of ["b1", "b2"]) {
+    const { f, a, b } = collide(first);
+    const phone = { ...f.phone, ownerBotIds: ["b1", "b2", "b3"] };
+    const before = structuredClone(f.m.persisted());
+    assert.equal(f.m.mutate(phone, trackCmd(f, { botId: "b3", sourceId: "s1" }, "k-b3")).status, "not-found", first + " first");
+    assert.deepEqual(f.m.persisted(), before, "no watch, save or receipt");
+    assert.equal(f.m.mutate(phone, trackCmd(f, { botId: "b2", sourceId: "s1" }, "k-b2")).targetId, b, "b2's own source wins");
+    assert.equal(f.m.mutate(phone, trackCmd(f, { botId: "b1", sourceId: "s1" }, "k-b1")).targetId, a, "b1's own source wins");
+  }
+  // A single other bot's source hands over; copies of one event from two bots are not ambiguous.
+  const f = store();
+  const phone = { ...f.phone, ownerBotIds: ["b1", "b2", "b3"] };
+  const work = { ...f.work, ownerBotIds: ["b1", "b2", "b3"] };
+  const one = f.m.observe(work, { botId: "b1", sourceId: "s5", evidenceKey: "bank", eventKey: "refund-5", sourceRevision: "v1" }).matterId;
+  assert.equal(f.m.mutate(phone, trackCmd(f, { botId: "b3", sourceId: "s5" }, "k-s5")).targetId, one);
+  const same = f.m.observe(work, { botId: "b1", sourceId: "s6", evidenceKey: "bank", eventKey: "refund-6", sourceRevision: "v1" }).matterId;
+  f.m.observe(work, { botId: "b2", sourceId: "s6", evidenceKey: "bank", eventKey: "refund-6", sourceRevision: "v1" });
+  assert.equal(f.m.mutate(phone, trackCmd(f, { botId: "b3", sourceId: "s6" }, "k-s6")).targetId, same);
+});
