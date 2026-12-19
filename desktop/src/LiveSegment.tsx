@@ -1,87 +1,58 @@
-// The turn under way, as the first segment of the rail over the message box (direction C of the
-// work display, the owner's pick 2026-12-09): the current step, reported progress and elapsed time.
-// Anything that moves or floats is glass; the
-// conversation shows only the bot's newest thought and its reply. A click opens the side pane's
-// Activity on the turn. It replaced the status line over the message box and the activity island.
-// Its words are shared with the phone (`liveRailSegment` in src/shared/contextRail.ts). The clock
-// ticks only while a turn runs and the window shows; with less motion nothing moves (childwork.css).
-import { useEffect, useMemo, useRef, useSyncExternalStore } from "react";
-import { stepHeadline } from "./activityModel";
+// Keep Ripple mounted across tool changes, interim text and disclosure toggles. No clock:
+// the only periodic work here is Ripple's own visibility-gated motion.
+import { useMemo, useState, type ReactNode } from "react";
+import { ChevronDown, ChevronRight } from "lucide-react";
+import { classifyStep, isLookupStep, parseStepInput, stepHeadline, summarizeSteps } from "./activityModel";
 import { storySteps } from "./activityStory";
-import { useNow } from "./ChatActivity";
-import { registerRailSegment, type RailChat } from "./ContextRail";
-import { thoughtParts } from "./island";
-import { foregroundStep, liveRailSegment, railProgress } from "./shared/contextRail";
-import type { Run, State } from "./types";
+import { KindIcon } from "./ChatActivity";
+import { foregroundStep } from "./shared/contextRail";
+import type { Run, Step } from "./types";
+import { turnStory, WorkHistory } from "./WorkStory";
+import { runningJobs, WorkJobs, type WorkJob } from "./WorkJobs";
 
-/** Whether the window shows: a hidden window's clock doesn't tick. */
-const onVisibility = (listener: () => void) => {
-  document.addEventListener("visibilitychange", listener);
-  return () => document.removeEventListener("visibilitychange", listener);
-};
-const windowShows = () => document.visibilityState !== "hidden";
-
-/** What opens a turn's Activity, by chat: the chat's view says (ChatView.tsx). */
-const openers = new Map<string, (runId: string) => void>();
-
-/** The chat's view hands the rail what a click on its live segment opens. */
-export function useLiveActivityOpener(chatId: string, open: (runId: string) => void) {
-  const latest = useRef(open);
-  latest.current = open;
-  useEffect(() => {
-    const call = (runId: string) => latest.current(runId);
-    openers.set(chatId, call);
-    return () => {
-      if (openers.get(chatId) === call) openers.delete(chatId);
-    };
-  }, [chatId]);
+function actionWords(step: Step) {
+  const kind = classifyStep(step);
+  if (isLookupStep(step)) return "Looking up a tool";
+  if (kind === "command") return parseStepInput(step).description || "Running a command";
+  if (!step.label || step.label === step.name) {
+    if (kind === "tool") return "Using a tool";
+    if (!["read", "write", "edit", "web-page", "web", "search-files"].includes(kind ?? "")) return summarizeSteps([step], { running: true }) || "Working";
+  }
+  return stepHeadline(step) || summarizeSteps([step], { running: true }) || "Working";
 }
 
-/** The chat's turn under way, if any (the fork in view, for a Main chat). */
-export function liveRunOf(state: State, chat: RailChat["chat"]): Run | undefined {
-  return state.runs.find((run) => run.chatId === chat.id && run.status === "Working" && (!chat.main || run.forkId === chat.activeFork));
+export function LiveSegment({ run, jobs, openJob, open, showThinking, showTools, writing, children }: {
+  run?: Run;
+  jobs: readonly WorkJob[];
+  openJob: (job: WorkJob) => void;
+  open: (key?: string) => void;
+  showThinking: boolean;
+  showTools: boolean;
+  writing: boolean;
+  children: ReactNode;
+}) {
+  const [expandedRun, setExpandedRun] = useState<string>();
+  const steps = useMemo(() => run && showTools ? storySteps(run.steps, run) : [], [run, showTools]);
+  const active = foregroundStep(steps.filter(step => step.finished == null));
+  const running = showTools ? runningJobs(jobs) : 0;
+  const expandable = !writing && !!run && showTools && !!(steps.length || jobs.length);
+  const expanded = expandable && expandedRun === run?.id;
+  // Updates and the current thought are already in the transcript. The current step
+  // stays on the toggle, below the grouped history and above Ripple when expanded.
+  const story = useMemo(() => expanded && run ? turnStory(run, [], [], step => step.id === active?.id, { thinking: false }) : null, [expanded, run, active?.id]);
+  const label = writing ? "" : active ? actionWords(active) : showThinking ? "Thinking" : expandable ? "Working" : "";
+  return <div className={"live-work" + (expanded ? " expanded" : "")}>
+    {story && run && <div className="live-work-history">
+      <WorkHistory story={story} run={run} open={open} />
+      <WorkJobs jobs={jobs} open={openJob} />
+      <button type="button" className="work-story-log" onClick={() => open()}>Log ↗</button>
+    </div>}
+    {expandable ? <button type="button" className="work-story-line" aria-expanded={expanded} onClick={() => setExpandedRun(expanded ? undefined : run?.id)}>
+      {active && <KindIcon kind={classifyStep(active) ?? "tool"} size={14} />}
+      <span className="work-story-words">{label}</span>
+      {running > 0 && <span className="work-story-time">{running} in background</span>}
+      {expanded ? <ChevronDown size={13} aria-hidden="true" /> : <ChevronRight size={13} aria-hidden="true" />}
+    </button> : label && <span className="live-work-label" role="status">{label}</span>}
+    {children}
+  </div>;
 }
-
-/** What the bot is doing now: its own running step, else (with Work in chat on) its newest thought's heading, else what the computer says. */
-export function liveDoing(run: Run | undefined, said: string, thoughts: boolean): string | undefined {
-  const running = foregroundStep(run?.steps);
-  if (running) return stepHeadline(running);
-  const thought = thoughts ? [...(run?.reasoning ?? [])].reverse().find((entry) => /\S/.test(entry.text)) : undefined;
-  const lastStep = run?.steps?.at(-1);
-  if (thought && !(lastStep && lastStep.started > thought.started)) return thoughtParts(thought.text).heading || said || undefined;
-  return said || undefined;
-}
-
-registerRailSegment("live", (chat) => {
-  const state = chat?.state;
-  const run = state && chat ? liveRunOf(state, chat.chat) : undefined;
-  const progress = useMemo(() => railProgress(run), [run]);
-  const live = !!chat && !!state && (!!run || state.streams[chat.chatId] !== undefined);
-  // Called on every render, in the same order: it ticks only while a turn runs and the window shows.
-  const shows = useSyncExternalStore(onVisibility, windowShows, windowShows);
-  const now = useNow(live && shows);
-  if (!live || !chat || !state) return null;
-  const waiting = state.requests.some((request) => request.chatId === chat.chatId && !request.detached);
-  const speakerId = state.speakers?.[chat.chatId] ?? chat.chat.botId;
-  // What the computer says the bot is doing ("Reading the logs"), else Replying while words come.
-  const said = (state.intents[chat.chatId] ?? "").trim() || (state.streams[chat.chatId] ? "Replying" : "");
-  const connection = state.remote?.unified ? state.remote.unifiedHosts?.find(h => h.id === chat.chat.hostId)?.state : state.remote?.using?.state;
-  const words = liveRailSegment(
-    {
-      since: run?.time ?? now,
-      progress,
-      disconnected: connection === "offline" || connection === "connecting",
-      steps: run ? storySteps(run.steps ?? [], run).length : 0,
-      doing: liveDoing(run, said, state.settings.showThinking !== false),
-      waiting,
-      who: state.bots.find((bot) => bot.id === speakerId)?.name,
-    },
-    now,
-  );
-  if (!words) return null;
-  return {
-    ...words,
-    // An empty target lets Activity open while the stream's first run snapshot is in flight.
-    onPress: () => openers.get(chat.chatId)?.(run?.id ?? ""),
-  };
-});

@@ -101,21 +101,18 @@ try {
   await page.getByRole("navigation", { name: "Workspace" }).getByRole("button", { name: "Threads", exact: true }).click();
   await page.locator(".chatrow strong", { hasText: "Release checklist" }).first().click();
 
-  // The rail over the message box: one capsule with a segment for what is attached to the chat.
-  // This chat has working agents, so it shows, with the Agents segment reading running of total.
-  const rail = page.getByRole("toolbar", { name: "Attached to this chat" });
-  const agentsSegment = rail.getByRole("button", { name: /^Agents, 4 of 5 working/ });
-  await agentsSegment.waitFor();
-  assert.equal((await agentsSegment.textContent()).trim(), "4/5", "the Agents segment reads running of total");
+  const fold = page.locator('.work-story-line').filter({hasText: '3 still running'});
+  await fold.waitFor();
+  assert.equal(await page.locator('.cw-rail-seg[data-key="agents"], .live-work').count(), 0, 'the main turn ended');
   assert.equal(await page.locator(".cw-dock, .cw-dock-trigger, .cw-strip, .cw-ledger").count(), 0, "the Workers notch and the old ledger bars are gone");
   // Stays clear of the message box and inside the chat column, wherever the window is.
   const railFits = () => page.evaluate(() => {
-    const capsule = document.querySelector(".cw-rail-capsule")?.getBoundingClientRect();
+    const capsule = document.querySelector(".work-story-line")?.getBoundingClientRect();
     const composer = document.querySelector(".composer-glass")?.getBoundingClientRect();
     const column = document.querySelector(".chat-main")?.getBoundingClientRect();
     const messages = document.querySelector(".messages-wrap")?.getBoundingClientRect();
     if (!capsule || !composer || !column || !messages) return { ok: false, why: "something is missing", capsule, composer, column };
-    const ok = capsule.height > 0 && capsule.width > 0 && capsule.bottom <= composer.top + 1 && capsule.top > messages.top + messages.height / 2 &&
+    const ok = capsule.height > 0 && capsule.width > 0 && capsule.bottom <= composer.top + 1 && capsule.top >= messages.top &&
       capsule.left >= column.left - 1 && capsule.right <= column.right + 1 && capsule.right <= innerWidth && capsule.left >= 0;
     return { ok, capsule: [capsule.left, capsule.top, capsule.right, capsule.bottom], composer: [composer.left, composer.top, composer.right, composer.bottom], column: [column.left, column.right] };
   });
@@ -143,8 +140,9 @@ try {
   await kids.waitFor();
   assert.equal(await page.locator(".cw-kid", { hasText: "Version bump" }).count(), 0, "a finished worker is folded");
 
-  // The Agents segment opens the side pane's Agents tab: every worker of the chat, one nested under its parent.
-  await agentsSegment.click();
+  // The menu still opens all agents, including the fourth worker from a different run.
+  await page.locator('.chathead-tools').getByRole('button', {name: 'Chat options'}).click();
+  await page.getByRole('menuitem', {name: 'Agents', exact:true}).click();
   const pane = page.getByRole("complementary", { name: "Studio" });
   await pane.getByRole("tab", { name: "Agents", exact: true }).waitFor();
   assert.equal(await pane.getByRole("tab", { name: "Agents", exact: true }).getAttribute("aria-selected"), "true", "the Agents tab is in front");

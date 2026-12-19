@@ -692,7 +692,7 @@ function Reply({ message, index, id, botId, bot, title, markdown, actions, activ
   );
 }
 
-/** Reply footer: Read aloud and the time, and under them the turn's quiet line (FoldRow.tsx), which opens in place. */
+/** Reply footer: Read aloud and the time. The turn's work line is above the reply (FoldRow.tsx). */
 function ReplyFooter({
   canVoice = true,
   chatId,
@@ -700,8 +700,6 @@ function ReplyFooter({
   message,
   speaker,
   timestamps,
-  fold,
-  holdFold,
 }: {
   chatId: string;
   itemKey: string;
@@ -709,26 +707,15 @@ function ReplyFooter({
   message: Message;
   speaker?: string;
   timestamps: boolean;
-  fold?: Extract<Item, { kind: "fold" }>;
-  holdFold?: FoldHold;
 }) {
   const spoken = message.actionCard ? "" : readAloudText(message);
   const showReadAloud = canVoice && !!spoken;
   const showStamp = timestamps && !!message.time;
-  if (!showReadAloud && !showStamp && !fold) return null;
+  if (!showReadAloud && !showStamp) return null;
   return (
-    <View>
-      {(showReadAloud || showStamp) && (
-        <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm, minHeight: 28 }}>
-          {showReadAloud && <ReadAloud id={chatId + ":" + itemKey} text={spoken} botId={speaker} />}
-          {showStamp && <Stamp time={message.time} align="flex-start" />}
-        </View>
-      )}
-      {fold && (
-        <View style={workWidth}>
-          <WorkStory chatId={chatId} item={fold} hold={holdFold} />
-        </View>
-      )}
+    <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm, minHeight: 28 }}>
+      {showReadAloud && <ReadAloud id={chatId + ":" + itemKey} text={spoken} botId={speaker} />}
+      {showStamp && <Stamp time={message.time} align="flex-start" />}
     </View>
   );
 }
@@ -817,6 +804,12 @@ export const MessageRow = memo(function MessageRow({ item, chatId, group, bots, 
   return (
     <View ref={replyRef} collapsable={replyRef ? false : undefined} style={{ gap: space.sm }}>
       {!taskCard && (group || item.externalReply) && <Speaker bot={message.botId || item.externalReply ? speakerBot : undefined} />}
+      {/* The turn's work: one muted line directly above its final reply, which opens in place. */}
+      {item.fold && (
+        <View style={workWidth}>
+          <WorkStory chatId={chatId} item={item.fold} hold={holdFold} />
+        </View>
+      )}
       {message.alert?.runId && speaker ? (
         <CardHold message={message} index={item.index} actions={actions} activity={activityAction} copyContent={message.text} title={exportTitle} speech={{ id: chatId + ":" + item.key, botId: speaker }}>
           <AlertActions key={`${speaker}:${message.alert.runId}`} botId={speaker} alert={message.alert} {...alertText(message.text)} chatId={chatId} onOpenChat={onOpenChat} />
@@ -861,8 +854,6 @@ export const MessageRow = memo(function MessageRow({ item, chatId, group, bots, 
         message={message}
         speaker={speaker}
         timestamps={timestamps && !taskCard}
-        fold={item.fold}
-        holdFold={holdFold}
       />
       {end && run && <Cards run={run} latest={latest} rich={rich} onSend={onSend} onDraft={onDraft} message={message} index={item.index} actions={actions} activity={activityAction} title={exportTitle} />}
     </View>

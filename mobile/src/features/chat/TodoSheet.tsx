@@ -1,5 +1,5 @@
-// A chat's todos as a sheet (route `/chat/todos`), opened from the "Todos n/m" chip above the
-// message box. It opens at half height and drags up to the full screen, like a held message's
+// A chat's live checklist, shared by the drawer and the `/chat/todos` sheet.
+// The sheet opens at half height and drags up to the full screen, like a held message's
 // drawer, so a long list is never cut off. It reads the chat live, so steps tick while it is open.
 import { router, useLocalSearchParams } from "expo-router";
 import { ListChecks } from "lucide-react-native";

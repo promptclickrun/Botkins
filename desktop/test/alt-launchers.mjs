@@ -880,8 +880,8 @@ try {
       await p.locator(".chat-main").first().waitFor();
       // Request was already known when switching to this chat, so no auto-open!
       assert.equal(await p.locator("dialog.frost-sheet[open]").count(), 0);
-      // Open Agents tab via the WorkerLedger rail segment ("1/1") inside .chat-main
-      await p.locator(".chat-main").getByRole("button", { name: /Agents|1\/1/i }).first().click();
+      await p.getByRole("button", {name: "Chat options"}).click();
+      await p.getByRole("menuitem", {name: "Agents", exact: true}).click();
       const workerBtn = p.locator(".side-pane button").filter({ hasText: "Diagnostic worker" }).first();
       await workerBtn.waitFor();
       await workerBtn.click();

@@ -14,6 +14,7 @@ import { createFeedTimeline, visibleTaskRows } from "./feedTimeline";
 import { type FeedRow, feedRows } from "./feedModel";
 import { indexMessageOwnership, type Item, liveRowVisible, TIMELINE_V1, type TurnPrefs, underWay } from "./turn";
 import { useChatWorkers } from "./workers";
+import { foregroundStep } from "../../../../desktop/src/shared/contextRail";
 
 export type FeedItems = {
   /** The chat's rows, oldest first. */
@@ -23,6 +24,7 @@ export type FeedItems = {
   prefs: TurnPrefs;
   /** A live turn's row is in the list. */
   live: boolean;
+  writing: boolean;
 };
 
 export function useFeedItems({ chatId, view, runPart, streaming, group, pending }: { chatId: string; view: ChatView; /** The chat's run part: the turn under way, or its newest turn when that ended without a reply. */ runPart?: Run | null; streaming: boolean; group: boolean; pending: readonly (Message & { clientMessageId: string })[] }): FeedItems {
@@ -36,10 +38,16 @@ export function useFeedItems({ chatId, view, runPart, streaming, group, pending 
     useShallow((all) => ({ work: all.work, updates: all.updates, showThinking: all.showThinking, tools: all.tools })),
   );
   const streamOpen = useApp((state) => streaming && typeof state.texts[chatId]?.stream === "string");
+  // Subscribe to the boundary, never to the body. A tool resuming moves the trail back
+  // to the footer. Legacy streams include text already cut into earlier rows.
+  const cut = useMemo(() => timeline || group || !runPart ? 0 : Math.max(0, ...Object.values(markPositions[runPart.id] ?? {})), [timeline, group, runPart, markPositions]);
+  const hasAnswer = useApp(state => streamOpen && updates !== false && /\S/.test(state.texts[chatId]?.stream.slice(cut) ?? ""));
+  const writing = useMemo(() => hasAnswer && !foregroundStep(runPart?.steps), [hasAnswer, runPart]);
   const ownership = useMemo(() => indexMessageOwnership(view.messages), [view.messages]);
   const prefs = useMemo<TurnPrefs>(() => ({ work, updates, showThinking, tools }), [work, updates, showThinking, tools]);
   const chatWorkers = useChatWorkers(chatId);
   const ledgerWorkerIds = useMemo(() => new Set(chatWorkers.map((worker) => worker.id)), [chatWorkers]);
+  const workerRuns = useMemo(() => new Set(chatWorkers.filter(worker => worker.kind !== "agent").map(worker => worker.runId)), [chatWorkers]);
   // The names in the agent-call dividers ("Alfie called Glory").
   const bots = useBots();
   const [feed] = useState(createFeedTimeline);
@@ -47,6 +55,9 @@ export function useFeedItems({ chatId, view, runPart, streaming, group, pending 
   const panels = view.pane?.panels;
   // A new step, steer or page seals the current text into history using the latest snapshot.
   // Body-only changes reach the live row directly and leave this list untouched.
+  const hideHistory = tools === false || work === "off";
+  const requests = useApp(state => hideHistory ? state.parts.live?.requests : undefined);
+  const visibleRequests = useMemo(() => requests && new Set(requests.filter(r => r.chatId === chatId).map(r => r.id)), [requests, chatId]);
   const structural = useMemo(() => {
     const state = useApp.getState();
     const body = state.texts[chatId];
@@ -59,11 +70,12 @@ export function useFeedItems({ chatId, view, runPart, streaming, group, pending 
       screens: panesOn ? panels?.filter((panel) => panel.kind === "screen") : undefined,
       // Whole-reply mode can receive reasoning before it receives any reply text.
       livePlaceholder: streamOpen || (!!underWay(runPart) && prefs.showThinking !== false),
-      ledgerWorkerIds,
+      ledgerWorkerIds, workerRuns, writing,
+      alertWorkers: hideHistory ? chatWorkers : undefined, visibleRequests,
       bots,
     });
     return visibleTaskRows(items, messages, from);
-  }, [feed, chatId, messages, from, runs, panels, runPart, markPositions, timeline, group, panesOn, prefs, ownership, streamOpen, ledgerWorkerIds, bots]);
+  }, [feed, chatId, messages, from, runs, panels, runPart, markPositions, timeline, group, panesOn, prefs, ownership, streamOpen, ledgerWorkerIds, workerRuns, writing, bots, hideHistory, chatWorkers, visibleRequests]);
   // The live row is near the end: found from there, not by reading the chat.
   const liveItem = useMemo(() => {
     for (let index = structural.length - 1; index >= 0 && index >= structural.length - 6; index--) {
@@ -76,5 +88,5 @@ export function useFeedItems({ chatId, view, runPart, streaming, group, pending 
   const showLive = useApp((state) => !liveItem || liveRowVisible(liveItem, state.texts[chatId], state.running[chatId], prefs));
   const items = useMemo(() => (showLive || !liveItem ? structural : structural.filter((item) => item !== liveItem)), [structural, liveItem, showLive]);
   const rows = useMemo(() => feedRows(items, pending), [items, pending]);
-  return { items, rows, prefs, live: !!liveItem && showLive };
+  return { items, rows, prefs, live: !!liveItem && showLive, writing };
 }

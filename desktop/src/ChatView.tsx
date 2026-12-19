@@ -46,6 +46,7 @@ import {
   MessagesSquare,
   Minimize2,
   Search,
+  ListChecks,
   Clock,
   Copy,
   Ellipsis,
@@ -90,24 +91,18 @@ import {
   MessageFooter,
   ReasoningUpdate,
   RunCards,
-  TaskChip,
-  TaskDrawer,
-  WorkSteps,
-  duration,
-  useNow,
 } from "./ChatActivity";
-// Work display: a finished turn is one quiet line (WorkStory.tsx); the turn under way is the rail's live segment (LiveSegment.tsx).
 import { WorkStory, type StoryNote } from "./WorkStory";
-import { useLiveActivityOpener } from "./LiveSegment";
+import { backgroundWork, WorkNotices, type WorkJob } from "./WorkJobs";
+import { LiveSegment } from "./LiveSegment";
+import { ContextRail } from "./ContextRail";
 import { runActivityMenuSummary } from "./island";
-import { ChapterSummary, CrewCard, canStopHelpers, crewCardProps } from "./ActivityInspector";
-import { finishedCrewLine, storyChapters, storySteps, type StoryUpdate } from "./activityStory";
+import { storySteps } from "./activityStory";
 import { ComposerDockContext, GoalContext, QuoteContext } from "./Composer";
 import { GoalButton, GoalSheet } from "./GoalSheet";
 import { MentionChips } from "./MentionMenu";
 import { ProjectResultCard } from "./ProjectResultCard";
 import { answerReceiptLabel, isAgentMessage, isAnswerReceipt } from "./agentRailModel";
-import { isStepCoveredByRail } from "./activityModel";
 import RequestPanel from "./RequestPanel";
 import { useLiveResponses } from "./FrostSheet";
 import { StopExternalTask } from "./StopExternalTask";
@@ -136,20 +131,22 @@ import type { ChatDetails } from "./ChatSide";
 import { StudioReview } from "./desk/StudioReview";
 import { StudioDivider } from "./desk/StudioDivider";
 import Studio, { paneAction, useNarrow, usePaneAsk, type Inspect, type InspectWorker } from "./SidePane";
-import { showsWorkers, WorkerLedger } from "./ChildWork";
-import { filterRunForWorkerLedger, workersOf, type ChildWorkRow } from "./shared/childWork";
+import { AGENTS_LIST, showsWorkers } from "./ChildWork";
+import { foregroundRequests, workersOf } from "./shared/childWork";
+import { foregroundStep } from "./shared/contextRail";
 import ComputerScreen from "./ComputerScreen";
 import { chatDefault, ModelBadge, modelLabel, useDefaultProvider } from "./ModelPicker";
 import { listHost, useModelCatalog } from "./providers";
 import ProjectChanges, { ProjectPicker, modeLabels } from "./ProjectChanges";
 import { blockedBots } from "./access";
-import { FolderKanban, ShieldAlert, UserPlus } from "lucide-react";
+import { CircleAlert, FolderKanban, History, ShieldAlert, UserPlus, Users } from "lucide-react";
 import { PeopleDialog } from "./ChatPeople";
 import { authorName, chatPeopleView, chatPersons, formatTypingLabel, viewerOf } from "./peopleView";
 import { authorOf, messageSide, personColor, startsPersonRun } from "./messageSides";
 import { PersonBadge, useMentionDirectory, type ChatPerson } from "./PersonBadge";
 import type { Bot, Chat, ChatMode, Mention, Message, MessageAgent, Run, State } from "./types";
 import { closed, sessionTodos, showTodoPill, TRANSFER_TODOS } from "../desktop/link/session-todos";
+import { TodoControl, TodoPanel } from "./ChatTodos";
 import { CONTINUE_OPEN_STEPS, keptLine, openLine } from "./keep";
 import { chatDisplayEntries, isVoiceTranscriptInterim, latestActiveInterimKey, messageTimelineOwner, orderedRunEvents, type RunTimelineEvent } from "./chatTimeline";
 import { teamCan } from "./teamAccess";
@@ -242,7 +239,8 @@ export function ChatOptions({
   state,
   chat,
   fail,
-  find, threads, details, controls, goal,
+  find, threads, details, controls, goal, activity, agents, background,
+  openTodos,
   invite,
   botSettings,
   exportMarkdown,
@@ -254,7 +252,11 @@ export function ChatOptions({
   chat: Chat;
   fail: (error: unknown) => void;
   find?: () => void;
+  activity?: () => void;
+  agents?: () => void;
+  background?: () => (() => void) | undefined;
   goal?: () => void;
+  openTodos?: () => void;
   threads?: () => void;
   details?: () => void;
   controls?: ChatDetails;
@@ -273,6 +275,7 @@ export function ChatOptions({
   const menuId = useId();
   const menu = useRef<HTMLDivElement>(null);
   const [expanded, setExpanded] = useState(false);
+  const openBackground = expanded ? background?.() : undefined;
   const [extras, setExtras] = useState(false);
   const more: ChatMenuItem[] = [];
   if (item && item !== "separator") {
@@ -302,8 +305,8 @@ export function ChatOptions({
   const archiveOption = chatArchiveOption(state, chat);
   const clear = chat.main && controls?.clearCanvas;
   const reset = chat.main && controls?.reset;
-  const hasChat = find || threads || goal || clear || archiveOption;
-  const hasContext = details || controls?.compact || more.length;
+  const hasChat = find || threads || goal || openTodos || clear || archiveOption;
+  const hasContext = details || activity || agents || background || controls?.compact || more.length;
   if (!hasChat && !hasContext && !reset) return null;
   const rows = () => Array.from(menu.current?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)') ?? []);
   function position() {
@@ -356,6 +359,7 @@ export function ChatOptions({
           <b aria-hidden="true">Chat</b>
           {find && row('Find in chat', <Search />, find)}
           {threads && row('Threads', <MessagesSquare />, threads)}
+          {openTodos && row('Todos', <ListChecks />, openTodos)}
           {goal && row(chat.chatGoal ? 'Manage goal' : 'Start goal', <Target />, goal)}
           {clear && row('Clear chat', <Eraser />, clear, 'Hide messages. Keep context.')}
           {archiveOption?.kind === 'archive' && onArchive && row('Archive', <Archive />, onArchive, 'Move this chat out of your list.')}
@@ -365,6 +369,9 @@ export function ChatOptions({
         {!!hasContext && <div role="group" aria-label="Context and details">
           <b aria-hidden="true">Context and details</b>
           {details && row('Details and model', <Info />, details)}
+          {activity && row('Activity', <History />, activity)}
+          {openBackground && row('Background work', <History />, openBackground)}
+          {agents && row('Agents', <Users />, agents)}
           {controls?.compact && row('Compact context', <Minimize2 />, controls.compact, undefined, controls.busy || controls.compacting)}
           {more.length > 0 && <button type="button" role="menuitem" aria-label="More" tabIndex={-1} aria-expanded={extras} onClick={() => setExtras(!extras)}><Ellipsis />More</button>}
           {extras && more.map(m => row(String(m.label), m.icon, m.onSelect, undefined, m.disabled, m.destructive))}
@@ -511,7 +518,8 @@ function ChatViewBody({
   const pendingAnchor = useRef<RowAnchor | null>(null);
   const windowSentinelRef = useRef<HTMLDivElement>(null);
   const newerSentinelRef = useRef<HTMLDivElement>(null);
-  const [drawer, setDrawer] = useState<"" | "tasks">("");
+  const [todoTarget, setTodoTarget] = useState<{ chat: string; history: boolean }>();
+  const todoId = useId();
   const screenMenu = useMenu();
   // The message whose drawer is open (MessageDrawer.tsx).
   const [menu, setMenu] = useState<{
@@ -599,15 +607,13 @@ function ChatViewBody({
   // independently control whether each kind shows in the chat at all.
   const work = state.settings.work ?? "lines";
   const showTools = state.settings.tools !== false;
-  const { showThinking, showUpdates, liveThinking, liveStream, liveIntent } = liveTurnDisplay({
+  const { showThinking, showUpdates, liveThinking, liveStream } = liveTurnDisplay({
     settings: { showThinking: state.settings.showThinking !== false, showUpdates: state.settings.showUpdates },
     stream: state.streams[chat.id],
     thinking,
     intent: state.intents[chat.id],
   });
   const foldFinishedSteps = state.settings.foldFinishedSteps ?? state.settings.foldTools !== false;
-  // Work display: no island and no step rows. Every finished turn, one bot's or a group's, folds to
-  // its quiet line (WorkStory.tsx); while it runs, its step and clock are the rail's (LiveSegment.tsx).
   const islandMode = false;
   // This chat's turns, the same list (and map) while none of them changed: a turn elsewhere leaves them be.
   const chatRuns = useSameList(useMemo(() => state.runs.filter((r) => r.chatId === chat.id), [state.runs, chat.id]));
@@ -651,7 +657,6 @@ function ChatViewBody({
   const latest = chat.main ? chatRuns.find(run => run.forkId === chat.activeFork) : chatRuns[0];
   // A question whose turn went on without an answer waits behind the ones a turn is waiting on, and is not "waiting" for the turn.
   const requests = state.requests.filter((r) => r.chatId === chat.id).sort((a, b) => Number(!!a.detached) - Number(!!b.detached));
-  const turnWaits = requests.some((r) => !r.detached);
   const todos = sessionTodos(latest?.todos, chat.todos ?? chatRuns.find((run) => run.todos)?.todos) ?? [];
   const hasTodos = showTodoPill(todos, latest?.status);
   // Each turn's messages, by turn: the same list for a turn while its messages are the same, so its row holds still.
@@ -697,17 +702,39 @@ function ChatViewBody({
   const [gallery, setGallery] = useState<(MediaGalleryOpen & { chatId: string })>();
   // A click on a turn's work: the side pane's Activity or Crew tab on that turn (ActivityInspector.tsx).
   const [inspect, setInspect] = useState<Inspect & { chatId: string }>();
-  // A click on a worker in the top Workers ledger: opens its Worker inspector in the side pane.
+  // A worker in the transcript and the Agents menu use the same inspector.
   const [inspectWorker, setInspectWorker] = useState<InspectWorker & { chatId: string }>();
   const inspectSeq = useRef(0);
   const chatWorkers = useMemo(() => (showsWorkers(state) ? workersOf(state.childWork, chat.id, chat) : []), [state.childWork, state.remote?.using, chat.id, chat.main, chat.activeFork]);
-  const chatWorkerIds = useMemo(() => new Set(chatWorkers.map((w) => w.id)), [chatWorkers]);
-  const openLedgerWorker = useCallback((row: ChildWorkRow) => {
-    setInspectWorker({ chatId: chat.id, workerId: row.id, seq: ++inspectSeq.current });
+  const workersByRun = useMemo(() => {
+    const byRun = new Map<string, typeof chatWorkers>();
+    for (const worker of chatWorkers) {
+      const rows = byRun.get(worker.runId);
+      if (rows) rows.push(worker);
+      else byRun.set(worker.runId, [worker]);
+    }
+    return byRun;
+  }, [chatWorkers]);
+  const routedRequests = foregroundRequests(requests, chatWorkers);
+  const turnWaits = routedRequests.some(request => !request.detached);
+  const latestJobs = useMemo(() => latest ? backgroundWork(latest, workersByRun.get(latest.id) ?? []) : [], [latest, workersByRun]);
+  // With tool rows hidden, keep Crew reachable even when its command outlives
+  // the reply and a newer turn takes over Activity. Agents has its own menu item.
+  const backgroundMenu = () => {
+    let recent: string | undefined;
+    for (const run of chatRuns) {
+      if (chat.main && run.forkId !== chat.activeFork) continue;
+      const crew = backgroundWork(run, workersByRun.get(run.id) ?? []).filter(job => !job.worker);
+      if (crew.some(job => job.status === "running")) return () => inspectNow.current("crew", run.id);
+      if (crew.length) recent ??= run.id;
+    }
+    const targetRun = recent;
+    return targetRun ? () => inspectNow.current("crew", targetRun) : undefined;
+  };
+  const openWorker = useCallback((workerId: string) => {
+    setInspectWorker({ chatId: chat.id, workerId, seq: ++inspectSeq.current });
     showPaneNow.current(true);
   }, [chat.id]);
-  // Crew cards the person opened, by turn. Folded is the default: a folded card never repaints.
-  const [crewOpen, setCrewOpen] = useState<ReadonlySet<string>>(() => new Set());
   const panels = chat.pane?.panels ?? [];
   const paneShown = paneChat === chat.id;
   const detailsButton = useRef<HTMLButtonElement>(null);
@@ -734,39 +761,8 @@ function ChatViewBody({
     setInspect({ chatId: chat.id, tab, runId, select, seq: ++inspectSeq.current });
     showPane(true);
   };
-  // Work display: a click on the rail's live segment opens the turn's Activity in the side pane.
-  useLiveActivityOpener(chat.id, (runId) => inspectNow.current("activity", runId));
-  // What a click on a turn's line opens: a helper's or background command's step opens Crew on it, anything else Activity.
-  const routeNow = useRef((runId: string, key?: string) => {});
-  routeNow.current = (runId, key) => {
-    const step = key?.startsWith("step-") ? runs.get(runId)?.steps?.find((s) => "step-" + s.id === key) : undefined;
-    if (step?.agentId) {
-      if (chatWorkerIds.has(step.agentId)) {
-        setInspectWorker({ chatId: chat.id, workerId: step.agentId, seq: ++inspectSeq.current });
-        showPane(true);
-        return;
-      }
-      return inspectNow.current("crew", runId, step.agentId);
-    }
-    if (step?.background) return inspectNow.current("crew", runId, step.id);
-    inspectNow.current("activity", runId, key);
-  };
-  // One function per turn, so the island and its receipt keep theirs and don't draw again.
-  const openers = useRef(new Map<string, (key?: string) => void>());
-  const openerFor = (runId: string) => {
-    let open = openers.current.get(runId);
-    if (!open) openers.current.set(runId, (open = (key?: string) => routeNow.current(runId, key)));
-    return open;
-  };
-  const openMember = useCallback((runId: string, id: string) => inspectNow.current("crew", runId, id), []);
-  const toggleCrew = useCallback((runId: string) => {
-    setCrewOpen((old) => {
-      const next = new Set(old);
-      if (!next.delete(runId)) next.add(runId);
-      return next;
-    });
-  }, []);
-  const canStop = canControl && canStopHelpers(state.remote?.using);
+  const openerFor = (runId: string) => (key?: string) => inspectNow.current("activity", runId, key);
+  const jobOpenerFor = (runId: string) => (job: WorkJob) => job.worker ? openWorker(job.id) : inspectNow.current("crew", runId, job.id);
   const hostId = state.remote?.using?.id;
   const computer = state.remote?.using;
   const [watching, setWatching] = useState<{ hostId: string; chatId: string } | null>(null);
@@ -860,6 +856,8 @@ function ChatViewBody({
   const inspecting = marker && (searching || (jump.at === marker.at && messageTarget?.chatId === chat.id && messageTarget.index < marker.before));
   const before = inspecting ? 0 : marker?.before;
   const timelineBusy = latest?.status === "Working";
+  // A stream can become an interim update. Return the trail to Ripple if a tool resumes.
+  const answering = timelineBusy && !!liveStream && !foregroundStep(latest.steps);
   const oldTaskCards = useMemo(() => supersededTaskCards(chat.messages), [chat.messages]);
   const displayEntries = useMemo(
     () => {
@@ -1280,9 +1278,6 @@ function ChatViewBody({
     const t = setTimeout(() => setNotice(""), 2200);
     return () => clearTimeout(t);
   }, [notice]);
-  useEffect(() => {
-    if (drawer === "tasks" && !hasTodos) setDrawer("");
-  }, [drawer, hasTodos]);
 
   const quoteKey = `${workspace}:${chat.id}`;
   const quote = quotes[quoteKey] || "";
@@ -1518,6 +1513,13 @@ function ChatViewBody({
   };
   const chatDialog = useAsk();
   const target = JSON.stringify([workspace, state.remote?.selection, chatHost, chat.id, chat.activeFork]);
+  // Retire the automatic shortcut when the last step finishes. A deliberate menu reopen
+  // still works until the next plan or chat, even with the shortcut gone.
+  const todosOpen = todoTarget?.chat === target && todos.length > 0 && todoTarget.history === !hasTodos;
+  const toggleTodos = () => setTodoTarget(todosOpen ? undefined : { chat: target, history: !hasTodos });
+  useEffect(() => {
+    if (!todosOpen || focusStudio) setTodoTarget(undefined);
+  }, [todosOpen, focusStudio]);
   const responseHost = state.remote?.using ?? state.remote?.unifiedHosts?.find(host => host.id === chat.hostId);
   const [goalTarget, setGoalTarget] = useState<string>();
   const owner = me === "owner" && !responseHost?.member;
@@ -1530,7 +1532,7 @@ function ChatViewBody({
   const goalOpen = onScreen && goalTarget === target && (canGoal || !!outdated);
   useEffect(() => { if (!goalOpen) setGoalTarget(undefined); }, [goalOpen]);
   useLiveResponses(main, target, canSend && !focusStudio && (!responseHost || responseHost.state === "online"), [
-    ...requests.filter(r => !r.restored && !r.detached && (!r.expiresAt || r.expiresAt > Date.now())).map(r => `request:${r.id}`),
+    ...routedRequests.filter(r => !r.restored && !r.detached && (!r.expiresAt || r.expiresAt > Date.now())).map(r => `request:${r.id}`),
     ...chatRuns.flatMap(run => run.status === "Working" && (!chat.main || run.forkId === chat.activeFork)
       ? (run.connects ?? []).filter(c => c.status === "needed").map(c => `connect:${c.id}`) : []),
     ...chatRuns.flatMap(run => run.status === "Working" && (!chat.main || run.forkId === chat.activeFork)
@@ -1815,19 +1817,15 @@ function ChatViewBody({
     const related = oldTaskCards.size ? owned.filter(({ index }) => !oldTaskCards.has(index)) : owned;
     const reply = related.filter(({ message }) => message.role === "assistant" && !message.interim && !isSilentMessage(message));
     const allSteps = run.steps ?? [];
-    // The bot is on its work now: the turn runs and nothing waits for the person. Its live line
-    // shimmers (T3 Code's look): the running step, or the lead while no step runs in view.
-    const onIt = run.status === "Working" && !turnWaits;
-    // Work display: no step is a row of its own in the conversation.
-    const showStep = (_step: NonNullable<typeof run.steps>[number]) => false;
     type Event = { kind: RunTimelineEvent["kind"] | "crew" | "interim-canvas" | "handoff" | "call" | "image" /* Image generation mount */; at: number; order: number; key: string; body: ReactNode; fold: ReactNode; details: ReactNode; reply?: { message: Message; index: number } };
     const events: Event[] = [];
     // The turn's updates for the island's receipt, where they fold with the thinking once it ended.
     const receiptUpdates: IslandUpdate[] = [];
     // Work display: every finished turn folds to its line.
-    const folded = true;
+    const streamingAnswer = live && answering && run.id === latest?.id;
+    const folded = !live || (streamingAnswer && work !== "off");
     const interimUpdateOnCanvas =
-      (group ? live || !folded : live || !folded || islandMode) &&
+      !folded &&
       updateInChat({ live, showUpdates, showThinking, thinkingMode, islandMode });
     const { mediaPaths: seenInterimMedia, surfaceIds: seenInterimSurfaces } = collectReplyMediaAndSurfaces(
       reply.map(({ message }) => message),
@@ -1835,20 +1833,17 @@ function ChatViewBody({
     // Older hosts send the currently streaming thought before they publish timed reasoning.
     const orderedRun = live && !run.reasoning?.length && liveThinking?.trim()
       ? { ...run, reasoning: [{ id: "live", text: liveThinking, started: run.time }] } : run;
-    // Workers already in the chat's Workers notch are omitted from the inline CrewCard and helper
-    // step rows so they aren't duplicated in the transcript. Agent calls are dividers (callDividers).
-    // Background commands and older runs outside the notch stay inline.
-    const inlineRun = filterRunForWorkerLedger(run, chatWorkerIds);
+    const jobs = run === latest ? latestJobs : backgroundWork(run, workersByRun.get(run.id) ?? []);
     // The turn's own messages at their places in the chat, the rest left as holes: the events are
     // the same as from the whole chat, without reading all of it for every turn.
     const placed: Message[] = new Array(chat.messages.length);
     for (const { message, index } of related) placed[index] = message;
     const timelineEvents = orderedRunEvents(orderedRun, placed, {
       includeReplies: group,
-      includeHelperSteps: true,
+      includeHelperSteps: false,
       updates: showUpdates,
       thinking: showThinking,
-      tools: showTools,
+      tools: false, // Only WorkHistory draws tools, never standalone transcript rows.
     });
     const lastActiveInterimKey = latestActiveInterimKey(timelineEvents, live);
     const pushInterimCanvas = (message: Message, index: number, at: number, order: number, hasInlineUpdate: boolean) => {
@@ -1904,11 +1899,6 @@ function ChatViewBody({
       } else if (event.kind === "person" || event.kind === "command") {
         const marker = <div className="timeline-person">↳ {event.value.from?.name ? event.value.from.name + ": " : ""}{event.value.answer?.title ? event.value.answer.title + ": " : ""}{event.value.text}</div>;
         events.push({ kind: event.kind, at: event.at, order: event.order, key: event.key, body: timelineMessage(event.value, event.index, undefined, entryIndex), fold: marker, details: marker });
-      } else {
-        if (isStepCoveredByRail(event.value, run)) continue;
-        if (event.value.agentId && chatWorkerIds.has(event.value.agentId)) continue;
-        const body = <WorkSteps steps={[event.value]} live={onIt} onOpen={(step) => routeNow.current(run.id, "step-" + step.id)} />;
-        events.push({ kind: event.kind, at: event.at, order: event.order, key: event.key, body: showStep(event.value) ? body : null, fold: body, details: body });
       }
     }
     // Even with Updates off, surface MEDIA: attachments, A2UI surfaces, and action cards attached to interim messages.
@@ -1920,83 +1910,49 @@ function ChatViewBody({
       }
       events.sort((a, b) => a.at - b.at || a.order - b.order);
     }
-    const crewInfo = crewCardProps(inlineRun);
-    const crewRunning = !!crewInfo && crewInfo.crew.running > 0;
-    const crewFinished = !live && crewInfo && !crewRunning ? finishedCrewLine(crewInfo.crew) : undefined;
-    // Agent calls (asks, task handoffs, @mentions, project picks) are rows in the Workers notch and
-    // dividers here: "Alfie called Glory" where each was sent, "Glory responded" where it answered.
-    const receiptExtra = crewFinished || undefined;
-    // Work display: no crew card in the conversation; helpers and commands are the rail's Agents and the side pane's Crew.
-    const crewCard: ReactNode = null;
-    if (crewCard && live) {
-      const at = events.findIndex((event) => event.at > crewInfo!.crew.at);
-      events.splice(at < 0 ? events.length : at, 0, { kind: "crew", at: crewInfo!.crew.at, order: 0, key: "crew-" + run.id, body: crewCard, fold: null, details: null });
-    }
     // Each handoff between models is a divider where it started, live and after the turn.
     for (const step of handoffDividers(run)) {
       const divider = <HandoffDivider key={"handoff-" + step.id} step={step} name={routeName} />;
       events.splice(handoffSlot(events, step.started), 0, { kind: "handoff", at: step.started, order: 0, key: "handoff-" + run.id + "-" + step.id, body: divider, fold: null, details: null });
     }
     for (const call of callDividers(run, state.bots)) {
+      // A failed background job already has an actionable notice beside its reply.
+      if (call.edge === "ended" && jobs.some(job => job.id === call.callId && job.status === "failed")) continue;
       const divider = <ChatDivider key={"call-" + call.id} text={call.text} live={call.live} />;
       events.splice(dividerSlot(events, call.at), 0, { kind: "call", at: call.at, order: 0, key: "call-" + run.id + "-" + call.id, body: divider, fold: null, details: null });
     }
     // Image generation mount: each picture the bot made sits where it was made, live and after, in one box keyed by its id (src/ImageGenItem.tsx).
     for (const job of run.images ?? []) events.splice(dividerSlot(events, job.at), 0, { kind: "image", at: job.at, order: 0, key: "image-" + job.id, body: <ImageGenItem key={"image-" + job.id} job={job} run={run} files={files} />, fold: null, details: null });
-    const activityEvents = events.filter((event) => event.kind !== "reply" && event.kind !== "step" && event.kind !== "interim-canvas" && event.kind !== "handoff" && event.kind !== "call" && event.kind !== "image" /* Image generation mount */);
     // Older records can have a summary and distinct tool names without individual call records.
     const olderWork = !allSteps.length && (run.summary || run.usedTools?.length)
       ? <div className="timeline-legacy-work">{run.summary && <p>{run.summary}</p>}{!!run.usedTools?.length && <ul>{run.usedTools.map((name) => <li key={name}>{name}</li>)}</ul>}</div>
       : null;
-    const elapsed = run.finished === undefined ? run.usage?.durationMs : run.finished - run.time;
-    // The bot's own steps, as the island's receipt and the Activity tab count them: a helper's steps are the crew card's.
-    const count = storySteps(allSteps, run).length;
     // Person messages and surfaced interim media/A2UI remain in the transcript even when the bot's
     // work is folded. They are part of the conversation, not activity hidden behind the work summary.
     const personBody = events
       .filter((event) => event.kind === "person" || event.kind === "command" || event.kind === "interim-canvas" || event.kind === "handoff" || event.kind === "call" || event.kind === "image" /* Image generation mount */)
       .map((event) => <Fragment key={event.key}>{event.body}</Fragment>);
-    const endingLabel = run.ending === "timed-out" ? "Timed out" : run.ending === "interrupted" ? "Interrupted" : run.ending === "stopped" ? "Stopped" : run.ending === "failed" ? "Needs you" : "";
-    const countLabel = count ? count + (count === 1 ? " step" : " steps") : undefined;
-    const hasActivity = !!olderWork || !!crewFinished || activityEvents.length > 0 || !!inlineRun.agents?.length || !!run.todos?.length;
     // The bot speaking now leads a turn under way; a finished turn keeps the face of its own last speaker.
     const currentBot = group ? (live ? speaker : undefined) ?? state.bots.find((b) => b.id === run.speakers?.at(-1)) : bot;
-    // What the working bot is doing, as the header says it, without the trailing dots: "Coding".
-    const doingNow = activityLabel(group && currentBot ? botActivity(state, currentBot.id) : activity).replace(/…$/, "") || "Working";
-    const who = currentBot?.name ?? bot.name;
-    const baseLine = live
-      ? doingNow === "Needs you" ? who + " needs you" : who + " is " + doingNow[0].toLowerCase() + doingNow.slice(1)
-      : elapsed === undefined ? endingLabel || "Turn activity" : `Worked for ${duration(elapsed)}`;
-    const line = [baseLine, receiptExtra].filter(Boolean).join(" · ");
-
-    // Faces in the work log hold still.
-    const stillFace = (size: number, moving = false) => <BotAvatar bot={currentBot ?? bot} state={live ? (group && currentBot ? botActivity(state, currentBot.id) : activity) : "idle"} size={size} animated={moving} />;
     const groupFailure = group && run.failures?.length
       ? run.failures.map((failure) => `${state.bots.find((b) => b.id === failure.botId)?.name ?? "A bot"}: ${failure.detail}`).join(" · ")
       : "";
-    const lastReplyIndex = reply.at(-1)?.index;
-    // Merge finished folded/receipt rails inline into the final reply's footer alongside message actions;
-    // reply-less turns keep the standalone rail below.
-    // Work display: the turn's quiet line (WorkStory.tsx), under its last reply (with the reply's
-    // actions) or on its own for a turn with no reply. Not drawn with Work in chat Off: the turn's
-    // work is then in the message's menu and the rail.
+    const lastReplyIndex = streamingAnswer ? undefined : reply.at(-1)?.index;
+    // One fold immediately before the last reply, or on its own for a reply-less turn.
     const persons: StoryNote[] = [];
     for (const event of timelineEvents) if (event.kind === "person" && !event.value.from) persons.push({ key: event.key, at: event.at, text: (event.value.answer?.title ? event.value.answer.title + ": " : "") + event.value.text });
-    const visibleSteps = showTools ? storySteps(allSteps, run).length : 0;
+    const visibleSteps = folded && showTools ? storySteps(allSteps, run).length : 0;
     const visibleOlderWork = showTools ? olderWork : null;
-    const visibleCrewFinished = showTools ? receiptExtra : undefined;
     const visibleThoughts = showThinking && !!run.reasoning?.some((thought) => /\S/.test(thought.text));
     const visibleUpdates = showUpdates && receiptUpdates.length > 0;
-    const showLine = !live && work !== "off" && (
+    const showLine = folded && work !== "off" && (
       visibleSteps > 0 ||
       visibleThoughts ||
       visibleUpdates ||
       !!visibleOlderWork ||
-      !!visibleCrewFinished ||
-      (showTools && (!!inlineRun.agents?.length || !!run.todos?.length))
+      (showTools && jobs.length > 0)
     );
-    const canInlineFold = showLine && lastReplyIndex !== undefined;
-    const storyLine = (actions?: ReactNode) => (
+    const fold = showLine ? (
       <WorkStory
         chatId={chat.id}
         run={orderedRun}
@@ -2006,37 +1962,31 @@ function ChatViewBody({
         byDefault={work === "full"}
         showThinking={showThinking}
         showTools={showTools}
-        extra={visibleCrewFinished}
+        jobs={jobs}
+        openJob={jobOpenerFor(run.id)}
         onToggle={disclosed}
-        actions={actions}
         more={visibleOlderWork}
       />
-    );
+    ) : null;
     const liveThought = live && !hasText && showThinking ? activeThoughtParagraph(orderedRun.reasoning, liveThinking) : "";
-    const fold = showLine ? storyLine() : null;
-    const replyFooterFor = (message: Message, index: number): ReactNode => {
-      if (index !== lastReplyIndex || !canInlineFold) return undefined;
-      return storyLine(actions(message, index));
-    };
     const groupTranscript = group
       ? events.map((event) => {
-          const visible = event.kind === "reply" || live || !folded || event.kind === "person" || event.kind === "command" || event.kind === "interim-canvas" || event.kind === "handoff" || event.kind === "call" || event.kind === "image" /* Image generation mount */;
+          const visible = event.kind === "reply" || !folded || event.kind === "person" || event.kind === "command" || event.kind === "interim-canvas" || event.kind === "handoff" || event.kind === "call" || event.kind === "image" /* Image generation mount */;
           if (!visible) return <Fragment key={event.key}>{null}</Fragment>;
           if (event.kind === "reply" && event.reply) {
-            return <Fragment key={event.key}>{timelineMessage(event.reply.message, event.reply.index, replyFooterFor(event.reply.message, event.reply.index), entryIndex)}</Fragment>;
+            return <Fragment key={event.key}>{event.reply.index === lastReplyIndex && fold}{event.body}</Fragment>;
           }
           return <Fragment key={event.key}>{event.body}</Fragment>;
         })
       : null;
     return (
       <Fragment key={`timeline-${run.id}`}>
-        {(live || !folded) && stepsMode === "open" && visibleOlderWork}
-        {group ? groupTranscript : (live || !folded || islandMode) ? events.map((event) => <Fragment key={event.key}>{event.body}</Fragment>) : personBody}
-        {/* Work display: a reply-less finished turn keeps its line on its own; a turn with a reply has it under the reply. */}
-        {!group && !canInlineFold && fold}
+        {!folded && stepsMode === "open" && visibleOlderWork}
+        {group ? groupTranscript : !folded ? events.map((event) => <Fragment key={event.key}>{event.body}</Fragment>) : personBody}
         {/* Botkins gave the bot more turns in this run by itself: said just before the reply it kept going for. */}
         {!group && keptLine(run) && <div className="timeline-kept">{keptLine(run)}</div>}
-        {!group && reply.map(({ message, index }) => timelineMessage(message, index, replyFooterFor(message, index), entryIndex))}
+        {!group && reply.map(({ message, index }) => <Fragment key={index}>{index === lastReplyIndex && fold}{timelineMessage(message, index, undefined, entryIndex)}</Fragment>)}
+        {lastReplyIndex === undefined && fold}
         {live && hasText && showUpdates && (
           <article className="assistant live">
             {currentBot && (group || related[0]?.message.from?.kind === "agent") && (
@@ -2054,7 +2004,7 @@ function ChatViewBody({
             <p>{liveThought}</p>
           </div>
         )}
-        {group && !canInlineFold && fold}
+        {jobs.length > 0 && <WorkNotices jobs={jobs} open={jobOpenerFor(run.id)} requests={canSend ? requests : []} />}
         <RunCards
           run={run}
           prefill={prefill}
@@ -2098,7 +2048,7 @@ function ChatViewBody({
   // again when one of these changes (src/ChatView.tsx, Row); what is its own is in its deps.
   const rowShared = useMemo(
     () => ({}),
-    [state.bots, state.team, state.tasks, state.projects, state.spaces, state.settings, state.remote?.using, responseHost, state.inboxMembers, files, mentions, chatPeopleList, viewer, models, defaultProvider, group, bot, chat.id, chat.botId, chat.projectChat, loadedFrom, work, thinkingMode, stepsMode, showThinking, showUpdates, showTools, foldFinishedSteps, islandMode, usageLine, chatApiByRun, reading.key, busy, canManageAgents, canStop, chatWorkerIds, openChat, openTask, openWiki, openToday, openProject, openSpace, prefill, pickModel],
+    [state.bots, state.team, state.tasks, state.projects, state.spaces, state.settings, state.remote?.using, responseHost, state.inboxMembers, files, mentions, chatPeopleList, viewer, models, defaultProvider, group, bot, chat.id, chat.botId, chat.projectChat, loadedFrom, work, thinkingMode, stepsMode, showThinking, showUpdates, showTools, foldFinishedSteps, islandMode, usageLine, chatApiByRun, reading.key, busy, canManageAgents, canSend, openChat, openTask, openWiki, openToday, openProject, openSpace, prefill, pickModel],
   );
   // One message that is not part of a turn's row (a turn's first message, a voice line, a command).
   const renderMessage = (rawM: Message, i: number, entryIndex: number) => {
@@ -2364,6 +2314,7 @@ function ChatViewBody({
               </button>
             </div>
           )}
+          {hasTodos && <TodoControl id={todoId} todos={todos} open={todosOpen} toggle={toggleTodos} />}
           <div className={canGoal && chat.chatGoal ? "goal-capsule" : "goal-passthrough"}>
           {canGoal && chat.chatGoal && <GoalButton goal={chat.chatGoal} open={showGoal} />}
           <button
@@ -2386,7 +2337,11 @@ function ChatViewBody({
             fail={(error) => setNotice(error instanceof Error ? error.message : String(error))}
             find={chat.messages.length ? () => openFind.current?.() : undefined}
             threads={threads}
+            openTodos={todos.length && !hasTodos ? toggleTodos : undefined}
             goal={goalActions.open}
+            activity={latest ? () => openerFor(latest.id)() : undefined}
+            background={!showTools || work === "off" ? backgroundMenu : undefined}
+            agents={chatWorkers.length ? () => openWorker(AGENTS_LIST) : undefined}
             details={group ? undefined : () => {
               requestDetails(chat.id);
               if (!paneShown) toggleSide();
@@ -2632,7 +2587,11 @@ function ChatViewBody({
                 // The turn under way, and the newest turn (its to-do chip and its buttons), draw on every render.
                 if (run.status === "Working" || run === latest) return <Row key={"t:" + run.id} deps={[{}]} render={() => renderTimeline(run, entryIndex)} />;
                 const owned = ownedByRun.get(run.id) ?? NONE;
-                const deps: unknown[] = [rowShared, run, owned, entryIndex, settledAt(entryIndex), crewOpen.has(run.id), run.id === lastUserRun];
+                const deps: unknown[] = [rowShared, run, owned, entryIndex, settledAt(entryIndex), run.id === lastUserRun];
+                for (const worker of workersByRun.get(run.id) ?? []) {
+                  deps.push(worker);
+                  if (worker.requests?.length) deps.push(requests.some(r => worker.requests?.includes(r.id)));
+                }
                 // A message's look depends on the one before it (a person's run of messages, an answer's receipt).
                 for (const { message, index } of owned) deps.push(chat.messages[index - 1], message.role === "user" && startsPersonRun(chat.messages, index, viewer));
                 return <Row key={"t:" + run.id} deps={deps} render={() => renderTimeline(run, entryIndex)} />;
@@ -2682,7 +2641,11 @@ function ChatViewBody({
           )}
           {/* Keep one stable bubble after both reply paths, never inside a transient update or tool row. */}
           {!transcriptWindow.hasNewer && rippleShows(latest, busy, turnWaits || !!chat.waitingForOwner) && (!responseHost || responseHost.state === "online") && (
-            <Ripple key={target} animate={onScreen && !(paneShown && (narrow || focusStudio)) && state.settings.appearance.avatarAnimations !== false} />
+            <LiveSegment key={target} run={timelineBusy ? latest : undefined} jobs={timelineBusy ? latestJobs : []}
+              open={openerFor(latest?.id ?? "")} openJob={jobOpenerFor(latest?.id ?? "")}
+              writing={answering || (!timelineBusy && hasText && showUpdates)} showThinking={showThinking} showTools={showTools}>
+              <Ripple animate={onScreen && !(paneShown && (narrow || focusStudio)) && state.settings.appearance.avatarAnimations !== false} />
+            </LiveSegment>
           )}
           {panels.filter(panel => panel.kind === "screen").map(panel => (
             <button key={panel.id} className="screen-card" onClick={() => {
@@ -2797,9 +2760,7 @@ function ChatViewBody({
               showPane(true);
             }}
           />
-          {hasTodos && <TaskChip todos={todos} open={drawer === "tasks"} toggle={() => setDrawer(drawer === "tasks" ? "" : "tasks")} />}
         </div>
-        {hasTodos && drawer === "tasks" && <TaskDrawer todos={todos} transfer={!busy && todos.some(todo => !closed(todo)) ? () => void window.botkins.send(chat.id, TRANSFER_TODOS).catch(e => setNotice(e.message)) : undefined} />}
         {blocked.length > 0 && project && (
           <div className="access-blocked" role="alert">
             <ShieldAlert size={16} />
@@ -2812,7 +2773,7 @@ function ChatViewBody({
         {project?.folder && showChanges && (
           <ProjectChanges chatId={chat.id} key={chat.id} state={state} projectId={project.id} close={() => setShowChanges(false)} />
         )}
-        {chat.waitingForOwner && <div className="chat-typing-bar" role="status">Waiting for the owner to approve</div>}
+        {chat.waitingForOwner && <div className="response-line" role="status"><CircleAlert size={17} aria-hidden="true" />Waiting for the owner to approve</div>}
         {!canSend && <div className="chat-typing-bar" role="status">Read-only chat</div>}
         {canSend && chat.externalTaskRequestId && (
           <StopExternalTask key={chat.id} chat={chat} state={state} fail={e => setNotice(e instanceof Error ? e.message : String(e))} />
@@ -2857,21 +2818,10 @@ function ChatViewBody({
             <CompactionPill pill={compactionPill} onDismiss={(key) => dismissCompaction(chat.id, key)} />
           </div>
         )}
-        {/* Work display: the turn under way is the rail's live segment (LiveSegment.tsx), not a line of its own here. */}
         {/* The rail over the message box: always there, and it draws nothing while no segment shows
             (a side pane can be attached to a chat that has no agents). */}
         <ComposerDockContext.Provider value={(
-          <WorkerLedger
-            key={chat.id + ":" + (chat.activeFork ?? "")}
-            chatId={chat.id}
-            rows={chatWorkers}
-            bots={state.bots}
-            // The turn the rail is about: the chat's latest, under way or just finished (its agents
-            // stay in the rail until the next message, since the rail is the way to what they did).
-            activeRunId={latest?.id}
-            selectedId={paneShown && inspectWorker?.chatId === chat.id ? inspectWorker.workerId : undefined}
-            open={openLedgerWorker}
-          />
+          <ContextRail key={chat.id + ":" + (chat.activeFork ?? "")} chatId={chat.id} own={[]} />
         )}>
           <GoalContext.Provider value={goalActions}>
             <QuoteContext.Provider value={{ quote, setQuote }}>{composer}</QuoteContext.Provider>
@@ -2880,6 +2830,9 @@ function ChatViewBody({
       </div>
       {menu && <MessageDrawer key={`${menu.index}-${menu.cardCapture?.title ?? ""}`} target={drawerFor(menu.message, menu.index, menu.cardCapture)} close={() => setMenu(undefined)} />}
       </div>
+      {todosOpen && <TodoPanel key={String(paneShown)} id={todoId} todos={todos} close={() => setTodoTarget(undefined)}
+        transfer={canSend && !busy && todos.some(todo => !closed(todo))
+          ? () => void window.botkins.send(chat.id, TRANSFER_TODOS).catch(e => setNotice(e.message)) : undefined} />}
       {chatDialog.node}
       {goalOpen && <GoalSheet key={target} chat={chat} agent={goalAgent} outdated={outdated} close={() => setGoalTarget(undefined)} />}
       {paneShown && <StudioDivider key={narrow ? "drawer" : "split"} split="studio" drawer={narrow} />}

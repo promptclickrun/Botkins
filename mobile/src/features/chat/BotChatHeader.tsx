@@ -1,7 +1,7 @@
 import { router, useIsFocused } from "expo-router";
-import { ChevronDown, ChevronLeft, Menu } from "lucide-react-native";
+import { ChevronDown, ChevronLeft, ListChecks, Menu } from "lucide-react-native";
 import { memo, type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { View } from "react-native";
+import { Pressable, View } from "react-native";
 import { GestureDetector, useCompetingGestures, usePanGesture, useTapGesture } from "react-native-gesture-handler";
 import Animated, { cancelAnimation, type SharedValue, useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
 import { scheduleOnRN } from "react-native-worklets";
@@ -18,13 +18,32 @@ import { usePrefs } from "@/state/prefs";
 import { useAppActive } from "@/state/useAppActive";
 import { showToast, useApp } from "@/state/store";
 import { hostOfId } from "@/state/unified";
-import { BotAvatar, Glass, haptic, IconButton, openDrawer, radius, space, T, useMotion, useOnShow } from "@/ui";
+import { BotAvatar, Glass, haptic, IconButton, openDrawer, radius, space, T, useMotion, useOnShow, useTheme } from "@/ui";
+import type { todoProgress } from "../../../link-host/session-todos";
 import { chatForTap } from "./habits";
 import { openInboxMain } from "./open";
 import { unreadBotIds } from "./unread";
 
 export type HomeBar = Pick<BotRailProps, "bots" | "chosen" | "onPick" | "onMove" | "free"> & { back?: boolean };
+type Todos = { progress: ReturnType<typeof todoProgress>; onPress: () => void; expanded?: boolean };
+
+function todoWidth(wide: boolean, fraction: string) {
+  return (wide ? 112 : 64) + Math.max(0, fraction.length - 3) * 9;
+}
+
+export function TodoButton({ progress, onPress, expanded, wide }: Todos & { wide: boolean }) {
+  const { colors } = useTheme();
+  const color = progress.failed ? colors.danger : progress.blocked ? colors.warning : colors.ink;
+  return <Pressable accessibilityRole="button" accessibilityLabel={progress.spoken} accessibilityState={{ expanded }} onPress={onPress}
+    style={{ width: todoWidth(wide, progress.fraction), minHeight: 44, alignItems: "center", justifyContent: "center", flexDirection: "row", gap: space.xs }}>
+    <ListChecks size={19} color={color} strokeWidth={2.2} />
+    <T variant="footnote" weight="600" color={color} numberOfLines={1} adjustsFontSizeToFit
+      style={{ flexShrink: 1, fontVariant: ["tabular-nums"], writingDirection: "ltr" }}>{wide ? `Todos ${progress.fraction}` : progress.fraction}</T>
+  </Pressable>;
+}
+
 type Chrome = {
+  todos?: Todos;
   status?: string;
   state?: AvatarState;
   active?: boolean;
@@ -77,7 +96,7 @@ type Phase = "closed" | "opening" | "open" | "closing";
 type Props = Chrome & HomeBar & { home?: boolean };
 const face = 34;
 
-export const BotChatHeader = memo(function BotChatHeader({ bots, chosen, onPick, home, onMove, free, back, status, state, docked, active = true, leading, expand, meter, goal, views, menu, onHeight, dismiss, draft, bannerOffset }: Props) {
+export const BotChatHeader = memo(function BotChatHeader({ bots, chosen, onPick, home, onMove, free, back, status, state, docked, active = true, leading, expand, meter, goal, views, menu, onHeight, dismiss, draft, bannerOffset, todos }: Props) {
   const focused = useIsFocused();
   const shown = useOnShow(focused && active);
   const visible = useAppActive(shown && focused && active);
@@ -100,7 +119,9 @@ export const BotChatHeader = memo(function BotChatHeader({ bots, chosen, onPick,
   const open = mounted && phase === "open";
   const bot = mounted && preview ? preview : current;
   const left = leading === undefined ? <IconButton icon={back ? ChevronLeft : Menu} size={44} label={back ? "Back" : "Menu"} onPress={back ? () => router.back() : openDrawer} /> : leading;
-  const slots = headerSlots(width, !!left, !!expand, canSwitch, !!goal, !!meter);
+  const wide = width >= 540;
+  const available = width - (todos ? todoWidth(wide, todos.progress.fraction) : 0);
+  const slots = headerSlots(available, !!left, !!expand, canSwitch, !!goal, !!meter);
   const latest = useRef({ enabled, onPick, bots });
   useLayoutEffect(() => { latest.current = { enabled, onPick, bots }; });
   const epoch = useRef(0);
@@ -226,6 +247,7 @@ export const BotChatHeader = memo(function BotChatHeader({ bots, chosen, onPick,
             accessibilityState={{ expanded: open }} onPress={() => settle(!open && phase !== "opening")} /></Animated.View>}
           {slots.meter && meter}
           {slots.target && goal}
+          {todos && <TodoButton {...todos} wide={wide} />}
           {slots.views && views}
           {menu?.(!!meter && !slots.meter, !slots.views)}
           {expand}

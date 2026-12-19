@@ -18,14 +18,14 @@ export function requestPanel(imports: Record<string, unknown>) {
 export function decisionKit(reduced = false, android = false, insets = { top: 24, bottom: 24, left: 0, right: 0 }) {
   return phoneModule("../src/ui/Decision", {
     "react-native": {
-      Platform: { OS: android ? "android" : "ios", Version: 34 }, Keyboard: { dismiss() {} },
+      I18nManager: { isRTL: false }, Platform: { OS: android ? "android" : "ios", Version: 34 }, Keyboard: { dismiss() {} },
       Modal: "Modal", KeyboardAvoidingView: "KeyboardAvoidingView", ScrollView: "ScrollView", View: "View",
       StyleSheet: { absoluteFill: { position: "absolute" }, hairlineWidth: 1 },
     },
     "react-native-safe-area-context": { useSafeAreaInsets: () => insets },
     "expo-blur": { BlurView: "BlurView", BlurTargetView: "BlurTargetView" },
-    "lucide-react-native": { X: "X" }, "./Glass": { useReduceTransparency: () => reduced },
+    "lucide-react-native": { X: "X", CircleAlert: "CircleAlert", ChevronRight: "ChevronRight" }, "./Glass": { useReduceTransparency: () => reduced },
     "./Tap": { Tap: "Tap" }, "./Text": { T: "T" },
-    "./theme": { radius: { xl: 24 }, space: { sm: 8, md: 12, lg: 16 }, useTheme: () => ({ colors: { raised: "#012345", accent: "#336699", onAccent: "#ffffff" } }) },
+    "./theme": { radius: { xl: 24 }, space: { sm: 8, md: 12, lg: 16 }, useTheme: () => ({ colors: { raised: "#012345", accent: "#336699", onAccent: "#ffffff", warning: "#7a5200", canvas: "#ffffff" } }) },
   }, android ? "android" : "ios");
 }

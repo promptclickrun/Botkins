@@ -28,6 +28,7 @@ const HOLD_BOTH = { data: true, size: true } as const;
 const VIEWABILITY = { viewAreaCoveragePercentThreshold: 0 } as const;
 const NO_EDGES = { top: "hidden", bottom: "hidden", left: "hidden", right: "hidden" } as const;
 const ROW = { paddingBottom: FEED.GAP } as const;
+const FOOTER = { paddingBottom: FEED.GAP } as const;
 const keyOf = (row: FeedRow) => row.key;
 const NONE_TOUCHED: ReadonlySet<string> = new Set();
 
@@ -49,6 +50,8 @@ export type ChatFeedProps = {
   rows: readonly FeedRow[];
   /** Present for the turn, independent of which rows the timeline currently has. */
   ripple?: "active" | "still";
+  /** What goes with Ripple at the end of the list: the turn's action beside it and its work above it (LiveSegment.tsx). Ripple stays last. */
+  work?: (ripple: ReactNode) => ReactNode;
   /** Draws a row. It must be the same function from one render to the next unless what rows are handed changed: then every mounted row is asked again. */
   renderRow: (row: FeedRow, continues: boolean) => ReactNode;
   /** This phone's own person: a message right after another by someone else shows no name again. */
@@ -82,7 +85,7 @@ const FeedCell = memo(function FeedCell({ row, continues, renderRow, onTouch }: 
   );
 });
 
-export function ChatFeed({ ref, rows, ripple, renderRow, me, viewport, room, position, onPosition, earlier, cleared, loadingEarlier, onEarlier, jumping, activityLine }: ChatFeedProps) {
+export function ChatFeed({ ref, rows, ripple, work, renderRow, me, viewport, room, position, onPosition, earlier, cleared, loadingEarlier, onEarlier, jumping, activityLine }: ChatFeedProps) {
   const list = useRef<LegendListRef>(null);
   const box = useRef<ComponentRef<typeof View>>(null);
   const [shown, setShown] = useState(false);
@@ -90,7 +93,8 @@ export function ChatFeed({ ref, rows, ripple, renderRow, me, viewport, room, pos
   // A fold is being opened or closed while the list was following its end: it stops following until that settled.
   const [holding, setHolding] = useState(false);
   // Where the list is, from its own scroll events: nothing here draws, so nothing is asked of the list while it scrolls.
-  const [now] = useState(() => ({ offset: 0, viewport: 0, content: 0, at: 0, speed: 0, top: 0, height: 0, shown: false, unmeasured: [] as string[] }));
+  // `footer`: how tall the working footer is (Ripple's row, and the turn's work when it is open above it), kept out of state so a growing trail never draws the list.
+  const [now] = useState(() => ({ offset: 0, viewport: 0, content: 0, at: 0, speed: 0, top: 0, height: 0, shown: false, unmeasured: [] as string[], footer: FEED.RIPPLE_HEIGHT as number }));
   // The first show (feedModel.ts). Made with the mounted list, so its time limit runs for as long as the list is there.
   const landing = useRef<ReturnType<typeof createFeedLanding> | null>(null);
   const settle = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -170,12 +174,15 @@ export function ChatFeed({ ref, rows, ripple, renderRow, me, viewport, room, pos
       return false;
     });
   }, [now, latest]);
-  useLayoutEffect(() => {
+  const trackNewest = useCallback(() => {
     const keys = newestKey ? newestKey.split("\n") : [];
-    latest.track(keys, FADE_EDGE + Math.max(0, keys.length - 1) * FEED.GAP + (ripple ? FEED.RIPPLE_HEIGHT + FEED.GAP : 0));
-    now.unmeasured = keys;
+    latest.track(keys, FADE_EDGE + Math.max(0, keys.length - 1) * FEED.GAP + (ripple ? now.footer + FEED.GAP : 0));
+    return keys;
+  }, [latest, newestKey, now, ripple]);
+  useLayoutEffect(() => {
+    now.unmeasured = trackNewest();
     measureNewest();
-  }, [latest, newestKey, now, measureNewest, ripple]);
+  }, [now, trackNewest, measureNewest]);
 
   // Earlier messages: asked for once the list has landed, as the reader nears the top, and again a
   // moment after a page arrived if they are still near it.
@@ -348,7 +355,16 @@ export function ChatFeed({ ref, rows, ripple, renderRow, me, viewport, room, pos
               keyboardDismissMode="interactive"
               contentInsetAdjustmentBehavior="never"
               showsVerticalScrollIndicator={false}
-              ListFooterComponent={ripple ? <Ripple active={shown && ripple === "active"} inView={rippleInView} /> : null}
+              ListFooterComponent={ripple ? (
+                <View style={FOOTER} onLayout={(event) => {
+                  const height = Math.round(event.nativeEvent.layout.height) - FEED.GAP;
+                  if (height <= 0 || height === now.footer) return;
+                  now.footer = height;
+                  trackNewest();
+                }}>
+                  {work ? work(<Ripple active={shown && ripple === "active"} inView={rippleInView} />) : <Ripple active={shown && ripple === "active"} inView={rippleInView} />}
+                </View>
+              ) : null}
               ListHeaderComponent={cleared ? <ClearDivider {...cleared} /> : earlier || loadingEarlier ? <EarlierMessages loading={loadingEarlier} onPress={onEarlier} /> : null}
             />
           </EdgeFree>

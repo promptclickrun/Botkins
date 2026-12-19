@@ -1,6 +1,6 @@
 // A turn's work in the conversation, on the desktop app and the phone: "Work in chat" (the
 // owner's pick, 2026-12-09, direction C of the work-display mockups). A finished turn is one quiet
-// line under its reply ("Worked 2m 14s · 8 steps"); opened, it is a short list on a hairline: each
+// line above its reply ("Worked for 2m 14s"); opened, it is a short list on a hairline: each
 // thought as one muted line, and between two thoughts one line for the whole stretch of work
 // ("Read 3 files, searched files"), with the stretch's time. A failed step is never folded into a
 // stretch's words: it is a line of its own, with what failed. So a 40-step turn with three thoughts
@@ -77,6 +77,18 @@ export function plainNote(text: string): string {
     .replace(/[ \t]+$/gm, "")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
+}
+
+/** Before the parent finishes, use its last recorded work boundary. No wall clock or
+ * worker timestamp: streaming tokens and a late command must not tick this label. */
+export function workDuration(run: { status: string; time: number; finished?: number; usage?: { durationMs?: number }; reasoning?: readonly { finished?: number }[] }, own: readonly { finished?: number }[]) {
+  if (run.finished != null) return run.finished - run.time;
+  if (run.usage?.durationMs != null) return run.usage.durationMs;
+  if (run.status !== "Working") return undefined;
+  let last = run.time;
+  for (const step of own) if (step.finished != null) last = Math.max(last, step.finished);
+  for (const thought of run.reasoning ?? []) if (thought.finished != null) last = Math.max(last, thought.finished);
+  return last > run.time ? last - run.time : undefined;
 }
 
 /** "52s", "1m 15s", "1h 1m": a time as shown. */
@@ -198,7 +210,7 @@ export type WorkEnding = "failed" | "timed-out" | "interrupted" | "stopped";
 const ENDED: Record<WorkEnding, string> = { failed: "Failed", "timed-out": "Timed out", interrupted: "Interrupted", stopped: "Stopped" };
 
 /**
- * The folded line under a reply: "Worked 2m 14s · 8 steps", "· 1 failed" (the app draws it in the
+ * The folded line above a reply: "Worked 2m 14s · 8 steps", "· 1 failed" (the app draws it in the
  * danger colour), "Stopped after 3m 10s · 14 steps" for a turn that ended badly, "Thought for 9s"
  * for a turn that only thought. `extra` is said after it ("2 helpers finished").
  */
@@ -228,7 +240,7 @@ export function workLine(facts: { took?: number; steps: number; failed: number; 
 // ── Settings › Chat › Work in chat ───────────────────────────────────────────────────────────────
 
 /**
- * Off: no line under a reply (the work is in the message's menu and the rail). Lines (the default):
+ * Off: no line above a reply (the work is in the message's menu). Lines (the default):
  * the quiet line, opened by a tap. Full: the line opened by default.
  */
 export type WorkInChat = "off" | "lines" | "full";

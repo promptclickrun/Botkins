@@ -11,7 +11,7 @@ import { MockBackend } from "../link-host/mock-backend.mjs";
 import { type FetchLike, LinkClient, pair, type Pairing } from "../src/link/client";
 import { parsePairingUrl } from "../src/link/pairing";
 import type { ChatDetail, Live, Message, PanePanel, Run, Step, Subagent } from "../src/link/types";
-import { sessionTodos, showTodoPill, todoLabel } from "../link-host/session-todos";
+import { sessionTodos, showTodoPill, todoLabel, todoProgress } from "../link-host/session-todos";
 import { helperDetail, latestTurn, railLabel } from "../src/features/chat/helpers";
 import { answerText, chatTimeline, createTimelineRunSelector, endingOf, indexMessageOwnership, isA2uiProtocolPrompt, liveRowVisible, resolveLiveBody, type Item, markKeys, noteMarks, type RunMarks, stepLabel, TIMELINE_V1, type TimelineInput, underWay, workSummary } from "../src/features/chat/turn";
 import { mergeChat } from "../src/state/store";
@@ -320,7 +320,10 @@ test("the Todo pill retires an all-done list at turn end, without clearing the s
 
 test("the session checklist preserves the latest list for details and carries only open steps forward", () => {
   const closed = ["done", "cancelled", "failed"].map((status) => ({ status }));
-  assert.equal(todoLabel(closed), "Todos 3/3");
+  assert.equal(todoLabel(closed), "Todos 1/3");
+  assert.deepEqual(todoProgress([...closed, { status: "blocked" }]), {
+    fraction: "1/4", failed: 1, blocked: 1, spoken: "Todos, 1 of 4 completed, 1 failed, 1 blocked, 1 cancelled",
+  });
   assert.equal(sessionTodos(closed, undefined), closed);
   assert.equal(sessionTodos(undefined, closed), undefined);
   for (const status of ["pending", "in_progress", "blocked"]) {

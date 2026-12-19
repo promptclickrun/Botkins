@@ -204,6 +204,10 @@ test("a new step, a new message and a reply's words draw only what changed", asy
 
   // The reply's words arrive: only the live turn draws.
   await act(async () => useApp.setState({ texts: { c: { stream: "Here", thinking: "" } } }));
+  const writing = list.now.props.data as feedModel.FeedRow[];
+  assert.deepEqual(writing.slice(-2).map(row => row.kind), ["fold", "live"], "the first word moves history above the answer");
+  const history = writing.at(-2);
+  assert.ok(history?.kind === "fold" && history.live && history.entries.length === 20);
   assert.ok(during.some((row) => row.kind === "live") || (list.now.props.data as feedModel.FeedRow[]).some((row) => row.kind === "live"), "the live turn is a row");
   reset();
   for (let n = 0; n < 30; n++) await act(async () => useApp.setState({ texts: { c: { stream: "Here " + "word ".repeat(n + 1), thinking: "" } } }));
@@ -212,6 +216,8 @@ test("a new step, a new message and a reply's words draw only what changed", asy
   assert.equal(list.calls.renders, 0, "the list did not render");
   assert.equal(made.rows, 0, "no row was made again");
   assert.equal(drawn.size, 0, "no other row drew");
+  await act(async () => useApp.setState({ texts: { c: { stream: "", thinking: "" } } }));
+  assert.equal(list.now.props.data.at(-1).kind, "message", "an interim stream clearing returns the work to Ripple");
 });
 
 test("Ripple stays mounted below tools, replies and quiet gaps, but only moves above the composer in a visible chat", async t => {
@@ -286,6 +292,44 @@ test("Ripple stays mounted below tools, replies and quiet gaps, but only moves a
   assert.equal(phases.at(-1), 0, "even at latest, the new footer is behind the composer until the list follows");
   await act(async () => list.scrollTo(height - 700, height));
   assert.equal(phases.at(-1), 1, "the same rows now have a visible working footer");
+});
+
+test("the turn's work goes with Ripple at the end of the list: the dots stay last and keep moving, and a growing trail never draws the list", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const phases: number[] = [];
+  const list = standInList();
+  const viewport = createChatViewport();
+  const ripple = phoneModule("../src/features/chat/Ripple", {
+    "react-native": {
+      ...native, Animated: { View: "Dot" },
+      useAnimatedValue: () => useState(() => ({ setValue: (n: number) => phases.push(n), interpolate: (value: unknown) => value }))[0],
+    },
+    "@/ui": { useTheme: () => theme, useMotion: (enabled: boolean) => enabled, useLoopLedger: () => {} },
+  });
+  const { ChatFeed } = feedWith(list, ripple);
+  let open = false;
+  const work = (dots: ReactNode) => el("Work", {}, open ? el("Trail") : null, el("Beside", {}, dots, el("Action")));
+  const draw = () => el(ChatFeed, {
+    rows: [], ripple: "active", work, renderRow: () => el("Message"), me: "owner", viewport, room: { top: 60, dock: 80, bottom: 80 },
+    position: "latest", onPosition() {}, earlier: false, loadingEarlier: false, onEarlier() {}, jumping: false, activityLine: 20,
+  });
+  const screen = await mount(draw());
+  t.after(screen.unmount);
+  Object.assign(list.now, { scroll: 2300, content: 3000, viewport: 700 });
+  await act(async () => list.now.props.onReady());
+  const mark = screen.root.root.findAllByType("Dot" as never)[0];
+  assert.equal(screen.root.root.findByType("Beside" as never).findAllByType("Dot" as never).length, 3, "the action sits beside the dots");
+  open = true;
+  await act(async () => screen.root.update(draw()));
+  const footer = screen.root.root.findByType("Work" as never);
+  assert.deepEqual(footer.children.map((child) => (child as { type: unknown }).type), ["Trail", "Beside"], "the work opens above the dots");
+  assert.equal(screen.root.root.findAllByType("Dot" as never)[0], mark, "opening the work does not replace the dots");
+  const renders = list.calls.renders;
+  const box = footer.parent!;
+  await act(async () => box.props.onLayout({ nativeEvent: { layout: { height: 300 } } }));
+  assert.equal(list.calls.renders, renders, "the trail's height is read without drawing the list");
+  t.mock.timers.tick(120);
+  assert.ok(phases.length >= 2, "Ripple keeps moving under open work");
 });
 
 test("a card the person touched stays mounted when they scroll away, with what they entered; the newest cards always do", async (t) => {

@@ -1,5 +1,4 @@
-// The reply footer (variant 1D): the turn's quiet line (WorkStory.tsx) and its rail sit in one left
-// group that takes the whole row, and the message actions float in at its right end on hover or focus.
+// The work disclosure is separate from the reply footer and its hover actions.
 import assert from "node:assert/strict";
 import { readFileSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
@@ -19,7 +18,7 @@ const outFile = join(new URL(".", import.meta.url).pathname, `.msg-footer-bundle
 const srcDir = new URL("../src/", import.meta.url).pathname;
 
 await build({
-  stdin: { contents: `export { MessageFooter } from "./ChatActivity"; export { WorkStory } from "./WorkStory"; export { ChatDisplaySettings } from "./Preferences"; export { activeThoughtParagraph } from "./shared/workStory";`, resolveDir: srcDir, loader: "ts" },
+  stdin: { contents: `export { MessageFooter } from "./ChatActivity"; export { WorkStory } from "./WorkStory"; export * from "./WorkJobs"; export { ChatDisplaySettings } from "./Preferences"; export { activeThoughtParagraph } from "./shared/workStory";`, resolveDir: srcDir, loader: "ts" },
   outfile: outFile,
   bundle: true,
   format: "esm",
@@ -57,17 +56,29 @@ const actions = React.createElement("div", { className: "msg-actions", role: "to
 const run = { id: "r1", chatId: "c1", time: 0, finished: 42_000, status: "Completed", steps: [{ id: "s1", name: "bash", label: "npm test", status: "Done", started: 1000, finished: 2000 }] };
 const line = (props) => renderToStaticMarkup(React.createElement(WorkStory, { chatId: "c1", run, updates: [], persons: [], open() {}, ...props }));
 
-test("the turn's line puts itself and its rail in the left group and the reply's actions after it", () => {
-  const html = line({ actions, aside: React.createElement("span", { className: "rail" }, "Todos 1/2") });
-  const row = html.match(/<div class="msg-footer work-story-head"><div class="msg-footer-main">(.*?)<\/div><div class="msg-actions"/);
-  assert.ok(row, "msg-footer holds msg-footer-main, then msg-actions as its own child: " + html);
-  assert.match(row[1], /class="work-story-line"/);
-  assert.match(row[1], /Worked 42s · 1 step/);
-  assert.match(row[1], /aria-label="Worked 42 seconds, 1 step"/, "one element says the whole line");
-  assert.match(row[1], /aria-expanded="false"/);
-  assert.match(row[1], /class="rail"/);
-  assert.doesNotMatch(row[1], /msg-actions/, "the actions are not in the left group");
+test("the standalone disclosure keeps duration, leaves step count to assistive text and actions to the reply", () => {
+  const html = line({});
+  assert.match(html, />Worked for 42s</);
+  assert.match(html, /aria-label="Worked for 42 seconds, 1 step"/);
+  assert.match(html, /aria-expanded="false"/);
+  assert.doesNotMatch(html, /msg-footer|msg-actions/);
   assert.doesNotMatch(html, /work-story-list/, "folded: no list");
+  assert.match(line({run: {...run, status: 'Stopped'}}), /Stopped after 42s/);
+});
+
+test("background counts follow the originating run, prefer worker state, and never count waiting or finished jobs", () => {
+  const job = { ...run.steps[0], background: true, finished: undefined, status: 'Running' };
+  const helper = {id:'a', name:'Review', status:'Running', started:1};
+  const origin = {...run, agents:[helper], steps:[job, {...job,id:'old', finished:500}]};
+  const worker = { ...helper, label:'Glory', chatId:'c1', runId:'r1', status:'running' };
+  const jobs = status => mod.backgroundWork(origin, [{...worker, status}, {...worker,id:'b',runId:'r2'}]);
+  assert.equal(jobs('running').length, 3);
+  assert.match(line({run:origin, jobs:jobs('running')}), /2 still running/);
+  assert.match(line({run:origin, jobs:jobs('waiting')}), /1 still running/);
+  const notice = status => renderToStaticMarkup(React.createElement(mod.WorkNotices, {jobs:jobs(status), open() {}}));
+  assert.equal((notice('waiting').match(/needs you/g) ?? []).length, 1);
+  assert.equal((notice('failed').match(/Glory failed/g) ?? []).length, 1);
+  assert.equal(notice('done'), '');
 });
 
 test("expanded work counts only the unrelated command in a mixed reaction turn", () => {

@@ -16,7 +16,7 @@ const KEY = "botkins.chatPrefs.v1";
 
 export type ChatPrefs = {
   /**
-   * Work in chat: how finished work folds under a reply after a turn ends. Off: no line under a
+   * Work in chat: how work folds above a reply. Off: no line above a
    * reply; Lines (the default): one quiet line a tap opens; Full: that line open by default.
    * The activity sheet has every step and thought either way.
    */

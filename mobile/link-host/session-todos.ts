@@ -11,11 +11,24 @@ export function sessionTodos<T extends TaskStatus>(current: T[] | undefined, pre
   return current ?? (previous?.some((todo) => !closed(todo)) ? previous : undefined);
 }
 
-/** Only the pill retires. Failed and cancelled steps are closed for handoff, not completed. */
+/** Only the shortcut retires. Failed and cancelled steps are closed for handoff, not completed. */
 export function showTodoPill(todos: TaskStatus[] | undefined, turnStatus: string | undefined) {
   return !!todos?.length && (turnStatus === "Working" || todos.some(todo => todo.status !== "done"));
 }
 
-export function todoLabel(todos: TaskStatus[]) {
-  return "Todos " + todos.filter(closed).length + "/" + todos.length;
+export function todoProgress(todos: readonly TaskStatus[]) {
+  let done = 0, failed = 0, blocked = 0, cancelled = 0;
+  for (const { status } of todos) {
+    if (status === "done") done++;
+    else if (status === "failed") failed++;
+    else if (status === "blocked") blocked++;
+    else if (status === "cancelled") cancelled++;
+  }
+  const spoken = `Todos, ${done} of ${todos.length} completed` + (failed ? `, ${failed} failed` : "")
+    + (blocked ? `, ${blocked} blocked` : "") + (cancelled ? `, ${cancelled} cancelled` : "");
+  return { fraction: `${done}/${todos.length}`, failed, blocked, spoken };
+}
+
+export function todoLabel(todos: readonly TaskStatus[]) {
+  return "Todos " + todoProgress(todos).fraction;
 }

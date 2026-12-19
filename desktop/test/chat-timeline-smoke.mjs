@@ -1,7 +1,4 @@
-// Renderer smoke for the ordered turn timeline (direction C of the work display, 2026-12-09). It uses
-// only synthetic workspace data: no provider call is made. A finished turn is one quiet line under
-// its reply that opens to story lines; the transcript keeps the person's steer; the turn under way is
-// the rail's live segment; and the side pane's Activity tab (Log) has all of the work.
+// Synthetic workspace only. The disclosure precedes the final answer; live work sits by Ripple.
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -103,7 +100,7 @@ try {
   let seq = 1e9;
   const publish = () => app.evaluate(({ BrowserWindow }, snapshot) => BrowserWindow.getAllWindows()[0].webContents.send("changed", snapshot), { ...current, seq: ++seq });
   await display("lines");
-  // A finished turn is one quiet line under its reply: no chip, no card.
+  // A finished turn is one quiet line above its reply: no chip, no card.
   const doneLine = page.locator(".work-story-line").first();
   await expect(doneLine).toContainText("Worked");
   await expect(doneLine).toHaveAttribute("aria-expanded", "false");
@@ -122,8 +119,10 @@ try {
   const footerActions = footer.locator("> .msg-actions");
   await page.mouse.move(0, 0);
   await expect(footerActions).toHaveCSS("opacity", "0");
+  await expect(footer.locator('.work-story-line')).toHaveCount(0);
+  await expect(page.locator('.work-story + article.assistant')).toContainText('All done.');
   const rest = await footer.evaluate((row) => {
-    const label = row.querySelector(".work-story-words");
+    const label = document.querySelector(".work-story-words");
     const main = row.querySelector(".msg-footer-main").getBoundingClientRect();
     return { clipped: label.scrollWidth > label.clientWidth, main: main.width, row: row.getBoundingClientRect().width, height: row.getBoundingClientRect().height };
   });
@@ -192,39 +191,40 @@ try {
   assert.ok(inOrder(story, ["Read the workspace before writing", "Inspect result", "Read file", "I checked the first file."]), "newest work first under its thought: " + story);
   await expect(activity.locator(".insp-now")).toHaveCount(0);
   assert.doesNotMatch(story, /Build in background/, "a background command belongs to Crew, not Activity");
-  // Once finished, the crew is said in the turn's line: no crew card.
+  // Completed jobs stay in the open history without adding permanent counts to the summary.
   await expect(page.getByRole("region", { name: "Crew" })).toHaveCount(0);
-  await expect(doneLine).toContainText(/\d+ (helper|command)s? finished/);
+  await expect(doneLine).toHaveText(/^Worked for \d+s$/);
+  await expect(page.locator('.work-jobs button').filter({ hasText: 'Build in background' })).toContainText(/Done|Finished/i);
+  await expect(page.locator('.work-jobs button').filter({ hasText: 'File reader' })).toContainText(/Done|Finished/i);
   await doneLine.click();
   await expect(page.locator(".work-story-list")).toHaveCount(0);
-  const taskRail = page.getByRole("button", { name: /^Todos / });
+  const taskRail = page.locator('.chathead-tools').getByRole("button", { name: /^Todos, / });
   await expect(taskRail).toHaveCount(1);
-  await expect(taskRail).toHaveText("Todos 1/2");
+  await expect(taskRail).toHaveAccessibleName("Todos, 1 of 2 completed");
+  await expect(taskRail.locator('bdi')).toHaveText("1/2");
   await taskRail.click();
   await expect(page.locator("#task-drawer")).toContainText("Write the summary");
-  await taskRail.click();
+  await page.getByRole('button', {name:'Close Todos'}).click();
+  await expect(taskRail).toBeFocused();
   const activeRun = current.runs.find((run) => run.id === runId);
   activeRun.status = "Working";
   delete activeRun.finished;
-  // A turn under way has its stream open, as the computer sends it (the rail's Agents follows the turn's workers then).
+  // A turn under way has its stream open, as the computer sends it.
   current.streams = { ...current.streams, [chatId]: "" };
   await publish();
-  // While the turn runs there is no crew card and no line in the chat: its step and clock are the
-  // rail's live segment, first in the rail, and a click opens Activity on the turn.
+  // The toggle reveals foreground groups and the two inspector routes above Ripple.
   await expect(page.getByRole("region", { name: "Crew" })).toHaveCount(0);
   await expect(page.locator(".turn-status-line, .island-chip")).toHaveCount(0);
-  const liveSegment = page.locator(".cw-rail-seg.live");
+  const liveSegment = page.locator(".live-work .work-story-line");
   await expect(liveSegment).toBeVisible();
-  await expect(liveSegment.locator(".cw-rail-clock")).toHaveText(/^\d+:\d\d/);
-  assert.equal(await page.locator(".cw-rail-seg").first().getAttribute("data-key"), "live", "the live segment leads the rail");
-  assert.match(await liveSegment.getAttribute("aria-label") ?? "", /\d+ (second|minute|hour)s?/, "it says how long, for a screen reader");
+  await expect(page.locator('.cw-rail-seg.live, .cw-rail-seg[data-key="agents"]')).toHaveCount(0);
+  await expect(page.locator('.live-work .ripple')).toBeVisible();
   await liveSegment.click();
-  // Helpers stay reachable through the rail's Agents segment, background commands through the side pane's Crew tab.
-  await page.getByRole("tab", { name: "Crew" }).click();
+  await page.locator('.live-work .work-jobs button').filter({hasText:'Build in background'}).click();
   await expect(page.getByRole("tabpanel", { name: "Crew" })).toContainText("Build in background");
-  await page.locator('.cw-rail-seg[data-key="agents"]').click();
+  await page.locator('.live-work .work-jobs button').filter({hasText:'File reader'}).click();
   await expect(page.locator(".side-pane")).toContainText("File reader");
-  await liveSegment.click();
+  await page.locator('.live-work .work-story-log').click();
   await expect(page.getByRole("tab", { name: "Activity" })).toHaveAttribute("aria-selected", "true");
   await expect(activity.locator(".insp-row").first()).toContainText("Inspect result");
   for (let i = 0; i < 50; i++) activeRun.steps.push({ id: `read-${i}`, name: "view", label: `File ${i}`, status: "Done", started: now + 30 });
@@ -255,10 +255,10 @@ try {
   };
   const next = nextTurn();
   await publish();
-  await expect(page.getByRole("button", { name: "Todos 1/2" })).toBeVisible();
+  await expect(taskRail).toHaveAccessibleName("Todos, 1 of 2 completed");
   next.todos = activeChat.todos = activeChat.todos.map(todo => ({ ...todo, status: "done" }));
   await publish();
-  await expect(taskRail).toHaveText("Todos 2/2");
+  await expect(taskRail.locator('bdi')).toHaveText("2/2");
   await taskRail.click();
   await expect(page.locator("#task-drawer")).toBeVisible();
   next.status = "Completed";
@@ -276,12 +276,13 @@ try {
   followUp.status = "Completed";
   await publish();
   await expect(taskRail).toBeVisible();
+  await expect(taskRail).toHaveAccessibleName("Todos, 1 of 3 completed, 1 failed, 1 cancelled");
   const fresh = nextTurn();
   await publish();
   await expect(taskRail).toHaveCount(0);
   fresh.todos = [{ id: "t4", title: "Fresh task", status: "pending" }];
   await publish();
-  await expect(taskRail).toHaveText("Todos 0/1");
+  await expect(taskRail.locator('bdi')).toHaveText("0/1");
   await expect(taskRail).toHaveAttribute("aria-expanded", "false");
   await taskRail.click();
   await expect(page.locator("#task-drawer")).toContainText("Fresh task");
@@ -290,7 +291,7 @@ try {
   Object.assign(current, structuredClone(seeded));
   current.runs.find((item) => item.id === runId).steps.splice(1);
   await publish();
-  if (await page.locator("#task-drawer").isVisible()) await page.getByRole("button", { name: /^Todos / }).click();
+  if (await page.locator("#task-drawer").isVisible()) await page.getByRole('button', {name:'Close Todos'}).click();
   const run = current.runs.find((item) => item.id === runId);
   const chat = current.chats.find((item) => item.id === chatId);
   const final = chat.messages.pop();
@@ -320,10 +321,11 @@ try {
   await expect(column).not.toContainText(firstThought);
   await expect(column).toContainText(interim);
   await expect(column.locator(".work-step-label, .island-card, .island-chip")).toHaveCount(0);
-  // Off: nothing of the work in the chat while it runs; the rail still says what is happening.
+  // Off: nothing of the work in the chat while it runs; Ripple remains.
   await display("off");
   await expect(column.locator(".live-thought")).toHaveCount(0);
-  await expect(page.locator(".cw-rail-seg.live")).toBeVisible();
+  await expect(liveSegment).toHaveCount(0);
+  await expect(page.locator('.ripple')).toBeVisible();
   // Full: the turn ends and its line starts open: the thoughts, a line for each stretch of work, and
   // the failed step as a line of its own. A helper's own step ("Helper search") is the crew's: 5 steps.
   await display("full");
@@ -332,18 +334,20 @@ try {
   chat.messages.push({ ...final, runId: run.id });
   await publish();
   await expect(column).toContainText("All done.");
-  await expect(page.locator(".cw-rail-seg.live")).toHaveCount(0);
+  await expect(page.locator(".live-work")).toHaveCount(0);
   const line = column.locator(".work-story-line").last();
-  await expect(line).toContainText("5 steps");
+  await expect(line).toHaveAccessibleName(/5 steps/);
   await expect(line.locator(".work-story-failed")).toHaveText(/1 failed/);
   await expect(line).toHaveAttribute("aria-expanded", "true");
-  assert.ok(inOrder(await column.innerText(), ["All done.", "Worked"]), "the line is under the answer");
+  assert.ok(inOrder(await column.innerText(), ["Worked for", "All done."]), "the line is above the answer");
   const fullList = column.locator(".work-story-list").last();
   await expect(fullList.locator(".work-story-row.thought")).toHaveCount(2);
   await expect(fullList.locator(".work-story-row.failed")).toContainText("Failed check");
   assert.ok((await fullList.locator(".work-story-row").count()) <= 6, "the list follows the thoughts, not the steps");
-  // A stretch's line opens the side pane's Activity at its steps.
+  // A stretch reveals individual tools, each with details and an Activity target.
   await fullList.locator(".work-story-row.work:not(.failed) .work-story-work").first().click();
+  await fullList.locator('.work-call .work-story-work').first().click();
+  await fullList.getByRole('button', {name:/Open in Activity/}).click();
   await expect(page.getByRole("tab", { name: "Activity" })).toHaveAttribute("aria-selected", "true");
   await closeRail();
   // Off: no line under the reply; the message's menu still opens the turn's activity.
@@ -369,8 +373,9 @@ try {
   groupRun.status = "Working";
   delete groupRun.finished;
   await publish();
-  // A group turn under way is the rail's live segment too, and it opens Activity.
-  await page.locator(".cw-rail-seg.live").click();
+  // This group turn has updates but no tools. Activity remains available in the menu.
+  await page.locator('.chathead-tools').getByRole('button', {name:'Chat options'}).click();
+  await page.getByRole('menuitem', {name:'Activity', exact:true}).click();
   await expect(page.locator(".activity-inspector")).toContainText("Pip is checking");
   await page.getByRole("button", { name: "Close Studio" }).click();
   groupRun.status = "Completed";
@@ -378,7 +383,7 @@ try {
   await publish();
   // The line keeps the person's own choice for the turn while the window is open: it was opened above.
   await expect(page.getByRole("region", { name: "Turn activity" }).locator(".work-story-line")).toHaveAttribute("aria-expanded", "true");
-  console.log("Timeline renderer smoke: single and group turns retain order, speaker identity, and a quiet line for their work; the turn under way is the rail's.");
+  console.log("Timeline renderer smoke: work precedes the last reply, live steps sit by Ripple, and speaker order is preserved.");
 } finally {
   if (app) await app.close().catch(() => {});
   rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });

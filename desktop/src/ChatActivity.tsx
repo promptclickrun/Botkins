@@ -27,7 +27,6 @@ import {
   Wrench,
   X,
 } from "lucide-react";
-import { todoLabel } from "../desktop/link/session-todos";
 import A2uiSurface from "./A2uiSurface";
 import { statusSurface } from "./shared/statusSurface";
 import { FrostCard, FrostSheet } from "./FrostSheet";
@@ -1075,25 +1074,6 @@ function TodoSummaryHeader({ todos }: { todos: Todo[] }) {
   );
 }
 
-/** The session’s tracked todos, including the closed count. */
-export function TaskChip({
-  todos,
-  open,
-  toggle,
-}: {
-  todos: Todo[];
-  open: boolean;
-  toggle: () => void;
-}) {
-  const active = todos.some((t) => t.status === "in_progress");
-  return (
-    <button className="canvas-chip" aria-expanded={open} aria-controls="task-drawer" onClick={toggle}>
-      {active ? <LoaderCircle size={14} className="spin" /> : <ListChecks size={14} />}
-      {todoLabel(todos)}
-    </button>
-  );
-}
-
 export function TodoItems({ todos }: { todos: Todo[] }) {
   const runningCount = todos.filter((t) => t.status === "in_progress").length;
   return (
@@ -1128,16 +1108,6 @@ export function TaskDrawer({ todos, transfer }: { todos: Todo[]; transfer?: () =
       <TodoItems todos={todos} />
       {transfer && <button className="secondary" onClick={transfer}>Transfer and continue todos</button>}
     </section>
-  );
-}
-
-/** "In the background · 2 running" for the latest turn's helpers and background commands. It opens the side pane's Crew tab. */
-export function HelperChip({ running, total, onOpen }: { running: number; total: number; onOpen: () => void }) {
-  return (
-    <button className="canvas-chip" onClick={onOpen}>
-      {running ? <LoaderCircle size={14} className="spin" /> : <Users size={14} />}
-      In the background · {running ? running + " running" : total + " finished"}
-    </button>
   );
 }
 

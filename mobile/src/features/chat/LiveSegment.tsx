@@ -1,108 +1,137 @@
-// The turn's current step and progress share one target. A tap opens Activity.
-import { useMemo, useState } from "react";
-import { View } from "react-native";
+// The turn under way, at the end of the chat beside Ripple (the approved 1219 design, 2026-12-19;
+// it replaced the rail's live segment and the Duo tool pill over the message box). One plain action
+// and no clock: the bot's own call under way, else what it says it is doing (workTrail.ts), with a
+// quiet "2 in background" and "1 needs you" in the warning colour under it. A tap opens the trail
+// above the dots: the bot's calls so far in groups, a row for each helper, worker and background
+// command the turn started, and last the current action, which folds it again. Ripple stays where it
+// is, so the action is never said twice. The trail is the same component as a finished turn's
+// (FoldRow.tsx). The reply has its own disclosure, closed by default.
 import { router } from "expo-router";
-import { T, useTheme } from "@/ui";
+import { ChevronRight, ChevronUp, TriangleAlert } from "lucide-react-native";
+import { type ReactNode, useMemo } from "react";
+import { View } from "react-native";
 import { useChatPrefs } from "@/state/chatPrefs";
-import { useChat, useChatActivity } from "@/state/hooks";
-import { activityLabel } from "@/state/sessionActivity";
 import { useApp } from "@/state/store";
-import { RAIL, RailCapsule, registerRailSegment, type RailSegment } from "./ContextRail";
-import { islandSteps, liveDoing } from "./islandModel";
+import { space, T, Tap, useTheme } from "@/ui";
+import { foldStory, WORK_LINE } from "./fold";
+import { flipFold, TrailList, useFoldOpen } from "./FoldRow";
 import { underWay } from "./turn";
-import { useElapsedClock } from "./useElapsedClock";
-import { foregroundStep, liveRailSegment, railProgress, RAIL_ORDER, type RailSegmentWords } from "../../../../desktop/src/shared/contextRail";
-import { stepHeadline } from "./activityModel";
+import { useChatWorkers } from "./workers";
+import { backgroundWords, liveAction, needsYouWords, trailSteps, workCounts, workRows } from "./workTrail";
 
-function LiveBody({ words, showClock }: { words: RailSegmentWords; showClock: boolean }) {
-  const { colors, type } = useTheme();
-  const waiting = words.tone === "attention";
-  const size = Math.min(type.footnote.fontSize, 17);
-  const lineHeight = Math.ceil(size * 1.25);
-  const scale = words.detail ? Math.min(1.35, 22 / lineHeight) : 1.35;
-  const line = { fontSize: size, lineHeight, includeFontPadding: false };
+/** The warning colour's mark and words for work that waits on the person. */
+function NeedsYou({ words }: { words: string }) {
+  const { colors } = useTheme();
   return (
-    <>
-      <View style={{ width: 7, height: 7, borderRadius: 4, ...(words.tone === "muted" ? { borderWidth: 1.5, borderColor: colors.muted } : { backgroundColor: waiting ? colors.warning : colors.info }) }} />
-      <View style={{ minWidth: 0, flexShrink: 1, maxWidth: 240, overflow: "hidden" }}>
-        <T variant="footnote" weight="600" color={waiting ? "warning" : "ink2"} numberOfLines={1} ellipsizeMode="tail" maxFontSizeMultiplier={scale} style={line}>{words.text}</T>
-        {!!words.detail && <T variant="footnote" color="muted" numberOfLines={1} ellipsizeMode="tail" maxFontSizeMultiplier={scale} style={line}>{words.detail}</T>}
-      </View>
-      {showClock && (
-        <T variant="footnote" color="muted" numberOfLines={1} style={{ flexShrink: 0, fontVariant: ["tabular-nums"] }}>
-          {words.clock}
-        </T>
-      )}
-    </>
+    <View style={{ flexDirection: "row", alignItems: "center", gap: 3, flexShrink: 0 }}>
+      <TriangleAlert size={12} color={colors.warning} strokeWidth={2.4} />
+      <T variant="footnote" weight="600" color="warning" numberOfLines={1} style={{ fontSize: 13, lineHeight: 17 }}>
+        {words}
+      </T>
+    </View>
   );
 }
 
-
-/** The live segment's hook: called by the rail on every render, in the same order (ContextRail.tsx). */
-export function useLiveSegment(chatId: string): RailSegment | null {
+/**
+ * Ripple's row and, opened, the trail above it. `ripple` is the dots, drawn by the list (ChatFeed.tsx).
+ * `background`: say how much runs in the background (off on Duo, whose Touch Bar counts the agents).
+ */
+export function LiveWork({ chatId, ripple, background = true, writing = false }: { chatId: string; ripple: ReactNode; background?: boolean; writing?: boolean }) {
+  const { colors } = useTheme();
   const run = useApp((state) => underWay(state.running[chatId]));
-  const streaming = useApp((state) => Object.hasOwn(state.parts.live?.streams ?? {}, chatId));
-  const state = useChatActivity(chatId);
-  const thoughts = useChatPrefs((prefs) => prefs.showThinking);
-  const chat = useChat(chatId);
-  const botId = chat?.botId;
-  const connection = useApp(s => s.unified ? s.unifiedHosts.find(h => h.id === chat?.hostId)?.state : s.link);
-  const intent = useApp(s => s.parts.live?.intents?.[chatId]);
-  const who = useApp((state) => {
-    const speaker = state.parts.live?.speakers[chatId] ?? botId;
-    return state.parts.bots?.find((bot) => bot.id === speaker)?.name;
-  });
-  const live = !!run || streaming;
-  // The spoken elapsed time changes every second. The step history does not.
-  const steps = useMemo(() => run ? islandSteps(run).filter((step) => !step.agentId).length : 0, [run]);
-  const progress = useMemo(() => railProgress(run), [run]);
-  const doing = useMemo(() => liveDoing(run, intent?.trim() || activityLabel(state), thoughts), [run, state, thoughts, intent]);
-  const now = useElapsedClock(live);
-  if (!live) return null;
-  const waiting = state === "waiting" || state === "needs-input";
-  const words = liveRailSegment(
-    {
-      since: run?.time ?? now,
-      progress,
-      disconnected: connection === "offline" || connection === "connecting",
-      steps,
-      doing,
-      waiting,
-      who,
-    },
-    now,
-  );
-  if (!words) return null;
-  return {
-    ...words,
-    testID: "rail-live",
-    content: showClock => <LiveBody words={words} showClock={showClock} />,
-    // A stream can arrive just before its run. The sheet binds to that turn when it lands.
-    onPress: () => router.push({ pathname: "/chat/activity", params: run ? { chatId, runId: run.id } : { chatId } }),
-  };
-}
-
-registerRailSegment("live", useLiveSegment);
-
-/** The Duo canvas gets the current tool only. LiveTurn owns thinking; UIKit owns the timer. */
-export function DuoLiveDock({ chatId, onPress }: { chatId: string; onPress: () => void }) {
-  const showTools = useChatPrefs(prefs => prefs.tools);
-  const step = useApp(state => showTools ? foregroundStep(underWay(state.running[chatId])?.steps) : undefined);
-  const [width, setWidth] = useState(0);
-  if (!step) return null;
-  const title = stepHeadline(step);
-  const words: RailSegmentWords = {
-    key: "live", order: RAIL_ORDER.live, icon: "live", tone: "active",
-    text: title, spoken: title, hint: "Opens this turn's activity",
-  };
-  const tool: RailSegment = {
-    ...words, testID: "rail-live", onPress,
-    content: () => <LiveBody words={words} showClock={false} />,
-  };
+  const intent = useApp((state) => state.parts.live?.intents?.[chatId]);
+  const tools = useChatPrefs((prefs) => prefs.tools);
+  const workers = useChatWorkers(chatId);
+  const updates = useChatPrefs(prefs => prefs.updates);
+  const key = "live:" + chatId + ":" + (run?.id ?? "live");
+  const open = useFoldOpen(key, false) && !writing && tools;
+  const rows = useMemo(() => !writing && tools ? workRows(run, workers) : [], [run, workers, tools, writing]);
+  const counts = workCounts(rows);
+  const action = liveAction(run, { intent: updates ? intent : undefined, tools });
+  // The calls are grouped only while the trail is open.
+  const trail = useMemo(() => {
+    if (!open || !run) return null;
+    const steps = tools ? trailSteps(run, true) : [];
+    return { lines: foldStory(steps.map((step) => ({ kind: "step" as const, key: "s" + step.id, step }))), steps: new Map(steps.map((step) => [step.id, step])) };
+  }, [open, run, tools]);
+  const toggle = () => flipFold(key, open);
+  const hint = background ? backgroundWords(counts) : "";
+  const waiting = needsYouWords(counts.waiting);
   return (
-    <View pointerEvents="box-none" onLayout={e => setWidth(e.nativeEvent.layout.width)}
-      style={{ width: "100%", minHeight: RAIL.slotHeight, paddingBottom: RAIL.slotHeight - RAIL.height, alignItems: "center" }}>
-      <RailCapsule segments={[tool]} width={width} />
+    <View testID="live-work">
+      {trail && run && (
+        <View style={{ marginBottom: space.sm }}>
+          <TrailList chatId={chatId} runId={run.id} lines={trail.lines} steps={trail.steps} rows={rows}>
+            <View style={{ flexDirection: "row", alignItems: "center" }}>
+              <Tap
+                testID="live-action"
+                onPress={toggle}
+                feel="select"
+                sink={0.99}
+                accessibilityRole="button"
+                accessibilityLabel={action}
+                accessibilityHint="Hides the work"
+                accessibilityState={{ expanded: true }}
+                style={{ flexShrink: 1, minHeight: WORK_LINE, flexDirection: "row", alignItems: "center", gap: 6 }}
+              >
+                <T variant="subhead" weight="600" color="ink" numberOfLines={1} style={{ flexShrink: 1, fontSize: 14, lineHeight: 19 }}>
+                  {action}
+                </T>
+                <ChevronUp size={14} color={colors.ink2} strokeWidth={2.4} />
+              </Tap>
+              <Tap
+                onPress={() => router.push({ pathname: "/chat/activity", params: { chatId, runId: run.id } })}
+                feel="select"
+                accessibilityRole="button"
+                accessibilityLabel="Log"
+                accessibilityHint="Opens every step in Activity"
+                style={{ marginLeft: "auto", minWidth: WORK_LINE, minHeight: WORK_LINE, alignItems: "flex-end", justifyContent: "center", paddingLeft: space.md }}
+              >
+                <T variant="footnote" color="muted" style={{ fontSize: 13 }}>
+                  Log ↗
+                </T>
+              </Tap>
+            </View>
+          </TrailList>
+        </View>
+      )}
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 11 }}>
+        {ripple}
+        {!writing && !tools && updates && !!intent && (
+          <T variant="subhead" color="ink2" numberOfLines={1} style={{ flexShrink: 1 }}>{action}</T>
+        )}
+        {!writing && !trail && tools && !!run && (
+          <Tap
+            testID="live-action"
+            onPress={toggle}
+            feel="select"
+            sink={0.99}
+            accessibilityRole="button"
+            accessibilityLabel={[action, hint, waiting, counts.failed && `${counts.failed} failed`].filter(Boolean).join(", ")}
+            accessibilityHint="Shows the work"
+            accessibilityState={{ expanded: false }}
+            style={{ flexShrink: 1, minHeight: WORK_LINE, flexDirection: "row", alignItems: "center", gap: 6 }}
+          >
+            <View style={{ flexShrink: 1, minWidth: 0 }}>
+              <T variant="subhead" color="ink2" numberOfLines={1} style={{ fontSize: 14, lineHeight: 19 }}>
+                {action}
+              </T>
+              {counts.failed > 0 && <T variant="footnote" color="danger">{counts.failed} failed</T>}
+              {!!(hint || waiting) && (
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+                  {!!hint && (
+                    <T variant="footnote" color="muted" numberOfLines={1} style={{ flexShrink: 1, fontSize: 13, lineHeight: 17 }}>
+                      {hint + (waiting ? " ·" : "")}
+                    </T>
+                  )}
+                  {!!waiting && <NeedsYou words={waiting} />}
+                </View>
+              )}
+            </View>
+            <ChevronRight size={14} color={colors.muted} strokeWidth={2.4} />
+          </Tap>
+        )}
+      </View>
     </View>
   );
 }

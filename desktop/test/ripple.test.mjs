@@ -291,7 +291,7 @@ test("ChatView puts one Ripple under the working turn and chat.css draws the bub
   assert.match(view, /!transcriptWindow\.hasNewer && rippleShows\(latest, busy, turnWaits/);
   assert.match(view, /<Ripple [^>]*onScreen[^>]*avatarAnimations !== false/);
   const css = readFileSync(new URL("chat.css", new URL(srcDir, "file:")), "utf8");
-  const rule = css.slice(css.indexOf(".ripple {"), css.indexOf("}", css.indexOf(".ripple {")));
+  const rule = css.match(/^\.ripple \{[^}]*\}/m)?.[0] ?? "";
   assert.match(rule, /width: 76px;/);
   assert.match(rule, /height: 42px;/);
   assert.match(rule, /border-radius: 6px 21px 21px 21px;/);

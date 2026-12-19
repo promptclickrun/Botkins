@@ -4,14 +4,17 @@
 // Code's live row; the owner's pick, 2026-11-23). It is stepped and paused off screen, so the
 // battery rule holds; with less motion it is in ink, still. A failed step has its icon and a small X
 // in the danger color. Nothing else here moves. The bot's thinking and its updates are in Aside.tsx.
-import { Ban, Bot, Eye, FilePlus, Globe, LayoutTemplate, ListTodo, type LucideIcon, MessageCircleQuestionMark, PanelsTopLeft, Plug, Search, Sparkles, SquarePen, SquareTerminal, Wrench, X } from "lucide-react-native";
+import { Ban, Bot, ChevronDown, ChevronRight, Eye, FilePlus, Globe, LayoutTemplate, ListTodo, type LucideIcon, MessageCircleQuestionMark, PanelsTopLeft, Plug, Search, Sparkles, SquarePen, SquareTerminal, Wrench, X } from "lucide-react-native";
 import { router } from "expo-router";
+import { useState } from "react";
+import { WORK_FACE } from "./fold";
 import { View } from "react-native";
 import type { Step } from "@/link/types";
 import { T, Tap, useTheme } from "@/ui";
 import { Shimmer } from "@/ui/Shimmer";
 import { isLookupStep } from "./activityModel";
 import { stepKind, stepLabel } from "./turn";
+import { StepDetailBody } from "./RunActivity";
 
 const ICONS: Record<string, LucideIcon> = {
   command: SquareTerminal,
@@ -39,8 +42,7 @@ export function stepIcon(step: Pick<Step, "name" | "source">): LucideIcon {
 /** A step's row height. */
 export const STEP_ROW = 28;
 /** A small face and its gap: what steps and text under a face are indented by (Aside.tsx). */
-export const FACE = 22;
-export const FACE_INDENT = FACE + 8;
+export const FACE_INDENT = WORK_FACE + 8;
 
 /**
  * One step as a quiet row. The press belongs to whatever holds the rows. `live`: the turn runs and
@@ -78,15 +80,31 @@ export function StepRow({ step, helperName, live = false }: { step: Step; /** Th
   );
 }
 
-/** The same drill-down for a call in the canvas and in an expanded turn. */
+/** Open the same call details as Activity, without leaving the transcript. The body owns
+ * any on-demand read and is never mounted for the rest of a collapsed group. */
 export function StepLine({ chatId, runId, step, helperName, height = 28, live = false }: { chatId: string; runId: string; step: Step; helperName?: string; height?: number; /** The bot is on it: a running step shimmers. */ live?: boolean }) {
   const label = (helperName ? helperName + ": " : "") + stepLabel(step);
+  const [expanded, setExpanded] = useState(false);
+  const { colors } = useTheme();
+  const Chevron = expanded ? ChevronDown : ChevronRight;
   return (
-    <Tap onPress={() => router.push({ pathname: "/chat/activity", params: { chatId, runId, stepId: step.id } })}
-      feel="select" sink={0.99} accessibilityLabel={label + ", " + step.status + ", show in activity"}
-      style={{ minHeight: height, justifyContent: "center" }}>
-      <StepRow step={step} helperName={helperName} live={live} />
-    </Tap>
+    <View>
+      <Tap testID="work-call-toggle" onPress={() => setExpanded(value => !value)}
+        feel="select" sink={0.99} accessibilityRole="button" accessibilityState={{ expanded }}
+        accessibilityLabel={label + ", " + step.status} accessibilityHint={expanded ? "Hide call details" : "Show call details"}
+        style={{ minHeight: Math.max(44, height), flexDirection: "row", alignItems: "center", gap: 6 }}>
+        <View style={{ flexShrink: 1, minWidth: 0 }}><StepRow step={step} helperName={helperName} live={live} /></View>
+        <Chevron size={14} color={colors.muted} />
+      </Tap>
+      {expanded && <View style={{ paddingStart: 8 }}>
+        <StepDetailBody key={step.id} step={step} chatId={chatId} runId={runId} />
+        <Tap testID="work-call-activity" accessibilityRole="button" accessibilityLabel="Open in Activity"
+          onPress={() => router.push({ pathname: "/chat/activity", params: { chatId, runId, stepId: step.id } })}
+          style={{ minHeight: 44, justifyContent: "center" }}>
+          <T variant="footnote" color="muted" weight="600">Open in Activity ↗</T>
+        </Tap>
+      </View>}
+    </View>
   );
 }
 

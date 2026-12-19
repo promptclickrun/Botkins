@@ -106,9 +106,8 @@ try {
     assert.equal((await snap()).queued[id]?.[0]?.text, queuedText);
     // Wait for visible work so the live screenshot shows it.
     await wait(async () => ((await runOf(id, main))?.steps?.length ?? 0) > 0, 180000).toBe(true);
-    const liveRail = page.locator(".cw-rail-seg.live");
-    await expect(liveRail).toBeVisible();
-    await expect(liveRail).toHaveAccessibleName(/Pip.*\d+ steps?/);
+    await expect(page.locator(".live-work .ripple")).toBeVisible();
+    await expect(page.locator(".live-work .work-story-line")).toHaveAttribute("aria-expanded", "false");
     await shot("live-turn");
     const run = await done(id, main);
     assert.ok(run.steps.length >= 1, "steps recorded");
@@ -133,11 +132,10 @@ try {
     assert.match(replies.at(-1).text, /QUEUED-OK/);
     assert.equal((await snap()).queued[id], undefined);
     console.log("Queued message was sent after the turn and answered.");
-    // Finished turn UI: one quiet line under the reply.
+    // Finished turn UI: one quiet line above the reply.
     const trail = page.getByRole("region", { name: "Turn activity" }).first();
     const summary = trail.locator(".work-story-line");
-    // The bot's own steps: a helper's are the rail's Agents, and quiet bookkeeping isn't counted.
-    await expect(summary).toContainText(/\d+ steps?/);
+    await expect(summary).toHaveAccessibleName(/\d+ steps?/);
     await summary.click();
     // The line opens to its story lines; Log opens the whole story in the side pane.
     await expect(trail.locator(".work-story-list li").first()).toBeVisible();

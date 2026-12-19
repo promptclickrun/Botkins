@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
-import { X } from "lucide-react";
+import { ChevronRight, CircleAlert, X } from "lucide-react";
 import "./frost.css";
 
 const launchers = new WeakMap<Element, () => void>();
@@ -111,10 +111,15 @@ export function FrostCard({ title, children, autoOpen = false, action = "Respond
     });
   };
   return <>
-    <div className="frost-launcher">
-      <span>{title}</span>
+    {action === "Respond" && liveId ? (
+      <button ref={trigger} type="button" className="frost-trigger response-line" data-response-id={liveId}
+        aria-label={action} aria-description={title} aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)}>
+        <CircleAlert size={17} aria-hidden="true" /><span>{title}</span><ChevronRight size={15} aria-hidden="true" />
+      </button>
+    ) : <div className="frost-launcher">
+      {action === "Respond" ? <span className="response-line"><CircleAlert size={17} aria-hidden="true" />{title}</span> : <span>{title}</span>}
       <button ref={trigger} type="button" className="frost-trigger primary" data-response-id={liveId} aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)}>{action}</button>
-    </div>
+    </div>}
     {(open || keepDraft) && <FrostSheet title={title} open={open} close={close}>
       {typeof children === "function" ? children(close) : children}
     </FrostSheet>}

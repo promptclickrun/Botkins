@@ -23,7 +23,7 @@ export const Ripple = memo(function Ripple({ active, inView }: { active: boolean
   return (
     <View testID="chat-ripple" pointerEvents="none" accessible accessibilityLabel="Agent working"
       style={{ alignSelf: "flex-start", flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 5,
-        width: 76, height: FEED.RIPPLE_HEIGHT, marginBottom: FEED.GAP, borderRadius: 21, borderTopLeftRadius: 6,
+        width: 76, height: FEED.RIPPLE_HEIGHT, borderRadius: 21, borderTopLeftRadius: 6,
         backgroundColor: colors.surface, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.line }}>
       {dots.map(({ lift, opacity }, index) => (
         <Animated.View key={index} style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: colors.muted,

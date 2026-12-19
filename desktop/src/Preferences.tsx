@@ -837,9 +837,9 @@ const approvalHelp: Record<Values["approval"], string> = {
 
 /** What each Work in chat choice does (the phone's words too: mobile/src/features/settings/Chat.tsx). */
 const WORK_HELP: Record<WorkInChat, string> = {
-  off: "Off: no finished-work line under a reply. Right-click a reply to see its work.",
-  lines: "Lines: one quiet line under a finished reply. Click it to expand.",
-  full: "Full: that finished-work line starts open.",
+  off: "Off: right-click a reply to see the work.",
+  lines: "Lines: click the summary above a reply to see the work.",
+  full: "Full: show the work expanded above the reply.",
 };
 
 export function ChatDisplaySettings({

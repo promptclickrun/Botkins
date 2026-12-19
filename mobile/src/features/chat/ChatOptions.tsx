@@ -1,7 +1,7 @@
 import type { MenuAction } from "@react-native-menu/menu";
-import { Archive, ArchiveRestore, ChevronLeft, Ellipsis, Eraser, Info, MessagesSquare, Minimize2, RotateCcw, Search, Target, X } from "lucide-react-native";
+import { Archive, ArchiveRestore, ChevronLeft, Ellipsis, Eraser, Info, ListChecks, MessagesSquare, Minimize2, RotateCcw, Search, Target, X } from "lucide-react-native";
 import { useState } from "react";
-import { Modal, Pressable, ScrollView, StyleSheet, useWindowDimensions, View } from "react-native";
+import { Modal, Platform, Pressable, ScrollView, StyleSheet, useWindowDimensions, View } from "react-native";
 import { useShape } from "@/ui/useShape";
 import { menuBounds } from "@/ui/duoLayout";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -33,7 +33,8 @@ export function ChatOptions({ main, started, contextSummary, actions, onClose, o
   const compact = actions.find(a => a.id === "compact");
   const reset = actions.find(a => a.id === "reset");
   const goal = actions.find(a => a.id === "goal");
-  const more = actions.filter(a => !a.attributes?.hidden && a !== clear && a !== archive && a !== restore && a !== compact && a !== reset && a !== goal)
+  const todos = actions.find(a => a.id === "todos");
+  const more = actions.filter(a => !a.attributes?.hidden && a !== clear && a !== archive && a !== restore && a !== compact && a !== reset && a !== goal && a !== todos)
     .flatMap(a => a.displayInline && a.subactions ? a.subactions : [a]);
   const choices = submenu && more.find(a => a.id === submenu)?.subactions;
   const questions = {
@@ -85,6 +86,10 @@ export function ChatOptions({ main, started, contextSummary, actions, onClose, o
                 {started && <Row title="Find in chat" leading={<Search {...icon} />} onPress={() => onPick("find")} />}
                 <Row title="Threads" leading={<MessagesSquare {...icon} />} onPress={() => onPick("threads")} />
                 {onViews && <Row title="Chat views" onPress={onViews} />}
+                {todos && <Row title={todos.title} leading={<ListChecks {...icon} />} onPress={() => {
+                  if (Platform.OS === "ios") setAfterDismiss(() => () => onPick("todos"));
+                  else onPick("todos");
+                }} />}
                 {onWork && <Row title="Chat work" onPress={() => setAfterDismiss(() => onWork)} />}
                 {goal && <Row title={goal.title} leading={<Target {...icon} />} onPress={() => onPick("goal")} />}
                 {clear && <Row title={clear.title} subtitle="Hide messages. Keep context." subtitleLines={0} leading={<Eraser {...icon} />} onPress={() => setPending("clearCanvas")} />}

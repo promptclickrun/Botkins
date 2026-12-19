@@ -78,6 +78,29 @@ dialog.frost-sheet .frost-close {
   font: 500 calc(14px * var(--text-scale))/1.4 var(--font-body);
 }
 .frost-launcher .frost-trigger.primary { min-height: 44px; width: 100%; background: var(--accent); color: var(--on-accent); border-radius: 24px; }
+/* The entire row reopens the original request. No approve/deny action is bound here. */
+:root .response-line {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 44px;
+  padding: 6px 0;
+  text-align: start;
+  font: 600 calc(14px * var(--text-scale))/1.42 var(--font-body);
+  overflow-wrap: anywhere;
+  color: var(--warning);
+  background: transparent;
+  border: none;
+  box-shadow: none;
+}
+.response-line svg { flex: none; }
+.response-line span { min-width: 0; }
+button.response-line:is(:hover, :focus-visible) span { text-decoration: underline; text-underline-offset: 3px; }
+button.response-line:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+button.response-line:dir(rtl) svg:last-child { transform: scaleX(-1); }
 :root .frost-sheet :is(.inbox-entry, .inbox-reader, .decision-sheet, .a2ui-surface, .a2ui-botkins-card, .wf-action-card, .chat-card) {
   border: 0;
   background: transparent;

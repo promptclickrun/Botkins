@@ -34,6 +34,8 @@ import {
   type WorkerTreeNode,
 } from "./childWork";
 import { RAIL, RailCapsule, type RailSegment, useRailSegments } from "./ContextRail";
+
+const NO_SEGMENTS: readonly (RailSegment | null)[] = [];
 import { agentsRailSegment } from "../../../../desktop/src/shared/contextRail";
 import { useElapsedClock } from "./useElapsedClock";
 
@@ -162,7 +164,7 @@ export const ThreadWorkers = memo(function ThreadWorkers({ rows, bots }: { rows:
 export function useChatWorkers(chatId: string): ChildWorkRow[] {
   const list = useChildWork();
   const chat = useChat(chatId);
-  return workersOf(list, chatId, chat);
+  return useMemo(() => workersOf(list, chatId, chat), [list, chatId, chat?.main, chat?.activeFork]);
 }
 
 /** Active workers only (running or waiting on the person), for the in-chat composer dock. */
@@ -252,12 +254,12 @@ const AgentSheetRow = memo(function AgentSheetRow({ node, first, now, onOpen }: 
 /**
  * The rail over the message box, where the Workers notch was (the same name and props, so the chat
  * mounts it as before), in a band of real layout space directly above the composer:
- * - One glass capsule (ContextRail.tsx) with the side pane's segment, the Agents segment ("1/2":
- *   running of this turn's workers, in info blue; amber when one waits on the person), and any
- *   segment another feature registered. With none it takes no room at all.
- * - A tap on Agents dismisses the keyboard and opens the Agents sheet over the composer (clamped
- *   clear of the keyboard and the top), with the chat's workers as a tree: running first, then
- *   newest, nested ones on a hairline rail. A tap on a row opens its history (`WorkerThread`).
+ * - One glass capsule (ContextRail.tsx) with the side pane's segment and any segment another
+ *   feature registered. With none it takes no room at all. The turn's action and its agents are in
+ *   the chat itself since the 1219 design: beside Ripple, and as rows in the turn's work.
+ * - The edge swipe (`openAgentsRef`) dismisses the keyboard and opens the Agents sheet over the
+ *   composer (clamped clear of the keyboard and the top), with the chat's workers as a tree:
+ *   running first, then newest, nested ones on a hairline rail. A row opens its history (`WorkerThread`).
  * - Elapsed time ticks only while the sheet is open, a worker runs and the chat is on screen.
  */
 export function AgentPage({ chatId, close }: { chatId: string; close: () => void }) {
@@ -369,17 +371,11 @@ export const WorkerLedger = memo(function WorkerLedger({
       transform: [{ translateY: dragY.value }],
     };
   }, [reduceMotion]);
-  const toggle = () => {
-    setOpen((was) => {
-      const next = !was;
-      if (next) Keyboard.dismiss();
-      return next;
-    });
-  };
-  const agents: RailSegment | null = words ? { ...words, testID: "worker-dock-trigger", expanded: open, onPress: toggle } : null;
-  const segments = useRailSegments(chatId, [agents]);
+  // The turn's agents are rows in its work above Ripple and above its reply (FoldRow.tsx), not a
+  // pill here; this sheet stays for the edge swipe (openAgentsRef).
+  const segments = useRailSegments(chatId, NO_SEGMENTS);
   const [railWidth, setRailWidth] = useState(0);
-  if (!segments.length) return null;
+  if (!segments.length && !open) return null;
   const stats = workersLedgerStats(rows);
   const modalLayout = workerDockModalLayout({
     windowHeight,
@@ -397,16 +393,16 @@ export const WorkerLedger = memo(function WorkerLedger({
       testID="worker-dock-slot"
       onLayout={({ nativeEvent }) => setRailWidth(nativeEvent.layout.width)}
       pointerEvents="box-none"
-      style={{
+      style={segments.length ? {
         minHeight: WORKER_DOCK_TRIGGER.slotHeight,
         paddingBottom: WORKER_DOCK_TRIGGER.slotHeight - WORKER_DOCK_TRIGGER.height,
         width: "100%",
         flexDirection: "row",
         justifyContent: "center",
         alignItems: "flex-start",
-      }}
+      } : undefined}
     >
-      <RailCapsule segments={segments} width={railWidth} />
+      {segments.length > 0 && <RailCapsule segments={segments} width={railWidth} />}
       {open && (
         <Modal
           visible

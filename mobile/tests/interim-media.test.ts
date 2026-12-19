@@ -118,7 +118,7 @@ const { Aside, UpdateBody } = phoneModule("../src/features/chat/Aside", {
   "@/features/artifacts/ArtifactBits": artifactBitsStub,
   "./bits": { plainPreview: (s: string) => s },
   "./useElapsedClock": { useElapsedClock: () => 0 },
-  "./WorkRows": { FACE: 18 },
+  "./fold": { WORK_FACE: 22 },
 });
 
 const { TurnText } = phoneModule("../src/features/chat/LiveTurn", {
