@@ -54,15 +54,19 @@ test("hook_add shows the whole command and saves only on a yes, for this bot by 
   assert.equal(asked[1].review, true);
 });
 
-test("hook_update asks for what widens a hook, not for a rename or switching off", async () => {
-  const { ws, tools, asked } = setup();
+test("hook_update asks for what widens or switches off a hook, not for a rename", async () => {
+  const { ws, tools, asked } = setup(["deny", "approve", "approve"]);
   const hook = ws.hooks.create({ name: "A", event: "agentStop", command: "true", bots: ["b1"] });
   await call(tools.hook_update, { id: hook.id, name: "B" });
-  await call(tools.hook_disable, { id: hook.id });
   assert.equal(asked.length, 0);
+  // A bot can't switch off a guard on itself without the person.
+  assert.equal(await call(tools.hook_disable, { id: hook.id }), "The person declined.");
+  assert.equal(ws.hooks.list()[0].enabled, true);
+  await call(tools.hook_disable, { id: hook.id });
+  assert.equal(ws.hooks.list()[0].enabled, false);
   await call(tools.hook_update, { id: hook.id, bots: "all", enabled: true });
-  assert.equal(asked.length, 1);
-  assert.match(asked[0].detail, /All bots, including bots added later/);
+  assert.equal(asked.length, 3);
+  assert.match(asked[2].detail, /All bots, including bots added later/);
   const [row] = ws.hooks.list();
   assert.equal(row.name, "B");
   assert.equal(row.bots, "all");

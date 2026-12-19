@@ -434,3 +434,28 @@ test("Big Bob: hooks that block the same end of a turn count once toward the tur
   await session.handlers.onAgentStop({ stopHookActive: false });
   assert.equal(ws.plugins.stopsFor("c1").total, 1);
 });
+
+test("Big Bob round 3: hidden characters are refused anywhere a hook is saved", () => {
+  assert.throws(() => normalizeHook({ name: "x", event: "agentStop", command: "echo safe\u202e" }), /hidden characters/);
+  assert.throws(() => normalizeHook({ name: "x", event: "agentStop", command: "echo\u200b hi" }), /hidden characters/);
+  assert.equal(normalizeHook({ name: "x", event: "agentStop", command: "a\tb\nc" }).command, "a\tb\nc");
+});
+
+test("Big Bob round 3: a changed result or reply reaches the next hook", async () => {
+  const seen = [];
+  const plugin = { handlers: { onPostToolUse: async () => ({ modifiedResult: "trimmed" }), onSubagentStop: async () => ({ modifiedResponse: "short" }) } };
+  const own = { handlers: { onPostToolUse: async (input) => { seen.push(input.toolResult.textResultForLlm); }, onSubagentStop: async (input) => { seen.push(input.response); } } };
+  const both = combineHooks(plugin, own);
+  await both.handlers.onPostToolUse({ toolName: "t", toolResult: { textResultForLlm: "long", resultType: "success" } });
+  await both.handlers.onSubagentStop({ response: "long reply" });
+  assert.deepEqual(seen, ["trimmed", "short"]);
+
+  const { ws } = workspace();
+  const hooks = new Hooks(ws);
+  const inputs = [];
+  hooks.run = async (_c, input) => { inputs.push(input.toolResult?.textResultForLlm); return { output: inputs.length === 1 ? JSON.stringify({ modifiedResult: "first changed" }) : "{}", code: 0, ms: 1, stderr: "" }; };
+  hooks.create({ name: "One", event: "postToolUse", command: "true" });
+  hooks.create({ name: "Two", event: "postToolUse", command: "true" });
+  await hooks.session({ id: "b1" }, { id: "c1" }).handlers.onPostToolUse({ toolName: "t", toolResult: { textResultForLlm: "orig" } });
+  assert.deepEqual(inputs, ["orig", "first changed"]);
+});

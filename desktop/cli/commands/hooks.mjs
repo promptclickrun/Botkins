@@ -241,6 +241,7 @@ export const hooksCommands = {
         summary: "Switch a hook off, and keep it",
         usage: "botkins hooks disable <hook>",
         async run(context) {
+          notForBots(context, "hook_disable");
           context.print(await context.client.call("hooks.setEnabled", one(context, "Name the hook (its id or name)."), false), (now) => safe(now.name) + " is off.");
         },
       },

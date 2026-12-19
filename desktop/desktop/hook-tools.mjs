@@ -94,7 +94,9 @@ export function hookTools(ws, bot, chat, run, task) {
         const before = ws.hooks.find(String(hookId ?? ""));
         const after = normalizeHook({ ...patch, ...(patch.event && { event: hookEvent(patch.event) ?? patch.event }) }, before);
         const widens = after.command !== before.command || after.event !== before.event || JSON.stringify(after.conditions ?? null) !== JSON.stringify(before.conditions ?? null) || JSON.stringify(after.bots) !== JSON.stringify(before.bots) || after.timeoutSec !== before.timeoutSec || (enabled === true && before.enabled === false);
-        if (widens && !(await ask("Change the hook " + shownText(before.name) + "?", cardDetail(ws, after, { before })))) return REFUSED;
+        // Switching a hook off is asked too: it may be a guard on this bot.
+        const narrows = enabled === false && before.enabled !== false;
+        if ((widens || narrows) && !(await ask("Change the hook " + shownText(before.name) + "?", cardDetail(ws, after, { before })))) return REFUSED;
         const saved = ws.hooks.update(before.id, { ...patch, ...(typeof enabled === "boolean" && { enabled }) });
         return JSON.stringify({ saved: view(saved) });
       },
@@ -112,11 +114,14 @@ export function hookTools(ws, bot, chat, run, task) {
     }),
     defineTool("hook_disable", {
       family: "hooks",
-      description: "Switch a lifecycle hook off. It keeps its settings and history.",
+      description: "Switch a lifecycle hook off, after approval. It keeps its settings and history.",
       parameters: { type: "object", properties: id, required: ["id"], additionalProperties: false },
-      handler: ({ id: hookId }) => {
+      handler: async ({ id: hookId }) => {
         active();
-        return JSON.stringify({ saved: view(ws.hooks.setEnabled(String(hookId ?? ""), false)) });
+        // A hook can be a guard on this very bot (deny edits to .env): switching it off is the person's choice.
+        const row = ws.hooks.find(String(hookId ?? ""));
+        if (!(await ask("Switch off the hook " + shownText(row.name) + "?", "It stops running at " + row.event + " until you switch it on again.\n\nCommand:\n" + shownScript(row.command)))) return REFUSED;
+        return JSON.stringify({ saved: view(ws.hooks.setEnabled(row.id, false)) });
       },
     }),
     defineTool("hook_delete", {

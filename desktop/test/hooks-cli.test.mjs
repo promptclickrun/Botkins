@@ -172,6 +172,7 @@ test("a bot's shell is sent to its hook tools", { skip }, async () => {
     [["hooks", "enable", "Fmt", "--yes"], "hook_update"],
     [["hooks", "test", "Fmt", "--yes"], "hook_test"],
     [["hooks", "remove", "Fmt", "--yes"], "hook_delete"],
+    [["hooks", "disable", "Fmt"], "hook_disable"],
     [["hooks", "market", "install", "x@market", "--yes", "--token", "t"], "hook_add"],
   ]) {
     const done = await botkins(argv, { env });

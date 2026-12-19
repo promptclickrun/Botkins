@@ -47,6 +47,7 @@ const cutEnd = (text, max = ERROR_KEPT, cut = false) => {
 };
 const DEFAULT_TIMEOUT = 10;
 
+const HIDDEN = /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/u;
 const plain = (value) => !!value && typeof value === "object" && !Array.isArray(value);
 const words = (value, max, what) => {
   if (typeof value !== "string" || /[\0\r\n]/.test(value) || !value.trim() || value.trim().length > max) throw new Error(what);
@@ -80,6 +81,8 @@ export function normalizeHook(input, before = {}) {
   if (typeof command !== "string" || !command.trim() || command.includes("\0") || command.length > HOOK_LIMITS.command) {
     throw new Error("Give the hook a command of up to " + HOOK_LIMITS.command + " characters.");
   }
+  // What a person reviews is what runs: no direction overrides, zero-width or other hidden characters.
+  if (HIDDEN.test(command.replace(/[\t\n]/g, ""))) throw new Error("The hook's command has hidden characters. Remove them, then save it again.");
   let conditions;
   if (given.conditions !== undefined && given.conditions !== null) {
     if (!plain(given.conditions) || Object.keys(given.conditions).some((key) => key !== "tools" && key !== "files")) throw new Error("Conditions are tools and files.");
@@ -166,6 +169,18 @@ export function matches(hook, input) {
   return true;
 }
 
+/** The next hook's input: what an earlier hook changed (prompt, arguments, result, reply) passed along. */
+function carried(input, out) {
+  if (!out) return input;
+  let next = input;
+  if (typeof out.modifiedPrompt === "string") next = { ...next, prompt: out.modifiedPrompt };
+  if (plain(out.modifiedArgs)) next = { ...next, toolArgs: out.modifiedArgs, ...(Object.hasOwn(next, "arguments") && { arguments: out.modifiedArgs }) };
+  if (typeof out.modifiedResult === "string") next = { ...next, toolResult: { ...(plain(next.toolResult) ? next.toolResult : {}), textResultForLlm: out.modifiedResult } };
+  else if (plain(out.modifiedResult)) next = { ...next, toolResult: { ...(plain(next.toolResult) ? next.toolResult : {}), ...out.modifiedResult } };
+  if (typeof out.modifiedResponse === "string") next = { ...next, response: out.modifiedResponse };
+  return next;
+}
+
 /**
  * One turn's hooks from two sources (a plugin session's and the standalone ones), each run once
  * per event: the plugins' first, then the standalone ones, with what the first changed passed on.
@@ -184,9 +199,7 @@ export function combineHooks(first, second) {
       const a = (await earlier(input, invocation)) ?? undefined;
       // A denied call is denied: the standalone hooks don't run for a call that won't happen.
       if (a?.permissionDecision === "deny") return a;
-      let next = input;
-      if (typeof a?.modifiedPrompt === "string") next = { ...next, prompt: a.modifiedPrompt };
-      if (plain(a?.modifiedArgs)) next = { ...next, toolArgs: a.modifiedArgs };
+      const next = carried(input, a);
       const b = (await handler(next, invocation)) ?? undefined;
       const merged = mergeHookOutput("", mergeHookOutput("", {}, a), b);
       return Object.keys(merged).length ? merged : undefined;
@@ -540,8 +553,7 @@ export class Hooks {
           if (event === "agentStop" && parsed?.decision === "block") parsed = this.limitStop(row, stops, input, parsed, chatId, combined.decision === "block");
           combined = mergeHookOutput(event, combined, parsed);
           if (parsed?.permissionDecision === "deny") break;
-          if (typeof parsed?.modifiedPrompt === "string") current = { ...current, prompt: parsed.modifiedPrompt };
-          if (plain(parsed?.modifiedArgs)) current = { ...current, toolArgs: parsed.modifiedArgs, arguments: parsed.modifiedArgs };
+          current = carried(current, parsed);
         }
         return Object.keys(combined).length ? combined : undefined;
       };
