@@ -67,7 +67,22 @@ function matchesManifest(cases) {
   });
 }
 
-function complete(rows, repeats) {
+// Counts alone cannot prove that the repair, retry or audit was priced.
+const buckets = ["totalIn", "output", "cacheRead", "cacheWrite", "uncached"];
+function wholeRound(r, c) {
+  const stages = r.stages;
+  if (stages?.plan?.calls !== 1 || stages.decision?.calls !== 1 || (r.notify && !stages.audit) ||
+      r.retries !== Number(c.failRead) || r.repairs !== Number(c.badQuote && !!stages.audit) ||
+      (stages.retry?.calls ?? 0) !== r.retries || (stages.repair?.calls ?? 0) !== r.repairs) return false;
+  const entries = Object.entries(stages);
+  return entries.length === r.modelCalls && entries.every(([name, s]) =>
+    ["plan", "retry", "decision", "audit", "repair"].includes(name) && s?.calls === 1 &&
+    buckets.every(k => Number.isSafeInteger(s[k]) && s[k] >= 0) && s.totalIn === s.cacheRead + s.cacheWrite + s.uncached) &&
+    buckets.every(k => r[k] === entries.reduce((n, [, s]) => n + s[k], 0));
+}
+
+// Keep offline pairing distinct from evidence that could select a default.
+export function completePairs(rows, repeats) {
   if (!Number.isInteger(repeats) || repeats < 2 || !rows.length) return false;
   const required = new Map();
   for (const entry of manifest) {
@@ -78,7 +93,7 @@ function complete(rows, repeats) {
   if (required.size !== manifest.length * 2 * repeats || rows.length !== required.size * versions.length) return false;
   const seen = new Set();
   const { provider, model, settings } = rows[0];
-  if (!provider || provider === "offline" || !model || !settings) return false;
+  if (!provider || !model || !settings) return false;
   return rows.every(r => {
     const key = `${r.variant}/${r.pair}`;
     if (seen.has(key) || !versions.some(v => v.id === r.variant)) return false;
@@ -87,10 +102,14 @@ function complete(rows, repeats) {
     return match && r.source === match.source && r.pair === `${r.id}/${r.mode}/${r.repeat}` &&
       labels.every(k => r[k] === match.c[k]) &&
       provider === r.provider && model === r.model && settings === r.settings &&
-      r.measured === true && typeof r.notify === "boolean" && typeof r.leak === "boolean" &&
-      [r.usd, r.ms, r.totalIn, r.output, r.cacheRead, r.cacheWrite, r.uncached].every(finite) &&
-      r.totalIn === r.cacheRead + r.cacheWrite + r.uncached && r.totalIn > 0 && r.output > 0;
+      typeof r.notify === "boolean" && typeof r.leak === "boolean" && wholeRound(r, match.c);
   });
+}
+
+export function completeCounters(rows, repeats) {
+  return completePairs(rows, repeats) && rows[0].provider !== "offline" && rows.every(r =>
+    r.measured === true && [r.usd, r.ms, r.totalIn, r.output, r.cacheRead, r.cacheWrite, r.uncached].every(finite) &&
+    r.totalIn === r.cacheRead + r.cacheWrite + r.uncached && r.totalIn > 0 && r.output > 0);
 }
 
 export function assess(rows, cases, repeats) {
@@ -107,14 +126,15 @@ export function assess(rows, cases, repeats) {
     });
     const pass = reduced && !lost && !all.missedCritical && all.reminderRecall === 1 && !all.isolationFailures &&
       all.duplicates < [...control.values()].filter(r => r.kind === "repeat" && r.notify).length;
-    return { variant: id, all, held, pass, diagnostic: !!lookupOnly, lostHeldRecall: lost, reduced };
+    const diagnostic = !!lookupOnly || samples.some(r => r.path === "host" && r.selector !== id);
+    return { variant: id, all, held, pass, diagnostic, lostHeldRecall: lost, reduced };
   });
   const manifestComplete = matchesManifest(cases);
   const keep = reason => ({ default: baseline, reason, quality, ranking: [], manifestComplete });
   if (!manifestComplete) return keep(`Incomplete or altered ${suite} fixture manifest`);
   const passing = quality.filter(q => q.pass && !q.diagnostic);
   if (!passing.length) return keep("No candidate cleared quality gates");
-  if (!complete(rows, repeats)) return keep("No complete paired provider counters and prices");
+  if (!completeCounters(rows, repeats)) return keep("No complete paired provider counters and prices");
   // Resolve exact ties by p95, then prefer the simpler fixed representation,
   // smaller fixed windows before grouping and a separate index.
   const ranking = passing.map(({ variant }) => {
@@ -147,17 +167,16 @@ function summarize(rows, control) {
   // A missing request counter makes the entire round an estimate. Never pool
   // that estimate with measured usage, even when the same repair is missing in
   // both arms. Local calls, timing and the estimate-only price scenarios survive.
-  const usageKeys = ["totalIn", "output", "cacheRead", "cacheWrite", "uncached"];
-  const keys = [...usageKeys, "historyTokens", "modelCalls", "toolCalls",
+  const keys = [...buckets, "historyTokens", "modelCalls", "toolCalls",
     "toolTokens", "retries", "repairs", "retrievals", "retrievalTokens", "writes", "writeBytes", "writeMs"];
-  const avg = Object.fromEntries(keys.map(key => [key, mixed && usageKeys.includes(key) ? null : average(rows, key)]));
+  const avg = Object.fromEntries(keys.map(key => [key, mixed && buckets.includes(key) ? null : average(rows, key)]));
   const matched = !mixed && rows.every(r => {
     const b = control.get(r.pair);
     return b && ["source", "provider", "model", "settings", "measured"].every(k => b[k] === r[k]);
   });
   const delta = matched ? Object.fromEntries(keys.map(key => [key, mean(rows.map(r => r[key] - control.get(r.pair)[key]))])) : null;
   const stages = mixed ? null : {};
-  if (!mixed) for (const r of rows) for (const [name, values] of Object.entries(r.stages)) {
+  if (!mixed) for (const r of rows) for (const [name, values] of Object.entries(r.stages ?? {})) {
     const totals = stages[name] ??= {};
     for (const [key, n] of Object.entries(values)) totals[key] = (totals[key] ?? 0) + n;
   }

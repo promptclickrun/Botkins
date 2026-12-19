@@ -12,15 +12,35 @@ const table = (columns, rows) => {
   return data.map(row => row.map((s, i) => i ? s.padStart(widths[i]) : s.padEnd(widths[i])).join("  ").trimEnd()).join("\n");
 };
 
+function compare(parity) {
+  if (!parity) return [];
+  return [
+    "Disabled host adapter | local synthetic data only",
+    `Matched ${parity.pairs} of ${parity.referenceRounds} reference rounds. Mismatches: ${parity.mismatches}. Complete manifests: ${parity.complete}.`,
+    `Reference counter rounds: ${parity.referenceCounted}. Complete counters: reference=${parity.referenceCounters}, host=${parity.hostCounters}.`,
+    "Match by layout, source identity, split, workload, cache mode, repeat and settings. Compare decisions,",
+    "scope, model calls, retries and citation repairs. Host bytes, local time and source calls are measured separately.",
+    "QuietDup, BusyDup and CriticalHits are held-out. Flips count matter/cache cells with different verdicts",
+    "across repeats. DupRange is the full-set count range per repeat. Plan/Read count rounds with a fresh",
+    "comparison block there. dRefIn is mean estimated host input minus reference input, not a cost ranking.",
+    table("Layout Pairs Drift QuietDup BusyDup CriticalHits Flips DupRange Plan Read dRefIn", parity.variants.map(v => [
+      v.variant, v.n, v.drift, v.quiet.join("/"), v.busy.join("/"), v.critical.join("/"),
+      `${v.changes}/${v.comparisons}`, v.duplicates.join(".."), v.planning, v.source,
+      v.inputDifference === null ? "n/a" : whole(v.inputDifference)])),
+    "",
+  ];
+}
+
 export function summary(result) {
-  const { cells, quality } = result;
+  const { cells, quality, parity } = result;
   const name = c => `${c.workload}/${c.mode}/${c.variant}`;
   const verdict = `Review default: ${result.default}. ${result.reason}. No production change.`;
   // The offline comparison below assumes all layouts and both workloads. A
   // diagnostic subset or counter adapter may have no valid paired intervals.
-  if (!result.manifestComplete || result.counted || cells.length !== quality.length * 4 || cells.some(c => !c.delta)) {
+  if (!result.manifestComplete || parity?.complete === false || result.counted || cells.length !== quality.length * 4 || cells.some(c => !c.delta)) {
     return [
       `Recommendation replay | ${result.suite} | ${result.trials} rounds`, verdict,
+      ...compare(parity),
       "Counts are whole rounds. Mixed counter and estimate cells have unavailable token aggregates.",
       table("Provider/Model/Load/Cache/Layout Counted Estimated Usage In Out", cells.map(c => [
         `${c.provider}/${c.model}/${name(c)}`, c.counted, c.estimated, c.usage,
@@ -35,15 +55,16 @@ export function summary(result) {
   const order = c => variants.indexOf(c.variant) + variants.length * ((c.workload === "quiet" ? 0 : 2) + (c.mode === "cold" ? 0 : 1));
   const sorted = cells.toSorted((a, b) => order(a) - order(b));
   const byLoad = sorted.filter(c => c.mode === "cold");
-  const diagnostic = quality.find(q => q.diagnostic).held;
+  const diagnostic = quality.find(q => q.variant === "lines8-refresh").held;
   const busy = id => sorted.find(c => c.workload === "busy" && c.mode === "warm" && c.variant === id).avg;
   return [
     `Recommendation replay | ${result.suite} | Node ${process.versions.node} | ${cells[0].provider}/${cells[0].model}`,
     verdict,
     "From desktop: npm ci --offline --ignore-scripts (with a populated cache) or use installed locked dependencies.",
-    "Run: node test/recommendation-bench/run.mjs (add --json for all aggregates, including per-stage totals)",
-    `Regression: node --test test/recommendation-bench.test.mjs`,
+    `Run: node test/recommendation-bench/run.mjs${parity ? " --host" : ""} (add --json for all aggregates, including per-stage totals)`,
+    `Regression: node --test test/recommendation-bench.test.mjs${parity ? " test/recommendation-parity.test.mjs test/proactive-recommendations.test.mjs" : ""}`,
     "",
+    ...compare(parity),
     `${result.trials} local rounds = ${result.matters} distinct matters x ${result.repeats} repeats x cold/warm x ${quality.length} layouts.`,
     `Each cost cell: ${cells[0].counted} counter rounds, ${cells[0].estimated} estimated rounds, ${cells[0].quality.matters} matters. Same sources and settings (${result.settings}).`,
     `Provider-counter rounds: ${result.counted}. Actual provider tokens, cache use, spend and latency: unavailable.`,
@@ -55,15 +76,28 @@ export function summary(result) {
     ...prices.map((p, i) => `  ${i ? "B" : "A"} ${p}`),
     "",
     "Quality of the visibility probe, not model performance",
-    "The real planning prompt includes up to eight first lines and twelve outcomes. The deterministic probe",
+    parity ? "Baseline planning includes up to eight first lines and twelve outcomes. The deterministic probe"
+      : "The real planning prompt includes up to eight first lines and twelve outcomes. The deterministic probe",
     "matches visible matter + fact text or the latest structured fact. A due repeat overrides unchanged facts.",
-    "The real candidate evaluator runs with one exact-key control and a stubbed citation audit, not a live host.",
-    "No bank, learning, connector, live summarization or delivery. Contention is an ordered event replay.",
+    ...(parity ? [
+      "The host runs Proactive.wake, prompt, sourceTools, refreshSources, decide, delivery checks and finished.",
+      "The target has a Matters delivery when previously alerted. Other scopes are seeded in separate gates.",
+      "The source account, workspace shell, delivery target, proposer and citation model are simulated. One",
+      "exact-key control; other rows model changed or legacy keys. No external provider or device was tested.",
+    ] : ["The real candidate evaluator runs with one exact-key control and a stubbed citation audit, not a live host."]),
+    parity ? "No live account, learned preferences or real delivery. Contention is an ordered event replay."
+      : "No bank, learning, connector, live summarization or delivery. Contention is an ordered event replay.",
     "Held-out matters use different IDs, facts and wording. Scenarios share templates. Intervals are descriptive.",
     "The expired repeat is reworded and older than all three compact windows. Only a full fixture manifest can rank layouts.",
     "Compact = newest delivered records. Digest = newest per matter. Index = four timestamps, keys and revisions.",
-    "Inline keeps the clock early. Overlap keeps redundant outcomes. Otherwise structured layouts put stable",
-    "instructions first and remove covered outcomes. Lines8-refresh isolates lookup without changing planning.",
+    ...(parity ? [
+      "Seven native paths. Three test-only compact12 controls move the clock first and/or add outcomes back",
+      "to planning. They do not change audit layout. Native lines8-refresh uses receipt facts and rolling",
+      "instructions, not the literal baseline. These four controls cannot win. The host can retrieve a keyed",
+      "match in planning and suppress a second copy at read time. An intervening reply still travels with the read.",
+      "Critical counts misses below. The held-out split has 48 distinct matters, including 22 repeat opportunities.",
+    ] : ["Inline keeps the clock early. Overlap keeps redundant outcomes. Otherwise structured layouts put stable",
+      "instructions first and remove covered outcomes. Lines8-refresh isolates lookup without changing planning."]),
     "Dup = repeat alerts / repeat opportunities. P = correct alerts / alerts. R = correct alerts / expected.",
     "95% Wilson range counts distinct repeat matters with any failure, not independent copies of each replay.",
     table("Layout Split Rounds Dup Rate Wilson95 P R MissChange Critical ReminderHits IsolationFaults ProbeGate", quality.flatMap(q =>
@@ -88,8 +122,12 @@ export function summary(result) {
     })),
     "",
     "Work per round (same counts warm and cold)",
-    "Hist = planning history tokens. Model = simulated requests. Tools include source attempts and local refresh.",
-    "Result tokens include the lookup subset and are already charged in continuation input. Retries and repairs",
+    ...(parity ? [
+      "Hist = planning history tokens. Model = simulated requests. Tools count actual source attempts including",
+      "unchanged automatic rereads, which add no model input. Lookups count planning and successful read probes.",
+      "LookupTok is the comparison subset of Hist and ResultTok, not an additional charge. Retries and repairs",
+    ] : ["Hist = planning history tokens. Model = simulated requests. Tools include source attempts and local refresh.",
+      "Result tokens include the lookup subset and are already charged in continuation input. Retries and repairs"]),
     "are included in Model. Writes amortize new deliveries and responses. WriteB counts serialized bytes,",
     "not disk I/O. No extra model writes. Provider-specific tool fees, storage and transport overhead unknown.",
     table("Load/Layout Hist Model Tools Retry Repair ResultTok Lookups LookupTok Writes WriteB", byLoad.map(({ workload, variant, avg: a }) => [
@@ -101,7 +139,7 @@ export function summary(result) {
     table("Load/Cache/Layout p50ms p95ms MaxMs Slowest MaxTokens Largest", sorted.map(c => [name(c),
       ...[c.ms.p50, c.ms.p95, c.ms.max].map(usd), c.ms.worst, c.tokens.max, c.tokens.worst])),
     "",
-    `Lookup with unchanged planning: ${diagnostic.failures.length} failed held-out matters out of ${diagnostic.matters}.`,
+    `${parity ? "Host lines8-refresh diagnostic" : "Lookup with unchanged planning"}: ${diagnostic.failures.length} failed held-out matters out of ${diagnostic.matters}.`,
     `Busy compact12: removing overlap saved ${whole(busy("compact12-overlap").totalIn - busy("compact12").totalIn)} estimated input tokens per round.`,
     `Moving the clock behind stable instructions added ${whole(busy("compact12").cacheRead - busy("compact12-inline").cacheRead)} simulated cache reads (tokens) per warm round.`,
     "Review: do not select a window from this run. All structured layouts refresh the matching matter before",
@@ -111,5 +149,11 @@ export function summary(result) {
     "Require critical and reminder hits, fewer duplicates, no lost held-out positives and no scope failures.",
     "Rank by counter-priced cost, then p95 and simplicity. Keep lines8 on uncertainty. After any separately",
     "approved rollout, compare aggregate usage and outcomes by workload with the control and revert on regression.",
+    ...(parity ? [
+      "Rollback: omit recommendationContext or set recommendationContextRollback: true in the Workspace options",
+      "when constructing the host. The override preserves preferences, watches and stored delivery history.",
+      "No rollout data exists. Compare duplicate rate, missed changes, reminder recall and isolation alongside",
+      "counter-priced USD/1000, cache buckets and p95 by provider/workload. Do not log prompts or source text.",
+    ] : []),
   ].join("\n");
 }

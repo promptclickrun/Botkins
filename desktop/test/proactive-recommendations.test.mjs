@@ -26,12 +26,12 @@ function setup(t, variant, options = {}) {
     seen.calls++;
     return { data: { content: await seen.answer(prompt, session) } };
   });
-  const open = recommendationContext => new Workspace(dir, client, () => {}, { ...options, recommendationContext });
+  const open = (recommendationContext, overrides) => new Workspace(dir, client, () => {}, { ...options, recommendationContext, ...overrides });
   let ws = open(variant);
   t.after(() => ws.close());
   ws.proactive.setBot(bot, config);
   const audits = stubVerifier(ws);
-  return { ws, p: ws.proactive, seen, audits, restart(mode) { ws.close(); ws = open(mode); return ws.proactive; } };
+  return { ws, p: ws.proactive, seen, audits, restart(mode, overrides) { ws.close(); ws = open(mode, overrides); return ws.proactive; } };
 }
 
 // Exercise the production decision and receipt boundary, with only synthetic delivery targets.
@@ -418,11 +418,11 @@ test("the host matter projection wins over a second copy of the same run, refres
     resolution: null, priorResolution: { deliveryId: "earlier", matterId: "matter-01", sourceRevision: "v0", at: now - 1, outcome: "intentional", summary: "Old order" } };
   const work = { hostId: "host", principal: { kind: "owner" }, privateContext: true, ownerBotIds: [bot] };
   const records = [current, ...["hostId", "person", "botId", "status"].map(field => ({ ...current, [field]: "other", deliveryId: field, fact: "FORBIDDEN" }))];
-  ws.matters = { ownerWork: () => work, context(ctx, id) {
+  Object.assign(ws.matters, { ownerWork: () => work, context(ctx, id) {
     assert.equal(ctx, work);
     assert.equal(id, bot);
     return { recent: records.map(d => ({ ...d, resolutionJournal: ["FORBIDDEN"] })) };
-  } };
+  } });
   const c = check();
   const prompt = p.prompt(bot, c);
   assert.doesNotMatch(prompt, /FORBIDDEN/);
@@ -490,11 +490,12 @@ function joinDelivery(ws, overrides = {}) {
     matterId: "matter-01", sourceRevision: "v1", at: now, fact: "Pickup Friday", action: "Collect",
     reAlertWhen: "Day changes", resolution: null, priorResolution: null, ...overrides };
   const rows = [d];
-  ws.matters = { ownerWork: () => work, context: (ctx, id, limit, matterId) => {
+  // Stub the projection, not the store: Workspace.save still calls persisted().
+  Object.assign(ws.matters, { ownerWork: () => work, context: (ctx, id, limit, matterId) => {
     assert.equal(ctx, work);
     assert.equal(id, bot);
     return { recent: structuredClone(rows.slice(0, limit)), matching: structuredClone(rows.find(r => r.matterId === matterId) ?? null) };
-  } };
+  } });
   return { d, rows, cancel() {
     d.resolution = { deliveryId: d.deliveryId, sourceRevision: d.sourceRevision, matterId: d.matterId, resolutionId: "cancel",
       at: now + 7, outcome: "handled", summary: "Collected by courier" };
@@ -883,4 +884,81 @@ test("a v2 prior answer uses the v1 delivery guard across restart and preserves 
   answer.deliveryId = "unbound";
   answer.summary = copiedSummary;
   assert.doesNotMatch(next.prompt(bot, check()), /blue parcel/i, "missing receipt cannot supply unchecked text");
+});
+
+// Exercise the actual host store, including the journal and chat evidence path.
+// The connector ID, model key and canonical matter ID are deliberately distinct.
+function record(store, row) {
+  const work = store.ownerWork();
+  const { matterId } = store.observe(work, { botId: bot, sourceId: parcel.id,
+    evidenceKey: "fixture", eventKey: parcel.id, sourceRevision: row.revision });
+  const d = { version: 1, hostId: work.hostId, botId: bot, person: "owner", status: "delivered",
+    deliveryId: row.runId, matterId, sourceRevision: row.revision, at: row.at,
+    fact: row.fact, action: row.action, reAlertWhen: row.again };
+  assert.ok(store.recordDelivery(work, d).recorded);
+  assert.equal(store.recordDelivery(work, d).recorded, false);
+  return matterId;
+}
+
+for (const [label, read, summary, expected] of [
+  ["copied body", parcel, copiedSummary, ""],
+  ["safe summary", parcel, "Collected in person", "Collected in person"],
+  ["unresolved batch", { rows: [parcel, { id: order.factKey, body: otherBody }] }, "Collected in person", ""],
+]) test(`Matters restart: ${label} stays bound to its original alert in planning and audit`, async t => {
+  const { row, ws, restart } = await cleanReceipt(t, read);
+  const id = record(ws.matters, row);
+  const p = restart("compact8");
+  p.setBot(bot, { watch: ["context"] });
+  const chat = p.ws.chat(row.chatId);
+  await p.ws.send(chat.id, copiedSummary, { clientMessageId: "reply1" });
+  const runId = chat.messages.find(m => m.clientMessageId === "reply1").runId;
+  const store = p.ws.matters;
+  const answer = () => store.answerTurn(store.ownerWork(), chat, runId, { outcome: "handled", summary });
+  assert.equal(answer().replay, false);
+  assert.equal(answer().replay, true);
+  const v2 = await deliver(p, { ...order, revision: "v2", title: "Collection fee changed" },
+    { runId: "second", at: Date.now() + 1 });
+  assert.ok(v2.run.delivery);
+  assert.equal(record(store, p.recommendations.receipts(bot, "owner")[0]), id);
+  const live = restart("compact8");
+  const restored = live.ws.matters;
+  const work = restored.ownerWork();
+  assert.equal(restored.answerTurn(work, live.ws.chat(row.chatId), runId, { outcome: "handled", summary }).replay, true);
+  assert.equal(restored.matter(id).resolutionJournal.length, 1);
+  const [current] = restored.context(work, bot, 2).recent;
+  assert.equal(current.resolution, null);
+  assert.equal(current.priorResolution.deliveryId, row.runId);
+  const c = { ...check(), evidence: currentContext(live.ws, bot, "owner") };
+  const prompt = live.prompt(bot, c);
+  const [head, prior] = recent(prompt);
+  assert.equal(head.result, "open");
+  assert.equal(head.revision, "v2");
+  assert.deepEqual(head.priorResolution, { result: "handled", response: expected });
+  assert.equal(prior.result, "handled");
+  assert.equal(prior.response ?? "", expected);
+  const audits = stubVerifier(live.ws);
+  const tool = await readTool(live.ws, c, () => ({ id: parcel.id, fact: "Fee increased" }));
+  const output = await tool.read();
+  tool.close();
+  await live.decide(live.routine(bot).chat, c, { candidates: [{ ...order, title: "Fee increased", revision: "v3", refs: [output.split(" ")[0]] }] });
+  assert.equal(audits.length, 1);
+  const context = audits[0].packet.context;
+  assert.deepEqual(context.recent, [head]);
+  assert.doesNotMatch(JSON.stringify([live.recommendations.receipts(bot, "owner"), prompt, context]), /blue parcel|red suitcase/i);
+});
+
+test("host rollback overrides an experimental selector without erasing history, watches or preferences", async t => {
+  const { ws, row, restart } = await cleanReceipt(t, parcel);
+  record(ws.matters, row);
+  const work = ws.matters.ownerWork();
+  ws.matters.track(work, { botId: bot, sourceId: parcel.id, title: "Watch collection", next: "Check fee", nextCheckAt: row.at + 5000 });
+  ws.matters.resolve(work, row.runId, { outcome: "handled", summary: "Collected" });
+  const before = structuredClone([ws.proactive.config(bot), ws.matters.persisted(), ws.proactive.state.bots[bot].recommendations]);
+  const rolled = restart("compact8", { recommendationContextRollback: true });
+  assert.ok(!rolled.recommendations);
+  assert.deepEqual(recent(rolled.prompt(bot, check())), [order.title]);
+  await deliver(rolled, { ...order, factKey: "other" }, { runId: "baseline", at: Date.now() });
+  const resumed = restart("compact8");
+  assert.deepEqual([resumed.config(bot), resumed.ws.matters.persisted(), resumed.state.bots[bot].recommendations], before);
+  assert.equal(recent(resumed.prompt(bot, check())).find(r => r.revision === "v1").result, "handled");
 });

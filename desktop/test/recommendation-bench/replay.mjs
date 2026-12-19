@@ -56,9 +56,11 @@ function totals(calls, model, cache) {
   return sum;
 }
 
-const tools = [{ name: "readOpen", arguments: ["matter", "knownRevision"], returns: "current rows" }];
+export const tools = [{ name: "readOpen", arguments: ["matter", "knownRevision"], returns: "current rows" }];
 
-async function round(c, v, backend, cache, trial) {
+// Both paths meter the exact requests they send, including repair packets. The
+// request buffers are private to the current trial and its warm successor.
+export function meter(c, backend, cache, trial) {
   const calls = [];
   const stats = { toolCalls: 0, toolTokens: 0, retries: 0, repairs: 0, retrievals: 0, retrievalTokens: 0,
     writes: 0, writeBytes: 0, writeMs: 0, leak: false };
@@ -78,6 +80,16 @@ async function round(c, v, backend, cache, trial) {
     return output;
   }
   const start = performance.now();
+  function finish(notify, historyBytes) {
+    const ms = performance.now() - start;
+    return { ...stats, ms, notify, historyTokens: tokens(historyBytes), modelCalls: calls.length,
+      ...totals(calls, backend.model, cache) };
+  }
+  return { stats, ask, finish };
+}
+
+async function round(c, v, backend, cache, trial) {
+  const { stats, ask, finish } = meter(c, backend, cache, trial);
   const p = prepare(c, v);
   const request = { tools, prompt: p.prompt, turns: [] };
   const tool = result => {
@@ -143,9 +155,7 @@ async function round(c, v, backend, cache, trial) {
     }
     stats.writeMs = performance.now() - t;
   }
-  const ms = performance.now() - start;
-  return { ...stats, ms, notify: !!winner, historyTokens: tokens(p.historyBytes), modelCalls: calls.length,
-    ...totals(calls, backend.model, cache) };
+  return finish(!!winner, p.historyBytes);
 }
 
 export function sourceKey(c) {
@@ -154,7 +164,11 @@ export function sourceKey(c) {
 }
 
 // In-process only. The CLI never loads a connector, provider or trace file.
-export async function runSuite(cases, repeats = 3, backend = offline) {
+export function runSuite(cases, repeats = 3, backend = offline) {
+  return runPaired(cases, repeats, backend, round, "");
+}
+
+export async function runPaired(cases, repeats, backend, executeRound, prefix) {
   const results = [];
   const groups = Map.groupBy(cases, c => `${c.split}/${c.workload}`);
   for (let repeat = 0; repeat < repeats; repeat++) for (const group of groups.values()) {
@@ -167,9 +181,9 @@ export async function runSuite(cases, repeats = 3, backend = offline) {
         const v = versions[(offset + repeat + i) % versions.length];
         const cache = mode === "cold" ? [] : [...seeds.get(previous.id + v.id)];
         const pair = `${id}/${mode}/${repeat}`;
-        const trial = { mode, repeat, namespace: digest(`${pair}/${v.id}`),
-          seed: mode === "warm" ? digest(`${previous.id}/cold/${repeat}/${v.id}`) : null };
-        const result = await round(c, v, backend, cache, trial);
+        const trial = { mode, repeat, namespace: digest(`${prefix}${pair}/${v.id}`),
+          seed: mode === "warm" ? digest(`${prefix}${previous.id}/cold/${repeat}/${v.id}`) : null };
+        const result = await executeRound(c, v, backend, cache, trial);
         if (mode === "cold") seeds.set(id + v.id, cache);
         const { provider, model, settings } = backend;
         results.push({ id, pair, source, split, workload, kind, expected, mode, repeat,

@@ -1115,7 +1115,9 @@ export class Workspace {
       ...(options?.channels ?? {}),
     });
     registerBuiltInAdapters(this.channels);
-    this.proactive = new Proactive(this, options?.fetchHeadlines, options?.recommendationContext);
+    // Host-only kill switch. Do not migrate or discard receipts on rollback.
+    const recommendationContext = options?.recommendationContextRollback ? undefined : options?.recommendationContext;
+    this.proactive = new Proactive(this, options?.fetchHeadlines, recommendationContext);
     // Opt-in owner phone geofence transition router (`{ label, event, at }` only; never coordinates).
     this.geofences = new GeofenceRouter(this);
     // Ephemeral last owner client time zone (stamped only by validated owner human messages in owner-only chats).
