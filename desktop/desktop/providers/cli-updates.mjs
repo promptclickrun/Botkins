@@ -1,3 +1,4 @@
+import { supervisedRun } from "../compute/supervise.mjs";
 // Version checks and wait-for-idle updates for CLI-backed model providers.
 //
 // Each CLI-backed provider declares its own install/channel metadata through `provider.cliInfo()`
@@ -411,7 +412,7 @@ export class ProviderCliUpdates {
     providers,
     dataDir = null,
     fetchImpl = globalThis.fetch,
-    runTool = run,
+    compute, runTool = run,
     findBin = findBinary,
     isBusy = () => false,
     onIdleSubscribe = null,
@@ -428,6 +429,9 @@ export class ProviderCliUpdates {
     this.cacheFile = dataDir ? join(dataDir, "provider-cli-updates.json") : null;
     this.fetchImpl = fetchImpl;
     this.runTool = runTool;
+    this.installTool = (file, args, options) => compute && this.runTool === run && process.platform !== "win32"
+      ? supervisedRun(compute, file, args, { ...options, kind: "install", tool: "provider-update" })
+      : this.runTool(file, args, options);
     this.findBin = findBin;
     this.isBusy = isBusy;
     this.onIdleSubscribe = onIdleSubscribe;
@@ -792,7 +796,7 @@ export class ProviderCliUpdates {
       const cleanEnv = { ...envWithNode };
       delete cleanEnv.NPM_CONFIG_PREFIX;
       delete cleanEnv.npm_config_prefix;
-      const res = await this.runTool(npmBin, ["install", "-g", "--prefix", plan.prefix, `${plan.package}@latest`], {
+      const res = await this.installTool(npmBin, ["install", "-g", "--prefix", plan.prefix, `${plan.package}@latest`], {
         env: cleanEnv,
         timeoutMs: INSTALL_TIMEOUT_MS,
       });
@@ -805,7 +809,7 @@ export class ProviderCliUpdates {
 
     if (plan.kind === "homebrew") {
       const brewBin = (await this.findBin("brew", { env: envWithNode })) || "brew";
-      const res = await this.runTool(brewBin, ["upgrade", plan.formula], {
+      const res = await this.installTool(brewBin, ["upgrade", plan.formula], {
         env: envWithNode,
         timeoutMs: INSTALL_TIMEOUT_MS,
       });
@@ -817,7 +821,7 @@ export class ProviderCliUpdates {
     }
 
     if (plan.kind === "self") {
-      const res = await this.runTool(plan.file, plan.args, {
+      const res = await this.installTool(plan.file, plan.args, {
         env: envWithNode,
         timeoutMs: INSTALL_TIMEOUT_MS,
       });
@@ -829,7 +833,7 @@ export class ProviderCliUpdates {
     }
 
     if (plan.kind === "shell") {
-      const res = await this.runTool("/bin/sh", ["-c", plan.command], {
+      const res = await this.installTool("/bin/sh", ["-c", plan.command], {
         env: envWithNode,
         timeoutMs: INSTALL_TIMEOUT_MS,
       });

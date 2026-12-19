@@ -29,6 +29,7 @@
 //   while one that starts beside open sessions is ready in well under a second. So a model or
 //   approval change is applied to the open session, and nothing here opens a session only to
 //   close it again.
+import { providerEnvironment } from "../../compute/launch.mjs";
 import { sdkPrompt } from "../botkins/prompt.mjs";
 import { createHash, randomUUID } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
@@ -996,6 +997,7 @@ export class CopilotProvider extends ModelProvider {
       options.env = { ...process.env };
       delete options.env.COPILOT_CLI_PATH;
     }
+    if (this.compute) options.env = providerEnvironment(this.compute, options.env ?? process.env);
     return Runtime.forSpawnedStdio(options);
   }
   async startClient({ loadSavedAccount = false }, sdk, selected) {

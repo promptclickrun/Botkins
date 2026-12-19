@@ -1107,6 +1107,7 @@ const PEOPLE_GRAPH_CALLS = new Set([
 ]);
 
 const HOST_SCOPED_CALLS = new Set([
+  "hostResources",
   "providers",
   "setProviderEnabled",
   "providerConfigure",

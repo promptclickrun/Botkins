@@ -84,6 +84,8 @@ import { CredentialGrants } from "./credential-grants.mjs";
 import { RecipientGrants } from "./recipient-grants.mjs";
 import { PERMISSIONS_CAPABILITY } from "./tool-policy.mjs";
 import { releasePage, scheduleUpdateChecks } from "./updates.mjs";
+import { Compute, key as computeKey } from "./compute/host.mjs";
+import { gateway } from "./compute/system.mjs";
 import { TELEMETRY_CAPABILITY, Telemetry } from "./telemetry.mjs";
 import { COMPACTION_MODELS, Workspace } from "./workspace.mjs";
 import { fetchHeadlines } from "./feed-headlines.mjs";
@@ -337,6 +339,8 @@ export async function createRuntime({ host, dataDir, trial = false, stallStacks,
   // and the switch. A trial run keeps ids but never sends.
   const telemetry = new Telemetry({ dataDir, source: host.headless ? "host" : "desktop", version: host.version, channel: host.packaged ? "release" : "dev", config: telemetryConfig, trial });
   telemetry.watch();
+  const compute = new Compute(dataDir, trial ? undefined : gateway());
+  await compute.recover();
   // The two-container host: this process is the workspace, and the public link is another container.
   const splitHost = isSplitHost();
   const display = host.displayStatus?.();
@@ -466,12 +470,15 @@ export async function createRuntime({ host, dataDir, trial = false, stallStacks,
       dataDir: join(dataDir, "botkins-harness"),
       packages: pi.packages,
       engine: () => workspace?.state?.settings?.harnessEngine ?? DEFAULT_HARNESS_ENGINE,
-      mainEngine: new BotkinsEngine({ dataDir: join(dataDir, "botkins-harness"), bridge }),
+      mainEngine: new BotkinsEngine({ dataDir: join(dataDir, "botkins-harness"), bridge, compute }),
     }),
   ];
   // BOTKINS_PROVIDERS=copilot,claude keeps only those (in that list's order here), for tests
   // that must not depend on which tools this computer happens to have.
   const only = (env("PROVIDERS") ?? "").split(",").map((id) => id.trim()).filter(Boolean);
+  for (const provider of every) {
+    if (provider === copilot || ["codex", "opencode", "claude", "pi"].includes(provider.id) || provider instanceof AcpProvider) provider.compute = compute;
+  }
   const chosen = every.filter((provider) => only.includes(provider.id));
   providers = new Providers(chosen.length ? chosen : every);
   // Each connected provider's plan and what is left of its limits (desktop/providerusage.mjs).
@@ -552,6 +559,7 @@ export async function createRuntime({ host, dataDir, trial = false, stallStacks,
   });
   const told = heldTeam && teamFromCut(heldTeam, (chatId) => workspace.state.chats.find((chat) => chat.id === chatId));
   workspace = new Workspace(dataDir, providers, notify, {
+    compute,
     fetchHeadlines,
     updates,
     team: told ? told.team : () => link && ({ ...link.teamForApp(), people: teamPeople(link.store.data.team, link.ownerName()) }),
@@ -663,6 +671,7 @@ export async function createRuntime({ host, dataDir, trial = false, stallStacks,
   });
   // A sign-in page a provider asks for opens in the person's browser, and only a web page does.
   signIns = new SignIns({
+    compute,
     providers: () => providers,
     vault: () => workspace.vault,
     changed: (id) => workspace.providerChanged(id),
@@ -1888,6 +1897,13 @@ export async function createRuntime({ host, dataDir, trial = false, stallStacks,
     openAppRelease: () => host.shell.openExternal(releasePage),
     appInfo: () => host.info(),
     // Usage and diagnostics ("telemetry-v1"): the switch, and the Object and Device IDs About shows.
+    hostResources: async () => {
+      await compute.recover();
+      const view = compute.view();
+      const names = new Map(workspace.state.bots.map(bot => [computeKey(bot.id), bot.name]));
+      for (const job of view.jobs) job.botName = names.get(job.bot);
+      return view;
+    },
     telemetryStatus: () => telemetry.status(),
     setTelemetry: (on, options) => telemetry.setEnabled(on === true, { by: options?.by === "phone" ? "phone" : "here" }),
     // A bug report or feature request from this window, signed by this computer's link (link.feedback.send).
@@ -2191,7 +2207,7 @@ export async function createRuntime({ host, dataDir, trial = false, stallStacks,
     // told whether there is a display to show at all (desktop/link/server.mjs, headless()).
     ...(host.headless && { headless: true, displayStatus: () => host.displayStatus() }),
     // What this app supports beyond the link's own calls, by the names the phone looks for.
-    capabilities: [...linkCapabilities(), ...(updates ? [APP_UPDATE] : []), TELEMETRY_CAPABILITY, "screen-tab-v1", "screen-tab-recovery-v1"],
+    capabilities: [...linkCapabilities(), ...(updates ? [APP_UPDATE] : []), TELEMETRY_CAPABILITY, "host-resources-v1", "screen-tab-v1", "screen-tab-recovery-v1"],
     workingTab,
     // The person is looking at this window, and at that chat: a reply there needs no ping on a phone.
     attention: () => {
@@ -2656,6 +2672,7 @@ export async function createRuntime({ host, dataDir, trial = false, stallStacks,
       return Promise.allSettled([nativeBrowser.close(), signIns.close(), providers.stop(), workspace.harness.stop(), bridge.stop(), link.stop(), codexVoice?.close(), telemetryClosed, mcpClosed, externalClosed]).then((results) => {
         // Turns that ended while everything stopped wrote with `save`; anything still waiting goes now.
         workspace.close();
+        compute.close();
         return results;
       });
     },

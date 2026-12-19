@@ -9,6 +9,9 @@ import { resumeOrRecover } from "../../sessions.mjs";
 import { skillChoices, skillSupport } from "../../skills.mjs";
 import { capImages, createImageCapState, MAX_IMAGES } from "../../shared/images.mjs";
 import { promptHooks } from "../capabilities/prompt.capability.mjs";
+import { AsyncLocalStorage } from "node:async_hooks";
+import { Compute } from "../../../compute/host.mjs";
+import { supervise } from "../../../compute/supervise.mjs";
 import { harnessShell } from "../shell.mjs";
 import { harnessRead } from "../output-caps.mjs";
 import { compactionSettingsForWindow } from "../micro-compaction.mjs";
@@ -224,7 +227,26 @@ export class LegacySession extends ProviderSession {
     const customTools = [...this.tools.values()].map(tool => this.cancellable({ ...tool, execute: (...args) => this.tools.get(tool.name).execute(...args) }));
     if (!spec.sourcesOnly) {
       const env = await cliEnv({ BOTKINS_BOT_ID: spec.botId, ...spec.shellHome }, provider.env);
-      customTools.push(this.cancellable(harnessShell(createBashToolDefinition(cwd, { spawnHook: ctx => ({ ...ctx, env: { ...env } }) }), cwd)));
+      const call = new AsyncLocalStorage();
+      const operations = spec.execution && process.platform !== "win32" ? {
+        exec: async (command, folder, options) => {
+          const owner = this.spec.execution;
+          const host = new Compute(owner.dir);
+          let timeout = false;
+          try {
+            const result = await supervise(host, {
+              ...owner, tool: call.getStore(), command, cwd: folder, file: "/bin/bash", args: ["-c", command],
+              env: options.env, signal: options.signal, onData: options.onData,
+              timeoutMs: options.timeout ? options.timeout * 1000 : null, onTimeout: () => { timeout = true; },
+            });
+            if (timeout) throw new Error("timeout:" + options.timeout);
+            options.signal?.throwIfAborted();
+            return { exitCode: result.code };
+          } finally { host.close(); }
+        },
+      } : undefined;
+      const bash = harnessShell(createBashToolDefinition(cwd, { operations, spawnHook: ctx => ({ ...ctx, env: { ...env } }) }), cwd);
+      customTools.push(this.cancellable({ ...bash, execute: (id, ...args) => call.run(id, () => bash.execute(id, ...args)) }));
       customTools.push(this.cancellable(harnessRead(createReadToolDefinition(cwd))));
     }
     const { session } = await createAgentSession({ cwd, agentDir, modelRuntime: this.runtime, model: initialModel, thinkingLevel: level(this.model.reasoningEffort),

@@ -41,6 +41,7 @@ import { ClaudeArtifactsSettings } from "./ClaudeArtifactsSettings";
 import { ImageGenSettings } from "./ImageGenSettings";
 import { NativeBrowserSection } from "./AccessSettings";
 import { memberTeam, teamCan } from "./teamAccess";
+import { resourceRows, type HostResources } from "./shared/hostResources";
 import { UpdateHost } from "./UpdateHost";
 import { detectClientTimeZone, listIanaTimeZones } from "./shared/timezones";
 import { botViewFor, CHILDREN, quietLabel, quietRanges, SECTION_TEXT, sectionFor, type BotView, type SectionId } from "./settingsLayout";
@@ -473,7 +474,13 @@ function HostSettings({ state, windowState, page, setSection, initialBot, initia
           )}
           {section === "experimental" && <ExperimentalSettings state={state} bots={bots} settings={preferences} change={changePreferences} />}
           {section === "feedback" && <Feedback />}
-          {section === "about" && <><About /><Group><SettingsLink page="feedback" open={setSection} /></Group></>}
+          {section === "about" && <>
+            <About />
+            {!memberHost && (settingsRemote && !supports("host-resources-v1")
+              ? <UpdateHost name={settingsRemote.name} hostId={settingsRemote.id} what="see computer resources" />
+              : <ComputerResources key={settingsRemote?.id ?? "local"} />)}
+            <Group><SettingsLink page="feedback" open={setSection} /></Group>
+          </>}
           {error && (
             <p className="set-status error-text" role="alert">
               {error}
@@ -561,6 +568,28 @@ function IdRow({ label, help, value, copied, onCopy }: { label: string; help: st
       </div>}
     </Row>
   );
+}
+
+function ComputerResources() {
+  const [view, setView] = useState<HostResources>();
+  const [pending, setPending] = useState(false);
+  const [problem, setProblem] = useState("");
+  const rows = view && resourceRows(view);
+  async function refresh() {
+    setPending(true);
+    setProblem("");
+    try { setView(await api.hostResources()); }
+    catch (error) { setView(undefined); setProblem(errorText(error)); }
+    finally { setPending(false); }
+  }
+  return <Group title="Computer resources" footer={view?.isolation}>
+    <Row label={rows?.summary || "Commands on this computer"} help={problem || (rows && !rows.jobs.length ? "No recent commands." : undefined)}>
+      {id => <button id={id} type="button" className="set-button" disabled={pending} onClick={() => void refresh()}>
+        {pending ? "Loading…" : view ? "Refresh" : "Show resources"}
+      </button>}
+    </Row>
+    {rows?.jobs.map(job => <ValueRow key={job.id} label={job.title} value={job.state} help={job.detail} />)}
+  </Group>;
 }
 
 /** Settings › About: the app mark and version. */

@@ -1,3 +1,4 @@
+import { providerEnvironment } from "../../compute/launch.mjs";
 // Any agent that speaks the Agent Client Protocol (ACP) as a Botkins model provider.
 //
 // ACP is a JSON-RPC protocol over an agent's standard input and output that several coding
@@ -466,7 +467,7 @@ export class AcpProvider extends ModelProvider {
       const file = await this.locate();
       if (!file) throw Object.assign(new Error(this.name + " isn't installed."), { code: "ENOENT" });
       this.spawnedBinary = file;
-      rpc = new StdioRpc(file, this.args, { jsonrpc: true, env });
+      rpc = new StdioRpc(file, this.args, { jsonrpc: true, env: providerEnvironment(this.compute, env) });
     }
     const pending = this.connections.get(key);
     // Session identifiers are local to the agent process.

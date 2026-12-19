@@ -33,6 +33,12 @@ The selected Settings computer must advertise `computer-use-model-v1`. Only its 
 
 Use `setPreferences({ realtimeComputerUse: boolean })` for live mode. It defaults to false. Turning it on requires Computer use to be on and a configured Decision model whose provider is enabled and set up on that computer, with an HTTPS or loopback endpoint. Turning Computer use off or clearing the Decision model turns live mode off without clearing the saved computer-use model. Route these writes to one computer without fallback or fan-out. The existing Computer use switch does not need the new capability.
 
+### Computer resources
+
+With `host-resources-v1`, the owner's paired phone or computer can request `hostResources()` from the selected Settings computer. It takes no arguments. Members, gadgets and browser extensions have no access. This is an on-demand read, never a sync part or an activity feed. Discard the previous result when switching hosts.
+
+The answer includes effective cores, runnable count and CPU pressure when available, current worker capacity, isolation status and up to 128 executions. Each row has an opaque ID, owner references, kind, state, reason, worker grant, sampled CPU milliseconds, memory bytes, elapsed milliseconds and optional file counts. Only resolve a bot name on the owning computer. Leave thread contents, commands, output, paths and environment values out.
+
 ### Simulator controls
 
 Owner-only `simulators.frame` can include `inputMode` (`touch`, `actions`, `preparing`, or `unavailable`) and `inputError` from the computer running the device. Missing mode means legacy tap/swipe. Only when the Link host advertises `simulator-touch-v1` and the frame says `touch`, send `simulators.input` actions `{kind:"touch", phase:"begin"|"move"|"end"|"cancel", gestureId, x, y}`. Use a fresh 1-64 character ASCII alphanumeric, dash or underscore ID per contact and normalized coordinates in the displayed image. Serialize each contact, coalesce pending moves, and release on cancellation or disconnect. A successful frame does not acknowledge input.

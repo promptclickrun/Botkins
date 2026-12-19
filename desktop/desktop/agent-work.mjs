@@ -56,8 +56,9 @@ export class AgentWork {
   // Advisory only. A busy loop can coalesce disk checkpoints, never defer a start.
   signal = null;
 
-  constructor({ loop = loopMonitor(), now = () => performance.now(), turns = 0 } = {}) {
+  constructor({ loop = loopMonitor(), now = () => performance.now(), pressure, turns = 0 } = {}) {
     this.loop = loop;
+    this.pressure = pressure;
     this.now = now;
     this.configure(turns);
   }
@@ -98,7 +99,12 @@ export class AgentWork {
     const slept = gap > 4 * SAMPLE_MS && utilization < 0.5;
     if (slept) this.busyUntil = 0;
     else if (utilization > 0.75 || delay > 100 || gap - SAMPLE_MS > 100) this.busyUntil = t + 4 * SAMPLE_MS;
-    this.signal = t < this.busyUntil ? { name: "main thread", level: 1 } : null;
+    const busy = t < this.busyUntil;
+    if (this.pressure && (busy !== !!this.signal || (busy && t - this.reportedAt >= 2000))) {
+      this.reportedAt = t;
+      this.pressure(busy);
+    }
+    this.signal = busy ? { name: "main thread", level: 1 } : null;
   }
 
   async acquire(task, lane, background = false) {

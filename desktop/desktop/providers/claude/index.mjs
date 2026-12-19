@@ -1,3 +1,4 @@
+import { providerEnvironment } from "../../compute/launch.mjs";
 // Claude as a Botkins model provider, on the Claude Agent SDK.
 // This folder is the only code that imports the SDK.
 //
@@ -236,7 +237,7 @@ class ClaudeSession extends ProviderSession {
     const binary = await provider.locate();
     // What Claude Code says this model can do; unknown models get the plain options.
     const info = ((await provider.capabilities().catch(() => null))?.models ?? []).find((m) => m.value === this.model.model);
-    const baseEnv = await provider.env();
+    const baseEnv = providerEnvironment(provider.compute, await provider.env());
     return {
       cwd: spec.folder,
       env: { ...baseEnv, BOTKINS_BOT_ID: spec.botId, ENABLE_TOOL_SEARCH: "false" },

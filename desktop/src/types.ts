@@ -3121,6 +3121,7 @@ declare global {
        */
       sendFeedback(report: { kind: "bug" | "feature"; title: string; body: string; diagnostics?: boolean }): Promise<{ number: number; url: string }>;
       /** Usage and diagnostics ("telemetry-v1", docs/telemetry.md): the switch and the random ids. */
+      hostResources(): Promise<import("./shared/hostResources").HostResources>;
       telemetryStatus(): Promise<TelemetryStatus>;
       setTelemetry(on: boolean): Promise<TelemetryStatus>;
       // Phone access (Settings › Phone). State.phones.revision goes up when phoneLink() may have changed.

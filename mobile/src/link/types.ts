@@ -3892,6 +3892,7 @@ export type Calls = {
   setPreferences(patch: Partial<Omit<Preferences, "model" | "computerUseModel" | "avatarModel" | "appearance" | "sidebar" | "providers" | "proactive" | "workspacePrune">> & { appearance?: Partial<Appearance>; sidebar?: Partial<NonNullable<Preferences["sidebar"]>>; proactive?: Partial<ProactiveSettings>; workspacePrune?: Partial<WorkspacePruneSettings> }): void;
   appInfo(): { version: string; electron: string; chrome: string; platform: string };
   // ---- Usage and diagnostics ("telemetry-v1"; the owner's devices only).
+  hostResources(): import("../../../desktop/src/shared/hostResources").HostResources;
   telemetryStatus(): TelemetryStatus;
   /** `by: "phone"` may turn it off, and back on only if a phone turned it off. A computer locked off stays off. */
   setTelemetry(on: boolean, options?: { by?: "phone" }): TelemetryStatus;

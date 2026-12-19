@@ -253,7 +253,7 @@ export const EXTERNAL_AGENT_METHODS = [
  * computer's behalf, that a team member never may: the node host, permissions scopes, and the tool servers' vault reset.
  * Each is "owner" in team.mjs, and test/owner-parity.test.mjs checks a member is refused every one.
  */
-export const OWNER_REMOTE_METHODS = [...NODE_METHODS, ...PERMISSIONS_METHODS, "resetVault"];
+export const OWNER_REMOTE_METHODS = [...NODE_METHODS, ...PERMISSIONS_METHODS, "resetVault", "hostResources"];
 /** How a new panel may start, and the limits of what people write into a space. */
 export const PANEL_STARTS = ["checklist", "tracker", "chart", "table", "notes", "app"];
 export const SPACE_SIZES = { name: 40, prompt: 4000, note: 2000, label: 80, state: 64 * 1024, stateKeys: 200 };
@@ -1114,6 +1114,10 @@ export function remoteArgs(method, args, context = {}) {
   // Usage and diagnostics from a paired device always counts as the phone's choice, whatever it sends: a phone
   // may turn it off, and back on only what a phone turned off (desktop/telemetry.mjs). Never "here".
   if (method === "setTelemetry") return [args[0] === true, { by: "phone" }];
+  if (method === "hostResources") {
+    if (args.length) refuse("Computer resources takes no arguments.");
+    return [];
+  }
   if (method === "telemetryStatus") return [];
   if (method === "botVoiceContext" || method === "rebuildBotVoiceContext") {
     if (args.length !== 1 || !clean(args[0])) throw new Error("Choose a bot.");

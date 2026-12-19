@@ -54,6 +54,20 @@ const set = (on) => ({
 });
 
 export const telemetryCommands = {
+  resources: {
+    summary: "Show compute capacity and recent commands on this computer",
+    usage: "botkins resources [--json]",
+    async run(context) {
+      if (context.args.length) throw usage("Choose botkins resources or botkins resources --json.");
+      const view = await context.client.call("resources");
+      const { cores, pressure, runnable } = view.metrics;
+      context.print(view, [
+        cores + " CPUs · " + view.capacity + " workers · " + view.isolation,
+        "Runnable " + (runnable ?? "unavailable") + " · CPU pressure " + (pressure == null ? "unavailable" : pressure + "%"),
+        ...view.jobs.map(j => [j.botName || "Computer", j.kind, j.state, j.reason, j.workers + " workers", Math.round(j.cpuMs) + " ms CPU"].filter(Boolean).join(" · ")),
+      ].join("\n"));
+    },
+  },
   telemetry: {
     summary: "Usage and diagnostics: on, off, or status",
     details: "On by default. It sends feature use, timings, errors, crashes and hangs as fixed codes and numbers, with a random Object ID and Device ID. It never sends what you write, what your bots say, file names, names, emails or addresses. Also off with DO_NOT_TRACK=1, BOTKINS_TELEMETRY=0, or `botkins config set telemetry.enabled false`. See docs/telemetry.md.",
