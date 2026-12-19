@@ -51,11 +51,11 @@ export function decisionProfile(ws, bot) {
   return [bot.instructions, profileContext(ws, bot.id)].filter(Boolean).join("\n");
 }
 
-export function decisionContext(ws, bot, check, gate, { deciding = false } = {}) {
+export function decisionContext(ws, bot, check, gate, { deciding = false,
+  learning = ws.learningPolicy?.enabled ? ws.proactive.learningFor(bot.id, check, gate) : gate.learning } = {}) {
   const owner = check.person === "owner";
   const training = !ws.learningPolicy?.enabled || ws.proactive.trainingAllowed(bot.id, check);
-  const history = (training ? gate.learning?.history ?? [] : []).filter(row => !ws.learningPolicy?.enabled ||
-    (row.epoch === check.learningEpoch && ws.proactive.privateDelivery(bot.id, gate.alerts?.find(a => a.runId === row.runId))));
+  const history = training ? learning?.history ?? [] : [];
   const recipes = skillCatalog(history).filter((r) => r.up || r.down).map(({ label, sources, up, down }) => ({
     label: ws.learningPolicy?.enabled ? sources.join(' + ') : label, up, down,
   }));

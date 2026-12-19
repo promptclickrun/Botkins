@@ -379,27 +379,50 @@ export async function evaluateSuggestions(proposals, evidence, learning, recent 
   return { winner: ordered[0] ?? null, ordered, candidates, filters };
 }
 
-export function rememberSuggestion(gate, runId, example) {
+// A persisted incumbent may have learned from a delivery that is no longer
+// private. Rebuild from eligible votes only. Views are read often, so reuse a
+// fit only for the same ordered inputs, never as authority for eligibility.
+const privateFits = new WeakMap();
+export function privateLearning(learning, eligible) {
+  const history = learning.history.filter(eligible);
+  const key = JSON.stringify(history.filter(r => r.vote).map(r => [r.runId, r.epoch, r.vote, r.features]));
+  let fit = privateFits.get(learning);
+  if (fit?.key !== key) {
+    fit = { key, ...fitPolicy(history) };
+    privateFits.set(learning, fit);
+  }
+  return { history, weights: { ...fit.weights }, evaluation: fit.evaluation && { ...fit.evaluation } };
+}
+
+function refreshPrivateFit(learning, eligible) {
+  const { weights, evaluation } = privateLearning(learning, eligible);
+  Object.assign(learning, { weights, evaluation });
+}
+
+export function rememberSuggestion(gate, runId, example, eligible) {
   const learning = gate.learning ??= { history: [], weights: {} };
   if (learning.history.some((r) => r.runId === runId)) return;
   learning.history.push({ runId, ...example });
   if (learning.history.length > WINDOW) {
     const evicted = learning.history.shift();
-    if (evicted.vote) Object.assign(learning, fitPolicy(learning.history));
+    if (!eligible && evicted.vote) Object.assign(learning, fitPolicy(learning.history));
   }
+  // Delivery receipts can age out before the longer training history does.
+  if (eligible) refreshPrivateFit(learning, eligible);
 }
 
-export function rateSuggestion(learning, runId, vote) {
+export function rateSuggestion(learning, runId, vote, eligible) {
   if (!learning) return;
   const index = learning.history.findIndex((r) => r.runId === runId);
   const row = learning.history[index];
-  if (!row || row.vote === vote) return;
+  if (!row || row.vote === vote || (eligible && !eligible(row))) return;
   // Only a newly appended label leaves the incumbent's training split intact.
   // A correction, retraction or late vote gets a clean replay in delivery order.
-  const append = !row.vote && !learning.history.slice(index + 1).some((r) => r.vote);
+  const append = !eligible && !row.vote && !learning.history.slice(index + 1).some((r) => r.vote);
   if (vote) row.vote = vote;
   else delete row.vote;
-  Object.assign(learning, fitPolicy(learning.history, append ? learning.weights : {}));
+  if (eligible) refreshPrivateFit(learning, eligible);
+  else Object.assign(learning, fitPolicy(learning.history, append ? learning.weights : {}));
 }
 
 /** Only the summary goes to clients. Examples and evidence fingerprints stay on the host. */

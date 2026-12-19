@@ -862,7 +862,11 @@ export class HillClimber {
       const slot = slotFor(lesson.code);
       if (lesson.reason === 'repeated' && this.lastUndo(botId, slot) !== sources[0].afterUndo) continue;
       const current = this.lessonAt(botId, slot);
-      if (!current || current.value?.code === lesson.code || (current.value?.reason === 'owner' && lesson.reason === 'repeated')) continue;
+      if (!current || (current.value?.reason === 'owner' && lesson.reason === 'repeated')) continue;
+      // Confirming an inferred habit changes its authority, even when its
+      // wording stays the same. Promote that transition once, with Undo.
+      const confirmed = current.value?.reason === 'repeated' && lesson.reason === 'owner';
+      if (current.value?.code === lesson.code && !confirmed) continue;
       const why = { owner: 'Owner correction', repeated: 'Repeated in independent chats', verified: 'Verified by read-back' }[lesson.reason];
       const result = await this.ws.upkeep.stageAndPromote({ passId: 'hill-climber', scopes: ['bot'], botId,
         runId: `hill-${slot}-${lesson.evidence[0]}`, summary: `${why}: ${guidance(lesson.code)}`,
