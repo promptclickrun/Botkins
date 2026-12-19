@@ -355,8 +355,9 @@ test("a card the person touched stays mounted when they scroll away, with what t
   const renderRow = (row: feedModel.FeedRow) => el(Card, { row });
   function Screen() {
     const view = useApp((state) => state.chats.c)!;
+    const runPart = useApp(state => state.running.c);
     const stable = useRef(renderRow).current;
-    const items = feedItems.useFeedItems({ chatId: "c", view, runPart: undefined, streaming: false, group: false, pending: [] });
+    const items = feedItems.useFeedItems({ chatId: "c", view, runPart, streaming: !!runPart, group: false, pending: [] });
     return el(ChatFeed, { chatId: "c", rows: items.rows, renderRow: stable, me: "owner", viewport: createChatViewport(), room: { top: 60, dock: 80, bottom: 80 }, position: "latest", onPosition: () => {}, earlier: false, loadingEarlier: false, onEarlier: () => {}, jumping: false, activityLine: 20 });
   }
   const screen = await mount(el(Screen));
@@ -382,6 +383,16 @@ test("a card the person touched stays mounted when they scroll away, with what t
   // Back at the end, then back to the card: the same mounted row, with what was typed.
   await act(async () => list.now.show(null));
   assert.ok(mounted().includes(old), "still mounted out of view");
+  // A later answer changes the tail shape, not the identity of prior decision cards.
+  const view = useApp.getState().chats.c!;
+  const time = T0 + 500_000;
+  const run: Run = { id: "next", chatId: "c", title: "Next", time, status: "Working", steps: [{ id: "step", name: "read", label: "Read note", status: "Done", started: time + 1, finished: time + 1001 }] };
+  await act(async () => useApp.setState({
+    chats: { c: mergeChat(view, page(view, [{ role: "user", text: "Next", time, runId: run.id }])) },
+    running: { c: run }, texts: { c: { stream: "Here", thinking: "" } },
+  }));
+  assert.deepEqual(list.now.props.data.slice(-2).map((row: feedModel.FeedRow) => row.kind), ["fold", "live"]);
+  assert.equal(mounted().filter(id => id === old).length, 1, "no duplicate action target while folding");
   await act(async () => list.now.show(rows.findIndex((row) => row.key === old) - 3));
   const again = screen.root.root.findAllByType("Card" as never).find((node) => node.props.testID === old)!;
   assert.equal(again.props.typed.text, "half an answer");
