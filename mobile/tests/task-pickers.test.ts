@@ -4,6 +4,29 @@ import { test } from "node:test";
 import { createElement as el } from "react";
 import { BUILTIN_TASK_FILTERS, SWIMLANE_MODES, type SavedTaskFilter } from "../src/features/work/factory";
 import { mount, phoneModule } from "./render-phone";
+import * as sections from "../src/features/chat/sections";
+
+test("Threads uses one glass menu for long section lists and preserves saved order", async () => {
+  const writes: unknown[] = [], picks: string[] = [];
+  const { ChatChips } = phoneModule("../src/features/chat/ChatChips", {
+    "react-native": { View: stub("View") }, "@/features/work/TaskPickers": load(),
+    "@/state/prefs": { setPrefs: (p: unknown) => writes.push(p) }, "./sections": sections,
+  }) as typeof import("../src/features/chat/ChatChips");
+  const chips: sections.ChatChip[] = [{ value: "all", label: "All" }, { value: "running", label: "Running", count: 4 }];
+  for (let i = 0; i < 80; i++) chips.push({ value: `section:${i}`, label: `Long section name ${i}` });
+  const view = await mount(el(ChatChips, { chips, picked: "running", onPick: (v) => picks.push(v) }));
+  const tree = view.root.root;
+  assert.equal(tree.findAllByType("Glass" as never).length, 1);
+  assert.equal(tree.findAll(n => n.props.horizontal).length, 0);
+  assert.equal(tree.findByType("T" as never).props.children, "Running · 4");
+  const menu = tree.findByType("MenuView" as never);
+  assert.deepEqual(on(menu.props.actions), ["running"]);
+  assert.equal(menu.props.actions[81].title, "Long section name 79");
+  for (const event of ["section:79", "section:missing", "default"]) menu.props.onPressAction({ nativeEvent: { event } });
+  assert.deepEqual(picks, ["section:79"]);
+  assert.deepEqual(writes, [{ chatChipOrder: sections.withChipAt(chips, "running", 0) }]);
+  await view.unmount();
+});
 
 const stub = (name: string) => ({ children, ...props }: Record<string, unknown>) => el(name, props, children as never);
 

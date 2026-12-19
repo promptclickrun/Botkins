@@ -125,7 +125,7 @@ export const PREFERENCES = {
   "chatDisplay.usageLine": switches("Show a faint line of tokens and cost under each finished reply"),
   "chatDisplay.usageLineShows": choice(CHAT_USAGE_LINES, "What the usage line under a reply shows: tokens, or cost (tokens and cost)"),
   carouselOrder: { type: "ids", about: "Synced agent carousel order (bot IDs or hostId::botId refs), comma-separated or none" },
-  chatChipOrder: { type: "ids", about: "Synced Threads chip order, leftmost is the default view (all, unread, running, archived, section:<id>), comma-separated or none" },
+  chatChipOrder: { type: "ids", about: "Synced Threads view order, the first is the default view (all, unread, running, archived, section:<id>), comma-separated or none" },
   "proactive.chatMode": choice(["main", "new"], "Where your proactive chat alerts land: Main chat or New chat every time"),
   "proactive.enabled": switches("Experimental: the computer's switch for the Proactive agent (each bot's own is `botkins bots proactive`)"),
   "workspacePrune.auto": switches("Automatically prune old workspace runs at startup and once a day"),

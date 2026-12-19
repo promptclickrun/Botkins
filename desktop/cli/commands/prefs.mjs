@@ -111,7 +111,7 @@ const KEYS = [
   ["chatDisplay.usageLine", "on | off", "Show a faint line of tokens and cost under each finished reply"],
   ["chatDisplay.usageLineShows", "tokens | cost", "What the usage line under a reply shows: tokens, or cost (tokens and cost)"],
   ["carouselOrder", "id,id | none", "Synced agent carousel order (bot IDs or hostId::botId refs)"],
-  ["chatChipOrder", "chip,chip | none", "Synced Threads chip order; the leftmost is the default view (all, unread, running, archived, section:<id>)"],
+  ["chatChipOrder", "chip,chip | none", "Synced Threads view order; the first is the default view (all, unread, running, archived, section:<id>)"],
   ["proactive.chatMode", "main | new", "Proactive signals: Main chat or New chat every time, for you on this computer"],
   ["proactive.enabled", "on | off", "Experimental: the computer's switch for the Proactive agent (each bot's own is `botkins bots proactive`)"],
   ["workspacePrune.auto", "on | off", "Automatically prune old workspace runs at startup and once a day"],
