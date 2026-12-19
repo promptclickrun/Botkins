@@ -29,7 +29,7 @@ function TaskSection({ section, files, onToggle, primary, plain }: Pick<Props, "
 export function TaskMessageCard({ card, recipient, time, files, onToggle }: Props) {
   const stamp = time ? new Date(time).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : undefined;
   const body = <>
-    {card.body && <HandoffBody text={card.body} files={files} onToggle={onToggle} />}
+    {card.body && <HandoffBody text={card.body} files={files} onToggle={onToggle} plain={card.external} security={card.security} />}
     {card.sections.map((section, i) => <TaskSection key={i} section={section} files={files} onToggle={onToggle}
       primary={!card.body && i === 0 && (!!section.open || section.title === "Task details")} plain={card.external} />)}
   </>;

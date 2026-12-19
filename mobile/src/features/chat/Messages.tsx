@@ -46,7 +46,6 @@ import { readAloudText } from "./readAloudText";
 import { IncomingAgentMessage } from "./IncomingAgentMessage";
 import { taskChatCard } from "../../../../desktop/src/shared/taskChatCard";
 import { TaskMessageCard } from "./TaskMessageCard";
-import { handoffSecurity } from "./HandoffBody";
 import { ProjectResultCard } from "@/features/projects/ProjectResultCard";
 import { answerReceiptLabel, isAgentMessage, isAnswerReceipt } from "./agentRailModel";
 import { useChatPeople } from "./ChatPeopleLook";
@@ -733,10 +732,12 @@ export const MessageRow = memo(function MessageRow({ item, chatId, group, bots, 
   // Paths the computer knows become links, and a reply's MEDIA: attachments are drawn where they were
   // written (under the text in the person's own message). A reply still
   // being written is left alone until it ends, so half a path is never asked about.
-  const links = useMessageLinks(chatId, message.projectCard?.summary ?? message.text ?? "", message.role !== "command" && message.from?.kind !== "agent" && message.taskResult?.from?.kind !== "agent" && !(latest && run?.status === "Working"));
+  const task = taskChatCard(message);
+  const external = message.from?.kind === "agent" || !!task?.external;
+  const resolved = useMessageLinks(chatId, external ? "" : message.projectCard?.summary ?? message.text ?? "", !external && message.role !== "command" && !(latest && run?.status === "Working"));
+  const links: typeof resolved = external ? { media: [] } : resolved;
   // A project's result card ("project-coordinator-v1"): Botkins' notice about a thread or a task, never a bot's reply.
   if (message.projectCard) return <ProjectResultCard id={chatId + ":" + item.key} card={message.projectCard} bots={bots} onOpenChat={onOpenChat} hold={holdFold} links={links} />;
-  const task = taskChatCard(message);
   const recipient = message.agent?.botId ?? (group ? undefined : chatBot);
   const taskCard = task && (
     <TaskMessageCard
@@ -748,7 +749,7 @@ export const MessageRow = memo(function MessageRow({ item, chatId, group, bots, 
       hold={holdFold}
       chatId={chatId}
       attachments={message.attachments}
-      security={message.taskUpdate ? handoffSecurity(message.text) : undefined}
+      security={task.security}
     />
   );
   if (message.role === "user") {

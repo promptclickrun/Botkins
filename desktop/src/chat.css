@@ -885,6 +885,7 @@
 .handoff-card .a2ui-botkins-card-head > strong { flex: 1 1 180px; min-width: 0; }
 .handoff-body, .handoff-text { min-width: 0; max-width: 100%; line-height: 1.5; }
 .handoff-plain { white-space: pre-wrap; }
+.handoff-security { display: block; color: var(--ink-2); margin-bottom: 6px; }
 .handoff-toggle {
   display: flex;
   align-items: center;

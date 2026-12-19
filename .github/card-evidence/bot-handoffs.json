@@ -1,0 +1,100 @@
+[
+  {
+    "source": "desktop/src/A2uiSurface.tsx", "client": "desktop",
+    "route": "Main chat > Task update > Show details",
+    "action": "Open and close a long reviewer message containing fenced code.",
+    "outcome": "One local rich body appears inside the task surface. Its preview is replaced, never repeated. No response reaches the host.",
+    "test": "desktop/test/card-chatview.mjs"
+  },
+  {
+    "source": "desktop/src/ChatView.tsx", "client": "desktop",
+    "route": "Chat > queued message > thread prompt > task review",
+    "action": "Open the queued card, then inspect a coordinator prompt, a task result, a person's quote and a direct reply.",
+    "outcome": "The queue controls remain available. Handoffs show once, the quote and direct reply stay messages, and disclosure keeps the draft and reading position.",
+    "test": "desktop/test/card-chatview.mjs"
+  },
+  {
+    "source": "desktop/src/IncomingAgentMessage.tsx", "client": "desktop",
+    "route": "Chat > teammate, remote live update and outside agent",
+    "action": "Read a short note, expand the remote update, then open an outside message with a hostile link.",
+    "outcome": "The note needs no press. The remote host stays visible. The outside body is literal, the sender is marked external and no executable link is mounted.",
+    "test": "desktop/test/card-chatview.mjs"
+  },
+  {
+    "source": "desktop/src/ProjectResultCard.tsx", "client": "desktop",
+    "route": "Project chat > finished thread > Show details",
+    "action": "Expand the finished thread and collapse its code sample.",
+    "outcome": "The sample appears inline only while expanded. Disclosure does not send a turn or navigate to a different conversation.",
+    "test": "desktop/test/card-chatview.mjs"
+  },
+  {
+    "source": "desktop/src/TaskMessageCard.tsx", "client": "desktop",
+    "route": "Chat > task update > ready for review",
+    "action": "Replace a long live update with its review result and open it with the keyboard.",
+    "outcome": "One card remains for the task, with the first sentence visible. The result starts folded and Enter reveals its code in place.",
+    "test": "desktop/test/card-chatview.mjs"
+  },
+  {
+    "source": "desktop/src/shared/messageSurfaces.ts", "client": "desktop",
+    "route": "Chat > local task and incoming message surfaces",
+    "action": "Project short and long messages into the standard graph and inspect their content and toggle targets.",
+    "outcome": "Short messages have no disclosure; longer messages preserve the original text and use a closed local disclosure with no outbound action.",
+    "test": "desktop/test/handoff-cards.test.mjs"
+  },
+  {
+    "source": "desktop/src/shared/statusSurface.ts", "client": "mobile",
+    "route": "Project chat > task result > history",
+    "action": "Toggle a generated project surface containing a long summary and a state trail.",
+    "outcome": "The history and remaining text appear on demand and collapse without a Link action. The live card identity stays stable.",
+    "test": "mobile/tests/a2ui-surface.test.ts"
+  },
+  {
+    "source": "desktop/src/shared/taskChatCard.ts", "client": "desktop",
+    "route": "Task chat > live and batched updates",
+    "action": "Compare a host envelope, a raw steer quoting a different author, a batched update and an ordinary user quotation.",
+    "outcome": "Only host-identified task records become cards. Single and multiple senders remain identifiable and the original transcript is unchanged.",
+    "test": "desktop/test/handoff-cards.test.mjs"
+  },
+  {
+    "source": "mobile/src/features/chat/A2uiSurface.tsx", "client": "mobile",
+    "route": "Chat > task surface > native rich body",
+    "action": "Mount the task graph with native content and inspect the header, children and fallback nodes.",
+    "outcome": "The app's local content replaces only the intended node. The header stays visible and the fallback text does not appear below the card.",
+    "test": "mobile/tests/a2ui-surface.test.ts"
+  },
+  {
+    "source": "mobile/src/features/chat/HandoffBody.tsx", "client": "mobile",
+    "route": "Chat > long update > Show details and Hide details",
+    "action": "Press the disclosure twice while recording anchor holds and inspecting resolved files.",
+    "outcome": "Expanded state and accessibility labels follow the press. The original text and deduplicated attachments are available inline and the row holds its reading anchor.",
+    "test": "mobile/tests/handoff-cards.test.ts"
+  },
+  {
+    "source": "mobile/src/features/chat/IncomingAgentMessage.tsx", "client": "mobile",
+    "route": "Chat > queued coordinator handoff and remote update",
+    "action": "Expand the queued coordinator request and a steered update from a different computer.",
+    "outcome": "The sender, recipient and route are preserved. The folded request becomes readable without triggering any navigation or send action.",
+    "test": "mobile/tests/handoff-cards.test.ts"
+  },
+  {
+    "source": "mobile/src/features/chat/Messages.tsx", "client": "mobile",
+    "route": "Chat > incoming external message and trusted task",
+    "action": "Render identical media paths from an outside agent and a trusted task in the actual message row.",
+    "outcome": "Untrusted text cannot resolve an implied local file. A trusted task retains its resolved media in the card.",
+    "test": "mobile/tests/a2ui-surface.test.ts"
+  },
+  {
+    "source": "mobile/src/features/chat/TaskMessageCard.tsx", "client": "mobile",
+    "route": "Task chat > feedback and prior result",
+    "action": "Read short feedback, expand a long review section and collapse it again.",
+    "outcome": "Feedback stays readable. The long result stays inside its original section and expansion never inserts another message.",
+    "test": "mobile/tests/handoff-cards.test.ts"
+  },
+  {
+    "source": "mobile/src/features/projects/ProjectResultCard.tsx", "client": "mobile",
+    "route": "Project chat > thread result > Open chat",
+    "action": "Expand the original thread summary, then press the separate Open chat action.",
+    "outcome": "Expanding the message only reveals its content; the explicit action opens the correct thread exactly once.",
+    "test": "mobile/tests/handoff-cards.test.ts"
+  }
+]

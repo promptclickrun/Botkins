@@ -134,6 +134,7 @@ function scopeChatMessage(msg, s) {
     ...msg,
     ...(hasText(msg.botId) && { botId: s(msg.botId) }),
     ...(hasText(msg.runId) && { runId: s(msg.runId) }),
+    ...(hasText(msg.steeredRunId) && { steeredRunId: s(msg.steeredRunId) }),
     ...(hasText(msg.agent?.botId) && { agent: { ...msg.agent, botId: s(msg.agent.botId) } }),
     ...(msg.handoffFrom?.via === "thread" && { handoffFrom: sender(msg.handoffFrom) }),
     ...(msg.from?.kind === "bot" && msg.from.via !== "remote" && !msg.from.hostId && { from: sender(msg.from) }),

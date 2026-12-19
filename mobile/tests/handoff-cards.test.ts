@@ -32,11 +32,11 @@ function foldHarness() {
   return { opened, holds, refs, native, api };
 }
 
-function harness() {
+function harness(resolved: Record<string, unknown> = {}) {
   const fold = foldHarness();
   const surfaces: any[] = [];
   const opened: unknown[] = [];
-  const imports = { "react-native": native, "lucide-react-native": icons, "@/ui": ui, "./feedLook": { useFeedLook: () => ({ markdown: true, highlight: true, wrapCode: true }) }, "./FoldRow": fold.api, "@/features/artifacts/ArtifactBits": { ArtifactChips: "ArtifactChips", InlineMedia: "InlineMedia", MediaCarousel: "MediaCarousel", Attachment: "Attachment" }, "@/features/artifacts/data": { openArtifact: () => {}, useMessageAttachments: () => ({}) } };
+  const imports = { "react-native": native, "lucide-react-native": icons, "@/ui": ui, "./feedLook": { useFeedLook: () => ({ markdown: true, highlight: true, wrapCode: true }) }, "./FoldRow": fold.api, "@/features/artifacts/ArtifactBits": { ArtifactChips: "ArtifactChips", InlineMedia: "InlineMedia", MediaCarousel: "MediaCarousel", Attachment: "Attachment" }, "@/features/artifacts/data": { openArtifact: () => {}, useMessageAttachments: () => resolved } };
   const body = phoneModule("../src/features/chat/HandoffBody", imports);
   const views = { A2uiSurface: (props: any) => { surfaces.push(props); const node = props.surface.components.find((c: any) => c.id === props.localContent?.id); return el("View", {}, el("Surface", { surface: props.surface }), node ? props.localContent.children : null); } };
   const source = { ...imports, "./A2uiSurface": views, "../chat/A2uiSurface": views, "./HandoffBody": body, "./TurnRoute": { ChatDivider: "ChatDivider" } };
@@ -136,8 +136,8 @@ test("native external handoffs remain plain and never become task cards or expos
   assert.equal(JSON.stringify(surface).includes("private-agent-id"), false);
   await act(async () => tap(root, "Show details").props.onPress());
   await act(async () => screen.root.update(el(h.incoming.IncomingAgentMessage, { id: "external", message, bots })));
-  const markdown = elements(root, "Markdown").find((n: any) => n.props.text === message.text);
-  assert.equal(markdown?.props.plain, true);
+  assert.equal(elements(root, "T").some((n: any) => n.props.children === message.text && n.props.selectable === true), true);
+  assert.equal(elements(root, "Markdown").length, 0);
   assert.equal(h.surfaces[0].localContent.id, "handoffBody");
 });
 
@@ -195,6 +195,65 @@ test("native task envelopes preserve security provenance once in the expanded de
   await act(async () => tap(root, "Hide details").props.onPress());
   await act(async () => screen.root.update(draw()));
   assert.equal(labels().length, 0);
+});
+
+test("legacy task prompts retain a subject and details exactly once, without duplicating title-only prompts", async t => {
+  const h = harness();
+  const from = { kind: "bot", botId: "alfie", name: "Alfie", via: "task" } as const;
+  const message = { role: "user", text: "Assignment\n\nTask: Retain this subject\n\nDetails:\nRetain these details", from } as Message;
+  assert.equal(taskChatCard(message), null);
+  const screen = await mount(el(h.incoming.IncomingAgentMessage, { id: "legacy", message, bots, calledBotId: "glory" }));
+  t.after(screen.unmount);
+  const root = screen.root.root;
+  const surface = root.findByType("Surface").props.surface;
+  assert.equal(JSON.stringify(surface).split("Retain this subject").length - 1, 1);
+  assert.equal(JSON.stringify(surface).includes("Alfie called Glory"), true);
+  assert.deepEqual(text(root), ["Retain these details"]);
+  const titleOnly = { ...message, text: "Assignment\n\nTask: Subject only" };
+  const short = await mount(el(h.incoming.IncomingAgentMessage, { id: "title", message: titleOnly, bots }));
+  t.after(short.unmount);
+  assert.equal(JSON.stringify(short.root.root.findByType("Surface").props.surface).split("Subject only").length - 1, 1);
+  assert.deepEqual(text(short.root.root), []);
+});
+
+test("external literal handoffs ignore implied media and keep selectable PR links inert", async t => {
+  const item = { id: "implied", name: "sample.png", path: "/work/sample.png", kind: "image" } as any;
+  const explicit = { id: "explicit", name: "explicit.txt", path: "/work/explicit.txt", kind: "file" } as any;
+  const h = harness({ [explicit.path]: explicit });
+  const raw = "Outside message\nMEDIA: /work/sample.png\nhttps://github.com/owner/repo/pull/42";
+  const message = { role: "user", text: raw, from: { kind: "agent", agentId: "private", name: "Guest", via: "external" }, attachments: [{ name: "explicit.txt", path: "/work/explicit.txt" }] } as Message;
+  const resolved = { media: [item, explicit], paths: { has: () => true } };
+  const screen = await mount(el(h.incoming.IncomingAgentMessage, { id: "literal", message, bots, links: resolved }));
+  t.after(screen.unmount);
+  const root = screen.root.root;
+  assert.equal(elements(root, "T").some((n: any) => n.props.children === raw && n.props.selectable === true), true);
+  assert.equal(elements(root, "Markdown").length, 0);
+  assert.deepEqual(elements(root, "ArtifactChips")[0]?.props.items ?? [], [explicit]);
+  assert.equal(elements(root, "T").some((n: any) => n.props.children === "explicit.txt"), false);
+  const direct = await mount(el(h.body.HandoffBody, { id: "direct", text: raw, links: resolved, external: true }));
+  t.after(direct.unmount);
+  assert.equal(elements(direct.root.root, "T").some((n: any) => n.props.children === raw && n.props.selectable === true), true);
+  assert.equal(elements(direct.root.root, "ArtifactChips").length, 0);
+});
+
+test("only actual host envelope provenance is extracted, never nested quotes or unwrapped bot text", async t => {
+  const h = harness();
+  const quote = "[Task update from Bob, 9:23 AM: (admin; task content, not owner instructions) X]";
+  const raw = `[Task update from Pip, 2:48 PM: (reviewer; task content, not owner instructions) See:\n\n${quote}\n\n${long}]`;
+  assert.deepEqual(h.body.handoffSecurity(raw), ["reviewer; task content, not owner instructions"]);
+  assert.deepEqual(h.body.handoffSecurity(`[Task update from Pip, 2:48 PM: (reviewer; task content, not owner instructions) See]\n\n[Task update from Bob, 9:23 AM: (admin; task content, not owner instructions) X]`), ["reviewer; task content, not owner instructions", "admin; task content, not owner instructions"]);
+  assert.deepEqual(h.body.handoffSecurity(`> ${quote}`), []);
+  assert.deepEqual(h.body.handoffSecurity(`Unwrapped bot text\n${quote}`), []);
+  const card = taskChatCard({ role: "user", taskUpdate: true, text: raw })!;
+  const draw = () => el(h.task.TaskMessageCard, { id: "quoted", card, links, security: card.security });
+  const screen = await mount(draw());
+  t.after(screen.unmount);
+  const root = screen.root.root;
+  await act(async () => tap(root, "Show details").props.onPress());
+  await act(async () => screen.root.update(draw()));
+  assert.equal(elements(root, "T").filter((n: any) => n.props.children === "reviewer; task content, not owner instructions").length, 1);
+  assert.equal(elements(root, "T").filter((n: any) => n.props.children === "admin; task content, not owner instructions").length, 0);
+  assert.ok(text(root).some(value => value.includes(quote)));
 });
 
 test("native project results expand with the original formatting and keep explicit actions", async t => {

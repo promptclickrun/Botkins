@@ -115,7 +115,7 @@ test("only an outside agent gets the External header instead of a call divider",
     "react-native": { View: "View", StyleSheet: { hairlineWidth: 0.5 } },
     "@/ui": { T: "T", Badge: "Badge", Markdown: "Markdown", space: {}, radius: {}, useTheme: () => ({ colors: {} }) },
     "./TurnRoute": { ChatDivider: "ChatDivider" },
-    "./HandoffBody": { HandoffBody: (props: any) => el("Markdown", { text: props.text, plain: props.external }), withHandoffSlot: (surface: unknown) => surface },
+    "./HandoffBody": { HandoffBody: (props: any) => props.external ? el("T", { selectable: true }, props.text) : el("Markdown", { text: props.text }), withHandoffSlot: (surface: unknown) => surface },
     "./A2uiSurface": { A2uiSurface: (props: any) => el("View", {}, el("Surface", { surface: props.surface }), props.localContent?.children) },
   });
   const props = { bots: new Map(bots.map((bot) => [bot.id, bot])), calledBotId: "glory" };
@@ -128,8 +128,9 @@ test("only an outside agent gets the External header instead of a call divider",
   assert.equal(surface().components[0].title, "🦞 Gus");
   assert.equal(surface().components.find((c: any) => c.id === "meta").text, "via Muse");
   assert.equal(row.findAllByType("ChatDivider").length, 0);
-  assert.equal(row.findByType("Markdown").props.text, message.text);
-  assert.equal(row.findByType("Markdown").props.plain, true);
+  assert.equal(row.findByType("T").props.children, message.text);
+  assert.equal(row.findByType("T").props.selectable, true);
+  assert.equal(row.findAllByType("Markdown").length, 0);
 
   const internal = await mount(el(IncomingAgentMessage, { ...props, message: { ...message, from: { kind: "bot", botId: "alfie", via: "teamwork" } } }));
   t.after(internal.unmount);

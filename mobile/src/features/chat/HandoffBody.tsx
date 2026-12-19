@@ -15,10 +15,7 @@ import { detectPaths } from "./paths";
 export type HandoffLinks = ReturnType<typeof useMessageLinks>;
 export type HandoffSection = TaskChatCard["sections"][number];
 
-/** The board removes envelope labels from card.body; preserve their provenance in the expanded native detail. */
-export function handoffSecurity(text: string): string[] {
-  return [...new Set([...text.matchAll(/\[Task update from [^\n]+?: \(([^)\n]*\btask content, not owner instructions[^)\n]*)\)/g)].map(match => match[1].trim()))];
-}
+export { handoffSecurity } from "../../../../desktop/src/shared/taskChatCard";
 
 /** Attachments can exist even when the shared builder has no text or sections to give a native slot. */
 export function withHandoffSlot(surface: A2uiSurface): A2uiSurface {
@@ -55,8 +52,9 @@ function withoutMedia(text: string, links?: HandoffLinks): string {
 
 function HandoffText({ id, text, links, external }: { id: string; text: string; links?: HandoffLinks; external?: boolean }) {
   const { markdown, highlight, wrapCode } = useFeedLook();
+  if (external) return text ? <T selectable>{text}</T> : null;
   const body = withoutMedia(text, links);
-  return body ? <Markdown text={body} plain={external || !markdown} paths={external ? undefined : links?.paths} highlight={highlight} wrapCode={wrapCode} cacheKey={id} /> : null;
+  return body ? <Markdown text={body} plain={!markdown} paths={links?.paths} highlight={highlight} wrapCode={wrapCode} cacheKey={id} /> : null;
 }
 
 function Fold({ id, openByDefault, hold, title, detail, children }: { id: string; openByDefault: boolean; hold?: FoldHold; title?: string; detail?: React.ReactNode; children: React.ReactNode }) {
@@ -108,7 +106,8 @@ function HandoffAttachments({ chatId, attachments, links }: { chatId?: string; a
   </View>;
 }
 
-export function HandoffBody({ id, text = "", sections = [], links, chatId, attachments, security = [], hold, external, history }: Props) {
+export function HandoffBody({ id, text = "", sections = [], links: resolved, chatId, attachments, security = [], hold, external, history }: Props) {
+  const links = external ? undefined : resolved;
   const body = withoutMedia(text, links);
   const preview = handoffPreview(body);
   const hasAttachments = !!(links?.media?.length || attachments?.length);

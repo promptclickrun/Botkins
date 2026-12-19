@@ -4,8 +4,8 @@ import { RichText } from "./RichText";
 import { handoffPreview } from "./shared/messageSurfaces";
 
 /** Expansion stays in this row and never sends an action to the other bot. */
-export function HandoffBody({ text, files, plain, onToggle, history }: {
-  text: string; files?: ChatFiles; plain?: boolean; onToggle?: () => void; history?: string;
+export function HandoffBody({ text, files, plain, onToggle, history, security }: {
+  text: string; files?: ChatFiles; plain?: boolean; onToggle?: () => void; history?: string; security?: string[];
 }) {
   const id = useId();
   const [expanded, setExpanded] = useState(false);
@@ -19,6 +19,7 @@ export function HandoffBody({ text, files, plain, onToggle, history }: {
       {expanded ? "Hide details" : "Show details"}
     </button>}
     <div id={id} className="handoff-text" hidden={folded}>
+      {!folded && security?.map(label => <small key={label} className="handoff-security">{label}</small>)}
       {!folded && (preview || !history) && (plain ? <span className="handoff-plain">{text}</span> : <RichText text={text} files={files} />)}
       {expanded && history && <small>History: {history}</small>}
     </div>

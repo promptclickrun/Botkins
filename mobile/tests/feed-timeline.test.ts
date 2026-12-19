@@ -25,6 +25,21 @@ const FOLDED = { work: "lines", updates: true } as const;
 const OPEN = { work: "full" } as const;
 const OFF = { work: "off", updates: true } as const;
 
+test("a steered board envelope appears once, never as another line from You in the work fold", () => {
+  const text = "[Task update from Pip, 9:20 AM: preserve the original]";
+  const messages: Message[] = [
+    {role:"user", text:"Start", time:T0, runId:"r"},
+    {role:"user", text, taskUpdate:true, taskTitle:"Verify", taskCardId:"t", steeredRunId:"r", time:T0+5},
+    {role:"assistant", text:"Done.", time:T0+7, runId:"r"},
+  ];
+  const runs = {r: {id:"r",chatId:"c",status:"Completed",time:T0,finished:T0+10,steps:[step("s", T0)]} as Run};
+  for (const group of [true,false]) {
+    const items = chatTimeline({messages,from:0,runs,timeline:true,group,prefs:OPEN} as TimelineInput);
+    assert.equal(items.filter(i=>i.kind === "message" && i.message.text === text).length,1);
+    assert.ok(!JSON.stringify(items.filter(i=>i.kind === "fold")).includes(text));
+  }
+});
+
 /** A small seeded generator: the same chats every run. */
 function seeded(seed: number) {
   let state = seed >>> 0;

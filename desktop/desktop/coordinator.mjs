@@ -288,6 +288,10 @@ export class Coordinator {
     if (bot.hidden) throw new Error("Choose one of your bots.");
     assertProject(this.ws.state, bot, project);
     const thread = { by, startedAt: Date.now(), ...(wake && { depth: wake.depth }), ...(identity.agentOrigin && { agentOrigin: identity.agentOrigin }) };
+    // The coordinator wrote this prompt, but its thread runs as the person who asked: a display-only mark, so the
+    // apps show the handoff as the coordinator's and nothing that checks the sender changes (workspace.mjs displayHandoff).
+    const lead = by === "coordinator" && !identity.agentOrigin && context.handoffFrom;
+    const display = lead?.kind === "bot" ? { handoffFrom: { ...lead, via: "thread" } } : {};
     let chatId;
     if (where === "chat") {
       chatId = this.ws.projects.startChat([bot.id], project.id);
@@ -295,7 +299,7 @@ export class Coordinator {
       chat.title = clip(title?.trim() || prompt.trim().split("\n")[0], 80);
       chat.thread = thread;
       this.ws.save();
-      const turn = this.ws.submit(chatId, prompt, { delivery: "queue", keepTitle: true, ...(author && { author }), ...identity });
+      const turn = this.ws.submit(chatId, prompt, { delivery: "queue", keepTitle: true, ...(author && { author }), ...identity, ...display });
       turn?.catch?.((error) => console.error("Thread turn:", error?.message ?? error));
     } else {
       if (where === "worktree") {
@@ -313,7 +317,7 @@ export class Coordinator {
           await this.ws.jobs.approveSetup(project.id, undefined, info.hash);
         }
       }
-      [chatId] = await this.ws.jobs.start(project.id, { botIds: [bot.id], prompt, where, ...(title?.trim() && { topic: title.trim() }), ...(turn && { turn }), ...identity }, author);
+      [chatId] = await this.ws.jobs.start(project.id, { botIds: [bot.id], prompt, where, ...(title?.trim() && { topic: title.trim() }), ...(turn && { turn }), ...identity, ...display }, author);
       const chat = this.ws.chat(chatId);
       if (title?.trim()) chat.title = clip(title.trim(), 80);
       chat.thread = thread;
@@ -742,7 +746,7 @@ export class Coordinator {
           const agentOrigin = origin();
           const effective = where ?? (p.folder && !agentOrigin ? "worktree" : "chat");
           const ask = async (view) => (await this.ws.interactions.request(chat, task, view)).action === "approve";
-          const result = await this.startThread(p.id, { botId: target.id, prompt, where: effective, title }, { by: "coordinator", ask, author: task?.author, agentOrigin, wake: { depth } });
+          const result = await this.startThread(p.id, { botId: target.id, prompt, where: effective, title }, { by: "coordinator", ask, author: task?.author, agentOrigin, wake: { depth }, handoffFrom: { kind: "bot", botId: bot.id, name: bot.name, chatId: chat.id } });
           if (result.declined) return "The person declined the worktree setup, so no thread was started.";
           return result;
         },

@@ -1029,7 +1029,7 @@ export type ChatSummary = {
   schedules?: ChatSchedule[];
   count: number;
   /** An interim preview identifies its turn so a Live Activity never reuses a previous turn's update. */
-  last?: Pick<Message, "role" | "text" | "time" | "botId" | "from" | "interim" | "runId">;
+  last?: Pick<Message, "role" | "text" | "time" | "botId" | "from" | "handoffFrom" | "interim" | "runId">;
   hostId?: string;
   hostName?: string;
 };

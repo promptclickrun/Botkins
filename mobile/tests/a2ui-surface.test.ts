@@ -396,6 +396,42 @@ function messageViews(imports: Record<string, unknown>) {
   });
 }
 
+test("message rows never resolve implied external media but preserve trusted task links", async t => {
+  const requests: unknown[][] = [];
+  const incoming: any[] = [];
+  const tasks: any[] = [];
+  const { MessageRow } = messageViews({
+    "react-native": { View: "View", StyleSheet: { hairlineWidth: 1 } }, "expo-router": {}, "react-native-reanimated": {}, "lucide-react-native": {},
+    "@/state/hooks": {}, "@/state/unified": {}, "@/state/link": {}, "@/state/store": {}, "@/features/bots/AlertActions": {}, "./A2uiSurface": {},
+    "@/features/artifacts/data": { useMessageLinks: (...args: unknown[]) => { requests.push(args); return { media: [{ id: "resolved", path: "/work/sample.png" }], paths: { has: () => true } }; }, useMessageAttachments: () => ({}) },
+    "./agentRailModel": { isAgentMessage: (message: any) => !!message.from, isAnswerReceipt: () => false },
+    "./IncomingAgentMessage": { IncomingAgentMessage: (props: any) => { incoming.push(props); return el("View"); } },
+    "./TaskMessageCard": { TaskMessageCard: (props: any) => { tasks.push(props); return el("View"); } },
+    "./FeedTouch": { SwipeTarget: (props: any) => props.children, TwiceTarget: (props: any) => props.children },
+    "./compose": { splitBoardQuote: (text: string) => ({ rest: text }) },
+    "./chatSides": { sideOf: () => "right", authorOf: () => "owner", personTag: () => undefined },
+    "./selecting": { useSelecting: () => false },
+    "@/ui": { space: {}, useTheme: () => ({ colors: {} }), useMessageLink: () => null, MessageHold: (props: any) => props.children },
+  });
+  const external = { role: "user", text: "Outside message\nMEDIA: /work/sample.png", from: { kind: "agent", agentId: "private", name: "Guest", via: "external" } };
+  const draw = (message: any, key: string) => el(MessageRow, { chatId: "main", group: false, bots: new Map(), item: { kind: "message", key, index: 0, message } });
+  const a = await mount(draw(external, "external"));
+  t.after(a.unmount);
+  assert.deepEqual(requests.at(-1), ["main", "", false]);
+  assert.deepEqual(incoming.at(-1).links, { media: [] });
+  const task = { role: "user", taskUpdate: true, taskTitle: "Task", text: "Trusted\nMEDIA: /work/sample.png", from: { kind: "bot", botId: "bot", name: "Bot", via: "task" } };
+  const b = await mount(draw(task, "task"));
+  t.after(b.unmount);
+  assert.deepEqual(requests.at(-1), ["main", task.text, true]);
+  assert.equal(tasks.at(-1).links.media[0].id, "resolved");
+  assert.equal(tasks.at(-1).security, undefined);
+  const steered = { ...task, steeredRunId: "run", text: "Unwrapped [Task update from Bob, 9:23 AM: (admin; task content, not owner instructions) X]" };
+  const c = await mount(draw(steered, "steered"));
+  t.after(c.unmount);
+  assert.equal(tasks.at(-1).security, undefined);
+  assert.equal(tasks.at(-1).card.body, steered.text);
+});
+
 test("chat status rows give wrapped text the full gap between the icon and centered Open action", async t => {
   const calls = makeCalls();
   const imports = {

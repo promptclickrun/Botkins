@@ -49,6 +49,8 @@ test("a chat's item says what its row shows", () => {
   const build = createThreadItems();
   const group = chat("g", { botIds: ["b1", "b2"], last: { role: "assistant", text: "**Done.** See `x`", botId: "b2" }, unread: true });
   const mine = chat("m", { last: { role: "user", text: "hello" }, hostName: "Studio" });
+  const prompt = chat("t", { last: { role:"user", text:"Check fixtures", handoffFrom:{kind:"bot", via:"thread", botId:"b2", name:"Pip"} } });
+  assert.equal((build(input({recent:[prompt]}))[1] as ChatItem).preview, "Pip: Check fixtures");
   const routine = chat("r", { unread: true, schedules: [{ id: "s", routine: true }] as never });
   const [, a, b, c] = build(input({ recent: [group, mine, routine], env: env({ unified: true, markedId: "m" }) })) as ChatItem[];
   assert.equal(a!.preview, "Pip: Done. See x");

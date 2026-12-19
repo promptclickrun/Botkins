@@ -17,11 +17,11 @@ export function IncomingAgentMessage({ message, bots, calledBotId, id, links, ho
   if (!from) return null;
   const key = id ?? message.steeredRunId ?? message.runId ?? String(message.time ?? "message");
   const readable = !message.steeredRunId && from.via === "task" ? readableAgentBody(message.text, from.via) : undefined;
-  const body = readable?.title ? readable.body : message.text;
+  const body = readable?.title ? readable.body === readable.title ? "" : readable.body : message.text;
   const external = from.kind === "agent";
   const { title, label, caption } = handoffHeader(from, calledBotId, [...bots.values()], message.time ? clockTime(message.time) : undefined, message.steeredRunId);
   const content = !!(body || links?.media?.length || message.attachments?.length);
   const surface = incomingSurface(key, title, label, [readable?.title !== body && readable?.title, caption].filter(Boolean).join(" · "), body);
   return <A2uiSurface rich chatId="" surface={content ? withHandoffSlot(surface) : surface}
-    localContent={content ? { id: "handoffBody", children: <HandoffBody id={key} text={body} links={links} hold={hold} chatId={chatId} attachments={message.attachments} external={external} /> } : undefined} />;
+    localContent={content ? { id: "handoffBody", children: <HandoffBody id={key} text={body} links={external ? undefined : links} hold={hold} chatId={chatId} attachments={message.attachments} external={external} /> } : undefined} />;
 }

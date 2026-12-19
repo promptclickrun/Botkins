@@ -79,6 +79,7 @@ function chatSummary(chat) {
       role: last.role, text: clip(String(last.text ?? "").trim(), PREVIEW),
       ...(last.time && { time: last.time }), ...(last.botId && { botId: last.botId }),
       ...(last.from && { from: last.from }), ...(last.author && { author: last.author }),
+      ...(last.handoffFrom?.via === "thread" && { handoffFrom: { kind: "bot", via: "thread", name: last.handoffFrom.name, botId: last.handoffFrom.botId } }),
       ...(last.interim && { interim: true, runId: last.runId }),
     } }),
   };

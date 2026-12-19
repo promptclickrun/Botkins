@@ -1903,7 +1903,8 @@ function ChatViewBody({
         const body = timelineMessage(event.value, event.index, undefined, entryIndex);
         events.push({ kind: event.kind, at: event.at, order: event.order, key: event.key, body, fold: null, details: body, reply: { message: event.value, index: event.index } });
       } else if (event.kind === "person" || event.kind === "command") {
-        const marker = <div className="timeline-person">↳ {event.value.from?.name ? event.value.from.name + ": " : ""}{event.value.answer?.title ? event.value.answer.title + ": " : ""}{event.value.text}</div>;
+        const marker = isAgentMessage(event.value) || event.value.taskUpdate || event.value.taskResult ? null :
+          <div className="timeline-person">↳ {event.value.answer?.title ? event.value.answer.title + ": " : ""}{event.value.text}</div>;
         events.push({ kind: event.kind, at: event.at, order: event.order, key: event.key, body: timelineMessage(event.value, event.index, undefined, entryIndex), fold: marker, details: marker });
       }
     }
@@ -1946,7 +1947,10 @@ function ChatViewBody({
     const lastReplyIndex = streamingAnswer ? undefined : reply.at(-1)?.index;
     // One fold immediately before the last reply, or on its own for a reply-less turn.
     const persons: StoryNote[] = [];
-    for (const event of timelineEvents) if (event.kind === "person" && !event.value.from) persons.push({ key: event.key, at: event.at, text: (event.value.answer?.title ? event.value.answer.title + ": " : "") + event.value.text });
+    for (const event of timelineEvents) {
+      if (event.kind !== "person" || isAgentMessage(event.value) || event.value.taskUpdate || event.value.taskResult) continue;
+      persons.push({ key: event.key, at: event.at, text: (event.value.answer?.title ? event.value.answer.title + ": " : "") + event.value.text });
+    }
     const visibleSteps = folded && showTools ? storySteps(allSteps, run).length : 0;
     const visibleOlderWork = showTools ? olderWork : null;
     const visibleThoughts = showThinking && !!run.reasoning?.some((thought) => /\S/.test(thought.text));
