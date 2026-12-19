@@ -5,20 +5,30 @@ import { useProfile } from "@/state/profile";
 
 let waiting: ((name: string | null) => void) | undefined;
 
-export function askPersonName(): Promise<string | null> {
-  answerPersonName(null);
+export function askPersonName(signal?: AbortSignal): Promise<string | null> {
+  waiting?.(null);
   const { home, session } = useProfile.getState();
   const name = session && (home?.profile.name || session.name).trim();
   if (name) return Promise.resolve(name);
   return new Promise((resolve) => {
-    waiting = resolve;
+    const cancel = () => finish(null);
+    const finish = (value: string | null) => {
+      signal?.removeEventListener("abort", cancel);
+      waiting = undefined;
+      resolve(value);
+    };
+    waiting = finish;
+    signal?.addEventListener("abort", cancel);
     router.push("/pair/name");
   });
 }
 
-/** What the sheet answers: the cleaned name, or null when it was closed. Only the first answer counts. */
-export function answerPersonName(name: string | null) {
+/** Bind each sheet to its own request. A closing sheet must never answer a newer one. */
+export function nameResponder() {
   const done = waiting;
-  waiting = undefined;
-  done?.(name);
+  return (name: string | null) => {
+    if (!done || waiting !== done) return false;
+    done(name);
+    return true;
+  };
 }

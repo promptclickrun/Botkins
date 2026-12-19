@@ -1,8 +1,8 @@
 import { router } from "expo-router";
-import { useEffect, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { keep, readKept } from "@/state/keep";
 import { Button, Field, Sheet, space, T } from "@/ui";
-import { answerPersonName } from "./askName";
+import { nameResponder } from "./askName";
 import { cleanPerson, PERSON_KEY, PERSON_MAX, personProblem } from "./person";
 
 /**
@@ -11,25 +11,35 @@ import { cleanPerson, PERSON_KEY, PERSON_MAX, personProblem } from "./person";
  */
 export default function NameStep() {
   const [name, setName] = useState("");
-  useEffect(() => {
+  const [answer] = useState(nameResponder);
+  const edited = useRef(false);
+  const mounted = useRef(false);
+  useLayoutEffect(() => {
+    mounted.current = true;
+    let active = true;
     void readKept(PERSON_KEY).then(
-      (saved) => saved && setName((current) => current || saved),
+      (saved) => { if (active && mounted.current && !edited.current && saved) setName(saved); },
       () => {},
     );
-    // Closed with a swipe or the close button: nothing is sent.
-    return () => answerPersonName(null);
-  }, []);
+    // A swipe cancels, but React replaying the effect is not a dismissal.
+    return () => {
+      active = false;
+      mounted.current = false;
+      queueMicrotask(() => { if (!mounted.current) answer(null); });
+    };
+  }, [answer]);
   const problem = personProblem(name);
   const tooLong = cleanPerson(name).length > PERSON_MAX;
-  const submit = () => {
-    if (problem) return;
-    const clean = cleanPerson(name);
-    void keep(PERSON_KEY, clean).catch(() => {});
-    answerPersonName(clean);
-    router.back();
+  const finish = (value: string | null) => {
+    if (!mounted.current) return;
+    mounted.current = false;
+    if (answer(value) && value) void keep(PERSON_KEY, value).catch(() => {});
+    if (router.canGoBack()) router.back();
+    else router.replace("/");
   };
+  const submit = () => { if (!problem) finish(cleanPerson(name)); };
   return (
-    <Sheet title="Your name">
+    <Sheet title="Your name" onClose={() => finish(null)}>
       <T variant="callout" color="muted" style={{ paddingHorizontal: space.xs }}>
         Shown to the computer's owner, beside this phone.
       </T>
@@ -37,7 +47,7 @@ export default function NameStep() {
         label="Your name"
         placeholder="Jordan"
         value={name}
-        onChangeText={setName}
+        onChangeText={(text) => { edited.current = true; setName(text); }}
         autoCapitalize="words"
         autoComplete="name"
         textContentType="name"

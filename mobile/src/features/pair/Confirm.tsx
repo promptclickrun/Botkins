@@ -1,4 +1,4 @@
-import { router, useLocalSearchParams } from "expo-router";
+import { useLocalSearchParams } from "expo-router";
 import { MonitorSmartphone } from "lucide-react-native";
 import { View } from "react-native";
 import { parsePairingUrl } from "@/link/pairing";
@@ -11,7 +11,7 @@ export default function Confirm() {
   const { colors } = useTheme();
   const params = useLocalSearchParams<Record<string, string>>();
   const paired = useApp((state) => state.pairings);
-  const { busy, error, start } = usePairing();
+  const { busy, error, start, close } = usePairing();
   const query = Object.entries(params)
     .filter(([, value]) => typeof value === "string")
     .map(([key, value]) => encodeURIComponent(key) + "=" + encodeURIComponent(value))
@@ -19,13 +19,13 @@ export default function Confirm() {
   const target = parsePairingUrl("botkins://pair?" + query);
   if (!target)
     return (
-      <Sheet title="Pair">
-        <EmptyState title="This link isn't a pairing code" text="Show a new code on your computer and scan it." action="Close" onAction={() => router.back()} />
+      <Sheet title="Pair" onClose={close}>
+        <EmptyState title="This link isn't a pairing code" text="Show a new code on your computer and scan it." action="Close" onAction={close} />
       </Sheet>
     );
   const name = target.name ?? "your computer";
   return (
-    <Sheet title="Pair">
+    <Sheet title="Pair" onClose={close}>
       <View style={{ alignItems: "center", gap: space.md, paddingTop: space.sm }}>
         <IconTile icon={MonitorSmartphone} size={64} color={colors.accent} />
         <T variant="title2" center>
@@ -37,7 +37,7 @@ export default function Confirm() {
       </View>
       <View style={{ gap: space.sm }}>
         <Button title="Pair" size="lg" wide loading={busy} onPress={() => void start(target)} />
-        <Button title="Not now" variant="ghost" size="lg" wide onPress={() => router.back()} />
+        <Button title="Not now" variant="ghost" size="lg" wide onPress={close} />
       </View>
     </Sheet>
   );
