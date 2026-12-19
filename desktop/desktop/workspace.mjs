@@ -70,6 +70,8 @@ import { CopilotProvider } from "./providers/copilot/index.mjs";
 import { Integrations } from "./integrations.mjs";
 import { forgetBotSwitches } from "./link/install-bots.mjs";
 import { Plugins } from "./plugins.mjs";
+import { authorizedHooks, combineHooks, Hooks } from "./hooks.mjs";
+import { hookTools } from "./hook-tools.mjs";
 import { pluginTools } from "./plugin-tools.mjs";
 import { commandNames, matchScriptCommand, RESERVED_COMMANDS, runScriptCommand, scriptChoice, scriptCommandTools } from "./script-commands.mjs";
 import { SecureInputs } from "./secure-input.mjs";
@@ -966,6 +968,7 @@ export class Workspace {
     // (desktop/integrations.mjs, memory.mjs, teamwork.mjs, mentions.mjs)
     this.integrations = new Integrations(this);
     this.plugins = new Plugins(this);
+    this.hooks = new Hooks(this);
     this.memory = new Memory(this);
     this.memoryImport = new MemoryImporter(this, options?.memoryImport);
     this.teamwork = new Teamwork(this);
@@ -1553,6 +1556,8 @@ export class Workspace {
       mcpServers: this.integrations.publicServers(),
       // The page reads the wiki through its own calls; this number tells it when to look again.
       wiki: { revision: this.wiki.revision },
+      // Standalone hooks (desktop/hooks.mjs): the clients read them with `hooks.list` when this changes.
+      hooks: { revision: this.hooks.revision, count: this.hooks.records.length },
       artifacts: { revision: this.artifacts.revision },
       // The same for the model providers and their models.
       providers: {
@@ -3027,6 +3032,8 @@ export class Workspace {
       // read after a restart is still its sender's (desktop/keep-moving.mjs senderKey).
       ...(options.from && { from: options.from }),
       ...(options.agentOrigin && { agentOrigin: options.agentOrigin }),
+      // The hooks whose run sent this message (desktop/hooks.mjs chains): its turn doesn't run them again.
+      ...(Array.isArray(options.hookChain) && options.hookChain.length && { hookChain: options.hookChain }),
       ...(chat.projectChat && options.agent && { agent: projectAgentChoice(options.agent) }),
       // A routed job's policy or a task's own model waits with its message (send checks both again).
       ...(!options.author?.memberId && policyField(options.routerPolicy) && { routerPolicy: policyField(options.routerPolicy) }),
@@ -3293,6 +3300,7 @@ export class Workspace {
         ...(next.agent && { agent: next.agent }),
         ...(next.routerPolicy && { routerPolicy: next.routerPolicy }),
         ...(next.dispatchModel && { dispatchModel: next.dispatchModel }),
+        ...(next.hookChain && { hookChain: next.hookChain }),
         ...(next.taskId && { taskId: next.taskId, pipelineStageId: next.pipelineStageId }),
         ...(rest.length && { merged: rest }),
       }).catch((err) => console.error("Queued turn:", err.message));
@@ -4014,6 +4022,7 @@ export class Workspace {
       ...safe(() => usageTools(this, probeBot, probeChat, probeRun, probeTask)),
       ...safe(() => pluginTools(this, probeBot, probeChat, probeRun, probeTask)),
       ...safe(() => scriptCommandTools(this, probeBot, probeChat, probeRun, probeTask)),
+      ...safe(() => hookTools(this, probeBot, probeChat, probeRun, probeTask)),
       ...safe(() => this.secureInputs.tools(probeBot, probeChat, probeRun, probeTask, { catalog: true })),
       ...safe(() => this.agentPayments.tools(probeBot, probeChat, probeRun, probeTask, { catalog: true })),
       ...safe(() => this.merchant.tools(probeBot, probeChat, probeRun, probeTask, { catalog: true })),
@@ -4779,6 +4788,8 @@ export class Workspace {
           ...(access.plugins ? pluginTools(this, bot, chat, run, task) : []),
           // A script command that a bot proposes: the person is shown the whole script (desktop/script-commands.mjs). The owner's alone.
           ...(access.member ? [] : scriptCommandTools(this, bot, chat, run, task)),
+          // Standalone hooks a bot proposes: the person sees the whole command (desktop/hook-tools.mjs). The owner's alone.
+          ...(access.member ? [] : hookTools(this, bot, chat, run, task)),
           ...this.secureInputs.tools(bot, chat, run, task),
           ...this.agentPayments.tools(bot, chat, run, task),
           ...(access.member ? [] : this.merchant.tools(bot, chat, run, task)),
@@ -5218,7 +5229,10 @@ export class Workspace {
       deferredPromptLine: run.widgetId ? "" : prepared.deferredPromptLine,
       discardSession: true,
       skills: access.skills ? this.integrations.skillsFor(bot, { member: access.member }) : { directories: [], disabled: [] },
-      plugins: plugins.directories ?? [], pluginHooks: plugins.hooks, pluginRevision: this.plugins.generation,
+      plugins: plugins.directories ?? [],
+      // The person's standalone hooks run here too, as in openSession: background work with tools edits files as well.
+      pluginHooks: full ? combineHooks(authorizedHooks(plugins.hooks, () => this.plugins.authorizes(bot.id, plugins.ids ?? [])), this.hooks.session(bot, chat, run)) : plugins.hooks,
+      pluginRevision: this.hooks.generation ? this.plugins.generation + ":" + this.hooks.generation : this.plugins.generation,
       ...(plugins.hooks && { pluginAuthorized: () => this.plugins.authorizes(bot.id, plugins.ids ?? []) }),
       scrubSecrets: () => this.activeSecrets(),
       handlers: {
@@ -5613,11 +5627,15 @@ export class Workspace {
     // for the subagentStart and subagentStop that Botkins runs around each child (desktop/subagents.mjs).
     // A child has hooks only when its parent's turn has them: a turn with no plugin access gives its children none.
     const parentHooks = chat.subagent ? task?.pluginHooks : undefined;
+    // The person's standalone hooks (desktop/hooks.mjs) join the plugins' on the same handlers, with
+    // the same access rule, so every harness runs each hook once at the same points.
+    const turnHooks = allowPlugins && fullPlugins ? combineHooks(authorizedHooks(pluginSpec.hooks, () => this.plugins.authorizes(bot.id, pluginSpec.ids ?? [])), this.hooks.session(bot, chat, run)) : undefined;
     const hooks = allowPlugins && fullPlugins && !(chat.subagent && !parentHooks)
-      ? (chat.subagent ? childHooks(pluginSpec.hooks, chat.subagentId) : pluginSpec.hooks)
+      ? (chat.subagent ? childHooks(turnHooks, chat.subagentId) : turnHooks)
       : undefined;
     // Whether this turn's plugins may still run, asked by a hook that fires after the turn moved on.
-    const pluginAuthorized = hooks ? () => this.plugins.authorizes(bot.id, pluginSpec.ids ?? []) : undefined;
+    // (Standalone hooks check themselves on each call.)
+    const pluginAuthorized = hooks && pluginSpec.hooks ? () => this.plugins.authorizes(bot.id, pluginSpec.ids ?? []) : undefined;
     if (task && !chat.helper) Object.assign(task, {
       pluginHooks: hooks ?? null, pluginAuthorized: pluginAuthorized ?? null, pluginAgents: pluginSpec.prompts?.agents,
     });
@@ -5900,7 +5918,8 @@ export class Workspace {
       ...(pluginSpec.prompts && { pluginCommands: pluginSpec.prompts.commands }),
       pluginHooks: hooks,
       ...(pluginAuthorized && { pluginAuthorized }),
-      pluginRevision: this.plugins.generation,
+      // A new or changed standalone hook opens a new session where a harness binds hooks when it opens.
+      pluginRevision: this.hooks.generation ? this.plugins.generation + ":" + this.hooks.generation : this.plugins.generation,
       // Model-switch dividers are lines in the chat for people, never part of what a model reads.
       history: () => chat.helper ? (chat.helperMessages ?? []) : (chat.compacted ? chat.messages.slice(chat.compacted.through) : chat.messages ?? []).filter((m) => !isModelSwitch(m)),
       nativeDialogs: !!run && !chat.helper && !run.scheduleId && !run.taskId && !run.panelId && !run.reaction,

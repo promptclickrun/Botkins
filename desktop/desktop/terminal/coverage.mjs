@@ -233,6 +233,16 @@ export const WORKSPACE = {
   "market.recipeDraftPreview": no("person"),
   "market.recipeDraftInstall": no("person"),
   "market.recipeDraftExport": no("person"),
+  // Standalone hooks (desktop/hooks.mjs, control-hooks.mjs): a command that saves, widens, switches on, tests or installs one shows the whole command and needs a yes.
+  "hooks.list": cmd("hooks list"),
+  "hooks.create": cmd("hooks add"),
+  "hooks.update": cmd("hooks edit"),
+  "hooks.setEnabled": cmd("hooks enable"),
+  "hooks.remove": cmd("hooks remove"),
+  "hooks.test": cmd("hooks test"),
+  "hooks.runs": cmd("hooks runs"),
+  "market.hookPreview": cmd("hooks market show"),
+  "market.hookInstall": cmd("hooks market install"),
   // ── The direct apps catalog (desktop/mcp-catalog.mjs) ──
   "mcpCatalog.list": cmd("tools catalog"),
   // A key comes from a hidden question or --secrets; a program's line is shown and needs a yes.
@@ -735,6 +745,13 @@ export const CHANGES = {
   "market.templateInstall": (_, result) => result?.botId,
   "market.recipeInstall": (_, result) => result?.id,
   "market.recipeUninstall": 0,
+  // A hook by its id or name as the caller gave it, or the new hook's name. Never its command.
+  "hooks.create": (args, value) => value?.name ?? args?.[0]?.name,
+  "hooks.update": (args, value) => value?.name ?? args?.[0],
+  "hooks.setEnabled": (args, value) => (value?.name ?? args?.[0]) && (value?.name ?? args?.[0]) + " " + (args?.[1] === true ? "on" : "off"),
+  "hooks.remove": (args, value) => value?.name ?? args?.[0],
+  "hooks.test": (args, value) => value?.name ?? args?.[0],
+  "market.hookInstall": (_, value) => value?.source?.listing ?? value?.name,
   // By the catalog entry's id, never a key.
   "mcpCatalog.add": 0,
   "piPackages.install": 0,
@@ -1142,6 +1159,7 @@ export const MORE_READS = {
   people: ["people.list", "people.show", "people.search", "people.explain"],
   bots: ["bots.flags", "bots.proactive", "bots.traces", "bots.trace", "bots.memory", "bots.memory.history", "bots.memory.search", "bots.memory.explain", "bots.memory.import.connectors", "bots.memory.import.parse", "bots.memory.import.status", "bots.profile", "bots.voiceContext", "bots.learning", "bots.upkeep", "bots.sections", "bots.sections.get", "bots.importable", "bots.import.preview", "bots.export", "bots.importFile.preview", "templates.list", "templates.get", "templates.import.preview", "templates.browse", "templates.market"],
   chats: ["chats.list", "chats.get", "chats.goalLook", "chats.search", "chats.queue", "chats.helpers", "chats.mentions", "chats.aside", "chats.sections", "chats.projectLook", "chats.messages", "chats.export", "workers.list", "workers.show"], // (`chats.aside` asks the chat's model a question that the chat does not keep.)
+  hooks: ["hooks.list", "hooks.get", "hooks.review", "hooks.runs", "market.hookPreview"], // (`market.hookPreview` reads the listing and keeps a review token for 10 minutes; it runs nothing.)
   routines: ["routines.get", "routines.runs", "routines.runDetail", "routines.review", "routines.when", "routines.schedules", "workflows.list", "workflows.export", "workflows.deliveries", "workflows.pipelines", "github.status", "github.installUrl"],
   projects: ["projects.list", "projects.get", "projects.threadStatus", "projects.route", "projects.artifacts", "projects.changes", "projects.diff", "jobs.list", "jobs.setup", "jobs.status", "todos.list", "todos.get", "tasks.list", "tasks.inbox", "tasks.stats", "tasks.filters", "tasks.filterApply", "tasks.get", "tasks.notes", "notes.list", "notes.get", "artifacts.list", "artifacts.read", "artifacts.resolve"],
   wiki: ["wiki.tree", "wiki.find", "wiki.page", "wiki.search", "wiki.history", "wiki.version", "wiki.exportPlan"],

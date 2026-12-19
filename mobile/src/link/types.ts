@@ -15,6 +15,7 @@ import type { ChatGoal, ChatGoalChange } from "../../../desktop/src/shared/chatG
 import type { WalletProfile } from "../../../desktop/src/shared/walletProfile";
 import type { OrchestrationPreview, OrchestrationPreviewInput, OrchestrationRule } from "../../../desktop/src/shared/orchestrationRules";
 import type { MarketPersonality, PersonalityAction, PersonalityLibrary } from "../../../desktop/src/shared/personalities";
+import type { Hook, HookEvent, HookInput, HookRun, HookTestResult, MarketHookListing, MarketHookPreview } from "../../../desktop/src/shared/hooks";
 export type { MarketPersonality, Personality, PersonalityAction, PersonalityLibrary } from "../../../desktop/src/shared/personalities";
 import type { ProactiveAction, ProactiveAlert } from "../../../desktop/src/shared/proactiveCard";
 export type { ProactiveAlert } from "../../../desktop/src/shared/proactiveCard";
@@ -3264,7 +3265,7 @@ export type Parts = {
   skills: { folders: { id: string; path: string }[]; plugins: { id: string; path: string }[]; disabled: string[] };
   templates: BotTemplate[];
   /** Each number goes up when what it names changes. `artifacts` (what bots made, "artifacts-v1") is missing on a computer without that index. */
-  revs: { wiki: number; providers: number; artifacts?: number; feedBrief?: number };
+  revs: { wiki: number; providers: number; artifacts?: number; feedBrief?: number; /** Goes up with each hook saved or run ("hooks-v1"), the owner's only. */ hooks?: number };
   /** The credentials saved or linked on the computer (never their values). */
   credentials?: Credential[];
   /** Choices made on the computer about what phones may do. */
@@ -3969,6 +3970,22 @@ export type Calls = {
   setPersonality(botId: string | null, action: PersonalityAction): PersonalityLibrary;
   "market.personalityList"(botId: string | null): { items: MarketPersonality[]; errors: string[] };
   "market.personalityPreview"(botId: string | null, id: string): MarketPersonality & { text: string; token: string; current: string };
+  /** Standalone hooks ("hooks-v1"). The owner's alone. */
+  "hooks.list"(): { hooks: Hook[]; events: HookEvent[] };
+  "hooks.create"(input: HookInput): Hook;
+  "hooks.update"(id: string, patch: Partial<HookInput>): Hook;
+  "hooks.setEnabled"(id: string, enabled: boolean): Hook;
+  "hooks.remove"(id: string): { removed: string };
+  "hooks.test"(id: string): HookTestResult;
+  "hooks.runs"(id: string, limit?: number): { runs: HookRun[] };
+  /** A Marketplace hook's review and install ("hooks-market-v1"). The install never runs it. */
+  /**
+   * The Marketplace catalog ("marketplace-v2-v1"). The phone reads only its hooks ("hooks-market-v1");
+   * an older computer lists none.
+   */
+  "market.catalog"(): { hooks?: MarketHookListing[]; errors?: { marketplace: string; error: string }[] };
+  "market.hookPreview"(id: string): MarketHookPreview;
+  "market.hookInstall"(token: string, options?: { bots?: "all" | string[]; enabled?: boolean }): Hook;
   /** A bot's compiled voice context digest, the owner's alone. Needs "bot-voice-context-v1". */
   botVoiceContext(botId: string): BotVoiceContext;
   /** Rebuilds a bot's compiled voice context digest now. Owner-only; needs "bot-voice-context-v1". */

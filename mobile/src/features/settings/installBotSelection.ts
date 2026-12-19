@@ -2,7 +2,7 @@ import type { InstallBots, Parts } from "@/link/types";
 import { parseScopedId, SCOPED_PREFIX } from "@/state/unified";
 
 export type InstallChoice = { host?: string; item?: string; bots: InstallBots };
-export type InstallCapability = "install-bots-v1" | "plugins-v1";
+export type InstallCapability = "install-bots-v1" | "plugins-v1" | "hooks-v1" | "hooks-market-v1";
 
 // Unified keeps a scoped id for display. Role grants and install calls use this computer's own ids.
 export function installBotSelection(host: string | undefined, parts: Partial<Parts>, choice?: InstallChoice, item?: string, capability: InstallCapability = "install-bots-v1") {

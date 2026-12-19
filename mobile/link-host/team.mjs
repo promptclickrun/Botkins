@@ -491,6 +491,16 @@ const POLICY = {
   "plugins.setEnabled": ["plugins", "manage"],
   "plugins.update": ["plugins", "manage"],
   "plugins.uninstall": ["plugins", "uninstall"],
+  // Standalone hooks run a command on this computer at a chat's events: the owner's alone ("hooks-v1").
+  "hooks.list": "owner",
+  "hooks.create": "owner",
+  "hooks.update": "owner",
+  "hooks.setEnabled": "owner",
+  "hooks.remove": "owner",
+  "hooks.test": "owner",
+  "hooks.runs": "owner",
+  "market.hookPreview": "owner",
+  "market.hookInstall": "owner",
   "piPackages.browse": ["plugins", "view"],
   "piPackages.preview": ["plugins", "view"],
   "piPackages.list": ["plugins", "view"],
@@ -1676,6 +1686,8 @@ export const OWNER_DEVICE_ONLY = new Set([
   "chat.saveWidget",
   "link.screen.tab",
   "inboxTodos",
+  // A hook is a command that runs on this computer: made, changed, tried and installed from the owner's phone or computer, never a gadget.
+  "hooks.create", "hooks.update", "hooks.setEnabled", "hooks.test", "hooks.remove", "market.hookInstall",
   // Saved credentials, password managers, Proton Pass, standing credential grants and their audit, and the tool
   // servers' credentials: a gadget's own calls never need them (gadget/docs/contract.md), and a gadget's key sits
   // in its flash memory, so these stay with the owner's phone or computer.

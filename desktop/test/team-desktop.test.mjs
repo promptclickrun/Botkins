@@ -135,6 +135,12 @@ test("an invited member's turn in the owner's chat is opened without the owner's
   const refused = await ownerOnly.handler({});
   assert.equal(refused.resultType, "failure");
   assert.match(refused.textResultForLlm, /script_command_create isn't available in this turn/);
+  // The owner's hook tools are the same: listed, and refused in a member's turn (desktop/hook-tools.mjs).
+  const hookTool = second.tools.definitions.find((tool) => tool.name === "hook_add");
+  assert.ok(hookTool, "hook_add remains in the session's stable list");
+  const hookRefused = await hookTool.handler({});
+  assert.equal(hookRefused.resultType, "failure");
+  assert.match(hookRefused.textResultForLlm, /hook_add isn't available in this turn/);
 });
 
 test("a chat's people are its creator and whom the link says were invited", (t) => {

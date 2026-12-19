@@ -151,7 +151,9 @@ async function turn(context, chatId, message, { live, typed = false }) {
   // The mark the service reads: a yes to a script command, and --no-identity, which sends this
   // message as the person while an agent identity is set here (`botkins identity`). With neither
   // to say, no mark is given at all, as before there was an identity to leave off.
-  const mark = { ...(script && { agreed: true }), ...(context.options?.["no-identity"] === true && { noIdentity: true }) };
+  // A hook that sends a message passes on its run's token, so the turn it starts doesn't run that hook again (docs/HOOKS.md).
+  const chain = typeof context.env?.BOTKINS_HOOK_CHAIN === "string" && /^[0-9a-f-]{36}$/.test(context.env.BOTKINS_HOOK_CHAIN) ? context.env.BOTKINS_HOOK_CHAIN : undefined;
+  const mark = { ...(script && { agreed: true }), ...(context.options?.["no-identity"] === true && { noIdentity: true }), ...(chain && { hookChain: chain }) };
   const sent = await client.call("chat.send", chatId, message, ...(Object.keys(mark).length ? [mark] : []));
   const external = sent.from?.kind === "agent";
   const isCompact = !external && /^\/compact(?:\s|$)/i.test(String(message ?? "").trim());

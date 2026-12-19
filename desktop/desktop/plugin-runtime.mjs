@@ -147,7 +147,7 @@ function hookEnvironment(expand, builtins, declared) {
   return environment;
 }
 
-function parseHookOutput(raw, event, secrets) {
+export function parseHookOutput(raw, event, secrets) {
   if (typeof raw !== "string" || raw.length > MAX_HOOK_OUTPUT) return null;
   const lines = raw.trim().split(/\r?\n/).filter(Boolean);
   if (!lines.length) return null;
@@ -189,7 +189,7 @@ function parseHookOutput(raw, event, secrets) {
   return safe;
 }
 
-function mergeHookOutput(event, current, output) {
+export function mergeHookOutput(event, current, output) {
   if (!output) return current;
   const next = { ...current };
   if (output.additionalContext) next.additionalContext = shorten([next.additionalContext, output.additionalContext].filter(Boolean).join("\n\n"), MAX_CONTEXT);
@@ -203,39 +203,99 @@ function mergeHookOutput(event, current, output) {
   return next;
 }
 
-function runHook(command, input, options) {
+const MAX_HOOK_ERROR = 4_000;
+
+/**
+ * Runs one hook command with its event as JSON on standard input. Resolves with how it ended:
+ * `output` (standard output, or null when it failed), `code`, `timedOut`, `error` (a spawn failure),
+ * the last 4,000 characters of standard error (`stderr`, with `stderrCut` when more was written) and `ms`. Standalone hooks keep these for
+ * their history (desktop/hooks.mjs); a plugin's hook only uses `output`.
+ */
+export function runHookProcess(command, input, options) {
   return new Promise((resolve) => {
     const { timeoutMs } = options;
-    const child = spawn(command, { cwd: options.cwd, env: options.env, shell: true, stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
+    const started = Date.now();
     let output = "";
+    let stderr = "";
+    let stderrCut = false;
     let done = false;
-    const finish = (value = null) => {
+    let timer = null;
+    let flushPending = () => {};
+    const finish = (fields) => {
       if (done) return;
       done = true;
       clearTimeout(timer);
-      resolve(value);
+      flushPending();
+      resolve({ output: null, code: null, timedOut: false, stderr, ...(stderrCut && { stderrCut }), ms: Date.now() - started, ...fields });
     };
-    const timer = setTimeout(() => {
-      child.kill("SIGTERM");
-      finish(null);
+    let child;
+    // On POSIX the shell leads its own process group, so a timeout stops what the command started too
+    // (a formatter's children, a loop). Windows ends the tree with taskkill /T.
+    const group = process.platform !== "win32";
+    try {
+      child = spawn(command, { cwd: options.cwd, env: options.env, shell: true, stdio: ["pipe", "pipe", "pipe"], windowsHide: true, detached: group });
+    } catch (error) {
+      finish({ error: String(error?.message ?? error) });
+      return;
+    }
+    const stopTree = (signal) => {
+      try {
+        if (group) process.kill(-child.pid, signal);
+        else if (child.pid) spawn("taskkill", ["/pid", String(child.pid), "/T", "/F"], { windowsHide: true, stdio: "ignore" }).on("error", () => {});
+      } catch {
+        try {
+          child.kill(signal);
+        } catch {}
+      }
+    };
+    timer = setTimeout(() => {
+      stopTree("SIGTERM");
+      // A command that ignores SIGTERM is stopped for good a moment later.
+      setTimeout(() => stopTree("SIGKILL"), 1_000).unref?.();
+      finish({ timedOut: true });
     }, timeoutMs);
     timer.unref?.();
     child.stdout.on("data", (chunk) => {
       if (output.length < MAX_HOOK_OUTPUT) output += chunk.toString("utf8").slice(0, MAX_HOOK_OUTPUT - output.length);
     });
-    child.on("error", () => finish(null));
-    child.on("close", (code) => finish(code === 0 ? output : null));
+    // What a hook writes to its error output is read, so that a hook that writes much there is not held up. Only its end is kept.
+    // With `options.redact`, the kept end is redacted with the longest secret's length of overlap
+    // before it is cut, so a secret longer than what is kept, or one split between reads, never survives in part.
+    const overlap = Math.max(0, Number(options.redactOverlap) || 0);
+    let pending = "";
+    child.stderr.on("data", (chunk) => {
+      let next = stderr + pending + chunk.toString("utf8");
+      pending = "";
+      if (typeof options.redact === "function") {
+        // Keep the last `overlap` characters unredacted until more arrives: a secret may continue in the next read.
+        const hold = Math.min(overlap, next.length);
+        const head = options.redact(next.slice(0, next.length - hold));
+        pending = next.slice(next.length - hold);
+        next = head;
+      }
+      if (next.length > MAX_HOOK_ERROR) stderrCut = true;
+      stderr = next.slice(-MAX_HOOK_ERROR);
+    });
+    flushPending = () => {
+      if (!pending) return;
+      stderr = (stderr + (typeof options.redact === "function" ? options.redact(pending) : pending)).slice(-MAX_HOOK_ERROR);
+      pending = "";
+    };
+    child.on("error", (error) => finish({ error: String(error?.message ?? error) }));
+    child.on("close", (code) => finish({ code, output: code === 0 ? output : null }));
     // A hook need not read what it is sent. One that ends first closes its input, and the write then fails (EPIPE).
     // That is no fault of the hook: its answer still counts. With no listener here, that failure would stop the app.
     child.stdin.on("error", () => {});
-    // What a hook writes to its error output is not kept, but it is read, so that a hook that writes much there is not held up.
-    child.stderr.resume();
     try {
       child.stdin.end(JSON.stringify(input));
     } catch {
-      finish(null);
+      finish({ error: "The hook's input could not be written." });
     }
   });
+}
+
+function runHook(command, input, options) {
+  return runHookProcess(command, input, options).then((result) => result.output);
 }
 
 /**

@@ -26,6 +26,7 @@ export type SectionId =
   | "channels"
   | "github"
   | "skills"
+  | "hooks"
   | "marketplace"
   | "mcp"
   | "credentials"
@@ -75,7 +76,7 @@ export const CHILDREN: Partial<Record<SectionId, SectionId[]>> = {
   appearance: ["sliders", "sidebar"],
   notifications: ["quiet"],
   roster: ["profile", "team", "people", "teamwork", "zones"],
-  tools: ["channels", "github", "mcp", "skills", "marketplace"],
+  tools: ["channels", "github", "mcp", "skills", "hooks", "marketplace"],
   permissions: ["access", "credentials"],
   this: ["computers", "phone", "storage"],
   advanced: ["harness", "running", "images", "node", "experimental", "about", "feedback"],
@@ -104,6 +105,7 @@ export const SECTION_TEXT: Record<SectionId, { label: string; about: string; wor
   channels: { label: "Channels", about: "Slack, Telegram, Discord, and iMessage.", words: "channel hooks slack telegram discord imessage pairing allowlist publish" },
   github: { label: "GitHub", about: "Botkins Agent installations and repos.", words: "github app botkins-agent mention repo install webhook pull request issue" },
   skills: { label: "Skills", about: "Installed skills and folders.", words: "skill scripts commands" },
+  hooks: { label: "Hooks", about: "Commands that run at chat events.", words: "hook hooks lifecycle pre tool post tool formatter lint prettier event command automation" },
   marketplace: { label: "Marketplace", about: "Bots, apps, skills, and more.", words: "market apps plugins agents bots pi packages recipes composio" },
   mcp: { label: "MCP servers", about: "Model Context Protocol tool servers.", words: "mcp server tools oauth catalog" },
   credentials: { label: "Credential Vault", about: "Encrypted API keys and logins.", words: "credentials vault keys secrets passwords proton pass 1password bitwarden" },

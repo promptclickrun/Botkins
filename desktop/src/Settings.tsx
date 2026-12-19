@@ -28,6 +28,7 @@ import SidebarSettings from "./SidebarSettings";
 import { hasSpaces } from "./spaces";
 import TeamworkSettings from "./TeamworkSettings";
 import PluginsSettings from "./PluginsSettings";
+import HooksSettings from "./HooksSettings";
 import TeamSettings, { type TeamView } from "./TeamSettings";
 import ExperimentalSettings from "./ExperimentalSettings";
 import ProfileSettings from "./ProfileSettings";
@@ -121,6 +122,8 @@ function HostSettings({ state, windowState, page, setSection, initialBot, initia
   const allowed = (Object.keys(SECTION_TEXT) as SectionId[]).filter((id) => {
     if (id === "team") return !!member || !!supports("teams-v1");
     if (id === "personalities") return !memberHost && !!supports("personalities-v1");
+    // A hook runs a command on the computer: its owner's alone (desktop/link/team.mjs).
+    if (id === "hooks") return !memberHost;
     if (id === "node" && !supports("node-remote-v1")) return false;
     if (id === "experimental" && !supports("proactive-agent-v2")) return false;
     if ((id === "router" || id === "pool") && !hasModelRouter(state)) return false;
@@ -212,7 +215,7 @@ function HostSettings({ state, windowState, page, setSection, initialBot, initia
   const summary: Partial<Record<SectionId, string | number | undefined>> = {
     profile: state.profile?.profile?.name, team: state.team && "members" in state.team ? state.team.name : undefined,
     teamwork: preferences.teamwork === false ? "Off" : "On", zones: preferences.timezones?.home ?? undefined,
-    channels: state.channels?.length, mcp: state.mcpServers?.length, computers: state.remote && state.remote.hosts.length + 1,
+    channels: state.channels?.length, mcp: state.mcpServers?.length, hooks: state.hooks?.count, computers: state.remote && state.remote.hosts.length + 1,
     phone: state.remotePhones?.length, harness: preferences.harness, running: preferences.background?.keepRunning ? "Keep running" : undefined,
     access: preferences.access?.allBots === false ? "By bot" : "All bots", history: !memberHost ? history.length : undefined,
   };
@@ -286,7 +289,7 @@ function HostSettings({ state, windowState, page, setSection, initialBot, initia
             </Group>
             {links("Teamwork", ["teamwork", "access"])}
           </>}
-          {section === "tools" && <>{links("Connections", ["channels", "github", "mcp"])}{links("Skills and apps", ["skills", "marketplace"])}</>}
+          {section === "tools" && <>{links("Connections", ["channels", "github", "mcp"])}{links("Skills and apps", ["skills", "hooks", "marketplace"])}</>}
           {section === "permissions" && links("Access and sharing", CHILDREN.permissions!)}
           {section === "this" && <>{links("Connected devices", ["computers", "phone"])}{links(settingsRemote?.name ?? "This computer", ["storage"])}</>}
           {section === "advanced" && <>
@@ -395,7 +398,8 @@ function HostSettings({ state, windowState, page, setSection, initialBot, initia
               }}
             />
           )}
-          {section === "marketplace" && <PluginsSettings openSkill={name => { setSkillToOpen(name); setSection("skills"); }} key={pluginToOpen ?? ""} state={state} bots={bots} open={pluginToOpen} createBot={createBot} />}
+          {section === "hooks" && <HooksSettings key={host} state={state} />}
+          {section === "marketplace" && <PluginsSettings openSkill={name => { setSkillToOpen(name); setSection("skills"); }} openHooks={() => setSection("hooks")} key={pluginToOpen ?? ""} state={state} bots={bots} open={pluginToOpen} createBot={createBot} />}
           {section === "mcp" && <McpSettings state={state} credentials={() => setSection("credentials")} />}
           {section === "credentials" && <CredentialsSettings state={state} mcp={() => setSection("mcp")} />}
           {section === "teamwork" && (

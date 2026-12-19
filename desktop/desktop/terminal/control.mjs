@@ -23,6 +23,7 @@ import { pluginsApi } from "./control-plugins.mjs";
 import { botsApi } from "./control-bots.mjs";
 import { chatsApi } from "./control-chats.mjs";
 import { routinesApi } from "./control-routines.mjs";
+import { hooksApi } from "./control-hooks.mjs";
 import { projectsApi } from "./control-projects.mjs";
 import { wikiApi } from "./control-wiki.mjs";
 import { peopleApi } from "./control-people.mjs";
@@ -1012,7 +1013,8 @@ export function controlApi(service) {
       const agreed = mark !== null && typeof mark === "object" && !Array.isArray(mark) && mark.agreed === true;
       if (script && !agreed)
         throw new ControlError("/" + script.name + " is a script command" + (script.via ? ", and /" + script.via + " would run it again and again" : "") + ": it runs a script on this computer with the words after its name. Show the person the command and its words, and give `{ \"agreed\": true }` as the last argument (on the command line, `botkins chat` asks at a terminal, or takes --yes).", "NEEDS_YES");
-      await handlers.send(chat.id, text(message, 200_000, "a message"), { delivery: "queue", ...(script && { allowScript: true }), ...(from && { from }) });
+      const hookChain = mark !== null && typeof mark === "object" && typeof mark.hookChain === "string" && mark.hookChain.length <= 64 ? mark.hookChain : undefined;
+      await handlers.send(chat.id, text(message, 200_000, "a message"), { delivery: "queue", ...(script && { allowScript: true }), ...(from && { from }), ...(hookChain && { hookChain }) });
       return { chatId: chat.id, after: before, ...(from && { from }) };
     },
     /** A chat as it stands. With `wait`, answers when it differs from what the caller has (`seen`: stream length, message count, working), or after a while. */
@@ -1277,7 +1279,7 @@ export function controlApi(service) {
   // A plugin by its name, bots by their names, and what of a plugin runs here (desktop/terminal/control-plugins.mjs).
   Object.assign(api, pluginsApi({ workspace, handlers, bot, signIns, log: (line) => log?.info?.(line) }));
   // The rest of the workspace, one file for each area (desktop/terminal/control-<area>.mjs). A name that is there already is not replaced.
-  for (const area of [botsApi, chatsApi, routinesApi, projectsApi, wikiApi, peopleApi, prefsApi, credentialsApi, voiceApi, imagesApi, spacesApi, sharingApi, teamApi, externalAgentsApi, appsApi, nodeApi, channelsApi, paymentsApi, simulatorsApi, permissionsApi]) {
+  for (const area of [botsApi, chatsApi, routinesApi, hooksApi, projectsApi, wikiApi, peopleApi, prefsApi, credentialsApi, voiceApi, imagesApi, spacesApi, sharingApi, teamApi, externalAgentsApi, appsApi, nodeApi, channelsApi, paymentsApi, simulatorsApi, permissionsApi]) {
     for (const [name, call] of Object.entries(area({ workspace, handlers, bot, signIns, selection, remote: remoteControl, sentFrom }))) {
       if (Object.hasOwn(api, name)) throw new Error("Two control calls have the name " + name + ".");
       api[name] = call;
@@ -1302,7 +1304,8 @@ export function controlApi(service) {
   };
   // The other plugin calls go by their own names ("plugins.browse", …), as a phone makes them.
   for (const name of Object.keys(handlers)) {
-    if (Object.hasOwn(api, name) || RECIPE_DRAFT_METHODS.includes(name) || PERSONALITY_METHODS.includes(name)) continue;
+    // market.hookInstall goes through control-hooks.mjs, which asks for the person's yes; never around it.
+    if (Object.hasOwn(api, name) || RECIPE_DRAFT_METHODS.includes(name) || PERSONALITY_METHODS.includes(name) || name === "market.hookInstall") continue;
     if (name.startsWith("plugins.") || name.startsWith("piPackages.") || name.startsWith("skillsCatalog.") || name.startsWith("market.") || name.startsWith("mcpCatalog.") || name === "skills.upload") api[name] = (args) => handlers[name](...args);
   }
   // A reference to a saved credential is refused by the named call too, before its own work starts.

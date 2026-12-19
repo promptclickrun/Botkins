@@ -97,6 +97,8 @@ export function directory(a: Access): Section[] {
   const connections = group("Apps & skills");
   connections("tools", "Apps", "/tools", "tools mcp servers", a.tools);
   connections("skills", "Skills", "/skills", "skill scripts commands plugins", a.skills);
+  // A hook runs a command on the computer: the owner's, on a computer that keeps them ("hooks-v1").
+  connections("hooks", "Hooks", "/hooks", "hook hooks lifecycle pre tool post tool formatter lint prettier event command automation", owner && has("hooks-v1"));
   connections("channels", "Channels", "/settings/channels", "hooks slack telegram discord imessage pairing allowlist publish", owner);
   connections("github", "GitHub", "/settings/github", "app botkins-agent mention repo install webhook pull request issue", owner);
   connections("wiki", "Wiki", "/wiki", "pages notes knowledge", owner);

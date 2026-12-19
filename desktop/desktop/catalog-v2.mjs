@@ -16,6 +16,7 @@ import { slug } from "./link/skill-format.mjs";
 import { installBots } from "./link/install-bots.mjs";
 import { REFERENCE, storedBundle } from "./link/template-bundle.mjs";
 import { MARKET_V2_METHODS } from "./link/methods.mjs";
+import { HOOK_LIMITS, normalizeHook } from "./hooks.mjs";
 
 export const MARKETPLACE_V2 = "marketplace-v2-v1";
 export { MARKET_V2_METHODS };
@@ -123,6 +124,14 @@ function personalityEntry(raw) {
   return { ...base, displayName: raw.displayName, example: raw.example, source: raw.source.slice(2) };
 }
 
+/** A standalone hook (desktop/hooks.mjs) listed by a catalog: one JSON file at `hooks/<name>.json`. */
+function hookEntry(raw) {
+  const base = common(raw);
+  if (!base || String(raw.source ?? "").replace(/^\.\//, "") !== "hooks/" + raw.name + ".json") return null;
+  const license = typeof raw.license === "string" && SPDX.test(raw.license) ? raw.license : undefined;
+  return { ...base, source: "hooks/" + raw.name + ".json", ...(license && { license }) };
+}
+
 const hiddenText = /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/u;
 
 function personalityListing(record, entry) {
@@ -150,7 +159,7 @@ export function v2Entries(value) {
     }
     return out;
   };
-  return { skills: each(value.skills, skillEntry), packs: each(value.packs, packEntry), templates: each(value.templates, templateEntry), personalities: each(value.personalities, personalityEntry) };
+  return { skills: each(value.skills, skillEntry), packs: each(value.packs, packEntry), templates: each(value.templates, templateEntry), personalities: each(value.personalities, personalityEntry), hooks: each(value.hooks, hookEntry) };
 }
 
 /** Each `name@range` of `list` resolved in `index` (name → entry with a version). Refuses a missing one or an unmet range. */
@@ -300,6 +309,7 @@ export class MarketV2 {
     const skills = [];
     const packs = [];
     const templates = [];
+    const hooks = [];
     const errors = [];
     const records = await this.catalog.v2Records();
     const recordTemplates = await Promise.all(records.map((record) => (record._v2 ? this.catalog.v2Templates(record) : [])));
@@ -311,8 +321,67 @@ export class MarketV2 {
       for (const entry of record._v2.packs)
         packs.push({ id: listingId(entry.name, record.id), kind: "pack", name: entry.name, version: entry.version, summary: entry.summary, ...(entry.category && { category: entry.category }), ...(entry.author && { author: entry.author }), skills: entry.skills, plugins: entry.plugins, marketplace: record.id, marketplaceName: record.name, commit: record._v2.commit });
       for (const template of recordTemplates[i]) templates.push(template);
+      for (const entry of record._v2.hooks ?? []) hooks.push(this.hookListing(record, entry));
     }
-    return { skills, packs, templates, ...(errors.length && { errors }) };
+    return { skills, packs, templates, hooks, ...(errors.length && { errors }) };
+  }
+  /** A catalog hook as Market lists it, with the hooks on this computer that came from it. */
+  hookListing(record, entry) {
+    const id = listingId(entry.name, record.id);
+    const installed = (this.ws.hooks?.records ?? []).filter((row) => row.source?.listing === id).map((row) => ({ id: row.id, version: row.source.version, enabled: row.enabled !== false, bots: row.bots }));
+    return {
+      id, kind: "hook", name: entry.name, version: entry.version, summary: entry.summary,
+      ...(entry.category && { category: entry.category, categoryName: AGENT_CATEGORIES[entry.category] }),
+      ...(entry.keywords && { keywords: entry.keywords }), ...(entry.author && { author: entry.author }), ...(entry.license && { license: entry.license }),
+      marketplace: record.id, marketplaceName: record.name, commit: record._v2.commit,
+      ...(installed.length && { installed, ...(installed.some((one) => SEMVER.test(one.version ?? "") && compareVersions(entry.version, one.version) > 0) && { update: true }) }),
+    };
+  }
+  /**
+   * A catalog hook's review: its file read at the catalog's commit and checked as a hook is saved,
+   * shown whole (the command a person agrees to run). The install takes the reviewed hook from the
+   * review itself, never the file again, so a catalog that changes after the review installs nothing new.
+   */
+  async hookPreview(id) {
+    const [name, marketId] = splitId(id, "hook");
+    const record = await this.record(marketId);
+    const entry = (record._v2.hooks ?? []).find((h) => h.name === name);
+    if (!entry) throw new Error("That hook is no longer in this marketplace.");
+    const bytes = await this.catalog.v2File(record, entry.source, 64 * 1024);
+    let raw;
+    try {
+      raw = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+    } catch {
+      throw new Error("This hook's file is not JSON.");
+    }
+    if (raw?.format !== "botkins.hook" || raw.version !== 1) throw new Error("This hook's file is not a Botkins hook (format botkins.hook, version 1).");
+    const { format: _format, version: _version, ...fields } = raw;
+    if (Object.keys(fields).some((key) => !["name", "description", "event", "command", "conditions", "timeoutSec"].includes(key))) throw new Error("This hook's file has fields Botkins does not read.");
+    if (hiddenText.test(String(fields.command ?? "").replace(/[\t\n]/g, ""))) throw new Error("This hook's command has hidden characters.");
+    const hook = normalizeHook({ ...fields, bots: "all" });
+    const listing = this.hookListing(record, entry);
+    const token = this.remember({ kind: "hook", id, commit: record._v2.commit, hook, version: entry.version });
+    return { ...listing, hook: { name: hook.name, ...(hook.description && { description: hook.description }), event: hook.event, command: hook.command, ...(hook.conditions && { conditions: hook.conditions }), timeoutSec: hook.timeoutSec }, commandLimit: HOOK_LIMITS.command, token };
+  }
+  /** Installs the reviewed hook, for the bots chosen (all bots when none are). Never runs it. */
+  async hookInstall(token, options = {}) {
+    const review = this.recall(token);
+    if (review.kind !== "hook") throw new Error("Open the hook's review again.");
+    this.reviews.delete(token);
+    const source = { listing: review.id, version: review.version, commit: review.commit };
+    // An update replaces the hook it came from in place (same id, history and data folder), so the old
+    // version never runs beside the new one. With more than one copy installed, the first is updated.
+    const existing = this.ws.hooks.records.find((row) => row.source?.listing === review.id);
+    if (existing) {
+      // The review's hook was checked with the all-bots default: never take that. The installed hook keeps
+      // its bots and its on/off state unless the person chose new ones for this install.
+      const { bots: _reviewBots, ...reviewed } = review.hook;
+      const saved = this.ws.hooks.update(existing.id, { ...reviewed, description: reviewed.description ?? null, conditions: reviewed.conditions ?? null, bots: options.bots ?? existing.bots, enabled: typeof options.enabled === "boolean" ? options.enabled : existing.enabled !== false });
+      existing.source = source;
+      this.ws.hooks.save();
+      return { ...saved, source };
+    }
+    return this.ws.hooks.create({ ...review.hook, bots: options.bots ?? "all", ...(options.enabled === false && { enabled: false }) }, { by: "owner", source });
   }
   async personalityList() {
     const items = [], errors = [];
