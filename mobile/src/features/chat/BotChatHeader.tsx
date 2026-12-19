@@ -1,5 +1,5 @@
 import { router, useIsFocused } from "expo-router";
-import { ChevronDown, ChevronLeft, ListChecks, Menu } from "lucide-react-native";
+import { ChevronDown, ChevronLeft, ListChecks, Menu, Users } from "lucide-react-native";
 import { memo, type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Pressable, View } from "react-native";
 import { GestureDetector, useCompetingGestures, usePanGesture, useTapGesture } from "react-native-gesture-handler";
@@ -8,7 +8,7 @@ import { scheduleOnRN } from "react-native-worklets";
 import type { StoreApi } from "zustand";
 import { BotRail, type BotRailProps } from "@/features/home/BotRail";
 import { canUseChat } from "@/features/home/homeBot";
-import { finishPull, headerSlots, STRIP } from "@/features/home/strip";
+import { finishPull, headerMinimum, headerSlots, STRIP } from "@/features/home/strip";
 import { useCarousel } from "@/features/home/useCarousel";
 import { useWorkAccess } from "@/features/home/useWorkAccess";
 import { VoiceAvatarAnchor } from "@/features/voice/VoiceAvatarTransition";
@@ -20,6 +20,7 @@ import { showToast, useApp } from "@/state/store";
 import { hostOfId } from "@/state/unified";
 import { BotAvatar, Glass, haptic, IconButton, openDrawer, radius, space, T, useMotion, useOnShow, useTheme } from "@/ui";
 import type { todoProgress } from "../../../link-host/session-todos";
+import { fitHeaderWork, todoWidth, type TodoSize, type WorkOverflow } from "./duoActions";
 import { chatForTap } from "./habits";
 import { openInboxMain } from "./open";
 import { unreadBotIds } from "./unread";
@@ -27,23 +28,43 @@ import { unreadBotIds } from "./unread";
 export type HomeBar = Pick<BotRailProps, "bots" | "chosen" | "onPick" | "onMove" | "free"> & { back?: boolean };
 type Todos = { progress: ReturnType<typeof todoProgress>; onPress: () => void; expanded?: boolean };
 
-function todoWidth(wide: boolean, fraction: string) {
-  return (wide ? 112 : 64) + Math.max(0, fraction.length - 3) * 9;
+type Agents = { onPress: () => void; expanded?: boolean; spoken?: string; waiting?: boolean };
+
+/** In a group or project, measure between the actual navigation and sheet controls.
+ * The row flexes independently of its contents so changing buttons cannot resize it. */
+export function ChatTitleRow({ title, children, gap = 0, onWidth }: {
+  title: ReactNode; children: ReactNode; gap?: number; onWidth: (width: number) => void;
+}) {
+  return <View style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap }}
+    onLayout={event => onWidth(Math.max(0, Math.floor(event.nativeEvent.layout.width - gap)))}>
+    <View style={{ flex: 1, minWidth: 0, alignItems: "flex-start" }}>{title}</View>
+    {children}
+  </View>;
 }
 
-export function TodoButton({ progress, onPress, expanded, wide }: Todos & { wide: boolean }) {
+export function AgentsButton({ onPress, expanded, spoken, waiting }: Agents) {
+  const { colors } = useTheme();
+  return <Pressable accessibilityRole="button" accessibilityLabel="Agents" accessibilityState={{ expanded }}
+    accessibilityValue={spoken ? { text: spoken } : undefined} onPress={onPress}
+    style={{ width: 44, minHeight: 44, alignItems: "center", justifyContent: "center" }}>
+    <Users size={20} color={waiting ? colors.warning : expanded ? colors.accent : colors.ink} strokeWidth={2.1} />
+  </Pressable>;
+}
+
+export function TodoButton({ progress, onPress, expanded, size }: Todos & { size: TodoSize }) {
   const { colors } = useTheme();
   const color = progress.failed ? colors.danger : progress.blocked ? colors.warning : colors.ink;
   return <Pressable accessibilityRole="button" accessibilityLabel={progress.spoken} accessibilityState={{ expanded }} onPress={onPress}
-    style={{ width: todoWidth(wide, progress.fraction), minHeight: 44, alignItems: "center", justifyContent: "center", flexDirection: "row", gap: space.xs }}>
+    style={{ width: todoWidth(size, progress.fraction), minHeight: 44, alignItems: "center", justifyContent: "center", flexDirection: "row", gap: space.xs }}>
     <ListChecks size={19} color={color} strokeWidth={2.2} />
-    <T variant="footnote" weight="600" color={color} numberOfLines={1} adjustsFontSizeToFit
-      style={{ flexShrink: 1, fontVariant: ["tabular-nums"], writingDirection: "ltr" }}>{wide ? `Todos ${progress.fraction}` : progress.fraction}</T>
+    {size !== "icon" && <T variant="footnote" weight="600" color={color} numberOfLines={1} adjustsFontSizeToFit
+      style={{ flexShrink: 1, fontVariant: ["tabular-nums"], writingDirection: "ltr" }}>{size === "full" ? `Todos ${progress.fraction}` : progress.fraction}</T>}
   </Pressable>;
 }
 
 type Chrome = {
   todos?: Todos;
+  agents?: Agents;
   status?: string;
   state?: AvatarState;
   active?: boolean;
@@ -53,7 +74,7 @@ type Chrome = {
   goal?: ReactNode;
   meter?: ReactNode;
   views?: ReactNode;
-  menu?: (ring: boolean, includeViews: boolean) => ReactNode;
+  menu?: (ring: boolean, includeViews: boolean, overflow: WorkOverflow) => ReactNode;
   onHeight?: (height: number) => void;
   dismiss?: RefObject<(() => void) | null>;
   draft?: StoreApi<string>;
@@ -96,7 +117,7 @@ type Phase = "closed" | "opening" | "open" | "closing";
 type Props = Chrome & HomeBar & { home?: boolean };
 const face = 34;
 
-export const BotChatHeader = memo(function BotChatHeader({ bots, chosen, onPick, home, onMove, free, back, status, state, docked, active = true, leading, expand, meter, goal, views, menu, onHeight, dismiss, draft, bannerOffset, todos }: Props) {
+export const BotChatHeader = memo(function BotChatHeader({ bots, chosen, onPick, home, onMove, free, back, status, state, docked, active = true, leading, expand, meter, goal, views, menu, onHeight, dismiss, draft, bannerOffset, todos, agents }: Props) {
   const focused = useIsFocused();
   const shown = useOnShow(focused && active);
   const visible = useAppActive(shown && focused && active);
@@ -119,9 +140,8 @@ export const BotChatHeader = memo(function BotChatHeader({ bots, chosen, onPick,
   const open = mounted && phase === "open";
   const bot = mounted && preview ? preview : current;
   const left = leading === undefined ? <IconButton icon={back ? ChevronLeft : Menu} size={44} label={back ? "Back" : "Menu"} onPress={back ? () => router.back() : openDrawer} /> : leading;
-  const wide = width >= 540;
-  const available = width - (todos ? todoWidth(wide, todos.progress.fraction) : 0);
-  const slots = headerSlots(available, !!left, !!expand, canSwitch, !!goal, !!meter);
+  const work = fitHeaderWork(width, headerMinimum(!!left, !!expand, canSwitch, true), todos?.progress.fraction, !!agents);
+  const slots = headerSlots(width - work.used, !!left, !!expand, canSwitch, !!goal, !!meter);
   const latest = useRef({ enabled, onPick, bots });
   useLayoutEffect(() => { latest.current = { enabled, onPick, bots }; });
   const epoch = useRef(0);
@@ -247,9 +267,10 @@ export const BotChatHeader = memo(function BotChatHeader({ bots, chosen, onPick,
             accessibilityState={{ expanded: open }} onPress={() => settle(!open && phase !== "opening")} /></Animated.View>}
           {slots.meter && meter}
           {slots.target && goal}
-          {todos && <TodoButton {...todos} wide={wide} />}
+          {todos && work.todo && <TodoButton {...todos} size={work.todo} />}
+          {agents && work.agents && <AgentsButton {...agents} />}
           {slots.views && views}
-          {menu?.(!!meter && !slots.meter, !slots.views)}
+          {menu?.(!!meter && !slots.meter, !slots.views, work.overflow)}
           {expand}
         </Glass>
       </Animated.View>

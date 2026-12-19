@@ -42,6 +42,18 @@ test("Duo chat menu keeps a fixed dismiss target and tappable backdrop even in a
   assert.equal(dismissed, 1);
 });
 
+test("overflow Agents has one direct target and waits until the chat menu dismisses", async t => {
+  const picks: string[] = [];
+  const { root, unmount } = await mount(el(chatOptions(), { started: true, actions: [{ id: 'agents', title: 'Agents' }],
+    onClose: assert.fail, onPick: (id: string) => picks.push(id) }));
+  t.after(unmount);
+  assert.equal(root.root.findAllByProps({title:'More'}).length,0);
+  await act(async () => root.root.findByProps({title:'Agents'}).props.onPress());
+  assert.deepEqual(picks, []);
+  await act(async () => root.root.findByType('Modal').props.onDismiss());
+  assert.deepEqual(picks, ['agents']);
+});
+
 test("completed Todos open directly after the chat menu dismisses", async t => {
   const picks: string[] = [];
   const { root, unmount } = await mount(el(chatOptions(), { started: true, actions: [{ id: "todos", title: "Todos 2/2" }],

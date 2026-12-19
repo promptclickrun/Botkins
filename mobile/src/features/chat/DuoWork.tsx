@@ -17,7 +17,7 @@ const Anchor = Fold?.hasWorkBar?.() ? requireNativeView<ViewProps & {
   onWorkPress: (e: { nativeEvent: { key: WorkKey } }) => void;
 }>("BotkinsFold") : null;
 
-/** Only UIKit owns the shortcuts. While the bar is absent, use the existing chat menu. */
+/** UIKit owns the shortcuts while ready. Otherwise the chat header fits them into the current pane. */
 export function DuoBar({ actions, selected, pick, vertical, height, since, onReady }: Props & {
   vertical: boolean; height: number; since?: number; onReady: (ready: boolean) => void;
 }) {
