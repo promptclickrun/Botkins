@@ -4,7 +4,7 @@ import { act, createElement as el, useRef } from "react";
 import { createStore } from "zustand/vanilla";
 import { mount, phoneModule } from "./render-phone";
 
-function headerFixture() {
+function headerFixture(todos?: { progress: ReturnType<typeof import("../link-host/session-todos").todoProgress>; onPress: () => void }) {
   const completed: Array<(done: boolean) => void> = [];
   const picks: string[] = [], pages: string[] = [];
   const bots = [{ id: "a", name: "Pip" }, { id: "b", name: "Scout" }];
@@ -16,8 +16,8 @@ function headerFixture() {
     "@/state/hooks": { useChats: () => [] }, "@/state/useAppActive": { useAppActive: Boolean }, "@/state/prefs": { usePrefs: () => true },
     "./open": {}, "expo-router": { useIsFocused: () => true, router: { push: ({ params }: { params: { id: string } }) => pages.push(params.id) } },
     "@/ui": { BotAvatar: "Avatar", T: "T", Glass: "Glass", IconButton: "Button", useMotion: () => motion,
-      useOnShow: Boolean, haptic: { select() {} }, radius: { pill: 24 }, space: { xs: 4, sm: 8 } },
-    "react-native": { View: "View" }, "lucide-react-native": {},
+      useTheme: () => ({ colors: { danger: "red", ink: "ink" } }), useOnShow: Boolean, haptic: { select() {} }, radius: { pill: 24 }, space: { xs: 4, sm: 8 } },
+    "react-native": { View: "View", Pressable: "Pressable" }, "lucide-react-native": { ListChecks: "ListChecks" },
     "react-native-gesture-handler": { GestureDetector: "Detector", usePanGesture: Object, useTapGesture: Object,
       useCompetingGestures: (pan: object, tap: object) => ({ pan, tap }) },
     "react-native-worklets": { scheduleOnRN: (fn: (...args: unknown[]) => void, ...args: unknown[]) => fn(...args) },
@@ -26,11 +26,34 @@ function headerFixture() {
       withTiming: (value: number, _: object, done: (ok: boolean) => void) => { completed.push(done); return value; } },
   });
   const render = (active = true) => el(BotChatHeader, {
-    active, bots, chosen: "a", home: true, onPick: (id: string) => picks.push(id), draft,
+    active, bots, chosen: "a", home: true, onPick: (id: string) => picks.push(id), draft, todos,
     meter: el("Meter"), goal: el("Goal"), views: el("Views"), menu: (ring: boolean, includeViews: boolean) => el("Options", { ring, includeViews }),
   });
   return { render, completed, picks, pages, draft, animate() { motion = true; } };
 }
+
+test("narrow headers reserve one 44pt checklist target before optional controls", async t => {
+  const { todoProgress } = await import("../link-host/session-todos");
+  const progress = todoProgress([{ status: "done" }, { status: "failed" }]);
+  let opened = 0;
+  const screen = await mount(headerFixture({ progress, onPress() { opened++; } }).render());
+  t.after(screen.unmount);
+  const tree = screen.root.root;
+  const resize = (width: number) => act(async () => tree.findByProps({ pointerEvents: "box-none" }).props.onLayout({ nativeEvent: { layout: { width } } }));
+  await resize(304);
+  const button = tree.findByProps({ accessibilityLabel: "Todos, 1 of 2 completed, 1 failed" });
+  assert.equal(button.props.accessibilityRole, "button");
+  assert.ok(button.props.style.minHeight >= 44);
+  assert.equal(button.findByType("T").props.children, "1/2");
+  assert.equal(button.findByType("ListChecks").props.color, "red");
+  assert.equal(tree.findByType("Options").props.ring, true);
+  assert.equal(tree.findByType("Options").props.includeViews, true);
+  await act(async () => button.props.onPress());
+  assert.equal(opened, 1);
+  await resize(760);
+  assert.equal(tree.findByType("Pressable").findByType("T").props.children, "Todos 1/2");
+  assert.equal(tree.findAllByType("Views").length, 1);
+});
 
 test("the closed header mounts one face; updates do not restart the idle deadline or leave a covered rail alive", async t => {
   const f = headerFixture();

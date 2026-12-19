@@ -16,7 +16,7 @@ import { BotAvatar, Markdown, space, T, Tap, tint, useTheme } from "@/ui";
 import { Shimmer } from "@/ui/Shimmer";
 import { useMotion } from "@/ui/useMotion";
 import { useElapsedClock } from "./useElapsedClock";
-import { FACE } from "./WorkRows";
+import { WORK_FACE } from "./fold";
 
 /** About three lines of a folded thought: its end, where the bot is now. */
 const TAIL = 150;
@@ -139,7 +139,7 @@ function Thought({ text, live, bot, state, label, shimmer = false }: ThoughtProp
       style={{ flexDirection: "row", alignItems: "flex-start", gap: 8 }}
     >
       <View style={{ paddingTop: 1 }}>
-        <BotAvatar bot={bot} size={FACE} state={state ?? (live ? "thinking" : "idle")} animated={false} />
+        <BotAvatar bot={bot} size={WORK_FACE} state={state ?? (live ? "thinking" : "idle")} animated={false} />
       </View>
       {live ? (
         <View style={{ flex: 1, flexDirection: "row", alignItems: "flex-start" }}>

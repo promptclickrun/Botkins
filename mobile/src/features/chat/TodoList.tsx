@@ -89,6 +89,7 @@ export function TodoList({ todos, showSummary = false }: { todos: Todo[]; showSu
           return (
             <View
               key={todo.id}
+              accessible
               style={{
                 minHeight: 48,
                 paddingHorizontal: space.lg,

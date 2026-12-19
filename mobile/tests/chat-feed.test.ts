@@ -204,6 +204,10 @@ test("a new step, a new message and a reply's words draw only what changed", asy
 
   // The reply's words arrive: only the live turn draws.
   await act(async () => useApp.setState({ texts: { c: { stream: "Here", thinking: "" } } }));
+  const writing = list.now.props.data as feedModel.FeedRow[];
+  assert.deepEqual(writing.slice(-2).map(row => row.kind), ["fold", "live"], "the first word moves history above the answer");
+  const history = writing.at(-2);
+  assert.ok(history?.kind === "fold" && history.live && history.entries.length === 20);
   assert.ok(during.some((row) => row.kind === "live") || (list.now.props.data as feedModel.FeedRow[]).some((row) => row.kind === "live"), "the live turn is a row");
   reset();
   for (let n = 0; n < 30; n++) await act(async () => useApp.setState({ texts: { c: { stream: "Here " + "word ".repeat(n + 1), thinking: "" } } }));
@@ -212,6 +216,8 @@ test("a new step, a new message and a reply's words draw only what changed", asy
   assert.equal(list.calls.renders, 0, "the list did not render");
   assert.equal(made.rows, 0, "no row was made again");
   assert.equal(drawn.size, 0, "no other row drew");
+  await act(async () => useApp.setState({ texts: { c: { stream: "", thinking: "" } } }));
+  assert.equal(list.now.props.data.at(-1).kind, "message", "an interim stream clearing returns the work to Ripple");
 });
 
 test("Ripple stays mounted below tools, replies and quiet gaps, but only moves above the composer in a visible chat", async t => {
@@ -288,6 +294,44 @@ test("Ripple stays mounted below tools, replies and quiet gaps, but only moves a
   assert.equal(phases.at(-1), 1, "the same rows now have a visible working footer");
 });
 
+test("the turn's work goes with Ripple at the end of the list: the dots stay last and keep moving, and a growing trail never draws the list", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const phases: number[] = [];
+  const list = standInList();
+  const viewport = createChatViewport();
+  const ripple = phoneModule("../src/features/chat/Ripple", {
+    "react-native": {
+      ...native, Animated: { View: "Dot" },
+      useAnimatedValue: () => useState(() => ({ setValue: (n: number) => phases.push(n), interpolate: (value: unknown) => value }))[0],
+    },
+    "@/ui": { useTheme: () => theme, useMotion: (enabled: boolean) => enabled, useLoopLedger: () => {} },
+  });
+  const { ChatFeed } = feedWith(list, ripple);
+  let open = false;
+  const work = (dots: ReactNode) => el("Work", {}, open ? el("Trail") : null, el("Beside", {}, dots, el("Action")));
+  const draw = () => el(ChatFeed, {
+    rows: [], ripple: "active", work, renderRow: () => el("Message"), me: "owner", viewport, room: { top: 60, dock: 80, bottom: 80 },
+    position: "latest", onPosition() {}, earlier: false, loadingEarlier: false, onEarlier() {}, jumping: false, activityLine: 20,
+  });
+  const screen = await mount(draw());
+  t.after(screen.unmount);
+  Object.assign(list.now, { scroll: 2300, content: 3000, viewport: 700 });
+  await act(async () => list.now.props.onReady());
+  const mark = screen.root.root.findAllByType("Dot" as never)[0];
+  assert.equal(screen.root.root.findByType("Beside" as never).findAllByType("Dot" as never).length, 3, "the action sits beside the dots");
+  open = true;
+  await act(async () => screen.root.update(draw()));
+  const footer = screen.root.root.findByType("Work" as never);
+  assert.deepEqual(footer.children.map((child) => (child as { type: unknown }).type), ["Trail", "Beside"], "the work opens above the dots");
+  assert.equal(screen.root.root.findAllByType("Dot" as never)[0], mark, "opening the work does not replace the dots");
+  const renders = list.calls.renders;
+  const box = footer.parent!;
+  await act(async () => box.props.onLayout({ nativeEvent: { layout: { height: 300 } } }));
+  assert.equal(list.calls.renders, renders, "the trail's height is read without drawing the list");
+  t.mock.timers.tick(120);
+  assert.ok(phases.length >= 2, "Ripple keeps moving under open work");
+});
+
 test("a card the person touched stays mounted when they scroll away, with what they entered; the newest cards always do", async (t) => {
   const list = standInList(12);
   const { ChatFeed } = feedWith(list);
@@ -311,8 +355,9 @@ test("a card the person touched stays mounted when they scroll away, with what t
   const renderRow = (row: feedModel.FeedRow) => el(Card, { row });
   function Screen() {
     const view = useApp((state) => state.chats.c)!;
+    const runPart = useApp(state => state.running.c);
     const stable = useRef(renderRow).current;
-    const items = feedItems.useFeedItems({ chatId: "c", view, runPart: undefined, streaming: false, group: false, pending: [] });
+    const items = feedItems.useFeedItems({ chatId: "c", view, runPart, streaming: !!runPart, group: false, pending: [] });
     return el(ChatFeed, { chatId: "c", rows: items.rows, renderRow: stable, me: "owner", viewport: createChatViewport(), room: { top: 60, dock: 80, bottom: 80 }, position: "latest", onPosition: () => {}, earlier: false, loadingEarlier: false, onEarlier: () => {}, jumping: false, activityLine: 20 });
   }
   const screen = await mount(el(Screen));
@@ -338,6 +383,16 @@ test("a card the person touched stays mounted when they scroll away, with what t
   // Back at the end, then back to the card: the same mounted row, with what was typed.
   await act(async () => list.now.show(null));
   assert.ok(mounted().includes(old), "still mounted out of view");
+  // A later answer changes the tail shape, not the identity of prior decision cards.
+  const view = useApp.getState().chats.c!;
+  const time = T0 + 500_000;
+  const run: Run = { id: "next", chatId: "c", title: "Next", time, status: "Working", steps: [{ id: "step", name: "read", label: "Read note", status: "Done", started: time + 1, finished: time + 1001 }] };
+  await act(async () => useApp.setState({
+    chats: { c: mergeChat(view, page(view, [{ role: "user", text: "Next", time, runId: run.id }])) },
+    running: { c: run }, texts: { c: { stream: "Here", thinking: "" } },
+  }));
+  assert.deepEqual(list.now.props.data.slice(-2).map((row: feedModel.FeedRow) => row.kind), ["fold", "live"]);
+  assert.equal(mounted().filter(id => id === old).length, 1, "no duplicate action target while folding");
   await act(async () => list.now.show(rows.findIndex((row) => row.key === old) - 3));
   const again = screen.root.root.findAllByType("Card" as never).find((node) => node.props.testID === old)!;
   assert.equal(again.props.typed.text, "half an answer");

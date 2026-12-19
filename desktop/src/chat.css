@@ -163,13 +163,29 @@
   word-break: break-word;
 }
 
-/* ---- A turn's work (direction C, 2026-12-09) ---------------------------------------------------
-   Anything that floats or moves is glass (the rail's live segment, LiveSegment.tsx); finished work
-   in the conversation is plain text: one quiet line under the reply (WorkStory.tsx), a short list on
-   a hairline when it is opened. No chip, card or background. */
+/* A turn's work: one borderless action by Ripple, then a disclosure above the answer. */
 .work-story { margin-top: 2px; }
-.work-story-head .msg-footer-main { display: flex; align-items: center; gap: 8px; }
+.work-story-head { display: flex; align-items: center; gap: 8px; }
+.live-work { display: flex; min-width: 0; align-items: center; gap: 12px; margin-bottom: 22px; }
+.live-work > .ripple { flex: none; order: -1; margin: 0; }
+.live-work.expanded { flex-direction: column; align-items: flex-start; gap: 4px; }
+.live-work.expanded > .ripple { order: 1; }
+.live-work-history { width: 100%; }
+.live-work-label, .work-jobs, .work-notice { font-size: calc(13px * var(--text-scale)); color: var(--muted); }
+.work-jobs { margin: 6px 0 2px 5px; padding-left: 12px; border-left: 1px solid var(--line); }
+.work-jobs strong { font-weight: 500; }
+.work-jobs [data-status="waiting"], .work-notice[data-status="waiting"] { color: var(--warning); }
+.work-jobs [data-status="failed"], .work-notice[data-status="failed"] { color: var(--danger); }
+.work-notice .work-story-work { width: fit-content; max-width: 100%; min-height: 44px; overflow-wrap: anywhere; color: inherit; font-weight: 600; }
+.work-jobs .work-story-work { min-height: 44px; }
+.work-jobs button:has([data-status="waiting"]) { color: var(--warning); }
+.work-jobs button:has([data-status="waiting"]) .work-story-text { color: inherit; }
+.work-notice button:hover { text-decoration: underline; text-underline-offset: 3px; }
+.work-story-row .work-call { box-sizing: border-box; width: 100%; min-width: 0; padding-left: 22px; }
+.work-call .step-detail { max-height: 240px; overflow: auto; }
+.work-story-line > svg, .work-story-work > svg { flex: none; }
 .work-story-line {
+  max-width: 100%;
   display: inline-flex;
   align-items: center;
   gap: 5px;

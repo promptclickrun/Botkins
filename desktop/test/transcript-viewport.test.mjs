@@ -169,6 +169,24 @@ test("rAF scroll chaser cancels on frame 1 when user scroll diverges by > 1 px",
   assert.equal(chaser.isActive(), false);
   assert.equal(top, 95, "interrupted chase must not overwrite the user's scroll position");
 
+  // Layout can temporarily shrink the page between two frames, clamping scrollTop
+  // to the end. The next token arrives before the queued scroll event is delivered.
+  top = 100;
+  chaser.chase(el);
+  el.scrollHeight = 680;
+  top = 80;
+  chaser.observeClamp(el);
+  el.scrollHeight = 706;
+  assert.ok(chaser.isProgrammaticScroll(top));
+  clock += 16;
+  const [id2, cb2] = [...queued.entries()][0];
+  queued.delete(id2);
+  cb2(clock);
+  assert.equal(interrupted, 1, "browser clamping is not a second user scroll");
+  assert.ok(top > 80 && top < 100, "follow resumes from the clamped position");
+  chaser.cancel();
+  el.scrollHeight = 900;
+
   // Uninterrupted chase converges to bottom.
   top = 100;
   chaser.chase(el);

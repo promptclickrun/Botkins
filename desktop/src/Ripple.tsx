@@ -1,4 +1,4 @@
-// Ripple: three dots throughout the working turn. The rail over the message box stays the turn's
+// Ripple: three dots throughout the working turn. The adjacent action supplies the turn's
 // status (LiveSegment.tsx), so the bubble is hidden from screen readers. The timing is the phone's
 // (src/shared/ripple.ts): one timer, started only while the bubble is on screen, the window shows and
 // has focus, no sheet covers it and motion is on. Each step writes the dots' transform and opacity

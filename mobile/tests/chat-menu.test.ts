@@ -16,7 +16,7 @@ import { findSpills } from "./yoga-layout";
 
 function chatOptions(insets = { top: 0, bottom: 0, left: 0, right: 84 }) {
   return phoneModule("../src/features/chat/ChatOptions", {
-    "react-native": { Modal: "Modal", Pressable: "Pressable", ScrollView: "ScrollView", View: "View", StyleSheet: {}, useWindowDimensions: () => ({ width: 466, height: 678 }) },
+    "react-native": { Platform: { OS: "ios" }, Modal: "Modal", Pressable: "Pressable", ScrollView: "ScrollView", View: "View", StyleSheet: {}, useWindowDimensions: () => ({ width: 466, height: 678 }) },
     "react-native-safe-area-context": { useSafeAreaInsets: () => insets },
     "@/ui/useShape": { useShape: () => ({ ...insets, rail: "right", pose: "flat", fold: null }) },
     "lucide-react-native": new Proxy({}, { get: (_, key) => String(key) }),
@@ -40,6 +40,18 @@ test("Duo chat menu keeps a fixed dismiss target and tappable backdrop even in a
   assert.equal(root.root.findByType("ScrollView").findAllByProps({ accessibilityLabel: "Close chat options" }).length, 0);
   await act(async () => close.props.onPress());
   assert.equal(dismissed, 1);
+});
+
+test("completed Todos open directly after the chat menu dismisses", async t => {
+  const picks: string[] = [];
+  const { root, unmount } = await mount(el(chatOptions(), { started: true, actions: [{ id: "todos", title: "Todos 2/2" }],
+    onClose: assert.fail, onPick: (id: string) => picks.push(id) }));
+  t.after(unmount);
+  assert.equal(root.root.findAllByProps({ title: "More" }).length, 0);
+  await act(async () => root.root.findByProps({ title: "Todos 2/2" }).props.onPress());
+  assert.deepEqual(picks, []);
+  await act(async () => root.root.findByType("Modal").props.onDismiss());
+  assert.deepEqual(picks, ["todos"]);
 });
 
 test("Duo work remains available in the existing menu only when the Touch Bar cannot host it", async t => {
@@ -172,7 +184,7 @@ test("the native chat header guards the bot name and right-hand controls from sc
   const screen = readFileSync(resolve(__dirname, "../src/features/chat/ChatScreen.tsx"), "utf8");
   const barEnd = screen.match(/const barEnd = \(\s*<View[^>]*>(.*?)<\/View>\s*\);/s)?.[1];
   assert.ok(barEnd);
-  assert.match(barEnd, /\{meter\}.*\{viewsButton\}.*\{menu\}/s);
+  assert.match(barEnd, /\{meter\}.*<TodoButton .*?!collapseViews && viewsButton\}.*\{menu\}/s);
   assert.match(screen, /headerRight:\s*\(\) => <ScrollToTopGuard>\{barEnd\}<\/ScrollToTopGuard>/);
   const headerTitle = screen.match(/headerTitle:(.*?)headerRight:/s)?.[1];
   assert.ok(headerTitle);

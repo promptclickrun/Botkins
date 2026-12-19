@@ -7,7 +7,7 @@
 :root :is(dialog.frost-sheet, dialog.studio-review, .task-message-card, .chat-card:not(.chat-card-html-only),
   .a2ui-surface:not(.is-frameless, .a2ui-surface-preview), .wf-action-card, .project-result-card,
   .incoming-call, .link-preview, .side-answer, .tasks-inbox-card, .task-updates-card, .task-card, .task-tile,
-  .screen-card, .frost-launcher, .a2ui-modal-dialog, .a2ui-option-sheet-panel) {
+  .screen-card, .frost-launcher:not(.inline-response), .a2ui-modal-dialog, .a2ui-option-sheet-panel) {
   background: color-mix(in srgb, var(--frost-tint) 52%, transparent);
   backdrop-filter: blur(17px) saturate(135%);
   border: 1px solid var(--frost-rim);
@@ -78,6 +78,31 @@ dialog.frost-sheet .frost-close {
   font: 500 calc(14px * var(--text-scale))/1.4 var(--font-body);
 }
 .frost-launcher .frost-trigger.primary { min-height: 44px; width: 100%; background: var(--accent); color: var(--on-accent); border-radius: 24px; }
+/* Retain the layout slot in Projects, Today, Tasks and the worker inspector. */
+:root .frost-launcher.inline-response { min-width: 0; padding: 0; margin: 0; gap: 0; }
+/* The entire row reopens the original request. No approve/deny action is bound here. */
+:root .response-line {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 44px;
+  padding: 6px 0;
+  text-align: start;
+  font: 600 calc(14px * var(--text-scale))/1.42 var(--font-body);
+  overflow-wrap: anywhere;
+  color: var(--warning);
+  background: transparent;
+  border: none;
+  box-shadow: none;
+}
+.response-line svg { flex: none; }
+.response-line span { min-width: 0; }
+button.response-line:is(:hover, :focus-visible) span { text-decoration: underline; text-underline-offset: 3px; }
+button.response-line:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+button.response-line:dir(rtl) svg:last-child { transform: scaleX(-1); }
 :root .frost-sheet :is(.inbox-entry, .inbox-reader, .decision-sheet, .a2ui-surface, .a2ui-botkins-card, .wf-action-card, .chat-card) {
   border: 0;
   background: transparent;
@@ -167,7 +192,7 @@ dialog.frost-sheet .frost-close {
   :root body :is(dialog.frost-sheet, dialog.studio-review, .task-message-card, .chat-card:not(.chat-card-html-only),
     .a2ui-surface:not(.is-frameless, .a2ui-surface-preview), .wf-action-card, .project-result-card,
     .incoming-call, .link-preview, .side-answer, .tasks-inbox-card, .task-updates-card, .task-card, .task-tile,
-    .screen-card, .frost-launcher, .a2ui-modal-dialog, .a2ui-option-sheet-panel) {
+    .screen-card, .frost-launcher:not(.inline-response), .a2ui-modal-dialog, .a2ui-option-sheet-panel) {
     background: var(--raised);
     backdrop-filter: none;
   }

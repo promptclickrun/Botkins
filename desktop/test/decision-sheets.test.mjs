@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { build } from "esbuild";
 import { chromium } from "playwright-core";
+import { contrastRatio, parseColor } from "../scripts/gates/color.mjs";
 import { findChromiumExecutable } from "../desktop/browser/chromium.mjs";
 import { buildPaymentApprovalA2uiMessages } from "../desktop/payment-review.mjs";
 
@@ -37,6 +38,8 @@ test("desktop decision sheets", async (t) => {
       import {WalletPanel} from './WalletPanel';
       import {useState, useRef} from 'react';
       import {useLiveResponses} from './FrostSheet';
+      import { THEMES, themeVars } from './themes';
+      window.palettes = THEMES.flatMap(theme => ['light', 'dark'].map(mode => ({ id: theme.id, mode, vars: themeVars(theme[mode]) })));
       import {groupReceipt} from './shared/interactionGroup';
       import {panelSurface, panelText} from './shared/legacyCard';
       import './sidepane.css';
@@ -86,6 +89,47 @@ test("desktop decision sheets", async (t) => {
     if (file.path.endsWith(".js")) await page.addScriptTag({ content: file.text });
   }
   const button = name => page.getByRole("button", { name, exact: true });
+  await t.test("chat requests are amber lines in both appearances, with a non-color cue and one response target", async t => {
+    t.after(async () => {
+      await page.evaluate(() => { delete document.documentElement.dataset.mode; document.documentElement.removeAttribute('style'); window.live(); });
+    });
+    const row = page.locator('.chat-main [data-response-id="request:pending"]');
+    const colors = new Set();
+    for (const { mode, vars } of await page.evaluate(() => window.palettes.filter(p => p.id === "ink"))) {
+      await page.evaluate(({mode, vars}) => {
+        document.documentElement.dataset.mode = mode;
+        for (const [key,value] of Object.entries(vars)) document.documentElement.style.setProperty(key,value);
+      }, { mode, vars });
+      for (const kind of ["permission", "question", "form", "secure"]) {
+        await page.evaluate(kind => window.live({ id: "pending", chatId: "demo", kind, title: kind === "secure" ? "Private title" : "Check file access", schema: { properties: {} } }, undefined, false), kind);
+        await row.waitFor();
+        await row.getByText(kind === "secure" ? "Secure input" : "Check file access", { exact: false }).waitFor();
+        const probe = await row.evaluate(node => {
+          const style = getComputedStyle(node);
+          if (!node.parentElement.matches('.frost-launcher.inline-response') || getComputedStyle(node.parentElement).backdropFilter !== 'none')
+            throw Error('The response needs the host launcher slot without a second glass surface');
+          return { warning: style.getPropertyValue("--warning").trim(), text: style.color, height: node.offsetHeight,
+            icon: !!node.querySelector('svg[aria-hidden=true]'), title: node.textContent, label: node.getAttribute('aria-label') };
+        });
+        assert.ok(probe.icon && probe.height >= 44, "one full-size response line including the icon");
+        assert.equal(probe.label, "Respond");
+        assert.ok(probe.title.includes(kind === "secure" ? "Secure input" : "Check file access"));
+        assert.ok(!probe.title.includes("Private title"));
+        const [r,g,b] = probe.warning.match(/[a-f0-9]{2}/gi).map(hex => parseInt(hex, 16));
+        assert.equal(probe.text, `rgb(${r}, ${g}, ${b})`);
+        colors.add(probe.text);
+      }
+    }
+    assert.equal(colors.size, 2);
+    for (const { id, mode, vars } of await page.evaluate(() => window.palettes)) {
+      for (const background of ['--canvas', '--surface', '--raised']) {
+        assert.ok(contrastRatio(parseColor(vars['--warning']), parseColor(vars[background])) >= 4.5, `${id} ${mode} ${background}`);
+        assert.notEqual(vars['--warning'], vars['--ink']);
+      }
+    }
+    await page.evaluate(() => window.live());
+    await row.waitFor({ state: "detached" });
+  });
   await t.test("board prose and Studio retain inline headings, blank columns and keyboard scrolling", async () => {
     await page.evaluate(() => window.panels(Array.from({ length: 40 }, (_, n) => ["Lake " + n, "", "$4", "Large", "Matte", "3"])));
     await button("Prints").waitFor();
@@ -222,6 +266,7 @@ test("desktop decision sheets", async (t) => {
       window.review();
     });
     const trigger = page.locator(".frost-trigger");
+    assert.equal(await page.locator('.frost-launcher .response-line svg').count(), 1);
     await trigger.click();
     await button("Request changes").click();
     await page.getByRole("textbox").fill("Include the cover");

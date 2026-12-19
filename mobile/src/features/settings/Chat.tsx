@@ -26,9 +26,9 @@ const BUSY_DELIVERY: { value: ChatPrefs["busyDelivery"]; label: string; subtitle
 ];
 // Work in chat (src/features/chat/fold.ts; the words are the desktop app's too). Controls how finished work folds.
 const WORK: { value: ChatPrefs["work"]; label: string; subtitle: string }[] = [
-  { value: "off", label: "Off", subtitle: "No finished-work line under a reply. Hold a reply to see its work" },
-  { value: "lines", label: "Lines", subtitle: "One quiet line under a finished reply. Tap it to expand" },
-  { value: "full", label: "Full", subtitle: "That finished-work line starts open" },
+  { value: "off", label: "Off", subtitle: "Hold a reply to see the work" },
+  { value: "lines", label: "Lines", subtitle: "Tap the summary above a reply to see the work" },
+  { value: "full", label: "Full", subtitle: "Show the work expanded above the reply" },
 ];
 const THREADS_MENU_MODES: { value: Prefs["threadsMenuMode"]; label: string; subtitle: string }[] = [
   { value: "auto-close", label: "Auto-close", subtitle: "Closes when you pick a chat" },
@@ -87,7 +87,7 @@ export default function Chat() {
       <View>
         <Label>What a reply shows</Label>
         <Group>
-          <ChoiceMenu title="Work in chat" subtitle={choiceLine(WORK, prefs.work, "How finished work folds under a reply")} value={prefs.work} options={WORK} onChange={(work) => setChatPrefs({ work })} />
+          <ChoiceMenu title="Work in chat" subtitle={choiceLine(WORK, prefs.work, "How work appears above a reply")} value={prefs.work} options={WORK} onChange={(work) => setChatPrefs({ work })} />
           <Row title="Updates" subtitle="Interim assistant messages in the chat" toggled={prefs.updates} onToggle={(updates) => setChatPrefs({ updates })} />
           <Row title="Thinking" subtitle="Chain of thought and reasoning in the chat" toggled={prefs.showThinking} onToggle={(showThinking) => setChatPrefs({ showThinking })} />
           <Row title="Tool calls" subtitle="Tool calls and code steps in the chat" toggled={prefs.tools} onToggle={(tools) => setChatPrefs({ tools })} />

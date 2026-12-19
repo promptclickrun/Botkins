@@ -57,6 +57,17 @@ export type ChildWorkDetailView = ChildWorkRow & {
 
 export const CHILD_WORK_CAP = "child-work-v1";
 
+/** A request from a helper (including one from an earlier turn) is not a pause of the
+ * foreground speaker. Its own launcher still opens the request. Pass only this chat's rows. */
+export function foregroundRequests<T extends { id: string; detached?: boolean }>(
+  requests: readonly T[],
+  workers: readonly Pick<ChildWorkRow, "kind" | "requests">[],
+): readonly T[] {
+  if (!requests.length || !workers.length) return requests;
+  return requests.map(request => !request.detached && workers.some(worker => worker.kind !== "agent" && worker.requests?.includes(request.id))
+    ? { ...request, detached: true } : request);
+}
+
 /** Whether a worker still works: it runs, or waits on the person. */
 export const isWorking = (row: Pick<ChildWorkRow, "status">) => row.status === "running" || row.status === "waiting";
 

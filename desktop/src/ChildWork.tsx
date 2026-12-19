@@ -1,5 +1,4 @@
-// Subagents and teammate workers ("child-work-v1") in the window: the rail over the message box
-// (WorkerLedger, where the Workers notch was; ContextRail.tsx), the Agents panel in the side pane
+// Subagents and teammate workers ("child-work-v1") in the window: the Agents panel in the side pane
 // (nested rows on a rail, live status and elapsed time, a hover card, Stop), a worker's history read
 // as a conversation with its Tools beside it, its rows under the parent chat in Threads, and
 // Activity's Workers table. The panel's layout follows T3 Code's Agents panel
@@ -10,11 +9,9 @@ import { createPortal } from "react-dom";
 import { AtSign, Ban, Bot as BotIcon, Check, ChevronDown, ChevronLeft, ChevronRight, CircleAlert, GitFork, ListTodo, Square, Users, Wrench, X } from "lucide-react";
 import { BotAvatar } from "./Avatar";
 import { StepDetailBody, useNow } from "./ChatActivity";
-import { ContextRail, type RailSegment } from "./ContextRail";
 import { useAsk } from "./Pages";
 import RequestPanel from "./RequestPanel";
 import { observeVisibleAnimation } from "./visibleAnimation";
-import { agentsRailSegment } from "./shared/contextRail";
 import {
   CHILD_WORK_CAP,
   chatWorkersLine,
@@ -147,38 +144,8 @@ export const ThreadWorkers = memo(function ThreadWorkers({ rows, bots, selected,
   );
 });
 
-/* ------------------------------------------------------------------ the rail over the message box */
-
-/** The id `open` is given to show the Agents list itself rather than one worker's history. */
+/** Open the Agents list itself rather than one worker's history. */
 export const AGENTS_LIST = "";
-
-/**
- * The rail over the message box, where the Workers notch was (the same name and props, so the
- * chat mounts it as before): the Agents segment ("1/2": running of this turn's workers; amber when
- * one needs you), the side pane's segment, and any segment another feature registered
- * (ContextRail.tsx). A tap on Agents opens the Agents panel in the side pane.
- */
-export function WorkerLedger({
-  chatId,
-  rows,
-  activeRunId,
-  selectedId,
-  open,
-}: {
-  /** The chat the rail sits in: a chat with no agents still has a rail (its side pane, pull requests, files). */
-  chatId?: string;
-  rows: ChildWorkRow[];
-  bots: Bot[];
-  activeRunId?: string;
-  selectedId?: string;
-  open: (row: ChildWorkRow) => void;
-}) {
-  const words = agentsRailSegment(rows, activeRunId);
-  const first = rows[0];
-  const agents: RailSegment | null =
-    words && first ? { ...words, Icon: Users, selected: selectedId !== undefined, onPress: () => open({ ...first, id: AGENTS_LIST }) } : null;
-  return <ContextRail chatId={chatId ?? first?.chatId} own={[agents]} />;
-}
 
 /* ------------------------------------------------------------------ the Agents panel */
 
@@ -435,7 +402,7 @@ function AgentsList({ state, rows, open }: { state: State; rows: ChildWorkRow[];
 
 type DetailTab = "history" | "tools";
 
-function useWorkerDetail(row: ChildWorkRow) {
+function useWorkerDetail(row: ChildWorkRow, visible: boolean) {
   const [detail, setDetail] = useState<ChildWorkDetail | null>();
   const [failed, setFailed] = useState<string>();
   const [retrySeq, setRetrySeq] = useState(0);
@@ -446,6 +413,7 @@ function useWorkerDetail(row: ChildWorkRow) {
     setFailed(undefined);
   }, [row.chatId, row.id]);
   useEffect(() => {
+    if (!visible) return;
     let live = true;
     const read = window.botkins.childWorkDetail;
     if (typeof read !== "function") {
@@ -472,7 +440,7 @@ function useWorkerDetail(row: ChildWorkRow) {
       live = false;
       if (timer) clearInterval(timer);
     };
-  }, [row.chatId, row.id, row.steps, row.status, row.latest?.id, row.latest?.status, row.intent, row.finished, working, retrySeq]);
+  }, [row.chatId, row.id, row.steps, row.status, row.latest?.id, row.latest?.status, row.intent, row.finished, working, retrySeq, visible]);
   const retry = () => {
     setFailed(undefined);
     setRetrySeq((n) => n + 1);
@@ -625,9 +593,12 @@ function WorkerDetailBody({
   back?: () => void;
   backLabel?: string;
 }) {
-  const { detail, failed, retry } = useWorkerDetail(row);
+  const thread = useRef<HTMLElement>(null);
+  const [visible, setVisible] = useState(false);
+  useEffect(() => observeVisibleAnimation(thread.current, (_, onScreen) => setVisible(onScreen)), []);
+  const { detail, failed, retry } = useWorkerDetail(row, visible);
   const [tab, setTab] = useState<DetailTab>("history");
-  const now = useNow(isWorking(row));
+  const now = useNow(visible && isWorking(row));
   const { stop, node, error, stopping } = useStopWorker();
   const parent = state.chats.find((c) => c.id === row.chatId);
   const parentBot = state.bots.find((b) => b.id === (row.botId ?? parent?.botId));
@@ -641,7 +612,7 @@ function WorkerDetailBody({
   const working = isWorking(row);
 
   return (
-    <section className={"cw-thread" + (compact ? " compact" : "")} aria-label={row.label}>
+    <section ref={thread} className={"cw-thread" + (compact ? " compact" : "")} aria-label={row.label}>
       {compact && back && (
         <button type="button" className="cw-crumb cw-back" onClick={back}>
           <ChevronLeft size={14} aria-hidden="true" />

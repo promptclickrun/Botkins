@@ -182,26 +182,26 @@ test("one busy host only accelerates its own update checks", async (t) => {
   assert.deepEqual([...times.values()].sort((a, b) => a - b), [2, 2, 2, 2, 20]);
 });
 
-test("the live clock advances without rescanning an unchanged 500-step turn", async (t) => {
+test("the resting action never rescans 500 steps as the dots move", async (t) => {
   const { WorkingChat } = await import("./working-chat");
   let scans = 0;
   const steps = new Proxy(Array.from({ length: 500 }, (_, i) => ({ id: String(i), name: "read", status: "Done", started: i })), {
     get(target, key) {
-      if (key === "filter") scans++;
+      if (key === "filter" || key === "499") scans++;
       return Reflect.get(target, key);
     },
   });
-  t.mock.timers.enable({ apis: ["setInterval", "Date"], now: 10_000 });
+  t.mock.timers.enable({ apis: ["setInterval", "setTimeout", "Date"], now: 10_000 });
   useApp.setState({ running: { c: { id: "r", chatId: "c", status: "Working", time: 1000, steps } }, parts: {} } as never);
   const screen = await mount(el(WorkingChat, { chatId: "c" }));
   t.after(screen.unmount);
-  const spoken = () => screen.root.root.findByType("RailSegment").props.accessibilityLabel;
+  const spoken = () => screen.root.root.findByProps({ testID: "live-action" }).props.accessibilityLabel;
   const first = spoken();
-  assert.match(first, /500 steps/);
+  assert.equal(first, "Working");
   assert.ok(scans > 0);
   scans = 0;
   for (let i = 0; i < 3; i++) await act(async () => t.mock.timers.tick(1000));
-  assert.notEqual(spoken(), first);
+  assert.equal(spoken(), first);
   assert.equal(scans, 0);
 });
 

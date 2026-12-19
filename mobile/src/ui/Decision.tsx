@@ -1,7 +1,7 @@
 import { BlurTargetView, BlurView } from "expo-blur";
-import { X } from "lucide-react-native";
+import { ChevronRight, CircleAlert, X } from "lucide-react-native";
 import { createContext, type ReactNode, useContext, useLayoutEffect, useRef, useState } from "react";
-import { AccessibilityInfo, Keyboard, KeyboardAvoidingView, Modal, Platform, ScrollView, StyleSheet, View, type ViewInstance } from "react-native";
+import { AccessibilityInfo, I18nManager, Keyboard, KeyboardAvoidingView, type LayoutChangeEvent, Modal, Platform, ScrollView, StyleSheet, View, type ViewInstance } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { WindowRegion } from "./windowRegion";
 import { useReduceTransparency } from "./Glass";
@@ -74,6 +74,25 @@ export function InlineCard({ children }: { children: ReactNode }) {
   </View>;
 }
 
+/** Reopen the decision, never resolve it. A non-actionable owner wait uses the same signal. */
+export function PendingResponse({ title, onPress, disabled, onLayout }: {
+  title: string; onPress?: () => void; disabled?: boolean; onLayout?: (event: LayoutChangeEvent) => void;
+}) {
+  const { colors } = useTheme();
+  const style = { flexDirection: "row", alignItems: "center", gap: space.sm, minHeight: 48,
+    paddingHorizontal: space.sm, paddingVertical: space.sm, backgroundColor: colors.canvas } as const;
+  const label = <>
+    <CircleAlert size={17} color={colors.warning} />
+    <T variant="subhead" weight="600" color="warning" style={{ flexShrink: 1 }}>{title}</T>
+  </>;
+  if (!onPress) return <View accessible accessibilityLabel={title} accessibilityLiveRegion="polite" style={style}>{label}</View>;
+  return <Tap accessibilityRole="button" accessibilityLabel={`Respond: ${title}`} disabled={disabled}
+    onPress={onPress} onLayout={onLayout} style={style}>
+    {label}
+    <ChevronRight size={15} color={colors.warning} style={{ transform: [{ scaleX: I18nManager.isRTL ? -1 : 1 }] }} />
+  </Tap>;
+}
+
 type ReviewProps = { title: string; children: ReactNode; actions?: ReactNode; label?: string; framed?: boolean };
 
 export function ReviewSheet({ title, children, actions, label = "Respond", framed, preview, choices, bodyHasTitle }: ReviewProps & {
@@ -90,7 +109,10 @@ export function ReviewSheet({ title, children, actions, label = "Respond", frame
   const { colors } = useTheme();
   return <>
     <InlineCard>
-      <T variant="headline" weight="700">{title}</T>
+      {respond ? <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
+        <CircleAlert size={17} color={colors.warning} />
+        <T variant="headline" weight="700" color="warning" style={{ flexShrink: 1 }}>{title}</T>
+      </View> : <T variant="headline" weight="700">{title}</T>}
       {preview}
       {!!choices?.length && <T variant="footnote" color="ink2" center>{choices.join(", ")}</T>}
       <Tap accessibilityRole="button" accessibilityLabel={`${label}: ${title}`} accessibilityHint={choices?.join(", ")} onPress={event => { launcher.current = event?.nativeEvent.target ?? null; Keyboard.dismiss(); setOpen(true); }}

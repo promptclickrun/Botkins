@@ -57,7 +57,10 @@ export type FoldEntry =
 /** "52s", "1m 15s", "1h 1m". */
 export const spentTime = workTime;
 
-/** A finished turn's line under its reply, and each row of its opened list: 44 points, a whole touch target (FoldRow.tsx). */
+/** The face beside a thought. This geometry is shared without importing the work renderer. */
+export const WORK_FACE = 22;
+
+/** A finished turn's line above its reply, and each row of its opened list: 44 points, a whole touch target. */
 export const WORK_LINE = 44;
 
 export const stepCount = (steps: number): string => steps ? steps + (steps === 1 ? " step" : " steps") : "";
