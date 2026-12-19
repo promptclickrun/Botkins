@@ -283,6 +283,27 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+/* Ripple (src/Ripple.tsx): an incoming bubble of three dots while the turn is active. Only the dots'
+   transform and opacity change, so a step never lays out the chat. */
+.ripple {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  box-sizing: border-box;
+  width: 76px;
+  height: 42px;
+  margin: 0 0 22px;
+  border-radius: 6px 21px 21px 21px;
+  background: var(--sunken);
+  contain: layout paint;
+}
+.ripple > i {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--muted);
+}
 
 /* ---- The colourful backdrops (src/shared/backdropVeil.ts) -----------------------------------------
    In dark mode on Mesh and Botkins, one even 22% black veil behind the chat, and lighter quiet and

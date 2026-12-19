@@ -35,7 +35,7 @@ test("only a row whose height is truly known has a fixed size: none is now", () 
 });
 
 test("the list follows its end as T3 Code's does, and its numbers are sane", () => {
-  assert.deepEqual(FEED_FOLLOW, { animated: false, on: { dataChange: true, itemLayout: true, layout: true } });
+  assert.deepEqual(FEED_FOLLOW, { animated: false, on: { dataChange: true, itemLayout: true, layout: true, footerLayout: true } });
   assert.equal(FEED_FOLLOW_THRESHOLD, 0);
   assert.ok(FEED.DRAW_DISTANCE >= 400 && FEED.DRAW_DISTANCE <= 600);
   assert.equal(fromEnd({ offset: 1200, viewport: 700, content: 2000 }), 100);

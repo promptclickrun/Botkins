@@ -20,6 +20,8 @@ export type FeedRow = Item | PendingRow;
 export const FEED = {
   /** The space under every row (the theme's `space.xl`). It is part of the row, so a row's height never depends on its neighbours. */
   GAP: 20,
+  /** The working bubble is a fixed footer, outside the message and live-text rows. */
+  RIPPLE_HEIGHT: 42,
   /** A first guess at a row's height; the list then goes by the average of each type it has drawn. */
   ESTIMATED_ROW: 160,
   /** How far past the screen rows are drawn ahead. */
@@ -34,8 +36,8 @@ export const FEED = {
   KEEP_CARDS: 6,
 } as const;
 
-/** The list follows its end on new rows, on a row that grows and on its own size changing (the keyboard), without animation. T3 Code's values. */
-export const FEED_FOLLOW = { animated: false, on: { dataChange: true, itemLayout: true, layout: true } } as const;
+/** Follow from the end only. The working footer can arrive before the first live text row. */
+export const FEED_FOLLOW = { animated: false, on: { dataChange: true, itemLayout: true, layout: true, footerLayout: true } } as const;
 /** Following starts again only at the end itself: letting go a little short of it must not snap back (T3 Code's value). */
 export const FEED_FOLLOW_THRESHOLD = 0;
 

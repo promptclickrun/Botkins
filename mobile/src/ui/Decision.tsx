@@ -41,7 +41,7 @@ export function useLiveDecisions(chatId: string, visible: boolean, pending: read
     if (visible && active && live.has(active)) return;
     show(visible && windowFocused && !depth ? state.waiting.shift() : undefined);
   }, [chatId, visible, windowFocused, pending, active, depth]);
-  return { active, show, setDepth };
+  return { active, show, setDepth, covered: depth > 0 || !!active };
 }
 
 /** Android needs an explicit source outside the native modal window. */

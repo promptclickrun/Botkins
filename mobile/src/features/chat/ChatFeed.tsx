@@ -13,11 +13,13 @@ import { LegendList, type LegendListRef, type LegendListRenderItemProps } from "
 import { type ComponentRef, memo, type ReactNode, type Ref, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, type NativeScrollEvent, type NativeSyntheticEvent, Platform, View } from "react-native";
 import { ScrollViewMarker } from "react-native-screens/experimental";
+import { createStore } from "zustand/vanilla";
 import { space, T, Tap, useTheme } from "@/ui";
 import { useScrollGate } from "@/ui/useScrollGate";
 import { FeedWidth } from "./feedLook";
 import { continuesPerson, createFeedLanding, FEED, FEED_FOLLOW, FEED_FOLLOW_THRESHOLD, feedFixedSize, feedItemType, type FeedRow, foldShift, fromEnd, holdsCard, keptCardRows, wantsEarlierPage } from "./feedModel";
 import { FeedTouch } from "./FeedTouch";
+import { Ripple } from "./Ripple";
 import { type ChatPosition, type createChatViewport, FOLLOW_LATEST_SLOP, latestMessageKeys, shouldResumeLatest } from "./scroll";
 
 /** Extra clearance above the bottom dock so the latest message rests clear of the progressive frost feather. */
@@ -45,6 +47,8 @@ export type ChatFeedHandle = {
 export type ChatFeedProps = {
   ref?: Ref<ChatFeedHandle>;
   rows: readonly FeedRow[];
+  /** Present for the turn, independent of which rows the timeline currently has. */
+  ripple?: "active" | "still";
   /** Draws a row. It must be the same function from one render to the next unless what rows are handed changed: then every mounted row is asked again. */
   renderRow: (row: FeedRow, continues: boolean) => ReactNode;
   /** This phone's own person: a message right after another by someone else shows no name again. */
@@ -78,7 +82,7 @@ const FeedCell = memo(function FeedCell({ row, continues, renderRow, onTouch }: 
   );
 });
 
-export function ChatFeed({ ref, rows, renderRow, me, viewport, room, position, onPosition, earlier, cleared, loadingEarlier, onEarlier, jumping, activityLine }: ChatFeedProps) {
+export function ChatFeed({ ref, rows, ripple, renderRow, me, viewport, room, position, onPosition, earlier, cleared, loadingEarlier, onEarlier, jumping, activityLine }: ChatFeedProps) {
   const list = useRef<LegendListRef>(null);
   const box = useRef<ComponentRef<typeof View>>(null);
   const [shown, setShown] = useState(false);
@@ -111,13 +115,28 @@ export function ChatFeed({ ref, rows, renderRow, me, viewport, room, position, o
   const scrollGate = useScrollGate();
 
   const far = () => fromEnd(now);
+  // The footer can be inside the list but behind the floating composer. Only it subscribes,
+  // and only crossing the visible boundary publishes anything. No measurement while scrolling.
+  const [rippleInView] = useState(() => createStore<boolean>(() => false));
+  const bottomPadding = Math.max(0, FADE_EDGE + room.dock - FEED.GAP);
+  const checkRipple = useCallback((distance: number) => {
+    const bottom = now.viewport + distance - bottomPadding - FEED.GAP;
+    const visible = now.content > 0 && bottom - FEED.RIPPLE_HEIGHT >= room.top && bottom <= now.viewport - room.bottom;
+    if (rippleInView.getState() !== visible) rippleInView.setState(visible, true);
+  }, [now, bottomPadding, room.top, room.bottom, rippleInView]);
+  useLayoutEffect(() => {
+    if (!ripple || !shown) return;
+    checkRipple(fromEnd(now));
+  }, [ripple, shown, now, checkRipple]);
   const read = ({ contentOffset, contentSize, layoutMeasurement }: NativeScrollEvent) => {
     const at = Date.now();
     const elapsed = at - now.at;
     // Points a second toward the top: a fast scroll asks for the page before sooner.
     now.speed = elapsed > 0 && elapsed < 400 && contentSize.height === now.content ? Math.max(0, ((now.offset - contentOffset.y) / elapsed) * 1000) : 0;
     Object.assign(now, { at, offset: contentOffset.y, content: contentSize.height, viewport: layoutMeasurement.height });
-    return far();
+    const distance = far();
+    if (ripple) checkRipple(distance);
+    return distance;
   };
   const askEarlier = useCallback(() => {
     const props = held.current;
@@ -153,10 +172,10 @@ export function ChatFeed({ ref, rows, renderRow, me, viewport, room, position, o
   }, [now, latest]);
   useLayoutEffect(() => {
     const keys = newestKey ? newestKey.split("\n") : [];
-    latest.track(keys, FADE_EDGE + Math.max(0, keys.length - 1) * FEED.GAP);
+    latest.track(keys, FADE_EDGE + Math.max(0, keys.length - 1) * FEED.GAP + (ripple ? FEED.RIPPLE_HEIGHT + FEED.GAP : 0));
     now.unmeasured = keys;
     measureNewest();
-  }, [latest, newestKey, now, measureNewest]);
+  }, [latest, newestKey, now, measureNewest, ripple]);
 
   // Earlier messages: asked for once the list has landed, as the reader nears the top, and again a
   // moment after a page arrived if they are still near it.
@@ -223,8 +242,8 @@ export function ChatFeed({ ref, rows, renderRow, me, viewport, room, position, o
     // The room for the bar and the message box is the content's own padding. A row's own space
     // under it (FEED.GAP) is part of the clearance over the message box.
     paddingTop: space.lg + room.top,
-    paddingBottom: Math.max(0, FADE_EDGE + room.dock - FEED.GAP),
-  }), [room.top, room.dock]);
+    paddingBottom: bottomPadding,
+  }), [room.top, bottomPadding]);
 
   return (
     <View
@@ -232,6 +251,8 @@ export function ChatFeed({ ref, rows, renderRow, me, viewport, room, position, o
       collapsable={false}
       style={{ flex: 1 }}
       onLayout={(event) => {
+        now.viewport = event.nativeEvent.layout.height;
+        if (ripple) checkRipple(far());
         const inner = Math.max(0, Math.floor(event.nativeEvent.layout.width - 2 * space.xl));
         if (inner !== width) setWidth(inner);
         box.current?.measureInWindow((_x, top, _width, height) => Object.assign(now, { top, height }));
@@ -267,9 +288,16 @@ export function ChatFeed({ ref, rows, renderRow, me, viewport, room, position, o
                 viewport.onViewableItemsChanged(info);
               }}
               onItemSizeChanged={({ itemKey, size }) => latest.measure(itemKey, Math.max(0, size - FEED.GAP))}
+              onContentSizeChange={ripple ? (_width, height) => {
+                // Content can grow below a stationary reader without a scroll event. Retain the
+                // new size across a sheet or fold, even if the turn was hidden at the time.
+                now.content = height;
+                checkRipple(far());
+              } : undefined}
               onReady={() => {
                 const state = list.current?.getState();
                 if (state) Object.assign(now, { offset: state.scroll, content: state.contentLength, viewport: state.scrollLength });
+                if (ripple) checkRipple(far());
                 landing.current?.ready(state ? far() : undefined);
                 if (held.current.jumping) landing.current?.elsewhere();
               }}
@@ -320,6 +348,7 @@ export function ChatFeed({ ref, rows, renderRow, me, viewport, room, position, o
               keyboardDismissMode="interactive"
               contentInsetAdjustmentBehavior="never"
               showsVerticalScrollIndicator={false}
+              ListFooterComponent={ripple ? <Ripple active={shown && ripple === "active"} inView={rippleInView} /> : null}
               ListHeaderComponent={cleared ? <ClearDivider {...cleared} /> : earlier || loadingEarlier ? <EarlierMessages loading={loadingEarlier} onPress={onEarlier} /> : null}
             />
           </EdgeFree>
