@@ -96,3 +96,20 @@ test("another computer starts clean: no pending leave runs, no draft store or un
   before.setState("late change");
   assert.equal(keep.drafts.has("c"), false);
 });
+
+test("a late failure returns the quote to the active composer without replacing a newer reply", t => {
+  const chat = load();
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  chat.holdChat("c", () => {})();
+  t.mock.timers.tick(chat.LEAVE_GRACE + 1);
+  const quote = chat.quoteStore("c");
+  const changes: string[] = [];
+  quote.subscribe((next: string) => changes.push(next));
+  chat.restoreQuote("c", "replying to the first message");
+  assert.deepEqual(changes, ["replying to the first message"]);
+  quote.setState("newer quote");
+  chat.restoreQuote("c", "older quote");
+  assert.equal(quote.getState(), "newer quote");
+  chat.changeComputer();
+  assert.equal(chat.quoteStore("c").getState(), "");
+});

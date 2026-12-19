@@ -95,8 +95,8 @@ import { ComposerWithDraft, type ModelPill, type SendOptions, useComposerDraft }
 import { MediaInView } from "./GifMedia";
 import { ChangesView } from "./Changes";
 import { ContextMeter } from "./ContextMeter";
-import { drafts, keepDraft, setChatListShown, useChatSplit } from "./split";
-import { computerEpoch, holdChat, markWrote, restoreDraft, setUnsure, useUnsureSends } from "./continuity";
+import { drafts, setChatListShown, useChatSplit } from "./split";
+import { computerEpoch, holdChat, markWrote, quoteStore, restoreDraft, restoreQuote, setUnsure, useUnsureSends } from "./continuity";
 import { RECORDS_ONLY_TEXT, withRail } from "./rail";
 import { sessionTodos, showTodoPill, todoLabel } from "../../../link-host/session-todos";
 import { openTodoSheet } from "./todoSheetOpen";
@@ -817,7 +817,7 @@ function ChatTimelineList({ chatId, view, pending, runPart, streaming, ripple, g
  * `pane` shows the chat beside the Chats list (two panes, see split.ts) instead of on its own page:
  * it draws its own bar, and `onLeave` takes the place of going back.
  */
-function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, listShown, beside, compact, covered, bar, onOpen, sheet }: ChatScreenProps) {
+function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, listShown, beside, compact, covered, onWork, bar, onOpen, sheet }: ChatScreenProps) {
   const { colors, dark } = useTheme();
   // `board` pins a Today card to the composer, for the first message (discussBoardItem in open.ts).
   // `at` lands on one message (its place in the whole chat, from 0): Open chat on an artifact.
@@ -973,10 +973,9 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   // Only while the chat isn't in the list: it is loading until the computer says it's gone, and blank on an unfocused page.
   const missing = useChatScreenState(chatId, !focused);
   // A message being replied to (Reply in its menu): it goes with the next message as a quote.
-  const [quote, setQuote] = useState(() => drafts.get(chatId)?.quote ?? "");
-  useEffect(() => {
-    keepDraft(chatId, { quote });
-  }, [chatId, quote]);
+  const quotes = useMemo(() => quoteStore(chatId), [chatId]);
+  const quote = useStore(quotes);
+  const setQuote = quotes.setState;
   // The latest side question (/btw, /ask) and its answer, shown beside the chat and never in it.
   const [side, setSide] = useState<Side | null>(null);
   const projects = usePart("projects");
@@ -1020,8 +1019,8 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   }, [chatId]);
   const unread = !!chat?.unread && !isRoutineChat(chat) && (!sheet || sheet.live);
   useEffect(() => {
-    if (chatId && unread && !keptUnread.has(chatId)) api.setChatFlags(chatId, { unread: false }).catch(() => {});
-  }, [chatId, unread]);
+    if (foreground && chatId && unread && !keptUnread.has(chatId)) api.setChatFlags(chatId, { unread: false }).catch(() => {});
+  }, [foreground, chatId, unread]);
   // Marked unread from a message's drawer: kept so until the chat is left.
   useEffect(() => () => void keptUnread.delete(chatId), [chatId]);
 
@@ -1204,14 +1203,11 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
         const now = useApp.getState();
         if (arrived(message, before, now.chats[chatId], now.parts.live?.queued[chatId])) return true;
         if (card) setPinnedId(card.id);
-        if (quoted) {
-          setQuote((current) => current || quoted);
-          if (!drafts.get(chatId)?.quote) keepDraft(chatId, { quote: quoted });
-        }
+        if (quoted) restoreQuote(chatId, quoted);
         // Into the chat's one draft, on whichever screen shows it now (a fold can make it again).
         restoreDraft(chatId, typed);
         // It can also arrive a moment after the failure: the draft is taken out again then (below).
-        setUnsure(chatId, { text: typed, message, before });
+        setUnsure(chatId, { text: typed, message, before, quote: quoted });
         showToast(error instanceof Error ? error.message : "Couldn't send that.", "error");
         return false;
       },
@@ -1228,8 +1224,9 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
     else if (landed) {
       setUnsure(chatId, null);
       setText("");
+      if (unsure.quote && quotes.getState() === unsure.quote) setQuote("");
     }
-  }, [chatId, unsure, stillRestored, landed, setText]);
+  }, [chatId, unsure, stillRestored, landed, setText, quotes, setQuote]);
   // Stable row callbacks let the feed reuse messages when the computer sends new work.
   const latest = useRef({ send });
   useEffect(() => {
@@ -1429,6 +1426,11 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   }) : [];
   const currentWork = work?.chat === chatId && (actions.some(a => a.key === work.key) || (work.key === "more" && actions.length)) ? work : undefined;
   const selected = currentWork?.key;
+  useLayoutEffect(() => {
+    if (!onWork || !selected) return;
+    onWork(chatId);
+    return () => onWork(null);
+  }, [onWork, selected, chatId]);
   useEffect(() => {
     if (work && (!currentWork || !workEnabled)) setWork(undefined);
   }, [work, currentWork, workEnabled]);
@@ -1439,9 +1441,10 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
     if (selected === "panes") closeWork();
     setWork({ chat: chatId, key });
   };
-  // Beside the Threads list, work opens as a sheet: never a third column.
+  // A pane that replaces Threads already owns the full safe width before onLayout catches up.
+  const safeWidth = screenWidth - insets.left - insets.right;
   const workLayout = beside ? { kind: "sheet" as const, width: workWidth, gap: 0 }
-    : chatWorkLayout(box, workWidth || screenWidth - insets.left - insets.right, !!selected);
+    : chatWorkLayout(box, onWork ? safeWidth : workWidth || safeWidth, !!selected);
   const table = !sheet && shape.duo && workLayout.kind === "table" ? shape.fold : null;
   const workBody = selected === "todos" ? <TodoBody chatId={chatId} close={closeWork} send={sendText} />
     : selected === "panes" ? <ChatPaneContent embedded chatId={chatId} wanted={currentWork?.panel} select={showPanel} close={closeWork} />
@@ -1452,7 +1455,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
     : selected === "pr" && currentWork?.panel && pulls.includes(currentWork.panel) ? <PullRequestSheet key={currentWork.panel} url={currentWork.panel} />
     : selected === "pr" ? <ChatPullRequestsSheet chatId={chatId} select={panel => setWork({ chat: chatId, key: "pr", panel })} />
     : selected === "more" ? <WorkChoices actions={actions} pick={pickWork} /> : null;
-  const showWork = focused && !openRequest && !optionsOpen && !showingGoal && !docked;
+  const showWork = focused && !(onWork && beside) && !openRequest && !optionsOpen && !showingGoal && !docked;
   const workSurface = workBody && showWork ? <WorkSurface box={box} modal={!!sheet || workLayout.kind === "sheet"} close={closeWork}>{workBody}</WorkSurface> : null;
   // A reply or a tool can finish before the turn. Only the turn owns the working bubble.
   const showingTurn = working && online && !chat?.waitingForOwner && !requests.some(request => !request.detached);
@@ -1824,6 +1827,8 @@ type ChatScreenProps = {
   listShown?: boolean;
   /** The Threads list stands beside this pane, so work never opens a column of its own. */
   beside?: boolean;
+  /** On the open inner display, Threads yields its list slot for the duration of a work view. */
+  onWork?: (id: string | null) => void;
   /** The compact list covers this instance without destroying its composer or work state. */
   compact?: boolean;
   covered?: boolean;

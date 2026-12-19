@@ -64,7 +64,13 @@ test("Duo: an active Threads chat is one screen through cover, book, tabletop, f
 test("Duo: never a third column, and the Threads list overlays the folded chat instead of replacing it", async (t) => {
   const { ctx, view, panes, slot } = await duoThreads(t);
   await act(async () => void ctx.useChatSplit.setState({ id: "c3" }));
-  assert.equal(panes()[0]!.props.beside, true, "flat: the list is beside, so work opens as a sheet, not a column");
+  assert.equal(panes()[0]!.props.beside, true, "flat starts with the selected chat and its list");
+  const previous = panes()[0];
+  await act(async () => previous.props.onWork("c3"));
+  assert.equal(panes()[0].props.beside, false, "work replaces the list, never a third column");
+  assert.equal(panes()[0], previous);
+  await act(async () => previous.props.onWork(null));
+  assert.equal(panes()[0].props.beside, true, "closing work restores the list");
   await ctx.setShape(BOOK);
   assert.equal(panes()[0]!.props.beside, false, "book, Threads hidden: work may take the facing page");
   await act(async () => void ctx.useChatSplit.setState({ listShown: true }));

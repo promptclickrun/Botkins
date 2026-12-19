@@ -12,11 +12,12 @@ export const LEAVE_GRACE = 1500;
 type Hold = { holders: number; wrote: boolean; left: () => void; timer?: ReturnType<typeof setTimeout> };
 const holds = new Map<string, Hold>();
 const texts = new Map<string, StoreApi<string>>();
+const quotes = new Map<string, StoreApi<string>>();
 let epoch = 0;
 export const computerEpoch = () => epoch;
 
 /** A send that seemed to fail and was put back in the box: taken out again if it arrives after all. */
-export type UnsureSend = { text: string; message: string; before: { length: number; waiting: number; clientMessageId?: string } };
+export type UnsureSend = { text: string; message: string; quote?: string; before: { length: number; waiting: number; clientMessageId?: string } };
 // Named like a hook so the React Compiler treats it as one (see AGENTS.md).
 export const useUnsureSends = create<Record<string, UnsureSend>>(() => ({}));
 
@@ -29,17 +30,27 @@ export function setUnsure(chatId: string, unsure: UnsureSend | null) {
   }, true);
 }
 
-/** The chat's message box text, one store for every screen of it while it is held. */
-export function draftStore(chatId: string): StoreApi<string> {
-  let store = texts.get(chatId);
+/** A failure can arrive after the composer that sent the draft has already disappeared. */
+function fieldStore(chatId: string, field: "text" | "quote", stores: typeof texts): StoreApi<string> {
+  let store = stores.get(chatId);
   if (!store) {
-    store = createStore<string>(() => drafts.get(chatId)?.text ?? "");
-    store.subscribe((text) => {
-      if (texts.get(chatId) === store) keepDraft(chatId, { text });
+    store = createStore<string>(() => drafts.get(chatId)?.[field] ?? "");
+    store.subscribe((value) => {
+      if (stores.get(chatId) === store) keepDraft(chatId, { [field]: value });
     });
-    texts.set(chatId, store);
+    stores.set(chatId, store);
   }
   return store;
+}
+
+export const draftStore = (id: string) => fieldStore(id, "text", texts);
+export const quoteStore = (id: string) => fieldStore(id, "quote", quotes);
+
+export function restoreQuote(chatId: string, quote: string) {
+  if (!quote || drafts.get(chatId)?.quote) return;
+  const store = quotes.get(chatId);
+  if (store) store.setState(quote);
+  else keepDraft(chatId, { quote });
 }
 
 /** Puts failed text back before what is in the box now, on whichever screen shows the chat. */
@@ -68,6 +79,7 @@ export function holdChat(chatId: string, left: () => void): () => void {
       holds.delete(chatId);
       if (!hold.wrote) hold.left();
       texts.delete(chatId);
+      quotes.delete(chatId);
     }, LEAVE_GRACE);
   };
 }
@@ -83,6 +95,7 @@ onComputerChange(() => {
   for (const hold of holds.values()) if (hold.timer) clearTimeout(hold.timer);
   holds.clear();
   texts.clear();
+  quotes.clear();
   resetThreads();
   useUnsureSends.setState({}, true);
 });

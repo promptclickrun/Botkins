@@ -406,9 +406,12 @@ function ChatListScreen({ ready }: { ready: boolean }) {
   const paneId = pickedId ?? firstShownId;
   const focused = useIsFocused();
   const paneChat = paneId ? chats.find((chat) => chat.id === paneId) : undefined;
-  // Flat and opened, the list always stands beside the chat. Elsewhere Threads comes and goes.
-  const fixedList = room && shape.pose === "flat";
-  const toggled = !tablet && !!paneChat && (duo ? !fixedList : room && shape.pose === "book");
+  // Give the second slot to work instead of squeezing three columns into the inner display.
+  const [workFor, setWorkFor] = useState<string | null>(null);
+  const flat = room && shape.pose === "flat";
+  const canSwap = duo && flat && width - shape.left - shape.right >= 720;
+  const fixedList = flat && !(canSwap && workFor && workFor === paneId);
+  const toggled = !tablet && !!paneChat && (duo ? !flat : room && shape.pose === "book");
   useEdgePaneRegistration({
     active: focused && toggled && !listShown,
     leading: { open: openBookList, label: "Threads" },
@@ -475,7 +478,9 @@ function ChatListScreen({ ready }: { ready: boolean }) {
       {paneId ? (
         <View style={{ flex: 1, paddingLeft: list === "beside" ? 0 : shape.left, paddingRight: shape.right }}
           pointerEvents={over ? "none" : "auto"} accessibilityElementsHidden={over} importantForAccessibility={over ? "no-hide-descendants" : "auto"}>
-          <ChatPane id={paneId} panePin={panePin} onLeave={leaveSplitPane} onList={toggled ? toggleChatListShown : undefined} listShown={toggled ? listShown : undefined} beside={list === "beside"} covered={over} compact={duo && !room} />
+          <ChatPane id={paneId} panePin={panePin} onLeave={leaveSplitPane}
+            onList={toggled ? toggleChatListShown : undefined} listShown={toggled ? listShown : undefined}
+            beside={list === "beside"} covered={over} compact={duo && !room} onWork={canSwap ? setWorkFor : undefined} />
         </View>
       ) : room ? (
         <View style={{ flex: 1, paddingRight: shape.right }}>
