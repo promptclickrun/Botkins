@@ -545,3 +545,47 @@ test("a client can't set the handoff mark through the Link", async () => {
   assert.equal("handoffFrom" in deviceSendOptions({ handoffFrom, quote: "q" }, undefined, { principal: { kind: "owner" } }), false);
   assert.equal("handoffFrom" in projectPromptOptions({ handoffFrom, prompt: "p" }), false);
 });
+
+test("Try again keeps a coordinator's handoff mark on the first and joined messages, and adds none elsewhere", async (t) => {
+  const { ws, log } = setup(t);
+  const id = ws.projects.create({ name: "Site" });
+  ws.coordinator.set(id, { botId: "pip" });
+  const handoffFrom = { kind: "bot", botId: "pip", name: "Pip", chatId: ws.projects.projectChat(id) };
+  const mark = { ...handoffFrom, via: "thread" };
+  const { chatId } = await ws.coordinator.startThread(id, { botId: "scout", prompt: "Coordinator ask", where: "chat" }, { by: "coordinator", handoffFrom });
+  await settle(ws);
+  const chat = ws.chat(chatId);
+  const first = chat.messages.find((m) => m.role === "user" && m.text === "Coordinator ask");
+  const run = ws.state.runs.find((r) => r.id === first.runId);
+  // The turn began with two more bubbles: a coordinator follow-up and the person's own words.
+  chat.messages.push(
+    { role: "user", text: "Coordinator follow-up", steeredRunId: run.id, joined: true, handoffFrom: mark },
+    { role: "user", text: "Person aside", steeredRunId: run.id, joined: true },
+  );
+  run.status = "Stopped";
+  const before = chat.messages.length;
+  const sent = log.sent.length;
+  await ws.retry(run.id);
+  await settle(ws);
+  const again = chat.messages.slice(before).filter((m) => m.role === "user");
+  const byText = (text) => again.find((m) => m.text === text);
+  assert.deepEqual(byText("Coordinator ask")?.handoffFrom, mark, "the retried first message keeps the mark");
+  assert.deepEqual(byText("Coordinator follow-up")?.handoffFrom, mark, "the retried joined message keeps the mark");
+  assert.equal(byText("Person aside")?.handoffFrom, undefined, "the person's joined words stay the person's");
+  for (const m of again) assert.equal("from" in m, false, "who spoke is unchanged");
+  const retried = ws.state.runs.find((r) => r.id === byText("Coordinator ask").runId);
+  assert.notEqual(retried.id, run.id);
+  for (const key of ["from", "agentOrigin", "handoffFrom"]) assert.equal(key in retried, false, key + " stays off the run");
+  const prompt = log.sent.slice(sent).map(([, text]) => text).join("\n");
+  assert.match(prompt, /Coordinator ask/);
+  assert.doesNotMatch(prompt, /handoffFrom|"via"/, "the model prompt carries no display metadata");
+  // An ordinary person message retried gets no mark.
+  const plain = ws.createChat("scout");
+  await ws.send(plain, "Just me");
+  await settle(ws);
+  const own = ws.state.runs.find((r) => r.chatId === plain);
+  own.status = "Stopped";
+  await ws.retry(own.id);
+  await settle(ws);
+  for (const m of ws.chat(plain).messages.filter((m) => m.role === "user")) assert.equal(m.handoffFrom, undefined);
+});

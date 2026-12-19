@@ -3418,7 +3418,7 @@ export class Workspace {
     // A turn that began with several messages begins with all of them again.
     const merged = chat.messages
       .filter((m) => m.role === "user" && m.steeredRunId === runId && m.joined)
-      .map(({ text, quote, attachments, mentions, promptTags, author, from, tz }) => ({ text, quote, attachments, mentions, promptTags, author, ...(from && { from }), ...(tz && { tz }) }))
+      .map(({ text, quote, attachments, mentions, promptTags, author, from, tz, handoffFrom }) => ({ text, quote, attachments, mentions, promptTags, author, ...(from && { from }), ...displayHandoff({ handoffFrom, from }), ...(tz && { tz }) }))
       .filter((item) => this.canSend(chat, item));
     return this.submit(chat.id, message.text, {
       attachments,
@@ -3430,6 +3430,8 @@ export class Workspace {
       // not become the owner's because the owner pressed Try again.
       ...(message.from && { from: message.from }),
       ...(run.agentOrigin && { agentOrigin: run.agentOrigin }),
+      // A coordinator's handoff stays its handoff on the new transcript (display only, see displayHandoff).
+      ...displayHandoff({ handoffFrom: message.handoffFrom, from: message.from, agentOrigin: run.agentOrigin }),
       ...(message.tz && { tz: message.tz }),
       ...(merged.length && { merged }),
       ...(message.also?.length && { also: message.also }),
