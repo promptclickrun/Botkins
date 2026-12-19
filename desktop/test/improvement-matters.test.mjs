@@ -1,19 +1,25 @@
 // Host matter store over the v1 follow-up rules. Synthetic data only.
 import assert from "node:assert/strict";
 import test from "node:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { Workspace } from "./starter.mjs";
 import { tempDir } from "./fake-copilot.mjs";
+import { stubVerifier } from "./fixtures/proactive-verdicts.mjs";
+import { dispatch } from "../desktop/routines.mjs";
 import { Matters, MATTERS_FIELD } from "../desktop/improvement/matters.mjs";
 import { followingRow } from "../desktop/improvement/contract.mjs";
 
 const clock = (start = 1_000) => { let t = start; const now = () => t; now.set = v => { t = v; }; return now; };
 
-function store(saved, now = clock()) {
+function store(saved, options = {}) {
   const ws = { saves: 0, save() { this.saves++; } };
-  const m = new Matters(ws, saved, { now });
+  const m = new Matters(ws, saved, { now: clock(), ...options });
   const work = { hostId: m.hostId, principal: { kind: "owner" }, privateContext: true, ownerBotIds: ["b1", "b2"] };
   const phone = { ...work, device: "phone", synced: true, capabilities: ["continuous-improvement-v1"] };
-  return { m, ws, now, work, phone, desktop: { ...phone, device: "desktop" } };
+  const reload = () => store(structuredClone(m.persisted()[MATTERS_FIELD]), options);
+  return { m, ws, work, phone, desktop: { ...phone, device: "desktop" }, reload };
 }
 const see = (f, fields) => f.m.observe(f.work, {
   botId: "b1", sourceId: "s1", evidenceKey: "shop-mail", eventKey: "order-1", sourceRevision: "v1", ...fields,
@@ -24,14 +30,18 @@ const cmd = (f, type, fields, key = "k-" + type) => ({
 const trackCmd = (f, fields, key) => cmd(f, "track", {
   botId: "b1", sourceId: "s1", title: "Refund for order 1", next: "Check for the credit", nextCheckAt: 5_000, ...fields,
 }, key);
-const deliver = (f, matterId, fields) => f.m.recordDelivery(f.work, {
+const delivery = (f, matterId, fields) => ({
   version: 1, hostId: f.m.hostId, person: "owner", botId: "b1", deliveryId: "run-1", matterId, at: 2_000,
   status: "delivered", sourceRevision: "v1", fact: "Order 1 charged 40.00", action: "Confirm the purchase",
   reAlertWhen: "A different amount or a second charge", ...fields,
 });
-const chatWith = (...messages) => ({ id: "chat-1", messages });
-const alert = runId => ({ role: "assistant", text: "Order 1 was charged.", proactiveRunId: runId, time: 2_000 });
-const said = (text, time = 3_000, extra) => ({ role: "user", text, time, ...extra });
+const deliver = (f, matterId, fields, work = f.work) => f.m.recordDelivery(work, delivery(f, matterId, fields));
+// Message shapes as workspace.mjs submit writes them (role, text, clientMessageId, runId, time).
+const chatWith = (...messages) => ({ id: "chat-1", botId: "b1", messages });
+const alert = (runId, time = 2_000) => ({ role: "assistant", text: "Order 1 was charged.", proactiveRunId: runId, runId, time });
+let typed = 0;
+const said = (text, time = 3_000, extra) => ({ role: "user", text, runId: "turn-" + ++typed, time, clientMessageId: "c" + typed, ...extra });
+const yes = { outcome: "intentional", summary: "Purchase confirmed" };
 
 test("duplicate receipts join one matter: one row, one job, no second watch", () => {
   const f = store();
@@ -41,14 +51,12 @@ test("duplicate receipts join one matter: one row, one job, no second watch", ()
   const receipt = f.m.mutate(f.phone, trackCmd(f));
   assert.equal(receipt.status, "applied");
   assert.equal(receipt.targetId, first.matterId);
-  // Tracking the duplicate from another device or by the agent reuses the same watch.
   assert.deepEqual(f.m.mutate(f.desktop, trackCmd(f, { sourceId: "s1-forwarded-copy" }, "k-other")),
     { version: 1, status: "conflict", reason: "revision", currentRevision: 1 });
   const agent = f.m.track(f.work, { botId: "b1", sourceId: "s1-forwarded-copy", title: "Refund", next: "Check", nextCheckAt: 5_000 });
   assert.equal(agent.created, false);
   assert.equal(f.m.matters.length, 1);
   assert.deepEqual(f.m.due(5_000).map(m => m.job.jobId), ["follow-up-" + first.matterId]);
-  // The exact retry of the interrupted write returns the same acknowledgement.
   assert.deepEqual(f.m.mutate(f.phone, trackCmd(f)), receipt);
   assert.equal(f.m.mutate(f.phone, trackCmd(f, { sourceId: "unknown" }, "k-unknown")).status, "not-found");
 });
@@ -59,11 +67,9 @@ test("unrelated orders from the same sender stay independent", () => {
   const two = see(f, { sourceId: "s2", eventKey: "order-2" });
   assert.notEqual(one.matterId, two.matterId);
   deliver(f, one.matterId);
-  f.m.resolveReply(f.work, chatWith(alert("run-1"), said("That one was me")), 1, { outcome: "intentional", summary: "Purchase confirmed" });
+  assert.equal(f.m.resolveReply(f.work, chatWith(alert("run-1"), said("That one was me")), 1, yes).applied, true);
   const other = f.m.assess(f.work, "b1", two.matterId, "v1");
-  assert.equal(other.lastCommunicated, null);
-  assert.equal(other.resolution, null);
-  assert.equal(other.priorResolution, null);
+  assert.deepEqual([other.lastCommunicated, other.resolution, other.priorResolution], [null, null, null]);
   assert.equal(other.changedSinceCommunicated, true);
   assert.equal(other.changedSinceResolution, null);
 });
@@ -72,10 +78,7 @@ test("a confirmed purchase stays quiet through rewordings and copies; an unexpec
   const f = store();
   const { matterId } = see(f);
   assert.equal(deliver(f, matterId).recorded, true);
-  const chat = chatWith(alert("run-1"), said("Yes, I bought that"));
-  const answered = f.m.resolveReply(f.work, chat, 1, { outcome: "intentional", summary: "Purchase confirmed" });
-  assert.equal(answered.applied, true);
-  // Two rewordings and an unread copy of the same order state: nothing changed since the answer.
+  assert.equal(f.m.resolveReply(f.work, chatWith(alert("run-1"), said("Yes, I bought that")), 1, yes).applied, true);
   for (const sourceId of ["s1", "s1-reworded", "s1-unread-copy"]) {
     const { matterId: same, assessment } = see(f, { sourceId });
     assert.equal(same, matterId);
@@ -83,14 +86,11 @@ test("a confirmed purchase stays quiet through rewordings and copies; an unexpec
     assert.equal(assessment.changedSinceResolution, false);
     assert.equal(assessment.resolution.outcome, "intentional");
   }
-  // A send retry is the same delivery, not a second interruption.
   assert.equal(deliver(f, matterId, { deliveryId: "run-1-retry" }).recorded, false);
-  // A genuinely unexpected bill on the same order is a new revision: compare, don't suppress.
   const bill = see(f, { sourceId: "s1-bill", sourceRevision: "v2" }).assessment;
   assert.equal(bill.changedSinceResolution, true);
   assert.equal(bill.changedSinceCommunicated, true);
   assert.equal(bill.resolution.outcome, "intentional", "the earlier answer stays visible for comparison");
-  // No host veto: the agent can tell them, and the earlier answer becomes prior context only.
   assert.equal(deliver(f, matterId, { deliveryId: "run-2", at: 4_000, sourceRevision: "v2", fact: "Second charge 40.00" }).recorded, true);
   const after = f.m.assess(f.work, "b1", matterId, "v2");
   assert.equal(after.resolution, null);
@@ -98,98 +98,7 @@ test("a confirmed purchase stays quiet through rewordings and copies; an unexpec
   const { recent } = f.m.context(f.work, "b1", 20, matterId);
   assert.deepEqual(recent.map(r => [r.deliveryId, r.resolution?.outcome ?? null, r.priorResolution?.outcome ?? null]),
     [["run-2", null, "intentional"], ["run-1", "intentional", null]]);
-  // An agreed reminder at the same revision is its own occurrence, not a retry.
   assert.equal(deliver(f, matterId, { deliveryId: "run-3", at: 5_000, sourceRevision: "v2", reminderId: "due-1" }).recorded, true);
-});
-
-test("chat replies bind to the original alert, retry idempotently and never answer a newer alert", () => {
-  const f = store();
-  const { matterId } = see(f);
-  deliver(f, matterId);
-  const chat = chatWith(alert("run-1"), said("I did buy it"));
-  const first = f.m.resolveReply(f.work, chat, 1, { outcome: "intentional", summary: "Purchase confirmed" });
-  const again = f.m.resolveReply(f.work, chat, 1, { outcome: "intentional", summary: "Purchase confirmed" });
-  assert.equal(again.replay, true);
-  assert.equal(again.resolution.resolutionId, first.resolution.resolutionId);
-  // A correction to the same alert is newer and wins; an older retry cannot overwrite it.
-  chat.messages.push(said("Actually only the first charge", 3_500));
-  assert.equal(f.m.resolveReply(f.work, chat, 2, { outcome: "corrected", summary: "Only the first charge" }).applied, true);
-  assert.equal(f.m.resolve(f.work, "run-1", { outcome: "handled", summary: "Old retry", at: 3_100 }).reason, "stale");
-  // Once a newer alert exists, a late answer to the old one is refused.
-  deliver(f, matterId, { deliveryId: "run-2", at: 4_000, sourceRevision: "v2" });
-  assert.equal(f.m.resolve(f.work, "run-1", { outcome: "handled", summary: "Late" }).reason, "superseded");
-  // An optimistic writer that read before the new alert loses the revision race.
-  const stale = f.m.matter(matterId).revision - 1;
-  assert.equal(f.m.resolve(f.work, "run-2", { outcome: "handled", summary: "Done", expectedRevision: stale }).reason, "revision");
-  // Member messages, bots and member chats never bind.
-  assert.equal(f.m.replyTarget(chatWith(alert("run-2"), said("hi", 5_000, { author: { memberId: "m1" } })), 1), null);
-  assert.equal(f.m.replyTarget({ ...chatWith(alert("run-2"), said("hi")), createdBy: "m1" }, 1), null);
-  assert.equal(f.m.replyTarget(chatWith(said("before any alert")), 0), null);
-});
-
-test("acting on the alert elsewhere records the answer on that alert", () => {
-  const f = store();
-  const { matterId } = see(f);
-  deliver(f, matterId);
-  assert.equal(f.m.acted(f.work, "run-1", "later").resolution.outcome, "remind");
-  assert.equal(f.m.acted(f.work, "run-1", "later").replay, true);
-  assert.equal(f.m.acted(f.work, "unknown-run", "take").applied, false);
-  assert.equal(f.m.assess(f.work, "b1", matterId, "v1").resolution.outcome, "remind");
-});
-
-test("conflicting phone and desktop edits: one wins, the other refreshes; exact replays are safe", () => {
-  const f = store();
-  see(f);
-  const { targetId: matterId } = f.m.mutate(f.phone, trackCmd(f));
-  const snooze = cmd(f, "snooze", { matterId, nextCheckAt: 9_000, expectedRevision: 1 }, "phone-snooze");
-  const stop = cmd(f, "stop", { matterId, expectedRevision: 1 }, "desktop-stop");
-  const won = f.m.mutate(f.phone, snooze);
-  assert.equal(won.revision, 2);
-  assert.deepEqual(f.m.mutate(f.desktop, stop), { version: 1, status: "conflict", reason: "revision", currentRevision: 2 });
-  assert.deepEqual(f.m.mutate(f.phone, snooze), won);
-  assert.equal(f.m.mutate(f.phone, { ...snooze, nextCheckAt: 9_999 }).reason, "key-reuse");
-  assert.equal(f.m.matters[0].state, "snoozed");
-  assert.equal(f.m.matters[0].job.nextCheckAt, 9_000);
-  // Learning and setup commands belong to the policy runtime, never to this store.
-  assert.equal(f.m.mutate(f.phone, cmd(f, "consent", { answer: "no" })).status, "unsupported");
-});
-
-test("the refund closes the item, a late duplicate check is dropped and restart keeps it closed", (t) => {
-  const dir = tempDir(t);
-  const open = () => new Workspace(dir, async () => ({}), () => {}, { storage: "sqlite" });
-  let ws = open();
-  t.after(() => ws.close());
-  const work = () => ({ ...ws.matters.ownerWork(), ownerBotIds: ["b1"] });
-  const phone = () => ({ ...work(), device: "phone", synced: true, capabilities: ["continuous-improvement-v1"] });
-  ws.matters.observe(work(), { botId: "b1", sourceId: "s1", evidenceKey: "bank", eventKey: "refund-1", sourceRevision: "v1" });
-  const tracked = ws.matters.mutate(phone(), {
-    version: 1, hostId: ws.matters.hostId, idempotencyKey: "track-1", type: "track", expectedRevision: 0,
-    botId: "b1", sourceId: "s1", title: "Refund", next: "Check the statement", nextCheckAt: 5_000,
-  });
-  assert.equal(tracked.status, "applied");
-  // Nothing private reaches the shared state or the snapshot sent to windows and phones.
-  assert.equal(MATTERS_FIELD in ws.state, false);
-  assert.equal(JSON.stringify(ws.snapshot()).includes("refund-1"), false);
-  ws.close();
-  ws = open();
-  const [check] = ws.matters.due(5_000);
-  assert.equal(check.matterId, tracked.targetId);
-  const partial = ws.matters.finishCheck(check, { kind: "partial", nextCheckAt: 6_000 });
-  assert.equal(partial.matter.state, "pending");
-  assert.deepEqual(ws.matters.following(phone()).map(r => [r.state, r.checkPending]), [["pending", true]]);
-  // A second runner holding the same snapshot can't record a second result.
-  assert.equal(ws.matters.finishCheck(check, { kind: "partial", nextCheckAt: 6_000 }).reason, "revision");
-  const [again] = ws.matters.due(6_000);
-  assert.equal(ws.matters.finishCheck(again, { kind: "resolved", sourceRevision: "v2", nextCheckAt: null }).matter.state, "handled");
-  assert.deepEqual(ws.matters.following(phone()), []);
-  ws.close();
-  ws = open();
-  assert.deepEqual(ws.matters.due(1e12), []);
-  assert.equal(ws.matters.matters[0].state, "handled");
-  assert.equal(ws.matters.mutate(phone(), {
-    version: 1, hostId: ws.matters.hostId, idempotencyKey: "track-2", type: "track", expectedRevision: 0,
-    botId: "b1", sourceId: "s1", title: "Refund", next: "Check", nextCheckAt: 9_000,
-  }).reason, "terminal");
 });
 
 test("a stopped watch stays stopped through new evidence, late checks, retries and edits", () => {
@@ -208,6 +117,52 @@ test("a stopped watch stays stopped through new evidence, late checks, retries a
   assert.deepEqual(f.m.following(f.phone), []);
 });
 
+test("conflicting phone and desktop edits: one wins, the other refreshes; exact replays are safe", () => {
+  const f = store();
+  see(f);
+  const { targetId: matterId } = f.m.mutate(f.phone, trackCmd(f));
+  const snooze = cmd(f, "snooze", { matterId, nextCheckAt: 9_000, expectedRevision: 1 }, "phone-snooze");
+  const won = f.m.mutate(f.phone, snooze);
+  assert.equal(won.revision, 2);
+  assert.deepEqual(f.m.mutate(f.desktop, cmd(f, "stop", { matterId, expectedRevision: 1 }, "desktop-stop")),
+    { version: 1, status: "conflict", reason: "revision", currentRevision: 2 });
+  assert.deepEqual(f.m.mutate(f.phone, snooze), won);
+  assert.equal(f.m.mutate(f.phone, { ...snooze, nextCheckAt: 9_999 }).reason, "key-reuse");
+  assert.deepEqual([f.m.matters[0].state, f.m.matters[0].job.nextCheckAt], ["snoozed", 9_000]);
+  assert.equal(f.m.mutate(f.phone, cmd(f, "consent", { answer: "no" })).status, "unsupported");
+});
+
+test("the refund closes the item, a late duplicate check is dropped and restart keeps it closed", (t) => {
+  const dir = tempDir(t);
+  const open = () => new Workspace(dir, async () => ({}), () => {}, { storage: "sqlite" });
+  let ws = open();
+  t.after(() => ws.close());
+  const work = () => ({ ...ws.matters.ownerWork(), ownerBotIds: ["b1"] });
+  const phone = () => ({ ...work(), device: "phone", synced: true, capabilities: ["continuous-improvement-v1"] });
+  ws.matters.observe(work(), { botId: "b1", sourceId: "s1", evidenceKey: "bank", eventKey: "refund-1", sourceRevision: "v1" });
+  const track = n => ({ version: 1, hostId: ws.matters.hostId, idempotencyKey: "track-" + n, type: "track", expectedRevision: 0,
+    botId: "b1", sourceId: "s1", title: "Refund", next: "Check the statement", nextCheckAt: 5_000 });
+  const tracked = ws.matters.mutate(phone(), track(1));
+  assert.equal(tracked.status, "applied");
+  assert.equal(MATTERS_FIELD in ws.state, false);
+  assert.equal(JSON.stringify(ws.snapshot()).includes("refund-1"), false);
+  ws.close();
+  ws = open();
+  const [check] = ws.matters.due(5_000);
+  assert.equal(check.matterId, tracked.targetId);
+  assert.equal(ws.matters.finishCheck(check, { kind: "partial", nextCheckAt: 6_000 }).matter.state, "pending");
+  assert.deepEqual(ws.matters.following(phone()).map(r => [r.state, r.checkPending]), [["pending", true]]);
+  assert.equal(ws.matters.finishCheck(check, { kind: "partial", nextCheckAt: 6_000 }).reason, "revision");
+  const [again] = ws.matters.due(6_000);
+  assert.equal(ws.matters.finishCheck(again, { kind: "resolved", sourceRevision: "v2", nextCheckAt: null }).matter.state, "handled");
+  assert.deepEqual(ws.matters.following(phone()), []);
+  ws.close();
+  ws = open();
+  assert.deepEqual(ws.matters.due(1e12), []);
+  assert.equal(ws.matters.matters[0].state, "handled");
+  assert.equal(ws.matters.mutate(phone(), track(2)).reason, "terminal");
+});
+
 test("evidence stays private: members, other hosts, other bots and goal links see nothing extra", () => {
   const f = store();
   see(f);
@@ -217,48 +172,154 @@ test("evidence stays private: members, other hosts, other bots and goal links se
   assert.equal(f.m.mutate(member, trackCmd(f, {}, "k-m")).status, "forbidden");
   assert.equal(f.m.read(member, { version: 1, hostId: f.m.hostId, type: "matter", matterId }).status, "forbidden");
   assert.deepEqual(f.m.following(member), []);
-  assert.equal(f.m.mutate({ ...f.phone, hostId: "elsewhere" }, trackCmd(f, {}, "k-h")).status, "wrong-host");
-  // A bot outside the owner's bots gets neither rows, detail nor recommendation context.
-  const other = { ...f.phone, ownerBotIds: ["b2"] };
-  assert.deepEqual(f.m.following(other), []);
-  assert.equal(f.m.read(other, { version: 1, hostId: f.m.hostId, type: "matter", matterId }).status, "not-found");
-  assert.deepEqual(f.m.context(f.work, "b2", 20).recent, []);
   assert.deepEqual(f.m.context({ ...f.work, principal: { kind: "member" } }, "b1", 20).recent, []);
   assert.throws(() => see(f, { botId: "b9" }), /unavailable/);
   assert.throws(() => f.m.observe({ ...f.work, privateContext: false }, {
     botId: "b1", sourceId: "s9", evidenceKey: "x", eventKey: "y", sourceRevision: "v1" }), /unavailable/);
-  // A source can't be moved under another event to read its history.
   assert.throws(() => see(f, { eventKey: "order-2" }), /another matter/);
-  // The projection carries no evidence keys, journal or source references.
   const [row] = f.m.following(f.phone);
   assert.equal(followingRow.safeParse(row).success, true);
   assert.deepEqual(Object.keys(row).sort(), ["botId", "checkPending", "matterId", "next", "nextCheckAt", "projectionId", "revision", "state", "title"]);
-  // Linking a goal needs an authorized goal and points from the private row to the goal only.
   const link = cmd(f, "linkGoal", { matterId, goalId: "goal-1", expectedRevision: 2 }, "k-goal");
   assert.equal(f.m.mutate(f.phone, link).status, "forbidden");
   assert.equal(f.m.mutate({ ...f.phone, authorizedGoalIds: ["goal-1"] }, link).status, "applied");
   assert.equal(f.m.following(f.phone)[0].goalId, "goal-1");
   assert.equal(f.m.matters[0].job.jobId, "follow-up-" + matterId, "the goal link reuses the same schedule");
-  const detail = f.m.read(f.phone, { version: 1, hostId: f.m.hostId, type: "matter", matterId });
-  assert.equal(JSON.stringify(detail).includes("shop-mail"), false);
+  assert.equal(JSON.stringify(f.m.read(f.phone, { version: 1, hostId: f.m.hostId, type: "matter", matterId })).includes("shop-mail"), false);
 });
 
-test("reassignment keeps one watch and the original sender for a pending reply", () => {
+test("review 1.1: a context for another host reaches nothing in this store", () => {
   const f = store();
   const { matterId } = see(f);
-  deliver(f, matterId);
   f.m.mutate(f.phone, trackCmd(f));
-  const tracked = f.m.matters[0];
-  assert.equal(tracked.lastDeliveryOrigin.botId, "b1");
-  assert.equal(f.m.outcomes.length, 0, "the alert outcome joined the watch");
-  const moved = f.m.mutate(f.phone, cmd(f, "reassign", { matterId, botId: "b2", expectedRevision: tracked.revision }, "k-r"));
+  deliver(f, matterId);
+  f.m.resolveReply(f.work, chatWith(alert("run-1"), said("Mine")), 1, yes);
+  const elsewhere = { ...f.phone, hostId: "h2" };
+  assert.equal(f.m.read(elsewhere, { version: 1, hostId: "h2", type: "matter", matterId }).status, "wrong-host");
+  assert.equal(f.m.mutate(elsewhere, { ...trackCmd(f, { sourceId: "s1" }, "k-h2"), hostId: "h2" }).status, "wrong-host");
+  assert.equal(f.m.mutate(elsewhere, { ...trackCmd(f), hostId: "h2" }).status, "wrong-host", "not even a replay");
+  assert.deepEqual(f.m.following(elsewhere), []);
+  assert.equal(f.m.receipts.length, 1);
+});
+
+test("review 1.2: a bot limited to b2 learns nothing about b1's watch, alert, answer or receipts", () => {
+  const f = store();
+  const { matterId } = see(f);
+  const tracked = f.m.mutate(f.phone, trackCmd(f));
+  deliver(f, matterId);
+  f.m.resolveReply(f.work, chatWith(alert("run-1"), said("Mine")), 1, yes);
+  const before = structuredClone(f.m.persisted());
+  const b2 = { ...f.work, ownerBotIds: ["b2"] };
+  const b2phone = { ...f.phone, ownerBotIds: ["b2"] };
+  assert.throws(() => f.m.track(b2, { botId: "b2", sourceId: "s1", title: "Mine now", next: "Check", nextCheckAt: 5_000 }), /unavailable/);
+  assert.equal(f.m.mutate(b2phone, trackCmd(f, { botId: "b2" }, "k-b2")).status, "not-found");
+  assert.equal(f.m.mutate(b2phone, trackCmd(f)).status, "forbidden", "b1's receipt is not replayed to b2");
+  assert.throws(() => deliver(f, matterId, { botId: "b2", deliveryId: "b2-retry" }, b2), /unavailable/);
+  assert.throws(() => deliver(f, matterId, { botId: "b2", deliveryId: "b2-v2", at: 3_000, sourceRevision: "v2" }, b2), /unavailable/);
+  const seen = f.m.observe(b2, { botId: "b2", sourceId: "s1-copy", evidenceKey: "shop-mail", eventKey: "order-1", sourceRevision: "v1" });
+  assert.equal(seen.matterId, matterId, "one event identity");
+  assert.deepEqual([seen.assessment.tracked, seen.assessment.state, seen.assessment.lastCommunicated, seen.assessment.resolution],
+    [false, null, null, null]);
+  assert.deepEqual(f.m.following(b2phone), []);
+  assert.equal(f.m.read(b2phone, { version: 1, hostId: f.m.hostId, type: "matter", matterId }).status, "not-found");
+  assert.deepEqual(f.m.context(b2, "b2", 20).recent, []);
+  assert.equal(f.m.resolve(b2, "run-1", { outcome: "dismissed", summary: "No" }).reason, "not-found");
+  const after = structuredClone(f.m.persisted());
+  after[MATTERS_FIELD].sources = after[MATTERS_FIELD].sources.filter(s => s.sourceId !== "s1-copy");
+  after[MATTERS_FIELD].identities = before[MATTERS_FIELD].identities;
+  assert.deepEqual(after, before, "nothing of b1's changed");
+  // With both bots authorized, reassignment keeps one watch and b1's pending reply binding.
+  const moved = f.m.mutate(f.phone, cmd(f, "reassign", { matterId, botId: "b2", expectedRevision: f.m.matters[0].revision }, "k-r"));
   assert.equal(moved.status, "applied");
-  assert.equal(f.m.matters.length, 1);
-  assert.equal(f.m.matters[0].job.jobId, tracked.job.jobId);
-  const answer = f.m.resolveReply(f.work, chatWith(alert("run-1"), said("Expected")), 1, { outcome: "intentional", summary: "Expected" });
-  assert.equal(answer.applied, true);
+  assert.equal(f.m.matters[0].job.jobId, "follow-up-" + tracked.targetId);
+  // b2 alone still can't see it while b1's alert is the current one.
+  assert.deepEqual(f.m.following(b2phone), []);
+  assert.equal(deliver(f, matterId, { botId: "b2", deliveryId: "b2-v2", at: 3_000, sourceRevision: "v2" }).recorded, true);
+  assert.deepEqual(f.m.following(b2phone).map(r => r.botId), ["b2"]);
+  assert.deepEqual(f.m.read(b2phone, { version: 1, hostId: f.m.hostId, type: "matter", matterId }).history, [],
+    "b1's answer stays with b1");
+  assert.equal(f.m.assess(f.work, "b2", matterId, "v2").resolution, null);
   assert.equal(f.m.assess(f.work, "b1", matterId, "v1").resolution.outcome, "intentional");
-  assert.equal(f.m.assess(f.work, "b2", matterId, "v1").resolution, null, "the new assignee does not inherit b1's history");
+});
+
+test("review 2: only the owner's own client-typed reply directly after that alert binds, at its own time", () => {
+  const f = store();
+  const a = see(f);
+  const b = see(f, { sourceId: "s2", eventKey: "order-2" });
+  deliver(f, a.matterId, { deliveryId: "alert-a", at: 200 });
+  deliver(f, b.matterId, { deliveryId: "alert-b", at: 250 });
+  const reply = said("That was me", 300);
+  const base = chatWith(alert("alert-a", 200), alert("alert-b", 250), reply);
+  for (const [field, value] of [["from", { kind: "bot", botId: "b2" }], ["automatic", true], ["taskResult", { taskId: "t" }],
+    ["taskUpdate", { taskId: "t" }], ["author", { memberId: "m1", name: "Sam" }], ["quote", "Order 1 was charged."],
+    ["taskTitle", "Task"], ["agent", { botId: "b2" }]]) {
+    const chat = chatWith(alert("alert-b", 250), { ...reply, [field]: value });
+    assert.equal(f.m.replyTarget(chat, 1), null, field);
+    assert.equal(f.m.resolveReply(f.work, chat, 1, yes).applied, false, field);
+  }
+  const { clientMessageId: _, ...untagged } = reply;
+  assert.equal(f.m.replyTarget(chatWith(alert("alert-b", 250), untagged), 1), null, "no durable message identity");
+  assert.equal(f.m.replyTarget({ ...chatWith(alert("alert-b", 250), reply), createdBy: "m1" }, 1), null);
+  assert.equal(f.m.replyTarget({ ...chatWith(alert("alert-b", 250), reply), group: true }, 1), null);
+  assert.equal(f.m.replyTarget({ ...chatWith(alert("alert-b", 250), reply), botId: "b2" }, 1), null, "another bot's chat");
+  // A reply binds only to the alert directly before it, never a nearest-alert guess.
+  assert.equal(f.m.replyTarget(base, 2).deliveryId, "alert-b");
+  assert.equal(f.m.replyTarget(chatWith(alert("alert-b", 250), said("unrelated", 260), said("still unrelated", 300)), 2), null);
+  // Chronology: a message dated before the alert answers nothing and is never re-dated.
+  assert.equal(f.m.replyTarget(chatWith(alert("alert-b", 250), said("early", 150)), 1), null);
+  assert.equal(f.m.resolve(f.work, "alert-b", { ...yes, at: 150 }).reason, "chronology");
+  // Two distinct messages at the same time are two answers; each one retries stably.
+  const one = said("Mine", 300);
+  const two = said("Actually, mine too", 300);
+  const first = f.m.resolveReply(f.work, chatWith(alert("alert-b", 250), one), 1, yes);
+  const second = f.m.resolveReply(f.work, chatWith(alert("alert-b", 250), two), 1, { outcome: "corrected", summary: "Both expected" });
+  assert.deepEqual([first.applied, second.applied, second.replay], [true, true, false]);
+  assert.notEqual(first.resolution.resolutionId, second.resolution.resolutionId);
+  const g = f.reload();
+  const retry = g.m.resolveReply(g.work, chatWith(alert("alert-b", 250), two), 1, { outcome: "corrected", summary: "Both expected" });
+  assert.deepEqual([retry.applied, retry.replay, retry.resolution.at], [true, true, 300]);
+  // answerTurn finds the reply by the run it started.
+  const chat = chatWith(alert("alert-b", 250), two);
+  assert.equal(g.m.answerTurn(g.work, chat, two.runId, { outcome: "corrected", summary: "Both expected" }).replay, true);
+  assert.equal(g.m.answerTurn(g.work, chat, "no-such-run", yes).reason, "not-found");
+});
+
+test("review 3: one order for current alert, context and resolution, across arrival order, ties and reload", () => {
+  const f = store();
+  const { matterId } = see(f);
+  deliver(f, matterId, { deliveryId: "d2", at: 400, sourceRevision: "v2" });
+  assert.equal(deliver(f, matterId, { deliveryId: "d1", at: 200, sourceRevision: "v1" }).current, false);
+  const g = f.reload();
+  assert.equal(g.m.matter(matterId).lastDeliveryId, "d2");
+  assert.equal(g.m.assess(g.work, "b1", matterId, "v2").lastCommunicated.deliveryId, "d2");
+  assert.equal(g.m.context(g.work, "b1", 20).recent[0].deliveryId, "d2");
+  assert.equal(g.m.resolve(g.work, "d1", { ...yes, at: 450 }).reason, "superseded");
+  assert.equal(g.m.resolve(g.work, "d2", { ...yes, at: 450 }).applied, true);
+  // Equal timestamps: the deliveryId tiebreak picks the same alert everywhere.
+  const h = store();
+  const tie = see(h).matterId;
+  deliver(h, tie, { deliveryId: "dB", at: 300, sourceRevision: "v2" });
+  deliver(h, tie, { deliveryId: "dA", at: 300, sourceRevision: "v1" });
+  const k = h.reload();
+  const current = k.m.matter(tie).lastDeliveryId;
+  assert.equal(k.m.context(k.work, "b1", 20).recent[0].deliveryId, current);
+  assert.equal(k.m.assess(k.work, "b1", tie, "v1").lastCommunicated.deliveryId, current);
+  assert.equal(k.m.resolve(k.work, current, { ...yes, at: 400 }).applied, true);
+  assert.equal(k.m.resolve(k.work, current === "dA" ? "dB" : "dA", { ...yes, at: 400 }).reason, "superseded");
+});
+
+test("review 3: an exact old retry after its detail was pruned and a restart records nothing", () => {
+  const f = store(undefined, { keep: { deliveries: 2 } });
+  const { matterId } = see(f);
+  for (let i = 1; i <= 5; i++) deliver(f, matterId, { deliveryId: "d" + i, at: 100 * i, sourceRevision: "v" + i });
+  assert.equal(f.m.deliveries.some(d => d.deliveryId === "d1"), false, "detail left the cache");
+  const g = f.reload();
+  const again = g.m.recordDelivery(g.work, delivery(g, matterId, { deliveryId: "d1", at: 100, sourceRevision: "v1" }));
+  assert.deepEqual([again.recorded, again.delivery], [false, null]);
+  const reworded = g.m.recordDelivery(g.work, delivery(g, matterId, { deliveryId: "d1-retry", at: 100, sourceRevision: "v1", fact: "Reworded" }));
+  assert.equal(reworded.recorded, false);
+  assert.equal(g.m.matter(matterId).lastDeliveryId, "d5");
+  assert.throws(() => g.m.recordDelivery(g.work, delivery(g, matterId, { deliveryId: "d1", at: 100, sourceRevision: "v9" })), /conflict/);
 });
 
 test("a failed save rolls back every collection", () => {
@@ -283,6 +344,95 @@ test("restored data keeps only valid rows for this host; nothing foreign is migr
   assert.equal(g.m.hostId, f.m.hostId);
   assert.deepEqual(g.m.matters, f.m.matters);
   assert.deepEqual(g.m.deliveries, f.m.deliveries);
+  assert.deepEqual(g.m.sent, f.m.sent);
   assert.deepEqual(new Matters({}, { version: 2, matters: saved.matters }).matters, []);
   assert.deepEqual(new Matters({}, undefined).persisted(), {});
+});
+
+// A real alert from the proactive check, real chat messages from Workspace.submit and the
+// real alert actions. Same fixture as proactive-preferences.test.mjs.
+function live(t) {
+  const dir = mkdtempSync(join(tmpdir(), "botkins-matters-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const seen = { reply: "[SILENT]" };
+  const handlers = new Set();
+  const session = {
+    on: (h) => (handlers.add(h), () => handlers.delete(h)),
+    disconnect: async () => {}, abort: async () => {},
+    send: async ({ prompt }) => {
+      const answer = typeof seen.reply === "function" ? await seen.reply(prompt) : seen.reply;
+      const mid = "m" + Math.random().toString(36).slice(2);
+      for (const h of handlers) h({ type: "user.message", id: mid, data: { messageId: mid } });
+      for (const h of handlers) h({ type: "assistant.message", data: { originatingMessageId: mid, content: answer } });
+      for (const h of handlers) h({ type: "session.idle", data: { mode: "interactive" } });
+      return mid;
+    },
+  };
+  const client = async () => ({ createSession: async () => session, resumeSession: async () => session, deleteSession: async () => {} });
+  const ws = new Workspace(dir, client, () => {}, { team: () => null });
+  t.after(() => ws.close());
+  stubVerifier(ws);
+  return { ws, seen };
+}
+const packet = (prompt) => JSON.parse(prompt.split("\n\n").at(-2));
+async function liveAlert(ws, seen, title) {
+  ws.setPreferences({ proactive: { enabled: true } });
+  ws.proactive.setBot("pip", { enabled: true, setUp: true, people: { owner: { on: true } }, sweepHours: 0 });
+  ws.state.runs.unshift({ id: "bad-" + title, chatId: ws.createChat("patch"), scheduleId: 9, status: "Needs you", title, time: Date.now(), finished: Date.now() });
+  seen.reply = (prompt) => JSON.stringify({ candidates: [{ title: title + " routine is failing.", refs: [packet(prompt)[0]?.id],
+    method: "alert", why: "This affects the next step.", next: "Check the details today.",
+    offer: { label: "Run it again", prompt: "Run my " + title + " routine again and tell me what failed." } }] });
+  const { chat, entry } = ws.proactive.routine("pip", "owner");
+  await dispatch(ws, chat, entry, "scheduled");
+  seen.reply = "Noted.";
+  const sent = ws.proactive.alerts("pip").find(a => !a.chosen);
+  const where = ws.state.chats.find(c => c.messages?.some(m => m.proactiveRunId === sent.runId));
+  const work = ws.matters.ownerWork();
+  const { matterId } = ws.matters.observe(work, { botId: "pip", sourceId: "run-" + title, evidenceKey: "routines", eventKey: title, sourceRevision: "v1" });
+  const at = where.messages.find(m => m.proactiveRunId === sent.runId).time;
+  ws.matters.recordDelivery(work, { version: 1, hostId: ws.matters.hostId, person: "owner", botId: "pip", deliveryId: sent.runId,
+    matterId, at, status: "delivered", sourceRevision: "v1", fact: title + " failed", action: "Check it", reAlertWhen: "It fails again" });
+  return { runId: sent.runId, chat: where, matterId, work };
+}
+
+test("review 2: real Workspace messages bind only when the owner typed them right after the alert", async (t) => {
+  const { ws, seen } = live(t);
+  const { chat, matterId, work } = await liveAlert(ws, seen, "Bills");
+  await ws.submit(chat.id, "That one is expected", { clientMessageId: "phone-1" });
+  const index = chat.messages.findIndex(m => m.clientMessageId === "phone-1");
+  const message = chat.messages[index];
+  assert.equal(message.role, "user");
+  assert.equal(ws.matters.answerTurn(work, chat, message.runId, yes).applied, true);
+  assert.equal(ws.matters.assess(work, "pip", matterId, "v1").resolution.outcome, "intentional");
+  // The same message after a restart is the same answer.
+  const persisted = structuredClone(ws.matters.persisted()[MATTERS_FIELD]);
+  const reopened = new Matters({ save() {} }, persisted);
+  assert.equal(reopened.answerTurn(work, chat, message.runId, yes).replay, true);
+  // A follow-up message, a message without a client identity and a task-shaped message bind to nothing.
+  await ws.submit(chat.id, "And another thing", { clientMessageId: "phone-2" });
+  const later = chat.messages.find(m => m.clientMessageId === "phone-2");
+  assert.equal(ws.matters.answerTurn(work, chat, later.runId, yes).reason, "not-found");
+  const automatic = { ...message, automatic: true, clientMessageId: "phone-3" };
+  assert.equal(ws.matters.replyTarget({ ...chat, messages: [...chat.messages.slice(0, index), automatic] }, index), null);
+});
+
+test("review 4/5: alert actions record no answer or reminder, even when the save fails", async (t) => {
+  const { ws, seen } = live(t);
+  const { runId, matterId } = await liveAlert(ws, seen, "Bills");
+  const untouched = () => structuredClone(ws.matters.persisted());
+  const before = untouched();
+  const write = ws.writer.save;
+  ws.writer.save = () => { throw new Error("disk full"); };
+  try { assert.throws(() => ws.proactive.act("pip", runId, "later"), /disk full/); }
+  finally { ws.writer.save = write; }
+  assert.deepEqual(untouched(), before, "Not now is not an answer or a reminder request");
+  const second = await liveAlert(ws, seen, "Reports");
+  const chats = ws.state.chats.length;
+  const taken = ws.proactive.act("pip", second.runId, "take");
+  await taken.turn;
+  assert.equal(ws.state.chats.length, chats + 1, "one dispatch");
+  assert.throws(() => ws.proactive.act("pip", second.runId, "take"), /already/);
+  assert.equal(ws.state.chats.length, chats + 1, "no second dispatch");
+  assert.equal(ws.matters.matter(second.matterId).resolution, null, "starting work is not proof it was handled");
+  assert.equal(ws.matters.matter(matterId).resolution, null);
 });

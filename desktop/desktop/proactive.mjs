@@ -1409,7 +1409,6 @@ export class Proactive {
         snoozed[key] = alert.until;
       }
       this.mark(botId, alert, "later");
-      this.answered(runId, action, by);
       this.ws.save();
       return { until: alert.until };
     }
@@ -1429,13 +1428,8 @@ export class Proactive {
     if (action === "alternative") alert.selected = action;
     alert.followThrough = chat.id;
     this.mark(botId, alert, "take");
-    this.answered(runId, action, by);
     this.ws.save();
     return { chatId: chat.id, turn: Promise.resolve(turn) };
-  }
-  /** Acting on the alert answers it in the owner's private matter, when the alert has one. */
-  answered(runId, action, person) {
-    if (person === OWNER && this.ws.matters) this.ws.matters.acted(this.ws.matters.ownerWork(), runId, action);
   }
   finished(run, check) {
     if (run.status === "Working") return;
