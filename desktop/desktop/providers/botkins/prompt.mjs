@@ -221,7 +221,7 @@ function buildIdentitySection({ unattended, autonomous, profile, modelLabel, tra
     "* Reuse results to save round trips. Run dependent or conflicting calls in order.",
     "* Chain related shell commands with `&&` instead of separate calls.",
     "* Suppress verbose output (use `--quiet`, `--no-pager`, pipe to `grep`/`head` when appropriate).",
-    "* When a background worker will wake you, continue independent work, then end the turn. Do not poll or keep the turn open just to wait.",
+    "* If you need a result to finish, prefer inline execution unless the tool confirms it will wake this chat. With a confirmed wake, keep the dependent step open and do independent work. Do not poll or report completion before verifying the result.",
   ].join("\n");
 
   const parts = [

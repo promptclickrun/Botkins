@@ -7553,6 +7553,7 @@ export class Workspace {
         recovered?.prompt,
         ...followups.map(m => (agentSpeaker(m.from) || "The person") + " added during this turn: " + quotedPrompt(m.text, m.quote) + (m.context || "") +
           (m.attachments?.length ? "\nAttached: " + m.attachments.map(a => a.path).join(", ") : "")),
+        checkpoint.waitingShells && "The reply was waiting for background work. A launch receipt is not completion. Verify the existing job and its output before taking further action.",
         checkpoint.draft && "Earlier partial reply:\n" + checkpoint.draft,
         progress.length && "Recorded tool activity:\n" + progress.join("\n"),
       ].filter(Boolean).join("\n\n");
@@ -8358,8 +8359,9 @@ export class Workspace {
         const { type, data, agentId } = event;
         this.compacted(session, event, chat);
         if (!event.agentId && !event.data?.parentToolCallId) {
-          if (event.type === "tool.execution_start" && task.routerHold) holdInterim(task);
-          else if (event.type === "tool.execution_start") {
+          const boundary = event.type === "tool.execution_start" || event.type === "session.background_wait";
+          if (boundary && task.routerHold) holdInterim(task);
+          else if (boundary) {
             const before = chat.messages.length;
             commitInterim(chat, run, task);
             if (chat.messages.length > before) {
@@ -8723,7 +8725,7 @@ export class Workspace {
       const handleTurnEvent = (event) => {
         this.compacted(session, event, chat);
         if (!event.agentId && !event.data?.parentToolCallId) {
-          if (event.type === "tool.execution_start") {
+          if (event.type === "tool.execution_start" || event.type === "session.background_wait") {
             // A reaction/child-result/wake turn that starts real tool work (anything beyond a silent `react`/`emote`
             // acknowledgement) is actively doing work for the person: reveal it immediately so the UI shows activity
             // and a follow-up message queues/steers cleanly instead of silently aborting mid-work.
@@ -9164,6 +9166,15 @@ export class Workspace {
       if (drafting(run) && (event.type === "assistant.message_delta" || event.type === "assistant.message")) return;
       try {
         handler(event);
+        // The live engine owns the job. A restarted host can recover the plan
+        // and verify external effects, but cannot safely replay the command.
+        if (run.recovery && event.type === "session.background_wait") {
+          run.recovery.waitingShells = true;
+          this.saveRecovery(run);
+        } else if (run.recovery?.waitingShells && event.type === "session.background_resumed") {
+          delete run.recovery.waitingShells;
+          this.saveRecovery(run);
+        }
       } finally {
         this.syncStoppable(run, session, event);
       }

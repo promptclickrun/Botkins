@@ -154,7 +154,8 @@ test("a plan with open steps continues, and the same steps again stop it", () =>
   const moved = [step("a", "One", "done"), step("b", "Two", "done"), step("c", "Three")];
   assert.equal(nextMove({ text: "ok", todos: moved, chain: chain({ count: 1, signature: first.signature }) }).move, "continue");
   // A step with the same id but new words is a new step.
-  assert.notEqual(openSignature([step("c", "Three")]), openSignature([step("c", "Three, again")]));
+  assert.equal(openSignature([step("c", "Three")]), openSignature([step("c", "Three, again")]));
+  assert.notEqual(openSignature([step("c", "Three")]), openSignature([step("c", "Three", "in_progress")]));
   assert.equal(openSignature([step("b", "Two"), step("c", "Three")]), openSignature([step("c", "Three"), step("b", "Two")]));
 });
 

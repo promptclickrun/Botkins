@@ -81,12 +81,14 @@ test("both engines keep chat presentation separate from project edits and respec
   }
 });
 
-test("both engines let the parent yield for background work across model families", () => {
+test("both engines distinguish a confirmed wake from an untracked background job", () => {
   for (const legacy of [false, true]) {
     for (const model of ["gpt-6", "claude-opus-5-5", "gemini-4-neon", "custom-deployment"]) {
       const prompt = sessionPrompt({ model: { model }, coding: true }, { legacy });
       assert.doesNotMatch(prompt, /take as many turns as needed|default subagents to waiting/i);
-      assert.match(prompt, /independent work, then end the turn/i);
+      assert.doesNotMatch(prompt, /independent work, then end the turn/i);
+      assert.match(prompt, /confirmed.*wake/i);
+      assert.match(prompt, /inline/i);
       assert.match(prompt, /do not poll/i);
     }
   }

@@ -786,6 +786,9 @@ export class OpenCodeSession extends ProviderSession {
     if (!(await this.provider.serverIfRunning?.())) throw Object.assign(new Error(this.provider.brand + " stopped."), { code: "BOTKINS_PROVIDER_EXIT" });
     return this.resync({ strict: true });
   }
+  async idleMessages(api, _turn, _info) {
+    return api.get("/api/session/" + this.sessionId + "/message?order=desc&limit=20&type=assistant", undefined, 15000).then((r) => r.data ?? [], () => []);
+  }
   /**
    * Looks at the session after the event stream was lost and found again: a turn that ended
    * meanwhile is finished from what OpenCode has stored, so it doesn't wait for an event that
@@ -793,6 +796,7 @@ export class OpenCodeSession extends ProviderSession {
    */
   async resync({ strict = false } = {}) {
     const turn = this.turn;
+    const shellRevision = turn?.shellRevision;
     const api = this.provider.serverIfRunning && (await this.provider.serverIfRunning());
     if (!turn || !api || !this.sessionId) return;
     const info = await api.get("/api/session/" + this.sessionId, undefined, 15000).then((r) => r.data, (error) => {
@@ -800,16 +804,17 @@ export class OpenCodeSession extends ProviderSession {
       return null;
     });
     if (this.turn !== turn || !turn.posted) return;
+    if (turn.shellRevision !== shellRevision || turn.ended || turn.pendingSteers) return true;
     if (!info?.time?.idle || info.time.idle < turn.started) return info?.id === this.sessionId;
     if (info.outcome === "failed") {
       turn.ended = true;
       void this.formatFailure(turn.failure).then((err) => turn.reject(Object.assign(err, { _formatted: true })));
       return;
     }
-    const messages = await api.get("/api/session/" + this.sessionId + "/message?order=desc&limit=20&type=assistant", undefined, 15000).then((r) => r.data ?? [], () => []);
+    const messages = await this.idleMessages(api, turn, info);
+    if (!messages || this.turn !== turn || turn.ended || turn.pendingSteers || turn.shellRevision !== shellRevision) return true;
     const latest = messages.find((m) => (m.time?.created ?? 0) >= turn.started - 1000);
     const text = (latest?.content ?? []).filter((part) => part.type === "text" && part.text).map((part) => part.text);
-    if (this.turn !== turn) return;
     if (text.length) turn.text = text;
     if (!turn.reportedContext && latest?.tokens) this.reportContext(latest.tokens);
     this.finishExecution(turn);

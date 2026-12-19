@@ -91,6 +91,16 @@ test("a chain goes on at most 8 times, then the run says it stopped with open st
   assert.equal(run.stoppedOpen, true);
 });
 
+test("starting a pending step earns another pass, but renaming it does not", async (t) => {
+  const { ws, session, chat } = setup(t, (n, { session }) => {
+    plan(session, ["a", n < 3 ? "Verify" : "Still verifying " + n, n === 1 ? "pending" : "in_progress"]);
+    return "Work under way.";
+  });
+  await ws.send(chat, "Go");
+  assert.equal(session.sent.length, 3);
+  assert.equal(runOf(ws, chat).stoppedOpen, true);
+});
+
 test("the same open steps coming back stop the chain", async (t) => {
   const { ws, session, chat } = setup(t, (n, { session }) => {
     plan(session, ["a", "Deploy", "pending"]);
@@ -342,6 +352,26 @@ test("an approval keeps waiting with no limit", async (t) => {
 /** Opens the workspace in `dir` again, as after a restart, with a new session behind it. */
 const reopen = (dir, session) => new Workspace(dir, async () => ({ createSession: async () => session, resumeSession: async () => session }), () => {});
 const hangs = () => new Promise(() => {});
+
+test("a restart during a background wait recovers the obligation rather than replaying the launch", async t => {
+  const { ws, dir, chat } = setup(t, (_n, { emit, session }) => {
+    plan(session, ["verify", "Verify the build", "in_progress"]);
+    emit({ type: "session.background_wait", data: { count: 1 } });
+    return hangs();
+  });
+  void ws.send(chat, "Verify the build");
+  await until(() => runOf(ws, chat)?.recovery?.waitingShells, "the wait checkpoint");
+  const session = fakeSession((_n, { session }) => {
+    plan(session, ["verify", "Verify the build", "done"]);
+    return "Verified.";
+  });
+  const again = reopen(dir, session);
+  await Promise.all(again.resumeActive());
+  assert.equal(session.sent.length, 1);
+  assert.match(session.sent[0].prompt, /Verify the existing job/);
+  assert.equal(again.state.runs.length, 1);
+  assert.equal(runOf(again, chat).status, "Completed");
+});
 
 test("a restart during a continuation does not give the chain its limits back", async (t) => {
   const { ws, session, dir, chat } = setup(t, (n, { session }) => {
