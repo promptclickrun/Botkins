@@ -537,6 +537,34 @@ type AppUpdate = {
 
 `setModel(scope, id, model, fastMode?)` saves the model and speed together for a chat, bot, or the global default. Omit the fourth argument to preserve the saved speed. Pass `null` to inherit, or `"off"`, `"fast"`, or `"ultrafast"` for an explicit choice. Settings, bots and chat summaries carry the optional `fastMode` independently of their model. A catalog model’s optional `fastModes` maps supported choices to provider tier ids. Clients offer the speed control when the host advertises this capability.
 
+## Learning policy (`learning-policy-v1`)
+
+Owner-only (`desktop/learning-policy.mjs`). Advertised only when the host runs with `BOTKINS_ENABLE_LEARNING_POLICY=1`; without the capability, keep the earlier `selfImprovement` preference and `botLearning` screens.
+
+`learningPolicy()` answers `{ v: 1, available, revision, consent: { state, at?, source? }, needsAnswer, on, showUpdates, agents: [{ id, on, learning }], receipts }`. `consent.state` is `unset`, `skipped`, `yes`, `no` or `legacy` (an install from before this record that keeps its effective switch). Never show `legacy` as Yes. Show the setup question only while `needsAnswer` is true.
+
+`setLearningPolicy({ requestId, expectedRevision?, setup? | learn? | showUpdates? | agent? })` makes one change. Create a new `requestId` for each intent and reuse it when retrying. A retry returns `{ applied: false, reason: "retry" }`. A reused ID with a different change is refused. `setup` (`yes`, `no` or `skip`, optional first-agent `botId`) is sent on its own and applies only while consent is `unset`. Otherwise the answer is `reason: "answered"` with the current view, so the client shows it without asking again. A stale `expectedRevision` returns `reason: "conflict"`. `learn` is Settings › Learn as you go. `showUpdates` only shows or hides learning updates and never enables learning. `agent: { botId, on }` is the per-agent switch. The host switch still wins.
+
+Only owner-created agents (no `createdBy`) are listed, learn or accept a switch. The host projects the record into `selfImprovement` and each agent's `learning.on`/`learning.report` for older clients and rollback. The projection is rewritten from the record at every start and is never treated as consent. An older client's `setPreferences({ selfImprovement })` or `setBotLearning({ on | report })` is dropped from a form that changes other fields. If that field is the whole edit and differs, the host answers "Update Botkins on this device to change learning." Receipts do not contain message text or request hashes.
+
+Canonical mapping to the v1 reference (`desktop/desktop/improvement/contract.mjs`, `policy.mjs`):
+
+| Reference | Runtime |
+| --- | --- |
+| consent `new` | consent `unset` (`needsAnswer: true`) |
+| `hostOn` | `on` |
+| `optedOut: [botId]` | `optedOut` in the record; `agents[].on: false` in the view |
+| `idempotencyKey` | `requestId` (same 1–200 character id rule) |
+| `expectedRevision` (required) | `expectedRevision` (optional; omitted means unconditional) |
+| `setup { botId, answer: yes/no/skipped }` | `setup: yes/no/skip/skipped`, `botId` |
+| `consent { answer }` | `learn: true/false` |
+| `updates { showUpdates }` | `showUpdates` |
+| `agent { botId, optedOut }` | `agent: { botId, on: !optedOut }` |
+| conflict `key-reuse` / `revision` / `setup-complete` | thrown "different change" / `reason: "conflict"` / `reason: "answered"` |
+| `legacyEdit` → `upgrade-required` | `legacyPatch` throws `UPGRADE_REQUIRED` for a lone differing edit |
+| `reviewTicket.policyRevision` / `canCommit` | job `epoch` / `HillClimber.current` (moves on any off or opt-out) |
+| initial revision 0 | migration receipt at revision 0 |
+
 ## A bot's Proactive agent (`proactive-agent-v2`)
 
 Trace candidates can include a host-defined `detailCode` even when selected. Citation audits are informational. Read `outcome` for delivery and never show raw provider text. `botLearning` reports `upkeepSpendToday` at API rates. Older hosts may also send legacy spending limits and held entries.

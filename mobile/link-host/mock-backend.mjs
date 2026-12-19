@@ -4377,6 +4377,43 @@ export class MockBackend {
       if (patch?.reset === true) (this.learningReset ??= new Set()).add(id);
       return this.handlers.botLearning.call(this, id);
     },
+    // The computer's learning policy ("learning-policy-v1"): the same answers as desktop/learning-policy.mjs, in memory.
+    learningPolicy() {
+      const p = (this.learningPolicyState ??= { revision: 1, consent: { state: "unset" }, showUpdates: false, requests: new Map(), receipts: [] });
+      const on = p.consent.state === "yes";
+      return { v: 1, available: true, revision: p.revision, consent: { ...p.consent }, needsAnswer: p.consent.state === "unset", on, showUpdates: p.showUpdates,
+        agents: this.state.bots.map((b) => ({ id: b.id, on: b.learning?.on !== false, learning: on && b.learning?.on !== false })), receipts: p.receipts.slice(-50).reverse() };
+    },
+    setLearningPolicy(change) {
+      this.handlers.learningPolicy.call(this);
+      const p = this.learningPolicyState;
+      if (typeof change?.requestId !== "string" || change.requestId.length < 8) throw new Error("Give a request id (8 to 128 letters, digits or . : - _).");
+      const key = JSON.stringify({ ...change, requestId: undefined, expectedRevision: undefined });
+      const seen = p.requests.get(change.requestId);
+      if (seen) {
+        if (seen.key !== key) throw new Error("That request id was already used for a different change.");
+        return { applied: false, reason: "retry", revision: seen.revision, view: this.handlers.learningPolicy.call(this) };
+      }
+      if (change.expectedRevision !== undefined && change.expectedRevision !== p.revision) return { applied: false, reason: "conflict", view: this.handlers.learningPolicy.call(this) };
+      const at = new Date().toISOString();
+      let reason;
+      if (change.setup !== undefined) {
+        if (p.consent.state !== "unset") reason = "answered";
+        else p.consent = { state: change.setup === "skip" ? "skipped" : change.setup, at, source: "setup" };
+      }
+      if (typeof change.learn === "boolean") p.consent = { state: change.learn ? "yes" : "no", at, source: "settings" };
+      if (typeof change.showUpdates === "boolean") p.showUpdates = change.showUpdates;
+      if (change.agent) {
+        const bot = this.bot(change.agent.botId);
+        bot.learning = change.agent.on ? (({ on, ...rest }) => (Object.keys(rest).length ? rest : undefined))(bot.learning ?? {}) : { ...bot.learning, on: false };
+      }
+      if (!reason) {
+        p.revision += 1;
+        p.receipts.push({ id: "lrc_mock_" + p.revision, at, kind: change.setup !== undefined ? "setup" : change.agent ? "agent" : change.showUpdates !== undefined ? "showUpdates" : "learn", revision: p.revision });
+      }
+      p.requests.set(change.requestId, { key, revision: p.revision });
+      return { applied: !reason, ...(reason && { reason }), revision: p.revision, view: this.handlers.learningPolicy.call(this) };
+    },
     upkeepRuns(botId, limit) {
       const n = typeof limit === "number" && limit > 0 ? limit : 50;
       const runs = botId ? (this.upkeepRunsByBot?.get(botId) ?? []) : [...(this.upkeepRunsByBot?.values() ?? [])].flat();

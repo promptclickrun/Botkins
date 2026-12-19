@@ -1348,10 +1348,15 @@ export class Proactive {
     if (text !== before) writeProfile(this.ws, botId, { file: PREFERENCES_FILE, text, expectedText: before });
     return { file: PREFERENCES_FILE, section: rule === "never" ? "Never tell me about" : TELL, added, ...(removed.length && { removed }) };
   }
+  /** Under the learning policy (desktop/learning-policy.mjs), off stops proactive training too. */
+  learningOff(botId) {
+    return this.ws.learningPolicy?.enabled === true && this.ws.learningPolicy.allows(botId) === false;
+  }
   /** Only the intended recipient can train their own check. Missing, unrelated and old
    * deliveries have no training example. Votes replace the earlier vote on that run. */
   feedback(botId, runId, person, vote) {
     if (!runId || !this.config(botId)?.people?.[person] || !this.eligible(person, botId)) return;
+    if (this.learningOff(botId)) return;
     rateSuggestion(this.held(botId, person)?.learning, runId, vote);
   }
   /** Recent alerts, newest first. Neither request leaves the host before a choice. */
@@ -1483,7 +1488,8 @@ export class Proactive {
     if (outcome === "alerted") {
       gate.pings = this.alertsToday(gate, run.finished ?? Date.now()) + 1;
       if (check?.choice && run.delivery) {
-        rememberSuggestion(gate, run.id, check.choice);
+        // A training example only while learning is allowed; what was delivered (below) is operational and always kept.
+        if (!this.learningOff(botId)) rememberSuggestion(gate, run.id, check.choice);
         // What the person was told about, so a plain reminder for the same thing stays quiet, and what the apps may act on.
         this.receipt(botId, person, check.receiptKeys ?? check.keys, check.at);
         gate.alerts = [{
