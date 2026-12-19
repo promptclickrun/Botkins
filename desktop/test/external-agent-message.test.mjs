@@ -83,6 +83,16 @@ test("the incoming model keeps the agent's own id and borrows no bot's face or n
   assert.deepEqual([bot.senderId, bot.senderBotId, bot.sourceChatId, bot.viaLabel], ["alfie", "alfie", "c1", "Teamwork"]);
 });
 
+test("a thread prompt keeps the requesting person's author without being shown as their message", () => {
+  const m = {role:"user", text:"Review the report", author:{memberId:"owner"}, time:12,
+    handoffFrom:{kind:"bot",via:"thread",botId:"alfie",name:"Alfie"}};
+  assert.equal(isAgentMessage(m), true);
+  assert.equal(isAgentMessage({...m,role:"assistant"}), false);
+  assert.equal(messageSide(m,"owner"),"other");
+  assert.equal(extractTimelineAnchors([m])[0].kind,"agent");
+  assert.equal(m.from,undefined);
+});
+
 test("the scroll timeline anchors it as an agent's message, not as yours", () => {
   const anchors = extractTimelineAnchors([
     { role: "user", text: "Morning", time: 1_700_000_000_000 },

@@ -1,74 +1,14 @@
-import { ChevronDown, ChevronRight } from "lucide-react-native";
-import { StyleSheet, View } from "react-native";
-import type { useMessageLinks } from "@/features/artifacts/data";
-import { messageParts } from "@/features/artifacts/logic";
+import type { Message } from "@/link/types";
 import { clockTime } from "@/state/time";
-import { Markdown, space, T, Tap, useTheme } from "@/ui";
 import { taskSurface } from "../../../../desktop/src/shared/messageSurfaces";
-import { A2uiSurface } from "./A2uiSurface";
 import type { TaskChatCard } from "../../../../desktop/src/shared/taskChatCard";
-import { useFeedLook } from "./feedLook";
-import { type FoldHold, useAnchoredFold } from "./FoldRow";
-import { detectPaths } from "./paths";
+import { A2uiSurface } from "./A2uiSurface";
+import { type FoldHold } from "./FoldRow";
+import { HandoffBody, type HandoffLinks, withHandoffSlot } from "./HandoffBody";
 
-type ContentProps = { id: string; links: ReturnType<typeof useMessageLinks>; hold?: FoldHold };
-
-function TaskText({ id, text, links }: ContentProps & { text: string }) {
-  const { markdown, highlight, wrapCode } = useFeedLook();
-  // The message row already draws resolved attachments, even when this section is closed.
-  if (links.media.length && text.includes("MEDIA:")) {
-    const known = Object.fromEntries(links.media.map(item => [item.path, item]));
-    text = messageParts(text, detectPaths(text), known).flatMap(part => part.kind === "text" ? [part.text] : []).join("\n\n");
-  }
-  return text ? <Markdown text={text} plain={!markdown} paths={links.paths} highlight={highlight} wrapCode={wrapCode} cacheKey={id} /> : null;
-}
-
-function TaskSection({ id, section, links, hold }: ContentProps & { section: TaskChatCard["sections"][number] }) {
-  const { colors, control } = useTheme();
-  const { open, line, whole, toggle } = useAnchoredFold(id, !!section.open, hold);
-  const Chevron = open ? ChevronDown : ChevronRight;
-  return (
-    <View ref={whole} collapsable={false} style={{ borderTopWidth: StyleSheet.hairlineWidth, borderColor: colors.line }}>
-      <View ref={line} collapsable={false}>
-        <Tap
-          onPress={toggle}
-          feel="select"
-          sink={1}
-          hitSlop={0}
-          accessibilityRole="button"
-          accessibilityLabel={section.title}
-          accessibilityState={{ expanded: open }}
-          style={{ flexDirection: "row", alignItems: "center", gap: space.sm, minHeight: Math.max(44, control.button.md), paddingVertical: space.sm }}
-        >
-          <Chevron size={15} color={colors.muted} strokeWidth={2.2} />
-          <T variant="subhead" weight="600" style={{ flex: 1 }}>{section.title}</T>
-        </Tap>
-      </View>
-      {open && (
-        <View style={{ paddingBottom: space.md }}>
-          <TaskText id={id} text={section.text} links={links} />
-        </View>
-      )}
-    </View>
-  );
-}
-
-export function TaskMessageCard({ id, card, recipient, time, links, hold }: ContentProps & { card: TaskChatCard; recipient?: string; time?: number }) {
-  return (
-    <View>
-      <A2uiSurface rich chatId="" surface={taskSurface(id, card, recipient, time ? clockTime(time) : undefined)} />
-      {!!card.body && (
-        <View style={{ marginTop: space.sm }}>
-          <TaskText id={id + ":task"} text={card.body} links={links} />
-        </View>
-      )}
-      {card.sections.length > 0 && (
-        <View style={{ marginTop: space.sm }}>
-          {card.sections.map((section, index) => (
-            <TaskSection key={index} id={id + ":task:" + index} section={section} links={links} hold={hold} />
-          ))}
-        </View>
-      )}
-    </View>
-  );
+export function TaskMessageCard({ id, card, recipient, time, links, hold, chatId, attachments, security }: { id: string; card: TaskChatCard; recipient?: string; time?: number; links: HandoffLinks; hold?: FoldHold; chatId?: string; attachments?: Message["attachments"]; security?: string[] }) {
+  const body = !!card.body || card.sections.length > 0 || !!links?.media?.length || !!attachments?.length;
+  const surface = taskSurface(id, card, recipient, time ? clockTime(time) : undefined);
+  return <A2uiSurface rich chatId="" surface={body ? withHandoffSlot(surface) : surface}
+    localContent={body ? { id: "handoffBody", children: <HandoffBody id={id} text={card.body} sections={card.sections} links={links} chatId={chatId} attachments={attachments} security={security} hold={hold} external={card.external} /> } : undefined} />;
 }

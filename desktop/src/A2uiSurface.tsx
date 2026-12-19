@@ -315,6 +315,8 @@ type AccessibleSpace = {
 };
 
 type Props = {
+  /** App-supplied rich content, never instantiated from the wire. */
+  localContent?: { id: string; children: ReactNode };
   /** Locally projected cards can place their controls outside the scrolling content. Never read from the wire. */
   localCard?: (node: (id: string) => ReactNode, error: string, setError: (message: string) => void) => ReactNode;
   localActionPending?: () => boolean;
@@ -468,6 +470,7 @@ export default function A2uiSurface(props: Props) {
 }
 
 function SurfaceBody({
+  localContent,
   localCard,
   localActionPending,
   panel,
@@ -4071,6 +4074,7 @@ function SurfaceBody({
     if (depth > 24) return null;
     const comp = byId.get(id);
     if (!comp) return null;
+    if (localContent?.id === id) return localContent.children;
 
     const a11y = comp["@accessibility"];
     const a11yLabel = a11y?.label !== undefined ? resolveDynamicString(a11y.label, dataModel, ctx) : undefined;

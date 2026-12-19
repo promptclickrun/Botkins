@@ -4,7 +4,7 @@ export type TaskMessageFields = {
   taskUpdate?: boolean;
   automatic?: boolean;
   taskSpec?: { title: string; sender?: string };
-  taskResult?: { taskId?: string; title: string; workerName: string; result: string; status: string; autoAccepted: boolean };
+  taskResult?: { taskId?: string; title: string; workerName: string; result: string; status: string; autoAccepted: boolean; from?: { kind: string; name?: string } };
 };
 
 type Section = { title: string; text: string; open?: boolean };
@@ -14,6 +14,7 @@ export type TaskChatCard = {
   title: string;
   sender?: string;
   sentAt?: string;
+  external?: boolean;
   stage?: string;
   warning?: boolean;
   body?: string;
@@ -62,14 +63,16 @@ export function taskChatCard(m: TaskMessageFields & { role: string; text: string
   if (result?.title && result.result) {
     const warning = result.status === "blocked";
     return {
-      taskId: result.taskId, title: result.title, sender: result.workerName, warning,
+      taskId: result.taskId, title: result.title, sender: result.workerName, warning, external: result.from?.kind === "agent",
       label: warning ? "Blocked" : result.autoAccepted ? "Completed" : "Ready for review",
-      sections: [{ title: warning ? "Problem" : "Result", text: result.result, open: !result.autoAccepted }],
+      sections: [{ title: warning ? "Problem" : "Result", text: result.result, open: true }],
     };
   }
-  if (m.role !== "user" || !(m.taskTitle || m.taskUpdate || m.automatic || m.from?.via === "task")) return null;
+  if (m.role !== "user" || m.from?.via === "external" || !(m.taskTitle || m.taskUpdate || m.automatic || m.from?.via === "task")) return null;
   const text = m.text.trim();
   if (m.taskUpdate) {
+    // A direct steer is already unwrapped. Never reinterpret a quoted envelope in its text.
+    if (m.from?.via === "task") return { taskId: m.taskCardId, title: m.taskTitle || "Task Board", label: "Task update", sender: m.from.name, body: text, sections: [] };
     const single = !updateSeparator.test(text) && text.match(updateEnvelope);
     return { taskId: m.taskCardId, title: m.taskTitle || "Task Board", label: "Task update",
       sender: m.from?.name || (single ? single[1] : undefined), ...(single && { sentAt: single[2] }),

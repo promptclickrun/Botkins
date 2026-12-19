@@ -46,6 +46,7 @@ import { readAloudText } from "./readAloudText";
 import { IncomingAgentMessage } from "./IncomingAgentMessage";
 import { taskChatCard } from "../../../../desktop/src/shared/taskChatCard";
 import { TaskMessageCard } from "./TaskMessageCard";
+import { handoffSecurity } from "./HandoffBody";
 import { ProjectResultCard } from "@/features/projects/ProjectResultCard";
 import { answerReceiptLabel, isAgentMessage, isAnswerReceipt } from "./agentRailModel";
 import { useChatPeople } from "./ChatPeopleLook";
@@ -405,11 +406,12 @@ export function UserBubble({ message, index, timestamps, id, chatId = "", action
   const corner = left ? { borderTopLeftRadius: first ? 6 : 20 } : { borderBottomRightRadius: 6 };
   const selecting = useSelecting((state) => state.id === id);
   const open = useMessageLink();
-  const resolvedAttachments = useMessageAttachments(chatId, message.attachments, !!chatId);
-  const visualAttachments = (message.attachments ?? [])
+  const attachments = taskCard ? [] : message.attachments ?? [];
+  const resolvedAttachments = useMessageAttachments(chatId, attachments, !!chatId);
+  const visualAttachments = attachments
     .map((file) => resolvedAttachments[file.path])
     .filter((item): item is Artifact => !!item && isVisualMedia(item));
-  const otherAttachments = (message.attachments ?? []).filter((file) => {
+  const otherAttachments = attachments.filter((file) => {
     const item = resolvedAttachments[file.path];
     return !item || !isVisualMedia(item);
   });
@@ -731,9 +733,9 @@ export const MessageRow = memo(function MessageRow({ item, chatId, group, bots, 
   // Paths the computer knows become links, and a reply's MEDIA: attachments are drawn where they were
   // written (under the text in the person's own message). A reply still
   // being written is left alone until it ends, so half a path is never asked about.
-  const links = useMessageLinks(chatId, message.text ?? "", message.role !== "command" && !(latest && run?.status === "Working"));
+  const links = useMessageLinks(chatId, message.projectCard?.summary ?? message.text ?? "", message.role !== "command" && message.from?.kind !== "agent" && message.taskResult?.from?.kind !== "agent" && !(latest && run?.status === "Working"));
   // A project's result card ("project-coordinator-v1"): Botkins' notice about a thread or a task, never a bot's reply.
-  if (message.projectCard) return <ProjectResultCard card={message.projectCard} bots={bots} onOpenChat={onOpenChat} />;
+  if (message.projectCard) return <ProjectResultCard id={chatId + ":" + item.key} card={message.projectCard} bots={bots} onOpenChat={onOpenChat} hold={holdFold} links={links} />;
   const task = taskChatCard(message);
   const recipient = message.agent?.botId ?? (group ? undefined : chatBot);
   const taskCard = task && (
@@ -744,11 +746,14 @@ export const MessageRow = memo(function MessageRow({ item, chatId, group, bots, 
       time={message.time}
       links={links}
       hold={holdFold}
+      chatId={chatId}
+      attachments={message.attachments}
+      security={message.taskUpdate ? handoffSecurity(message.text) : undefined}
     />
   );
   if (message.role === "user") {
     if (!taskCard && isAgentMessage(message)) {
-      return <IncomingAgentMessage message={message} bots={bots} calledBotId={chatBot} />;
+      return <IncomingAgentMessage id={chatId + ":" + item.key} message={message} bots={bots} calledBotId={message.agent?.botId ?? chatBot} links={links} hold={holdFold} chatId={chatId} />;
     }
     if (!taskCard && (item.receipt || isAnswerReceipt(message))) {
       if (message.answer?.grouped) return <A2uiSurface rich={rich} chatId={chatId} surface={groupReceipt(message.answer.requestId, message.text)} />;
@@ -766,7 +771,7 @@ export const MessageRow = memo(function MessageRow({ item, chatId, group, bots, 
     const person = side === "left" ? (people.get(author) ?? { id: author, name: personTag(message, undefined, me, people) }) : undefined;
     return (
       <SwipeRow id={item.key} message={message} actions={actions} timestamps={timestamps || !!taskCard}>
-        <UserBubble message={message} index={item.index} timestamps={timestamps} id={chatId + ":" + item.key} chatId={chatId} actions={actions} paths={links.paths} media={links.media} taskCard={taskCard} side={side} speaker={personTag(message, run, me, people)} person={person} first={!continues} highlightSeq={highlightSeq} agentBots={projectChat ? bots : undefined} />
+        <UserBubble message={message} index={item.index} timestamps={timestamps} id={chatId + ":" + item.key} chatId={chatId} actions={actions} paths={links.paths} media={taskCard ? [] : links.media} taskCard={taskCard} side={side} speaker={personTag(message, run, me, people)} person={person} first={!continues} highlightSeq={highlightSeq} agentBots={projectChat ? bots : undefined} />
       </SwipeRow>
     );
   }
@@ -822,7 +827,7 @@ export const MessageRow = memo(function MessageRow({ item, chatId, group, bots, 
         <Reply message={{ ...message, text: message.voiceCaption }} index={item.index} id={chatId + ":" + item.key} botId={speaker} bot={speakerBot} title={exportTitle} markdown={markdown} actions={actions} activity={activityAction} />
       ) : message.textFromCards && (message.a2uiSurfaces?.length || run?.cards?.length) ? null : (
         <SwipeRow id={item.key} message={message} actions={actions} timestamps={timestamps || !!taskCard}>
-          <Reply message={message} index={item.index} id={chatId + ":" + item.key} botId={speaker} bot={speakerBot} title={exportTitle} markdown={markdown} actions={actions} activity={activityAction} paths={links.paths} parts={links.parts} taskCard={taskCard} />
+          <Reply message={message} index={item.index} id={chatId + ":" + item.key} botId={speaker} bot={speakerBot} title={exportTitle} markdown={markdown} actions={actions} activity={activityAction} paths={links.paths} parts={taskCard ? undefined : links.parts} taskCard={taskCard} />
         </SwipeRow>
       )}
       {!!message.a2uiSurfaces?.length &&

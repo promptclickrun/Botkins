@@ -70,6 +70,7 @@ import { completions } from "./completion";
 import { useChatScreenState } from "./useChatScreenState";
 import { type ChatPosition, createChatViewport, restingDockHeight } from "./scroll";
 import { ChatPullRequestsSheet, usePullRequestPill } from "./PullRequestCard";
+import { QueuedHandoff } from "./IncomingAgentMessage";
 import { ChatFeed, type ChatFeedHandle, type ChatFeedProps } from "./ChatFeed";
 import { type FeedLook, FeedLookContext, useFeedLook } from "./feedLook";
 import { FEED, type FeedRow } from "./feedModel";
@@ -383,18 +384,20 @@ function RoutineBanner({ chat }: { chat: ChatSummary }) {
 }
 
 /** Messages waiting for the turn under way. Matches desktop: "Steer now" when live steering can take it, "Interrupt & send" when it must stop the active turn first, else "Send now". */
-function Queued({ chatId, items, steerable, working }: { chatId: string; items: QueuedMessage[]; steerable: boolean; working: boolean }) {
+function Queued({ chatId, items, steerable, working, bots, calledBotId }: { chatId: string; items: QueuedMessage[]; steerable: boolean; working: boolean; bots: Map<string, Bot>; calledBotId?: string }) {
   const { colors } = useTheme();
   const hasBackdrop = usePrefs((prefs) => prefs.backdrop !== "clean");
+  const { height } = useWindowDimensions();
+  const cards = items.some(item => item.from || item.handoffFrom);
   return (
-    <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: space.lg, gap: space.sm }}>
+    <ScrollView horizontal={!cards} style={cards ? { maxHeight: height * 0.4 } : undefined} showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: space.lg, gap: space.sm }}>
       {items.map((item) => {
         const label = isA2uiProtocolPrompt({ role: "user", text: item.text }) ? "Card response" : isAnswerReceipt({ role: "user", text: item.text }) ? answerReceiptLabel(item) : item.text;
         const actionLabel = queuedActionLabel(working, steerable, item);
         const inner = (
           <>
             <T variant="subhead" color="ink2" numberOfLines={1} style={{ flexShrink: 1 }} accessibilityLabel={"Queued: " + label}>
-              {label}
+              {item.from || item.handoffFrom ? "Queued" : label}
             </T>
             <Tap onPress={() => void attempt(api.sendNow(chatId, item.id))} feel="select" hitSlop={{ top: 4, bottom: 4 }} accessibilityLabel={actionLabel} style={{ height: 40, justifyContent: "center", paddingLeft: space.md, paddingRight: space.xs }}>
               <T variant="footnote" weight="700" color="accentText">
@@ -413,6 +416,10 @@ function Queued({ chatId, items, steerable, working }: { chatId: string; items: 
             </Tap>
           </>
         );
+        if (item.from || item.handoffFrom) return <View key={item.id}>
+          <QueuedHandoff item={item} chatId={chatId} bots={bots} calledBotId={calledBotId} />
+          <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap" }}>{inner}</View>
+        </View>;
         if (hasBackdrop) {
           return (
             <Glass key={item.id} style={{ height: 40, maxWidth: 300, flexDirection: "row", alignItems: "center", paddingLeft: space.md, borderRadius: radius.pill, overflow: "hidden" }}>
@@ -1489,7 +1496,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
     : selected === "panes" ? <ChatPaneContent embedded chatId={chatId} wanted={currentWork?.panel} select={showPanel} close={closeWork} />
     : selected === "activity" ? <RunActivity key={turnRun?.id ?? chatId} target={{ chatId, runId: turnRun?.id }} />
     : selected === "agents" ? <Sheet title="Agents"><AgentPage chatId={chatId} close={closeWork} /></Sheet>
-    : selected === "queue" && queued && canControl ? <Sheet title="Queued messages"><Queued chatId={chatId} items={queued} steerable={steerable} working={working} /></Sheet>
+    : selected === "queue" && queued && canControl ? <Sheet title="Queued messages"><Queued chatId={chatId} items={queued} bots={bots} calledBotId={chat?.botId} steerable={steerable} working={working} /></Sheet>
     : selected === "pr" && pulls.length === 1 ? <PullRequestSheet key={pulls[0]} url={pulls[0]!} />
     : selected === "pr" && currentWork?.panel && pulls.includes(currentWork.panel) ? <PullRequestSheet key={currentWork.panel} url={currentWork.panel} />
     : selected === "pr" ? <ChatPullRequestsSheet chatId={chatId} select={panel => setWork({ chat: chatId, key: "pr", panel })} />
@@ -1751,7 +1758,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
                       <SideAnswer side={side} onDismiss={() => setSide(null)} />
                     </View>
                   ) : undefined,
-                  queue: !workEnabled && canControl && queued?.length ? <Queued chatId={chatId} items={queued} steerable={steerable} working={working} /> : undefined,
+                  queue: !workEnabled && canControl && queued?.length ? <Queued chatId={chatId} items={queued} bots={bots} calledBotId={chat?.botId} steerable={steerable} working={working} /> : undefined,
                 }}
               />
             </View>

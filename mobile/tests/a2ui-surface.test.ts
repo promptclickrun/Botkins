@@ -186,6 +186,7 @@ function loadSurface(
       surface: A2uiSurfaceData;
       rich: boolean;
       inChat?: boolean;
+      localContent?: { id: string; children: import("react").ReactNode };
       spaces?: Array<{ id: string; name?: string; builtin?: string; mine?: boolean; can?: string | null }>;
       onOpenChat?: (chatId: string) => void;
       onOpenSpace?: (spaceId: string, panelKey?: string) => void;
@@ -2925,6 +2926,33 @@ test("group cards get collision-free projection IDs and bind back to the exact o
   const cards = () => screen.root.root.findAllByType("DecisionFields" as never);
   assert.deepEqual(cards().map(node => node.props.item.id), ODD_IDS);
   assert.deepEqual(calls.actions, []);
+});
+
+test("native handoff host content replaces just its lookup and project details fold without RPC", async t => {
+  const calls = makeCalls();
+  const { A2uiSurface } = loadSurface(calls);
+  const task = taskSurface("id", { label: "Assigned", title: "Task", body: "Original", sections: [] });
+  const body = el("T", {}, "Native body");
+  const screen = await mount(el(A2uiSurface, { chatId: "", rich: true, surface: task, localContent: { id: "handoffBody", children: body } }));
+  t.after(screen.unmount);
+  const root = screen.root.root;
+  assert.equal(root.findAllByType("T" as never).some(n => n.props.children === "Native body"), true);
+  assert.equal(root.findAllByType("T" as never).some(n => n.props.children === "Original"), false);
+  assert.deepEqual(calls.actions, []);
+  assert.deepEqual(calls.patches, []);
+  const project = projectSurface({ kind: "task", state: "done", title: "Project", taskId: "id", summary: "x".repeat(210), history: [{ state: "started", at: 1 }, { state: "done", at: 2 }] }, () => undefined);
+  const p = await mount(el(A2uiSurface, { chatId: "", rich: true, surface: project }));
+  t.after(p.unmount);
+  const tap = (label: string) => p.root.root.findAllByType("Tap" as never).find(n => n.props.accessibilityLabel === label)!;
+  assert.equal(tap("Show details").props.accessibilityState.expanded, false);
+  assert.equal(p.root.root.findAllByType("T" as never).some(n => String(n.props.children).startsWith("History:")), false);
+  await act(async () => tap("Show details").props.onPress());
+  assert.equal(tap("Hide details").props.accessibilityState.expanded, true);
+  assert.equal(p.root.root.findAllByType("T" as never).some(n => String(n.props.children).startsWith("History:")), true);
+  await act(async () => tap("Hide details").props.onPress());
+  assert.equal(tap("Show details").props.accessibilityState.expanded, false);
+  assert.deepEqual(calls.actions, []);
+  assert.deepEqual(calls.patches, []);
 });
 
 test("shared local projections emit UAX #31 component graphs and keep their surface IDs and routes", async () => {

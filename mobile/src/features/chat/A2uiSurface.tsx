@@ -268,6 +268,8 @@ type DirectDecision = { mode: "direct"; danger: boolean; room: number; bot?: str
 type Props = {
   /** Only a local projection can lay out nodes around native controls and a scrolling body. */
   localCard?: (node: (id: string) => ReactNode, error: string, setError: (message: string) => void) => ReactNode;
+  /** Host-only substitution for a local component, never serialized or sent as an A2UI action. */
+  localContent?: { id: string; children: ReactNode };
   localActionPending?: () => boolean;
   localBusy?: boolean;
   panel?: "markdown" | "label";
@@ -697,7 +699,7 @@ export function pendingPurchase(surface: A2uiSurfaceData) {
   return surface.surfaceId.startsWith("payment_approval_") && pendingDecision(surface);
 }
 
-function LiveA2uiSurface({ decision, liveReview, localCard, localBusy = false, localActionPending, panel, inlineStatus, chatId, surface, inChat, walletCard, preview = false, previewResetKey, spaces: spacesProp, onOpenChat, onOpenSpace, onAction, onFunctionRpc, onPatchData }: Props & { walletCard: boolean }) {
+function LiveA2uiSurface({ decision, liveReview, localCard, localContent, localBusy = false, localActionPending, panel, inlineStatus, chatId, surface, inChat, walletCard, preview = false, previewResetKey, spaces: spacesProp, onOpenChat, onOpenSpace, onAction, onFunctionRpc, onPatchData }: Props & { walletCard: boolean }) {
   const autoClose = liveReview?.open ? liveReview.close : undefined;
   const { colors, dark, type } = useTheme();
   const hairline = colors.lineStrong;
@@ -5986,6 +5988,7 @@ function LiveA2uiSurface({ decision, liveReview, localCard, localBusy = false, l
   const renderNode = (id: string, ctx: RenderCtx, depth: number): ReactNode => {
     if (depth > 24) return null;
     const comp = byId.get(id);
+    if (localContent?.id === id) return localContent.children;
     if (!comp) return null;
 
     const a11y = comp["@accessibility"];

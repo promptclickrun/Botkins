@@ -6,7 +6,7 @@ export { handoffPreview } from "./handoff";
 // The native message row owns file links, media and scroll-anchored section folds.
 export function taskSurface(id: string, card: TaskChatCard, recipient?: string, time?: string) {
   const people = recipient && recipient !== card.sender ? (card.sender ? `${card.sender} → ${recipient}` : `To ${recipient}`) : card.sender;
-  const caption = [people, card.sentAt || time].filter(Boolean).join(" · ");
+  const caption = [card.external && "External agent", people, card.sentAt || time].filter(Boolean).join(" · ");
   return messageSurface(`task-${card.taskId || id}`, card.title, card.label, caption, card.body ?? "", card);
 }
 

@@ -125,6 +125,28 @@ function mapKeys(record, mapKey, mapValue) {
   return out;
 }
 
+// Live snapshots, older pages and queued cards all name the same computer's bots.
+// An external principal's ID and a cross-device sender's own IDs are not local bot IDs.
+function scopeChatMessage(msg, s) {
+  if (!msg || typeof msg !== "object") return msg;
+  const sender = from => ({ ...from, botId: s(from.botId), ...(hasText(from.chatId) && { chatId: s(from.chatId) }) });
+  return {
+    ...msg,
+    ...(hasText(msg.botId) && { botId: s(msg.botId) }),
+    ...(hasText(msg.runId) && { runId: s(msg.runId) }),
+    ...(hasText(msg.agent?.botId) && { agent: { ...msg.agent, botId: s(msg.agent.botId) } }),
+    ...(msg.handoffFrom?.via === "thread" && { handoffFrom: sender(msg.handoffFrom) }),
+    ...(msg.from?.kind === "bot" && msg.from.via !== "remote" && !msg.from.hostId && { from: sender(msg.from) }),
+    ...(msg.actionCard && { actionCard: scopeActionCard(msg.actionCard, s) }),
+    ...(msg.projectCard && { projectCard: {
+      ...msg.projectCard,
+      ...(hasText(msg.projectCard.chatId) && { chatId: s(msg.projectCard.chatId) }),
+      ...(hasText(msg.projectCard.taskId) && { taskId: s(msg.projectCard.taskId) }),
+      ...(hasText(msg.projectCard.botId) && { botId: s(msg.projectCard.botId) }),
+    } }),
+  };
+}
+
 function scopeActionCard(card, s) {
   if (!card || typeof card !== "object") return card;
   return {
@@ -273,20 +295,7 @@ export function scopeRemoteSnapshot(snap, { hostId, hostName, member = false, te
       })),
     }),
     ...(Array.isArray(chat.messages) && {
-      messages: chat.messages.map((msg) => ({
-        ...msg,
-        ...(hasText(msg?.botId) && { botId: s(msg.botId) }),
-        ...(hasText(msg?.runId) && { runId: s(msg.runId) }),
-        ...(msg?.actionCard && { actionCard: scopeActionCard(msg.actionCard, s) }),
-        ...(msg?.projectCard && {
-          projectCard: {
-            ...msg.projectCard,
-            ...(hasText(msg.projectCard.chatId) && { chatId: s(msg.projectCard.chatId) }),
-            ...(hasText(msg.projectCard.taskId) && { taskId: s(msg.projectCard.taskId) }),
-            ...(hasText(msg.projectCard.botId) && { botId: s(msg.projectCard.botId) }),
-          },
-        }),
-      })),
+      messages: chat.messages.map(msg => scopeChatMessage(msg, s)),
     }),
     ...meta,
   }));
@@ -418,7 +427,7 @@ export function scopeRemoteSnapshot(snap, { hostId, hostName, member = false, te
     emotes: mapKeys(snap.emotes, s, (e) => (e && typeof e === "object" ? { ...e, ...(hasText(e.botId) ? { botId: s(e.botId) } : {}) } : e)),
     ...(snap.compactions && { compactions: mapKeys(snap.compactions, s) }),
     typing: mapKeys(snap.typing, s),
-    queued: mapKeys(snap.queued, s),
+    queued: mapKeys(snap.queued, s, items => Array.isArray(items) ? items.map(msg => scopeChatMessage(msg, s)) : items),
     ...(snap.steerable && { steerable: mapKeys(snap.steerable, s) }),
     tasks,
     ...(workflows && { workflows }),
@@ -947,12 +956,7 @@ export function rescopeResult(name, hostId, result) {
       ...result,
       ...(hasText(result.chatId) && { chatId: s(result.chatId) }),
       ...(Array.isArray(result.messages) && {
-        messages: result.messages.map((m) => ({
-          ...m,
-          ...(hasText(m?.botId) && { botId: s(m.botId) }),
-          ...(hasText(m?.runId) && { runId: s(m.runId) }),
-          ...(m?.actionCard && { actionCard: scopeActionCard(m.actionCard, s) }),
-        })),
+        messages: result.messages.map(msg => scopeChatMessage(msg, s)),
       }),
       ...(Array.isArray(result.runs) && {
         runs: result.runs.map((r) => ({

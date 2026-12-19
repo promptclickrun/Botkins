@@ -115,27 +115,32 @@ test("only an outside agent gets the External header instead of a call divider",
     "react-native": { View: "View", StyleSheet: { hairlineWidth: 0.5 } },
     "@/ui": { T: "T", Badge: "Badge", Markdown: "Markdown", space: {}, radius: {}, useTheme: () => ({ colors: {} }) },
     "./TurnRoute": { ChatDivider: "ChatDivider" },
+    "./HandoffBody": { HandoffBody: (props: any) => el("Markdown", { text: props.text, plain: props.external }), withHandoffSlot: (surface: unknown) => surface },
+    "./A2uiSurface": { A2uiSurface: (props: any) => el("View", {}, el("Surface", { surface: props.surface }), props.localContent?.children) },
   });
   const props = { bots: new Map(bots.map((bot) => [bot.id, bot])), calledBotId: "glory" };
   const message = { role: "user", text: "Is the **build** green?", from };
   const screen = await mount(el(IncomingAgentMessage, { ...props, message }));
   t.after(screen.unmount);
   const row = screen.root.root;
-  assert.equal(row.findAllByProps({ label: "External" }).length, 1);
-  const header = row.findAllByType("T").flatMap((node) => node.children.filter((child) => typeof child === "string")).join("");
-  assert.equal(header, "🦞 Gus via Muse");
+  const surface = () => row.findByType("Surface").props.surface;
+  assert.equal(surface().components[0].status, "External agent");
+  assert.equal(surface().components[0].title, "🦞 Gus");
+  assert.equal(surface().components.find((c: any) => c.id === "meta").text, "via Muse");
   assert.equal(row.findAllByType("ChatDivider").length, 0);
   assert.equal(row.findByType("Markdown").props.text, message.text);
+  assert.equal(row.findByType("Markdown").props.plain, true);
 
   const internal = await mount(el(IncomingAgentMessage, { ...props, message: { ...message, from: { kind: "bot", botId: "alfie", via: "teamwork" } } }));
   t.after(internal.unmount);
-  assert.equal(internal.root.root.findByType("ChatDivider").props.text, "Alfie called Glory");
-  assert.equal(internal.root.root.findAllByProps({ label: "External" }).length, 0);
+  assert.equal(internal.root.root.findByType("Surface").props.surface.components[0].title, "Alfie called Glory");
+  assert.equal(internal.root.root.findByType("Surface").props.surface.components[0].status, "Message");
 
   const update = { ...message, steeredRunId: "r1", from: { kind: "bot", botId: "alfie", name: "Alfie", via: "task" } };
   const live = await mount(el(IncomingAgentMessage, { ...props, message: update }));
   t.after(live.unmount);
-  assert.equal(live.root.root.findByType("ChatDivider").props.text, "Live update from Alfie");
+  assert.equal(live.root.root.findByType("Surface").props.surface.components[0].title, "Live update from Alfie");
+  assert.equal(live.root.root.findByType("Surface").props.surface.components[0].status, "Live update");
   assert.equal(live.root.root.findByType("Markdown").props.text, update.text);
 });
 

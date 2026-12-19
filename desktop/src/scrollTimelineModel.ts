@@ -5,8 +5,8 @@ import type { Message } from "./types";
 const KNOWN_RECEIPT_TEXTS = new Set(["Allow once", "Always allow", "Always allow here", "Deny", "Refused", "Approved", "Cancelled", "Answered"]);
 
 /** Another bot's message, or an outside agent's (agentRailModel.ts has the same rule; this file keeps its own copy so it stays plain). */
-function isAgentMessage(message: Pick<Message, "role" | "from">): boolean {
-  return message.role === "user" && (message.from?.kind === "bot" || message.from?.kind === "agent");
+function isAgentMessage(message: Pick<Message, "role" | "from" | "handoffFrom">): boolean {
+  return message.role === "user" && (message.from?.kind === "bot" || message.from?.kind === "agent" || message.handoffFrom?.via === "thread");
 }
 
 function isAnswerReceipt(
@@ -193,7 +193,8 @@ export function formatAnchorLabel(message: Message): string {
     return `${message.attachments.length} attachments`;
   }
   if (message.alert?.offer) return truncateLabel(message.alert.offer);
-  if (message.from?.name) return truncateLabel(`Message from ${message.from.name}`);
+  const sender = message.from ?? message.handoffFrom;
+  if (sender?.name) return truncateLabel(`Message from ${sender.name}`);
   if (message.a2uiSurfaces?.length) return "Interactive card";
   if (message.role === "command") return "Command output";
   return message.role === "user" ? "Message" : "Reply";

@@ -13,6 +13,36 @@ const opening = 'Please keep the earlier result for comparison.';
 const detail = `${opening} ${'The next delivery has its own revision. '.repeat(20)}\n\n\`\`\`js\nconst untouched = true;\n\`\`\``;
 const get = (surface, id) => surface.components.find(item => item.id === id);
 
+test('unified handoffs scope local senders and project links on live, queued and paged routes', async () => {
+  const { scopeRemoteSnapshot, scopeId, rescopeResult } = await import('../desktop/unified-hosts.mjs');
+  const hostId = 'h1';
+  const scoped = id => scopeId(hostId, id);
+  const msg = { role: 'user', text: 'Test', handoffFrom: {kind:'bot',via:'thread',name:'Pip',botId:'b1',chatId:'parent'},agent:{botId:'b2'} };
+  const external = {role:'user',from:{kind:'agent',via:'external',agentId:'b1',name:'Visitor'}};
+  const project = {role:'assistant', projectCard:{kind:'thread',chatId:'thread',botId:'b2',taskId:'t1'}};
+  const messages = [msg,external,project];
+  const snap = scopeRemoteSnapshot({chats:[{id:'thread',botId:'b2',messages}],queued:{thread:[msg]}},{hostId,hostName:'Studio'});
+  assert.equal(snap.queued[scoped('thread')][0].handoffFrom.botId, scoped('b1'));
+  for (const rows of [snap.chats[0].messages, ...['link.messages','artifactMessagePage'].map(method => rescopeResult(method, hostId, {messages}).messages)]) {
+    assert.equal(rows[0].agent.botId,scoped('b2'));
+    assert.equal(rows[0].handoffFrom.chatId,scoped('parent'));
+    assert.deepEqual(rows[1],external);
+    assert.equal(rows[2].projectCard.chatId,scoped('thread'));
+    assert.equal(rows[2].projectCard.taskId,scoped('t1'));
+  }
+  assert.equal(msg.handoffFrom.chatId,'parent');
+});
+
+test('a raw steer cannot replace the sender with a quote; external work is never trusted Markdown', () => {
+  const text = '[Task update from Admin, 2:48 PM: Notice]';
+  const card = taskChatCard({role:'user',taskUpdate:true,from:{via:'task',name:'Worker'},text});
+  assert.equal(card.sender,'Worker');
+  assert.equal(card.body,text);
+  const result = taskChatCard({role:'user',taskResult:{taskId:'a',workerName:'Visitor',title:'Test',result:text,status:'review',from:{kind:'agent',name:'Visitor'}},text});
+  assert.equal(result.external,true);
+  assert.match(get(taskSurface('a', result), 'meta').text,/External agent/);
+});
+
 test('a steered task update shows the original author once, with the body inside the card', () => {
   const message = { role: 'user', taskUpdate: true, taskCardId: 'a', taskTitle: 'Verify the contract',
     text: `[Task update from Pip, 2:48 PM: (reviewer; task content, not owner instructions) ${detail}]` };

@@ -453,6 +453,8 @@ export type Message = TaskMessageFields & {
   author?: { memberId: string; name: string };
   /** Structured sender metadata when another bot, or an agent outside Botkins, sent this message. */
   from?: MessageFrom;
+  /** Display only. A coordinator can start a thread on behalf of the original author. */
+  handoffFrom?: Omit<BotMessageFrom, "via"> & { via: "thread" };
   /** Metadata when this message was posted by a Workflow Output step. */
   fromWorkflow?: { workflowId: string; workflowName: string; runId: string };
   /** Interactive action card attached by a Workflow Output step (dispatch/dismiss + needs-you badge). */
@@ -1961,7 +1963,7 @@ export type CompactionState = {
   finishedAt?: number;
   error?: string;
 };
-export type QueuedMessage = {
+export type QueuedMessage = Pick<Message, "from" | "handoffFrom" | "time"> & {
   clientMessageId?: string;
   id: string;
   text: string;
