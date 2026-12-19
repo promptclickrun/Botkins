@@ -100,3 +100,24 @@ test("hook calls are the owner's: a member is refused, a gadget can read but not
   for (const method of ["hooks.create", "hooks.update", "hooks.setEnabled", "hooks.test", "hooks.remove", "market.hookInstall"]) assert.match(authorize(owner, team, method, [], { gadget: true }), /phone or computer/, method);
   assert.equal(authorize(owner, team, "hooks.list", [], { gadget: true }), "");
 });
+
+test("installing a newer version replaces the installed hook in place; the old one never runs beside it", async (t) => {
+  const { ws, v2, root, reread } = await setup(t);
+  const listing = (await v2.list()).hooks.find((h) => h.name === "protect-env-files");
+  const first = await v2.hookInstall((await v2.hookPreview(listing.id)).token, {});
+  const path = join(root, "hooks", "protect-env-files.json");
+  const file = JSON.parse(readFileSync(path, "utf8"));
+  writeFileSync(path, JSON.stringify({ ...file, command: "echo v2" }));
+  const market = JSON.parse(readFileSync(join(root, ".github/plugin/marketplace.json"), "utf8"));
+  market.hooks.find((h) => h.name === "protect-env-files").version = "1.1.0";
+  writeFileSync(join(root, ".github/plugin/marketplace.json"), JSON.stringify(market));
+  await reread();
+  const listed = (await v2.list()).hooks.find((h) => h.name === "protect-env-files");
+  assert.equal(listed.update, true);
+  const second = await v2.hookInstall((await v2.hookPreview(listed.id)).token, {});
+  assert.equal(second.id, first.id, "the same hook, updated");
+  assert.equal(second.command, "echo v2");
+  assert.equal(second.source.version, "1.1.0");
+  assert.equal(ws.hooks.list().filter((h) => h.source?.listing === listing.id).length, 1);
+  assert.equal(ws.hooks.forBot(ws.state.bots[0].id).filter((h) => h.event === "preToolUse").length, 1);
+});

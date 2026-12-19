@@ -368,7 +368,17 @@ export class MarketV2 {
     const review = this.recall(token);
     if (review.kind !== "hook") throw new Error("Open the hook's review again.");
     this.reviews.delete(token);
-    return this.ws.hooks.create({ ...review.hook, bots: options.bots ?? "all", ...(options.enabled === false && { enabled: false }) }, { by: "owner", source: { listing: review.id, version: review.version, commit: review.commit } });
+    const source = { listing: review.id, version: review.version, commit: review.commit };
+    // An update replaces the hook it came from in place (same id, history and data folder), so the old
+    // version never runs beside the new one. With more than one copy installed, the first is updated.
+    const existing = this.ws.hooks.records.find((row) => row.source?.listing === review.id);
+    if (existing) {
+      const saved = this.ws.hooks.update(existing.id, { ...review.hook, description: review.hook.description ?? null, conditions: review.hook.conditions ?? null, ...(options.bots !== undefined && { bots: options.bots }), ...(typeof options.enabled === "boolean" && { enabled: options.enabled }) });
+      existing.source = source;
+      this.ws.hooks.save();
+      return { ...saved, source };
+    }
+    return this.ws.hooks.create({ ...review.hook, bots: options.bots ?? "all", ...(options.enabled === false && { enabled: false }) }, { by: "owner", source });
   }
   async personalityList() {
     const items = [], errors = [];

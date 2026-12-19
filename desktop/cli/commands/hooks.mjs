@@ -250,6 +250,7 @@ export const hooksCommands = {
         options: YES,
         details: "This cannot be undone. A hook you only want to stop is switched off: `botkins hooks disable`.",
         async run(context) {
+          notForBots(context, "hook_delete");
           const hook = await context.client.call("hooks.get", one(context, "Name the hook (its id or name)."));
           show(context, "This removes the hook " + JSON.stringify(safe(hook.name)) + " (" + hook.id + ") with its run history and its data folder.");
           if (!(await confirm(context, "Remove it?"))) return EXIT.failed;

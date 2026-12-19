@@ -132,7 +132,8 @@ function Review({ preview, where }: { preview: MarketHookPreview; where: string 
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState("");
   const { hook } = preview;
-  const update = !!preview.installed?.length;
+  // Installed and newer: Install replaces it in place. Installed and current: install again, the same way.
+  const update = !!preview.update;
   const install = async () => {
     if (!selection.bots || !selection.current()) {
       setProblem(selection.bots ? "Reconnect to the same computer and try again." : "Choose at least one bot, or all bots.");
