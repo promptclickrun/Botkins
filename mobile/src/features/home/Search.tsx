@@ -11,6 +11,8 @@ import { openPlace } from "@/features/all/open";
 import { openChat } from "@/features/chat/navigate";
 import { openBotChat, openInboxChat } from "@/features/chat/open";
 import { useWorkAccess } from "./useWorkAccess";
+import { pickThread } from "./pickThread";
+import { useShape } from "@/ui";
 import { canUseChat } from "./homeBot";
 import { usePlaces } from "@/features/all/usePlaces";
 import { useBots, useCan, useChats, usePart } from "@/state/hooks";
@@ -39,6 +41,7 @@ const SETTINGS: PaletteSource["settings"] = [
 ];
 
 export default function Search() {
+  const { duo } = useShape();
   const { inbox } = useLocalSearchParams<{ inbox?: string }>();
   const openThread = inbox === "1" ? openInboxChat : openChat;
   const { colors, dark, type, control } = useTheme();
@@ -94,6 +97,7 @@ export default function Search() {
   const pick = (item: PaletteItem) => {
     if (item.kind === "bot" && query.trimStart().startsWith("@") && startable.some(bot => bot.id === item.target)) return change("@" + (bots.find((b) => b.id === item.target)?.name.replace(/\s+/g, "") ?? "") + " ");
     router.back();
+    if (item.kind === "thread" && inbox !== "1") return pickThread(item.target, duo);
     if (item.kind === "thread" || item.kind === "routine" || item.kind === "message") {
       openThread(item.target, inbox === "1" && item.messageIndex !== undefined ? { at: String(item.messageIndex) } : undefined);
     } else if (item.kind === "bot") {

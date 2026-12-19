@@ -17,12 +17,31 @@ test("Duo never enters the regular iPhone control path while the first hinge sam
     const screen = await mount(el(Probe));
     t.after(screen.unmount);
     assert.equal(screen.root.root.findByType("Shape" as never).props.duo, available);
+    assert.equal(screen.root.root.findByType("Shape" as never).props.phoneDock, !available, "a late rail must not replace the tab navigator and remount Threads");
     pushed = true;
     await act(() => screen.root.update(el(Probe)));
     const page = screen.root.root.findByType("Shape" as never).props;
     assert.equal(page.rail, null, "a pushed page must not double-pad for the rail");
     assert.equal(page.hasWorkRail, available, "the system bar still owns the work buttons");
   }
+});
+
+test("a late startup read cannot replace a newer hinge and toolbar event", async t => {
+  let emit!: (state: any) => void, resolve!: (state: any) => void;
+  const initial = new Promise(done => { resolve = done; });
+  const { useShape } = phoneModule("../src/ui/useShape", {
+    "react-native": { I18nManager: { isRTL: false }, Platform: { OS: "ios", isPad: false, select: () => 64 }, useWindowDimensions: () => ({ width: 951, height: 669 }) },
+    "react-native-safe-area-context": { useSafeAreaInsets: () => ({ top: 0, left: 84, right: 0, bottom: 0 }) },
+    "../../modules/botkins-fold": { Fold: { available: () => true, addListener(_: string, update: typeof emit) { emit = update; }, state: () => initial } },
+    "./pageRoot": { usePageRoot: () => false },
+  });
+  function Probe() { return el("Shape", useShape()); }
+  const screen = await mount(el(Probe));
+  t.after(screen.unmount);
+  await act(async () => emit({ hinge: "partial", edge: "leading", fold: { x: 465, y: 0, width: 21, height: 669 } }));
+  await act(async () => resolve({ hinge: "open", edge: "trailing", fold: null }));
+  const shape = screen.root.root.findByType("Shape" as never).props;
+  assert.deepEqual([shape.pose, shape.rail], ["book", "left"]);
 });
 
 test("Duo actions are contextual, ordered, and never hide a pending decision in overflow", () => {

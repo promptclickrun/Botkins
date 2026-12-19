@@ -80,7 +80,7 @@ final class FoldWatcher {
   private var traits: UITraitChangeRegistration?
   private var observers: [NSObjectProtocol] = []
   private var hinge: UIHinge?
-  private var said = ""
+  private var boundsObservation: NSKeyValueObservation?
   var last: [String: Any]?
 
   init(send: @escaping ([String: Any]) -> Void) {
@@ -115,13 +115,21 @@ final class FoldWatcher {
     } else {
       state["hinge"] = NSNull()
     }
-    // The division region is where the inner display folds. Keep taps and text out of it.
-    if let region = window.reservedRegions(kind: .division).first(where: \.isActive) {
-      let frame = region.frame
-      state["fold"] = ["x": Double(frame.minX), "y": Double(frame.minY), "width": Double(frame.width), "height": Double(frame.height)]
-    } else {
-      state["fold"] = NSNull()
+    state["window"] = ["width": Double(window.bounds.width), "height": Double(window.bounds.height)]
+    // Frames are in window points and already contain UIKit's interactive margins.
+    var regions: [[String: Any]] = []
+    for (kind, samples) in [("division", window.reservedRegions(kind: .division, options: [.includeInactive])),
+                            ("occlusion", window.reservedRegions(kind: .occlusion, options: [.includeInactive]))] {
+      for region in samples {
+        let r = region.frame, m = region.margins
+        let frame = ["x": Double(r.minX), "y": Double(r.minY), "width": Double(r.width), "height": Double(r.height)]
+        let margins = ["left": Double(m.left), "top": Double(m.top), "right": Double(m.right), "bottom": Double(m.bottom)]
+        regions.append(["kind": kind, "active": region.isActive, "frame": frame, "margins": margins])
+        if kind == "division", region.isActive, state["fold"] == nil { state["fold"] = frame }
+      }
     }
+    state["regions"] = regions
+    if state["fold"] == nil { state["fold"] = NSNull() }
     return state
   }
 
@@ -136,12 +144,15 @@ final class FoldWatcher {
   }
 
   func stop() {
+    boundsObservation = nil
     if let interaction, let window { window.removeInteraction(interaction) }
     if let traits, let window { window.unregisterForTraitChanges(traits) }
     for observer in observers { NotificationCenter.default.removeObserver(observer) }
     observers = []
     interaction = nil
     traits = nil
+    window = nil
+    hinge = nil
   }
 
   private func attach() {
@@ -150,8 +161,15 @@ final class FoldWatcher {
       if let interaction, let window { window.removeInteraction(interaction) }
       if let traits, let window { window.unregisterForTraitChanges(traits) }
       window = next
-      let interaction = UIHingeInteraction { [weak self] _, update in
+      hinge = nil
+      // A quarter turn on the inner display can leave both size classes unchanged.
+      boundsObservation = next.observe(\.bounds, options: [.old, .new]) { [weak self] _, change in
+        guard change.oldValue?.size != change.newValue?.size else { return }
+        DispatchQueue.main.async { self?.report() }
+      }
+      let interaction = UIHingeInteraction { [weak self, weak next] _, update in
         MainActor.assumeIsolated {
+          guard let next, self?.window === next else { return }
           self?.hinge = update.hinge
           self?.report()
         }
@@ -168,11 +186,10 @@ final class FoldWatcher {
   }
 
   private func report() {
+    guard let window else { return }
     let state = Self.read(window, hinge: hinge)
-    let key = String(describing: state.sorted { $0.key < $1.key })
+    if let last, (last as NSDictionary).isEqual(to: state) { return }
     last = state
-    guard key != said else { return }
-    said = key
     send(state)
   }
 }

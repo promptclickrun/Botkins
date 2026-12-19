@@ -34,6 +34,7 @@ for (const inbox of [undefined, "1"]) test(`Search opens the selected chat from 
     "lucide-react-native": new Proxy({}, { get: (_, key) => key }),
     "react-native": { TextInput: "Input", View: "View", ScrollView: "ScrollView" },
     "@/features/all/placeIcons": { PLACE_ICONS: {} }, "@/features/all/open": {}, "@/features/chat/navigate": { openChat: id => opened.push(id) },
+    "./pickThread": { pickThread: (id, duo) => opened.push([id, duo]) },
     "@/features/chat/open": { openBotChat: (id, _tap, _viewer, open) => open(id), openInboxChat: id => opened.push(`inbox:${id}`) },
     "./useWorkAccess": { useWorkAccess: () => id => ({ view: true, chat: true, createChat: id !== "a", viewChats: true, projects: true, live: true }) },
     "@/features/all/usePlaces": { usePlaces: () => ["chats", "projects", "work"] },
@@ -43,7 +44,7 @@ for (const inbox of [undefined, "1"]) test(`Search opens the selected chat from 
       api: { send: (id, prompt) => opened.push([id, prompt]) },
     },
     "@/state/prefs": { usePrefs: pick => pick({ mainChat }), setPrefs: patch => opened.push(patch) },
-    "@/ui": new Proxy({ useTheme: () => ({ colors: {}, control: { field: 44 }, type: {} }), radius: {}, space: {} },
+    "@/ui": new Proxy({ useShape: () => ({ duo: true }), useTheme: () => ({ colors: {}, control: { field: 44 }, type: {} }), radius: {}, space: {} },
       { get: (kit, key) => key in kit ? kit[key] : key }),
   }).default;
   const screen = await mount(el(Search));
@@ -59,6 +60,8 @@ for (const inbox of [undefined, "1"]) test(`Search opens the selected chat from 
   const type = text => act(async () => input.props.onChangeText(text));
   await type("relay");
   assert.deepEqual(labels(), ["Threads", "Projects"]);
+  list.findAllByType("Row")[0].props.onPress();
+  assert.deepEqual(opened.splice(0), ["back", inbox ? "inbox:c" : ["c", true]]);
   await type("@glory hi");
   assert.equal(list.findByType("Row").props.title, "Ask Glory");
   await act(async () => list.findByType("Row").props.onPress());

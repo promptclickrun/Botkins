@@ -7,9 +7,11 @@
 // the fold is a band to keep taps and text out of: upright (book) it splits left from right, flat
 // on a table (laptop) it splits top from bottom.
 
+import type { FoldRect, NativeFold } from "../../modules/botkins-fold";
+
 export type Insets = { top: number; right: number; bottom: number; left: number };
-export type Rect = { x: number; y: number; width: number; height: number };
-export type NativeFoldState = { hinge: "unknown" | "closed" | "partial" | "open" | null; angle?: number; edge: "leading" | "trailing" | null; fold: Rect | null };
+export type Rect = FoldRect;
+export type NativeFoldState = NativeFold;
 
 export type Shape = {
   /** The side the system's vertical bar is on, when there is one. */
@@ -25,6 +27,7 @@ export type Shape = {
   pose: "flat" | "book" | "laptop";
   /** The fold's band, in window points, while the hinge is partly open. */
   fold: Rect | null;
+  occlusions?: Rect[];
 };
 
 /** The iPad bar floats above the home indicator, within the window's content. */
@@ -69,12 +72,17 @@ export function shapeOf(input: { width: number; height: number; insets: Insets; 
   const left = Math.max(0, insets.left);
   const right = Math.max(0, insets.right);
   let rail: Shape["rail"] = null;
-  if (native?.edge) rail = (native.edge === "leading") !== rtl ? "left" : "right";
+  // A bounds change and a hinge event arrive independently. Never mix coordinate spaces.
+  const sample = native?.window && (Math.abs(native.window.width - width) > 1 || Math.abs(native.window.height - height) > 1) ? null : native;
+  if (sample?.edge) rail = (sample.edge === "leading") !== rtl ? "left" : "right";
   else if (ios && right >= RAIL_MIN && left < RAIL_MIN / 2) rail = "right";
   else if (ios && left >= RAIL_MIN && right < RAIL_MIN / 2) rail = "left";
-  const fold = native?.hinge === "partial" && native.fold && native.fold.width >= 0 && native.fold.height >= 0 ? native.fold : null;
+  const regions = sample?.regions;
+  const band = regions ? regions.find(r => r.active && r.kind === "division")?.frame : sample?.fold;
+  const fold = sample?.hinge === "partial" && band && band.width >= 0 && band.height >= 0 ? band : null;
+  const occlusions = regions?.filter(r => r.active && r.kind === "occlusion").map(r => r.frame);
   const pose = !fold ? "flat" : fold.height >= fold.width ? "book" : "laptop";
-  return { rail, left, right, tabRoom: rail ? 0 : tabBar, wide: width - left - right >= WIDE_MIN && height >= TALL_MIN, pose, fold };
+  return { rail, left, right, tabRoom: rail ? 0 : tabBar, wide: width - left - right >= WIDE_MIN && height >= TALL_MIN, pose, fold, ...(occlusions?.length && { occlusions }) };
 }
 
 /** The list's width beside what it opens: a list column while flat, and the page before the fold in
