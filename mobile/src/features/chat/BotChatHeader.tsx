@@ -30,6 +30,18 @@ type Todos = { progress: ReturnType<typeof todoProgress>; onPress: () => void; e
 
 type Agents = { onPress: () => void; expanded?: boolean; spoken?: string; waiting?: boolean };
 
+/** In a group or project, measure between the actual navigation and sheet controls.
+ * The row flexes independently of its contents so changing buttons cannot resize it. */
+export function ChatTitleRow({ title, children, gap = 0, onWidth }: {
+  title: ReactNode; children: ReactNode; gap?: number; onWidth: (width: number) => void;
+}) {
+  return <View style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap }}
+    onLayout={event => onWidth(Math.max(0, Math.floor(event.nativeEvent.layout.width - gap)))}>
+    <View style={{ flex: 1, minWidth: 0, alignItems: "flex-start" }}>{title}</View>
+    {children}
+  </View>;
+}
+
 export function AgentsButton({ onPress, expanded, spoken, waiting }: Agents) {
   const { colors } = useTheme();
   return <Pressable accessibilityRole="button" accessibilityLabel="Agents" accessibilityState={{ expanded }}

@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { act, createElement as el, useRef } from "react";
 import { createStore } from "zustand/vanilla";
 import { mount, phoneModule } from "./render-phone";
+import { fitHeaderWork } from "../src/features/chat/duoActions";
 
 function headerFixture(todos?: { progress: ReturnType<typeof import("../link-host/session-todos").todoProgress>; onPress: () => void }, agents?: { onPress: () => void }) {
   const completed: Array<(done: boolean) => void> = [];
@@ -10,7 +11,7 @@ function headerFixture(todos?: { progress: ReturnType<typeof import("../link-hos
   const bots = [{ id: "a", name: "Pip" }, { id: "b", name: "Scout" }];
   const draft = createStore(() => "");
   let motion = false;
-  const { BotChatHeader } = phoneModule("../src/features/chat/BotChatHeader", {
+  const { BotChatHeader, ChatTitleRow } = phoneModule("../src/features/chat/BotChatHeader", {
     "@/features/home/BotRail": { BotRail: "Rail" }, "@/features/home/useCarousel": {}, "@/features/home/useWorkAccess": {},
     "@/features/voice/VoiceAvatarTransition": { VoiceAvatarAnchor: "Anchor" },
     "@/state/hooks": { useChats: () => [] }, "@/state/useAppActive": { useAppActive: Boolean }, "@/state/prefs": { usePrefs: () => true },
@@ -29,8 +30,27 @@ function headerFixture(todos?: { progress: ReturnType<typeof import("../link-hos
     active, bots, chosen: "a", home: true, onPick: (id: string) => picks.push(id), draft, todos, agents,
     meter: el("Meter"), goal: el("Goal"), views: el("Views"), menu: (ring: boolean, includeViews: boolean, overflow: unknown) => el("Options", { ring, includeViews, overflow }),
   });
-  return { render, completed, picks, pages, draft, animate() { motion = true; } };
+  return { render, ChatTitleRow, completed, picks, pages, draft, animate() { motion = true; } };
 }
+
+test("group and project shortcuts use the space between the sheet buttons, even when only Expand changes", async t => {
+  const { ChatTitleRow } = headerFixture();
+  let measured = 0;
+  const render = (gap: number) => el(ChatTitleRow, { title: el("Title"), gap, onWidth: (width: number) => { measured = width; } }, el("Controls"));
+  const screen = await mount(render(0));
+  t.after(screen.unmount);
+  const resize = async (width: number) => {
+    await act(async () => screen.root.root.findByType("View").props.onLayout({ nativeEvent: { layout: { width } } }));
+    return fitHeaderWork(measured, 108 + 44, "1/2", true);
+  };
+  // 320pt minus outer padding, glass, Close and (when compact) Expand.
+  assert.deepEqual((await resize(206)).overflow, { todos: false, agents: true });
+  assert.deepEqual((await resize(250)).overflow, { todos: false, agents: false });
+  assert.deepEqual((await resize(206)).overflow, { todos: false, agents: true });
+  await act(async () => screen.root.update(render(8)));
+  assert.equal((await resize(247.9)).agents, false);
+  assert.equal((await resize(248)).agents, true);
+});
 
 test("unfolded chat puts both controls first, then moves only the ones that cannot fit into the menu", async t => {
   const { todoProgress } = await import("../link-host/session-todos");

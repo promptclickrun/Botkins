@@ -21,7 +21,7 @@ import { ChatOptions } from "./ChatOptions";
 import { ChatGoalSheet, ChatGoalTarget } from "./ChatGoalSheet";
 import { type Href, router, Stack, useIsFocused, useLocalSearchParams } from "expo-router";
 import { ChevronLeft, ChevronRight, Ellipsis, PanelLeft, PanelsTopLeft, Repeat, X } from "lucide-react-native";
-import { AgentsButton, BotChatHeader, ThreadBotHeader, TodoButton, type HomeBar } from "./BotChatHeader";
+import { AgentsButton, BotChatHeader, ChatTitleRow, ThreadBotHeader, TodoButton, type HomeBar } from "./BotChatHeader";
 import { ChatViews } from "./ChatViews";
 import { type ComponentRef, type ReactNode, type RefObject, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { AccessibilityInfo, AppState, findNodeHandle, Keyboard, Platform, ScrollView, type StyleProp, StyleSheet, type TextInput, useWindowDimensions, View, type ViewStyle } from "react-native";
@@ -1450,7 +1450,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   const pulls = useMemo(() => chatPullRequests(workEnabled ? pullMessages : undefined), [workEnabled, pullMessages]);
   const box = { width: screenWidth, height: windowHeight, insets, shape };
   const placement = workPlacement({
-    duo: workEnabled, tablet: tabletWork, active: focused && shown && !docked && (sheet?.live ?? true),
+    duo: workEnabled, tablet: tabletWork, active: focused && shown && !docked,
     sheet: !!sheet, rail: shape.hasWorkRail, ready: barReady,
   });
   const actions = workEnabled ? workActions({
@@ -1515,6 +1515,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   const rippleActive = foreground && windowFocused && !decisionOpen && !optionsOpen && !showingGoal && !viewsOpen
     && !(workSurface && (sheet || workLayout.kind === "sheet"));
   const [pillHeight, setPillHeight] = useState(44);
+  const [titleRowWidth, setTitleRowWidth] = useState(0);
   const individual = !!bot && !group && !projectChat;
   const corners = chatHeaderEdges(box, shape.duo && !sheet, !!compact || (!paneId && !sheet));
   const inset = sheet ? 0 : rowTop(insets.top) + corners.top;
@@ -1538,11 +1539,10 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   const measured = context && context.limit > 0 ? context : undefined;
   // Group and project routes keep their own native title and menu.
   const goalButton = openGoal && chat.chatGoal ? <ChatGoalTarget goal={chat.chatGoal} onPress={openGoal} /> : null;
-  // BotChatHeader measures its own row. The other routes reserve the title, back or
-  // close control, menu and insets in the actual chat column, not the whole tablet.
-  const headerWidth = Math.max(0, Math.min(workLayout.width, workWidth || safeWidth) - corners.left - corners.right);
-  const leadingRoom = sheet ? 104 : paneId && !threadsButton ? 40 : 84;
-  const fixedHeader = 108 + 44 + leadingRoom;
+  // Only the native stack owns its Back button and title insets. Inline rows
+  // report what's left after the chat list, sheet controls and safe edges.
+  const headerWidth = inlineHeader ? titleRowWidth : Math.min(safeWidth, workLayout.width);
+  const fixedHeader = 108 + 44 + (inlineHeader ? 0 : 84);
   const fit = fitHeaderWork(headerWidth, fixedHeader, todoButton?.progress.fraction, !!agentsButton);
   const spare = headerWidth - fixedHeader - fit.used;
   const showGoal = !!goalButton && spare >= 44;
@@ -1594,10 +1594,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
     </View>
   ) : sheet ? (
     <View onLayout={event => setPaneBar(Math.ceil(event.nativeEvent.layout.height))} style={{ position: "absolute", top: 0, left: 0, right: 0 }}>
-      {sheet.header(<>
-        <View style={{ flex: 1, minWidth: 0, alignItems: "flex-start" }}>{title}</View>
-        {barEnd}
-      </>)}
+      {sheet.header(<ChatTitleRow title={title} onWidth={setTitleRowWidth}>{barEnd}</ChatTitleRow>)}
     </View>
   ) : paneId || shape.duo ? (
     <View onLayout={(event) => setPaneBar(Math.round(event.nativeEvent.layout.height))} style={{
@@ -1607,10 +1604,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
     }}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm, paddingLeft: onList ? space.sm : space.lg, paddingRight: space.sm }}>
           {paneId ? threadsButton : <IconButton icon={ChevronLeft} size={44} label="Back" onPress={leave} />}
-          <View style={{ flex: 1, minWidth: 0, alignItems: "flex-start" }}>
-            {title}
-          </View>
-          {barEnd}
+          <ChatTitleRow title={title} gap={space.sm} onWidth={setTitleRowWidth}>{barEnd}</ChatTitleRow>
         </View>
     </View>
   ) : (

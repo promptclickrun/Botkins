@@ -2,42 +2,43 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { act, createContext, createElement as el } from "react";
 import { mount, phoneModule } from "./render-phone";
-import { visibleWork, workActions, workChoices, workPlacement, fitHeaderWork } from "../src/features/chat/duoActions";
+import { fitHeaderWork, visibleWork, workActions, workChoices, workPlacement } from "../src/features/chat/duoActions";
+import { menuBounds } from "../src/ui/duoLayout";
 
-test('the active header owns portrait Duo and tablet work; only a ready Touch Bar takes it away', () => {
-  const portrait = {duo:true,tablet:false,active:true,sheet:false,rail:false,ready:false};
-  const header = {bar:true,native:false,header:true,agents:true};
-  assert.deepEqual(workPlacement(portrait),header);
-  assert.deepEqual(workPlacement({...portrait,rail:true}),header);
-  assert.deepEqual(workPlacement({...portrait,ready:true}),header,'old ready event after rotation');
-  assert.deepEqual(workPlacement({...portrait,rail:true,ready:true}),{bar:true,native:true,header:false,agents:false});
-  assert.deepEqual(workPlacement({...portrait,rail:true,ready:true,sheet:true}),{...header,bar:false});
-  assert.deepEqual(workPlacement({...portrait,duo:false,tablet:true}),{...header,bar:false});
-  assert.deepEqual(workPlacement({...portrait,duo:false}),{...header,bar:false,agents:false});
-  assert.deepEqual(workPlacement({...portrait,active:false}),{bar:false,native:false,header:false,agents:false});
+test("the active header owns portrait Duo and tablet work; only a ready Touch Bar takes it away", () => {
+  const portrait = { duo: true, tablet: false, active: true, sheet: false, rail: false, ready: false };
+  const header = { bar: true, native: false, header: true, agents: true };
+  assert.deepEqual(workPlacement(portrait), header);
+  assert.deepEqual(workPlacement({ ...portrait, rail: true }), header);
+  assert.deepEqual(workPlacement({ ...portrait, ready: true }), header, "old ready event after rotation");
+  assert.deepEqual(workPlacement({ ...portrait, rail: true, ready: true }), { bar: true, native: true, header: false, agents: false });
+  assert.deepEqual(workPlacement({ ...portrait, rail: true, ready: true, sheet: true }), { ...header, bar: false });
+  assert.deepEqual(workPlacement({ ...portrait, duo: false, tablet: true }), { ...header, bar: false });
+  assert.deepEqual(workPlacement({ ...portrait, duo: false }), { ...header, bar: false, agents: false });
+  assert.deepEqual(workPlacement({ ...portrait, active: false }), { bar: false, native: false, header: false, agents: false });
 });
 
-test('Duo native overflow and portrait chat work never duplicate the two shortcuts', () => {
-  const all = workActions({ todos: '1/3', agents: '2', activity: '', panes: 1, pulls: 1, queued: 1 });
-  assert.deepEqual(workChoices(all, false, 900).map(item => item.key), ['activity','pr','queue']);
-  for (const height of [466,678,951]) {
-    const direct = visibleWork(all,height).filter(item => item.key !== 'more');
-    assert.deepEqual([...direct,...workChoices(all,true,height)], all);
+test("Duo native overflow and portrait chat work never duplicate the two shortcuts", () => {
+  const all = workActions({ todos: "1/3", agents: "2", activity: "", panes: 1, pulls: 1, queued: 1 });
+  assert.deepEqual(workChoices(all, false, 900).map(item => item.key), ["activity", "pr", "queue"]);
+  for (const height of [466, 678, 951]) {
+    const direct = visibleWork(all, height).filter(item => item.key !== "more");
+    assert.deepEqual([...direct, ...workChoices(all, true, height)], all);
   }
-  assert.deepEqual(workChoices(workActions({ todos:'1/3',agents:'2',panes:0,pulls:0,queued:0 }),false,900), []);
+  const pair = workActions({ todos: "1/3", agents: "2", panes: 0, pulls: 0, queued: 0 });
+  assert.deepEqual(workChoices(pair, false, 900), []);
 });
 
-test('the work targets never exceed the measured space, even with a long count or only one action', () => {
-  for (const fraction of [undefined,'1/2','12/345','1200/22000']) for (const agents of [true,false]) for (let width=0;width<=1024;width++) {
+test("the work targets never exceed the measured space, even with a long count or only one action", () => {
+  for (const fraction of [undefined, "1/2", "12/345", "1200/22000"]) for (const agents of [true, false]) for (let width = 0; width <= 1024; width++) {
     const fit = fitHeaderWork(width, 206, fraction, agents);
     const count = Number(!!fraction) + Number(agents);
-    assert.equal(Number(!!fit.todo) + Number(fit.agents), Math.max(0,Math.min(count,Math.floor((width-206)/44))));
-    assert.ok(fit.used <= Math.max(0,width-206));
+    assert.equal(Number(!!fit.todo) + Number(fit.agents), Math.max(0, Math.min(count, Math.floor((width - 206) / 44))));
+    assert.ok(fit.used <= Math.max(0, width - 206));
     assert.equal(!!fit.todo !== fit.overflow.todos, !!fraction);
     assert.equal(fit.agents !== fit.overflow.agents, agents);
   }
 });
-import { menuBounds } from "../src/ui/duoLayout";
 
 test("chat work uses one safe portal page and keeps escape local after resizing inline", async t => {
   const { WorkSurface } = phoneModule("../src/features/chat/DuoWork", {
