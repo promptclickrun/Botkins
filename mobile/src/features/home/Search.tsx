@@ -12,7 +12,6 @@ import { openChat } from "@/features/chat/navigate";
 import { openBotChat, openInboxChat } from "@/features/chat/open";
 import { useWorkAccess } from "./useWorkAccess";
 import { pickThread } from "./pickThread";
-import { useShape } from "@/ui";
 import { canUseChat } from "./homeBot";
 import { usePlaces } from "@/features/all/usePlaces";
 import { useBots, useCan, useChats, usePart } from "@/state/hooks";
@@ -20,7 +19,7 @@ import { api, attempt, startBotThread } from "@/state/link";
 import { setPrefs, usePrefs } from "@/state/prefs";
 import { browseHome, fixedStart } from "@/state/homeTarget";
 import { useApp } from "@/state/store";
-import { BotAvatar, Group, IconButton, IconTile, Label, radius, Row, Sheet, space, T, useTheme } from "@/ui";
+import { BotAvatar, Group, IconButton, IconTile, Label, radius, Row, Sheet, space, T, useShape, useTheme } from "@/ui";
 import { isRoutineChat } from "../../../link-host/routine-chat.mjs";
 import { KIND_TITLES, type PaletteItem, type PaletteKind, type PaletteSource, paletteResults, quickThread } from "./searchModel";
 

@@ -64,6 +64,7 @@ export default function RootLayout() {
   }, [tagFontError]);
   const theme = useTheme();
   const shape = useShape();
+  const member = useApp(state => state.parts.meta?.you?.kind === "member");
   const { colors } = theme;
   const reduceMotion = !!useReducedMotion();
   const navRef = useNavigationContainerRef();
@@ -168,6 +169,8 @@ export default function RootLayout() {
   // Every pushed page and sheet keeps out of the side rail (iPhone Duo puts the bars on one edge).
   // The tabs lay themselves out: their tab bar is that rail.
   const sides = { paddingLeft: shape.left, paddingRight: shape.right };
+  // These screens position both panes in window coordinates, including their own Back controls.
+  const browser = shape.duo ? { headerShown: false, contentStyle: { backgroundColor: screenBg } } : undefined;
   const navigation = { ...base, colors: { ...base.colors, background: screenBg, card: screenBg, text: colors.ink, border: colors.line, primary: colors.accent } };
   // A direct link can be the first screen. Keep the native Back item whenever there is history.
   const pageBase = {
@@ -227,7 +230,9 @@ export default function RootLayout() {
               <Stack.Screen name="first-run" options={{ headerShown: false, gestureEnabled: false, fullScreenGestureEnabled: false, animation: "fade" }} />
               <Stack.Screen name="(tabs)" options={{ headerShown: false, gestureEnabled: false, fullScreenGestureEnabled: false, contentStyle: { backgroundColor: screenBg } }} />
               {/* A tab that is not on the bar, opened from All as a page (src/features/all/PlacePage.tsx). */}
-              <Stack.Screen name="place/[id]" />
+              <Stack.Screen name="place/[id]" options={({ route }) =>
+                shape.duo && (route.params as { id?: string } | undefined)?.id === "chats"
+                  ? { contentStyle: { backgroundColor: screenBg } } : {}} />
               <Stack.Screen name="inbox-update" options={half} />
               {/* The row of bots draws its own top, under the clock, as it does in its tab. */}
               <Stack.Screen name="main" options={{ headerShown: false, contentStyle: { backgroundColor: screenBg } }} />
@@ -268,7 +273,7 @@ export default function RootLayout() {
               {/* A subagent or teammate worker as a read-only thread ("child-work-v1"): src/features/chat/WorkerThread.tsx. */}
               <Stack.Screen name="chat/worker" />
               {/* A chat's files, read-only ("workspace-files-v1"): src/features/files/FilesScreen.tsx. */}
-              <Stack.Screen name="chat/files" />
+              <Stack.Screen name="chat/files" options={browser} />
               <Stack.Screen name="chat/command" options={tall} />
               <Stack.Screen name="chat/context" options={tall} />
               <Stack.Screen name="chat/request" options={tall} />
@@ -330,7 +335,7 @@ export default function RootLayout() {
               <Stack.Screen name="models/orchestration-rule" />
               <Stack.Screen name="models/[id]" />
               <Stack.Screen name="models/signin" options={{ ...sheet, sheetAllowedDetents: [0.75, 1] }} />
-              <Stack.Screen name="projects/index" />
+              <Stack.Screen name="projects/index" options={member ? undefined : browser} />
               <Stack.Screen name="work/activity" />
               <Stack.Screen name="work/tasks" />
               <Stack.Screen name="work/routines" />
@@ -429,14 +434,14 @@ export default function RootLayout() {
               <Stack.Screen name="credentials/index" />
               <Stack.Screen name="credentials/[id]" options={tall} />
               <Stack.Screen name="credentials/manager/[id]" />
-              <Stack.Screen name="remote" options={{ headerShown: false, gestureEnabled: false, fullScreenGestureEnabled: false, presentation: "fullScreenModal", animation: "fade", contentStyle: { backgroundColor: screenBg, marginRight: shape.margins.marginRight } }} />
+              <Stack.Screen name="remote" options={{ headerShown: false, gestureEnabled: false, fullScreenGestureEnabled: false, presentation: "fullScreenModal", animation: "fade", contentStyle: { backgroundColor: screenBg } }} />
               <Stack.Screen name="wiki/index" />
               <Stack.Screen name="wiki/page" />
               <Stack.Screen name="wiki/edit" options={tall} />
               <Stack.Screen name="wiki/export" options={tall} />
               <Stack.Screen name="people/index" />
               <Stack.Screen name="people/[slug]" />
-              <Stack.Screen name="artifacts/index" />
+              <Stack.Screen name="artifacts/index" options={browser} />
               <Stack.Screen name="artifacts/view" />
               <Stack.Screen
                 name="artifacts/gallery"
