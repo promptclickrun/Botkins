@@ -15,15 +15,18 @@ type Props = {
   actions: MenuAction[];
   onClose: () => void;
   onViews?: () => void;
+  onWork?: () => void;
   onPick: (id: string) => void;
 };
 
-export function ChatOptions({ main, started, contextSummary, actions, onClose, onPick, onViews }: Props) {
+export function ChatOptions({ main, started, contextSummary, actions, onClose, onPick, onViews, onWork }: Props) {
   const { colors, dark } = useTheme();
   const insets = useSafeAreaInsets();
   const bounds = menuBounds({ ...useWindowDimensions(), insets, shape: useShape() });
   const [pending, setPending] = useState<"clearCanvas" | "archive" | "reset" | "more">();
   const [submenu, setSubmenu] = useState<string>();
+  // UIKit cannot present the Duo work sheet while the menu is still dismissing.
+  const [afterDismiss, setAfterDismiss] = useState<() => void>();
   const clear = actions.find(a => a.id === "clearCanvas");
   const archive = actions.find(a => a.id === "archive");
   const restore = actions.find(a => a.id === "restore");
@@ -49,7 +52,7 @@ export function ChatOptions({ main, started, contextSummary, actions, onClose, o
   const divider = { height: StyleSheet.hairlineWidth, backgroundColor: colors.line, marginHorizontal: space.lg, marginVertical: space.sm };
   const heading = { paddingHorizontal: space.lg, paddingTop: space.sm };
   return (
-    <Modal transparent animationType="fade" statusBarTranslucent navigationBarTranslucent supportedOrientations={["portrait", "landscape", "landscape-left", "landscape-right"]} onRequestClose={back}>
+    <Modal visible={!afterDismiss} onDismiss={afterDismiss} transparent animationType="fade" statusBarTranslucent navigationBarTranslucent supportedOrientations={["portrait", "landscape", "landscape-left", "landscape-right"]} onRequestClose={back}>
       <View accessibilityViewIsModal onAccessibilityEscape={back} style={{ flex: 1, justifyContent: "flex-end", ...bounds }}>
         <Pressable accessibilityRole="button" accessibilityLabel="Dismiss chat options" onPress={onClose} style={[StyleSheet.absoluteFill, { backgroundColor: colors.scrim }]} />
         <Glass tintColor={tint(colors.surface, dark ? 0.55 : 0.72)} style={{ borderRadius: radius.xl, overflow: "hidden", maxHeight: "100%", width: "100%", maxWidth: 540, alignSelf: "center", flexShrink: 1 }}>
@@ -82,6 +85,7 @@ export function ChatOptions({ main, started, contextSummary, actions, onClose, o
                 {started && <Row title="Find in chat" leading={<Search {...icon} />} onPress={() => onPick("find")} />}
                 <Row title="Threads" leading={<MessagesSquare {...icon} />} onPress={() => onPick("threads")} />
                 {onViews && <Row title="Chat views" onPress={onViews} />}
+                {onWork && <Row title="Chat work" onPress={() => setAfterDismiss(() => onWork)} />}
                 {goal && <Row title={goal.title} leading={<Target {...icon} />} onPress={() => onPick("goal")} />}
                 {clear && <Row title={clear.title} subtitle="Hide messages. Keep context." subtitleLines={0} leading={<Eraser {...icon} />} onPress={() => setPending("clearCanvas")} />}
                 {archive && <Row title={archive.title} subtitle="Move this chat out of your list." subtitleLines={0} leading={<Archive {...icon} />} onPress={() => setPending("archive")} />}

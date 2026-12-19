@@ -1,9 +1,9 @@
 import { requireNativeView } from "expo";
 import { Activity, GitPullRequest, Layers, ListChecks, ListEnd, PanelRight, Users } from "lucide-react-native";
 import { type ReactNode, useEffect, useState } from "react";
-import { Modal, Pressable, ScrollView, StyleSheet, View, type ViewProps } from "react-native";
+import { Modal, Pressable, StyleSheet, View, type ViewProps } from "react-native";
 import { Fold } from "../../../modules/botkins-fold";
-import { Glass, Row, Sheet, space, T, Tap, useTheme } from "@/ui";
+import { Row, Sheet, useTheme } from "@/ui";
 import { WorkPage } from "@/ui/Screen";
 import { menuBounds, type WindowBox } from "@/ui/duoLayout";
 import { visibleWork, type WorkAction, type WorkKey } from "./duoActions";
@@ -17,51 +17,39 @@ const Anchor = Fold?.hasWorkBar?.() ? requireNativeView<ViewProps & {
   onWorkPress: (e: { nativeEvent: { key: WorkKey } }) => void;
 }>("BotkinsFold") : null;
 
-/** If the embedded chat has no owning navigation controller, the same actions remain reachable. */
-export function DuoBar({ actions, selected, pick, vertical, height, since }: Props & { vertical: boolean; height: number; since?: number }) {
-  const { colors } = useTheme();
-  const [ready, setReady] = useState(false);
+/** Only UIKit owns the shortcuts. While the bar is absent, use the existing chat menu. */
+export function DuoBar({ actions, selected, pick, vertical, height, since, onReady }: Props & {
+  vertical: boolean; height: number; since?: number; onReady: (ready: boolean) => void;
+}) {
   const [now, setNow] = useState(Date.now);
+  const active = vertical && !!Anchor && actions.length > 0;
+  useEffect(() => {
+    if (!active) return;
+    return () => onReady(false);
+  }, [active, onReady]);
   // Only the toolbar ticks, never the message list or composer.
   useEffect(() => {
-    if (!since) return;
+    if (!active || !since) return;
     setNow(Date.now());
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
-  }, [since]);
-  const native = vertical && Anchor && actions.length > 0;
-  useEffect(() => { if (!native) setReady(false); }, [native]);
-  if (!actions.length) return null;
-  const shown = visibleWork(actions, vertical ? height : 1000).map(item => item.key === "activity" && since ? { ...item, value: clock(now - since) } : item);
-  return <>
-    {native && <Anchor collapsable={false} pointerEvents="none" style={{ position: "absolute", width: 1, height: 1 }}
-      items={shown.map(item => ({ ...item, selected: item.key === selected ? "yes" : "no" }))}
-      onWorkReady={e => setReady(e.nativeEvent.ready)} onWorkPress={e => pick(e.nativeEvent.key)} />}
-    {!(native && ready) && <Glass style={{ height: 44, flexShrink: 0, borderRadius: 22, maxWidth: "100%", alignSelf: "center", overflow: "hidden" }}>
-      <ScrollView horizontal style={{ flexGrow: 0, height: 44 }} showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: space.xs, alignItems: "center" }}>
-        {shown.map(item => {
-          const Icon = icons[item.key];
-          const on = selected === item.key;
-          return <Tap key={item.key} onPress={() => pick(item.key)} accessibilityLabel={item.label} accessibilityState={{ selected: on }}
-            style={{ height: 44, minWidth: 44, paddingHorizontal: space.sm, justifyContent: "center", alignItems: "center", gap: 1 }}>
-            <Icon size={18} color={on ? colors.accentText : colors.ink} />
-            {!!item.value && <T variant="caption" weight="600" numberOfLines={1} maxFontSizeMultiplier={1.25} color={on ? "accentText" : "ink2"}>{item.value}</T>}
-          </Tap>;
-        })}
-      </ScrollView>
-    </Glass>}
-  </>;
+  }, [active, since]);
+  if (!active || !Anchor) return null;
+  return <Anchor collapsable={false} pointerEvents="none" style={{ position: "absolute", width: 1, height: 1 }}
+    items={visibleWork(actions, height).map(item => ({
+      ...item, value: item.key === "activity" && since ? clock(now - since) : item.value,
+      selected: item.key === selected ? "yes" : "no",
+    }))}
+    onWorkReady={e => onReady(e.nativeEvent.ready)} onWorkPress={e => pick(e.nativeEvent.key)} />;
 }
 
-export function WorkChoices({ actions, pick, landing }: Props & { landing?: boolean }) {
+export function WorkChoices({ actions, pick }: Props) {
   const { colors } = useTheme();
   const rows = actions.map(item => {
     const Icon = icons[item.key];
     return <Row key={item.key} title={item.label} leading={<Icon color={colors.ink} size={20} />} onPress={() => pick(item.key)} />;
   });
-  return landing ? <ScrollView contentContainerStyle={{ padding: space.md }}>
-    <T variant="headline" accessibilityRole="header" style={{ padding: space.md }}>Chat work</T>{rows}
-  </ScrollView> : <Sheet title="Chat work">{rows}</Sheet>;
+  return <Sheet title="Chat work">{rows}</Sheet>;
 }
 
 export function WorkSurface({ box, modal, close, children }: { box: WindowBox; modal: boolean; close: () => void; children: ReactNode }) {

@@ -11,7 +11,8 @@ import { RAIL, RailCapsule, registerRailSegment, type RailSegment } from "./Cont
 import { islandSteps, liveDoing } from "./islandModel";
 import { underWay } from "./turn";
 import { useElapsedClock } from "./useElapsedClock";
-import { liveRailSegment, railProgress, type RailSegmentWords } from "../../../../desktop/src/shared/contextRail";
+import { foregroundStep, liveRailSegment, railProgress, RAIL_ORDER, type RailSegmentWords } from "../../../../desktop/src/shared/contextRail";
+import { stepHeadline } from "./activityModel";
 
 function LiveBody({ words, showClock }: { words: RailSegmentWords; showClock: boolean }) {
   const { colors, type } = useTheme();
@@ -83,15 +84,25 @@ export function useLiveSegment(chatId: string): RailSegment | null {
 
 registerRailSegment("live", useLiveSegment);
 
-/** Keep the phone's live step in the composer. All other work already has a Duo control. */
+/** The Duo canvas gets the current tool only. LiveTurn owns thinking; UIKit owns the timer. */
 export function DuoLiveDock({ chatId, onPress }: { chatId: string; onPress: () => void }) {
-  const live = useLiveSegment(chatId);
+  const showTools = useChatPrefs(prefs => prefs.tools);
+  const step = useApp(state => showTools ? foregroundStep(underWay(state.running[chatId])?.steps) : undefined);
   const [width, setWidth] = useState(0);
-  if (!live) return null;
+  if (!step) return null;
+  const title = stepHeadline(step);
+  const words: RailSegmentWords = {
+    key: "live", order: RAIL_ORDER.live, icon: "live", tone: "active",
+    text: title, spoken: title, hint: "Opens this turn's activity",
+  };
+  const tool: RailSegment = {
+    ...words, testID: "rail-live", onPress,
+    content: () => <LiveBody words={words} showClock={false} />,
+  };
   return (
     <View pointerEvents="box-none" onLayout={e => setWidth(e.nativeEvent.layout.width)}
       style={{ width: "100%", minHeight: RAIL.slotHeight, paddingBottom: RAIL.slotHeight - RAIL.height, alignItems: "center" }}>
-      <RailCapsule segments={[{ ...live, onPress }]} width={width} />
+      <RailCapsule segments={[tool]} width={width} />
     </View>
   );
 }
