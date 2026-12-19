@@ -242,6 +242,9 @@ async function syncHostSources(state: PhoneState, host: PhoneState | ReturnType<
   const withdrawing = AppState.currentState === "background" && !!sent?.sources.homekit;
   // A background transition only withdraws Home. Do not query other device APIs to do it.
   const sources = cleanSources(withdrawing ? sent.sources : primary ? chosen : theirs);
+  // Location's Always stays on this phone: the computer needs read to offer phone_location, and
+  // computers from before it would drop interact.
+  if (sources.location) sources.location = "read";
   if (!withdrawing) {
     if (serverId === selected && chosen.alarms && host.parts.meta.capabilities.includes(ALARM_CAPABILITY) && (await alarmAccess()).state === "granted") sources.alarms = chosen.alarms;
     else delete sources.alarms;

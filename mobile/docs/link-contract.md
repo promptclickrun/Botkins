@@ -768,6 +768,8 @@ A bot looks out for several people. What they share is the bot's: `enabled`, `ev
 
 ## Phone alarms (`phone-alarms-v1`)
 
+Location has two phone levels: read (While open) and interact (Always). Always only lets the phone take a fresh `phone_location` fix in the background. The phone sends the computer `location: "read"` in both cases, and the computer keeps read.
+
 An owner's connected phone can offer `alarms` through `link.device.sources` after local authorization. Off is the default. Read allows `phone_alarm_list` (`{ alarms: [{ id, title, at }] }`). Interact also allows `phone_alarm_create({ title, at })` (one alarm) and `phone_alarm_cancel({ id })` (`{ id, cancelled: true }`). Only Botkins alarms are in scope. Agent calls require a private, interactive owner chat.
 
 Each tool takes `deviceId` to select the phone. With several connected phones offering alarms, specify one. Link pins the addressed phone in the ask and returns its `deviceId` with the result. Only that phone receives the alarm ask and may answer. In Unified mode the phone shares alarm access with the computer selected in Settings. There is no push fallback. A missing or uncertain answer is not confirmation. List on the same phone before retrying.

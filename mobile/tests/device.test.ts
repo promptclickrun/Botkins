@@ -7,6 +7,7 @@ import { checkArgs, DeviceError, isoLocal, limitOf, optList, optNumber, parseWhe
 import { HEALTH_KINDS, HEALTH_LOGS, HEALTH_TYPES, healthRequest, SUMMARY_KINDS, workoutName } from "../src/device/healthTypes";
 import { appleLabel, cleanLabel, clip, compact, contactDate, contactSummary, daysOf, fit, matchContact, sleepByDay } from "../src/device/shape";
 import { allows, cleanSources, countOn, levelsOf, PHONE_TOOLS, type PhoneToolName, sameSources, SOURCES, toolLabel, toolOf } from "../src/device/tools";
+import { phoneModule } from "./render-phone";
 
 type HostTool = { name: string; source: string; level: string; hands?: boolean; parameters: { properties: Record<string, { enum?: string[] }>; required: string[] } };
 const HOST = DEVICE_TOOLS as unknown as HostTool[];
@@ -50,7 +51,7 @@ test("each source offers the levels some tool needs", () => {
   assert.deepEqual(levelsOf("calendar"), ["off", "read", "interact"]);
   assert.deepEqual(levelsOf("contacts"), ["off", "read", "interact"]);
   assert.deepEqual(levelsOf("health"), ["off", "read", "interact"]);
-  assert.deepEqual(levelsOf("location"), ["off", "read"]);
+  assert.deepEqual(levelsOf("location"), ["off", "read", "interact"]);
   assert.deepEqual(levelsOf("photos"), ["off", "read", "interact"]);
   assert.deepEqual(levelsOf("music"), ["off", "read", "interact"]);
   assert.deepEqual(levelsOf("mail"), ["off", "interact"]);
@@ -59,14 +60,52 @@ test("each source offers the levels some tool needs", () => {
 test("the switches the phone sends are the ones the computer keeps", () => {
   const all = { calendar: "interact", contacts: "read", health: "interact", location: "interact", photos: "interact", music: "read", mail: "read", extra: "read" };
   const clean = cleanSources(all);
-  // Location has nothing to change and Mail nothing to read, so those two are dropped.
-  assert.deepEqual(clean, { calendar: "interact", contacts: "read", health: "interact", photos: "interact", music: "read" });
-  assert.deepEqual(hostCleanSources(clean), clean);
-  for (const source of SOURCES) for (const level of levelsOf(source)) assert.deepEqual(hostCleanSources(cleanSources({ [source]: level })), cleanSources({ [source]: level }));
+  // Mail has nothing to read, so it is dropped. Location's Always (interact) is kept on the phone.
+  assert.deepEqual(clean, { calendar: "interact", contacts: "read", health: "interact", location: "interact", photos: "interact", music: "read" });
+  // The computer is sent, and keeps, read for Location: phone_location needs no more.
+  assert.deepEqual(hostCleanSources(clean), { ...clean, location: "read" });
+  for (const source of SOURCES) for (const level of levelsOf(source)) {
+    if (source !== "location" || level !== "interact") assert.deepEqual(hostCleanSources(cleanSources({ [source]: level })), cleanSources({ [source]: level }));
+  }
   assert.ok(sameSources({ calendar: "read", mail: "off" }, { calendar: "read" }));
   assert.ok(!sameSources({ calendar: "read" }, { calendar: "interact" }));
   assert.equal(countOn({ calendar: "read", music: "interact", mail: "interact", location: "off" }), 3);
   assert.deepEqual(cleanSources(null), {});
+});
+
+test("Location Always takes a fresh fix with Botkins in the background; While open waits for the app", async () => {
+  let level = "read";
+  let limits: unknown[] = [];
+  let fixes = 0;
+  const Location = {
+    Accuracy: { High: 4, Balanced: 3 },
+    getForegroundPermissionsAsync: async () => ({ granted: true, status: "granted", ios: { accuracy: "full" } }),
+    getBackgroundPermissionsAsync: async () => ({ granted: true, status: "granted" }),
+    hasServicesEnabledAsync: async () => true,
+    getCurrentPositionAsync: async () => {
+      fixes++;
+      return { coords: { latitude: 41.8781136, longitude: -87.6297982, accuracy: 5, altitude: null }, timestamp: Date.now() };
+    },
+    getLastKnownPositionAsync: async () => null,
+    reverseGeocodeAsync: async () => [],
+  };
+  const { locationTools } = phoneModule("../src/device/location", {
+    "react-native": { AppState: { currentState: "background" } },
+    "@/state/devicePrefs": { useDevicePrefs: { getState: () => ({ sources: { location: level }, limits }) } },
+    "./native": { locationModule: () => Location, need: (get: () => unknown) => get() },
+    "./policy": phoneModule("../src/device/policy", { "react-native": {} }),
+  });
+  const ask = { host: "mac", agent: "a" };
+  await assert.rejects(locationTools.phone_location({ detail: "exact" }, ask), /needs Botkins open/);
+  assert.equal(fixes, 0);
+  level = "interact";
+  const found = await locationTools.phone_location({ detail: "exact" }, ask);
+  assert.equal(fixes, 1);
+  assert.deepEqual([found.latitude, found.longitude, found.accuracyMeters], [41.878114, -87.629798, 5]);
+  // A bot limited to read gets no background fix, even with Always on.
+  limits = [{ host: "mac", agent: "a", person: "owner", source: "location", choice: "read" }];
+  await assert.rejects(locationTools.phone_location({ detail: "exact" }, ask), /needs Botkins open/);
+  assert.equal(fixes, 1);
 });
 
 test("a switch allows its level and the ones below", () => {

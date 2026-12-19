@@ -98,16 +98,17 @@ function setHomeLevel(level: DeviceLevel, share: boolean) {
 }
 
 let locationRevision = 0;
+const LOCATION_RANK: Record<DeviceLevel, number> = { off: 0, read: 1, interact: 2 };
 export async function setSourceLevel(source: DeviceSource, level: DeviceLevel, options?: { homekitV2?: boolean }) {
   if (!useDevicePrefs.getState().loaded) await loadDevicePrefs();
   if (source === "homekit") return setHomeLevel(level, level === "read" || options?.homekitV2 === true);
   const version = source === 'location' ? ++locationRevision : 0;
-  // Revoke immediately, but never announce a new location grant until saved.
-  const grant = source === 'location' && level === 'read';
+  // Revoke or narrow immediately, but never announce a new or wider location grant until saved.
+  const grant = source === 'location' && LOCATION_RANK[level] > LOCATION_RANK[useDevicePrefs.getState().sources.location ?? 'off'];
   const next = () => cleanSources({ ...useDevicePrefs.getState().sources, [source]: level });
   if (!grant) useDevicePrefs.setState({ sources: next() });
   const operation = pendingSources.then(async () => {
-    if (source === 'location' && !grant) await keep(LOCATION_BLOCK, 'off').catch(() => {});
+    if (source === 'location' && level === 'off') await keep(LOCATION_BLOCK, 'off').catch(() => {});
     if (grant && version !== locationRevision) return;
     try { await keep(SOURCES_KEY, encoded(next())); }
     catch (error) {

@@ -166,8 +166,8 @@ const config: ExpoConfig = {
     ["expo-contacts", { contactsPermission: "Botkins looks up and changes your contacts for your bots, when you turn on Contacts under Device access." }],
     ["expo-location", {
       locationWhenInUsePermission: "Botkins uses your approximate location for local weather when you enable it in Inbox. You can also pick a place or share your location with bots through Device access.",
-      locationAlwaysPermission: "Botkins uses low-power region monitoring only if you turn on Places in Settings to detect when you arrive at or leave named places.",
-      locationAlwaysAndWhenInUsePermission: "Botkins uses low-power region monitoring only if you turn on Places in Settings to detect when you arrive at or leave named places.",
+      locationAlwaysPermission: "Botkins uses your location in the background only if you turn it on: Places in Settings detects when you arrive at or leave named places, and Location set to Always under Device access lets your bots check where your phone is.",
+      locationAlwaysAndWhenInUsePermission: "Botkins uses your location in the background only if you turn it on: Places in Settings detects when you arrive at or leave named places, and Location set to Always under Device access lets your bots check where your phone is.",
       isIosBackgroundLocationEnabled: true,
       isAndroidBackgroundLocationEnabled: true,
     }],
