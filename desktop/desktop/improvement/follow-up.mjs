@@ -149,13 +149,13 @@ export const compactRecord = delivered.extend({
 
 // Identity for an exact send retry, not a semantic veto. An agreed occurrence
 // has its own stable reminderId, unlike a scheduler attempt or message rewrite.
-/** @param {Delivery} d */
+/** @param {Pick<Delivery, 'hostId'|'person'|'matterId'|'sourceRevision'|'reminderId'>} d */
 export const deliveryKey = d => JSON.stringify([d.hostId, d.person, d.matterId, d.sourceRevision, d.reminderId ?? null]);
 
 // A pre-journal snapshot can seed its one known outcome. Never export the journal
 // in followingRows or insert it into recommendation context.
 /** @param {Outcome} m */
-function journal(m) {
+export function journal(m) {
   return m.resolutionJournal ?? (m.resolution ? [{ botId: sender(m), response: m.resolution }] : []);
 }
 
