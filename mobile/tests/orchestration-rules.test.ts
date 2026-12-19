@@ -60,6 +60,9 @@ test("the demo computer saves the whole list: the owner's saves are unstamped an
   assert.deepEqual(backend.state.settings.orchestrationRules[0], stamped, "an unchanged bot rule keeps its stamp");
   const added = backend.state.settings.orchestrationRules[1];
   assert.ok(!("by" in added) && !("updatedAt" in added), "a rule the owner adds has no stamp");
+  const reordered = { defaultEffort: "medium", provider: "p1", id: "r1", by: { kind: "bot", id: "other" }, updatedAt: 99 };
+  await backend.call("setPreferences", [{ orchestrationRules: [reordered] }]);
+  assert.deepEqual(backend.state.settings.orchestrationRules[0], stamped, "field order and client stamps do not change authorship");
   // Editing the bot's rule makes it the owner's: the stamp goes, even when the client sends it back.
   const edited = { ...stamped, defaultEffort: "low" };
   await backend.call("setPreferences", [{ orchestrationRules: upsertRule(backend.state.settings.orchestrationRules, edited) }]);
