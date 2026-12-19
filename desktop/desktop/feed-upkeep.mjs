@@ -20,6 +20,7 @@ import {
 import { createHash, randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { isOwnerOnlyChat, isSensitiveText, scrubText, truncateUtf8Bytes } from "./continuity-guard.mjs";
+import { spaceShare } from './link/team.mjs';
 
 function personOf(person) {
   if (!person) return "owner";
@@ -356,6 +357,30 @@ function isOwnerBoardItem(ws, item) {
   return personOf(space.createdBy ?? space.owner) === "owner";
 }
 
+export function privateBoardItem(ws, item) {
+  if (!item?.spaceId || !ws.spaces) return false;
+  const space = ws.spaces.all.find(s => s.id === item.spaceId);
+  const team = ws.teamOf();
+  return !!space && ws.spaces.maker(space) === 'owner' && spaceShare(team, space.id).access === 'private' &&
+    !team?.members?.some(m => m.id !== 'owner' && ws.spaces.can(space, m.id));
+}
+
+// Ratings on the public Board are operational. Only a matching private receipt
+// may train. An edit, a vote while off, or copying to a different space breaks it.
+function voteKey(item) {
+  return createHash('sha256').update(JSON.stringify([item.id, item.botId, item.spaceId, item.title, item.category, item.rating, item.reason])).digest('hex');
+}
+
+export function recordBoardRating(ws, item, person) {
+  if (person !== 'owner' || !ws.upkeep.enabledFor(item.botId, 'feed-taste') || !privateBoardItem(ws, item)) return;
+  const state = ws.hillClimber.state(item.botId);
+  const votes = state.feedVotes?.epoch === ws.learningPolicy.epoch ? state.feedVotes.rows : [];
+  const rows = votes.filter(row => row.id !== item.id);
+  if (item.rating) rows.push({ id: item.id, key: voteKey(item) });
+  state.feedVotes = { epoch: ws.learningPolicy.epoch, rows: rows.slice(-300) };
+  ws.hillClimber.saveState(item.botId, state);
+}
+
 function extractKeywords(text) {
   const cleaned = scrubText(text, { multiline: false });
   if (!cleaned || isSensitiveText(cleaned)) return [];
@@ -398,9 +423,15 @@ function countDiscussedItems(ws, botId, ownerItemIds) {
  * Stores ZERO chat transcript text and strips all sensitive or secret content.
  */
 export function buildFeedTasteSummary(ws, botId, now = Date.now()) {
-  const items = (ws.state.board ?? []).filter((item) => item.botId === botId && isOwnerBoardItem(ws, item));
+  const strict = ws.learningPolicy?.enabled;
+  if (strict && !ws.learningPolicy.allows(botId)) return '';
+  const votes = strict && ws.hillClimber?.state(botId).feedVotes;
+  if (strict && (!votes || votes.epoch !== ws.learningPolicy.epoch)) return '';
+  const keys = strict && new Set(votes.rows.map(row => row.key));
+  const items = (ws.state.board ?? []).filter(item => item.botId === botId && (strict
+    ? privateBoardItem(ws, item) && keys.has(voteKey(item)) : isOwnerBoardItem(ws, item)));
   const ownerItemIds = new Set(items.map((i) => i.id));
-  const discussedIds = countDiscussedItems(ws, botId, ownerItemIds);
+  const discussedIds = strict ? new Set() : countDiscussedItems(ws, botId, ownerItemIds);
 
   let upCount = 0;
   let downCount = 0;
@@ -432,7 +463,7 @@ export function buildFeedTasteSummary(ws, botId, now = Date.now()) {
         downReasons.set(bucket, (downReasons.get(bucket) ?? 0) + 1);
       }
     }
-    if (item.answer === "yes" || item.alert?.chosen === "take") actedCount += 1;
+    if (!strict && (item.answer === "yes" || item.alert?.chosen === "take")) actedCount += 1;
     if (discussedIds.has(item.id) && item.rating !== "down") {
       if (cat) discussedCategories.set(cat, (discussedCategories.get(cat) ?? 0) + 1);
       for (const kw of titleKeywords) discussedTopics.set(kw, (discussedTopics.get(kw) ?? 0) + 1);
@@ -441,6 +472,13 @@ export function buildFeedTasteSummary(ws, botId, now = Date.now()) {
 
   const totalSignals = upCount + downCount + actedCount + discussedIds.size;
   if (totalSignals === 0) return "";
+  if (strict) {
+    // A one-off negative is not a new standing rule.
+    for (const counts of [upTopics, downTopics, upCategories, downCategories, downReasons]) {
+      for (const [key, n] of counts) if (n < 2) counts.delete(key);
+    }
+    if (!upTopics.size && !downTopics.size && !upCategories.size && !downCategories.size && !downReasons.size) return '';
+  }
 
   const lines = [
     "# Feed Taste",

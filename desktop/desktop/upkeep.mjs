@@ -6,6 +6,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { writeAtomic } from "./atomic-write.mjs";
+import { hostAllows } from './learning-policy.mjs';
 import { recordCanvas } from "./canvas.mjs";
 import { isOwnerOnlyChat, OWNER_SCOPE, STORE_CAPS } from "./continuity-guard.mjs";
 import { botWritten, cheapModel, COSTLY, RETRO_TIMEOUT_MS } from "./hill-climber.mjs";
@@ -222,6 +223,7 @@ export class Upkeep {
     this.activeRuns = new Map(); // scopeKey -> { passId, botId, startedAt, abort: AbortController }
     this.quietTimers = new Map(); // chatId -> timeout handle
     this.debouncedTimers = new Map(); // `${passId}:${scopeKey}` -> timeout handle
+    this.waitingForIdle = new Set();
     this.tickTimer = null;
     this.started = false;
     this.closed = false;
@@ -275,13 +277,15 @@ export class Upkeep {
 
   globalEnabled() {
     const s = this.ws?.state?.settings ?? {};
-    return s.selfImprovement !== false && s.upkeep !== false;
+    const policy = this.ws?.learningPolicy;
+    return (policy?.enabled ? hostAllows(policy.record) : s.selfImprovement !== false) && s.upkeep !== false;
   }
 
   botEnabled(botId) {
     if (!botId) return true;
     const bot = (this.ws?.state?.bots ?? []).find((b) => b.id === botId);
     if (!bot || !this.isLocalBot(bot)) return false;
+    if (this.ws.learningPolicy?.allows(botId) === false) return false;
     return bot.learning?.on !== false && bot.learning?.upkeep !== false;
   }
 
@@ -298,6 +302,15 @@ export class Upkeep {
     if (botId && !this.botEnabled(botId)) return false;
     if (botId && passId && !this.passEnabledFor(botId, passId)) return false;
     return true;
+  }
+
+  // Proactive's existing tool-free citation audit is part of delivery, not
+  // consent to a scheduled pass. Preserve the explicit Upkeep switches.
+  canAuditDelivery(botId) {
+    const id = 'proactive-verification';
+    if (!this.ws.learningPolicy?.enabled) return this.enabledFor(botId, id);
+    const bot = this.ws.state.bots.find(b => b.id === botId);
+    return this.isLocalBot(bot) && this.ws.state.settings.upkeep !== false && bot.learning?.upkeep !== false && this.passEnabledFor(botId, id);
   }
 
   // ── Battery guard (§7.2) ──
@@ -477,6 +490,7 @@ export class Upkeep {
   async runPassModel(ctx, { instructions = "", prompt, tools = [], outputSchema, timeoutMs = UPKEEP_TIMEOUT_MS, maxInputTokens = UPKEEP_MAX_INPUT_TOKENS, maxOutputTokens = UPKEEP_MAX_OUTPUT_TOKENS } = {}) {
     const ws = this.ws;
     const model = ctx.model;
+    if (ctx.canSend && !ctx.canSend()) throw new Error('Upkeep pass cancelled.');
     if (!model) throw new Error("No model configured for upkeep pass.");
     if (ctx.signal?.aborted) throw new Error("Upkeep pass cancelled.");
 
@@ -614,7 +628,7 @@ export class Upkeep {
         throw new Error("Upkeep pass cancelled.");
       }
       unsub = typeof session.on === "function" ? session.on(onEvent) : null;
-      if (ctx.signal?.aborted) {
+      if (ctx.signal?.aborted || (ctx.canSend && !ctx.canSend())) {
         await abortSession();
         throw new Error("Upkeep pass cancelled.");
       }
@@ -660,6 +674,10 @@ export class Upkeep {
   // ── Direct stage & promote entry point (used by runner passes and Hill Climber retros) ──
 
   async stageAndPromote(changeSet, { lockAlreadyHeld = false, addedLinesByBot, rejectOnStaleTarget = false, _faultInject, now = this.now() } = {}) {
+    if (this.ws.learningPolicy?.enabled && !(changeSet.passId === 'hill-climber'
+      ? this.ws.learningPolicy.allows(changeSet.botId) : this.enabledFor(changeSet.botId, changeSet.passId))) {
+      return { ok: false, status: 'stopped' };
+    }
     const staged = stageChangeSet(this.ws, changeSet, { hostKey: this.ws?.hostId ?? "" });
     const res = await promoteStaged(this.ws, staged.runDir, {
       withLock: (keys, fn) => this.withLock(keys, fn),
@@ -699,7 +717,10 @@ export class Upkeep {
     const primaryScope = botId || OWNER_SCOPE;
 
     // Spend is reported, never a reason to skip: only switches and battery hold a pass.
+    const epoch = this.ws.learningPolicy?.epoch;
+    const allowed = () => !this.ws.learningPolicy?.enabled || (epoch === this.ws.learningPolicy.epoch && this.enabledFor(botId, pass.id));
     const guard = () => {
+      if (!allowed()) return { ok: false, skipped: 'disabled' };
       if (force) return;
       if (!this.enabledFor(botId, pass.id)) return { ok: false, skipped: "disabled" };
       if (this.isOnBattery()) return { ok: false, skipped: "on-battery" };
@@ -730,8 +751,12 @@ export class Upkeep {
     // Wait while bot is busy (active turn, Proactive check, or Hill Climber retro).
     const abort = new AbortController();
     if (botId) {
-      const idle = await this.waitUntilBotIdle(botId, abort.signal);
-      if (!idle) return { ok: false, skipped: "bot-busy" };
+      if (!allowed()) return { ok: false, skipped: 'disabled' };
+      this.waitingForIdle.add(abort);
+      try {
+        const idle = await this.waitUntilBotIdle(botId, abort.signal);
+        if (!idle) return { ok: false, skipped: "bot-busy" };
+      } finally { this.waitingForIdle.delete(abort); }
     }
 
     const lockKeys = [];
@@ -753,7 +778,7 @@ export class Upkeep {
 
       try {
         const model = pass.usesModel === false ? null : await this.resolveModel(botId, pass);
-        if (abort.signal.aborted) {
+        if (abort.signal.aborted || !allowed()) {
           return { ok: false, status: "stopped", runId };
         }
         let passCost = 0;
@@ -775,6 +800,7 @@ export class Upkeep {
           trigger,
           force: Boolean(force),
           signal: abort.signal,
+          canSend: allowed,
           budget: pass.budget ?? {},
           recordApiUsage: (usageData) => {
             const runModel = normalizeRunModel(model, usageData?.model || "");
@@ -813,11 +839,13 @@ export class Upkeep {
             persistWorkspaceRun(this.ws, run);
             return { cost, run };
           },
-          askModel: (opts) =>
-            this.ws.agentWork.auxiliary(() => this.runPassModel(ctx, opts), ctx.signal).then((res) => {
-              passCost += res.apiCost || 0;
-              return res;
-            }),
+          askModel: async (opts) => {
+            if (abort.signal.aborted || !allowed()) throw new Error('Upkeep cancelled.');
+            const res = await this.ws.agentWork.auxiliary(() => this.runPassModel(ctx, opts), ctx.signal);
+            if (abort.signal.aborted || !allowed()) throw new Error('Upkeep cancelled.');
+            passCost += res.apiCost || 0;
+            return res;
+          },
         };
 
         const timeout = setTimeout(() => abort.abort(new Error("Upkeep pass timed out.")), UPKEEP_TIMEOUT_MS);
@@ -826,7 +854,7 @@ export class Upkeep {
         try {
           changeSet = await pass.run(ctx);
         } catch (err) {
-          if (abort.signal.aborted) {
+          if (abort.signal.aborted || !allowed()) {
             return { ok: false, status: "stopped", runId };
           }
           throw err;
@@ -834,7 +862,7 @@ export class Upkeep {
           clearTimeout(timeout);
         }
 
-        if (abort.signal.aborted) {
+        if (abort.signal.aborted || !allowed()) {
           return { ok: false, status: "stopped", runId };
         }
 
@@ -866,7 +894,7 @@ export class Upkeep {
           _faultInject,
           now: this.now(),
         });
-        if (promoted?.ok && promoted.status === "promoted" && typeof pass.onPromoted === "function") {
+        if (allowed() && promoted?.ok && promoted.status === "promoted" && typeof pass.onPromoted === "function") {
           try {
             await pass.onPromoted(ctx, promoted, changeSet);
           } catch {
@@ -892,6 +920,8 @@ export class Upkeep {
    */
   analyzeChatActivity(chat) {
     if (!isOwnerOnlyChat(this.ws, chat)) return { eligible: false, substantial: false };
+    if (this.ws.learningPolicy?.enabled && !this.enabledFor(chat.botId)) return { eligible: false, substantial: false };
+    const reviewable = this.ws.hillClimber?.reviewFilter?.(chat.botId);
     const messages = Array.isArray(chat.messages) ? chat.messages : [];
     const cursor = this.state.chatCursors[chat.id] ?? { lastConsolidatedTime: 0, lastConsolidatedIndex: 0 };
     const sinceTime = cursor.lastConsolidatedTime ?? 0;
@@ -909,6 +939,7 @@ export class Upkeep {
       const isNew = mTime > sinceTime || (sinceTime === 0 && i >= sinceIndex);
       if (!isNew) continue;
       if (m?.role !== "user") continue;
+      if (reviewable && !reviewable(chat, m)) continue;
       if (m?.author?.memberId && m.author.memberId !== "owner") continue;
       const run = (m.runId && (this.ws?.state?.runs ?? []).find((r) => r.id === m.runId)) || { id: m.runId ?? "msg" };
       if (botWritten(chat, run, m, run?.recovery?.proactiveCheck) !== null) continue;
@@ -929,6 +960,7 @@ export class Upkeep {
           sigs.some(
             (s) =>
               s.chat === chat.id &&
+              (!this.ws.learningPolicy?.enabled || s.epoch === this.ws.learningPolicy.epoch) &&
               (s.t ?? 0) > signalCutoff &&
               (s.kind === "correction" || s.kind === "preference" || s.kind === "costly" || s.costly === true),
           )
@@ -956,6 +988,7 @@ export class Upkeep {
 
   /** Called on every finished turn (or directly by tests) to debounce quiet-moment passes per chat. */
   onTurn(chatId, { now = this.now() } = {}) {
+    if (this.closed || !this.globalEnabled()) return false;
     const chat = (this.ws?.state?.chats ?? []).find((c) => c.id === chatId);
     if (!chat) return false;
     const analysis = this.analyzeChatActivity(chat);
@@ -1038,7 +1071,9 @@ export class Upkeep {
     let ranAny = false;
     let blocked = false;
 
+    const epoch = this.ws.learningPolicy?.epoch;
     for (const pass of quietPasses) {
+      if (epoch !== this.ws.learningPolicy?.epoch) return { ok: false, skipped: 'disabled' };
       const res = await this.runPass(pass.id, {
         botId,
         chatId,
@@ -1053,7 +1088,7 @@ export class Upkeep {
       if (res.ok && !res.skipped) ranAny = true;
     }
 
-    if (ranAny && !blocked) {
+    if (ranAny && !blocked && epoch === this.ws.learningPolicy?.epoch) {
       this.state.chatCursors[chatId] = {
         lastConsolidatedTime: analysis.lastMessageTime || now,
         lastConsolidatedIndex: analysis.lastMessageIndex,
@@ -1074,6 +1109,7 @@ export class Upkeep {
   /** Triggers a debounced pass by id (for trigger-based passes like `voice-digest`). */
   scheduleDebounced(passId, { botId = null, delayMs = 5 * 60 * 1000, window } = {}) {
     if (this.closed) return false;
+    if (this.ws.learningPolicy?.enabled && !this.enabledFor(botId, passId)) return false;
     const pass = this.passes.get(passId);
     if (!pass) return false;
     const scopeKey = botId || OWNER_SCOPE;
@@ -1094,6 +1130,7 @@ export class Upkeep {
   /** Evaluates all cadence-based passes due at `now`. */
   async tick(now = this.now()) {
     if (this.closed || !this.globalEnabled() || this.isOnBattery()) return [];
+    const epoch = this.ws.learningPolicy?.epoch;
     const tz = this.timeZone();
     const results = [];
 
@@ -1104,6 +1141,7 @@ export class Upkeep {
         : [null];
 
       for (const botId of targets) {
+        if (epoch !== this.ws.learningPolicy?.epoch) return results;
         const scopeKey = botId || OWNER_SCOPE;
         const lastKey = `${pass.id}:${scopeKey}`;
         const lastRun = this.state.passLastRun[lastKey] ?? 0;
@@ -1243,6 +1281,16 @@ export class Upkeep {
       }
     }
     if (dirty) this.saveState();
+  }
+
+  // Leave the scheduler alive for a future opt-in. No operational watches run here.
+  cancelReviews() {
+    for (const abort of this.waitingForIdle) abort.abort();
+    this.stop();
+    for (const timers of [this.quietTimers, this.debouncedTimers]) {
+      for (const timer of timers.values()) clearTimeout(timer);
+      timers.clear();
+    }
   }
 
   /** Shuts down timers and listeners cleanly on workspace close. */

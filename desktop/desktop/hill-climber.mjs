@@ -43,7 +43,9 @@ import {
   mergeLearnedSkill,
   resolveEvidenceLinks,
 } from "./learned-skills.mjs";
-import { promoteStaged, stageChangeSet } from "./upkeep-staging.mjs";
+import { promoteStaged, readLedger, resolveDataPath, stageChangeSet } from "./upkeep-staging.mjs";
+import { fingerprint, guidance, matchingSlots, outcomes, preference, slotFor, validLesson } from './hill-lessons.mjs';
+import { privateBoardItem } from './feed-upkeep.mjs';
 
 const DAY = 86_400_000;
 const HOUR = 3_600_000;
@@ -504,22 +506,19 @@ export class HillClimber {
     this.root = join(ws.dir, "hill-climber");
     this.timers = new Map();
     this.running = new Map();
+    this.admissions = new WeakMap();
+    this.ready = new Map(); // latest unclaimed post-run batch only, never rehydrate from history
     this.windowStats = windowStats;
     this.judge = judge;
     // Tests replace this to run a retro without a model.
     this.runRetro = (botId, plan) => ws.agentWork.auxiliary(() => {
       if (this.current(botId, plan.job) && this.running.get(botId) === plan.job) return this.retroSession(botId, plan);
     });
-    try {
-      this.importPlugin();
-    } catch (error) {
-      console.error("Hill Climber import:", error.message);
-    }
     ws.events?.on("turn", (event) => {
       // Never into the turn's path: a failure here is logged and the turn goes on.
       try {
         const botId = this.record(event);
-        if (botId) this.schedule(botId);
+        if (botId && !this.policy) this.schedule(botId);
       } catch (error) {
         console.error("Hill Climber:", error.message);
       }
@@ -542,7 +541,46 @@ export class HillClimber {
   }
   /** Still allowed, and learning was not switched off anywhere since this job began (no late write after an opt-out). */
   current(botId, job) {
-    return this.enabled(botId) && (!this.policy || job?.epoch === undefined || job.epoch === this.policy.epoch);
+    return this.enabled(botId) && (!this.policy || job?.epoch === this.policy.epoch);
+  }
+  cancelReviews() {
+    this.ready.clear();
+    for (const timer of this.timers.values()) clearTimeout(timer);
+    this.timers.clear();
+    for (const job of this.running.values()) { try { job.cancel?.(); } catch { /* The epoch fence remains authoritative. */ } }
+  }
+  privateTurn(chat, run, message) {
+    return !!message && !chat.botIds && !chat.group && !chat.isolated && !chat.workflowId && !chat.projectChat &&
+      !chat.forkedFrom && !chat.taskId && !chat.routineId && !run.agentOrigin && !run.inbox &&
+      !run.hookChain?.length && !run.reaction && !message.author?.memberId && !message.from &&
+      !run.recipeEvent && !run.childOf && !message.automatic && !message.taskUpdate && !message.also?.length &&
+      !message.proactiveRunId && !message.proactive && !message.sender && !message.agent && chat.id === run.chatId &&
+      isOwnerOnlyChat(this.ws, chat) && botWritten(chat, run, message) === null;
+  }
+  admit(chat, run) {
+    if (!this.policy || !this.enabled(chat.botId)) return;
+    const message = chat.messages.findLast(m => m.role === 'user' && m.runId === run.id);
+    if (this.privateTurn(chat, run, message)) this.admissions.set(run, { chat, bot: chat.botId, epoch: this.policy.epoch,
+      message, content: fingerprint([run.id, message.text]) });
+  }
+  exclude(run) { this.admissions.delete(run); }
+  admitted(chat, run) {
+    const entry = this.admissions.get(run);
+    return entry?.chat === chat && entry.bot === chat.botId && this.current(chat.botId, entry) &&
+      this.privateTurn(chat, run, entry.message) && entry.message === chat.messages.findLast(m => m.role === 'user' && m.runId === run.id) &&
+      entry.content === fingerprint([run.id, entry.message.text]);
+  }
+  // A positive list, not a cursor: opted-out, unmarked legacy, forked and
+  // interrupted messages can never be mined by a later nightly or forced pass.
+  reviewFilter(botId) {
+    if (!this.policy) return () => true;
+    if (!this.enabled(botId)) return () => false;
+    const { inputs, inputEpoch } = this.state(botId);
+    if (!inputs || inputEpoch !== this.policy.epoch) return () => false;
+    return (chat, m) => chat.botId === botId && !chat.botIds && !chat.projectChat && !m.from && !m.automatic &&
+      m.role === 'user' && !m.author?.memberId && !m.also?.length && !!m.runId && Object.hasOwn(inputs, m.runId) &&
+      inputs[m.runId][0] === chat.id && inputs[m.runId][1] === m.time && this.current(botId, { epoch: inputEpoch }) &&
+      inputs[m.runId][2] === fingerprint([m.runId, m.text]);
   }
 
   // ── Files of one bot ──
@@ -604,6 +642,7 @@ export class HillClimber {
   }
   /** Single `Open repairs` line for the next owner turn's note, or "" when none apply. */
   openRepairsNote(botId, chatId = null) {
+    if (this.policy && (!this.enabled(botId) || !this.policy.showsUpdates(botId))) return '';
     let open = this.openRepairs(botId);
     if (chatId) {
       open = open.filter((r) => {
@@ -663,14 +702,25 @@ export class HillClimber {
   // ── 1. Recorder ──
   /** Records one finished turn. Returns the bot whose gate should look, or null. Pure local writes. */
   record({ chat, run, proactiveCheck }, now = Date.now()) {
-    if (!chat || !run || !this.hostOn) return null;
+    if (!chat || !run) return null;
+    if (this.policy) {
+      const eligible = this.admitted(chat, run);
+      this.exclude(run);
+      if (!eligible || proactiveCheck || run.status === 'Working' || this.ws.state.chats.find(c => c.id === chat.id) !== chat) return null;
+    }
+    if (!this.hostOn) return null;
     const message = chat.messages?.find((m) => m.role === "user" && m.runId === run.id);
     const reply = chat.messages?.findLast?.((m) => m.runId === run.id && m.role === "assistant" && m.botId);
     const botId = isGroup(chat) ? (reply?.botId ?? chat.botId) : chat.botId;
     if (!this.enabled(botId)) return null;
+    if (this.policy && !this.privateTurn(chat, run, message)) return null;
+    if (this.policy && this.ws.matters?.replyTarget) {
+      const delivery = this.ws.matters.replyTarget(chat, chat.messages.indexOf(message));
+      if (delivery) this.ws.proactive.linkReply(botId, delivery.deliveryId);
+    }
     const why = botWritten(chat, run, message, proactiveCheck);
     if (why === "own" || why === "temporary" || why === "helper") return null;
-    const base = { t: now, bot: botId, chat: chat.id, run: run.id };
+    const base = { t: now, bot: botId, chat: chat.id, run: run.id, ...(this.policy && { epoch: this.policy.epoch }) };
     const out = [];
     let repairKind = null;
     let repairCostlyLabel = null;
@@ -681,32 +731,58 @@ export class HillClimber {
       turns[day] = (turns[day] ?? 0) + 1;
       const cutoff = dayOf(now - TURN_DAYS_KEPT * DAY);
       for (const d of Object.keys(turns)) if (d < cutoff) delete turns[d];
-      this.saveState(botId, state);
-      const kind = classify(message.text);
       const folded = fold(message.text);
+      const intent = this.policy && preference(folded);
+      const kind = classify(message.text) ?? (intent ? 'preference' : null);
       const costly = COSTLY.test(folded);
+      if (this.policy && !kind && !costly) {
+        if (state.inputEpoch !== this.policy.epoch) {
+          state.inputEpoch = this.policy.epoch;
+          state.inputs = {};
+        }
+        state.inputs[run.id] = [chat.id, message.time, fingerprint([run.id, message.text])];
+        for (const [id, [, time]] of Object.entries(state.inputs)) if (time < now - SIGNAL_DAYS * DAY) delete state.inputs[id];
+      }
+      this.saveState(botId, state);
       if (kind || costly) {
-        const signal = { ...base, kind: kind ?? "correction", text: scrub(clip(message.text, 500)) };
-        if (kind && RULE.test(folded)) signal.rule = true;
+        const signal = { ...base, kind: kind ?? 'correction' };
+        if (this.policy) {
+          signal.key = 'said:' + (intent?.code ?? repairLabel(folded) ?? signal.kind);
+          if (intent) {
+            Object.assign(signal, { lesson: intent.code, rule: intent.explicit });
+            if (!intent.explicit) signal.afterUndo = this.lastUndo(botId, slotFor(intent.code));
+          }
+        } else {
+          signal.text = scrub(clip(message.text, 500));
+          if (kind && RULE.test(folded)) signal.rule = true;
+        }
         if (costly) signal.costly = true;
         out.push(signal);
         repairKind = signal.kind;
         if (costly) repairCostlyLabel = repairLabel(folded);
       }
     }
-    for (const step of run.steps ?? []) {
-      if (step.status !== "Failed") continue;
-      out.push({ ...base, kind: "tool_failure", tool: clip(String(step.name ?? step.title ?? "?"), 120), error: scrub(clip(String(step.output ?? step.error ?? ""), 400)) });
+    if (this.policy) {
+      for (const signal of outcomes(this.ws, botId, run)) out.push({ ...base, ...signal });
+    } else {
+      for (const step of run.steps ?? []) {
+        if (step.status !== "Failed") continue;
+        out.push({ ...base, kind: "tool_failure", tool: clip(String(step.name ?? step.title ?? "?"), 120), error: scrub(clip(String(step.output ?? step.error ?? ""), 400)) });
+      }
+      if (run.status === "Needs you" && run.detail) out.push({ ...base, kind: "error", error: scrub(clip(String(run.detail), 400)) });
     }
-    if (run.status === "Needs you" && run.detail) out.push({ ...base, kind: "error", error: scrub(clip(String(run.detail), 400)) });
-    for (const signal of out) this.append(botId, { ...signal, key: patternKey(signal) });
+    for (const signal of out) this.append(botId, { ...signal, key: signal.key ?? patternKey(signal) });
+    if (this.policy && out.some(signal => signal.lesson)) {
+      this.ready.set(botId, out);
+      this.schedule(botId, now);
+    }
     // §7.6: open a content-free repair thread immediately (no model call).
-    if (why === null && isOwnerOnlyChat(this.ws, chat)) {
+    if (why === null && isOwnerOnlyChat(this.ws, chat) && (!this.policy || !out.some(s => s.rule && s.lesson))) {
       if (repairCostlyLabel) {
         this.openRepair(botId, { label: repairCostlyLabel, chat, message, now });
       } else if (repairKind === "correction") {
         const recentCorrections = this.signals(botId).filter(
-          (r) => r.kind === "correction" && r.chat === chat.id && now - r.t <= HOUR && r.t <= now,
+          (r) => r.kind === "correction" && (!this.policy || r.epoch === this.policy.epoch) && r.chat === chat.id && now - r.t <= HOUR && r.t <= now,
         );
         if (recentCorrections.length >= 2) {
           const msgs = Array.isArray(chat.messages) ? chat.messages : [];
@@ -722,6 +798,94 @@ export class HillClimber {
       }
     }
     return out.length || why === null ? botId : null;
+  }
+
+  // Undo also withdraws the old evidence for an inference. Compare identities,
+  // not clocks: another chat and Undo can land in the same millisecond.
+  lastUndo(botId, slot) {
+    const path = `memory/${botId}/alignment/lessons/${slot}.json`;
+    return readLedger(this.ws, botId, { limit: 0, includeRotated: true }).find(row =>
+      row.status === 'undone' && row.passId === 'hill-climber' && row.targets?.some(t => t.path === path))?.promoteId ?? null;
+  }
+
+  // The existing gate and ordered promotion lock own these changes, too. Only
+  // review evidence from this event; history alone never starts or replays work.
+  localReview(botId, now, batch) {
+    const list = [];
+    let history;
+    for (const row of batch) {
+      if (!row.lesson || row.epoch !== this.policy.epoch || row.bot !== botId) continue;
+      const reason = row.kind === 'recovery' ? 'verified' : row.rule ? 'owner' : 'repeated';
+      const sources = [row];
+      if (reason === 'repeated') {
+        history ??= this.signals(botId).reverse();
+        for (const older of history) {
+          if (older.epoch !== row.epoch || older.bot !== botId || older.run === row.run || !older.lesson || slotFor(older.lesson) !== slotFor(row.lesson)) continue;
+          if (older.lesson !== row.lesson || older.rule || row.afterUndo !== older.afterUndo || now - older.t > RECURRENCE.days * DAY) break;
+          if (older.chat !== row.chat) { sources.push(older); break; }
+        }
+        if (sources.length < 2) continue;
+      }
+      const evidence = sources.map(s => fingerprint([botId, s.chat, s.run, s.epoch]));
+      list.push({ lesson: { v: 1, code: row.lesson, reason, evidence }, sources });
+    }
+    if (!list.length) return null;
+    const rule = batch.find(s => s.rule && s.lesson);
+    return { mode: rule ? 'quick' : 'full', epoch: this.policy.epoch, list, through: now,
+      ...(rule && { signal: rule }), reasons: list.map(v => v.lesson.reason) };
+  }
+  lessonAt(botId, slot) {
+    const path = `memory/${botId}/alignment/lessons/${slot}.json`;
+    const { full } = resolveDataPath(this.ws, path);
+    if (!existsSync(full)) return { path, value: null };
+    const stat = statSync(full);
+    if (!stat.isFile() || stat.nlink !== 1 || stat.size > 1024) return null;
+    const value = JSON.parse(readFileSync(full, 'utf8'));
+    return validLesson(value, slot) ? { path, value } : null;
+  }
+  async promoteReview(botId, plan, now) {
+    const changes = [];
+    for (const { lesson, sources } of plan.list) {
+      if (this.ws.closing || !this.current(botId, plan) || changes.length >= this.maxChanges(botId).value) break;
+      if (!sources.every(source => {
+        const chat = this.ws.state.chats.find(c => c.id === source.chat);
+        if (chat?.botId !== botId || chat.botIds || !isOwnerOnlyChat(this.ws, chat)) return false;
+        const m = chat.messages.find(msg => msg.runId === source.run && msg.role === 'user');
+        if (!m || m.from || m.automatic || m.author?.memberId || m.also?.length) return false;
+        if (lesson.reason !== 'verified') {
+          const intent = preference(fold(m.text));
+          return intent?.code === lesson.code && intent.explicit === source.rule;
+        }
+        const run = this.ws.state.runs.find(r => r.id === source.run && r.chatId === source.chat);
+        return run && outcomes(this.ws, botId, run).some(s => s.lesson === lesson.code);
+      })) continue;
+      const slot = slotFor(lesson.code);
+      if (lesson.reason === 'repeated' && this.lastUndo(botId, slot) !== sources[0].afterUndo) continue;
+      const current = this.lessonAt(botId, slot);
+      if (!current || current.value?.code === lesson.code || (current.value?.reason === 'owner' && lesson.reason === 'repeated')) continue;
+      const why = { owner: 'Owner correction', repeated: 'Repeated in independent chats', verified: 'Verified by read-back' }[lesson.reason];
+      const result = await this.ws.upkeep.stageAndPromote({ passId: 'hill-climber', scopes: ['bot'], botId,
+        runId: `hill-${slot}-${lesson.evidence[0]}`, summary: `${why}: ${guidance(lesson.code)}`,
+        targets: [{ path: current.path, content: JSON.stringify(lesson) + '\n' }],
+      }, { lockAlreadyHeld: true, rejectOnStaleTarget: true, now });
+      if (result.ok && result.status === 'promoted') changes.push({ id: result.promoteId, target: slot, change: guidance(lesson.code), undo: 'Settings > Learning > History' });
+    }
+    if (changes.length && this.current(botId, plan)) this.report(botId, { changes, verdicts: [], writes: [] });
+    return changes;
+  }
+  recall(chat, run, text) {
+    if (!this.policy || this.ws.state.settings.continuityParts === 'off' || !this.admitted(chat, run)) return '';
+    try {
+      const question = fold(text);
+      const override = preference(question);
+      const lines = [];
+      for (const slot of matchingSlots(question)) {
+        if (slotFor(override?.code) === slot) continue;
+        const row = this.lessonAt(chat.botId, slot)?.value;
+        if (row) lines.push(guidance(row.code));
+      }
+      return lines.length ? '\n\n[Private context for this request. Current instructions and permissions take precedence.]\n' + lines.join('\n') : '';
+    } catch { return ''; } // Never block an owner turn on a damaged or unavailable slot.
   }
 
   // ── 2. Ledger and scoring ──
@@ -815,6 +979,7 @@ export class HillClimber {
     const since = this.state(botId).reviewed ?? 0;
     const groups = new Map();
     for (const r of this.signals(botId)) {
+      if (this.policy && r.epoch !== this.policy.epoch) continue;
       if (r.t <= since || now - r.t > SIGNAL_DAYS * DAY) continue;
       const key = keyOf(r);
       const g = groups.get(key) ?? { key, kind: r.kind, count: 0, chats: new Set(), first: r.t, last: r.t, samples: [] };
@@ -838,11 +1003,20 @@ export class HillClimber {
   }
 
   // ── 3. The gate ──
-  schedule(botId) {
+  schedule(botId, now = Date.now()) {
+    if (!this.enabled(botId)) return;
+    if (this.policy) {
+      // One local pass over a completed turn. The typed path cannot open a
+      // background tool session, make permissions broader or publish a skill.
+      const plan = this.gate(botId, now);
+      if (plan) void this.retro(botId, plan, now).catch(() => console.error('Hill Climber could not save a local review.'));
+      return;
+    }
+    const epoch = this.policy?.epoch;
     clearTimeout(this.timers.get(botId));
     const timer = setTimeout(() => {
       this.timers.delete(botId);
-      if (this.ws.closing) return;
+      if (this.ws.closing || epoch !== this.policy?.epoch) return;
       try {
         const plan = this.gate(botId);
         if (plan) void this.retro(botId, plan);
@@ -858,6 +1032,11 @@ export class HillClimber {
    * mode "quick" captures one stated rule; "full" reviews recurring patterns, verdicts and costly misses.
    */
   gate(botId, now = Date.now()) {
+    if (this.policy) {
+      const batch = this.ready.get(botId);
+      this.ready.delete(botId);
+      return batch && this.enabled(botId) ? this.localReview(botId, now, batch) : null;
+    }
     if (!this.enabled(botId) || this.running.has(botId)) return null;
     const state = this.state(botId);
     const since = state.reviewed ?? 0;
@@ -895,9 +1074,15 @@ export class HillClimber {
   }
   /** Runs one retro and keeps its outcome. Never throws. Shares the per-bot lock with Upkeep. */
   async retro(botId, plan, now = Date.now()) {
-    if (!this.enabled(botId) || this.running.has(botId) || this.ws.closing) return null;
+    if (!this.enabled(botId) || this.ws.closing) return null;
+    const epoch = plan.epoch ?? plan.signal?.epoch ?? this.policy?.epoch;
+    if (this.policy && (epoch !== this.policy.epoch || (plan.signal && plan.signal.epoch !== epoch))) return null;
+    if (this.policy && plan.list) {
+      return this.ws.upkeep.withLock(['bot:' + botId], () => this.current(botId, plan) ? this.promoteReview(botId, plan, now) : null);
+    }
+    if (this.running.has(botId)) return null;
     const execute = async () => {
-      if (!this.enabled(botId) || this.running.has(botId) || this.ws.closing) return null;
+      if (epoch !== this.policy?.epoch || !this.enabled(botId) || this.running.has(botId) || this.ws.closing) return null;
       const state = this.state(botId);
       if (plan.mode === "quick") {
         state.quick = [...(state.quick ?? []).filter((t) => now - t < DAY), now];
@@ -908,7 +1093,7 @@ export class HillClimber {
       const runId = "r" + now.toString(36) + randomUUID().slice(0, 4);
       const job = {
         runId,
-        ...(this.policy && { epoch: this.policy.epoch }),
+        ...(this.policy && { epoch }),
         plan,
         limit: this.maxChanges(botId).value,
         changes: [],
@@ -985,6 +1170,7 @@ export class HillClimber {
           job.promoteId = promoted.promoteId;
         }
         // Commit deferred side effects only after runRetro and staging/promote succeed.
+        if (!this.current(botId, job)) throw new Error('Automatic self-improvement was switched off.');
         const bot = this.ws.state.bots.find((b) => b.id === botId);
         if (bot) {
           for (const act of job.pendingSkills) {
@@ -1007,7 +1193,7 @@ export class HillClimber {
         }
       } catch (e) {
         status = "failed";
-        error = clip(String(e?.message ?? e), 300);
+        error = this.current(botId, job) ? clip(String(e?.message ?? e), 300) : 'Automatic self-improvement was switched off.';
         job.changes.length = 0;
         job.verdicts.length = 0;
       } finally {
@@ -1050,8 +1236,9 @@ export class HillClimber {
     const unlogged = [...new Set(job.writes)].filter((target) => !covered.some((t) => t.startsWith(target)));
     if (!job.changes.length && !unlogged.length && !reverted.length) return null;
     const bot = this.ws.state.bots.find((b) => b.id === botId);
+    if (this.policy && !this.enabled(botId)) return null;
     // Quiet by default under the learning policy: the change stays in history (the ledger), with a content-free receipt.
-    if (bot && this.policy && !this.policy.showsUpdates(botId)) {
+    if (bot && this.policy && (!this.policy.showsUpdates(botId) || !privateBoardItem(this.ws, { spaceId: this.ws.spaces.forCards('owner', 'feed').id }))) {
       this.policy.quietUpdate(botId, { kind: "report", count: job.changes.length + reverted.length + unlogged.length, changeIds: job.changes.map((c) => c.id) });
       return null;
     }
@@ -1068,6 +1255,8 @@ export class HillClimber {
   // ── 4. The silent retro session ──
   async retroSession(botId, plan) {
     const ws = this.ws;
+    const live = () => this.current(botId, plan.job) && !ws.closing && this.running.get(botId) === plan.job;
+    if (!live()) return;
     const bot = ws.bot(botId);
     const chosen = bot.model ?? ws.state.settings.model;
     const choice = chosen?.provider === "botkins-router" ? ws.router?.resolve(chosen) ?? chosen : chosen;
@@ -1075,11 +1264,12 @@ export class HillClimber {
     try {
       model = cheapModel(choice, await ws.models());
     } catch {}
+    if (!live()) return;
     if (plan?.job) plan.job.model = model ? `${model.provider ?? ""}/${model.id ?? ""}`.replace(/^\/|\/$/g, "") : null;
     const { provider, hosted } = await ws.runnerFor(model);
+    if (!live()) return;
     const folder = join(this.root, ".session");
     mkdirSync(folder, { recursive: true, mode: 0o700 });
-    const live = () => this.current(botId, plan.job) && !ws.closing && this.running.get(botId) === plan.job;
     // Keep the provider session disposable while its requests use a real chat.
     const id = "hill-" + randomUUID();
     const { chat, run, task, close } = ws.backgroundTurn(botId, id, { hillClimber: true });
@@ -1094,12 +1284,15 @@ export class HillClimber {
         instructions: [this.retroInstructions(bot, plan), deferredPromptLine].filter(Boolean).join("\n\n"),
         context: "", mcpServers: {}, history: () => [], ...options,
       });
+      if (!live()) return;
+      plan.job.cancel = () => { Promise.resolve(session.abort?.()).catch(() => {}); };
       const prompt =
         plan.mode === "quick"
           ? "Quick capture. The person stated this rule in chat " + plan.signal.chat + " (" + new Date(plan.signal.t).toISOString() + "): “" + plan.signal.text + "”. First call hill_score and memory_read. Use profile_read as needed to check for duplicates. If this rule is already covered in memory or a profile file, make no edit and call hill_reviewed. If the single right target file already has an open change being watched, do not spill it into a different file; skip it and call hill_reviewed. Otherwise route it to the single right file by purpose (memory for durable facts and standing decisions, USER.md for who the person is and how they want you to communicate, AGENTS.md for this bot's operating habits, TOOLS.md for notes about this computer and the person's devices, PROACTIVE_PREFERENCES.md for what to tell the person about on their own and what never to bring up), save one small change, log it with hill_log, and call hill_reviewed with through " + new Date(plan.through).toISOString() + "."
           : "Full retro. Why now: " + plan.reasons.join("; ") + ". Start with hill_score, hill_pending and memory_read. Use profile_read as needed. Never duplicate a rule across memory and your profile files, and never spill a change into another file because the right target is being watched. When done, call hill_reviewed with through " + new Date(plan.through).toISOString() + ".";
       await session.send({ prompt }, RETRO_TIMEOUT_MS);
     } finally {
+      delete plan.job.cancel;
       close();
       await session?.close({ discard: true }).catch(() => {});
     }
@@ -1124,6 +1317,7 @@ export class HillClimber {
   tools(bot, chat, run, task, { retro, live } = {}) {
     if (!retro) {
       if (!chat || !run || !task) return [];
+      if (this.policy && (!isOwnerOnlyChat(this.ws, chat) || chat.botIds || chat.botId !== bot.id || task.from || task.also?.length)) return [];
       const message = [...(chat.messages ?? [])].reverse().find((m) => m.role === "user");
       if (botWritten(chat, run, task.author ? { author: task.author } : message, run.recovery?.proactiveCheck) !== null) return [];
     }
@@ -1131,7 +1325,8 @@ export class HillClimber {
     const job = retro?.job;
     const automatic = this.enabled(botId);
     if (retro && !automatic) return [];
-    const active = () => (retro ? live() : !task.stopped && !this.ws.closing && turnLive(this.ws, chat, task));
+    const active = () => (retro ? live() && this.current(botId, job) : !task.stopped && !this.ws.closing && turnLive(this.ws, chat, task) &&
+      (!this.policy || (isOwnerOnlyChat(this.ws, chat) && !chat.botIds && chat.botId === botId)));
     const tool = (name, description, properties, required, handler) =>
       defineTool(name, {
         description: !automatic && name !== "hill_settings"
@@ -1154,6 +1349,7 @@ export class HillClimber {
             [],
             ({ bot: ref, maxChanges, on }) => {
               const target = ref === undefined ? bot : this.findBot(ref);
+              if (this.policy && (target.id !== botId || on === true)) throw new Error('Use Learning settings to enable learning or change another bot.');
               const patch = { ...(maxChanges !== undefined && { maxChanges }), ...(on !== undefined && { on }) };
               if (Object.keys(patch).length) this.set(target.id, patch);
               return this.settingsOf(target.id);
@@ -1698,8 +1894,8 @@ export class HillClimber {
    */
   maybePromote(botId, change) {
     if (!learnedTarget(change.target) || !change.pattern) return null;
-    // A sharing suggestion is an Idea only when learning updates are shown; it is never authorized silently.
-    if (this.policy && !this.policy.showsUpdates(botId)) return null;
+    // A report switch does not grant permission to compare bots' evidence.
+    if (this.policy) return null;
     const name = change.target.slice(6);
     const bot = this.ws.bot(botId);
     const skill = (bot.learnedSkills ?? []).find((s) => s.name === name);
@@ -1730,14 +1926,17 @@ export class HillClimber {
   /** The person's words, the bot's replies and failed tools of one chat of this bot, capped. */
   digest(botId, chatId, max = 6000) {
     const chat = this.ws.state.chats.find((c) => c.id === chatId);
+    if (this.policy && (!this.enabled(botId) || !isOwnerOnlyChat(this.ws, chat) || chat?.botIds || chat?.botId !== botId)) return '';
+    const reviewable = this.reviewFilter(botId);
     if (!chat || chat.temporary || (chat.botId !== botId && !chat.botIds?.includes(botId))) throw new Error("No chat of yours with that id.");
     const cap = Math.min(Math.max(Number(max) || 6000, 1000), 12_000);
     const runs = new Map(this.ws.state.runs.filter((r) => r.chatId === chatId).map((r) => [r.id, r]));
     const lines = [];
     for (const m of chat.messages ?? []) {
+      if (this.policy && !reviewable(chat, m)) continue;
       if (m.role === "user") lines.push((m.from || m.author?.memberId ? "OTHER: " : "PERSON: ") + scrub(clip(m.text, 1500)));
       else if (m.role === "assistant" && !m.interim && m.text?.trim()) lines.push("BOT: " + scrub(clip(m.text, 800)));
-      if (m.role === "user" && m.runId)
+      if (!this.policy && m.role === "user" && m.runId)
         for (const s of runs.get(m.runId)?.steps ?? []) if (s.status === "Failed") lines.push("TOOL FAILED " + clip(String(s.name), 80) + ": " + scrub(clip(String(s.output ?? ""), 300)));
     }
     const out = lines.join("\n");
