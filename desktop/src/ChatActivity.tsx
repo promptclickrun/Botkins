@@ -1129,9 +1129,13 @@ export function RunCards({
   pickModel,
   spaces,
   openSpace,
+  openMcpApp,
+  inlineAppId,
   onContextMenu,
 }: {
   run: Run;
+  openMcpApp?: (runId: string, cardId: string) => void;
+  inlineAppId?: string;
   prefill: (s: string) => void;
   pickModel?: () => void;
   spaces?: Array<{ id: string; name?: string; builtin?: string; mine?: boolean; can?: string | null }>;
@@ -1176,7 +1180,13 @@ export function RunCards({
       {run.connects?.map((card) => (
         <ConnectCard key={card.id} chatId={run.chatId} card={card} />
       ))}
-      {run.mcpApps?.map((card) => (
+      {run.mcpApps?.map((card) => openMcpApp ? (
+        <div key={card.id} className="frost-launcher">
+          <span>{card.title || card.tool}</span>
+          <button type="button" className="frost-trigger primary" aria-haspopup="dialog" aria-expanded={inlineAppId === card.id}
+            onClick={() => openMcpApp(run.id, card.id)}>Open</button>
+        </div>
+      ) : (
         <FrostCard key={card.id} title={card.title || card.tool} action="Open">
           <McpAppCard chatId={run.chatId} card={card} />
         </FrostCard>

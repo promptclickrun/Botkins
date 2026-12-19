@@ -4,6 +4,12 @@ A bot can open the pane beside a chat and show a panel in it: a page it wrote (a
 
 The code is `desktop/sidepane.mjs` (state and tools), `desktop/webviewer.mjs` (the website viewer's guards) and `src/SidePane.tsx` (the pane in the window). The app lists the capability `"side-pane-v1"`.
 
+## MCP Apps on this computer
+
+Open an MCP App in chat, then choose **Open in side pane** to use it in Studio. **Back to chat** returns to the card. Switching views loads the saved page, tool input and result. It does not run the original tool or fetch the page from the server again. An action inside the app still goes through the card's access and approval checks.
+
+The desktop renderer offers the MCP Apps `pip` display mode alongside `inline` when it can serve the card from this computer. The tab belongs to this window, not `chat.pane`. Paired phones and chats hosted on another computer do not receive the tab or the control.
+
 ## State
 
 Each chat carries its pane in the app's state, so every client sees the same tabs:
