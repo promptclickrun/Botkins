@@ -78,6 +78,14 @@ test("helpers, workers and background commands are one row each, nested workers 
   assert.deepEqual(workRows(undefined, workers), []);
 });
 
+test("a listed worker owns nested helper calls, but a real child worker keeps its own row", () => {
+  const helper = { id: "review", name: "Reviewer", started: at(3), status: "Running" as const, parentAgentId: "parent" };
+  const turn = run({ agents: [helper], steps: [build({ agentId: "review" })] });
+  assert.deepEqual(workRows(turn, [worker("parent")]).map(r => r.id), ["parent"]);
+  assert.deepEqual(workRows(turn, [worker("parent"), worker("review", {parentAgentId:"parent"})]).map(r => r.id), ["parent", "review"]);
+  assert.deepEqual(workRows(turn, [worker("parent", {runId:"older"})]).map(r => r.id), ["review", "build"]);
+});
+
 test("what is outside the trail: N in background while it runs, and Worked for … · N still running once it ended", () => {
   assert.equal(backgroundWords({ running: 2, waiting: 0, failed: 0 }), "2 in background");
   assert.equal(backgroundWords({ running: 0, waiting: 1, failed: 0 }), "");

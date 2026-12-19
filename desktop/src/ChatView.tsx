@@ -607,7 +607,7 @@ function ChatViewBody({
   // independently control whether each kind shows in the chat at all.
   const work = state.settings.work ?? "lines";
   const showTools = state.settings.tools !== false;
-  const { showThinking, showUpdates, liveThinking, liveStream } = liveTurnDisplay({
+  const { showThinking, showUpdates, liveThinking, liveStream, liveIntent } = liveTurnDisplay({
     settings: { showThinking: state.settings.showThinking !== false, showUpdates: state.settings.showUpdates },
     stream: state.streams[chat.id],
     thinking,
@@ -2649,6 +2649,7 @@ function ChatViewBody({
           {/* Keep one stable bubble after both reply paths, never inside a transient update or tool row. */}
           {!transcriptWindow.hasNewer && rippleShows(latest, busy, turnWaits || !!chat.waitingForOwner) && (!responseHost || responseHost.state === "online") && (
             <LiveSegment key={target} run={timelineBusy ? latest : undefined} jobs={timelineBusy ? latestJobs : []}
+              intent={liveIntent}
               open={openerFor(latest?.id ?? "")} openJob={jobOpenerFor(latest?.id ?? "")}
               writing={answering || (!timelineBusy && hasText && showUpdates)} showThinking={showThinking} showTools={showTools}>
               <Ripple animate={onScreen && !(paneShown && (narrow || focusStudio)) && state.settings.appearance.avatarAnimations !== false} />

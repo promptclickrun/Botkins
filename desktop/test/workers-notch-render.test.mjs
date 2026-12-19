@@ -52,6 +52,14 @@ const row = (id, status, runId = "r1") => ({ id, kind: "subagent", label: id, ch
 const run = { id: "r1", chatId: "c1", status: "Completed" };
 const render = (component, jobs, requests) => renderToStaticMarkup(React.createElement(component, { jobs, requests, open() {} }));
 
+test("a command under a rolled-up helper does not count twice", () => {
+  const parent = row('parent','running');
+  const run = {id: parent.runId, chatId: parent.chatId, agents: [{id:'child', parentAgentId:'parent', name:'Check', status:'Running', started:1}],
+    steps: [{id:'nested',agentId:'child',name:'bash',label:'Build',background:true,status:'Running',started:2}]};
+  assert.deepEqual(backgroundWork(run,[parent]).map(r => r.id), ['parent']);
+  assert.deepEqual(backgroundWork(run,[]).map(r => r.id), ['child','nested']);
+});
+
 test("work stays with its own turn, including waiting and terminal history", () => {
   const jobs = backgroundWork(run, [row("old", "running", "r0"), row("active", "running"), row("queued", "waiting"), row("previous", "done"), { ...row("speaker", "running"), kind: "agent" }]);
   assert.equal(runningJobs(jobs), 1);

@@ -21,7 +21,8 @@ function actionWords(step: Step) {
   return stepHeadline(step) || summarizeSteps([step], { running: true }) || "Working";
 }
 
-export function LiveSegment({ run, jobs, openJob, open, showThinking, showTools, writing, children }: {
+export function LiveSegment({ run, jobs, openJob, open, showThinking, showTools, writing, intent, children }: {
+  intent?: string;
   run?: Run;
   jobs: readonly WorkJob[];
   openJob: (job: WorkJob) => void;
@@ -40,7 +41,8 @@ export function LiveSegment({ run, jobs, openJob, open, showThinking, showTools,
   // Updates and the current thought are already in the transcript. The current step
   // stays on the toggle, below the grouped history and above Ripple when expanded.
   const story = useMemo(() => expanded && run ? turnStory(run, [], [], step => step.id === active?.id, { thinking: false }) : null, [expanded, run, active?.id]);
-  const label = writing ? "" : active ? actionWords(active) : showThinking ? "Thinking" : expandable ? "Working" : "";
+  const update = intent?.replace(/\s+/g, " ").trim().replace(/(…|\.\.\.)$/, "").trimEnd();
+  const label = writing ? "" : active ? actionWords(active) : update || (showThinking ? "Thinking" : expandable ? "Working" : "");
   return <div className={"live-work" + (expanded ? " expanded" : "")}>
     {story && run && <div className="live-work-history">
       <WorkHistory story={story} run={run} open={open} />
@@ -52,7 +54,7 @@ export function LiveSegment({ run, jobs, openJob, open, showThinking, showTools,
       <span className="work-story-words">{label}</span>
       {running > 0 && <span className="work-story-time">{running} in background</span>}
       {expanded ? <ChevronDown size={13} aria-hidden="true" /> : <ChevronRight size={13} aria-hidden="true" />}
-    </button> : label && <span className="live-work-label" role="status">{label}</span>}
+    </button> : label && <span className="live-work-label work-story-words" role="status" title={label}>{label}</span>}
     {children}
   </div>;
 }

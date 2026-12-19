@@ -1,7 +1,7 @@
 import { ChevronRight, Terminal, TriangleAlert, Users } from "lucide-react";
 import { parseStepInput } from "./activityModel";
 import { isBackground } from "./activityStory";
-import { statusWords, type ChildWorkRow, type ChildWorkStatus } from "./shared/childWork";
+import { statusWords, workerCoverage, type ChildWorkRow, type ChildWorkStatus } from "./shared/childWork";
 import type { Run } from "./types";
 
 export type WorkJob = {
@@ -29,14 +29,13 @@ export function backgroundWork(run: Run, workers: readonly ChildWorkRow[]): Work
     const { id, label, started, status, finished } = worker;
     jobs.set(id, { id, label, started, worker, status: status === "running" && finished != null ? "done" : status });
   }
+  const covered = workerCoverage(run.agents, new Set(jobs.keys()));
   for (const helper of run.agents ?? []) {
-    // The host rolls a nested helper into the parent worker on the same run.
-    const parent = (helper as typeof helper & { parentAgentId?: string }).parentAgentId;
-    if (jobs.has(helper.id) || (parent && jobs.get(parent)?.worker)) continue;
+    if (covered.has(helper.id)) continue;
     jobs.set(helper.id, { id: helper.id, label: helper.name, started: helper.started, status: jobStatus(helper.status, helper.finished) });
   }
   for (const step of run.steps ?? []) {
-    if (!isBackground(step) || jobs.has(step.id) || (step.agentId && jobs.get(step.agentId)?.worker)) continue;
+    if (!isBackground(step) || jobs.has(step.id) || (step.agentId && covered.has(step.agentId))) continue;
     const label = parseStepInput(step).description || (step.label !== step.name && step.label) || "Background command";
     jobs.set(step.id, { id: step.id, label, command: true, started: step.started, status: jobStatus(step.status, step.finished) });
   }

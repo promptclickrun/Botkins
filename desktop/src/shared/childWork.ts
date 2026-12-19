@@ -504,6 +504,18 @@ export function workerHistory(detail: ChildWorkDetailView): WorkerHistoryItem[] 
   return out;
 }
 
+/** The host folds a helper's pre-work and commands into its listed parent. Apply this
+ * only to fallback run records; never remove independently listed child workers. */
+export function workerCoverage(agents: readonly { id: string; parentAgentId?: string }[] | undefined, listed: ReadonlySet<string>): ReadonlySet<string> {
+  if (!listed.size || !agents?.length) return listed;
+  let covered: Set<string> | undefined;
+  for (const agent of agents) {
+    if (agent.parentAgentId && listed.has(agent.parentAgentId) && !listed.has(agent.id))
+      (covered ??= new Set(listed)).add(agent.id);
+  }
+  return covered ?? listed;
+}
+
 /**
  * Returns a view of `run` with any teammate asks, helper agents, and rail-covered steps already
  * covered by the top Workers ledger (`workerIds`) stripped out, so inline CrewCard,
@@ -522,7 +534,8 @@ export function filterRunForWorkerLedger<
   workerIds?: ReadonlySet<string>,
 ): R {
   if (!workerIds?.size) return run;
-  const agents = run.agents?.filter((a) => !workerIds.has(a.id));
+  const covered = workerCoverage(run.agents, workerIds);
+  const agents = run.agents?.filter((a) => !covered.has(a.id));
   const strippedAsks = run.teamwork?.filter((a) => workerIds.has(a.id)) ?? [];
   const teamwork = run.teamwork?.filter((a) => !workerIds.has(a.id));
   const sameAgents = (agents?.length ?? 0) === (run.agents?.length ?? 0);
@@ -532,7 +545,7 @@ export function filterRunForWorkerLedger<
     if (ask.toolCallId) strippedStepIds.add(ask.toolCallId);
   }
   const steps = run.steps?.filter((step) => {
-    if (step.agentId && workerIds.has(step.agentId)) return false;
+    if (step.agentId && covered.has(step.agentId)) return false;
     if (step.status === "Failed" || step.source) return true;
     if (strippedStepIds.has(step.id)) return false;
     // Legacy teammate asks without `toolCallId`: match unambiguously against the stripped ask,
