@@ -210,10 +210,13 @@ export default function Chat() {
       {settings?.selfImprovement !== undefined && (
         <View>
           {/* With the learning policy, Learn as you go replaces the earlier switch (src/features/settings/Learning.tsx). */}
-          <Label>{learning.available ? LEARNING_COPY.settingsTitle : "Self-improvement"}</Label>
+          <Label>{learning.available || learning.recovery ? LEARNING_COPY.settingsTitle : "Self-improvement"}</Label>
           {learning.available && <LearningSwitches />}
+          {!!learning.recovery && (
+            <T variant="footnote" color="muted" accessibilityRole="text" accessibilityLiveRegion="polite" style={{ paddingHorizontal: space.xs, paddingBottom: space.sm }}>{learning.recovery}</T>
+          )}
           <Group>
-            {!learning.available && (
+            {!learning.available && !learning.recovery && (
               <Row
                 title="Bots learn from chats"
                 subtitle={canManage && online ? "Each bot's switch is on its page" : canManage ? "Change it when your computer is back" : "The computer's owner changes it"}

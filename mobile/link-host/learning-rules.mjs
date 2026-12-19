@@ -8,6 +8,10 @@
 // and never overrides a newer choice made on another device. A client never rebases a write onto a newer
 // revision: that would turn an old tap into a new decision. Applying a change records the field's new revision,
 // so a retry of an applied change can never apply again, retained request id or not.
+//
+// A record written before per-field history (`fields` absent) carries `floor`: the revision it had then. A field
+// with no recorded change reads as changed at `floor`, so a write made before the upgrade conflicts rather than
+// reversing a choice whose history is unknown. New records start at floor 0.
 
 export const POLICY_VERSION = 1;
 export const CONSENT_STATES = Object.freeze(["unset", "skipped", "yes", "no", "legacy"]);
@@ -53,6 +57,9 @@ export function validateChange(change) {
   return change;
 }
 
+/** When a field last changed: its recorded revision, else the record's floor (unknown history), else 0. */
+export const lastChange = (record, field) => record.fields?.[field] ?? record.floor ?? 0;
+
 /** A record's per-field revisions, read strictly: null when present and not { name: whole number }. */
 export function normalizeFields(raw) {
   if (raw === undefined) return {};
@@ -95,7 +102,7 @@ export function decide(record, change, bots) {
   if (rest.setup === "yes" && rest.botId) touched.push("agent:" + rest.botId);
   if (rest.showUpdates !== undefined) touched.push("showUpdates");
   if (rest.agent) touched.push("agent:" + rest.agent.botId);
-  const moved = touched.filter((f) => (record.fields?.[f] ?? 0) > expectedRevision);
+  const moved = touched.filter((f) => lastChange(record, f) > expectedRevision);
   if (expectedRevision > record.revision || moved.length) return { kind: "conflict", fields: moved };
 
   const next = { ...record, consent: { ...record.consent }, optedOut: [...record.optedOut], fields: { ...record.fields }, requests: [...record.requests] };

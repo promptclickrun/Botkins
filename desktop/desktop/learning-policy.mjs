@@ -46,7 +46,7 @@ export const learningPolicyEnabled = (env = process.env) => env?.BOTKINS_ENABLE_
 
 
 function fresh(now) {
-  return { v: POLICY_VERSION, revision: 0, epoch: 0, consent: { state: "unset" }, showUpdates: false, optedOut: [], fields: {}, requests: [], receipts: [], createdAt: new Date(now).toISOString() };
+  return { v: POLICY_VERSION, revision: 0, epoch: 0, consent: { state: "unset" }, showUpdates: false, optedOut: [], fields: {}, floor: 0, requests: [], receipts: [], createdAt: new Date(now).toISOString() };
 }
 
 /** Reads a saved v1 record strictly, or null when any field is not what this version writes. */
@@ -58,9 +58,12 @@ export function normalizeRecord(raw) {
   if (!Array.isArray(raw.optedOut) || !raw.optedOut.every((id) => typeof id === "string" && BOT_ID.test(id))) return null;
   if (!Array.isArray(raw.requests) || !raw.requests.every((r) => r && typeof r.id === "string" && typeof r.hash === "string" && intOk(r.revision))) return null;
   if (!Array.isArray(raw.receipts) || !raw.receipts.every((r) => r && typeof r.id === "string")) return null;
-  // Per-field revisions (learning-rules.mjs decide); a record from before them has none, which reads as 0.
+  // Per-field revisions (learning-rules.mjs decide). A record from before them has none: its history is unknown,
+  // so every field reads as changed at the revision the record had then (`floor`), never at 0.
   const fields = normalizeFields(raw.fields);
   if (!fields) return null;
+  if (raw.floor !== undefined && (!intOk(raw.floor) || raw.floor > raw.revision)) return null;
+  const floor = raw.floor ?? (raw.fields === undefined ? raw.revision : 0);
   return {
     v: POLICY_VERSION,
     revision: raw.revision,
@@ -69,6 +72,7 @@ export function normalizeRecord(raw) {
     showUpdates: raw.showUpdates,
     optedOut: [...new Set(raw.optedOut)].sort(),
     fields,
+    floor,
     requests: raw.requests.slice(-REQUESTS_MAX),
     receipts: raw.receipts.slice(-RECEIPTS_MAX),
     ...(typeof raw.createdAt === "string" && { createdAt: raw.createdAt }),

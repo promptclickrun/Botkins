@@ -43,6 +43,8 @@ function HostLearning({ bots, fallback, rest, host, marker }: { bots: Bot[]; fal
   useEffect(() => {
     api.learningPolicy().then((v) => take(v as PolicyView)).catch(() => live.current && setFailed(true));
   }, [marker]);
+  // Held for recovery: its message shows instead of the earlier switch, which would read off and change nothing.
+  if (view && !policyAvailable(view) && view.recovery) return <Group title={LEARNING_COPY.settingsTitle} footer={<span role="status">{view.recovery.message}</span>}>{null}</Group>;
   if (failed || (view && !policyAvailable(view))) return <>{fallback}</>;
   if (!policyAvailable(view)) return null;
   const flip = async (key: "learn" | "showUpdates", value: boolean) => {

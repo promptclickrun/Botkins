@@ -32,7 +32,10 @@ export function useLearningPolicy() {
     if (host && cap && !member && ready) void loadLearning(host);
   }, [host, cap, member, ready]);
   const available = !!host && cap && !member && !!state && policyAvailable(state.view);
-  return { host, available, on: !!state && shownValue(state, "learn") === true, state };
+  // The computer holds its learning record for recovery: its message shows instead of any switch, old or new.
+  const view = state?.view;
+  const recovery = !!host && cap && !member && view && view.available === false && view.recovery ? view.recovery.message : null;
+  return { host, available, recovery, on: !!state && shownValue(state, "learn") === true, state };
 }
 
 export function LearningSwitches() {

@@ -507,3 +507,38 @@ test("new and imported agents carry the projection from their first save, so a r
   assert.deepEqual(ids.map((id) => back.hillClimber.enabled(id)), [true, false, true, false], "member agents stay off");
   assert.deepEqual(ids.map((id) => back.bot(id).learning?.report), [false, false, false, false]);
 });
+
+test("a v1 record without per-field history: its revision is the floor, kept over unrelated changes and restarts", (t) => {
+  const dir = join(tempDir(t), "data");
+  seed(dir, { existing: true });
+  mkdirSync(join(dir, "learning"), { recursive: true });
+  // Skip r1, No r2, pip off r3, as an earlier build wrote it: no `fields`, no `floor`.
+  const at = "2026-12-19T20:00:00.000Z";
+  writeFileSync(policyFile(dir), JSON.stringify({
+    v: 1, revision: 3, epoch: 2, consent: { state: "no", at, source: "settings" }, showUpdates: false, optedOut: ["pip"],
+    requests: [{ id: "s1", hash: "h1", revision: 1, at }, { id: "n2", hash: "h2", revision: 2, at }, { id: "o3", hash: "h3", revision: 3, at }],
+    receipts: [], createdAt: at,
+  }));
+  const ws = open(t, dir);
+  const queued = (requestId, change) => ws.learningPolicy.set({ requestId, expectedRevision: 1, ...change });
+  // Two distinct changes queued at r1 on a device: neither may reverse a choice with unknown history.
+  assert.equal(queued("q-learn", { learn: true }).reason, "conflict");
+  assert.equal(queued("q-agent", { agent: { botId: "pip", on: true } }).reason, "conflict");
+  assert.equal(queued("q-scout", { agent: { botId: "scout", on: false } }).reason, "conflict", "even a field never changed: its history is unknown");
+  assert.deepEqual([ws.learningPolicy.view().consent.state, ws.learningPolicy.allows("pip")], ["no", false]);
+  // An unrelated change made against the current revision applies; the floor stays.
+  assert.equal(ws.learningPolicy.set({ requestId: "u4", expectedRevision: 3, showUpdates: true }).applied, true);
+  assert.equal(onDisk(dir).floor, 3);
+  ws.close();
+  const again = open(t, dir);
+  assert.equal(again.learningPolicy.set({ requestId: "q-learn-2", expectedRevision: 2, learn: true }).reason, "conflict", "after restart too");
+  assert.equal(again.learningPolicy.set({ requestId: "q-agent-2", expectedRevision: 3, agent: { botId: "pip", on: true } }).applied, true, "made against what the record is now");
+  assert.equal(again.learningPolicy.set({ requestId: "q-learn-3", expectedRevision: 4, learn: true }).applied, true);
+  assert.equal(onDisk(dir).floor, 3);
+  // New records start at floor 0, and a floor above the revision is refused as damaged.
+  const fresh = join(tempDir(t), "fresh");
+  seed(fresh);
+  open(t, fresh);
+  assert.equal(onDisk(fresh).floor, 0);
+  assert.equal(normalizeRecord({ ...onDisk(fresh), floor: 9 }), null);
+});

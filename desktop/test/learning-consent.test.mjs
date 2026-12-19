@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { Workspace, starterBots } from "./starter.mjs";
 import { fakeClient, tempDir } from "./fake-copilot.mjs";
 import { validateChange } from "../desktop/learning-policy.mjs";
+import { afterAnswer } from "../src/shared/learningConsent.ts";
 import { asksSetup, historyRows, LEARNING_COPY, newRequestId, queueIntent, settle, setupIntent, switchIntent, targetLabel } from "../src/shared/learningConsent.ts";
 
 function host(t, { existing = false, selfImprovement } = {}) {
@@ -39,6 +40,7 @@ function device(ws) {
     /** Sends what waits; `lose` drops the reply of the first send (the app closed or the link fell). */
     flush({ lose = false } = {}) {
       while (queue.length) {
+        queue = queue.map((i, n) => (n === 0 ? { ...i, sent: true } : i));
         const intent = queue[0];
         const result = ws.learningPolicy.set(intent.change);
         if (lose) {
@@ -48,9 +50,20 @@ function device(ws) {
         // Every answer finishes the intent: a conflict is never rebased or resent.
         const next = settle(intent, result);
         assert.equal(next.done, true);
-        queue = queue.slice(1);
+        queue = afterAnswer(queue, intent, result);
         if (next.message) messages.push(next.message);
       }
+    },
+    /** Sends the first waiting intent and keeps its answer back: the computer commits, the reply hasn't arrived. */
+    sendHeld() {
+      queue = queue.map((i, n) => (n === 0 ? { ...i, sent: true } : i));
+      const intent = queue[0];
+      const result = ws.learningPolicy.set(intent.change);
+      return () => {
+        const next = settle(intent, result);
+        queue = afterAnswer(queue, intent, result);
+        if (next.message) messages.push(next.message);
+      };
     },
   };
 }
@@ -216,4 +229,69 @@ test("a stale Yes never overrides a newer No: queued offline, or retried after i
   again.flush();
   assert.equal(ws2.learningPolicy.view().consent.state, "no", "the old Yes is refused, not rebased");
   assert.deepEqual(again.messages, [LEARNING_COPY.changedElsewhere]);
+});
+
+test("a later local reversal of this device's own in-flight write lands, tied to that write; another device's change still wins", (t) => {
+  const consent = (ws) => ws.learningPolicy.view().consent.state;
+  const run = ({ start, foreign }) => {
+    const ws = host(t);
+    const phone = device(ws);
+    phone.add(setupIntent(start, phone.view()));
+    phone.flush();
+    const shown = phone.view();
+    // On at r1; the computer commits it, its answer is held back; the person turns it off on the same phone.
+    phone.add(switchIntent("learn", true, shown));
+    const release = phone.sendHeld();
+    phone.add(switchIntent("learn", false, shown));
+    assert.equal(phone.queue.at(-1).after, phone.queue[0].requestId, "the Off waits for the On's answer");
+    assert.equal(phone.queue.at(-1).change.expectedRevision, shown.revision);
+    foreign?.(ws);
+    release();
+    phone.flush();
+    return { ws, phone };
+  };
+  // A changing predecessor (No, then On applied at r2), and a no-op one (Yes, On already so): the Off applies.
+  for (const start of ["no", "yes"]) {
+    const { ws, phone } = run({ start });
+    assert.equal(consent(ws), "no", start);
+    assert.deepEqual(phone.messages, [], start + ": nothing changed elsewhere");
+  }
+  // Another device's unrelated change meanwhile: still applies.
+  for (const start of ["no", "yes"]) {
+    const { ws } = run({ start, foreign: (w) => w.learningPolicy.set({ requestId: newRequestId("desk"), expectedRevision: w.learningPolicy.view().revision, showUpdates: true }) });
+    assert.equal(consent(ws), "no", start + " with an unrelated change");
+  }
+  // Another device changed Learn as you go after this phone's write: its newer choice stands.
+  for (const start of ["no", "yes"]) {
+    const { ws, phone } = run({
+      start,
+      foreign: (w) => {
+        w.learningPolicy.set({ requestId: newRequestId("desk"), expectedRevision: w.learningPolicy.view().revision, learn: false });
+        w.learningPolicy.set({ requestId: newRequestId("desk"), expectedRevision: w.learningPolicy.view().revision, learn: true });
+      },
+    });
+    assert.equal(consent(ws), "yes", start + ": the other device's later On stands");
+    assert.deepEqual(phone.messages, [LEARNING_COPY.changedElsewhere]);
+  }
+});
+
+test("a follower is never released by a refused predecessor, and the offline Yes and lost-reply cases stay refused", (t) => {
+  const ws = host(t);
+  const phone = device(ws);
+  const desk = device(ws);
+  phone.add(setupIntent("skip", phone.view()));
+  phone.flush();
+  const shown = phone.view();
+  // The phone's On (sent) and its later Off both wait; meanwhile the desktop says No.
+  phone.add(switchIntent("learn", true, shown));
+  const release = phone.sendHeld();
+  desk.add(switchIntent("learn", false, desk.view()));
+  desk.flush();
+  phone.add(switchIntent("learn", false, shown));
+  release();
+  phone.flush();
+  assert.equal(ws.learningPolicy.view().consent.state, "no");
+  // A predecessor that conflicted releases nothing to a newer revision.
+  const kept = afterAnswer([{ key: "learn", requestId: "a", change: { requestId: "a", expectedRevision: 1, learn: true }, at: 0, sent: true }, { key: "learn", requestId: "b", after: "a", change: { requestId: "b", expectedRevision: 1, learn: false }, at: 0 }], { requestId: "a" }, { applied: false, reason: "conflict", revision: 4, view: { v: 1, available: false } });
+  assert.deepEqual(kept.map((i) => [i.requestId, i.change.expectedRevision, i.after]), [["b", 1, undefined]]);
 });

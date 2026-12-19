@@ -10,7 +10,8 @@ import { mount, phoneModule } from "./render-phone";
 import { MockBackend } from "../link-host/mock-backend.mjs";
 import * as shared from "../../desktop/src/shared/learningConsent";
 
-type Host = { backend: MockBackend; link: "online" | "offline"; synced: boolean; member: boolean; caps: string[]; hold: null | { release: () => void; promise: Promise<void> }; calls: unknown[][]; settings?: Record<string, unknown> };
+type Host = { backend: MockBackend; link: "online" | "offline"; synced: boolean; member: boolean; caps: string[]; hold: null | { release: () => void; promise: Promise<void> }; calls: unknown[][]; settings?: Record<string, unknown>; held?: boolean };
+const PAUSED = "Learning is paused: this computer's learning record is damaged. Restore learning/policy.json from a backup. Nothing was changed.";
 const hold = () => {
   let release!: () => void;
   const promise = new Promise<void>((r) => (release = r));
@@ -44,6 +45,9 @@ function world({ keychainFails = false } = {}) {
         const h = hosts[id];
         if (!h || h.link !== "online") throw new LinkError("offline", "That computer is not connected.");
         h.calls.push([method, ...args]);
+        // Held for recovery, as desktop/learning-policy.mjs answers: no view, and every write refused.
+        if (h.held && method === "learningPolicy") return { v: 1, available: false, recovery: { reason: "malformed", at: "2026-12-19T00:00:00.000Z", message: PAUSED } };
+        if (h.held && method === "setLearningPolicy") throw new LinkError("remote", PAUSED);
         const result = await h.backend.call(method, args);
         if (h.hold) await h.hold.promise;
         return JSON.parse(JSON.stringify(result));
@@ -269,4 +273,114 @@ test("the phone's real store never turns an old Yes into a newer decision: a con
   assert.equal((await policy(A)).consent.state, "no", "the newer No stands");
   assert.equal(A.calls.filter((c) => c[0] === "setLearningPolicy").length, 2, "skip and one refused Yes, no resend");
   assert.equal(w.store.hostLearning("A").queue.length, 0);
+});
+
+const flips = (h: Host) => h.calls.filter((c) => c[0] === "setLearningPolicy").map((c) => (c[1] as { learn?: boolean; expectedRevision: number }));
+
+for (const [start, label] of [["no", "a changing write"], ["yes", "a no-op write"]] as const) {
+  test("the person's Off made while " + label + " to On is unanswered is kept and lands after it (one phone)", async () => {
+    const w = world();
+    const A = w.add("A");
+    await w.store.loadLearning("A");
+    await w.store.answerSetup("A", start);
+    const r1 = (await policy(A)).revision;
+    A.hold = hold();
+    const on = w.store.changeLearning("A", "learn", true);
+    await settleAll();
+    // The computer committed the On; its answer is held. The switch shows On and can be turned off again.
+    assert.equal(w.store.shownValue(w.store.hostLearning("A"), "learn"), true);
+    const off = w.store.changeLearning("A", "learn", false);
+    await settleAll();
+    const kept = [...w.keychain.values()].join("");
+    assert.ok(kept.includes('"learn":false') && kept.includes('"after"') && kept.includes('"sent":true'), "the Off and what it waits for are in the keychain before release");
+    A.hold.release();
+    A.hold = null;
+    await Promise.all([on, off]);
+    await settleAll();
+    const [first, second] = flips(A).slice(-2);
+    assert.deepEqual([first.learn, first.expectedRevision, second.learn], [true, r1, false]);
+    assert.equal(second.expectedRevision, start === "no" ? r1 + 1 : r1, "made against the revision the computer reported for this phone's own On");
+    assert.equal((await policy(A)).on, false, "the person's later Off stands on the computer");
+    assert.equal(w.store.shownValue(w.store.hostLearning("A"), "learn"), false);
+    assert.equal(w.store.hostLearning("A").message, "", "nothing changed on another device");
+    assert.equal(w.store.hostLearning("A").queue.length, 0);
+    assert.equal(w.keychain.size, 0);
+  });
+
+  test("with " + label + " unanswered, another device's later change to Learn as you go still wins over this phone's Off", async () => {
+    const w = world();
+    const A = w.add("A");
+    await w.store.loadLearning("A");
+    await w.store.answerSetup("A", start);
+    A.hold = hold();
+    const on = w.store.changeLearning("A", "learn", true);
+    await settleAll();
+    const off = w.store.changeLearning("A", "learn", false);
+    await settleAll();
+    // Meanwhile the desktop turns it off and on again.
+    for (const learn of [false, true]) await A.backend.call("setLearningPolicy", [{ requestId: "desk-" + learn + "-0001", expectedRevision: (await policy(A)).revision, learn }]);
+    A.hold.release();
+    A.hold = null;
+    await Promise.all([on, off]);
+    await settleAll();
+    assert.equal((await policy(A)).on, true, "the desktop's newer On stands");
+    assert.equal(w.store.hostLearning("A").message, shared.LEARNING_COPY.changedElsewhere);
+    assert.equal(w.store.hostLearning("A").queue.length, 0);
+  });
+
+  test("with " + label + " unanswered, an unrelated change on another device doesn't block this phone's Off", async () => {
+    const w = world();
+    const A = w.add("A");
+    await w.store.loadLearning("A");
+    await w.store.answerSetup("A", start);
+    A.hold = hold();
+    const on = w.store.changeLearning("A", "learn", true);
+    await settleAll();
+    const off = w.store.changeLearning("A", "learn", false);
+    await settleAll();
+    await A.backend.call("setLearningPolicy", [{ requestId: "desk-updates-0001", expectedRevision: (await policy(A)).revision, showUpdates: true }]);
+    A.hold.release();
+    A.hold = null;
+    await Promise.all([on, off]);
+    await settleAll();
+    const after = await policy(A);
+    assert.deepEqual([after.on, after.showUpdates], [false, true]);
+  });
+}
+
+test("recovery: -1 reads the view again, nothing is sent while held, what waits is kept, and leaving recovery sends it", async () => {
+  const w = world();
+  const A = w.add("A");
+  await w.store.loadLearning("A");
+  await w.store.answerSetup("A", "yes");
+  w.nudge(); // the store has seen this computer's marker
+  await settleAll();
+  // The phone loses its link and turns learning off; it waits in the keychain.
+  A.link = "offline";
+  w.nudge();
+  await w.store.changeLearning("A", "learn", false);
+  // The computer comes back holding its record (marker -1).
+  A.held = true;
+  A.settings = { learningRevision: -1 };
+  const reads = A.calls.filter((c) => c[0] === "learningPolicy").length;
+  A.link = "online";
+  w.nudge();
+  await settleAll();
+  assert.ok(A.calls.filter((c) => c[0] === "learningPolicy").length > reads, "the marker -1 read the view again");
+  const held = w.store.hostLearning("A").view as { available: boolean; recovery?: { message: string } };
+  assert.deepEqual([held.available, held.recovery?.message], [false, PAUSED], "no switches, the recovery shows");
+  assert.equal(A.calls.filter((c) => c[0] === "setLearningPolicy").length, 1, "only the setup answer was ever sent");
+  assert.equal(w.store.hostLearning("A").queue.length, 1, "the Off still waits");
+  assert.ok([...w.keychain.values()].join("").includes('"learn":false'));
+  // A marker that stays -1 reads nothing more; a refused write while held is kept, not dropped.
+  await w.store.flushLearning("A");
+  assert.equal(w.store.hostLearning("A").queue.length, 1);
+  // The record is restored: the marker moves off -1, the view is read again and the Off goes through.
+  A.held = false;
+  A.settings = undefined;
+  w.nudge();
+  await settleAll();
+  assert.equal((await policy(A)).on, false);
+  assert.equal(w.store.hostLearning("A").queue.length, 0);
+  assert.equal((w.store.hostLearning("A").view as { available: boolean }).available, true);
 });

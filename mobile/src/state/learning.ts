@@ -10,14 +10,17 @@
 // - Replies are matched by request id, never by position: an edit made while an earlier one was in flight is
 //   kept and sent after it. Every intent keeps the revision it was made against; the computer applies it when
 //   nothing it changes moved since (learning-rules.mjs). A conflict is final: the other device's newer choice
-//   stands and the person is told. An intent is never moved onto a newer revision or resent.
+//   stands and the person is told. An intent is never moved onto a newer revision or resent, except that a change
+//   made while this phone's earlier write to the same field may have reached the computer waits for it, and takes
+//   the revision the computer reported when it applied that write (learningConsent.ts afterAnswer).
+// - While the computer holds its learning record for recovery (marker -1), nothing is sent: what waits is kept.
 // - Nothing is sent until that computer is online, synced live, has the capability and this person owns it.
 import { create } from "zustand";
 import { LinkError } from "@/link/client";
 import { callHost, hostView, pooledEntries } from "@/state/link";
 import { forget, keep, readKept } from "@/state/keep";
 import { onComputerChange, useApp } from "@/state/store";
-import { type Intent, LEARNING_COPY, LEARNING_POLICY_CAP, type PolicyResult, type PolicyView, policyAvailable, queueIntent, settle, setupIntent, switchIntent } from "../../../desktop/src/shared/learningConsent";
+import { afterAnswer, type Intent, LEARNING_COPY, LEARNING_PAUSED, LEARNING_POLICY_CAP, type PolicyResult, type PolicyView, policyAvailable, policyHeld, queueIntent, settle, setupIntent, switchIntent } from "../../../desktop/src/shared/learningConsent";
 
 const KEY = "botkins.learning.intents.v2.";
 
@@ -69,8 +72,9 @@ async function loadKept(host: string) {
     const raw = await readKept(keyFor(host));
     const kept = raw ? (JSON.parse(raw) as Intent[]) : [];
     loaded.add(host);
-    // What waited from an earlier launch goes first; edits made since keep their place after it.
-    patch(host, (s) => ({ queue: [...kept.filter((k) => !s.queue.some((q) => q.requestId === k.requestId || q.key === k.key)), ...s.queue], durable: true, readFailed: false }));
+    // What waited from an earlier launch goes first; edits made since are queued after it as if made now, so one
+    // replaces an unsent kept change and waits for one that may have been sent.
+    patch(host, (s) => ({ queue: s.queue.reduce(queueIntent, kept.filter((k) => !s.queue.some((q) => q.requestId === k.requestId))), durable: true, readFailed: false }));
   } catch {
     // Unreadable is not empty: nothing is written over it, and edits stay in memory until it reads.
     patch(host, { readFailed: true, durable: false });
@@ -144,8 +148,17 @@ export async function flushLearning(host: string): Promise<void> {
   const at = gen(host);
   try {
     while (gen(host) === at && learningReady(host)) {
+      // Held for recovery: nothing is sent, and what waits stays (on this phone and in the keychain).
+      if (policyHeld(hostLearning(host).view, learningMarker(host))) return;
       const intent = hostLearning(host).queue[0];
       if (!intent) return;
+      // It may reach the computer from here on: a later change to its field waits for its answer. Kept first, so a
+      // restart mid-send knows too.
+      if (!intent.sent) {
+        patch(host, (s) => ({ queue: s.queue.map((i) => (i.requestId === intent.requestId ? { ...i, sent: true } : i)) }), at);
+        await persist(host);
+        if (gen(host) !== at) return;
+      }
       patch(host, { inFlight: intent.requestId }, at);
       let result: PolicyResult;
       try {
@@ -153,12 +166,12 @@ export async function flushLearning(host: string): Promise<void> {
       } catch (error) {
         patch(host, { inFlight: null }, at);
         if (gen(host) !== at) return;
-        // Not reached: it stays, same request id, for the next connection.
-        if (!(error instanceof LinkError) || error.code !== "remote") return;
+        // Not reached, or the computer holds its record for recovery: it stays, same request id, for later.
+        if (!(error instanceof LinkError) || error.code !== "remote" || error.message.startsWith(LEARNING_PAUSED)) return;
         // Refused by the computer: dropped, and the reason shown.
         const reason = error.message;
         patch(host, (s) => ({
-          queue: s.queue.filter((i) => i.requestId !== intent.requestId),
+          queue: afterAnswer(s.queue, intent, null),
           message: reason,
           ...(s.setup?.requestId === intent.requestId && { setup: { ...s.setup, result: "failed" as const } }),
         }), at);
@@ -173,7 +186,7 @@ export async function flushLearning(host: string): Promise<void> {
         // Matched by request id: an edit made while this one was in flight keeps its place. What waits keeps the
         // revision it was made against: the computer applies it when nothing it changes moved since, and never
         // has it moved onto a newer revision here (that could skip another device's change).
-        const queue = s.queue.filter((i) => i.requestId !== intent.requestId);
+        const queue = afterAnswer(s.queue, intent, result);
         const setup = s.setup?.requestId === intent.requestId
           ? { ...s.setup, result: (result.reason === "answered" ? "answered" : applied ? "applied" : "failed") as SetupOutcome["result"], consent: policyAvailable(result.view) ? result.view.consent.state : undefined }
           : s.setup;
@@ -253,7 +266,9 @@ useApp.subscribe(() => {
     const moved = markers.has(host) && markers.get(host) !== marker;
     markers.set(host, marker);
     const view = useLearning.getState().hosts[host]?.view;
-    const behind = moved && marker !== undefined && !(view && "revision" in view && view.revision >= marker);
+    // Entering or leaving recovery (-1) always reads the view again; otherwise only a newer revision does.
+    const held = marker === -1 || policyHeld(view);
+    const behind = moved && marker !== undefined && (held || !(view && "revision" in view && view.revision >= marker));
     if (ready && (!readyHosts.has(host) || behind)) void loadLearning(host);
     if (ready) readyHosts.add(host);
     else readyHosts.delete(host);

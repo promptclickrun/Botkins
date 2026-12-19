@@ -13,6 +13,11 @@
 //   (mobile/link-host/learning-rules.mjs decide), so an edit made offline still lands. When something did move,
 //   the computer answers "conflict" and the other device's newer choice stands: a device never resends an old tap
 //   against a newer revision, since that would turn it into a decision the person didn't make.
+// - One exception, tied to this device's own earlier write: a change to a switch made while an earlier write to
+//   the same field may already have reached the computer waits for that write's answer (`after`). If the computer
+//   applied it (or answers that it already had), the later change is made against the revision the computer
+//   reported for it, since that write is what the person saw as done. Any other device's change to that field
+//   still conflicts. If the earlier write was refused, the later one keeps its own revision.
 
 export const LEARNING_POLICY_CAP = "learning-policy-v1";
 
@@ -43,10 +48,15 @@ export const LEARNING_COPY = {
 
 /** The parts of the policy view (LearningPolicyView) this logic reads. */
 export type PolicyView =
-  | { v: 1; available: false }
+  | { v: 1; available: false; recovery?: { reason: string; message: string } }
   | { v: 1; available: true; revision: number; consent: { state: "unset" | "skipped" | "yes" | "no" | "legacy" }; needsAnswer: boolean; on: boolean; showUpdates: boolean };
 export type PolicyChange = { requestId: string; expectedRevision: number; setup?: "yes" | "no" | "skip"; botId?: string; learn?: boolean; showUpdates?: boolean };
-export type PolicyResult = { applied: boolean; reason?: "retry" | "answered" | "conflict"; view: PolicyView };
+export type PolicyResult = { applied: boolean; reason?: "retry" | "answered" | "conflict"; revision?: number; view: PolicyView };
+
+/** The computer holds its learning record for recovery (marker -1, or a view with `recovery`): nothing is sent there. */
+export const policyHeld = (view: PolicyView | null | undefined, marker?: number): boolean => marker === -1 || (!!view && view.available === false && !!view.recovery);
+/** The start of the computer's refusal while its record is held (desktop/desktop/learning-policy.mjs recoveryMessage). */
+export const LEARNING_PAUSED = "Learning is paused";
 
 /** Whether this computer has the policy: its capability, and a view that says available. */
 export const policyAvailable = (view: PolicyView | null | undefined): view is Extract<PolicyView, { available: true }> => !!view && view.available === true;
@@ -68,7 +78,20 @@ export function newRequestId(kind: string, random: () => number = Math.random, n
 }
 
 /** One change the person made, kept until the computer answers. `key` names the switch it changes. */
-export type Intent = { key: "setup" | "learn" | "showUpdates"; requestId: string; change: PolicyChange; base?: boolean | string; at: number };
+export type Intent = {
+  key: "setup" | "learn" | "showUpdates";
+  requestId: string;
+  change: PolicyChange;
+  base?: boolean | string;
+  at: number;
+  /** It may have reached the computer (sent at least once): a later change to its field waits for its answer. */
+  sent?: boolean;
+  /** The request id of this device's earlier write to the same field whose answer this change waits for. */
+  after?: string;
+};
+
+/** The policy field an intent changes: setup and Learn as you go are both consent. */
+export const intentField = (intent: Pick<Intent, "key">) => (intent.key === "showUpdates" ? "showUpdates" : "consent");
 
 /**
  * The intent for a setup answer, made against the view the question was shown with (also when the answer is a
@@ -86,7 +109,31 @@ export function switchIntent(key: "learn" | "showUpdates", value: boolean, view:
 }
 
 /** Adds an intent to what waits to be sent: a newer one for the same switch replaces the older. */
-export const queueIntent = (queue: readonly Intent[], intent: Intent): Intent[] => [...queue.filter((i) => i.key !== intent.key), intent];
+export function queueIntent(queue: readonly Intent[], intent: Intent): Intent[] {
+  // A newer change replaces an unsent older one to the same switch. One that may have reached the computer stays,
+  // and the newer change waits for its answer (`after`).
+  const kept = queue.filter((i) => i.key !== intent.key || i.sent);
+  const predecessor = [...kept].reverse().find((i) => i.requestId !== intent.requestId && intentField(i) === intentField(intent) && (i.sent || i.after));
+  const { after: _drop, ...plain } = intent;
+  return [...kept.filter((i) => i.requestId !== intent.requestId), predecessor ? { ...plain, after: predecessor.requestId } : plain];
+}
+
+/**
+ * The queue once the computer answered `intent`: it leaves, and a change waiting for it (`after`) is released.
+ * Applied, or a retry of an applied write: the follower is made against the revision the computer reported for it,
+ * never lower than its own. Refused, answered or a conflict: the follower keeps the revision it was made against.
+ */
+export function afterAnswer(queue: readonly Intent[], intent: Intent, result: PolicyResult | null): Intent[] {
+  const applied = !!result && (result.applied || result.reason === "retry") && typeof result.revision === "number";
+  return queue
+    .filter((i) => i.requestId !== intent.requestId)
+    .map((i) => {
+      if (i.after !== intent.requestId) return i;
+      const { after: _released, ...free } = i;
+      if (!applied || result!.revision! <= free.change.expectedRevision) return free;
+      return { ...free, change: { ...free.change, expectedRevision: result!.revision! } };
+    });
+}
 
 export type Settled = { done: true; message?: string };
 
