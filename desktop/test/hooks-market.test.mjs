@@ -121,3 +121,29 @@ test("installing a newer version replaces the installed hook in place; the old o
   assert.equal(ws.hooks.list().filter((h) => h.source?.listing === listing.id).length, 1);
   assert.equal(ws.hooks.forBot(ws.state.bots[0].id).filter((h) => h.event === "preToolUse").length, 1);
 });
+
+test("an update keeps the installed hook's bots and on/off state unless new ones are chosen", async (t) => {
+  const { ws, v2, root, reread } = await setup(t);
+  const [one, two] = [ws.state.bots[0].id, ws.addBot({ name: "Two", role: "Helper", instructions: "Help." })];
+  const id = (await v2.list()).hooks.find((h) => h.name === "protect-env-files").id;
+  const first = await v2.hookInstall((await v2.hookPreview(id)).token, { bots: [one] });
+  ws.hooks.setEnabled(first.id, false);
+  const bump = async (version) => {
+    const market = JSON.parse(readFileSync(join(root, ".github/plugin/marketplace.json"), "utf8"));
+    market.hooks.find((h) => h.name === "protect-env-files").version = version;
+    writeFileSync(join(root, ".github/plugin/marketplace.json"), JSON.stringify(market));
+    await reread();
+  };
+  await bump("1.1.0");
+  const preview = await v2.hookPreview(id);
+  assert.deepEqual(preview.installed[0].bots, [one], "the review says which bots it runs for now");
+  const updated = await v2.hookInstall(preview.token, {});
+  assert.deepEqual(updated.bots, [one], "scope omitted: stays [one]");
+  assert.equal(updated.enabled, false, "a hook switched off stays off");
+  assert.equal(ws.hooks.forBot(two).some((h) => h.id === first.id), false, "the other bot doesn't get it");
+  // Control: the person chose all bots for this update.
+  await bump("1.2.0");
+  const widened = await v2.hookInstall((await v2.hookPreview(id)).token, { bots: "all", enabled: true });
+  assert.equal(widened.bots, "all");
+  assert.equal(ws.hooks.forBot(two).some((h) => h.id === first.id), true);
+});

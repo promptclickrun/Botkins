@@ -3032,6 +3032,8 @@ export class Workspace {
       // read after a restart is still its sender's (desktop/keep-moving.mjs senderKey).
       ...(options.from && { from: options.from }),
       ...(options.agentOrigin && { agentOrigin: options.agentOrigin }),
+      // The hooks whose run sent this message (desktop/hooks.mjs chains): its turn doesn't run them again.
+      ...(Array.isArray(options.hookChain) && options.hookChain.length && { hookChain: options.hookChain }),
       ...(chat.projectChat && options.agent && { agent: projectAgentChoice(options.agent) }),
       // A routed job's policy or a task's own model waits with its message (send checks both again).
       ...(!options.author?.memberId && policyField(options.routerPolicy) && { routerPolicy: policyField(options.routerPolicy) }),
@@ -3298,6 +3300,7 @@ export class Workspace {
         ...(next.agent && { agent: next.agent }),
         ...(next.routerPolicy && { routerPolicy: next.routerPolicy }),
         ...(next.dispatchModel && { dispatchModel: next.dispatchModel }),
+        ...(next.hookChain && { hookChain: next.hookChain }),
         ...(next.taskId && { taskId: next.taskId, pipelineStageId: next.pipelineStageId }),
         ...(rest.length && { merged: rest }),
       }).catch((err) => console.error("Queued turn:", err.message));
@@ -5228,7 +5231,7 @@ export class Workspace {
       skills: access.skills ? this.integrations.skillsFor(bot, { member: access.member }) : { directories: [], disabled: [] },
       plugins: plugins.directories ?? [],
       // The person's standalone hooks run here too, as in openSession: background work with tools edits files as well.
-      pluginHooks: full ? combineHooks(authorizedHooks(plugins.hooks, () => this.plugins.authorizes(bot.id, plugins.ids ?? [])), this.hooks.session(bot, chat)) : plugins.hooks,
+      pluginHooks: full ? combineHooks(authorizedHooks(plugins.hooks, () => this.plugins.authorizes(bot.id, plugins.ids ?? [])), this.hooks.session(bot, chat, run)) : plugins.hooks,
       pluginRevision: this.hooks.generation ? this.plugins.generation + ":" + this.hooks.generation : this.plugins.generation,
       ...(plugins.hooks && { pluginAuthorized: () => this.plugins.authorizes(bot.id, plugins.ids ?? []) }),
       scrubSecrets: () => this.activeSecrets(),
@@ -5626,7 +5629,7 @@ export class Workspace {
     const parentHooks = chat.subagent ? task?.pluginHooks : undefined;
     // The person's standalone hooks (desktop/hooks.mjs) join the plugins' on the same handlers, with
     // the same access rule, so every harness runs each hook once at the same points.
-    const turnHooks = allowPlugins && fullPlugins ? combineHooks(authorizedHooks(pluginSpec.hooks, () => this.plugins.authorizes(bot.id, pluginSpec.ids ?? [])), this.hooks.session(bot, chat)) : undefined;
+    const turnHooks = allowPlugins && fullPlugins ? combineHooks(authorizedHooks(pluginSpec.hooks, () => this.plugins.authorizes(bot.id, pluginSpec.ids ?? [])), this.hooks.session(bot, chat, run)) : undefined;
     const hooks = allowPlugins && fullPlugins && !(chat.subagent && !parentHooks)
       ? (chat.subagent ? childHooks(turnHooks, chat.subagentId) : turnHooks)
       : undefined;

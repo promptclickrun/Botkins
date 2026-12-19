@@ -127,7 +127,9 @@ export function MarketHookReview() {
 
 function Review({ preview, where }: { preview: MarketHookPreview; where: string }) {
   const { colors } = useTheme();
-  const [bots, setBots] = useState<"all" | string[]>("all");
+  const current = preview.installed?.[0];
+  // An update starts from the bots the installed hook runs for, not all bots.
+  const [bots, setBots] = useState<"all" | string[]>(current?.bots ?? "all");
   const selection = useHookBots(bots, setBots, HOOKS_MARKET_CAPABILITY);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState("");
@@ -142,7 +144,9 @@ function Review({ preview, where }: { preview: MarketHookPreview; where: string 
     setBusy(true);
     setProblem("");
     try {
-      const saved = await api["market.hookInstall"](preview.token, { bots: selection.bots });
+      // An update keeps the installed hook's bots and on/off state unless they were changed here.
+      const same = current && JSON.stringify(selection.bots) === JSON.stringify(current.bots ?? "all");
+      const saved = await api["market.hookInstall"](preview.token, same ? {} : { bots: selection.bots });
       showToast((update ? "Updated " : "Installed ") + saved.name + ". It runs at the next matching event.", "success");
       router.back();
     } catch (e) {

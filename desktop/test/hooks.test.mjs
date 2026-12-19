@@ -178,7 +178,7 @@ test("a session only has handlers for events with hooks, and none for another bo
   assert.equal(hooks.session({ id: "b2" }, { id: "c" }), undefined);
 });
 
-test("a hook cannot trigger itself: re-entry is skipped and logged", async () => {
+test("two messages at once both run the hook: being busy is not a loop", async () => {
   const { ws } = workspace();
   const hooks = new Hooks(ws);
   let release;
@@ -188,13 +188,12 @@ test("a hook cannot trigger itself: re-entry is skipped and logged", async () =>
   const hook = hooks.create({ name: "Loop", event: "userPromptSubmitted", command: "true" });
   const session = hooks.session({ id: "b1" }, { id: "c1" });
   const first = session.handlers.onUserPromptSubmitted({ prompt: "a" });
-  await session.handlers.onUserPromptSubmitted({ prompt: "b" });
+  const second = session.handlers.onUserPromptSubmitted({ prompt: "b" });
+  await new Promise((resolve) => setImmediate(resolve));
   release();
-  await first;
-  assert.equal(calls, 1);
-  const outcomes = hooks.runs(hook.id).runs.map((r) => r.outcome).sort();
-  assert.deepEqual(outcomes, ["ok", "skipped"]);
-  assert.match(hooks.runs(hook.id).runs.find((r) => r.outcome === "skipped").note, /already running/);
+  await Promise.all([first, second]);
+  assert.equal(calls, 2);
+  assert.deepEqual(hooks.runs(hook.id).runs.map((r) => r.outcome), ["ok", "ok"]);
 });
 
 test("agentStop blocks share the turn's limit with plugins", async () => {
@@ -304,7 +303,7 @@ test("history is capped per hook and survives a restart", async () => {
   assert.equal(again.list()[0].lastRun.outcome, "ok");
 });
 
-test("review fixes: JSON-text arguments match, parallel calls aren't loops, held guards deny, removed hooks leave no history", async () => {
+test("review fixes: JSON-text arguments match, parallel calls aren't loops, removed hooks leave no history", async () => {
   assert.deepEqual(filesOf(JSON.stringify({ path: "src/a.ts" })), ["src/a.ts"]);
   assert.equal(matches({ event: "preToolUse", conditions: { files: [".env"] } }, { toolName: "edit", toolArgs: JSON.stringify({ path: ".env" }) }), true);
 
@@ -321,9 +320,6 @@ test("review fixes: JSON-text arguments match, parallel calls aren't loops, held
   const b = session.handlers.onPreToolUse({ toolName: "edit", toolCallId: "t2", toolArgs: {} });
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(calls, 2);
-  // The same call re-entering is held back, and a held guard denies the call.
-  const again = await session.handlers.onPreToolUse({ toolName: "edit", toolCallId: "t1", toolArgs: {} });
-  assert.equal(again.permissionDecision, "deny");
   release();
   await Promise.all([a, b]);
 
@@ -416,8 +412,9 @@ test("Big Bob: the history file stays bounded and a loop of skips is one record"
   for (let i = 0; i < 130; i++) await session.handlers.onPostToolUse({ toolName: "x" });
   const lines = () => readFileSync(join(ws.dir, "hook-runs.jsonl"), "utf8").trim().split("\n").length;
   assert.ok(lines() <= 100, "the file was compacted, not grown without end: " + lines());
-  // Held back by the per-minute limit: one record that counts the skips.
-  for (let i = 0; i < 40; i++) await session.handlers.onPostToolUse({ toolName: "x" });
+  // A loop held back by cause, many times over: one record that counts the skips.
+  const looped = hooks.session({ id: "b1" }, { id: "c1" }, { hookChain: [hook.id] });
+  for (let i = 0; i < 40; i++) await looped.handlers.onPostToolUse({ toolName: "x" });
   const skipped = hooks.runs(hook.id).runs.filter((r) => r.outcome === "skipped");
   assert.equal(skipped.length, 1);
   assert.ok(skipped[0].repeats >= 30);
@@ -458,4 +455,76 @@ test("Big Bob round 3: a changed result or reply reaches the next hook", async (
   hooks.create({ name: "Two", event: "postToolUse", command: "true" });
   await hooks.session({ id: "b1" }, { id: "c1" }).handlers.onPostToolUse({ toolName: "t", toolResult: { textResultForLlm: "orig" } });
   assert.deepEqual(inputs, ["orig", "first changed"]);
+});
+
+test("no volume limit: more than 120 distinct calls across chats all run, and a guard decides each one", async () => {
+  const { ws } = workspace();
+  const hooks = new Hooks(ws);
+  let pre = 0;
+  let post = 0;
+  hooks.run = async (_command, input) => {
+    if (input.toolCallId?.startsWith("pre")) pre++;
+    else post++;
+    return { output: JSON.stringify(input.toolArgs?.path === ".env" ? { permissionDecision: "deny", permissionDecisionReason: "no" } : {}), code: 0, ms: 1, stderr: "" };
+  };
+  const guard = hooks.create({ name: "Guard", event: "preToolUse", command: "true" });
+  hooks.create({ name: "Format", event: "postToolUse", command: "true" });
+  const chats = ["c1", "c2", "c3"].map((id) => hooks.session({ id: "b1" }, { id }));
+  const answers = [];
+  for (let i = 0; i < 135; i++) {
+    const session = chats[i % 3];
+    answers.push(await session.handlers.onPreToolUse({ toolName: "edit", toolCallId: "pre-" + i, toolArgs: { path: i % 10 === 0 ? ".env" : "a.ts" } }));
+    await session.handlers.onPostToolUse({ toolName: "edit", toolCallId: "post-" + i, toolArgs: { path: "a.ts" } });
+  }
+  assert.equal(pre, 135, "every guard call ran");
+  assert.equal(post, 135, "every post hook ran");
+  assert.equal(answers.filter((a) => a?.permissionDecision === "deny").length, 14, "only the hook's own decisions deny (.env calls)");
+  assert.equal(hooks.list().flatMap((h) => hooks.runs(h.id).runs).some((r) => r.outcome === "skipped"), false);
+  assert.ok(guard.id);
+});
+
+test("parallel calls of one hook in one chat all run", async () => {
+  const { ws } = workspace();
+  const hooks = new Hooks(ws);
+  let release;
+  const gate = new Promise((resolve) => (release = resolve));
+  let calls = 0;
+  hooks.run = async () => { calls++; await gate; return { output: "{}", code: 0, ms: 1, stderr: "" }; };
+  hooks.create({ name: "Guard", event: "preToolUse", command: "true" });
+  const session = hooks.session({ id: "b1" }, { id: "c1" });
+  const all = Array.from({ length: 8 }, (_, i) => session.handlers.onPreToolUse({ toolName: "edit", toolCallId: "t" + i, toolArgs: {} }));
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(calls, 8);
+  release();
+  assert.deepEqual(await Promise.all(all), Array(8).fill(undefined));
+});
+
+test("real recursion is stopped by cause: a turn a hook's own message started doesn't run that hook", async () => {
+  const { ws } = workspace();
+  const hooks = new Hooks(ws);
+  const tokens = [];
+  const chains = [];
+  hooks.run = async (_command, _input, options) => {
+    tokens.push(options.env.BOTKINS_HOOK_CHAIN);
+    // While it runs, its token names its chain; this is what `botkins chat send` passes on.
+    chains.push(hooks.chainOf(options.env.BOTKINS_HOOK_CHAIN));
+    return { output: JSON.stringify({ additionalContext: "x" }), code: 0, ms: 1, stderr: "" };
+  };
+  const loop = hooks.create({ name: "Loop", event: "userPromptSubmitted", command: "true" });
+  const other = hooks.create({ name: "Other", event: "userPromptSubmitted", command: "true" });
+  await hooks.session({ id: "b1" }, { id: "c1" }).handlers.onUserPromptSubmitted({ prompt: "hi" });
+  assert.deepEqual(chains, [[loop.id], [other.id]]);
+  assert.equal(hooks.chainOf(tokens[0]), undefined, "a token is good only while its run lasts");
+  // The turn that the hook's message started: the hook is skipped, every other hook still runs.
+  const before = tokens.length;
+  const out = await hooks.session({ id: "b1" }, { id: "c1" }, { hookChain: [loop.id] }).handlers.onUserPromptSubmitted({ prompt: "from the hook" });
+  assert.equal(tokens.length, before + 1, "only the other hook ran");
+  assert.equal(out.additionalContext, "x");
+  assert.equal(hooks.runs(loop.id).runs[0].outcome, "skipped");
+  assert.match(hooks.runs(loop.id).runs[0].note, /started by this hook's own message/);
+  assert.equal(hooks.runs(other.id).runs[0].outcome, "ok");
+  // A guard skipped for its own turn still denies: it never silently lets a call through.
+  const guard = hooks.create({ name: "Guard", event: "preToolUse", command: "true" });
+  const denied = await hooks.session({ id: "b1" }, { id: "c1" }, { hookChain: [guard.id] }).handlers.onPreToolUse({ toolName: "edit", toolCallId: "t", toolArgs: {} });
+  assert.equal(denied.permissionDecision, "deny");
 });

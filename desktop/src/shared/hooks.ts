@@ -88,7 +88,7 @@ export type MarketHookListing = {
   marketplace: string;
   marketplaceName: string;
   commit: string;
-  installed?: { id: string; version: string; enabled: boolean }[];
+  installed?: { id: string; version: string; enabled: boolean; bots?: "all" | string[] }[];
   update?: boolean;
 };
 

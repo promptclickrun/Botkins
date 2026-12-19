@@ -1013,7 +1013,8 @@ export function controlApi(service) {
       const agreed = mark !== null && typeof mark === "object" && !Array.isArray(mark) && mark.agreed === true;
       if (script && !agreed)
         throw new ControlError("/" + script.name + " is a script command" + (script.via ? ", and /" + script.via + " would run it again and again" : "") + ": it runs a script on this computer with the words after its name. Show the person the command and its words, and give `{ \"agreed\": true }` as the last argument (on the command line, `botkins chat` asks at a terminal, or takes --yes).", "NEEDS_YES");
-      await handlers.send(chat.id, text(message, 200_000, "a message"), { delivery: "queue", ...(script && { allowScript: true }), ...(from && { from }) });
+      const hookChain = mark !== null && typeof mark === "object" && typeof mark.hookChain === "string" && mark.hookChain.length <= 64 ? mark.hookChain : undefined;
+      await handlers.send(chat.id, text(message, 200_000, "a message"), { delivery: "queue", ...(script && { allowScript: true }), ...(from && { from }), ...(hookChain && { hookChain }) });
       return { chatId: chat.id, after: before, ...(from && { from }) };
     },
     /** A chat as it stands. With `wait`, answers when it differs from what the caller has (`seen`: stream length, message count, working), or after a while. */

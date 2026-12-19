@@ -84,7 +84,8 @@ export default function MarketHooks({ state, refreshed, openHooks }: { state: St
     setInstalled(undefined);
     try {
       const next = await api["market.hookPreview"](listing.id);
-      setBots("all");
+      // An update starts from the bots the installed hook runs for, not all bots.
+      setBots(next.installed?.[0]?.bots ?? "all");
       setReview(next);
     } catch (e) {
       setError(errorText(e));
@@ -97,10 +98,9 @@ export default function MarketHooks({ state, refreshed, openHooks }: { state: St
     setBusy("install");
     setError("");
     try {
-      const hook = await api["market.hookInstall"](review.token, {
-        bots,
-        enabled: true,
-      });
+      const current = review.installed?.[0];
+      // An update keeps the installed hook's bots and on/off state unless they were changed here.
+      const hook = await api["market.hookInstall"](review.token, current ? (JSON.stringify(bots) === JSON.stringify(current.bots ?? "all") ? {} : { bots }) : { bots, enabled: true });
       setInstalled(hook);
       setRevision((n) => n + 1);
     } catch (e) {

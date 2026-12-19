@@ -328,7 +328,7 @@ export class MarketV2 {
   /** A catalog hook as Market lists it, with the hooks on this computer that came from it. */
   hookListing(record, entry) {
     const id = listingId(entry.name, record.id);
-    const installed = (this.ws.hooks?.records ?? []).filter((row) => row.source?.listing === id).map((row) => ({ id: row.id, version: row.source.version, enabled: row.enabled !== false }));
+    const installed = (this.ws.hooks?.records ?? []).filter((row) => row.source?.listing === id).map((row) => ({ id: row.id, version: row.source.version, enabled: row.enabled !== false, bots: row.bots }));
     return {
       id, kind: "hook", name: entry.name, version: entry.version, summary: entry.summary,
       ...(entry.category && { category: entry.category, categoryName: AGENT_CATEGORIES[entry.category] }),
@@ -373,7 +373,10 @@ export class MarketV2 {
     // version never runs beside the new one. With more than one copy installed, the first is updated.
     const existing = this.ws.hooks.records.find((row) => row.source?.listing === review.id);
     if (existing) {
-      const saved = this.ws.hooks.update(existing.id, { ...review.hook, description: review.hook.description ?? null, conditions: review.hook.conditions ?? null, ...(options.bots !== undefined && { bots: options.bots }), ...(typeof options.enabled === "boolean" && { enabled: options.enabled }) });
+      // The review's hook was checked with the all-bots default: never take that. The installed hook keeps
+      // its bots and its on/off state unless the person chose new ones for this install.
+      const { bots: _reviewBots, ...reviewed } = review.hook;
+      const saved = this.ws.hooks.update(existing.id, { ...reviewed, description: reviewed.description ?? null, conditions: reviewed.conditions ?? null, bots: options.bots ?? existing.bots, enabled: typeof options.enabled === "boolean" ? options.enabled : existing.enabled !== false });
       existing.source = source;
       this.ws.hooks.save();
       return { ...saved, source };

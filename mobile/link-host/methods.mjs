@@ -485,7 +485,7 @@ export function checkedAgentFrom(raw, state) {
 
 /** Both the Link and the receiving app check the caller. Author, script and routing grants are the app's alone. */
 export function deviceSendOptions(options, state, { principal, deviceKind, gadget, browser }) {
-  const { from, agentOrigin: _origin, author: _author, allowScript: _script, routerPolicy: _policy, dispatchModel: _model, ...rest } = options;
+  const { from, agentOrigin: _origin, author: _author, allowScript: _script, routerPolicy: _policy, dispatchModel: _model, hookChain: _hookChain, ...rest } = options;
   if (from?.kind !== "agent") return rest;
   if (principal?.kind !== "owner" || gadget || browser || ![undefined, "phone", "desktop"].includes(deviceKind))
     throw new Error("Only the owner's phone or computer can send a message from an outside agent.");

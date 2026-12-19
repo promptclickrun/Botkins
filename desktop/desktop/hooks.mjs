@@ -29,8 +29,6 @@ const ALIASES = { userpromptsubmit: "userPromptSubmitted", stop: "agentStop", po
 export const HOOK_LIMITS = { name: 80, description: 300, command: LIMITS.hookCommand, patterns: 20, pattern: 200, bots: 200, hooks: 200 };
 /** Runs kept for each hook. */
 export const HOOK_RUNS_KEPT = 50;
-/** A hook that runs more often than this in a minute is held back: a loop, not work. */
-export const HOOK_RUNS_PER_MINUTE = 120;
 const ERROR_KEPT = 1_000;
 /**
  * The end of an error, redacted before it is cut. Where it is cut (or where the runner cut the
@@ -269,8 +267,9 @@ export class Hooks {
     this.generation = 0;
     // Changes with every save and every run, so an open Hooks page reads its list and history again.
     this.revision = 0;
-    this.running = new Set();
-    this.recent = new Map();
+    // While a hook runs: its token (BOTKINS_HOOK_CHAIN in its environment) → the hooks whose work led to it.
+    // A message a hook sends with that token starts a turn that carries the chain (Workspace.submit `hookChain`).
+    this.chains = new Map();
     this.records = [];
     try {
       const saved = existsSync(this.file) ? JSON.parse(readFileSync(this.file, "utf8")) : [];
@@ -465,30 +464,26 @@ export class Hooks {
   }
 
   /** Runs one hook for one event and keeps the run. Resolves with what the hook answered (parsed), or null. */
-  async runOne(row, event, input, { chatId = "", botId = "", trigger = "event", folder } = {}) {
+  /** The hooks whose run holds this token now (with the ones that led to that run), or undefined. */
+  chainOf(token) {
+    return typeof token === "string" ? this.chains.get(token) : undefined;
+  }
+
+  async runOne(row, event, input, { chatId = "", botId = "", trigger = "event", folder, chain = [] } = {}) {
     const started = Date.now();
     const base = { id: randomUUID(), hookId: row.id, revision: row.revision, event, trigger, started, ...(chatId && { chatId }), ...(botId && { botId }), ...(typeof input?.toolName === "string" && { toolName: input.toolName.slice(0, 200) }) };
-    // A hook that is running already for this chat is not started again by its own work (a hook
-    // that sends a message, or edits a file that it formats): that would be a loop.
-    // Parallel tool calls in one chat are separate work, not the hook's own: each call has its own key.
-    const key = row.id + "\0" + chatId + "\0" + (typeof input?.toolCallId === "string" ? input.toolCallId : "");
-    const minute = (this.recent.get(row.id) ?? []).filter((time) => time > started - 60_000);
-    this.recent.set(row.id, minute);
     // A guard before a tool call that Botkins held back (not the hook's own failure) denies the call:
     // a skipped "block edits to .env" must not let the edit through.
     const held = (note) => (event === "preToolUse" ? { permissionDecision: "deny", permissionDecisionReason: "The hook " + shownText(row.name).slice(0, 80) + " couldn't run: " + note } : null);
-    if (this.running.has(key)) {
-      const note = "This hook was already running for this chat, so its own work didn't start it again.";
+    // No volume limit: a hook runs for every event. It only doesn't run for a turn that its own run
+    // started (it sent the message with its BOTKINS_HOOK_CHAIN): that would be a loop, by cause.
+    if (chain.includes(row.id)) {
+      const note = "This turn was started by this hook's own message, so it didn't run again.";
       this.record({ ...base, outcome: "skipped", ms: 0, note });
       return held(note);
     }
-    if (minute.length >= HOOK_RUNS_PER_MINUTE) {
-      const note = "This hook ran " + HOOK_RUNS_PER_MINUTE + " times in a minute. Botkins held it back to stop a loop.";
-      this.record({ ...base, outcome: "skipped", ms: 0, note });
-      return held(note);
-    }
-    minute.push(started);
-    this.running.add(key);
+    const token = randomUUID();
+    this.chains.set(token, [...chain, row.id]);
     const secrets = this.secrets();
     const data = this.dataDir(row.id);
     const cwd = typeof folder === "string" && folder && existsSync(folder) && statSync(folder).isDirectory() ? folder : data;
@@ -498,12 +493,12 @@ export class Hooks {
         cwd,
         ...(secrets && secrets.length && { redact: (text) => this.redact(text, secrets), redactOverlap: secrets[0].length }),
         timeoutMs: Math.round(row.timeoutSec * 1000),
-        env: environment({ HOOK_DATA: data, BOTKINS_HOOK_ID: row.id, BOTKINS_HOOK_EVENT: event, BOTKINS_CHAT_ID: chatId, BOTKINS_BOT_ID: botId }),
+        env: environment({ HOOK_DATA: data, BOTKINS_HOOK_ID: row.id, BOTKINS_HOOK_EVENT: event, BOTKINS_CHAT_ID: chatId, BOTKINS_BOT_ID: botId, BOTKINS_HOOK_CHAIN: token }),
       });
     } catch (error) {
       result = { output: null, code: null, error: String(error?.message ?? error), ms: Date.now() - started, stderr: "" };
     } finally {
-      this.running.delete(key);
+      this.chains.delete(token);
     }
     const parsed = secrets === null ? null : parseHookOutput(result?.output ?? "", event, secrets);
     const printed = typeof result?.output === "string" && result.output.trim();
@@ -533,8 +528,10 @@ export class Hooks {
    * none run. Each call checks the saved hook again: one switched off, removed, taken from this
    * bot or changed since the session opened doesn't run.
    */
-  session(bot, chat) {
+  session(bot, chat, run) {
     const botId = String(bot?.id ?? "");
+    // The hooks whose own messages started this turn (`run.hookChain`): they don't run in it.
+    const chain = Array.isArray(run?.hookChain) ? run.hookChain.filter((id) => typeof id === "string") : [];
     const chatId = String(chat?.id ?? "");
     const held = this.forBot(botId).map((row) => ({ id: row.id, revision: row.revision, event: row.event }));
     if (!held.length) return undefined;
@@ -549,7 +546,7 @@ export class Hooks {
         for (const h of mine) {
           const row = this.records.find((r) => r.id === h.id);
           if (!row || row.enabled === false || row.revision !== h.revision || !this.scoped(row, botId) || !matches(row, current)) continue;
-          let parsed = await this.runOne(row, event, current, { chatId, botId, folder: current.workingDirectory });
+          let parsed = await this.runOne(row, event, current, { chatId, botId, folder: current.workingDirectory, chain });
           if (event === "agentStop" && parsed?.decision === "block") parsed = this.limitStop(row, stops, input, parsed, chatId, combined.decision === "block");
           combined = mergeHookOutput(event, combined, parsed);
           if (parsed?.permissionDecision === "deny") break;

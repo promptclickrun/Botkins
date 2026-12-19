@@ -331,8 +331,9 @@ export const hooksCommands = {
               if (o.yes && o.token === undefined) throw usage("--yes needs --token for a hook. " + look);
               if (o.token !== undefined && !o.yes) throw usage("--token goes with --yes.");
               if (o.token !== undefined && o.revision !== undefined) throw usage("The token names what you looked at: give --token or --revision, not both.");
-              const options = { ...(o.bot?.length ? { bots: o.bot } : { bots: "all" }), ...(o.off && { enabled: false }) };
-              const forLines = ["Bots: " + (o.bot?.length ? o.bot.map(safe).join(", ") : "every bot, also new ones"), ...(o.off ? ["It is installed switched off."] : [])];
+              // Bots are sent only when the person chose them: an update keeps the installed hook's bots, a new install is for every bot.
+              const options = { ...(o.bot?.length ? { bots: o.bot } : o["all-bots"] ? { bots: "all" } : {}), ...(o.off && { enabled: false }) };
+              const forLines = ["Bots: " + (o.bot?.length ? o.bot.map(safe).join(", ") : o["all-bots"] ? "every bot, also new ones" : "every bot, also new ones (an update keeps the bots it has)"), ...(o.off ? ["It is installed switched off."] : [])];
               let token = o.token;
               if (!o.yes) {
                 // The token installs exactly what was shown: a new look here gives the one that this person sees now.

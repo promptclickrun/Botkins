@@ -68,3 +68,36 @@ test("hooks survive a restart of the workspace", async (t) => {
   assert.equal(hook.name, "Keep");
   assert.deepEqual(hook.conditions, { files: ["*.ts"] });
 });
+
+test("a message a hook sends with its live token starts a turn that doesn't run that hook; a made-up token does nothing", async (t) => {
+  const { ws, specs } = setup(t);
+  const [bot] = ws.state.bots;
+  const loop = ws.hooks.create({ name: "Loop", event: "userPromptSubmitted", command: "fixture-only" });
+  const id = ws.createChat(bot.id);
+  let token;
+  let release;
+  const hold = new Promise((resolve) => (release = resolve));
+  // The hook's process, stubbed: it "runs `botkins chat send`" while it is running, with its token.
+  ws.hooks.run = async (_command, _input, options) => {
+    token = options.env.BOTKINS_HOOK_CHAIN;
+    await hold;
+    return { output: "{}", code: 0, ms: 1, stderr: "" };
+  };
+  await ws.send(id, "start");
+  const running = specs.at(-1).pluginHooks.handlers.onUserPromptSubmitted({ prompt: "start" });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(ws.hooks.chainOf(token), [loop.id]);
+  // What runtime.send does with the token: it takes the chain only for a live token.
+  const chainFor = (value) => ws.hooks.chainOf(value);
+  assert.deepEqual(chainFor(token), [loop.id]);
+  assert.equal(chainFor("00000000-0000-0000-0000-000000000000"), undefined);
+  ws.hooks.run = async () => ({ output: JSON.stringify({ additionalContext: "ran" }), code: 0, ms: 1, stderr: "" });
+  await ws.send(id, "from the hook", { hookChain: chainFor(token) });
+  const child = await specs.at(-1).pluginHooks.handlers.onUserPromptSubmitted({ prompt: "from the hook" });
+  assert.equal(child, undefined, "the hook didn't run in the turn its own message started");
+  assert.equal(ws.hooks.runs(loop.id).runs[0].outcome, "skipped");
+  release();
+  await running;
+  // After its run, the token is spent: the same message would run the hook again.
+  assert.equal(chainFor(token), undefined);
+});

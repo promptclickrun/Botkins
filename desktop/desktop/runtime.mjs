@@ -1682,6 +1682,9 @@ export async function createRuntime({ host, dataDir, trial = false, stallStacks,
         // Only a caller that is a person (the window, a paired phone) or that the person agreed for (the command line) says so: see asPerson (desktop/device-call.mjs).
         // An outside agent is not a person, so its message never carries the mark, whatever came with it.
         ...(options?.allowScript === true && !from && { allowScript: true }),
+        // A message a hook sent while it ran carries the hook's live token: only Botkins knows it, so only that run's
+        // chain is taken. Its turn doesn't run those hooks again (desktop/hooks.mjs).
+        ...(workspace.hooks.chainOf(options?.hookChain) && { hookChain: workspace.hooks.chainOf(options.hookChain) }),
         // In a project's own chat, the agent (and model) the person picked for this message.
         ...(options?.agent && { agent: options.agent }),
       });

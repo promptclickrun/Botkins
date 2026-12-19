@@ -158,7 +158,7 @@ export class MockHooks {
 
   listings() {
     return LISTINGS.map(({ hook: _hook, ...listing }) => {
-      const installed = this.records.filter((hook) => hook.source?.listing === listing.id).map((hook) => ({ id: hook.id, version: hook.source.version, enabled: hook.enabled }));
+      const installed = this.records.filter((hook) => hook.source?.listing === listing.id).map((hook) => ({ id: hook.id, version: hook.source.version, enabled: hook.enabled, bots: hook.bots }));
       return { ...listing, kind: "hook", marketplace: "botkins-hooks", marketplaceName: "Botkins hooks", commit: "4f2c9a1e0b7d", ...(installed.length && { installed }), ...(installed.some((item) => item.version !== listing.version) && { update: true }) };
     });
   }
@@ -259,7 +259,8 @@ export class MockHooks {
         self.tokens.delete(token);
         const source = LISTINGS.find((item) => item.id === listingId);
         const old = self.records.find((hook) => hook.source?.listing === listingId);
-        const input = { ...source.hook, bots: options.bots ?? "all", enabled: options.enabled ?? true, source: { listing: listingId, version: source.version, commit: "4f2c9a1e0b7d" } };
+        // As the computer does: an update keeps the installed hook's bots and on/off state unless new ones were chosen.
+        const input = { ...source.hook, bots: options.bots ?? old?.bots ?? "all", enabled: options.enabled ?? (old ? old.enabled !== false : true), source: { listing: listingId, version: source.version, commit: "4f2c9a1e0b7d" } };
         if (old) {
           Object.assign(old, self.make(input), { id: old.id, created: old.created });
           self.bump();

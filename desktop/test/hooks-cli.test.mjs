@@ -231,3 +231,26 @@ test("`hooks market` shows the whole command with its token; install needs --yes
   assert.ok(lines.includes("market.hookInstall lint@acme"), lines.join("\n"));
   assert.ok(!lines.join("\n").includes("MARKET-FIXTURE"));
 });
+
+test("a message sent over the control socket with a hook's live token (what `botkins chat` sends from inside a hook) carries the hook's chain", { skip }, async () => {
+  const { workspace } = running.runtime;
+  const loop = workspace.hooks.create({ name: "Loop via CLI", event: "agentStop", command: "true # fixture" });
+  const chatId = workspace.createChat(workspace.state.bots[0].id);
+  // As if the hook were running now: a live token for its chain.
+  const token = "11111111-2222-3333-4444-555555555555";
+  workspace.hooks.chains.set(token, [loop.id]);
+  const seen = [];
+  const submit = workspace.submit.bind(workspace);
+  // Only what reaches the workspace is checked: no turn starts (the service has no model in this test).
+  workspace.submit = (_id, _text, options) => { seen.push(options.hookChain); return Promise.resolve(); };
+  try {
+    await client.call("chat.send", chatId, "from the hook", { hookChain: token });
+    assert.deepEqual(seen.at(-1), [loop.id]);
+    // A made-up token is no chain: that turn runs every hook.
+    await client.call("chat.send", chatId, "again", { hookChain: "99999999-2222-3333-4444-555555555555" });
+    assert.equal(seen.at(-1), undefined);
+  } finally {
+    workspace.submit = submit;
+    workspace.hooks.chains.delete(token);
+  }
+});

@@ -43,7 +43,7 @@ With both, a call must match a tool and a file. A hook with no conditions runs f
 
 - **Standard input:** the event as one JSON object. For a tool event: `toolName`, `toolArgs`, `toolCallId`, `workingDirectory`, `chatId`, `botId`, and `toolResult` or `error` after the call.
 - **Folder:** the chat's working folder, or the hook's own folder when the chat has none.
-- **Environment:** your `PATH`, `HOME`, user and locale, plus `HOOK_DATA` (a folder that the hook keeps across runs), `BOTKINS_HOOK_ID`, `BOTKINS_HOOK_EVENT`, `BOTKINS_CHAT_ID` and `BOTKINS_BOT_ID`. Botkins' own keys, tokens and sockets are never passed. A bot's shell can't add, change, switch on, test or install a hook with `botkins hooks`; it uses the hook tools, which ask you.
+- **Environment:** your `PATH`, `HOME`, user and locale, plus `HOOK_DATA` (a folder that the hook keeps across runs), `BOTKINS_HOOK_ID`, `BOTKINS_HOOK_EVENT`, `BOTKINS_CHAT_ID`, `BOTKINS_BOT_ID` and `BOTKINS_HOOK_CHAIN` (see No loops). Botkins' own keys, tokens and sockets are never passed. A bot's shell can't add, change, switch on, test or install a hook with `botkins hooks`; it uses the hook tools, which ask you.
 - **Answer:** print nothing, or one JSON object on the last line of standard output. Exit with 0. Any other exit code, a timeout or output that isn't JSON is a run that did nothing.
 - **Time limit:** 10 seconds by default, from 0.25 to 30.
 
@@ -59,14 +59,14 @@ Event `postToolUse`, tools `edit, write, patch`, files `*.ts, *.tsx`.
 
 ## History and failures
 
-Each hook keeps its last 50 runs: the outcome (Ran, Failed, Timed out, Couldn't start, Skipped), the event, the chat, the tool, how long it took and what its answer did. A failed run keeps the last 1,000 characters of its error output. Any saved credential or active secret in it is replaced by `[redacted]` before it's saved or shown. If Botkins can't read the secrets, the error is withheld.
+Each hook keeps its last 50 runs (Botkins' bound on its history file, not on how often it runs): the outcome (Ran, Failed, Timed out, Couldn't start, Skipped), the event, the chat, the tool, how long it took and what its answer did. A failed run keeps the last 1,000 characters of its error output. Any saved credential or active secret in it is replaced by `[redacted]` before it's saved or shown. If Botkins can't read the secrets, the error is withheld.
 
 ## Safety rules
 
 - **Each hook runs once per event.** Plugin hooks run first, then standalone hooks, in the order you added them. A change one makes (a rewritten message or changed arguments) is passed to the next. A denied call stops there.
-- **No loops.** A hook that's still running for a chat and tool call isn't started again by its own work, such as a formatter whose write triggers another edit event. Parallel tool calls each run it. A hook that runs more than 120 times in a minute is held back. Both show as Skipped in its history.
+- **No loops, no quotas.** A hook runs for every event it matches, however many, in every chat, and parallel tool calls each run it. A hook gets `BOTKINS_HOOK_CHAIN`, a token that is good only while it runs. A message it sends with `botkins chat` passes the token on, and the turn that message starts doesn't run that hook again (or any hook that led to it). Every other hook still runs there. That skip shows as Skipped in the hook's history. A guard (`preToolUse`) skipped this way denies the call.
 - **A limit on keeping a turn going.** An `agentStop` hook can send the bot back to work 3 times in a row. All hooks and plugins together can do it 6 times in one turn. Botkins says so in the turn's activity when it stops one.
-- **A failing hook doesn't decide.** A standalone `preToolUse` hook that fails, times out or prints no JSON doesn't deny the call. (A plugin's failing `preToolUse` hook still denies, as before.) When Botkins itself holds a `preToolUse` hook back (a loop, or secrets it can't read), the call is denied, so a guard is never silently skipped.
+- **A failing hook doesn't decide.** A standalone `preToolUse` hook that fails, times out or prints no JSON doesn't deny the call. (A plugin's failing `preToolUse` hook still denies, as before.) When Botkins itself holds a `preToolUse` hook back (its own message started the turn, or secrets it can't read), the call is denied, so a guard is never silently skipped.
 - **Changes apply at once.** A hook you switch off, remove, take from a bot or change stops running in open sessions immediately. A changed command runs from the next turn.
 - **Not in turns nobody watches by bots.** Bots can't propose or test hooks in routines, tasks, workflow runs or panel refreshes. Hooks you made do run in those turns, as plugin hooks do.
 - **Not for outside agents.** A turn for an external agent runs no hooks, as it runs no plugins. Background work that uses tools (sweeps, retros) runs them as plugin hooks run there.
