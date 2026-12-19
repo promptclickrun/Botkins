@@ -90,13 +90,13 @@ export function StudioTabs({ view, select }: { view: StudioView; select: (view: 
   );
 }
 
-type ChatProps = { project: Project; crew: Bot[]; chatOn: boolean; bottom: number; synced: boolean; onHeight: (height: number) => void };
+type ChatProps = { project: Project; crew: Bot[]; chatOn: boolean; bottom: number; synced: boolean; onHeight: (height: number) => void; embedded?: boolean };
 
-export function StudioChat({ project, crew, chatOn, bottom, synced, onHeight }: ChatProps) {
+export function StudioChat({ project, crew, chatOn, bottom, synced, onHeight, embedded }: ChatProps) {
   const { colors } = useTheme();
   const shape = useShape();
   // A single-page project already ends at the fold; only split hosts need a second-page offset.
-  const left = shape.pose === "book" && shape.fold && !shape.margins?.marginRight ? shape.fold.x + shape.fold.width - shape.left + space.sm : space.xl;
+  const left = !embedded && shape.pose === "book" && shape.fold && !shape.margins?.marginRight ? shape.fold.x + shape.fold.width - shape.left + space.sm : space.xl;
   const navigation = useNavigation();
   const [opening, setOpening] = useState(false);
   const title = chatOn ? "Project chat" : "New chat";

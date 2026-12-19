@@ -101,12 +101,16 @@ function AddToProject({ artifact }: { artifact: Artifact }) {
 
 export default function ArtifactView() {
   const { id = "" } = useLocalSearchParams<{ id: string }>();
-  const serverId = useApp(state => hostOfId(id, state.pairing?.serverId ?? null));
-  // A Files path can resolve to an indexed ID or a canonical path. Own the draft by route and computer.
-  return <ArtifactRoute key={JSON.stringify([serverId, id])} id={id} />;
+  return <FileDetail id={id} embedded={false} />;
 }
 
-function ArtifactRoute({ id }: { id: string }) {
+export function FileDetail({ id, embedded = true }: { id: string; embedded?: boolean }) {
+  const serverId = useApp(state => hostOfId(id, state.pairing?.serverId ?? null));
+  // A Files path can resolve to an indexed ID or a canonical path. Own the draft by route and computer.
+  return <ArtifactRoute key={JSON.stringify([serverId, id])} id={id} embedded={embedded} />;
+}
+
+function ArtifactRoute({ id, embedded }: { id: string; embedded: boolean }) {
   const can = useCapability("artifacts-v1");
   const online = useOnline();
   const revision = usePart("revs")?.artifacts;
@@ -139,12 +143,12 @@ function ArtifactRoute({ id }: { id: string }) {
   const kind = artifact ? previewKind(artifact) : undefined;
   // A folder is a list.
   useEffect(() => {
-    if (artifact && kind === "folder") router.replace(folderHref(artifact));
-  }, [artifact, kind]);
+    if (!embedded && artifact && kind === "folder") router.replace(folderHref(artifact));
+  }, [artifact, kind, embedded]);
   // Leaving stops a download that only this screen wanted.
   useEffect(() => () => { if (artifact) stopDownload(artifact); }, [key]);
 
-  if (artifact && kind === "pdf" && (pinned || (can && !failed))) {
+  if (!embedded && artifact && kind === "pdf" && (pinned || (can && !failed))) {
     const changed = !!pinned && (!!failed || (!!current && artifactKey(current) !== key));
     return <FileViewer key={key} artifact={artifact} kind={kind} pdf={{ changed, onDirty: dirty => setDraft(dirty ? artifact : undefined) }} />;
   }
@@ -161,8 +165,27 @@ function ArtifactRoute({ id }: { id: string }) {
         <EmptyState icon={CircleAlert} title="Couldn't open this file" text={failed} action="Try again" onAction={() => setTries((n) => n + 1)} />
       </Page>
     );
-  if (!artifact || !kind || kind === "folder")
+  if (!artifact || !kind || (!embedded && kind === "folder"))
     return <Page>{online ? <Loading /> : <EmptyState icon={Package} title="Can't reach your computer" />}</Page>;
+
+  // Switching rows must never discard an editor draft. Keep editing and full actions on the route.
+  if (embedded) {
+    const media = kind === "image" || kind === "video" || kind === "audio";
+    return (
+      <Page quietLink scroll={!media} contentStyle={{ paddingBottom: space.sm, gap: space.sm }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
+          <View style={{ flex: 1 }}>
+            <T variant="headline" accessibilityRole="header" numberOfLines={2}>{artifact.name}</T>
+            <T variant="footnote" color="muted" numberOfLines={1}>{rowLine(artifact)}</T>
+          </View>
+          <Button title="Open" size="sm" onPress={() => router.push(kind === "folder" ? folderHref(artifact) : { pathname: "/artifacts/view", params: { id } })} />
+        </View>
+        {isTextPreview(kind) ? <TextPreview key={key} artifact={artifact} kind={kind} />
+          : media ? <FileViewer key={key} artifact={artifact} kind={kind} />
+          : <ArtifactThumb artifact={artifact} size={72} />}
+      </Page>
+    );
+  }
 
   const bar = (
     <Stack.Screen
