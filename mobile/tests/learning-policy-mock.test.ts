@@ -1,27 +1,19 @@
-// The dev mock answers "learning-policy-v1" like the host (desktop/learning-policy.mjs): one setup answer,
-// retries by request id, conditional writes, and updates that never enable learning. Synthetic data only.
+// The dev mock answers "learning-policy-v1" like the host (desktop/learning-policy.mjs): it runs the same
+// synthetic cases as desktop/test/learning-policy.test.mjs (revision 0, id rules, skip/skipped, nested intents,
+// required revisions, retries long after the change).
 import test from "node:test";
 import assert from "node:assert/strict";
 import { MockBackend } from "../link-host/mock-backend.mjs";
+import { learningPolicyCases, runLearningPolicyCase } from "../../desktop/test/fixtures/learning-policy-cases.mjs";
 
-test("mock learning policy: first answer once, retry, conflict and quiet updates", async () => {
-  const backend = new MockBackend();
-  const fresh = await backend.call("learningPolicy", []);
-  assert.equal(fresh.consent.state, "unset");
-  assert.equal(fresh.needsAnswer, true);
-  assert.equal(fresh.on, false);
+const owned = (backend: MockBackend): [string, string] => {
+  const ids = (backend as unknown as { state: { bots: { id: string; createdBy?: string }[] } }).state.bots.filter((b) => (b.createdBy ?? "owner") === "owner").map((b) => b.id);
+  return [ids[0], ids[1]];
+};
 
-  const updates = await backend.call("setLearningPolicy", [{ requestId: "phone-0001", showUpdates: true }]);
-  assert.equal(updates.view.on, false, "updates alone never enable learning");
-
-  const answer = { requestId: "phone-0002", setup: "yes" };
-  const first = await backend.call("setLearningPolicy", [answer]);
-  assert.deepEqual([first.applied, first.view.consent.state, first.view.needsAnswer], [true, "yes", false]);
-  const retry = await backend.call("setLearningPolicy", [answer]);
-  assert.deepEqual([retry.applied, retry.reason, retry.view.revision], [false, "retry", first.view.revision]);
-  await assert.rejects(backend.call("setLearningPolicy", [{ requestId: "phone-0002", setup: "no" }]), /different change/);
-  const later = await backend.call("setLearningPolicy", [{ requestId: "desk-0003", setup: "no" }]);
-  assert.deepEqual([later.applied, later.reason, later.view.consent.state], [false, "answered", "yes"]);
-  const stale = await backend.call("setLearningPolicy", [{ requestId: "desk-0004", expectedRevision: 0, learn: false }]);
-  assert.equal(stale.reason, "conflict");
-});
+for (const kase of learningPolicyCases(owned(new MockBackend()))) {
+  test("shared case (mock): " + kase.name, async () => {
+    const backend = new MockBackend();
+    await runLearningPolicyCase({ view: () => backend.call("learningPolicy", []), set: (change: unknown) => backend.call("setLearningPolicy", [change]) }, kase, assert);
+  });
+}

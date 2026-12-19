@@ -3271,7 +3271,7 @@ export type Parts = {
   skills: { folders: { id: string; path: string }[]; plugins: { id: string; path: string }[]; disabled: string[] };
   templates: BotTemplate[];
   /** Each number goes up when what it names changes. `artifacts` (what bots made, "artifacts-v1") is missing on a computer without that index. */
-  revs: { wiki: number; providers: number; artifacts?: number; feedBrief?: number; /** Goes up with each hook saved or run ("hooks-v1"), the owner's only. */ hooks?: number };
+  revs: { wiki: number; providers: number; artifacts?: number; feedBrief?: number; /** Goes up with each hook saved or run ("hooks-v1"), the owner's only. */ hooks?: number; /** The learning policy's revision ("learning-policy-v1"), -1 while held; the owner's only. */ learningPolicy?: number };
   /** The credentials saved or linked on the computer (never their values). */
   credentials?: Credential[];
   /** Choices made on the computer about what phones may do. */
@@ -5083,7 +5083,7 @@ export type LearningReceipt = {
   changeIds?: string[];
 };
 export type LearningPolicyView =
-  | { v: 1; available: false }
+  | { v: 1; available: false; recovery?: { reason: "unreadable" | "malformed" | "unsupported"; at: string; message: string } }
   | {
       v: 1;
       available: true;
@@ -5098,10 +5098,10 @@ export type LearningPolicyView =
       agents: { id: string; on: boolean; learning: boolean }[];
       receipts: LearningReceipt[];
     };
-/** One write to the learning policy. Send a new requestId per intent and reuse it for retries. A setup answer goes alone. */
+/** One write to the learning policy. Send a new requestId per intent and reuse it for retries, always with the revision it was made against. A setup answer goes alone. */
 export type LearningPolicyChange = {
   requestId: string;
-  expectedRevision?: number;
+  expectedRevision: number;
   setup?: "yes" | "no" | "skip" | "skipped";
   /** The first agent of a setup answer. */
   botId?: string;

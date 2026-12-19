@@ -1569,6 +1569,8 @@ export class Workspace {
       wiki: { revision: this.wiki.revision },
       // Standalone hooks (desktop/hooks.mjs): the clients read them with `hooks.list` when this changes.
       hooks: { revision: this.hooks.revision, count: this.hooks.records.length },
+      // The learning policy's revision only, when it is in force ("learning-policy-v1"); -1 while held for recovery.
+      ...(this.learningPolicy?.marker !== undefined && { learningPolicy: { revision: this.learningPolicy.marker } }),
       artifacts: { revision: this.artifacts.revision },
       // The same for the model providers and their models.
       providers: {
@@ -2358,6 +2360,8 @@ export class Workspace {
     }
     if (bundle?.skills) this.integrations.installBotSkills(bot);
     this.integrations.initializeBots([bot]);
+    // The learning policy's projection is in place before the first save (desktop/learning-policy.mjs).
+    this.learningPolicy?.projectBot(bot);
     this.state.bots.splice(index, 0, bot);
     this.state.chats.push(...chats);
     try {

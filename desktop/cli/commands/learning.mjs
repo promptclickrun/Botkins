@@ -7,7 +7,7 @@ import { usage } from "../output.mjs";
 const CONSENT = { unset: "not answered yet", skipped: "skipped at setup", yes: "yes", no: "no", legacy: "kept from before" };
 
 function words(view) {
-  if (!view?.available) return "Learning settings aren't available on this computer yet.";
+  if (!view?.available) return view?.recovery?.message ?? "Learning settings aren't available on this computer yet.";
   const lines = [
     "Learn as you go: " + (view.on ? "on" : "off") + " (" + (CONSENT[view.consent?.state] ?? view.consent?.state) + ")",
     "Show learning updates: " + (view.showUpdates ? "on" : "off"),
@@ -16,7 +16,14 @@ function words(view) {
   return lines.join("\n");
 }
 
-const change = (context, fields) => context.client.call("learning.set", { requestId: "cli-" + randomUUID(), ...fields });
+/** One change against the revision just read, so a change made meanwhile on another device is never overwritten. */
+async function change(context, fields) {
+  const view = await context.client.call("learning.status");
+  if (!view?.available) throw usage(view?.recovery?.message ?? "Learning settings aren't available on this computer yet.");
+  const result = await context.client.call("learning.set", { requestId: "cli-" + randomUUID(), expectedRevision: view.revision, ...fields });
+  if (result?.reason === "conflict") throw usage("Learning changed on another device just now. Run the command again.");
+  return result;
+}
 const answer = (result) => result?.view ?? result;
 
 const status = {

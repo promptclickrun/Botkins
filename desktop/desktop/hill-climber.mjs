@@ -2039,7 +2039,10 @@ export class HillClimber {
     // Under the learning policy the per-agent switch goes through it, for its receipt and to stop a review in flight,
     // and whether updates show is the policy's alone (showUpdates).
     if (this.policy && (patch.on !== undefined || patch.report !== undefined)) {
-      if (patch.on !== undefined) this.policy.set({ requestId: "bot-learning-" + randomUUID(), agent: { botId: bot.id, on: patch.on } });
+      if (patch.on !== undefined) {
+        const result = this.policy.set({ requestId: "bot-learning-" + randomUUID(), expectedRevision: this.policy.record?.revision ?? 0, agent: { botId: bot.id, on: patch.on } });
+        if (!result.applied) throw new Error("Learning changed on another device. Try again.");
+      }
       patch = { ...patch };
       delete patch.on;
       delete patch.report;

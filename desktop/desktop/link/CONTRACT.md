@@ -543,7 +543,11 @@ Owner-only (`desktop/learning-policy.mjs`). Advertised only when the host runs w
 
 `learningPolicy()` answers `{ v: 1, available, revision, consent: { state, at?, source? }, needsAnswer, on, showUpdates, agents: [{ id, on, learning }], receipts }`. `consent.state` is `unset`, `skipped`, `yes`, `no` or `legacy` (an install from before this record that keeps its effective switch). Never show `legacy` as Yes. Show the setup question only while `needsAnswer` is true.
 
-`setLearningPolicy({ requestId, expectedRevision?, setup? | learn? | showUpdates? | agent? })` makes one change. Create a new `requestId` for each intent and reuse it when retrying. A retry returns `{ applied: false, reason: "retry" }`. A reused ID with a different change is refused. `setup` (`yes`, `no` or `skip`, optional first-agent `botId`) is sent on its own and applies only while consent is `unset`. Otherwise the answer is `reason: "answered"` with the current view, so the client shows it without asking again. A stale `expectedRevision` returns `reason: "conflict"`. `learn` is Settings › Learn as you go. `showUpdates` only shows or hides learning updates and never enables learning. `agent: { botId, on }` is the per-agent switch. The host switch still wins.
+`setLearningPolicy({ requestId, expectedRevision, setup? | learn? | showUpdates? | agent? })` makes one change. `expectedRevision` is required: send the `revision` the device last read. Every applied change advances the revision. A retry therefore never applies twice: while the host retains the request ID, the retry answers `{ applied: false, reason: "retry" }`; after that, it answers `reason: "conflict"`. A reused ID with a different change is refused while retained. After that, it is a new request held to the current revision. `setup` (`yes`, `no`, `skip` or `skipped`, optional first-agent `botId`) is sent on its own. Once any device has answered, it returns `reason: "answered"` whatever its revision, so the client shows the answer without asking again. A stale revision returns `reason: "conflict"` with the current view. A no-op answers `applied: true` at the same revision. `learn` is Settings › Learn as you go. `showUpdates` only shows or hides learning updates and never enables learning. `agent: { botId, on }` is the per-agent switch. The host switch still wins.
+
+Both calls are owner phone or computer only (`OWNER_DEVICE_ONLY`); a gadget, browser extension or member is refused. Each applied change notifies, and an owner snapshot carries `revs.learningPolicy` (desktop: `learningPolicy.revision`). Read `learningPolicy()` again when it moves. Members get no marker.
+
+If the host's record exists but can't be read, doesn't parse or is a newer version, the host keeps its bytes, holds automatic learning and policy writes, and answers `{ available: false, recovery: { reason, at, message } }`. Show the message. Only an absent record is migrated.
 
 Only owner-created agents (no `createdBy`) are listed, learn or accept a switch. The host projects the record into `selfImprovement` and each agent's `learning.on`/`learning.report` for older clients and rollback. The projection is rewritten from the record at every start and is never treated as consent. An older client's `setPreferences({ selfImprovement })` or `setBotLearning({ on | report })` is dropped from a form that changes other fields. If that field is the whole edit and differs, the host answers "Update Botkins on this device to change learning." Receipts do not contain message text or request hashes.
 
@@ -555,12 +559,13 @@ Canonical mapping to the v1 reference (`desktop/desktop/improvement/contract.mjs
 | `hostOn` | `on` |
 | `optedOut: [botId]` | `optedOut` in the record; `agents[].on: false` in the view |
 | `idempotencyKey` | `requestId` (same 1–200 character id rule) |
-| `expectedRevision` (required) | `expectedRevision` (optional; omitted means unconditional) |
+| `expectedRevision` (required) | `expectedRevision` (required) |
 | `setup { botId, answer: yes/no/skipped }` | `setup: yes/no/skip/skipped`, `botId` |
 | `consent { answer }` | `learn: true/false` |
 | `updates { showUpdates }` | `showUpdates` |
 | `agent { botId, optedOut }` | `agent: { botId, on: !optedOut }` |
 | conflict `key-reuse` / `revision` / `setup-complete` | thrown "different change" / `reason: "conflict"` / `reason: "answered"` |
+| `privateOwner` (phone or desktop) | `OWNER_DEVICE_ONLY` + owner in `team.mjs` |
 | `legacyEdit` → `upgrade-required` | `legacyPatch` throws `UPGRADE_REQUIRED` for a lone differing edit |
 | `reviewTicket.policyRevision` / `canCommit` | job `epoch` / `HillClimber.current` (moves on any off or opt-out) |
 | initial revision 0 | migration receipt at revision 0 |
