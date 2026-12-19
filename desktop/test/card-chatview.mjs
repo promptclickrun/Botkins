@@ -240,6 +240,8 @@ try {
         await task.locator("summary").click();
         await send({role:"assistant",text:"Thread finished",projectCard:{kind:"thread",state:"finished",key:"sample-thread",botId:"one",title:"Review the checklist",summary:text,at:now}});
         const project = p.locator(".chat-main .project-result-card");
+        await expect(project.locator("xpath=ancestor-or-self::*[@data-mid][1]")).toHaveAttribute("data-entry-index", /\d+/);
+        await expect(thread.locator("xpath=ancestor-or-self::*[@data-mid][1]")).toHaveAttribute("data-entry-index", /\d+/);
         await expect(project).not.toContainText("const preserved");
         await project.getByRole("button", { name: "Show details" }).click();
         await expect(project.locator("code")).toContainText("const preserved");

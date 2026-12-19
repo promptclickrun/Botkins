@@ -529,6 +529,9 @@ test("only a coordinator's thread is marked, and an outside agent's mark or a ba
   ws.submit(busy.chatId, "Second", { delivery: "queue", handoffFrom: { ...handoffFrom, via: "thread" } });
   ws.submit(busy.chatId, "Forged", { delivery: "queue", handoffFrom: { ...handoffFrom, via: "task" } });
   assert.equal(ws.queues.get(busy.chatId)?.[0]?.handoffFrom?.botId, "pip", "the queued item keeps the mark");
+  const queued = ws.snapshot().queued[busy.chatId];
+  assert.equal(queued[0].handoffFrom?.botId, "pip", "the pending card gets the same sender before delivery");
+  assert.equal(queued[1].handoffFrom, undefined);
   await settle(ws);
   const byText = (text) => ws.chat(busy.chatId).messages.find((m) => m.role === "user" && m.text === text);
   assert.equal(byText("First").handoffFrom?.via, "thread");

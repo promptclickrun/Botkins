@@ -1,5 +1,5 @@
 import { cardBadge, cardCaption, cardTrail, trailTime, type ProjectCard } from "./projectCoordinator";
-import { handoffPreview } from "./handoff";
+import { handoffCut, handoffPreview } from "./handoff";
 
 type Status = {
   id: string;
@@ -15,7 +15,7 @@ type Status = {
 
 export function statusSurface({ id, title, caption, badge, bot, summary, history, error, compact }: Status) {
   const preview = compact && summary ? handoffPreview(summary) : undefined;
-  const cut = preview?.replace(/…$/, "").length;
+  const cut = preview && summary ? handoffCut(summary, preview) : 0;
   const fold = compact && (!!preview || !!history);
   const content = [
     ...(bot ? [{ id: "bot", component: "BotAvatar", botId: bot.id, name: bot.name, size: "sm", animated: false }] : []),
@@ -24,7 +24,7 @@ export function statusSurface({ id, title, caption, badge, bot, summary, history
     ...(badge ? [{ id: "status", component: "Badge", label: badge.label, tone: badge.tone }] : []),
   ];
   const description = [
-    ...(summary ? [{ id: "summary", component: "Text", text: summary.slice(0, cut) }] : []),
+    ...(summary ? [{ id: "summary", component: "Text", text: preview ?? summary }] : []),
     ...(fold ? [{ id: "more", component: "Collapsible", label: "Show details", expandedLabel: "Hide details", defaultOpen: false, child: "details" }] : []),
     ...(error ? [{ id: "error", component: "Text", text: error }] : []),
   ];

@@ -66,6 +66,11 @@ test('batched updates preserve each sender, time and individual message', () => 
 });
 
 test('a short handoff needs no extra tap; long text and multiline code have safe previews', () => {
+  assert.equal(handoffPreview('\n\n## Summary\n' + detail), 'Summary…');
+  assert.equal(handoffPreview('**Done.** ' + detail), 'Done.');
+  assert.equal(handoffPreview('```bash\necho hello\n```'), 'echo hello…');
+  assert.equal(handoffPreview('```\n```'), 'Code block');
+  assert.equal(handoffPreview('> 1. Review [the patch](https://example.test) now. ' + detail), 'Review the patch now.');
   assert.equal(handoffPreview('All set.'), undefined);
   assert.equal(handoffPreview(detail), opening);
   assert.equal(handoffPreview('one\ntwo\nthree\nfour\nfive'), 'one…');

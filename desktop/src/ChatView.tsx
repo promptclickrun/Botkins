@@ -1732,20 +1732,18 @@ function ChatViewBody({
     return <AlertActions key={`${botId}:${m.alert.runId}`} state={state} botId={botId} alert={m.alert} {...alertText(m.text)}
       discuss={() => discussAlert(botId, m.text)} />;
   };
+  const handoffRow = (m: Message, index: number, entryIndex?: number) => {
+    const mid = `${chat.id}-${index}`;
+    const id = `message-${mid}`;
+    return <div key={mid} data-mid={mid} data-entry-index={entryIndex} data-settled={settledAt(entryIndex)}>
+      {m.projectCard ? <ProjectResultCard id={id} card={m.projectCard} bots={state.bots} openChat={openChat} openTask={openTask} files={files} onToggle={disclosed} />
+        : <IncomingAgentMessage id={id} message={m} bots={state.bots} calledBotId={m.agent?.botId ?? chat.botId} onToggle={disclosed} files={files} />}
+    </div>;
+  };
   const timelineMessage = (m: Message, index: number, footer?: ReactNode, entryIndex?: number) => {
     const card = taskMessage(m);
-    if (m.projectCard) return <ProjectResultCard key={`timeline-message-${index}`} id={`message-${chat.id}-${loadedFrom + index}`} card={m.projectCard} bots={state.bots} openChat={openChat} openTask={openTask} files={files} onToggle={disclosed} />;
-    return !card && isAgentMessage(m) ? (
-      <IncomingAgentMessage
-        key={`timeline-message-${index}`}
-        id={`message-${chat.id}-${loadedFrom + index}`}
-        message={m}
-        bots={state.bots}
-        calledBotId={m.agent?.botId ?? chat.botId}
-        onToggle={disclosed}
-        files={files}
-      />
-    ) : isAnswerReceipt(m, chat.messages[index - 1]) ? (
+    if (m.projectCard || (!card && isAgentMessage(m))) return handoffRow(m, loadedFrom + index, entryIndex);
+    return isAnswerReceipt(m, chat.messages[index - 1]) ? (
       <div
         key={`timeline-message-${index}`}
         id={`message-${chat.id}-${loadedFrom + index}`}
@@ -2092,17 +2090,8 @@ function ChatViewBody({
     return (
       <>
         {(card || m.projectCard || m.text || m.actionCard || !!m.a2uiSurfaces?.length || m.role !== "assistant") && (
-          m.projectCard ? (
-            <ProjectResultCard id={`message-${chat.id}-${loadedFrom + i}`} card={m.projectCard} bots={state.bots} openChat={openChat} openTask={openTask} files={files} onToggle={disclosed} />
-          ) : !card && isAgentMessage(m) ? (
-            <IncomingAgentMessage
-              id={`message-${chat.id}-${loadedFrom + i}`}
-              message={m}
-              bots={state.bots}
-              calledBotId={m.agent?.botId ?? chat.botId}
-              onToggle={disclosed}
-              files={files}
-            />
+          m.projectCard || (!card && isAgentMessage(m)) ? (
+            handoffRow(m, loadedFrom + i, entryIndex)
           ) : isAnswerReceipt(m, chat.messages[i - 1]) ? (
             <div
               id={`message-${chat.id}-${loadedFrom + i}`}
@@ -2526,18 +2515,8 @@ function ChatViewBody({
                 };
               }
               const card = taskMessage(message);
-              return message.projectCard ? (
-                <ProjectResultCard key={historic.from + i} id={`message-${chat.id}-${historic.from + i}`} card={message.projectCard} bots={state.bots} openChat={openChat} openTask={openTask} files={files} onToggle={disclosed} />
-              ) : !card && isAgentMessage(message) ? (
-                <IncomingAgentMessage
-                  key={historic.from + i}
-                  id={`message-${chat.id}-${historic.from + i}`}
-                  message={message}
-                  bots={state.bots}
-                  calledBotId={message.agent?.botId ?? chat.botId}
-                  onToggle={disclosed}
-                  files={files}
-                />
+              return message.projectCard || (!card && isAgentMessage(message)) ? (
+                handoffRow(message, historic.from + i)
               ) : isAnswerReceipt(message, historic.messages[i - 1]) ? (
                 <div
                   key={historic.from + i}
