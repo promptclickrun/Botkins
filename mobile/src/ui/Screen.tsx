@@ -294,7 +294,7 @@ export function Sheet({ title, children, action, onAction, actionDisabled, actio
   // The native sheet lays out its direct children itself, so these views must not be flattened away.
   const closeIcon = <X size={18} color={colors.ink2} strokeWidth={2.4} />;
   const header = (
-    <View collapsable={false} style={{ minHeight: 60, flexDirection: "row", alignItems: "center", paddingHorizontal: space.lg, gap: space.sm }}>
+    <View collapsable={false} style={{ minHeight: 60, flexShrink: 0, flexDirection: "row", alignItems: "center", paddingHorizontal: space.lg, gap: space.sm }}>
       {hasBackdrop ? (
         <Tap onPress={close} accessibilityLabel="Close" sink={0.9} hitSlop={slopFor(button)}>
           <Glass interactive style={{ width: button, height: button, borderRadius: button / 2, alignItems: "center", justifyContent: "center", overflow: "hidden" }}>
@@ -306,16 +306,16 @@ export function Sheet({ title, children, action, onAction, actionDisabled, actio
           {closeIcon}
         </Tap>
       )}
-      {stacked ? <View style={{ flex: 1 }} /> : <T variant="headline" center style={{ flex: 1, paddingVertical: space.sm }} accessibilityRole="header">
+      {stacked ? <View style={{ flex: 1 }} /> : <T variant="headline" numberOfLines={2} center style={{ flex: 1, paddingVertical: space.sm }} accessibilityRole="header">
         {title}
       </T>}
-      <View style={{ minWidth: button, maxWidth: stacked ? "80%" : "45%", alignItems: "flex-end" }}>
+      <View style={{ minWidth: button, flexShrink: 1, maxWidth: stacked ? "80%" : "45%", alignItems: "flex-end" }}>
         {!!action &&
           (actionLoading ? (
             <ActivityIndicator color={colors.accent} />
           ) : (
             <Tap onPress={onAction} disabled={actionDisabled} accessibilityLabel={action} hitSlop={slopFor(button)} style={{ minHeight: button, paddingHorizontal: 14, borderRadius: button / 2, backgroundColor: actionDisabled ? colors.sunken : colors.primary, alignItems: "center", justifyContent: "center" }}>
-              <T variant="subhead" weight="700" color={actionDisabled ? "muted" : "onPrimary"}>
+              <T variant="subhead" numberOfLines={1} weight="700" color={actionDisabled ? "muted" : "onPrimary"}>
                 {action}
               </T>
             </Tap>
@@ -336,9 +336,10 @@ export function Sheet({ title, children, action, onAction, actionDisabled, actio
     >
       {hasBackdrop && <BackdropLayer backdrop={backdrop} />}
       {header}
-      {stacked && <T variant="headline" style={{ paddingHorizontal: space.xl, paddingBottom: space.sm }} accessibilityRole="header">{title}</T>}
+      {stacked && !scroll && <T variant="headline" numberOfLines={1} style={{ paddingHorizontal: space.xl, paddingBottom: space.sm }} accessibilityRole="header">{title}</T>}
       {scroll ? (
-        <KeyboardAwareScrollView style={{ flex: 1, backgroundColor: "transparent" }} contentContainerStyle={[padding, contentStyle]} keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive" showsVerticalScrollIndicator={false} bottomOffset={24}>
+        <KeyboardAwareScrollView style={{ flex: 1, minHeight: 0, backgroundColor: "transparent" }} contentContainerStyle={[padding, contentStyle]} keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive" showsVerticalScrollIndicator={false} bottomOffset={24}>
+          {stacked && <T variant="headline" accessibilityRole="header">{title}</T>}
           {children}
         </KeyboardAwareScrollView>
       ) : (

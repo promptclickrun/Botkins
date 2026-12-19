@@ -36,6 +36,7 @@ test("Duo chat menu keeps a fixed dismiss target and tappable backdrop even in a
   assert.ok(box.props.style.paddingRight >= 84 && box.props.style.paddingTop >= 44);
   await act(async () => root.root.findByProps({ title: "More" }).props.onPress());
   const close = root.root.findByProps({ accessibilityLabel: "Close chat options" });
+  assert.equal(close.parent.props.style.flexShrink, 0, "long menus cannot shrink the close row");
   assert.equal(root.root.findByType("ScrollView").findAllByProps({ accessibilityLabel: "Close chat options" }).length, 0);
   await act(async () => close.props.onPress());
   assert.equal(dismissed, 1);

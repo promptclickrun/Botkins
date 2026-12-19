@@ -56,12 +56,12 @@ export function ChatOptions({ main, started, contextSummary, actions, onClose, o
       <View accessibilityViewIsModal onAccessibilityEscape={back} style={{ flex: 1, justifyContent: "flex-end", ...bounds }}>
         <Pressable accessibilityRole="button" accessibilityLabel="Dismiss chat options" onPress={onClose} style={[StyleSheet.absoluteFill, { backgroundColor: colors.scrim }]} />
         <Glass tintColor={tint(colors.surface, dark ? 0.55 : 0.72)} style={{ borderRadius: radius.xl, overflow: "hidden", maxHeight: "100%", width: "100%", maxWidth: 540, alignSelf: "center", flexShrink: 1 }}>
-          <View style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: space.sm, paddingTop: space.sm }}>
-            <View style={{ flex: 1, paddingLeft: space.sm }}>{!pending && <T variant="footnote" weight="600" color="muted" accessibilityRole="header">Chat</T>}</View>
+          <View style={{ flexShrink: 0, flexDirection: "row", alignItems: "center", paddingHorizontal: space.sm, paddingTop: space.sm }}>
+            <View style={{ flex: 1, paddingLeft: space.sm }}>{!pending && <T variant="footnote" numberOfLines={1} weight="600" color="muted" accessibilityRole="header">Chat</T>}</View>
             <Pressable accessibilityRole="button" accessibilityLabel="Close chat options" onPress={onClose}
               style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: colors.sunken, alignItems: "center", justifyContent: "center" }}><X {...icon} /></Pressable>
           </View>
-          <ScrollView key={submenu ?? pending ?? "menu"} style={{ flexShrink: 1 }} keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingBottom: space.sm }}>
+          <ScrollView key={submenu ?? pending ?? "menu"} style={{ flexShrink: 1, minHeight: 0 }} contentInsetAdjustmentBehavior="never" keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingBottom: space.sm }}>
             {pending === "more" ? (
               <>
                 <Row title="Back" leading={<ChevronLeft {...icon} />} onPress={back} />
