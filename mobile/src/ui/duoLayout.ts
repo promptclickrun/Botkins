@@ -4,7 +4,12 @@ import type { Insets, Rect, Shape } from "./shape";
 export type WindowBox = { width: number; height: number; insets: Insets; shape: Shape };
 
 /** Both route and tab containers already clear the rail. Only add missing corner clearance. */
-export function chatHeaderEdges({ width, height, insets, shape }: WindowBox, duo: boolean) {
+export function chatHeaderEdges({ width, height, insets, shape }: WindowBox, duo: boolean, pushed = false) {
+  // When Threads pushes a cover chat UIKit can mask the first 24 points while reporting
+  // zero top inset to the inline header. Keep the row stable as work buttons come and go.
+  if (duo && pushed && shape.rail && height > width && !shape.wide) {
+    return { top: Math.max(0, 24 - insets.top), left: 0, right: 0 };
+  }
   if (!duo || !shape.wide || width <= height) return { top: 0, left: 0, right: 0 };
   return {
     top: Math.max(0, 16 - insets.top),
