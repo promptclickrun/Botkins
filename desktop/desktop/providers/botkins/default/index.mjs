@@ -294,19 +294,18 @@ export class BotkinsSession extends OpenCodeSession {
     if (!Array.isArray(messages) || this.turn !== turn || turn.ended || this.stopRequested || revision !== turn.shellRevision) return null;
     const latest = messages.find(m => m.type === "assistant");
     if (!latest || !(latest.time?.created >= turn.started - 1000 && latest.time.created <= info.time.idle)) return null;
+    const receipts = messages.filter(m => m.type === "synthetic" && m.metadata?.source === "shell" &&
+      turn.launchedShells.has(m.metadata.shellID));
+    // Newest first. A reply between two wakes is still interim, even when the
+    // newer receipt already left the live pending set. Order breaks time ties.
+    if (receipts.length && (messages.indexOf(receipts[0]) < messages.indexOf(latest) ||
+        receipts.some(m => m.time?.created > latest.time.created))) return null;
     const reply = (latest.content ?? []).filter(p => p.type === "text").map(p => p.text).join("\n");
     // The job can be a server the person wanted left running. Apply the same
     // decision to a missed execution end as to an execution that ended live.
     if (!turn.waitingForShell && turn.shells.size && !this.needsShellResult(turn, reply)) return [latest];
-    let confirmed = false;
-    for (const { type, time, metadata } of messages) {
-      if (type === "synthetic" && metadata?.source === "shell" && time?.created <= latest.time.created &&
-          turn.launchedShells.has(metadata.shellID)) {
-        confirmed = true;
-        this.shellDelivered(turn, metadata.shellID);
-      }
-    }
-    return confirmed && !turn.shells.size ? [latest] : null;
+    for (const { metadata } of receipts) this.shellDelivered(turn, metadata.shellID);
+    return receipts.length && !turn.shells.size ? [latest] : null;
   }
   async finishExecution(turn) {
     if (turn.ended || this.turn !== turn) return;
@@ -382,9 +381,13 @@ export class BotkinsSession extends OpenCodeSession {
     const { id } = await posting;
     if (id && this.turn === turn && !turn.ended) {
       (turn.steerIds ??= new Set()).add(id);
-      if (turn.earlyDeliveries?.delete(id)) {
+      const atDelivery = turn.earlyDeliveries?.get(id);
+      if (atDelivery !== undefined) {
+        turn.earlyDeliveries.delete(id);
         this.received({ type: "session.inbox.delivered", data: { sessionID: sessionId, inboxID: id } });
-        if (turn.endedWhileSteering && !turn.pendingSteers && !turn.ended) this.finishExecution(turn);
+        // Only an execution ending AFTER this delivery can contain its reply.
+        // An older end may have arrived while the POST was still in flight.
+        if (turn.heldEnds > atDelivery && !turn.pendingSteers && !turn.ended) this.finishExecution(turn);
       }
     }
     return true;
@@ -1143,6 +1146,8 @@ export class BotkinsSession extends OpenCodeSession {
   received(event) {
     const { type, data } = event;
     const turn = this.turn;
+    if (type === "session.execution.succeeded" && turn?.pendingSteers && data.sessionID === this.sessionId)
+      turn.heldEnds = (turn.heldEnds ?? 0) + 1;
     if (turn && !turn.ended && !turn.goal && !this.stopRequested && data?.sessionID === this.sessionId) {
       // Only native receipts count. Asking to detach isn't proof of a launch;
       // even a foreground command can move to the background on timeout.
@@ -1172,7 +1177,8 @@ export class BotkinsSession extends OpenCodeSession {
       // A shell enqueue may have been lost. Never take an arbitrary inbox
       // delivery as a user steer, even if it races the POST response.
       if (!turn.steerIds?.delete(data.inboxID)) {
-        if (turn.pendingSteers) (turn.earlyDeliveries ??= new Set()).add(data.inboxID);
+        if (turn.pendingSteers && !turn.deliveredSteers?.has(data.inboxID) && !turn.earlyDeliveries?.has(data.inboxID))
+          (turn.earlyDeliveries ??= new Map()).set(data.inboxID, turn.heldEnds ?? 0);
         return;
       }
       (turn.deliveredSteers ??= new Set()).add(data.inboxID);

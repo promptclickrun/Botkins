@@ -353,6 +353,26 @@ test("an approval keeps waiting with no limit", async (t) => {
 const reopen = (dir, session) => new Workspace(dir, async () => ({ createSession: async () => session, resumeSession: async () => session }), () => {});
 const hangs = () => new Promise(() => {});
 
+test("a restart during a background wait recovers the obligation rather than replaying the launch", async t => {
+  const { ws, dir, chat } = setup(t, (_n, { emit, session }) => {
+    plan(session, ["verify", "Verify the build", "in_progress"]);
+    emit({ type: "session.background_wait", data: { count: 1 } });
+    return hangs();
+  });
+  void ws.send(chat, "Verify the build");
+  await until(() => runOf(ws, chat)?.recovery?.waitingShells, "the wait checkpoint");
+  const session = fakeSession((_n, { session }) => {
+    plan(session, ["verify", "Verify the build", "done"]);
+    return "Verified.";
+  });
+  const again = reopen(dir, session);
+  await Promise.all(again.resumeActive());
+  assert.equal(session.sent.length, 1);
+  assert.match(session.sent[0].prompt, /Verify the existing job/);
+  assert.equal(again.state.runs.length, 1);
+  assert.equal(runOf(again, chat).status, "Completed");
+});
+
 test("a restart during a continuation does not give the chain its limits back", async (t) => {
   const { ws, session, dir, chat } = setup(t, (n, { session }) => {
     // The 8th continuation (the 9th send) is where Botkins closes.

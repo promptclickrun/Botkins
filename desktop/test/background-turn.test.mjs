@@ -144,6 +144,41 @@ test("a reconnect snapshot cannot finish the turn with a stale reply after live 
   assert.deepEqual(session.turn.text, []);
 });
 
+test("only an execution end after a steer delivery can settle a late POST", async () => {
+  for (const earlyEnd of [true, false]) {
+    const { session, emit, finishes } = fixture();
+    session.promptPayload = () => ({});
+    session.turn.pendingSteers = 1;
+    const post = Promise.withResolvers();
+    const posting = session.postSteer({ post: () => post.promise }, "s", session.turn, {});
+    if (earlyEnd) emit("execution.succeeded");
+    emit("inbox.delivered", { inboxID: "steer" });
+    if (!earlyEnd) emit("execution.succeeded");
+    post.resolve({ data: { id: "steer" } });
+    await posting;
+    assert.equal(finishes(), earlyEnd ? 0 : 1);
+    if (earlyEnd) emit("execution.succeeded");
+    assert.equal(finishes(), 1);
+  }
+});
+
+test("reconnect must not use an interim answer from between two delivered results", async () => {
+  const { session, launch, enqueue, deliver, finish, finishes } = fixture();
+  launch("a"); launch("b"); await finish();
+  enqueue("a"); deliver("a"); await finish();
+  enqueue("b"); deliver("b");
+  const receipt = (shellID, created) => ({ type: "synthetic", time: { created }, metadata: { source: "shell", shellID } });
+  const answer = (text, created) => ({ type: "assistant", time: { created }, content: [{ type: "text", text }] });
+  const list = [receipt("b", 160), answer("A finished; waiting for B", 150), receipt("a", 120)];
+  session.provider.serverIfRunning = async () => ({ get: async path => ({ data: path.includes("/message?") ? list : { id: "s", time: { idle: 185 } } }) });
+  await session.resync();
+  assert.equal(finishes(), 0);
+  list.unshift(answer("Both done", 170));
+  await session.resync();
+  assert.equal(finishes(), 1);
+  assert.deepEqual(session.turn.text, ["Both done"]);
+});
+
 test("an idle question or finished server launch can be recovered without waiting on the server", async () => {
   for (const [text, open] of [["What address should I use?", true], ["Preview is running.", false]]) {
     const { session, launch, finishes } = fixture();
