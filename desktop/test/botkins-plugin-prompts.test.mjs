@@ -214,7 +214,7 @@ test("profiles skip unprofiled router drafts and reject a Botkins legacy child b
       catch (error) { refused = error.message; }
     },
   });
-  ws.router.planDispatch = async () => ({ pattern: "cascade" });
+  ws.router.planDispatch = async () => ({ pattern: "cascade", trace: {} });
   ws.router.preWork = async () => { drafts++; return "draft"; };
   await ws.send(chat, "Check profiles");
   assert.equal(drafts, 0);
