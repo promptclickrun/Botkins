@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { shapeOf, type Rect } from "../src/ui/shape";
-import { foldPages, pairingLayout, chatWorkLayout, menuBounds, pageMargins, workSlots } from "../src/ui/duoLayout";
+import { foldPages, pairingLayout, chatWorkLayout, menuBounds, pageMargins, workSlots, tabletopCanvas, chatHeaderEdges } from "../src/ui/duoLayout";
 
 const at = (width: number, height: number, right = 0, fold: Rect | null = null, left = 0) => {
   const insets = { left, right, top: 0, bottom: 21 };
@@ -13,6 +13,35 @@ const flat = { x: 0, y: 465, width: 669, height: 21 };
 const book = at(951, 669, 84, upright);
 const table = at(669, 951, 0, flat);
 const closed = at(466, 678, 84);
+
+test("open landscape keeps the menu off both rounded corners and never charges the rail twice", () => {
+  for (const [left, right] of [[0, 84], [84, 0], [0, 0]]) {
+    const box = at(951, 669, right, null, left);
+    const edges = chatHeaderEdges(box, true);
+    assert.equal(edges.top, 16);
+    assert.equal(edges.left, left ? 0 : 8);
+    assert.equal(edges.right, right ? 0 : 8);
+    const protectedBox = { ...box, insets: { top: 54, left: 28, right: 84, bottom: 21 } };
+    assert.deepEqual(chatHeaderEdges(protectedBox, true), { top: 0, left: 0, right: 0 });
+    assert.deepEqual(chatHeaderEdges(box, false), { top: 0, left: 0, right: 0 });
+  }
+  for (const box of [closed, table, at(678, 466), at(669, 951)])
+    assert.deepEqual(chatHeaderEdges(box, true), { top: 0, left: 0, right: 0 });
+});
+
+test("Tabletop lends the lower page to reading until work or the keyboard occupies it", () => {
+  for (const [width, height, y] of [[669, 951, 465], [703, 1000, 490]]) {
+    const hinge = { x: 0, y, width, height: 21 };
+    const layout = (work: boolean, keyboard: number, dock = 150) => tabletopCanvas(hinge, work, height, 80, keyboard, dock);
+    assert.equal(layout(false, 0), null, "full conversation above the ordinary composer and tab bar");
+    assert.equal(layout(true, 0), y);
+    assert.equal(layout(false, 280), y);
+    assert.equal(layout(true, 410), height - 410 - 150, "a tall keyboard and the composer never cover the last message");
+    assert.equal(layout(false, 0), null, "restored immediately on dismiss");
+    assert.equal(layout(true, 0, 460), height - 80 - 460);
+    assert.equal(tabletopCanvas(null, true, height, 80, 300, 150), null);
+  }
+});
 
 test("pairing fits the real content, placing the scanner and help on opposite pages", () => {
   assert.equal(pairingLayout(closed).first.width, 382);

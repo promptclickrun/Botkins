@@ -1,5 +1,5 @@
 // The turn's current step and progress share one target. A tap opens Activity.
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { View } from "react-native";
 import { router } from "expo-router";
 import { T, useTheme } from "@/ui";
@@ -7,7 +7,7 @@ import { useChatPrefs } from "@/state/chatPrefs";
 import { useChat, useChatActivity } from "@/state/hooks";
 import { activityLabel } from "@/state/sessionActivity";
 import { useApp } from "@/state/store";
-import { registerRailSegment, type RailSegment } from "./ContextRail";
+import { RAIL, RailCapsule, registerRailSegment, type RailSegment } from "./ContextRail";
 import { islandSteps, liveDoing } from "./islandModel";
 import { underWay } from "./turn";
 import { useElapsedClock } from "./useElapsedClock";
@@ -82,3 +82,16 @@ export function useLiveSegment(chatId: string): RailSegment | null {
 }
 
 registerRailSegment("live", useLiveSegment);
+
+/** Keep the phone's live step in the composer. All other work already has a Duo control. */
+export function DuoLiveDock({ chatId, onPress }: { chatId: string; onPress: () => void }) {
+  const live = useLiveSegment(chatId);
+  const [width, setWidth] = useState(0);
+  if (!live) return null;
+  return (
+    <View pointerEvents="box-none" onLayout={e => setWidth(e.nativeEvent.layout.width)}
+      style={{ width: "100%", minHeight: RAIL.slotHeight, paddingBottom: RAIL.slotHeight - RAIL.height, alignItems: "center" }}>
+      <RailCapsule segments={[{ ...live, onPress }]} width={width} />
+    </View>
+  );
+}

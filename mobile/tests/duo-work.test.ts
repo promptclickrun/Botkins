@@ -39,8 +39,16 @@ test("the native bar replaces its fallback only after attachment and relinquishe
   await act(async () => root.update(build(false)));
   assert.equal(root.root.findAllByType("Anchor" as never).length, 0);
   assert.equal(taps().length, 3);
+  const capsule = () => root.root.findByType("Glass" as never).props.style;
+  assert.equal(capsule().height, 44, "the scroll view cannot stretch into a vertical glass column");
+  assert.equal(root.root.findByType("ScrollView" as never).props.style.flexGrow, 0);
   await act(async () => taps()[1].props.onPress());
   assert.deepEqual(picks, ["todos", "panes"]);
+  await act(async () => root.update(el(DuoBar, { actions: actions.slice(0, 1), selected: "todos", pick: () => {}, vertical: false, height: 1000 })));
+  assert.equal(capsule().height, 44);
+  assert.equal(taps()[0].props.accessibilityState.selected, true);
+  assert.equal(taps()[0].props.style.height, 44);
+  assert.equal(taps()[0].props.style.minWidth, 44);
   await act(async () => root.update(build(true, true)));
   assert.equal(root.toJSON(), null, "no space for an empty toolbar");
 });

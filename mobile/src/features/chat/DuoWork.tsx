@@ -37,15 +37,15 @@ export function DuoBar({ actions, selected, pick, vertical, height, since }: Pro
     {native && <Anchor collapsable={false} pointerEvents="none" style={{ position: "absolute", width: 1, height: 1 }}
       items={shown.map(item => ({ ...item, selected: item.key === selected ? "yes" : "no" }))}
       onWorkReady={e => setReady(e.nativeEvent.ready)} onWorkPress={e => pick(e.nativeEvent.key)} />}
-    {!(native && ready) && <Glass style={{ borderRadius: 28, maxWidth: "100%", alignSelf: "center", overflow: "hidden" }}>
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: space.xs }}>
+    {!(native && ready) && <Glass style={{ height: 44, flexShrink: 0, borderRadius: 22, maxWidth: "100%", alignSelf: "center", overflow: "hidden" }}>
+      <ScrollView horizontal style={{ flexGrow: 0, height: 44 }} showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: space.xs, alignItems: "center" }}>
         {shown.map(item => {
           const Icon = icons[item.key];
           const on = selected === item.key;
           return <Tap key={item.key} onPress={() => pick(item.key)} accessibilityLabel={item.label} accessibilityState={{ selected: on }}
-            style={{ minHeight: 44, minWidth: 44, paddingHorizontal: space.sm, justifyContent: "center", alignItems: "center", gap: 1 }}>
+            style={{ height: 44, minWidth: 44, paddingHorizontal: space.sm, justifyContent: "center", alignItems: "center", gap: 1 }}>
             <Icon size={18} color={on ? colors.accentText : colors.ink} />
-            {!!item.value && <T variant="caption" weight="600" color={on ? "accentText" : "ink2"}>{item.value}</T>}
+            {!!item.value && <T variant="caption" weight="600" numberOfLines={1} maxFontSizeMultiplier={1.25} color={on ? "accentText" : "ink2"}>{item.value}</T>}
           </Tap>;
         })}
       </ScrollView>

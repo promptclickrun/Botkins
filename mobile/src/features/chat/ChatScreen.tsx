@@ -1,7 +1,7 @@
 import { useChangeCounts } from "./useChangeCounts";
 import { AgentPage, WorkerLedger, useChatWorkers } from "./workers";
 import { agentsRailSegment } from "../../../../desktop/src/shared/contextRail";
-import { chatWorkLayout } from "@/ui/duoLayout";
+import { chatHeaderEdges, chatWorkLayout, tabletopCanvas } from "@/ui/duoLayout";
 import { Sheet } from "@/ui/Screen";
 import { workActions, type WorkKey } from "./duoActions";
 import { DuoBar, WorkChoices, WorkSurface } from "./DuoWork";
@@ -103,7 +103,7 @@ import { latestTurn } from "./helpers";
 import { answerReceiptLabel, isAgentMessage, isAnswerReceipt } from "./agentRailModel";
 import { LiveTurn, TurnText } from "./LiveTurn";
 // The turn under way is the rail's first segment (it registers itself).
-import "./LiveSegment";
+import { DuoLiveDock } from "./LiveSegment";
 import { EndedNote, KeptNote, OpenNote, type MessageActions, MessageRow, UserBubble } from "./Messages";
 import { ChatDivider, HandoffDivider } from "./TurnRoute";
 import { buildMessageReminderInput, formatReminderConfirmation } from "./messageReminder";
@@ -1441,7 +1441,8 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   const workSurface = workBody && showWork ? <WorkSurface box={box} modal={workLayout.kind === "sheet"} close={closeWork}>{workBody}</WorkSurface> : null;
   const [pillHeight, setPillHeight] = useState(44);
   const individual = !!bot && !group && !projectChat;
-  const inset = sheet ? 0 : rowTop(insets.top);
+  const corners = chatHeaderEdges(box, shape.duo && !sheet);
+  const inset = sheet ? 0 : rowTop(insets.top) + corners.top;
   const inlineHeader = individual || !!paneId || !!sheet || shape.duo;
   const topBar = individual ? inset + (paneBar || 50) + space.xs : inlineHeader ? paneBar : 0;
   const threadsButton = onList && <ThreadsToggleButton onList={onList} listShown={listShown} />;
@@ -1491,7 +1492,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
     meter, goal: goalButton, views: viewsButton, menu: chatMenu, onHeight: setPaneBar, dismiss: dismissRail, draft: draftStore,
   };
   const header = individual && bot ? (
-    <View pointerEvents="box-none" style={{ position: "absolute", top: inset, left: paneId || shape.duo ? 0 : insets.left, right: paneId || shape.duo ? 0 : insets.right, zIndex: 2 }}>
+    <View pointerEvents="box-none" style={{ position: "absolute", top: inset, left: paneId || shape.duo ? corners.left : insets.left, right: paneId || shape.duo ? corners.right : insets.right, zIndex: 2 }}>
       {bar ? <BotChatHeader {...bar} {...chrome} home /> : sheet ? sheet.header(undefined, (close, expand) => (
         <ThreadBotHeader key={chatId} {...chrome} bot={bot} leading={close} expand={expand}
           open={id => openChatRoute(id, expand ? { sheet: "1" } : { sheet: "1", expanded: "1" })} />
@@ -1507,7 +1508,8 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
     </View>
   ) : paneId || shape.duo ? (
     <View onLayout={(event) => setPaneBar(Math.round(event.nativeEvent.layout.height))} style={{
-      position: "absolute", top: 0, left: 0, right: 0, zIndex: 2, paddingTop: insets.top + space.xs,
+      position: "absolute", top: 0, left: 0, right: 0, zIndex: 2, paddingTop: insets.top + space.xs + corners.top,
+      paddingLeft: corners.left, paddingRight: corners.right,
       paddingBottom: space.xs, backgroundColor: colors.canvas, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.line,
     }}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm, paddingLeft: onList ? space.sm : space.lg, paddingRight: space.sm }}>
@@ -1545,14 +1547,17 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   const slotCounts = { requests: folded ? launchers.length : 0, side: !!side, queued: !workEnabled && canChat ? (queued?.length ?? 0) : 0, workers: 0 };
   const hasSlot = slotCounts.requests > 0 || slotCounts.side || slotCounts.queued > 0;
   const listDock = restingDockHeight({ composerDock, slotDock, hasSlot, pad: space.xs });
-  const room = { top: topBar + banners, dock: table ? 0 : listDock + pillRoom, bottom: table ? 0 : dock + pillRoom };
+  const canvasHeight = tabletopCanvas(table, !!workSurface, screenHeight, bottomInset, keyboardUp ? keyboardHeight : 0, dock + pillRoom);
+  const room = { top: topBar + banners, dock: canvasHeight === null ? listDock + pillRoom : 0, bottom: canvasHeight === null ? dock + pillRoom : 0 };
   // Anchor the workers modal just above the composer when the keyboard is down; when the keyboard
   // is up, keep the sheet clear of the keyboard without adding composerDock on top of it (and the
   // trigger also dismisses the keyboard on open). When the composer is hidden (voice call, host
   // dispatch, or read-only), skip rendering a floating dock; active workers remain reachable from Threads.
   const workerDockBottom = bottomInset + composerDock + space.sm;
   const workerDockKeyboard = keyboardUp ? keyboardHeight : 0;
-  const workerDock = workEnabled ? null : (
+  const workerDock = workEnabled ? (
+    working && focused && shown && !docked ? <DuoLiveDock chatId={chatId} onPress={() => pickWork("activity")} /> : null
+  ) : (
     <WorkerLedger
       chatId={chatId}
       bots={allBots}
@@ -1588,7 +1593,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
       {/* The chat fills this; banners and the message box sit cleanly over it. */}
       <View style={{ flex: 1 }}>
         <BlurTargetView ref={requestSource} style={{ flex: 1 }} accessibilityElementsHidden={!!openRequest} importantForAccessibility={openRequest ? "no-hide-descendants" : "auto"}>
-        <View style={table ? { position: "absolute", top: 0, left: 0, right: 0, height: table.y, overflow: "hidden" } : { flex: 1 }}>
+        <View style={canvasHeight === null ? { flex: 1 } : { position: "absolute", top: 0, left: 0, right: 0, height: canvasHeight, overflow: "hidden" }}>
         {!view && !pending.length ? (
           <View style={{ flex: 1, justifyContent: "center" }}>
             <Loading />

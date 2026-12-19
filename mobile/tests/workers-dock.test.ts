@@ -22,6 +22,7 @@ import { resolve } from "node:path";
 import { test } from "node:test";
 import { act, createElement as el, createRef } from "react";
 import { create } from "zustand";
+import type { Run } from "../src/link/types";
 import type { ChildWorkRow } from "../src/features/chat/childWork";
 import { mount, phoneModule } from "./render-phone";
 
@@ -188,6 +189,47 @@ const byId = (screen: Awaited<ReturnType<typeof mount>>, id: string) =>
   screen.root.root.findAll((n) => typeof n.type === "string" && n.props.testID === id);
 const textOf = (node: { children: unknown[] }): string =>
   node.children.map((c) => (typeof c === "string" ? c : textOf(c as { children: unknown[] }))).join("");
+
+test("Duo shows the same live step without duplicating pane or worker controls and opens Activity in place", async t => {
+  const { rail, ui, pushed } = loadWorkers({ workers: [row({ id: "child" })] });
+  const run: Run = { id: "r1", chatId: "c1", title: "Build", status: "Working", time: T0, steps: [] };
+  const running: Record<string, Run> = { c1: run };
+  let intent = "Checking the build";
+  let showThinking = true;
+  const { DuoLiveDock } = phoneModule("../src/features/chat/LiveSegment", {
+    "react-native": { View: "View" }, "./ContextRail": rail,
+    "expo-router": { router: { push: (target: unknown) => pushed.push(target) } },
+    "@/ui": ui, "@/state/hooks": { useChat: () => undefined, useChatActivity: () => "working" },
+    "@/state/store": { useApp: (pick: (s: unknown) => unknown) => pick({ running, parts: { live: { speakers: {}, intents: { c1: intent } } } }) },
+    "@/state/chatPrefs": { useChatPrefs: () => showThinking },
+    "./useElapsedClock": { useElapsedClock: () => T0 + 35_000 },
+  });
+  assert.equal(typeof DuoLiveDock, "function");
+  let opens = 0;
+  const render = () => el(DuoLiveDock, { chatId: "c1", onPress: () => { opens++; } });
+  const screen = await mount(render());
+  t.after(screen.unmount);
+  const pill = () => byId(screen, "rail-live")[0];
+  assert.match(textOf(pill()), /Checking the build/);
+  assert.equal(byId(screen, "worker-dock-trigger").length, 0);
+  intent = "Reviewing changes";
+  running.c1 = { ...run, reasoning: [{ id: "summary", started: T0 + 1, text: "**Checking dependencies**" }] };
+  await act(() => screen.root.update(render()));
+  assert.match(textOf(pill()), /Checking dependencies/);
+  showThinking = false;
+  await act(() => screen.root.update(render()));
+  assert.match(textOf(pill()), /Reviewing changes/);
+  assert.doesNotMatch(textOf(pill()), /Checking dependencies/);
+  running.c1 = { ...run, steps: [{ id: "s1", status: "Running", name: "bash", label: "Run tests", started: T0 + 2, input: JSON.stringify({ command: "npm test" }) }] };
+  await act(() => screen.root.update(render()));
+  assert.match(textOf(pill()), /npm test/);
+  await act(() => pill().props.onPress());
+  assert.equal(opens, 1);
+  assert.deepEqual(pushed, []);
+  delete running.c1;
+  await act(() => screen.root.update(render()));
+  assert.equal(screen.root.toJSON(), null);
+});
 
 test("the crowded rail drops counts, then time, then words without losing the Activity target", async (t) => {
   const { mod, rail, ui, pushed } = loadWorkers({

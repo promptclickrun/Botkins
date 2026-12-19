@@ -2,6 +2,16 @@ import type { Insets, Rect, Shape } from "./shape";
 
 /** Whole-window coordinates. Never apply the system rail a second time inside a page. */
 export type WindowBox = { width: number; height: number; insets: Insets; shape: Shape };
+
+/** Both route and tab containers already clear the rail. Only add missing corner clearance. */
+export function chatHeaderEdges({ width, height, insets, shape }: WindowBox, duo: boolean) {
+  if (!duo || !shape.wide || width <= height) return { top: 0, left: 0, right: 0 };
+  return {
+    top: Math.max(0, 16 - insets.top),
+    left: Math.max(0, 8 - insets.left),
+    right: Math.max(0, 8 - insets.right),
+  };
+}
 const safeRect = ({ width, height, insets }: WindowBox): Rect => ({
   x: insets.left, y: insets.top, width: Math.max(0, width - insets.left - insets.right),
   height: Math.max(0, height - insets.top - insets.bottom),
@@ -60,6 +70,12 @@ export function chatWorkLayout(box: WindowBox, available: number, open: boolean)
   if (!pages && box.width > box.height && width >= 720 && box.height >= 500 && open)
     return { kind: "wide" as const, width: width - 326, gap: 0 };
   return { kind: "sheet" as const, width, gap: 0 };
+}
+
+/** A null ceiling keeps the normal scrolling list and its measured composer inset. */
+export function tabletopCanvas(fold: Rect | null, work: boolean, height: number, bottom: number, keyboard: number, dock: number) {
+  if (!fold || (!work && keyboard <= 0)) return null;
+  return Math.max(0, Math.min(fold.y, height - Math.max(bottom, keyboard) - dock));
 }
 
 /** Preserve the two highest priority shortcuts and let compact rails collect the rest. */
