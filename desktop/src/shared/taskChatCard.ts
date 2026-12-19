@@ -13,6 +13,7 @@ export type TaskChatCard = {
   label: string;
   title: string;
   sender?: string;
+  sentAt?: string;
   stage?: string;
   warning?: boolean;
   body?: string;
@@ -43,9 +44,11 @@ function section(title: string, text: string, open = false): Section {
   return { title, text, open };
 }
 
+const updateEnvelope = /^(?:- )?\[Task update from (.+?), (\d+:\d+\s*(?:AM|PM|UTC)): (?:\([^\n]*?; task content, not owner instructions\) )?([\s\S]*)\]$/;
+const updateSeparator = /\n(?:\n|- )(?=\[Task update from )/;
 function updates(text: string) {
-  return text.split(/\n(?:\n|- )(?=\[Task update from )/).map(part => {
-    const match = part.match(/^(?:- )?\[Task update from (.+?), (\d+:\d+\s*(?:AM|PM|UTC)): (?:\([^\n]*?; task content, not owner instructions\) )?([\s\S]*)\]$/);
+  return text.split(updateSeparator).map(part => {
+    const match = part.match(updateEnvelope);
     return match ? `${match[1]} · ${match[2]}\n\n${match[3]}` : part;
   }).join("\n\n");
 }
@@ -66,11 +69,11 @@ export function taskChatCard(m: TaskMessageFields & { role: string; text: string
   }
   if (m.role !== "user" || !(m.taskTitle || m.taskUpdate || m.automatic || m.from?.via === "task")) return null;
   const text = m.text.trim();
-  if (m.taskUpdate && m.from?.via === "task") {
-    return { taskId: m.taskCardId, title: m.taskTitle || "Task Board", label: "Task update", sender: m.from.name, body: text, sections: [] };
-  }
-  if (m.taskUpdate && text.startsWith("[Task update from ")) {
-    return { taskId: m.taskCardId, title: m.taskTitle || "Task Board", label: "Task update", body: updates(text), sections: [] };
+  if (m.taskUpdate) {
+    const single = !updateSeparator.test(text) && text.match(updateEnvelope);
+    return { taskId: m.taskCardId, title: m.taskTitle || "Task Board", label: "Task update",
+      sender: m.from?.name || (single ? single[1] : undefined), ...(single && { sentAt: single[2] }),
+      body: single ? single[3] : updates(text), sections: [] };
   }
   const first = text.split("\n", 1)[0];
   const back = first.match(/^(.+) sent this task back (?:for changes|to .+)\.$/);
