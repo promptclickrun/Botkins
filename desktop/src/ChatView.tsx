@@ -518,7 +518,7 @@ function ChatViewBody({
   const pendingAnchor = useRef<RowAnchor | null>(null);
   const windowSentinelRef = useRef<HTMLDivElement>(null);
   const newerSentinelRef = useRef<HTMLDivElement>(null);
-  const [todoTarget, setTodoTarget] = useState<{ chat: string; history: boolean }>();
+  const [todoTarget, setTodoTarget] = useState<string>();
   const todoId = useId();
   const screenMenu = useMenu();
   // The message whose drawer is open (MessageDrawer.tsx).
@@ -1517,10 +1517,9 @@ function ChatViewBody({
   };
   const chatDialog = useAsk();
   const target = JSON.stringify([workspace, state.remote?.selection, chatHost, chat.id, chat.activeFork]);
-  // Retire the automatic shortcut when the last step finishes. A deliberate menu reopen
-  // still works until the next plan or chat, even with the shortcut gone.
-  const todosOpen = todoTarget?.chat === target && todos.length > 0 && todoTarget.history === !hasTodos;
-  const toggleTodos = () => setTodoTarget(todosOpen ? undefined : { chat: target, history: !hasTodos });
+  // Finishing the plan retires the shortcut, not the checklist someone is reading.
+  const todosOpen = todoTarget === target && todos.length > 0;
+  const toggleTodos = () => setTodoTarget(todosOpen ? undefined : target);
   useEffect(() => {
     if (!todosOpen || focusStudio) setTodoTarget(undefined);
   }, [todosOpen, focusStudio]);
@@ -2341,7 +2340,7 @@ function ChatViewBody({
             fail={(error) => setNotice(error instanceof Error ? error.message : String(error))}
             find={chat.messages.length ? () => openFind.current?.() : undefined}
             threads={threads}
-            openTodos={todos.length && !hasTodos ? toggleTodos : undefined}
+            openTodos={todos.length && !hasTodos && !todosOpen ? toggleTodos : undefined}
             goal={goalActions.open}
             activity={latest ? () => openerFor(latest.id)() : undefined}
             background={!showTools || work === "off" ? backgroundMenu : undefined}
