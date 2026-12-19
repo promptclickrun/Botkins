@@ -14,13 +14,13 @@ const bundle = await build({
     import { backgroundWork, WorkNotices } from './WorkJobs';
     const root = createRoot(document.getElementById('root'));
     const read = id => ({id, name:'read', label:'Read ' + id, started:1, finished:2, status:'Done', output:'Contents of ' + id});
-    window.showTurn = ({live=true, writing=false, worker='running', tools=true, active=true}) => {
+    window.showTurn = ({live=true, writing=false, worker='running', tools=true, active=true, intent, thinking=true}) => {
       const run = {id:'r1', chatId:'c1', time:0, status:live?'Working':'Completed', finished:live?undefined:42000,
         steps:[read('first'), read('second'),
           {id:'job', label:'Build', name:'bash', status:'Running', background:true, started:3},
           ...(active?[{id:'test', name:'bash', label:'bash', input:JSON.stringify({description:'Testing rotation',command:'do-not-display'}), status:live?'Running':'Done', started:5}]:[])]};
       const jobs = backgroundWork(run,[{id:'w', label:'Glory', runId:'r1', chatId:'c1', status:worker, started:1}]);
-      const props = {run,jobs,open:key=>window.opened=key,openJob:job=>window.opened=job.id,showTools:tools,showThinking:true};
+      const props = {run,jobs,open:key=>window.opened=key,openJob:job=>window.opened=job.id,showTools:tools,showThinking:thinking,intent};
       root.render(<>{live ? <LiveSegment {...props} writing={writing}><Ripple animate /></LiveSegment> : <WorkStory {...props} chatId='c1' updates={[]} persons={[]} />}
         <WorkNotices jobs={jobs} open={props.openJob}/></>);
     };` },
@@ -79,6 +79,11 @@ try {
   await expect(action).toContainText("Thinking");
   await show({tools:false});
   await expect(action).toHaveCount(0);
+  await show({tools:false,thinking:false,intent:'Checking   rotation…'});
+  await expect(page.locator('.live-work-label')).toHaveText('Checking rotation');
+  await show({intent:'Other work'});
+  await expect(action).toContainText('Testing rotation');
+  await expect(action).not.toContainText('Other work');
   expect(await original.evaluate(el => el.isConnected)).toBe(true);
   await show({live:false});
   await expect(bubble).toHaveCount(0);

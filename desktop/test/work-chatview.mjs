@@ -38,7 +38,11 @@ try {
       chats: [chat], requests: [], sections: [], runs: [run], childWork: [worker], streams: { [chatId]: "" }, intents: {}, panels: [], projects: [], tasks: [], skills: [], remote: { using: null, hosts: [], selection: 1 } };
     const subs = new Set();
     window.publish = phase => {
-      if (phase === "answer") {
+      if (phase === 'intent') {
+        state.intents[chatId] = 'Checking   rotation…';
+      } else if (phase === 'long-intent') {
+        state.intents[chatId] = 'Inspecting ' + 'x'.repeat(320);
+      } else if (phase === "answer") {
         Object.assign(run.steps[1], { status: "Done", finished: 36001 });
         state.streams = { [chatId]: "Rotation pass" };
       } else if (phase === "resume") {
@@ -119,6 +123,12 @@ try {
   await fold.click();
   await publish('next');
   await expect(live).toContainText('Thinking');
+  await publish('intent');
+  await expect(live).toHaveText('Checking rotation');
+  await publish('long-intent');
+  await expect(live.locator('.live-work-label')).toHaveAttribute('title', 'Inspecting ' + 'x'.repeat(320));
+  expect(await live.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+  await publish('intent');
   await publish('worker-request');
   await expect(page.locator('[data-response-id="request:review"]')).toContainText('Check the build?');
   await expect(page.locator('dialog:modal')).toHaveCount(0);
