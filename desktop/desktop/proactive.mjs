@@ -717,7 +717,7 @@ export class Proactive {
   deliveryAllowed(botId, check, now = Date.now()) {
     const config = this.config(botId);
     if (!config || !this.held(botId, check.person)) return false;
-    if (this.recommendations?.repeatChanged(botId, check, now)) {
+    if (this.recommendations?.stale(botId, check, now)) {
       check.deferred = true;
       check.trace.filters.push({ name: "freshness", result: "defer" });
       delete check.choice;
@@ -1088,7 +1088,7 @@ export class Proactive {
         const guidance = hints.length ? "Owner guidance on this source (not permissions; an empty list means use caution): " + JSON.stringify(hints) + "\n" : "";
         // An unchanged automatic reread is not sent to the agent. It must not
         // consume a response delta that another, changed read can still carry.
-        const comparison = previousId === id ? "" : this.recommendations?.afterRead(bot.id, check, successfulReadData(rawResult)) ?? "";
+        const comparison = previousId === id ? "" : this.recommendations?.afterRead(bot.id, check, successfulReadData(rawResult), id) ?? "";
         return id + " (" + (observed.wrapper ? observed.operation : tool.name) + ")\n" + guidance + text + comparison;
       };
       const invoke = async (args, previousId) => {
@@ -1201,14 +1201,14 @@ export class Proactive {
     check.nextReview = reviewFrom(proposals.revisit, evidence, now);
     // What this person was told lately by any of their bots is not said again. An alert they answered "Not now" stops counting when its day is over.
     const recent = this.recentSuggestions(check.person, now);
-    const recommendations = this.recommendations?.decision(botId, check, proposals.candidates);
-    const { preferences, partsOff, ...context } = decisionContext(this.ws, this.ws.bot(botId), check, gate, { deciding: !!proposals.candidates?.length, recommendations });
+    const rolling = this.recommendations?.evaluation(botId, check, proposals.candidates ?? [], now);
+    const { preferences, partsOff, ...context } = decisionContext(this.ws, this.ws.bot(botId), check, gate, { deciding: !!proposals.candidates?.length, recommendations: rolling?.recent });
     // The audit also sees unrelated active chats, feedback and memory. Changes to
     // that background are not a revocation of the agent's actual evidence or rules.
     const profileChanged = () => context.profile !== undefined && context.profile !== decisionProfile(this.ws, this.ws.bot(botId));
-    const evaluation = await evaluateSuggestions(proposals.candidates, evidence, gate.learning, recent, {
+    const evaluation = await evaluateSuggestions(rolling?.candidates ?? proposals.candidates, evidence, gate.learning, recent, {
       check, botId, now, signal, timeZone: this.zone,
-      occurrence: this.recommendations && ((matter, revision) => this.recommendations.occurrence(botId, check, matter, revision, now)),
+      occurrence: rolling?.occurrence,
       preview: value => tracePreview(this.ws.scrubOutput(value)),
       current: () => !this.ws.closing && this.current(chat, check.person) && check.rules === this.rulesKey(botId, check.person) &&
         (!live.length || !!this.config(botId)?.sweepHours) && this.refreshEvidence(botId, { ...check }),
@@ -1217,7 +1217,7 @@ export class Proactive {
       feedBrief: (this.ws.board?.getFeedBrief?.(check.person)?.text ?? "").trim().slice(0, FEED_BRIEF_MAX),
     });
     const choice = evaluation.winner;
-    if (choice?.occurrence) this.recommendations.trackRepeat(check, choice);
+    if (choice) this.recommendations?.trackChoice(check, choice);
     check.trace.candidates = evaluation.candidates;
     check.trace.filters.push(...evaluation.filters);
     if (!this.deliveryAllowed(botId, check)) return SILENT;

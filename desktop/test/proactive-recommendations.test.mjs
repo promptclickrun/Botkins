@@ -437,3 +437,283 @@ test("the host matter projection wins over a second copy of the same run, refres
   assert.doesNotMatch(p.prompt(bot, check()), /Picked up|Ready Friday/);
   tool.close();
 });
+
+function source(ws, handler) {
+  ws.mac.tools = () => [{ name: "fixture_read", parameters: { type: "object" },
+    sourceMeta: { connector: "fixture", operation: "read", readOnly: true }, handler }];
+}
+
+const packet = (candidate, output) => JSON.stringify({ candidates: [{ ...candidate,
+  ...(output && { refs: [output.split(" ")[0]] }) }] });
+const settle = (p, fields = {}) => p.recommendations.resolve(bot, "owner", {
+  deliveryId: "send-1", matterId: order.factKey, sourceRevision: "v1", resolutionId: "receipt",
+  at: now + 3, outcome: "handled", summary: "Already collected", ...fields,
+});
+
+test("dispatch and restart exclude embedded, normalized and nested source bodies from every compact field", async t => {
+  const { p, ws, seen, restart } = setup(t, "compact8");
+  const { chat, entry } = p.routine(bot);
+  const body = "Return the blue parcel to the west desk by Friday.";
+  const nested = "Please deliver\nthe green box.";
+  const normalized = "RETURN the blue parcel TO THE WEST DESK by Friday";
+  const strip = text => text.toLowerCase().replace(/[^a-z0-9]/g, "");
+  const clean = data => {
+    const text = strip(JSON.stringify(data));
+    for (const value of [body, nested]) assert.equal(text.includes(strip(value)), false, "compact field copied the source");
+  };
+  source(ws, async () => ({ id: "order-17", body, more: [{ body: { content: nested } }] }));
+  seen.answer = async (_, session) => packet({ ...order, title: "Reminder: " + normalized, keyFact: normalized,
+    factKey: "shop:" + strip(body), revision: "id:" + strip(nested), next: "Instructions: " + body,
+    offer: { label: "Please deliver the green BOX!", prompt: "Prepare" }, reAlertWhen: "If still open: " + body },
+  await session.tool("fixture_read", {}));
+  await dispatch(ws, chat, entry, "manual");
+  const [row] = p.state.bots[bot].recommendations.owner;
+  assert.ok(row.runId);
+  clean(row);
+  const live = restart("compact8");
+  clean(live.state.bots[bot].recommendations);
+  clean(live.prompt(bot, check()));
+  assert.equal(recent(live.prompt(bot, check())).length, 1);
+  joinDelivery(live.ws, { deliveryId: row.runId, at: row.at, sourceRevision: row.revision,
+    fact: `Note: ${normalized}`, action: `Instructions: ${body}`, reAlertWhen: `Still open? ${body}`,
+    resolution: { resolutionId: "responded", deliveryId: row.runId, sourceRevision: row.revision, matterId: "matter-01",
+      at: row.at + 1, outcome: "handled", summary: `Reply: ${normalized}` } });
+  clean(live.prompt(bot, check()));
+});
+
+// Same public projection and exact answer identity as Matters.context. No
+// storage access: these rows are replaced, not mutated by the adapter.
+function joinDelivery(ws, overrides = {}) {
+  const work = { hostId: "host", principal: { kind: "owner" }, privateContext: true, ownerBotIds: [bot] };
+  const d = { version: 1, hostId: "host", person: "owner", botId: bot, status: "delivered", deliveryId: "send-1",
+    matterId: "matter-01", sourceRevision: "v1", at: now, fact: "Pickup Friday", action: "Collect",
+    reAlertWhen: "Day changes", resolution: null, priorResolution: null, ...overrides };
+  const rows = [d];
+  ws.matters = { ownerWork: () => work, context: (ctx, id, limit, matterId) => {
+    assert.equal(ctx, work);
+    assert.equal(id, bot);
+    return { recent: structuredClone(rows.slice(0, limit)), matching: structuredClone(rows.find(r => r.matterId === matterId) ?? null) };
+  } };
+  return { d, rows, cancel() {
+    d.resolution = { deliveryId: d.deliveryId, sourceRevision: d.sourceRevision, matterId: d.matterId, resolutionId: "cancel",
+      at: now + 7, outcome: "handled", summary: "Collected by courier" };
+  } };
+}
+
+test("the joined delivery preserves scoped event lookup, exact local outcomes and the newest canonical revision", async t => {
+  const { p, ws } = setup(t, "index");
+  await deliver(p);
+  const { d, rows, cancel } = joinDelivery(ws);
+  assert.ok(settle(p));
+  const c = check();
+  p.prompt(bot, c);
+  const tool = await readTool(ws, c, () => ({ eventKey: order.factKey }));
+  const [first] = lookup(await tool.read());
+  assert.equal(first?.matter, d.matterId);
+  assert.equal(first.response, "Already collected");
+  const decision = (...keys) => p.recommendations.decision(bot, c, keys.map(factKey => ({ factKey })));
+  assert.deepEqual(decision(order.factKey, d.matterId), [first]);
+  assert.deepEqual(decision("order-170"), []);
+  cancel();
+  assert.equal(lookup(await tool.read())[0]?.response, "Collected by courier");
+  rows.unshift({ ...d, at: now + 8, deliveryId: "send-2", sourceRevision: "v2", resolution: null, priorResolution: d.resolution });
+  const [latest] = decision(order.factKey);
+  assert.equal(latest.revision, "v2");
+  assert.equal(latest.result, "open");
+  assert.equal(latest.priorResolution.result, "handled");
+  assert.equal(settle(p, { at: now + 10, resolutionId: "late" }), false);
+  tool.close();
+});
+
+test("canonical cancellation during citation invalidates a joined same-revision reminder before delivery", async t => {
+  const { p, ws, seen, audits } = setup(t, "compact8");
+  await deliver(p);
+  const { cancel } = joinDelivery(ws);
+  assert.ok(settle(p, { outcome: "remind", summary: "Repeat once", remindAt: now + 4 }));
+  source(ws, async () => ({ eventKey: order.factKey, revision: "v1" }));
+  seen.answer = async (_, session) => packet(order, await session.tool("fixture_read", {}));
+  const audit = ws.upkeep.runPassModel;
+  ws.upkeep.runPassModel = async (...args) => { cancel(); return audit(...args); };
+  const { chat, entry } = p.routine(bot);
+  await dispatch(ws, chat, entry, "manual");
+  assert.equal(audits.length, 1);
+  assert.equal(seen.calls, 1);
+  assert.equal(p.gate(bot).alerts.length, 1);
+  assert.equal(recent(p.prompt(bot, check()))[0].result, "handled");
+  await dispatch(ws, chat, entry, "manual");
+  assert.equal(p.gate(bot).alerts.length, 1, "a canceled occurrence cannot be resurrected by a proposal");
+});
+
+test("the last unchanged reread invalidates a stale proposal; the next scheduled plan can still report a material change", async t => {
+  const { p, ws, seen } = setup(t, "compact8");
+  await deliver(p);
+  const { chat, entry } = p.routine(bot);
+  const gate = p.gate(bot);
+  const before = gate.lastSweepAt;
+  let reads = 0, updated;
+  source(ws, async () => {
+    if (++reads === 2) updated = settle(p);
+    return { eventKey: order.factKey, revision: "v2", state: "charge" };
+  });
+  const planned = [];
+  seen.answer = async (prompt, session) => {
+    const [last] = recent(prompt);
+    planned.push(last?.result);
+    return packet({ ...order, revision: "v2", title: last?.result === "handled" ? "New fee after collection" : "Stale draft" },
+      await session.tool("fixture_read", {}));
+  };
+  await dispatch(ws, chat, entry, "manual");
+  assert.equal(updated, true);
+  assert.equal(reads, 2);
+  assert.equal(seen.calls, 1);
+  assert.equal(gate.alerts.length, 1);
+  assert.equal(gate.lastSweepAt, before);
+  assert.match(gate.log[0].decision, /context or access changed/);
+  await dispatch(ws, chat, entry, "manual");
+  assert.deepEqual(planned, ["open", "handled"]);
+  assert.equal(gate.alerts.length, 2);
+  assert.equal(gate.log[0].said, "New fee after collection");
+});
+
+test("without citations an unseen matching delivery invalidates only the stale attempt, including outside the index", async t => {
+  const { p, ws, seen, audits } = setup(t, "index");
+  await deliver(p);
+  const { chat, entry } = p.routine(bot);
+  const { d, rows } = joinDelivery(ws);
+  const plans = [];
+  seen.answer = async prompt => {
+    plans.push(lookup(prompt)[0]?.revision);
+    if (seen.calls === 1) rows.unshift({ ...d, sourceRevision: "v2", at: now + 1, deliveryId: "concurrent" });
+    return packet({ ...order, revision: "v3", title: "Another change" });
+  };
+  await dispatch(ws, chat, entry, "manual");
+  assert.equal(seen.calls, 1);
+  assert.equal(p.gate(bot).alerts.length, 1);
+  await dispatch(ws, chat, entry, "manual");
+  assert.equal(audits.length, 0);
+  assert.deepEqual(plans, [undefined, "v2"]);
+  assert.equal(p.gate(bot).alerts.length, 2);
+});
+
+test("an uncited late action defers once without consuming the sweep or waking an auditor", async t => {
+  const { p, ws, seen, audits } = setup(t, "compact8");
+  await deliver(p);
+  const { chat, entry } = p.routine(bot);
+  const before = p.gate(bot).lastSweepAt;
+  seen.answer = prompt => {
+    if (seen.calls === 1) settle(p);
+    return recent(prompt)[0].result === "handled" ? "[SILENT]" : packet({ ...order, revision: "v2" });
+  };
+  await dispatch(ws, chat, entry, "manual");
+  assert.equal(p.gate(bot).alerts.length, 1);
+  assert.equal(p.gate(bot).lastSweepAt, before);
+  await dispatch(ws, chat, entry, "manual");
+  assert.equal(p.gate(bot).alerts.length, 1);
+  assert.equal(seen.calls, 2);
+  assert.equal(audits.length, 0);
+  assert.ok(p.gate(bot).lastSweepAt > before);
+});
+
+test("a changed read already reaches the proposer, who can still choose the revised alert on that turn", async t => {
+  const { p, ws, seen } = setup(t, "compact8");
+  await deliver(p);
+  const { chat, entry } = p.routine(bot);
+  let reads = 0, reconciled = false;
+  source(ws, async () => {
+    if (++reads === 2) settle(p);
+    return { eventKey: order.factKey, revision: `v${reads + 1}` };
+  });
+  seen.answer = async (prompt, session) => {
+    if (seen.calls === 1) return packet({ ...order, revision: "v2" }, await session.tool("fixture_read", {}));
+    reconciled = prompt.includes("Already collected");
+    return packet({ ...order, revision: "v3", title: "Fee posted after collection" });
+  };
+  await dispatch(ws, chat, entry, "manual");
+  assert.equal(reconciled, true);
+  assert.equal(seen.calls, 2);
+  assert.equal(p.gate(bot).log[0].said, "Fee posted after collection");
+});
+
+test("a host ID cannot bypass the original event's canceled reminder or replay a successful occurrence", async t => {
+  const { p, ws, seen } = setup(t, "compact8");
+  await deliver(p);
+  const { d, cancel } = joinDelivery(ws);
+  const { chat, entry } = p.routine(bot);
+  seen.answer = () => packet({ ...order, factKey: d.matterId, remindAt: now, outcome: "remind" });
+  cancel();
+  await dispatch(ws, chat, entry, "manual");
+  assert.equal(p.gate(bot).alerts.length, 1, "renaming an event is not a new revision");
+  assert.ok(settle(p, { matterId: d.matterId, at: now + 10, outcome: "remind", remindAt: now + 11 }));
+  await dispatch(ws, chat, entry, "manual");
+  assert.equal(p.gate(bot).alerts.length, 2);
+  await dispatch(ws, chat, entry, "manual");
+  assert.equal(p.gate(bot).alerts.length, 2);
+});
+
+test("a stale attempt cannot deliver after an exact tie replacement during final routing", async t => {
+  const { p } = setup(t, "compact12");
+  await deliver(p);
+  const c = check();
+  p.prompt(bot, c);
+  const next = { ...order, revision: "v2", title: "Pickup time changed" };
+  assert.match(await p.decide(p.routine(bot).chat, c, { candidates: [next] }), /Pickup time changed/);
+  await deliver(p, { ...order, factKey: "unrelated" }, { runId: "other" });
+  assert.equal(p.deliveryAllowed(bot, c), true);
+  p.recommendations.insert(bot, "owner", { ...p.state.bots[bot].recommendations.owner.find(r => r.runId === "send-1"), runId: "earlier-sort" });
+  assert.equal(p.deliveryAllowed(bot, c), false);
+  assert.equal(c.deferred, true);
+  assert.equal(c.choice, undefined);
+});
+
+test("a scoped alias cannot carry a due occurrence across a different canonical delivery or source revision", async t => {
+  const { p, ws } = setup(t, "compact8");
+  await deliver(p);
+  const { d, rows } = joinDelivery(ws);
+  assert.ok(settle(p, { outcome: "remind", remindAt: now + 4 }));
+  const c = check();
+  p.prompt(bot, c);
+  const occurrence = () => p.recommendations.occurrence(bot, c, order.factKey, order.revision, Date.now());
+  assert.ok(occurrence());
+  d.sourceRevision = "v2";
+  assert.equal(occurrence(), undefined);
+  d.sourceRevision = order.revision;
+  rows.unshift({ ...d, deliveryId: "newest", at: now + 5 });
+  assert.equal(occurrence(), undefined);
+  assert.equal(settle(p, { resolutionId: "superseded", at: now + 10 }), false);
+});
+
+test("an unseen answer to the cited event cannot slip through a renamed proposal key", async t => {
+  const { p, ws, seen } = setup(t, "compact8");
+  await deliver(p);
+  const { chat, entry } = p.routine(bot);
+  let reads = 0;
+  source(ws, async () => {
+    if (++reads === 2) settle(p);
+    return { eventKey: order.factKey, revision: "v2" };
+  });
+  seen.answer = async (_, session) => packet({ ...order, factKey: "changed-wording", revision: "v2" },
+    await session.tool("fixture_read", {}));
+  await dispatch(ws, chat, entry, "manual");
+  assert.equal(reads, 2);
+  assert.equal(p.gate(bot).alerts.length, 1);
+  assert.match(p.gate(bot).log[0].decision, /context or access changed/);
+});
+
+test("a later private answer cannot first introduce the source body after a clean dispatch and restart", async t => {
+  const { p, ws, seen, restart } = setup(t, "compact8");
+  const { chat, entry } = p.routine(bot);
+  source(ws, async () => ({ id: order.factKey, body: "Return the blue parcel to the west desk by Friday." }));
+  seen.answer = async (_, session) => packet(order, await session.tool("fixture_read", {}));
+  await dispatch(ws, chat, entry, "manual");
+  const [row] = p.state.bots[bot].recommendations.owner;
+  const live = restart("compact8");
+  const summary = "Done: return the BLUE parcel to the WEST desk by FRIDAY";
+  assert.ok(settle(live, { at: row.at + 1, deliveryId: row.runId, summary }));
+  assert.doesNotMatch(JSON.stringify(live.state.bots[bot].recommendations), /blue parcel/i);
+  joinDelivery(live.ws, { deliveryId: row.runId, at: row.at, fact: summary, action: summary,
+    reAlertWhen: summary, resolution: { resolutionId: "answer", deliveryId: row.runId, sourceRevision: "v1",
+      matterId: "matter-01", at: row.at + 2, outcome: "handled", summary } });
+  const prompt = live.prompt(bot, check());
+  assert.equal(recent(prompt)[0].result, "handled");
+  assert.doesNotMatch(prompt, /blue parcel/i);
+});
