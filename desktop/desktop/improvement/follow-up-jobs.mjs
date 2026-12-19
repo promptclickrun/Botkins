@@ -13,6 +13,7 @@ import { afterCheck, delivered, deliveryKey, journal, privateMatter, watches } f
 /** @typedef {(draft: Snapshot, stagePrivate: StagePrivate) => boolean} Change */
 /** @typedef {{snapshot(): Snapshot, transact(change: Change): boolean}} Store */
 /** @typedef {{id: string, matterId: string, botId: string, nextAt: number, revision: number}} Entry */
+/** @typedef {{revision: number, sourceRevision: string | undefined, controller: AbortController}} Ticket */
 /** @typedef {{preferences?(botId: string): string, silence(botId: string, candidate: Record<string, string>, signal: AbortSignal): Promise<{stage: string} | null>}} Exclusions */
 /** @typedef {{closing?: boolean, followUpJobs?: FollowUpJobs, proactive?: Exclusions}} Workspace */
 /** @typedef {Pick<Matter, 'hostId'|'person'|'matterId'> & {jobId: string}} Subject */
@@ -54,12 +55,20 @@ function sourceOf(state, m) {
   return state.sources.find(s => s.sourceId === m.sourceId && s.matterId === m.matterId);
 }
 
+// A reminder also communicated this exact revision. Index the ordinary retry
+// key in memory only: keep the actual run and occurrence intact for replies.
+/** @param {Delivery} d */
+function retryKeys(d) {
+  const key = deliveryKey(d);
+  return d.reminderId ? [key, deliveryKey({ ...d, reminderId: undefined })] : [key];
+}
+
 // The deterministic delivery ID is the staging key. A chat post may already have
 // a run ID: keep that exact ID for reply reconciliation, never a scheduler attempt.
 /** @param {Snapshot} draft @param {StagePrivate} stage @param {Matter} next @param {Delivery} receipt */
 function stageDelivery(draft, stage, next, receipt) {
   const key = deliveryKey(receipt);
-  if (draft.deliveries.some(d => deliveryKey(d) === key)) return next;
+  if (draft.deliveries.some(d => retryKeys(d).includes(key))) return next;
   if (receipt.reminderId && draft.deliveries.some(d => d.matterId === next.matterId && d.reminderId === receipt.reminderId)) return null;
   const deliveryId = stage({ ...receipt });
   if (!deliveryId || !id.safeParse(deliveryId).success || draft.deliveries.some(d => d.deliveryId === deliveryId)) return null;
@@ -85,7 +94,7 @@ export class FollowUpJobs {
   #check;
   #reminderFor;
   #now;
-  /** @type {Map<string, {revision: number, controller: AbortController}>} */
+  /** @type {Map<string, Ticket>} */
   #running = new Map();
   /** @type {{state: Snapshot, byId: Map<string, Matter>, records: Delivery[], sent: Set<string>} | undefined} */
   #cache;
@@ -113,7 +122,7 @@ export class FollowUpJobs {
       throw new Error('Wrong private host');
     }
     const byId = new Map(rows.map(m => [m.matterId, m]));
-    const sent = new Set(records.map(deliveryKey));
+    const sent = new Set(records.flatMap(retryKeys));
     this.#cache = { state, byId, records, sent };
     return this.#cache;
   }
@@ -132,12 +141,13 @@ export class FollowUpJobs {
       this.#cache = undefined;
       return;
     }
-    const { byId } = this.#index();
-    // A stalled read must not hold a new assignment hostage. Invalidate the
-    // old ticket even for a source that ignores cancellation.
+    const { byId, state } = this.#index();
+    // A source can refresh without an edit to its matter. Release either kind
+    // of obsolete ticket even when the old read ignores cancellation.
     for (const [matterId, active] of this.#running) {
       const m = byId.get(matterId);
-      if (!m || active.revision !== m.revision || !canRead(ctx, m.hostId, m.botId)) {
+      if (!m || active.revision !== m.revision || !canRead(ctx, m.hostId, m.botId) ||
+          active.sourceRevision !== sourceOf(state, m)?.sourceRevision) {
         this.#running.delete(matterId);
         active.controller.abort();
       }
@@ -170,27 +180,28 @@ export class FollowUpJobs {
   /** @param {Workspace} ws @param {Entry} entry @param {number} now */
   async dispatch(ws, entry, now) {
     if (!canRead(this.#context(), this.#hostId, entry.botId)) return;
-    const m = this.#index().byId.get(entry.matterId);
+    const { byId, state } = this.#index();
+    const m = byId.get(entry.matterId);
     if (!m || this.#running.has(entry.matterId) || entry.nextAt > now || !this.#current(ws, entry, m)) return;
-    const controller = new AbortController();
-    this.#running.set(m.matterId, { revision: m.revision, controller });
+    const ticket = { revision: m.revision, sourceRevision: sourceOf(state, m)?.sourceRevision, controller: new AbortController() };
+    this.#running.set(m.matterId, ticket);
     try {
-      await this.#run(ws, entry, m, now, controller.signal);
+      await this.#run(ws, entry, m, now, ticket);
     } finally {
-      if (this.#running.get(m.matterId)?.controller === controller) this.#running.delete(m.matterId);
+      if (this.#running.get(m.matterId) === ticket) this.#running.delete(m.matterId);
     }
   }
 
-  /** @param {Workspace} ws @param {Entry} entry @param {Matter} m @param {number} now @param {AbortSignal} signal */
-  async #run(ws, entry, m, now, signal) {
+  /** @param {Workspace} ws @param {Entry} entry @param {Matter} m @param {number} now @param {Ticket} ticket */
+  async #run(ws, entry, m, now, ticket) {
+    const { sourceRevision, controller: { signal } } = ticket;
     const { hostId, person, matterId, botId, sourceId, evidenceKey, eventKey } = m;
     const jobId = m.job.jobId, nextCheckAt = entry.nextAt;
     const checkId = digest(JSON.stringify([hostId, person, matterId, jobId, nextCheckAt]));
-    const { state, records } = this.#index();
+    const { records } = this.#index();
     const occurrence = this.#occurrence(m, now);
-    const spent = occurrence ? records.find(d => d.matterId === matterId && d.reminderId === occurrence) : undefined;
+    const spent = occurrence && records.some(d => d.matterId === matterId && d.reminderId === occurrence);
     const reminderId = spent ? undefined : occurrence;
-    const sourceRevision = sourceOf(state, m)?.sourceRevision;
     const live = () => {
       if (signal.aborted || !canRead(this.#context(), hostId, botId)) return false;
       const latest = this.#index();
@@ -210,9 +221,7 @@ export class FollowUpJobs {
     let { next, alert } = checked;
     /** @type {Delivery | undefined} */
     let receipt;
-    // A replay of an already delivered occurrence must not become an ordinary
-    // alert just because the scheduler has now consumed its reminder ID.
-    if (alert && spent?.sourceRevision !== next.sourceRevision) {
+    if (alert) {
       const key = deliveryKey({ hostId, person, matterId, sourceRevision: next.sourceRevision, reminderId });
       if (!this.#index().sent.has(key)) {
         const exclusions = ws.proactive;

@@ -186,6 +186,39 @@ test('retrying the first agreed alert cannot turn it into a second ordinary aler
   assert.equal(h.row().job.nextCheckAt, 1200);
 });
 
+for (const reassign of [false, true]) {
+  test(`a consumed first reminder covers ordinary retries after restart${reassign ? ' and reassignment' : ''}`, async t => {
+    const h = fixture(t);
+    const first = { hostId: 'h1', person: 'owner', matterId: 'a', jobId: 'j1', reminderId: 'first', at: 500 };
+    h.runId = 'first-run';
+    h.reminder = () => first;
+    await h.tick(500);
+    const [original] = h.history();
+    assert.equal(original.reminderId, 'first');
+    h.reminder = () => null;
+    h.runId = undefined;
+    if (reassign) h.edit('reassign', { botId: 'b2' });
+    h.restart();
+    h.check = () => verified(h.now + 100);
+    await h.tick(900);
+    assert.equal(h.attempts.length, 1);
+    assert.deepEqual(h.disk().deliveries, [original]);
+    assert.deepEqual(h.row().lastDeliveryOrigin, { botId: 'b1', deliveryId: 'first-run' });
+    assert.equal(h.row().job.nextCheckAt, 1000);
+    h.reminder = () => ({ ...first, reminderId: 'second', at: 1000 });
+    await h.tick(1000);
+    h.reminder = () => null;
+    h.restart();
+    await h.tick(1100);
+    h.check = () => verified(1300, 'v3');
+    await h.tick(1200);
+    assert.deepEqual(h.disk().inbox.map(d => [d.sourceRevision, d.reminderId]),
+      [['v2', 'first'], ['v2', 'second'], ['v3', undefined]]);
+    assert.equal(h.attempts.length, 3);
+    assert.equal(h.row().lastDeliveryOrigin.botId, reassign ? 'b2' : 'b1');
+  });
+}
+
 test('member and unpaired device contexts cannot even load the private snapshot', async t => {
   const h = fixture(t);
   const snapshot = t.mock.method(h.store, 'snapshot');
@@ -441,4 +474,43 @@ test('an independently refreshed source revision wins over an older in-flight re
   assert.equal(h.disk().sources[0].sourceRevision, 'other-receipt');
   assert.deepEqual(h.row(), matter);
   assert.deepEqual(h.attempts, []);
+});
+
+test('a source-only refresh replaces a stalled check while unchanged reads stay single-flight', async t => {
+  const h = fixture(t);
+  const old = Promise.withResolvers();
+  const fresh = Promise.withResolvers();
+  h.check = input => input.sourceRevision === 'v1' ? old.promise : fresh.promise;
+  const stale = h.tick(500);
+  await h.tick(501);
+  assert.equal(h.calls.length, 1);
+  h.store.transact(draft => { draft.sources[0].sourceRevision = 'v2'; return true; });
+  assert.deepEqual(h.row(), matter, 'the matter revision has not changed');
+  const replacement = h.tick(502);
+  assert.equal(h.signals[0].aborted, true);
+  assert.deepEqual(h.calls.map(c => c.sourceRevision), ['v1', 'v2']);
+  await h.tick(503);
+  assert.equal(h.calls.length, 2);
+  assert.equal(h.signals[1].aborted, false);
+  fresh.resolve(verified(900));
+  await replacement;
+  const saved = h.disk();
+  assert.equal(saved.matters[0].job.nextCheckAt, 900);
+  assert.equal(saved.deliveries.length, 1);
+  assert.equal(saved.deliveries[0].sourceRevision, 'v2');
+  const writes = h.writes;
+  const next = Promise.withResolvers();
+  h.check = () => next.promise;
+  const following = h.tick(900);
+  assert.equal(h.calls.length, 3);
+  old.resolve(closed);
+  await stale;
+  assert.equal(h.writes, writes);
+  assert.deepEqual(h.disk(), saved);
+  const retry = h.tick(901);
+  assert.equal(h.calls.length, 3, 'the stale completion must not release the next ticket');
+  next.resolve(verified(1200));
+  await Promise.all([following, retry]);
+  assert.equal(h.row().job.nextCheckAt, 1200);
+  assert.equal(h.attempts.length, 1);
 });
