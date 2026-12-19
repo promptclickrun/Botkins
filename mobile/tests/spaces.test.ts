@@ -378,14 +378,16 @@ test("the demo: an owner and two members make, share, open and change spaces, ea
     // Her own tick and note are not news to her: once she has seen the rest, nothing is new for her.
     await ana.call("link.spaces.seen", launch.id);
     await ana.call("spaces.note", checklist.id, "One more.");
-    await owner.until(() => owner.space("Launch")!.rev > launch.rev + 1, "her note reached the owner");
-    await ana.until(() => ana.space("Launch")!.rev === owner.space("Launch")!.rev, "and her");
+    // Each phone receives its own push. Two phones can agree on an older revision.
+    await owner.until(() => owner.space("Launch")!.rev > after.rev, "her last note reached the owner");
+    const noteRev = owner.space("Launch")!.rev;
+    await ana.until(() => ana.space("Launch")!.rev === noteRev, "and her");
     assert.equal(ana.space("Launch")!.changed, 0, "her own change gives her no count");
     // What the panel's bot said is worth asking next goes to everyone who is sent the panel, as it came.
     assert.deepEqual(signups.asks, ["Compare with last month", "Split signups by source"]);
     assert.deepEqual(bens.panels.find((panel) => panel.title === "Signups")!.asks, signups.asks);
     // The space's `rev` went up, so an app reads it again; for Ben two things changed since he never opened it.
-    await ben.until(() => ben.space("Launch")!.rev > launch.rev, "the change reaches Ben");
+    await ben.until(() => ben.space("Launch")!.rev === noteRev, "the change reaches Ben");
     assert.ok(ben.space("Launch")!.changed >= 1);
     await ben.call("link.spaces.seen", launch.id);
     await ben.until(() => ben.space("Launch")!.changed === 0, "seen: nothing is new for Ben");
@@ -449,6 +451,8 @@ test("the demo: an owner and two members make, share, open and change spaces, ea
     const linked = await ana.call<{ link: string }>("link.spaces.share", tripId, { access: "link" });
     assert.match(linked.link, /^https:\/\/relay\.botkins\.app\/s\/[A-Za-z0-9_-]{22}#k=[A-Za-z0-9_-]{43}$/);
     await ana.until(() => ana.space("Trip")!.link === linked.link, "the link is hers to copy");
+    await owner.until(() => owner.space("Trip")?.access === "link", "the owner received the sharing update");
+    await ben.until(() => ben.space("Trip")?.access === "link", "Ben received the sharing update");
     assert.equal(owner.space("Trip")!.link, linked.link);
     assert.equal(ben.space("Trip")!.link, undefined);
     assert.equal(ben.space("Trip")!.can, "view", "members keep what they could do");
@@ -459,8 +463,11 @@ test("the demo: an owner and two members make, share, open and change spaces, ea
     // Taking it back to private: Ben loses it, and the second copy is queued too.
     await ana.call("link.spaces.share", tripId, { access: "private" });
     await ben.until(() => !ben.space("Trip"), "private again");
+    await ana.until(() => ana.space("Trip")?.access === "private", "Ana received the revocation");
+    await owner.until(() => owner.space("Trip")?.access === "private", "the owner received the revocation");
     assert.equal(link.store.data.team.spaceCopies.length, 2);
     assert.equal(ana.space("Trip")!.link, undefined);
+    assert.equal(owner.space("Trip")!.link, undefined);
 
     // A grant never widens a role: someone whose role has no Spaces can't be picked.
     const guest = structuredClone(link.store.data.team.roles.find((one: any) => one.id === "r_collab"));
