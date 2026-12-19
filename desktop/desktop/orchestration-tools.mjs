@@ -6,8 +6,8 @@ import { ROLES, orchestrationRules, resolveDelegation, workTypeField } from './o
 
 const text = { type: 'string', maxLength: 160 };
 const role = { type: 'string', enum: ROLES };
-export const workTypeParameter = { ...text, description: 'Optional work type matching the owner’s delegation rules, for example code or audit.' };
-export const overrideParameter = { type: 'boolean', description: 'Only if the person asked for an exception: show them this exact model and effort for one-time approval. Requires model. Never grants approval by itself.' };
+export const workTypeParameter = { ...text, description: 'Delegation rule category, e.g. code or audit.' };
+export const overrideParameter = { type: 'boolean', description: 'Only on owner request, ask approval once for this model (required) and effort. Not a grant.' };
 const ruleSchema = {
   type: 'object', required: ['id'], additionalProperties: false,
   properties: {

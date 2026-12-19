@@ -321,6 +321,7 @@ test("artifacts on a project: attach, move to the front, take off, and one that 
     ["markdown-files-v1", ["artifacts.read", "artifacts.saveMarkdown"]],
     ["install-bots-v1", ["saveSkill", "skills.upload", "skillsCatalog.install", "addSkillFolderAt", "saveMcpServer", "importMcpServers", "mcpCatalog.add"]],
     ["computer-use-model-v1", ["models", "setModel", "setPreferences"]],
+    ["orchestration-rules-v1", ["models", "previewOrchestration", "setPreferences"]],
   ]) {
     gated.add(capability);
     assert.ok(linkCapabilities(new Set(methods)).includes(capability));
