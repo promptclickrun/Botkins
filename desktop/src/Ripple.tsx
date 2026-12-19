@@ -50,17 +50,38 @@ export function rippleMotion(bubble: HTMLElement, dots: readonly HTMLElement[], 
   });
   // The transcript scrolls behind the floating composer. Its own intersection alone isn't enough.
   let clear: IntersectionObserver | undefined;
+  let capsule: HTMLElement | null = null;
+  let inset = -1;
   const measure = () => {
     if (!composer || !list || !seen) return;
+    const rail = composer.querySelector<HTMLElement>(".cw-rail-capsule");
+    if (rail !== capsule) {
+      if (capsule) sizes?.unobserve(capsule);
+      capsule = rail;
+      if (rail) sizes?.observe(rail);
+    }
+    // A centered pill doesn't cover the left edge of a wide transcript. Only exclude its
+    // height if the pill reaches the dots, or if there is other content above the pill.
+    let height = composer.offsetHeight;
+    const field = composer.querySelector<HTMLElement>(".composer-glass:not([hidden])");
+    if (rail && field) {
+      const chip = rail.getBoundingClientRect(), wrap = composer.getBoundingClientRect();
+      const rect = bubble.getBoundingClientRect();
+      if (chip.top <= wrap.top + 5 && (rect.right <= chip.left || rect.left >= chip.right)) {
+        height = Math.ceil(wrap.bottom - field.getBoundingClientRect().top);
+      }
+    }
+    if (inset === height) return;
+    inset = height;
     clear?.disconnect();
     clear = new IntersectionObserver((entries, source) => {
       if (source !== clear) return;
       aboveComposer = entries.at(-1)?.intersectionRatio === 1;
       check();
-    }, { root: list, rootMargin: `0px 0px -${composer.offsetHeight}px 0px`, threshold: 1 });
+    }, { root: list, rootMargin: `0px 0px -${inset}px 0px`, threshold: 1 });
     clear.observe(bubble);
   };
-  const sizes = composer && list ? new ResizeObserver(measure) : undefined;
+  const sizes: ResizeObserver | undefined = composer && list ? new ResizeObserver(measure) : undefined;
   const watch = (on: boolean) => {
     if (on) {
       if (composer) sizes?.observe(composer);
@@ -69,6 +90,8 @@ export function rippleMotion(bubble: HTMLElement, dots: readonly HTMLElement[], 
       window.addEventListener("blur", check);
     } else {
       sizes?.disconnect();
+      capsule = null;
+      inset = -1;
       clear?.disconnect();
       clear = undefined;
       aboveComposer = !list || !composer;

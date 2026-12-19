@@ -85,7 +85,7 @@ globalThis.document = Object.assign(doc, {
 });
 globalThis.window = Object.assign(win, { matchMedia: () => motion });
 globalThis.IntersectionObserver = class {
-  constructor(callback) { this.callback = callback; intersection = this; }
+  constructor(callback, options) { this.callback = callback; this.options = options; intersection = this; }
   observe() {}
   unobserve() {}
   disconnect() {}
@@ -168,25 +168,34 @@ test("rippleMotion runs one timer only while the bubble is seen, and writes the 
 test("the composer can cover a still-intersecting bubble; a resize replaces its observer and rejects late callbacks", () => {
   reset();
   const { element, dots } = bubble();
-  const area = { offsetHeight: 95 };
+  const rail = { getBoundingClientRect: () => ({ top: 609, left: 310, right: 480 }) };
+  const area = {
+    offsetHeight: 195,
+    getBoundingClientRect: () => ({ top: 605, bottom: 800 }),
+    querySelector: selector => selector === ".cw-rail-capsule" ? rail : { getBoundingClientRect: () => ({ top: 662 }) },
+  };
+  element.getBoundingClientRect = () => ({ left: 20, right: 96 });
   element.closest = selector => selector === ".chat-main" ? { querySelector: () => area } : selector === ".messages" ? {} : null;
   let resize;
   globalThis.ResizeObserver = class {
     constructor(f) { resize = f; }
     observe() { resize(); }
+    unobserve() {}
     disconnect() {}
   };
   const stop = rippleMotion(element, dots, true);
   const windowObserver = intersection;
   windowObserver.show(element, true);
   const original = intersection;
+  assert.equal(original.options.rootMargin, "0px 0px -138px 0px", "the centered tool does not cover the left side");
   const show = (observer, ratio) => observer.callback([{ target: element, intersectionRatio: ratio }], observer);
   show(original, 0.5);
   assert.equal(running().length, 0);
   show(original, 1);
   assert.equal(running().length, 1);
-  area.offsetHeight = 220;
+  rail.getBoundingClientRect = () => ({ top: 609, left: 36, right: 420 });
   resize();
+  assert.equal(intersection.options.rootMargin, "0px 0px -195px 0px", "the wider tool overlaps the bubble");
   show(intersection, 0);
   show(original, 1);
   assert.equal(running().length, 0, "a stale observation cannot restart the timer");
