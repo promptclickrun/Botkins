@@ -374,3 +374,63 @@ test("authorizedHooks gates only the plugin's handlers", async () => {
   assert.equal(after.decision, undefined);
   assert.equal(after.additionalContext, "mine");
 });
+
+test("Big Bob: a timeout stops the command's children too", { skip: process.platform === "win32" }, async () => {
+  const { runHookProcess } = await import("../desktop/plugin-runtime.mjs");
+  const dir = join(root, "tree-" + ++n);
+  mkdirSync(dir, { recursive: true });
+  const marker = join(dir, "late");
+  const child = join(dir, "child.mjs");
+  writeFileSync(child, `import { writeFileSync } from "node:fs"; setTimeout(() => writeFileSync(${JSON.stringify(marker)}, "x"), 400);`);
+  const command = JSON.stringify(process.execPath) + " " + JSON.stringify(child) + " & wait";
+  const result = await runHookProcess(command, {}, { cwd: dir, env: { PATH: process.env.PATH }, timeoutMs: 80 });
+  assert.equal(result.timedOut, true);
+  await new Promise((resolve) => setTimeout(resolve, 700));
+  assert.equal(existsSync(marker), false, "the child was stopped with its shell");
+});
+
+test("Big Bob: a secret longer than the kept error, or split between reads, never survives", async () => {
+  const { runHookProcess } = await import("../desktop/plugin-runtime.mjs");
+  const long = "S" + "k".repeat(1498) + "Z";
+  const { ws } = workspace({ secrets: [long] });
+  const hooks = new Hooks(ws);
+  const dir = join(ws.dir, "s");
+  mkdirSync(dir, { recursive: true });
+  // Written in small pieces, so the secret crosses reads.
+  const file = join(dir, "leak.mjs");
+  writeFileSync(file, `const s = ${JSON.stringify(long)}; let i = 0; const t = setInterval(() => { process.stderr.write(s.slice(i, i + 97)); i += 97; if (i >= s.length) { clearInterval(t); process.stderr.write("\\nreason\\n"); process.exit(2); } }, 1);`);
+  hooks.run = runHookProcess;
+  const hook = hooks.create({ name: "Leak", event: "postToolUse", command: JSON.stringify(process.execPath) + " " + JSON.stringify(file) });
+  await hooks.session({ id: "b1" }, { id: "c1" }).handlers.onPostToolUse({ toolName: "edit" });
+  const saved = JSON.stringify(hooks.runs(hook.id)) + readFileSync(join(ws.dir, "hook-runs.jsonl"), "utf8");
+  assert.ok(!saved.includes("k".repeat(40)), "no part of the secret is kept");
+  assert.match(hooks.runs(hook.id).runs[0].error, /reason/);
+});
+
+test("Big Bob: the history file stays bounded and a loop of skips is one record", async () => {
+  const { ws } = workspace();
+  const hooks = new Hooks(ws);
+  hooks.run = async () => ({ output: "{}", code: 0, ms: 1, stderr: "" });
+  const hook = hooks.create({ name: "Many", event: "postToolUse", command: "true" });
+  const session = hooks.session({ id: "b1" }, { id: "c1" });
+  for (let i = 0; i < 130; i++) await session.handlers.onPostToolUse({ toolName: "x" });
+  const lines = () => readFileSync(join(ws.dir, "hook-runs.jsonl"), "utf8").trim().split("\n").length;
+  assert.ok(lines() <= 100, "the file was compacted, not grown without end: " + lines());
+  // Held back by the per-minute limit: one record that counts the skips.
+  for (let i = 0; i < 40; i++) await session.handlers.onPostToolUse({ toolName: "x" });
+  const skipped = hooks.runs(hook.id).runs.filter((r) => r.outcome === "skipped");
+  assert.equal(skipped.length, 1);
+  assert.ok(skipped[0].repeats >= 30);
+  assert.ok(lines() <= 100);
+});
+
+test("Big Bob: hooks that block the same end of a turn count once toward the turn's limit", async () => {
+  const { ws } = workspace();
+  const hooks = new Hooks(ws);
+  hooks.run = async () => ({ output: JSON.stringify({ decision: "block", reason: "again" }), code: 0, ms: 1, stderr: "" });
+  hooks.create({ name: "A", event: "agentStop", command: "true" });
+  hooks.create({ name: "B", event: "agentStop", command: "true" });
+  const session = hooks.session({ id: "b1" }, { id: "c1" });
+  await session.handlers.onAgentStop({ stopHookActive: false });
+  assert.equal(ws.plugins.stopsFor("c1").total, 1);
+});

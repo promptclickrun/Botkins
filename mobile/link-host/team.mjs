@@ -1687,7 +1687,7 @@ export const OWNER_DEVICE_ONLY = new Set([
   "link.screen.tab",
   "inboxTodos",
   // A hook is a command that runs on this computer: made, changed, tried and installed from the owner's phone or computer, never a gadget.
-  "hooks.create", "hooks.update", "hooks.setEnabled", "hooks.test", "market.hookInstall",
+  "hooks.create", "hooks.update", "hooks.setEnabled", "hooks.test", "hooks.remove", "market.hookInstall",
   // Saved credentials, password managers, Proton Pass, standing credential grants and their audit, and the tool
   // servers' credentials: a gadget's own calls never need them (gadget/docs/contract.md), and a gadget's key sits
   // in its flash memory, so these stay with the owner's phone or computer.

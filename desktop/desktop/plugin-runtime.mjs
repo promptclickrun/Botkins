@@ -220,21 +220,38 @@ export function runHookProcess(command, input, options) {
     let stderrCut = false;
     let done = false;
     let timer = null;
+    let flushPending = () => {};
     const finish = (fields) => {
       if (done) return;
       done = true;
       clearTimeout(timer);
+      flushPending();
       resolve({ output: null, code: null, timedOut: false, stderr, ...(stderrCut && { stderrCut }), ms: Date.now() - started, ...fields });
     };
     let child;
+    // On POSIX the shell leads its own process group, so a timeout stops what the command started too
+    // (a formatter's children, a loop). Windows ends the tree with taskkill /T.
+    const group = process.platform !== "win32";
     try {
-      child = spawn(command, { cwd: options.cwd, env: options.env, shell: true, stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
+      child = spawn(command, { cwd: options.cwd, env: options.env, shell: true, stdio: ["pipe", "pipe", "pipe"], windowsHide: true, detached: group });
     } catch (error) {
       finish({ error: String(error?.message ?? error) });
       return;
     }
+    const stopTree = (signal) => {
+      try {
+        if (group) process.kill(-child.pid, signal);
+        else if (child.pid) spawn("taskkill", ["/pid", String(child.pid), "/T", "/F"], { windowsHide: true, stdio: "ignore" }).on("error", () => {});
+      } catch {
+        try {
+          child.kill(signal);
+        } catch {}
+      }
+    };
     timer = setTimeout(() => {
-      child.kill("SIGTERM");
+      stopTree("SIGTERM");
+      // A command that ignores SIGTERM is stopped for good a moment later.
+      setTimeout(() => stopTree("SIGKILL"), 1_000).unref?.();
       finish({ timedOut: true });
     }, timeoutMs);
     timer.unref?.();
@@ -242,11 +259,28 @@ export function runHookProcess(command, input, options) {
       if (output.length < MAX_HOOK_OUTPUT) output += chunk.toString("utf8").slice(0, MAX_HOOK_OUTPUT - output.length);
     });
     // What a hook writes to its error output is read, so that a hook that writes much there is not held up. Only its end is kept.
+    // With `options.redact`, the kept end is redacted with the longest secret's length of overlap
+    // before it is cut, so a secret longer than what is kept, or one split between reads, never survives in part.
+    const overlap = Math.max(0, Number(options.redactOverlap) || 0);
+    let pending = "";
     child.stderr.on("data", (chunk) => {
-      const next = stderr + chunk.toString("utf8");
+      let next = stderr + pending + chunk.toString("utf8");
+      pending = "";
+      if (typeof options.redact === "function") {
+        // Keep the last `overlap` characters unredacted until more arrives: a secret may continue in the next read.
+        const hold = Math.min(overlap, next.length);
+        const head = options.redact(next.slice(0, next.length - hold));
+        pending = next.slice(next.length - hold);
+        next = head;
+      }
       if (next.length > MAX_HOOK_ERROR) stderrCut = true;
       stderr = next.slice(-MAX_HOOK_ERROR);
     });
+    flushPending = () => {
+      if (!pending) return;
+      stderr = (stderr + (typeof options.redact === "function" ? options.redact(pending) : pending)).slice(-MAX_HOOK_ERROR);
+      pending = "";
+    };
     child.on("error", (error) => finish({ error: String(error?.message ?? error) }));
     child.on("close", (code) => finish({ code, output: code === 0 ? output : null }));
     // A hook need not read what it is sent. One that ends first closes its input, and the write then fails (EPIPE).

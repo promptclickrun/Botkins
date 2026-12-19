@@ -1303,7 +1303,8 @@ export function controlApi(service) {
   };
   // The other plugin calls go by their own names ("plugins.browse", …), as a phone makes them.
   for (const name of Object.keys(handlers)) {
-    if (Object.hasOwn(api, name) || RECIPE_DRAFT_METHODS.includes(name) || PERSONALITY_METHODS.includes(name)) continue;
+    // market.hookInstall goes through control-hooks.mjs, which asks for the person's yes; never around it.
+    if (Object.hasOwn(api, name) || RECIPE_DRAFT_METHODS.includes(name) || PERSONALITY_METHODS.includes(name) || name === "market.hookInstall") continue;
     if (name.startsWith("plugins.") || name.startsWith("piPackages.") || name.startsWith("skillsCatalog.") || name.startsWith("market.") || name.startsWith("mcpCatalog.") || name === "skills.upload") api[name] = (args) => handlers[name](...args);
   }
   // A reference to a saved credential is refused by the named call too, before its own work starts.

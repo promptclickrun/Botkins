@@ -97,6 +97,6 @@ test("hook calls are the owner's: a member is refused, a gadget can read but not
     assert.equal(authorize(owner, team, method, []), "", method);
     assert.notEqual(authorize(member, team, method, []), "", method + " is refused to a member, even an admin");
   }
-  for (const method of ["hooks.create", "hooks.update", "hooks.setEnabled", "hooks.test", "market.hookInstall"]) assert.match(authorize(owner, team, method, [], { gadget: true }), /phone or computer/, method);
+  for (const method of ["hooks.create", "hooks.update", "hooks.setEnabled", "hooks.test", "hooks.remove", "market.hookInstall"]) assert.match(authorize(owner, team, method, [], { gadget: true }), /phone or computer/, method);
   assert.equal(authorize(owner, team, "hooks.list", [], { gadget: true }), "");
 });

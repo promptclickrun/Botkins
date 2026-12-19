@@ -425,11 +425,27 @@ export class Hooks {
   }
 
   record(run) {
+    // A run of skipped attempts in a row (a loop held back) is one record that counts them, not one line each.
+    const last = this.history.get(run.hookId)?.at(-1);
+    if (run.outcome === "skipped" && last?.outcome === "skipped" && last.note === run.note && last.chatId === run.chatId) {
+      last.repeats = (last.repeats ?? 1) + 1;
+      last.started = run.started;
+      this.revision++;
+      this.dirty = true;
+      return;
+    }
     // A run that ends after its hook was removed leaves no history behind.
     if (!this.records.some((row) => row.id === run.hookId)) return;
     this.keep(run);
     try {
       appendFileSync(this.runsFile, JSON.stringify(run) + "\n", { mode: 0o600 });
+      // The file is written again with only the kept runs once it holds twice as many lines: it stays bounded.
+      this.appended = (this.appended ?? 0) + 1;
+      if (this.dirty || this.appended >= HOOK_RUNS_KEPT * Math.max(1, this.records.length)) {
+        this.appended = 0;
+        this.dirty = false;
+        this.flush();
+      }
     } catch {}
     this.revision++;
     this.ws.notify?.();
@@ -467,6 +483,7 @@ export class Hooks {
     try {
       result = await this.run(row.command, input, {
         cwd,
+        ...(secrets && secrets.length && { redact: (text) => this.redact(text, secrets), redactOverlap: secrets[0].length }),
         timeoutMs: Math.round(row.timeoutSec * 1000),
         env: environment({ HOOK_DATA: data, BOTKINS_HOOK_ID: row.id, BOTKINS_HOOK_EVENT: event, BOTKINS_CHAT_ID: chatId, BOTKINS_BOT_ID: botId }),
       });
@@ -520,7 +537,7 @@ export class Hooks {
           const row = this.records.find((r) => r.id === h.id);
           if (!row || row.enabled === false || row.revision !== h.revision || !this.scoped(row, botId) || !matches(row, current)) continue;
           let parsed = await this.runOne(row, event, current, { chatId, botId, folder: current.workingDirectory });
-          if (event === "agentStop" && parsed?.decision === "block") parsed = this.limitStop(row, stops, input, parsed, chatId);
+          if (event === "agentStop" && parsed?.decision === "block") parsed = this.limitStop(row, stops, input, parsed, chatId, combined.decision === "block");
           combined = mergeHookOutput(event, combined, parsed);
           if (parsed?.permissionDecision === "deny") break;
           if (typeof parsed?.modifiedPrompt === "string") current = { ...current, prompt: parsed.modifiedPrompt };
@@ -533,7 +550,7 @@ export class Hooks {
   }
 
   /** The plugins' limit on a hook that keeps a turn going (plugin-runtime.mjs STOP_BLOCKS), shared with them for the turn. */
-  limitStop(row, stops, input, parsed, chatId) {
+  limitStop(row, stops, input, parsed, chatId, counted = false) {
     const key = "hook:" + row.id;
     if (!stops.plugins.has(key)) stops.plugins.set(key, { blocks: 0, told: false });
     const own = stops.plugins.get(key);
@@ -550,7 +567,8 @@ export class Hooks {
       return rest;
     }
     own.blocks++;
-    stops.total++;
+    // One end of a turn that hooks keep going is one continuation, however many of them said so.
+    if (!counted) stops.total++;
     return parsed;
   }
 
