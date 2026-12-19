@@ -9,7 +9,7 @@
 // THIRD-PARTY-NOTICES.txt).
 import { MenuView } from "@react-native-menu/menu";
 import { router, useIsFocused } from "expo-router";
-import { Ellipsis, FolderPlus, PanelLeftClose, Search, SquarePen, X } from "lucide-react-native";
+import { Ellipsis, PanelLeftClose, Search, SquarePen, X } from "lucide-react-native";
 import { memo, type ReactNode, startTransition, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Platform, StyleSheet, TextInput, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -21,7 +21,7 @@ import { usePrefs } from "@/state/prefs";
 import { useCanStartThread } from "@/features/home/useWorkAccess";
 import { type AppState, useApp } from "@/state/store";
 import { isTablet } from "@/ui/shape";
-import { BackdropLayer, Chip, CompactHeader, EmptyState, foldGap, Glass, IconButton, LinkBanner, listWidth, Loading, Mascot, radius, space, Tap, tint, useBackLayer, useEdgePaneRegistration, useFrozenWhenHidden, useOnShow, useShape, useTabReady, useTheme } from "@/ui";
+import { BackdropLayer, CompactHeader, EmptyState, foldGap, Glass, IconButton, LinkBanner, listWidth, Loading, Mascot, radius, space, Tap, tint, useBackLayer, useEdgePaneRegistration, useFrozenWhenHidden, useOnShow, useShape, useTabReady, useTheme } from "@/ui";
 import { ChatBoard, type ChatBoardFrame, useDropHold } from "./ChatBoard";
 import { ChatPane } from "./ChatScreen";
 import { workersByChat } from "./childWork";
@@ -354,12 +354,9 @@ const ChatListSidebar = memo(function ChatListSidebar({
               picked={picked}
               saved={chipOrder}
               onPick={onPickFilter}
-              trailing={
-                <View style={{ flexDirection: "row", gap: space.sm, paddingRight: space.sm }}>
-                  {routineChip && <Chip label="Show routine chats" selected={showRoutineChats} onPress={toggleRoutineChats} />}
-                  {sections && canView && <Chip label="New section" icon={FolderPlus} onPress={() => newSection()} />}
-                </View>
-              }
+              onNew={sections && canView ? () => newSection() : undefined}
+              showRoutines={showRoutineChats}
+              onToggleRoutines={routineChip ? toggleRoutineChats : undefined}
             />
           )}
         </View>
