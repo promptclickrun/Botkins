@@ -141,13 +141,18 @@ function Review({ preview, where }: { preview: MarketHookPreview; where: string 
       setProblem(selection.bots ? "Reconnect to the same computer and try again." : "Choose at least one bot, or all bots.");
       return;
     }
+    // A computer that doesn't say which bots the installed hook runs for can't keep them on an update.
+    if (current && current.bots === undefined) {
+      setProblem("Update " + where + " to update this hook from here.");
+      return;
+    }
     setBusy(true);
     setProblem("");
     try {
       // An update keeps the installed hook's bots and on/off state unless they were changed here.
       const same = current && JSON.stringify(selection.bots) === JSON.stringify(current.bots ?? "all");
       const saved = await api["market.hookInstall"](preview.token, same ? {} : { bots: selection.bots });
-      showToast((update ? "Updated " : "Installed ") + saved.name + ". It runs at the next matching event.", "success");
+      showToast((current ? "Updated " : "Installed ") + saved.name + (saved.enabled ? ". It runs at the next matching event." : ". It stays off until you switch it on."), "success");
       router.back();
     } catch (e) {
       setProblem(messageOf(e));

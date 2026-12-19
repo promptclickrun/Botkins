@@ -335,9 +335,16 @@ export const hooksCommands = {
               const options = { ...(o.bot?.length ? { bots: o.bot } : o["all-bots"] ? { bots: "all" } : {}), ...(o.off && { enabled: false }) };
               const forLines = ["Bots: " + (o.bot?.length ? o.bot.map(safe).join(", ") : o["all-bots"] ? "every bot, also new ones" : "every bot, also new ones (an update keeps the bots it has)"), ...(o.off ? ["It is installed switched off."] : [])];
               let token = o.token;
+              const keepBots = (preview) => {
+                // A service that doesn't say which bots the installed hook runs for can't keep them: an update would widen it.
+                if (preview.installed?.length && preview.installed[0].bots === undefined && options.bots === undefined) throw new CliError("This service can't keep the installed hook's bots on an update. Update Botkins, or give --bot or --all-bots.");
+              };
+              // With --yes, the listing is read once to see whether this is an update (the token still decides what is installed).
+              if (o.yes && options.bots === undefined) keepBots(await context.client.call("market.hookPreview", id));
               if (!o.yes) {
                 // The token installs exactly what was shown: a new look here gives the one that this person sees now.
                 const preview = await context.client.call("market.hookPreview", id);
+                keepBots(preview);
                 show(context, [marketText(preview), ...forLines].join("\n"));
                 if (o.revision !== undefined && o.revision !== preview.commit) throw new CliError("The catalog changed after you looked at it. " + look);
                 if (!context.stdin.isTTY || context.json) throw usage("This hook runs a shell command on this computer. " + look);

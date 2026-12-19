@@ -95,10 +95,15 @@ export default function MarketHooks({ state, refreshed, openHooks }: { state: St
   }
   async function install() {
     if (!review || !bots) return;
+    const current = review.installed?.[0];
+    // A computer that doesn't say which bots the installed hook runs for can't keep them on an update.
+    if (current && current.bots === undefined) {
+      setError("Update " + (target.remoteHost?.name ?? "this computer") + " to update this hook from here.");
+      return;
+    }
     setBusy("install");
     setError("");
     try {
-      const current = review.installed?.[0];
       // An update keeps the installed hook's bots and on/off state unless they were changed here.
       const hook = await api["market.hookInstall"](review.token, current ? (JSON.stringify(bots) === JSON.stringify(current.bots ?? "all") ? {} : { bots }) : { bots, enabled: true });
       setInstalled(hook);
@@ -170,8 +175,8 @@ export default function MarketHooks({ state, refreshed, openHooks }: { state: St
         {installed ? (
           <div className="plugin-notice hook-review-done" role="status">
             <div>
-              <strong>Installed {installed.name}</strong>
-              <p>It's on, and runs at the next matching event.</p>
+              <strong>{review?.installed?.length ? "Updated" : "Installed"} {installed.name}</strong>
+              <p>{installed.enabled ? "It's on, and runs at the next matching event." : "It's off, as before. Switch it on in Hooks to run it."}</p>
             </div>
             <button
               type="button"

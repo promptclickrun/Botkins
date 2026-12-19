@@ -238,9 +238,12 @@ function sampleInput(event, folder) {
 
 /** The environment a person's hook gets: what a program needs to find tools and a home, and Botkins' words for the event. Never Botkins' own keys. */
 const PASSED = ["PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "LC_ALL", "TMPDIR", "TEMP", "TMP", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "SYSTEMROOT", "SystemRoot", "COMSPEC", "ComSpec", "PATHEXT", "WINDIR"];
+// Where Botkins is, so a hook's `botkins chat` reaches this app and not another one, as for a script command
+// (script-commands.mjs KEEP_BOTKINS). Not a key: what the command line may do is the socket's own rule.
+const WHERE = ["BOTKINS_SOCKET", "BOTKINS_DATA_DIR"];
 function environment(values) {
   const env = {};
-  for (const name of PASSED) if (typeof process.env[name] === "string") env[name] = process.env[name];
+  for (const name of [...PASSED, ...WHERE]) if (typeof process.env[name] === "string") env[name] = process.env[name];
   return { ...env, PYTHONDONTWRITEBYTECODE: "1", ...values };
 }
 

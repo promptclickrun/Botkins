@@ -528,3 +528,30 @@ test("real recursion is stopped by cause: a turn a hook's own message started do
   const denied = await hooks.session({ id: "b1" }, { id: "c1" }, { hookChain: [guard.id] }).handlers.onPreToolUse({ toolName: "edit", toolCallId: "t", toolArgs: {} });
   assert.equal(denied.permissionDecision, "deny");
 });
+
+test("Big Bob round 5: a hook's message is its own turn in the queue, either order; a hook can reach this app's socket", async () => {
+  const { takeBatch } = await import("../desktop/keep-moving.mjs");
+  const owner = { text: "from me" };
+  const hook = { text: "from the hook", hookChain: ["hook_a"] };
+  const ab = takeBatch([{ ...owner }, { ...hook }]);
+  assert.deepEqual(ab.rest, [], "the hook's message is not read with the owner's");
+  const ba = takeBatch([{ ...hook }, { ...owner }]);
+  assert.deepEqual(ba.rest, [], "nor the owner's with the hook's");
+  assert.deepEqual(ba.first.hookChain, ["hook_a"]);
+
+  const { ws } = workspace();
+  const hooks = new Hooks(ws);
+  let env;
+  hooks.run = async (_c, _i, options) => { env = options.env; return { output: "{}", code: 0, ms: 1, stderr: "" }; };
+  const saved = { socket: process.env.BOTKINS_SOCKET, dir: process.env.BOTKINS_DATA_DIR, key: process.env.OPENAI_API_KEY };
+  Object.assign(process.env, { BOTKINS_SOCKET: "/x/app.sock", BOTKINS_DATA_DIR: "/x/data", OPENAI_API_KEY: "sk-test" });
+  try {
+    hooks.create({ name: "Env", event: "agentStop", command: "true" });
+    await hooks.session({ id: "b1" }, { id: "c1" }).handlers.onAgentStop({});
+  } finally {
+    for (const [name, value] of [["BOTKINS_SOCKET", saved.socket], ["BOTKINS_DATA_DIR", saved.dir], ["OPENAI_API_KEY", saved.key]]) if (value === undefined) delete process.env[name]; else process.env[name] = value;
+  }
+  assert.equal(env.BOTKINS_SOCKET, "/x/app.sock");
+  assert.equal(env.BOTKINS_DATA_DIR, "/x/data");
+  assert.equal(env.OPENAI_API_KEY, undefined, "keys still stay out");
+});

@@ -9,6 +9,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { Readable, Writable } from "node:stream";
 import { main } from "../cli/main.mjs";
 import { terminalPaths } from "../desktop/terminal/paths.mjs";
@@ -253,4 +254,56 @@ test("a message sent over the control socket with a hook's live token (what `bot
     workspace.submit = submit;
     workspace.hooks.chains.delete(token);
   }
+});
+
+test("a real hook process runs the real `botkins` command: it finds this service's custom socket and its message carries the hook's chain", { skip }, async () => {
+  const { workspace } = running.runtime;
+  const { runHookProcess } = await import("../desktop/plugin-runtime.mjs");
+  const cli = fileURLToPath(new URL("../cli/botkins.mjs", import.meta.url));
+  const loop = workspace.hooks.create({ name: "Sends", event: "agentStop", command: JSON.stringify(process.execPath) + " " + JSON.stringify(cli) + " hooks list --json" });
+  const chatId = workspace.createChat(workspace.state.bots[0].id);
+  const saved = { socket: process.env.BOTKINS_SOCKET, dir: process.env.BOTKINS_DATA_DIR };
+  // As the desktop app runs: its own socket, not the terminal host's default one.
+  process.env.BOTKINS_SOCKET = client.socket;
+  process.env.BOTKINS_DATA_DIR = join(dir, "r");
+  const seen = [];
+  const submit = workspace.submit;
+  workspace.submit = (_id, _text, options) => { seen.push(options.hookChain); return Promise.resolve(); };
+  const outputs = [];
+  workspace.hooks.run = async (command, input, options) => {
+    // The fixture command, as a real process with the hook's own environment: list, then send to the chat.
+    // Other tests' fixture hooks (`true # …`) are for the same event: only this one is run for real.
+    if (options.env.BOTKINS_HOOK_ID !== loop.id) return { output: "{}", code: 0, ms: 1, stderr: "" };
+    const listed = await runHookProcess(command, input, options);
+    outputs.push(listed);
+    const send = JSON.stringify(process.execPath) + " " + JSON.stringify(cli) + " chat " + JSON.stringify(workspace.state.bots[0].id) + " --chat " + JSON.stringify(chatId) + " -m 'from the hook' --json";
+    await runHookProcess(send, input, { ...options, timeoutMs: 8_000 });
+    return { output: "{}", code: 0, ms: listed.ms, stderr: "" };
+  };
+  try {
+    await workspace.hooks.session({ id: workspace.state.bots[0].id }, { id: chatId }).handlers.onAgentStop({});
+    assert.equal(outputs[0].code, 0, JSON.stringify(outputs[0]).slice(0, 800));
+    assert.match(outputs[0].output ?? "", new RegExp(loop.id), "the hook reached this service: " + JSON.stringify(outputs[0]).slice(0, 600));
+    assert.deepEqual(seen.at(-1), [loop.id], "its message carried its chain");
+  } finally {
+    workspace.submit = submit;
+    for (const [name, value] of [["BOTKINS_SOCKET", saved.socket], ["BOTKINS_DATA_DIR", saved.dir]]) if (value === undefined) delete process.env[name]; else process.env[name] = value;
+    workspace.hooks.remove(loop.id);
+  }
+});
+
+test("against a service that doesn't say an installed hook's bots, an update with no bots chosen is refused rather than widened", { skip }, async () => {
+  let installs = 0;
+  // An older service: its review lists the installed hook with no `bots`.
+  const old = {
+    socket: "old",
+    async call(method, ...args) {
+      if (method === "market.hookPreview") return { id: args[0], kind: "hook", name: "x", version: "1.1.0", summary: "", marketplace: "m", marketplaceName: "M", commit: "c", installed: [{ id: "hook_1", version: "1.0.0", enabled: true }], update: true, hook: { name: "X", event: "agentStop", command: COMMAND, timeoutSec: 10 }, token: "11111111-2222-3333-4444-555555555555" };
+      if (method === "market.hookInstall") { installs++; return {}; }
+      return client.call(method, ...args);
+    },
+  };
+  const out = await main(["hooks", "market", "install", "x@m", "--yes", "--token", "11111111-2222-3333-4444-555555555555"], { stdout: new Writable({ write: (_c, _e, d) => d() }), stderr: new Writable({ write: (_c, _e, d) => d() }), stdin: Readable.from([]), env: {}, client: old });
+  assert.notEqual(out, 0);
+  assert.equal(installs, 0, "nothing installed: the hook's bots would have been lost");
 });
