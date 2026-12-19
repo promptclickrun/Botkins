@@ -40,6 +40,44 @@ test("the work targets never exceed the measured space, even with a long count o
   }
 });
 
+test("an Agents swipe dismisses the keyboard before opening and never toggles the panel closed", async t => {
+  const events: string[] = [];
+  const record = (event: string) => { events.push(event); };
+  let edge: { active: boolean; trailing: { open: () => void; label: string } | null };
+  const { useWorkPicker } = phoneModule("../src/features/chat/DuoWork", {
+    expo: {}, "../../../modules/botkins-fold": { Fold: null },
+    "react-native": { Keyboard: { dismiss: () => record("dismiss") } },
+    "lucide-react-native": {}, "@/ui/Screen": {},
+    "@/ui": { useEdgePaneRegistration: (options: typeof edge) => { edge = options; } },
+  });
+  function Probe({ selected, tabs = 0, phone = false }: { selected?: string; tabs?: number; phone?: boolean }) {
+    const pick = useWorkPicker({ focused: true, selected, close: () => record("close"), select: record,
+      pane: { tabs, show: () => record("side pane") }, agents: phone ? () => record("ledger") : "panel" });
+    return el("Header", { onPress: () => pick("agents") });
+  }
+  const { root, unmount } = await mount(el(Probe, {}));
+  t.after(unmount);
+  const swipe = () => { assert.ok(edge.active); edge.trailing!.open(); };
+  const tap = () => root.root.findByType("Header").props.onPress();
+  assert.deepEqual(events, [], "registration must not disturb typing");
+  swipe();
+  assert.deepEqual(events.splice(0), ["dismiss", "agents"]);
+  tap();
+  assert.deepEqual(events.splice(0), ["dismiss", "agents"]);
+  await act(() => root.update(el(Probe, { selected: "agents" })));
+  swipe();
+  assert.ok(!events.includes("close"));
+  events.length = 0;
+  tap();
+  assert.deepEqual(events.splice(0), ["close"]);
+  await act(() => root.update(el(Probe, { tabs: 1 })));
+  swipe();
+  assert.deepEqual(events.splice(0), ["side pane"], "an attached pane keeps priority");
+  await act(() => root.update(el(Probe, { phone: true })));
+  swipe();
+  assert.deepEqual(events, ["ledger"], "the phone ledger handles its own keyboard");
+});
+
 test("chat work uses one safe portal page and keeps escape local after resizing inline", async t => {
   const { WorkSurface } = phoneModule("../src/features/chat/DuoWork", {
     expo: {}, "../../../modules/botkins-fold": { Fold: null },

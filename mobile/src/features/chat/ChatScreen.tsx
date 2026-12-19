@@ -5,7 +5,7 @@ import { agentsRailSegment } from "../../../../desktop/src/shared/contextRail";
 import { chatHeaderEdges, chatWorkLayout, tabletopCanvas } from "@/ui/duoLayout";
 import { Sheet } from "@/ui/Screen";
 import { fitHeaderWork, workActions, workChoices, workPlacement, type WorkKey, type WorkOverflow } from "./duoActions";
-import { DuoBar, WorkChoices, WorkSurface } from "./DuoWork";
+import { DuoBar, useWorkPicker, WorkChoices, WorkSurface } from "./DuoWork";
 import { ChatPaneContent } from "../pane/PaneSheet";
 import { PullRequestSheet } from "../pane/PullRequestSheet";
 import RunActivity from "./RunActivity";
@@ -58,7 +58,7 @@ import { frostUnder, rowTop, STRIP } from "@/features/home/strip";
 import { contextPercent, contextTone, formatCacheStatus } from "./contextMath";
 import { useCacheClock, useCacheVisible } from "./useCacheClock";
 import { chatDockRoom, dockGap, isTablet } from "@/ui/shape";
-import { AvatarMotion, BackdropLayer, BotAvatar, Button, Chip, EmptyState, Frost, Glass, hasGlass, IconButton, LinkBanner, Loading, radius, slopFor, space, T, Tap, tint, triggerAccessibilityEscape, useEdgePaneRegistration, useOnShow, useShape, useTextPrompt, useTheme } from "@/ui";
+import { AvatarMotion, BackdropLayer, BotAvatar, Button, Chip, EmptyState, Frost, Glass, hasGlass, IconButton, LinkBanner, Loading, radius, slopFor, space, T, Tap, tint, triggerAccessibilityEscape, useOnShow, useShape, useTextPrompt, useTheme } from "@/ui";
 import { VeiledChat } from "@/ui/theme";
 import { backdropVeil } from "../../../../desktop/src/shared/backdropVeil";
 import { speakText, stopSpeech } from "@/features/voice/tts";
@@ -1281,16 +1281,6 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   const openAgentsRef = useRef<(() => void) | null>(null);
   const [hasAgentsRail, setHasAgentsRail] = useState(false);
   const panelAgents = workEnabled || tabletWork;
-  const canOpenAgents = panelAgents ? !!agentCount : hasAgentsRail;
-  useEdgePaneRegistration({
-    active: focused && (pane.tabs > 0 || canOpenAgents),
-    trailing:
-      pane.tabs > 0
-        ? { open: () => pane.show(), label: "Side pane" }
-        : canOpenAgents
-          ? { open: () => panelAgents ? setWork({ chat: chatId, key: "agents" }) : openAgentsRef.current?.(), label: "Agents" }
-          : null,
-  });
   const showPulls = meta?.you?.kind !== "member" && meta?.capabilities.includes("pr-panel-v1");
   const openMessageLink = useCallback((url: string) => {
     const target = showPulls && pullRequestUrl(url);
@@ -1472,13 +1462,10 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   useEffect(() => {
     if (work && !currentWork) setWork(undefined);
   }, [work, currentWork]);
-  const pickWork = (key: WorkKey) => {
-    if (key === selected) return closeWork();
-    Keyboard.dismiss();
-    if (key === "panes") return pane.show();
-    if (selected === "panes") closeWork();
-    setWork({ chat: chatId, key });
-  };
+  const pickWork = useWorkPicker({
+    focused, pane, selected, close: closeWork, select: key => setWork({ chat: chatId, key }),
+    agents: panelAgents ? (agentCount ? "panel" : undefined) : hasAgentsRail ? () => openAgentsRef.current?.() : undefined,
+  });
   // A pane that replaces Threads already owns the full safe width before onLayout catches up.
   const safeWidth = screenWidth - insets.left - insets.right;
   const wideWork = !shape.duo && !sheet && workWidth >= 720 && windowHeight >= 500;
