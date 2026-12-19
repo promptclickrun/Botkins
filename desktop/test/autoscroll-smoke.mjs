@@ -61,6 +61,7 @@ try {
   await atHome(page);
   await app.evaluate(({ BrowserWindow }, id) => BrowserWindow.getAllWindows()[0].webContents.send("open-chat", id), chatId);
   await expect(page.locator("article.assistant")).toHaveCount(14, long);
+  await expect(page.locator('.messages')).toHaveCSS('overflow-anchor', 'none');
   await expect.poll(atEnd, long).toBe(true);
   // The window's own snapshot, held here: the test sends the turn's states and answers Send itself.
   const fixture = await page.evaluate(() => window.botkins.snapshot());
@@ -114,12 +115,15 @@ try {
   await expect(button()).toBeHidden(long);
   // While pinned, the reply and its steps keep the view at the end.
   await grow(first, 6);
+  await expect(page.locator('.work-story + article.assistant.live')).toHaveCount(1);
+  await expect(page.locator('.live-work .ripple')).toHaveCount(1);
   await expect.poll(atEnd, long).toBe(true);
   await expect(button()).toBeHidden();
 
   // ---- Scrolling up unpins: new content no longer moves the view.
   await page.locator(".messages").evaluate((el) => el.scrollBy({ top: -700, behavior: "instant" }));
   await expect(button()).toBeVisible(long);
+  await expect(page.locator('.messages')).toHaveCSS('overflow-anchor', 'auto');
   const before = (await geometry()).top;
   await grow(first, 4);
   await page.waitForTimeout(300);
@@ -130,7 +134,7 @@ try {
   await grow(first, 3);
   await expect.poll(atEnd, long).toBe(true);
 
-  // ---- The turn ends: the reply lands with its quiet line under it, and the view stays pinned.
+  // ---- The turn ends: the line stays above the answer, and the view stays pinned.
   first.run.status = "Completed";
   first.run.finished = Date.now();
   await publish({ chatId, run: first.run, reply: first.text });

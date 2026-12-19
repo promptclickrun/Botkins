@@ -106,6 +106,8 @@ test("desktop decision sheets", async (t) => {
         await row.getByText(kind === "secure" ? "Secure input" : "Check file access", { exact: false }).waitFor();
         const probe = await row.evaluate(node => {
           const style = getComputedStyle(node);
+          if (!node.parentElement.matches('.frost-launcher.inline-response') || getComputedStyle(node.parentElement).backdropFilter !== 'none')
+            throw Error('The response needs the host launcher slot without a second glass surface');
           return { warning: style.getPropertyValue("--warning").trim(), text: style.color, height: node.offsetHeight,
             icon: !!node.querySelector('svg[aria-hidden=true]'), title: node.textContent, label: node.getAttribute('aria-label') };
         });

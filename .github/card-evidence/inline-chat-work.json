@@ -21,6 +21,20 @@
     "test": "desktop/test/decision-sheets.test.mjs"
   },
   {
+    "source": "desktop/src/FrostSheet.tsx",
+    "route": "Desktop worker inspector, active chat menu and compact secondary surfaces",
+    "action": "Open Agents from the chat header, select the waiting worker, open its request and deny it.",
+    "outcome": "The launcher fits the inspector and opens the original decision. Denial clears it, records allow=false and wakes the worker once. All 23 secondary host checks passed.",
+    "test": "desktop/test/alt-launchers.mjs"
+  },
+  {
+    "source": "desktop/src/frost.css",
+    "route": "Desktop Projects, Today, worker, connection and workflow launchers at compact width",
+    "action": "Check secondary response targets at 360 px with larger text in dark mode. Open the Projects question and answer No.",
+    "outcome": "The controls fit their hosts without another glass surface. The Projects launcher is reachable and clears after a single successful continuation.",
+    "test": "desktop/test/alt-launchers.mjs"
+  },
+  {
     "source": "mobile/src/features/chat/useFeedItems.ts",
     "route": "Mobile virtualized chat feed, older touched card during a new answer",
     "action": "Type into a card row, scroll away, stream a later answer with a tool fold and return to the card.",

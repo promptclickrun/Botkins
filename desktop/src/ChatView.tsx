@@ -2393,6 +2393,9 @@ function ChatViewBody({
         <div
           className="messages"
           ref={scroller}
+          // While pinned, the chaser owns scrollTop. Native anchoring during reflow can
+          // otherwise look like a user scroll. Restore it when reading earlier messages.
+          style={{ overflowAnchor: away ? "auto" : "none" }}
           onScroll={() => {
             const el = scroller.current;
             if (!el || readingBeginning.current || chaser.isProgrammaticScroll(el.scrollTop)) return;

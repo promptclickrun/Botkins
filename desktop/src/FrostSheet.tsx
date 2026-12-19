@@ -111,12 +111,12 @@ export function FrostCard({ title, children, autoOpen = false, action = "Respond
     });
   };
   return <>
-    {action === "Respond" && liveId ? (
+    {action === "Respond" && liveId ? <div className="frost-launcher inline-response">
       <button ref={trigger} type="button" className="frost-trigger response-line" data-response-id={liveId}
         aria-label={action} aria-description={title} aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)}>
         <CircleAlert size={17} aria-hidden="true" /><span>{title}</span><ChevronRight size={15} aria-hidden="true" />
       </button>
-    ) : <div className="frost-launcher">
+    </div> : <div className="frost-launcher">
       {action === "Respond" ? <span className="response-line"><CircleAlert size={17} aria-hidden="true" />{title}</span> : <span>{title}</span>}
       <button ref={trigger} type="button" className="frost-trigger primary" data-response-id={liveId} aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)}>{action}</button>
     </div>}
