@@ -73,9 +73,13 @@ export function toolOf(name: string): PhoneTool | undefined {
   return Object.prototype.hasOwnProperty.call(PHONE_TOOLS, name) ? (PHONE_TOOLS as Record<string, PhoneTool>)[name] : undefined;
 }
 
-/** The levels a source offers: off, and each level some tool needs. Location has nothing to change; Mail has nothing to read. */
+/**
+ * The levels a source offers: off, and each level some tool needs. Mail has nothing to read. Location's
+ * interact is "Always": phone_location also takes a fresh, precise fix with Botkins in the background.
+ */
 export function levelsOf(source: DeviceSource): DeviceLevel[] {
-  const needed = new Set(Object.values(PHONE_TOOLS as Record<string, PhoneTool>).filter((tool) => tool.source === source).map((tool) => tool.level));
+  const needed = new Set<DeviceLevel>(Object.values(PHONE_TOOLS as Record<string, PhoneTool>).filter((tool) => tool.source === source).map((tool) => tool.level));
+  if (source === "location") needed.add("interact");
   return ["off", ...(["read", "interact"] as const).filter((level) => needed.has(level))];
 }
 

@@ -35,7 +35,9 @@ export const SOURCE_RULES = Object.freeze({
   homekit: Object.freeze({ levels: ["read", "interact"], capability: "device-homekit-v1" }),
   contacts: Object.freeze({ levels: ["read", "interact"] }),
   health: Object.freeze({ levels: ["read", "interact"] }),
-  location: Object.freeze({ levels: ["read"], session: true }),
+  // Interact is the phone's "Always": the phone also reads location in the background. Phones send
+  // computers read at most, so older computers keep offering phone_location.
+  location: Object.freeze({ levels: ["read", "interact"], session: true }),
   photos: Object.freeze({ levels: ["read", "interact"] }),
   music: Object.freeze({ levels: ["read", "interact"] }),
   mail: Object.freeze({ levels: ["interact"], finalConsent: "send" }),

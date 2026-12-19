@@ -218,7 +218,7 @@ export const DEVICE_TOOLS = [
     parameters: object({ type: { type: "string", enum: HEALTH_LOGS }, value: number, at: when }, ["type", "value"]),
   },
 
-  { name: "phone_location", source: "location", level: "read", description: "Where the person's phone is now. Use detail='city' (default) for city/region/country, or detail='exact' for coordinates and street address when needed.", parameters: object({ detail: { type: "string", enum: ["city", "exact"], description: "city (default) or exact" } }) },
+  { name: "phone_location", source: "location", level: "read", description: "Where the person's phone is now. Use detail='city' (default) for city/region/country, or detail='exact' for precise coordinates and street address when needed. With Location set to Always on the phone it answers even while Botkins is in the background; otherwise it may need Botkins open.", parameters: object({ detail: { type: "string", enum: ["city", "exact"], description: "city (default) or exact" } }) },
 
   {
     name: "phone_photos_recent",
@@ -397,7 +397,10 @@ function pictureAt(path) {
   return { name: basename(path).slice(0, 120), data: readFileSync(path) };
 }
 
-/** The switches a phone may send: known sources and levels only. Mail has nothing to read, and Location nothing to change. */
+/**
+ * The switches a phone may send: known sources and levels only. Mail has nothing to read. Location's
+ * Always (interact) stays on the phone, so the computer keeps read.
+ */
 export function cleanSources(sources) {
   const clean = {};
   for (const source of DEVICE_SOURCES) {

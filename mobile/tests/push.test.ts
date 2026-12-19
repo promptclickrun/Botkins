@@ -803,7 +803,7 @@ test("bots get the tools a phone allows, at the level it allows", async () => {
     assert.deepEqual(link.deviceTools(), [], "nothing is on until the person switches it on");
     await call("link.device.sources", { calendar: "read", location: "interact", mail: "read", photos: "interact", music: "read", nonsense: "interact" });
     await until(() => !!parts.phones[paired.deviceId].sources.calendar, "the switches");
-    // Location has nothing to change and Mail nothing to read.
+    // Location's Always stays on the phone, so the computer keeps read. Mail has nothing to read.
     assert.deepEqual(parts.phones[paired.deviceId].sources, { calendar: "read", location: "read", photos: "interact", music: "read" });
     const names = link.deviceTools().map((tool: any) => tool.name);
     assert.ok(names.includes("phone_calendar_events") && names.includes("phone_calendar_list") && names.includes("phone_location") && names.includes("phone_photos_get") && names.includes("phone_music_search"));

@@ -366,6 +366,18 @@ test('undetermined OS permission never prompts passively and uses the existing d
   assert.deepEqual(app.counts(), [1,1,1]);
 });
 
+test('Always keeps weather on, and narrowing it to While open never blocks location', async t => {
+  const disk = new Map([[key, '{"location":"interact"}']]);
+  const app = await locationApp(disk); t.after(app.unmount);
+  assert.deepEqual(app.counts(), [0, 1, 1]);
+  await app.location('read');
+  assert.deepEqual(JSON.parse(disk.get(key)!), { location: 'read' });
+  await app.location('interact');
+  assert.deepEqual(JSON.parse(disk.get(key)!), { location: 'interact' });
+  assert.equal(disk.has('botkins.locationOff.v1'), false);
+  assert.equal(app.prefs.useDevicePrefs.getState().sources.location, 'interact');
+});
+
 test('OS permission alone or failed storage cannot turn location on; revocation survives a failed switch write', async t => {
   const disk = new Map([[key, '{"contacts":"read"}']]);
   const first = await locationApp(disk);

@@ -119,6 +119,7 @@ function SourceCard({ source, held, onHeld, homeV2 }: { source: DeviceSource; he
       {denied && <Row title="Open Settings" tone="accent" leading={<IconTile icon={ExternalLink} size={28} />} onPress={openSettings} />}
       {!denied && limited && <Row title={ui.more!.label} tone="accent" onPress={() => void ui.more!.run().then(() => ui.check(level as On).then((access) => onHeld(source, { access })), () => {})} />}
       {!denied && source === "health" && level !== "off" && held.access?.state === "asked" && <Row title="Health settings" subtitle="Choose what Botkins may read" tone="accent" onPress={openSettings} />}
+      {!denied && source === "location" && level === "interact" && held.access?.approximate && <Row title="Turn on Precise Location" subtitle="Bots get only an approximate area until you do" tone="accent" onPress={openSettings} />}
     </Group>
   );
 }
