@@ -1228,7 +1228,8 @@ export class BotkinsEngine extends OpenCodeProvider {
    */
   constructor({ dataDir, bridge, install, baseEnv, trusted = trustedPrompts, results = resultFilters, timings = botkinsTimings, sessions = botkinsSessions, contexts = botkinsContexts, idleMs = IDLE_MS, maxWarm = MAX_WARM, mcpWaitMs, ...rest }) {
     const root = engineDataDir(dataDir);
-    super({ dataDir: root, bridge, ...rest });
+    // The engine keeps its server for its warm sessions and stops it itself: no OpenCode idle stop.
+    super({ dataDir: root, bridge, serverIdleMs: 0, ...rest });
     this.dataRoot = root;
     this.compute = rest.compute;
     this.nativeAdmission = !!this.compute && process.platform === "win32";

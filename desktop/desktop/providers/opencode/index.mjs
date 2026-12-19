@@ -14,7 +14,8 @@ import { providerEnvironment } from "../../compute/launch.mjs";
 import { spawnAgent } from "../../agent-work.mjs";
 import { missingText, readEvents, responseText } from "./stream.mjs";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { writeFileAtomicIfChanged } from "../../atomic-write.mjs";
 import { createServer } from "node:net";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -38,6 +39,14 @@ export const BRIDGE_PREFIX = "botkins-";
 const INSTRUCTIONS_KEY = "botkins";
 // A server that has just started loads its plugins and model catalog before its first answers.
 const SLOW = 180000;
+// How long the person's own OpenCode server stays up with no session, request or sign-in using
+// it. While it is stopped, the catalog is answered from its last listing (OpenCodeProvider.remembered).
+export const SERVER_IDLE_MS = 10 * 60 * 1000;
+// How long a kept status or model list answers for a stopped server before OpenCode is asked again.
+export const LISTING_FRESH_MS = 6 * 60 * 60 * 1000;
+// An unchanged listing is written again at most this often, to carry its newer time across restarts.
+const LISTING_REWRITE_MS = 60 * 60 * 1000;
+const LISTING_FILE = "listing.json";
 // Services shown first when the person looks for one to connect.
 const FEATURED = ["opencode", "opencode-go", "openai", "anthropic", "google", "github-copilot", "xai", "openrouter", "groq", "mistral", "deepseek", "ollama-cloud"];
 
@@ -1314,11 +1323,19 @@ export class OpenCodeProvider extends ModelProvider {
    * @param options.connect  For tests: async () => ({ url, password }) of a server that is already running.
    * @param options.pollMs   How often a sign-in that is waiting for the browser is asked about.
    * @param options.quietCheckMs  How long a turn is quiet before OpenCode is asked whether it still has the session.
+   * @param options.serverIdleMs  How long the server stays up with nothing using it; 0 keeps it up
+   *                              until it is switched off (the Botkins harness runs its own lifecycle).
+   * @param options.listingFreshMs  How long a kept listing answers for a stopped server.
    */
-  constructor({ dataDir, bridge, binary, connect, pollMs = 1500, quietCheckMs = QUIET_CHECK_MS, shellPollMs = 1500 } = {}) {
+  constructor({ dataDir, bridge, binary, connect, pollMs = 1500, quietCheckMs = QUIET_CHECK_MS, shellPollMs = 1500, serverIdleMs = SERVER_IDLE_MS, listingFreshMs = LISTING_FRESH_MS } = {}) {
     super();
     if (typeof dataDir !== "string" || !dataDir) throw new Error("OpenCode needs a dataDir: Botkins keeps harness data only in its data folder, never in the temporary folder.");
-    Object.assign(this, { dataDir, bridge, binary, connect, pollMs, quietCheckMs, shellPollMs });
+    Object.assign(this, { dataDir, bridge, binary, connect, pollMs, quietCheckMs, shellPollMs, serverIdleMs, listingFreshMs });
+    // Requests to the server that haven't answered yet, and the timer that stops an idle server.
+    this.inflight = 0;
+    this.serverIdleTimer = null;
+    // The last status and models OpenCode gave (listing.json), read on first use.
+    this.listingCache = undefined;
     this.sessions = new SessionStore(join(dataDir, "sessions.json"));
     this.open = new Map();
     this.modelLimits = new Map();
@@ -1426,16 +1443,51 @@ export class OpenCodeProvider extends ModelProvider {
       this.running = null;
       throw error;
     });
+    this.touch();
     return this.running;
   }
   /** The API client when the server is running (or starting), else null. Unlike server(), it starts nothing. */
   serverIfRunning() {
-    return this.running ? this.running.catch(() => null) : Promise.resolve(null);
+    if (!this.running) return Promise.resolve(null);
+    this.touch();
+    return this.running.catch(() => null);
+  }
+  /**
+   * The client with each request counted while it is out, so an idle stop never cuts one off.
+   * Unchanged when the server has no idle stop.
+   */
+  tracked(api) {
+    if (!(this.serverIdleMs > 0)) return api;
+    const counted = (call) => async (...args) => {
+      this.inflight++;
+      try {
+        return await call(...args);
+      } finally {
+        this.inflight--;
+        this.touch();
+      }
+    };
+    return { ...api, get: counted(api.get), post: counted(api.post), put: counted(api.put), patch: counted(api.patch), delete: counted(api.delete) };
+  }
+  /** Starts the idle countdown again: the server was just used. */
+  touch() {
+    if (!(this.serverIdleMs > 0) || !this.running) return;
+    clearTimeout(this.serverIdleTimer);
+    this.serverIdleTimer = setTimeout(() => this.idleCheck(), this.serverIdleMs);
+    this.serverIdleTimer.unref?.();
+  }
+  /** Stops a server nothing has used for serverIdleMs: no open session, request in flight or sign-in. */
+  idleCheck() {
+    this.serverIdleTimer = null;
+    if (!this.running) return;
+    if (this.open.size || this.inflight > 0 || this.attempts.size) return this.touch();
+    console.log(this.brand + ": stopping its idle server; it starts again when a chat or a refresh needs it.");
+    void this.stop().catch(() => {});
   }
   async start() {
     if (this.connect) {
       const { url, password } = await this.connect();
-      return this.client(url, password);
+      return this.tracked(this.client(url, password));
     }
     const file = await this.locate({ required: true });
     if (!file) throw new Error(this.missingMessage());
@@ -1474,13 +1526,15 @@ export class OpenCodeProvider extends ModelProvider {
       if (this.child !== child) return;
       this.child = null;
       this.running = null;
+      clearTimeout(this.serverIdleTimer);
+      this.serverIdleTimer = null;
       this.stream?.abort.abort();
       this.stream = null;
       for (const session of this.open.values()) session.turn?.reject(Object.assign(new Error(this.brand + " stopped."), { code: "BOTKINS_PROVIDER_EXIT" }));
       this.open.clear();
       this.onServerExit();
     });
-    return this.client("http://127.0.0.1:" + port, password);
+    return this.tracked(this.client("http://127.0.0.1:" + port, password));
   }
   /**
    * Follows the server's event stream while any session is open, and hands each event to its
@@ -1581,6 +1635,7 @@ export class OpenCodeProvider extends ModelProvider {
     if (!this.open.size) {
       this.stream?.abort.abort();
       this.stream = null;
+      this.touch();
     }
   }
   /** Switched off: the server is let go; the next use starts it again. */
@@ -1588,6 +1643,8 @@ export class OpenCodeProvider extends ModelProvider {
     return this.stop();
   }
   async stop() {
+    clearTimeout(this.serverIdleTimer);
+    this.serverIdleTimer = null;
     this.stream?.abort.abort();
     this.stream = null;
     this.open.clear();
@@ -1620,10 +1677,12 @@ export class OpenCodeProvider extends ModelProvider {
         message: "Install OpenCode to use the model services you connect to it.",
         install: { url: OPENCODE_INSTALL.url, command: OPENCODE_INSTALL.command },
       };
+    const kept = await this.remembered("status");
+    if (kept) return kept;
     const api = await this.server();
     const [version, integrations, models] = await Promise.all([this.version().catch(() => ""), api.get("/api/integration", undefined, SLOW), this.models()]);
     const connected = (integrations.data ?? []).filter((i) => i.connections?.length).map((i) => i.name);
-    return {
+    return this.keep("status", {
       installed: true,
       version: versionOf(version),
       // OpenCode's own free models need no sign-in, so it is usable as soon as it lists a model.
@@ -1632,7 +1691,86 @@ export class OpenCodeProvider extends ModelProvider {
       signOut: false,
       plan: connected.length ? connected.slice(0, 3).join(", ") + (connected.length > 3 ? " and " + (connected.length - 3) + " more" : "") : models.length ? "Free models" : undefined,
       ...(!models.length && { message: "Connect a model service to use OpenCode." }),
-    };
+    });
+  }
+  /**
+   * What identifies the program the listing came from (its path, size and time), so an updated or
+   * moved OpenCode is listed again. Null when it isn't there.
+   */
+  async binaryMark() {
+    if (this.connect) return "connect";
+    const file = await this.locate().catch(() => null);
+    if (!file) return null;
+    try {
+      const info = statSync(file);
+      return file + ":" + info.size + ":" + Math.floor(info.mtimeMs);
+    } catch {
+      return null;
+    }
+  }
+  listingFile() {
+    return join(this.dataDir, LISTING_FILE);
+  }
+  /** The kept listing: { binary, status: { time, value }, models: { time, value } }, or null. */
+  readListing() {
+    if (this.listingCache !== undefined) return this.listingCache;
+    try {
+      const kept = JSON.parse(readFileSync(this.listingFile(), "utf8"));
+      this.listingCache = kept && typeof kept === "object" && !Array.isArray(kept) ? kept : null;
+    } catch {
+      this.listingCache = null;
+    }
+    return this.listingCache;
+  }
+  /**
+   * The kept `status` or `models` while the server is stopped, so the catalog's refreshes don't
+   * start it again. Null when the server is running (it answers itself), when there is no idle
+   * stop, or when the listing is too old or came from another OpenCode program.
+   */
+  async remembered(part) {
+    if (!(this.serverIdleMs > 0) || this.running) return null;
+    const entry = this.readListing()?.[part];
+    const age = Date.now() - (entry?.time ?? 0);
+    if (!entry || entry.value === undefined || age < 0 || age > this.listingFreshMs) return null;
+    if (this.readListing().binary !== (await this.binaryMark())) return null;
+    if (part === "models") this.noteLimits(entry.value);
+    return structuredClone(entry.value);
+  }
+  /** Keeps what OpenCode just said for when its server is stopped, and returns it. Never throws. */
+  async keep(part, value) {
+    if (!(this.serverIdleMs > 0)) return value;
+    try {
+      const binary = await this.binaryMark();
+      const now = Date.now();
+      const previous = this.readListing();
+      const same = previous?.binary === binary;
+      const before = same ? previous[part] : undefined;
+      const next = { ...(same ? previous : {}), binary, [part]: { time: now, value: structuredClone(value) } };
+      this.listingCache = next;
+      // Unchanged and written lately: the file keeps its older time, which at most means an earlier relist after a restart.
+      if (!before || !isDeepStrictEqual(before.value, value) || now - (before.written ?? before.time ?? 0) > LISTING_REWRITE_MS) {
+        next[part].written = now;
+        mkdirSync(this.dataDir, { recursive: true });
+        writeFileAtomicIfChanged(this.listingFile(), JSON.stringify(next) + "\n");
+      } else {
+        next[part].written = before.written ?? before.time;
+      }
+    } catch (error) {
+      console.error(this.brand + " listing:", error?.message ?? error);
+    }
+    return value;
+  }
+  /** Notes each listed model's prompt limit, for a turn's usage info. */
+  noteLimits(models) {
+    for (const m of models ?? []) {
+      const limit = m.maxPrompt ?? m.contextWindow;
+      if (limit) this.modelLimits.set(m.id, limit);
+    }
+  }
+  /** An explicit refresh asks OpenCode again, starting its server when it is stopped. */
+  async refreshModels() {
+    this.listingCache = null;
+    rmSync(this.listingFile(), { force: true });
   }
   async auth() {
     const status = await this.status();
@@ -1724,6 +1862,8 @@ export class OpenCodeProvider extends ModelProvider {
   }
 
   async models() {
+    const kept = await this.remembered("models");
+    if (kept) return kept;
     const api = await this.server();
     const [{ data: models = [] }, { data: providers = [] }, preferred] = await Promise.all([
       api.get("/api/model", undefined, SLOW),
@@ -1731,7 +1871,7 @@ export class OpenCodeProvider extends ModelProvider {
       api.get("/api/model/default", undefined, SLOW).then((r) => r.data, () => null),
     ]);
     const names = new Map(providers.map((p) => [p.id, p.name]));
-    return models
+    const list = models
       // Chat needs a model that writes text and can call tools; image, audio and embedding models are left out.
       .filter((m) => m.enabled !== false && m.status !== "deprecated" && m.capabilities?.tools && (m.capabilities.output ?? []).includes("text"))
       .map((m) => {
@@ -1751,6 +1891,7 @@ export class OpenCodeProvider extends ModelProvider {
         };
       })
       .sort((a, b) => a.group.localeCompare(b.group) || a.name.localeCompare(b.name));
+    return this.keep("models", list);
   }
   async version() {
     if (this.connect) return "OpenCode " + ((await (await this.server()).get("/api/info")).version ?? "");
