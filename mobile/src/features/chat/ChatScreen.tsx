@@ -1441,7 +1441,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   const workSurface = workBody && showWork ? <WorkSurface box={box} modal={workLayout.kind === "sheet"} close={closeWork}>{workBody}</WorkSurface> : null;
   const [pillHeight, setPillHeight] = useState(44);
   const individual = !!bot && !group && !projectChat;
-  const corners = chatHeaderEdges(box, shape.duo && !sheet);
+  const corners = chatHeaderEdges(box, shape.duo && !sheet, !paneId && !sheet);
   const inset = sheet ? 0 : rowTop(insets.top) + corners.top;
   const inlineHeader = individual || !!paneId || !!sheet || shape.duo;
   const topBar = individual ? inset + (paneBar || 50) + space.xs : inlineHeader ? paneBar : 0;

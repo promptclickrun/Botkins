@@ -14,6 +14,21 @@ const book = at(951, 669, 84, upright);
 const table = at(669, 951, 0, flat);
 const closed = at(466, 678, 84);
 
+test("Threads pushed on the 1398 × 2034 cover clears the 72-pixel system strip on either edge", () => {
+  for (const box of [closed, at(466, 678, 0, null, 84)]) {
+    for (const top of [0, 4, 12, 24, 48]) {
+      const window = { ...box, insets: { ...box.insets, top } };
+      const edges = chatHeaderEdges(window, true, true);
+      assert.equal(top + edges.top, Math.max(72 / 3, top));
+      assert.equal(edges.left + edges.right, 0, "the stack already reserves the side rail");
+      assert.equal(chatHeaderEdges(window, true, false).top, 0, "no second inset on a tab or split chat");
+      assert.equal(chatHeaderEdges(window, false, true).top, 0, "a sheet or non-Duo is unchanged");
+    }
+  }
+  assert.equal(chatHeaderEdges(table, true, true).top, 0);
+  assert.equal(chatHeaderEdges(at(669, 951), true, true).top, 0);
+});
+
 test("open landscape keeps the menu off both rounded corners and never charges the rail twice", () => {
   for (const [left, right] of [[0, 84], [84, 0], [0, 0]]) {
     const box = at(951, 669, right, null, left);
