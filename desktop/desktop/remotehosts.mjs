@@ -301,6 +301,7 @@ export function snapshotOf(parts, own = {}) {
     ...(Array.isArray(parts.childWork) && { childWork: parts.childWork }),
     panels: parts.panels ?? [],
     board: parts.board ?? [],
+    ...(parts.improvement && { improvement: parts.improvement }),
     // The spaces the paired person can open, in their order ("spaces-v1"). A host without Spaces
     // sends none, and the window then shows the Today page from `panels` and `board`.
     ...(Array.isArray(parts.spaces) && { spaces: parts.spaces }),

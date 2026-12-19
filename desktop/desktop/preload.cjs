@@ -247,6 +247,8 @@ for (const name of [
   "feedBrief",
   "inboxTodos",
   "setFeedBrief",
+  "improvementRead",
+  "improvementMutate",
   "goalCreate",
   "goalRead",
   "goalProgressAdd",

@@ -140,6 +140,8 @@ import { CHANNEL_NOTIFY, ROUTINE_DELIVERY, ROUTINE_LIGHT_CONTEXT, ROUTINE_MODELS
 import { PROACTIVE, PROACTIVE_LEARNING, PROACTIVE_TEAM } from "./proactive.mjs";
 import { PROACTIVE_HOURS } from "./link/proactive-rules.mjs";
 import { SELF_IMPROVEMENT } from "./hill-climber.mjs";
+import { FOLLOWING_METHODS, followingEnabled } from "./improvement/following.mjs";
+import { IMPROVEMENT } from "./improvement/contract.mjs";
 import { UPKEEP_CAPABILITY } from "./upkeep.mjs";
 import { BOT_PROFILE_FILES, botProfileView, setBotProfileFile } from "./bot-profile-files.mjs";
 import { personalities, setPersonality } from "./personalities.mjs";
@@ -278,6 +280,8 @@ const CHAT_PLAN = "chat-plan-v1";
 const MARKDOWN_FILES = "markdown-files-v1";
 const ORCHESTRATION_RULES = 'orchestration-rules-v1';
 CAPABILITIES.push(ORCHESTRATION_RULES);
+// Goals > Following up is told to devices only once it is in force (BOTKINS_ENABLE_FOLLOWING=1).
+if (followingEnabled()) CAPABILITIES.push(IMPROVEMENT.capability);
 CAPABILITIES.push(INBOX_TODOS, EXTERNAL_AGENTS_CAPABILITY, SIMULATOR_TOUCH, CHAT_GOAL, CHAT_PLAN, MARKDOWN_FILES, RECIPE_DRAFT_CAPABILITY, RECIPE_WORKFLOW_CAPABILITY, WALLET_PROFILE_CAPABILITY, SHOP_WALLET_CAPABILITY, HOME_WIDGETS, WIDGET_ICONS, WIDGET_LAYOUTS, "install-bots-v1", COMPUTER_USE_MODEL_CAP);
 /**
  * What a paired device is told this app supports. A feature whose calls the link does not carry
@@ -300,6 +304,7 @@ export const linkCapabilities = (methods = REMOTE_METHODS) =>
     (name !== RECIPE_DRAFT_CAPABILITY || RECIPE_DRAFT_METHODS.every(call => methods.has(call))) &&
     (name !== RECIPE_WORKFLOW_CAPABILITY || [...RECIPE_DRAFT_METHODS, "chat.a2uiAction", "chat.confirmRecipeWorkflow"].every(call => methods.has(call))) &&
     (name !== INBOX_TODOS || methods.has("inboxTodos")) &&
+    (name !== IMPROVEMENT.capability || FOLLOWING_METHODS.every(call => methods.has(call))) &&
     (![HOME_WIDGETS, WIDGET_ICONS, WIDGET_LAYOUTS].includes(name) || methods.has("chat.saveWidget")) &&
     (name !== EXTERNAL_AGENTS_CAPABILITY || EXTERNAL_AGENT_METHODS.every(call => methods.has(call))) &&
     (name !== SIMULATOR_TOUCH || SIMULATOR_METHODS.every(call => methods.has(call))));
@@ -1271,6 +1276,9 @@ export async function createRuntime({ host, dataDir, trial = false, stallStacks,
     // Each bot's self-improvement (desktop/hill-climber.mjs): what it learned and its switch.
     botLearning: (botId) => workspace.hillClimber.view(botId),
     setBotLearning: (botId, patch) => workspace.hillClimber.set(botId, patch),
+    // Goals > Following up ("continuous-improvement-v1", desktop/improvement/following.mjs): the owner's private rows.
+    improvementRead: (input) => workspace.following.read(input),
+    improvementMutate: (input) => workspace.following.mutate(input, { authorizedGoalIds: workspace.ownerGoalIds(input) }),
     // Per-host background upkeep runner ("upkeep-v1", desktop/upkeep.mjs): recent runs, undo and stop.
     upkeepRuns: (botId, options) => workspace.upkeep.view(botId ?? null, options ?? {}),
     upkeepUndo: (promoteId, maybeId) => (maybeId !== undefined ? workspace.upkeep.undo(promoteId, maybeId) : workspace.upkeep.undo(promoteId)),

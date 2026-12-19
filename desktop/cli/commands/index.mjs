@@ -20,6 +20,7 @@ import { credentialsCommands } from "./credentials.mjs";
 import { voiceCommands } from "./voice.mjs";
 import { imagesCommands } from "./images.mjs";
 import { spacesCommands } from "./spaces.mjs";
+import { followingCommands } from "./following.mjs";
 import { sharingCommands } from "./sharing.mjs";
 import { teamCommands } from "./team.mjs";
 import { piCommands } from "./pi.mjs";
@@ -44,7 +45,7 @@ Object.assign(COMMANDS.bots.commands, botTools);
 // Plugins: to install, update and switch one on is to look at it first (cli/commands/plugins.mjs).
 Object.assign(COMMANDS.plugins.commands, pluginCommands);
 // The rest of the workspace, one file for each area. A group that is there already gets the new commands; a command's name is never taken twice.
-for (const area of [botsCommands, chatsCommands, routinesCommands, hooksCommands, projectsCommands, wikiCommands, peopleCommands, prefsCommands, credentialsCommands, voiceCommands, imagesCommands, spacesCommands, sharingCommands, teamCommands, appsCommands, piCommands, channelsCommands, githubCommands, paymentsCommands, simulatorsCommands, permissionsCommands]) {
+for (const area of [botsCommands, chatsCommands, routinesCommands, hooksCommands, projectsCommands, wikiCommands, peopleCommands, prefsCommands, credentialsCommands, voiceCommands, imagesCommands, spacesCommands, followingCommands, sharingCommands, teamCommands, appsCommands, piCommands, channelsCommands, githubCommands, paymentsCommands, simulatorsCommands, permissionsCommands]) {
   for (const [word, group] of Object.entries(area)) {
     if (!COMMANDS[word]) COMMANDS[word] = group;
     else {

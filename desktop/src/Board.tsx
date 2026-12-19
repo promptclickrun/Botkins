@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Check, ChevronDown, ChevronRight, Clock, ExternalLink, HelpCircle, Mail, MessageCircle, Moon, Plus, RotateCcw, Sparkles, Target, ThumbsDown, ThumbsUp, X } from "lucide-react";
 import { BotAvatar } from "./Avatar";
 import GoalWorkspace, { hasGoalWorkspaces } from "./GoalWorkspace";
+import FollowingUp from "./FollowingUp";
 import { HostChip } from "./RemoteHosts";
 import A2uiSurface from "./A2uiSurface";
 import { panelSurface, panelText } from "./shared/legacyCard";
@@ -190,6 +191,7 @@ function FeedBriefBar({ state, fail }: { state: State; fail: (e: unknown) => voi
 export default function BoardPanel({
   state,
   startChat,
+  openChat,
   fail,
   cards,
   only,
@@ -197,6 +199,8 @@ export default function BoardPanel({
   targetSpace,
 }: {
   state: State;
+  /** Opens a chat: a Following up row's source. */
+  openChat?: (id: string) => void;
   /** A space's cards (spaces.read). Left out, the cards of Today's board. */
   cards?: BoardItem[];
   /** A Feed, Ideas or Goals space shows its one kind, without the tabs. */
@@ -411,6 +415,9 @@ export default function BoardPanel({
             Cancel
           </button>
         </form>
+      )}
+      {kind === "goal" && !finished && !selectedGoal && !showHost && state.improvement && (
+        <FollowingUp state={state} goals={board} openGoal={(id) => setSelectedGoalId(id)} openChat={openChat} fail={fail} />
       )}
       {selectedGoal ? (
         <GoalWorkspace

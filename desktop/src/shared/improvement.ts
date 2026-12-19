@@ -12,6 +12,8 @@ export type FollowingRow = {
   state: 'pending' | 'waiting' | 'snoozed'; checkPending: boolean; projectionId: string; goalId?: string;
 };
 export type ImprovementPart = { version: 1; policy: LearningPolicy; following: FollowingRow[] };
+/** What a host sends today: its own ID and the rows. `policy` joins at integration. */
+export type FollowingPart = { version: 1; hostId: string; following: FollowingRow[]; policy?: LearningPolicy };
 export type LearningReceipt = Owned & {
   botId: string; changeId: string; at: number; targetId: string; beforeRevision: number; afterRevision: number;
   status: 'applied' | 'undone'; summary: string; why: string; evidenceIds: string[];
@@ -24,13 +26,18 @@ export type MatterResolution = {
   resolutionId: string; matterId: string; deliveryId: string; sourceRevision: string; at: number;
   outcome: 'intentional' | 'handled' | 'corrected' | 'dismissed' | 'remind'; summary: string;
 };
+export type MatterEvent = {
+  at: number;
+  kind: 'tracked' | 'committed' | 'reopened' | 'snoozed' | 'handled' | 'stopped' | 'linked' | 'unlinked' | 'reassigned';
+  botId?: string; nextCheckAt?: number; goalId?: string;
+};
 type Refusal = {
   version: 1; status: 'forbidden' | 'wrong-host' | 'unsynced' | 'unsupported' | 'invalid' | 'not-found';
 };
 export type ImprovementQuery = Base & ({ type: 'history'; botId: string } | { type: 'matter'; matterId: string });
 export type ImprovementReadResult = Refusal | (Base & (
   | { type: 'history'; entries: LearningReceipt[] }
-  | { type: 'matter'; matterId: string; revision: number; sourceId: string; sourceRevision: string; history: MatterResolution[] }
+  | { type: 'matter'; matterId: string; revision: number; sourceId: string; sourceRevision: string; history: MatterResolution[]; events?: MatterEvent[] }
 ));
 
 // Retry the exact same command after an interrupted write. On conflict, refresh

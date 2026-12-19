@@ -856,6 +856,22 @@ botkins spaces remove Reading
 - **What others wrote is made safe on a screen:** a space's or a panel's name, a panel's content, a note, a card. A control character is written as its number. `--json` has the text as it is, with each panel's blocks as the bot published them.
 - The log has one line for each change: the space's name for a space, and the id for a panel or a card, never a title (a title is the bot's text). It never has a note, a value of a state, a routine's prompt or a message. A fast routine says so (`<id> (each 5 minutes)`). Sharing a space and the team have their own parts below.
 
+### Following up
+
+Goals > Following up lists what you asked an agent to track and what an agent committed to do. Each row is private to the owner, even when it is linked to a shared goal. The commands work only after the computer turns Following up on.
+
+```sh
+botkins following list
+botkins following show m-1234
+botkins following snooze m-1234 2026-12-21T09:00
+botkins following handled m-1234
+botkins following stop m-1234
+botkins following link m-1234 <goal-id|none>
+```
+
+- **A handled or stopped row leaves the list.** Its history stays readable with `following show`. An agent never restarts a stopped follow-up; tracking the same thing again yourself reopens the same row.
+- **A change reads the row's current revision first.** If a phone changed it at the same time, the command says so and changes nothing.
+
 ### Sharing a space
 
 A **space** is a page of panels. It is private until its maker shares it: with people the maker picks, with all members, or with anyone who has a **link**. These commands are the owner's own view, so `sharing list` shows every space of this computer, the spaces of members too. A space is named by its name or its id.

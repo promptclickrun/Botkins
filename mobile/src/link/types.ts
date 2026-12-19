@@ -14,6 +14,7 @@ import type { AgentCall } from "../../../desktop/src/shared/agentCalls";
 import type { AppAccount, MailProvider, MailSettings } from "../../../desktop/src/shared/appAccounts";
 import type { ChatGoal, ChatGoalChange } from "../../../desktop/src/shared/chatGoal";
 import type { WalletProfile } from "../../../desktop/src/shared/walletProfile";
+import type { FollowingPart, ImprovementCommand, ImprovementMutationResult, ImprovementQuery, ImprovementReadResult } from "../../../desktop/src/shared/improvement";
 import type { OrchestrationPreview, OrchestrationPreviewInput, OrchestrationRule } from "../../../desktop/src/shared/orchestrationRules";
 import type { MarketPersonality, PersonalityAction, PersonalityLibrary } from "../../../desktop/src/shared/personalities";
 import type { Hook, HookEvent, HookInput, HookRun, HookTestResult, MarketHookListing, MarketHookPreview } from "../../../desktop/src/shared/hooks";
@@ -3255,6 +3256,8 @@ export type Parts = {
   /** Owner devices, "spaces-v1": every panel that has a project, in whichever space it is. A project's "Spaces and panels" is drawn from it. */
   projectPanels?: PanelView[];
   board: BoardItem[];
+  /** The owner's private Goals > Following up rows ("continuous-improvement-v1"). Absent while off or for a member. */
+  improvement?: FollowingPart;
   /** The spaces this person can open ("spaces-v1"). An app that has it ignores `panels` and `board`. */
   spaces?: SpaceSummary[];
   tasks: BotTask[];
@@ -4234,6 +4237,10 @@ export type Calls = {
   inboxTodos(request: InboxTodoRequest): InboxTodoView;
   /** Saves this person's steerable Feed Brief ("feed-brief-v1") and queues one fresh Feed post when text changed. */
   setFeedBrief(text: string): FeedBriefSaveResult;
+  /** A Following up row's source and history ("continuous-improvement-v1"). */
+  improvementRead(input: ImprovementQuery): ImprovementReadResult;
+  /** One versioned Following up change. Retry the exact command after an interruption. */
+  improvementMutate(input: ImprovementCommand): ImprovementMutationResult;
   /** Creates a top-level goal or 1-level subgoal ("goal-workspaces-v1"). */
   goalCreate(input: GoalCreateInput): BoardItem;
   /** Reads a goal's board record, subgoals, study state, progress, letters, notes and files ("goal-workspaces-v1"). */

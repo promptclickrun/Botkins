@@ -24,6 +24,7 @@ import { compileCadence, FAST_SCHEDULE_WARN_MS, slowEnough } from "../routines.m
 import { STARTS } from "../spaces.mjs";
 import { DOWN_REASONS, GOAL_CATEGORIES, BOARD_KINDS } from "../board.mjs";
 import { meaning } from "./control-routines.mjs";
+import { randomUUID } from "node:crypto";
 import { ControlError } from "./socket.mjs";
 
 const text = (value, max, what) => {
@@ -538,6 +539,28 @@ export function spacesApi({ workspace, handlers, bot }) {
         ...(Array.isArray(spec.linkedRoutineIds) && { linkedRoutineIds: spec.linkedRoutineIds }),
       };
       return cardView(handlers.goalCreate(data));
+    },
+    // ── Goals > Following up (desktop/improvement/following.mjs): the owner's private rows ──
+    "following.list"() {
+      const part = workspace.following?.part();
+      if (!part) throw new ControlError("Following up is off on this computer.", "NOT_FOUND");
+      return part;
+    },
+    "following.show"([matterId]) {
+      const part = workspace.following?.part();
+      if (!part) throw new ControlError("Following up is off on this computer.", "NOT_FOUND");
+      return handlers.improvementRead({ version: 1, hostId: part.hostId, type: "matter", matterId: text(matterId, 200, "the follow-up's id") });
+    },
+    /** One change: { type: snooze|handle|stop|linkGoal, matterId, nextCheckAt?, goalId? }. The current revision is read here. */
+    "following.change"([change]) {
+      const part = workspace.following?.part();
+      if (!part) throw new ControlError("Following up is off on this computer.", "NOT_FOUND");
+      if (!isObject(change)) throw new ControlError("Give the change.", "BAD_ARGUMENT");
+      const row = part.following.find((r) => r.matterId === change.matterId);
+      if (!row) throw new ControlError("There is no active follow-up " + String(change.matterId) + ". See `botkins following list`.", "NOT_FOUND");
+      const result = handlers.improvementMutate({ ...change, version: 1, hostId: part.hostId, idempotencyKey: "cli-" + randomUUID(), expectedRevision: row.revision });
+      if (result.status !== "applied") throw new ControlError("Not changed: " + (result.reason ?? result.status) + ".", "CONFLICT");
+      return result;
     },
     "goal.read"([ref, opts = {}]) {
       const found = card(ref);

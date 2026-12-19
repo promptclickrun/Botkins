@@ -52,6 +52,12 @@ export const resolutionRecord = z.strictObject({
   resolutionId: id, matterId: id, deliveryId: id, sourceRevision: id, at: time,
   outcome: z.enum(['intentional', 'handled', 'corrected', 'dismissed', 'remind']), summary: compact,
 });
+// Lifecycle history for the owner's detail read only. Never in the projection or a shared goal.
+export const matterEvent = z.strictObject({
+  at: time,
+  kind: z.enum(['tracked', 'committed', 'reopened', 'snoozed', 'handled', 'stopped', 'linked', 'unlinked', 'reassigned']),
+  botId: id.optional(), nextCheckAt: time.optional(), goalId: id.optional(),
+});
 const refused = z.strictObject({
   version, status: z.enum(['forbidden', 'wrong-host', 'unsynced', 'unsupported', 'invalid', 'not-found']),
 });
@@ -60,7 +66,7 @@ export const readResult = z.union([
   z.strictObject({ ...base, type: z.literal('history'), entries: z.array(learningReceipt) })
     .refine(r => r.entries.every(e => e.hostId === r.hostId)),
   z.strictObject({ ...base, type: z.literal('matter'), matterId: id, revision, sourceId: id, sourceRevision: id,
-    history: z.array(resolutionRecord) }).refine(r => r.history.every(e => e.matterId === r.matterId)),
+    history: z.array(resolutionRecord), events: z.array(matterEvent).optional() }).refine(r => r.history.every(e => e.matterId === r.matterId)),
 ]);
 
 // expectedRevision addresses the policy, one matter (0 for a new identity), or the

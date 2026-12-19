@@ -1,5 +1,6 @@
 import type { AppAccount, MailProvider, MailSettings } from "./shared/appAccounts";
 import type { WalletProfile } from "./shared/walletProfile";
+import type { FollowingPart, ImprovementCommand, ImprovementMutationResult, ImprovementQuery, ImprovementReadResult } from "./shared/improvement";
 import type { OrchestrationPreview, OrchestrationPreviewInput, OrchestrationRule } from "./shared/orchestrationRules";
 import type { MarketPersonality, PersonalityAction, PersonalityLibrary } from "./shared/personalities";
 import type { Hook, HookEvent, HookInput, HookRun, HookTestResult, MarketHookListing, MarketHookPreview } from "./shared/hooks";
@@ -1887,6 +1888,8 @@ export type State = {
   board?: BoardItem[];
   /** This person's plain-text Feed Brief ("feed-brief-v1"). */
   feedBrief?: FeedBriefState;
+  /** The owner's private Goals > Following up rows ("continuous-improvement-v1"). Absent while off or for a member. */
+  improvement?: FollowingPart;
   /** Bumped when this person's Feed Brief changes. */
   feedBriefRevision?: number;
   /** With "spaces-v1": the spaces this person can open, in their order (src/spaces.ts). Its content is asked for with spaces.read. */
@@ -2579,6 +2582,10 @@ declare global {
       inboxTodos(request: import("./shared/inboxTodos").InboxTodoRequest, guard: { hostId: string; selection: number }): Promise<import("./shared/inboxTodos").InboxTodoView>;
       /** Saves this person's steerable Feed Brief ("feed-brief-v1") and queues one fresh Feed post when text changed. */
       setFeedBrief(text: string): Promise<FeedBriefSaveResult>;
+      /** A Following up row's source and history ("continuous-improvement-v1"). */
+      improvementRead(input: ImprovementQuery): Promise<ImprovementReadResult>;
+      /** One versioned Following up change. Retry the exact command after an interruption. */
+      improvementMutate(input: ImprovementCommand): Promise<ImprovementMutationResult>;
       /** Creates a top-level goal or level-1 subgoal ("goal-workspaces-v1"). */
       goalCreate?(input: GoalCreateInput): Promise<BoardItem>;
       /** Reads a goal's board record, subgoals, study state, progress log, briefing letters, notes, and files ("goal-workspaces-v1"). */

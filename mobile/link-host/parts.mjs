@@ -308,6 +308,8 @@ export function baseParts(state, info, looks = {}, link = {}) {
     panels: state.panels ?? [],
     ...(Array.isArray(state.homeWidgets) && { homeWidgets: state.homeWidgets }),
     board: state.board ?? [],
+    // The owner's private Following up rows (desktop/improvement/following.mjs). filterParts gives a member none.
+    ...(state.improvement && { improvement: state.improvement }),
     tasks: state.tasks ?? [],
     workflows: state.workflows ?? [],
     // The recent-history limit doesn't apply to work that still needs an answer.

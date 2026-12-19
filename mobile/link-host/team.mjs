@@ -164,6 +164,9 @@ const POLICY = {
   rebuildBotVoiceContext: "owner",
   botLearning: "owner",
   setBotLearning: "owner",
+  // Goals > Following up is the owner's private projection: a member never reads or changes it, even through a shared goal.
+  improvementRead: "owner",
+  improvementMutate: "owner",
   upkeepRuns: "owner",
   upkeepUndo: "owner",
   upkeepStop: "owner",

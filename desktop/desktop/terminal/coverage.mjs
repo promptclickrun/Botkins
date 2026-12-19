@@ -487,6 +487,8 @@ export const WORKSPACE = {
   feedBrief: cmd("cards brief"),
   inboxTodos: no("person"), // The shared bot socket cannot authenticate a person or grant a bot access to private titles.
   setFeedBrief: cmd("cards set-brief"),
+  improvementRead: cmd("following show"),
+  improvementMutate: cmd("following change"),
   goalCreate: cmd("goals add"),
   goalRead: cmd("goals show"),
   goalProgressAdd: cmd("goals progress"),
@@ -792,6 +794,8 @@ export const CHANGES = {
   // By the command's name, never its script.
   "skills.saveScript": (args) => args?.[0]?.name,
   "skills.remove": 0,
+  // By the follow-up's id and the kind of change, never its words.
+  "following.change": (args) => (args?.[0]?.matterId ? `${args[0].matterId} (${args[0].type ?? "change"})` : null),
   "skills.enable": 0,
   "skills.addFolder": 0,
   "skills.removeFolder": (args, value) => value?.path ?? args?.[0],
@@ -1174,7 +1178,7 @@ export const MORE_READS = {
   voice: ["voice.get", "voice.options", "voice.models.list"], // (Image generation: `images.test` sends one test prompt to the chosen provider and keeps nothing.)
   images: ["images.get", "images.test"], // (`voice.options` can make the service ask a provider for its lists, with the saved key, at the address that the app saved: the call cannot choose it.)
   // (Spaces and panels)
-  spaces: ["space.list", "space.get", "panel.list", "panel.get", "panel.routine.review", "panel.dbQuery", "panel.versions", "panel.snapshot", "card.list", "card.get", "card.brief", "goal.read", "goal.leads"],
+  spaces: ["space.list", "space.get", "panel.list", "panel.get", "panel.routine.review", "panel.dbQuery", "panel.versions", "panel.snapshot", "card.list", "card.get", "card.brief", "goal.read", "goal.leads", "following.list", "following.show"],
   // (Sharing a space)
   sharing: ["sharing.list", "sharing.get", "sharing.preview", "sharing.getLinks"], // (`sharing.preview` changes nothing: it says who a change would add.)
   // (The team)
