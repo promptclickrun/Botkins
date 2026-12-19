@@ -51,7 +51,7 @@ export function decisionProfile(ws, bot) {
   return [bot.instructions, profileContext(ws, bot.id)].filter(Boolean).join("\n");
 }
 
-export function decisionContext(ws, bot, check, gate, { deciding = false } = {}) {
+export function decisionContext(ws, bot, check, gate, { deciding = false, recommendations } = {}) {
   const owner = check.person === "owner";
   const history = gate.learning?.history ?? [];
   const recipes = skillCatalog(history).filter((r) => r.up || r.down).map(({ label, up, down }) => ({ label, up, down }));
@@ -59,13 +59,21 @@ export function decisionContext(ws, bot, check, gate, { deciding = false } = {})
     const row = history.find((h) => h.runId === l.runId);
     const alert = gate.alerts?.find((a) => a.runId === l.runId);
     const item = alert?.itemId && ws.state.board.find((i) => i.id === alert.itemId);
-    return { at: l.at, outcome: l.outcome, said: l.said, reason: l.outcome === "held" ? l.detailCode ?? l.reason : undefined,
+    // In the rolling path the delivery projection owns the fact and outcome.
+    // Keep distinct feedback and holds, never another window of first lines.
+    if (recommendations && l.outcome === "alerted") {
+      if (!row?.vote && !row?.method && !l.method) return null;
+      return { at: l.at, outcome: l.outcome, method: row?.method ?? l.method, vote: row?.vote,
+        ...(item?.reason && row?.vote && !isPreciseLocationText(item.reason) && { feedback: item.reason }) };
+    }
+    return { at: l.at, outcome: l.outcome, said: recommendations ? undefined : l.said, reason: l.outcome === "held" ? l.detailCode ?? l.reason : undefined,
       ...(alert?.result && { result: alert.result }), ...(item && { status: item.status }),
       ...(item?.reason && row?.vote && !isPreciseLocationText(item.reason) && { feedback: item.reason }),
       method: row?.method ?? l.method, vote: row?.vote, chosen: alert?.chosen, until: alert?.until };
-  });
+  }).filter(Boolean);
   const personal = deciding && ws.proactive.config(bot.id).watch.includes("context") ? currentContext(ws, bot.id, check.person) : check.evidence.filter((e) => e.kind !== "signal");
   const context = { recipes, outcomes, personal: personal.map(({ kind, text }) => ({ kind, text })) };
+  if (recommendations?.length) context.recent = recommendations;
   if (!owner) return context;
   const chat = ws.proactive.routine(bot.id, check.person)?.chat;
   const enabled = (name) => ["always", "deferred"].includes(ws.policyFor(bot, chat, { proactive: true }, null, name));
@@ -161,6 +169,7 @@ export function personalEvidence(ws, botId, person, { includeActive = false } = 
       const id = message.runId ?? message.steeredRunId;
       const reply = id && tail.findLast((m) => m.runId === id && m.role === "assistant" && !m.interim);
       const text = reply?.text ? "Person: " + message.text.slice(0, 280) + " / Earlier bot reply: " + reply.text.slice(0, 220) : message.text;
+      if (ws.proactive?.recommendations?.unsafeReply(chat, person, index, text)) continue;
       const source = Number.isFinite(message.time) && message.time > 0
         ? { type: "chat", chatId: chat.id, message: index, messageTime: message.time, botId, ...(id && { runId: id }) }
         : undefined;
