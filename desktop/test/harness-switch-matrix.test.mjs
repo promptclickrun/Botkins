@@ -193,6 +193,7 @@ test("native fork keeps Botkins chat.id separate from harness-native ref and sur
 
   const forkId = await ws.forkChat(sourceId, 1);
   const fork = ws.chat(forkId);
+  assert.equal(fork.sessions.copilot.accountPerson, "owner", "a private fork retains its source account boundary");
   assert.notEqual(forkId, "copilot-native-fork-1", "chat.id stays a Botkins UUID, never overwritten by harness ref");
   assert.equal(fork.sessions.copilot.ref, "copilot-native-fork-1", "native ref lives inside sessions[providerId].ref");
 
@@ -211,6 +212,23 @@ test("native fork keeps Botkins chat.id separate from harness-native ref and sur
   await ws.send(forkId, "Back on A fork");
   assert.deepEqual(a.log.resumed, ["copilot-native-fork-1", "copilot-native-fork-1"]);
   assert.match(a.log.prompts.at(-1).prompt, /Switch fork to B/);
+});
+
+test("a fork never inherits a native session from a different or unverified account", async (t) => {
+  const a = new StandInProvider("copilot");
+  const ws = new Workspace(folder(t), new Providers([a]), () => {});
+  ws.setPreferences({ harness: "provider" });
+  const source = ws.createChat("pip");
+  await ws.setModel("chat", source, { provider: "copilot", model: "m1" });
+  await ws.send(source, "Original message");
+  const entry = ws.chat(source).sessions.copilot;
+  for (const scope of [undefined, null, "someone-else"]) {
+    if (scope === undefined) delete entry.accountPerson;
+    else entry.accountPerson = scope;
+    const fork = ws.chat(await ws.forkChat(source, 1));
+    assert.equal(fork.sessions?.copilot, undefined);
+    assert.match(fork.forkContext, /Original message/);
+  }
 });
 
 test("group-member sessions (memberSessionId) survive A -> B -> A harness switches", async (t) => {

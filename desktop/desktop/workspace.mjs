@@ -3791,17 +3791,23 @@ export class Workspace {
     // forked from the visible transcript. Capture it before an async native fork.
     const mainContext = source.main ? mainTranscript(source, bot.name, messageIndex + 1) : null;
     const nativeBoundary = !source.main || (!source.posted?.length && !source.restartSession && messageIndex >= (source.compacted?.through ?? 0));
-    if (!chat.isolated && source.established && nativeBoundary && !source.sessions?.[source.sessionProvider]?.agentOriginId && (atEnd || boundary)) {
+    // A native copy includes provider state beyond the visible transcript. Only copy a
+    // verified private session for the same person, including across the provider wait.
+    const person = createdBy ?? "owner";
+    const entry = source.sessions?.[source.sessionProvider];
+    const sameAccount = () => entry?.accountPerson === person && !entry.agentOriginId &&
+      source.sessions?.[source.sessionProvider] === entry && personalAccountPerson(this, source) === person;
+    if (!chat.isolated && source.established && nativeBoundary && sameAccount() && (atEnd || boundary)) {
       try {
         const provider = this.sessionProvider(source);
         const sourceRef = source.sessions?.[provider.id]?.ref ?? source.sessionId ?? source.id;
         const forked = await provider.forkSession(sourceRef, { ...(boundary && !atEnd && { toEventId: boundary }) });
-        if (forked) {
+        if (forked && sameAccount()) {
           // Keep Botkins' chat.id separate from every harness-native ref so one harness's
           // minted id never leaks into another harness or into derived member/helper ids.
           chat.established = true;
           chat.sessionProvider = provider.id;
-          chat.sessions = { [provider.id]: { ref: forked, ...(source.sessionFolder !== undefined && { folder: source.sessionFolder }), through: chat.messages.length } };
+          chat.sessions = { [provider.id]: { ref: forked, accountPerson: person, ...(source.sessionFolder !== undefined && { folder: source.sessionFolder }), through: chat.messages.length } };
           native = true;
         }
       } catch (err) {

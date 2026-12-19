@@ -1,5 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
+import { until } from "./quiet-turns.mjs";
 import { join } from "node:path";
 import { Workspace } from "./starter.mjs";
 import { fakeClient, tempDir } from "./fake-copilot.mjs";
@@ -498,6 +500,7 @@ test("an audience stop discards buffered command output but a manual stop keeps 
   const { ws, bot } = fixture(t);
   const start = async (runId) => {
     const chat = ws.chat(ws.createChat(bot.id, "Script output " + runId));
+    const ready = join(tempDir(t), "printed");
     const run = { id: runId, chatId: chat.id };
     const task = { run, stopped: false };
     ws.active.set(chat.id, task);
@@ -506,10 +509,10 @@ test("an audience stop discards buffered command output but a manual stop keeps 
       bot,
       run,
       task,
-      command: { name: "output", script: 'printf "private-buffered"; sleep 1' },
+      command: { name: "output", script: `printf "private-buffered"; : > '${ready.replaceAll("'", "'\\''")}'; sleep 10` },
       args: "",
     });
-    await new Promise((resolve) => setTimeout(resolve, 200));
+    await until(() => existsSync(ready), "the script to write its private output before Stop");
     return { chat, task, run, done };
   };
 
