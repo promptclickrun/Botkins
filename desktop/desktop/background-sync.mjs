@@ -3,7 +3,7 @@
 // panel refreshes, and upkeep passes never read them (enforced in code, never prompt-only).
 
 import { MCP_URL as COMPOSIO_MCP_URL, composioServer } from "./composio.mjs";
-import { personOfChat } from "./person-home.mjs";
+import { personalAccountPerson } from "./continuity-guard.mjs";
 
 export const BACKGROUND_SYNC_CAPABILITY = "background-sync-v1";
 export const BACKGROUND_SYNC_VALUES = ["allow", "deny"];
@@ -321,7 +321,7 @@ export async function prepareBackgroundTools(ws, bot, chat, run, task, { extraSe
   const allowServer = (server) => allowBackgroundServer(ws, bot, server);
   // The chat's person's accounts only; a turn whose people may not use MCP gets none of the stored servers.
   const access = ws.accessForTurn?.(chat, task);
-  const routed = await ws.mcpApps.prepare(bot, { routeAll: true, allowServer, extraServers, person: personOfChat(chat), stored: access?.mcp !== false });
+  const routed = await ws.mcpApps.prepare(bot, { routeAll: true, allowServer, extraServers, person: personalAccountPerson(ws, chat, task), stored: access?.mcp !== false });
   const mcp = ws.mcpApps.tools(bot, chat, run, task, routed);
   const local = localTools ?? ws.mac.tools(bot, chat, run, task);
   return [...local, ...mcp].filter((tool) =>

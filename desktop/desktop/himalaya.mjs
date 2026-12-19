@@ -13,6 +13,7 @@
 //
 // What bots may do is the server's arguments: read only by default; `organize` adds
 // --allow-write (flag, move, file, delete, mailbox changes); `send` adds --allow-send.
+// The host checks Send permission and applies the chat's approval policy to message_send.
 import { createHash } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -20,6 +21,7 @@ import { join } from "node:path";
 export const HIMALAYA_VERSION = "3.0.0";
 export const HIMALAYA_APP = "himalaya";
 export const PASSWORD_ENV = "BOTKINS_MAIL_PASSWORD";
+export const isHimalayaServer = (server) => server?.app === HIMALAYA_APP;
 const RELEASE = "https://github.com/pimalaya/himalaya/releases/download/v" + HIMALAYA_VERSION + "/";
 
 /** The release archive of each platform, with its SHA-256 (checked 2026-12-18 against the v3.0.0 release). */
@@ -189,10 +191,106 @@ export function readAccount(path) {
   } catch {
     return null;
   }
+  return accountFields(text);
+}
+
+function accountFields(text) {
   const pick = (key) => text.match(new RegExp("^" + key.replace(/\./g, "\\.") + ' = "([^"]*)"', "m"))?.[1];
   const hostPort = (url) => url?.replace(/^[a-z]+:\/\//, "") ?? null;
   const imap = hostPort(pick("imap.server"));
   const smtp = hostPort(pick("smtp.server"));
   const provider = Object.entries(MAIL_PROVIDERS).find(([, p]) => p.imap && p.imap === imap && p.smtp === smtp)?.[0] ?? "other";
   return { provider, email: pick("email") ?? null, username: pick("imap.sasl.plain.username") ?? null, imap, smtp, starttls: /^smtp\.starttls = true$/m.test(text) };
+}
+
+const DUAL_USE = new Set(["message_compose", "message_reply", "message_forward", "message_add"]);
+
+/** Himalaya 3.0.0: openWorldHint also marks draft tools that *can* send, depending on the arguments. */
+export function himalayaSendKind(tool, args) {
+  if (tool.name === "message_send") return "message";
+  if (tool.name === "vacation_set") return "automatic";
+  if (DUAL_USE.has(tool.name)) {
+    return ["send", "no-save"].some((key) => args && Object.hasOwn(args, key) && args[key] !== false) ? "implicit" : "";
+  }
+  return tool.annotations?.openWorldHint === true ? "implicit" : "";
+}
+
+// Accept an unambiguous subset of RFC 5322 mailboxes so the preview cannot disagree with the SMTP
+// envelope. Groups, comments, quoted local parts and duplicate address fields are not reviewable here.
+const ATOM = "[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+";
+const DNS_LABEL = "[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?";
+const MAILBOX = new RegExp(`^${ATOM}(?:\\.${ATOM})*@${DNS_LABEL}(?:\\.${DNS_LABEL})*$`);
+const safeAddress = (value) => typeof value === "string" && value.length <= 254 && value.indexOf("@") <= 64 && MAILBOX.test(value);
+const UNSAFE_TEXT = /[\x00-\x08\x0b-\x1f\x7f-\x9f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069\ud800-\udfff]/u;
+const MAX_REVIEW = 32_000;
+const trimOws = (value) => value.replace(/^[ \t]+|[ \t]+$/g, "");
+
+/** The configured account, not a sender, label or account identifier supplied by tool arguments. */
+export function himalayaSendAccount(dataDir, server) {
+  if (!isHimalayaServer(server) || server.type !== "stdio" || server.command !== himalayaPath(dataDir) || !/^[0-9a-f-]{36}$/.test(server.id)) return null;
+  const path = configPath(dataDir, server.person ?? "shared", server.id);
+  const expectedArgs = serverArgs(path, allowsOf(server.args));
+  if (server.args?.length !== expectedArgs.length || expectedArgs.some((arg, index) => arg !== server.args[index])) return null;
+  try {
+    const text = readFileSync(path, "utf8");
+    if (!text.startsWith("[accounts.mail]\ndefault = true\nemail = ")) return null;
+    const { email, smtp } = accountFields(text);
+    if (!safeAddress(email) || !/^[A-Za-z0-9.-]+:\d{1,5}$/.test(smtp ?? "")) return null;
+    return { email, smtp, key: createHash("sha256").update(text).digest("hex") };
+  } catch {
+    return null;
+  }
+}
+
+/** Snapshot the exact raw message and its filing options. Refuse an envelope the host can't fully show. */
+export function himalayaMessageReview(args, organize) {
+  const invalid = () => new Error("Use message-raw with one From and explicit To, Cc or Bcc email addresses that can be reviewed.");
+  const mail = args?.["message-raw"];
+  const parts = typeof mail === "string" ? [mail] : mail;
+  if (!Array.isArray(parts) || !parts.length || !Array.from(parts).every((part) => typeof part === "string")) throw invalid();
+  if (Object.keys(args).some((key) => !["message-raw", "save", "no-save"].includes(key)) ||
+      (args["no-save"] !== undefined && typeof args["no-save"] !== "boolean") ||
+      (args.save !== undefined && (!organize || typeof args.save !== "string" || !args.save.trim() || args.save.length > 254 || /[\n\t]/.test(args.save) || UNSAFE_TEXT.test(args.save)))) {
+    throw new Error("Those Himalaya Mail send options cannot be reviewed.");
+  }
+  // Match MessageArg's joining and escape handling. Send one positional so only reviewed message bytes
+  // reach the parser, and let Himalaya do the actual decoding and CRLF normalization once.
+  const raw = parts.join(" ");
+  const message = raw.replaceAll("\\r", "").replaceAll("\\n", "\r\n").replaceAll("\r\n", "\n");
+  if (message.length > MAX_REVIEW || UNSAFE_TEXT.test(message)) throw new Error("The entire mail message must be readable in the approval. Use a shorter message without control characters.");
+  const end = message.indexOf("\n\n");
+  if (end < 0) throw invalid();
+  const fields = new Map();
+  let field;
+  for (const line of message.slice(0, end).split("\n")) {
+    if (/^[ \t]/.test(line) && field) {
+      if (!trimOws(line)) throw invalid();
+      fields.set(field, fields.get(field) + " " + trimOws(line));
+      continue;
+    }
+    const match = /^([A-Za-z0-9][A-Za-z0-9._-]*):([^\n]*)$/.exec(line);
+    if (!match) throw invalid();
+    field = match[1].toLowerCase();
+    if (field.startsWith("resent-") || (fields.has(field) && ["from", "to", "cc", "bcc"].includes(field))) throw invalid();
+    fields.set(field, trimOws(match[2]));
+  }
+  const addresses = (field) => (fields.get(field) || "").split(",").map((item) => {
+    const value = trimOws(item);
+    const address = /^(?:[A-Za-z0-9 .'-]+ )?<([^<>]+)>$/.exec(value)?.[1] ?? value;
+    if (!safeAddress(address)) throw invalid();
+    return address;
+  });
+  if (addresses("from").length !== 1) throw invalid();
+  // The policy and the review must see exactly the same envelope, including blind copies.
+  const envelope = {};
+  const recipients = [];
+  for (const field of ["To", "Cc", "Bcc"]) {
+    const key = field.toLowerCase();
+    if (!fields.get(key)) continue;
+    envelope[key] = addresses(key);
+    recipients.push(field + ": " + envelope[key].join(", "));
+  }
+  if (!recipients.length) throw invalid();
+  const filing = args.save !== undefined ? "\nSave sent copy to: " + args.save : args["no-save"] ? "\nDo not save a sent copy." : "";
+  return { envelope, detail: recipients.join("\n") + filing + "\n\nMessage:\n" + message, args: { ...args, "message-raw": [raw] } };
 }

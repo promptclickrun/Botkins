@@ -355,6 +355,14 @@ export class Interactions {
       throw new Error('Confirm private entry on the device you used or on the local computer.');
     }
     const { view } = entry;
+    if (view.himalayaSend) {
+      if (answer.action === "remember" && !view.recipientGrant) throw new Error("This send cannot be remembered.");
+      if (answer.action === "approve" || answer.action === "remember") {
+        if (!human || person !== "owner" || (responder?.local !== true && !responder?.device))
+          throw new Error("Only the owner can review this Himalaya Mail send in the app.");
+        if (answer.reviewed !== true) throw new Error("Open the app to review the full email before sending it.");
+      }
+    }
     // A generic approval (including a bot's control socket) is not an app review.
     // Only device-call.mjs supplies the trusted responder, outside the answer.
     if (view.orchestration && answer.action !== 'cancel') {

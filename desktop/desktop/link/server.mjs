@@ -27,7 +27,7 @@ import { BROWSER_CAPABILITY, BrowserTools } from "./browser.mjs";
 import { botkinRenderer } from "./botkin-svg.mjs";
 import { GADGET_CAPABILITY, GADGET_DEFAULTS, GADGET_SETTINGS_CAPABILITY, Gadgets } from "./gadget.mjs";
 import { cleanPresenceKey, GRANT_CAPABILITY, GRANT_RELAY_CAPABILITY, ScreenGrants } from "./grant.mjs";
-import { REMOTE_METHODS, remoteArgs } from "./methods.mjs";
+import { APP_ACCOUNTS_CAPABILITY, MEMBER_ACCOUNT_CALLS, MEMBER_CATALOG_ADD, REMOTE_METHODS, remoteArgs } from "./methods.mjs";
 import { currentBotBundle } from "./template-bundle.mjs";
 import { addressKind, reachable } from "./net.mjs";
 import { adaptiveReplyPaceMs, baseParts, CHAT_PAGE, CHUNK_DIRECT_MS, CHUNK_HOLD_MAX_MS, CHUNK_LIVE_MS, CHUNK_MS, CHUNK_PRESSURE_DIRECT_MS, CHUNK_PRESSURE_RELAY_MS, chatPart, chunkDelta, compactWorkingRun, isGeofenceRoutineChat, isGeofenceWorkflow, lightPart, quietLive, reasoningDelta, runPart, runsByChat, stepDetail, textDelta } from "./parts.mjs";
@@ -2846,6 +2846,10 @@ export class LinkHost extends LinkHttp {
     if (requiresComputerUseModelCapability(method, args) && !this.backend.capabilities?.includes(COMPUTER_USE_MODEL_CAP)) {
       throw new Failure("Update Botkins on this computer to change computer-use settings.");
     }
+    // An app without its own accounts per person ignores who called: a member's add or sign-in would change the shared account.
+    if (principal.kind === "member" && MEMBER_ACCOUNT_CALLS.has(method) && !this.backend.capabilities?.includes(APP_ACCOUNTS_CAPABILITY)) {
+      throw new Failure("Update Botkins on this computer to add your own accounts.");
+    }
     if (method === "link.profile.bind") {
       if (this.store.device(session.deviceId)?.kind === "gadget") throw new Failure("A gadget cannot bind a profile.");
       if (args.length !== 1 || typeof args[0] !== "string") throw new Failure("That profile ticket is invalid.");
@@ -3042,11 +3046,13 @@ export class LinkHost extends LinkHttp {
         : [];
     const secrets = inlineSecrets.length ? [...new Set([...resolvedSecrets, ...inlineSecrets])] : resolvedSecrets;
     const context = { principal };
+    // A member's add goes by a name an older app refuses, even when the list of capabilities above was stale.
+    const appMethod = principal.kind === "member" && method === "mcpCatalog.add" ? MEMBER_CATALOG_ADD : method;
     if (method === 'respond' && principal.kind === 'owner' && session.deviceId && !['browser', 'gadget'].includes(deviceKindOf)) {
       context.resumeDevice = session.deviceId;
     }
     if (!secrets.length) {
-      const answer = await this.backend.call(method, callArgs, context);
+      const answer = await this.backend.call(appMethod, callArgs, context);
       // Menu reads need the totals only. Keep the full result intact for the Changes sheet.
       if (method === "projectChanges" && callArgs[2] === "counts" && answer?.repo) return { ...answer, files: [] };
       if (principal.kind === "member") {
@@ -3087,7 +3093,7 @@ export class LinkHost extends LinkHttp {
     }
     // The desktop may echo what it was given. Nothing of a value goes back to a phone.
     try {
-      return scrub(await this.backend.call(method, callArgs, context), secrets);
+      return scrub(await this.backend.call(appMethod, callArgs, context), secrets);
     } catch (error) {
       throw new Failure(plain(error) === SYSTEM_ERROR ? SYSTEM_ERROR : scrub(plain(error), secrets));
     }

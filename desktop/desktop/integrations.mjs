@@ -39,6 +39,7 @@ import {
 import { reachable } from "./terminal/reach.mjs";
 import { personHome } from "./person-home.mjs";
 import { appOf } from "./mcp-catalog.mjs";
+import { isHimalayaServer } from "./himalaya.mjs";
 import { createHash, randomUUID } from "node:crypto";
 import { cpSync, existsSync, lstatSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
@@ -559,6 +560,8 @@ export class Integrations {
     if (existing) {
       for (const key of Object.keys(existing)) delete existing[key];
       Object.assign(existing, { id, ...next, ...owned });
+      // The TOML can change while the command and its arguments stay the same. Retire the old account and its approvals.
+      if (isHimalayaServer(existing)) this.ws.mcpApps?.forget(existing);
     } else {
       this.servers.push({ id, ...next, ...owned });
       if (bots) assignInstall(this.ws.state, "mcpOff", [id], bots);
@@ -638,9 +641,9 @@ export class Integrations {
    * contract). Answers from the vault, renewing the token when needed; null means the person
    * has to sign in, which Settings › MCP servers then shows.
    */
-  async mcpAuth(request) {
+  async mcpAuth(request, { person = "owner" } = {}) {
     const server = this.servers.find((s) => s.enabled && s.type !== "stdio" && s.name === request?.server);
-    if (!server?.oauth) return null;
+    if (!server?.oauth || !this.usableBy(server, person)) return null;
     if (request.serverId && (server.id !== request.serverId || server.url !== request.url)) return null;
     // The token goes only to the address the person signed in to.
     try {
@@ -663,7 +666,9 @@ export class Integrations {
     this.ws.releaseServerSessions?.();
   }
   setServerEnabled(id, enabled) {
-    this.server(id).enabled = enabled === true;
+    const server = this.server(id);
+    if (isHimalayaServer(server) && server.enabled !== (enabled === true)) this.ws.mcpApps?.forget(server);
+    server.enabled = enabled === true;
     this.changed();
   }
   setServerBackgroundSync(id, setting) {
@@ -766,7 +771,8 @@ export class Integrations {
   serversFor(bot, { liveOAuth = false, person = "owner" } = {}) {
     const off = new Set(bot?.mcpOff ?? []);
     const overrides = bot?.mcpExposure ?? {};
-    return Object.fromEntries(this.serversOf(person).filter((s) => s.enabled && !off.has(s.id)).map((s) => {
+    // Managed mail may never fall back to the harness, even while its host-side tool list is cold or unavailable.
+    return Object.fromEntries(this.serversOf(person).filter((s) => s.enabled && !off.has(s.id) && !isHimalayaServer(s)).map((s) => {
       const botExposure = MCP_EXPOSURES.includes(overrides[s.id]) ? overrides[s.id] : undefined;
       // A member's own program runs in their home (desktop/person-home.mjs), so its files and sign-ins stay theirs.
       const config = serverConfig(s, this.open, botExposure, s.person ? personHome(this.ws.dir, s.person) : null);

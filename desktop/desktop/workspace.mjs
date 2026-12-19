@@ -68,7 +68,7 @@ import { defineTool, Providers } from "./providers/index.mjs";
 import { ProviderCliUpdates } from "./providers/cli-updates.mjs";
 import { CopilotProvider } from "./providers/copilot/index.mjs";
 import { Integrations } from "./integrations.mjs";
-import { personHome, personOfChat } from "./person-home.mjs";
+import { commandHome } from "./person-home.mjs";
 import { forgetBotSwitches } from "./link/install-bots.mjs";
 import { Plugins } from "./plugins.mjs";
 import { authorizedHooks, combineHooks, Hooks } from "./hooks.mjs";
@@ -330,8 +330,10 @@ import {
 import { Upkeep } from "./upkeep.mjs";
 import {
   canReadPersonalContext,
+  commandHomePerson,
   isOwnerOnlyChat,
   isPrivateChatOf,
+  personalAccountPerson,
   turnPerson,
   isPreciseLocationText,
   stripPreciseLocationLines,
@@ -5101,12 +5103,17 @@ export class Workspace {
   chatPeople(chatId) {
     const chat = this.state.chats.find((item) => item.id === chatId);
     const own = { createdBy: chat?.createdBy ?? "owner", invited: [] };
+    // No attached team service is a genuinely standalone chat. A configured service that cannot
+    // currently answer is different: keep the creator for display, but mark that the audience is
+    // unknown so private-account and command-home checks cannot mistake it for an owner-only chat.
     if (!chat || !this.peopleOf) return own;
+    const unknown = () => Object.defineProperty({ ...own }, "audienceKnown", { value: false });
     try {
       const told = this.peopleOf(chatId);
-      return { createdBy: own.createdBy, invited: Array.isArray(told?.invited) ? told.invited.filter((id) => typeof id === "string") : [] };
+      if (!told || !Array.isArray(told.invited)) return unknown();
+      return { createdBy: own.createdBy, invited: told.invited.filter((id) => typeof id === "string") };
     } catch {
-      return own;
+      return unknown();
     }
   }
   /** Whether a person is one of a chat's people. A chat that is gone has none. */
@@ -5284,6 +5291,7 @@ export class Workspace {
     }
     // The bot's MCP servers start beside the harness and the plugins below, not after them.
     const access = this.accessForTurn(chat, task);
+    const accountPerson = personalAccountPerson(this, chat, task);
     const check = run?.recovery?.proactiveCheck;
     const profileTools = task?.pluginProfile?.tools;
     // Tool loading depends on the harness that runs the turn (tool-defer.mjs toolLoadingFor). The MCP
@@ -5304,6 +5312,13 @@ export class Workspace {
     const mustRouteMcpServer = (server) => {
       // A profile can name an individual allowed tool, never a whole direct server.
       if (profileTools) return true;
+      // Personal accounts always use Botkins' wrapped path. Its live `alive` checks are the only
+      // execution boundary that can stop a tool after the chat's audience changes mid-turn.
+      const name = typeof server === "string" ? server : server?.name;
+      const stored = typeof server === "string"
+        ? allIntegrationServers.find((item) => item.name === name)
+        : allIntegrationServers.find((item) => item.id === server?.id) ?? server;
+      if (stored?.person && !stored?._directConfig) return true;
       const { scope, isComposio } = serverScopeState(server);
       if (scope !== "inherit") return true;
       if (isComposio && (hasNarrowingComposioScope(this, chat, run) || Boolean(this.recipientGrants))) return true;
@@ -5317,7 +5332,7 @@ export class Workspace {
         : this.mcpServerPolicy(bot, typeof server === "string" ? server : server?.name).setting !== "off";
     };
     let routing = access.mcp && !drafting(run) && run?.mode !== "plan" && !check && !run?.widgetId && !task?.compactRequested
-      ? this.mcpApps.prepare(bot, { routeAll: expectDeferred, allowServer: allowMcpServer, mustRouteServer: mustRouteMcpServer, person: personOfChat(chat) })
+      ? this.mcpApps.prepare(bot, { routeAll: expectDeferred, allowServer: allowMcpServer, mustRouteServer: mustRouteMcpServer, person: accountPerson })
       : null;
     routing?.catch(() => {});
     const previous = task?.recovering && run?.recovery?.botId === bot.id ? run.recovery.route : null;
@@ -5431,9 +5446,11 @@ export class Workspace {
     if (!chat.temporary) migrateSessionHolder(chat, this.providers.default.id);
     const defaultSessionId = chat.sessionId ?? chat.id;
     let entry = !chat.temporary ? chat.sessions?.[provider.id] : undefined;
-    // Native permissions are chosen at session creation. On a sender change, seed from
-    // the attributed transcript, never the other sender's live session or tool cache.
-    if (entry && entry.agentOriginId !== originId) chat.restartSession = true;
+    // Native permissions, command homes and account tokens are chosen at session creation. On a
+    // sender/account-scope change, seed from the attributed transcript, never another audience's
+    // live session, tool cache or process environment. Missing `accountPerson` is a pre-hardening
+    // session, so it is restarted once rather than trusted with an unknown account scope.
+    if (entry && (entry.agentOriginId !== originId || !Object.hasOwn(entry, "accountPerson") || entry.accountPerson !== accountPerson)) chat.restartSession = true;
     // Spec §5.3 / §6.1 privacy boundary: if an established owner-only chat flips to non-owner-only
     // (for example, a member joined), restart native sessions and mark session prompts stale so
     // cached owner synthesis/memory never carry into a shared or member turn.
@@ -5649,9 +5666,9 @@ export class Workspace {
     // Always/On demand/Off policy as Botkins tools. Each server stays on the side it began the
     // session on (`prompt.record.routes`), changing the tool list at most once.
     const routed = allowMcp
-      ? await (routing ?? this.mcpApps.prepare(bot, { routeAll: isDeferred, allowServer: allowMcpServer, mustRouteServer: mustRouteMcpServer, person: personOfChat(chat) }))
+      ? await (routing ?? this.mcpApps.prepare(bot, { routeAll: isDeferred, allowServer: allowMcpServer, mustRouteServer: mustRouteMcpServer, person: accountPerson }))
       : new Map();
-    const ownServers = allowMcp ? this.integrations.serversFor(bot, { liveOAuth, person: personOfChat(chat) }) : {};
+    const ownServers = allowMcp ? this.integrations.serversFor(bot, { liveOAuth, person: accountPerson }) : {};
     for (const name of Object.keys(ownServers)) {
       const rec = (this.integrations?.servers ?? []).find((s) => s.name === name);
       if (!allowMcpServer(rec ?? { name, ...(ownServers[name] ?? {}), _directConfig: ownServers[name] })) delete ownServers[name];
@@ -5674,7 +5691,7 @@ export class Workspace {
         stored: false,
         allowServer: (server) => pluginNames.has(server.name),
         extraServers: pluginExtraServers,
-        person: personOfChat(chat),
+        person: accountPerson,
       });
       for (const [name, entry] of pluginRouted) {
         if (!routed.has(name)) routed.set(name, entry);
@@ -5692,7 +5709,7 @@ export class Workspace {
       const seenServers = new Set();
       const offIds = new Set(bot?.mcpOff ?? []);
       const serverNames = [
-        ...(this.integrations?.serversOf(personOfChat(chat)) ?? []).filter((s) => s?.enabled && !offIds.has(s.id) && allowMcpServer(s)).map((s) => s.name),
+        ...(this.integrations?.serversOf(accountPerson) ?? []).filter((s) => s?.enabled && !offIds.has(s.id) && allowMcpServer(s)).map((s) => s.name),
         ...Object.keys(ownServers),
         ...Object.keys(pluginMcpServers),
       ];
@@ -5913,11 +5930,14 @@ export class Workspace {
       // Skills and MCP servers reflect this bot's switches in Settings.
       skills: allowSkills ? this.integrations.skillsFor(bot, { member: access.member }) : { directories: [], disabled: [] },
       mcpServers,
-      shellHome: personHome(this.dir, personOfChat(chat))?.env ?? null,
+      shellHome: commandHome(this.dir, commandHomePerson(this, chat, task))?.env ?? null,
       // A remote MCP server that signs in with OAuth gets its token from the vault when it asks.
+      // Recompute the account scope because a retained warm session can outlive an invite mid-turn.
       mcpAuth: async (request) => {
         if (!allowMcp) return null;
-        return allowPlugins && fullPlugins && Object.hasOwn(pluginSpec.mcpServers, request.server) ? this.plugins.token(bot.id, request) : this.integrations.mcpAuth(request);
+        return allowPlugins && fullPlugins && Object.hasOwn(pluginSpec.mcpServers, request.server)
+          ? this.plugins.token(bot.id, request)
+          : this.integrations.mcpAuth(request, { person: personalAccountPerson(this, chat, task) });
       },
       // Active host-side secrets for backstop redaction before tool outputs reach the model or session logs.
       scrubSecrets: () => this.activeSecrets(),
@@ -5976,11 +5996,13 @@ export class Workspace {
         !prevEntry ||
         prevEntry.folder !== nextFolder ||
         prevNonOwner !== markNonOwner ||
+        prevEntry.accountPerson !== accountPerson ||
         (entry?.ref && prevEntry.ref !== entry.ref);
       sessions[provider.id] = {
         ...(originId ? { ref: providerSessionId, agentOriginId: originId } : entry?.ref && { ref: entry.ref }),
         ...(nextFolder !== undefined && { folder: nextFolder }),
         ...(markNonOwner && { ownerOnly: false }),
+        accountPerson,
         through: nextThrough,
       };
       const metaChanged = !chat.established || chat.sessionProvider !== provider.id || chat.sessionFolder !== nextFolder;
@@ -6579,7 +6601,7 @@ export class Workspace {
       if (this.accessForTurn(chat, null).mcp) {
         const routeAll = toolLoadingFor(this.state.settings, this.harness?.effective?.() ?? "") === "deferred";
         const allowServer = (server) => this.mcpServerPolicy(bot, server?.name).setting !== "off";
-        void this.mcpApps.prepare(bot, { routeAll, allowServer, person: personOfChat(chat) }).catch(() => {});
+        void this.mcpApps.prepare(bot, { routeAll, allowServer, person: personalAccountPerson(this, chat, null) }).catch(() => {});
       }
       const { provider } = await this.runnerFor(this.effectiveModel(chat));
       await provider.warm({ coding: provider.id === BOTKINS && !!this.projects.folderFor(chat) });
@@ -8356,6 +8378,9 @@ export class Workspace {
       // The called bot's row shows its model while it works, and keeps it if the turn fails.
       if (task.call?.botId === bot.id) noteCallModel(task.call, run.model);
       const handleMemberEvent = (event) => {
+        // Group-member sessions deliver the same late-event race as a single-bot turn. Once the
+        // audience moved, no completion from the old command environment may enter this run.
+        if (task.discardPrivateOutput) return;
         const { type, data, agentId } = event;
         this.compacted(session, event, chat);
         if (!event.agentId && !event.data?.parentToolCallId) {
@@ -8723,6 +8748,10 @@ export class Workspace {
         return;
       }
       const handleTurnEvent = (event) => {
+        // The audience changed while native tool work or a command was in flight. Stop requested
+        // cancellation, but providers may still deliver one final tool completion. None of that
+        // event's output, result or follow-up text belongs to the new audience.
+        if (task.discardPrivateOutput) return;
         this.compacted(session, event, chat);
         if (!event.agentId && !event.data?.parentToolCallId) {
           if (event.type === "tool.execution_start" || event.type === "session.background_wait") {
@@ -9493,7 +9522,7 @@ export class Workspace {
     return null;
   }
 
-  async stop(chatId, { releaseQueueItemId, externalTaskRequestId } = {}) {
+  async stop(chatId, { releaseQueueItemId, externalTaskRequestId, discardPrivateOutput = false } = {}) {
     if (externalTaskRequestId !== undefined || (!this.active.has(chatId) && !releaseQueueItemId)) {
       const external = this.tasks.activeExternalTasks().get(chatId);
       if (externalTaskRequestId !== undefined && external?.externalDispatch.requestId !== externalTaskRequestId) return;
@@ -9506,6 +9535,7 @@ export class Workspace {
     const task = this.active.get(chatId);
     if (task) {
       task.stopped = true;
+      if (discardPrivateOutput) task.discardPrivateOutput = true;
       task.controller?.abort();
       task.verifier?.abort();
       // Pi has to leave its current operation before it can admit a steer. Stop wins that

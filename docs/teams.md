@@ -37,15 +37,23 @@ The owner alone manages membership, groups, roles, pairing, machine access, shar
 
 ## Your own app accounts
 
-Each app in **Apps** is listed once and holds accounts. The owner's account of an app is shared: every bot uses it unless a person has their own. A member whose role has Tools → Use can add their own account of any app, such as their own Cloudflare sign-in or their own mail. In a chat that belongs to that member, bots use the member's account instead of the shared one. Nobody else's turns see it, and other members can't see it in the list. The owner sees every account by name and state, never its keys, and can remove any of them. A member who leaves the team takes their accounts, keys and sign-ins with them.
+In **Apps**, each app lists its accounts together. Members with **Tools → Use** can add their own accounts. The owner can choose **Just me** or **For everyone**.
 
-A member's turns also get a home folder of their own (`<data>/people/<id>/home`) for shell commands and the programs their accounts start. A `wrangler login`, `gh auth login` or mail config written by one member's bot stays theirs. The owner's turns keep the computer's own home. The model's own sign-in and chat history stay in the computer's home on every harness. Coverage differs by harness:
+In your private chat, your own account takes precedence over the shared one. Remove your account to use the shared one again. In a shared chat, bots can use only shared accounts that their permissions allow. Inviting someone gives them access to earlier messages, so check the chat history before you invite them.
+
+Other members can't see your personal accounts in the list. The owner can see account names and status and remove accounts, but can't see saved keys. When a member leaves, Botkins removes their app accounts and saved credentials.
+
+In a member's private chat, supported commands and app programs use a separate home folder (`<data>/people/<hash>/home`). The model's sign-in and chat history stay on the host. A separate home folder keeps settings apart, but it doesn't restrict file access. Bots still run as the same operating system user. Coverage differs by harness:
 
 - **Claude:** only Bash commands run with the member's home.
 - **ACP agents (Grok, Kiro, Antigravity and others):** only the XDG folders are the member's. `HOME` and `USERPROFILE` stay the computer's so the agent finds its sign-in. On Linux, Kiro also keeps the computer's `XDG_DATA_HOME`, where its sign-in lives. A command that writes to `~` directly still writes to the computer's home.
-- **Copilot:** a member's shell command is refused when a plugin hook asks about it, because that would drop the home. Everyone's bots still run as the same user of the computer, so this separates people's settings, not their files on disk: a command that names another folder by its full path can still read it.
+- **Copilot:** Botkins refuses a member's shell command if a plugin hook asks for approval because the command would lose the member's home folder.
 
-**Himalaya Mail** connects any IMAP, SMTP or JMAP mailbox (Gmail, iCloud, Fastmail, Yahoo, Posteo, Proton Bridge or your own server) through the open-source [Himalaya](https://github.com/pimalaya/himalaya) program. Botkins downloads a pinned release on first use and checks its checksum. The password goes into the vault and never into Himalaya's config file. Bots only read mail until you turn on **Organize** (flag, move, file and delete) or **Send**. From a terminal: `botkins tools mail fastmail me@example.com --organize`.
+**Himalaya Mail** uses IMAP to read mail and SMTP to send it. Botkins downloads a pinned [Himalaya](https://github.com/pimalaya/himalaya) release on first use, checks its checksum and stores the password in the vault. The account starts read-only. Enable **Organize** to let bots flag, move, file or delete messages. To enable organizing without sending from the terminal, use `botkins tools mail fastmail me@example.com --organize`.
+
+**Send** is separate. With Send off, even **Approve all** cannot send mail. With Send on, bots follow your approval settings and instructions about when to ask. In an eligible private chat, a saved approval for one recipient applies only to that bot and sending account. Adding someone to Cc or Bcc who isn’t covered requires a new decision unless your settings already allow the send.
+
+When approval is needed, the owner reviews the sending account, To, Cc and Bcc recipients, and the full message in the app. Members cannot use the owner's **Approve all** setting or saved approvals. Bots can prepare drafts without sending. Automatic vacation replies are not supported.
 
 ## Working together
 

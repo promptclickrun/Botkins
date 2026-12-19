@@ -143,12 +143,12 @@ test("a Copilot install binds its own bot without granting permission or losing 
   assert.equal(await b({ toolName: "bash", toolArgs: { command: "pwd" } }), undefined);
 });
 
-test("workspace sessions get the chat creator's home, without granting a member the bot id", async (t) => {
+test("workspace sessions get the current speaker's home, without granting a member the bot id", async (t) => {
   const { ws, copilot } = warm(t);
   const open = t.mock.method(copilot, "openSession");
   for (const person of [undefined, "owner", "member"]) {
     const id = ws.createChat("pip", "Test", undefined, person);
-    await ws.send(id, "Hi");
+    await ws.send(id, "Hi", person === "member" ? { author: { memberId: person } } : {});
     const [spec] = open.mock.calls.at(-1).arguments;
     assert.equal(spec.sessionId, id);
     assert.deepEqual(spec.shellHome, personHome(ws.dir, person)?.env ?? null);

@@ -33,6 +33,8 @@ import { defineTool } from "./providers/provider.mjs";
 import { SCRIPT_LENGTH, SCRIPT_OUTPUT, runScript } from "./routine-script.mjs";
 import { shownText } from "./shown-text.mjs";
 import { turnLive } from "./child-work.mjs";
+import { commandHomePerson } from "./continuity-guard.mjs";
+import { commandHome } from "./person-home.mjs";
 
 /** The script's file in the command's folder. */
 export const SCRIPT_FILE = "run";
@@ -226,7 +228,13 @@ export async function runScriptCommand(ws, { chat, bot, run, task, command, args
     timeoutMs: null,
     routine: false,
     input: args,
-    env: { ...scrubbedEnvironment(process.env), BOTKINS_COMMAND: command.name, BOTKINS_ARGS: args, BOTKINS_CHAT_ID: chat.id },
+    env: {
+      ...scrubbedEnvironment(process.env),
+      ...(commandHome(ws.dir, commandHomePerson(ws, chat, task))?.env ?? {}),
+      BOTKINS_COMMAND: command.name,
+      BOTKINS_ARGS: args,
+      BOTKINS_CHAT_ID: chat.id,
+    },
   });
   // Quitting Botkins ends it, as it ends a routine's script.
   ws.panels.routines.scripts.add(script);
@@ -236,6 +244,9 @@ export async function runScriptCommand(ws, { chat, bot, run, task, command, args
   const result = await script.done;
   ws.panels.routines.scripts.delete(script);
   task.session = undefined;
+  // A live audience change stopped this command because the output belonged to the old chat
+  // environment. Do not publish even the bytes captured before the process was killed.
+  if (task.discardPrivateOutput) return;
   // Botkins is quitting: the run is picked up again when it opens (and says it can't be run again).
   if (ws.closing) return;
   run.script = { exitCode: result.exitCode };
