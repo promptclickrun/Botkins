@@ -213,10 +213,14 @@ export async function evaluateSuggestions(proposals, evidence, learning, recent 
   const list = Array.isArray(proposals) ? proposals : [];
   for (let i = 0; i < list.length; i++) {
     const proposal = list[i];
-    const steps = Array.isArray(proposal?.steps) ? proposal.steps.map(s => shortText(s, 300)).filter(Boolean) : [];
+    const descriptions = Array.isArray(proposal?.steps) ? proposal.steps.map(s => shortText(s, 300)).filter(Boolean) : [];
     const cited = proposalRefs(proposal);
     const validRefs = [...new Set(cited.filter(id => typeof id === "string" && byId.has(id)))];
-    const method = shortText(proposal?.method, 120);
+    // The audit sees the candidate. Training only needs stable identity, not
+    // arbitrary free text supplied as a method or a step.
+    const label = shortText(proposal?.method, 120);
+    const method = options.privateTraining && label ? 'method-' + digest(label) : label;
+    const steps = options.privateTraining ? descriptions.map(s => 'step-' + digest(s)) : descriptions;
     const candidateId = "cand_" + digest(JSON.stringify([i, method, validRefs]));
     const verification = normalizeVerification(proposal);
     // The proposer can suggest which of its refs to inspect first. It can't add
@@ -285,11 +289,14 @@ export async function evaluateSuggestions(proposals, evidence, learning, recent 
       dedupe(traceEntry);
       continue;
     }
-    const features = [...new Set([method, ...steps].filter(Boolean))];
-    if (sources.some((s) => ["memory", "chat", "goal"].includes(s))) features.push("personal");
-    for (const e of facts) if (e.kind === "memory" || e.kind === "goal") features.push(e.id);
-    if (sources.length > 1) features.push("combined");
-    if (sources.includes("signal") || (sources.includes("live") && proposal.timeSensitive === true)) features.push("timely");
+    const features = [];
+    if (!options.operationalOnly) {
+      features.push(...new Set([method, ...steps].filter(Boolean)));
+      if (sources.some((s) => ["memory", "chat", "goal"].includes(s))) features.push("personal");
+      for (const e of facts) if (e.kind === "memory" || e.kind === "goal") features.push(e.id);
+      if (sources.length > 1) features.push("combined");
+      if (sources.includes("signal") || (sources.includes("live") && proposal.timeSensitive === true)) features.push("timely");
+    }
     const rationale = shortText(proposal.rationale, 400);
     const rawDeadline = typeof proposal.deadlineAt === "string" ? Date.parse(proposal.deadlineAt) : proposal.deadlineAt;
     const deadlineAt = Number.isFinite(rawDeadline) && rawDeadline > 0 && rawDeadline <= 8.64e15 ? Math.trunc(rawDeadline) : undefined;
@@ -297,10 +304,10 @@ export async function evaluateSuggestions(proposals, evidence, learning, recent 
       ...(alternative && { alternative: alternative.label, alternativeRequest: alternative.prompt }),
       ...(deadlineAt && { deadline: new Date(deadlineAt).toISOString() }) };
     const feedback = features.map((name) => [name, learning?.weights?.[name]]).filter(([, weight]) => Number.isFinite(weight));
-    const input = { id: candidateId, method, steps, refs: validRefs, fields, ...identity, ...(pendingCheck && { pending: true }),
+    const input = { id: candidateId, method: label, steps: descriptions, refs: validRefs, fields, ...identity, ...(pendingCheck && { pending: true }),
       evidenceId: validEvidenceId || undefined,
       recipe: recipe && { up: recipe.up, down: recipe.down }, feedback: Object.fromEntries(feedback) };
-    pending.set(candidateId, { input, identity, traceEntry, offer, alternative, deadlineAt, steps, features, example });
+    pending.set(candidateId, { input, identity, traceEntry, offer, alternative, deadlineAt, method, steps, features, example });
   }
 
   const cited = [...pending.values()].map(entry => entry.input).filter(input => input.refs.length);
@@ -308,8 +315,8 @@ export async function evaluateSuggestions(proposals, evidence, learning, recent 
   const cancelled = options.signal?.aborted || (options.current && !options.current());
   // Iterate in the proposing agent's order, even when the audit omits or reorders rows.
   for (const [id, entry] of pending) {
-    const { input, identity, traceEntry, offer, alternative, deadlineAt, steps, features, example } = entry;
-    const { id: candidateId, method, refs, fields: { title, why, next, rationale } } = input;
+    const { input, identity, traceEntry, offer, alternative, deadlineAt, method, steps, features, example } = entry;
+    const { id: candidateId, refs, fields: { title, why, next, rationale } } = input;
     const { sources } = traceEntry;
     const decision = !refs.length ? { auditDropped: true, detailCode: "uncited_claim" }
       : audits.get(id) ?? { error: "verifier_unavailable", detailCode: "invalid_verdict" };
@@ -353,7 +360,7 @@ export async function evaluateSuggestions(proposals, evidence, learning, recent 
       ...(deadlineAt !== undefined && { deadlineAt }),
       // What the hard silence reads (desktop/proactive-preferences.mjs): the words the person would see.
       candidate: { title, why, next, ...(offer && { offer: { label: offer.label } }), ...(alternative && { alternative: { label: alternative.label } }) },
-      example: { method, sources, steps, features, ...example },
+      example: options.operationalOnly ? example : { method, sources, steps, features, ...example },
     });
   }
 

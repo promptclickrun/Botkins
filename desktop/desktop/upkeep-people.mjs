@@ -128,6 +128,7 @@ function collectOwnerInputs(ws, sinceMs = 0) {
   );
 
   // 1. Owner-only chats.
+  const filters = new Map();
   const runs = Array.isArray(ws?.state?.runs) ? ws.state.runs : [];
   // Looked up by id: a search of every run for every message held the host for seconds each hour.
   let runsById = null;
@@ -141,10 +142,14 @@ function collectOwnerInputs(ws, sinceMs = 0) {
     const botId = chat.botId;
     if (!botId || !BOT_ID_RE.test(botId)) continue;
     if (localBotIds.size > 0 && !localBotIds.has(botId)) continue;
+    if (ws.learningPolicy?.enabled && !ws.upkeep.enabledFor(botId, 'people')) continue;
+    if (!filters.has(botId)) filters.set(botId, ws.hillClimber?.reviewFilter?.(botId));
+    const reviewable = filters.get(botId);
     const msgs = Array.isArray(chat.messages) ? chat.messages : [];
     for (let i = 0; i < msgs.length; i++) {
       const m = msgs[i];
       if (!m || m.role !== "user") continue;
+      if (reviewable && !reviewable(chat, m)) continue;
       if (m.automatic || m.proactiveRunId || m.proactive || m.scheduled) continue;
       if (m.author?.memberId && m.author.memberId !== "owner") continue;
       if (m.sender && m.sender !== "owner" && m.sender !== "local" && m.sender !== "me") continue;
@@ -171,8 +176,10 @@ function collectOwnerInputs(ws, sinceMs = 0) {
   // 2. Owner bots' S2 daily logs (already owner-only by construction; exclude suppressed/tombstoned).
   for (const botId of listMemoryBotIds(ws.dir)) {
     if (localBotIds.size > 0 && !localBotIds.has(botId)) continue;
+    if (ws.learningPolicy?.enabled && !ws.upkeep.enabledFor(botId, 'people')) continue;
     const suppression = buildForgottenSuppressionIndex(allBank, botId, ws);
     for (const entry of readBotDailyEntries(ws.dir, botId)) {
+      if (ws.learningPolicy?.enabled && entry?.learningEpoch !== ws.learningPolicy.epoch) continue;
       if (!isLiveEntry(entry)) continue;
       if (isDailyEntrySuppressed(entry, suppression)) continue;
       const ts = Number(entry.observedAt ?? entry.createdAt ?? 0);
@@ -692,6 +699,9 @@ export function createPeopleUpkeepPass(ws) {
           const type = cand.entityType === "group" ? "group" : "person";
           const maxEntities = type === "group" ? GROUPS_MAX : PEOPLE_MAX;
           const matches = findMatchingRecords(type, item.botId, cand.slug, cand.name, cand.aliases);
+          // Do not widen the contributor list or copy new aliases onto a
+          // record another bot can see.
+          if (ws.learningPolicy?.enabled && matches.some(r => r.bots?.length !== 1 || r.bots[0] !== item.botId)) continue;
           if (matches.length > 1) {
             matches.sort((a, b) => computeCloseness(b, now) - computeCloseness(a, now) || a.slug.localeCompare(b.slug));
           }

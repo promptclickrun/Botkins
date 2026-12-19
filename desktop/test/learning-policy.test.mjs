@@ -41,6 +41,7 @@ function correction(ws, bot = "pip") {
   ws.state.chats.push(chat);
   const run = { id: rid("run"), chatId: chat.id, status: "Completed", steps: [] };
   chat.messages.push({ role: "user", text: "No, I told you to use metric units.", runId: run.id, time: Date.now() });
+  ws.hillClimber.admit(chat, run);
   return ws.hillClimber.record({ chat, run });
 }
 
