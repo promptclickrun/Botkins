@@ -6,7 +6,7 @@
     "clientId": "dba38688ae3a6a9f075169e6c0086802",
     "exchangeUrl": "https://auth.botkins.app/shop/v1"
   },
-  "version": "0.17.89",
+  "version": "0.17.90",
   "private": true,
   "type": "module",
   "main": "desktop/start.mjs",
