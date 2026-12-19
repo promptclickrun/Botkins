@@ -10,6 +10,7 @@
 // before it reads, writes or returns a deduplicated row.
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
+import { isPrivateChatOf } from "../continuity-guard.mjs";
 import {
   access, applied, authorizedWork, command, compact, id, journalEntry, preflight, query, resolutionRecord, revision, time,
 } from "./contract.mjs";
@@ -27,7 +28,8 @@ const KEEP = { deliveries: 1000, sources: 2000, identities: 5000, receipts: 500 
 const UNAVAILABLE = "Private matter unavailable";
 
 const identity = z.strictObject({ matterId: id, evidenceKey: id, eventKey: id, at: time });
-const source = z.strictObject({ sourceId: id, matterId: id, sourceRevision: id, at: time });
+// What one bot was host-verified to observe. Another bot never reuses or updates this row.
+const source = z.strictObject({ sourceId: id, botId: id, matterId: id, sourceRevision: id, at: time });
 const ledger = z.strictObject({ deliveryId: id, matterId: id, botId: id, key: z.string().min(1).max(2000), at: time });
 const observation = z.strictObject({
   botId: id, sourceId: id, evidenceKey: id, eventKey: id, sourceRevision: id,
@@ -72,7 +74,7 @@ export class Matters {
     this.outcomes = uniqueBy(parsedRows(data.outcomes, operationalMatter).filter(mine)
       .filter(o => !this.matters.some(m => m.matterId === o.matterId)), o => [o.matterId]);
     this.identities = uniqueBy(parsedRows(data.identities, identity), i => [i.matterId, keyOf(this.hostId, i)]);
-    this.sources = uniqueBy(parsedRows(data.sources, source), s => [s.sourceId]);
+    this.sources = uniqueBy(parsedRows(data.sources, source), s => [JSON.stringify([s.sourceId, s.botId])]);
     this.deliveries = uniqueBy(parsedRows(data.deliveries, deliveredSchema).filter(mine), d => [d.deliveryId]).sort(newestFirst);
     const known = Array.isArray(data.sent) ? parsedRows(data.sent, ledger) : this.deliveries.map(entryOf);
     this.sent = uniqueBy(known, s => [s.deliveryId]).sort(newestFirst);
@@ -160,16 +162,16 @@ export class Matters {
     if (!this.may(work, o.botId)) throw new Error(UNAVAILABLE);
     const key = keyOf(this.hostId, o);
     const known = this.identities.find(i => keyOf(this.hostId, i) === key);
-    const claimed = this.sources.find(s => s.sourceId === o.sourceId);
+    const claimed = this.sources.find(s => s.sourceId === o.sourceId && s.botId === o.botId);
     // A source is one event's evidence. It never moves to another event or evidence namespace.
     if (claimed && claimed.matterId !== known?.matterId) throw new Error("Source belongs to another matter");
     const matterId = known?.matterId ?? "matter-" + randomUUID();
     const at = this.now();
+    // Only this bot's own source row changes; an existing identity is never rewritten.
     if (claimed?.sourceRevision !== o.sourceRevision) this.commit(() => {
-      this.identities = [{ matterId, evidenceKey: o.evidenceKey, eventKey: o.eventKey, at },
-        ...this.identities.filter(i => i.matterId !== matterId)];
-      this.sources = [{ sourceId: o.sourceId, matterId, sourceRevision: o.sourceRevision, at },
-        ...this.sources.filter(s => s.sourceId !== o.sourceId)];
+      if (!known) this.identities = [{ matterId, evidenceKey: o.evidenceKey, eventKey: o.eventKey, at }, ...this.identities];
+      this.sources = [{ sourceId: o.sourceId, botId: o.botId, matterId, sourceRevision: o.sourceRevision, at },
+        ...this.sources.filter(s => s !== claimed)];
     });
     return { matterId, assessment: this.assess(work, o.botId, matterId, o.sourceRevision) };
   }
@@ -221,7 +223,9 @@ export class Matters {
       const plan = preflight(ctx, input, row.revision, prior);
       return plan.kind === "return" ? plan.result : refused("invalid");
     }
-    const target = cmd.type === "track" ? this.trackTarget(cmd.sourceId) : this.matters.find(m => m.matterId === cmd.matterId);
+    // The owner may give evidence any bot they authorize observed to the watch's assignee.
+    const target = cmd.type === "track" ? this.trackTarget(ctx, cmd.sourceId, cmd.botId, false)
+      : this.matters.find(m => m.matterId === cmd.matterId);
     if (target === null || (cmd.type !== "track" && !target)) return refused("not-found");
     // Another bot's watch or alert is not disclosed: no state, revision or receipt.
     if (target && !target.unseen && !this.visible(ctx, target)) return refused("not-found");
@@ -232,7 +236,7 @@ export class Matters {
     const plan = preflight(ctx, input, current, undefined);
     if (plan.kind === "return") return plan.result;
     if (cmd.type === "track") {
-      const created = this.watch(target, cmd);
+      const created = this.watch(target, cmd, target.source);
       const entry = applied({ ...plan, revision: created.revision }, created.matterId);
       return this.commit(() => {
         this.adopt(created);
@@ -265,29 +269,41 @@ export class Matters {
   track(work, input) {
     const fields = watchFields.parse(input);
     if (!this.may(work, fields.botId)) throw new Error(UNAVAILABLE);
-    const target = this.trackTarget(fields.sourceId);
-    if (target === null) throw new Error("Unknown source");
-    if (target && !target.unseen && !this.visible(work, target)) throw new Error(UNAVAILABLE);
-    if (target && "job" in target) return { matter: structuredClone(target), created: false };
-    const created = this.watch(target, fields);
+    // An agent's commitment uses only evidence the host saw that same bot observe.
+    const target = this.trackTarget(work, fields.sourceId, fields.botId, true);
+    if (target === null || (!target.unseen && !this.visible(work, target))) throw new Error(UNAVAILABLE);
+    if ("job" in target) return { matter: this.view(work, target), created: false };
+    const created = this.watch(target, fields, target.source);
     return this.commit(() => {
       this.adopt(created);
-      return { matter: structuredClone(created), created: true };
+      return { matter: this.view(work, created), created: true };
     });
   }
 
-  /** null: an unknown source. {unseen}: a known event with no watch or alert yet. */
-  trackTarget(sourceId) {
-    const s = this.sources.find(row => row.sourceId === sourceId);
+  /**
+   * The source row the context may use (the assignee's own first), then its matter.
+   * null: no such source for any bot the context may act for. {unseen}: no watch or alert yet.
+   */
+  trackTarget(ctx, sourceId, botId, ownOnly) {
+    const rows = this.sources.filter(s => s.sourceId === sourceId && this.may(ctx, s.botId));
+    const s = rows.find(row => row.botId === botId) ?? (ownOnly ? undefined : rows[0]);
     if (!s) return null;
-    return this.matter(s.matterId) ?? { matterId: s.matterId, revision: 0, unseen: true };
+    const m = this.matter(s.matterId);
+    return m ? Object.assign(structuredClone(m), { source: s }) : { matterId: s.matterId, revision: 0, unseen: true, source: s };
+  }
+
+  /** A watch as the caller may see it: no evidence keys, and only answers to alerts it may see. */
+  view(ctx, m) {
+    const { matterId, revision, botId, title, next, state, checkPending, sourceId, sourceRevision } = m;
+    return { matterId, revision, botId, title, next, state, checkPending, nextCheckAt: m.job.nextCheckAt, sourceId,
+      sourceRevision, history: journalOf(m).filter(e => this.may(ctx, e.botId)).map(e => e.response) };
   }
 
   // A watch adopts the operational outcome of the same event: one identity and history.
-  watch(target, fields) {
-    const s = this.sources.find(row => row.sourceId === fields.sourceId);
+  watch(target, fields, s) {
     const ident = this.identities.find(i => i.matterId === s.matterId);
-    const outcome = target && !target.unseen ? target : null;
+    const { source: _, ...rest } = target ?? {};
+    const outcome = target && !target.unseen ? rest : null;
     return privateMatter.parse({
       version: 1, hostId: this.hostId, person: OWNER, botId: fields.botId, matterId: s.matterId,
       revision: (outcome?.revision ?? 0) + 1, lastDeliveryId: outcome?.lastDeliveryId ?? null,
@@ -351,7 +367,7 @@ export class Matters {
     }
     return this.commit(() => {
       if (next.sourceRevision !== current.sourceRevision) this.sources = this.sources.map(s =>
-        s.sourceId === next.sourceId ? { ...s, sourceRevision: next.sourceRevision, at: this.now() } : s);
+        s.sourceId === next.sourceId && s.botId === next.botId ? { ...s, sourceRevision: next.sourceRevision, at: this.now() } : s);
       this.put(next);
       return { applied: true, matter: next };
     });
@@ -423,17 +439,14 @@ export class Matters {
     return d;
   }
 
+  // continuity-guard's private-chat rule (unknown or malformed audiences fail closed), plus a
+  // one-to-one chat the workspace actually holds.
   ownersOwn(chat) {
-    if (!chat || typeof chat.id !== "string" || typeof chat.botId !== "string" || chat.createdBy || chat.group ||
-        chat.botIds?.length || chat.channel || chat.panelId || chat.subagent || chat.hostDispatch || chat.temporary ||
+    if (!chat || typeof chat.id !== "string" || typeof chat.botId !== "string" || chat.group || chat.botIds?.length ||
         chat.isolated || chat.workflowId) return false;
-    if (typeof this.ws?.chatPeople !== "function") return true;
-    try {
-      const people = this.ws.chatPeople(chat.id);
-      return !people?.invited?.length;
-    } catch {
-      return false;
-    }
+    const chats = this.ws?.state?.chats;
+    if (chats && !chats.includes(chat)) return false;
+    return isPrivateChatOf(this.ws, chat, OWNER);
   }
 
   /**

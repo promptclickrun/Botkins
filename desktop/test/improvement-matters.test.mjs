@@ -436,3 +436,85 @@ test("review 4/5: alert actions record no answer or reminder, even when the save
   assert.equal(ws.matters.matter(second.matterId).resolution, null, "starting work is not proof it was handled");
   assert.equal(ws.matters.matter(matterId).resolution, null);
 });
+
+test("review 2.1: a duplicate track returns only fields the caller may see; the canonical journal is untouched", () => {
+  const f = store();
+  const { matterId } = see(f);
+  f.m.mutate(f.phone, trackCmd(f));
+  deliver(f, matterId);
+  f.m.resolveReply(f.work, chatWith(alert("run-1"), said("Mine")), 1, yes);
+  f.m.mutate(f.phone, cmd(f, "reassign", { matterId, botId: "b2", expectedRevision: f.m.matters[0].revision }, "k-r"));
+  deliver(f, matterId, { botId: "b2", deliveryId: "b2-v2", at: 3_000, sourceRevision: "v2" });
+  let g = f.reload();
+  const b2 = { ...g.work, ownerBotIds: ["b2"] };
+  assert.deepEqual(g.m.read({ ...g.phone, ownerBotIds: ["b2"] }, { version: 1, hostId: g.m.hostId, type: "matter", matterId }).history, []);
+  g.m.observe(b2, { botId: "b2", sourceId: "s2", evidenceKey: "shop-mail", eventKey: "order-1", sourceRevision: "v2" });
+  const fields = { botId: "b2", sourceId: "s2", title: "Order 1", next: "Check", nextCheckAt: 5_000 };
+  const first = g.m.track(b2, fields);
+  assert.equal(first.created, false);
+  assert.equal(JSON.stringify(first).includes(yes.summary), false, "b1's private answer is not returned");
+  assert.equal("resolutionJournal" in first.matter || "resolution" in first.matter, false);
+  assert.deepEqual(first.matter.history, []);
+  const canonical = () => g.m.matter(matterId).resolutionJournal.map(e => [e.botId, e.response.summary]);
+  assert.deepEqual(canonical(), [["b1", yes.summary]], "the stored journal keeps b1's answer, unrelabeled");
+  assert.equal(g.m.resolve(b2, "b2-v2", { outcome: "handled", summary: "Second charge expected", at: 3_500 }).applied, true);
+  g = g.reload();
+  const after = g.m.track(b2, fields);
+  assert.equal(JSON.stringify(after).includes(yes.summary), false);
+  assert.deepEqual(after.matter.history.map(r => r.summary), ["Second charge expected"]);
+  assert.deepEqual(canonical(), [["b1", yes.summary], ["b2", "Second charge expected"]]);
+  assert.deepEqual(g.m.track(g.work, fields).matter.history.map(r => r.summary), [yes.summary, "Second charge expected"],
+    "a context authorized for both bots sees both");
+});
+
+test("review 2.2: a source is reusable only by a bot the host saw observe it; others change nothing", () => {
+  const f = store();
+  see(f);
+  let g = f.reload();
+  const b2 = { ...g.work, ownerBotIds: ["b2"] };
+  const b2phone = { ...g.phone, ownerBotIds: ["b2"] };
+  const before = structuredClone(g.m.persisted());
+  assert.throws(() => g.m.track(b2, { botId: "b2", sourceId: "s1", title: "Not mine", next: "Check", nextCheckAt: 5_000 }));
+  assert.equal(g.m.mutate(b2phone, trackCmd(g, { botId: "b2" }, "k-b2")).status, "not-found");
+  assert.deepEqual(g.m.persisted(), before, "no watch, receipt or source change");
+  // With b1's watch active, b2 observing the same source ID records its own view only.
+  assert.equal(g.m.mutate(g.phone, trackCmd(g)).status, "applied");
+  const watched = structuredClone(g.m.persisted());
+  g.m.observe(b2, { botId: "b2", sourceId: "s1", evidenceKey: "shop-mail", eventKey: "order-1", sourceRevision: "v9" });
+  const now = structuredClone(g.m.persisted());
+  now[MATTERS_FIELD].sources = now[MATTERS_FIELD].sources.filter(s => s.botId !== "b2");
+  assert.deepEqual(now, watched, "b1's source revision, identity and watch are unchanged");
+  assert.equal(g.m.matters[0].sourceRevision, "v1");
+  // b2's own view of the same source still dedupes to the one event identity.
+  assert.throws(() => g.m.track(b2, { botId: "b2", sourceId: "s1", title: "Mine", next: "Check", nextCheckAt: 5_000 }),
+    /unavailable/, "b2's own copy joins the event, but b2 may not see b1's watch");
+  assert.equal(g.m.matters.length, 1);
+  g = g.reload();
+  // The owner, authorized for both bots, may still give b1's evidence to a b2 watch.
+  see(g, { sourceId: "s3", eventKey: "order-3" });
+  assert.equal(g.m.mutate(g.phone, trackCmd(g, { botId: "b2", sourceId: "s3" }, "k-s3")).status, "applied");
+});
+
+test("review 2.3: a reply binds only in a chat the real Workspace audience check calls private", () => {
+  const f = store();
+  const { matterId } = see(f);
+  deliver(f, matterId);
+  let n = 0;
+  const attempt = (peopleOf, extra = {}) => {
+    const chat = { ...chatWith(alert("run-1"), said("Mine", 3_000 + ++n)), id: "chat-" + n, ...extra };
+    f.m.ws = { save() {}, state: { chats: [chat] }, chatPeople: Workspace.prototype.chatPeople, ...(peopleOf && { peopleOf }) };
+    return f.m.answerTurn(f.work, chat, chat.messages[1].runId, yes).applied;
+  };
+  assert.equal(attempt(() => { throw new Error("team service down"); }), false, "unavailable audience");
+  assert.equal(attempt(() => ({ invited: "m1" })), false, "malformed audience");
+  assert.equal(attempt(() => null), false, "no answer");
+  assert.equal(attempt(() => ({ invited: ["m1"] })), false, "an actual invitee");
+  assert.equal(attempt(() => ({ invited: [] })), true, "a known private audience");
+  assert.equal(attempt(undefined), true, "a standalone host with no team service");
+  assert.equal(attempt(undefined, { createdBy: "m1" }), false, "a member's chat");
+  assert.equal(attempt(undefined, { helper: true }), false, "a helper chat");
+  // A chat the workspace doesn't have is not assumed private.
+  const stray = { ...chatWith(alert("run-1"), said("Mine", 9_000)), id: "stray" };
+  f.m.ws = { save() {}, state: { chats: [] }, chatPeople: Workspace.prototype.chatPeople };
+  assert.equal(f.m.answerTurn(f.work, stray, stray.messages[1].runId, yes).applied, false);
+});
