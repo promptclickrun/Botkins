@@ -5,6 +5,7 @@ import test from "node:test";
 import { act } from "react";
 import { archivesWhenLeft } from "../src/features/chat/habits";
 import { manyChats, threadsScreen, TWELVE_BOTS } from "./threads-screen";
+import { phoneModule } from "./render-phone";
 
 const OPEN = { width: 1006, height: 800 };
 const COVER = { width: 466, height: 678 };
@@ -27,6 +28,32 @@ async function duoThreads(t: test.TestContext) {
   };
   return { ctx, view, panes, slot };
 }
+
+test("Drawer and Search selections open inside Threads on the cover and tabletop before the tab mounts", async t => {
+  for (const shape of [FOLDED, TABLE]) {
+    const ctx = threadsScreen({ chats: manyChats(40), bots: TWELVE_BOTS, wide: shape.wide, duo: true });
+    await ctx.setWindow(shape === FOLDED ? COVER : OPEN);
+    await ctx.setShape(shape);
+    const places: string[] = [];
+    const { pickThread } = phoneModule("../src/features/home/pickThread", {
+      "@/features/all/open": { openPlace: place => places.push(place) },
+      "@/features/chat/navigate": { openChat: assert.fail },
+      "@/features/chat/split": { useChatSplit: ctx.useChatSplit },
+      "@/state/link": { primeChat() {} },
+    });
+    pickThread("c3", true);
+    const view = await ctx.show();
+    t.after(view.unmount);
+    const pane = () => view.root().findByType("ChatPane" as never).props;
+    assert.equal(pane().id, "c3");
+    await act(async () => void ctx.useChatSplit.setState({ listShown: true }));
+    await act(async () => pickThread("c7", true));
+    assert.equal(pane().id, "c7");
+    assert.equal(pane().covered, false);
+    assert.deepEqual(places, ["chats", "chats"]);
+    assert.deepEqual(ctx.pushed, []);
+  }
+});
 
 test("Duo: an active Threads chat is one screen through cover, book, tabletop, flat and the Threads toggle", async (t) => {
   const { ctx, panes } = await duoThreads(t);

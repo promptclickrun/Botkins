@@ -16,9 +16,9 @@ test("resizing with a left rail and a tall keyboard keeps controls off the hinge
   const fold = { x: 0, y: 465, width, height: 21 };
   const shape = shapeOf({ width, height, insets, tabBar: 0, native: { hinge: "partial", fold, edge: "leading" } });
   for (const keyboard of [0, 21, 300, 350, 413, 414, 440, 510]) {
-    const { picture, header, bar } = viewerLayout({ width, height, insets, shape }, keyboard, 100, 52);
+    const { picture, header, bar } = viewerLayout({ width, height, insets, shape, rtl: false }, keyboard, 100, 52);
     for (const frame of [picture, { ...header, height: 100 }, bar]) {
-      assert.equal(frame.left, 84);
+      assert.equal(frame.start, 84);
       assert.equal(frame.width, width - 84);
       const end = frame.top + frame.height;
       assert.ok(end <= fold.y || frame.top >= fold.y + fold.height);
@@ -26,6 +26,31 @@ test("resizing with a left rail and a tall keyboard keeps controls off the hinge
     }
     assert.ok(header.top + 100 <= bar.top);
     assert.ok(picture.top + picture.height <= bar.top);
+  }
+});
+
+test("Remote keeps each physical page clear of either rail when Yoga lays out RTL frames", async () => {
+  const { default: yoga } = await import("yoga-layout");
+  const width = 951, height = 669;
+  const fold = { x: 465, y: 0, width: 21, height };
+  for (const rtl of [false, true]) for (const left of [0, 84]) {
+    const insets = { top: 24, left, right: 84 - left, bottom: 21 };
+    const shape = shapeOf({ width, height, insets, rtl, tabBar: 0, native: { hinge: "partial", fold, edge: null } });
+    const box = { width, height, insets, shape, rtl };
+    const { picture, header, bar } = viewerLayout(box, 300, 88, 52);
+    for (const frame of [picture, viewerLayout(box, 0, 0, 0).picture, header, bar]) {
+      assert.ok(!("left" in frame) && !("right" in frame));
+      const root = yoga.Node.create(), node = yoga.Node.create();
+      node.setPositionType(yoga.POSITION_TYPE_ABSOLUTE);
+      node.setPosition(yoga.EDGE_START, frame.start);
+      node.setWidth(frame.width);
+      root.insertChild(node, 0);
+      root.calculateLayout(width, height, rtl ? yoga.DIRECTION_RTL : yoga.DIRECTION_LTR);
+      const x = node.getComputedLeft();
+      root.freeRecursive();
+      const controls = frame === header || frame === bar;
+      assert.deepEqual([x, x + frame.width], controls ? [486, width - insets.right] : [left, 465]);
+    }
   }
 });
 
@@ -213,6 +238,7 @@ test("the viewer uses the video surface at the display aspect ratio and starts J
   const infoRequests = [];
   const useWindow = create(() => ({ width: 390, height: 844, keyboard: 0, fold: null, pose: "flat", right: 0 }));
   const native = {
+    I18nManager: { isRTL: true },
     ScrollView: "ScrollView",
     View: "View", ActivityIndicator: "Spinner", AppState: { currentState: "active", addEventListener: (_, callback) => { appChange = callback; return { remove() {} }; } },
     useWindowDimensions: useWindow, Platform: { OS: "ios" }, StyleSheet: { create: styles => styles },
@@ -264,11 +290,12 @@ test("the viewer uses the video surface at the display aspect ratio and starts J
   assert.equal(frame("ControlBar").width, 390);
   await act(() => useWindow.setState({ width: 951, height: 669, pose: "book", right: 84, fold: { x: 465, y: 0, width: 21, height: 669 } }));
   assert.equal(frame("Stage").width, 465);
-  assert.equal(frame("Header").left, 486);
+  assert.equal(frame("Header").start, 84);
+  assert.equal(frame("Stage").start, 486);
   assert.equal(frame("ControlBar").width, 381, "reserve rail only once");
   await act(() => view("Input").props.onFocus());
   await act(() => useWindow.setState({ keyboard: 300 }));
-  assert.equal(frame("Keys").left, 486);
+  assert.equal(frame("Keys").start, 84);
   assert.equal(frame("Keys").top, 669 - 300 - 52);
   assert.equal(frame("Stage").height, 369);
   await act(() => useWindow.setState({ width: 669, height: 951, pose: "laptop", right: 0, fold: { x: 0, y: 465, width: 669, height: 21 } }));

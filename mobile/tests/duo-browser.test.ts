@@ -5,7 +5,7 @@ import { create } from "zustand";
 import { mount, phoneModule } from "./render-phone";
 import { scopedFileId } from "../src/features/files/tree";
 
-function fixture() {
+function fixture(navigation: { canGoBack(): boolean; back(): void; replace(path: string): void } | undefined = undefined) {
   let shape = { duo: true, wide: true, pose: "flat", tabRoom: 0, fold: null as object | null };
   let size = { width: 820, height: 680 };
   const useVisible = create(() => true);
@@ -18,7 +18,7 @@ function fixture() {
       FlatList: ({ data, renderItem }) => el("List", null, ...data.map(item => renderItem({ item }))), RefreshControl: "Refresh" },
     "react-native-safe-area-context": { useSafeAreaInsets: () => ({ top: 10, bottom: 20, left: 80, right: 8 }) },
     "lucide-react-native": new Proxy({}, { get: (_, key) => String(key) }),
-    "expo-router": { router: { push: assert.fail, back: assert.fail }, Stack: { Screen: "Screen" }, useLocalSearchParams: () => ({}), useIsFocused: useVisible },
+    "expo-router": { router: { push: assert.fail, back: assert.fail, ...navigation }, Stack: { Screen: "Screen" }, useLocalSearchParams: () => ({}), useIsFocused: useVisible },
     "@/ui": { useShape: useDeviceShape, useTheme: () => ({ colors: {}, control: {}, type: {} }),
       space: { xl: 20, lg: 16, sm: 8 }, radius: {}, Page: "Page", IconButton: "Icon", T: "Text", Row: "Row", LinkBanner: "Banner", EmptyState: "Empty", Group: "Group", Chip: "Chip" },
     "@/state/store": { useApp: read => read({ synced: true, pairing: { serverId: "a" } }) },
@@ -38,6 +38,20 @@ function fixture() {
     compact() { size = { width: 460, height: 680 }; shape = { ...shape, wide: false, pose: "flat", fold: null }; },
   };
 }
+
+test("Duo browser Back leaves an initial route via Home and otherwise pops its caller", async t => {
+  let history = false;
+  const calls: string[] = [];
+  const f = fixture({ canGoBack: () => history, back: () => calls.push("back"), replace: path => calls.push(path) });
+  const { DuoBrowser } = f.imports["./DuoBrowser"];
+  const view = await mount(el(DuoBrowser, { title: "Projects", detail: null, close: assert.fail }));
+  t.after(view.unmount);
+  const back = () => view.root.root.findByProps({ label: "Back" }).props.onPress();
+  back();
+  history = true;
+  back();
+  assert.deepEqual(calls, ["/", "back"]);
+});
 
 test("Files reads only the selected item, keeping one preview through RTL book, tabletop and cover", async t => {
   const f = fixture();

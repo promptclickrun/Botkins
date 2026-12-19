@@ -6,7 +6,7 @@ import { router, Stack, useIsFocused, useLocalSearchParams } from "expo-router";
 import * as ScreenOrientation from "expo-screen-orientation";
 import { MonitorOff } from "lucide-react-native";
 import { type ComponentRef, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { ActivityIndicator, AppState, ScrollView, StyleSheet, type TextInput, useWindowDimensions, View } from "react-native";
+import { ActivityIndicator, AppState, I18nManager, ScrollView, StyleSheet, type TextInput, useWindowDimensions, View } from "react-native";
 import { useKeyboardState } from "react-native-keyboard-controller";
 import { useSharedValue } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -116,7 +116,7 @@ function RemoteScreen({ initialDisplay }: { initialDisplay?: string }) {
 
 function useViewerBox() {
   const { width, height } = useWindowDimensions();
-  return { width, height, insets: useSafeAreaInsets(), shape: useShape() };
+  return { width, height, insets: useSafeAreaInsets(), shape: useShape(), rtl: I18nManager.isRTL };
 }
 
 function Standby({ name, route, notice }: { name: string; route: LinkRoute | null; notice: Notice }) {
