@@ -1183,7 +1183,11 @@ function ChatViewBody({
     const el = scroller.current;
     if (!el) return;
     const settle = () => {
-      if (followState.current.mode !== "following" || isAtEnd()) return;
+      if (followState.current.mode !== "following") return;
+      if (isAtEnd()) {
+        chaser.observeClamp(el);
+        return;
+      }
       if (Date.now() - opened.current < 800) {
         chaser.cancel();
         setFollowState({ mode: "released", atEnd: false });
