@@ -14,14 +14,45 @@ import { mount, phoneModule } from "./render-phone";
 import { makeChat, threadsScreen } from "./threads-screen";
 import { findSpills } from "./yoga-layout";
 
-function chatOptions() {
+function chatOptions(insets = { top: 0, bottom: 0, left: 0, right: 84 }) {
   return phoneModule("../src/features/chat/ChatOptions", {
-    "react-native": { Modal: "Modal", Pressable: "Pressable", ScrollView: "ScrollView", View: "View", StyleSheet: {} },
-    "react-native-safe-area-context": { useSafeAreaInsets: () => ({ top: 0, bottom: 0 }) },
+    "react-native": { Modal: "Modal", Pressable: "Pressable", ScrollView: "ScrollView", View: "View", StyleSheet: {}, useWindowDimensions: () => ({ width: 466, height: 678 }) },
+    "react-native-safe-area-context": { useSafeAreaInsets: () => insets },
+    "@/ui/useShape": { useShape: () => ({ ...insets, rail: "right", pose: "flat", fold: null }) },
     "lucide-react-native": new Proxy({}, { get: (_, key) => String(key) }),
-    "@/ui": { Glass: "Glass", T: "T", Row: "Row", Button: "Button", radius: {}, space: {}, tint: () => "", useTheme: () => ({ colors: {} }) },
+    "@/ui": { Glass: "Glass", T: "T", Row: "Row", Button: "Button", radius: {}, space: { sm: 8, lg: 16 }, tint: () => "", useTheme: () => ({ colors: {} }) },
   }).ChatOptions;
 }
+
+test("Duo chat menu keeps a fixed dismiss target and tappable backdrop even in a long submenu", async t => {
+  const Options = chatOptions();
+  let dismissed = 0;
+  const { root, unmount } = await mount(el(Options, { started: true, actions: Array.from({ length: 25 }, (_, i) => ({ id: `item${i}`, title: `Item ${i}` })),
+    onClose() { dismissed++; }, onPick() { assert.fail("dismissal must never select a command"); } }));
+  t.after(unmount);
+  const menu = root.root.findByType("Modal");
+  assert.ok(menu.props.supportedOrientations.includes("landscape"));
+  const box = root.root.findByProps({ accessibilityViewIsModal: true });
+  assert.ok(box.props.style.paddingRight >= 84 && box.props.style.paddingTop >= 44);
+  await act(async () => root.root.findByProps({ title: "More" }).props.onPress());
+  const close = root.root.findByProps({ accessibilityLabel: "Close chat options" });
+  assert.equal(root.root.findByType("ScrollView").findAllByProps({ accessibilityLabel: "Close chat options" }).length, 0);
+  await act(async () => close.props.onPress());
+  assert.equal(dismissed, 1);
+});
+
+test("a confirmation can be dismissed from the backdrop without running the destructive item", async t => {
+  const Options = chatOptions({ top: 0, left: 84, bottom: 0, right: 0 });
+  let dismissed = 0;
+  const { root, unmount } = await mount(el(Options, { started: true, actions: [{ id: "reset", title: "Reset" }],
+    onClose() { dismissed++; }, onPick() { assert.fail("unconfirmed reset"); } }));
+  t.after(unmount);
+  assert.equal(root.root.findByProps({ accessibilityViewIsModal: true }).props.style.paddingLeft, 92);
+  await act(async () => root.root.findByProps({ title: "Reset" }).props.onPress());
+  assert.ok(root.root.findByProps({ title: "Cancel" }));
+  await act(async () => root.root.findByProps({ accessibilityLabel: "Dismiss chat options" }).props.onPress());
+  assert.equal(dismissed, 1);
+});
 
 test("chat goal actions open from the first menu and stay out of More", async t => {
   const ChatOptions = chatOptions();

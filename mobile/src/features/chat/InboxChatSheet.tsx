@@ -2,7 +2,8 @@
 // keeps the same composer, keyboard, watched reply and anchored transcript in place.
 import { router, useIsFocused, useNavigation } from "expo-router";
 import { Maximize2, X } from "lucide-react-native";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useContext, useEffect, useRef, useState } from "react";
+import { WindowRegion } from "@/ui/windowRegion";
 import { I18nManager, Keyboard, Platform, StyleSheet, useWindowDimensions, View } from "react-native";
 import { GestureDetector, usePanGesture } from "react-native-gesture-handler";
 import { useKeyboardState } from "react-native-keyboard-controller";
@@ -17,7 +18,10 @@ export type SheetHeader = (content?: ReactNode, botHeader?: (close: ReactNode, e
 
 export function InboxChatSheet({ children, initiallyExpanded = false }: { children: (height: number, header: SheetHeader) => ReactNode; initiallyExpanded?: boolean }) {
   const { colors } = useTheme();
-  const { height, width } = useWindowDimensions();
+  const { height: displayHeight, width: displayWidth } = useWindowDimensions();
+  const region = useContext(WindowRegion);
+  const height = displayHeight - (region.marginBottom ?? 0);
+  const width = displayWidth - (region.marginRight ?? 0);
   const insets = useSafeAreaInsets();
   const focused = useIsFocused();
   const navigation = useNavigation();

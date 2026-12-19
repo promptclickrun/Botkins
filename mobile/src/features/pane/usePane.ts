@@ -27,7 +27,7 @@ export const paneClosed = () => {
 // coming back is not seeing it for the first time.
 const handledAsks = new Map<string, number>();
 
-export function usePane(chatId: string, onText: (text: string) => void) {
+export function usePane(chatId: string, onText: (text: string) => void, inline?: (panel?: string) => void) {
   const controlling = usePathname() === "/remote";
   const supported = usePart("meta")?.capabilities.includes("side-pane-v1");
   const pane = useWatchedChat(chatId)?.pane;
@@ -43,7 +43,8 @@ export function usePane(chatId: string, onText: (text: string) => void) {
     if (next.handled !== undefined) handledAsks.set(chatId, next.handled);
     if (!next.move) return;
     if ("close" in next.move) {
-      if (open?.chatId === chatId) {
+      if (inline) inline();
+      else if (open?.chatId === chatId) {
         open.byBot = true;
         if (router.canGoBack()) router.back();
       }
@@ -51,10 +52,11 @@ export function usePane(chatId: string, onText: (text: string) => void) {
       const targetId = next.move.open;
       const target = pane.panels.find((panel) => panel.id === targetId);
       if (target?.kind === "rich_ui") prefetchFrame(target.frame);
-      if (open?.chatId !== chatId) router.push(sheet(chatId, targetId));
+      if (inline) inline(targetId);
+      else if (open?.chatId !== chatId) router.push(sheet(chatId, targetId));
       else router.setParams({ panel: targetId });
     }
-  }, [controlling, supported, pane, chatId, active]);
+  }, [controlling, supported, pane, chatId, active, inline]);
 
   // Text a view in the pane handed over goes to this chat's message box.
   const inbox = usePaneInbox();
@@ -75,7 +77,8 @@ export function usePane(chatId: string, onText: (text: string) => void) {
       if (!front) return;
       if (front.kind === "rich_ui") prefetchFrame(front.frame);
       void api.sidePane(chatId, "opened").catch(() => {});
-      router.push(sheet(chatId, front.id));
+      if (inline) inline(front.id);
+      else router.push(sheet(chatId, front.id));
     },
   };
 }

@@ -5,6 +5,7 @@ import { I18nManager, Platform, useWindowDimensions } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { create } from "zustand";
 import { Fold } from "../../modules/botkins-fold";
+import { foldPages, pageMargins } from "./duoLayout";
 import { usePageRoot } from "./pageRoot";
 import { IPAD_TAB_HEIGHT, iPadTabBottom, isTablet, type NativeFoldState, phoneDockMetrics, shapeOf } from "./shape";
 
@@ -43,9 +44,14 @@ export function useShape() {
   const page = usePageRoot();
   return useMemo(() => {
     const tabBar = tablet ? Math.max(0, IPAD_TAB_HEIGHT + iPadTabBottom(insets.bottom) - insets.bottom) : TAB_BAR_ROOM;
-    const shape = shapeOf({ width, height, insets, tabBar, native, rtl: I18nManager.isRTL, ios: Platform.OS === "ios" && !tablet });
+    const ios = Platform.OS === "ios" && !tablet;
+    const base = shapeOf({ width, height, insets, tabBar, native, rtl: I18nManager.isRTL, ios });
+    // The inner portrait screen has no vertical bar. Don't treat iPads or ordinary notches as hinges.
+    const box = { width, height, insets, shape: base };
+    const shape = { ...base, ...(foldPages(box) ? {} : { pose: "flat" as const, fold: null }),
+      duo: ios && (!!base.rail || !!base.fold || native?.hinge != null), margins: pageMargins(box), top: insets.top };
     const phoneDock = !tablet && !shape.rail && !(Platform.OS === "ios" && shape.wide);
-    if (page) return { ...shape, phoneDock, rail: null, left: 0, right: 0, tabRoom: 0 };
+    if (page) return { ...shape, phoneDock, rail: null, left: 0, right: 0, tabRoom: 0, margins: {} as typeof shape.margins };
     return { ...shape, phoneDock, tabRoom: phoneDock ? phoneDockMetrics(width, insets).tabRoom : shape.tabRoom };
   }, [width, height, insets, native, page, tablet]);
 }

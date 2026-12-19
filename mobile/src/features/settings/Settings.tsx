@@ -21,7 +21,7 @@ import { usePrefs } from "@/state/prefs";
 import { useProfile } from "@/state/profile";
 import { usePush } from "@/state/push";
 import { useApp } from "@/state/store";
-import { brand, Button, Chip, Dot, Group, IconButton, IconTile, Label, Page, radius, Row, space, T, themeById, useTheme } from "@/ui";
+import { brand, Button, Chip, Dot, Group, IconButton, IconTile, Label, Page, radius, Row, space, T, themeById, useShape, useTheme } from "@/ui";
 import { type Destination, destinations, directory, settingsResults } from "./directory";
 import { fleetSummary } from "./fleet";
 import { HARNESS_MIGRATION_NOTICE_TEXT, hasHarnessMigrationNotice, OMP_MIGRATED_NOTICE } from "./harnessChoices";
@@ -42,7 +42,9 @@ const icons: Record<string, LucideIcon> = {
 type Summaries = Record<string, string | undefined>;
 
 export function DirectoryRows({ rows, summaries = {} }: { rows: Destination[]; summaries?: Summaries }) {
-  const { width, fontScale } = useWindowDimensions();
+  const { width: windowWidth, fontScale } = useWindowDimensions();
+  const shape = useShape();
+  const width = windowWidth - shape.left - shape.right - (shape.margins.marginRight ?? 0);
   const { type } = useTheme();
   if (!rows.length) return null;
   return (

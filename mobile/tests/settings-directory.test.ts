@@ -78,7 +78,7 @@ test("an offline Settings target keeps phone opt-outs usable without the primary
     "react-native": native, "lucide-react-native": {}, "@/state/prefs": {}, "./haptics": { haptic: { select() {} } },
     "./Tap": { Tap: "Tap" }, "./Text": { T: "T" }, "./theme": theme,
   });
-  const ui = { ...theme, Page: "Page", EmptyState: "EmptyState", Group: "Group", Row: list.Row, Label: "Label", IconTile: "IconTile", T: "T" };
+  const ui = { ...theme, useShape: () => ({ left: 0, right: 0, margins: {} }), Page: "Page", EmptyState: "EmptyState", Group: "Group", Row: list.Row, Label: "Label", IconTile: "IconTile", T: "T" };
   const errors: string[] = [];
   const store = { useApp, showToast: (message: string, tone: string) => { if (tone === "error") errors.push(message); } };
   const settings = { notifications: { quietHours: { enabled: false, from: "22:00", to: "07:00" } } };

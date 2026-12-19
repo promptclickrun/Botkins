@@ -200,7 +200,8 @@ function IndexRow({
 }
 
 export function ProjectIndex({ project }: { project: Project }) {
-  const { wide } = useShape();
+  const shape = useShape();
+  const wide = shape.wide && !shape.margins?.marginRight;
   const hasBackdrop = usePrefs((prefs) => prefs.backdrop !== "clean");
   const [editing, setEditing] = useState(false);
   const [view, setView] = useState<StudioView>("Plan");

@@ -31,6 +31,7 @@ import { JOIN_ATTEMPT_KEY, resumeDecision } from "@/features/pair/joinLogic";
 import { DemoBanner } from "@/features/pair/DemoBanner";
 import { chatRouteId } from "@/features/chat/chatNavigation";
 import { backdropBaseColor, DecisionBackdrop, EdgeSwipeHost, screenSwipeOptions, ToastHost, useRootBackHandler, useShape, useTheme } from "@/ui";
+import { WindowRegion } from "@/ui/windowRegion";
 import { isSheet } from "@/ui/onShow";
 import { LaunchCover } from "@/ui/LaunchCover";
 import { ScreenShareBar } from "@/ui/ScreenShareBar";
@@ -170,6 +171,7 @@ export default function RootLayout() {
   const navigation = { ...base, colors: { ...base.colors, background: screenBg, card: screenBg, text: colors.ink, border: colors.line, primary: colors.accent } };
   // A direct link can be the first screen. Keep the native Back item whenever there is history.
   const pageBase = {
+    ...(shape.duo ? { orientation: "all" as const } : {}),
     headerShown: true,
     title: "",
     headerLeft: ({ canGoBack }: { canGoBack?: boolean }) => canGoBack ? null : (
@@ -180,7 +182,7 @@ export default function RootLayout() {
     headerTintColor: colors.ink,
     headerTransparent: glassHeader,
     headerStyle: { backgroundColor: glassHeader ? "transparent" : screenBg },
-    contentStyle: { backgroundColor: screenBg, ...sides },
+    contentStyle: { backgroundColor: screenBg, ...sides, ...shape.margins },
     statusBarStyle: theme.dark ? "light" : "dark",
   } as const;
   const isIOS = Platform.OS === "ios";
@@ -190,7 +192,7 @@ export default function RootLayout() {
   });
   // A sheet fills the width on a narrow screen, rail and all; with room for two panes it is a card away from it.
   const sheet = {
-    presentation: "formSheet",
+    presentation: shape.duo ? "fullScreenModal" : "formSheet",
     headerShown: false,
     gestureEnabled: true,
     fullScreenGestureEnabled: false,
@@ -198,10 +200,10 @@ export default function RootLayout() {
     ...(reduceMotion ? { animation: "fade" as const } : {}),
     sheetGrabberVisible: true,
     sheetCornerRadius: 28,
-    contentStyle: { backgroundColor: screenBg, ...(shape.wide ? {} : sides) },
+    contentStyle: { backgroundColor: screenBg, ...(shape.wide && !shape.duo ? {} : sides), ...shape.margins, ...(shape.duo ? { paddingTop: shape.top } : {}) },
   } as const;
   const tall = { ...sheet, sheetGrabberVisible: false, sheetAllowedDetents: [1] };
-  const half = { ...sheet, sheetAllowedDetents: [0.6, 1] };
+  const half = { ...sheet, sheetAllowedDetents: shape.duo ? [1] : [0.6, 1] };
 
   return (
     <GestureHandlerRootView style={{ flex: 1, backgroundColor: screenBg }} onTouchStart={demo ? noteDemoActivity : undefined}>
@@ -211,12 +213,13 @@ export default function RootLayout() {
         <TagFontReady.Provider value={tagFontReady}>
         <ThemeProvider value={navigation}>
           {demo && <DemoBanner />}
+          <WindowRegion.Provider value={shape.margins}>
           <EdgeSwipeHost>
           <DecisionBackdrop>
           <Stack screenOptions={page} screenLayout={settingsLayout}>
             {/* Each guard names where it leads. Without it, a phone with no computer was sent to the first open route by file name, which is the team join sheet. */}
             <Stack.Protected guard={!paired} redirectTo="/">
-              <Stack.Screen name="welcome" options={{ headerShown: false, gestureEnabled: false, fullScreenGestureEnabled: false, animation: "fade", statusBarStyle: "dark" }} />
+              <Stack.Screen name="welcome" options={{ headerShown: false, contentStyle: { backgroundColor: screenBg }, gestureEnabled: false, fullScreenGestureEnabled: false, animation: "fade", statusBarStyle: "dark" }} />
               <Stack.Screen name="demo" options={half} />
             </Stack.Protected>
             <Stack.Protected guard={paired} redirectTo="/welcome">
@@ -231,8 +234,8 @@ export default function RootLayout() {
               <Stack.Screen name="chat/[id]" dangerouslySingular={chatRouteId} options={({ route }) =>
                 (route.params as { sheet?: string } | undefined)?.sheet === "1" ? {
                   presentation: "transparentModal", headerShown: false, gestureEnabled: false, fullScreenGestureEnabled: false,
-                  animation: reduceMotion ? "fade" : "slide_from_bottom", contentStyle: { backgroundColor: "transparent", ...sides },
-                } : {}} />
+                  animation: reduceMotion ? "fade" : "slide_from_bottom", contentStyle: { backgroundColor: "transparent", ...sides, ...shape.margins },
+                } : { contentStyle: { backgroundColor: screenBg, ...sides } }} />
               {/* Links from widgets, Live Activities and notifications (src/features/open): each hands over to a real screen at once. */}
               <Stack.Screen name="open/bot/[id]" options={{ headerShown: false, gestureEnabled: false, fullScreenGestureEnabled: false, animation: "none" }} />
               <Stack.Screen name="open/chat/[id]" options={{ headerShown: false, gestureEnabled: false, fullScreenGestureEnabled: false, animation: "none" }} />
@@ -426,7 +429,7 @@ export default function RootLayout() {
               <Stack.Screen name="credentials/index" />
               <Stack.Screen name="credentials/[id]" options={tall} />
               <Stack.Screen name="credentials/manager/[id]" />
-              <Stack.Screen name="remote" options={{ headerShown: false, gestureEnabled: false, fullScreenGestureEnabled: false, presentation: "fullScreenModal", animation: "fade" }} />
+              <Stack.Screen name="remote" options={{ headerShown: false, gestureEnabled: false, fullScreenGestureEnabled: false, presentation: "fullScreenModal", animation: "fade", contentStyle: { backgroundColor: screenBg, marginRight: shape.margins.marginRight } }} />
               <Stack.Screen name="wiki/index" />
               <Stack.Screen name="wiki/page" />
               <Stack.Screen name="wiki/edit" options={tall} />
@@ -444,11 +447,11 @@ export default function RootLayout() {
               <Stack.Screen name="profile/index" />
               <Stack.Screen name="profile/computers" />
               <Stack.Screen name="profile/devices" />
-              <Stack.Screen name="pair/index" options={{ ...sheet, sheetGrabberVisible: false, sheetAllowedDetents: [0.5] }} />
-              <Stack.Screen name="pair/scan" options={{ presentation: "fullScreenModal", headerShown: false, gestureEnabled: true, fullScreenGestureEnabled: false, animation: reduceMotion ? "fade" : "slide_from_bottom" }} />
-              <Stack.Screen name="pair/manual" options={{ ...sheet, sheetAllowedDetents: [0.62, 1] }} />
-              <Stack.Screen name="pair/name" options={{ ...sheet, sheetAllowedDetents: [0.5, 1] }} />
-              <Stack.Screen name="join" options={{ ...sheet, sheetAllowedDetents: [0.72, 1] }} />
+              <Stack.Screen name="pair/index" options={{ ...sheet, sheetGrabberVisible: false, sheetAllowedDetents: shape.duo ? [1] : [0.5] }} />
+              <Stack.Screen name="pair/scan" options={{ presentation: "fullScreenModal", contentStyle: { backgroundColor: "#000" }, headerShown: false, gestureEnabled: true, fullScreenGestureEnabled: false, animation: reduceMotion ? "fade" : "slide_from_bottom" }} />
+              <Stack.Screen name="pair/manual" options={{ ...sheet, sheetAllowedDetents: shape.duo ? [1] : [0.62, 1] }} />
+              <Stack.Screen name="pair/name" options={{ ...sheet, sheetAllowedDetents: shape.duo ? [1] : [0.5, 1] }} />
+              <Stack.Screen name="join" options={{ ...sheet, sheetAllowedDetents: shape.duo ? [1] : [0.72, 1] }} />
               <Stack.Screen name="setup" options={tall} />
             </Stack.Protected>
           </Stack>
@@ -457,6 +460,7 @@ export default function RootLayout() {
           {cover === "off" && (pathname === "/brief" || pathname === "/conversation") && paired && !demo && profileLoaded && !profilePrompt && !pendingProfile && !quietPrompts && <StartPrompt />}
           <ScreenShareBar />
           <ToastHost />
+          </WindowRegion.Provider>
         </ThemeProvider>
         </TagFontReady.Provider>
         </PerfProbe>

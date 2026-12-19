@@ -32,7 +32,7 @@ function Waiting({ strip, children }: { strip?: ReactNode; children: ReactNode }
   const insets = useSafeAreaInsets();
   const shape = useShape();
   return (
-    <View style={{ flex: 1, backgroundColor: hasBackdrop ? "transparent" : colors.canvas, paddingLeft: shape.left, paddingRight: shape.right, paddingTop: rowTop(insets.top) }}>
+    <View style={{ flex: 1, ...shape.margins, backgroundColor: hasBackdrop ? "transparent" : colors.canvas, paddingLeft: shape.left, paddingRight: shape.right, paddingTop: rowTop(insets.top) }}>
       {hasBackdrop && <BackdropLayer backdrop={backdrop} />}
       {strip}
       <View style={{ paddingHorizontal: space.xl, paddingTop: space.sm }}>

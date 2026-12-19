@@ -343,11 +343,12 @@ function FailedTail({ step }: { step: Step }) {
   );
 }
 
-export default function RunActivity() {
+type ActivityTarget = { chatId: string; runId?: string; stepId?: string };
+export default function RunActivity({ target }: { target?: ActivityTarget } = {}) {
+  const route = useLocalSearchParams<ActivityTarget>();
+  const { chatId, runId: requested, stepId } = target ?? route;
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
-  // Open the step the person tapped in the canvas or its fold.
-  const { chatId, runId: requested, stepId } = useLocalSearchParams<{ chatId: string; runId?: string; stepId?: string }>();
   const chat = useWatchedChat(chatId);
   const chatBot = useChat(chatId)?.botId;
   const speaker = useApp((state) => state.parts.live?.speakers?.[chatId]);

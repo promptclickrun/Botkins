@@ -138,7 +138,7 @@ export function Next({ hostName }: { hostName: string }) {
 
   if (decision.to === "wait")
     return (
-      <View style={{ flex: 1, padding: space.xl, paddingTop: insets.top + space.huge, gap: space.lg }}>
+      <ScrollView contentContainerStyle={{ flexGrow: 1, padding: space.xl, paddingTop: insets.top + space.huge, gap: space.lg }}>
         {decision.offline ? (
           <>
             <T variant="title1" accessibilityRole="header">Reconnect to {hostName}</T>
@@ -148,7 +148,7 @@ export function Next({ hostName }: { hostName: string }) {
         ) : (
           <Loading label={"Checking " + hostName + "…"} />
         )}
-      </View>
+      </ScrollView>
     );
   if (decision.to !== "first-bot") return <Loading />;
   const draft = phase.at === "starters" ? phase.last ?? null : phase.draft;
@@ -160,18 +160,18 @@ export function Next({ hostName }: { hostName: string }) {
     );
   if (view === "owner-help")
     return (
-      <View style={{ flex: 1, padding: space.xl, paddingTop: insets.top + space.huge, gap: space.lg }}>
+      <ScrollView contentContainerStyle={{ flexGrow: 1, padding: space.xl, paddingTop: insets.top + space.huge, gap: space.lg }}>
         <T variant="title1" accessibilityRole="header">Ask the owner to add a model</T>
         <T color="muted">{target?.name ?? hostName} has no AI model you can use yet. Its owner can connect one in Botkins on that computer.</T>
         {!!models.error && <T variant="footnote" color="danger" accessibilityRole="alert">Botkins couldn't check the models. Try again.</T>}
         <Button title="Check again" icon={RefreshCw} variant="secondary" loading={models.loading} onPress={() => void models.reload().catch(() => {})} />
         <Button title="Go to home" size="lg" onPress={() => void goHome()} />
         <Button title="Back" variant="ghost" onPress={toStarters} />
-      </View>
+      </ScrollView>
     );
   if (view === "checking" || view === "check-failed")
     return (
-      <View style={{ flex: 1, padding: space.xl, paddingTop: insets.top + space.huge, gap: space.lg }}>
+      <ScrollView contentContainerStyle={{ flexGrow: 1, padding: space.xl, paddingTop: insets.top + space.huge, gap: space.lg }}>
         {view === "checking" ? <Loading label={"Checking models on " + (target?.name ?? hostName) + "…"} /> : (
           <>
             <T variant="title1" accessibilityRole="header">Couldn't check models</T>
@@ -180,7 +180,7 @@ export function Next({ hostName }: { hostName: string }) {
           </>
         )}
         <Button title="Back" variant="ghost" onPress={toStarters} />
-      </View>
+      </ScrollView>
     );
 
   const pick = (starter?: string) => setPhase({ at: "pending", draft: { ...(starter && { starter }) } });

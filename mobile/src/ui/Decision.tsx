@@ -3,6 +3,7 @@ import { X } from "lucide-react-native";
 import { createContext, type ReactNode, useContext, useLayoutEffect, useRef, useState } from "react";
 import { AccessibilityInfo, Keyboard, KeyboardAvoidingView, Modal, Platform, ScrollView, StyleSheet, View, type ViewInstance } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { WindowRegion } from "./windowRegion";
 import { useReduceTransparency } from "./Glass";
 import { Tap } from "./Tap";
 import { T } from "./Text";
@@ -104,6 +105,7 @@ export function ReviewSheet({ title, children, actions, label = "Respond", frame
 export function DecisionModal({ title, children, actions, framed, close, closeLabel = "Close review" }: ReviewProps & { close: () => void; closeLabel?: string }) {
   const { colors } = useTheme();
   const safe = useSafeAreaInsets();
+  const region = useContext(WindowRegion);
   const nested = useContext(InsideDecision);
   const setDepth = useContext(ChatDecisionDepth);
   useLayoutEffect(() => {
@@ -119,10 +121,10 @@ export function DecisionModal({ title, children, actions, framed, close, closeLa
   if (nested) return <View style={{ gap: space.sm, borderTopWidth: StyleSheet.hairlineWidth, borderColor: colors.lineStrong }}>
     {heading}{children}{actions}
   </View>;
-  return <Modal visible transparent animationType="none" onRequestClose={close}>
+  return <Modal visible transparent animationType="none" onRequestClose={close} supportedOrientations={["portrait", "landscape", "landscape-left", "landscape-right"]}>
     <InsideDecision.Provider value>
     <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined}
-      style={{ flex: 1, justifyContent: "flex-end", alignItems: "center", paddingTop: safe.top + space.sm, backgroundColor: colors.scrim }}>
+      style={{ flex: 1, ...region, justifyContent: "flex-end", alignItems: "center", paddingTop: safe.top + space.sm, backgroundColor: colors.scrim }}>
       <Tap style={StyleSheet.absoluteFill} accessible={false} focusable={false} importantForAccessibility="no" onPress={close} />
       <View accessibilityViewIsModal onAccessibilityEscape={close} style={{ width: "100%", maxWidth: 560, maxHeight: "96%", flexShrink: 1,
         borderTopLeftRadius: 34, borderTopRightRadius: 34, overflow: "hidden", borderWidth: StyleSheet.hairlineWidth, borderColor: colors.lineStrong,

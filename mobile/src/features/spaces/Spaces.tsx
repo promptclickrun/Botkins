@@ -153,8 +153,8 @@ function SpacesFrame({ children, scroll, scrollEnabled, actions }: { children: R
   // The scroll view starts under the title bar: a dragged space scrolls it from the bar's bottom edge.
   const [scrollTop, setScrollTop] = useState(0);
   useEffect(() => {
-    edges.value = { top: Math.max(insets.top, scrollTop), bottom: height - shape.tabRoom - insets.bottom };
-  }, [edges, insets.top, insets.bottom, height, shape.tabRoom, scrollTop]);
+    edges.value = { top: Math.max(insets.top, scrollTop), bottom: height - (shape.margins?.marginBottom ?? 0) - shape.tabRoom - insets.bottom };
+  }, [edges, insets.top, insets.bottom, height, shape.tabRoom, scrollTop, shape.margins?.marginBottom]);
   const left = gap.xl + shape.left;
   const right = gap.xl + shape.right;
   const onScroll = useAnimatedScrollHandler({
@@ -163,7 +163,7 @@ function SpacesFrame({ children, scroll, scrollEnabled, actions }: { children: R
     },
   });
   return (
-    <View style={{ flex: 1, backgroundColor: hasBackdrop ? "transparent" : colors.canvas }}>
+    <View style={{ flex: 1, ...shape.margins, backgroundColor: hasBackdrop ? "transparent" : colors.canvas }}>
       {hasBackdrop && <BackdropLayer backdrop={backdrop} />}
       <CompactHeader title="Spaces" actions={actions} top={insets.top} left={left} right={right} />
       <Animated.ScrollView

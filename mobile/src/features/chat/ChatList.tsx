@@ -378,10 +378,9 @@ function ChatListScreen({ ready }: { ready: boolean }) {
   const { colors } = useTheme();
   const chats = useChats();
   const settings = useSettings();
-  const projects = usePart("projects");
   const shape = useShape();
   const { width, height } = useWindowDimensions();
-  const split = shape.wide;
+  const split = shape.wide && shape.pose !== "laptop" && !(shape.duo && height > width);
   const tablet = isTablet({ width, height, ios: Platform.OS === "ios", pad: Platform.OS === "ios" && Platform.isPad });
   const pickedId = useChatSplit((state) => state.id);
   const panePin = useChatSplit((state) => state.pin);
@@ -401,7 +400,8 @@ function ChatListScreen({ ready }: { ready: boolean }) {
   const paneId = pickedId ?? firstShownId;
   const focused = useIsFocused();
   const paneChat = paneId ? chats.find((chat) => chat.id === paneId) : undefined;
-  const bookChat = split && !tablet && shape.pose === "book" && !bookListShown && !!paneChat?.projectId && !!projects?.find((project) => project.id === paneChat.projectId)?.folder;
+  // All chats can use the facing page, including chats without a project folder.
+  const bookChat = split && !tablet && shape.pose === "book" && !bookListShown && !!paneChat;
   useEdgePaneRegistration({
     active: focused && bookChat && Boolean(paneId),
     leading: { open: openBookList, label: "Threads" },
@@ -433,7 +433,7 @@ function ChatListScreen({ ready }: { ready: boolean }) {
     }
   }, [split, pickedId, panePin, focused]);
 
-  if (!split) return <ChatListSidebar ready={ready} active inner={false} pickedId={pickedId} />;
+  if (!split) return <View style={{ flex: 1, ...shape.margins }}><ChatListSidebar ready={ready} active inner={false} pickedId={pickedId} /></View>;
 
   // Tablets (iPad, Android tablets, opened foldables): flush edge-attached sidebar with Auto-close (zero-reflow slide) or Sticky (docked) mode
   // plus edge drag-to-resize. ChatPane stays memoized and insulated from menu toggle state.

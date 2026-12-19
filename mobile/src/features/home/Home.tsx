@@ -187,8 +187,8 @@ function HomeFrame({ children, scroll, scrollEnabled, onScrolled, quietLink }: {
   const told = useSharedValue(0);
   const { edges, offset, max } = scroll;
   useEffect(() => {
-    edges.value = { top: insets.top, bottom: height - shape.tabRoom - insets.bottom };
-  }, [edges, insets.top, insets.bottom, height, shape.tabRoom]);
+    edges.value = { top: insets.top, bottom: height - (shape.margins?.marginBottom ?? 0) - shape.tabRoom - insets.bottom };
+  }, [edges, insets.top, insets.bottom, height, shape.tabRoom, shape.margins?.marginBottom]);
   // The offset on the UI thread for the drag; Today hears of a scroll a few times a second at most.
   const onScroll = useAnimatedScrollHandler({
     onScroll: (event) => {
@@ -201,7 +201,7 @@ function HomeFrame({ children, scroll, scrollEnabled, onScrolled, quietLink }: {
     onMomentumEnd: () => scheduleOnRN(onScrolled),
   });
   return (
-    <View style={{ flex: 1, backgroundColor: hasBackdrop ? "transparent" : colors.canvas }}>
+    <View style={{ flex: 1, ...shape.margins, backgroundColor: hasBackdrop ? "transparent" : colors.canvas }}>
       {hasBackdrop && <BackdropLayer backdrop={backdrop} />}
       <Animated.ScrollView
         ref={scroll.ref}

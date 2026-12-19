@@ -271,7 +271,11 @@ function Viewer({ active, name, computer, route, mode, meta, initialDisplay }: {
     }).catch(() => {});
     return () => {
       showing = false;
-      void unlock.then(() => ScreenOrientation.lockAsync(Platform.OS === "ios" && Platform.isPad && previous !== undefined ? previous : ScreenOrientation.OrientationLock.PORTRAIT_UP)).catch(() => {});
+      // A folding phone must still rotate after the remote view closes.
+      void unlock.then(() => {
+        if (previous === undefined || previous === ScreenOrientation.OrientationLock.DEFAULT) return;
+        return ScreenOrientation.lockAsync(previous);
+      }).catch(() => {});
     };
   }, []);
 

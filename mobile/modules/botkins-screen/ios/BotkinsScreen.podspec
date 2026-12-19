@@ -17,8 +17,11 @@ Pod::Spec.new do |s|
 
   s.dependency 'ExpoModulesCore'
 
-  # ScreenCaptureKit exists from iOS 27; the app runs from iOS 18, so it is linked weakly and every use is behind #available.
-  s.weak_frameworks = 'ScreenCaptureKit'
+  # Only the device SDK ships ScreenCaptureKit. Match Swift's canImport guard in simulator builds.
+  s.user_target_xcconfig = {
+    'BOTKINS_SCREEN_LINK[sdk=iphoneos*]' => '-weak_framework ScreenCaptureKit',
+    'OTHER_LDFLAGS' => '$(inherited) $(BOTKINS_SCREEN_LINK)'
+  }
 
   s.source_files = "**/*.{h,m,swift}"
   s.pod_target_xcconfig = {

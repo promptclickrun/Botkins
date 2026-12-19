@@ -95,7 +95,8 @@ type ChatProps = { project: Project; crew: Bot[]; chatOn: boolean; bottom: numbe
 export function StudioChat({ project, crew, chatOn, bottom, synced, onHeight }: ChatProps) {
   const { colors } = useTheme();
   const shape = useShape();
-  const left = shape.pose === "book" && shape.fold ? shape.fold.x + shape.fold.width - shape.left + space.sm : space.xl;
+  // A single-page project already ends at the fold; only split hosts need a second-page offset.
+  const left = shape.pose === "book" && shape.fold && !shape.margins?.marginRight ? shape.fold.x + shape.fold.width - shape.left + space.sm : space.xl;
   const navigation = useNavigation();
   const [opening, setOpening] = useState(false);
   const title = chatOn ? "Project chat" : "New chat";
