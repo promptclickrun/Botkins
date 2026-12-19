@@ -2397,7 +2397,7 @@ export type Preferences = {
   teamwork?: boolean;
   /** On (the default): bots learn from the owner's corrections and their own failures. Each bot has its own switch too. Missing on an older computer. */
   selfImprovement?: boolean;
-  /** Owner-only marker of the learning policy's revision ("learning-policy-v1"): it moves when any device answers setup or changes a learning switch. */
+  /** The learning policy's revision ("learning-policy-v1"), -1 while held for recovery; the owner's only. Read learningPolicy() again when it moves. */
   learningRevision?: number;
   /** On (the default): background upkeep passes run on this computer. Each bot has its own switch too. Missing on an older computer. */
   upkeep?: boolean;

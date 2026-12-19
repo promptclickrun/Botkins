@@ -125,3 +125,9 @@
   margin: 0;
   overflow-wrap: anywhere;
 }
+.set-card > .learning-held {
+  margin: 0;
+  padding: 12px 16px;
+  color: var(--ink-2);
+  font-size: calc(13px * var(--text-scale));
+}

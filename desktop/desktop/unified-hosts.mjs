@@ -49,6 +49,15 @@ export function checkSettingsTarget(guard, host, settings, member = false) {
     throw new Error("This setting changed elsewhere. Nothing was undone.");
   }
 }
+/**
+ * A learning write names the computer it was made for (src/LearningSetup.tsx). It goes there or nowhere: after
+ * the person moved Settings to another computer, a retry still in flight is refused, never redirected.
+ */
+export function checkLearningTarget(args, target) {
+  if (args.length !== 2) throw new Error("Name the computer this learning change is for.");
+  const expected = args.pop();
+  if (expected !== target) throw new Error("The selected computer changed. Nothing was saved there.");
+}
 export const MERGED_BUILTIN_PREFIX = "unified~builtin~";
 const MERGEABLE_BUILTINS = new Set(["today", "feed", "ideas", "goals"]);
 

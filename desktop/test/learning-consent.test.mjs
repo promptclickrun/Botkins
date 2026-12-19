@@ -9,7 +9,8 @@ import { join } from "node:path";
 import { Workspace, starterBots } from "./starter.mjs";
 import { fakeClient, tempDir } from "./fake-copilot.mjs";
 import { validateChange } from "../desktop/learning-policy.mjs";
-import { afterAnswer } from "../src/shared/learningConsent.ts";
+import { afterAnswer, sendIntent } from "../src/shared/learningConsent.ts";
+import { checkLearningTarget, routeUnifiedCall } from "../desktop/unified-hosts.mjs";
 import { asksSetup, historyRows, LEARNING_COPY, newRequestId, queueIntent, settle, setupIntent, switchIntent, targetLabel } from "../src/shared/learningConsent.ts";
 
 function host(t, { existing = false, selfImprovement } = {}) {
@@ -294,4 +295,83 @@ test("a follower is never released by a refused predecessor, and the offline Yes
   // A predecessor that conflicted releases nothing to a newer revision.
   const kept = afterAnswer([{ key: "learn", requestId: "a", change: { requestId: "a", expectedRevision: 1, learn: true }, at: 0, sent: true }, { key: "learn", requestId: "b", after: "a", change: { requestId: "b", expectedRevision: 1, learn: false }, at: 0 }], { requestId: "a" }, { applied: false, reason: "conflict", revision: 4, view: { v: 1, available: false } });
   assert.deepEqual(kept.map((i) => [i.requestId, i.change.expectedRevision, i.after]), [["b", 1, undefined]]);
+});
+
+const setNow = (ws, change) => ws.learningPolicy.set({ expectedRevision: ws.learningPolicy.view().revision, ...change });
+
+test("an offline opt-in made while learning was off never lands after another device turned it on and off again", (t) => {
+  // Review 2 repro: setup No at r1; the phone, offline, queues Learn on while it shows off; elsewhere On (r2), Off (r3).
+  const ws = host(t);
+  const phone = device(ws);
+  setNow(ws, { requestId: newRequestId("setup"), setup: "no" });
+  const shown = phone.view();
+  assert.deepEqual([shown.revision, shown.on], [1, false], "the phone shows learning off");
+  phone.add(switchIntent("learn", true, shown));
+  setNow(ws, { requestId: newRequestId("on"), learn: true });
+  setNow(ws, { requestId: newRequestId("off"), learn: false });
+  const sent = [];
+  const real = ws.learningPolicy.set.bind(ws.learningPolicy);
+  ws.learningPolicy.set = (change) => {
+    const result = real(change);
+    sent.push([change.learn, change.expectedRevision, result.applied || result.reason]);
+    return result;
+  };
+  phone.flush();
+  assert.deepEqual(sent, [[true, 1, "conflict"]], "sent once as made, never re-minted on a newer revision");
+  assert.equal(ws.learningPolicy.view().on, false, "learning stays off");
+  assert.deepEqual(phone.messages, [LEARNING_COPY.changedElsewhere]);
+  assert.equal(phone.queue.length, 0);
+});
+
+test("a conflict reply never follows Settings to another computer", async (t) => {
+  const A = host(t);
+  const B = host(t);
+  for (const ws of [A, B]) {
+    setNow(ws, { requestId: newRequestId("setup"), setup: "no" });
+    setNow(ws, { requestId: newRequestId("upd"), showUpdates: true });
+    assert.equal(ws.learningPolicy.view().revision, 2);
+  }
+  const calls = { A: [], B: [] };
+  let settingsHost = "local"; // A is this computer
+  let hold;
+  // desktop/main.mjs: the host guard, then routeUnifiedCall to A (local) or B (remote).
+  const ipc = async (change, expected) => {
+    const args = [change, expected];
+    checkLearningTarget(args, settingsHost);
+    const route = routeUnifiedCall("setLearningPolicy", args, { settingsHost, availableHostIds: ["B"] });
+    const [name, ws] = route.kind === "local" ? ["A", A] : ["B", B];
+    const result = ws.learningPolicy.set(route.args[0]);
+    calls[name].push(result.applied ? "applied" : result.reason);
+    if (name === "A" && hold) await hold;
+    return result;
+  };
+  // Made on A at revision 1, learning seen off; another device said No at r1 too, so it conflicts.
+  setNow(A, { requestId: newRequestId("on"), learn: true });
+  setNow(A, { requestId: newRequestId("off"), learn: false });
+  const intent = switchIntent("learn", true, { v: 1, available: true, revision: 1, consent: { state: "no" }, needsAnswer: false, on: false, showUpdates: false });
+  let release;
+  hold = new Promise((r) => (release = r));
+  let mounted = true;
+  const sending = sendIntent(intent, (change) => ipc(change, "local"), () => mounted);
+  await new Promise((r) => setImmediate(r));
+  settingsHost = "B";
+  mounted = false;
+  release();
+  assert.deepEqual(await sending, { status: "cancelled" });
+  // The intent itself, sent again by a sender that missed the move, is refused by the host guard.
+  await assert.rejects(sendIntent(intent, (change) => ipc(change, "local"), () => true), /selected computer changed/);
+  assert.deepEqual(calls, { A: ["conflict"], B: [] });
+  assert.deepEqual([A.learningPolicy.view().on, B.learningPolicy.view().on], [false, false]);
+});
+
+test("showUpdates changed on another device never blocks or reverses this device's Learn change", (t) => {
+  const ws = host(t);
+  setNow(ws, { requestId: newRequestId("setup"), setup: "no" });
+  const phone = device(ws);
+  phone.add(switchIntent("learn", true, phone.view()));
+  for (let i = 0; i < 3; i++) setNow(ws, { requestId: newRequestId("upd"), showUpdates: i % 2 === 0 });
+  phone.flush();
+  const view = ws.learningPolicy.view();
+  assert.deepEqual([view.on, view.showUpdates], [true, true]);
+  assert.equal(phone.queue.length, 0);
 });

@@ -37,6 +37,7 @@ export const LEARNING_COPY = {
   history: "Learning history",
   historyHelp: "What your agents learned, why, and Undo.",
   historyEmpty: "Nothing learned yet.",
+  notSavedYet: "Not saved on your computer yet. Botkins tries again when it's back, or try now.",
   historyFailed: "Botkins couldn't read the history for every agent. What shows may be incomplete.",
   answeredYes: "Your agents learn as you go. Change it in Settings › Learning.",
   answeredNo: "Learning is off. Turn it on in Settings › Learning.",
@@ -57,6 +58,10 @@ export type PolicyResult = { applied: boolean; reason?: "retry" | "answered" | "
 export const policyHeld = (view: PolicyView | null | undefined, marker?: number): boolean => marker === -1 || (!!view && view.available === false && !!view.recovery);
 /** The start of the computer's refusal while its record is held (desktop/desktop/learning-policy.mjs recoveryMessage). */
 export const LEARNING_PAUSED = "Learning is paused";
+
+/** The message of a computer that holds its learning record for recovery, shown instead of any switch. */
+export const recoveryMessage = (view: PolicyView | null | undefined): string | null =>
+  view && view.available === false && view.recovery?.message ? view.recovery.message : null;
 
 /** Whether this computer has the policy: its capability, and a view that says available. */
 export const policyAvailable = (view: PolicyView | null | undefined): view is Extract<PolicyView, { available: true }> => !!view && view.available === true;
@@ -146,6 +151,21 @@ export function settle(_intent: Intent, result: PolicyResult): Settled {
   if (result.applied || result.reason === "retry") return { done: true };
   if (result.reason === "answered") return { done: true, message: LEARNING_COPY.answeredElsewhere };
   return { done: true, message: LEARNING_COPY.changedElsewhere };
+}
+
+export type SendOutcome = { status: "done"; result: PolicyResult; message?: string } | { status: "cancelled" };
+
+/**
+ * Sends one intent once, as made, to the computer it was made for, and settles the answer. `current` is asked
+ * before the send and after the reply: once the person moved to another computer, lost the owner role or closed
+ * the screen, the reply is not applied (desktop/src/LearningSetup.tsx, LearningSettings.tsx). A failure to reach the
+ * computer, or its refusal while it holds the record (LEARNING_PAUSED), throws; the caller keeps the intent.
+ */
+export async function sendIntent(intent: Intent, send: (change: PolicyChange) => Promise<PolicyResult>, current: () => boolean): Promise<SendOutcome> {
+  if (!current()) return { status: "cancelled" };
+  const result = await send(intent.change);
+  if (!current()) return { status: "cancelled" };
+  return { status: "done", result, message: settle(intent, result).message };
 }
 
 /** What an Undo-able change in the history looks like (BotLearning.history on the computer). */

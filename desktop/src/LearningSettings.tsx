@@ -7,8 +7,8 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ChevronRight, LoaderCircle, RotateCcw } from "lucide-react";
 import { useAsk } from "./Pages";
 import { Group, SwitchRow, errorText } from "./SettingsRows";
-import { sendIntent } from "./LearningSetup";
-import { historyRows, LEARNING_COPY, type HistoryRow, type Intent, policyAvailable, type PolicyView, switchIntent } from "./shared/learningConsent";
+import { sendTo } from "./LearningSetup";
+import { historyRows, LEARNING_COPY, type HistoryRow, type Intent, policyAvailable, type PolicyView, recoveryMessage, sendIntent, switchIntent } from "./shared/learningConsent";
 import type { Bot, BotLearning } from "./types";
 import "./learning.css";
 
@@ -43,8 +43,9 @@ function HostLearning({ bots, fallback, rest, host, marker }: { bots: Bot[]; fal
   useEffect(() => {
     api.learningPolicy().then((v) => take(v as PolicyView)).catch(() => live.current && setFailed(true));
   }, [marker]);
-  // Held for recovery: its message shows instead of the earlier switch, which would read off and change nothing.
-  if (view && !policyAvailable(view) && view.recovery) return <Group title={LEARNING_COPY.settingsTitle} footer={<span role="status">{view.recovery.message}</span>}>{null}</Group>;
+  // A record held for recovery shows why, never the earlier switches (which would not be what the computer uses).
+  const held = recoveryMessage(view);
+  if (held) return <Group title={LEARNING_COPY.settingsTitle}><p role="status" className="learning-held">{held}</p></Group>;
   if (failed || (view && !policyAvailable(view))) return <>{fallback}</>;
   if (!policyAvailable(view)) return null;
   const flip = async (key: "learn" | "showUpdates", value: boolean) => {
@@ -54,9 +55,11 @@ function HostLearning({ bots, fallback, rest, host, marker }: { bots: Bot[]; fal
     setBusy(key);
     setMessage("");
     try {
-      const { message } = await sendIntent(intent, take);
-      if (!live.current) return;
-      setMessage(message ?? "");
+      // Bound to this computer: after Settings moved (this view unmounts), nothing more is sent anywhere.
+      const out = await sendIntent(intent, sendTo(host), () => live.current);
+      if (out.status === "cancelled" || !live.current) return;
+      take(out.result.view);
+      setMessage(out.message ?? "");
       pending.current.delete(key);
     } catch (e) {
       if (live.current) setMessage(errorText(e));

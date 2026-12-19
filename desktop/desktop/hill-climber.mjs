@@ -351,7 +351,7 @@ export function crossFileDuplicate(target, newLines, existingByTarget) {
 const profileLines = (text) => String(text ?? "").split(/\r?\n/).filter((l) => l.trim());
 const withoutBullet = (line) => line.replace(/^[-*+]\s+/, "");
 const displayChange = (text) => scrub(clip(text, 600));
-const publicChange = ({ profileIdentity, addedIdentity, skillHash, ...change }) => change;
+const publicChange = ({ profileIdentity, addedIdentity, skillHash, netAdded, ...change }) => change;
 /** Identifies a learned skill's saved text, so an Undo never replaces a later edit of it. */
 const skillHash = ({ name, description, instructions }) => createHash("sha256").update(JSON.stringify([name, description, instructions])).digest("hex").slice(0, 32);
 /** A review's usage as counts only: tokens, cache and cost when the provider gave them. */
@@ -360,6 +360,14 @@ function retroUsage(usage) {
   const out = {};
   for (const key of ["input", "output", "cacheRead", "cacheWrite", "cost"]) if (Number.isFinite(usage[key]) && usage[key] >= 0) out[key] = usage[key];
   return Object.keys(out).length ? out : null;
+}
+/** Whether `change` is one line new from `base` to `final`: absent before, exactly once after. */
+export function netAddition(base, final, change) {
+  if (typeof base !== "string" || typeof final !== "string") return false;
+  const body = withoutBullet(String(change ?? "").trim());
+  if (!body) return false;
+  const count = (text) => text.split("\n").filter((l) => withoutBullet(l.trim()) === body).length;
+  return count(base) === 0 && count(final) === 1;
 }
 /** Why an owner's Undo can't go ahead, in plain words. */
 const UNDO_CHANGED = "This was changed again since, so Botkins left it as it is. Edit it by hand if you still want it gone.";
@@ -1194,6 +1202,15 @@ export class HillClimber {
             else if (act.op === "remove") this.ws.integrations.removeLearnedSkill(bot, act.name);
           }
         }
+        // Undo is bound only to a line that is new from the review's starting text to what it committed: a line
+        // forgotten and saved again, moved, or restored was the owner's already and never becomes undoable.
+        for (const rec of job.pendingLedger) {
+          if (!rec.addedIdentity && !rec.profileIdentity) continue;
+          const file = targetKey(rec.target);
+          const rel = file === "memory" ? `memory/${botId}/MEMORY.md` : `files/${botId}/${file}`;
+          // Only owner Undo reads this; the review's own revert keeps using its identity.
+          if (netAddition(job.baseText?.get(rel), job.staged.get(rel)?.content, rec.change)) rec.netAdded = true;
+        }
         if (job.pendingLedger.length > 0) {
           const ledgerFile = join(this.dir(botId), "ledger.jsonl");
           for (const rec of job.pendingLedger) {
@@ -1517,8 +1534,11 @@ export class HillClimber {
       const full = join(this.ws.dir, relPath);
       // A profile edit must be based on the bytes we just checked, not a later disk read.
       const created = !validatedText && !existsSync(full);
-      const info = { created, baseHash: created ? null : createHash("sha256").update(validatedText ?? readFileSync(full)).digest("hex") };
+      const text = created ? "" : (validatedText ?? readFileSync(full, "utf8"));
+      const info = { created, baseHash: created ? null : createHash("sha256").update(text).digest("hex") };
       job.readBase.set(relPath, info);
+      // The text the review started from: only a net addition from here to what commits can be undone (netAddition).
+      (job.baseText ??= new Map()).set(relPath, text);
       return info;
     };
     const readStagedMemory = () => {
@@ -1990,7 +2010,7 @@ export class HillClimber {
     };
     if (REVIEW_FILES.includes(file)) {
       const identity = change.profileIdentity;
-      if (!identity || identity.copies !== 1 || !/^[a-f0-9]{64}$/.test(identity.hash ?? "")) return { ok: false, reason: UNDO_UNVERIFIED + manual };
+      if (change.netAdded !== true || !identity || identity.copies !== 1 || !/^[a-f0-9]{64}$/.test(identity.hash ?? "")) return { ok: false, reason: UNDO_UNVERIFIED + manual };
       const current = readProfile(this.ws, botId, file);
       const line = sole(profileLines(current), identity);
       const text = line ? profileUndoResult(current, line) : undefined;
@@ -1999,7 +2019,7 @@ export class HillClimber {
     }
     if (file === "memory") {
       const identity = change.addedIdentity;
-      if (identity?.kind !== "memory" || identity.copies !== 1) return { ok: false, reason: UNDO_UNVERIFIED + manual };
+      if (change.netAdded !== true || identity?.kind !== "memory" || identity.copies !== 1) return { ok: false, reason: UNDO_UNVERIFIED + manual };
       const lines = this.ws.memory.lines(botId);
       const line = sole(lines, identity);
       if (!line) return { ok: false, reason: UNDO_CHANGED };

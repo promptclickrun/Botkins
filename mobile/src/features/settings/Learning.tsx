@@ -9,7 +9,7 @@ import type { BotLearning } from "@/link/types";
 import { learningHost } from "@/features/bots/upkeep";
 import { useBots, useHostCapability, useHostMember } from "@/state/hooks";
 import { callHost } from "@/state/link";
-import { changeLearning, learningReady, loadLearning, shownValue, useLearning } from "@/state/learning";
+import { changeLearning, learningReady, loadLearning, retryLearning, shownValue, useLearning } from "@/state/learning";
 import { useApp } from "@/state/store";
 import { activeSettingsHostId, parseScopedId } from "@/state/unified";
 import { Button, Group, Row, space, T, useTheme } from "@/ui";
@@ -45,9 +45,8 @@ export function LearningSwitches() {
   const updates = shownValue(state, "showUpdates") ?? false;
   const waiting = state.queue.length > 0;
   const ready = learningReady(host);
-  const note = waiting && !ready
-    ? state.durable ? "Saved on this phone. It goes to your computer when it's back." : "Not saved on this phone yet. Keep Botkins open until your computer is back."
-    : waiting ? "Saving…" : state.message;
+  const kept = state.durable ? "Saved on this phone. It goes to your computer when it's back." : "Not saved on this phone yet. Keep Botkins open until your computer is back.";
+  const note = waiting && state.held ? state.held + (state.durable ? "" : " " + kept) : waiting && !ready ? kept : waiting ? "Saving…" : state.message;
   return (
     <View style={{ gap: space.md }}>
       <Group>
@@ -55,8 +54,9 @@ export function LearningSwitches() {
         <Row title={LEARNING_COPY.updates} subtitle={LEARNING_COPY.updatesHelp} subtitleLines={3} toggled={updates} onToggle={(on) => void changeLearning(host, "showUpdates", on)} />
       </Group>
       {!!note && (
-        <T variant="footnote" color="muted" accessibilityRole="text" accessibilityLiveRegion="polite" style={{ paddingHorizontal: space.xs }}>{note}</T>
+        <T variant="footnote" color={waiting && state.held ? "danger" : "muted"} accessibilityRole="text" accessibilityLiveRegion="polite" style={{ paddingHorizontal: space.xs }}>{note}</T>
       )}
+      {waiting && !!state.held && ready && <Button title="Try again" size="sm" variant="secondary" onPress={() => void retryLearning(host)} />}
       <LearningHistory host={host} />
     </View>
   );

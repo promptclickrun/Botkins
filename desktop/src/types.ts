@@ -2964,7 +2964,8 @@ declare global {
       setBotLearning(botId: string, patch: LearningPatch): Promise<BotLearning>;
       /** The computer's learning consent, updates switch and per-agent opt-outs. Needs "learning-policy-v1". */
       learningPolicy(): Promise<LearningPolicyView>;
-      setLearningPolicy(change: LearningPolicyChange): Promise<LearningPolicyResult>;
+      /** `host` names the computer this change was made for: a write is refused if Settings moved since (checkLearningTarget). */
+      setLearningPolicy(change: LearningPolicyChange, host: string): Promise<LearningPolicyResult>;
       /** Background upkeep runs, stop, and undo (desktop/upkeep.mjs). Needs "upkeep-v1". */
       upkeepRuns(botId?: string, limit?: number): Promise<UpkeepRunsView>;
       upkeepUndo(promoteId: string): Promise<UpkeepUndoResult>;
@@ -4560,7 +4561,7 @@ export type Preferences = {
   teamwork?: boolean;
   /** On (the default): bots learn from the owner's corrections and their own failures (desktop/hill-climber.mjs). Each bot has its own switch too. Missing on an older computer. */
   selfImprovement?: boolean;
-  /** Owner-only marker of the learning policy's revision ("learning-policy-v1"): it moves when any device answers setup or changes a learning switch. */
+  /** The learning policy's revision ("learning-policy-v1"), -1 while held for recovery; the owner's only. Read learningPolicy() again when it moves. */
   learningRevision?: number;
   /** On (the default): background upkeep passes run on this computer (desktop/upkeep.mjs). Each bot has its own switch too. Missing on an older computer. */
   upkeep?: boolean;

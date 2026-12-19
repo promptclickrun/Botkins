@@ -13,6 +13,7 @@ import { build } from "vite";
 import { changeSettings, defaultSettings } from "../desktop/preferences.mjs";
 import { readProfile, writeProfile } from "../desktop/bot-profile-files.mjs";
 import { Workspace, starterBots } from "./starter.mjs";
+import { checkLearningTarget } from "../desktop/unified-hosts.mjs";
 import { fakeClient } from "./fake-copilot.mjs";
 
 const shots = process.env.LEARNING_SHOTS;
@@ -26,7 +27,8 @@ ws.hillClimber.schedule = () => {};
 const host = { calls: [] };
 const real = {
   learningPolicy: () => ws.learningPolicy.view(),
-  setLearningPolicy: (change) => ws.learningPolicy.set(change),
+  // As desktop/main.mjs: a learning write names its computer, and this one is "local".
+  setLearningPolicy: (change, host) => (checkLearningTarget([change, host], "local"), ws.learningPolicy.set(change)),
   botLearning: (id) => ws.hillClimber.view(id),
   setBotLearning: (id, patch) => ws.hillClimber.set(id, patch),
 };

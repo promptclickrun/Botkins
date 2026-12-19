@@ -1,49 +1,54 @@
 // Learn as you go on the phone ("learning-policy-v1", desktop/desktop/learning-policy.mjs), kept per computer.
 //
-// - Every read and write names its computer (callHost): the first-bot step's target computer, or the computer
-//   Settings is for. Nothing falls back to another computer, and a reply that arrives after the person moved to
-//   another computer, or lost the owner's role there, is dropped.
-// - Each change is one intent with one request id (desktop/src/shared/learningConsent.ts). Intents are kept per
-//   computer in the keychain before they are sent, one keychain write at a time, so an app closed mid-send or a
-//   phone that was offline resends the same id and the computer applies it once. A keychain that can't be read
-//   is never taken as empty: edits wait in memory and are not called saved.
-// - Replies are matched by request id, never by position: an edit made while an earlier one was in flight is
-//   kept and sent after it. Every intent keeps the revision it was made against; the computer applies it when
-//   nothing it changes moved since (learning-rules.mjs). A conflict is final: the other device's newer choice
-//   stands and the person is told. An intent is never moved onto a newer revision or resent, except that a change
-//   made while this phone's earlier write to the same field may have reached the computer waits for it, and takes
-//   the revision the computer reported when it applied that write (learningConsent.ts afterAnswer).
-// - While the computer holds its learning record for recovery (marker -1), nothing is sent: what waits is kept.
-// - Nothing is sent until that computer is online, synced live, has the capability and this person owns it.
+// - Every read and write names its computer (callHost): the first-bot step's computer, or the one Settings is for.
+//   Nothing falls back to another computer. Nothing is read or sent before that computer is online, synced live,
+//   has the capability and this person owns it.
+// - Each change is one intent with one request id (desktop/src/shared/learningConsent.ts), every write with the
+//   revision it was made against. The computer applies it when nothing it changes moved since
+//   (link/learning-rules.mjs). A conflict is final: never resent, never re-minted, so an old tap never becomes a
+//   new decision. The one exception is P0's predecessor rule (learningConsent.ts queueIntent and afterAnswer): an
+//   intent is marked `sent` (and saved) before it can reach the computer, and a later change to its field waits for
+//   its answer (`after`), then takes the revision the computer reported for it. Both survive the keychain, a
+//   restart, a computer switch and Try again, which resends the same request id.
+// - What waits is kept per computer in the keychain, with an index of the computers that have work, one write at a
+//   time. At launch and on every reconnect the index and the paired computers are read and their work is sent once,
+//   with no screen open. A keychain that can't be read is never taken as empty or written over: edits wait in memory
+//   and are not called saved. When it reads again, an older kept edit never wins over a newer one from this session.
+// - Each intent is sent once per try. What the computer couldn't save (a storage error, a record held for recovery)
+//   stays, says so, and is tried again with the same request id on the next reconnect, marker change, screen open
+//   or Try again: never dropped, never a loop.
+// - The owner-only marker `settings.learningRevision` (-1 while held for recovery) reads the view again when it
+//   moves, so an answer on another device clears an open question here.
+// - Switching computers or losing the owner role drops what showed, never what waits. Each send belongs to one
+//   generation; a reply that lands after a switch is not applied, and the new generation sends what is left.
 import { create } from "zustand";
-import { LinkError } from "@/link/client";
 import { callHost, hostView, pooledEntries } from "@/state/link";
 import { forget, keep, readKept } from "@/state/keep";
 import { onComputerChange, useApp } from "@/state/store";
-import { afterAnswer, type Intent, LEARNING_COPY, LEARNING_PAUSED, LEARNING_POLICY_CAP, type PolicyResult, type PolicyView, policyAvailable, policyHeld, queueIntent, settle, setupIntent, switchIntent } from "../../../desktop/src/shared/learningConsent";
+import { afterAnswer, type Intent, LEARNING_COPY, LEARNING_POLICY_CAP, type PolicyChange, type PolicyResult, type PolicyView, policyAvailable, policyHeld, queueIntent, recoveryMessage, sendIntent, setupIntent, switchIntent } from "../../../desktop/src/shared/learningConsent";
 
 const KEY = "botkins.learning.intents.v2.";
+const INDEX = "botkins.learning.hosts.v2";
 
 export type SetupOutcome = { answer: "yes" | "no" | "skip"; requestId: string; result?: "applied" | "answered" | "failed"; consent?: string };
 export type HostLearning = {
   view: PolicyView | null;
-  queue: (Intent & { attempts?: number })[];
-  /** The request id on its way to the computer now. */
-  inFlight: string | null;
-  /** Whether what waits is in the keychain (false: the keychain couldn't be read or written). */
+  queue: Intent[];
+  /** Whether what waits is in the keychain (false: it couldn't be read or written yet). */
   durable: boolean;
+  /** The automatic sends stopped; what waits is kept until the next trigger or Try again. */
+  held: string | null;
   message: string;
-  readFailed: boolean;
   /** The setup question was shown for this computer by this phone's first-bot step. */
   asked: boolean;
   setup?: SetupOutcome;
 };
-const blank = (): HostLearning => ({ view: null, queue: [], inFlight: null, durable: true, message: "", readFailed: false, asked: false });
+const blank = (): HostLearning => ({ view: null, queue: [], durable: true, held: null, message: "", asked: false });
 
 export const useLearning = create<{ hosts: Record<string, HostLearning> }>(() => ({ hosts: {} }));
 export const hostLearning = (host: string | null | undefined): HostLearning => (host && useLearning.getState().hosts[host]) || blank();
 
-/** Bumped when a computer's learning state must be forgotten (pairing change, role change): late replies are dropped. */
+/** Bumped when what showed for a computer is dropped (a switch, a role change): late replies are not applied. */
 const generation = new Map<string, number>();
 const gen = (host: string) => generation.get(host) ?? 0;
 function patch(host: string, change: Partial<HostLearning> | ((s: HostLearning) => Partial<HostLearning>), at = gen(host)) {
@@ -54,156 +59,204 @@ function patch(host: string, change: Partial<HostLearning> | ((s: HostLearning) 
   });
   return true;
 }
-function reset(host?: string) {
-  const hosts = host ? [host] : Object.keys(useLearning.getState().hosts);
-  for (const id of hosts) generation.set(id, gen(id) + 1);
-  useLearning.setState((state) => ({ hosts: Object.fromEntries(Object.entries(state.hosts).filter(([id]) => !hosts.includes(id))) }));
-  for (const id of hosts) loaded.delete(id);
+/** Drops what showed for a computer and moves it to a new generation. What waits stays. */
+function forgetShown(host: string) {
+  generation.set(host, gen(host) + 1);
+  patch(host, (s) => ({ view: null, held: null, message: "", asked: false, setup: undefined, queue: s.queue }));
 }
-onComputerChange(() => reset());
+onComputerChange(() => {
+  for (const host of Object.keys(useLearning.getState().hosts)) forgetShown(host);
+  readyHosts.clear();
+  void discover();
+});
 
-// ── Keychain, per computer, one write at a time ──
+// ── Keychain: per computer, an index of computers with work, one write at a time ──
 const keyFor = (host: string) => KEY + host.replace(/[^A-Za-z0-9._-]/g, "_");
 const loaded = new Set<string>();
-const writes = new Map<string, Promise<void>>();
-async function loadKept(host: string) {
-  if (loaded.has(host)) return;
-  try {
-    const raw = await readKept(keyFor(host));
-    const kept = raw ? (JSON.parse(raw) as Intent[]) : [];
-    loaded.add(host);
-    // What waited from an earlier launch goes first; edits made since are queued after it as if made now, so one
-    // replaces an unsent kept change and waits for one that may have been sent.
-    patch(host, (s) => ({ queue: s.queue.reduce(queueIntent, kept.filter((k) => !s.queue.some((q) => q.requestId === k.requestId))), durable: true, readFailed: false }));
-  } catch {
-    // Unreadable is not empty: nothing is written over it, and edits stay in memory until it reads.
-    patch(host, { readFailed: true, durable: false });
-  }
-}
-function persist(host: string): Promise<void> {
-  const run = (writes.get(host) ?? Promise.resolve()).then(async () => {
-    if (!loaded.has(host)) {
-      await loadKept(host);
-      if (!loaded.has(host)) return;
+/** The newest edit of each switch this session already settled: an older kept edit never wins over it. */
+const settledAt = new Map<string, number>();
+const markSettled = (host: string, intent: Intent) => settledAt.set(host + ":" + intent.key, Math.max(settledAt.get(host + ":" + intent.key) ?? 0, intent.at));
+const newer = (host: string, kept: Intent, queue: Intent[]) =>
+  kept.at > (settledAt.get(host + ":" + kept.key) ?? 0) && !queue.some((q) => q.key === kept.key && q.at >= kept.at);
+
+let chain: Promise<unknown> = Promise.resolve();
+const serial = <T>(work: () => Promise<T>): Promise<T> => {
+  const run = chain.then(work, work);
+  chain = run.catch(() => {});
+  return run;
+};
+
+async function loadKept(host: string): Promise<boolean> {
+  if (loaded.has(host)) return true;
+  return serial(async () => {
+    if (loaded.has(host)) return true;
+    try {
+      const raw = await readKept(keyFor(host));
+      const kept = raw ? (JSON.parse(raw) as Intent[]) : [];
+      loaded.add(host);
+      // Kept edits go first, in their saved order with their `sent` and `after`; edits made this session are queued
+      // after them as if made now (one replaces an unsent kept change and waits for one that may have been sent). An
+      // unsent kept edit older than one this session already settled or still has is dropped; a sent one never is,
+      // since it may have reached the computer and a follower waits for its answer.
+      let changed = false;
+      patch(host, (s) => {
+        const fresh = kept.filter((k) => !s.queue.some((q) => q.requestId === k.requestId));
+        const stale = new Set(fresh.filter((k) => !k.sent && !newer(host, k, s.queue)).map((k) => k.requestId));
+        const base = fresh.filter((k) => !stale.has(k.requestId)).map((k) => (k.after && stale.has(k.after) ? (({ after: _released, ...free }) => free)(k) : k));
+        const queue = s.queue.reduce(queueIntent, base);
+        changed = stale.size > 0 || s.queue.length > 0 || !s.durable;
+        return { queue };
+      }, gen(host));
+      // What the keychain holds now matches what waits: stale edits go, unsaved ones are written (after this read).
+      if (changed) void persist(host);
+      return true;
+    } catch {
+      patch(host, { durable: false });
+      return false;
     }
-    const queue = hostLearning(host).queue.map(({ attempts, ...intent }) => intent);
+  });
+}
+
+let indexed: Set<string> | null = null;
+async function readIndex(): Promise<Set<string> | null> {
+  if (indexed) return indexed;
+  try {
+    const raw = await readKept(INDEX);
+    indexed = new Set(raw ? (JSON.parse(raw) as string[]) : []);
+  } catch {
+    return null;
+  }
+  return indexed;
+}
+
+/** Writes what waits for a computer, after its kept edits are read and merged. Never over what couldn't be read. */
+async function persist(host: string): Promise<void> {
+  if (!(await loadKept(host))) return;
+  await serial(async () => {
+    const queue = hostLearning(host).queue;
     try {
       if (queue.length) await keep(keyFor(host), JSON.stringify(queue));
       else await forget(keyFor(host));
+      const index = await readIndex();
+      if (!index) throw new Error("index unreadable");
+      const had = index.has(host);
+      if (queue.length) index.add(host);
+      else index.delete(host);
+      if (had !== index.has(host)) {
+        if (index.size) await keep(INDEX, JSON.stringify([...index]));
+        else await forget(INDEX);
+      }
       patch(host, { durable: true });
     } catch {
       patch(host, { durable: false });
     }
   });
-  writes.set(host, run.catch(() => {}));
-  return run;
 }
 
-// ── Whether a computer can take a learning write now ──
+// ── Whether a computer can take a learning read or write now ──
 function hostStatus(host: string) {
   const view = hostView(host);
   const pooled = pooledEntries().find((entry) => entry.pairing.serverId === host);
-  const synced = pooled ? pooled.synced : useApp.getState().pairing?.serverId === host && useApp.getState().synced;
+  const app = useApp.getState();
+  const synced = pooled ? pooled.synced : app.pairing?.serverId === host && app.synced;
+  const meta = view.parts.meta;
   return {
-    online: view.link === "online",
+    paired: !!pooled || app.pairing?.serverId === host,
     synced: !!synced && view.link === "online",
-    capable: !!view.parts.meta?.capabilities?.includes(LEARNING_POLICY_CAP),
-    owner: !!view.parts.meta && view.parts.meta.you?.kind !== "member",
+    capable: !!meta?.capabilities?.includes(LEARNING_POLICY_CAP),
+    owner: !!meta && meta.you?.kind !== "member",
+    member: !!meta && meta.you?.kind === "member",
+    marker: (view.parts.settings as { learningRevision?: number } | undefined)?.learningRevision,
   };
 }
 export const learningReady = (host: string) => {
   const s = hostStatus(host);
-  return s.synced && s.capable && s.owner;
+  return s.paired && s.synced && s.capable && s.owner;
 };
 
 /** Reads the computer's view and what this phone still has to send there, then sends it. */
 export async function loadLearning(host: string | null | undefined): Promise<void> {
   if (!host) return;
-  const at = gen(host);
   await loadKept(host);
-  const status = hostStatus(host);
-  if (!status.owner && status.synced) {
-    // A member never sees or sends the owner's learning.
-    reset(host);
-    return;
-  }
   if (!learningReady(host)) return;
+  const at = gen(host);
   try {
     const view = await callHost<PolicyView>(host, "learningPolicy");
-    // A slower read never replaces a newer view (a reply to a write can arrive first).
-    patch(host, (s) => (newer(s.view, view) ? { view, message: "" } : {}), at);
+    // A slower read never replaces a newer view. A record held for recovery shows its message and holds what waits.
+    const held = recoveryMessage(view);
+    patch(host, (s) => (fresher(s.view, view) ? { view, message: held ?? (s.held ? s.message : ""), held } : {}), at);
+    if (held) return;
   } catch (error) {
     patch(host, { message: error instanceof Error ? error.message : "Botkins couldn't read the learning settings." }, at);
   }
   await flushLearning(host);
 }
+const fresher = (held: PolicyView | null, next: PolicyView) => !policyAvailable(held) || !policyAvailable(next) || next.revision >= held.revision;
 
-const newer = (held: PolicyView | null, next: PolicyView) => !held || !("revision" in held) || !("revision" in next) || next.revision >= held.revision;
-
-const sending = new Set<string>();
-/** Sends what waits for one computer, in order, one at a time. Stops when it can't reach it; it goes again later. */
-export async function flushLearning(host: string): Promise<void> {
-  if (sending.has(host)) return;
-  sending.add(host);
+const running = new Map<string, Promise<void>>();
+/**
+ * Sends what waits for one computer, in order. The send belongs to this generation: after a switch it stops and
+ * the new generation sends what is left. Stops when it can't reach the computer or what waits is held.
+ */
+export function flushLearning(host: string): Promise<void> {
+  const owner = host + "#" + gen(host);
+  // One send per computer and generation; a caller that finds one running waits for it, then sends what it left.
+  const busy = running.get(owner);
+  if (busy) return busy.then(() => (hostLearning(host).queue.length && !hostLearning(host).held && learningReady(host) ? flushLearning(host) : undefined));
+  const run = flushOnce(host).finally(() => running.delete(owner));
+  running.set(owner, run);
+  return run;
+}
+async function flushOnce(host: string): Promise<void> {
   const at = gen(host);
   try {
-    while (gen(host) === at && learningReady(host)) {
-      // Held for recovery: nothing is sent, and what waits stays (on this phone and in the keychain).
-      if (policyHeld(hostLearning(host).view, learningMarker(host))) return;
+    while (gen(host) === at && learningReady(host) && !hostLearning(host).held) {
+      // Held for recovery (marker -1 or a recovery view): nothing is sent, and what waits stays.
+      if (policyHeld(hostLearning(host).view, hostStatus(host).marker)) return;
       const intent = hostLearning(host).queue[0];
       if (!intent) return;
-      // It may reach the computer from here on: a later change to its field waits for its answer. Kept first, so a
+      // It may reach the computer from here on: a later change to its field waits for its answer. Saved first, so a
       // restart mid-send knows too.
       if (!intent.sent) {
         patch(host, (s) => ({ queue: s.queue.map((i) => (i.requestId === intent.requestId ? { ...i, sent: true } : i)) }), at);
         await persist(host);
         if (gen(host) !== at) return;
       }
-      patch(host, { inFlight: intent.requestId }, at);
-      let result: PolicyResult;
+      const current = () => gen(host) === at && learningReady(host);
+      let out;
       try {
-        result = await callHost<PolicyResult>(host, "setLearningPolicy", intent.change);
+        out = await sendIntent({ ...intent, sent: true }, (change: PolicyChange) => callHost<PolicyResult>(host, "setLearningPolicy", change), current);
       } catch (error) {
-        patch(host, { inFlight: null }, at);
-        if (gen(host) !== at) return;
-        // Not reached, or the computer holds its record for recovery: it stays, same request id, for later.
-        if (!(error instanceof LinkError) || error.code !== "remote" || error.message.startsWith(LEARNING_PAUSED)) return;
-        // Refused by the computer: dropped, and the reason shown.
-        const reason = error.message;
-        patch(host, (s) => ({
-          queue: afterAnswer(s.queue, intent, null),
-          message: reason,
-          ...(s.setup?.requestId === intent.requestId && { setup: { ...s.setup, result: "failed" as const } }),
-        }), at);
-        await persist(host);
-        continue;
+        // Not reached, held for recovery (LEARNING_PAUSED), or refused for a reason this phone can't fix now (storage):
+        // kept with the same request id, said, and sent again on the next reconnect, marker change or Try again.
+        const reason = error instanceof Error && error.message ? error.message : LEARNING_COPY.notSavedYet;
+        patch(host, { held: reason, message: reason }, at);
+        return;
       }
-      // The computer, the pairing or this person's role changed meanwhile: this reply belongs to none of it.
-      if (gen(host) !== at) return;
-      const next = settle(intent, result);
+      if (out.status === "cancelled") return;
+      const result = out.result;
       const applied = result.applied || result.reason === "retry";
-      patch(host, (s) => {
-        // Matched by request id: an edit made while this one was in flight keeps its place. What waits keeps the
-        // revision it was made against: the computer applies it when nothing it changes moved since, and never
-        // has it moved onto a newer revision here (that could skip another device's change).
-        const queue = afterAnswer(s.queue, intent, result);
-        const setup = s.setup?.requestId === intent.requestId
-          ? { ...s.setup, result: (result.reason === "answered" ? "answered" : applied ? "applied" : "failed") as SetupOutcome["result"], consent: policyAvailable(result.view) ? result.view.consent.state : undefined }
-          : s.setup;
-        return { view: newer(s.view, result.view) ? result.view : s.view, queue, inFlight: null, setup, message: next.message ?? s.message };
-      }, at);
+      markSettled(host, intent);
+      patch(host, (s) => ({
+        view: fresher(s.view, result.view) ? result.view : s.view,
+        // Matched by request id: an edit made while this one was in flight keeps its place. A change waiting for this
+        // one (`after`) is released: onto the revision the computer reported if it applied, else as it was made.
+        queue: afterAnswer(s.queue, intent, result),
+        setup: s.setup?.requestId === intent.requestId
+          ? { ...s.setup, result: result.reason === "answered" ? "answered" : applied ? "applied" : "failed", consent: policyAvailable(result.view) ? result.view.consent.state : undefined }
+          : s.setup,
+        message: out.message ?? "",
+      }), at);
       await persist(host);
     }
   } finally {
-    sending.delete(host);
-    patch(host, { inFlight: null }, at);
+    // Switched while sending: the new generation picks up what is left.
+    if (gen(host) !== at && hostLearning(host).queue.length && learningReady(host)) void flushLearning(host);
   }
 }
 
 async function add(host: string, intent: Intent) {
-  const at = gen(host);
-  await loadKept(host);
-  patch(host, (s) => ({ queue: queueIntent(s.queue, intent), message: "" }), at);
+  patch(host, (s) => ({ queue: queueIntent(s.queue, intent), message: "", held: null }));
   // Kept before it is sent: an app closed mid-send resends the same request id.
   await persist(host);
   await flushLearning(host);
@@ -211,12 +264,10 @@ async function add(host: string, intent: Intent) {
 
 /** The first-bot step's answer for its computer, once per answer: a second tap resends the same request id. */
 export function answerSetup(host: string, answer: "yes" | "no" | "skip", botId?: string) {
-  const current = hostLearning(host).setup;
-  if (current && current.answer === answer && current.result !== "failed") return flushLearning(host);
-  // Made against the view the question was shown with, offline included; without one there was no question.
-  const shown = hostLearning(host).view;
-  if (!policyAvailable(shown)) return Promise.resolve();
-  const intent = setupIntent(answer, shown, botId);
+  const state = hostLearning(host);
+  if (state.setup && state.setup.answer === answer && state.setup.result !== "failed") return flushLearning(host);
+  if (!policyAvailable(state.view)) return Promise.resolve();
+  const intent = setupIntent(answer, state.view, botId);
   patch(host, { setup: { answer, requestId: intent.requestId } });
   return add(host, intent);
 }
@@ -227,10 +278,14 @@ export const markAsked = (host: string) => patch(host, { asked: true });
 export function changeLearning(host: string, key: "learn" | "showUpdates", value: boolean) {
   const state = hostLearning(host);
   if (!policyAvailable(state.view)) return Promise.resolve();
-  const shown = shownValue(state, key);
-  const intent = switchIntent(key, value, state.view);
-  return add(host, { ...intent, base: shown });
+  return add(host, switchIntent(key, value, state.view));
 }
+
+/** Try again: sends what is held now. */
+export const retryLearning = (host: string) => {
+  patch(host, { held: null });
+  return loadLearning(host);
+};
 
 /** What a switch shows: the person's unsent change while it waits, else the computer's value. */
 export function shownValue(state: HostLearning, key: "learn" | "showUpdates"): boolean | undefined {
@@ -240,39 +295,43 @@ export function shownValue(state: HostLearning, key: "learn" | "showUpdates"): b
   return key === "learn" ? state.view.on : state.view.showUpdates;
 }
 
-/**
- * The owner-only revision marker each computer sends with its settings (`settings.learningRevision`, desktop/desktop/
- * learning-policy.mjs). A change from another device (an answer, Skip, No, a switch) moves it, and an open setup
- * step or Settings refetches that computer's view: no polling. Waiting intents are untouched.
- */
-export const learningMarker = (host: string): number | undefined => {
-  const value = (hostView(host).parts.settings as { learningRevision?: unknown } | undefined)?.learningRevision;
-  return typeof value === "number" ? value : undefined;
+// ── Launch and reconnect: the computers with work, and the paired ones, without a screen ──
+const knownHosts = () => {
+  const app = useApp.getState();
+  return new Set([...Object.keys(useLearning.getState().hosts), ...(indexed ?? []), ...pooledEntries().map((e) => e.pairing.serverId), ...(app.pairing?.serverId ? [app.pairing.serverId] : [])]);
 };
-const markers = new Map<string, number | undefined>();
+async function discover() {
+  await readIndex();
+  for (const host of knownHosts()) {
+    if (!useLearning.getState().hosts[host]) patch(host, {});
+    await loadKept(host);
+  }
+  check();
+}
 
-// Back online, synced, or the role arrived: what waited is sent to that computer, once per request id.
 const readyHosts = new Set<string>();
-useApp.subscribe(() => {
-  for (const host of Object.keys(useLearning.getState().hosts)) {
+const markers = new Map<string, number | undefined>();
+function check() {
+  for (const host of knownHosts()) {
     const status = hostStatus(host);
-    // A role change on a computer forgets what this phone showed for it.
-    if (status.synced && !status.owner) {
-      reset(host);
-      continue;
-    }
+    // A member never sees the owner's learning: what showed goes, what waits stays and is never sent there.
+    if (status.synced && status.member && hostLearning(host).view) forgetShown(host);
     const ready = learningReady(host);
-    const marker = learningMarker(host);
-    const moved = markers.has(host) && markers.get(host) !== marker;
-    markers.set(host, marker);
-    const view = useLearning.getState().hosts[host]?.view;
+    // The owner-only marker (settings.learningRevision): another device's change reads the view again.
+    const moved = markers.has(host) && markers.get(host) !== status.marker;
+    markers.set(host, status.marker);
+    const view = hostLearning(host).view;
+    // -1: held for recovery (read again to show why); back from it, or a newer revision: read again.
     // Entering or leaving recovery (-1) always reads the view again; otherwise only a newer revision does.
-    const held = marker === -1 || policyHeld(view);
-    const behind = moved && marker !== undefined && (held || !(view && "revision" in view && view.revision >= marker));
+    const behind = moved && status.marker !== undefined && (policyHeld(view, status.marker) || !(policyAvailable(view) && view.revision >= status.marker));
+    if (ready && !readyHosts.has(host) && !indexed) void discover();
     if (ready && (!readyHosts.has(host) || behind)) void loadLearning(host);
     if (ready) readyHosts.add(host);
     else readyHosts.delete(host);
   }
-});
+}
+// Reconnects, syncs, role and capability changes, and the revision marker all arrive as app state.
+useApp.subscribe(check);
+void discover();
 
 export { LEARNING_COPY };

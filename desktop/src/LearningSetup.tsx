@@ -10,17 +10,13 @@
 // The phone asks the same, in the same words (mobile/src/features/firstRun/LearningQuestion.tsx).
 import { useEffect, useRef, useState } from "react";
 import { CircleAlert, LoaderCircle } from "lucide-react";
-import { asksSetup, decidedText, LEARNING_COPY, LEARNING_POLICY_CAP, type Intent, type PolicyResult, type PolicyView, policyAvailable, settle, setupIntent } from "./shared/learningConsent";
+import { asksSetup, decidedText, LEARNING_COPY, LEARNING_POLICY_CAP, type Intent, type PolicyChange, type PolicyResult, type PolicyView, policyAvailable, sendIntent, setupIntent } from "./shared/learningConsent";
+
+/** A learning write bound to the computer it was made for: refused if Settings moved since (desktop/unified-hosts.mjs checkLearningTarget). */
+export const sendTo = (host: string) => (change: PolicyChange) => api.setLearningPolicy(change, host) as Promise<PolicyResult>;
 import type { State } from "./types";
 
 const api = window.botkins;
-
-/** Sends one intent once (a retry resends the same request id); a conflict leaves the newer choice standing. */
-export async function sendIntent(intent: Intent, view: (next: PolicyView) => void): Promise<{ message?: string; result: PolicyResult }> {
-  const result = (await api.setLearningPolicy(intent.change)) as PolicyResult;
-  view(result.view);
-  return { message: settle(intent, result).message, result };
-}
 
 /** The computer the learning calls reach, and whether this person owns it and it has the policy. */
 export function learningTarget(remote?: State["remote"]): { host: string; eligible: boolean } {
@@ -48,6 +44,11 @@ export function useLearningSetup(remote?: State["remote"], marker?: number) {
   const shownFor = useRef<string | null>(null);
   const current = useRef(host);
   current.current = host;
+  const live = useRef(true);
+  useEffect(() => {
+    live.current = true;
+    return () => void (live.current = false);
+  }, []);
   // Another computer: nothing carries over.
   useEffect(() => {
     setView(null);
@@ -86,11 +87,13 @@ export function useLearningSetup(remote?: State["remote"], marker?: number) {
     setBusy(true);
     setProblem("");
     setAnswer({ choice, requestId: intent.requestId });
-    const run = sendIntent(intent, (next) => current.current === asked && setView(next))
-      .then(({ message, result }) => {
-        if (current.current !== asked) return false;
-        const elsewhere = result.reason === "answered";
-        setAnswer({ choice, requestId: intent.requestId, done: true, text: decidedText(result.view, elsewhere) ?? message ?? "" });
+    // Sent only to the computer this question was asked for, and stopped once the target moved.
+    const run = sendIntent(intent, sendTo(asked), () => live.current && current.current === asked)
+      .then((out) => {
+        if (out.status === "cancelled" || current.current !== asked) return false;
+        setView(out.result.view);
+        const elsewhere = out.result.reason === "answered";
+        setAnswer({ choice, requestId: intent.requestId, done: true, text: decidedText(out.result.view, elsewhere) ?? out.message ?? "" });
         return true;
       })
       .catch(() => {

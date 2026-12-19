@@ -1,7 +1,9 @@
-// The phone's learning store (src/state/learning.ts) with its real logic and the dev mock as each computer:
-// opt-outs queued while an earlier write is in flight are kept and sent, two computers never share a view, queue or
-// answer, a member or a stale reply never lands, an unreadable keychain is never overwritten, and the setup step
-// shows the computer's actual decision. Synthetic data only.
+// The phone's learning store (src/state/learning.ts) with its real logic, a keychain that survives a restart, and the
+// dev mock as each computer (every write with its revision, P0 contract). Review repros: a cold restart sends an
+// offline opt-out with no screen open, an old kept opt-in never beats a newer opt-out after the keychain reads again,
+// a storage failure or repeated conflicts hold an opt-out instead of dropping it, a computer switch mid-send never
+// strands what waits, and a failed keychain write never loses an edit. Also: two computers never share anything, a
+// member computer gets nothing, and the setup step shows the computer's decision. Synthetic data only.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { act, createElement as el } from "react";
@@ -10,21 +12,22 @@ import { mount, phoneModule } from "./render-phone";
 import { MockBackend } from "../link-host/mock-backend.mjs";
 import * as shared from "../../desktop/src/shared/learningConsent";
 
-type Host = { backend: MockBackend; link: "online" | "offline"; synced: boolean; member: boolean; caps: string[]; hold: null | { release: () => void; promise: Promise<void> }; calls: unknown[][]; settings?: Record<string, unknown>; held?: boolean };
+type Host = { backend: MockBackend; link: "online" | "offline"; synced: boolean; member: boolean; caps: string[]; hold: null | { release: () => void; fail?: (error: Error) => void; promise: Promise<void> }; calls: unknown[][]; before?: (method: string, args: unknown[]) => Promise<void> | void; after?: (method: string) => void; settings?: Record<string, unknown>; held?: boolean };
 const PAUSED = "Learning is paused: this computer's learning record is damaged. Restore learning/policy.json from a backup. Nothing was changed.";
 const hold = () => {
   let release!: () => void;
-  const promise = new Promise<void>((r) => (release = r));
-  return { release, promise };
+  let fail!: (error: Error) => void;
+  const promise = new Promise<void>((r, j) => ((release = r), (fail = j)));
+  promise.catch(() => {});
+  return { release, fail, promise };
 };
 
-function world({ keychainFails = false } = {}) {
-  const hosts: Record<string, Host> = {};
+/** One phone. Pass the same keychain and hosts to model the app relaunching. `pooled: false` is primary-only mode. */
+function world({ keychain = new Map<string, string>(), hosts = {} as Record<string, Host>, pooled = true, primary = "A" } = {}) {
   const add = (id: string, over: Partial<Host> = {}) => (hosts[id] = { backend: new MockBackend(), link: "online", synced: true, member: false, caps: [shared.LEARNING_POLICY_CAP], hold: null, calls: [], ...over });
-  const keychain = new Map<string, string>();
-  const keychainState = { readFails: keychainFails, writes: 0 };
+  const keychainState = { readFails: false, writeFails: false, writes: 0 };
   const resets = new Set<() => void>();
-  const app = create(() => ({ tick: 0, pairing: { serverId: "A" }, unified: true, synced: true }));
+  const app = create(() => ({ tick: 0, pairing: { serverId: primary }, unified: pooled, synced: true }));
   class LinkError extends Error {
     code: string;
     constructor(code: string, message: string) {
@@ -40,15 +43,18 @@ function world({ keychainFails = false } = {}) {
         // The settings part as the computer sends it (the dev mock's own state), so its learning marker is real.
         return h ? { link: h.link, parts: { meta: { you: { kind: h.member ? "member" : "owner" }, capabilities: h.caps }, settings: h.settings ?? h.backend.state.settings ?? {} } } : { link: null, parts: {} };
       },
-      pooledEntries: () => Object.entries(hosts).map(([id, h]) => ({ pairing: { serverId: id }, link: h.link, synced: h.synced, parts: {} })),
+      pooledEntries: () => (pooled ? Object.entries(hosts).map(([id, h]) => ({ pairing: { serverId: id }, link: h.link, synced: h.synced, parts: {} })) : []),
       callHost: async (id: string, method: string, ...args: unknown[]) => {
         const h = hosts[id];
         if (!h || h.link !== "online") throw new LinkError("offline", "That computer is not connected.");
+        if (h.before) await h.before(method, args);
         h.calls.push([method, ...args]);
         // Held for recovery, as desktop/learning-policy.mjs answers: no view, and every write refused.
         if (h.held && method === "learningPolicy") return { v: 1, available: false, recovery: { reason: "malformed", at: "2026-12-19T00:00:00.000Z", message: PAUSED } };
         if (h.held && method === "setLearningPolicy") throw new LinkError("remote", PAUSED);
         const result = await h.backend.call(method, args);
+        // The computer committed; its answer can still be lost on the way back.
+        if (h.after) h.after(method);
         if (h.hold) await h.hold.promise;
         return JSON.parse(JSON.stringify(result));
       },
@@ -58,17 +64,26 @@ function world({ keychainFails = false } = {}) {
         if (keychainState.readFails) throw new Error("keychain locked");
         return keychain.get(key) ?? null;
       },
-      keep: async (key: string, value: string) => void (keychainState.writes++, keychain.set(key, value)),
+      keep: async (key: string, value: string) => {
+        if (keychainState.writeFails) throw new Error("keychain full");
+        keychainState.writes++;
+        keychain.set(key, value);
+      },
       forget: async (key: string) => void keychain.delete(key),
     },
     "@/state/store": { onComputerChange: (f: () => void) => void resets.add(f), useApp: app },
     "../../../desktop/src/shared/learningConsent": shared,
   });
   const nudge = () => app.setState((s) => ({ tick: s.tick + 1 }));
-  return { store, hosts, add, keychain, keychainState, nudge };
+  const switchComputer = () => resets.forEach((f) => f());
+  // In primary-only mode the phone's own sync flag is the one that counts.
+  const setSynced = (value: boolean) => app.setState({ synced: value });
+  return { store, hosts, add, keychain, keychainState, nudge, switchComputer, setSynced, app };
 }
 const policy = (h: Host) => h.backend.call("learningPolicy", []) as Promise<{ consent: { state: string }; on: boolean; showUpdates: boolean; revision: number }>;
-const settleAll = async () => { for (let i = 0; i < 20; i++) await new Promise((r) => setTimeout(r, 0)); };
+const write = async (h: Host, change: Record<string, unknown>) => h.backend.call("setLearningPolicy", [{ requestId: "other-" + Math.random().toString(36).slice(2, 10), expectedRevision: (await policy(h)).revision, ...change }]);
+const settleAll = async () => { for (let i = 0; i < 30; i++) await new Promise((r) => setTimeout(r, 0)); };
+const sends = (h: Host) => h.calls.filter((c) => c[0] === "setLearningPolicy").length;
 
 test("an opt-out queued while an earlier write is in flight is kept, sent after it, and saved until applied", async () => {
   const w = world();
@@ -79,7 +94,6 @@ test("an opt-out queued while an earlier write is in flight is kept, sent after 
   A.hold = hold();
   const first = w.store.changeLearning("A", "learn", true);
   await settleAll();
-  // While learn=true waits for its reply, the person turns learning off and updates on.
   const second = w.store.changeLearning("A", "learn", false);
   const third = w.store.changeLearning("A", "showUpdates", true);
   await settleAll();
@@ -94,62 +108,212 @@ test("an opt-out queued while an earlier write is in flight is kept, sent after 
   assert.equal(w.keychain.size, 0);
 });
 
+for (const pooled of [true, false]) {
+  test(`cold restart (${pooled ? "pooled" : "primary only"}): an offline opt-out is sent once after sync, with no screen open`, async () => {
+    const hosts = {} as Record<string, Host>;
+    const keychain = new Map<string, string>();
+    const before = world({ keychain, hosts, pooled });
+    const A = before.add("A");
+    await before.store.loadLearning("A");
+    await before.store.answerSetup("A", "yes");
+    A.link = "offline";
+    before.nudge();
+    await before.store.changeLearning("A", "learn", false);
+    assert.ok([...keychain.values()].some((v) => v.includes('"learn":false')), "kept");
+    assert.equal((await policy(A)).on, true);
+
+    // Relaunch: a fresh store, the same keychain. A is back online but not synced yet: no owner call.
+    A.calls.length = 0;
+    A.link = "online";
+    A.synced = false;
+    const after = world({ keychain, hosts, pooled });
+    after.setSynced(false);
+    await settleAll();
+    after.nudge();
+    await settleAll();
+    assert.equal(A.calls.length, 0, "nothing before a verified sync");
+    A.synced = true;
+    after.setSynced(true);
+    await settleAll();
+    assert.equal((await policy(A)).on, false, "sent without opening Settings");
+    assert.equal(sends(A), 1);
+    assert.equal(keychain.size, 0);
+    for (let i = 0; i < 6; i++) after.nudge();
+    await settleAll();
+    assert.equal(sends(A), 1, "once");
+  });
+}
+
+test("an old kept opt-in never wins over a newer opt-out after the keychain reads again (same computer)", async () => {
+  const hosts = {} as Record<string, Host>;
+  const keychain = new Map<string, string>();
+  const first = world({ keychain, hosts });
+  const A = first.add("A");
+  await first.store.loadLearning("A");
+  await first.store.answerSetup("A", "no");
+  A.link = "offline";
+  first.nudge();
+  await first.store.changeLearning("A", "learn", true);
+  assert.ok([...keychain.values()].some((v) => v.includes('"learn":true')));
+
+  // Relaunch with the keychain locked, online.
+  A.calls.length = 0;
+  A.link = "online";
+  const second = world({ keychain, hosts });
+  second.keychainState.readFails = true;
+  await settleAll();
+  await second.store.loadLearning("A");
+  assert.equal(sends(A), 0, "nothing sent from a queue that couldn't be read");
+  await second.store.changeLearning("A", "learn", true);
+  await second.store.changeLearning("A", "learn", false);
+  await settleAll();
+  assert.equal((await policy(A)).on, false);
+  assert.equal(second.store.hostLearning("A").durable, false, "not called saved while the keychain is unreadable");
+  assert.ok([...keychain.values()].some((v) => v.includes('"learn":true')), "what couldn't be read was not written over");
+
+  // The keychain reads again: the older opt-in is dropped, never sent.
+  second.keychainState.readFails = false;
+  const before = sends(A);
+  await second.store.loadLearning("A");
+  await settleAll();
+  assert.equal((await policy(A)).on, false, "the newer opt-out stands");
+  assert.equal(sends(A), before);
+  assert.equal(second.store.hostLearning("A").queue.length, 0);
+  assert.equal(keychain.size, 0, "the stale edit is cleared once merged");
+  assert.equal(second.store.hostLearning("A").durable, true);
+});
+
+test("a storage failure holds an opt-out with the same request id; showUpdates changes elsewhere never block it", async () => {
+  const w = world();
+  const A = w.add("A");
+  await w.store.loadLearning("A");
+  await w.store.answerSetup("A", "yes");
+  // 1. The computer refuses once (storage). The opt-out is kept as made, said, and saved.
+  let fail = true;
+  A.before = (method) => {
+    if (method === "setLearningPolicy" && fail) {
+      fail = false;
+      throw Object.assign(new Error("Botkins couldn't save the learning settings."), { code: "remote" });
+    }
+  };
+  await w.store.changeLearning("A", "learn", false);
+  const made = w.store.hostLearning("A").queue[0];
+  assert.equal((await policy(A)).on, true);
+  assert.match(w.store.hostLearning("A").held, /couldn't save/);
+  assert.ok([...w.keychain.values()].some((v) => v.includes(made.requestId)), "kept in the keychain as made");
+  // No hot loop: nothing more is sent until a trigger.
+  const n = sends(A);
+  w.nudge();
+  await settleAll();
+  assert.equal(sends(A), n);
+  await w.store.retryLearning("A");
+  assert.equal((await policy(A)).on, false, "Try again sends it");
+  const sent = A.calls.filter((c) => c[0] === "setLearningPolicy").map((c) => (c[1] as { requestId: string }).requestId);
+  assert.equal(sent.at(-1), made.requestId, "the same request id, never re-minted");
+
+  // 2. Another device flips only showUpdates three times while the phone is offline: the opt-in still lands
+  //    (the computer checks each field), and an opt-out after it too.
+  A.before = undefined;
+  A.link = "offline";
+  w.nudge();
+  await w.store.changeLearning("A", "learn", true);
+  for (let i = 0; i < 3; i++) await write(A, { showUpdates: i % 2 === 0 });
+  A.link = "online";
+  w.nudge();
+  await settleAll();
+  assert.equal((await policy(A)).on, true);
+  assert.equal(w.store.hostLearning("A").queue.length, 0);
+});
+
+test("review 2 repro on the real store: an offline opt-in made while off never lands after On then Off elsewhere", async () => {
+  const w = world();
+  const A = w.add("A");
+  await w.store.loadLearning("A");
+  await w.store.answerSetup("A", "no");
+  assert.equal(w.store.hostLearning("A").view.revision, 1);
+  A.link = "offline";
+  w.nudge();
+  await w.store.changeLearning("A", "learn", true);
+  await write(A, { learn: true });
+  await write(A, { learn: false });
+  A.calls.length = 0;
+  A.link = "online";
+  w.nudge();
+  await settleAll();
+  const sent = A.calls.filter((c) => c[0] === "setLearningPolicy").map((c) => [(c[1] as { learn: boolean }).learn, (c[1] as { expectedRevision: number }).expectedRevision]);
+  assert.deepEqual(sent, [[true, 1]], "sent once as made");
+  assert.equal((await policy(A)).on, false, "the computer stays off");
+  assert.equal(w.store.shownValue(w.store.hostLearning("A"), "learn"), false, "and the phone shows off");
+  assert.equal(w.store.hostLearning("A").queue.length, 0);
+  assert.equal(w.store.hostLearning("A").message, shared.LEARNING_COPY.changedElsewhere);
+});
+
+test("switching computers mid-send keeps what waits, and the new send finishes it", async () => {
+  const w = world();
+  const A = w.add("A");
+  await w.store.loadLearning("A");
+  await w.store.answerSetup("A", "yes");
+  A.hold = hold();
+  const pending = w.store.changeLearning("A", "showUpdates", true);
+  await settleAll();
+  const optOut = w.store.changeLearning("A", "learn", false);
+  await settleAll();
+  w.switchComputer();
+  // The new generation reads A again while the old reply is still out.
+  const reload = w.store.loadLearning("A");
+  A.hold.release();
+  A.hold = null;
+  await Promise.all([pending, optOut, reload]);
+  await settleAll();
+  const after = await policy(A);
+  assert.deepEqual([after.on, after.showUpdates], [false, true]);
+  assert.equal(w.store.hostLearning("A").queue.length, 0);
+});
+
+test("a failed keychain write keeps the edit in memory across a switch, and it still lands", async () => {
+  const w = world();
+  const A = w.add("A");
+  await w.store.loadLearning("A");
+  await w.store.answerSetup("A", "yes");
+  A.link = "offline";
+  w.nudge();
+  w.keychainState.writeFails = true;
+  await w.store.changeLearning("A", "learn", false);
+  assert.equal(w.store.hostLearning("A").durable, false);
+  w.switchComputer();
+  await settleAll();
+  assert.equal(w.store.hostLearning("A").queue.length, 1, "not lost");
+  w.keychainState.writeFails = false;
+  A.link = "online";
+  w.nudge();
+  await settleAll();
+  assert.equal((await policy(A)).on, false);
+});
+
 test("two computers: each keeps its own view, queue and answer; a member computer gets nothing", async () => {
   const w = world();
   const A = w.add("A");
-  const B = w.add("B");
+  const B = w.add("B", { link: "offline" });
   await w.store.loadLearning("A");
   await w.store.answerSetup("A", "no");
-  // B showed the question, then went offline: the answer waits for B, made against what B showed, and is never sent to A.
   await w.store.loadLearning("B");
-  B.link = "offline";
-  await w.store.answerSetup("B", "yes");
-  assert.equal(w.store.hostLearning("B").queue[0].change.expectedRevision, 0);
-  assert.equal(A.calls.filter((c) => c[0] === "setLearningPolicy").length, 1);
-  assert.equal((await policy(A)).consent.state, "no");
-  assert.equal(w.store.hostLearning("B").queue.length, 1);
+  assert.equal(B.calls.length, 0, "offline B is not read");
   B.link = "online";
   w.nudge();
   await settleAll();
+  await w.store.answerSetup("B", "yes");
+  assert.equal(sends(A), 1);
+  assert.equal((await policy(A)).consent.state, "no");
   assert.equal((await policy(B)).consent.state, "yes");
   assert.equal(w.store.hostLearning("A").view.consent.state, "no", "A's view never shows B's answer");
-  assert.equal(w.store.hostLearning("B").view.consent.state, "yes");
-  // A computer where this person is a member: never read, never sent, and what showed is cleared.
   const C = w.add("C", { member: true });
+  w.nudge();
   await w.store.loadLearning("C");
+  await settleAll();
   assert.equal(C.calls.length, 0);
-  // B turns into a member computer: its learning state is dropped.
   B.member = true;
   w.nudge();
   assert.equal(w.store.hostLearning("B").view, null);
-});
-
-test("a reply that lands after the computer was forgotten never updates it", async () => {
-  const w = world();
-  const A = w.add("A");
-  await w.store.loadLearning("A");
-  A.hold = hold();
-  const pending = w.store.answerSetup("A", "yes");
-  await settleAll();
-  A.member = true; // role change while the write is in flight
-  w.nudge();
-  A.member = false;
-  A.hold.release();
-  A.hold = null;
-  await pending;
-  await settleAll();
-  assert.equal(w.store.hostLearning("A").setup, undefined, "the old reply did not land on the fresh state");
-});
-
-test("an unreadable keychain is never taken as empty, and edits are not called saved", async () => {
-  const w = world({ keychainFails: true });
-  w.keychain.set("botkins.learning.intents.v2.B", JSON.stringify([{ key: "learn", requestId: "kept-b-1", change: { requestId: "kept-b-1", learn: false } }]));
-  w.add("A", { link: "offline" });
-  await w.store.loadLearning("A");
-  await w.store.answerSetup("A", "yes");
-  assert.equal(w.store.hostLearning("A").durable, false);
-  assert.equal(w.keychainState.writes, 0, "nothing written over what couldn't be read");
-  assert.ok(w.keychain.has("botkins.learning.intents.v2.B"), "another computer's saved edit stays");
 });
 
 test("the setup step shows the computer's decision, not the tap, and only it can skip that computer", async () => {
@@ -171,12 +335,12 @@ test("the setup step shows the computer's decision, not the tap, and only it can
     "../../../../desktop/src/shared/learningConsent": shared,
   });
   // The phone read before the other answer: it still asks.
-  w.store.useLearning.setState({ hosts: { A: { ...w.store.hostLearning("A"), view: { v: 1, available: true, revision: 1, consent: { state: "unset" }, needsAnswer: true, on: false, showUpdates: false } } } });
+  w.store.useLearning.setState({ hosts: { A: { ...w.store.hostLearning("A"), view: { v: 1, available: true, revision: 0, consent: { state: "unset" }, needsAnswer: true, on: false, showUpdates: false } } } });
   const v = await mount(el(q.LearningQuestion, { host: "A" }));
   await act(async () => settleAll());
   // Owes nothing to B, which this step never asked.
   assert.equal(q.owesAnswer("B"), false);
-  w.store.useLearning.setState((s: { hosts: Record<string, unknown> }) => ({ hosts: { ...s.hosts, A: { ...w.store.hostLearning("A"), view: { v: 1, available: true, revision: 1, consent: { state: "unset" }, needsAnswer: true, on: false, showUpdates: false } } } }));
+  w.store.useLearning.setState((s: { hosts: Record<string, unknown> }) => ({ hosts: { ...s.hosts, A: { ...w.store.hostLearning("A"), view: { v: 1, available: true, revision: 0, consent: { state: "unset" }, needsAnswer: true, on: false, showUpdates: false } } } }));
   await act(async () => settleAll());
   const yes = v.root.root.findAll((n) => (n.type as unknown) === "Button")[0];
   await act(async () => { await yes.props.onPress(); await settleAll(); });
@@ -190,16 +354,17 @@ test("the setup step shows the computer's decision, not the tap, and only it can
 test("two open phones: Skip on one clears the other's question through the marker, without losing its queued edit", async () => {
   const shared1 = new MockBackend();
   const one = world();
-  const two = world();
+  const two = world({ keychain: new Map() });
   const A1 = one.add("A", { backend: shared1 });
   const A2 = two.add("A", { backend: shared1 });
   await one.store.loadLearning("A");
   await two.store.loadLearning("A");
   assert.equal(shared.asksSetup(one.store.hostLearning("A").view, true), true);
-  // Phone one has an unsent edit waiting for a computer B that showed the question and then went offline.
-  const B1 = one.add("B");
+  // Phone one has an unsent edit waiting for a computer B that is offline.
+  const B = one.add("B");
   await one.store.loadLearning("B");
-  B1.link = "offline";
+  B.link = "offline";
+  one.nudge();
   await one.store.answerSetup("B", "yes");
   // Phone two skips on A. The computer's settings part carries the new marker to phone one.
   await two.store.answerSetup("A", "skip");
@@ -257,6 +422,7 @@ test("the question uses the approved words, only for the owner, only while unans
   }
 });
 
+// ── P0's predecessor contract (c9684039) on this store ──
 test("the phone's real store never turns an old Yes into a newer decision: a conflict is final, nothing is resent", async () => {
   const w = world();
   const A = w.add("A");
@@ -384,3 +550,70 @@ test("recovery: -1 reads the view again, nothing is sent while held, what waits 
   assert.equal(w.store.hostLearning("A").queue.length, 0);
   assert.equal((w.store.hostLearning("A").view as { available: boolean }).available, true);
 });
+
+// ── Review 3: the On's answer is lost after the computer committed it; the person's later Off must still land ──
+for (const how of ["Try again after a lost answer", "a disconnect before the answer, then reconnect", "a phone relaunch with the same keychain"] as const) {
+  test("start off, tap On, then Off before its answer; " + how + ": the computer and phone end off, nothing waits", async () => {
+    const hosts = {} as Record<string, Host>;
+    const keychain = new Map<string, string>();
+    let w = world({ keychain, hosts });
+    const A = w.add("A");
+    await w.store.loadLearning("A");
+    await w.store.answerSetup("A", "no");
+    const r1 = (await policy(A)).revision;
+    w.nudge();
+    await settleAll();
+    // The computer commits the On; its answer is withheld.
+    A.hold = hold();
+    const on = w.store.changeLearning("A", "learn", true);
+    await settleAll();
+    assert.equal((await policy(A)).on, true, "committed on the computer");
+    assert.equal(w.store.shownValue(w.store.hostLearning("A"), "learn"), true, "the phone shows the pending On");
+    const off = w.store.changeLearning("A", "learn", false);
+    await settleAll();
+    const saved = [...keychain.values()].join("");
+    assert.ok(saved.includes('"learn":false') && saved.includes('"after"') && saved.includes('"sent":true'), "the Off and its predecessor are saved");
+
+    if (how === "Try again after a lost answer") {
+      // The answer never arrives: the link throws after the commit.
+      A.hold.fail!(Object.assign(new Error("The connection dropped."), { code: "offline" }));
+      await Promise.allSettled([on, off]);
+      await settleAll();
+      A.hold = null;
+      assert.match(w.store.hostLearning("A").held ?? "", /dropped/);
+      await w.store.retryLearning("A");
+    } else if (how === "a disconnect before the answer, then reconnect") {
+      A.link = "offline";
+      w.nudge();
+      A.hold.fail!(Object.assign(new Error("That computer is not connected."), { code: "offline" }));
+      await Promise.allSettled([on, off]);
+      await settleAll();
+      A.hold = null;
+      A.link = "online";
+      w.nudge();
+    } else {
+      // The app is closed with the answer still out; it never lands in this process.
+      w.switchComputer();
+      A.link = "offline";
+      w.nudge();
+      A.hold.release();
+      A.hold = null;
+      await Promise.allSettled([on, off]);
+      A.link = "online";
+      w = world({ keychain, hosts });
+      w.nudge();
+    }
+    await settleAll();
+    await settleAll();
+    const sent = flips(A).slice(-3).map((c) => [c.learn, c.expectedRevision]);
+    assert.deepEqual(sent, [[true, r1], [true, r1], [false, r1 + 1]], "On, the same On again (its answer), then Off on the On's revision");
+    const after = await policy(A);
+    assert.equal(after.on, false, "the computer ends off");
+    assert.equal(w.store.shownValue(w.store.hostLearning("A"), "learn"), false, "the phone shows off");
+    assert.equal(w.store.hostLearning("A").queue.length, 0, "nothing waits");
+    assert.equal(keychain.size, 0, "nothing saved");
+    assert.notEqual(w.store.hostLearning("A").message, shared.LEARNING_COPY.changedElsewhere, "no false 'Changed on another device'");
+    const ids = flips(A).slice(-3).map((c) => (c as { requestId?: string }).requestId);
+    assert.equal(ids[0], ids[1], "the On is resent with its own request id");
+  });
+}

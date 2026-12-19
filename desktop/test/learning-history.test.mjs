@@ -9,6 +9,9 @@ import { join } from "node:path";
 import { Workspace, starterBots } from "./starter.mjs";
 import { fakeClient, tempDir } from "./fake-copilot.mjs";
 import { readProfile, writeProfile } from "../desktop/bot-profile-files.mjs";
+/** Every write names the revision it was made against (P0 contract). */
+const policySet = (ws, change) => ws.learningPolicy.set({ expectedRevision: ws.learningPolicy.view().revision, ...change });
+
 
 let n = 0;
 const rid = (label = "req") => label + "-" + String(++n).padStart(6, "0");
@@ -267,4 +270,33 @@ test("quiet: a real repair thread and an eligible sharing suggestion go to priva
   const quiet = ws.learningPolicy.view().receipts.filter((r) => r.kind === "quiet-update").map((r) => r.update);
   assert.ok(quiet.includes("repair") && !quiet.includes("share"), JSON.stringify(quiet));
   assert.ok(!JSON.stringify(ws.learningPolicy.view().receipts).includes("unit-check"), "receipts stay content-free");
+});
+
+test("Undo never deletes an owner's memory a review forgot and saved again, and still takes back a genuine addition", async (t) => {
+  const { ws, hc } = open(t);
+  policySet(ws, { requestId: rid("setup"), setup: "yes", botId: "pip" });
+  ws.memory.write("pip", "- Prefers Celsius\n- Has a dog");
+  const old = hc.log("pip", { target: "memory", change: "Prefers Celsius", why: "recorded already" });
+  hc.decide("pip", old.id, "kept", "test");
+  await withRetro(hc, ws, "pip", (call) => {
+    call("memory_forget", { text: "Prefers Celsius" });
+    call("memory_save", { text: "Prefers Celsius" });
+    call("hill_log", { target: "memory", change: "Prefers Celsius", why: "moved it" });
+  });
+  assert.equal(ws.memory.read("pip"), "- Has a dog\n- Prefers Celsius\n", "the review only moved the owner's line");
+  const [moved] = hc.view("pip").history;
+  assert.equal(moved.change, "Prefers Celsius");
+  assert.equal(moved.canUndo, false);
+  assert.throws(() => hc.set("pip", { undo: moved.id }), /can't confirm/);
+  assert.equal(ws.memory.read("pip"), "- Has a dog\n- Prefers Celsius\n");
+  // A genuine addition by a later review stays undoable.
+  hc.decide("pip", moved.id, "kept", "test");
+  await withRetro(hc, ws, "pip", (call) => {
+    call("memory_save", { text: "Walks at noon" });
+    call("hill_log", { target: "memory", change: "Walks at noon", why: "said so" });
+  });
+  const [added] = hc.view("pip").history;
+  assert.equal(added.canUndo, true);
+  hc.set("pip", { undo: added.id });
+  assert.equal(ws.memory.read("pip"), "- Has a dog\n- Prefers Celsius\n");
 });
