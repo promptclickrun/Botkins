@@ -268,6 +268,19 @@ try {
   await page.keyboard.press("Escape");
   await expect(views()).toHaveCount(0);
   await expect(pill()).toBeFocused();
+  // Tab should leave the menu in the same direction as it leaves the pill, not restart at the page top.
+  for (const key of ["Tab", "Shift+Tab"]) {
+    await pill().focus();
+    await page.keyboard.press(key);
+    const next = await page.evaluateHandle(() => document.activeElement);
+    assert.ok(await page.evaluate(el => el !== document.body && !!el, next));
+    await openViews();
+    await expect(view("Home jobs")).toBeFocused();
+    await page.keyboard.press(key);
+    await expect(views()).toHaveCount(0);
+    assert.ok(await page.evaluate(el => el === document.activeElement, next), `${key} continues from the pill`);
+    await next.dispose();
+  }
   await shot("threads-filter", openViews);
   await openViews();
   await views().getByRole("menuitem", { name: "Move down" }).click();

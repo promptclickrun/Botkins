@@ -125,7 +125,12 @@ export function ThreadsFilter({
     else if (e.key === "Home") focus(0);
     else if (e.key === "End") focus(items.length - 1);
     else if (e.key === "Escape") close();
-    else if (e.key === "Tab") close(false);
+    else if (e.key === "Tab") {
+      // The menu is portaled to the end of the page. Continue native tab order from the pill.
+      close();
+      e.stopPropagation();
+      return;
+    }
     else return;
     e.preventDefault();
     e.stopPropagation();
