@@ -9,8 +9,6 @@ import {
   chatChips,
   chatGroups,
   chatsPageUnreadChats,
-  chipOrderMoved,
-  chipOrderWith,
   hasChatSections,
   isChatsPageUnread,
   isVisibleInChatList,
@@ -21,6 +19,7 @@ import {
   type ChatGroup,
 } from "./chatSections";
 import { useSectionForm } from "./ChatSectionEditor";
+import { ThreadsFilter } from "./ThreadsFilter";
 import { isRoutineChat } from "../desktop/link/routine-chat.mjs";
 import {
   memo,
@@ -1696,8 +1695,8 @@ const foldedChatSections = new Set<string>();
 const NO_SECTIONS: ChatSection[] = [];
 
 /**
- * The chips over a chat list, in the person's order, and the one shown: the picked one while it
- * exists, else the leftmost. The counts are worked out again only when the chats or the working
+ * The views over a chat list, in the person's order, and the one shown: the picked one while it
+ * exists, else the first. The counts are worked out again only when the chats or the working
  * ones change; `active` is the same set until its members change.
  */
 function useChatChips(state: State, picked: ChatFilter | null, selectedChatId?: string) {
@@ -1722,18 +1721,12 @@ function useChatChips(state: State, picked: ChatFilter | null, selectedChatId?: 
   return { chips, shown: shownChip(chips, picked), active, unread };
 }
 
-/** Saves the chip order; the leftmost chip is the view Threads opens on. */
-const saveChipOrder = (actions: PageActions, order: string[] | null) => {
-  if (order) run(actions, api().setPreferences({ chatChipOrder: order }));
-};
-
 /**
- * The chips over a chat list (All, Running, Unread, Archived and each section) plus the "Show
- * routine chats" toggle. Drag a chip to put it in order; the leftmost is the view Threads opens on.
- * Each chip's menu, and Alt+Left / Alt+Right, move it without a mouse, and "Make default view" puts
- * it first. The order is synced through the computer, so the phone has the same one.
+ * The view picker over a chat list (src/ThreadsFilter.tsx), with the "Show routine chats" toggle
+ * while there are routine chats. The order is synced through the computer, so the phone has the same
+ * one; the first view is the one Threads opens on.
  */
-function ChatFilterChips({
+function ChatFilterPicker({
   state,
   actions,
   chips,
@@ -1748,89 +1741,19 @@ function ChatFilterChips({
 }) {
   const showRoutineChats = !!state.settings.showRoutineChats;
   const hasRoutines = useMemo(() => state.chats.some((c) => isRoutineChat(c)), [state.chats]);
-  const saved = state.settings.chatChipOrder;
-  const menu = useMenu();
-  const [dragged, setDragged] = useState<ChatFilter | null>(null);
-  const [over, setOver] = useState<number | null>(null);
-  const [said, setSaid] = useState("");
-  const moveTo = (value: ChatFilter, index: number) => {
-    const label = chips.find((chip) => chip.value === value)?.label ?? "";
-    setSaid(index === 0 ? label + " is now the default view." : label + " moved to place " + (index + 1) + ".");
-    saveChipOrder(actions, chipOrderWith(chips, value, index, saved));
-  };
-  const moveBy = (value: ChatFilter, by: -1 | 1) => {
-    const at = chips.findIndex((chip) => chip.value === value);
-    if (chipOrderMoved(chips, value, by, saved)) moveTo(value, at + by);
-  };
-  const chipMenu = (e: ReactMouseEvent<HTMLElement>, chip: ChatChip, at: number) =>
-    menu.show(e, chip.label, [
-      { label: "Make default view", icon: Star, disabled: at === 0, run: () => moveTo(chip.value, 0) },
-      { label: "Move left", icon: ChevronLeft, disabled: at === 0, run: () => moveBy(chip.value, -1) },
-      { label: "Move right", icon: ChevronRight, disabled: at === chips.length - 1, run: () => moveBy(chip.value, 1) },
-    ]);
-  const end = () => {
-    setDragged(null);
-    setOver(null);
-  };
   return (
-    <div className="chip-row chat-filters" role="group" aria-label="Show chats">
-      {chips.map((chip, at) => {
-        const label = chip.count ? chip.label + " · " + chip.count : chip.label;
-        const target = over === at && dragged !== null && dragged !== chip.value;
-        return (
-          <button
-            key={chip.value}
-            className={"chip chat-chip" + (dragged === chip.value ? " dragging" : "") + (target ? " drop-target" : "")}
-            aria-pressed={filter === chip.value}
-            aria-label={label + (at === 0 ? ", default view" : "")}
-            aria-keyshortcuts="Alt+ArrowLeft Alt+ArrowRight"
-            title={at === 0 ? "Default view. Drag to reorder." : "Drag to reorder. The leftmost chip is the default view."}
-            draggable={chips.length > 1}
-            onClick={() => setFilter(chip.value)}
-            onContextMenu={(e) => chipMenu(e, chip, at)}
-            onKeyDown={(e) => {
-              if (!e.altKey || (e.key !== "ArrowLeft" && e.key !== "ArrowRight")) return;
-              e.preventDefault();
-              moveBy(chip.value, e.key === "ArrowLeft" ? -1 : 1);
-            }}
-            onDragStart={(e) => {
-              e.dataTransfer.effectAllowed = "move";
-              e.dataTransfer.setData("text/plain", chip.value);
-              setDragged(chip.value);
-            }}
-            onDragOver={(e) => {
-              if (dragged === null) return;
-              e.preventDefault();
-              e.dataTransfer.dropEffect = "move";
-              if (over !== at) setOver(at);
-            }}
-            onDrop={(e) => {
-              e.preventDefault();
-              // Dropped on a chip, the dragged one takes its place.
-              if (dragged !== null && dragged !== chip.value) moveTo(dragged, at);
-              end();
-            }}
-            onDragEnd={end}
-          >
-            {at === 0 && chips.length > 1 && <Star size={11} className="chat-chip-default" aria-hidden="true" />}
-            {label}
-          </button>
-        );
-      })}
-      {(hasRoutines || showRoutineChats) && (
-        <button
-          className="chip"
-          aria-pressed={showRoutineChats}
-          onClick={() => run(actions, api().setPreferences({ showRoutineChats: !showRoutineChats }))}
-        >
-          Show routine chats
-        </button>
-      )}
-      <span className="chat-chips-said" aria-live="polite">
-        {said}
-      </span>
-      {menu.node}
-    </div>
+    <ThreadsFilter
+      chips={chips}
+      filter={filter}
+      setFilter={setFilter}
+      saved={state.settings.chatChipOrder}
+      saveOrder={(order) => run(actions, api().setPreferences({ chatChipOrder: order }))}
+      routines={
+        hasRoutines || showRoutineChats
+          ? { on: showRoutineChats, toggle: () => run(actions, api().setPreferences({ showRoutineChats: !showRoutineChats })) }
+          : undefined
+      }
+    />
   );
 }
 
@@ -2210,7 +2133,7 @@ export function ChatsPage({
   /** Subagents and teammates show under their chat and open as threads ("child-work-v1"). */
   workers?: WorkerLinks;
 }) {
-  // Null until the person picks a chip: Threads opens on the leftmost one.
+  // Null until the person picks a view: Threads opens on the first one.
   const [picked, setFilter] = useState<ChatFilter | null>(null);
   const { chips, shown: filter, active, unread } = useChatChips(state, picked);
   const deferredFilter = useDeferredValue(filter);
@@ -2256,7 +2179,7 @@ export function ChatsPage({
           value={query}
           onValueChange={setQuery}
         />
-        <ChatFilterChips state={state} actions={actions} chips={chips} filter={filter} setFilter={setFilter} />
+        <ChatFilterPicker state={state} actions={actions} chips={chips} filter={filter} setFilter={setFilter} />
       </div>
       {pending ? (
         <Skeleton rows={8} label="Loading" />
@@ -2329,7 +2252,7 @@ export function ChatListColumn({
           value={query}
           onValueChange={setQuery}
         />
-        <ChatFilterChips state={state} actions={actions} chips={chips} filter={filter} setFilter={setFilter} />
+        <ChatFilterPicker state={state} actions={actions} chips={chips} filter={filter} setFilter={setFilter} />
       </div>
       <div className="chatlist-scroll">
         {pending ? (

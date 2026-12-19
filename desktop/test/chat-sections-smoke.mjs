@@ -102,8 +102,25 @@ async function newSection(title, name) {
   await dialog.getByRole("button", { name: "Create", exact: true }).click();
   await expect(dialog).toHaveCount(0);
 }
-/** The chips over the list, left to right. */
-const chips = () => page.locator(".chat-filters .chat-chip").evaluateAll((list) => list.map((chip) => chip.textContent.trim()));
+/** The view picker over the list: one pill, and the menu of views it opens. */
+const pill = () => page.locator(".chats-page .threads-filter-pill");
+const views = () => page.getByRole("menu", { name: "Show chats" });
+const view = (name) => views().getByRole("menuitemradio", { name: new RegExp("^" + name + "( ·|,|$)") });
+async function openViews() {
+  if (!(await views().count())) await pill().click();
+  await expect(views()).toBeVisible();
+}
+/** Picks a view; the menu closes. */
+async function pick(name) {
+  await openViews();
+  await view(name).click();
+  await expect(views()).toHaveCount(0);
+}
+/** The views in the menu, top to bottom (the menu is left open). */
+const chips = async () => {
+  await openViews();
+  return views().locator(".threads-filter-row > span").allTextContents();
+};
 /**
  * Drags a chat's row onto a place through the window's own drag and drop events, the way the
  * parity smoke drags a bot (Playwright's mouse does not start an HTML drag in Electron). The place
@@ -200,11 +217,12 @@ try {
   await expect(edit).toHaveCount(0);
   await expect.poll(async () => (await snap()).chatSections.map((s) => [s.name, s.filters?.keywords])).toEqual([["Trips", ["itinerary", "ferry"]], ["Home jobs", undefined]]);
   await expect(section("Trips")).toBeVisible();
-  // Its chip shows the chats its rules match too.
+  // Its view shows the chats its rules match too.
   await expect.poll(chips).toEqual(["All", "Running", "Unread", "Archived", "Trips", "Home jobs"]);
-  await page.locator(".chat-filters .chat-chip", { hasText: "Trips" }).click();
+  await pick("Trips");
+  await expect(pill()).toHaveAccessibleName("Show chats: Trips");
   await expect.poll(list).toEqual([["Trips", ["Spring trip"]]]);
-  await page.locator(".chat-filters .chat-chip", { hasText: /^All$/ }).click();
+  await pick("All");
   // A name the person already has is refused with the computer's own sentence, and nothing changes.
   await chatMenu("Book list");
   await item("Move to section").click();
@@ -216,12 +234,13 @@ try {
   await ask("New section").getByRole("button", { name: "Cancel", exact: true }).click();
   assert.equal((await snap()).chatSections.length, 2);
   assert.equal(await sectionOf("books"), undefined);
-  console.log("Edit section… renames a section and sets its keywords; its chip shows the chats they match; a name already taken is refused in the computer's words.");
+  console.log("Edit section… renames a section and sets its keywords; its view shows the chats they match; a name already taken is refused in the computer's words.");
 
-  // Chips: drag one to the front and it becomes the view Threads opens on; the order is synced.
+  // Views: drag one to the top of the menu and it becomes the view Threads opens on; the order is synced.
+  await openViews();
   {
-    const from = await page.locator(".chat-filters .chat-chip", { hasText: "Trips" }).elementHandle();
-    const to = await page.locator(".chat-filters .chat-chip", { hasText: /^All$/ }).elementHandle();
+    const from = await view("Trips").elementHandle();
+    const to = await view("All").elementHandle();
     const data = await page.evaluateHandle(() => new DataTransfer());
     await from.dispatchEvent("dragstart", { dataTransfer: data });
     await to.dispatchEvent("dragover", { dataTransfer: data });
@@ -232,19 +251,29 @@ try {
   await expect.poll(async () => (await snap()).settings.chatChipOrder.slice(0, 2)).toEqual(["section:" + travel, "all"]);
   await page.getByRole("navigation", { name: "Workspace" }).getByRole("button", { name: "Main", exact: true }).click();
   await page.getByRole("navigation", { name: "Workspace" }).getByRole("button", { name: "Threads", exact: true }).click();
-  await expect(page.locator(".chat-filters .chat-chip", { hasText: "Trips" })).toHaveAttribute("aria-pressed", "true");
-  // Alt+Right moves it back; a chip's menu has Make default view.
-  await page.locator(".chat-filters .chat-chip", { hasText: "Trips" }).press("Alt+ArrowRight");
+  await expect(pill()).toHaveAccessibleName("Show chats: Trips");
+  // The menu opens on the view shown, checked; Alt+Down moves it back.
+  await openViews();
+  await expect(view("Trips")).toHaveAttribute("aria-checked", "true");
+  await expect(view("Trips")).toBeFocused();
+  await page.keyboard.press("Alt+ArrowDown");
   await expect.poll(chips).toEqual(["All", "Trips", "Running", "Unread", "Archived", "Home jobs"]);
-  await page.locator(".chat-filters .chat-chip", { hasText: "Home jobs" }).click({ button: "right" });
-  await item("Make default view").click();
+  await expect(view("Trips")).toBeFocused();
+  // Make default view and Move down move the view shown, and the menu stays open.
+  await pick("Home jobs");
+  await openViews();
+  await views().getByRole("menuitem", { name: "Make default view" }).click();
   await expect.poll(chips).toEqual(["Home jobs", "All", "Trips", "Running", "Unread", "Archived"]);
-  await shot("chat-chips", null);
-  await page.locator(".chat-filters .chat-chip", { hasText: "Home jobs" }).click({ button: "right" });
-  await item("Move right").click();
+  await expect(views().getByRole("menuitem", { name: "Make default view" })).toHaveAttribute("aria-disabled", "true");
+  await page.keyboard.press("Escape");
+  await expect(views()).toHaveCount(0);
+  await expect(pill()).toBeFocused();
+  await shot("threads-filter", openViews);
+  await openViews();
+  await views().getByRole("menuitem", { name: "Move down" }).click();
   await expect.poll(chips).toEqual(["All", "Home jobs", "Trips", "Running", "Unread", "Archived"]);
-  await page.locator(".chat-filters .chat-chip", { hasText: /^All$/ }).click();
-  console.log("Chips are dragged and moved into order; the leftmost is the view Threads opens on, and the order is saved.");
+  await pick("All");
+  console.log("Views are dragged and moved into order in the menu; the first is the view Threads opens on, and the order is saved.");
 
   // Dragging a chat onto a section puts it there; onto the chats in no section takes it out again.
   await drag("Book list", section("Trips"));
@@ -317,9 +346,10 @@ try {
     ["Earlier", ["Tax notes"]],
   ]);
   assert.equal(await sectionOf("garden"), undefined);
-  // Its chip goes; the saved order keeps the stale id, and the leftmost chip left still opens first.
+  // Its view goes; the saved order keeps the stale id, and the first view left still opens first.
   await expect.poll(chips).toEqual(["All", "Trips", "Running", "Unread", "Archived"]);
-  console.log("Delete section… asks first, then deletes it; its chats stay in the list and its chip goes.");
+  await page.keyboard.press("Escape");
+  console.log("Delete section… asks first, then deletes it; its chats stay in the list and its view goes.");
 
   // The sections are kept by the link: they are there after the app starts again on the same folder.
   await chatMenu("Garden plan");

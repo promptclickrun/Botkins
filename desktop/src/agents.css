@@ -430,29 +430,125 @@
 .bot-drop-zones > div { padding: 6px 10px; border: 1px dashed currentColor; border-radius: 6px; font-size: .85em; }
 [data-drag-over="true"] { outline: 2px solid var(--accent, currentColor); outline-offset: -2px; }
 
-/* ------------------------------------------------- Threads chips and sections */
-/* The chips over a chat list are dragged into the person's order; the leftmost is the default view. */
-.chat-chip[draggable="true"] {
-  cursor: grab;
+/* ------------------------------------------------- Threads view picker and sections */
+/* One glass pill over a chat list opens the views (src/ThreadsFilter.tsx). */
+.threads-filter {
+  display: flex;
+  min-width: 0;
 }
-.chat-chip.dragging {
-  opacity: 0.45;
-  cursor: grabbing;
+.threads-filter-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  height: 30px;
+  padding: 0 10px 0 13px;
+  border: 1px solid var(--glass-edge);
+  border-radius: 999px;
+  background: var(--glass-fill-card);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  box-shadow: var(--glass-highlight), 0 1px 4px #10142010;
+  color: var(--ink);
+  font-size: calc(13px * var(--text-scale));
+  font-weight: 600;
+  transition: background-color 120ms ease;
 }
-.chat-chip.drop-target {
-  box-shadow: -3px 0 0 0 var(--accent);
+.threads-filter-pill:hover,
+.threads-filter-pill[aria-expanded="true"] {
+  background: var(--glass-fill-solid);
 }
-.chat-chip-default {
+.threads-filter-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.threads-filter-count {
   flex: none;
-  margin-right: -2px;
+  color: var(--muted);
+  font-size: calc(12px * var(--text-scale));
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
 }
-.chat-chips-said {
+.threads-filter-chevron {
+  flex: none;
+  color: var(--muted);
+  transition: transform 160ms ease;
+}
+.threads-filter-pill[aria-expanded="true"] .threads-filter-chevron {
+  transform: rotate(180deg);
+}
+.threads-filter-said {
   position: absolute;
   width: 1px;
   height: 1px;
   overflow: hidden;
   clip-path: inset(50%);
   white-space: nowrap;
+}
+/* The menu keeps Show routine chats and the moves in view; the views scroll above them. */
+.agent-menu.threads-filter-menu {
+  display: flex;
+  flex-direction: column;
+  min-width: 220px;
+  max-width: 300px;
+  overflow: hidden;
+}
+.threads-filter-views {
+  display: grid;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.threads-filter-menu button {
+  flex: none;
+}
+.threads-filter-menu button[aria-disabled="true"] {
+  opacity: 0.45;
+}
+.threads-filter-row .threads-filter-check {
+  visibility: hidden;
+}
+.threads-filter-row[aria-checked="true"] .threads-filter-check {
+  visibility: visible;
+  color: var(--ink);
+}
+.threads-filter-row[aria-checked="true"] {
+  font-weight: 600;
+}
+.threads-filter-row .threads-filter-count {
+  margin-left: auto;
+  padding-left: 8px;
+}
+.threads-filter-default {
+  flex: none;
+  margin-left: -4px;
+}
+.threads-filter-menu .threads-filter-on {
+  margin-left: auto;
+  color: var(--ink);
+}
+.threads-filter-row.dragging {
+  opacity: 0.45;
+}
+.threads-filter-row.drop-target {
+  box-shadow: inset 0 2px 0 0 var(--accent);
+}
+@media (prefers-reduced-motion: reduce) {
+  .threads-filter-pill,
+  .threads-filter-chevron {
+    transition: none;
+  }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .threads-filter-pill {
+    background: var(--raised);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
 }
 /* The section form: name, keywords and agents (desktop/src/ChatSectionEditor.tsx). */
 .section-dialog {
