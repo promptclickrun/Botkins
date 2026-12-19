@@ -8,6 +8,7 @@ import { test } from "node:test";
 import { act, createContext, createElement as el, Profiler, type ReactNode, useRef, useState } from "react";
 import type { Message, Run } from "../src/link/types";
 import * as feedModel from "../src/features/chat/feedModel";
+import { workRows } from "../src/features/chat/workTrail";
 import { createChatViewport, type ChatPosition } from "../src/features/chat/scroll";
 import * as storeModule from "../src/state/store";
 import { standInList } from "./feed-list";
@@ -24,7 +25,7 @@ const feedItems = phoneModule("../src/features/chat/useFeedItems", {
   "@/state/chatPrefs": prefs,
   "@/state/hooks": { useCapability: () => true, useBots: () => BOTS },
   "@/state/turnMarks": { useTurnMarks: Object.assign(() => ({}), { getState: () => ({}) }) },
-  "./workers": { useChatWorkers: () => NO_WORKERS },
+  "./workers": { useChatWorkers: () => useApp(state => state.parts.childWork ?? NO_WORKERS) },
 });
 const theme = { colors: new Proxy({}, { get: (_target, key) => String(key) }) as Record<string, string>, type: { footnote: {}, subhead: { lineHeight: 20 } } };
 
@@ -170,6 +171,25 @@ test("the list is hidden until it has landed at its end, and never stays hidden"
   assert.equal(stillHidden(), true);
   await act(async () => { await new Promise((resolve) => setTimeout(resolve, feedModel.FEED.LAND_LIMIT_MS + 60)); });
   assert.equal(stillHidden(), false);
+});
+
+test("a waiting task arriving after a handoff-only reply restores the fold without duplicating task_create", async t => {
+  const { list, screen } = await open(1);
+  t.after(screen.unmount);
+  const run: Run = {
+    id: "handoff", chatId: "c", time: T0, finished: T0 + 4000, status: "Completed", title: "Delegate",
+    steps: [{ id: "call", name: "task_create", label: "Create task", started: T0 + 1000, status: "Done", finished: T0 + 2000 }],
+    taskHandoffs: [{ id: "sent", taskId: "t", toolCallId: "call", botId: "b", fromBotId: "a", title: "Review", status: "review", started: T0 + 1000 }],
+  };
+  const messages: Message[] = [{ role: "user", text: "Delegate", time: T0, runId: run.id }, { role: "assistant", text: "Sent", time: run.finished!, runId: run.id }];
+  const view = mergeChat(undefined, { id: "c", from: 0, total: 2, messages, runs: [run] } as never);
+  await act(async () => useApp.setState({ chats: { c: view } }));
+  const waiting = { id: "sent", taskId: "t", kind: "task" as const, label: "Review", runId: run.id, chatId: "c", status: "waiting" as const, started: T0 + 1000, steps: 0 };
+  await act(async () => useApp.setState(state => ({ parts: { ...state.parts, childWork: [waiting] } })));
+  const answer = (list.now.props.data as feedModel.FeedRow[]).find(item => item.kind === 'message' && item.message.text === 'Sent');
+  assert.ok(answer?.kind === 'message' && answer.fold);
+  assert.equal(answer.fold.entries.filter(entry => entry.kind === 'step').length, 0);
+  assert.deepEqual(workRows(answer.fold.run, [waiting]).map(w => [w.label,w.status]), [['Review','waiting']]);
 });
 
 test("a new step, a new message and a reply's words draw only what changed", async (t) => {

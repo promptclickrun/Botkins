@@ -36,7 +36,11 @@ export function TodoPanel({ todos, id, close, transfer }: Plan & { close: () => 
       observer.disconnect();
       const restore = panel.contains(document.activeElement);
       panel.close();
-      if (restore && trigger instanceof HTMLElement && trigger.isConnected) trigger.focus({ preventScroll: true });
+      if (!restore) return;
+      // If the header shortcut retired while open, the completed list now lives in Chat options.
+      const target = trigger instanceof HTMLElement && trigger.isConnected && trigger !== document.body
+        ? trigger : parent.querySelector<HTMLElement>(":scope > .chat-main .chathead-tools .chathead-menu > button");
+      target?.focus({ preventScroll: true });
     };
   }, []);
   const { fraction } = todoProgress(todos);
