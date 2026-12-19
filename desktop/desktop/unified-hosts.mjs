@@ -1182,6 +1182,8 @@ const HOST_SCOPED_CALLS = new Set([
   "skillsCatalog.featured",
   "mcpCatalog.list",
   "mcpCatalog.add",
+  "mcpCatalog.addMail",
+  "mcpCatalog.removeAccount",
   "saveMcpServer",
   "setMcpServerEnabled",
   "removeMcpServer",
@@ -1347,7 +1349,7 @@ const HOST_SCOPED_CALLS = new Set([
 // Host-level settings route before scanning arguments. Names and form values are never routes.
 const SETTINGS_ONLY = new Set([
   "saveSkill", "addSkillFolder", "addSkillFolderAt", "skills.upload", "skillsCatalog.install", "market.skillInstall", "market.packInstall",
-  "saveMcpServer", "importMcpServers", "importMcpServerFile", "mcpCatalog.add",
+  "saveMcpServer", "importMcpServers", "importMcpServerFile", "mcpCatalog.add", "mcpCatalog.addMail", "mcpCatalog.removeAccount",
   "market.recipeDraftPreview", "market.recipeDraftInstall", "market.recipeDraftExport",
   "externalAgentsOverview", "externalAgentDetail", "externalAgentCreateInvitation", "externalAgentRevokeInvitation",
   "externalAgentSetRole", "externalAgentSetOverrides", "externalAgentSetSetup", "externalAgentRevoke",

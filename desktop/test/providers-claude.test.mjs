@@ -3,6 +3,7 @@
 // runs with, its events, approvals, resuming, forking, and a whole chat through the workspace.
 import test from "node:test";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Workspace } from "./starter.mjs";
@@ -11,6 +12,7 @@ import { CopilotProvider } from "../desktop/providers/copilot/index.mjs";
 import { BRIDGE, ClaudeProvider, describeRequest, permissionSettings, projectInstructions } from "../desktop/providers/claude/index.mjs";
 import { ToolBridge } from "../desktop/providers/toolbridge.mjs";
 import { uuidFor } from "../desktop/providers/sessions.mjs";
+import { personHome } from "../desktop/person-home.mjs";
 import { fakeClient, tempDir } from "./fake-copilot.mjs";
 import { pass, until, watching } from "./quiet-turns.mjs";
 
@@ -155,6 +157,43 @@ const spec = (over = {}) => ({
   history: () => [],
   handlers: null,
   ...over,
+});
+
+test("Claude keeps the model account and transcript on the host and scopes only member Bash commands", async (t) => {
+  const { provider, dir, log } = setup(t);
+  const member = personHome(join(dir, "A's $folder & space"), "member").env;
+  const base = { HOME: dir, USERPROFILE: dir, CLAUDE_CONFIG_DIR: join(dir, "host-config"), XDG_CONFIG_HOME: join(dir, "config") };
+  t.mock.method(provider, "env", async () => ({ ...base }));
+  const query = async (shellHome, sessionId) => {
+    const session = await provider.openSession(spec({ shellHome, sessionId }));
+    await session.send({ prompt: "Hi" });
+    await session.close();
+    return log.queries.at(-1).options;
+  };
+  const owner = await query(null, "owner-chat");
+  const first = await query(member, "member-chat");
+  const again = await query(member, "member-chat");
+  assert.equal(owner.hooks, undefined);
+  assert.equal(owner.env.CLAUDE_CONFIG_DIR, base.CLAUDE_CONFIG_DIR);
+  assert.deepEqual(first.env, owner.env);
+  assert.deepEqual(again.env, owner.env);
+  assert.equal(first.sessionId, uuidFor("member-chat"));
+  assert.equal(again.resume, first.sessionId);
+  const [{ matcher, hooks: [before] }] = again.hooks.PreToolUse;
+  assert.equal(matcher, "Bash");
+  const command = `printf '%s\\n' ${Object.keys(member).map(key => `"$${key}"`).join(" ")}`;
+  const input = { command, description: "Report paths", timeout: 3000 };
+  const { hookSpecificOutput } = await before({ tool_name: "Bash", tool_input: input });
+  const { updatedInput } = hookSpecificOutput;
+  assert.equal(hookSpecificOutput.hookEventName, "PreToolUse");
+  assert.equal(hookSpecificOutput.permissionDecision, undefined, "the hook does not approve the call");
+  assert.deepEqual(updatedInput, { ...input, command: updatedInput.command });
+  assert.ok(updatedInput.command.startsWith("export HOME=") && updatedInput.command.endsWith(command));
+  if (process.platform !== "win32") {
+    const output = execFileSync("sh", ["-c", updatedInput.command], { encoding: "utf8", env: base });
+    assert.deepEqual(output.trimEnd().split("\n"), Object.values(member));
+  }
+  assert.deepEqual(await before({ tool_name: "BashOutput", tool_input: input }), {});
 });
 
 test("the Claude account, its plan and the model list come from Claude Code", async (t) => {

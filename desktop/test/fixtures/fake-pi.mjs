@@ -25,7 +25,8 @@ if (args.includes("--version")) {
 }
 const log = (entry) => process.env.FAKE_PI_LOG && appendFileSync(process.env.FAKE_PI_LOG, JSON.stringify(entry) + "\n");
 const described = JSON.parse(readFileSync(process.env.BOTKINS_PI_SESSION, "utf8"));
-log({ started: { args, cwd: process.cwd(), agentDir: process.env.PI_CODING_AGENT_DIR, described } });
+const home = Object.fromEntries(["HOME", "USERPROFILE", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"].map(key => [key, process.env[key]]));
+log({ started: { args, cwd: process.cwd(), agentDir: process.env.PI_CODING_AGENT_DIR, home, described } });
 
 const send = (message) => process.stdout.write(JSON.stringify(message) + "\n");
 let model = (args[args.indexOf("--model") + 1] ?? "").split("/");

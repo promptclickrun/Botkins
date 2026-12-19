@@ -1344,7 +1344,7 @@ export class RemoteHosts {
     const parts = slot ? slot.parts : this.current === hostId ? this.parts : null;
     const state = slot ? slot.state : this.current === hostId ? this.state : "offline";
     if (!client || !parts) throw new Error(host.name + " is not connected right now.");
-    if (["saveSkill", "addSkillFolderAt", "skills.upload", "skillsCatalog.install", "market.skillInstall", "market.packInstall", "saveMcpServer", "importMcpServers", "mcpCatalog.add"].includes(name) &&
+    if (["saveSkill", "addSkillFolderAt", "skills.upload", "skillsCatalog.install", "market.skillInstall", "market.packInstall", "saveMcpServer", "importMcpServers", "mcpCatalog.add", "mcpCatalog.addMail"].includes(name) &&
         args.some(arg => arg?.bots !== undefined) && !parts.meta?.capabilities?.includes("install-bots-v1")) throw new Error(updateHost(host.name));
     const stillActive = () => (slot ? this.pool.get(hostId)?.client === client : this.client === client && this.current === hostId);
     // The people in a chat: the other computer's link keeps them, and each chat it sends says who was invited.

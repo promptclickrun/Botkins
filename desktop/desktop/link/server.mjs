@@ -2833,6 +2833,8 @@ export class LinkHost extends LinkHttp {
       },
       panel: (id) => (getState().panels ?? []).find((panel) => panel.id === id),
       card: (id) => (getState().board ?? []).find((item) => item.id === id),
+      // A tool server by id, with `person` on a personal app account.
+      mcpServer: (id) => (getState().mcpServers ?? []).find((server) => server.id === id),
     });
     if (refusal) {
       if (principal.kind === "member" && operation(method, args)) this.audit(principal.memberId, "Denied · " + method);

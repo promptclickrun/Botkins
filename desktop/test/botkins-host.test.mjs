@@ -7,6 +7,7 @@ import {PassThrough} from 'node:stream';
 import {connect,PROTOCOL} from '../desktop/providers/botkins/ipc.mjs';
 import {BotkinsHarnessProvider} from '../desktop/providers/botkins/index.mjs';
 import {LegacySessionProxy} from '../desktop/providers/botkins/legacy/session.mjs';
+import {personHome} from '../desktop/person-home.mjs';
 
 // Main's side of a session over a scripted host: `host.event` sends what the host would stream.
 function scripted(answers={},extra={}) {
@@ -27,6 +28,19 @@ function fixture(t) {
   const spec={folder,sessionId:'chat',sourcesOnly:true,model:{source:'alpha',model:'one'},inference:{providers:['alpha','beta'].map(name=>({name,config:{baseUrl:'https://invalid.invalid',apiKey:'test'}}))}};
   return {provider,spec};
 }
+
+test('legacy bash gets the member home over IPC and drops it on return to the owner',async t=>{
+  const {provider,spec}=fixture(t);
+  const member=personHome(spec.folder,'member').env;
+  const command=`printf '%s\\n' ${Object.keys(member).map(key=>'"$'+key+'"').join(' ')}`;
+  for(const shellHome of [member,null]) {
+    const session=await provider.openSession({...spec,sourcesOnly:false,shellHome,handlers:{permission:()=>({allow:true})}});
+    const {text}=await session.send({prompt:'faux-call bash '+JSON.stringify({command})});
+    const expected=shellHome??{HOME:process.env.HOME,USERPROFILE:process.env.USERPROFILE};
+    assert.equal(JSON.parse(text).tool.trimEnd(),Object.keys(member).map(key=>expected[key]??'').join('\n').trimEnd());
+    await session.close();
+  }
+});
 
 test('same model id switches connections and a stale claim cannot stop the reopened turn',async t=>{
   const {provider,spec}=fixture(t);

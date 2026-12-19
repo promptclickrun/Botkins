@@ -200,6 +200,7 @@ export function appBadge(entry: McpCatalogEntry): { label: string; tone: "ok" | 
 
 /** How an app connects, in two short lines: where it runs, and how it signs in. */
 export function connectsLines(entry: McpCatalogEntry): { how: string; auth: string } {
+  if (entry.auth === "mail") return { how: "Himalaya " + entry.version + " on your computer", auth: "Password or app password" };
   return {
     how: entry.transport === "stdio" ? "A program on your computer" : entry.local ? "An app on your computer" : "Over the internet",
     auth: entry.auth === "oauth" ? "In your browser" : entry.auth === "key" ? "Needs an API key" : "No sign-in",

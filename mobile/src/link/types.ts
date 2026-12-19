@@ -11,6 +11,7 @@ import type {
   ExternalSetupPrefs,
 } from "../../../desktop/src/shared/externalAgents";
 import type { AgentCall } from "../../../desktop/src/shared/agentCalls";
+import type { AppAccount, MailProvider, MailSettings } from "../../../desktop/src/shared/appAccounts";
 import type { ChatGoal, ChatGoalChange } from "../../../desktop/src/shared/chatGoal";
 import type { WalletProfile } from "../../../desktop/src/shared/walletProfile";
 import type { OrchestrationPreview, OrchestrationPreviewInput, OrchestrationRule } from "../../../desktop/src/shared/orchestrationRules";
@@ -51,8 +52,7 @@ export type CatalogPreview = { name: string; description: string; text: string; 
 /** A skill on the featured shelf ("skills-featured-v1"). Its id is `owner/repo/skill@commit7`: preview and install it as a catalog skill. */
 export type FeaturedSkill = SkillSource & { id: string; name: string; summary: string; group: string; installed?: string };
 
-/** How an app of the direct apps catalog signs in ("mcp-catalog-v1"). */
-export type McpCatalogAuth = "none" | "oauth" | "key";
+export type McpCatalogAuth = "none" | "oauth" | "key" | "mail";
 /** An app of the direct apps catalog, with where it stands on the computer. No value of a key is ever in it. */
 export type McpCatalogEntry = {
   id: string;
@@ -61,8 +61,11 @@ export type McpCatalogEntry = {
   categoryName: string;
   /** One line, in Botkins' words. */
   description: string;
-  transport: "http" | "stdio";
+  transport: "http" | "stdio" | "program";
   auth: McpCatalogAuth;
+  providers?: MailProvider[];
+  /** The top-level state still describes the account used for this caller's turns. */
+  accounts?: AppAccount[];
   /** http: the server's address. */
   url?: string;
   /** stdio: the npm package, its exact version and license, the line that runs, and the names of the values it gets. */
@@ -4407,7 +4410,9 @@ export type Calls = {
   /** The direct apps catalog ("mcp-catalog-v1"). */
   "mcpCatalog.list"(): McpCatalog;
   /** Adds an app as a tool server, or sets its keys again. A stdio app needs `confirm`: its exact `command`. Owner only. */
-  "mcpCatalog.add"(id: string, options?: { keys?: Record<string, string>; confirm?: string; bots?: InstallBots }): McpCatalogAdded;
+  "mcpCatalog.add"(id: string, options?: { keys?: Record<string, string>; confirm?: string; bots?: InstallBots; shared?: boolean; label?: string }): McpCatalogAdded;
+  "mcpCatalog.addMail"(mail: MailSettings, password?: string, options?: { shared?: boolean }): { serverId: string; next: "done" };
+  "mcpCatalog.removeAccount"(serverId: string): boolean;
   "piPackages.browse"(query?: { query?: string; page?: number }): { packages: PiPackageListing[]; nextPage?: number };
   "piPackages.preview"(name: string): PiPackageVersion;
   "piPackages.list"(): InstalledPiPackage[];

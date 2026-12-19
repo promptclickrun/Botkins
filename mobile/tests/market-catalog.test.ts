@@ -4,6 +4,8 @@
 // groups, and that Composio is one secondary row on the Apps page, never a gate.
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { accountDraft, accountGroups, accountInfo, accountPlan, catalogForHost, chooseProvider, type AppAccount } from "../../desktop/src/shared/appAccounts";
+import { routeMobileCall } from "../src/state/unified";
 import { pairingTitle } from "../src/features/market/agents/logic";
 import {
   addOptions,
@@ -51,6 +53,93 @@ const brave = entry({ id: "brave", transport: "stdio", url: undefined, package: 
 const sqlite = entry({ id: "sqlite", transport: "stdio", url: undefined, package: "mcp-sqlite", version: "1.0.0", license: "MIT", command: "npx -y mcp-sqlite@1.0.0", env: [] });
 const figma = entry({ id: "figma", url: "http://127.0.0.1:3845/mcp", local: "Needs Figma's desktop app, with its MCP server turned on.", category: "design", categoryName: "Design and media" });
 const ENTRIES = [context7, notion, render, brave, figma];
+
+const mine: AppAccount = { serverId: "my-id", serverName: "mail", label: "Work", person: "me", mine: true, shared: false, enabled: true, added: true };
+const shared: AppAccount = { serverId: "team-id", serverName: "team", label: null, mine: false, shared: true, enabled: true, added: true };
+const mail = entry({ id: "himalaya", transport: "program", auth: "mail", providers: [{ id: "gmail", name: "Gmail", custom: false }, { id: "other", name: "Other", custom: true }] });
+
+test("older computers keep the ordinary catalog and never offer the mail program as a plain Add", () => {
+  const catalog = { entries: [notion, mail], categories: [] };
+  assert.deepEqual(catalogForHost(catalog, false)?.entries, [notion]);
+  assert.equal(catalogForHost(catalog, true), catalog);
+});
+
+test("shared accounts stay shared for the owner; members can only manage their own", () => {
+  const other = { ...mine, serverId: "other", mine: false, person: "other" };
+  const accounts = [shared, other, mine];
+  assert.deepEqual(accountGroups(accounts, false).map(g => [g.title, g.accounts]), [["Yours", [mine]], ["Shared by owner", [shared]]]);
+  const owner = accountGroups([{ ...shared, mine: true }, other, mine], true);
+  assert.deepEqual(owner.map(g => g.accounts.map(a => a.serverId)), [["my-id"], ["team-id"], ["other"]]);
+  assert.equal(accountInfo(notion, shared, false).manage, false);
+  assert.equal(accountInfo(notion, other, true).remove, true);
+  assert.equal(accountInfo(notion, { ...mine, signingIn: true }, false).status, "Signing in…");
+  assert.equal(accountInfo(notion, { ...mine, signedIn: true }, false).status, "Signed in");
+});
+
+test("adding a private account beside a shared one keeps explicit assignments and omits member sharing", () => {
+  const app = { ...notion, added: true, serverId: shared.serverId, accounts: [shared] };
+  const draft = { ...accountDraft(app, false), label: "  Personal  " };
+  assert.deepEqual(accountPlan(app, draft, false, ["one"], false), { options: { label: "Personal", bots: ["one"] } });
+  assert.deepEqual(accountPlan(notion, accountDraft(notion, true), true, "all", false), { options: { shared: true, bots: "all" } });
+  assert.deepEqual(accountPlan(app, draft, true, "all", false), { options: { shared: false, label: "Personal", bots: "all" } });
+});
+
+test("clearing a prefilled account label is distinct from leaving it out when adding again", () => {
+  const app = { ...render, accounts: [mine] };
+  const draft = accountDraft(app, false, mine);
+  draft.label = "  ";
+  assert.deepEqual(accountPlan(app, draft, false, undefined, false, mine), { options: { label: "" } });
+  assert.deepEqual(accountPlan(app, accountDraft(app, false), false, undefined, false), { options: {} });
+});
+
+test("mail requires an address, a new password and valid custom endpoints; presets drop hidden fields", () => {
+  const draft = accountDraft(mail, true);
+  const plan = () => accountPlan(mail, draft, true, "all", true);
+  assert.match(plan().error ?? "", /email/i);
+  draft.email = "user@example.org";
+  assert.match(accountPlan(mail, draft, true, "all", false).error ?? "", /password/i);
+  draft.provider = "other";
+  for (const imap of ["", "host", "imap..example:993", "a:0", "a:65536", "a:1:2", "https://a:993"]) {
+    draft.imap = imap;
+    assert.match(plan().error ?? "", /IMAP/);
+  }
+  draft.imap = "imap.example.org:993";
+  assert.match(plan().error ?? "", /SMTP/);
+  draft.smtp = "smtp.example.org:587";
+  draft.starttls = true;
+  assert.deepEqual(plan(), { options: { shared: true }, mail: { email: draft.email, provider: "other", imap: draft.imap, smtp: draft.smtp, starttls: true, organize: false, send: false, bots: "all" } });
+  draft.provider = "gmail";
+  assert.deepEqual(plan().mail, { provider: "gmail", email: draft.email, organize: false, send: false, bots: "all" });
+});
+
+test("mail edits keep the account, grants and assignments without assuming a provider or asking for a saved password", () => {
+  const account = { ...mine, email: "work@example.org", allows: { read: true, organize: true, send: false } };
+  const app = { ...mail, accounts: [account] };
+  const draft = accountDraft(app, false, account);
+  assert.match(accountPlan(app, draft, false, undefined, false, account).error ?? "", /provider/i);
+  draft.provider = "gmail";
+  assert.deepEqual(accountPlan(app, draft, false, undefined, false, account), { options: {}, mail: { provider: "gmail", serverId: "my-id", label: "Work", email: account.email, organize: true, send: false } });
+  assert.match(accountPlan({ ...app, accounts: [] }, draft, false, undefined, false, account).error ?? "", /no longer available/);
+});
+
+test("a shared mailbox keeps its custom login and endpoints on a scope-only edit", () => {
+  const saved = { provider: "other", email: "work@example.org", username: "work", imap: "mail.example.org:993", smtp: "mail.example.org:587", starttls: true };
+  const account = { ...shared, mine: true, email: saved.email, mail: saved };
+  const app = { ...mail, accounts: [account] };
+  const draft = accountDraft(app, true, account);
+  draft.organize = true;
+  assert.deepEqual(accountPlan(app, draft, true, undefined, false, account), { options: { shared: true }, mail: { ...saved, serverId: shared.serverId, organize: true, send: false } });
+  assert.deepEqual(accountPlan(app, chooseProvider(draft, "gmail"), true, undefined, true, account).mail, { email: saved.email, provider: "gmail", serverId: shared.serverId, organize: true, send: false });
+});
+
+test("mail input and account IDs never route a call away from the selected computer", () => {
+  const ctx = { primaryId: "a", settingsHostId: "b", poolIds: ["a", "b"] };
+  for (const method of ["mcpCatalog.list", "mcpCatalog.addMail", "mcpCatalog.removeAccount"]) {
+    const args = method === "mcpCatalog.addMail" ? [{ label: "rh~a~other", bots: ["one"] }, "rh~a~text"] : method === "mcpCatalog.removeAccount" ? ["rh~a~other"] : [];
+    assert.deepEqual(routeMobileCall(method, args, ctx), { kind: "single", hostId: "b", args });
+    assert.equal(routeMobileCall(method, args, { ...ctx, poolIds: ["a"] }).kind, "unavailable");
+  }
+});
 
 const agent = (over: Partial<MarketAgent> & { id: string }): MarketAgent => ({ name: over.id, role: "", summary: "", marketplace: "botkins", marketplaceName: "Botkins", builtIn: true, ...over });
 const AGENTS = [

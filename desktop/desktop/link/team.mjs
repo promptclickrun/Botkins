@@ -387,10 +387,13 @@ const POLICY = {
   "market.recipeDraftPreview": "owner",
   "market.recipeDraftInstall": "owner",
   "market.recipeDraftExport": "owner",
-  // The direct apps catalog: anyone who sees tools may read it. Adding one can start a program on
-  // the computer and stores keys in its vault, so it is the owner's, as a sign-in is.
+  // The direct apps catalog: anyone who sees tools may read it. A member who may use tools adds
+  // their own accounts ("app-accounts-v1"): the computer makes each one theirs alone, used only in
+  // their turns, and never lets them change the owner's or another member's (desktop/mcp-catalog.mjs).
   "mcpCatalog.list": ["mcp", "view"],
-  "mcpCatalog.add": "owner",
+  "mcpCatalog.add": ["mcp", "use"],
+  "mcpCatalog.addMail": ["mcp", "use"],
+  "mcpCatalog.removeAccount": ["mcp", "use"],
   saveSkill: ["skills", "create"],
   removeSkill: ["skills", "delete"],
   setSkillEnabled: ["skills", "manage"],
@@ -401,9 +404,13 @@ const POLICY = {
   setSourceRecordTypes: "owner",
   removeMcpServer: ["mcp", "delete"],
   testMcpServer: ["mcp", "use"],
-  signInMcpServer: "owner",
-  cancelMcpSignIn: "owner",
-  signOutMcpServer: "owner",
+  // A member signs in only to their own accounts: the computer checks the server is theirs (desktop/device-call.mjs).
+  signInMcpServer: ["mcp", "use"],
+  cancelMcpSignIn: ["mcp", "use"],
+  signOutMcpServer: ["mcp", "use"],
+  // A sign-in in the phone's own browser, on the member's own account only (MEMBER_SERVER_CALLS below).
+  "link.startMcpSignIn": ["mcp", "use"],
+  "link.finishMcpSignIn": ["mcp", "use"],
   importMcpServers: "owner",
   credentials: "owner",
   removeCredential: "owner",
@@ -859,6 +866,8 @@ const ISOLATED_CALLS = new Set([
   "wikiTree", "wikiPage", "saveWikiPage", "workflowsList", "projectArtifacts", "artifacts.read", "artifacts.thumbnail",
   "addTodo", "updateTodo", "moveTodo", "deleteTodo", "saveTask", "moveTask",
 ]);
+/** The calls on one tool server (its id first) that a member may make only on an account of their own. */
+const MEMBER_SERVER_CALLS = new Set(["setMcpServerEnabled", "removeMcpServer", "testMcpServer", "signInMcpServer", "cancelMcpSignIn", "signOutMcpServer", "link.startMcpSignIn", "link.finishMcpSignIn"]);
 const SELF_METHODS = new Set([
   "link.push.register",
   "link.push.prefs",
@@ -1821,6 +1830,8 @@ export function authorize(principal, team, method, args = [], lookups = {}) {
     action = "view";
   }
   if (!hasAction(role.perms, scope, action)) return "Your team role can't do that.";
+  // The link's own calls reach the app with no caller, so whose server it is is checked here (the app checks its own calls again).
+  if (MEMBER_SERVER_CALLS.has(method) && lookup("mcpServer", args[0], lookups)?.person !== principal.memberId) return "Only its owner can change that tool.";
   if (method === "inboxTodos" && args[0]?.assignTo !== undefined) return "Only the owner can assign a personal to-do.";
   if (method === "setModel" && !["chat", "bot"].includes(args[0])) return "Only the owner can change shared model defaults.";
   if (scope === "agents" && action === "chat" && !hasAction(role.perms, "chats", "view")) return "Your role needs access to chats.";
@@ -2339,7 +2350,8 @@ export function filterParts(parts, principal, team, extra = {}) {
     out.board = can("today") ? (parts.board ?? []).filter((item) => !item.botId || botIds.has(item.botId)) : [];
   }
   out.skills = can("skills") ? scrub(parts.skills ?? emptySkills) : emptySkills;
-  out.mcp = can("mcp") ? scrub(parts.mcp ?? []).map((server) => (server && typeof server === "object" ? (({ backgroundSync: _bg, recordTypes: _rt, inferredRecordTypes: _irt, ...rest }) => rest)(server) : server)) : [];
+  // A member sees the shared tool servers and their own accounts, never another member's (app accounts).
+  out.mcp = can("mcp") ? scrub((parts.mcp ?? []).filter((server) => !server?.person || server.person === me)).map((server) => (server && typeof server === "object" ? (({ backgroundSync: _bg, recordTypes: _rt, inferredRecordTypes: _irt, ...rest }) => rest)(server) : server)) : [];
   out.plugins = can("plugins") ? scrub(parts.plugins ?? []) : [];
   out.settings = can("settings") ? Object.fromEntries(Object.entries(parts.settings ?? {}).filter(([name]) => MEMBER_PREFERENCE_FIELDS.includes(name))) : {};
   if ((can("agents") || can("settings")) && (typeof view.showRoutineChats === "boolean" || Object.hasOwn(parts.settings ?? {}, "showRoutineChats"))) {

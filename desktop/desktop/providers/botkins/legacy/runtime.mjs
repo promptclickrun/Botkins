@@ -56,7 +56,7 @@ export class LegacySession extends ProviderSession {
    */
   compatible(spec) {
     const sent = tools => (tools ?? []).map(({ name, description, parameters }) => ({ name, description: description ?? "", parameters: parameters ?? null }));
-    return ["botId", "folder", "sourcesOnly", "temporary", "coding", "unattended", "autonomous", "skills", "instructions", "context", "cacheRetention", "compaction", "inference", "mcpServers", "servers", "skillList", "packages", "model", "maxOutputTokens", "outputSchema"].every(key => isDeepStrictEqual(this.spec[key], spec[key])) &&
+    return ["botId", "folder", "shellHome", "sourcesOnly", "temporary", "coding", "unattended", "autonomous", "skills", "instructions", "context", "cacheRetention", "compaction", "inference", "mcpServers", "servers", "skillList", "packages", "model", "maxOutputTokens", "outputSchema"].every(key => isDeepStrictEqual(this.spec[key], spec[key])) &&
       isDeepStrictEqual(sent(this.spec.tools), sent(spec.tools));
   }
 
@@ -209,7 +209,7 @@ export class LegacySession extends ProviderSession {
     const factories = [pi => this.extension(pi)];
     const hasServers = Object.keys(this.servers).length > 0;
     // Pi's MCP extension spills oversized output before tool_result and exposes no spill option.
-    if (hasServers) factories.push({ name: "mcp", factory: createMcpExtension({ createTransport: await mcpTransportFactory(), loadConfig: () => ({ servers: [], errors: [] }), logPath: join(agentDir, "mcp.log"),
+    if (hasServers) factories.push({ name: "mcp", factory: createMcpExtension({ createTransport: await mcpTransportFactory(spec.shellHome), loadConfig: () => ({ servers: [], errors: [] }), logPath: join(agentDir, "mcp.log"),
       credentials: { forServer: () => ({ load: () => undefined, save() {}, withRefreshLock: fn => fn() }), tokens: () => undefined, remove: () => false } }) });
     // Reviewed Marketplace packages load as Pi's `-e` sources do: their extensions, prompt templates
     // and skills, and nothing of the person's own Pi setup or of the project's .pi folder.
@@ -223,7 +223,7 @@ export class LegacySession extends ProviderSession {
     if (error) throw new Error("Botkins couldn't load its session extension: " + error.error);
     const customTools = [...this.tools.values()].map(tool => this.cancellable({ ...tool, execute: (...args) => this.tools.get(tool.name).execute(...args) }));
     if (!spec.sourcesOnly) {
-      const env = await cliEnv({ BOTKINS_BOT_ID: spec.botId }, provider.env);
+      const env = await cliEnv({ BOTKINS_BOT_ID: spec.botId, ...spec.shellHome }, provider.env);
       customTools.push(this.cancellable(harnessShell(createBashToolDefinition(cwd, { spawnHook: ctx => ({ ...ctx, env: { ...env } }) }), cwd)));
       customTools.push(this.cancellable(harnessRead(createReadToolDefinition(cwd))));
     }

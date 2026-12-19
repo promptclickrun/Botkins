@@ -8,6 +8,7 @@ import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "no
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { BotkinsHarnessProvider } from "../desktop/providers/botkins/index.mjs";
+import { personHome } from "../desktop/person-home.mjs";
 import { pluginSession } from "../desktop/plugin-runtime.mjs";
 import { BotkinsEngine, botkinsWording } from "../desktop/providers/botkins/default/index.mjs";
 import { fileTools, usesPatch } from "../desktop/providers/botkins/default/config.mjs";
@@ -1433,6 +1434,20 @@ test("Botkins emits session.usage_info per step, tracks switchModel context limi
   await session.switchModel({ model: "gpt-5.5", source: "botkins-chatgpt" });
   await session.send({ prompt: "Turn 2" });
   assert.deepEqual(usageInfo.at(-1), { currentTokens: 5400, tokenLimit: 400000, cache: "estimated" });
+});
+
+test("a warm Botkins shell applies the chat member's home and restores the owner without extra PUTs", async (t) => {
+  const { provider, log, dir } = await engineSetup(t);
+  const first = personHome(dir, "first").env;
+  const second = personHome(dir, "second").env;
+  for (const shellHome of [first, { ...first }, second, null]) {
+    const session = await provider.openSession(spec({ shellHome, established: log.sessions.size > 0 }));
+    await session.send({ prompt: "Hi" });
+    assert.deepEqual(log.sessions.get(session.sessionId).environment, { PATH: "/usr/bin", HOME: "/home/person", ...shellHome });
+    await session.close();
+  }
+  assert.equal(log.sessions.size, 1);
+  assert.equal(log.requests.filter(([method, path]) => method === "PUT" && path.endsWith("/environment")).length, 3);
 });
 
 test("warm Botkins reuse: steady-state turn 2 does 0 config writes, 0 agent polls, and 0 MCP/bridge PUTs while refreshing handlers and syncing changes", async (t) => {

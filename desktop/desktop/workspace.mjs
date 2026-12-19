@@ -68,6 +68,7 @@ import { defineTool, Providers } from "./providers/index.mjs";
 import { ProviderCliUpdates } from "./providers/cli-updates.mjs";
 import { CopilotProvider } from "./providers/copilot/index.mjs";
 import { Integrations } from "./integrations.mjs";
+import { personHome, personOfChat } from "./person-home.mjs";
 import { forgetBotSwitches } from "./link/install-bots.mjs";
 import { Plugins } from "./plugins.mjs";
 import { authorizedHooks, combineHooks, Hooks } from "./hooks.mjs";
@@ -4967,6 +4968,8 @@ export class Workspace {
       const searchTool = createClaudeGatewaySearchTool({
         ws: this,
         bot,
+        chat,
+        task,
         sessionKey: claudeSessionKey,
         gateway: this.harness?.gateway ?? null,
         deferredTools,
@@ -5312,7 +5315,7 @@ export class Workspace {
         : this.mcpServerPolicy(bot, typeof server === "string" ? server : server?.name).setting !== "off";
     };
     let routing = access.mcp && !drafting(run) && run?.mode !== "plan" && !check && !run?.widgetId && !task?.compactRequested
-      ? this.mcpApps.prepare(bot, { routeAll: expectDeferred, allowServer: allowMcpServer, mustRouteServer: mustRouteMcpServer })
+      ? this.mcpApps.prepare(bot, { routeAll: expectDeferred, allowServer: allowMcpServer, mustRouteServer: mustRouteMcpServer, person: personOfChat(chat) })
       : null;
     routing?.catch(() => {});
     const previous = task?.recovering && run?.recovery?.botId === bot.id ? run.recovery.route : null;
@@ -5644,9 +5647,9 @@ export class Workspace {
     // Always/On demand/Off policy as Botkins tools. Each server stays on the side it began the
     // session on (`prompt.record.routes`), changing the tool list at most once.
     const routed = allowMcp
-      ? await (routing ?? this.mcpApps.prepare(bot, { routeAll: isDeferred, allowServer: allowMcpServer, mustRouteServer: mustRouteMcpServer }))
+      ? await (routing ?? this.mcpApps.prepare(bot, { routeAll: isDeferred, allowServer: allowMcpServer, mustRouteServer: mustRouteMcpServer, person: personOfChat(chat) }))
       : new Map();
-    const ownServers = allowMcp ? this.integrations.serversFor(bot, { liveOAuth }) : {};
+    const ownServers = allowMcp ? this.integrations.serversFor(bot, { liveOAuth, person: personOfChat(chat) }) : {};
     for (const name of Object.keys(ownServers)) {
       const rec = (this.integrations?.servers ?? []).find((s) => s.name === name);
       if (!allowMcpServer(rec ?? { name, ...(ownServers[name] ?? {}), _directConfig: ownServers[name] })) delete ownServers[name];
@@ -5663,10 +5666,13 @@ export class Workspace {
     if (pluginEntriesToRoute.length > 0) {
       const pluginExtraServers = this.pluginServers(bot, pluginSpec, pluginEntriesToRoute);
       const pluginNames = new Set(pluginExtraServers.map((s) => s.name));
+      // Only the plugin servers given here: a stored account with the same name never stands in for one.
       const pluginRouted = await this.mcpApps.prepare(bot, {
         routeAll: true,
+        stored: false,
         allowServer: (server) => pluginNames.has(server.name),
         extraServers: pluginExtraServers,
+        person: personOfChat(chat),
       });
       for (const [name, entry] of pluginRouted) {
         if (!routed.has(name)) routed.set(name, entry);
@@ -5684,7 +5690,7 @@ export class Workspace {
       const seenServers = new Set();
       const offIds = new Set(bot?.mcpOff ?? []);
       const serverNames = [
-        ...(this.integrations?.servers ?? []).filter((s) => s?.enabled && !offIds.has(s.id) && allowMcpServer(s)).map((s) => s.name),
+        ...(this.integrations?.serversOf(personOfChat(chat)) ?? []).filter((s) => s?.enabled && !offIds.has(s.id) && allowMcpServer(s)).map((s) => s.name),
         ...Object.keys(ownServers),
         ...Object.keys(pluginMcpServers),
       ];
@@ -5905,6 +5911,7 @@ export class Workspace {
       // Skills and MCP servers reflect this bot's switches in Settings.
       skills: allowSkills ? this.integrations.skillsFor(bot, { member: access.member }) : { directories: [], disabled: [] },
       mcpServers,
+      shellHome: personHome(this.dir, personOfChat(chat))?.env ?? null,
       // A remote MCP server that signs in with OAuth gets its token from the vault when it asks.
       mcpAuth: async (request) => {
         if (!allowMcp) return null;
@@ -6567,7 +6574,7 @@ export class Workspace {
       if (this.accessForTurn(chat, null).mcp) {
         const routeAll = toolLoadingFor(this.state.settings, this.harness?.effective?.() ?? "") === "deferred";
         const allowServer = (server) => this.mcpServerPolicy(bot, server?.name).setting !== "off";
-        void this.mcpApps.prepare(bot, { routeAll, allowServer }).catch(() => {});
+        void this.mcpApps.prepare(bot, { routeAll, allowServer, person: personOfChat(chat) }).catch(() => {});
       }
       const { provider } = await this.runnerFor(this.effectiveModel(chat));
       await provider.warm({ coding: provider.id === BOTKINS && !!this.projects.folderFor(chat) });

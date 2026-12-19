@@ -28,10 +28,14 @@
 // Integrations.saveServer, and never shown, logged or sent back: a client sees only whether it is set.
 // A stdio entry starts a program, so it is added only with `confirm` equal to the exact line shown.
 
+import { createHash, randomUUID } from "node:crypto";
 import { MCP_CATALOG_METHODS } from "./link/methods.mjs";
 import { installBots } from "./link/install-bots.mjs";
+import { accountToml, allowsOf, configPath, HIMALAYA_APP, installHimalaya, MAIL_PROVIDERS, mailSettings, PASSWORD_ENV, passwordCommand, readAccount, serverArgs, writeAccount } from "./himalaya.mjs";
 
 export const MCP_CATALOG_CAPABILITY = "mcp-catalog-v1";
+/** Accounts per person on each app, and Himalaya Mail (mcpCatalog.addMail, mcpCatalog.removeAccount). */
+export const APP_ACCOUNTS_CAPABILITY = "app-accounts-v1";
 export { MCP_CATALOG_METHODS };
 
 /** The categories, in the order a client shows them. */
@@ -111,6 +115,8 @@ export const CATALOG = Object.freeze(
     { id: "brave-search", name: "Brave Search", category: "research", description: "Private web, news and image search from Brave.", transport: "stdio", package: "@brave/brave-search-mcp-server", version: "2.1.4", license: "MIT", auth: "key", keys: apiKey({ env: "BRAVE_API_KEY" }), docs: "https://github.com/brave/brave-search-mcp-server", verdict: "published 2026-09-17" },
     { id: "airtable", name: "Airtable", category: "data", description: "Read and update the bases and tables you keep in Airtable.", transport: "stdio", package: "airtable-mcp-server", version: "1.14.0", license: "MIT", auth: "key", keys: [{ id: "key", label: "Personal access token", env: "AIRTABLE_API_KEY" }], docs: "https://github.com/domdomegg/airtable-mcp-server", verdict: "published 2026-07-27" },
     { id: "resend", name: "Resend", category: "mail", description: "Send email from your own domain, after you approve each one.", transport: "stdio", package: "resend-mcp", version: "2.28.0", license: "MIT", auth: "key", keys: apiKey({ env: "RESEND_API_KEY" }), docs: "https://github.com/resend/resend-mcp", verdict: "published 2026-11-03" },
+    // ── Mail from any provider: a pinned program Botkins downloads (desktop/himalaya.mjs) ──
+    { id: "himalaya", name: "Himalaya Mail", category: "mail", description: "Mail from any IMAP, SMTP or JMAP provider, read only until you allow more.", transport: "program", program: "himalaya", version: "3.0.0", license: "MIT OR Apache-2.0", auth: "mail", docs: "https://github.com/pimalaya/himalaya", verdict: "himalaya mcp answered initialize and envelope_list on a Maildir account", checked: "2026-12-18" },
     { id: "hubspot", name: "HubSpot", category: "work", description: "Contacts, companies and deals in your HubSpot CRM.", transport: "stdio", package: "@hubspot/mcp-server", version: "0.4.0", license: "MIT", auth: "key", keys: [{ id: "key", label: "Private app access token", env: "PRIVATE_APP_ACCESS_TOKEN" }], docs: "https://developers.hubspot.com/ai-tools/mcp", verdict: "published 2025-06-18" },
   ].map((entry) => Object.freeze({ checked: WHEN, ...entry })),
 );
@@ -157,7 +163,11 @@ export function publicEntry(entry) {
     description: entry.description,
     transport: entry.transport,
     auth: entry.auth,
-    ...(entry.transport === "http" ? { url: entry.url } : { package: entry.package, version: entry.version, license: entry.license, command: commandLine(entry), env: entry.keys.map((key) => key.env) }),
+    ...(entry.transport === "http"
+      ? { url: entry.url }
+      : entry.transport === "program"
+        ? { version: entry.version, license: entry.license, providers: Object.entries(MAIL_PROVIDERS).map(([id, p]) => ({ id, name: p.name, ...(p.hint && { hint: p.hint }), custom: !p.imap })) }
+        : { package: entry.package, version: entry.version, license: entry.license, command: commandLine(entry), env: entry.keys.map((key) => key.env) }),
     keys: (entry.keys ?? []).map((key) => ({ id: key.id, label: key.label, ...(key.hint && { hint: key.hint }) })),
     docs: entry.docs,
     icon: { letter: entry.name.charAt(0).toUpperCase() },
@@ -207,28 +217,75 @@ function keyValues(entry, given, { required }) {
   return out;
 }
 
-/** A server name for a new entry that no other server has. */
-function freeName(entry, servers) {
+/**
+ * A server name for a new account that no other server has. A person's own account carries a short
+ * mark of theirs ("cloudflare-a1b2"), since names are the computer's and a bot sees its servers by name.
+ */
+function freeName(entry, servers, person = null) {
   const taken = new Set(servers.map((server) => server.name.toLowerCase()));
+  const base = person ? entry.id + "-" + createHash("sha256").update(person).digest("hex").slice(0, 4) : entry.id;
   for (let n = 1; n < 100; n++) {
-    const name = n === 1 ? entry.id : entry.id + "-" + n;
+    const name = n === 1 ? base : base + "-" + n;
     if (!taken.has(name)) return name;
   }
-  throw new Error("Rename one of your tools named " + entry.id + " first.");
+  throw new Error("Rename one of your tools named " + base + " first.");
 }
+
+/** One account of an app as a client sees it: whose it is, and its state. Never a secret. */
+function accountOf(entry, server, viewer, dataDir) {
+  const mine = server.person ? server.person === viewer : viewer === "owner";
+  // Mail settings: the address for the owner or the account's own person; the rest only to whoever may edit it (`mine`).
+  const mail = entry.id === HIMALAYA_APP && (mine || viewer === "owner") ? readAccount(configPath(dataDir, server.person ?? "shared", server.id)) : null;
+  return {
+    serverId: server.id,
+    serverName: server.name,
+    label: server.label ?? (server.person ? null : "Shared"),
+    ...(server.person && { person: server.person }),
+    shared: !server.person,
+    mine,
+    enabled: server.enabled,
+    ...stateOf(entry, server),
+    ...(entry.id === HIMALAYA_APP && {
+      allows: allowsOf(server.args),
+      ...((mine || viewer === "owner") && { email: mail?.email ?? null }),
+      // { provider, email, username, imap, smtp, starttls } for the edit form, or null when its config is gone.
+      ...(mine && { mail }),
+    }),
+  };
+}
+
+/** Whether a server is an account of this entry: tagged with it, or (shared, from before accounts) the same address or package. */
+const isAccountOf = (entry, server) => server.app === entry.id || (!server.app && !server.person && serverFor(entry, [server]) === server);
+
+/** The catalog app a server is an account of, by the same rule as the list (isAccountOf), or undefined. */
+export const appOf = (server) => server?.app ?? CATALOG.find((entry) => isAccountOf(entry, server))?.id;
 
 /**
  * The calls. `getIntegrations()` is the workspace's Integrations (desktop/integrations.mjs): its
  * `saveServer` seals every header and environment value into the vault, and `publicServers` shows
- * names only.
+ * names only. `person` is who calls ("owner" or a member id, put in by the link, never by the client).
+ *
+ * App accounts ("app-accounts-v1"): an app is listed once and holds accounts. A shared account
+ * (no `person`) is the owner's, for everyone; a member's own account is theirs alone and replaces
+ * the shared one in their turns (Integrations.serversOf). The owner adds shared accounts with
+ * `shared: true`, or their own; a member's `add` always makes their own.
  */
-export function mcpCatalog(getIntegrations) {
+export function mcpCatalog(getIntegrations, { install = installHimalaya } = {}) {
+  /** The shared account of an entry, or the caller's own (the one `add` configures again). */
+  const target = (entry, servers, person, shared) => servers.find((server) => isAccountOf(entry, server) && (shared ? !server.person : server.person === person));
   return {
-    /** Every entry with its state on this computer, and the categories in order. */
-    list() {
-      const servers = getIntegrations().publicServers();
+    /** Every entry with its accounts that the caller may see, and the categories in order. */
+    list(person = "owner") {
+      const integrations = getIntegrations();
+      const servers = integrations.publicServers(person);
       return {
-        entries: CATALOG.map((entry) => ({ ...publicEntry(entry), ...stateOf(entry, serverFor(entry, servers)) })),
+        entries: CATALOG.map((entry) => {
+          const accounts = servers.filter((server) => isAccountOf(entry, server)).map((server) => accountOf(entry, server, person, integrations.ws.dir));
+          // The top-level state stays the account this caller's turns use, so an older client keeps working.
+          const used = accounts.find((a) => a.mine && !a.shared) ?? accounts.find((a) => a.shared);
+          const server = used && servers.find((s) => s.id === used.serverId);
+          return { ...publicEntry(entry), ...stateOf(entry, server), accounts };
+        }),
         categories: Object.entries(CATEGORIES).map(([id, name]) => ({ id, name, count: CATALOG.filter((entry) => entry.category === id).length })),
       };
     },
@@ -236,17 +293,20 @@ export function mcpCatalog(getIntegrations) {
      * Adds an entry as a tool server, or sets its keys again ("Configure"). `keys` maps each key's id
      * to the value typed; on an entry already added, a key left out keeps the stored one. A stdio
      * entry needs `confirm` to be its exact command line, the one shown to the person.
-     * Answers { serverId, next }: "sign-in" when the server still needs the browser sign-in
-     * (`signInMcpServer`), else "done".
+     * `shared` (owner only) adds the account everyone uses; otherwise it is the caller's own.
+     * `label` names the account ("Work"): a blank one clears it, and one left out keeps it on an edit. Answers { serverId, next }: "sign-in" when the server
+     * still needs the browser sign-in (`signInMcpServer`), else "done".
      */
-    add(id, options = {}) {
+    add(id, options = {}, person = "owner") {
       if (typeof id !== "string") throw new Error("Choose an app from the catalog.");
       const entry = byId.get(id);
       if (!entry) throw new Error("That app isn't in the catalog.");
       if (options == null || typeof options !== "object" || Array.isArray(options)) throw new Error("Invalid options.");
+      if (entry.transport === "program") throw new Error("Add a " + entry.name + " account with its own form.");
+      const shared = person === "owner" ? options.shared !== false : false;
       const integrations = getIntegrations();
-      const servers = integrations.publicServers();
-      const existing = serverFor(entry, servers);
+      const servers = integrations.publicServers(person);
+      const existing = target(entry, servers, person, shared);
       if (entry.transport === "stdio" && options.confirm !== commandLine(entry)) throw new Error("Botkins starts " + commandLine(entry) + " on this computer. Confirm it to add " + entry.name + ".");
       // An older version that holds a key is moved to the catalog's command; the vault refuses to carry the key there, so it is asked for again before anything changes.
       const moved = moves(entry, existing);
@@ -266,27 +326,94 @@ export function mcpCatalog(getIntegrations) {
         for (const key of entry.keys ?? []) if (key[kind]) out[where(key)] = valueOf(key);
         return out;
       };
+      // Names are unique on the computer, so a member's account is named after the app and a short mark of theirs.
+      const name = existing?.name ?? freeName(entry, integrations.servers, shared ? null : person);
+      const own = { app: entry.id, ...(!shared && { person }), ...(typeof options.label === "string" && { label: options.label }) };
       let data;
       if (entry.transport === "stdio") {
         // A server added by hand with another version is moved to the catalog's version, which the person just confirmed.
-        data = { ...(existing && { id: existing.id }), name: existing?.name ?? freeName(entry, servers), type: "stdio", enabled: true, ...programOf(entry), env: pairsFor("env", moved ? [] : existing?.env), ...(existing?.cwd && { cwd: existing.cwd }) };
+        data = { ...(existing && { id: existing.id }), name, type: "stdio", enabled: true, ...programOf(entry), env: pairsFor("env", moved ? [] : existing?.env), ...(existing?.cwd && { cwd: existing.cwd }), ...own };
       } else {
         data = {
           ...(existing && { id: existing.id }),
-          name: existing?.name ?? freeName(entry, servers),
+          name,
           type: existing?.type ?? "http",
           enabled: true,
           url: existing?.url ?? entry.url,
           headers: pairsFor("header", existing?.headers),
           // Sign-in is turned on for an OAuth entry; a server that already has it keeps its own settings.
           ...(entry.auth === "oauth" && !(existing?.auth?.type === "oauth") && { oauth: {} }),
+          ...own,
         };
       }
       if (!existing || options.bots !== undefined) data.bots = installBots(integrations.ws.state, options.bots);
-      const serverId = integrations.saveServer(data);
-      const after = integrations.publicServers().find((server) => server.id === serverId);
+      const serverId = integrations.saveServer(data, { by: person });
+      const after = integrations.publicServers(person).find((server) => server.id === serverId);
       const signedIn = after?.auth?.type === "oauth" && after.auth.signedIn && !after.auth.needsSignIn;
       return { serverId, next: entry.auth === "oauth" && !signedIn ? "sign-in" : "done" };
+    },
+    /**
+     * Adds or changes a Himalaya Mail account. `mail` is { provider, email, username?, imap?, smtp?,
+     * starttls?, label?, organize?, send?, serverId? }; `password` is typed once and goes to the
+     * vault (required for a new account, kept when left out on an edit). `shared` (owner only) makes
+     * it everyone's. Downloads the pinned program on first use. Answers { serverId, next: "done" }.
+     */
+    async addMail(mail, password, person = "owner", { shared = false } = {}) {
+      const integrations = getIntegrations();
+      const entry = byId.get(HIMALAYA_APP);
+      if (!mail || typeof mail !== "object") throw new Error("Enter the mail account's settings.");
+      const settings = mailSettings(mail);
+      const existing = mail.serverId ? integrations.server(mail.serverId) : null;
+      // An edit keeps the account's owner: the owner may change the shared one or their own, a member only theirs.
+      if (existing && (existing.app !== HIMALAYA_APP || (person === "owner" ? existing.person && existing.person !== "owner" : existing.person !== person)))
+        throw new Error("That isn't your " + entry.name + " account.");
+      const own = existing ? !!existing.person : person !== "owner" || !shared;
+      if (password != null && (typeof password !== "string" || !password || password.length > 4000 || /[\0\r\n]/.test(password))) throw new Error("That password can't be used. Paste it again.");
+      if (!existing && !password) throw new Error("Enter the password for " + settings.email + ".");
+      const program = await install(integrations.ws.dir);
+      const id = existing?.id ?? randomUUID();
+      const path = configPath(integrations.ws.dir, own ? person : "shared", id);
+      const before = existing ? readAccount(path) : null;
+      // A kept password goes only where it was typed for: the same program, config, servers and username.
+      // Organize and Send change only Himalaya's own flags, so they keep it. Anything else asks for it again.
+      if (existing && password == null) {
+        const where = (s) => [s.username, s.imap, s.smtp, s.starttls].join(" ");
+        const now = { username: settings.username, imap: settings.imap.host + ":" + settings.imap.port, smtp: settings.smtp.host + ":" + settings.smtp.port, starttls: settings.starttls && !settings.plain };
+        if (!before || where(before) !== where(now) || existing.command !== program || existing.args?.[1] !== path || !existing.env?.[PASSWORD_ENV])
+          throw new Error("Enter the password for " + settings.email + " again. A saved password only goes to the server it was saved for.");
+      }
+      writeAccount(path, accountToml(settings, passwordCommand()));
+      // The label defaults to the address. A blank one resets it, one left out keeps the account's own, and
+      // one that is still the old address (sent back or kept) follows a new address.
+      const given = typeof mail.label === "string" ? mail.label.trim() : existing?.label ?? "";
+      const label = given && given !== before?.email ? given : settings.email;
+      const name = existing?.name ?? freeName(entry, integrations.servers, own ? person : null);
+      const args = serverArgs(path, { organize: mail.organize === true, send: mail.send === true });
+      const kept = existing && password == null;
+      const data = {
+        ...(existing && { id: existing.id }),
+        name,
+        type: "stdio",
+        enabled: true,
+        command: program,
+        args: existing && kept ? existing.args : args,
+        env: { [PASSWORD_ENV]: password ?? null },
+        app: HIMALAYA_APP,
+        label,
+        ...(own && { person }),
+      };
+      let serverId = integrations.saveServer(existing ? data : { ...data, bots: installBots(integrations.ws.state, mail.bots) }, { by: person, id });
+      // Then the flags, which the stored password doesn't depend on (Integrations.setServerArgs keeps it).
+      if (existing && kept) integrations.setServerArgs(serverId, args);
+      return { serverId, next: "done" };
+    },
+    /** Removes one account the caller may remove: their own, or (owner) any. */
+    removeAccount(serverId, person = "owner") {
+      const integrations = getIntegrations();
+      const server = integrations.server(serverId);
+      if (person !== "owner" && server.person !== person) throw new Error("Only its owner can remove " + server.name + ".");
+      integrations.removeServer(serverId);
+      return true;
     },
   };
 }

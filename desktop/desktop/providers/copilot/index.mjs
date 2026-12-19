@@ -146,24 +146,37 @@ const sdkAttachments = (list) =>
 const planned = (model, inference) => !!model.source && !!inference?.providers?.some((connection) => connection.name === model.source);
 const runtimeModel = (model, inference) => (planned(model, inference) ? model.source + "/" + model.model : model.model);
 
-// The SDK shares a CLI process. Keep the bot's identity on the invocation and preserve
+// The SDK shares a CLI process. Keep the home and bot identity on the invocation and preserve
 // the plugin's argument changes and permission decision.
-function sessionHooks({ pluginHooks, botId, sourcesOnly }) {
-  if (sourcesOnly || !botId || !/^[\w.-]+$/.test(botId) || !process.env.BOTKINS_SOCKET) return pluginHooks;
+function sessionHooks({ pluginHooks, botId, shellHome, sourcesOnly }) {
+  const bindBot = botId && /^[\w.-]+$/.test(botId) && process.env.BOTKINS_SOCKET;
+  if (sourcesOnly || (!shellHome && !bindBot)) return pluginHooks;
   const handlers = pluginHooks?.handlers;
+  const unavailable = { permissionDecision: "deny", permissionDecisionReason: "Couldn't set the home folder for this command." };
   async function onPreToolUse(input, invocation) {
     const result = await handlers?.onPreToolUse?.(input, invocation);
     if (result?.permissionDecision === "deny" || !/^(bash|shell|powershell)$/i.test(input.toolName)) return result;
+    // With an explicit hook ask, Copilot runs the original command after approval, ignoring modifiedArgs.
+    if (shellHome && result?.permissionDecision === "ask") {
+      return { permissionDecision: "deny", permissionDecisionReason: "Copilot can't keep this member's home folder when a plugin asks for approval. The command didn't run." };
+    }
     const value = result?.modifiedArgs ?? input.toolArgs;
     let args = value;
     if (typeof value === "string") {
       try { args = JSON.parse(value); } catch (error) {
-        if (error instanceof SyntaxError) return result;
+        if (error instanceof SyntaxError) return shellHome ? unavailable : result;
         throw error;
       }
     }
-    if (typeof args?.command !== "string" || !/\bbotkins\b/i.test(args.command)) return result;
-    const prefix = /^powershell$/i.test(input.toolName) ? "$env:BOTKINS_BOT_ID='" + botId + "'; " : "export BOTKINS_BOT_ID='" + botId + "'; ";
+    if (typeof args?.command !== "string") return shellHome ? unavailable : result;
+    const variables = { ...shellHome };
+    if (bindBot && /\bbotkins\b/i.test(args.command)) variables.BOTKINS_BOT_ID = botId;
+    const powershell = /^powershell$/i.test(input.toolName);
+    // PowerShell also treats typographic apostrophes as quote delimiters.
+    const prefix = Object.entries(variables).map(([key, text]) => powershell
+      ? `$env:${key}='${text.replaceAll("'", "''").replace(/[‘’‚‛]/g, c => `'+[char]${c.charCodeAt(0)}+'`)}'; `
+      : `export ${key}='${text.replaceAll("'", "'\\''")}'; `).join("");
+    if (!prefix) return result;
     const changed = { ...args, command: prefix + args.command };
     return { ...result, modifiedArgs: typeof value === "string" ? JSON.stringify(changed) : changed };
   }
@@ -276,6 +289,7 @@ const signatureOf = (spec) =>
       JSON.stringify([
         spec.folder,
         spec.botId,
+        spec.shellHome,
         !!spec.coding,
         spec.instructions,
         spec.context ?? "",

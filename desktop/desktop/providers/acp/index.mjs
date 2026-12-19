@@ -102,7 +102,7 @@ class AcpSession extends ProviderSession {
   }
   async start() {
     const { provider, spec } = this;
-    this.agent = await provider.agent(spec.botId);
+    this.agent = await provider.agent(spec.botId, spec.shellHome);
     const { rpc, capabilities, live, open } = this.agent;
     const tools = spec.handlers ? [...spec.tools, ...this.skills.tools] : [];
     // An agent that can't connect to an HTTP MCP server gets no Botkins tools (its status says so).
@@ -113,10 +113,11 @@ class AcpSession extends ProviderSession {
       .map(([name, server]) => acpServer(name, server, capabilities.mcpCapabilities))
       .filter(Boolean);
     if (this.bridge) servers.push({ type: "http", name: BRIDGE, url: this.bridge.url, headers: pairs(this.bridge.headers) });
+    const agentKey = spec.shellHome ? this.agent.key : undefined;
     const known = spec.established && provider.sessions.get(spec.sessionId);
     const { value: loaded, recovered, lost } = await resumeOrRecover({
       spec,
-      hasRef: !!(known && (live.has(known.ref) || capabilities.loadSession)),
+      hasRef: !!(known && known.agentKey === agentKey && (live.has(known.ref) || capabilities.loadSession)),
       isMissing: (error) => missingConversation(error) || error?.code === -32002,
       resume: async () => {
         if (live.has(known.ref)) {
@@ -148,7 +149,7 @@ class AcpSession extends ProviderSession {
     if (recovered) {
       // A conversation the agent doesn't hold continues from Botkins' own transcript.
       this.lost = spec.established ? lost : "";
-      if (!spec.temporary) provider.sessions.set(spec.sessionId, { ref: this.sessionId, told: "", botId: spec.botId });
+      if (!spec.temporary) provider.sessions.set(spec.sessionId, { ref: this.sessionId, told: "", botId: spec.botId, ...(agentKey && { agentKey }) });
     }
     this.options = opened?.configOptions ?? [];
     provider.learn(opened);
@@ -409,12 +410,12 @@ export class AcpProvider extends ModelProvider {
    * @param options.install   { url?, command? }: where to get the tool.
    * @param options.dataDir   Where the session records are kept. Omit to keep them in memory.
    * @param options.bridge    The tool bridge Botkins' tools are offered through.
-   * @param options.spawn     For tests: async () => a StdioRpc-shaped peer instead of the real tool.
+   * @param options.spawn     For tests: async (botId, env) => a StdioRpc-shaped peer instead of the real tool.
    */
-  constructor({ id, name, description = "", command, args = [], signIn, install, dataDir, bridge, binary, spawn, version = "0" } = {}) {
+  constructor({ id, name, description = "", command, args = [], signIn, authUsesXdgData = false, install, dataDir, bridge, binary, spawn, version = "0" } = {}) {
     super();
     if (typeof dataDir !== "string" || !dataDir) throw new Error((name || id) + " needs a dataDir: Botkins keeps harness data only in its data folder, never in the temporary folder.");
-    Object.assign(this, { id, name, description, command, args, signInCommand: signIn, install, dataDir, bridge, binary, spawn, appVersion: version });
+    Object.assign(this, { id, name, description, command, args, signInCommand: signIn, authUsesXdgData, install, dataDir, bridge, binary, spawn, appVersion: version });
     this.sessions = new SessionStore(join(dataDir, "sessions.json"));
     this.reported = new ReportedLimits(join(dataDir, "model-limits.json"));
     this.open = new Set();
@@ -440,11 +441,12 @@ export class AcpProvider extends ModelProvider {
   signedOutMessage() {
     return this.name + " isn't signed in. " + (this.signInCommand ? "Run `" + this.signInCommand + "` in a terminal, then try again." : "Sign in with its own command in a terminal, then try again.");
   }
-  /** ACP has a process environment, not a session environment. Never share a bot's shell identity. */
-  agent(botId) {
-    const key = process.env.BOTKINS_SOCKET ? botId : undefined;
+  /** ACP has no per-tool environment. Separate processes keep member XDG folders apart. */
+  agent(botId, shellHome) {
+    const caller = process.env.BOTKINS_SOCKET ? botId : undefined;
+    const key = JSON.stringify([caller, shellHome?.HOME]);
     if (!this.connections.has(key)) {
-      const pending = this.connect(key).catch(error => {
+      const pending = this.connect(key, caller, shellHome).catch(error => {
         if (this.connections.get(key) === pending) this.connections.delete(key);
         throw error;
       });
@@ -452,21 +454,26 @@ export class AcpProvider extends ModelProvider {
     }
     return this.connections.get(key);
   }
-  async connect(botId) {
+  async connect(key, botId, shellHome) {
+    // HOME and USERPROFILE must still lead the CLI to the host's model account.
+    const env = await cliEnv({ BOTKINS_BOT_ID: botId });
+    for (const [key, value] of Object.entries(shellHome ?? {})) {
+      if (key.startsWith("XDG_") && !(this.authUsesXdgData && key === "XDG_DATA_HOME")) env[key] = value;
+    }
     let rpc;
-    if (this.spawn) rpc = await this.spawn(botId);
+    if (this.spawn) rpc = await this.spawn(botId, env);
     else {
       const file = await this.locate();
       if (!file) throw Object.assign(new Error(this.name + " isn't installed."), { code: "ENOENT" });
       this.spawnedBinary = file;
-      rpc = new StdioRpc(file, this.args, { jsonrpc: true, env: await cliEnv({ BOTKINS_BOT_ID: botId }) });
+      rpc = new StdioRpc(file, this.args, { jsonrpc: true, env });
     }
-    const pending = this.connections.get(botId);
+    const pending = this.connections.get(key);
     // Session identifiers are local to the agent process.
     const open = new Map(), live = new Map();
     rpc.exited?.then(() => {
-      if (this.connections.get(botId) !== pending) return;
-      this.connections.delete(botId);
+      if (this.connections.get(key) !== pending) return;
+      this.connections.delete(key);
       if (!this.connections.size) {
         this.spawnedBinary = null;
         this.cliVersion = "";
@@ -497,7 +504,7 @@ export class AcpProvider extends ModelProvider {
       throw error;
     }
     this.cliVersion = versionOf(started?.agentInfo?.version ?? "");
-    return { rpc, open, live, capabilities: started?.agentCapabilities ?? {}, authMethods: started?.authMethods ?? [], info: started?.agentInfo ?? {} };
+    return { key, rpc, open, live, capabilities: started?.agentCapabilities ?? {}, authMethods: started?.authMethods ?? [], info: started?.agentInfo ?? {} };
   }
   /** Remembers the models and thinking levels a session reported, for the catalog. */
   learn(opened) {
@@ -598,7 +605,8 @@ export class AcpProvider extends ModelProvider {
     this.bridge?.forget(this.id + ":" + sessionId);
     if (!record) return;
     this.sessions.delete(sessionId);
-    const agent = await this.agent(record.botId).catch(() => null);
+    const connection = record.agentKey ? this.connections.get(record.agentKey) : this.agent(record.botId);
+    const agent = await connection?.catch(() => null);
     agent?.live.delete(record.ref);
     await agent?.rpc.request("session/close", { sessionId: record.ref }, 5000).catch(() => {});
   }

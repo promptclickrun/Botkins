@@ -1462,6 +1462,7 @@ export class PiProvider extends ModelProvider {
     const key = hash([
       spec.folder,
       spec.botId,
+      spec.shellHome,
       described.providers,
       spec.temporary,
       !!spec.sourcesOnly,
@@ -1523,6 +1524,7 @@ export class PiProvider extends ModelProvider {
     const env = await cliEnv({
       ...this.tmpEnv(),
       BOTKINS_BOT_ID: spec.botId,
+      ...spec.shellHome,
       PI_CODING_AGENT_DIR: live.agentDir,
       PI_SKIP_VERSION_CHECK: "1",
       PI_TELEMETRY: "0",

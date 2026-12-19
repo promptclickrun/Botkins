@@ -611,14 +611,24 @@ export class OpenCodeSession extends ProviderSession {
   }
   /** Gives the session the bot's instructions: OpenCode's instructions entry, written on every turn. */
   async instruct(api, info) {
-    if (this.spec.botId && !this.spec.sourcesOnly && process.env.BOTKINS_SOCKET) {
+    const { botId, shellHome, sourcesOnly, sessionId, temporary } = this.spec;
+    const bindBot = botId && process.env.BOTKINS_SOCKET;
+    const record = !temporary && this.provider.sessions.get(sessionId);
+    // A resumed owner's session may need to clear a previous member's overrides, even without a socket.
+    if (!sourcesOnly && (bindBot || shellHome || record?.memberHome)) {
+      const variables = { ...(bindBot && { BOTKINS_BOT_ID: botId }), ...shellHome };
+      // A lost PUT response can still mean the engine applied the member's home.
+      if (record && shellHome && !record.memberHome) this.provider.sessions.set(sessionId, { ...record, memberHome: true });
       try {
-        await api.put("/api/session/" + info.id + "/environment", { variables: { BOTKINS_BOT_ID: this.spec.botId } });
+        await api.put("/api/session/" + info.id + "/environment", { variables });
       } catch (error) {
-        // Older external OpenCode servers have no session environment. The CLI will require --bot.
         if (error.status !== 404 && error.status !== 405) throw error;
+        if (record && shellHome && !record.memberHome) this.provider.sessions.set(sessionId, record);
+        if (shellHome || record?.memberHome) throw new Error("This harness can't set the chat's home folder. Update it and try again.", { cause: error });
+        // Older servers can still run owner commands with an explicit --bot.
         console.warn("OpenCode doesn't support a session environment. Use --bot for Botkins installs.");
       }
+      if (record?.memberHome && !shellHome) this.provider.sessions.update(sessionId, current => { delete current.memberHome; });
     }
     await api.put("/api/experimental/session/" + info.id + "/instructions/entries/" + INSTRUCTIONS_KEY, { value: this.spec.instructions + this.skills.instructions + (this.spec.context ?? "") });
   }
@@ -1760,7 +1770,7 @@ export class OpenCodeProvider extends ModelProvider {
     if (!record?.ref) return null;
     const { data } = await (await this.server()).post("/api/session/" + record.ref + "/fork", { ...(toEventId && { before: toEventId }) });
     const id = randomUUID();
-    this.sessions.set(id, { ref: data.id });
+    this.sessions.set(id, { ref: data.id, ...(record.memberHome && { memberHome: true }) });
     return id;
   }
 }

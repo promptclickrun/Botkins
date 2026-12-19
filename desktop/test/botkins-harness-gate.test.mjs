@@ -2,7 +2,11 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { Interactions } from "../desktop/interactions.mjs";
 import { Gate } from "../desktop/providers/botkins/gate.mjs";
-import { mcpServers, closeMcp } from "../desktop/providers/botkins/mcp.mjs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { mcpServers, closeMcp, mcpTransportFactory } from "../desktop/providers/botkins/mcp.mjs";
+import { personHome } from "../desktop/person-home.mjs";
+import { tempDir } from "./fake-copilot.mjs";
 import { DirectMcpOAuth } from "../desktop/providers/shared/direct-mcp-oauth.mjs";
 import { pluginAlias } from "../desktop/providers/shared/runtime.mjs";
 
@@ -143,6 +147,21 @@ test("stopping or replacing a turn while approval is pending denies the call", a
     stop();
     question.resolve({ allow: true });
     assert.equal(await pending, false);
+  }
+});
+
+test("legacy MCP expands ~ in the personal server's home without moving a shared server", async (t) => {
+  const dir = tempDir(t);
+  const shellHome = personHome(dir, "member").env;
+  const server = { type: "stdio", command: "~/bin/example", args: ["~", "~/settings", "plain"], workingDirectory: "~/work" };
+  const { spec, session } = fixture({ shellHome, mcpServers: { personal: { ...server, env: shellHome }, shared: server } });
+  const records = await mcpServers(spec, session);
+  const transport = await mcpTransportFactory(spec.shellHome);
+  for (const [name, home] of [["personal", shellHome.HOME], ["shared", homedir()]]) {
+    const { options } = transport({ config: records[name] }, dir);
+    assert.equal(options.command, join(home, "bin/example"));
+    assert.deepEqual(options.args, [home, join(home, "settings"), "plain"]);
+    assert.equal(options.cwd, join(home, "work"));
   }
 });
 

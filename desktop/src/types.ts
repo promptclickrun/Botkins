@@ -1,3 +1,4 @@
+import type { AppAccount, MailProvider, MailSettings } from "./shared/appAccounts";
 import type { WalletProfile } from "./shared/walletProfile";
 import type { OrchestrationPreview, OrchestrationPreviewInput, OrchestrationRule } from "./shared/orchestrationRules";
 import type { MarketPersonality, PersonalityAction, PersonalityLibrary } from "./shared/personalities";
@@ -199,8 +200,7 @@ export type MarketTemplateReview = {
 /** A skill on the featured shelf ("skills-featured-v1"). Its id is `owner/repo/skill@commit7`: preview and install it as a catalog skill. */
 export type FeaturedSkill = SkillSource & { id: string; name: string; summary: string; group: string; installed?: string };
 
-/** How an app of the direct apps catalog signs in ("mcp-catalog-v1"). */
-export type McpCatalogAuth = "none" | "oauth" | "key";
+export type McpCatalogAuth = "none" | "oauth" | "key" | "mail";
 /** An app of the direct apps catalog, with where it stands on the computer. No value of a key is ever in it. */
 export type McpCatalogEntry = {
   id: string;
@@ -209,8 +209,11 @@ export type McpCatalogEntry = {
   categoryName: string;
   /** One line, in Botkins' words. */
   description: string;
-  transport: "http" | "stdio";
+  transport: "http" | "stdio" | "program";
   auth: McpCatalogAuth;
+  providers?: MailProvider[];
+  /** The top-level state still describes the account used for this caller's turns. */
+  accounts?: AppAccount[];
   /** http: the server's address. */
   url?: string;
   /** stdio: the npm package, its exact version and license, the line that runs, and the names of the values it gets. */
@@ -2845,7 +2848,9 @@ declare global {
       "market.recipeDraftInstall"(reviewToken: string, options: MarketRecipeDraftInstallOptions): Promise<MarketRecipeDraftInstallResult>;
       "market.recipeDraftExport"(id: string): Promise<A2uiRecipeEnvelope>;
       "mcpCatalog.list"(): Promise<McpCatalog>;
-      "mcpCatalog.add"(id: string, options?: { keys?: Record<string, string>; confirm?: string; bots?: InstallBotsScope }): Promise<McpCatalogAdded>;
+      "mcpCatalog.add"(id: string, options?: { keys?: Record<string, string>; confirm?: string; bots?: InstallBotsScope; shared?: boolean; label?: string }): Promise<McpCatalogAdded>;
+      "mcpCatalog.addMail"(mail: MailSettings, password?: string, options?: { shared?: boolean }): Promise<{ serverId: string; next: "done" }>;
+      "mcpCatalog.removeAccount"(serverId: string): Promise<boolean>;
       "piPackages.browse"(query?: { query?: string; page?: number }): Promise<{ packages: PiPackageListing[]; nextPage?: number }>;
       "piPackages.preview"(name: string): Promise<PiPackageVersion>;
       "piPackages.list"(): Promise<InstalledPiPackage[]>;

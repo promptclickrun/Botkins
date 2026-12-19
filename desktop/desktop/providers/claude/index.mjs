@@ -63,6 +63,18 @@ export function permissionSettings(approval, mode) {
   return { permissionMode: "default" };
 }
 
+// Claude Code needs the host's sign-in and transcripts. Only Bash should use the member's home.
+function bashHomeHooks(shellHome) {
+  const prefix = Object.entries(shellHome).map(([key, value]) => `export ${key}='${value.replaceAll("'", "'\\''")}'; `).join("");
+  async function beforeBash({ tool_name, tool_input }) {
+    if (tool_name !== "Bash") return {};
+    if (typeof tool_input?.command !== "string") throw new Error("Couldn't set the home folder for this command.");
+    const updatedInput = { ...tool_input, command: prefix + tool_input.command };
+    return { hookSpecificOutput: { hookEventName: "PreToolUse", updatedInput } };
+  }
+  return { PreToolUse: [{ matcher: "Bash", hooks: [beforeBash], onFailure: "block" }] };
+}
+
 /** A Botkins MCP server record as the SDK's. */
 function sdkServer(server) {
   if (server.type === "stdio") return { type: "stdio", command: server.command, args: server.args ?? [], ...(server.env && { env: server.env }) };
@@ -228,6 +240,7 @@ class ClaudeSession extends ProviderSession {
     return {
       cwd: spec.folder,
       env: { ...baseEnv, BOTKINS_BOT_ID: spec.botId, ENABLE_TOOL_SEARCH: "false" },
+      ...(spec.shellHome && !spec.sourcesOnly && { hooks: bashHomeHooks(spec.shellHome) }),
       ...(binary && { pathToClaudeCodeExecutable: binary }),
       model: this.model.model,
       ...(info?.supportsFastMode && this.model.fastMode === "fast" && { settings: { fastMode: true } }),
