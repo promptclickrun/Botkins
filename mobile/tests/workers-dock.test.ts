@@ -201,7 +201,7 @@ test("Duo shows only the foreground tool pill, never a second activity button, c
     "expo-router": { router: { push: (target: unknown) => pushed.push(target) } },
     "@/ui": ui, "@/state/hooks": { useChat: () => undefined, useChatActivity: () => "working" },
     "@/state/store": { useApp: (pick: (s: unknown) => unknown) => pick({ running, parts: { live: { speakers: {}, intents: { c1: intent } } } }) },
-    "@/state/chatPrefs": { useChatPrefs: () => showThinking },
+    "@/state/chatPrefs": { useChatPrefs: (pick: (s: unknown) => unknown) => pick({ showThinking, tools: true }) },
     "./useElapsedClock": { useElapsedClock: () => T0 + 35_000 },
   });
   assert.equal(typeof DuoLiveDock, "function");
@@ -244,12 +244,12 @@ test("Duo keeps a visible Thinking summary in the timeline alongside one current
   const run: Run = { id: "r1", chatId: "c1", title: "Build", status: "Working", time: T0,
     reasoning: [{ id: "summary", started: T0 + 1, text: "Checking dependencies" }],
     steps: [{ id: "s1", status: "Running", name: "bash", label: "Run tests", started: T0 + 2, input: JSON.stringify({ command: "npm test" }) }] };
-  let showThinking = true;
+  let showThinking = true, tools = true;
   const imports = {
     "react-native": { View: "View", StyleSheet: {} }, "./ContextRail": rail, "expo-router": { router: {} },
     "@/ui": { ...ui, space: { sm: 8 } }, "@/state/hooks": {}, "./useElapsedClock": {},
     "@/state/store": { useApp: (pick: (s: unknown) => unknown) => pick({ running: { c1: run }, texts: {}, parts: {} }) },
-    "@/state/chatPrefs": { useChatPrefs: (pick: (s: unknown) => unknown) => pick({ showThinking, updates: true }) },
+    "@/state/chatPrefs": { useChatPrefs: (pick: (s: unknown) => unknown) => pick({ showThinking, tools, updates: true }) },
     "@/state/prefs": { usePrefs: (pick: (s: unknown) => unknown) => pick({ agentMessages: "canvas" }) },
     "./LiveThought": { LiveThought: "LiveThought" }, "./Aside": {},
   };
@@ -267,6 +267,11 @@ test("Duo keeps a visible Thinking summary in the timeline alongside one current
   await act(() => screen.root.update(render()));
   assert.equal(screen.root.root.findAllByType("LiveThought" as never).length, 0);
   assert.equal(byId(screen, "rail-live").length, 1, "Thinking only controls the timeline summary");
+  showThinking = true;
+  tools = false;
+  await act(() => screen.root.update(render()));
+  assert.equal(byId(screen, "rail-live").length, 0, "Tool calls off hides the tool pill");
+  assert.equal(screen.root.root.findByType("LiveThought" as never).props.text, "Checking dependencies");
 });
 
 test("the crowded rail drops counts, then time, then words without losing the Activity target", async (t) => {

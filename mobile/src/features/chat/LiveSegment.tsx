@@ -86,7 +86,8 @@ registerRailSegment("live", useLiveSegment);
 
 /** The Duo canvas gets the current tool only. LiveTurn owns thinking; UIKit owns the timer. */
 export function DuoLiveDock({ chatId, onPress }: { chatId: string; onPress: () => void }) {
-  const step = useApp(state => foregroundStep(underWay(state.running[chatId])?.steps));
+  const showTools = useChatPrefs(prefs => prefs.tools);
+  const step = useApp(state => showTools ? foregroundStep(underWay(state.running[chatId])?.steps) : undefined);
   const [width, setWidth] = useState(0);
   if (!step) return null;
   const title = stepHeadline(step);
