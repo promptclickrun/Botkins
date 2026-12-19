@@ -4435,6 +4435,9 @@ export class MockBackend {
       if (!reason) {
         p.revision += 1;
         p.receipts.push({ id: "lrc_mock_" + p.revision, at, kind: change.setup !== undefined ? "setup" : change.agent ? "agent" : change.showUpdates !== undefined ? "showUpdates" : "learn", revision: p.revision });
+        // The owner-only marker other open devices watch (settings.learningRevision).
+        this.state.settings.learningRevision = p.revision;
+        this.changed();
       }
       p.requests.set(change.requestId, { key, revision: p.revision });
       return { applied: !reason, ...(reason && { reason }), revision: p.revision, view: this.handlers.learningPolicy.call(this) };

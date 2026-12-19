@@ -1,75 +1,99 @@
-// Settings › Chat › Learning on the phone, as on the computer (desktop/src/LearningSettings.tsx): Learn as you go and
-// Show learning updates (off by default) as two independent switches, and the on-demand history with plain reasons,
-// expandable details and Undo behind a confirm. Changes made offline wait on the phone and go when the computer is
-// back (src/state/learning.ts). The computer's owner only.
-import { useEffect, useState } from "react";
+// Settings › Chat › Learning on the phone, as on the computer (desktop/src/LearningSettings.tsx), for the computer
+// Settings is for and no other: Learn as you go and Show learning updates (off by default) as two independent
+// switches, and the on-demand history with plain reasons, expandable details and Undo behind a confirm. Changes
+// made offline wait on the phone and go when that computer is back (src/state/learning.ts). The owner's only.
+import { useEffect, useRef, useState } from "react";
 import { Alert, Pressable, View } from "react-native";
 import { ChevronDown, ChevronRight, RotateCcw } from "lucide-react-native";
 import type { BotLearning } from "@/link/types";
-import { useBots, useHostCapability, useOnline, usePart } from "@/state/hooks";
-import { api } from "@/state/link";
-import { useApp } from "@/state/store";
 import { learningHost } from "@/features/bots/upkeep";
-import { changeLearning, loadLearning, shownValue, useLearning } from "@/state/learning";
+import { useBots, useHostCapability, useHostMember } from "@/state/hooks";
+import { callHost } from "@/state/link";
+import { changeLearning, learningReady, loadLearning, shownValue, useLearning } from "@/state/learning";
+import { useApp } from "@/state/store";
+import { activeSettingsHostId, parseScopedId } from "@/state/unified";
 import { Button, Group, Row, space, T, useTheme } from "@/ui";
 import { historyRows, LEARNING_COPY, LEARNING_POLICY_CAP, policyAvailable, type HistoryRow } from "../../../../desktop/src/shared/learningConsent";
 
-/** Whether Settings shows Learning: the computer has the policy in force and this person owns it. */
+/** The computer Settings is for. */
+export function useSettingsHost(): string | null {
+  return useApp((s) => activeSettingsHostId({ unified: s.unified, settingsHost: s.settingsHostId, primaryHostId: s.pairing?.serverId ?? null }));
+}
+
+/** Whether Settings shows Learning: that computer has the policy in force and this person owns it. */
 export function useLearningPolicy() {
+  const host = useSettingsHost();
   const cap = useHostCapability(LEARNING_POLICY_CAP);
-  const owner = usePart("meta")?.you?.kind !== "member";
-  const state = useLearning();
+  const member = useHostMember();
+  const state = useLearning((s) => (host ? s.hosts[host] : undefined));
+  const ready = useApp(() => (host ? learningReady(host) : false));
+  // Another device's answer or switch refetches through the owner-only marker (src/state/learning.ts).
   useEffect(() => {
-    if (cap && owner && !state.view) void loadLearning();
-  }, [cap, owner, !state.view]);
-  const available = cap && owner && policyAvailable(state.view);
-  return { available, on: shownValue(state, "learn") === true, state };
+    if (host && cap && !member && ready) void loadLearning(host);
+  }, [host, cap, member, ready]);
+  const available = !!host && cap && !member && !!state && policyAvailable(state.view);
+  return { host, available, on: !!state && shownValue(state, "learn") === true, state };
 }
 
 export function LearningSwitches() {
-  const { state } = useLearningPolicy();
+  const { host, state } = useLearningPolicy();
+  if (!host || !state) return null;
   const learn = shownValue(state, "learn") ?? false;
   const updates = shownValue(state, "showUpdates") ?? false;
   const waiting = state.queue.length > 0;
-  const online = useOnline();
+  const ready = learningReady(host);
+  const note = waiting && !ready
+    ? state.durable ? "Saved on this phone. It goes to your computer when it's back." : "Not saved on this phone yet. Keep Botkins open until your computer is back."
+    : waiting ? "Saving…" : state.message;
   return (
     <View style={{ gap: space.md }}>
       <Group>
-        <Row title={LEARNING_COPY.learn} subtitle={LEARNING_COPY.learnHelp} subtitleLines={3} toggled={learn} onToggle={(on) => void changeLearning("learn", on)} />
-        <Row title={LEARNING_COPY.updates} subtitle={LEARNING_COPY.updatesHelp} subtitleLines={3} toggled={updates} onToggle={(on) => void changeLearning("showUpdates", on)} />
+        <Row title={LEARNING_COPY.learn} subtitle={LEARNING_COPY.learnHelp} subtitleLines={3} toggled={learn} onToggle={(on) => void changeLearning(host, "learn", on)} />
+        <Row title={LEARNING_COPY.updates} subtitle={LEARNING_COPY.updatesHelp} subtitleLines={3} toggled={updates} onToggle={(on) => void changeLearning(host, "showUpdates", on)} />
       </Group>
-      {(waiting || !!state.message) && (
-        <T variant="footnote" color="muted" accessibilityRole="text" accessibilityLiveRegion="polite" style={{ paddingHorizontal: space.xs }}>
-          {waiting && !online ? "Saved on this phone. It goes to your computer when it's back." : waiting ? "Saving…" : state.message}
-        </T>
+      {!!note && (
+        <T variant="footnote" color="muted" accessibilityRole="text" accessibilityLiveRegion="polite" style={{ paddingHorizontal: space.xs }}>{note}</T>
       )}
-      <LearningHistory />
+      <LearningHistory host={host} />
     </View>
   );
 }
 
-/** The history, loaded when opened. */
-export function LearningHistory() {
+/** The history of one computer's agents, loaded when opened. A failed read says so; it never reads as empty. */
+export function LearningHistory({ host }: { host: string }) {
   const { colors } = useTheme();
   const bots = useBots();
-  const online = useOnline();
+  const primary = useApp((s) => s.pairing?.serverId ?? null);
+  const ready = useApp(() => learningReady(host));
   const [open, setOpen] = useState(false);
   const [views, setViews] = useState<Record<string, BotLearning>>();
+  const [failed, setFailed] = useState(0);
   const [problem, setProblem] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
   const [expanded, setExpanded] = useState<string | null>(null);
-  const primary = useApp((s) => s.pairing?.serverId ?? null);
-  // This computer's bots: the history and Undo are its owner's, as the policy is.
-  const owned = bots.filter((b) => !b.hidden && learningHost(b, primary) === primary);
-  const load = async () => {
+  // A read that comes back after Settings moved to another computer is dropped.
+  const current = useRef(host);
+  current.current = host;
+  useEffect(() => {
+    setViews(undefined);
+    setFailed(0);
     setProblem("");
-    const entries = await Promise.all(owned.map(async (b) => [b.id, await api.botLearning(b.id).catch(() => null)] as const));
+  }, [host]);
+  // This computer's bots only, with the ids that computer knows.
+  const owned = bots.filter((b) => !b.hidden && learningHost(b, primary) === host);
+  const raw = (id: string) => parseScopedId(id)?.rawId ?? id;
+  const load = async () => {
+    const asked = host;
+    setProblem("");
+    const entries = await Promise.all(owned.map(async (b) => [b.id, await callHost<BotLearning>(asked, "botLearning", raw(b.id)).catch(() => null)] as const));
+    if (current.current !== asked) return;
+    setFailed(entries.filter((e) => !e[1]).length);
     setViews(Object.fromEntries(entries.filter((e): e is readonly [string, BotLearning] => !!e[1])));
   };
   useEffect(() => {
-    if (open && !views && online) void load();
-  }, [open, online]);
-  const rows = views ? historyRows(owned.filter((b) => views[b.id]).map((b) => ({ id: b.id, name: b.name, history: views[b.id].history, proposals: views[b.id].proposals }))) : [];
+    if (open && !views && ready) void load();
+  }, [open, ready, !views]);
+  const rows = views ? historyRows(owned.filter((b) => views[b.id]).map((b) => ({ id: b.id, name: b.name, history: views[b.id].history, proposals: views[b.id].proposals, repairs: views[b.id].repairs }))) : [];
   const undo = (row: HistoryRow) =>
     Alert.alert("Undo this change?", LEARNING_COPY.undoConfirm, [
       { text: "Cancel", style: "cancel" },
@@ -77,12 +101,14 @@ export function LearningHistory() {
         text: LEARNING_COPY.undo,
         onPress: async () => {
           if (!row.undo) return;
+          const asked = host;
           setBusy(row.key);
           setProblem("");
           try {
-            const next = await api.setBotLearning(row.botId, { undo: row.undo });
-            setViews((v) => ({ ...v, [row.botId]: next }));
+            const next = await callHost<BotLearning>(asked, "setBotLearning", raw(row.botId), { undo: row.undo });
+            if (current.current === asked) setViews((v) => ({ ...v, [row.botId]: next }));
           } catch (error) {
+            if (current.current !== asked) return;
             setProblem(error instanceof Error ? error.message : "That didn't work.");
             await load().catch(() => {});
           } finally {
@@ -91,6 +117,7 @@ export function LearningHistory() {
         },
       },
     ]);
+  const allFailed = !!views && failed > 0 && Object.keys(views).length === 0;
   return (
     <View style={{ gap: space.sm }}>
       <Group>
@@ -99,11 +126,17 @@ export function LearningHistory() {
       {open && (
         <View style={{ gap: space.sm }}>
           {!!problem && <T variant="footnote" color="danger" accessibilityRole="alert">{problem}</T>}
-          {!online && !views ? (
+          {failed > 0 && (
+            <View style={{ gap: space.xs }}>
+              <T variant="footnote" color="danger" accessibilityRole="alert">{LEARNING_COPY.historyFailed}</T>
+              <Button title="Try again" size="sm" variant="secondary" onPress={() => { setViews(undefined); void load(); }} />
+            </View>
+          )}
+          {!ready && !views ? (
             <T variant="footnote" color="muted">Your computer is offline. The history shows when it's back.</T>
           ) : !views ? (
             <T variant="footnote" color="muted">Loading…</T>
-          ) : !rows.length ? (
+          ) : allFailed ? null : !rows.length ? (
             <T variant="footnote" color="muted">{LEARNING_COPY.historyEmpty}</T>
           ) : (
             rows.map((row) => (
@@ -126,7 +159,7 @@ export function LearningHistory() {
                     </View>
                   )}
                   {!!row.undo && (
-                    <Button title={LEARNING_COPY.undo} icon={RotateCcw} size="sm" variant="secondary" loading={busy === row.key} disabled={busy !== null || !online} onPress={() => undo(row)} />
+                    <Button title={LEARNING_COPY.undo} icon={RotateCcw} size="sm" variant="secondary" loading={busy === row.key} disabled={busy !== null || !ready} onPress={() => undo(row)} />
                   )}
                 </View>
               </Group>

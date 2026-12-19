@@ -145,3 +145,16 @@ test("request ids fit the host's rule and the history reads in plain words, newe
   assert.match(details.After, /0 problems in 31 turns/);
   assert.equal(targetLabel("skill:unit-check"), "Skill: unit-check");
 });
+
+test("learning calls go to the selected Settings computer and never fall back to this one", async () => {
+  const { routeUnifiedCall } = await import("../desktop/unified-hosts.mjs");
+  const change = { requestId: "pin-test-0001", learn: true };
+  for (const name of ["learningPolicy", "setLearningPolicy"]) {
+    const args = name === "setLearningPolicy" ? [change] : [];
+    assert.deepEqual(routeUnifiedCall(name, args, { settingsHost: "B", availableHostIds: ["B"] }), { kind: "remote", hostId: "B", name, args });
+    assert.equal(routeUnifiedCall(name, args, { settingsHost: "B", availableHostIds: [] }).kind, "unavailable", "an offline B is never answered by this computer");
+    assert.deepEqual(routeUnifiedCall(name, args, { settingsHost: "local" }), { kind: "local", args });
+  }
+  // setPreferences already went to B; learning now goes with it.
+  assert.equal(routeUnifiedCall("setPreferences", [{ selfImprovement: true }], { settingsHost: "B", availableHostIds: ["B"] }).hostId, "B");
+});

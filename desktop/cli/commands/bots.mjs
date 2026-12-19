@@ -753,7 +753,7 @@ export const botsCommands = {
             const id = String(o["undo-change"]).trim();
             const before = await call(context, "bots.learning", ref);
             const entry = (before.history ?? []).find((h) => h.id === id);
-            if (!before.history) throw usage("Update " + named(before.name ?? ref) + "'s computer to undo a learned change from here.");
+            if (!before.history) throw usage("Learning history isn't available on this computer yet.");
             if (!entry) throw usage("No learned change " + safe(id) + " was found for " + named(before.name ?? ref) + ". See --history.");
             if (!(await confirm(context, "Undo “" + safe(entry.change).slice(0, 80) + "” for " + named(before.name) + "? Only what was learned is taken back."))) return EXIT.failed;
             const view = await call(context, "bots.learning.set", ref, { undo: id });
@@ -761,6 +761,7 @@ export const botsCommands = {
           }
           if (o.history) {
             const view = await call(context, "bots.learning", ref);
+            if (!view.history) throw usage("Learning history isn't available on this computer yet.");
             return void context.print(view, (v) =>
               v.history?.length
                 ? table(["CHANGE ID", "WHEN", "STATUS", "UNDO", "CHANGE", "WHY"], v.history.map((h) => [safe(h.id), String(h.at ?? "").slice(0, 16).replace("T", " "), safe(h.status), h.canUndo ? "yes" : "-", safe(h.change).slice(0, 50), safe(h.why ?? "").slice(0, 50)]))

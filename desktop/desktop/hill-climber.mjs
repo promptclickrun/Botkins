@@ -349,7 +349,7 @@ export function crossFileDuplicate(target, newLines, existingByTarget) {
 const profileLines = (text) => String(text ?? "").split(/\r?\n/).filter((l) => l.trim());
 const withoutBullet = (line) => line.replace(/^[-*+]\s+/, "");
 const displayChange = (text) => scrub(clip(text, 600));
-const publicChange = ({ profileIdentity, skillHash, ...change }) => change;
+const publicChange = ({ profileIdentity, addedIdentity, skillHash, ...change }) => change;
 /** Identifies a learned skill's saved text, so an Undo never replaces a later edit of it. */
 const skillHash = ({ name, description, instructions }) => createHash("sha256").update(JSON.stringify([name, description, instructions])).digest("hex").slice(0, 32);
 /** A review's usage as counts only: tokens, cache and cost when the provider gave them. */
@@ -361,6 +361,8 @@ function retroUsage(usage) {
 }
 /** Why an owner's Undo can't go ahead, in plain words. */
 const UNDO_CHANGED = "This was changed again since, so Botkins left it as it is. Edit it by hand if you still want it gone.";
+const UNDO_UNVERIFIED = "Botkins can't confirm exactly what this change added, so it won't remove anything for you.";
+const UNDO_UNAVAILABLE = "Learning history isn't available on this computer yet.";
 
 // Only the host-observed addition, never the clipped display label, identifies a new trial.
 function profileLineHash({ bot, id, target }, line) {
@@ -668,6 +670,8 @@ export class HillClimber {
     const line = JSON.stringify(record) + "\n";
     if (existsSync(file) && statSync(file).size + Buffer.byteLength(line) > REPAIRS_MAX_BYTES) return null;
     appendFileSync(file, line, { mode: 0o600 });
+    // Quiet learning: a repair is private history with a content-free receipt, never a notice.
+    if (this.policy && !this.policy.showsUpdates(botId)) this.policy.quietUpdate(botId, { kind: "repair" });
     return record;
   }
 
@@ -756,7 +760,7 @@ export class HillClimber {
     const current = existing ?? this.ledger(botId, Infinity);
     if (current.some((c) => !c.verdict && targetKey(c.target) === targetKey(target)))
       throw new Error("A change to " + target + " is still being watched. Wait for its verdict before changing it again.");
-    const { verifiedProfileCopies, ...metadata } = extra;
+    const { verifiedProfileCopies, verifiedMemoryLine, verifiedMemoryCopies, ...metadata } = extra;
     const record = {
       id: "c" + now.toString(36) + randomUUID().slice(0, 4),
       at: new Date(now).toISOString(),
@@ -776,6 +780,7 @@ export class HillClimber {
         copies: verifiedProfileCopies,
       };
     }
+    if (verifiedMemoryLine) record.addedIdentity = { kind: "memory", hash: profileLineHash(record, verifiedMemoryLine), copies: verifiedMemoryCopies };
     return record;
   }
   log(botId, entry, now = Date.now(), extra = {}) {
@@ -1218,6 +1223,13 @@ export class HillClimber {
               args = { ...args, change: line };
               more = { ...extra, verifiedProfileCopies: copies };
             }
+            if (file === "memory") {
+              // Bound only to a line memory_save added in this review; "Already remembered" adds nothing to bind.
+              const body = withoutBullet(String(args.change ?? "").trim());
+              const added = (job.memoryAdditions ?? []).filter((l) => withoutBullet(l) === body);
+              const staged = readStagedMemory().split("\n").filter((l) => l === added[0]).length;
+              if (added.length === 1) more = { ...more, verifiedMemoryLine: added[0], verifiedMemoryCopies: staged };
+            }
             spend(args.target);
             const written = learnedTarget(args.target) ? job.skills.get(args.target.slice(6)) : undefined;
             if (written !== undefined) {
@@ -1370,6 +1382,8 @@ export class HillClimber {
           if (!waiting("memory")) spend("memory");
           if (job.staged) {
             job.staged.set(memRelPath, { content: next + "\n", summary: "Updated MEMORY.md", base });
+            // What this review really added, the only thing an owner's Undo may take back (undoCheck).
+            (job.memoryAdditions ??= []).push(entry);
             return { saved: true };
           }
           return memory.save(botId, text);
@@ -1717,8 +1731,6 @@ export class HillClimber {
    */
   maybePromote(botId, change) {
     if (!learnedTarget(change.target) || !change.pattern) return null;
-    // A sharing suggestion is an Idea only when learning updates are shown; it is never authorized silently.
-    if (this.policy && !this.policy.showsUpdates(botId)) return null;
     const name = change.target.slice(6);
     const bot = this.ws.bot(botId);
     const skill = (bot.learnedSkills ?? []).find((s) => s.name === name);
@@ -1730,6 +1742,11 @@ export class HillClimber {
     if ((state.promoted ?? []).includes(name)) return null;
     state.promoted = [...(state.promoted ?? []), name].slice(-100);
     this.saveState(botId, state);
+    // Quiet learning: the suggestion waits in the private history, never shared and never an Idea.
+    if (this.policy && !this.policy.showsUpdates(botId)) {
+      this.keepProposal(botId, "Could share the skill " + name + " with every bot", bot.name + "'s learned skill “" + name + "” helped, and " + others.map((b) => b.name).join(", ") + (others.length === 1 ? " runs" : " run") + " into the same thing. Turn on Show learning updates to be asked about sharing it.", { kind: "share" });
+      return null;
+    }
     const body = bot.name + "'s learned skill “" + name + "” helped, and " + others.map((b) => b.name).join(", ") + (others.length === 1 ? " runs" : " run") + " into the same thing. Say yes to make it a shared skill every bot can use.\n\n" + skill.description + "\n\n" + skill.instructions;
     const item = this.ws.board.post(botId, { kind: "idea", title: ("Share the skill " + name + " with every bot?").slice(0, 120), body: body.slice(0, 4000), source: "Self-improvement" });
     item.promote = { botId, name };
@@ -1748,12 +1765,12 @@ export class HillClimber {
 
   // ── 5b. Quiet history and the person's Undo ──
   /** A proposal kept in the learning history instead of an Idea (quiet learning). Content stays on this computer. */
-  keepProposal(botId, title, body, now = Date.now()) {
+  keepProposal(botId, title, body, { kind = "idea", now = Date.now() } = {}) {
     const state = this.state(botId);
     const id = "p" + now.toString(36) + randomUUID().slice(0, 4);
-    state.proposals = [...(state.proposals ?? []), { id, at: new Date(now).toISOString(), title: scrub(clip(title, 120)), body: scrub(clip(String(body ?? ""), 1200)) }].slice(-50);
+    state.proposals = [...(state.proposals ?? []), { id, at: new Date(now).toISOString(), kind, title: scrub(clip(title, 120)), body: scrub(clip(String(body ?? ""), 1200)) }].slice(-50);
     this.saveState(botId, state);
-    this.policy?.quietUpdate(botId, { kind: "idea" });
+    this.policy?.quietUpdate(botId, { kind });
     return id;
   }
   /**
@@ -1761,35 +1778,52 @@ export class HillClimber {
    * { ok: false, reason }. Only the change's own addition goes. Anything edited since (the line, the skill,
    * the memory) refuses, so later edits are never overwritten.
    */
-  undoCheck(botId, change, ledger = this.ledger(botId, Infinity)) {
+  undoCheck(botId, change) {
     if (change.verdict === "reverted") return { ok: false, reason: "Already undone." };
     const file = targetKey(change.target);
+    const manual = change.undo ? " Undo it by hand: " + change.undo : "";
+    // Only a host-observed, committed addition that was the sole copy is taken back. A change logged without that
+    // identity (older entries, "Already remembered", a line that duplicated the person's own) never authorizes a removal.
+    const sole = (lines, identity, text) => {
+      const own = lines.filter((l) => profileLineHash(change, l) === identity.hash);
+      if (own.length !== 1) return own.length ? null : undefined;
+      const body = withoutBullet(own[0].trim());
+      return lines.filter((l) => withoutBullet(l.trim()) === body).length === 1 ? own[0] : null;
+    };
     if (REVIEW_FILES.includes(file)) {
+      const identity = change.profileIdentity;
+      if (!identity || identity.copies !== 1 || !/^[a-f0-9]{64}$/.test(identity.hash ?? "")) return { ok: false, reason: UNDO_UNVERIFIED + manual };
       const current = readProfile(this.ws, botId, file);
-      let line;
-      try {
-        line = profileUndoLine(change, profileLines(current), ledger.filter((c) => c.id !== change.id));
-      } catch {
-        return { ok: false, reason: UNDO_CHANGED };
-      }
-      const text = line === undefined ? undefined : profileUndoResult(current, line);
+      const line = sole(profileLines(current), identity);
+      const text = line ? profileUndoResult(current, line) : undefined;
       if (text === undefined) return { ok: false, reason: UNDO_CHANGED };
       return { ok: true, apply: () => writeProfile(this.ws, botId, { file, text, expectedText: current }) };
     }
     if (file === "memory") {
-      const body = withoutBullet(String(change.change ?? "").trim());
+      const identity = change.addedIdentity;
+      if (identity?.kind !== "memory" || identity.copies !== 1) return { ok: false, reason: UNDO_UNVERIFIED + manual };
       const lines = this.ws.memory.lines(botId);
-      const hits = lines.filter((l) => withoutBullet(l.trim()) === body);
-      if (!body || hits.length !== 1) return { ok: false, reason: UNDO_CHANGED };
-      return { ok: true, apply: () => this.ws.memory.write(botId, lines.filter((l) => l !== hits[0]).join("\n")) };
+      const line = sole(lines, identity);
+      if (!line) return { ok: false, reason: UNDO_CHANGED };
+      const index = lines.indexOf(line);
+      return {
+        ok: true,
+        apply: () => {
+          // Rechecked against the same lines: the write never removes anything else.
+          const now = this.ws.memory.lines(botId);
+          if (now.join("\n") !== lines.join("\n")) throw new Error(UNDO_CHANGED);
+          this.ws.memory.write(botId, lines.filter((_, i) => i !== index).join("\n"));
+        },
+      };
     }
     if (learnedTarget(change.target) && change.restore && change.skillHash) {
+      if (change.restore.skill && skillHash(change.restore.skill) === change.skillHash) return { ok: false, reason: UNDO_UNVERIFIED };
       const bot = this.ws.bot(botId);
       const skill = (bot.learnedSkills ?? []).find((s) => s.name === change.target.slice(6));
       if (!skill || skillHash(skill) !== change.skillHash) return { ok: false, reason: UNDO_CHANGED };
       return { ok: true, apply: () => this.revertSkill(botId, change) };
     }
-    return { ok: false, reason: change.undo ? "Undo this by hand: " + change.undo : "Botkins can't undo this kind of change on its own." };
+    return { ok: false, reason: UNDO_UNVERIFIED + manual };
   }
   /**
    * The person takes back one learned change. Retry-safe: a change already undone answers { undone: false, already: true }.
@@ -1797,13 +1831,15 @@ export class HillClimber {
    */
   undoChange(botId, id, now = Date.now()) {
     this.ws.bot(botId);
+    // Behind the rollout gate; works while the owner's Learn as you go is off.
+    if (!this.policy) throw new Error(UNDO_UNAVAILABLE);
     if (typeof id !== "string" || !id) throw new Error("Give the change to undo.");
     const ledger = this.ledger(botId, Infinity);
     const change = ledger.find((c) => c.id === id);
     if (!change) throw new Error("That change isn't in the history.");
     if (change.verdict === "reverted") return { undone: false, already: true };
     if (this.running.has(botId)) throw new Error("Learning is reviewing chats right now. Try again in a moment.");
-    const check = this.undoCheck(botId, change, ledger);
+    const check = this.undoCheck(botId, change);
     if (!check.ok) throw new Error(check.reason);
     check.apply();
     appendFileSync(join(this.dir(botId), "ledger.jsonl"), JSON.stringify({ at: new Date(now).toISOString(), of: id, verdict: "reverted", note: "Undone by you", by: "owner" }) + "\n", { mode: 0o600 });
@@ -1821,7 +1857,7 @@ export class HillClimber {
         const score = measured.get(c.id);
         let undo;
         try {
-          undo = this.undoCheck(botId, c, ledger);
+          undo = this.undoCheck(botId, c);
         } catch {
           undo = { ok: false, reason: UNDO_CHANGED };
         }
@@ -1943,8 +1979,7 @@ export class HillClimber {
         })),
       recent: this.ledger(botId, 10).filter((c) => c.verdict).map(publicChange).reverse(),
       // The on-demand learning history with Undo, and proposals kept quiet (desktop/learning-policy.mjs).
-      history: this.history(botId, scored),
-      proposals: [...(state.proposals ?? [])].reverse(),
+      ...(this.policy && { history: this.history(botId, scored), proposals: [...(state.proposals ?? [])].reverse() }),
       ...(upkeepView && {
         upkeepRunning: upkeepView.running,
         upkeepActivePass: upkeepView.activePass,

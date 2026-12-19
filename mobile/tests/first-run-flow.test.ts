@@ -88,7 +88,7 @@ async function render(world: World, screen: "Next" | "Access" | "FirstRun" = "Ne
     "./logic": logic,
     "./AccessList": { AccessList: (p: Record<string, unknown>) => el("AccessList", p) },
     "./ProviderStep": { ProviderStep: (p: Record<string, unknown>) => el("ProviderStep", p) },
-    "./LearningQuestion": { LearningQuestion: (p: Record<string, unknown>) => el("LearningQuestion", p), endSetupUnanswered: async () => void ended.push("end") },
+    "./LearningQuestion": { LearningQuestion: (p: Record<string, unknown>) => el("LearningQuestion", p), endSetupUnanswered: async (host: string) => void ended.push(host) },
   });
   const view = await mount(el(screen === "Next" ? module.Next : screen === "Access" ? module.Access : module.default, { hostName: "Studio Mac" }));
   rerender = () => { for (const f of listeners) f(); };
@@ -339,10 +339,10 @@ test("a slow Done that fails can be retried as next, once", async () => {
 test("the first-bot step asks the learning question once, on the computer the phone reaches, and Not now on setup records skip", async () => {
   const v = await render(owner());
   const question = v.find("LearningQuestion");
-  assert.equal(question?.props.primary, true);
+  assert.equal(question?.props.host, "mac", "asked on the computer the first bot is made on");
   await v.press("Button", (p) => p.title === "Not now" && p.variant === "ghost");
   await v.settle();
-  assert.deepEqual(v.ended, ["end"]);
+  assert.deepEqual(v.ended, ["mac"], "only that computer's question may be skipped");
   assert.deepEqual(v.replaces, ["/"]);
   await v.unmount();
 });

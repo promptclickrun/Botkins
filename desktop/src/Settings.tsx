@@ -374,8 +374,10 @@ function HostSettings({ state, windowState, page, setSection, initialBot, initia
               </Group>
               <SummarySettings settings={preferences} change={changePreferences} fail={fail} />
               {/* Learn as you go and the history where the computer has the learning policy, else the earlier switch. */}
-              {supports(LEARNING_POLICY_CAP) ? (
+              {!memberHost && supports(LEARNING_POLICY_CAP) ? (
                 <LearningSettings
+                  host={host}
+                  marker={settings.learningRevision}
                   bots={bots}
                   fallback={<SelfImprovementSettings settings={preferences} change={changePreferences} fail={fail} />}
                   rest={(on) => <SelfImprovementSettings settings={preferences} change={changePreferences} fail={fail} learning={{ on }} />}

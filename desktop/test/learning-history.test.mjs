@@ -13,12 +13,12 @@ import { readProfile, writeProfile } from "../desktop/bot-profile-files.mjs";
 let n = 0;
 const rid = (label = "req") => label + "-" + String(++n).padStart(6, "0");
 
-function open(t, { existing = false } = {}) {
+function open(t, { existing = false, enabled = true } = {}) {
   const dir = join(tempDir(t), "data");
   mkdirSync(dir, { recursive: true });
   const chats = existing ? [{ id: "c-old", botId: "pip", title: "t", time: 0, messages: [] }] : [];
   writeFileSync(join(dir, "workspace.json"), JSON.stringify({ bots: starterBots, chats, runs: [], settings: { autoSummarize: 0, ...(existing && { onboarded: true }) } }));
-  const ws = new Workspace(dir, fakeClient().client, () => {}, { learningPolicy: { enabled: true } });
+  const ws = new Workspace(dir, fakeClient().client, () => {}, { learningPolicy: { enabled } });
   ws.hillClimber.schedule = () => {};
   ws.hillClimber.runRetro = async () => {};
   const posted = [];
@@ -46,9 +46,12 @@ async function withRetro(hc, ws, botId, body) {
   return job;
 }
 
-const correction = (ws) => {
-  const chat = { id: "c-" + rid("chat"), botId: "pip", title: "t", time: 0, messages: [] };
-  ws.state.chats.push(chat);
+const correction = (ws, bot = "pip", chatId = "c-" + rid("chat")) => {
+  let chat = ws.state.chats.find((c) => c.id === chatId);
+  if (!chat) {
+    chat = { id: chatId, botId: bot, title: "t", time: 0, messages: [] };
+    ws.state.chats.push(chat);
+  }
   const run = { id: rid("run"), chatId: chat.id, status: "Completed", steps: [], usage: { input: 1200, output: 80 } };
   chat.messages.push({ role: "user", text: "No, I told you to use metric units.", runId: run.id, time: Date.now() });
   return ws.hillClimber.record({ chat, run });
@@ -160,4 +163,102 @@ test("Undo restores a learned skill only when nobody edited it since, and never 
   ws.integrations.saveLearnedSkill(ws.bot("pip"), saved);
   hc.set("pip", { undo: row.id });
   assert.equal(has(), false, "the skill the review created is gone");
+});
+
+test("Undo never removes an owner's memory that a review only re-logged, and takes back exactly the line it added", async (t) => {
+  const { ws, hc } = open(t);
+  ws.learningPolicy.set({ requestId: rid("setup"), setup: "yes", botId: "pip" });
+  ws.memory.write("pip", "- Has a dog named Biscuit\n- Prefers Celsius\n- Works nights");
+  await withRetro(hc, ws, "pip", (call) => {
+    assert.equal(call("memory_save", { text: "Prefers Celsius" }).note, "Already remembered.");
+    call("hill_log", { target: "memory", change: "Prefers Celsius", why: "said so" });
+  });
+  const [relogged] = hc.view("pip").history;
+  assert.equal(relogged.canUndo, false);
+  assert.match(relogged.undoNote, /can't confirm/);
+  assert.throws(() => hc.set("pip", { undo: relogged.id }), /can't confirm/);
+  assert.equal(ws.memory.read("pip"), "- Has a dog named Biscuit\n- Prefers Celsius\n- Works nights\n", "the owner's memory stays");
+  hc.decide("pip", relogged.id, "kept", "test");
+
+  await withRetro(hc, ws, "pip", (call) => {
+    call("memory_save", { text: "Uses a standing desk" });
+    call("hill_log", { target: "memory", change: "Uses a standing desk", why: "said so" });
+  });
+  ws.memory.save("pip", "Likes oolong");
+  const [added] = hc.view("pip").history;
+  assert.equal(added.canUndo, true);
+  hc.set("pip", { undo: added.id });
+  assert.equal(ws.memory.read("pip"), "- Has a dog named Biscuit\n- Prefers Celsius\n- Works nights\n- Likes oolong\n", "only the learned line went");
+  assert.throws(() => hc.set("pip", { undo: "c" + Date.now().toString(36) + "dead" }), /isn't in the history/, "a stale id is refused");
+
+  // The person copied the learned line by hand: ambiguous, refused.
+  await withRetro(hc, ws, "pip", (call) => {
+    call("memory_save", { text: "Bikes to work" });
+    call("hill_log", { target: "memory", change: "Bikes to work", why: "said so" });
+  });
+  ws.memory.write("pip", ws.memory.read("pip") + "* Bikes to work");
+  const [copied] = hc.view("pip").history;
+  assert.throws(() => hc.set("pip", { undo: copied.id }), /changed again since/);
+});
+
+test("profile Undo refuses a legacy entry and a line that duplicated the person's own", async (t) => {
+  const { ws, hc } = open(t);
+  ws.learningPolicy.set({ requestId: rid("setup"), setup: "yes", botId: "pip" });
+  const legacy = hc.log("pip", { target: "TOOLS.md", change: "- The printer is upstairs.", why: "older build" });
+  writeProfile(ws, "pip", { file: "TOOLS.md", text: "- The printer is upstairs.\n" });
+  assert.equal(hc.view("pip").history.find((h) => h.id === legacy.id).canUndo, false);
+  assert.throws(() => hc.set("pip", { undo: legacy.id }), /can't confirm/);
+  assert.equal(readProfile(ws, "pip", "TOOLS.md"), "- The printer is upstairs.\n");
+
+  const before = readProfile(ws, "pip", "USER.md");
+  writeProfile(ws, "pip", { file: "USER.md", text: before + "- Use metric units.\n", expectedText: before });
+  await withRetro(hc, ws, "pip", (call) => {
+    const text = readProfile(ws, "pip", "USER.md");
+    call("profile_read", { file: "USER.md" });
+    call("profile_write", { file: "USER.md", text: text + "- Use metric units.\n" });
+    call("hill_log", { target: "USER.md", change: "- Use metric units.", why: "again" });
+  });
+  const [dup] = hc.view("pip").history;
+  assert.equal(dup.canUndo, false);
+  assert.throws(() => hc.set("pip", { undo: dup.id }));
+});
+
+test("with the rollout off there is no history and no Undo, even for a learned line", async (t) => {
+  const { ws, hc } = open(t, { enabled: false });
+  ws.memory.write("pip", "- Prefers Celsius");
+  const change = hc.log("pip", { target: "memory", change: "Prefers Celsius", why: "said so" });
+  const view = hc.view("pip");
+  assert.equal(view.history, undefined);
+  assert.equal(view.proposals, undefined);
+  assert.throws(() => hc.set("pip", { undo: change.id }), /isn't available on this computer yet/);
+  assert.equal(ws.memory.read("pip"), "- Prefers Celsius\n");
+});
+
+test("quiet: a real repair thread and an eligible sharing suggestion go to private history, never the board", async (t) => {
+  const { ws, hc, posted } = open(t);
+  ws.learningPolicy.set({ requestId: rid("setup"), setup: "yes", botId: "pip" });
+  // Two corrections in one chat within the hour open a repair (openRepair, no model).
+  const chatId = "c-repair";
+  correction(ws, "pip", chatId);
+  correction(ws, "pip", chatId);
+  assert.equal(hc.view("pip").openRepairs.length, 1);
+  // The same pattern on another owner bot makes the kept skill eligible to share.
+  correction(ws, "scout");
+  const pattern = hc.pending("pip")[0].key;
+  assert.equal(hc.pending("scout")[0].key, pattern);
+  const skill = { name: "unit-check", description: "Use when converting units.", instructions: "1. Convert.\n2. Label the unit.\n3. Check the total." };
+  await withRetro(hc, ws, "pip", (call) => {
+    call("skill_write", skill);
+    call("hill_log", { target: "skill:unit-check", change: "Added unit-check", why: "Repeated unit mistakes", pattern });
+  });
+  const change = hc.ledger("pip", Infinity).at(-1);
+  await withRetro(hc, ws, "pip", (call) => call("hill_verdict", { id: change.id, verdict: "kept" }));
+  assert.deepEqual(posted, [], "no Feed item, no Idea, nothing shared");
+  assert.equal(ws.integrations.skills().some((s) => s.name === "unit-check" && s.origin === "botkins"), false);
+  const view = hc.view("pip");
+  assert.equal(view.proposals.filter((p) => p.kind === "share").length, 1);
+  assert.equal(view.repairs.length, 1);
+  const quiet = ws.learningPolicy.view().receipts.filter((r) => r.kind === "quiet-update").map((r) => r.update);
+  assert.ok(quiet.includes("repair") && quiet.includes("share"), JSON.stringify(quiet));
+  assert.ok(!JSON.stringify(ws.learningPolicy.view().receipts).includes("unit-check"), "receipts stay content-free");
 });

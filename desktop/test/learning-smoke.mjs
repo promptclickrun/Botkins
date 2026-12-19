@@ -51,7 +51,7 @@ const entry = `
     const state = structuredClone(window.data);
     applyAppearance(state.settings.appearance);
     if (window.screen === 'firstbot') {
-      root.render(React.createElement(FirstBot, { created: async () => { window.created = (window.created ?? 0) + 1; } }));
+      root.render(React.createElement(FirstBot, { learningRevision: state.settings.learningRevision, created: async () => { window.created = (window.created ?? 0) + 1; } }));
       return;
     }
     root.render(React.createElement(ModelPickerState.Provider, { value: state },
@@ -103,6 +103,7 @@ async function open(screen, theme = "light", width = 1050) {
       voiceSettings: async () => ({ ready: true, live: {}, device: {}, tts: { provider: "device" }, stt: { provider: "device" }, providers: {} }),
       permissionsOverview: async () => ({ bots: { count: 1, allProjects: true }, routines: { count: 0 }, spaces: { count: 0 }, recipients: { count: 0 }, codes: { count: 0 } }),
       cacheInfo: async () => ({ bytes: 0 }), workspaceStats: async () => ({ bytes: 0 }), appInfo: async () => ({ version: "test", platform: "linux" }), appUpdateStatus: async () => ({ status: "current" }), telemetryStatus: async () => null,
+      addBot: async () => { window.added = (window.added ?? 0) + 1; return 'new-bot'; },
       learningPolicy: call("learningPolicy"), setLearningPolicy: call("setLearningPolicy"), botLearning: call("botLearning"), setBotLearning: call("setBotLearning"),
     };
   }, [changeSettings(defaultSettings, { appearance: { colorTheme: "bluebell", backdrop: "botkins", theme } }), screen, ws.state.bots.map(({ id, name, role }) => ({ id, name, role }))]);
@@ -113,31 +114,54 @@ async function open(screen, theme = "light", width = 1050) {
 const shoot = async (page, name) => shots && page.screenshot({ path: join(shots, name + ".png") });
 
 try {
-  // ---- 1. The first-bot step asks once; Yes applies once and becomes the computer's answer ----
-  let page = await open("firstbot");
-  const question = page.getByRole("heading", { name: "Should your agents learn as you go?" });
-  await question.waitFor();
+  // ---- 1. Three setup screens open on one computer ----
+  const pages = [await open("firstbot"), await open("firstbot", "dark"), await open("firstbot")];
+  for (const p of pages) await p.getByRole("heading", { name: "Should your agents learn as you go?" }).waitFor();
+  let [page, other, stale] = pages;
   await page.getByText("They can learn from your corrections and what works, then quietly improve after chats. This may use more of your AI plan.").waitFor();
-  await page.locator(".learning-setup").evaluate((el) => el.scrollIntoView({ block: "start" }));
-  // The step's top stays reachable when the question makes it taller than the window.
-  assert.ok(await page.locator(".firstrun-panel-head h2").evaluate((el) => { el.scrollIntoView({ block: "start" }); return el.getBoundingClientRect().top >= 0; }), "the step title can be scrolled to");
+  await page.locator(".firstrun-panel-head h2").evaluate((el) => el.scrollIntoView({ block: "start" }));
+  assert.ok(await page.locator(".firstrun-panel-head h2").evaluate((el) => el.getBoundingClientRect().top >= 0), "the step title can be scrolled to");
   await page.locator(".learning-setup").evaluate((el) => el.scrollIntoView({ block: "center" }));
   await shoot(page, "desktop-firstbot-question-light");
-  // A double tap is one intent with one request id.
-  const yes = page.getByRole("button", { name: /Yes, learn as we go/ });
-  await yes.evaluate((el) => { el.click(); el.click(); });
-  await page.getByText("Your agents learn as you go. Change it in Settings › Learning.").waitFor();
+
+  // Create while the skip can't be saved: nothing is made, and the person is told.
+  await page.evaluate(() => {
+    const real = window.botkins.setLearningPolicy;
+    window.botkins.setLearningPolicy = async () => { window.botkins.setLearningPolicy = real; throw new Error("offline"); };
+  });
+  await page.getByRole("button", { name: /Chief of Staff/ }).click();
+  await page.getByRole("button", { name: "Create bot" }).click();
+  await page.getByText("Botkins couldn't save that you skipped this. Answer it, or try again.").waitFor();
+  assert.equal(await page.evaluate(() => window.added ?? 0), 0, "no bot made after a failed skip");
+  assert.equal(ws.learningPolicy.view().consent.state, "unset");
+
+  // Not now, tapped twice: one answer, and the computer's decision shows.
+  const no = page.getByRole("button", { name: "Not now, agents don't learn yet" });
+  await no.evaluate((el) => { el.click(); el.click(); });
+  await page.getByText("Learning is off. Turn it on in Settings › Learning.").waitFor();
   let view = ws.learningPolicy.view();
-  assert.deepEqual([view.consent.state, view.consent.source, view.on, view.showUpdates], ["yes", "setup", true, false]);
+  assert.deepEqual([view.consent.state, view.consent.source, view.on, view.showUpdates], ["no", "setup", false, false]);
   assert.equal(ws.learningPolicy.record.receipts.filter((r) => r.kind === "setup").length, 1, "a double tap applies once");
+  await page.locator(".learning-setup").evaluate((el) => el.scrollIntoView({ block: "center" }));
   await shoot(page, "desktop-firstbot-answered-light");
-  await page.close();
-  // Another device (or this one reopened) never sees the question again.
-  page = await open("firstbot", "dark");
-  await page.locator(".firstbot-card, .welcome-signed").first().waitFor();
-  await page.waitForTimeout(400);
-  assert.equal(await page.getByRole("heading", { name: "Should your agents learn as you go?" }).count(), 0);
-  await page.close();
+  // Create now goes ahead with nothing more to save.
+  await page.getByRole("button", { name: "Create bot" }).click();
+  await page.waitForFunction(() => window.created === 1);
+
+  // The second screen: the owner-only marker moves (another device answered) and its question goes.
+  await other.evaluate((revision) => { window.data.settings.learningRevision = revision; window.render(); }, view.revision);
+  await other.getByRole("heading", { name: "Should your agents learn as you go?" }).waitFor({ state: "detached" });
+
+  // The third screen never saw the marker: its Yes doesn't override the No, and it says what the computer decided.
+  await stale.getByRole("button", { name: /Yes, learn as we go/ }).click();
+  await stale.getByText("Already answered on another device. Learning is off. Turn it on in Settings › Learning.").waitFor();
+  await stale.locator(".learning-setup").evaluate((el) => el.scrollIntoView({ block: "center" }));
+  await shoot(stale, "desktop-firstbot-answered-elsewhere-light");
+  view = ws.learningPolicy.view();
+  assert.deepEqual([view.consent.state, view.on], ["no", false], "no override");
+  for (const p of pages) await p.close();
+  // Settings turns learning on for the rest of this run.
+  ws.learningPolicy.set({ requestId: "smoke-learn-on-0001", learn: true });
 
   // ---- 2. A learned change, then the person's own edit to the same file ----
   const before = readProfile(ws, "pip", "USER.md");

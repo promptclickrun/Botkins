@@ -27,10 +27,10 @@ import { ProviderStep } from "./ProviderStep";
 const EVERYDAY = STARTERS.filter((s) => s.everyday);
 
 /** Leaves setup for the person's home once setup is recorded as over, then (on Try again too) once. */
-async function goHome(repair = false, asked = true) {
-  // Leaving the first-bot step without answering the learning question records "skip"
-  // (src/features/firstRun/LearningQuestion.tsx). Going straight home, the question was never shown.
-  if (asked) await endSetupUnanswered().catch(() => {});
+async function goHome(repair = false, host: string | null = null) {
+  // Leaving the first-bot step without answering records "skip" for the computer whose question this step
+  // showed (src/features/firstRun/LearningQuestion.tsx). Going straight home, it was never shown.
+  if (host) await endSetupUnanswered(host).catch(() => {});
   return finishFirstRun({
     then: () => {
       router.replace(startPath(usePrefs.getState()) as Href);
@@ -120,7 +120,7 @@ export function Next({ hostName }: { hostName: string }) {
     if (decision.to === "home" || decision.to === "empty-home") {
       left.current = true;
       // A failed save keeps this screen with Try again, which finishes the same way.
-      void goHome(decision.to === "home" && !!decision.repair, false);
+      void goHome(decision.to === "home" && !!decision.repair);
     }
   }, [decision.to]);
   // An owner's pick that needs provider setup stays there until its own Continue or Back.
@@ -160,7 +160,7 @@ export function Next({ hostName }: { hostName: string }) {
   if (view === "provider")
     return (
       <ProviderStep hostName={target?.name ?? hostName} hostId={target?.id ?? null} draft={draft} back={toStarters}
-        done={() => (draft ? setPhase({ at: "pending", draft }) : toStarters())} skip={() => void goHome()} />
+        done={() => (draft ? setPhase({ at: "pending", draft }) : toStarters())} skip={() => void goHome(false, target?.id ?? null)} />
     );
   if (view === "owner-help")
     return (
@@ -169,7 +169,7 @@ export function Next({ hostName }: { hostName: string }) {
         <T color="muted">{target?.name ?? hostName} has no AI model you can use yet. Its owner can connect one in Botkins on that computer.</T>
         {!!models.error && <T variant="footnote" color="danger" accessibilityRole="alert">Botkins couldn't check the models. Try again.</T>}
         <Button title="Check again" icon={RefreshCw} variant="secondary" loading={models.loading} onPress={() => void models.reload().catch(() => {})} />
-        <Button title="Go to home" size="lg" onPress={() => void goHome()} />
+        <Button title="Go to home" size="lg" onPress={() => void goHome(false, target?.id ?? null)} />
         <Button title="Back" variant="ghost" onPress={toStarters} />
       </ScrollView>
     );
@@ -204,7 +204,7 @@ export function Next({ hostName }: { hostName: string }) {
           ))}
         </Group>
         <Button title="Make my own" variant="secondary" onPress={() => pick()} />
-        <LearningQuestion primary={!target || target.id === primary} />
+        <LearningQuestion host={target?.id ?? null} />
         <Button title="Import existing agents" variant="ghost" onPress={() => router.push({ pathname: "/bot/agents", params: { firstRun: "1" } } as unknown as Href)} />
         {needsProvider && (
           <View style={{ flexDirection: "row", gap: space.sm, alignItems: "center" }}>
@@ -214,7 +214,7 @@ export function Next({ hostName }: { hostName: string }) {
         )}
       </ScrollView>
       <View style={{ position: "absolute", left: 0, right: 0, bottom: 0, paddingHorizontal: space.xl, paddingTop: space.md, paddingBottom: Math.max(insets.bottom, space.md) + space.sm, backgroundColor: colors.canvas }}>
-        <Button title="Not now" variant="ghost" size="lg" wide onPress={() => void goHome()} />
+        <Button title="Not now" variant="ghost" size="lg" wide onPress={() => void goHome(false, target?.id ?? null)} />
       </View>
     </View>
   );

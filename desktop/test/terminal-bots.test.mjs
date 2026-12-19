@@ -611,14 +611,32 @@ test("`botkins bots learning --undo` rejects a promoteId belonging to a differen
   assert.match(rightBot.out, /Undid upkeep run/);
 });
 
-test("`botkins bots learning --history` lists learned changes and `--undo-change` takes one back, keeping later edits", { skip }, async (t) => {
+test("`botkins bots learning --history` and `--undo-change` follow the rollout and take back only a verified line", { skip }, async (t) => {
+  // Off: the CLI says the history isn't available here.
+  const off = await service(t);
+  await off.botkins(["bots", "add", "Nova"]);
+  const hidden = await off.botkins(["bots", "learning", "Nova", "--history"]);
+  assert.equal(hidden.exit, 2);
+  assert.match(hidden.err, /isn't available on this computer yet/);
+
+  const saved = process.env.BOTKINS_ENABLE_LEARNING_POLICY;
+  process.env.BOTKINS_ENABLE_LEARNING_POLICY = "1";
+  t.after(() => (saved === undefined ? delete process.env.BOTKINS_ENABLE_LEARNING_POLICY : (process.env.BOTKINS_ENABLE_LEARNING_POLICY = saved)));
   const { running, botkins } = await service(t);
   await botkins(["bots", "add", "Nova"]);
   const novaId = (await botkins(["bots", "list", "--json"])).json().find((b) => b.name === "Nova").id;
   const ws = running.runtime.workspace;
-  ws.memory.save(novaId, "Prefers Celsius");
-  const change = ws.hillClimber.log(novaId, { target: "memory", change: "Prefers Celsius", why: "said so twice" });
+  const hc = ws.hillClimber;
+  ws.learningPolicy.set({ requestId: "cli-setup-0001", setup: "yes" });
   ws.memory.save(novaId, "Lives near the coast");
+  hc.schedule = () => {};
+  hc.runRetro = async (id, plan) => {
+    const tools = Object.fromEntries(hc.tools(ws.bot(id), null, null, null, { retro: plan, live: () => hc.running.has(id) }).map((tool) => [tool.name, tool]));
+    tools.memory_save.handler({ text: "Prefers Celsius" });
+    tools.hill_log.handler({ target: "memory", change: "Prefers Celsius", why: "said so twice" });
+  };
+  await hc.retro(novaId, { mode: "full", reasons: ["test"], through: Date.now() });
+  const change = hc.ledger(novaId, Infinity).at(-1);
 
   const history = await botkins(["bots", "learning", "Nova", "--history"]);
   assert.equal(history.exit, 0, history.err);

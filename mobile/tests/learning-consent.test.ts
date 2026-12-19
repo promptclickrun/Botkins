@@ -65,3 +65,12 @@ test("history rows and Undo: plain words, retry-safe, refused when changed since
   const again = historyRows([{ id: bot, name: "Mira", history: (await backend.call("botLearning", [bot])).history }]);
   assert.equal(again.find((r) => r.key.endsWith(undoable.undo!))?.status, "Undone by you");
 });
+
+test("learning calls go to the selected Settings computer, never the primary", async () => {
+  const { routeMobileCall } = await import("../src/state/unified");
+  const ctx = { primaryId: "A", settingsHostId: "B", poolIds: ["A", "B"] };
+  for (const method of ["learningPolicy", "setLearningPolicy"]) {
+    assert.equal((routeMobileCall(method, [], ctx) as { hostId: string }).hostId, "B");
+    assert.deepEqual(routeMobileCall(method, [], { ...ctx, poolIds: ["A"] }), { kind: "unavailable", hostId: "B", error: "That computer is not connected." });
+  }
+});

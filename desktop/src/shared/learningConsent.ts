@@ -30,6 +30,7 @@ export const LEARNING_COPY = {
   history: "Learning history",
   historyHelp: "What your agents learned, why, and Undo.",
   historyEmpty: "Nothing learned yet.",
+  historyFailed: "Botkins couldn't read the history for every agent. What shows may be incomplete.",
   answeredYes: "Your agents learn as you go. Change it in Settings › Learning.",
   answeredNo: "Learning is off. Turn it on in Settings › Learning.",
   answeredElsewhere: "Already answered on another device.",
@@ -50,6 +51,13 @@ export const policyAvailable = (view: PolicyView | null | undefined): view is Ex
 
 /** The first-agent setup asks only the owner, only while nobody answered on any device. */
 export const asksSetup = (view: PolicyView | null | undefined, owner: boolean): boolean => owner && policyAvailable(view) && view.needsAnswer;
+
+/** What the computer decided, in the approved words: its answer wins over this device's tap. */
+export function decidedText(view: PolicyView | null | undefined, elsewhere: boolean): string | null {
+  if (!policyAvailable(view) || view.consent.state === "unset") return null;
+  const decided = view.on ? LEARNING_COPY.answeredYes : LEARNING_COPY.answeredNo;
+  return elsewhere ? LEARNING_COPY.answeredElsewhere + " " + decided : decided;
+}
 
 /** A request id for one intent: 8 to 128 of letters, digits, . : - _ (desktop/learning-policy.mjs). */
 export function newRequestId(kind: string, random: () => number = Math.random, now: () => number = Date.now): string {
@@ -112,7 +120,9 @@ export type HistoryEntry = {
   canUndo: boolean;
   undoNote?: string;
 };
-export type KeptProposal = { id: string; at: string; title: string; body: string };
+export type KeptProposal = { id: string; at: string; kind?: "idea" | "share"; title: string; body: string };
+/** A content-free repair thread (desktop/hill-climber.mjs openRepair): a label and when, never chat text. */
+export type RepairEntry = { id: string; label: string; openedAt: string; status: string; closedAt?: string };
 
 export type HistoryRow = {
   key: string;
@@ -154,7 +164,8 @@ export function usageText(u: HistoryEntry["usage"]): string {
 }
 
 /** One row per change and kept suggestion, newest first, across the owner's agents. */
-export function historyRows(bots: readonly { id: string; name: string; history?: readonly HistoryEntry[]; proposals?: readonly KeptProposal[] }[]): HistoryRow[] {
+const REPAIR_STATUS: Record<string, string> = { open: "Working on it", repaired: "Repaired", expired: "Closed" };
+export function historyRows(bots: readonly { id: string; name: string; history?: readonly HistoryEntry[]; proposals?: readonly KeptProposal[]; repairs?: readonly RepairEntry[] }[]): HistoryRow[] {
   const rows: HistoryRow[] = [];
   for (const bot of bots) {
     for (const h of bot.history ?? []) {
@@ -181,7 +192,11 @@ export function historyRows(bots: readonly { id: string; name: string; history?:
       });
     }
     for (const p of bot.proposals ?? []) {
-      rows.push({ key: bot.id + ":" + p.id, botId: bot.id, botName: bot.name, at: p.at, title: p.title, reason: p.body, status: "Suggestion kept quiet", details: [] });
+      rows.push({ key: bot.id + ":" + p.id, botId: bot.id, botName: bot.name, at: p.at, title: p.title, reason: p.body, status: p.kind === "share" ? "Sharing suggestion kept private" : "Suggestion kept quiet", details: [] });
+    }
+    // Repairs are shown only with the history (a policy computer): the bot page keeps its own list.
+    if (bot.history) for (const r of bot.repairs ?? []) {
+      rows.push({ key: bot.id + ":" + r.id, botId: bot.id, botName: bot.name, at: r.openedAt, title: "Repairing: " + r.label, reason: "", status: REPAIR_STATUS[r.status] ?? r.status, details: r.closedAt ? [{ label: "Closed", value: new Date(r.closedAt).toLocaleString() }] : [] });
     }
   }
   return rows.sort((a, b) => b.at.localeCompare(a.at));

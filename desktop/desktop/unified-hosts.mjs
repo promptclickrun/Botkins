@@ -13,7 +13,9 @@ import { PERSONALITY_METHODS, SHOP_WALLET_METHODS, WALLET_PROFILE_METHODS } from
 import { isComputerUseSettingsCall } from "./link/settings-sync.mjs";
 
 // Private Wallet forms and shop grants follow the Settings computer only. Their values never pick a computer.
-const SETTINGS_WALLET_CALLS = new Set([...WALLET_PROFILE_METHODS, ...SHOP_WALLET_METHODS]);
+/** Learn as you go ("learning-policy-v1") is the selected Settings computer's own: never another computer's, never a fallback. */
+export const LEARNING_POLICY_METHODS = ["learningPolicy", "setLearningPolicy"];
+const SETTINGS_WALLET_CALLS = new Set([...WALLET_PROFILE_METHODS, ...SHOP_WALLET_METHODS, ...LEARNING_POLICY_METHODS]);
 
 export const LOCAL_HOST_ID = "local";
 export const SCOPED_PREFIX = "rh~";

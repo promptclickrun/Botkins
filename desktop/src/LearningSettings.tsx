@@ -14,26 +14,35 @@ import "./learning.css";
 
 const api = window.botkins;
 
-export function LearningSettings({ bots, fallback, rest }: {
+export function LearningSettings({ bots, fallback, rest, host = "local", marker }: {
   bots: Bot[];
   /** What shows when the computer has no learning policy (or it isn't in force there yet). */
   fallback: ReactNode;
   /** The rest of self-improvement (reviews and upkeep), given whether learning is on. */
   rest: (on: boolean) => ReactNode;
+  /** The computer Settings is for: the learning calls reach it and no other (desktop/unified-hosts.mjs). */
+  host?: string;
+  /** Its owner-only learning marker (settings.learningRevision): another device's change reads the view again. */
+  marker?: number;
 }) {
+  // Each computer gets its own state: nothing from another computer shows or is sent here.
+  return <HostLearning key={host} host={host} marker={marker} bots={bots} fallback={fallback} rest={rest} />;
+}
+
+function HostLearning({ bots, fallback, rest, host, marker }: { bots: Bot[]; fallback: ReactNode; rest: (on: boolean) => ReactNode; host: string; marker?: number }) {
   const [view, setView] = useState<PolicyView | null>(null);
   const [failed, setFailed] = useState(false);
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState<"learn" | "showUpdates" | null>(null);
   // One request id per change: a retry after a lost reply resends it and the computer applies it once.
   const pending = useRef(new Map<string, Intent>());
+  const live = useRef(true);
+  useEffect(() => () => void (live.current = false), []);
+  // A slower read never replaces a newer view (a write's reply can come first).
+  const take = (next: PolicyView) => live.current && setView((held) => (held && policyAvailable(held) && policyAvailable(next) && next.revision < held.revision ? held : next));
   useEffect(() => {
-    let live = true;
-    api.learningPolicy().then((v) => live && setView(v as PolicyView)).catch(() => live && setFailed(true));
-    return () => {
-      live = false;
-    };
-  }, []);
+    api.learningPolicy().then((v) => take(v as PolicyView)).catch(() => live.current && setFailed(true));
+  }, [marker]);
   if (failed || (view && !policyAvailable(view))) return <>{fallback}</>;
   if (!policyAvailable(view)) return null;
   const flip = async (key: "learn" | "showUpdates", value: boolean) => {
@@ -43,12 +52,14 @@ export function LearningSettings({ bots, fallback, rest }: {
     setBusy(key);
     setMessage("");
     try {
-      setMessage((await sendIntent(intent, setView)) ?? "");
+      const { message } = await sendIntent(intent, take);
+      if (!live.current) return;
+      setMessage(message ?? "");
       pending.current.delete(key);
     } catch (e) {
-      setMessage(errorText(e));
+      if (live.current) setMessage(errorText(e));
     } finally {
-      setBusy(null);
+      if (live.current) setBusy(null);
     }
   };
   return (
@@ -68,18 +79,24 @@ export function LearningHistory({ bots }: { bots: Bot[] }) {
   const [open, setOpen] = useState(false);
   const [views, setViews] = useState<Record<string, BotLearning>>();
   const [problem, setProblem] = useState("");
+  const [failed, setFailed] = useState(0);
   const [undoing, setUndoing] = useState<string | null>(null);
   const dialogs = useAsk();
+  const live = useRef(true);
+  useEffect(() => () => void (live.current = false), []);
   const owned = bots.filter((b) => !b.hostMember);
   const load = async () => {
     setProblem("");
     const entries = await Promise.all(owned.map(async (b) => [b.id, await api.botLearning(b.id).catch(() => null)] as const));
+    if (!live.current) return;
+    setFailed(entries.filter((e) => !e[1]).length);
     setViews(Object.fromEntries(entries.filter((e): e is readonly [string, BotLearning] => !!e[1])));
   };
   useEffect(() => {
     if (open && !views) void load();
   }, [open]);
-  const rows = views ? historyRows(owned.filter((b) => views[b.id]).map((b) => ({ id: b.id, name: b.name, history: views[b.id].history, proposals: views[b.id].proposals }))) : [];
+  const rows = views ? historyRows(owned.filter((b) => views[b.id]).map((b) => ({ id: b.id, name: b.name, history: views[b.id].history, proposals: views[b.id].proposals, repairs: views[b.id].repairs }))) : [];
+  const allFailed = !!views && failed > 0 && Object.keys(views).length === 0;
   const undo = async (row: HistoryRow) => {
     const yes = await dialogs.ask({ title: "Undo “" + row.title.slice(0, 80) + "”?", body: LEARNING_COPY.undoConfirm, confirm: LEARNING_COPY.undo });
     if (!yes || !row.undo) return;
@@ -87,8 +104,9 @@ export function LearningHistory({ bots }: { bots: Bot[] }) {
     setProblem("");
     try {
       const next = await api.setBotLearning(row.botId, { undo: row.undo });
-      setViews((v) => ({ ...v, [row.botId]: next }));
+      if (live.current) setViews((v) => ({ ...v, [row.botId]: next }));
     } catch (e) {
+      if (!live.current) return;
       setProblem(errorText(e));
       // What changed since shows as it is now.
       await load().catch(() => {});
@@ -108,9 +126,15 @@ export function LearningHistory({ bots }: { bots: Bot[] }) {
       {open && (
         <div className="learning-history-body">
           {problem && <p role="alert" className="learning-history-problem">{problem}</p>}
+          {failed > 0 && (
+            <p role="alert" className="learning-history-problem">
+              {LEARNING_COPY.historyFailed}{" "}
+              <button type="button" className="set-link" onClick={() => { setViews(undefined); void load(); }}>Try again</button>
+            </p>
+          )}
           {!views ? (
             <p role="status" className="learning-history-empty"><LoaderCircle size={14} className="spin" /> Loading…</p>
-          ) : !rows.length ? (
+          ) : allFailed ? null : !rows.length ? (
             <p className="learning-history-empty">{LEARNING_COPY.historyEmpty}</p>
           ) : (
             <ol className="learning-history-list">
