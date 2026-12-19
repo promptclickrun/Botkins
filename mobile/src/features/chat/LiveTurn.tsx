@@ -14,6 +14,7 @@ import { BotAvatar, Markdown, space, T, useTheme } from "@/ui";
 import { latestThoughtParagraph } from "../../../../desktop/src/shared/workStory";
 import { bubbleFitsContent, resolveAgentBubble } from "./agentBubble";
 import { Aside } from "./Aside";
+import { FEED } from "./feedModel";
 import { WORK_LINE } from "./fold";
 import { liveTurnDisplay } from "./liveDisplay";
 import { LiveThought } from "./LiveThought";
@@ -82,11 +83,10 @@ export function LiveTurn({ chatId, bot, group, bots, item }: { chatId: string; b
       )}
       {!!thinking && <LiveThought text={thinking} />}
       {stream && item.reserve ? (
-        // Laid out as the reply will be (MessageRow): the empty rows are where Read aloud and the
-        // turn's line will be, so the text stays where it is when it becomes the reply.
+        // The working footer already fills most of the space Read aloud and the turn's line take.
         <View style={{ gap: space.sm }}>
           {streamNode(stream)}
-          <View style={{ height: READ_ALOUD_ROW + WORK_LINE }} />
+          <View style={{ height: READ_ALOUD_ROW + WORK_LINE - FEED.RIPPLE_HEIGHT - FEED.GAP }} />
         </View>
       ) : stream ? (
         streamNode(stream)

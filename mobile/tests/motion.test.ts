@@ -30,7 +30,7 @@ function files(dir: string): string[] {
  * startShimmerSteps are its stepped loops, which repeat until stopped too.
  */
 function infiniteLoops(text: string): number {
-  let count = (text.match(/Animated\.loop\(|\bstartSteps\(|\bstartShimmerSteps\(/g) ?? []).length;
+  let count = (text.match(/Animated\.loop\(|\bstartSteps\(|\bstartShimmerSteps\(|\bstartRipple\(/g) ?? []).length;
   for (let at = text.indexOf("withRepeat("); at !== -1; at = text.indexOf("withRepeat(", at + 1)) {
     // Read the call's arguments to its closing parenthesis, and count it when the second is -1.
     let depth = 0;
@@ -64,6 +64,7 @@ test("the loop counter finds infinite loops and leaves finite ones", () => {
   assert.equal(infiniteLoops("x.value = withRepeat(withTiming(1, { duration: 9 }), -1, false);"), 1);
   assert.equal(infiniteLoops("withRepeat(withSequence(withTiming(1, { duration: 4 }), withTiming(0, {})), 3, false)"), 0);
   assert.equal(infiniteLoops("Animated.loop(pass)"), 1);
+  assert.equal(infiniteLoops("startRipple(paint)"), 1);
 });
 
 test("every infinite animation loop under src reads useMotion", () => {

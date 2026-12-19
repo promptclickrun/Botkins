@@ -69,7 +69,7 @@ import { completions } from "./completion";
 import { useChatScreenState } from "./useChatScreenState";
 import { type ChatPosition, createChatViewport, restingDockHeight } from "./scroll";
 import { ChatPullRequestsSheet, usePullRequestPill } from "./PullRequestCard";
-import { ChatFeed, type ChatFeedHandle } from "./ChatFeed";
+import { ChatFeed, type ChatFeedHandle, type ChatFeedProps } from "./ChatFeed";
 import { type FeedLook, FeedLookContext, useFeedLook } from "./feedLook";
 import { FEED, type FeedRow } from "./feedModel";
 import { useFeedItems } from "./useFeedItems";
@@ -559,7 +559,8 @@ const TimelineRow = memo(function TimelineRow({ item, chatId, group, bot, bots, 
 const NO_MEDIA: never[] = [];
 
 /** Keep text and legacy turn marks at the list that orders them with messages and steps. */
-function ChatTimelineList({ chatId, view, pending, runPart, streaming, group, bot, bots, chatBotId, projectChat, at, pin, finishJump, feed, position, setPosition, resumeLatest, followLatest, sendText, draftText, messageActions, openPanel, openChat, emptyView, room, viewport, dismissRail }: RowProps & {
+function ChatTimelineList({ chatId, view, pending, runPart, streaming, ripple, group, bot, bots, chatBotId, projectChat, at, pin, finishJump, feed, position, setPosition, resumeLatest, followLatest, sendText, draftText, messageActions, openPanel, openChat, emptyView, room, viewport, dismissRail }: RowProps & {
+  ripple?: ChatFeedProps["ripple"];
   dismissRail: RefObject<(() => void) | null>;
   /** Which rows are on screen: the screen reads it too, to show the capsule only while the island is away. */
   viewport: ReturnType<typeof createChatViewport>;
@@ -775,6 +776,7 @@ function ChatTimelineList({ chatId, view, pending, runPart, streaming, group, bo
           key={chatId}
           ref={feed}
           rows={rowsOf.rows}
+          ripple={ripple}
           renderRow={renderRow}
           me={me}
           viewport={viewport}
@@ -915,7 +917,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
     ...connects.map(c => ({ id: `connect:${c.id}`, botId: chat?.botId ?? "", title: `Connect ${shownText(c.name)}` })),
   ], [requests, cards, connects, chat?.botId]);
   const decisions = useMemo(() => [...requests, ...cards, ...connects.map(c => ({ id: `connect:${c.id}` }))], [requests, cards, connects]);
-  const { active: openRequest, show: setOpenRequest, setDepth } = useLiveDecisions(chatId,
+  const { active: openRequest, show: setOpenRequest, setDepth, covered: decisionOpen } = useLiveDecisions(chatId,
     foreground && online && picker.live && !!view && !!chat && canChat && !viewsOpen && !!liveRequests, decisions, windowFocused);
   const connect = connects.find(c => `connect:${c.id}` === openRequest);
   useLayoutEffect(() => {
@@ -1441,6 +1443,10 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
     : selected === "more" ? <WorkChoices actions={actions} pick={pickWork} /> : null;
   const showWork = focused && !openRequest && !optionsOpen && !showingGoal && !docked;
   const workSurface = workBody && showWork ? <WorkSurface box={box} modal={!!sheet || workLayout.kind === "sheet"} close={closeWork}>{workBody}</WorkSurface> : null;
+  // A reply or a tool can finish before the turn. Only the turn owns the working bubble.
+  const showingTurn = working && online && !chat?.waitingForOwner && !requests.some(request => !request.detached);
+  const rippleActive = foreground && windowFocused && !decisionOpen && !optionsOpen && !showingGoal && !viewsOpen
+    && !(workSurface && (sheet || workLayout.kind === "sheet"));
   const [pillHeight, setPillHeight] = useState(44);
   const individual = !!bot && !group && !projectChat;
   const corners = chatHeaderEdges(box, shape.duo && !sheet, !paneId && !sheet);
@@ -1609,6 +1615,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
               chatId={chatId} view={view ?? EMPTY_CHAT} pending={pending} runPart={runPart} streaming={streaming} group={group} bot={bot} bots={bots} chatBotId={chat.botId} projectChat={projectChat}
               at={at} pin={destinationPin} finishJump={finishJump} feed={feed} position={position} setPosition={setPosition} resumeLatest={resumeLatest} followLatest={followLatest} sendText={sendText} draftText={draftText} messageActions={messageActions} openPanel={pane.show} openChat={openChat}
               room={room} viewport={viewport} dismissRail={dismissRail}
+              ripple={showingTurn ? (rippleActive ? "active" : "still") : undefined}
               emptyView={empty && (
                 <View style={{ flex: 1, paddingTop: room.top, paddingBottom: room.dock }}>
                   <Hello chat={chat} bot={bot} bots={bots} projects={projects} settings={picker.settings} onPick={pick} />

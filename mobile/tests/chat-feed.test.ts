@@ -5,7 +5,7 @@
 // list for the right thing.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { act, createContext, createElement as el, Profiler, type ReactNode, useRef } from "react";
+import { act, createContext, createElement as el, Profiler, type ReactNode, useRef, useState } from "react";
 import type { Message, Run } from "../src/link/types";
 import * as feedModel from "../src/features/chat/feedModel";
 import { createChatViewport, type ChatPosition } from "../src/features/chat/scroll";
@@ -28,13 +28,14 @@ const feedItems = phoneModule("../src/features/chat/useFeedItems", {
 });
 const theme = { colors: new Proxy({}, { get: (_target, key) => String(key) }) as Record<string, string>, type: { footnote: {}, subhead: { lineHeight: 20 } } };
 
-function feedWith(list: ReturnType<typeof standInList>) {
+function feedWith(list: ReturnType<typeof standInList>, ripple: unknown = {}) {
   return phoneModule("../src/features/chat/ChatFeed", {
     "react-native": native,
     "@legendapp/list/react-native": { LegendList: list.LegendList },
     "react-native-screens/experimental": { ScrollViewMarker: "ScrollViewMarker" },
     "@/ui": { T: "T", Tap: "Tap", space: { xs: 4, sm: 8, md: 12, lg: 16, xl: 20 }, useTheme: () => theme },
     "./FeedTouch": { FeedTouch: ({ children }: { children: ReactNode }) => children },
+    "./Ripple": ripple,
   });
 }
 
@@ -211,6 +212,69 @@ test("a new step, a new message and a reply's words draw only what changed", asy
   assert.equal(list.calls.renders, 0, "the list did not render");
   assert.equal(made.rows, 0, "no row was made again");
   assert.equal(drawn.size, 0, "no other row drew");
+});
+
+test("Ripple stays mounted below tools, replies and quiet gaps, but only moves above the composer in a visible chat", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const phases: number[] = [];
+  const list = standInList();
+  const viewport = createChatViewport();
+  const ripple = phoneModule("../src/features/chat/Ripple", {
+    "react-native": {
+      ...native, Animated: { View: "Dot" },
+      useAnimatedValue: () => useState(() => ({ setValue: (n: number) => phases.push(n), interpolate: (value: unknown) => value }))[0],
+    },
+    "@/ui": { useTheme: () => theme, useMotion: (enabled: boolean) => enabled, useLoopLedger: () => {} },
+  });
+  const { ChatFeed } = feedWith(list, ripple);
+  const draw = (rows: unknown[], mode: "active" | "still" | undefined, bottom = 80, position = "latest") => el(ChatFeed, {
+    rows, ripple: mode, renderRow: () => el("Message"), me: "owner", viewport, room: { top: 60, dock: 80, bottom },
+    position, onPosition() {}, earlier: false, loadingEarlier: false, onEarlier() {}, jumping: false, activityLine: 20,
+  });
+  const screen = await mount(draw([], "active"));
+  t.after(screen.unmount);
+  const dots = () => screen.root.root.findAllByType("Dot" as never);
+  const mark = dots()[0];
+  assert.equal(dots().length, 3);
+  assert.deepEqual(phases, [], "the list has not landed yet");
+  Object.assign(list.now, { scroll: 2300, content: 3000, viewport: 700 });
+  await act(async () => list.now.props.onReady());
+  assert.deepEqual(phases, [1]);
+  const live = { key: "live", kind: "live", text: "Here's the first result.", thinking: "" };
+  for (const rows of [[live], [{ key: "update", kind: "text", text: live.text }], [], [{ ...live, text: "", thinking: "Checking a file" }]]) {
+    await act(async () => screen.root.update(draw(rows, "active")));
+    assert.equal(dots()[0], mark, "a text or tool boundary must not replace the clock");
+    t.mock.timers.tick(120);
+  }
+  assert.deepEqual(phases, [1, 2, 3, 4, 5]);
+  const renders = list.calls.renders;
+  await act(async () => list.scrollTo(2210));
+  assert.equal(phases.at(-1), 0, "the footer is under the dock despite being inside the list viewport");
+  const hidden = phases.length;
+  await act(async () => t.mock.timers.tick(5000));
+  assert.equal(phases.length, hidden);
+  await act(async () => list.scrollTo(2300));
+  assert.equal(list.calls.renders, renders, "crossing the visibility boundary does not render the list");
+  assert.equal(phases.at(-1), 1);
+  await act(async () => screen.root.update(draw([live], "active", 160)));
+  assert.equal(phases.at(-1), 0, "an expanded overlay covers the dots");
+  await act(async () => screen.root.update(draw([live], "active")));
+  assert.equal(phases.at(-1), 1);
+  await act(async () => screen.root.update(draw([live], "still")));
+  assert.equal(phases.at(-1), 0);
+  assert.equal(dots().length, 3, "still does not mean removed");
+  await act(async () => screen.root.update(draw([live], "active")));
+  await act(async () => screen.root.update(draw([live], "active", 80, "history")));
+  await act(async () => list.now.props.onContentSizeChange(390, 3200));
+  assert.equal(phases.at(-1), 0, "content grew below the reader without a scroll");
+  await act(async () => screen.root.update(draw([live], "still", 80, "history")));
+  await act(async () => screen.root.update(draw([live], "active", 80, "history")));
+  assert.equal(phases.at(-1), 0, "returning from a sheet must not forget the new content height");
+  await act(async () => list.scrollTo(2500, 3200));
+  assert.equal(phases.at(-1), 1);
+  await act(async () => screen.root.update(draw([], undefined)));
+  assert.equal(dots().length, 0, "the turn ended");
+  assert.equal(phases.at(-1), 0);
 });
 
 test("a card the person touched stays mounted when they scroll away, with what they entered; the newest cards always do", async (t) => {

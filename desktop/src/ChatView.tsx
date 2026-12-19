@@ -73,6 +73,7 @@ import { collectReplyMediaAndSurfaces, interimCanvasPayload } from "./interimMed
 import { pullRequestUrl } from "../desktop/link/pr-url.mjs";
 import { ChatPullRequests } from "./ChatPullRequests"; // PR card mount
 import { RichText } from "./RichText";
+import { Ripple, rippleShows } from "./Ripple";
 import { ScrollTimeline } from "./ScrollTimeline";
 import type { TimelineAnchor } from "./scrollTimelineModel";
 import { StreamingText } from "./StreamingText";
@@ -2678,6 +2679,10 @@ function ChatViewBody({
               )}
               {renderAssistantBody(bot, <LiveReply updates={updates} workspace={workspace} files={files} follow={follow} />)}
             </article>
+          )}
+          {/* Keep one stable bubble after both reply paths, never inside a transient update or tool row. */}
+          {!transcriptWindow.hasNewer && rippleShows(latest, busy, turnWaits || !!chat.waitingForOwner) && (!responseHost || responseHost.state === "online") && (
+            <Ripple key={target} animate={onScreen && !(paneShown && (narrow || focusStudio)) && state.settings.appearance.avatarAnimations !== false} />
           )}
           {panels.filter(panel => panel.kind === "screen").map(panel => (
             <button key={panel.id} className="screen-card" onClick={() => {

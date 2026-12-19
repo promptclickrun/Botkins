@@ -37,8 +37,8 @@ test("only fresh foreground requests open; a sheet holds the queue and stale req
   const { useLiveDecisions, ChatDecisionDepth, DecisionModal } = decisionKit();
   function Chat({ ids, visible, busy, focused }) {
     const pending = ids.map(id => ({ id, expiresAt: id === "expired" ? 1 : undefined }));
-    const { active, show, setDepth } = useLiveDecisions("chat", visible, pending, focused);
-    return el(ChatDecisionDepth.Provider, { value: setDepth }, el("Queue", { active, show }),
+    const { active, show, setDepth, covered } = useLiveDecisions("chat", visible, pending, focused);
+    return el(ChatDecisionDepth.Provider, { value: setDepth }, el("Queue", { active, show, covered }),
       busy && el(DecisionModal, { title: "Already responding", close() {} }));
   }
   const draw = (ids: string[], visible = true, busy = false, focused = true) => el(Chat, { ids, visible, busy, focused });
@@ -51,8 +51,10 @@ test("only fresh foreground requests open; a sheet holds the queue and stale req
   await update(["background", "reconnect"]);
   assert.equal(queue().active, undefined);
   await update([], true, true);
+  assert.equal(queue().covered, true, "a manually opened sheet also covers the working bubble");
   await update(["one", "cancelled", "expired", "two"], true, true, false);
   await update(["two", "expired", "one"], true, false, false);
+  assert.equal(queue().covered, false);
   assert.equal(queue().active, undefined);
   await update(["two", "expired", "one"]);
   assert.equal(queue().active, "one");
