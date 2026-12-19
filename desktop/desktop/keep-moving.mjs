@@ -24,8 +24,8 @@ const OPEN = new Set(["pending", "in_progress"]);
 /** The steps of a plan (canvas.mjs mapTodos) that are not done yet. */
 export const openSteps = (todos) => (Array.isArray(todos) ? todos.filter((todo) => OPEN.has(todo?.status)) : []);
 
-/** The open steps as one string, to tell whether a plan moved: ids and texts, whatever their order. */
-export const openSignature = (open) => open.map((step) => String(step.id) + "\u0000" + String(step.title)).sort().join("\u0001");
+/** Starting a pending step is progress. Rewording or reordering the same steps isn't. */
+export const openSignature = (open) => JSON.stringify(open.map(({ id, status }) => [String(id), status]).sort());
 
 const oneLine = (text) => String(text ?? "").replace(/\s+/g, " ").trim();
 

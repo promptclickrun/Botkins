@@ -91,6 +91,16 @@ test("a chain goes on at most 8 times, then the run says it stopped with open st
   assert.equal(run.stoppedOpen, true);
 });
 
+test("starting a pending step earns another pass, but renaming it does not", async (t) => {
+  const { ws, session, chat } = setup(t, (n, { session }) => {
+    plan(session, ["a", n < 3 ? "Verify" : "Still verifying " + n, n === 1 ? "pending" : "in_progress"]);
+    return "Work under way.";
+  });
+  await ws.send(chat, "Go");
+  assert.equal(session.sent.length, 3);
+  assert.equal(runOf(ws, chat).stoppedOpen, true);
+});
+
 test("the same open steps coming back stop the chain", async (t) => {
   const { ws, session, chat } = setup(t, (n, { session }) => {
     plan(session, ["a", "Deploy", "pending"]);

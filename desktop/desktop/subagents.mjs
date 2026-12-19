@@ -112,7 +112,7 @@ function backgroundByDefault(chat, run) {
 function launchGuidance(chat) {
   if (chat?.hostDispatch || chat?.temporary)
     return "This request has no follow-up turn. Workers return results inline by default. Collect results before replying.";
-  return "In interactive chats, workers run in the background by default and return IDs immediately. Do independent work, then end the turn. Each uncollected result wakes you here. Do not poll. One-shot requests and jobs that finish with your reply default to inline results.";
+  return "In interactive chats, workers run in the background by default and return IDs immediately. Use async: false for an inline result. Each uncollected result wakes you here. Do independent work without polling, then verify the result before reporting completion. One-shot requests and jobs that finish with your reply default to inline results.";
 }
 
 export class Subagents {

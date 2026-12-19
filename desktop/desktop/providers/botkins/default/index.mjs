@@ -2,6 +2,8 @@ import { existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { randomUUID } from "node:crypto";
+import { asksUser, namesNextStep, openSteps } from "../../../keep-moving.mjs";
+import { isSilent } from "../../../link/silent-reply.mjs";
 import { classify, environment } from "../../../compute/runner.mjs";
 import { shellLauncher } from "../../../compute/launch.mjs";
 import { key as computeKey } from "../../../compute/host.mjs";
@@ -266,7 +268,63 @@ export class BotkinsSession extends OpenCodeSession {
     }
     return { data };
   }
+  // The session owns delivery. Never issue another prompt to collect a shell:
+  // it could race the engine's own wake and repeat a side effect.
+  shellDelivered(turn, id) {
+    if (!turn.shells?.delete(id)) return;
+    turn.foregroundTimeouts?.delete(id);
+    if (!turn.shells.size) this.emit("session.background_resumed", {});
+    if (turn.waitingForShell) {
+      turn.waitingForShell = false;
+      this.emit("assistant.intent", { intent: "" });
+    }
+  }
+  needsShellResult(turn, reply) {
+    if (!turn.shells?.size || asksUser(reply)) return false;
+    return !!(turn.foregroundTimeouts?.size || openSteps(this.plan.rows).length ||
+      !reply.trim() || isSilent(reply) || namesNextStep(reply));
+  }
+  async idleMessages(api, turn, info) {
+    if (!turn.launchedShells) return super.idleMessages(api, turn, info);
+    // An idle timestamp also exists between the launch and the wake. Only a
+    // native synthetic receipt followed by an answer proves the wait is over.
+    const revision = turn.shellRevision;
+    const messages = await api.get(`/api/session/${this.sessionId}/message?order=desc&limit=100`, undefined, 15000)
+      .then(r => r.data, () => null);
+    if (!Array.isArray(messages) || this.turn !== turn || turn.ended || this.stopRequested || revision !== turn.shellRevision) return null;
+    const latest = messages.find(m => m.type === "assistant");
+    if (!latest || !(latest.time?.created >= turn.started - 1000 && latest.time.created <= info.time.idle)) return null;
+    const reply = (latest.content ?? []).filter(p => p.type === "text").map(p => p.text).join("\n");
+    // The job can be a server the person wanted left running. Apply the same
+    // decision to a missed execution end as to an execution that ended live.
+    if (!turn.waitingForShell && turn.shells.size && !this.needsShellResult(turn, reply)) return [latest];
+    let confirmed = false;
+    for (const { type, time, metadata } of messages) {
+      if (type === "synthetic" && metadata?.source === "shell" && time?.created <= latest.time.created &&
+          turn.launchedShells.has(metadata.shellID)) {
+        confirmed = true;
+        this.shellDelivered(turn, metadata.shellID);
+      }
+    }
+    return confirmed && !turn.shells.size ? [latest] : null;
+  }
   async finishExecution(turn) {
+    if (turn.ended || this.turn !== turn) return;
+    // A shell can outlive one model execution. Keep its send, bridge and original
+    // deadline while a result is owed, without holding a finished server launch.
+    if (!turn.goal && !this.stopRequested && !this.closed && turn.stopReason !== "interrupted" &&
+        this.needsShellResult(turn, turn.text.at(-1) ?? "")) {
+      if (!turn.waitingForShell) {
+        turn.waitingForShell = true;
+        this.flushStreams();
+        this.emit("session.background_wait", { count: turn.shells.size });
+        // The next answer starts after this interim, including a silent yield.
+        turn.text = [];
+        turn.sectionText = "";
+        this.emit("assistant.intent", { intent: "Waiting for background work" });
+      }
+      return;
+    }
     if (!turn.goal || this.stopRequested || this.closed) return super.finishExecution(turn);
     if (turn.stopReason === "interrupted") {
       try { await this.endGoal(); }
@@ -321,7 +379,14 @@ export class BotkinsSession extends OpenCodeSession {
     const posting = api.post(path + "/prompt", { ...this.promptPayload(message), delivery: "steer" })
       .then(({ data: { id } }) => ({ id, cancel: () => api.delete(path + "/inbox/" + encodeURIComponent(id)) }));
     (turn.steerPosts ??= []).push(posting);
-    await posting;
+    const { id } = await posting;
+    if (id && this.turn === turn && !turn.ended) {
+      (turn.steerIds ??= new Set()).add(id);
+      if (turn.earlyDeliveries?.delete(id)) {
+        this.received({ type: "session.inbox.delivered", data: { sessionID: sessionId, inboxID: id } });
+        if (turn.endedWhileSteering && !turn.pendingSteers && !turn.ended) this.finishExecution(turn);
+      }
+    }
     return true;
   }
   async afterTurnStop(_turn) {
@@ -411,7 +476,7 @@ export class BotkinsSession extends OpenCodeSession {
     }
     await Promise.all([this.cancelSteers(), super.interrupt()]);
     // Interrupting an idle session (waiting for a background task) sends no ending event.
-    if (turn?.goal && this.turn === turn && this.stopRequested && !turn.ended) super.finishExecution(turn);
+    if ((turn?.goal || turn?.waitingForShell) && this.turn === turn && this.stopRequested && !turn.ended) super.finishExecution(turn);
   }
   async formatFailure(raw) {
     const said = this.provider.say(raw);
@@ -1077,8 +1142,40 @@ export class BotkinsSession extends OpenCodeSession {
   /** The engine's subagent tool is named "subagent" and takes `agent`; events read the same as on Botkins legacy. */
   received(event) {
     const { type, data } = event;
-    if (type === "session.inbox.delivered" && data.sessionID === this.sessionId && this.turn && data.inboxID) {
-      (this.turn.deliveredSteers ??= new Set()).add(data.inboxID);
+    const turn = this.turn;
+    if (turn && !turn.ended && !turn.goal && !this.stopRequested && data?.sessionID === this.sessionId) {
+      // Only native receipts count. Asking to detach isn't proof of a launch;
+      // even a foreground command can move to the background on timeout.
+      const meta = data.metadata;
+      if (type === "session.tool.success" && this.tools.get(data.id)?.name === "shell" &&
+          meta?.status === "running" && typeof meta.shellID === "string" && meta.shellID) {
+        if (turn.launchedShells?.has(meta.shellID)) return;
+        (turn.launchedShells ??= new Set()).add(meta.shellID);
+        (turn.shells ??= new Set()).add(meta.shellID);
+        turn.shellRevision = (turn.shellRevision ?? 0) + 1;
+        if (this.calls.get(data.id)?.input?.background !== true) (turn.foregroundTimeouts ??= new Set()).add(meta.shellID);
+        this.emit("tool.backgrounded", { toolCallId: data.id });
+      }
+      if (type === "session.inbox.enqueued" && data.inboxID && data.item?.payload?.metadata?.source === "shell") {
+        (turn.shellInbox ??= new Map()).set(data.inboxID, data.item.payload.metadata.shellID);
+      }
+      if (type === "session.inbox.delivered" && turn.shellInbox?.has(data.inboxID)) {
+        // An enqueue can precede idle. Only delivery means the model has the
+        // result. A shell receipt must not consume a pending user steer.
+        turn.shellRevision = (turn.shellRevision ?? 0) + 1;
+        this.shellDelivered(turn, turn.shellInbox.get(data.inboxID));
+        turn.quiet?.touch();
+        return;
+      }
+    }
+    if (type === "session.inbox.delivered" && data.sessionID === this.sessionId && turn && data.inboxID) {
+      // A shell enqueue may have been lost. Never take an arbitrary inbox
+      // delivery as a user steer, even if it races the POST response.
+      if (!turn.steerIds?.delete(data.inboxID)) {
+        if (turn.pendingSteers) (turn.earlyDeliveries ??= new Set()).add(data.inboxID);
+        return;
+      }
+      (turn.deliveredSteers ??= new Set()).add(data.inboxID);
     }
     if (type === "session.tool.input.started" && data?.id) {
       const prev = this.calls.get(data.id);
