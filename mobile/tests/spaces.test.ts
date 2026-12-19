@@ -353,6 +353,7 @@ test("the demo: an owner and two members make, share, open and change spaces, ea
     await ben.until(() => ben.space("Launch"), "Ben is sent Launch");
     assert.deepEqual([ana.space("Launch")!.can, ana.space("Launch")!.pinned, ana.space("Launch")!.notify, ana.space("Launch")!.by.id], ["edit", false, "daily", OWNER]);
     assert.equal(ben.space("Launch")!.can, "view");
+    await owner.until(() => owner.space("Launch")?.people?.length === 2, "the owner sees both grants");
     assert.deepEqual(owner.space("Launch")!.people!.map((person) => person.can), ["edit", "view"]);
     // Ana opens it: a member gets a panel without its chat and its routine's prompt.
     const anas = await ana.call<SpaceContent>("spaces.read", launch.id);
