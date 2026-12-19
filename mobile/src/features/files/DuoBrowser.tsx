@@ -43,7 +43,7 @@ export function DuoBrowser({ title, tab, actions, children, detail, close, file 
     <View style={{ flex: 1, backgroundColor: colors.canvas }}>
       <View testID="browser-list" style={{ ...frame(list, width, rtl), display: split || !detail ? "flex" : "none" }}>
         <View style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: space.sm, minHeight: 44 }}>
-          {!tab && back("Back", () => router.back())}
+          {!tab && back("Back", () => router.canGoBack() ? router.back() : router.replace("/"))}
           <T variant="title2" accessibilityRole="header" numberOfLines={1} style={{ flex: 1, marginHorizontal: space.sm }}>{title}</T>
           {actions}
         </View>
