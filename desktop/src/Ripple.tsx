@@ -30,9 +30,9 @@ export function rippleMotion(bubble: HTMLElement, dots: readonly HTMLElement[], 
   const composer = bubble.closest(".chat-main")?.querySelector<HTMLElement>(".composewrap");
   let aboveComposer = !list || !composer;
   let stop: (() => void) | undefined;
-  // An intersecting bubble can still be under a sheet or in a view made inert behind one.
+  // Inline confirmations also use role="alertdialog". Only a modal or inert view covers the chat.
   const covered = () => {
-    const sheet = Array.from(document.querySelectorAll('dialog:modal, [aria-modal="true"], [role="alertdialog"]')).at(-1);
+    const sheet = Array.from(document.querySelectorAll('dialog:modal, [aria-modal="true"]')).at(-1);
     return !!bubble.closest("[inert]") || (!!sheet && !sheet.contains(bubble));
   };
   const check = () => {
@@ -43,7 +43,7 @@ export function rippleMotion(bubble: HTMLElement, dots: readonly HTMLElement[], 
       stop = undefined;
     }
   };
-  const selector = 'dialog, [aria-modal="true"], [role="alertdialog"]';
+  const selector = 'dialog, [aria-modal="true"]';
   const sheetIn = (node: Node) => node instanceof Element && (node.matches(selector) || node.querySelector(selector));
   const sheets = new MutationObserver(records => {
     if (records.some(r => r.type === "attributes" || [...r.addedNodes, ...r.removedNodes].some(sheetIn))) check();

@@ -275,6 +275,17 @@ test("Ripple stays mounted below tools, replies and quiet gaps, but only moves a
   await act(async () => screen.root.update(draw([], undefined)));
   assert.equal(dots().length, 0, "the turn ended");
   assert.equal(phases.at(-1), 0);
+
+  // A new turn can arrive before any new text or tool row. The footer alone grows the content.
+  const unchanged = [{ key: "update", kind: "text", text: live.text }];
+  await act(async () => screen.root.update(draw(unchanged, undefined)));
+  await act(async () => screen.root.update(draw(unchanged, "active")));
+  assert.equal(list.now.props.maintainScrollAtEnd.on.footerLayout, true);
+  const height = 3200 + feedModel.FEED.RIPPLE_HEIGHT + feedModel.FEED.GAP;
+  await act(async () => list.now.props.onContentSizeChange(390, height));
+  assert.equal(phases.at(-1), 0, "even at latest, the new footer is behind the composer until the list follows");
+  await act(async () => list.scrollTo(height - 700, height));
+  assert.equal(phases.at(-1), 1, "the same rows now have a visible working footer");
 });
 
 test("a card the person touched stays mounted when they scroll away, with what they entered; the newest cards always do", async (t) => {

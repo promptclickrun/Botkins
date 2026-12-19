@@ -208,6 +208,28 @@ test("the composer can cover a still-intersecting bubble; a resize replaces its 
   delete globalThis.ResizeObserver;
 });
 
+test("an inline confirmation leaves Ripple running, but a modal alert stops it", t => {
+  reset();
+  const { element, dots } = bubble();
+  const alert = { contains: () => false };
+  let modal = false;
+  t.mock.method(document, "querySelectorAll", selector => {
+    const matches = selector.includes('[role="alertdialog"]') || (modal && selector.includes('[aria-modal="true"]'));
+    return matches ? [alert] : [];
+  });
+  const stop = rippleMotion(element, dots, true);
+  t.after(stop);
+  intersection.show(element, true);
+  assert.equal(running().length, 1, "an inline alertdialog is part of the transcript");
+  const observer = mutations.find(m => m.on);
+  modal = true;
+  observer.sheetOpened();
+  assert.equal(running().length, 0);
+  modal = false;
+  observer.sheetOpened();
+  assert.equal(running().length, 1, "one clock resumes when the modal closes");
+});
+
 test("rippleMotion rests while the window is inactive or a sheet covers the chat", () => {
   reset();
   const { element, dots } = bubble();
