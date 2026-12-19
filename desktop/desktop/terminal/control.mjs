@@ -1261,6 +1261,7 @@ export function controlApi(service) {
 
     // ── Usage and diagnostics ────────────────────────────────────────────────────────────────
     // The switch, and this computer's Object and Device IDs (desktop/telemetry.mjs). Never sends a value anywhere.
+    "resources": () => handlers.hostResources(),
     "telemetry.status": () => handlers.telemetryStatus(),
     "telemetry.set": ([on]) => handlers.setTelemetry(on === true),
 

@@ -1,3 +1,4 @@
+import { providerEnvironment } from "../../compute/launch.mjs";
 // OpenCode as a Botkins model provider.
 //
 // Botkins starts `opencode serve` on this computer and talks to its HTTP API; replies arrive on
@@ -1397,7 +1398,7 @@ export class OpenCodeProvider extends ModelProvider {
   async serverEnv({ password }) {
     const home = join(this.dataDir, "server");
     mkdirSync(home, { recursive: true });
-    const env = await cliEnv({ OPENCODE_SERVER_PASSWORD: password });
+    const env = providerEnvironment(this.compute, await cliEnv({ OPENCODE_SERVER_PASSWORD: password }));
     // The native adapter uses build. Override its preset only in the child
     // server. The bot's private instructions still go to its session alone.
     let config;

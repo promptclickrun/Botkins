@@ -42,7 +42,7 @@ export class LegacySessionProxy extends ProviderSession {
       this.gateSession.spec = {...spec, tools:this.offeredTools};
       this.gate.session = this.gateSession;
       try {
-        const res = await this.peer.request('session.reopen', { id:this.id, lease:this.lease, previousLease:prevLease, nativeDialogs:!!spec.nativeDialogs });
+        const res = await this.peer.request('session.reopen', { id:this.id, lease:this.lease, previousLease:prevLease, execution:spec.execution, nativeDialogs:!!spec.nativeDialogs });
         if (res.reopened) {
           this.opened = true;
           if (this.mode) await this.invoke('setMode',{mode:this.mode});
@@ -73,7 +73,7 @@ export class LegacySessionProxy extends ProviderSession {
     this.handlers = spec.handlers;
     this.gate.session = this.gateSession;
     const snapshot = Object.fromEntries(facts.map(k => [k,spec[k]]));
-    Object.assign(snapshot,{tools:offered,skillList:skills.list,aliases:[...this.aliases ?? []],servers,unavailable:Object.keys(spec.sourcesOnly ? {} : spec.mcpServers ?? {}).filter(n => ![...this.mcpRecords?.values() ?? []].some(r => isDeepStrictEqual(r,spec.mcpServers[n]))),
+    Object.assign(snapshot,{execution:spec.execution,tools:offered,skillList:skills.list,aliases:[...this.aliases ?? []],servers,unavailable:Object.keys(spec.sourcesOnly ? {} : spec.mcpServers ?? {}).filter(n => ![...this.mcpRecords?.values() ?? []].some(r => isDeepStrictEqual(r,spec.mcpServers[n]))),
       instructions:(spec.instructions ?? '') + (this.tools.has('update_plan') ? '\n\n'+PLAN_INSTRUCTIONS+'\n\n' : '') + skills.instructions,
       historyText:spec.hasReplies && typeof spec.history === 'function' ? transcriptContext(spec) : undefined});
     const result = await this.invoke('open',{spec:snapshot});

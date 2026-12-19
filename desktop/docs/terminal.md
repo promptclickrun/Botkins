@@ -1129,6 +1129,8 @@ While the service runs, `botkins config` changes settings through the service. T
 
 ## Operate the service
 
+Run `botkins resources` for the host’s current worker capacity, sampled CPU pressure when available, and running, queued or recently finished commands. Use `botkins resources --json` for opaque ownership references, elapsed milliseconds, sampled memory in bytes, file counts and cleanup status. This owner read uses the running service. It never includes command text, paths or output. A grant applies at launch. A runner with its own pool may use more threads.
+
 `botkins doctor --json` reports running and waiting agent work under `health.agentWork`, along with the current limits. The workspace uses its event loop measurements to space out saves. A configured reply limit reserves room for people during background work. Helpers and router work have separate limits so a parent can wait for a child. Stop cancels a queued start before it opens a session.
 
 When phone access is on, a separate process handles direct connections, relay sockets and WebRTC. It can answer discovery requests and keep network connections alive while the workspace is busy. The workspace still authorizes calls, seals updates and runs chat actions. Those can take longer under load. If the network process exits, the host reopens the same port. Turning off phone access stops that process.

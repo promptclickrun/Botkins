@@ -1658,7 +1658,7 @@ function runScriptRoutine(ws, chat, entry, trigger, extra = {}) {
         }
         if (task.stopped || ws.closing || signal.aborted) return { exitCode: null, stopped: true, output: "" };
       }
-      script = runScript(text, { cwd: folder, env: { ...process.env, ...env }, input });
+      script = runScript(text, { compute: ws.compute, owner: { run: run.id, chat: chat.id, bot: chat.botId, project: chat.projectId, tool: "routine" }, cwd: folder, env: { ...process.env, ...env }, input });
       routines.scripts.add(script);
       return await script.done;
     } catch (error) {

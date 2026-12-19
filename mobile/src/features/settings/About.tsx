@@ -5,12 +5,13 @@ import { router } from "expo-router";
 import { useEffect, useState } from "react";
 import { Pressable, View } from "react-native";
 import type { Calls } from "@/link/types";
-import { useCapability, useMember, useOnline, usePart } from "@/state/hooks";
+import { resourceRows } from "../../../../desktop/src/shared/hostResources";
+import { useCapability, useHostCapability, useHostMember, useMember, useOnline, usePart } from "@/state/hooks";
 import * as Clipboard from "expo-clipboard";
 import { crashText } from "@/state/crashNote";
 import { useEnergySwitch } from "@/state/energy";
 import { clearLastCrash, readLastCrash } from "@/state/lastCrash";
-import { api, callHost } from "@/state/link";
+import { api, attempt, callHost } from "@/state/link";
 import { showToast, useApp } from "@/state/store";
 import { setTelemetryEnabled, useTelemetry } from "@/state/telemetry";
 import { Button, Group, Label, MascotPair, Page, Row, space, T, useTheme } from "@/ui";
@@ -19,6 +20,27 @@ import { capitalize } from "./shared";
 
 const WORDMARK = require("../../../assets/images/wordmark.png");
 const WORDMARK_DARK = require("../../../assets/images/wordmark-dark.png");
+
+function ComputerResources() {
+  const [view, setView] = useState<ReturnType<Calls["hostResources"]>>();
+  const [pending, setPending] = useState(false);
+  const rows = view && resourceRows(view);
+  async function refresh() {
+    setPending(true);
+    try { setView(await attempt(api.hostResources())); }
+    finally { setPending(false); }
+  }
+  return <>
+    <Label>Computer resources</Label>
+    <Group>
+      <Row title={pending ? "Loading…" : view ? "Refresh" : "Show resources"} disabled={pending}
+        onPress={() => void refresh()} subtitle={rows?.summary || "Commands on this computer"} subtitleLines={4} />
+      {rows && !rows.jobs.length && <Row title="No recent commands." />}
+      {rows?.jobs.map(job => <Row key={job.id} title={job.title} titleLines={2} value={job.state} subtitle={job.detail} subtitleLines={5} />)}
+      {view && <Row title={view.isolation} titleLines={3} />}
+    </Group>
+  </>;
+}
 
 /** The app's name, its version, and the computer's. */
 export default function About() {
@@ -35,6 +57,9 @@ export default function About() {
   // Usage and diagnostics: this phone's switch and ids, and the computer's Device ID (the owner's only).
   const telemetry = useTelemetry();
   const member = useMember();
+  const target = useApp(s => s.unified ? s.settingsHostId ?? s.pairing?.serverId : s.pairing?.serverId);
+  const resources = useHostCapability("host-resources-v1", target);
+  const targetMember = useHostMember(target);
   const hostTelemetry = useCapability("telemetry-v1") && !member;
   const [hostIds, setHostIds] = useState<ReturnType<Calls["telemetryStatus"]>>();
   useEffect(() => {
@@ -93,6 +118,8 @@ export default function About() {
           {!!info?.platform && <Row title="Platform" value={platformName(info.platform)} />}
         </Group>
       )}
+      {online && !targetMember && (resources ? <ComputerResources key={target} /> :
+        <T variant="footnote" color="muted">Update the app on your computer to see computer resources.</T>)}
       {telemetry.loaded && (
         <>
           <Label>Privacy</Label>

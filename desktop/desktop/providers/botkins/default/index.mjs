@@ -1,6 +1,10 @@
 import { existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { randomUUID } from "node:crypto";
+import { classify, environment } from "../../../compute/runner.mjs";
+import { shellLauncher } from "../../../compute/launch.mjs";
+import { key as computeKey } from "../../../compute/host.mjs";
 import { cliEnv } from "../../cli.mjs";
 import { OpenCodeProvider, OpenCodeSession } from "../../opencode/index.mjs";
 import { PLAN_INSTRUCTIONS, toTodoResult, updatePlanTool } from "../../shared/plan.mjs";
@@ -379,6 +383,8 @@ export class BotkinsSession extends OpenCodeSession {
     return token;
   }
   onAbort() {
+    this.endNativeJobs();
+    this.provider.compute?.cancelSession(this.appliedEnv?.BOTKINS_EXEC_TOKEN);
     this.cancelSteers();
     abortBridgeTools(this);
     this.flushStreams();
@@ -605,7 +611,7 @@ export class BotkinsSession extends OpenCodeSession {
         this.appliedRules = structuredClone(rules);
       }
       if (!spec.sourcesOnly && this.mode !== "plan") {
-        const variables = shellEnv(await provider.shellBase(), spec.botId, spec.shellHome);
+        const variables = provider.shellVariables(spec.execution, shellEnv(await provider.shellBase(), spec.botId, spec.shellHome));
         if (!isDeepStrictEqual(this.appliedEnv, variables)) {
           await api.put("/api/session/" + this.sessionId + "/environment", { variables });
           this.appliedEnv = variables;
@@ -657,6 +663,7 @@ export class BotkinsSession extends OpenCodeSession {
     const guarded = this.spec.profileTools ? FILE_CHANGES : usesPatch(this.model?.model) ? ["patch", "edit"] : [];
     const check = this.spec.sourcesOnly || this.mode === "plan" || hasPreToolHook(this.spec) ? [] : guarded
       .filter(action => this.spec.profileTools ? this.baseEffect(action) !== "deny" : this.baseEffect(action) === "allow").map(ask);
+    if (this.provider.nativeAdmission && this.baseEffect("shell") !== "deny") check.push(ask("shell"));
     return [...super.rules(), ...readAsks, ...check, ...this.hookRules(), ...this.deniedTools().map(deny)];
   }
   deniedTools() {
@@ -717,6 +724,7 @@ export class BotkinsSession extends OpenCodeSession {
     const reply = super.permissionReply(api, request);
     return (decision, message) => {
       if (decision === "once") {
+        if (this.provider.nativeAdmission && request.action === "shell") return this.admitNative(request.source?.id, reply);
         // Per server, not per tool: the engine's action names a tool as it sanitized it (dots and
         // other marks as _), the server sees its own name; the engine already asked for this tool.
         const [, server] = this.toolName(request.action);
@@ -728,6 +736,44 @@ export class BotkinsSession extends OpenCodeSession {
       }
       return reply(decision, message);
     };
+  }
+  // Windows uses the engine's own shell. Reserve capacity only after all
+  // permission checks, through its tool receipt. No PID ownership is implied.
+  nativeJobs = new Map();
+  async admitNative(id, reply) {
+    const epoch = this.askEpoch ?? 0;
+    const call = this.calls.get(id);
+    if (!call?.complete || call.name !== "shell" || this.nativeJobs.has(id)) return reply("reject");
+    const job = { controller: new AbortController() };
+    this.nativeJobs.set(id, job);
+    try {
+      const input = call.input;
+      job.lease = await this.provider.compute.acquire({
+        ...this.spec.execution, ...classify(input.command), tool: id, exclusive: true,
+        background: input.background === true, cwd: input.cwd ?? this.spec.folder,
+      }, job.controller.signal);
+      if (epoch !== (this.askEpoch ?? 0) || job.controller.signal.aborted || job.lease.cancelled()) {
+        job.lease.finish();
+        this.nativeJobs.delete(id);
+        return reply("reject");
+      }
+      job.lease.update({ reason: "Managed by the provider" });
+      await reply("once");
+    } catch {
+      this.endNative(id);
+      return reply("reject", "Could not reserve computer resources.");
+    }
+  }
+  endNative(id) {
+    const job = this.nativeJobs.get(id);
+    if (!job) return;
+    this.nativeJobs.delete(id);
+    job.controller.abort();
+    // A provider receipt cannot certify descendant cleanup.
+    job.lease?.finish(true);
+  }
+  endNativeJobs() {
+    for (const id of this.nativeJobs.keys()) this.endNative(id);
   }
   /** Takes one unexpired grant for a call on `server`, if there is one. */
   takeMcpGrant(server) {
@@ -742,7 +788,7 @@ export class BotkinsSession extends OpenCodeSession {
       return this.permissionReply(await this.provider.serverIfRunning(), request)("reject", "Plan mode allows file inspection only.");
     }
     const profileChange = this.spec.profileTools && FILE_CHANGES.includes(request.action);
-    const guard = profileChange || request.action === "patch" || (request.action === "edit" && usesPatch(this.model?.model) && !this.spec.sourcesOnly && this.mode !== "plan");
+    const guard = (this.provider.nativeAdmission && request.action === "shell") || profileChange || request.action === "patch" || (request.action === "edit" && usesPatch(this.model?.model) && !this.spec.sourcesOnly && this.mode !== "plan");
     if (!guard && !hasPreToolHook(this.spec)) return super.permission(request);
     // Explicit cancellation while the hook runs voids this request (openAsk).
     const epoch = this.askEpoch ?? 0;
@@ -903,7 +949,7 @@ export class BotkinsSession extends OpenCodeSession {
     // Shell commands run with the person's own environment (home, git and gh settings), as on the
     // Botkins legacy harness; the engine itself stays in Botkins' folders.
     if (!this.spec.sourcesOnly && this.mode !== "plan") {
-      const variables = shellEnv(await this.provider.shellBase(), this.spec.botId, this.spec.shellHome);
+      const variables = this.provider.shellVariables(this.spec.execution, shellEnv(await this.provider.shellBase(), this.spec.botId, this.spec.shellHome));
       await api.put("/api/session/" + info.id + "/environment", { variables });
       this.appliedEnv = variables;
     } else {
@@ -962,9 +1008,12 @@ export class BotkinsSession extends OpenCodeSession {
         steeringTurn = this.turn;
         onReady?.(orderedSteering(deliver));
       });
+      this.endNativeJobs();
       this.cacheReady = this.provider.cacheWarming && !!reply?.text;
       return reply;
     } catch (error) {
+      this.provider.compute?.cancelSession(this.appliedEnv?.BOTKINS_EXEC_TOKEN);
+      this.endNativeJobs();
       error.message = scrubText(this, error.message);
       throw error;
     } finally {
@@ -1005,6 +1054,7 @@ export class BotkinsSession extends OpenCodeSession {
   }
   async doDispose() {
     if (this.closed) return;
+    this.endNativeJobs();
     this.parked = false;
     clearTimeout(this.idleTimer);
     this.idleTimer = null;
@@ -1035,6 +1085,10 @@ export class BotkinsSession extends OpenCodeSession {
       if (!prev?.complete) this.calls.set(data.id, { name: data.name, input: prev?.input ?? {}, complete: false });
     }
     if (type === "session.tool.called" && data?.id) this.calls.set(data.id, { name: data.name ?? this.calls.get(data.id)?.name ?? this.tools.get(data.id)?.name, input: data.input ?? {}, complete: true });
+    if (type === "session.tool.called" && this.calls.get(data.id)?.name === "shell" && this.appliedEnv?.BOTKINS_EXEC_TOKEN) {
+      this.provider.compute.note(this.appliedEnv.BOTKINS_EXEC_TOKEN, data.id, data.input?.command, data.input?.background);
+    }
+    if (type === "session.tool.failed" || type === "session.tool.success") this.endNative(data?.id);
     if (type === "session.tool.failed" && data?.id) this.failedCalls.add(data.id);
     if (type === "session.tool.called" && data?.name === "subagent") event = { type, data: { ...data, name: "task", input: { ...data.input, subagent_type: data.input?.agent } } };
     else if (type === "session.tool.input.started" && data?.name === "subagent") event = { type, data: { ...data, name: "task" } };
@@ -1073,6 +1127,8 @@ export class BotkinsEngine extends OpenCodeProvider {
     const root = engineDataDir(dataDir);
     super({ dataDir: root, bridge, ...rest });
     this.dataRoot = root;
+    this.compute = rest.compute;
+    this.nativeAdmission = !!this.compute && process.platform === "win32";
     if (mcpWaitMs !== undefined) this.mcpWaitMs = mcpWaitMs;
     this.dirs = engineDirs(root);
     // While the engine downloads, each waiting turn says so (its status line), instead of seeming stuck.
@@ -1192,6 +1248,14 @@ export class BotkinsEngine extends OpenCodeProvider {
     return { ...rest, type: "http", url: route.local };
   }
   /** The environment the bot's shell commands start from: the person's own. */
+  shellVariables(owner, env) {
+    if (!this.compute) return env;
+    if (this.nativeAdmission) return environment(env, 1);
+    const { bot, run, project, chat, interactive } = owner ?? {};
+    return { ...env, BOTKINS_EXEC_TOKEN: randomUUID(), BOTKINS_EXEC_OWNER: JSON.stringify({
+      bot: computeKey(bot), run: computeKey(run), project: computeKey(project), chat: computeKey(chat), interactive,
+    }) };
+  }
   async shellBase() {
     return this.baseEnv ?? (await cliEnv());
   }
@@ -1237,7 +1301,9 @@ export class BotkinsEngine extends OpenCodeProvider {
   async serverEnv({ password }) {
     for (const dir of [this.dirs.home, this.dirs.config, this.dirs.data, this.dirs.state, this.dirs.cache, this.dirs.server]) mkdirSync(dir, { recursive: true, mode: 0o700 });
     this.writeConfig();
-    return { cwd: this.dirs.server, env: engineEnv(this.baseEnv ?? (await cliEnv()), this.dirs, { password }) };
+    const env = engineEnv(this.baseEnv ?? (await cliEnv()), this.dirs, { password });
+    if (this.compute && process.platform !== "win32") env.SHELL = shellLauncher(this.compute.dir, env.SHELL);
+    return { cwd: this.dirs.server, env };
   }
   /** Botkins doesn't list the engine's models: the connections come from Botkins' own providers. */
   async models() {

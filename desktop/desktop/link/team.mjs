@@ -77,6 +77,7 @@ const POLICY = {
   checkAppUpdate: "owner",
   installAppUpdate: "owner",
   setAppUpdateAuto: "owner",
+  hostResources: "owner",
   telemetryStatus: "owner",
   setTelemetry: "owner",
   addBot: ["agents", "create"],
@@ -1721,7 +1722,7 @@ export const OWNER_DEVICE_ONLY = new Set([
   "link.host.status", "link.host.setRelay", "link.host.resetRelay", "link.host.setScreen",
   // Usage and diagnostics: the computer's Object and Device IDs, and the switch. A gadget neither reads the ids nor
   // undoes a phone's off.
-  "telemetryStatus", "setTelemetry",
+  "hostResources", "telemetryStatus", "setTelemetry",
   // Permanent memory erase (personal-continuity-spec.md §4.5) and memory import (§9): owner's phone or computer only, never a gadget.
   "botMemoryErase",
   "botMemoryImportConnectors",

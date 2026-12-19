@@ -86,7 +86,7 @@ async function handle(method,p,signal) {
   if (method === 'session.reopen') {
     const s = pool.live.get(p.id);
     if (!s || s.lease !== p.previousLease || !s.agentSession || s.sending) return { reopened: false };
-    const handle = await pool.openSession({ ...s.spec, nativeDialogs: p.nativeDialogs });
+    const handle = await pool.openSession({ ...s.spec, execution: p.execution, nativeDialogs: p.nativeDialogs });
     const current = pool.live.get(p.id);
     if (current !== s) { await handle.close().catch(() => {}); return { reopened: false }; }
     s.lease = p.lease; handles.set(p.id, handle);

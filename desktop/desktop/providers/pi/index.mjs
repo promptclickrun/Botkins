@@ -1,3 +1,4 @@
+import { providerEnvironment } from "../../compute/launch.mjs";
 // Pi (pi.dev, the `pi` command, MIT) as a harness: Settings › Harness › Pi.
 //
 // Pi is a coding agent: the loop, the tools (read, bash, edit, write, grep, find, ls) and the
@@ -1536,7 +1537,7 @@ export class PiProvider extends ModelProvider {
     const start = launcher(file, args);
     try {
       await this.write(live, described);
-      live.rpc = new PiRpc(start.file, start.args, { env: { ...env, ...start.env }, cwd: spec.folder, name: this.name });
+      live.rpc = new PiRpc(start.file, start.args, { env: providerEnvironment(this.compute, { ...env, ...start.env }), cwd: spec.folder, name: this.name });
     } catch (error) {
       live.oauth?.close();
       await live.sse?.stop();

@@ -220,6 +220,7 @@ export async function runScriptCommand(ws, { chat, bot, run, task, command, args
   run.command = command.name;
   if (task.stopped) return;
   const script = runScript(command.script, {
+    compute: ws.compute, owner: { run: run.id, chat: chat.id, bot: bot.id, project: chat.projectId, tool: "script", interactive: true },
     cwd: folder,
     // The person can press Stop: no time limit (desktop/AGENTS.md, "A turn is never failed for being quiet").
     timeoutMs: null,

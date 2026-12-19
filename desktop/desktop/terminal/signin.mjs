@@ -37,6 +37,7 @@ import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { stripVTControlCharacters } from "node:util";
+import { supervise } from "../compute/supervise.mjs";
 import { ENDED_FOR_PORT } from "../oauth.mjs";
 import { cliEnv, run } from "../providers/cli.mjs";
 import { KEYED, KEYED_IDS, keyVaultId } from "../providers/keyed/index.mjs";
@@ -92,8 +93,8 @@ export class SignIns {
    * @param options.env        The service's own environment, which the tools it starts inherit.
    * @param options.launch     For tests: replaces spawn.
    */
-  constructor({ providers, vault, changed = async () => {}, enable = async () => {}, env = process.env, launch = spawn, runTool = run, platform = process.platform, home = homedir() }) {
-    Object.assign(this, { providers, vault, changed, enable, env, launch, runTool, platform, home });
+  constructor({ compute, providers, vault, changed = async () => {}, enable = async () => {}, env = process.env, launch = spawn, runTool = run, platform = process.platform, home = homedir() }) {
+    Object.assign(this, { compute, providers, vault, changed, enable, env, launch, runTool, platform, home });
     this.sessions = new Map();
   }
 
@@ -278,6 +279,18 @@ export class SignIns {
     const npm = /^\s*npm\s+(?:i|install)\s+(?:-g|--global)\b/.test(command);
     // Last on the path: the folder of the Node this runs on, whose npm a terminal host has even when the system has none.
     const env = { PATH: (await cliEnv({}, this.env)).PATH + delimiter + dirname(process.execPath), ...(npm && { NPM_CONFIG_PREFIX: join(this.home, ".npm-global") }) };
+    if (this.compute && this.launch === spawn) {
+      const controller = new AbortController();
+      session.cancel = async () => controller.abort();
+      if (session.cancelled) controller.abort();
+      const result = await supervise(this.compute, {
+        kind: "install", interactive: true, tool: "provider-install", file: "/bin/sh", args: ["-c", command],
+        signal: controller.signal, env: await cliEnv({ NO_COLOR: "1", TERM: "dumb", BROWSER: "/bin/false", CI: undefined, ...env }),
+        onData: data => session.emit({ type: "output", text: stripVTControlCharacters(String(data)).slice(0,2000) }),
+      });
+      if (result.code !== 0) throw new Error(session.cancelled ? "Install cancelled." : "The install didn't finish.");
+      return;
+    }
     return this.tool(session, "/bin/sh", ["-c", command], { env, failure: "The install didn't finish. " });
   }
 

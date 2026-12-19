@@ -672,7 +672,8 @@ export class Workspace {
       ...(options?.paymentPollTimeoutMs !== undefined && { pollTimeoutMs: options.paymentPollTimeoutMs }),
     });
     this.interactions = new Interactions(this);
-    this.agentWork = new AgentWork();
+    this.compute = options?.compute;
+    this.agentWork = new AgentWork({ pressure: busy => this.compute?.pressure(busy) });
     this.active = new Map();
     this.changingGoals = new Set();
     /** Ephemeral avatar emotes by chat id: { state, botId, at, seq, ttlMs, timer }. */
@@ -952,6 +953,7 @@ export class Workspace {
         ? options.cliUpdates
         : new ProviderCliUpdates({
             providers: this.providers,
+            compute: this.compute,
             dataDir: dir,
             fetchImpl: options?.cliUpdateFetch ?? options?.fetch ?? globalThis.fetch,
             isBusy: (providerId) => this.isProviderBusy(providerId),
@@ -5932,6 +5934,9 @@ export class Workspace {
       nativeDialogs: !!run && !chat.helper && !run.scheduleId && !run.taskId && !run.panelId && !run.reaction,
       handlers: handlers || null,
     };
+    if (this.compute && provider.id === BOTKINS) sessionSpec.execution = {
+      dir: this.compute.dir, bot: bot.id, run: run?.id, project: chat.projectId, chat: chat.id, interactive: !sessionSpec.unattended,
+    };
     if (task) {
       task.contextEstimate = specContextBreakdown(sessionSpec);
       task.providerId = provider.id;
@@ -9250,6 +9255,8 @@ export class Workspace {
    */
   forceEndRun(chatId, run, { status = "Stopped", ending = "stopped", detail = "", failedStep = null, stepError = "" } = {}) {
     if (!run || run.status !== "Working") return false;
+    // The chat can advance immediately. Only the command supervisor releases its lease.
+    this.compute?.cancelRun(run.id);
     const chat = this.state.chats.find((c) => c.id === chatId);
     const task = this.active.get(chatId);
     if (task && task.run === run) {
@@ -9433,7 +9440,7 @@ export class Workspace {
     for (const step of steps) {
       if (step.status !== "Running") continue;
       // Background commands can outlive individual steps; skip background-marked steps if another active step isn't blocked on them.
-      if (step.background) continue;
+      if (step.background || this.compute?.owns(run.id, step.id)) continue;
       let lastActivity = step.lastActivity ?? step.started ?? run.time ?? 0;
       if (!lastActivity) continue;
       // If a subagent child step belongs to this tool call, count its latest activity.

@@ -648,6 +648,7 @@ for (const name of [
   "installProvider",
   "updateProviderCli",
   "appInfo",
+  "hostResources",
   "telemetryStatus",
   "setTelemetry",
   "sendFeedback",
