@@ -7,6 +7,37 @@ import { patchRows } from "../link-host/pr-review.mjs";
 import { pullRequestUrl } from "../link-host/pr-url.mjs";
 import { diffLines, pullRequestLinksIn, pullRequestUrlOf, stateOf } from "../src/features/pane/pullRequest";
 
+test("Duo: selecting a PR replaces the work page only; standalone review still replaces its route", async t => {
+  const first = "https://github.com/example/app/pull/4";
+  const second = "https://github.com/example/app/pull/9";
+  const selected: string[] = [], routes: unknown[] = [], reads: string[] = [];
+  const state = { chats: { chat: { messages: [{ role: "user", text: `${first} ${second}` }] } } };
+  let member = false;
+  const { ChatPullRequestsSheet } = phoneModule("../src/features/chat/PullRequestCard", {
+    "expo-router": { router: { replace: (route: unknown) => routes.push(route) } },
+    "react-native": { View: "View" }, "lucide-react-native": { GitPullRequestArrow: "Icon" },
+    "@/ui": { Tap: "Tap", Sheet: "Sheet", Group: "Group", T: "Text", EmptyState: "Empty", space: {}, useTheme: () => ({ colors: {} }) },
+    "@/state/store": { useApp: (choose: (s: typeof state) => unknown) => choose(state) },
+    "@/state/hooks": { usePart: () => ({ you: { kind: member ? "member" : "owner" }, capabilities: ["pr-panel-v1"] }) },
+    "@/state/link": { api: { "link.pullRequest": ({ url }: { url: string }) => { reads.push(url); return new Promise(() => {}); } } },
+    "../pane/pullRequestLook": {},
+  });
+  const view = (inline: boolean) => el(ChatPullRequestsSheet, { chatId: "chat", select: inline ? (url: string) => selected.push(url) : undefined });
+  const { root, unmount } = await mount(view(true));
+  t.after(unmount);
+  const pick = () => root.root.findByProps({ accessibilityLabel: "Pull request 9, loading" }).props.onPress();
+  await act(async () => { pick(); });
+  assert.deepEqual(selected, [second]);
+  assert.deepEqual(routes, []);
+  await act(async () => root.update(view(false)));
+  await act(async () => { pick(); });
+  assert.deepEqual(routes, [{ pathname: "/chat/pane", params: { chatId: "chat", pull: second } }]);
+  member = true;
+  await act(async () => root.update(view(true)));
+  assert.equal(root.root.findAllByType("Tap" as never).length, 0);
+  assert.deepEqual(reads.sort(), [first, second]);
+});
+
 for (const platform of ["ios", "android"] as const) test(`${platform}: the PR pill opens one PR directly, lists several and clears on the next turn`, async t => {
   const pushed: unknown[] = [];
   const { usePullRequestPill } = phoneModule("../src/features/chat/PullRequestCard", {
