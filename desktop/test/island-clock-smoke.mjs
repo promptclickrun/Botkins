@@ -70,7 +70,11 @@ try {
   expect(await page.evaluate(() => window.opened)).toBe("job");
   await action.click();
   await show({writing:true, active:false});
-  await expect(action).toContainText("Replying");
+  // ChatView owns the fold above the stream. The footer keeps just the same Ripple.
+  await expect(action).toHaveCount(0);
+  await expect(page.locator('.live-work-label, .live-work-history')).toHaveCount(0);
+  await expect(bubble).toBeVisible();
+  expect(await original.evaluate(el => el.isConnected)).toBe(true);
   await show({active:false});
   await expect(action).toContainText("Thinking");
   await show({tools:false});
