@@ -41,6 +41,23 @@ test("Duo chat menu keeps a fixed dismiss target and tappable backdrop even in a
   assert.equal(dismissed, 1);
 });
 
+test("Duo work remains available in the existing menu only when the Touch Bar cannot host it", async t => {
+  const Options = chatOptions();
+  let opens = 0;
+  const menu = (native: boolean) => el(Options, { started: true, actions: [], onPick: assert.fail, onClose: assert.fail,
+    onWork: native ? undefined : () => { opens++; } });
+  const { root, unmount } = await mount(menu(false));
+  t.after(unmount);
+  assert.equal(root.root.findByType("Modal").props.visible, true);
+  await act(async () => root.root.findByProps({ title: "Chat work" }).props.onPress());
+  assert.equal(opens, 0, "do not present a work sheet over a dismissing iOS modal");
+  assert.equal(root.root.findByType("Modal").props.visible, false);
+  await act(async () => root.root.findByType("Modal").props.onDismiss());
+  assert.equal(opens, 1);
+  await act(async () => root.update(menu(true)));
+  assert.equal(root.root.findAllByProps({ title: "Chat work" }).length, 0);
+});
+
 test("a confirmation can be dismissed from the backdrop without running the destructive item", async t => {
   const Options = chatOptions({ top: 0, left: 84, bottom: 0, right: 0 });
   let dismissed = 0;

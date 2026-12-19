@@ -218,11 +218,11 @@ function ChatTitle({ chat, bot, bots, state, model, docked }: { chat: ChatSummar
   );
 }
 
-function ChatMenu({ chat, bot, bots, started, working, projects, settings, onArchive, onRestore, panes = 0, onPane, simulatorOpen, onOpen, home, context, onGoal, onViews, onVisible }: {
+function ChatMenu({ chat, bot, bots, started, working, projects, settings, onArchive, onRestore, panes = 0, onPane, simulatorOpen, onOpen, home, context, onGoal, onViews, onWork, onVisible }: {
   home?: boolean; context?: ChatContext; panes?: number; onPane?: () => void; simulatorOpen?: () => void;
   onOpen?: (id: string) => void; chat: ChatSummary; bot?: Bot; bots: Map<string, Bot>; started: boolean;
   working?: boolean; projects?: Project[]; settings?: Preferences; onArchive: () => void; onRestore: () => void;
-  onGoal?: () => void; onViews?: () => void; onVisible?: (visible: boolean) => void;
+  onGoal?: () => void; onViews?: () => void; onWork?: () => void; onVisible?: (visible: boolean) => void;
 }) {
   const { colors } = useTheme();
   const project = projects?.find((p) => p.id === chat.projectId);
@@ -276,6 +276,7 @@ function ChatMenu({ chat, bot, bots, started, working, projects, settings, onArc
       started={started}
       actions={actions}
       onViews={onViews ? () => { toggle(false); onViews(); } : undefined}
+      onWork={onWork ? () => { toggle(false); onWork(); } : undefined}
       onClose={() => toggle(false)}
       onPick={(action) => {
         toggle(false);
@@ -1228,7 +1229,8 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   // A custom view hands over text: it goes after what is already written, for the person to read and send.
   const draftText = useCallback((value: string) => setText((current) => (current.trim() ? current.replace(/\s+$/, "") + "\n" + value : value)), [setText]);
   // The side pane a bot opened beside this chat: its sheet opens when a bot asks, and text a view in it hands over lands in the message box.
-  const workEnabled = shape.duo && !sheet && canChat && !chat?.hostDispatch;
+  const workEnabled = shape.duo && canChat && !chat?.hostDispatch;
+  const [barReady, setBarReady] = useState(false);
   const [work, setWork] = useState<{ chat: string; key: WorkKey; panel?: string }>();
   const closeWork = useCallback(() => {
     if (work?.chat === chatId && work.key === "panes") void api.sidePane(chatId, "closed").catch(() => {});
@@ -1438,7 +1440,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
     : selected === "pr" ? <ChatPullRequestsSheet chatId={chatId} select={panel => setWork({ chat: chatId, key: "pr", panel })} />
     : selected === "more" ? <WorkChoices actions={actions} pick={pickWork} /> : null;
   const showWork = focused && !openRequest && !optionsOpen && !showingGoal && !docked;
-  const workSurface = workBody && showWork ? <WorkSurface box={box} modal={workLayout.kind === "sheet"} close={closeWork}>{workBody}</WorkSurface> : null;
+  const workSurface = workBody && showWork ? <WorkSurface box={box} modal={!!sheet || workLayout.kind === "sheet"} close={closeWork}>{workBody}</WorkSurface> : null;
   const [pillHeight, setPillHeight] = useState(44);
   const individual = !!bot && !group && !projectChat;
   const corners = chatHeaderEdges(box, shape.duo && !sheet, !paneId && !sheet);
@@ -1472,6 +1474,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   const simulator = view?.pane?.panels.find((panel) => panel.kind === "device");
   const chatMenu = (ring: boolean, includeViews: boolean) => <ChatMenu onGoal={openGoal} simulatorOpen={simulator ? () => pane.show(simulator.id) : undefined}
     home={!!bar} context={ring ? measured : undefined} onVisible={setOptionsOpen} onViews={includeViews ? () => setViewsOpen(value => !value) : undefined}
+    onWork={actions.length && !docked && (!shape.hasWorkRail || !barReady) ? () => pickWork("more") : undefined}
     chat={chat} bot={bot} bots={bots} started={!!view && view.messages.length > 0} working={working} projects={projects} settings={picker.settings}
     onArchive={() => void archive()} onRestore={() => void restore()} panes={pane.tabs} onPane={() => pane.show()} onOpen={paneId ? openChat : undefined} />;
   const menu = chatMenu(compactSheet, false);
@@ -1536,7 +1539,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   // Keep the chat mounted across every pose. The facing page changes independently of its draft.
   const project = projects?.find((item) => item.id === chat.projectId);
   const facing = !sheet && shape.duo && (workLayout.kind === "book" || workLayout.kind === "wide");
-  const hasPills = !workEnabled && canChat && (hasTodos || !!pullPill);
+  const hasPills = !shape.duo && canChat && (hasTodos || !!pullPill);
   const pillRoom = hasPills ? pillHeight + space.xs : 0;
   const folded = canChat && !openRequest && launchers.length > 0;
   const foldRequest = (id: string) => {
@@ -1555,8 +1558,8 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   // dispatch, or read-only), skip rendering a floating dock; active workers remain reachable from Threads.
   const workerDockBottom = bottomInset + composerDock + space.sm;
   const workerDockKeyboard = keyboardUp ? keyboardHeight : 0;
-  const workerDock = workEnabled ? (
-    working && focused && shown && !docked ? <DuoLiveDock chatId={chatId} onPress={() => pickWork("activity")} /> : null
+  const workerDock = shape.duo ? (
+    workEnabled && working && focused && shown && !docked ? <DuoLiveDock chatId={chatId} onPress={() => pickWork("activity")} /> : null
   ) : (
     <WorkerLedger
       chatId={chatId}
@@ -1692,7 +1695,6 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
           )}
           <View onLayout={(event) => setFrostDock(Math.round(event.nativeEvent.layout.height))} style={{ gap: space.xs }}>
             <View onLayout={(event) => setComposerDock(Math.round(event.nativeEvent.layout.height))} style={{ paddingBottom: dockGap(!!paneId, space.sm) }}>
-              {workEnabled && focused && shown && !docked && <DuoBar actions={actions} selected={selected} pick={pickWork} vertical={!!shape.rail} height={windowHeight} since={working && windowFocused ? turnRun?.time : undefined} />}
               {canChat && !!chat.externalTaskRequestId && (
                 <View style={{ paddingHorizontal: space.md }}><StopExternalTask chatId={chatId} /></View>
               )}
@@ -1769,10 +1771,10 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   return (
     <View style={{ flex: 1, flexDirection: "row" }} onLayout={shape.duo ? e => setWorkWidth(Math.round(e.nativeEvent.layout.width)) : undefined}>
       <View style={facing ? { width: workLayout.width, minWidth: 0 } : { flex: 1, minWidth: 0 }}>{column}</View>
+      {workEnabled && !sheet && focused && shown && !docked && <DuoBar actions={actions} selected={selected} pick={pickWork} vertical={shape.hasWorkRail} height={windowHeight} since={working && windowFocused ? turnRun?.time : undefined} onReady={setBarReady} />}
       {workEnabled && <AgentCount chatId={chatId} run={turnRun?.id ?? view?.messages.at(-1)?.runId} update={setAgentCount} />}
       {facing && <View style={{ flex: 1, minWidth: 0, marginLeft: workLayout.gap, paddingTop: insets.top, paddingBottom: bottomInset, backgroundColor: colors.canvas }}>
         {workSurface ?? (project?.folder ? <ChangesView id={project.id} chatId={chat.id} inline />
-          : actions.length ? <WorkChoices actions={actions} pick={pickWork} landing />
           : <View style={{ flex: 1, justifyContent: "center", padding: space.xl }}><T center color="muted">Side panes and activity appear here as you work.</T></View>)}
       </View>}
       {!facing && !table && workSurface}

@@ -4,6 +4,27 @@ import { act, createElement as el } from "react";
 import { mount, phoneModule } from "./render-phone";
 import { visibleWork, workActions } from "../src/features/chat/duoActions";
 
+test("Duo never enters the regular iPhone control path while the first hinge sample is pending", async t => {
+  for (const available of [true, false]) {
+    let pushed = false;
+    const { useShape } = phoneModule("../src/ui/useShape", {
+      "react-native": { I18nManager: { isRTL: false }, Platform: { OS: "ios", isPad: false, select: () => 64 }, useWindowDimensions: () => ({ width: 466, height: 678 }) },
+      "react-native-safe-area-context": { useSafeAreaInsets: () => ({ top: 0, left: 0, right: pushed && available ? 84 : 0, bottom: 0 }) },
+      "../../modules/botkins-fold": { Fold: { available: () => available, addListener() {}, state: () => new Promise(() => {}) } },
+      "./pageRoot": { usePageRoot: () => pushed },
+    });
+    function Probe() { return el("Shape", useShape()); }
+    const screen = await mount(el(Probe));
+    t.after(screen.unmount);
+    assert.equal(screen.root.root.findByType("Shape" as never).props.duo, available);
+    pushed = true;
+    await act(() => screen.root.update(el(Probe)));
+    const page = screen.root.root.findByType("Shape" as never).props;
+    assert.equal(page.rail, null, "a pushed page must not double-pad for the rail");
+    assert.equal(page.hasWorkRail, available, "the system bar still owns the work buttons");
+  }
+});
+
 test("Duo actions are contextual, ordered, and never hide a pending decision in overflow", () => {
   const idle = { panes: 0, pulls: 0, queued: 0 };
   assert.deepEqual(workActions(idle), []);
@@ -15,7 +36,7 @@ test("Duo actions are contextual, ordered, and never hide a pending decision in 
   assert.deepEqual(workActions({ ...idle, activity: "" }).map(item => item.label), ["Activity"]);
 });
 
-test("the native bar replaces its fallback only after attachment and relinquishes it on rotation", async t => {
+test("Todos and Activity live only in the native Touch Bar, including while attaching and rotating", async t => {
   const { DuoBar } = phoneModule("../src/features/chat/DuoWork", {
     expo: { requireNativeView: () => "Anchor" },
     "../../../modules/botkins-fold": { Fold: { hasWorkBar: () => true } },
@@ -24,31 +45,40 @@ test("the native bar replaces its fallback only after attachment and relinquishe
     "@/ui": { Glass: "Glass", T: "Text", Tap: "Tap", space: {}, useTheme: () => ({ colors: {} }) },
     "@/ui/Screen": {},
   });
-  const picks: string[] = [];
+  const picks: string[] = [], ready: boolean[] = [];
   const actions = workActions({ todos: "3/7", panes: 2, pulls: 0, queued: 0, activity: "2:02" });
-  const build = (vertical: boolean, idle = false) => el(DuoBar, { actions: idle ? [] : actions, pick: (key: string) => picks.push(key), vertical, height: 678 });
+  const build = (vertical: boolean, idle = false) => el(DuoBar, { actions: idle ? [] : actions, pick: (key: string) => picks.push(key), onReady: (value: boolean) => ready.push(value), vertical, height: 678 });
   const { root, unmount } = await mount(build(true));
   t.after(unmount);
   const taps = () => root.root.findAllByType("Tap" as never);
   const anchor = () => root.root.findByType("Anchor" as never);
-  assert.equal(taps().length, 3);
+  assert.equal(taps().length, 0, "no inline button flash before native attachment");
+  assert.equal(anchor().props.style.position, "absolute");
+  assert.deepEqual(anchor().props.items.map((item: {key: string}) => item.key), ["todos", "panes", "activity"]);
   await act(async () => anchor().props.onWorkReady({ nativeEvent: { ready: true } }));
   assert.equal(taps().length, 0, "no duplicate chat pills while attached");
   assert.equal(anchor().props.items[0].value, "3/7");
   await act(async () => anchor().props.onWorkPress({ nativeEvent: { key: "todos" } }));
+  await act(async () => anchor().props.onWorkPress({ nativeEvent: { key: "activity" } }));
+  assert.deepEqual(picks, ["todos", "activity"]);
+  await act(async () => anchor().props.onWorkReady({ nativeEvent: { ready: false } }));
+  assert.equal(taps().length, 0, "detachment never promotes actions into chat");
+  assert.deepEqual(ready, [true, false]);
   await act(async () => root.update(build(false)));
-  assert.equal(root.root.findAllByType("Anchor" as never).length, 0);
-  assert.equal(taps().length, 3);
-  const capsule = () => root.root.findByType("Glass" as never).props.style;
-  assert.equal(capsule().height, 44, "the scroll view cannot stretch into a vertical glass column");
-  assert.equal(root.root.findByType("ScrollView" as never).props.style.flexGrow, 0);
-  await act(async () => taps()[1].props.onPress());
-  assert.deepEqual(picks, ["todos", "panes"]);
-  await act(async () => root.update(el(DuoBar, { actions: actions.slice(0, 1), selected: "todos", pick: () => {}, vertical: false, height: 1000 })));
-  assert.equal(capsule().height, 44);
-  assert.equal(taps()[0].props.accessibilityState.selected, true);
-  assert.equal(taps()[0].props.style.height, 44);
-  assert.equal(taps()[0].props.style.minWidth, 44);
+  assert.equal(root.toJSON(), null, "no rail means no work row or reserved space");
+  await act(async () => root.update(build(true)));
+  assert.equal(taps().length, 0);
+  assert.equal(anchor().props.items.length, 3);
   await act(async () => root.update(build(true, true)));
   assert.equal(root.toJSON(), null, "no space for an empty toolbar");
+});
+
+test("a missing native view cannot create a second work toolbar", async t => {
+  const { DuoBar } = phoneModule("../src/features/chat/DuoWork", {
+    expo: {}, "../../../modules/botkins-fold": { Fold: null }, "react-native": {},
+    "lucide-react-native": {}, "@/ui/Screen": {}, "@/ui": { useTheme: () => ({ colors: {} }) },
+  });
+  const { root, unmount } = await mount(el(DuoBar, { actions: workActions({ todos: "1/3", panes: 0, pulls: 0, activity: "", queued: 0 }), pick: assert.fail, vertical: true, height: 678 }));
+  t.after(unmount);
+  assert.equal(root.toJSON(), null);
 });

@@ -190,7 +190,7 @@ const byId = (screen: Awaited<ReturnType<typeof mount>>, id: string) =>
 const textOf = (node: { children: unknown[] }): string =>
   node.children.map((c) => (typeof c === "string" ? c : textOf(c as { children: unknown[] }))).join("");
 
-test("Duo shows the same live step without duplicating pane or worker controls and opens Activity in place", async t => {
+test("Duo shows only the foreground tool pill, never a second activity button, clock or thought heading", async t => {
   const { rail, ui, pushed } = loadWorkers({ workers: [row({ id: "child" })] });
   const run: Run = { id: "r1", chatId: "c1", title: "Build", status: "Working", time: T0, steps: [] };
   const running: Record<string, Run> = { c1: run };
@@ -210,25 +210,63 @@ test("Duo shows the same live step without duplicating pane or worker controls a
   const screen = await mount(render());
   t.after(screen.unmount);
   const pill = () => byId(screen, "rail-live")[0];
-  assert.match(textOf(pill()), /Checking the build/);
+  assert.equal(screen.root.toJSON(), null, "an intent alone is not a tool call");
   assert.equal(byId(screen, "worker-dock-trigger").length, 0);
   intent = "Reviewing changes";
   running.c1 = { ...run, reasoning: [{ id: "summary", started: T0 + 1, text: "**Checking dependencies**" }] };
   await act(() => screen.root.update(render()));
-  assert.match(textOf(pill()), /Checking dependencies/);
+  assert.equal(screen.root.toJSON(), null, "the timeline already owns thought updates");
   showThinking = false;
   await act(() => screen.root.update(render()));
-  assert.match(textOf(pill()), /Reviewing changes/);
-  assert.doesNotMatch(textOf(pill()), /Checking dependencies/);
+  assert.equal(screen.root.toJSON(), null);
   running.c1 = { ...run, steps: [{ id: "s1", status: "Running", name: "bash", label: "Run tests", started: T0 + 2, input: JSON.stringify({ command: "npm test" }) }] };
   await act(() => screen.root.update(render()));
   assert.match(textOf(pill()), /npm test/);
+  assert.doesNotMatch(textOf(pill()), /0:35|Activity|Working|Checking dependencies/);
+  assert.equal(byId(screen, "rail-live").length, 1);
   await act(() => pill().props.onPress());
   assert.equal(opens, 1);
   assert.deepEqual(pushed, []);
+  running.c1 = { ...run, steps: [{ ...running.c1.steps![0], status: "Done", finished: T0 + 33_000 }] };
+  await act(() => screen.root.update(render()));
+  assert.equal(screen.root.toJSON(), null, "release the space when the call finishes, even if the turn continues");
+  const step = { ...running.c1.steps![0], status: "Running" as const, finished: undefined };
+  running.c1 = { ...run, steps: [{ ...step, agentId: "helper" }, { ...step, id: "s2", background: true }] };
+  await act(() => screen.root.update(render()));
+  assert.equal(screen.root.toJSON(), null, "helpers and background jobs don't own the foreground pill");
   delete running.c1;
   await act(() => screen.root.update(render()));
   assert.equal(screen.root.toJSON(), null);
+});
+
+test("Duo keeps a visible Thinking summary in the timeline alongside one current tool pill", async t => {
+  const { rail, ui } = loadWorkers({ workers: [] });
+  const run: Run = { id: "r1", chatId: "c1", title: "Build", status: "Working", time: T0,
+    reasoning: [{ id: "summary", started: T0 + 1, text: "Checking dependencies" }],
+    steps: [{ id: "s1", status: "Running", name: "bash", label: "Run tests", started: T0 + 2, input: JSON.stringify({ command: "npm test" }) }] };
+  let showThinking = true;
+  const imports = {
+    "react-native": { View: "View", StyleSheet: {} }, "./ContextRail": rail, "expo-router": { router: {} },
+    "@/ui": { ...ui, space: { sm: 8 } }, "@/state/hooks": {}, "./useElapsedClock": {},
+    "@/state/store": { useApp: (pick: (s: unknown) => unknown) => pick({ running: { c1: run }, texts: {}, parts: {} }) },
+    "@/state/chatPrefs": { useChatPrefs: (pick: (s: unknown) => unknown) => pick({ showThinking, updates: true }) },
+    "@/state/prefs": { usePrefs: (pick: (s: unknown) => unknown) => pick({ agentMessages: "canvas" }) },
+    "./LiveThought": { LiveThought: "LiveThought" }, "./Aside": {},
+  };
+  const { DuoLiveDock } = phoneModule("../src/features/chat/LiveSegment", imports);
+  const { LiveTurn } = phoneModule("../src/features/chat/LiveTurn", imports);
+  const item = { kind: "live", key: "live", run, reasoningIds: ["summary"], text: "", thinking: "" };
+  const render = () => el("Chat", {}, el(LiveTurn, { chatId: "c1", item, bots: new Map(), group: false }),
+    el(DuoLiveDock, { chatId: "c1", onPress: assert.fail }));
+  const screen = await mount(render());
+  t.after(screen.unmount);
+  assert.equal(screen.root.root.findByType("LiveThought" as never).props.text, "Checking dependencies");
+  assert.equal(byId(screen, "rail-live").length, 1);
+  assert.match(textOf(byId(screen, "rail-live")[0]), /npm test/);
+  showThinking = false;
+  await act(() => screen.root.update(render()));
+  assert.equal(screen.root.root.findAllByType("LiveThought" as never).length, 0);
+  assert.equal(byId(screen, "rail-live").length, 1, "Thinking only controls the timeline summary");
 });
 
 test("the crowded rail drops counts, then time, then words without losing the Activity target", async (t) => {
