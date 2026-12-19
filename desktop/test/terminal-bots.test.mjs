@@ -610,3 +610,23 @@ test("`botkins bots learning --undo` rejects a promoteId belonging to a differen
   assert.equal(rightBot.exit, 0, rightBot.err);
   assert.match(rightBot.out, /Undid upkeep run/);
 });
+
+test("`botkins bots learning --history` lists learned changes and `--undo-change` takes one back, keeping later edits", { skip }, async (t) => {
+  const { running, botkins } = await service(t);
+  await botkins(["bots", "add", "Nova"]);
+  const novaId = (await botkins(["bots", "list", "--json"])).json().find((b) => b.name === "Nova").id;
+  const ws = running.runtime.workspace;
+  ws.memory.save(novaId, "Prefers Celsius");
+  const change = ws.hillClimber.log(novaId, { target: "memory", change: "Prefers Celsius", why: "said so twice" });
+  ws.memory.save(novaId, "Lives near the coast");
+
+  const history = await botkins(["bots", "learning", "Nova", "--history"]);
+  assert.equal(history.exit, 0, history.err);
+  assert.match(history.out, new RegExp(change.id + ".*watching.*yes.*Prefers Celsius.*said so twice"));
+  const missing = await botkins(["bots", "learning", "Nova", "--undo-change", "c-missing", "--yes"]);
+  assert.equal(missing.exit, 2);
+  const undone = await botkins(["bots", "learning", "Nova", "--undo-change", change.id, "--yes"]);
+  assert.equal(undone.exit, 0, undone.err);
+  assert.match(undone.out, /Undid/);
+  assert.equal(ws.memory.read(novaId), "- Lives near the coast\n");
+});

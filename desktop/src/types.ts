@@ -1,3 +1,4 @@
+import type { HistoryEntry as LearningHistoryEntry, KeptProposal } from "./shared/learningConsent";
 import type { AppAccount, MailProvider, MailSettings } from "./shared/appAccounts";
 import type { WalletProfile } from "./shared/walletProfile";
 import type { OrchestrationPreview, OrchestrationPreviewInput, OrchestrationRule } from "./shared/orchestrationRules";
@@ -5573,6 +5574,10 @@ export type BotLearning = {
   pending: LearningPattern[];
   open: LearningChange[];
   recent: LearningChange[];
+  /** The on-demand learning history with Undo, newest first (src/shared/learningConsent.ts). Older computers leave it out. */
+  history?: LearningHistoryEntry[];
+  /** Suggestions kept in the history while learning updates are quiet. */
+  proposals?: KeptProposal[];
   lastRetro?: { at: string; mode: "quick" | "full"; reasons: string[]; status: string; changes?: number; error?: string };
   reviewedThrough?: string;
   /** Background upkeep fields ("upkeep-v1"). */
@@ -5707,7 +5712,10 @@ export type LearningPatch = {
   retireSkill?: string;
   restoreSkill?: string;
   reset?: true;
+  /** Takes back one learned change (sent alone); refused when what it added was changed since. Needs `history` in the view. */
+  undo?: string;
 };
+export type { HistoryEntry as LearningHistoryEntry, KeptProposal } from "./shared/learningConsent";
 
 /** One side of a model-switch divider: the choice and its label as the model picker names it. */
 export type ModelSwitchSide = { model: string; provider?: string; reasoningEffort?: string; label: string };

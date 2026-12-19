@@ -21,12 +21,16 @@ import { useAIAllowed, useEligibleSources } from "../device/grant";
 import { useWorkViewers } from "../home/useWorkAccess";
 import { type Draft, type FirstBotPhase, firstBotView, memberReadiness, newBotParams, openStage } from "./logic";
 import { AccessList } from "./AccessList";
+import { endSetupUnanswered, LearningQuestion } from "./LearningQuestion";
 import { ProviderStep } from "./ProviderStep";
 
 const EVERYDAY = STARTERS.filter((s) => s.everyday);
 
 /** Leaves setup for the person's home once setup is recorded as over, then (on Try again too) once. */
-function goHome(repair = false) {
+async function goHome(repair = false, asked = true) {
+  // Leaving the first-bot step without answering the learning question records "skip"
+  // (src/features/firstRun/LearningQuestion.tsx). Going straight home, the question was never shown.
+  if (asked) await endSetupUnanswered().catch(() => {});
   return finishFirstRun({
     then: () => {
       router.replace(startPath(usePrefs.getState()) as Href);
@@ -116,7 +120,7 @@ export function Next({ hostName }: { hostName: string }) {
     if (decision.to === "home" || decision.to === "empty-home") {
       left.current = true;
       // A failed save keeps this screen with Try again, which finishes the same way.
-      void goHome(decision.to === "home" && !!decision.repair);
+      void goHome(decision.to === "home" && !!decision.repair, false);
     }
   }, [decision.to]);
   // An owner's pick that needs provider setup stays there until its own Continue or Back.
@@ -200,6 +204,7 @@ export function Next({ hostName }: { hostName: string }) {
           ))}
         </Group>
         <Button title="Make my own" variant="secondary" onPress={() => pick()} />
+        <LearningQuestion primary={!target || target.id === primary} />
         <Button title="Import existing agents" variant="ghost" onPress={() => router.push({ pathname: "/bot/agents", params: { firstRun: "1" } } as unknown as Href)} />
         {needsProvider && (
           <View style={{ flexDirection: "row", gap: space.sm, alignItems: "center" }}>

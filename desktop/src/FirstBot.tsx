@@ -5,6 +5,7 @@ import { BotAvatar } from "./Avatar";
 import { EVERYDAY_STARTERS } from "../desktop/starters.mjs";
 import { FirstRunFrame, type OtherPath } from "./FirstRun";
 import ProviderIcon from "./ProviderIcon";
+import { useLearningSetup } from "./LearningSetup";
 import type { BotTemplate, ImportableAgent, State } from "./types";
 import "./settings.css";
 
@@ -37,6 +38,8 @@ export default function FirstBot({
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState("");
   const heading = useRef<HTMLHeadingElement>(null);
+  // The one learning question, for the owner, until any device answers it (src/LearningSetup.tsx).
+  const learning = useLearningSetup(remote);
   const fail = (e: unknown) =>
     setProblem((e instanceof Error ? e.message : String(e)).replace(/^Error invoking remote method '[^']+':\s*(Error:\s*)?/, ""));
   useEffect(() => {
@@ -75,6 +78,7 @@ export default function FirstBot({
               <span>{problem}</span>
             </div>
           )}
+          {learning.node}
           <div className="firstbot-form">
             <BotForm
               firstRun={(source, pick) => (
@@ -103,6 +107,7 @@ export default function FirstBot({
               fail={fail}
               created={async (id, after) => {
                 setProblem("");
+                await learning.finish();
                 await created(id, after);
               }}
             />
@@ -131,6 +136,7 @@ export default function FirstBot({
     try {
       // Bots are made in the order shown; the first one is the primary bot.
       await api.importAgents(agents!.filter((a) => picked.includes(a.key)).map((a) => a.key));
+      await learning.finish();
       await created();
     } catch (e) {
       fail(e);
@@ -140,6 +146,7 @@ export default function FirstBot({
   return (
     <FirstRunFrame step={2} label="firstrun-title" stepRef={heading} other={other}>
       <div className="firstbot firstbot-card">
+        {learning.node}
         <h3 className="firstbot-bring">Bring in your agents</h3>
         <p className="welcome-lede">
           Botkins found {usable.length === 1 ? "an agent" : usable.length + " agents"} you already use with {provider}. Each

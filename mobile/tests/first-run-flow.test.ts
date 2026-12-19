@@ -29,6 +29,8 @@ async function render(world: World, screen: "Next" | "Access" | "FirstRun" = "Ne
   const replaces: unknown[] = [];
   const toasts: string[] = [];
   const reloads: string[] = [];
+  // Setup ending unanswered records skip (src/features/firstRun/LearningQuestion.tsx).
+  const ended: string[] = [];
   const writes: Array<{ stage: string; ok: boolean }> = [];
   let rerender = () => {};
   // The real first-run store, over a keychain this test controls.
@@ -86,6 +88,7 @@ async function render(world: World, screen: "Next" | "Access" | "FirstRun" = "Ne
     "./logic": logic,
     "./AccessList": { AccessList: (p: Record<string, unknown>) => el("AccessList", p) },
     "./ProviderStep": { ProviderStep: (p: Record<string, unknown>) => el("ProviderStep", p) },
+    "./LearningQuestion": { LearningQuestion: (p: Record<string, unknown>) => el("LearningQuestion", p), endSetupUnanswered: async () => void ended.push("end") },
   });
   const view = await mount(el(screen === "Next" ? module.Next : screen === "Access" ? module.Access : module.default, { hostName: "Studio Mac" }));
   rerender = () => { for (const f of listeners) f(); };
@@ -93,7 +96,7 @@ async function render(world: World, screen: "Next" | "Access" | "FirstRun" = "Ne
   const find = (type: string, pred: (p: Record<string, unknown>) => boolean = () => true) => view.root.root.findAll((n) => (n.type as unknown) === type && pred(n.props))[0];
   const press = (type: string, pred: (p: Record<string, unknown>) => boolean) => act(async () => { await (find(type, pred).props.onPress as () => unknown)(); });
   const settle = () => act(async () => { for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 0)); });
-  return { ...view, pushes, replaces, toasts, reloads, writes, store, change, find, press, settle };
+  return { ...view, pushes, replaces, toasts, reloads, writes, ended, store, change, find, press, settle };
 }
 
 const owner = (extra: Partial<World> = {}): World => ({ personId: "owner", bots: 0, providers: [{ id: "codex", enabled: true, connected: true }], models: [{ id: "gpt", provider: "codex", available: true }], ...extra });
@@ -163,6 +166,7 @@ test("existing bots go home once, with the owner's repair note when no provider 
   const v = await render(owner({ bots: 2, providers: [{ id: "codex", enabled: true, connected: false }], models: [] }));
   await v.settle();
   assert.deepEqual(v.replaces, ["/"]);
+  assert.deepEqual(v.ended, [], "the learning question was never shown, so nothing is recorded as skipped");
   assert.equal(v.toasts.length, 1);
   assert.match(v.toasts[0], /model provider/);
   await v.unmount();
@@ -329,5 +333,16 @@ test("a slow Done that fails can be retried as next, once", async () => {
   assert.deepEqual(v.writes.map((w) => w.stage), ["access", "next", "next"]);
   assert.equal(v.store.useFirstRun.getState().stage, "next");
   assert.ok(v.find("Row", starter));
+  await v.unmount();
+});
+
+test("the first-bot step asks the learning question once, on the computer the phone reaches, and Not now on setup records skip", async () => {
+  const v = await render(owner());
+  const question = v.find("LearningQuestion");
+  assert.equal(question?.props.primary, true);
+  await v.press("Button", (p) => p.title === "Not now" && p.variant === "ghost");
+  await v.settle();
+  assert.deepEqual(v.ended, ["end"]);
+  assert.deepEqual(v.replaces, ["/"]);
   await v.unmount();
 });

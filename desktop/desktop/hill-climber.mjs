@@ -349,7 +349,18 @@ export function crossFileDuplicate(target, newLines, existingByTarget) {
 const profileLines = (text) => String(text ?? "").split(/\r?\n/).filter((l) => l.trim());
 const withoutBullet = (line) => line.replace(/^[-*+]\s+/, "");
 const displayChange = (text) => scrub(clip(text, 600));
-const publicChange = ({ profileIdentity, ...change }) => change;
+const publicChange = ({ profileIdentity, skillHash, ...change }) => change;
+/** Identifies a learned skill's saved text, so an Undo never replaces a later edit of it. */
+const skillHash = ({ name, description, instructions }) => createHash("sha256").update(JSON.stringify([name, description, instructions])).digest("hex").slice(0, 32);
+/** A review's usage as counts only: tokens, cache and cost when the provider gave them. */
+function retroUsage(usage) {
+  if (!usage || typeof usage !== "object") return null;
+  const out = {};
+  for (const key of ["input", "output", "cacheRead", "cacheWrite", "cost"]) if (Number.isFinite(usage[key]) && usage[key] >= 0) out[key] = usage[key];
+  return Object.keys(out).length ? out : null;
+}
+/** Why an owner's Undo can't go ahead, in plain words. */
+const UNDO_CHANGED = "This was changed again since, so Botkins left it as it is. Edit it by hand if you still want it gone.";
 
 // Only the host-observed addition, never the clipped display label, identifies a new trial.
 function profileLineHash({ bot, id, target }, line) {
@@ -732,7 +743,7 @@ export class HillClimber {
   ledger(botId, last = 50, extraRows = null) {
     const rows = extraRows?.length ? [...this.ledgerRows(botId), ...extraRows] : this.ledgerRows(botId);
     const verdicts = {};
-    for (const r of rows) if (r.of) verdicts[r.of] = { verdict: r.verdict, note: r.note, decidedAt: r.at };
+    for (const r of rows) if (r.of) verdicts[r.of] = { verdict: r.verdict, note: r.note, decidedAt: r.at, ...(r.by === "owner" && { by: "owner" }) };
     return rows
       .filter((r) => !r.of)
       .map((r) => ({ ...r, scope: r.scope ?? scopeOf(r.target), ...verdicts[r.id] }))
@@ -1032,6 +1043,8 @@ export class HillClimber {
         ...(job.promoteId && { promoteId: job.promoteId }),
         ...(error && { error }),
       };
+      const usage = retroUsage(job.usage);
+      if (usage) after.usage = { ...Object.fromEntries(Object.entries(after.usage ?? {}).slice(-49)), [job.runId]: { at: after.lastRetro.at, ...(job.model && { model: job.model }), ...usage } };
       this.saveState(botId, after);
       return job;
     };
@@ -1100,6 +1113,8 @@ export class HillClimber {
           : "Full retro. Why now: " + plan.reasons.join("; ") + ". Start with hill_score, hill_pending and memory_read. Use profile_read as needed. Never duplicate a rule across memory and your profile files, and never spill a change into another file because the right target is being watched. When done, call hill_reviewed with through " + new Date(plan.through).toISOString() + ".";
       await session.send({ prompt }, RETRO_TIMEOUT_MS);
     } finally {
+      // What the review used, for the history's details (counts only, as the provider reported them).
+      if (plan?.job) plan.job.usage = retroUsage(run.usage);
       close();
       await session?.close({ discard: true }).catch(() => {});
     }
@@ -1206,8 +1221,10 @@ export class HillClimber {
             spend(args.target);
             const written = learnedTarget(args.target) ? job.skills.get(args.target.slice(6)) : undefined;
             if (written !== undefined) {
-              // Botkins keeps what puts the skill back, so a revert restores it exactly.
-              more = { ...extra, restore: written ? { skill: written } : { remove: true } };
+              // Botkins keeps what puts the skill back, so a revert restores it exactly, and what it saved,
+              // so the person's Undo can tell a later edit apart (undoCheck).
+              const saved = currentLearnedSkills().get(args.target.slice(6));
+              more = { ...extra, restore: written ? { skill: written } : { remove: true }, ...(saved && { skillHash: skillHash(saved) }) };
               args = { ...args, undo: written ? "restore the previous SKILL.md of " + written.name : "remove learned skill " + args.target.slice(6) };
             }
           }
@@ -1611,6 +1628,8 @@ export class HillClimber {
       }),
       tool("hill_propose", "Propose a change you may not make unattended (a shared skill's own copy, the wiki, IDENTITY.md, PERSONALITY.md, another bot, a deletion) to the person, as one Idea on their Today board.", { title: str, body: str }, ["title", "body"], ({ title, body }) => {
         if (++job.proposals > limit) throw new Error("Propose at most " + limit + (limit === 1 ? " thing" : " things") + " per review.");
+        // Quiet learning (desktop/learning-policy.mjs): the proposal waits in the learning history, not on Today.
+        if (this.policy && !this.policy.showsUpdates(botId)) return { proposed: this.keepProposal(botId, title, body), kept: "history" };
         const item = this.ws.board.post(botId, { kind: "idea", title: clip(title, 120), body: scrub(String(body).slice(0, 4000)), source: "Self-improvement" });
         return { proposed: item.id };
       }),
@@ -1727,6 +1746,107 @@ export class HillClimber {
     return this.ws.integrations.saveSkill({ name, description: skill.description, instructions: skill.instructions, ...(shared ? { original: name } : { bots: "all" }) });
   }
 
+  // ── 5b. Quiet history and the person's Undo ──
+  /** A proposal kept in the learning history instead of an Idea (quiet learning). Content stays on this computer. */
+  keepProposal(botId, title, body, now = Date.now()) {
+    const state = this.state(botId);
+    const id = "p" + now.toString(36) + randomUUID().slice(0, 4);
+    state.proposals = [...(state.proposals ?? []), { id, at: new Date(now).toISOString(), title: scrub(clip(title, 120)), body: scrub(clip(String(body ?? ""), 1200)) }].slice(-50);
+    this.saveState(botId, state);
+    this.policy?.quietUpdate(botId, { kind: "idea" });
+    return id;
+  }
+  /**
+   * What an Undo of one logged change would do, without doing it: { ok, file?, text?, expected?, apply? } or
+   * { ok: false, reason }. Only the change's own addition goes. Anything edited since (the line, the skill,
+   * the memory) refuses, so later edits are never overwritten.
+   */
+  undoCheck(botId, change, ledger = this.ledger(botId, Infinity)) {
+    if (change.verdict === "reverted") return { ok: false, reason: "Already undone." };
+    const file = targetKey(change.target);
+    if (REVIEW_FILES.includes(file)) {
+      const current = readProfile(this.ws, botId, file);
+      let line;
+      try {
+        line = profileUndoLine(change, profileLines(current), ledger.filter((c) => c.id !== change.id));
+      } catch {
+        return { ok: false, reason: UNDO_CHANGED };
+      }
+      const text = line === undefined ? undefined : profileUndoResult(current, line);
+      if (text === undefined) return { ok: false, reason: UNDO_CHANGED };
+      return { ok: true, apply: () => writeProfile(this.ws, botId, { file, text, expectedText: current }) };
+    }
+    if (file === "memory") {
+      const body = withoutBullet(String(change.change ?? "").trim());
+      const lines = this.ws.memory.lines(botId);
+      const hits = lines.filter((l) => withoutBullet(l.trim()) === body);
+      if (!body || hits.length !== 1) return { ok: false, reason: UNDO_CHANGED };
+      return { ok: true, apply: () => this.ws.memory.write(botId, lines.filter((l) => l !== hits[0]).join("\n")) };
+    }
+    if (learnedTarget(change.target) && change.restore && change.skillHash) {
+      const bot = this.ws.bot(botId);
+      const skill = (bot.learnedSkills ?? []).find((s) => s.name === change.target.slice(6));
+      if (!skill || skillHash(skill) !== change.skillHash) return { ok: false, reason: UNDO_CHANGED };
+      return { ok: true, apply: () => this.revertSkill(botId, change) };
+    }
+    return { ok: false, reason: change.undo ? "Undo this by hand: " + change.undo : "Botkins can't undo this kind of change on its own." };
+  }
+  /**
+   * The person takes back one learned change. Retry-safe: a change already undone answers { undone: false, already: true }.
+   * Refuses while a review of this bot is writing, and when what it added was changed since.
+   */
+  undoChange(botId, id, now = Date.now()) {
+    this.ws.bot(botId);
+    if (typeof id !== "string" || !id) throw new Error("Give the change to undo.");
+    const ledger = this.ledger(botId, Infinity);
+    const change = ledger.find((c) => c.id === id);
+    if (!change) throw new Error("That change isn't in the history.");
+    if (change.verdict === "reverted") return { undone: false, already: true };
+    if (this.running.has(botId)) throw new Error("Learning is reviewing chats right now. Try again in a moment.");
+    const check = this.undoCheck(botId, change, ledger);
+    if (!check.ok) throw new Error(check.reason);
+    check.apply();
+    appendFileSync(join(this.dir(botId), "ledger.jsonl"), JSON.stringify({ at: new Date(now).toISOString(), of: id, verdict: "reverted", note: "Undone by you", by: "owner" }) + "\n", { mode: 0o600 });
+    return { undone: true };
+  }
+  /** The on-demand history: each change with its reason, details and whether Undo can take it back, newest first. */
+  history(botId, scored = [], last = 50) {
+    const ledger = this.ledger(botId, Infinity);
+    const usage = this.state(botId).usage ?? {};
+    const measured = new Map(scored.map((s) => [s.id, s]));
+    return ledger
+      .slice(-last)
+      .reverse()
+      .map((c) => {
+        const score = measured.get(c.id);
+        let undo;
+        try {
+          undo = this.undoCheck(botId, c, ledger);
+        } catch {
+          undo = { ok: false, reason: UNDO_CHANGED };
+        }
+        return {
+          id: c.id,
+          at: c.at,
+          target: c.target,
+          change: c.change,
+          why: c.why,
+          scope: c.scope,
+          status: c.verdict ?? "watching",
+          ...(c.note && { note: c.note }),
+          ...(c.decidedAt && { decidedAt: c.decidedAt }),
+          ...(c.by === "owner" && { byYou: true }),
+          ...(c.evidence && { evidence: c.evidence }),
+          ...(c.watch && { watch: c.watch }),
+          ...(c.revalidate && { revalidate: c.revalidate }),
+          ...(score && { before: score.before, after: score.after, verdict: score.verdict, reason: score.reason }),
+          ...(c.retro && usage[c.retro] && { usage: usage[c.retro] }),
+          canUndo: undo.ok === true,
+          ...(!undo.ok && c.verdict !== "reverted" && { undoNote: undo.reason }),
+        };
+      });
+  }
+
   /** The person's words, the bot's replies and failed tools of one chat of this bot, capped. */
   digest(botId, chatId, max = 6000) {
     const chat = this.ws.state.chats.find((c) => c.id === chatId);
@@ -1822,6 +1942,9 @@ export class HillClimber {
           ...(Array.isArray(source) && source.length > 0 && { source: source.map((s) => ({ type: s.type, chatId: s.chatId, message: s.message, ...(s.messageTime !== undefined && { messageTime: s.messageTime }) })) }),
         })),
       recent: this.ledger(botId, 10).filter((c) => c.verdict).map(publicChange).reverse(),
+      // The on-demand learning history with Undo, and proposals kept quiet (desktop/learning-policy.mjs).
+      history: this.history(botId, scored),
+      proposals: [...(state.proposals ?? [])].reverse(),
       ...(upkeepView && {
         upkeepRunning: upkeepView.running,
         upkeepActivePass: upkeepView.activePass,
@@ -1835,7 +1958,7 @@ export class HillClimber {
     };
   }
   /**
-   * { on?, report?, maxChanges?, upkeep?, passes?, forgetSkill?, keepSkill?, retireSkill?, restoreSkill?, reset? }:
+   * { on?, report?, maxChanges?, upkeep?, passes?, forgetSkill?, keepSkill?, retireSkill?, restoreSkill?, reset? } or { undo: changeId }:
    * changes only what it names. `maxChanges` is a whole number from 1 to 10, or null for the computer's default.
    * `passes` maps pass id to boolean. Upkeep spend has no limit: a legacy `upkeepLimit` from an older
    * client is accepted and ignored, and any saved limit is dropped.
@@ -1844,7 +1967,7 @@ export class HillClimber {
     const bot = this.ws.bot(botId);
     if (!patch || typeof patch !== "object" || Array.isArray(patch)) throw new Error("Give what to change.");
     for (const key of Object.keys(patch)) {
-      if (!["on", "report", "maxChanges", "upkeep", "upkeepLimit", "passes", "forgetSkill", "keepSkill", "retireSkill", "restoreSkill", "reset"].includes(key)) {
+      if (!["on", "report", "maxChanges", "upkeep", "upkeepLimit", "passes", "forgetSkill", "keepSkill", "retireSkill", "restoreSkill", "reset", "undo"].includes(key)) {
         throw new Error("Unknown self-improvement setting: " + key);
       }
     }
@@ -1857,6 +1980,12 @@ export class HillClimber {
       }
     }
     if (patch.maxChanges !== undefined && patch.maxChanges !== null) maxChangesField(patch.maxChanges);
+    // Undo goes alone: one change taken back, nothing else touched (undoChange).
+    if (patch.undo !== undefined) {
+      if (Object.keys(patch).length > 1) throw new Error("Undo is sent on its own.");
+      this.undoChange(bot.id, patch.undo);
+      return this.view(botId);
+    }
     if (patch.passes !== undefined) {
       if (!patch.passes || typeof patch.passes !== "object" || Array.isArray(patch.passes)) {
         throw new Error("Pass switches must be an object of pass id to on/off.");

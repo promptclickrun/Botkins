@@ -4,6 +4,7 @@
 import { type Href, router } from "expo-router";
 import { openBotChat } from "@/features/chat/open";
 import { finishFirstRun } from "@/state/firstRun";
+import { endSetupUnanswered } from "./LearningQuestion";
 import { startPath, usePrefs } from "@/state/prefs";
 import { showToast } from "@/state/store";
 
@@ -12,6 +13,8 @@ let opened = "";
 export async function openFirstChat(botId: string) {
   if (opened === botId) return;
   opened = botId;
+  // Setup ends with the bot: an unanswered learning question is recorded as skipped, never as yes.
+  await endSetupUnanswered().catch(() => {});
   // The bot exists, so setup counts as over at once; a failed save is offered again from Home.
   await finishFirstRun({ shown: true });
   router.replace(startPath(usePrefs.getState()) as Href);
