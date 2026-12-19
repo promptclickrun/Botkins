@@ -1,16 +1,23 @@
 [
   {
     "source": "mobile/src/app/inbox-update.tsx",
-    "route": "Phone Inbox > While you were away > Update sheet",
+    "route": "Mobile Inbox > While you were away > Update sheet (phone, Duo book and tablet)",
     "test": "mobile/tests/brief.test.ts",
-    "action": "Open a feed item during reconnect. Switch computers or revoke access before sync. In Unified, open the secondary computer's update, press Clear and sync its cleared status while the primary reconnects.",
-    "outcome": "No action before the source syncs. Revocation and a switch show unavailable, not a spinner. One read and one clear target the secondary only. The receipt changes from Update cleared to You’re all caught up! once the last computer syncs an empty list. No chat opens."
+    "action": "Open a feed item, tap Clear, then send its cleared status twice. Repeat with a proactive recommendation and another row visible. Reject Clear and retry. Close manually before a delayed confirmation.",
+    "outcome": "One read and one clear on success. The same card stays visible during dismissal. One Back, no empty message, no chat continuation and no scroll reset. The remaining row stays in the expanded group. A failure keeps Clear available. Manual Close consumes the only Back. React renders used simulated native views; on-device transitions were not exercised."
   },
   {
-    "source": "mobile/src/features/home/InboxUpdates.tsx",
-    "route": "Phone Inbox and Work > While you were away",
+    "source": "mobile/src/app/inbox-update.tsx",
+    "route": "Mobile Work > While you were away > Update sheet",
     "test": "mobile/tests/brief.test.ts",
-    "action": "Deliver a second update while the first is cleared, hide the second on this phone, then go offline. Exercise Clear all and Undo in Inbox and Work.",
-    "outcome": "A new visible row or offline state shows Update cleared. Hiding the last visible row restores the live all-clear. The shared list keeps local clears and Undo without reading the next item or starting a chat."
+    "action": "From the mounted Work page, open a feed item, clear it and deliver the cleared status while a sibling remains.",
+    "outcome": "The sheet went back once to the same Work scroller with the sibling visible. No redirect to Inbox, scroll command, empty receipt or chat continuation. Verified with simulated native views."
+  },
+  {
+    "source": "mobile/src/app/inbox-update.tsx",
+    "route": "Mobile Unified Inbox > While you were away > secondary computer's Update sheet",
+    "test": "mobile/tests/brief.test.ts",
+    "action": "Open a secondary update with the same local ID as a primary item. Clear after sync. Deliver a cleared row while the secondary reconnects, then finish its sync before the primary's.",
+    "outcome": "Only the secondary gets a read and a clear. The sheet waits for that computer, then goes back once without waiting for the primary. Stale links, a computer switch and revoked access show unavailable instead of dismissing."
   }
 ]
