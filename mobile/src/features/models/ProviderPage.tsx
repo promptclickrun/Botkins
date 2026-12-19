@@ -33,7 +33,7 @@ import { providerAction, SIGNIN_CAPABILITY } from "./signin";
 import { providerBadge } from "./status";
 
 export default function ProviderPage() {
-  const { id } = useLocalSearchParams<{ id: string }>();
+  const { id, hostId: wanted } = useLocalSearchParams<{ id: string; hostId?: string }>();
   const providersState = useProvidersFor(undefined);
   const hostMeta = useListHostMeta(null);
   const providers = providersState.value;
@@ -41,6 +41,13 @@ export default function ProviderPage() {
   const member = useHostMember(providersHostId);
   const online = useOnline();
   const synced = useApp((s) => s.synced);
+  // Opened for a named computer (guided setup's bot target): a different Settings computer never gets changed.
+  if (wanted && wanted !== providersHostId)
+    return (
+      <Page>
+        <EmptyState title="This provider is set up on another computer" text="Go back and choose the provider again." />
+      </Page>
+    );
   const provider = providers?.find((entry) => entry.id === id);
   if (member)
     return (

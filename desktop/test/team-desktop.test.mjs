@@ -128,10 +128,19 @@ test("an invited member's turn in the owner's chat is opened without the owner's
   assert.deepEqual(second.mcp.servers, {}, "the session is opened again for the member's turn, without it");
   assert.deepEqual(second.skills.directories, []);
   // The owner's chat now has two people, so the text starts with its speaker.
-  // And it ends with which of the session's tools this turn hasn't: they stay listed, so the model is told (desktop/session-prompts.mjs toolChanges).
-  assert.match(fake.log.sent.at(-1)[1], /^\[Botkins: this chat has several people: .*the latest is from Avery\.\]\n\[Avery\] A member continues it\n\n\[Botkins: your tools changed\]\nNot in this turn \(still listed, but they answer that they aren't available\): [^\n]*\bhook_add\b[^\n]*\.$/);
-  // The owner's command tools are out of a member's turn, also past the names the note lists.
-  assert.match(fake.log.sent.at(-1)[1], /\bhook_add\b.*\band \d+ more\.$/);
+  // The change note stays bounded when many owner tools disappear. The retained tools still refuse calls.
+  assert.match(fake.log.sent.at(-1)[1], /^\[Botkins: this chat has several people: .*the latest is from Avery\.\]\n\[Avery\] A member continues it\n\n\[Botkins: your tools changed\]\nNot in this turn \(still listed, but they answer that they aren't available\): [^\n]* and \d+ more\.$/);
+  const ownerOnly = second.tools.definitions.find((tool) => tool.name === "script_command_create");
+  assert.ok(ownerOnly, "the owner-only tool remains in the session's stable list");
+  const refused = await ownerOnly.handler({});
+  assert.equal(refused.resultType, "failure");
+  assert.match(refused.textResultForLlm, /script_command_create isn't available in this turn/);
+  // The owner's hook tools are the same: listed, and refused in a member's turn (desktop/hook-tools.mjs).
+  const hookTool = second.tools.definitions.find((tool) => tool.name === "hook_add");
+  assert.ok(hookTool, "hook_add remains in the session's stable list");
+  const hookRefused = await hookTool.handler({});
+  assert.equal(hookRefused.resultType, "failure");
+  assert.match(hookRefused.textResultForLlm, /hook_add isn't available in this turn/);
 });
 
 test("a chat's people are its creator and whom the link says were invited", (t) => {

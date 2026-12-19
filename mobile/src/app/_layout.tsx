@@ -25,6 +25,8 @@ import { forget, readKept } from "@/state/keep";
 import { usePrefs } from "@/state/prefs";
 import { useApp } from "@/state/store";
 import { loadProfile, useProfile } from "@/state/profile";
+import { loadFirstRun, useFirstRun } from "@/state/firstRun";
+import { openStage, resumesOver } from "@/features/firstRun/logic";
 import { JOIN_ATTEMPT_KEY, resumeDecision } from "@/features/pair/joinLogic";
 import { DemoBanner } from "@/features/pair/DemoBanner";
 import { chatRouteId } from "@/features/chat/chatNavigation";
@@ -72,6 +74,12 @@ export default function RootLayout() {
   const pairings = useApp((state) => state.pairings);
   const profileLoaded = useProfile((state) => state.loaded);
   const profilePrompt = useProfile((state) => state.prompt);
+  // Guided setup that is open for the computer in use, and setup finished in this launch: both hold
+  // the optional profile and start-screen prompts until another launch.
+  const firstRun = useFirstRun();
+  const host = useApp((state) => state.pairing?.serverId);
+  const setupOpen = !!openStage(firstRun, host) && !demo;
+  const quietPrompts = setupOpen || firstRun.finishedNow || !firstRun.loaded;
   const pendingProfile = useProfile((state) => !!state.attempt);
   const pathname = usePathname();
   const resumeChecked = useRef(false);
@@ -138,12 +146,20 @@ export default function RootLayout() {
   useEffect(() => {
     if (booted) void loadProfile(pairings.length);
   }, [booted, pairings.length]);
+  // Read once, with the pairings known: a phone paired before guided setup never replays it.
+  useEffect(() => {
+    if (booted) void loadFirstRun(useApp.getState().pairings.length);
+  }, [booted]);
+  // Setup that was open when the app closed comes back over the plain start screens only.
+  useEffect(() => {
+    if (setupOpen && resumesOver(pathname)) router.replace("/first-run");
+  }, [setupOpen, pathname]);
   useEffect(() => {
     const inSetupFlow = pathname === "/profile" || pathname.startsWith("/profile/") || pathname.startsWith("/pair") || pathname === "/join" || pathname === "/setup" || pathname === "/demo";
-    if (!booted || !profileLoaded || !profilePrompt || inSetupFlow || demo || (!paired && !pendingProfile)) return;
+    if (!booted || !profileLoaded || !profilePrompt || inSetupFlow || demo || (!paired && !pendingProfile) || (paired && quietPrompts)) return;
     const timer = setTimeout(() => router.push({ pathname: "/profile", params: { prompt: profilePrompt } }), 0);
     return () => clearTimeout(timer);
-  }, [booted, profileLoaded, profilePrompt, pathname, demo, paired, pendingProfile]);
+  }, [booted, profileLoaded, profilePrompt, pathname, demo, paired, pendingProfile, quietPrompts]);
 
   const base = theme.dark ? DarkTheme : DefaultTheme;
   const screenBg = backdropBaseColor(backdrop, theme.dark, colors.canvas);
@@ -205,6 +221,7 @@ export default function RootLayout() {
             </Stack.Protected>
             <Stack.Protected guard={paired} redirectTo="/welcome">
               <Stack.Screen name="index" options={{ headerShown: false, animation: "none" }} />
+              <Stack.Screen name="first-run" options={{ headerShown: false, gestureEnabled: false, fullScreenGestureEnabled: false, animation: "fade" }} />
               <Stack.Screen name="(tabs)" options={{ headerShown: false, gestureEnabled: false, fullScreenGestureEnabled: false, contentStyle: { backgroundColor: screenBg } }} />
               {/* A tab that is not on the bar, opened from All as a page (src/features/all/PlacePage.tsx). */}
               <Stack.Screen name="place/[id]" />
@@ -437,7 +454,7 @@ export default function RootLayout() {
           </Stack>
           </DecisionBackdrop>
           </EdgeSwipeHost>
-          {cover === "off" && (pathname === "/brief" || pathname === "/conversation") && paired && !demo && profileLoaded && !profilePrompt && !pendingProfile && <StartPrompt />}
+          {cover === "off" && (pathname === "/brief" || pathname === "/conversation") && paired && !demo && profileLoaded && !profilePrompt && !pendingProfile && !quietPrompts && <StartPrompt />}
           <ScreenShareBar />
           <ToastHost />
         </ThemeProvider>
