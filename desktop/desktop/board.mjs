@@ -461,6 +461,9 @@ export class Board {
         throw new Error("Unknown board action");
     }
     if (item.proactiveRunId && (action === "up" || action === "down")) this.ws.proactive.feedback(item.botId, item.proactiveRunId, person ?? "owner", item.rating);
+    if (item.proactiveRunId && ["done", "clear", "reopen", "down"].includes(action)) {
+      this.ws.proactive.recommendations?.action(item.botId, person ?? "owner", item.proactiveRunId, item.status);
+    }
     if (action !== "read" && action !== "unread") {
       item.updatedAt = now;
       if (typeof person === "string" && person) item.by = person;

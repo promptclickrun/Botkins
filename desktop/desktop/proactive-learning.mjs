@@ -274,7 +274,10 @@ export async function evaluateSuggestions(proposals, evidence, learning, recent 
     const revision = typeof proposal.revision === "string" ? proposal.revision.trim() : "";
     const identity = { ...(factKey && { factKey }), ...(revision && { revision }) };
     // Delivery compares both fingerprints again after concurrent checks finish.
-    const factId = factKey && "fact-" + digest(JSON.stringify([factKey, revision]));
+    // Only a due, host-confirmed reminder can have another occurrence of the
+    // same revision. A proposal cannot certify its own repeat permission.
+    const occurrence = factKey && options.occurrence?.(factKey, revision);
+    const factId = factKey && "fact-" + digest(JSON.stringify(occurrence ? [factKey, revision, occurrence] : [factKey, revision]));
     const words = normalized(title + " " + why + " " + next);
     const plainWording = digest(words);
     let localKey = factId;
@@ -300,7 +303,7 @@ export async function evaluateSuggestions(proposals, evidence, learning, recent 
     const input = { id: candidateId, method, steps, refs: validRefs, fields, ...identity, ...(pendingCheck && { pending: true }),
       evidenceId: validEvidenceId || undefined,
       recipe: recipe && { up: recipe.up, down: recipe.down }, feedback: Object.fromEntries(feedback) };
-    pending.set(candidateId, { input, identity, traceEntry, offer, alternative, deadlineAt, steps, features, example });
+    pending.set(candidateId, { input, identity, traceEntry, offer, alternative, deadlineAt, steps, features, example, index: i, occurrence });
   }
 
   const cited = [...pending.values()].map(entry => entry.input).filter(input => input.refs.length);
@@ -346,6 +349,7 @@ export async function evaluateSuggestions(proposals, evidence, learning, recent 
     if (ordered.length) traceEntry.filter = "ranking";
     ordered.push({
       candidateId, ...identity, text: [title, why, next].filter(Boolean).join("\n\n"), refs, offer,
+      ...(options.occurrence && { proposalIndex: entry.index, occurrence: entry.occurrence }),
       ...(alternative && { alternative }),
       ...(traceEntry.auditDropped && { auditDropped: true }),
       ...(traceEntry.verification && { verification: traceEntry.verification }),
