@@ -110,6 +110,7 @@ import { Summaries } from "./summaries.mjs";
 import { Wiki } from "./wiki.mjs";
 import { Notes } from "./notes.mjs";
 import { InboxTodos } from "./inbox-todos.mjs";
+import { Matters, MATTERS_FIELD } from "./improvement/matters.mjs";
 import { InboxDelivery, inboxAdmission } from "./external-inbox/delivery.mjs";
 import { inboxTools } from "./external-inbox/tools.mjs";
 import { MacTools, macToolsField } from "./mactools.mjs";
@@ -712,6 +713,9 @@ export class Workspace {
         : readWorkspace(this.jsonFile);
     this.inboxTodos = new InboxTodos(this, this.state.inboxTodos);
     delete this.state.inboxTodos;
+    // Private follow-up matters stay out of state, snapshots and Link parts.
+    this.matters = new Matters(this, this.state[MATTERS_FIELD]);
+    delete this.state[MATTERS_FIELD];
     this.hostDispatch = new HostDispatch(this, this.state.hostDispatch);
     delete this.state.hostDispatch;
     this.nodeHost = new NodeHost(this, this.state.nodeHost);
@@ -1500,7 +1504,7 @@ export class Workspace {
     const saved = track("workspace.save");
     try {
       this.writer.save({ ...persisted, ...this.interactions.groupState(), ...this.hostDispatch?.persisted(), ...this.nodeHost?.persisted(), ...this.claudeArtifacts?.persisted(), ...this.notes?.persisted(),
-        ...this.inboxTodos?.persisted(), ...(outgoing?.size && { outgoingDispatches: [...outgoing.values()] }) }, this.active);
+        ...this.inboxTodos?.persisted(), ...this.matters?.persisted(), ...(outgoing?.size && { outgoingDispatches: [...outgoing.values()] }) }, this.active);
     } finally {
       saved();
     }
