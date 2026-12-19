@@ -36,6 +36,7 @@ import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
+import { StringDecoder } from "node:string_decoder";
 import { stripVTControlCharacters } from "node:util";
 import { supervise } from "../compute/supervise.mjs";
 import { ENDED_FOR_PORT } from "../oauth.mjs";
@@ -283,12 +284,32 @@ export class SignIns {
       const controller = new AbortController();
       session.cancel = async () => controller.abort();
       if (session.cancelled) controller.abort();
+      // The supervisor sends bytes, but the terminal and phone expect one event per line.
+      // Keep partial UTF-8 and progress lines separate for stdout and stderr.
+      let last = "";
+      const stream = () => {
+        const decoder = new StringDecoder("utf8");
+        let rest = "";
+        return (chunk) => {
+          const lines = (rest + (chunk ? decoder.write(chunk) : decoder.end() + "\n")).split(/[\r\n]/);
+          rest = lines.pop().slice(0, 8192);
+          for (const line of lines) {
+            const text = stripVTControlCharacters(line).trimEnd();
+            if (!text.trim()) continue;
+            last = text.trim();
+            session.emit({ type: "output", text: text.slice(0, 2000) });
+          }
+        };
+      };
+      const stdout = stream(), stderr = stream();
       const result = await supervise(this.compute, {
         kind: "install", interactive: true, tool: "provider-install", file: "/bin/sh", args: ["-c", command],
         signal: controller.signal, env: await cliEnv({ NO_COLOR: "1", TERM: "dumb", BROWSER: "/bin/false", CI: undefined, ...env }),
-        onData: data => session.emit({ type: "output", text: stripVTControlCharacters(String(data)).slice(0,2000) }),
+        onData: (chunk, error) => (error ? stderr : stdout)(chunk),
       });
-      if (result.code !== 0) throw new Error(session.cancelled ? "Install cancelled." : "The install didn't finish.");
+      stdout();
+      stderr();
+      if (result.code !== 0) throw new Error(session.cancelled ? "Install cancelled." : "The install didn't finish. " + last.replace(/https?:\/\/\S+/gi, "").slice(0, 300));
       return;
     }
     return this.tool(session, "/bin/sh", ["-c", command], { env, failure: "The install didn't finish. " });
