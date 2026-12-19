@@ -514,7 +514,7 @@ test("proactive chat and Feed keep the entire action row outside the scroller an
   assert.deepEqual(choices, []);
   await press({ title: "Check gates" });
   assert.deepEqual(choices, [["agent", "r1", "alternative"]]);
-  assert.deepEqual(calls.openedChats, ["new", "work"]);
+  assert.deepEqual(calls.openedChats, ["new"], "a response starts the work chat without opening it");
   assert.equal(tree().findAllByType("Button" as never).length, 0);
   assert.equal(tree().findByProps({ accessibilityLiveRegion: "polite" }).props.children, "Check gates");
   const item = { ...props, id: "board", kind: "feed", status: "open", read: true, alert: { runId: "r2", offer: "Review" }, provenance: { rationale: "New timing" } };
@@ -528,7 +528,7 @@ test("proactive chat and Feed keep the entire action row outside the scroller an
   await press({ accessibilityLabel: "Not Now" });
   assert.deepEqual(choices.at(-1), ["agent", "r2", "later"]);
   assert.match(tree().findByProps({ accessibilityLiveRegion: "polite" }).props.children, /Back in a day/);
-  assert.deepEqual(calls.openedChats, ["new", "work"]);
+  assert.deepEqual(calls.openedChats, ["new"]);
   assert.deepEqual(calls.actions, []);
   state.unified = true;
   await act(async () => screen.root.update(el(ItemCard, { key: "remote", item })));
@@ -540,7 +540,7 @@ test("proactive chat and Feed keep the entire action row outside the scroller an
   secondary.parts.meta = { you: { kind: "owner" } };
   await act(async () => screen.root.update(el(ItemCard, { key: "remote", item: { ...item } })));
   assert.equal(tree().findAllByProps({ label: "Discuss" }).length, 1, "show the bubble once ownership is known");
-  assert.deepEqual(calls.openedChats, ["new", "work"]);
+  assert.deepEqual(calls.openedChats, ["new"]);
 });
 
 test("a live event form owns one sheet outside recycled rows and preserves edits on reopening", async t => {

@@ -276,24 +276,21 @@ async function recommendation(source) {
         status: "open", title: "Library pickup", body: "Your hold is ready.", createdAt: Date.now(), read: true, alert }] });
     } else main.messages.push({ role: "assistant", text: "Library pickup\n\nYour hold is ready.", time: Date.now(), alert });
     const chat = { ...main, main: false, title: label, id, loaded: null, messages: [], time: Date.now() };
+    // The computer answers when the test says so; the new work chat reaches the list before the answer.
     window.botkins.proactiveAct = async (...args) => {
       window.calls.push(["act", ...args]);
+      await new Promise(resolve => { window.answer = resolve; });
       alert.chosen = "take";
       if (args[2] === "alternative") alert.selected = "alternative";
-      if (feed) window.listChat(); // A local list can arrive before the answer.
-      return { chatId: id };
-    };
-    window.listChat = () => { state.chats.unshift(chat); window.publish(); };
-    window.loadChat = () => {
-      const run = { id: prefix + "work", chatId: id, title: label, status: "Working", time: Date.now(), detail: "", steps: [] };
-      state.runs.unshift(run);
-      chat.loaded = { from: 0, total: 1 };
-      chat.messages.push({ role: "user", text: "Check the library calendar", time: Date.now(), runId: run.id });
+      state.chats.unshift(chat);
+      state.runs.unshift({ id: prefix + "work", chatId: id, title: label, status: "Working", time: Date.now(), detail: "", steps: [] });
       state.streams[id] = "Checking opening times";
       window.publish();
+      return { chatId: id };
     };
     window.publish();
   }, { prefix, id, label, feed });
+  const settle = () => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   const pin = page.getByRole("button", { name, exact: true });
   const composer = page.getByRole("combobox", { name: "Message", exact: true });
   if (feed) {
@@ -306,31 +303,28 @@ async function recommendation(source) {
   }
   const card = page.locator(feed ? ".board-detail .proactive-card" : ".chat-main .proactive-card");
   await card.getByRole("button", { name: label, exact: true }).click();
-  if (!feed) {
-    // A refresh of the old chat can precede the new chat list. Check both sides of the 150 ms hold.
-    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => {
-      window.publish();
-      requestAnimationFrame(() => requestAnimationFrame(resolve));
-    })));
-    assert.deepEqual(errors, []);
-    await expect(page.locator(".shell")).toBeVisible();
-    await expect(composer).toHaveCount(0);
-    if (unified) await expect(page.locator(".conversation")).toHaveCount(0);
-    await page.evaluate(() => window.listChat());
-  }
-  await expect(page.locator(".chathead")).toContainText(label);
-  await page.evaluate(() => window.loadChat());
-  await expect(page.locator(".conversation")).toContainText("Check the library calendar");
-  await expect(page.locator(".conversation")).toContainText("Checking opening times");
-  await expect(composer).toHaveValue("");
-  await expect(composer).toBeEditable();
+  await expect.poll(() => page.evaluate(() => typeof window.answer)).toBe("function");
+  // In Unified the person closes the chat while the computer works; the late answer must not pull them back.
+  const sheet = page.getByRole("dialog", { name: "Main chat" });
+  if (unified) await page.getByRole("button", { name: "Close Main chat" }).click();
+  await page.evaluate(() => window.answer());
+  await settle();
+  await page.evaluate(() => window.publish());
+  await settle();
+  assert.deepEqual(errors, []);
+  await expect(page.locator(".chathead").filter({ hasText: label })).toHaveCount(0);
+  assert.equal(await page.evaluate(id => window.calls.filter(([op, to]) => op === "view" && to === id).length, id), 0, "the work chat is never opened");
   assert.deepEqual(await page.evaluate(() => window.calls.filter(([op]) => op !== "view")), [["act", prefix + "one", "notice", action]]);
-  assert.equal(await page.evaluate(id => window.calls.filter(([op, to]) => op === "view" && to === id).length, id), 1);
-  if (!feed) {
-    await page.locator(".team-inbox").click();
+  if (unified) {
+    await expect(page.locator(".inbox")).toBeVisible();
+    await expect(sheet).toHaveCount(0);
     await pin.click();
-    await expect(card.locator(".proactive-receipt")).toHaveText(label);
+  }
+  await expect(card.locator(".proactive-receipt")).toHaveText(label);
+  if (!feed) {
+    await expect(page.locator(".chathead")).toContainText("Main chat");
     await expect(composer).toHaveValue("Original draft");
+    await expect(composer).toBeEditable();
   }
   await page.close();
 }

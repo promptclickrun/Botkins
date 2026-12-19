@@ -329,3 +329,20 @@ test("Threads keeps separate message previews sorted by pin time and searchable 
   assert.deepEqual(pinnedMessageRows(chats, new Map(), "").map(row => row.pin.index), [90, 4]);
   assert.deepEqual(pinnedMessageRows(chats, new Map(), "design").map(row => row.pin.index), [4]);
 });
+
+test("Take care of it on an alert's notification starts the work once and never moves the phone to the work chat", async () => {
+  const acted: string[][] = [], opened: string[] = [];
+  const state = { hostedDemo: false, link: "online", pairing: { serverId: "home" } };
+  const useApp = Object.assign(() => undefined, { getState: () => state, subscribe: () => () => {} });
+  const push = phoneModule("../src/state/push", {
+    "react-native": { Platform: { OS: "android" }, AppState: { currentState: "active", addEventListener: () => ({ remove() {} }) } },
+    "expo-router": { router: {} }, "@/state/keep": { readKept: async () => null, keep: async () => {} }, "./store": { useApp },
+    "expo-application": {}, "expo-task-manager": { defineTask() {} }, "expo-notifications": {}, "../../modules/botkins-activity": {},
+    "./answers": {}, "./device": {}, "@/data/botLook": {}, "@/features/chat/navigate": { openChat: (id: string) => opened.push(id) },
+    "./link": { api: { proactiveAct: async (...args: string[]) => { acted.push(args); return { chatId: "work" }; } }, attempt: (work: Promise<unknown>) => work },
+  });
+  push.takeAlert({ bot: "agent", run: "r1" }, "home");
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(acted, [["agent", "r1", "take"]]);
+  assert.deepEqual(opened, [], "the phone stays on the screen the person is on");
+});

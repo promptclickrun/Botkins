@@ -190,7 +190,6 @@ function FeedBriefBar({ state, fail }: { state: State; fail: (e: unknown) => voi
 export default function BoardPanel({
   state,
   startChat,
-  openNew,
   fail,
   cards,
   only,
@@ -208,7 +207,6 @@ export default function BoardPanel({
   targetSpace?: SpaceSummary;
   /** Starts a chat with a bot. With `item`, the message carries that Today item, and the chat shows a card for it. */
   startChat: (botId: string, text: string, send: boolean, item?: BoardItem) => Promise<void>;
-  openNew: (chatId: string) => void | Promise<void>;
   fail: (e: unknown) => void;
 }) {
   const [picked, setKind] = useState<Kind>("feed");
@@ -586,7 +584,7 @@ export default function BoardPanel({
                   <div className="board-detail">
                     {alert ? (
                       <AlertActions key={alert.runId} state={state} botId={bot.id} alert={alert} title={item.title} body={item.body}
-                        deadlineAt={item.deadlineAt} showActions={item.status === "open"} open={openNew} provenance={sources}
+                        deadlineAt={item.deadlineAt} showActions={item.status === "open"} provenance={sources}
                         discuss={() => startChat(bot.id, "Let's talk about this.", false, item)}>{links}</AlertActions>
                     ) : <>
                       {item.body && <A2uiSurface readOnly panel="markdown" chatId="" surface={panelSurface({ type: "markdown", text: item.body })} />}

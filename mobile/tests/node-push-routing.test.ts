@@ -115,3 +115,13 @@ test("Home NeedsYou sends only node jobs to node approval and preserves the requ
     params: { id: "r2", chatId: "chat-5" },
   });
 });
+
+test("Take care of it keeps an open chat on screen; ordinary taps, cold starts and host switches still route", () => {
+  const base = { chatId: "alerts", kind: "chat", activeHostId: "home", pairedHostIds: ["home", "studio"] };
+  const open = { pathname: "/chat/[id]", params: { id: "alerts" } };
+  assert.deepEqual(routeForNotification({ ...base, actionIdentifier: "alert.take", chatOnScreen: "reading" }), { route: null });
+  assert.deepEqual(routeForNotification({ ...base, host: "home", actionIdentifier: "alert.take", chatOnScreen: "reading" }), { route: null }, "same host or Unified pool");
+  assert.deepEqual(routeForNotification({ ...base, actionIdentifier: "alert.take" }).route, open, "cold start with no chat on screen");
+  assert.deepEqual(routeForNotification({ ...base, chatOnScreen: "reading", actionIdentifier: "expo.modules.notifications.actions.DEFAULT" }).route, open, "an ordinary tap");
+  assert.deepEqual(routeForNotification({ ...base, host: "studio", actionIdentifier: "alert.take", chatOnScreen: "reading" }), { switchHost: "studio", route: open });
+});

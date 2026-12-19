@@ -314,10 +314,17 @@ try {
         await card.getByRole("button", { name: "Check hours" }).click();
         await expect(card.getByRole("alert")).toContainText("Fixture offline");
         await expect(footer.getByRole("button", { name: "Set reminder" })).toBeEnabled();
+        // A response starts the work on the computer and leaves the person on this chat, draft and reading position.
+        const reading = p.locator(".chat-main .messages");
+        const readAt = await reading.evaluate(el => el.scrollTop);
         await card.getByRole("button", { name: "Set reminder" }).click();
-        await expect(p.locator(".chathead")).toContainText("Set reminder");
-        await p.getByText("Main chat", { exact: true }).first().click();
         await expect(card.getByRole("status")).toHaveText("Set reminder");
+        await p.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+        await expect(p.locator(".chathead")).toContainText("Main chat");
+        await expect(p.locator(".chathead")).not.toContainText("Set reminder");
+        await expect(input).toHaveValue("Local draft");
+        // The receipt is shorter than the buttons it replaces, so the browser may only clamp to the new end.
+        assert.equal(await reading.evaluate(el => el.scrollTop), await reading.evaluate((el, at) => Math.min(at, el.scrollHeight - el.clientHeight), readAt));
         await expect(card.getByRole("alert")).toHaveCount(0);
         await expect(card.getByRole("button", { name: "Check hours" })).toHaveCount(0);
         assert.deepEqual(await p.evaluate(() => window.replies), [[chat.botId,"library","take"],[chat.botId,"library","alternative"]]);

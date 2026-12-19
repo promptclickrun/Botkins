@@ -1724,7 +1724,7 @@ function ChatViewBody({
     if (!m.alert?.runId) return null;
     const botId = m.botId ?? chat.botId;
     return <AlertActions key={`${botId}:${m.alert.runId}`} state={state} botId={botId} alert={m.alert} {...alertText(m.text)}
-      open={openFreshChat ?? openChat} discuss={() => discussAlert(botId, m.text)} />;
+      discuss={() => discussAlert(botId, m.text)} />;
   };
   const timelineMessage = (m: Message, index: number, footer?: ReactNode, entryIndex?: number) => {
     const card = taskMessage(m);

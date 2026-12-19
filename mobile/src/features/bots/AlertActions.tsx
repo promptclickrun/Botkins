@@ -83,8 +83,8 @@ export function AlertActions({
       const answer = await bound.api.proactiveAct(botId, alert.runId, action);
       if (!bound.isCurrent()) return;
       if (action === "later" ? !answer?.until : !answer?.chatId) throw new Error("The computer didn’t confirm your choice.");
+      // The work starts on the computer; the person stays where they are (no chat opens, even a different one).
       setSent(action);
-      if (answer.chatId && answer.chatId !== chatId) onOpenChat(answer.chatId);
     } finally {
       inFlight.current = false;
       setBusy(false);

@@ -281,7 +281,8 @@ for (const offer of ["Read notice", undefined]) {
   await card.locator(".proactive-receipt").waitFor();
   assert.match(await card.locator(".proactive-receipt").innerText(), offer ? /Read notice/ : /Back in a day/);
   assert.deepEqual(await p.evaluate(() => window.accepted), [["demo", "run", offer ? "take" : "later"]]);
-  assert.deepEqual(await p.evaluate(() => window.events.slice(1)), offer ? ["reply"] : []);
+  assert.deepEqual(await p.evaluate(() => window.events.slice(1)), [], "a response opens no chat");
+  assert.equal(await p.locator(".board-detail .proactive-card").count(), 1, "the Feed card stays open on its receipt");
 }
 await mount({ goal: true });
 await p.locator(".goal-inline-form input").first().waitFor();

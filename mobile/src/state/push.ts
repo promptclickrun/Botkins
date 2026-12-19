@@ -545,14 +545,11 @@ function alertOf(response: import("expo-notifications").NotificationResponse): {
   return typeof bot === "string" && bot && typeof run === "string" && run ? { bot, run } : undefined;
 }
 /**
- * "Take care of it" on an alert's notification: the computer is asked once the link is up. The chat opens
- * meanwhile, and the new work chat opens when the computer accepts.
+ * "Take care of it" on an alert's notification: the computer is asked once the link is up. The alert's chat opens
+ * meanwhile; the work chat it starts never takes the screen.
  */
-function takeAlert(alert: { bot: string; run: string }, serverId?: string) {
-  const send = async () => {
-    const answer = await attempt(api.proactiveAct(alert.bot, alert.run, "take"));
-    if (answer?.chatId && serverId === useApp.getState().pairing?.serverId) openChat(answer.chatId);
-  };
+export function takeAlert(alert: { bot: string; run: string }, serverId?: string) {
+  const send = () => void attempt(api.proactiveAct(alert.bot, alert.run, "take"));
   const ready = (state: ReturnType<typeof useApp.getState>) => !state.hostedDemo && state.link === "online" && state.pairing?.serverId === serverId;
   if (ready(useApp.getState())) return void send();
   const timer = setTimeout(() => stop(), 20_000);
