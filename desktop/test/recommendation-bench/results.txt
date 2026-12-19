@@ -1,0 +1,179 @@
+Recommendation replay | synthetic-rounds-v1 | Node 26.12.1 | offline/visibility-v1
+Review default: lines8. No complete paired provider counters and prices. No production change.
+From desktop: npm ci --offline --ignore-scripts (with a populated cache) or use installed locked dependencies.
+Run: node test/recommendation-bench/run.mjs (add --json for all aggregates, including per-stage totals)
+Regression: node --test test/recommendation-bench.test.mjs
+
+5760 local rounds = 96 distinct matters x 3 repeats x cold/warm x 10 layouts.
+Each cost cell: 144 rounds, 48 matters. Same synthetic sources and settings (deterministic-v1).
+Provider-counter rounds: 0. Actual provider tokens, cache use, spend and latency: unavailable.
+Measured: stub and tool invocations, decisions, serialized write bytes and local wall time. External calls: 0.
+Estimated: UTF-8 bytes / 4 rounded up per request or response. Prefix sharing starts at 1024 estimated tokens
+in 128-token blocks. Cold starts empty but may hit on continuations. Warm seeds from a different matter
+in the same split, workload, version and repeat. These are sensitivities, not provider cache guarantees.
+Prices per million input / output / cache read / cache write from desktop/pricing/prices.json:
+  A gpt-4.1-mini: 0.4 / 1.6 / 0.1 / 0.4
+  B claude-sonnet-4-5: 3 / 15 / 0.3 / 3.75
+
+Quality of the visibility probe, not model performance
+The real planning prompt includes up to eight first lines and twelve outcomes. The deterministic probe
+matches visible matter + fact text or the latest structured fact. A due repeat overrides unchanged facts.
+The real candidate evaluator runs with one exact-key control and a stubbed citation audit, not a live host.
+No bank, learning, connector, live summarization or delivery. Contention is an ordered event replay.
+Held-out matters use different IDs, facts and wording. Scenarios share templates. Intervals are descriptive.
+Compact = newest delivered records. Digest = newest per matter. Index = four timestamps, keys and revisions.
+Inline keeps the clock early. Overlap keeps redundant outcomes. Otherwise structured layouts put stable
+instructions first and remove covered outcomes. Lines8-refresh isolates lookup without changing planning.
+Dup = repeat alerts / repeat opportunities. P = correct alerts / alerts. R = correct alerts / expected.
+95% Wilson range counts distinct repeat matters with any failure, not independent copies of each replay.
+Layout                    Split  Rounds      Dup   Rate      Wilson95       P       R  MissChange  Critical  ReminderHits  IsolationFaults   ProbeGate
+lines8                      all     576  168/264  63.6%  48.9%..76.2%   56.3%   81.8%          24        24         24/48                0     control
+lines8                     held     288   84/132  63.6%  43.0%..80.3%   56.3%   81.8%          12        12         12/24                0     control
+compact8                    all     576    0/264   0.0%    0.0%..8.0%  100.0%  100.0%           0         0         48/48                0        pass
+compact8                   held     288    0/132   0.0%   0.0%..14.9%  100.0%  100.0%           0         0         24/24                0        pass
+compact12                   all     576    0/264   0.0%    0.0%..8.0%  100.0%  100.0%           0         0         48/48                0        pass
+compact12                  held     288    0/132   0.0%   0.0%..14.9%  100.0%  100.0%           0         0         24/24                0        pass
+compact20                   all     576    0/264   0.0%    0.0%..8.0%  100.0%  100.0%           0         0         48/48                0        pass
+compact20                  held     288    0/132   0.0%   0.0%..14.9%  100.0%  100.0%           0         0         24/24                0        pass
+digest                      all     576    0/264   0.0%    0.0%..8.0%  100.0%  100.0%           0         0         48/48                0        pass
+digest                     held     288    0/132   0.0%   0.0%..14.9%  100.0%  100.0%           0         0         24/24                0        pass
+index                       all     576    0/264   0.0%    0.0%..8.0%  100.0%  100.0%           0         0         48/48                0        pass
+index                      held     288    0/132   0.0%   0.0%..14.9%  100.0%  100.0%           0         0         24/24                0        pass
+compact12-inline            all     576    0/264   0.0%    0.0%..8.0%  100.0%  100.0%           0         0         48/48                0        pass
+compact12-inline           held     288    0/132   0.0%   0.0%..14.9%  100.0%  100.0%           0         0         24/24                0        pass
+compact12-overlap           all     576    0/264   0.0%    0.0%..8.0%  100.0%  100.0%           0         0         48/48                0        pass
+compact12-overlap          held     288    0/132   0.0%   0.0%..14.9%  100.0%  100.0%           0         0         24/24                0        pass
+compact12-inline-overlap    all     576    0/264   0.0%    0.0%..8.0%  100.0%  100.0%           0         0         48/48                0        pass
+compact12-inline-overlap   held     288    0/132   0.0%   0.0%..14.9%  100.0%  100.0%           0         0         24/24                0        pass
+lines8-refresh              all     576    0/264   0.0%    0.0%..8.0%  100.0%  100.0%           0         0         48/48                0  diagnostic
+lines8-refresh             held     288    0/132   0.0%   0.0%..14.9%  100.0%  100.0%           0         0         24/24                0  diagnostic
+lines8 held failures: paraphrase, boilerplate, rank-9, rank-13, expired, concurrent, acted-elsewhere, requested, reopened
+
+Whole-round means and tails by workload and cache state
+In = uncached + read + write (rounded separately). Out includes plans, retries, decisions, audits and repairs.
+dIn and dOut are paired differences from lines8. p50/p95 cover total input + output. A and B are projected
+USD per 1000 rounds, not measured bills. dA95 is the approximate 95% interval for the paired cost difference
+using the standard error across matter means. JSON includes B intervals, input/output tails and call deltas.
+Load/Cache/Layout                      In   dIn  Out  dOut  Uncached  Read  Write   p50   p95   A/1k    B/1k            dA95
+quiet/cold/lines8                    4131     0  117     0       251  1557   2323  4284  5637  1.372  11.681    0.000..0.000
+quiet/cold/compact8                  3875  -257   89   -28       224  1573   2077  3796  5796  1.220  10.267  -0.274..-0.029
+quiet/cold/compact12                 3889  -242   89   -27       239  1573   2077  3863  5871  1.227  10.318  -0.267..-0.024
+quiet/cold/compact20                 4013  -119   90   -27       229  1643   2141  3932  6602  1.256  10.552   -0.235..0.002
+quiet/cold/digest                    3898  -234   90   -26       228  1587   2083  3878  5932  1.228  10.326  -0.266..-0.023
+quiet/cold/index                     3891  -240   89   -28       235  1552   2104  3686  5684  1.233  10.391  -0.265..-0.014
+quiet/cold/compact12-inline          3889  -242   89   -27       239  1573   2077  3863  5871  1.227  10.318  -0.267..-0.024
+quiet/cold/compact12-overlap         4282   151   89   -27       183  1776   2323  4497  6666  1.323  11.133   -0.166..0.067
+quiet/cold/compact12-inline-overlap  4282   151   89   -27       183  1776   2323  4497  6666  1.323  11.133   -0.166..0.067
+quiet/cold/lines8-refresh            3859  -272   87   -30       211  1557   2091  3706  5704  1.215  10.242  -0.282..-0.032
+quiet/warm/lines8                    4131     0  117     0       251  1557   2323  4284  5637  1.372  11.681    0.000..0.000
+quiet/warm/compact8                  3875  -257   89   -28       224  2725    925  3796  5796  0.874   6.293  -0.620..-0.375
+quiet/warm/compact12                 3889  -242   89   -27       239  2725    925  3863  5871  0.881   6.344  -0.612..-0.370
+quiet/warm/compact20                 4013  -119   90   -27       229  2795    989  3932  6602  0.910   6.578  -0.580..-0.344
+quiet/warm/digest                    3898  -234   90   -26       228  2739    931  3878  5932  0.882   6.352  -0.611..-0.369
+quiet/warm/index                     3891  -240   89   -28       235  2704    952  3686  5684  0.887   6.417  -0.611..-0.359
+quiet/warm/compact12-inline          3889  -242   89   -27       239  1573   2077  3863  5871  1.227  10.318  -0.267..-0.024
+quiet/warm/compact12-overlap         4282   151   89   -27       183  2928   1171  4497  6666  0.977   7.158  -0.511..-0.278
+quiet/warm/compact12-inline-overlap  4282   151   89   -27       183  1776   2323  4497  6666  1.323  11.133   -0.166..0.067
+quiet/warm/lines8-refresh            3859  -272   87   -30       211  1557   2091  3706  5704  1.215  10.242  -0.282..-0.032
+busy/cold/lines8                     5924     0  117     0       172  1776   3976  6846  7052  2.024  17.711    0.000..0.000
+busy/cold/compact8                   5499  -426   89   -28       147  1845   3507  4303  7183  1.788  15.479  -0.449..-0.022
+busy/cold/compact12                  5580  -345   89   -27       161  1851   3568  4377  7298  1.820  15.759   -0.418..0.010
+busy/cold/compact20                  6292   367   90   -27       182  2229   3880  5082  8030  1.991  17.110   -0.246..0.182
+busy/cold/digest                     5602  -322   90   -26       157  1893   3552  4441  7433  1.818  15.715   -0.420..0.008
+busy/cold/index                      5394  -530   89   -28       197  1725   3472  4197  7078  1.782  15.460  -0.456..-0.027
+busy/cold/compact12-inline           5580  -345   89   -27       161  1851   3568  4377  7298  1.820  15.759   -0.418..0.010
+busy/cold/compact12-overlap          6330   406   89   -27       186  2229   3915  5144  8059  2.006  17.248   -0.233..0.198
+busy/cold/compact12-inline-overlap   6330   406   89   -27       186  2229   3915  5144  8059  2.006  17.248   -0.233..0.198
+busy/cold/lines8-refresh             5403  -522   87   -30       155  1776   3472  4211  7091  1.767  15.320  -0.471..-0.042
+busy/warm/lines8                     5924     0  117     0       172  1776   3976  6846  7052  2.024  17.711    0.000..0.000
+busy/warm/compact8                   5499  -426   89   -28       147  2997   2355  4303  7183  1.443  11.504  -0.795..-0.367
+busy/warm/compact12                  5580  -345   89   -27       161  3003   2416  4377  7298  1.474  11.785  -0.764..-0.336
+busy/warm/compact20                  6292   367   90   -27       182  3381   2728  5082  8030  1.646  13.136  -0.592..-0.164
+busy/warm/digest                     5602  -322   90   -26       157  3045   2400  4441  7433  1.472  11.741  -0.766..-0.338
+busy/warm/index                      5394  -530   89   -28       197  2877   2320  4197  7078  1.437  11.486  -0.802..-0.373
+busy/warm/compact12-inline           5580  -345   89   -27       161  1851   3568  4377  7298  1.820  15.759   -0.418..0.010
+busy/warm/compact12-overlap          6330   406   89   -27       186  3381   2763  5144  8059  1.661  13.274  -0.578..-0.148
+busy/warm/compact12-inline-overlap   6330   406   89   -27       186  2229   3915  5144  8059  2.006  17.248   -0.233..0.198
+busy/warm/lines8-refresh             5403  -522   87   -30       155  1776   3472  4211  7091  1.767  15.320  -0.471..-0.042
+
+Work per round (same counts warm and cold)
+Hist = planning history tokens. Model = simulated requests. Tools include source attempts and local refresh.
+Result tokens include the lookup subset and are already charged in continuation input. Retries and repairs
+are included in Model. Writes amortize new deliveries and responses. WriteB counts serialized bytes,
+not disk I/O. No extra model writes. Provider-specific tool fees, storage and transport overhead unknown.
+Load/Layout                     Hist  Model  Tools  Retry  Repair  ResultTok  Lookups  LookupTok  Writes  WriteB
+quiet/lines8                     228   2.75   1.04   0.04    0.04         36     0.00          0    0.75      57
+quiet/compact8                   231   2.54   1.96   0.04    0.04         53     0.92         17    0.54     124
+quiet/compact12                  236   2.54   1.96   0.04    0.04         51     0.92         15    0.54     124
+quiet/compact20                  290   2.54   1.96   0.04    0.04         50     0.92         14    0.54     124
+quiet/digest                     243   2.54   1.96   0.04    0.04         44     0.92          8    0.54     124
+quiet/index                      237   2.54   1.96   0.04    0.04         66     0.92         30    0.54     124
+quiet/compact12-inline           236   2.54   1.96   0.04    0.04         51     0.92         15    0.54     124
+quiet/compact12-overlap          399   2.54   1.96   0.04    0.04         66     0.92         30    0.54     124
+quiet/compact12-inline-overlap   399   2.54   1.96   0.04    0.04         66     0.92         30    0.54     124
+quiet/lines8-refresh             228   2.54   1.96   0.04    0.04         66     0.92         30    0.54     124
+busy/lines8                      410   2.75   1.04   0.04    0.04        522     0.00          0    0.75      57
+busy/compact8                    444   2.54   1.96   0.04    0.04        539     0.92         17    0.54     124
+busy/compact12                   473   2.54   1.96   0.04    0.04        537     0.92         15    0.54     124
+busy/compact20                   772   2.54   1.96   0.04    0.04        536     0.92         14    0.54     124
+busy/digest                      487   2.54   1.96   0.04    0.04        530     0.92          8    0.54     124
+busy/index                       400   2.54   1.96   0.04    0.04        552     0.92         30    0.54     124
+busy/compact12-inline            473   2.54   1.96   0.04    0.04        537     0.92         15    0.54     124
+busy/compact12-overlap           788   2.54   1.96   0.04    0.04        552     0.92         30    0.54     124
+busy/compact12-inline-overlap    788   2.54   1.96   0.04    0.04        552     0.92         30    0.54     124
+busy/lines8-refresh              410   2.54   1.96   0.04    0.04        552     0.92         30    0.54     124
+
+Local wall time in ms, including in-memory writes, excluding pricing and cache simulation. Nearest-rank tails.
+Timing varies with scheduling and runtime warmup. No inference or network time. Maxima retained, not trimmed.
+Load/Cache/Layout                    p50ms  p95ms   MaxMs                            Slowest  MaxTokens                  Largest
+quiet/cold/lines8                    0.692  5.374  86.462        development/quiet/identical       6728  development/quiet/retry
+quiet/cold/compact8                  0.618  4.143  12.089        development/quiet/identical       6772         held/quiet/retry
+quiet/cold/compact12                 0.606  4.711  10.353               held/quiet/requested       6772         held/quiet/retry
+quiet/cold/compact20                 0.612  4.770  31.422        development/quiet/identical       6772         held/quiet/retry
+quiet/cold/digest                    0.645  4.218  10.891     development/quiet/old-reminder       6772         held/quiet/retry
+quiet/cold/index                     0.612  4.352  45.411        development/quiet/identical       6900         held/quiet/retry
+quiet/cold/compact12-inline          0.645  3.728  12.915                 held/quiet/foreign       6772         held/quiet/retry
+quiet/cold/compact12-overlap         0.619  3.241   8.143        development/quiet/held-only       7262         held/quiet/retry
+quiet/cold/compact12-inline-overlap  0.608  4.021  76.276        development/quiet/identical       7262         held/quiet/retry
+quiet/cold/lines8-refresh            0.600  3.178  22.810            development/quiet/empty       6787  development/quiet/retry
+quiet/warm/lines8                    0.663  1.775   8.529          development/quiet/rank-13       6728  development/quiet/retry
+quiet/warm/compact8                  0.601  3.900   8.612            development/quiet/empty       6772         held/quiet/retry
+quiet/warm/compact12                 0.568  2.657  11.091    development/quiet/changed-order       6772         held/quiet/retry
+quiet/warm/compact20                 0.577  1.756   4.242     development/quiet/old-reminder       6772         held/quiet/retry
+quiet/warm/digest                    0.585  1.768  10.955        development/quiet/requested       6772         held/quiet/retry
+quiet/warm/index                     0.566  1.131   3.766          development/quiet/foreign       6900         held/quiet/retry
+quiet/warm/compact12-inline          0.580  3.003   8.547  development/quiet/acted-elsewhere       6772         held/quiet/retry
+quiet/warm/compact12-overlap         0.578  2.048   5.887      development/quiet/same-sender       7262         held/quiet/retry
+quiet/warm/compact12-inline-overlap  0.597  1.924   5.882      development/quiet/silent-only       7262         held/quiet/retry
+quiet/warm/lines8-refresh            0.565  1.936   7.247                   held/quiet/empty       6787  development/quiet/retry
+busy/cold/lines8                     1.108  4.265   7.364       development/busy/same-sender      10193   development/busy/retry
+busy/cold/compact8                   0.955  4.187  15.053              held/busy/silent-only      10376   development/busy/retry
+busy/cold/compact12                  0.767  4.001  19.491             development/busy/retry      10488   development/busy/retry
+busy/cold/compact20                  0.832  4.397   6.871             development/busy/empty      11586   development/busy/retry
+busy/cold/digest                     0.802  1.959   8.667        development/busy/concurrent      10625   development/busy/retry
+busy/cold/index                      0.840  4.208  14.228    development/busy/foreign-source      10243   development/busy/retry
+busy/cold/compact12-inline           0.924  3.705  12.853            held/busy/changed-order      10488   development/busy/retry
+busy/cold/compact12-overlap          0.787  2.005   6.195             development/busy/reply      11701   development/busy/retry
+busy/cold/compact12-inline-overlap   0.785  3.796  11.219             development/busy/retry      11701   development/busy/retry
+busy/cold/lines8-refresh             0.725  3.919  10.306      development/busy/old-reminder      10252   development/busy/retry
+busy/warm/lines8                     1.133  5.351  13.224                held/busy/held-only      10193   development/busy/retry
+busy/warm/compact8                   0.906  5.756  10.585             held/busy/old-reminder      10376   development/busy/retry
+busy/warm/compact12                  0.742  4.007  13.618          held/busy/acted-elsewhere      10488   development/busy/retry
+busy/warm/compact20                  0.857  4.640   8.833                    held/busy/retry      11586   development/busy/retry
+busy/warm/digest                     0.788  4.034  17.201             development/busy/retry      10625   development/busy/retry
+busy/warm/index                      0.701  3.492  10.374          development/busy/reopened      10243   development/busy/retry
+busy/warm/compact12-inline           0.821  4.031  14.981             development/busy/empty      10488   development/busy/retry
+busy/warm/compact12-overlap          0.770  4.430   8.877                  held/busy/expired      11701   development/busy/retry
+busy/warm/compact12-inline-overlap   0.802  2.971  11.026             held/busy/old-reminder      11701   development/busy/retry
+busy/warm/lines8-refresh             0.796  4.234   9.873                  held/busy/not-due      10252   development/busy/retry
+
+Lookup with unchanged planning: 0 failed held-out matters out of 48.
+Busy compact12: removing overlap saved 750 estimated input tokens per round.
+Moving the clock behind stable instructions added 1152 simulated cache reads (tokens) per warm round.
+Review: do not select a window from this run. All structured layouts refresh the matching matter before
+decision. The probe can use that lookup even on a miss in planning. It cannot establish what a model will
+investigate, how well it interprets paraphrases, or whether a larger window changes that behavior.
+Before changing the default, repeat with matched provider counters, effective settings and cache isolation.
+Require critical and reminder hits, fewer duplicates, no lost held-out positives and no scope failures.
+Rank by counter-priced cost, then p95 and simplicity. Keep lines8 on uncertainty. After any separately
+approved rollout, compare aggregate usage and outcomes by workload with the control and revert on regression.
