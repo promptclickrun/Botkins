@@ -11,6 +11,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { basename, join, posix } from "node:path";
 import { fileURLToPath } from "node:url";
+import { isDeepStrictEqual } from "node:util";
 import { demoGitHub } from "./mock-prs.mjs";
 import { STARTERS, starterById } from "./starters.mjs";
 import { DemoSignIns } from "./mock-signin.mjs";
@@ -3171,7 +3172,7 @@ export class MockBackend {
           const old = before.get(rule.id);
           if (old) {
             const { by: oldBy, updatedAt: oldAt, ...oldFields } = old;
-            if (JSON.stringify(oldFields) === JSON.stringify(fields)) return old;
+            if (isDeepStrictEqual(oldFields, fields)) return old;
           }
           return fields;
         });
