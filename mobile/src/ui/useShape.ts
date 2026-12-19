@@ -22,8 +22,14 @@ function follow(): boolean {
   } catch {
     return false;
   }
-  Fold.addListener("changed", (native) => useFoldState.setState({ native }));
-  void Fold.state().then((native) => useFoldState.setState({ native }), () => {});
+  let changed = false;
+  Fold.addListener("changed", (native) => {
+    changed = true;
+    useFoldState.setState({ native });
+  });
+  void Fold.state().then((native) => {
+    if (!changed) useFoldState.setState({ native });
+  }, () => {});
   return true;
 }
 
@@ -52,7 +58,8 @@ export function useShape() {
       // PageRoot clears layout insets, not the system's ability to host Touch Bar actions.
       hasWorkRail: !!base.rail, duo: ios && (foldingPhone || !!base.rail || !!base.fold || native?.hinge != null),
       margins: pageMargins(box), top: insets.top };
-    const phoneDock = !tablet && !shape.rail && !(Platform.OS === "ios" && shape.wide);
+    // A transient missing rail must not swap the whole tab navigator out from under Threads.
+    const phoneDock = !tablet && !shape.duo && !shape.rail && !(Platform.OS === "ios" && shape.wide);
     if (page) return { ...shape, phoneDock, rail: null, left: 0, right: 0, tabRoom: 0, margins: {} as typeof shape.margins };
     return { ...shape, phoneDock, tabRoom: phoneDock ? phoneDockMetrics(width, insets).tabRoom : shape.tabRoom };
   }, [width, height, insets, native, page, tablet]);

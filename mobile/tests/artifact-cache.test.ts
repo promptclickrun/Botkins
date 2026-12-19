@@ -45,7 +45,8 @@ function phone() {
       "artifacts.read": (id: string, options: { length: number }) => host.read(id, options),
       "artifacts.thumbnail": async () => { host.thumbs++; return { data: base64(host.item.version!), mime: "image/jpeg" }; },
     } },
-    "@/device/native": {}, "@/features/market/recipeIntent": {}, "@/link/crypto": {},
+    "@/device/native": {}, "@/features/market/recipeIntent": {},
+    "@/link/crypto": { unb64u: (value: string) => Buffer.from(value, "base64url"), fromUtf8: (value: Buffer) => value.toString() },
     "@/link/relay": { nextTransferChunkBytes: () => 512, transferYieldMs: () => 0 },
   };
   const data = phoneModule("../src/features/artifacts/data.ts", imports) as typeof import("../src/features/artifacts/data");
@@ -55,7 +56,7 @@ function phone() {
 function previewFixture(id = pdf.id) {
   const { data, host, files, imports } = phone();
   const useRevisions = create(() => ({ artifacts: 1, pairing: { serverId: "first" }, link: "online", synced: true, writable: true }));
-  const { default: Preview } = phoneModule("../src/features/artifacts/ArtifactView.tsx", {
+  const { default: Preview, FileDetail } = phoneModule("../src/features/artifacts/ArtifactView.tsx", {
     ...imports, "./data": data, "./ArtifactBits": {}, "./NativeVideo": {}, "@/features/files/CodeView": {},
     "./PdfEditor": { PdfEditor: "PdfEditor" },
     "expo-router": { ...imports["expo-router"], useLocalSearchParams: () => ({ id }) },
@@ -65,11 +66,23 @@ function previewFixture(id = pdf.id) {
     "@/state/hooks": { ...imports["@/state/hooks"], usePart: () => useRevisions(), useHostMember: () => false, useHostCapability: () => useRevisions(s => s.writable) },
     "@/ui/LinkHold": {}, "@/features/chat/navigate": {}, "@/features/chat/GifMedia": {}, "@/state/files": {},
     "expo-image": { Image: "Image" }, "@react-native-menu/menu": {}, "lucide-react-native": {},
-    "react-native": { View: "View" }, "react-native-webview": { WebView: "WebView" },
-    "@/ui": { Page: "Page", Loading: "Loading", EmptyState: "EmptyState", T: "Text", radius: {}, space: {}, useTheme: () => ({ colors: {} }) },
+    "react-native": { View: "View", Text: "NativeText" }, "react-native-webview": { WebView: "WebView" },
+    "@/ui": { Page: "Page", Button: "Button", Loading: "Loading", EmptyState: "EmptyState", T: "Text", radius: {}, space: {}, useTheme: () => ({ colors: {}, type: {} }) },
   });
-  return { Preview, host, files, useRevisions, data };
+  return { Preview, FileDetail, host, files, useRevisions, data };
 }
+
+test("embedded preview reads the selected text once without a second screen or editable draft", async t => {
+  const { FileDetail, host } = previewFixture();
+  host.item = { ...pdf, id: "notes", name: "notes.md", mime: "text/markdown", version: "Actual contents" };
+  const { root, unmount } = await mount(el(FileDetail, { id: "notes" }));
+  t.after(unmount);
+  await act(async () => root.update(el(FileDetail, { id: "notes" })));
+  assert.equal(root.root.findByType("NativeText").props.children, "Actual contents");
+  assert.equal(host.reads, 1);
+  assert.equal(root.root.findAllByType("Screen").length, 0);
+  assert.equal(root.root.findAllByType("MarkdownReader").length, 0);
+});
 
 test("Files keeps the opened Markdown ID across a refresh, but never across computers", async t => {
   const { Preview, host, useRevisions } = previewFixture("/work/notes.md");

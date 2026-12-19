@@ -8,6 +8,7 @@ import { Modal, Platform, StyleSheet, View } from "react-native";
 import type { LinkRoute } from "@/link/client";
 import type { ScreenDisplay } from "@/link/types";
 import { Group, Label, Row, Sheet, space, T, Tap } from "@/ui";
+import type { menuBounds } from "@/ui/duoLayout";
 import { chrome, QUALITY, type QualityId } from "./chrome";
 import type { PointerMode } from "./gestures";
 
@@ -159,21 +160,26 @@ export type StreamDetails = {
   live?: boolean;
 };
 
-export function ViewerPanel({ panel, close, details }: { panel: Panel; close: () => void; details: StreamDetails }) {
+export function ViewerPanel({ panel, close, details, bounds }: {
+  panel: Panel; close: () => void; details: StreamDetails; bounds?: ReturnType<typeof menuBounds>;
+}) {
+  const body = panel === "help" ? (
+    <Sheet title="Using the computer" onClose={close}>
+      {HELP.map(group => (
+        <View key={group.title}>
+          <Label>{group.title}</Label>
+          <Group>
+            {group.rows.map(([title, body]) => <Row key={title} title={title!} subtitle={body} subtitleLines={0} />)}
+          </Group>
+        </View>
+      ))}
+    </Sheet>
+  ) : <ConnectionStats details={details} close={close} />;
   return (
-    <Modal visible presentationStyle="pageSheet" animationType="slide" supportedOrientations={["portrait", "landscape"]} onRequestClose={close}>
-      {panel === "help" ? (
-        <Sheet title="Using the computer" onClose={close}>
-          {HELP.map(group => (
-            <View key={group.title}>
-              <Label>{group.title}</Label>
-              <Group>
-                {group.rows.map(([title, body]) => <Row key={title} title={title!} subtitle={body} subtitleLines={8} />)}
-              </Group>
-            </View>
-          ))}
-        </Sheet>
-      ) : <ConnectionStats details={details} close={close} />}
+    <Modal visible transparent={!!bounds} presentationStyle={bounds ? "overFullScreen" : "pageSheet"} animationType={bounds ? "fade" : "slide"} supportedOrientations={["portrait", "landscape"]} onRequestClose={close}>
+      {bounds ? <View accessibilityViewIsModal onAccessibilityEscape={close} style={{ flex: 1, ...bounds, backgroundColor: chrome.glass }}>
+        <View style={{ flex: 1, borderRadius: 24, overflow: "hidden" }}>{body}</View>
+      </View> : body}
     </Modal>
   );
 }

@@ -1,8 +1,9 @@
 import { CameraView, useCameraPermissions } from "expo-camera";
 import { router } from "expo-router";
 import { Camera, ChevronDown, ChevronUp, HelpCircle, Keyboard, X } from "lucide-react-native";
-import { useCallback, useRef, useState } from "react";
-import { ActivityIndicator, Linking, ScrollView, StyleSheet, useWindowDimensions, View } from "react-native";
+import { useEffect, useRef, useState } from "react";
+import { ActivityIndicator, Linking, ScrollView, useWindowDimensions, View } from "react-native";
+import { useAppActive } from "@/state/useAppActive";
 import { pairingLayout } from "@/ui/duoLayout";
 import { useShape } from "@/ui/useShape";
 import { GestureDetector, usePanGesture } from "react-native-gesture-handler";
@@ -19,8 +20,36 @@ import { usePairing } from "./usePairing";
 export default function Scan() {
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
-  const [permission, request] = useCameraPermissions();
-  const { busy, error, start, clear } = usePairing();
+  const [permission, request, refresh] = useCameraPermissions();
+  const { busy, error, start, ready, leave, close: closeScan } = usePairing();
+  const active = useAppActive();
+  const requesting = useRef(false);
+  const settings = useRef(false);
+  useEffect(() => {
+    if (active && settings.current && ready()) {
+      settings.current = false;
+      void refresh().catch(() => {});
+    }
+  }, [active, refresh, ready]);
+  async function allowCamera() {
+    if (requesting.current || !ready()) return;
+    requesting.current = true;
+    try {
+      if (permission?.canAskAgain) await request();
+      else {
+        settings.current = true;
+        await Linking.openSettings();
+      }
+    } catch {
+      settings.current = false;
+      if (ready()) showToast("Couldn't open the camera. Enter a code instead.", "error");
+    } finally {
+      requesting.current = false;
+    }
+  }
+  function manual() {
+    if (ready() && leave()) router.replace("/pair/manual");
+  }
   const [helpOpen, setHelpOpen] = useState(false);
   const last = useRef({ data: "", time: 0 });
   const { width, height } = useWindowDimensions();
@@ -32,9 +61,6 @@ export default function Scan() {
   const size = Math.min(frame, Math.max(0, available - 66));
   const reduceMotion = !!useReducedMotion();
   const dragY = useSharedValue(0);
-  const closeScan = useCallback(() => {
-    if (router.canGoBack()) router.back();
-  }, []);
   const dismissPan = usePanGesture({
     activeOffsetY: 16,
     failOffsetY: -10,
@@ -65,14 +91,18 @@ export default function Scan() {
   }, [height, reduceMotion]);
 
   function scanned(data: string) {
-    if (busy) return;
+    if (!active || !ready()) return;
     // The camera reports the same code many times a second.
     const now = Date.now();
-    if (data === last.current.data && now - last.current.time < 4000) return;
+    if (data === last.current.data && now - last.current.time < 4000) {
+      last.current.time = now;
+      return;
+    }
     last.current = { data, time: now };
     // A team invite's code (Settings › Team shows it): Join a team opens with it filled in.
     const invite = parseJoinUrl(data);
     if (invite) {
+      leave();
       haptic.tap();
       // Back to the Join sheet the scan was opened from when there is one, else it opens.
       router.dismissTo({ pathname: "/join", params: { c: invite.code, k: invite.serverKey } });
@@ -85,11 +115,13 @@ export default function Scan() {
       return;
     }
     haptic.tap();
-    clear();
-    void start(target);
+    void start(target).then(() => {
+      // Don't immediately reopen a cancelled name prompt after a long pause.
+      if (ready()) last.current.time = Date.now();
+    });
   }
 
-  const close = <IconButton icon={X} label="Close" variant="soft" onPress={() => router.back()} style={{ position: "absolute", top: first.y + space.sm, left: first.x + space.lg }} />;
+  const close = <IconButton icon={X} label="Close" variant="soft" onPress={closeScan} style={{ position: "absolute", top: first.y + space.sm, left: first.x + space.lg }} />;
   if (!permission?.granted)
     return (
       <View style={{ flex: 1, backgroundColor: colors.canvas }}>
@@ -99,14 +131,14 @@ export default function Scan() {
           title="Allow the camera"
           text="Only to scan pairing and invite codes."
           action={permission.canAskAgain ? "Continue" : "Open Settings"}
-          onAction={() => (permission.canAskAgain ? void request() : void Linking.openSettings())}
+          onAction={() => void allowCamera()}
         /> : <ActivityIndicator />}
-        {!second && <Button title="Enter a code instead" icon={Keyboard} variant="ghost" style={{ alignSelf: "center" }} onPress={() => router.replace("/pair/manual")} />}
+        {!second && <Button title="Enter a code instead" icon={Keyboard} variant="ghost" style={{ alignSelf: "center" }} onPress={manual} />}
         </ScrollView>
         {second && <ScrollView style={{ position: "absolute", left: second.x, top: second.y, width: second.width, height: second.height }} contentContainerStyle={{ flexGrow: 1, justifyContent: "center", padding: space.lg, gap: space.md }}>
           <T variant="headline" center>{QR_HELP_TITLE}</T>
           {QR_HELP_STEPS.map(item => <T key={item.step} variant="callout">{item.step + ". " + item.text}</T>)}
-          <Button title="Enter a code instead" icon={Keyboard} variant="secondary" wide onPress={() => router.replace("/pair/manual")} />
+          <Button title="Enter a code instead" icon={Keyboard} variant="secondary" wide onPress={manual} />
         </ScrollView>}
         {close}
       </View>
@@ -121,7 +153,7 @@ export default function Scan() {
       }}
       style={[{ flex: 1, backgroundColor: "#000" }, dismissStyle]}
     >
-      <CameraView style={second ? { position: "absolute", top: first.y, left: first.x, width: first.width, height: first.height } : StyleSheet.absoluteFill} facing="back" barcodeScannerSettings={{ barcodeTypes: ["qr"] }} onBarcodeScanned={({ data }) => scanned(data)} />
+      <CameraView style={{ position: "absolute", top: first.y, left: first.x, width: first.width, height: first.height }} active={active && !busy} facing="back" barcodeScannerSettings={{ barcodeTypes: ["qr"] }} onBarcodeScanned={busy || !active ? undefined : ({ data }) => scanned(data)} />
       <View style={{ position: "absolute", top, left: first.x, width: first.width, height: available, alignItems: "center", justifyContent: "center" }} pointerEvents="none">
         <View style={{ width: size, height: size, borderRadius: 36, borderWidth: 3, borderColor: error ? colors.danger : "#FFFFFF", alignItems: "center", justifyContent: "center", backgroundColor: busy ? "rgba(0,0,0,0.45)" : "transparent" }}>
           {busy && <ActivityIndicator color="#FFFFFF" size="large" />}
@@ -132,7 +164,7 @@ export default function Scan() {
           </T>
         </View>
       </View>
-      <IconButton icon={X} label="Close" onPress={() => router.back()} color="#FFFFFF" style={{ position: "absolute", top: first.y + space.sm, left: first.x + space.lg, backgroundColor: "rgba(0,0,0,0.45)" }} />
+      <IconButton icon={X} label="Close" onPress={closeScan} color="#FFFFFF" style={{ position: "absolute", top: first.y + space.sm, left: first.x + space.lg, backgroundColor: "rgba(0,0,0,0.45)" }} />
       <ScrollView style={{ position: "absolute", left: controls.x, width: controls.width, top: controls.y + controls.height - helpHeight, height: helpHeight }} contentContainerStyle={{ flexGrow: 1, paddingHorizontal: space.md, paddingBottom: space.md, justifyContent: second ? "center" : "flex-end", alignItems: "center", gap: space.md }}>
         <View style={{ width: "100%", maxWidth: 340, borderRadius: radius.lg, backgroundColor: "rgba(0,0,0,0.72)", overflow: "hidden" }}>
           <Tap
@@ -167,7 +199,7 @@ export default function Scan() {
             </View>
           )}
         </View>
-        <Button title="Enter a code instead" icon={Keyboard} variant="secondary" style={{ alignSelf: "center" }} onPress={() => router.replace("/pair/manual")} />
+        <Button title="Enter a code instead" icon={Keyboard} variant="secondary" style={{ alignSelf: "center" }} disabled={busy} onPress={manual} />
       </ScrollView>
     </Animated.View>
     </GestureDetector>

@@ -50,11 +50,13 @@ export type ThreadsOptions = {
   wide?: boolean;
   /** How many items the list stand-in mounts. */
   window?: number;
+  /** An iPhone Duo: `setShape` and `setWindow` then fold, unfold and turn it. */
+  duo?: boolean;
 };
 
 export const IDLE_LIVE = { active: [], streams: {}, intents: {}, thinking: {}, speakers: {}, requests: [], queued: {} };
 
-export function threadsScreen({ chats, bots = [{ id: "b1", name: "Glory", role: "Coder" }], sections = [], capabilities = ["chat-sections-v1"], canView = true, canChat = true, live = IDLE_LIVE, childWork, split, wide = false, window }: ThreadsOptions) {
+export function threadsScreen({ chats, bots = [{ id: "b1", name: "Glory", role: "Coder" }], sections = [], capabilities = ["chat-sections-v1"], canView = true, canChat = true, live = IDLE_LIVE, childWork, split, wide = false, window, duo }: ThreadsOptions) {
   const useChatSplit = create(() => ({ active: split?.active ?? false, id: split?.id ?? (null as string | null), taps: 0, pushed: null as string | null, listShown: false }));
   /** One entry for every time a chat's row (or pinned face) drew, by chat id. */
   const rowRenders: string[] = [];
@@ -73,6 +75,15 @@ export function threadsScreen({ chats, bots = [{ id: "b1", name: "Glory", role: 
   const measured = { layer: [0, 0, 390, 844], row: [0, 300, 390, 64], place: (index: number) => [20 + index * 120, 60, 110, 44] };
   const counts = { haptics: 0, taps: 0, loops: 0, frameCallbacks: 0, scrollTo: [] as number[] };
   const list = createListStub(window);
+  /** The chat pane beside the list: each time one was made or thrown away, by its chat. */
+  const paneMounts: string[] = [];
+  const paneUnmounts: string[] = [];
+  /** Chats pushed on a page of their own, and what the edge swipe and Back would do now. */
+  const pushed: string[] = [];
+  const edges: { active: boolean; leading?: { label: string } | null }[] = [];
+  const backLayers: boolean[] = [];
+  const useWindow = create(() => ({ width: 390, height: 844 }));
+  const useShapeState = create(() => ({ wide, pose: "flat" as string, fold: null as unknown, left: 0, right: 0, tabRoom: 64, duo, margins: {} }));
 
   applyParts({
     bots,
@@ -97,7 +108,7 @@ export function threadsScreen({ chats, bots = [{ id: "b1", name: "Glory", role: 
     Text: "Text",
     TextInput: "TextInput",
     View: "View",
-    useWindowDimensions: () => ({ width: 390, height: 844 }),
+    useWindowDimensions: () => useWindow(),
   };
   const reanimated = {
     __esModule: true,
@@ -143,7 +154,6 @@ export function threadsScreen({ chats, bots = [{ id: "b1", name: "Glory", role: 
     type: { callout: face, subhead: face, footnote: face, caption: face, label: face },
     control: { field: 50, row: 54, chip: 36 },
   };
-  const shape = { wide, pose: "flat", left: 0, right: 0, tabRoom: 64 };
   const ui = {
     BackdropLayer: "BackdropLayer",
     BotAvatar: "BotAvatar",
@@ -167,11 +177,11 @@ export function threadsScreen({ chats, bots = [{ id: "b1", name: "Glory", role: 
     radius: { sm: 10, md: 14, lg: 20, xl: 28, pill: 999 },
     space: { xs: 4, sm: 8, md: 12, lg: 16, xl: 20, xxl: 24, huge: 32 },
     tint: () => "transparent",
-    useBackLayer: () => {},
-    useEdgePaneRegistration: () => {},
+    useBackLayer: (_kind: string, _close: () => void, active: boolean) => void backLayers.push(active),
+    useEdgePaneRegistration: (edge: { active: boolean; leading?: { label: string } | null }) => void edges.push(edge),
     useFrozenWhenHidden: <T,>(value: T) => value,
     useOnShow: () => true,
-    useShape: () => shape,
+    useShape: () => useShapeState(),
     useTabReady: () => true,
     useTextPrompt: () => ({ ask() {}, node: null }),
     useTheme: () => theme,
@@ -205,7 +215,12 @@ export function threadsScreen({ chats, bots = [{ id: "b1", name: "Glory", role: 
     },
     attempt: async (work: Promise<unknown>) => work,
   };
-  const splitMod = { openFromList: (id: string) => void opened.push(id), setChatListShown: () => {}, toggleChatListShown: () => {}, useChatSplit };
+  const splitMod = {
+    openFromList: (id: string) => void opened.push(id),
+    setChatListShown: (listShown: boolean) => useChatSplit.setState({ listShown }),
+    toggleChatListShown: () => useChatSplit.setState((now) => ({ listShown: !now.listShown })),
+    useChatSplit,
+  };
   const sectionMenus = { moveToSection: () => ({ id: "section", title: "Move to section" }), newSection: () => {}, runSectionAction: () => {}, runSectionChoice: () => false, sectionActions: () => [] };
   const menu = { MenuView: (props: { children?: unknown }) => el("MenuView", null, props.children as never) };
 
@@ -271,6 +286,14 @@ export function threadsScreen({ chats, bots = [{ id: "b1", name: "Glory", role: 
     pickedChip = picked;
     return el("ChatChips", { picked }, chips.map((chip) => el("Chip", { key: chip.value, label: chip.label, count: chip.count, selected: picked === chip.value, onPress: () => onPick(chip.value) })), trailing as never);
   };
+  // Made once for its chat, as the real pane's screen is: a remount here loses what the chat held.
+  function ChatPane(props: { id: string }) {
+    useEffect(() => {
+      paneMounts.push(props.id);
+      return () => void paneUnmounts.push(props.id);
+    }, [props.id]);
+    return el("ChatPane", props);
+  }
   const listMod = phoneModule("../src/features/chat/ChatList", {
     "@/features/home/useWorkAccess": { useCanStartThread: (local: boolean) => local },
     "@react-native-menu/menu": menu,
@@ -285,10 +308,10 @@ export function threadsScreen({ chats, bots = [{ id: "b1", name: "Glory", role: 
     "@/ui/shape": { isTablet: () => false },
     "@/ui": ui,
     "./ChatBoard": boardMod,
-    "./ChatScreen": { ChatPane: "ChatPane" },
+    "./ChatScreen": { ChatPane },
     "./childWork": childWorkMod,
     "./IPadThreadsDrawer": { IPadThreadsSplit: "IPadThreadsSplit" },
-    "./navigate": { openChat: () => {} },
+    "./navigate": { openChat: (id: string) => void pushed.push(id) },
     "./open": { markChatsPageRead: async () => {} },
     "./split": splitMod,
     "./sectionMenus": sectionMenus,
@@ -370,6 +393,13 @@ export function threadsScreen({ chats, bots = [{ id: "b1", name: "Glory", role: 
     measured,
     places,
     pickedChip: () => pickedChip,
+    paneMounts,
+    paneUnmounts,
+    pushed,
+    edges,
+    backLayers,
+    setShape: (patch: Partial<ReturnType<typeof useShapeState.getState>>) => act(async () => void useShapeState.setState(patch)),
+    setWindow: (size: { width: number; height: number }) => act(async () => void useWindow.setState(size)),
   };
 }
 

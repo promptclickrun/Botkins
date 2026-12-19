@@ -10,7 +10,7 @@ import { MenuView } from "@react-native-menu/menu";
 import { router } from "expo-router";
 import { ArrowUp, AudioLines, ChevronDown, CircleAlert, FileText, Film, Lightbulb, Newspaper, Pause, Plus, Quote, Sparkles, Square, Target, X } from "lucide-react-native";
 import type { ImagePickerAsset } from "expo-image-picker";
-import { createStore, type StoreApi, useStore } from "zustand";
+import { type StoreApi, useStore } from "zustand";
 import { type ComponentProps, type ComponentRef, type ReactNode, type RefObject, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Alert, Image, Linking, Platform, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { Touchable } from "react-native-gesture-handler";
@@ -21,6 +21,7 @@ import { useCan, useChat, usePart, useSettings } from "@/state/hooks";
 import { usePickerHost } from "@/features/models/ModelPickerHost";
 import { chatMentionPeople, myPlace, myself } from "./people";
 import { acceptDraftAttachment, drafts, keepDraft } from "./split";
+import { draftStore } from "./continuity";
 import { isGif } from "../../../../desktop/src/shared/chatGif";
 import { LocalGif, MediaInView } from "./GifMedia";
 import { SketchSheet } from "./SketchSheet";
@@ -434,12 +435,11 @@ function libraryFile(asset: ImagePickerAsset): Pick<Attachment, "name" | "uri" |
   };
 }
 
-/** One store for the lifetime of this chat screen, including when the voice dock covers the field.
- * Only the composer follows each edit. The header cares when typing starts or stops. */
+/** The chat's one draft store, across remounts of its screen (continuity.ts) and when the voice
+ * dock covers the field. Only the composer follows each edit. The header cares when typing starts or stops. */
 export function useComposerDraft(chatId: string) {
-  const store = useMemo(() => createStore<string>(() => drafts.get(chatId)?.text ?? ""), [chatId]);
+  const store = useMemo(() => draftStore(chatId), [chatId]);
   const hasText = useStore(store, text => text.trim().length > 0);
-  useLayoutEffect(() => store.subscribe(text => keepDraft(chatId, { text })), [chatId, store]);
   return { store, hasText };
 }
 

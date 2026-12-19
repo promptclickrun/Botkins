@@ -15,10 +15,12 @@ import { ArrowUp, ChevronRight, File, FileCode, FileImage, FileText, Folder, Fol
 import { type ComponentRef, type ReactNode, useEffect, useRef, useState } from "react";
 import { Platform, ScrollView, TextInput, View } from "react-native";
 import { handToChat } from "@/features/pane/inbox";
+import { FileDetail } from "@/features/artifacts/ArtifactView";
+import { DuoBrowser } from "./DuoBrowser";
 import { useCapability, useOnline, usePart } from "@/state/hooks";
-import { showToast } from "@/state/store";
+import { showToast, useApp } from "@/state/store";
 import { usePrefs } from "@/state/prefs";
-import { EmptyState, Glass, HoldMenu, IconButton, LoadingGrid, Page, radius, space, T, Tap, tint, useTheme } from "@/ui";
+import { EmptyState, Glass, HoldMenu, IconButton, LoadingGrid, Page, radius, space, T, Tap, tint, useShape, useTheme } from "@/ui";
 import { useFileTree, useFind } from "./data";
 import { codeLanguage, crumbs, type FindRow, matchRanges, parentOf, scopedFileId, type TreeEntry, type TreeRow } from "./tree";
 
@@ -28,8 +30,7 @@ const TEXT = /\.(md|markdown|txt|csv|tsv|log|pdf|rtf)$/i;
 const iconOf = (entry: Pick<TreeEntry, "name" | "kind">, open: boolean, refused: boolean) =>
   entry.kind === "folder" ? (refused ? FolderLock : open ? FolderOpen : Folder) : IMAGE.test(entry.name) ? FileImage : codeLanguage(entry.name) ? FileCode : TEXT.test(entry.name) ? FileText : File;
 
-/** The file opens in the artifact preview, read from the chat's own computer. */
-const openFile = (chatId: string, path: string) => router.push({ pathname: "/artifacts/view", params: { id: scopedFileId(chatId, path) } });
+type FileSelection = { selected?: string; openFile: (path: string) => void };
 
 function SearchBox({ value, onChange, placeholder }: { value: string; onChange: (text: string) => void; placeholder: string }) {
   const { colors, dark, type, control } = useTheme();
@@ -150,7 +151,7 @@ function RowMenu({ chatId, path, folder, goTo, children }: { chatId: string; pat
   );
 }
 
-function TreeRowView({ row, chatId, refused, onToggle, onMore, goTo }: { row: TreeRow; chatId: string; refused: boolean; onToggle: (path: string) => void; onMore: (path: string) => void; goTo: (path: string) => void }) {
+function TreeRowView({ row, chatId, refused, onToggle, onMore, goTo, selected, openFile }: FileSelection & { row: TreeRow; chatId: string; refused: boolean; onToggle: (path: string) => void; onMore: (path: string) => void; goTo: (path: string) => void }) {
   const { colors } = useTheme();
   const indent = space.sm + row.depth * 18;
   if (row.type === "note" && row.more)
@@ -185,11 +186,11 @@ function TreeRowView({ row, chatId, refused, onToggle, onMore, goTo }: { row: Tr
       <Tap
         sink={1}
         feel="select"
-        onPress={() => (folder ? onToggle(entry.path) : openFile(chatId, entry.path))}
+        onPress={() => (folder ? onToggle(entry.path) : openFile(entry.path))}
         accessibilityRole="button"
         accessibilityLabel={label}
-        accessibilityState={folder ? { expanded: row.expanded, busy: row.loading } : undefined}
-        style={{ minHeight: ROW, marginHorizontal: space.sm, paddingLeft: indent, paddingRight: space.md, borderRadius: 12, flexDirection: "row", alignItems: "center", gap: space.sm }}
+        accessibilityState={folder ? { expanded: row.expanded, busy: row.loading } : { selected: selected === entry.path }}
+        style={{ backgroundColor: selected === entry.path ? colors.sunken : undefined, minHeight: ROW, marginHorizontal: space.sm, paddingLeft: indent, paddingRight: space.md, borderRadius: 12, flexDirection: "row", alignItems: "center", gap: space.sm }}
       >
         <View style={{ width: 12, alignItems: "center", transform: [{ rotate: row.expanded ? "90deg" : "0deg" }] }}>{folder && <ChevronRight size={12} color={colors.muted} strokeWidth={2.6} />}</View>
         <Icon size={17} color={dim ? colors.faint : folder ? colors.accent : colors.ink2} strokeWidth={2} />
@@ -202,7 +203,7 @@ function TreeRowView({ row, chatId, refused, onToggle, onMore, goTo }: { row: Tr
   );
 }
 
-function FoundRowView({ row, chatId, query, goTo }: { row: FindRow; chatId: string; query: string; goTo: (path: string) => void }) {
+function FoundRowView({ row, chatId, query, goTo, selected, openFile }: FileSelection & { row: FindRow; chatId: string; query: string; goTo: (path: string) => void }) {
   const { colors } = useTheme();
   const Icon = iconOf(row, false, false);
   return (
@@ -210,10 +211,11 @@ function FoundRowView({ row, chatId, query, goTo }: { row: FindRow; chatId: stri
       <Tap
         sink={1}
         feel="select"
-        onPress={() => (row.kind === "folder" ? goTo(row.path) : openFile(chatId, row.path))}
+        onPress={() => (row.kind === "folder" ? goTo(row.path) : openFile(row.path))}
+        accessibilityState={{ selected: selected === row.path }}
         accessibilityRole="button"
         accessibilityLabel={row.name + (row.folder ? ", in " + row.folder : "")}
-        style={{ minHeight: ROW, marginHorizontal: space.sm, paddingHorizontal: space.md, paddingVertical: space.xs, borderRadius: 12, flexDirection: "row", alignItems: "center", gap: space.sm }}
+        style={{ backgroundColor: selected === row.path ? colors.sunken : undefined, minHeight: ROW, marginHorizontal: space.sm, paddingHorizontal: space.md, paddingVertical: space.xs, borderRadius: 12, flexDirection: "row", alignItems: "center", gap: space.sm }}
       >
         <Icon size={17} color={row.kind === "folder" ? colors.accent : colors.ink2} strokeWidth={2} />
         <View style={{ flex: 1, minWidth: 0 }}>
@@ -233,6 +235,14 @@ function FoundRowView({ row, chatId, query, goTo }: { row: FindRow; chatId: stri
 
 export default function FilesScreen() {
   const { chatId = "" } = useLocalSearchParams<{ chatId: string }>();
+  const server = useApp(state => state.pairing?.serverId);
+  return <Workspace key={JSON.stringify([server, chatId])} chatId={chatId} />;
+}
+
+function Workspace({ chatId }: { chatId: string }) {
+  const { duo } = useShape();
+  const [selected, select] = useState<string>();
+  const openFile = (path: string) => duo ? select(path) : router.push({ pathname: "/artifacts/view", params: { id: scopedFileId(chatId, path) } });
   const { colors } = useTheme();
   const can = useCapability("workspace-files-v1");
   const member = usePart("meta")?.you?.kind === "member";
@@ -242,42 +252,50 @@ export default function FilesScreen() {
   const [query, setQuery] = useState("");
   const finding = query.trim().length > 0;
   const found = useFind(chatId, enabled ? tree.top : undefined, query);
-  const title = <Stack.Screen options={{ title: "Files", headerRight: () => (enabled && tree.top ? <IconButton icon={RefreshCw} label="Refresh" size={44} onPress={tree.refresh} /> : null) }} />;
+  const refresh = enabled && tree.top ? <IconButton icon={RefreshCw} label="Refresh" size={44} onPress={tree.refresh} /> : null;
+  const title = !duo && <Stack.Screen options={{ title: "Files", headerRight: () => refresh }} />;
+  const page = (children: ReactNode) => duo ? (
+    <DuoBrowser file title="Files" actions={refresh} close={() => select(undefined)}
+      detail={enabled && selected && !tree.problem && tree.top && tree.start ? <FileDetail id={scopedFileId(chatId, selected)} /> : null}>
+      {children}
+    </DuoBrowser>
+  ) : children;
   const goTo = (path: string) => {
+    select(undefined);
     setQuery("");
     tree.goTo(path);
   };
 
   if (!can)
-    return (
+    return page(
       <Page>
         {title}
         <EmptyState icon={Package} title="Update the app on your computer" text="It shows a chat's files once it is up to date." />
       </Page>
     );
   if (member)
-    return (
+    return page(
       <Page>
         {title}
         <EmptyState icon={Lock} title="Only the owner sees the computer's files" />
       </Page>
     );
   if (!online)
-    return (
+    return page(
       <Page>
         {title}
         <EmptyState icon={Package} title="Can't reach your computer" />
       </Page>
     );
   if (tree.problem)
-    return (
+    return page(
       <Page>
         {title}
         <EmptyState icon={FolderTree} title="Couldn't show the files" text={tree.problem} action="Try again" onAction={tree.retry} />
       </Page>
     );
   if (!tree.top || !tree.start)
-    return (
+    return page(
       <Page>
         {title}
         <LoadingGrid label="Loading files" />
@@ -289,8 +307,8 @@ export default function FilesScreen() {
   const parent = parentOf(top);
   const here = crumbs(top).at(-1)!.name;
   const topState = tree.folders[top];
-  return (
-    <Page scroll={false} contentStyle={{ paddingLeft: 0, paddingRight: 0, gap: space.xs }}>
+  return page(
+    <Page scroll={false} contentStyle={{ paddingLeft: 0, paddingRight: 0, gap: space.xs, ...(duo && { paddingBottom: 0 }) }}>
       {title}
       <View style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: space.sm }}>
         <IconButton icon={ArrowUp} label="Up one folder" size={44} disabled={!parent} onPress={() => parent && goTo(parent)} />
@@ -323,7 +341,8 @@ export default function FilesScreen() {
           recycleItems
           keyboardDismissMode="on-drag"
           keyboardShouldPersistTaps="handled"
-          renderItem={({ item }) => <FoundRowView row={item} chatId={chatId} query={query.trim()} goTo={goTo} />}
+          extraData={selected}
+          renderItem={({ item }) => <FoundRowView row={item} chatId={chatId} query={query.trim()} goTo={goTo} selected={selected} openFile={openFile} />}
           ListEmptyComponent={
             <View style={{ padding: space.xl }}>
               {!found ? <LoadingGrid label="Looking" /> : <T variant="callout" color={"error" in found ? "danger" : "muted"}>{"error" in found ? found.error : "Nothing found."}</T>}
@@ -348,12 +367,12 @@ export default function FilesScreen() {
           key={"tree:" + top}
           style={{ flex: 1 }}
           data={tree.rows}
-          extraData={tree.folders}
+          extraData={{ folders: tree.folders, selected }}
           keyExtractor={(row) => row.key}
           estimatedItemSize={ROW}
           recycleItems
           keyboardDismissMode="on-drag"
-          renderItem={({ item }) => <TreeRowView row={item} chatId={chatId} refused={item.type === "entry" && tree.folders[item.key]?.status === "error"} onToggle={tree.toggle} onMore={tree.more} goTo={goTo} />}
+          renderItem={({ item }) => <TreeRowView row={item} chatId={chatId} refused={item.type === "entry" && tree.folders[item.key]?.status === "error"} onToggle={tree.toggle} onMore={tree.more} goTo={goTo} selected={selected} openFile={openFile} />}
         />
       )}
     </Page>

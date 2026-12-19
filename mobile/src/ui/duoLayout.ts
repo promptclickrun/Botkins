@@ -1,52 +1,83 @@
 import type { Insets, Rect, Shape } from "./shape";
 
 /** Whole-window coordinates. Never apply the system rail a second time inside a page. */
-export type WindowBox = { width: number; height: number; insets: Insets; shape: Shape };
+export type WindowBox = { width: number; height: number; insets: Insets; shape: Shape; bounds?: Rect };
+
+/** Clip in window coordinates. A nested view may occupy just one of the two pages. */
+function intersect(a: Rect, b: Rect): Rect {
+  const x = Math.max(a.x, b.x), y = Math.max(a.y, b.y);
+  return { x, y, width: Math.max(0, Math.min(a.x + a.width, b.x + b.width) - x),
+    height: Math.max(0, Math.min(a.y + a.height, b.y + b.height) - y) };
+}
+
+/** Keep the largest uninterrupted rectangle around a camera. The system includes its margins. */
+export function safeRect({ width, height, insets, shape, bounds }: WindowBox): Rect {
+  let r = { x: insets.left, y: insets.top, width: Math.max(0, width - insets.left - insets.right),
+    height: Math.max(0, height - insets.top - insets.bottom) };
+  if (bounds) r = intersect(r, bounds);
+  for (const camera of shape.occlusions ?? []) {
+    const hit = intersect(r, camera);
+    if (!(hit.width > 0 && hit.height > 0)) continue;
+    const x = hit.x + hit.width, y = hit.y + hit.height;
+    const choices = [
+      { ...r, y, height: r.y + r.height - y }, { ...r, height: hit.y - r.y },
+      { ...r, x, width: r.x + r.width - x }, { ...r, width: hit.x - r.x },
+    ];
+    r = choices.reduce((a, b) => a.width * a.height >= b.width * b.height ? a : b);
+  }
+  return r;
+}
 
 /** Both route and tab containers already clear the rail. Only add missing corner clearance. */
-export function chatHeaderEdges({ width, height, insets, shape }: WindowBox, duo: boolean, pushed = false) {
-  // When Threads pushes a cover chat UIKit can mask the first 24 points while reporting
-  // zero top inset to the inline header. Keep the row stable as work buttons come and go.
-  if (duo && pushed && shape.rail && height > width && !shape.wide) {
-    return { top: Math.max(0, 24 - insets.top), left: 0, right: 0 };
-  }
-  if (!duo || !shape.wide || width <= height) return { top: 0, left: 0, right: 0 };
+export function chatHeaderEdges(box: WindowBox, duo: boolean, pushed = false) {
+  if (!duo) return { top: 0, left: 0, right: 0 };
+  const { width, height, insets, shape } = box;
+  // The glass itself must start below UIKit's 24pt mask even if safeAreaInsets.top is zero.
+  const landscape = shape.wide && width > height;
+  const cover = pushed && shape.rail && height > width && !shape.wide;
+  const safe = safeRect(box);
+  const corner = landscape ? 8 : 0;
   return {
-    top: Math.max(0, 16 - insets.top),
-    left: Math.max(0, 8 - insets.left),
-    right: Math.max(0, 8 - insets.right),
+    top: Math.max(safe.y, landscape || cover ? 24 : 0) - insets.top,
+    left: Math.max(corner, safe.x) - insets.left,
+    right: Math.max(corner, width - safe.x - safe.width, insets.right) - insets.right,
   };
 }
-const safeRect = ({ width, height, insets }: WindowBox): Rect => ({
-  x: insets.left, y: insets.top, width: Math.max(0, width - insets.left - insets.right),
-  height: Math.max(0, height - insets.top - insets.bottom),
-});
 
 export function foldPages(box: WindowBox) {
-  const { shape: { fold, pose }, width, height } = box;
-  if (!fold || pose === "flat") return null;
+  const { shape: { fold, pose } } = box;
+  if (!fold || pose === "flat" || ![fold.x, fold.y, fold.width, fold.height].every(Number.isFinite)
+    || fold.width < 0 || fold.height < 0) return null;
   const r = safeRect(box);
+  if (!(r.width > 0 && r.height > 0)) return null;
+  const hit = intersect(r, fold);
   // iOS updates traits, reserved regions and bounds in separate callbacks during rotation.
   // Reject a band belonging to the previous display, including one outside a split window.
   if (pose === "book") {
     const end = fold.x + fold.width;
-    if (fold.height < height * 0.8 || fold.x - r.x < 240 || width - box.insets.right - end < 240) return null;
+    if (hit.height < r.height * 0.8 || fold.x - r.x < 240 || r.x + r.width - end < 240) return null;
     return { axis: "row" as const, first: { ...r, width: fold.x - r.x }, second: { ...r, x: end, width: r.x + r.width - end } };
   }
   const end = fold.y + fold.height;
-  if (fold.width < width * 0.8 || fold.y - r.y < 180 || height - box.insets.bottom - end < 180) return null;
+  if (hit.width < r.width * 0.8 || fold.y - r.y < 180 || r.y + r.height - end < 180) return null;
   return { axis: "column" as const, first: { ...r, height: fold.y - r.y }, second: { ...r, y: end, height: r.y + r.height - end } };
 }
 
-export function pairingLayout(box: WindowBox) {
-  const rect = safeRect(box);
+/** Only opt in to a second pane where both surfaces have a useful role. */
+export function arrangePanes(box: WindowBox, policy: "pairing" | "detail" | "overlay") {
   const pages = foldPages(box);
-  const side = rect.width >= 560 && rect.width > rect.height;
-  const left = Math.floor(rect.width * 0.44);
-  const first = pages?.first ?? (side ? { ...rect, width: left } : rect);
-  const second = pages?.second ?? (side ? { ...rect, x: rect.x + left, width: rect.width - left } : null);
+  if (pages) return pages;
+  const rect = safeRect(box);
+  const split = policy === "pairing" ? rect.width >= 560 : policy === "detail" && rect.width >= 640 && rect.height >= 480;
+  if (!split || rect.width <= rect.height) return { axis: "column" as const, first: rect, second: null };
+  const left = policy === "pairing" ? Math.floor(rect.width * 0.44) : Math.max(280, Math.min(380, Math.round(rect.width * 0.36)));
+  return { axis: "row" as const, first: { ...rect, width: left }, second: { ...rect, x: rect.x + left, width: rect.width - left } };
+}
+
+export function pairingLayout(box: WindowBox) {
+  const { first, second, axis } = arrangePanes(box, "pairing");
   const frame = Math.max(0, Math.min(248, first.width - 32, first.height - (second ? 112 : 268)));
-  return { first, second, frame, axis: pages?.axis ?? (side ? "row" : "column") };
+  return { first, second, frame, axis };
 }
 
 export function menuBounds(box: WindowBox) {
@@ -62,7 +93,7 @@ export function menuBounds(box: WindowBox) {
 export function pageMargins(box: WindowBox): { marginRight?: number; marginBottom?: number } {
   const pages = foldPages(box);
   if (!pages) return {};
-  return pages.axis === "row" ? { marginRight: pages.second.width + box.shape.fold!.width }
+  return pages.axis === "row" ? { marginRight: box.width - box.insets.right - box.shape.fold!.x }
     : { marginBottom: box.height - box.shape.fold!.y };
 }
 

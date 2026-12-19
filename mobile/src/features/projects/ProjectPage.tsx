@@ -18,7 +18,7 @@ import {
   Users,
   Zap,
 } from "lucide-react-native";
-import { useEffect, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useState } from "react";
 import { Alert, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ArtifactRow } from "@/features/artifacts/ArtifactBits";
@@ -92,14 +92,14 @@ export function BarButton({ title, onPress }: { title: string; onPress: () => vo
   );
 }
 
-function removeProject(project: Project) {
+function removeProject(project: Project, close = () => router.back()) {
   Alert.alert("Delete " + project.name + "?", "Its chats are kept.", [
     { text: "Cancel", style: "cancel" },
     {
       text: "Delete",
       style: "destructive",
       onPress: () => {
-        router.back();
+        close();
         void attempt(api.removeProject(project.id), "Project deleted");
       },
     },
@@ -199,14 +199,16 @@ function IndexRow({
   );
 }
 
-export function ProjectIndex({ project }: { project: Project }) {
+export function ProjectIndex({ project, onClose }: { project: Project; onClose?: () => void }) {
   const shape = useShape();
-  const wide = shape.wide && !shape.margins?.marginRight;
+  const wide = !onClose && shape.wide && !shape.margins?.marginRight;
+  const Columns = onClose ? Fragment : TwoUp;
   const hasBackdrop = usePrefs((prefs) => prefs.backdrop !== "clean");
   const [editing, setEditing] = useState(false);
   const [view, setView] = useState<StudioView>("Plan");
   const [dockHeight, setDockHeight] = useState(54);
-  const bottom = Math.max(space.md, useSafeAreaInsets().bottom);
+  const insets = useSafeAreaInsets();
+  const bottom = onClose ? space.md : Math.max(space.md, insets.bottom);
   const synced = useApp((state) => state.synced);
   const focused = useIsFocused();
 
@@ -322,49 +324,46 @@ export function ProjectIndex({ project }: { project: Project }) {
   const dock = !editing && canChat && !member;
 
   const tabs = <StudioTabs view={view} select={setView} />;
+  const actions = editing ? (
+    <BarButton title="Cancel" onPress={() => setEditing(false)} />
+  ) : !synced || member ? null : (
+    <MenuView
+      title={project.name}
+      actions={menuActions}
+      onPressAction={({ nativeEvent }) => {
+        const action = nativeEvent.event;
+        const setting = index.settings.find((row) => row.key === action);
+        if (setting) openSubpage(setting.key);
+        else if (action === "edit") setEditing(true);
+        else if (action === "clone") {
+          router.push({ pathname: "/projects/[id]/folders", params: { id: project.id, clone: "1" } });
+        } else if (action === "delete") removeProject(project, onClose);
+      }}
+    >
+      <IconButton icon={Ellipsis} label="Project actions" size={44} variant={hasBackdrop ? "glass" : "soft"} />
+    </MenuView>
+  );
+  const pinned = onClose ? (
+    <View style={{ flexDirection: "row", alignItems: "center" }}>
+      <View style={{ flex: 1, minWidth: 0 }}>{!editing && tabs}</View>
+      {actions}
+    </View>
+  ) : !editing && !wide && tabs;
   return (
     <Page
-      pinned={!editing && !wide && tabs}
+      pinned={pinned}
+      quietLink={!!onClose}
       viewKey={editing ? "edit" : view}
       keyboard={editing}
       contentStyle={!editing && { gap: space.sm, paddingBottom: bottom + space.xl + (dock ? dockHeight : 0) }}
-      footer={dock && <StudioChat project={project} crew={crew} chatOn={chatOn} bottom={bottom} synced={synced} onHeight={setDockHeight} />}
+      footer={dock && <StudioChat embedded={!!onClose} project={project} crew={crew} chatOn={chatOn} bottom={bottom} synced={synced} onHeight={setDockHeight} />}
     >
-      <Stack.Screen
-        options={{
-          headerTitle: editing ? "Edit project" : "Project",
-          headerRight: () =>
-            editing ? (
-              <BarButton title="Cancel" onPress={() => setEditing(false)} />
-            ) : !synced || member ? null : (
-              <MenuView
-                title={project.name}
-                actions={menuActions}
-                onPressAction={({ nativeEvent }) => {
-                  const action = nativeEvent.event;
-                  const setting = index.settings.find((row) => row.key === action);
-                  if (setting) openSubpage(setting.key);
-                  else if (action === "edit") setEditing(true);
-                  else if (action === "clone") {
-                    router.push({ pathname: "/projects/[id]/folders", params: { id: project.id, clone: "1" } });
-                  } else if (action === "delete") removeProject(project);
-                }}
-              >
-                <IconButton
-                  icon={Ellipsis}
-                  label="Project actions"
-                  size={44}
-                  variant={hasBackdrop ? "glass" : "soft"}
-                />
-              </MenuView>
-            ),
-        }}
-      />
+      {!onClose && <Stack.Screen options={{ headerTitle: editing ? "Edit project" : "Project", headerRight: () => actions }} />}
 
       {editing ? (
         <EditProject project={project} onDone={() => setEditing(false)} />
       ) : (
-        <TwoUp>
+        <Columns>
           <StudioHeader project={project} crew={crew} onCrew={() => openSubpage("access")} onFolders={() => openSubpage("folders")} />
           <View style={{ gap: space.md }}>
             {wide && tabs}
@@ -418,7 +417,7 @@ export function ProjectIndex({ project }: { project: Project }) {
             )}
             {view === "Activity" && <StudioActivity visible={work.visible} bots={bots} />}
           </View>
-        </TwoUp>
+        </Columns>
       )}
     </Page>
   );

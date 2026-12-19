@@ -1,8 +1,31 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { act, createElement as el } from "react";
+import { act, createContext, createElement as el } from "react";
 import { mount, phoneModule } from "./render-phone";
 import { visibleWork, workActions } from "../src/features/chat/duoActions";
+import { menuBounds } from "../src/ui/duoLayout";
+
+test("chat work uses one safe portal page and keeps escape local after resizing inline", async t => {
+  const { WorkSurface } = phoneModule("../src/features/chat/DuoWork", {
+    expo: {}, "../../../modules/botkins-fold": { Fold: null },
+    "react-native": { Modal: "Modal", View: "View", Pressable: "Pressable", StyleSheet: {} },
+    "lucide-react-native": {}, "@/ui/Screen": { WorkPage: createContext(null) }, "@/ui": { useTheme: () => ({ colors: {} }) },
+  });
+  const box = { width: 951, height: 669, insets: { top: 16, bottom: 21, left: 84, right: 0 },
+    shape: { pose: "book", fold: { x: 465, y: 0, width: 21, height: 669 }, left: 84, right: 0, rail: "left", tabRoom: 0, wide: true } } as const;
+  let closed = 0;
+  const build = (modal: boolean) => el(WorkSurface, { box, modal, close: () => closed++ }, el("Body"));
+  const { root, unmount } = await mount(build(true));
+  t.after(unmount);
+  const portal = root.root.findByProps({ accessibilityViewIsModal: true });
+  assert.deepEqual(portal.props.style, { flex: 1, ...menuBounds(box) });
+  assert.equal(portal.props.style.paddingLeft, 92);
+  await act(() => root.update(build(false)));
+  const page = root.root.findByType("Body").parent;
+  assert.equal(page.props.style.marginRight, undefined, "the surrounding chat already placed the page");
+  page.props.onAccessibilityEscape();
+  assert.equal(closed, 1);
+});
 
 test("Duo never enters the regular iPhone control path while the first hinge sample is pending", async t => {
   for (const available of [true, false]) {
@@ -17,12 +40,31 @@ test("Duo never enters the regular iPhone control path while the first hinge sam
     const screen = await mount(el(Probe));
     t.after(screen.unmount);
     assert.equal(screen.root.root.findByType("Shape" as never).props.duo, available);
+    assert.equal(screen.root.root.findByType("Shape" as never).props.phoneDock, !available, "a late rail must not replace the tab navigator and remount Threads");
     pushed = true;
     await act(() => screen.root.update(el(Probe)));
     const page = screen.root.root.findByType("Shape" as never).props;
     assert.equal(page.rail, null, "a pushed page must not double-pad for the rail");
     assert.equal(page.hasWorkRail, available, "the system bar still owns the work buttons");
   }
+});
+
+test("a late startup read cannot replace a newer hinge and toolbar event", async t => {
+  let emit!: (state: any) => void, resolve!: (state: any) => void;
+  const initial = new Promise(done => { resolve = done; });
+  const { useShape } = phoneModule("../src/ui/useShape", {
+    "react-native": { I18nManager: { isRTL: false }, Platform: { OS: "ios", isPad: false, select: () => 64 }, useWindowDimensions: () => ({ width: 951, height: 669 }) },
+    "react-native-safe-area-context": { useSafeAreaInsets: () => ({ top: 0, left: 84, right: 0, bottom: 0 }) },
+    "../../modules/botkins-fold": { Fold: { available: () => true, addListener(_: string, update: typeof emit) { emit = update; }, state: () => initial } },
+    "./pageRoot": { usePageRoot: () => false },
+  });
+  function Probe() { return el("Shape", useShape()); }
+  const screen = await mount(el(Probe));
+  t.after(screen.unmount);
+  await act(async () => emit({ hinge: "partial", edge: "leading", fold: { x: 465, y: 0, width: 21, height: 669 } }));
+  await act(async () => resolve({ hinge: "open", edge: "trailing", fold: null }));
+  const shape = screen.root.root.findByType("Shape" as never).props;
+  assert.deepEqual([shape.pose, shape.rail], ["book", "left"]);
 });
 
 test("Duo actions are contextual, ordered, and never hide a pending decision in overflow", () => {

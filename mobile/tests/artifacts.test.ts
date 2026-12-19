@@ -26,6 +26,8 @@ const said = (fn: () => unknown) => {
 test("Files in More clears both landscape edges and the dock; a folder keeps native insets", async t => {
   const requests: { folder?: string }[] = [];
   const { default: Files } = phoneModule("../src/features/artifacts/ArtifactList", {
+    "@/features/files/DuoBrowser": {}, "./ArtifactView": {},
+    "@/state/store": { useApp: read => read({}) },
     "expo-router": { useLocalSearchParams: () => ({ folder: "sub", botId: "a" }) },
     "lucide-react-native": {}, "react-native": { View: "View", FlatList: "List", RefreshControl: "Refresh" },
     "react-native-safe-area-context": { useSafeAreaInsets: () => ({ top: 0, bottom: 21 }) },

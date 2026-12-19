@@ -95,7 +95,6 @@ export function KeyBar({
   release,
   paste,
   hide,
-  bottom,
 }: {
   platform: string | undefined;
   superKey: boolean;
@@ -105,7 +104,6 @@ export function KeyBar({
   release: () => void;
   paste: () => void;
   hide: () => void;
-  bottom: number;
 }) {
   const mac = platform === "darwin";
   const windows = platform === "win32";
@@ -116,9 +114,9 @@ export function KeyBar({
   }
 
   return (
-    <View style={[styles.bar, { bottom }]}>
+    <View style={styles.bar}>
+      <Key icon={KeyboardOff} label="Hide keyboard" onPress={hide} />
       <ScrollView horizontal keyboardShouldPersistTaps="always" showsHorizontalScrollIndicator={false} contentContainerStyle={styles.keys}>
-        <Key icon={KeyboardOff} label="Hide keyboard" onPress={hide} />
         <Key title="Esc" label="Escape" onPress={() => key("escape")} />
         <Key title="Tab" label="Tab" onPress={() => key("tab")} />
         <Key title={mac ? "⌃ Ctrl" : "Ctrl"} label="Control" on={modifiers.includes("ctrl")} onPress={() => toggle("ctrl")} />
@@ -159,7 +157,7 @@ function Key({ title, icon: Icon, label, on, onPress }: { title?: string; icon?:
 
 const styles = StyleSheet.create({
   hidden: { position: "absolute", left: 0, bottom: 0, width: 1, height: 1, opacity: 0 },
-  bar: { position: "absolute", left: 0, right: 0, height: KEY_BAR_HEIGHT, backgroundColor: chrome.glass, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: chrome.glassLine, justifyContent: "center" },
+  bar: { flexDirection: "row", alignItems: "center", paddingLeft: space.sm, height: KEY_BAR_HEIGHT, backgroundColor: chrome.glass, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: chrome.glassLine },
   keys: { paddingHorizontal: space.sm, gap: 6, alignItems: "center" },
   key: { minWidth: 44, height: 44, paddingHorizontal: 12, borderRadius: 10, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6 },
 });

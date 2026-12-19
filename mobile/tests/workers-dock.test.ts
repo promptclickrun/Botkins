@@ -694,6 +694,7 @@ test("Composer places dock in-bounds above composer-surface and ChatScreen avoid
     "@/features/models/ModelPickerHost": { usePickerHost: () => ({ live: true, access: { member: false, manage: true } }) },
     "./people": { chatMentionPeople: () => [], myPlace: () => "manages", myself: () => ({ kind: "owner" }) },
     "./split": { drafts: new Map(), keepDraft: () => {} },
+    "./continuity": { draftStore: () => ({ getState: () => "", setState() {}, subscribe: () => () => {} }) },
     "@/state/link": { api: { "link.chat.typing": async () => {} }, attempt: async () => {} },
     "@/state/store": { showToast: () => {} },
     "@/ui/LinkHold": { MessageLink: { _currentValue: () => {}, Provider: "Provider", Consumer: "Consumer", $$typeof: Symbol.for("react.context") } },

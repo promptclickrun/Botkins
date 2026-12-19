@@ -4,6 +4,26 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { computerLine, DRAWER_RECENT, drawerThreads } from "../src/features/home/drawerModel";
 import { needsYouList } from "../src/features/home/needsYouList";
+import { phoneModule } from "./render-phone";
+
+test("a Duo drawer selection primes and selects inside Threads even before the tab mounts", () => {
+  for (const duo of [true, false]) {
+    let split = { active: false, id: "old", pin: "old-pin", listShown: true, taps: 2 };
+    const actions: string[] = [];
+    const { pickThread } = phoneModule("../src/features/home/pickThread", {
+      "@/features/all/open": { openPlace: (place: string) => actions.push(place) },
+      "@/features/chat/navigate": { openChat: (id: string) => actions.push("push:" + id) },
+      "@/features/chat/split": { useChatSplit: { setState: (fn: Function) => { split = { ...split, ...fn(split) }; } } },
+      "@/state/link": { primeChat: (id: string) => actions.push("prime:" + id) },
+    });
+    pickThread("new", duo);
+    assert.deepEqual(actions, duo ? ["prime:new", "chats"] : ["push:new"]);
+    assert.equal(split.id, duo ? "new" : "old");
+    assert.equal(split.listShown, !duo);
+    assert.equal(split.pin, duo ? undefined : "old-pin");
+    assert.equal(split.taps, duo ? 3 : 2);
+  }
+});
 
 test("the drawer lists pinned threads, then the latest, without archived or routine chats", () => {
   const chats = [

@@ -107,6 +107,7 @@ function loadComposer(overrides: {
     "@/features/models/ModelPickerHost": { usePickerHost: () => ({ live: true, access: { member: false, manage: true } }) },
     "./people": { chatMentionPeople: () => [], myPlace: () => "manages", myself: () => ({ kind: "owner" }) },
     "./split": split,
+    "./continuity": phoneModule("../src/features/chat/continuity", { "@/state/store": { onComputerChange() {} }, "./split": split }),
     ...(overrides.onCompact && { "./compactionStore": { useCompactionPill: () => undefined, triggerCompaction: overrides.onCompact } }),
     "@/state/link": { api: { "link.chat.typing": async () => {} }, attempt: async () => {} },
     "@/state/store": { showToast: () => {} },

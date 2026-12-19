@@ -36,11 +36,13 @@ import {
   Tap,
   tint,
   useBackLayer,
+  useShape,
   useTheme,
 } from "@/ui";
 import { isRoutineChat } from "../../../link-host/routine-chat.mjs";
 import { runComputerChoice } from "./computers";
 import { computerLine, drawerThreads } from "./drawerModel";
+import { pickThread } from "./pickThread";
 import { useWaitingCount, useWorkAccess } from "./useWorkAccess";
 import { showsBotList } from "./homeBot";
 import { useCarousel } from "./useCarousel";
@@ -52,6 +54,7 @@ const CLOSE_MS = 180;
 
 export default function Drawer() {
   const { colors, dark } = useTheme();
+  const { duo } = useShape();
   const insets = usePageInsets(useSafeAreaInsets());
   const { width } = useWindowDimensions();
   const reduceMotion = !!useReducedMotion();
@@ -171,7 +174,7 @@ export default function Drawer() {
         leading={owner ? <BotAvatar bot={owner} size={28} badge={false} /> : undefined}
         title={chat.title || "New chat"}
         trailing={unread.has(chat.id) ? <Dot tone="accent" size={8} /> : undefined}
-        onPress={go(() => openChat(chat.id))}
+        onPress={go(() => pickThread(chat.id, duo))}
       />
     );
   };

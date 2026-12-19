@@ -41,8 +41,9 @@ export function ArtifactThumb({ artifact, size = 40 }: { artifact: Artifact; siz
 }
 
 /** One artifact in a list: its picture or icon, its name, and size · when · chat. */
-export function ArtifactRow({ artifact }: { artifact: Artifact }) {
-  return <Row leading={<ArtifactThumb artifact={artifact} />} title={artifact.name} subtitle={rowLine(artifact)} chevron onPress={() => openArtifact(artifact)} />;
+export function ArtifactRow({ artifact, selected, onPress }: { artifact: Artifact; selected?: boolean; onPress?: () => void }) {
+  return <Row leading={<ArtifactThumb artifact={artifact} />} title={artifact.name} subtitle={rowLine(artifact)}
+    tone={selected ? "accent" : undefined} value={selected ? "Selected" : undefined} chevron={!onPress} onPress={onPress ?? (() => openArtifact(artifact))} />;
 }
 
 /** The most room inline media takes in a message, in points. */

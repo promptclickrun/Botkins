@@ -54,11 +54,15 @@ export function WorkChoices({ actions, pick }: Props) {
 
 export function WorkSurface({ box, modal, close, children }: { box: WindowBox; modal: boolean; close: () => void; children: ReactNode }) {
   const { colors } = useTheme();
-  const body = <WorkPage.Provider value={close}><View style={{ flex: 1, minWidth: 0, minHeight: 0, backgroundColor: colors.canvas, overflow: "hidden", borderRadius: modal ? 24 : 0 }}>{children}</View></WorkPage.Provider>;
+  const body = <WorkPage.Provider value={close}>
+    <View onAccessibilityEscape={close} style={{ flex: 1, minWidth: 0, minHeight: 0, backgroundColor: colors.canvas, overflow: "hidden", borderRadius: modal ? 24 : 0 }}>
+      {children}
+    </View>
+  </WorkPage.Provider>;
   if (!modal) return body;
   return <Modal visible transparent animationType="fade" onRequestClose={close} supportedOrientations={["portrait", "landscape", "landscape-left", "landscape-right"]}>
     <View accessibilityViewIsModal onAccessibilityEscape={close} style={{ flex: 1, ...menuBounds(box) }}>
-      <Pressable style={[StyleSheet.absoluteFill, { backgroundColor: colors.scrim }]} onPress={close} accessibilityLabel="Dismiss chat work" />
+      <Pressable style={[StyleSheet.absoluteFill, { backgroundColor: colors.scrim }]} onPress={close} accessibilityRole="button" accessibilityLabel="Dismiss chat work" />
       {body}
     </View>
   </Modal>;
