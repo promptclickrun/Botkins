@@ -52,6 +52,16 @@
   display: grid;
   gap: 10px;
 }
+.mcp-app-mode { justify-self: start; }
+.pane-mcp { overflow: auto; padding: 12px; }
+.pane-mcp .mcp-app-card {
+  flex: 1;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-rows: auto minmax(160px, 1fr);
+}
+.pane-mcp .mcp-app-card > .muted { align-self: center; overflow-wrap: anywhere; }
+.pane-mcp .mcp-app-card > [role=status], .pane-mcp .mcp-app-frame { grid-column: 1 / -1; }
+.pane-mcp .mcp-app-frame { min-height: 0; }
 .mcp-app-card.borderless {
   padding: 0;
   border: 0;

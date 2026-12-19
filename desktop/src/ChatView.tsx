@@ -104,7 +104,8 @@ import { MentionChips } from "./MentionMenu";
 import { ProjectResultCard } from "./ProjectResultCard";
 import { answerReceiptLabel, isAgentMessage, isAnswerReceipt } from "./agentRailModel";
 import RequestPanel from "./RequestPanel";
-import { useLiveResponses } from "./FrostSheet";
+import { FrostSheet, useLiveResponses } from "./FrostSheet";
+import { McpAppCard, type AppMode } from "./McpAppCard";
 import { StopExternalTask } from "./StopExternalTask";
 import { LinkPreviewCard, useReadAloud } from "./Extras";
 import { liveTurnDisplay, updateInChat } from "./liveDisplay";
@@ -698,6 +699,7 @@ function ChatViewBody({
   // Keep the threshold independent of the folding sidebar to prevent flicker.
   const narrow = useNarrow();
   const [pull, setPull] = useState<{ url: string; chatId: string }>();
+  const [appRequest, setAppRequest] = useState<{ target: string; runId: string; cardId: string; mode: AppMode }>();
   const [preview, setPreview] = useState<(FilePreview & { chatId: string })>();
   const [gallery, setGallery] = useState<(MediaGalleryOpen & { chatId: string })>();
   // A click on a turn's work: the side pane's Activity or Crew tab on that turn (ActivityInspector.tsx).
@@ -794,6 +796,8 @@ function ChatViewBody({
     },
   }), [chat.id, bot.id, hostId, remoteHost, artifactRevision]);
   const clearInspectors = () => {
+    // A bot's pane request must leave the inline sheet and its approval alone.
+    setAppRequest(current => current?.mode === "pip" ? undefined : current);
     setInspect(undefined);
     setInspectWorker(undefined);
     setPull(undefined);
@@ -1526,14 +1530,35 @@ function ChatViewBody({
   const responseHost = state.remote?.using ?? state.remote?.unifiedHosts?.find(host => host.id === chat.hostId);
   const [goalTarget, setGoalTarget] = useState<string>();
   const owner = me === "owner" && !responseHost?.member;
-  const goalRemote = remoteHost || (!!chatHost && chatHost !== "local");
-  const outdated = owner && goalRemote && responseHost && !responseHost.capabilities?.includes("chat-goal-v1") ? responseHost : undefined;
-  const canGoal = owner && !!(chat.canGoal || chat.chatGoal) && (!goalRemote || !!responseHost) && !outdated;
+  const remoteChat = remoteHost || (!!chatHost && chatHost !== "local");
+  const outdated = owner && remoteChat && responseHost && !responseHost.capabilities?.includes("chat-goal-v1") ? responseHost : undefined;
+  const canGoal = owner && !!(chat.canGoal || chat.chatGoal) && (!remoteChat || !!responseHost) && !outdated;
   const showGoal = useCallback(() => setGoalTarget(target), [target]);
-  const planUpdate = owner && goalRemote && responseHost && !responseHost.capabilities?.includes("chat-plan-v1") ? responseHost : undefined;
+  const planUpdate = owner && remoteChat && responseHost && !responseHost.capabilities?.includes("chat-plan-v1") ? responseHost : undefined;
   const goalActions = useMemo(() => ({ open: canGoal ? showGoal : undefined, update: outdated ? showGoal : undefined, planUpdate }), [canGoal, outdated, showGoal, planUpdate]);
   const goalOpen = onScreen && goalTarget === target && (canGoal || !!outdated);
   useEffect(() => { if (!goalOpen) setGoalTarget(undefined); }, [goalOpen]);
+
+  // botkins-app://mcpview-* serves this computer's stored pages only. Keep a
+  // local selection, not an app payload or a panel synced to other devices.
+  const canShowApp = onScreen && !remoteChat;
+  const openMcpApp = useCallback((runId: string, cardId: string) => {
+    setAppRequest({ target, runId, cardId, mode: "inline" });
+  }, [target]);
+  const appRun = canShowApp && appRequest?.target === target ? runs.get(appRequest.runId) : undefined;
+  const appCard = appRun?.mcpApps?.find(card => card.id === appRequest?.cardId);
+  useEffect(() => { if (appRequest && !appCard) setAppRequest(undefined); }, [appRequest, appCard]);
+  const inlineAppId = appRequest?.mode === "inline" ? appCard?.id : undefined;
+  const appView = appCard && appRequest && (
+    <McpAppCard key={appCard.id} chatId={chat.id} card={appCard} mode={appRequest.mode} changeMode={mode => {
+      if (mode === "pip") {
+        clearInspectors();
+        showPane(true);
+      } else hideStudio();
+      setAppRequest({ ...appRequest, mode });
+    }} />
+  );
+
   useLiveResponses(main, target, canSend && !focusStudio && (!responseHost || responseHost.state === "online"), [
     ...routedRequests.filter(r => !r.restored && !r.detached && (!r.expiresAt || r.expiresAt > Date.now())).map(r => `request:${r.id}`),
     ...chatRuns.flatMap(run => run.status === "Working" && (!chat.main || run.forkId === chat.activeFork)
@@ -2010,6 +2035,8 @@ function ChatViewBody({
         {jobs.length > 0 && <WorkNotices jobs={jobs} open={jobOpenerFor(run.id)} requests={canSend ? requests : []} />}
         <RunCards
           run={run}
+          openMcpApp={canShowApp ? openMcpApp : undefined}
+          inlineAppId={inlineAppId}
           prefill={prefill}
           pickModel={canManageAgents ? pickModel : undefined}
           spaces={state.spaces}
@@ -2051,7 +2078,7 @@ function ChatViewBody({
   // again when one of these changes (src/ChatView.tsx, Row); what is its own is in its deps.
   const rowShared = useMemo(
     () => ({}),
-    [state.bots, state.team, state.tasks, state.projects, state.spaces, state.settings, state.remote?.using, responseHost, state.inboxMembers, files, mentions, chatPeopleList, viewer, models, defaultProvider, group, bot, chat.id, chat.botId, chat.projectChat, loadedFrom, work, thinkingMode, stepsMode, showThinking, showUpdates, showTools, foldFinishedSteps, islandMode, usageLine, chatApiByRun, reading.key, busy, canManageAgents, canSend, openChat, openTask, openWiki, openToday, openProject, openSpace, prefill, pickModel],
+    [state.bots, state.team, state.tasks, state.projects, state.spaces, state.settings, state.remote?.using, responseHost, state.inboxMembers, files, mentions, chatPeopleList, viewer, models, defaultProvider, group, bot, chat.id, chat.botId, chat.projectChat, loadedFrom, work, thinkingMode, stepsMode, showThinking, showUpdates, showTools, foldFinishedSteps, islandMode, usageLine, chatApiByRun, reading.key, busy, canManageAgents, canSend, openChat, openTask, openWiki, openToday, openProject, openSpace, prefill, pickModel, canShowApp, openMcpApp, inlineAppId],
   );
   // One message that is not part of a turn's row (a turn's first message, a voice line, a command).
   const renderMessage = (rawM: Message, i: number, entryIndex: number) => {
@@ -2841,11 +2868,14 @@ function ChatViewBody({
         transfer={canSend && !busy && todos.some(todo => !closed(todo))
           ? () => void window.botkins.send(chat.id, TRANSFER_TODOS).catch(e => setNotice(e.message)) : undefined} />}
       {chatDialog.node}
+      {appCard && inlineAppId && <FrostSheet title={appCard.title || appCard.tool} close={() => setAppRequest(undefined)}>{appView}</FrostSheet>}
       {goalOpen && <GoalSheet key={target} chat={chat} agent={goalAgent} outdated={outdated} close={() => setGoalTarget(undefined)} />}
       {paneShown && <StudioDivider key={narrow ? "drawer" : "split"} split="studio" drawer={narrow} />}
       {paneShown && narrow && <div className="pane-scrim" aria-hidden="true" onClick={closePane} />}
       {paneShown && (
-        <Studio key={chat.id} empty={hideStudio} remove={removeStudioItem} suggest={composer && !chat.hostDispatch ? suggestEdits : undefined} inspect={inspect?.chatId === chat.id ? inspect : undefined} inspectWorker={inspectWorker?.chatId === chat.id ? inspectWorker : undefined} latestRunId={latest?.id} pull={pull?.chatId === chat.id ? pull : undefined} preview={preview?.chatId === chat.id ? preview : undefined} state={state} chat={chat} bot={bot} face={face} group={group} drawer={narrow} close={closePane} openComputer={openComputer} openRoutines={openRoutines} openBot={openBot} openChat={openChat} details={chatDetails} files={files} newThread={newThread} canTalk={!!composer && !group} watching={!!watching} />
+        <Studio key={chat.id} empty={hideStudio} remove={removeStudioItem} suggest={composer && !chat.hostDispatch ? suggestEdits : undefined} inspect={inspect?.chatId === chat.id ? inspect : undefined} inspectWorker={inspectWorker?.chatId === chat.id ? inspectWorker : undefined} latestRunId={latest?.id} pull={pull?.chatId === chat.id ? pull : undefined} preview={preview?.chatId === chat.id ? preview : undefined}
+          app={appCard && appRequest?.mode === "pip" ? { title: appCard.title || appCard.tool, cardId: appCard.id, view: appView } : undefined}
+          state={state} chat={chat} bot={bot} face={face} group={group} drawer={narrow} close={closePane} openComputer={openComputer} openRoutines={openRoutines} openBot={openBot} openChat={openChat} details={chatDetails} files={files} newThread={newThread} canTalk={!!composer && !group} watching={!!watching} />
       )}
       {computer && !computer.member && computer.state === "online" && onScreen && watching?.hostId === computer.id && watching.chatId === chat.id &&
         <ComputerScreen key={computer.id + "/" + chat.id} host={computer} close={closeComputer} />}

@@ -144,6 +144,7 @@ const DETAILS = "details";
 const PLAN = "plan";
 const ARTIFACTS = "artifacts";
 const PDF = "pdf";
+const MCP_APP = "mcp-app";
 // A chat's workspace files (FilesPanel.tsx): a tab of the pane's own, there when the computer has them.
 const FILES = "files";
 // The turn's work (ActivityInspector.tsx): local tabs, like Artifacts, for the chat's latest turn or the one clicked in the chat.
@@ -178,6 +179,7 @@ export default function Studio({
   openChat,
   preview,
   pull,
+  app,
   inspect,
   inspectWorker,
   latestRunId,
@@ -208,6 +210,7 @@ export default function Studio({
   openChat?: (id: string, messageIndex?: number) => void;
   preview?: { item: Artifact; local: boolean };
   pull?: { url: string };
+  app?: { title: string; cardId: string; view: ReactNode };
   /** A click in the chat on a turn's work: the Activity or Crew tab, on that turn. */
   inspect?: Inspect;
   /** A click on a worker in the top Workers ledger: opens its Worker inspector tab. */
@@ -241,6 +244,7 @@ export default function Studio({
   useLayoutEffect(() => setPicked(undefined), [askSeq]);
   useMarkPaneShown(chat.id);
   useEffect(() => { if (pull) setPicked("pull"); }, [pull]);
+  useLayoutEffect(() => { if (app) setPicked(MCP_APP); }, [app?.cardId]);
   // Which turn each of Activity and Crew shows, and what was clicked to open it.
   const [targets, setTargets] = useState<{ activity?: InspectTarget; crew?: InspectTarget; route?: InspectTarget }>(() => (inspect ? { [inspect.tab]: inspect } : {}));
   const [selectedWorkerId, setSelectedWorkerId] = useState<string | undefined>(() => inspectWorker?.workerId);
@@ -321,6 +325,7 @@ export default function Studio({
     ...(routeRun ? [{ id: ROUTE, title: "Route", icon: GitFork }] : []),
     ...(computerTab ? [{ id: COMPUTER, title: "Computer", icon: Monitor }] : []),
     ...(pull ? [{ id: "pull", title: "Pull request", icon: Info }] : []),
+    ...(app ? [{ id: MCP_APP, title: app.title, icon: AppWindow }] : []),
     ...panels.map((panel) => ({ id: panel.id, title: panel.title, icon: KIND_ICONS[panel.kind], panel })),
   ];
   const selectedTab = tabs.find((t) => t.id === wanted) ?? (group ? tabs.filter((t) => t.panel && t.panel.kind !== "screen" && t.panel.kind !== "device").at(-1) : undefined);
@@ -437,7 +442,7 @@ export default function Studio({
   const deviceFull = shownPanel?.kind === "device" && front === shownPanel.id;
   return (
     <aside
-      className={"side-pane" + (shownPanel || inspecting || front === COMPUTER || front === PDF ? " wide" : "") + (deviceFull ? " device-full" : "") + (inspecting ? " inspector" : "") + (drawer ? " drawer" : "")}
+      className={"side-pane" + (shownPanel || inspecting || front === COMPUTER || front === PDF || front === MCP_APP ? " wide" : "") + (deviceFull ? " device-full" : "") + (inspecting ? " inspector" : "") + (drawer ? " drawer" : "")}
       aria-label="Studio"
       data-compact={compact}
       data-view={shownPanel?.kind ?? front}
@@ -553,6 +558,7 @@ export default function Studio({
         </div>
       )}
       <div className="pane-bodies">
+        {front === MCP_APP && app && <Body chatId={chat.id} id={MCP_APP} className="pane-mcp">{app.view}</Body>}
         {front === PDF && <Body chatId={chat.id} id={PDF} className="pdf-slot">{null}</Body>}
         {front === PLAN && (
           <Body chatId={chat.id} id={PLAN} className="plan chat-side-todos">
