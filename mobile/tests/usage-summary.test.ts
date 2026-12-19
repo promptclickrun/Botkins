@@ -31,6 +31,7 @@ function load(report: object, capabilities: string[], tab?: string, member = fal
   const stub = (name: string) => name;
   const ui = new Proxy(
     {
+      useShape: () => ({ left: 0, right: 0, margins: {} }),
       space: { xs: 4, sm: 8, md: 12, lg: 16, xl: 20 },
       radius: { sm: 6, md: 10 },
       useTheme: () => ({ type: { subhead: { fontSize: 18 }, callout: { fontSize: 19 } }, colors: { accent: "#fff", ink: "#fff", ink2: "#ccc", muted: "#999", line: "#222", sunken: "#111", success: "#0f0", warning: "#fa0" } }),

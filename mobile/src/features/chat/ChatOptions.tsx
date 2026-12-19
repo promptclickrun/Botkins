@@ -1,7 +1,9 @@
 import type { MenuAction } from "@react-native-menu/menu";
-import { Archive, ArchiveRestore, ChevronLeft, Ellipsis, Eraser, Info, MessagesSquare, Minimize2, RotateCcw, Search, Target } from "lucide-react-native";
+import { Archive, ArchiveRestore, ChevronLeft, Ellipsis, Eraser, Info, MessagesSquare, Minimize2, RotateCcw, Search, Target, X } from "lucide-react-native";
 import { useState } from "react";
-import { Modal, Pressable, ScrollView, StyleSheet, View } from "react-native";
+import { Modal, Pressable, ScrollView, StyleSheet, useWindowDimensions, View } from "react-native";
+import { useShape } from "@/ui/useShape";
+import { menuBounds } from "@/ui/duoLayout";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Button, Glass, radius, Row, space, T, tint, useTheme } from "@/ui";
 import { archiveExplanation, clearExplanation, resetExplanation } from "../../../../desktop/src/shared/chatCanvas";
@@ -19,6 +21,7 @@ type Props = {
 export function ChatOptions({ main, started, contextSummary, actions, onClose, onPick, onViews }: Props) {
   const { colors, dark } = useTheme();
   const insets = useSafeAreaInsets();
+  const bounds = menuBounds({ ...useWindowDimensions(), insets, shape: useShape() });
   const [pending, setPending] = useState<"clearCanvas" | "archive" | "reset" | "more">();
   const [submenu, setSubmenu] = useState<string>();
   const clear = actions.find(a => a.id === "clearCanvas");
@@ -46,12 +49,16 @@ export function ChatOptions({ main, started, contextSummary, actions, onClose, o
   const divider = { height: StyleSheet.hairlineWidth, backgroundColor: colors.line, marginHorizontal: space.lg, marginVertical: space.sm };
   const heading = { paddingHorizontal: space.lg, paddingTop: space.sm };
   return (
-    <Modal transparent animationType="fade" statusBarTranslucent navigationBarTranslucent onRequestClose={back}>
-      <View accessibilityViewIsModal onAccessibilityEscape={back} style={{ flex: 1, justifyContent: "flex-end", paddingTop: insets.top + space.sm, paddingBottom: Math.max(insets.bottom, space.sm), paddingHorizontal: space.sm }}>
+    <Modal transparent animationType="fade" statusBarTranslucent navigationBarTranslucent supportedOrientations={["portrait", "landscape", "landscape-left", "landscape-right"]} onRequestClose={back}>
+      <View accessibilityViewIsModal onAccessibilityEscape={back} style={{ flex: 1, justifyContent: "flex-end", ...bounds }}>
         <Pressable accessibilityRole="button" accessibilityLabel="Dismiss chat options" onPress={onClose} style={[StyleSheet.absoluteFill, { backgroundColor: colors.scrim }]} />
-        <Glass tintColor={tint(colors.surface, dark ? 0.55 : 0.72)} style={{ borderRadius: radius.xl, overflow: "hidden", maxHeight: "100%" }}>
-          <View style={{ alignSelf: "center", width: 38, height: 5, borderRadius: radius.pill, backgroundColor: colors.line, marginTop: space.sm }} />
-          <ScrollView key={submenu ?? pending ?? "menu"} keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingVertical: space.sm }}>
+        <Glass tintColor={tint(colors.surface, dark ? 0.55 : 0.72)} style={{ borderRadius: radius.xl, overflow: "hidden", maxHeight: "100%", width: "100%", maxWidth: 540, alignSelf: "center", flexShrink: 1 }}>
+          <View style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: space.sm, paddingTop: space.sm }}>
+            <View style={{ flex: 1, paddingLeft: space.sm }}>{!pending && <T variant="footnote" weight="600" color="muted" accessibilityRole="header">Chat</T>}</View>
+            <Pressable accessibilityRole="button" accessibilityLabel="Close chat options" onPress={onClose}
+              style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: colors.sunken, alignItems: "center", justifyContent: "center" }}><X {...icon} /></Pressable>
+          </View>
+          <ScrollView key={submenu ?? pending ?? "menu"} style={{ flexShrink: 1 }} keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingBottom: space.sm }}>
             {pending === "more" ? (
               <>
                 <Row title="Back" leading={<ChevronLeft {...icon} />} onPress={back} />
@@ -72,7 +79,6 @@ export function ChatOptions({ main, started, contextSummary, actions, onClose, o
               </View>
             ) : (
               <>
-                <T variant="footnote" weight="600" color="muted" accessibilityRole="header" style={heading}>Chat</T>
                 {started && <Row title="Find in chat" leading={<Search {...icon} />} onPress={() => onPick("find")} />}
                 <Row title="Threads" leading={<MessagesSquare {...icon} />} onPress={() => onPick("threads")} />
                 {onViews && <Row title="Chat views" onPress={onViews} />}

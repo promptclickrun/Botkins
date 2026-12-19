@@ -260,6 +260,16 @@ const AgentSheetRow = memo(function AgentSheetRow({ node, first, now, onOpen }: 
  *   newest, nested ones on a hairline rail. A tap on a row opens its history (`WorkerThread`).
  * - Elapsed time ticks only while the sheet is open, a worker runs and the chat is on screen.
  */
+export function AgentPage({ chatId, close }: { chatId: string; close: () => void }) {
+  const rows = useChatWorkers(chatId);
+  const visible = useOnShow();
+  const now = useElapsedClock(visible && rows.some(isWorking));
+  const tree = useMemo(() => workerTree(rows), [rows]);
+  return <>{tree.map((node, index) => (
+    <AgentSheetRow key={node.row.id} node={node} first={index === 0} now={now} onOpen={row => { close(); openWorker(row); }} />
+  ))}</>;
+}
+
 export const WorkerLedger = memo(function WorkerLedger({
   chatId,
   bots: _bots,

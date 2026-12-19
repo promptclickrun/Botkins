@@ -516,7 +516,9 @@ test("the config plugin adds the screen-capture background mode beside live voic
   assert.match(config, /"\.\/plugins\/withScreenCapture\.js"/);
   assert.match(config, /deploymentTarget: "18\.0"/, "the app's minimum stays iOS 18");
   const podspec = readFileSync(new URL("../modules/botkins-screen/ios/BotkinsScreen.podspec", import.meta.url), "utf8");
-  assert.match(podspec, /weak_frameworks = 'ScreenCaptureKit'/);
+  assert.match(podspec, /BOTKINS_SCREEN_LINK\[sdk=iphoneos\*\].*-weak_framework ScreenCaptureKit/);
+  assert.match(podspec, /OTHER_LDFLAGS.*\$\(inherited\) \$\(BOTKINS_SCREEN_LINK\)/);
+  assert.doesNotMatch(podspec, /s\.weak_frameworks\s*=/, "the Duo simulator SDK does not ship ScreenCaptureKit");
 });
 
 test("the native module never asks for audio, the microphone or the camera, and guards every iOS 27 use", () => {

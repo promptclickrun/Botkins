@@ -2,6 +2,7 @@ import { requireNativeView, requireOptionalNativeModule } from "expo";
 import { type Ref, useRef, useState } from "react";
 import { Alert, Modal, Platform, Pressable, ScrollView, View, type ViewProps } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { usePageInsets } from "@/ui/windowRegion";
 import { radius, space, T, useTheme } from "@/ui";
 import { NEEDS_UPDATE } from "./native";
 
@@ -17,7 +18,7 @@ const inks = { Black: "#121212", Blue: "#0063D1", Red: "#CD2430", Green: "#007B4
 
 export function SketchSheet({ close, onAdd }: { close: () => void; onAdd: (uri: string) => void }) {
   const { colors } = useTheme();
-  const insets = useSafeAreaInsets();
+  const insets = usePageInsets(useSafeAreaInsets());
   const canvas = useRef<Canvas>(null);
   const [drawing, setDrawing] = useState<Drawing>({ hasInk: false });
   const [tool, setTool] = useState("Pen");
@@ -51,8 +52,8 @@ export function SketchSheet({ close, onAdd }: { close: () => void; onAdd: (uri: 
     </Pressable>
   );
   return (
-    <Modal animationType="none" onRequestClose={() => confirm("Discard")}>
-      <View style={{ flex: 1, paddingTop: insets.top, paddingBottom: insets.bottom, backgroundColor: colors.raised }}>
+    <Modal animationType="none" supportedOrientations={["portrait", "landscape", "landscape-left", "landscape-right"]} onRequestClose={() => confirm("Discard")}>
+      <View style={{ flex: 1, paddingTop: insets.top, paddingBottom: insets.bottom, paddingLeft: insets.left, paddingRight: insets.right, backgroundColor: colors.raised }}>
         <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", padding: space.sm, flexWrap: "wrap" }}>
           {button("Cancel", () => confirm("Discard"))}
           {button("Clear", () => confirm("Clear"), !drawing.hasInk)}

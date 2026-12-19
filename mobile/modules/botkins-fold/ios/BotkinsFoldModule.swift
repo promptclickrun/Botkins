@@ -24,6 +24,16 @@ public final class BotkinsFoldModule: Module {
   public func definition() -> ModuleDefinition {
     Name("BotkinsFold")
     Events("changed")
+    Function("hasWorkBar") { () -> Bool in
+      if #available(iOS 27.1, *) { return Self.folds }
+      return false
+    }
+    View(ChatWorkAnchor.self) {
+      Events("onWorkPress", "onWorkReady")
+      Prop("items") { (view: ChatWorkAnchor, items: [[String: String]]) in
+        view.update(items)
+      }
+    }
 
     // Only a folding iPhone is watched. On every other iPhone nothing here runs at all: build 14
     // attached the hinge interaction on all phones with iOS 27.1, which could not be tried on a

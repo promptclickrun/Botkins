@@ -2,7 +2,9 @@ import { CameraView, useCameraPermissions } from "expo-camera";
 import { router } from "expo-router";
 import { Camera, ChevronDown, ChevronUp, HelpCircle, Keyboard, X } from "lucide-react-native";
 import { useCallback, useRef, useState } from "react";
-import { ActivityIndicator, Linking, StyleSheet, useWindowDimensions, View } from "react-native";
+import { ActivityIndicator, Linking, ScrollView, StyleSheet, useWindowDimensions, View } from "react-native";
+import { pairingLayout } from "@/ui/duoLayout";
+import { useShape } from "@/ui/useShape";
 import { GestureDetector, usePanGesture } from "react-native-gesture-handler";
 import Animated, { useAnimatedStyle, useReducedMotion, useSharedValue, withSpring, withTiming } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -13,8 +15,6 @@ import { Button, EmptyState, haptic, IconButton, radius, shouldDismissSheetDown,
 import { QR_HELP_STEPS, QR_HELP_TITLE } from "./onboarding";
 import { usePairing } from "./usePairing";
 
-const FRAME = 248;
-
 /** The camera, looking for the pairing code a computer shows. */
 export default function Scan() {
   const { colors } = useTheme();
@@ -23,7 +23,13 @@ export default function Scan() {
   const { busy, error, start, clear } = usePairing();
   const [helpOpen, setHelpOpen] = useState(false);
   const last = useRef({ data: "", time: 0 });
-  const { height } = useWindowDimensions();
+  const { width, height } = useWindowDimensions();
+  const { first, second, frame } = pairingLayout({ width, height, insets, shape: useShape() });
+  const controls = second ?? first;
+  const helpHeight = second ? controls.height : Math.min(controls.height * 0.48, helpOpen ? 338 : 164);
+  const top = first.y + 58;
+  const available = Math.max(0, first.height - 58 - (second ? 0 : helpHeight));
+  const size = Math.min(frame, Math.max(0, available - 66));
   const reduceMotion = !!useReducedMotion();
   const dragY = useSharedValue(0);
   const closeScan = useCallback(() => {
@@ -83,19 +89,25 @@ export default function Scan() {
     void start(target);
   }
 
-  const close = <IconButton icon={X} label="Close" variant="soft" onPress={() => router.back()} style={{ position: "absolute", top: insets.top + space.sm, left: space.lg }} />;
-  if (!permission) return <View style={{ flex: 1, backgroundColor: colors.canvas }} />;
-  if (!permission.granted)
+  const close = <IconButton icon={X} label="Close" variant="soft" onPress={() => router.back()} style={{ position: "absolute", top: first.y + space.sm, left: first.x + space.lg }} />;
+  if (!permission?.granted)
     return (
-      <View style={{ flex: 1, backgroundColor: colors.canvas, justifyContent: "center" }}>
-        <EmptyState
+      <View style={{ flex: 1, backgroundColor: colors.canvas }}>
+        <ScrollView style={{ position: "absolute", top, left: first.x, width: first.width, height: Math.max(0, first.height - 58) }} contentContainerStyle={{ flexGrow: 1, alignItems: "center", justifyContent: "center", paddingBottom: space.md }}>
+        {permission ? <EmptyState
           icon={Camera}
           title="Allow the camera"
           text="Only to scan pairing and invite codes."
           action={permission.canAskAgain ? "Continue" : "Open Settings"}
           onAction={() => (permission.canAskAgain ? void request() : void Linking.openSettings())}
-        />
-        <Button title="Enter a code instead" icon={Keyboard} variant="ghost" style={{ alignSelf: "center" }} onPress={() => router.replace("/pair/manual")} />
+        /> : <ActivityIndicator />}
+        {!second && <Button title="Enter a code instead" icon={Keyboard} variant="ghost" style={{ alignSelf: "center" }} onPress={() => router.replace("/pair/manual")} />}
+        </ScrollView>
+        {second && <ScrollView style={{ position: "absolute", left: second.x, top: second.y, width: second.width, height: second.height }} contentContainerStyle={{ flexGrow: 1, justifyContent: "center", padding: space.lg, gap: space.md }}>
+          <T variant="headline" center>{QR_HELP_TITLE}</T>
+          {QR_HELP_STEPS.map(item => <T key={item.step} variant="callout">{item.step + ". " + item.text}</T>)}
+          <Button title="Enter a code instead" icon={Keyboard} variant="secondary" wide onPress={() => router.replace("/pair/manual")} />
+        </ScrollView>}
         {close}
       </View>
     );
@@ -109,19 +121,19 @@ export default function Scan() {
       }}
       style={[{ flex: 1, backgroundColor: "#000" }, dismissStyle]}
     >
-      <CameraView style={StyleSheet.absoluteFill} facing="back" barcodeScannerSettings={{ barcodeTypes: ["qr"] }} onBarcodeScanned={({ data }) => scanned(data)} />
-      <View style={[StyleSheet.absoluteFill, { alignItems: "center", justifyContent: "center" }]} pointerEvents="none">
-        <View style={{ width: FRAME, height: FRAME, borderRadius: 36, borderWidth: 3, borderColor: error ? colors.danger : "#FFFFFF", alignItems: "center", justifyContent: "center", backgroundColor: busy ? "rgba(0,0,0,0.45)" : "transparent" }}>
+      <CameraView style={second ? { position: "absolute", top: first.y, left: first.x, width: first.width, height: first.height } : StyleSheet.absoluteFill} facing="back" barcodeScannerSettings={{ barcodeTypes: ["qr"] }} onBarcodeScanned={({ data }) => scanned(data)} />
+      <View style={{ position: "absolute", top, left: first.x, width: first.width, height: available, alignItems: "center", justifyContent: "center" }} pointerEvents="none">
+        <View style={{ width: size, height: size, borderRadius: 36, borderWidth: 3, borderColor: error ? colors.danger : "#FFFFFF", alignItems: "center", justifyContent: "center", backgroundColor: busy ? "rgba(0,0,0,0.45)" : "transparent" }}>
           {busy && <ActivityIndicator color="#FFFFFF" size="large" />}
         </View>
-        <View style={{ marginTop: space.xl, paddingHorizontal: space.lg, paddingVertical: 10, borderRadius: 999, backgroundColor: "rgba(0,0,0,0.55)", maxWidth: 320 }}>
+        <View style={{ marginTop: space.sm, paddingHorizontal: space.lg, paddingVertical: 10, borderRadius: 24, backgroundColor: "rgba(0,0,0,0.55)", maxWidth: Math.min(320, first.width - 24) }}>
           <T variant="subhead" weight="600" color="#FFFFFF" center>
             {busy ? "Pairing…" : (error ?? "Point at a pairing code or a team invite")}
           </T>
         </View>
       </View>
-      <IconButton icon={X} label="Close" onPress={() => router.back()} color="#FFFFFF" style={{ position: "absolute", top: insets.top + space.sm, left: space.lg, backgroundColor: "rgba(0,0,0,0.45)" }} />
-      <View style={{ position: "absolute", left: space.lg, right: space.lg, bottom: insets.bottom + space.xl, alignItems: "center", gap: space.md }}>
+      <IconButton icon={X} label="Close" onPress={() => router.back()} color="#FFFFFF" style={{ position: "absolute", top: first.y + space.sm, left: first.x + space.lg, backgroundColor: "rgba(0,0,0,0.45)" }} />
+      <ScrollView style={{ position: "absolute", left: controls.x, width: controls.width, top: controls.y + controls.height - helpHeight, height: helpHeight }} contentContainerStyle={{ flexGrow: 1, paddingHorizontal: space.md, paddingBottom: space.md, justifyContent: second ? "center" : "flex-end", alignItems: "center", gap: space.md }}>
         <View style={{ width: "100%", maxWidth: 340, borderRadius: radius.lg, backgroundColor: "rgba(0,0,0,0.72)", overflow: "hidden" }}>
           <Tap
             sink={1}
@@ -156,7 +168,7 @@ export default function Scan() {
           )}
         </View>
         <Button title="Enter a code instead" icon={Keyboard} variant="secondary" style={{ alignSelf: "center" }} onPress={() => router.replace("/pair/manual")} />
-      </View>
+      </ScrollView>
     </Animated.View>
     </GestureDetector>
   );

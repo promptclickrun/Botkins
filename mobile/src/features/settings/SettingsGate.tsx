@@ -3,7 +3,7 @@ import { Platform, useWindowDimensions } from "react-native";
 import { useCan, usePart } from "@/state/hooks";
 import { type AppState, useApp } from "@/state/store";
 import { activeSettingsHostId } from "@/state/unified";
-import { EmptyState, Loading, Page, useTheme } from "@/ui";
+import { EmptyState, Loading, Page, useShape, useTheme } from "@/ui";
 import { WrapRows } from "@/ui/List";
 import { type Access, allowsRoute } from "./directory";
 
@@ -64,7 +64,9 @@ function SettingsGate({ name, scope, children }: { name: string; scope?: string;
 function SettingsLayout({ children }: { children: ReactNode }) {
   const { width, fontScale } = useWindowDimensions();
   const { type } = useTheme();
-  return <WrapRows.Provider value={width - 40 < type.callout.fontSize * fontScale * 17}>{children}</WrapRows.Provider>;
+  const shape = useShape();
+  const content = width - shape.left - shape.right - (shape.margins.marginRight ?? 0);
+  return <WrapRows.Provider value={content - 40 < type.callout.fontSize * fontScale * 17}>{children}</WrapRows.Provider>;
 }
 
 export function settingsLayout({ route, children }: { route: { name: string; params?: object }; children: ReactElement }) {

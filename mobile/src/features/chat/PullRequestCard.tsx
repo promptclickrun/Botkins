@@ -78,10 +78,10 @@ export function useChatPullRequests(messages: readonly Message[] | undefined, en
   });
 }
 
-function PullRow({ row, chatId, last }: { row: CardRow; chatId: string; last: boolean }) {
+function PullRow({ row, chatId, last, select }: { row: CardRow; chatId: string; last: boolean; select?: (url: string) => void }) {
   const { colors } = useTheme();
   // The list gives its place to the pull request: closing that goes back to the chat.
-  const open = () => router.replace(pullSheet(chatId, row.url));
+  const open = () => select ? select(row.url) : router.replace(pullSheet(chatId, row.url));
   const look = row.pull ? rowOf(row.pull) : null;
   return (
     <Tap
@@ -120,7 +120,7 @@ function PullRow({ row, chatId, last }: { row: CardRow; chatId: string; last: bo
 }
 
 /** The PR pill opens the list when the chat names several pull requests. */
-export function ChatPullRequestsSheet({ chatId }: { chatId: string }) {
+export function ChatPullRequestsSheet({ chatId, select }: { chatId: string; select?: (url: string) => void }) {
   const allowed = useCanShowPulls();
   const messages = useApp((state) => state.chats[chatId]?.messages);
   const rows = useChatPullRequests(allowed ? messages : undefined, allowed);
@@ -128,7 +128,7 @@ export function ChatPullRequestsSheet({ chatId }: { chatId: string }) {
     <Sheet title="Pull requests">
       {rows.length > 0 ? (
         <Group>
-          {rows.map((row, index) => <PullRow key={row.url} row={row} chatId={chatId} last={index === rows.length - 1} />)}
+          {rows.map((row, index) => <PullRow key={row.url} row={row} chatId={chatId} last={index === rows.length - 1} select={select} />)}
         </Group>
       ) : (
         <EmptyState title="No pull requests to show" text="This computer couldn't read the pull requests this chat names. Check that the GitHub CLI is signed in on it." />

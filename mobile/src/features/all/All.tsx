@@ -52,7 +52,7 @@ function useTileMetrics() {
   const { width, fontScale } = useWindowDimensions();
   const shape = useShape();
   const scale = Math.min(1.35, Math.max(1, fontScale));
-  const half = (width - shape.left - shape.right - 2 * space.xl - space.md) / 2 - 2 * PAD;
+  const half = (width - shape.left - shape.right - (shape.margins?.marginRight ?? 0) - 2 * space.xl - space.md) / 2 - 2 * PAD;
   const columns = half < type.headline.fontSize * scale * 5 ? 1 : 2;
   const available = columns === 2 ? half : 2 * half + space.md + 2 * PAD;
   const lines = available < type.footnote.fontSize * scale * 10 ? 2 : 1;
@@ -158,7 +158,7 @@ function AllFrame({ children, scroll, scrollEnabled }: { children: ReactNode; sc
     },
   });
   return (
-    <View style={{ flex: 1, backgroundColor: hasBackdrop ? "transparent" : colors.canvas }}>
+    <View style={{ flex: 1, ...shape.margins, backgroundColor: hasBackdrop ? "transparent" : colors.canvas }}>
       {hasBackdrop && <BackdropLayer backdrop={backdrop} />}
       <CompactHeader
         title="All"

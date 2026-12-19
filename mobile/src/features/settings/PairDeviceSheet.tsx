@@ -5,6 +5,8 @@ import * as Clipboard from "expo-clipboard";
 import { Check, CheckCircle2, Copy, Link2, Monitor, QrCode as QrCodeIcon, RefreshCw, Share2 } from "lucide-react-native";
 import { useEffect, useRef, useState } from "react";
 import { Modal, Share, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useShape } from "@/ui/useShape";
 import type { PairedDevice, RemotePairing } from "@/link/types";
 import { formatCode } from "@/link/pairing";
 import { callHost } from "@/state/link";
@@ -41,6 +43,8 @@ export function PairDeviceSheet({
   onClose: () => void;
 }) {
   const { colors } = useTheme();
+  const shape = useShape();
+  const safe = useSafeAreaInsets();
   const [selectedId, setSelectedId] = useState<string | undefined>(initialHostId ?? (hosts.length === 1 ? hosts[0]?.id : undefined));
   const [pairing, setPairing] = useState<RemotePairing | null>(null);
   const [pairedDevice, setPairedDevice] = useState<PairedDevice | null>(null);
@@ -175,7 +179,8 @@ export function PairDeviceSheet({
   };
 
   return (
-    <Modal visible={visible} animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
+    <Modal visible={visible} animationType="slide" supportedOrientations={["portrait", "landscape", "landscape-left", "landscape-right"]} presentationStyle={shape.duo ? "fullScreen" : "pageSheet"} onRequestClose={onClose}>
+      <View style={{ flex: 1, backgroundColor: colors.canvas, ...(shape.duo ? { paddingTop: safe.top, paddingLeft: safe.left, paddingRight: safe.right, ...shape.margins } : {}) }}>
       <Sheet title="Pair a new device" onClose={onClose}>
         {!selected ? (
           <View style={{ gap: space.md }}>
@@ -311,6 +316,7 @@ export function PairDeviceSheet({
           </View>
         ) : null}
       </Sheet>
+      </View>
     </Modal>
   );
 }

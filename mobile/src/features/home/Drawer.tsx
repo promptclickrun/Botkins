@@ -6,6 +6,7 @@ import { I18nManager, ScrollView, StyleSheet, useWindowDimensions, View } from "
 import { GestureDetector, usePanGesture } from "react-native-gesture-handler";
 import Animated, { Easing, useAnimatedStyle, useReducedMotion, useSharedValue, withSpring, withTiming } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { usePageInsets } from "@/ui/windowRegion";
 import { scheduleOnRN } from "react-native-worklets";
 import { openOtherMain } from "@/features/all/open";
 import { openChat } from "@/features/chat/navigate";
@@ -51,11 +52,11 @@ const CLOSE_MS = 180;
 
 export default function Drawer() {
   const { colors, dark } = useTheme();
-  const insets = useSafeAreaInsets();
+  const insets = usePageInsets(useSafeAreaInsets());
   const { width } = useWindowDimensions();
   const reduceMotion = !!useReducedMotion();
   const rtl = I18nManager.isRTL;
-  const panelWidth = drawerWidth(width);
+  const panelWidth = drawerWidth(Math.max(0, width - (insets.left || 0) - insets.right));
   const bots = useBots();
   const chats = useChats();
   const canChatHere = useCan("agents", "chat");
@@ -181,7 +182,7 @@ export default function Drawer() {
         close();
         return true;
       }}
-      style={{ flex: 1, flexDirection: "row" }}
+      style={{ flex: 1, flexDirection: "row", paddingLeft: insets.left, paddingRight: insets.right }}
     >
       <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: "#000000" }, scrimStyle]} />
       <GestureDetector gesture={dismissPan}>

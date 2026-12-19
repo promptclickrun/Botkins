@@ -80,7 +80,7 @@ function PageComing() {
   );
 }
 
-function Body({ panel, chatId }: { panel: PanePanel; chatId: string }) {
+function Body({ panel, chatId, close }: { panel: PanePanel; chatId: string; close: () => void }) {
   const { colors } = useTheme();
   const body = paneBody(panel);
   if (body === "page-coming") return <PageComing />;
@@ -94,7 +94,7 @@ function Body({ panel, chatId }: { panel: PanePanel; chatId: string }) {
         // The text goes to this chat's message box, for the person to read and send.
         onAnswer={(text) => {
           handToChat(chatId, text);
-          router.back();
+          close();
         }}
       />
     );
@@ -197,6 +197,12 @@ export default function PaneSheet() {
 
 function BotPaneSheet() {
   const { chatId, panel: wanted } = useLocalSearchParams<{ chatId: string; panel?: string }>();
+  return <ChatPaneContent chatId={chatId} wanted={wanted} select={panel => router.setParams({ panel })} close={() => router.back()} />;
+}
+
+export function ChatPaneContent({ chatId, wanted, select, close, embedded }: {
+  chatId: string; wanted?: string; select: (id: string) => void; close: () => void; embedded?: boolean;
+}) {
   const { colors } = useTheme();
   const pane = useWatchedChat(chatId)?.pane;
   const bots = useBots();
@@ -204,13 +210,14 @@ function BotPaneSheet() {
   const panel = panels.find((item) => item.id === wanted) ?? paneFront(pane);
 
   useEffect(() => {
+    if (embedded) return;
     paneOpened(chatId);
     // Closed by the person: for the rest of the running turn no bot opens it again. (Closed
     // because a bot asked: nothing to tell.)
     return () => {
       if (!paneClosed()) void api.sidePane(chatId, "closed").catch(() => {});
     };
-  }, [chatId]);
+  }, [chatId, embedded]);
 
   // The tab on screen is the one in front, for every screen that shows this chat.
   const id = panel?.id;
@@ -231,7 +238,7 @@ function BotPaneSheet() {
       <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm, paddingHorizontal: space.lg, paddingBottom: space.sm }}>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flex: 1 }} contentContainerStyle={{ gap: space.sm, alignItems: "center" }}>
           {panels.map((item) => (
-            <Chip key={item.id} label={item.title || "Untitled"} selected={item.id === panel.id} leading={item.unseen && item.id !== panel.id ? <Dot /> : undefined} onPress={() => router.setParams({ panel: item.id })} />
+            <Chip key={item.id} label={item.title || "Untitled"} selected={item.id === panel.id} leading={item.unseen && item.id !== panel.id ? <Dot /> : undefined} onPress={() => select(item.id)} />
           ))}
         </ScrollView>
         <MenuView
@@ -242,7 +249,7 @@ function BotPaneSheet() {
           onPressAction={({ nativeEvent }) => {
             const action = nativeEvent.event as "pin" | "unpin" | "remove";
             void attempt(api.sidePane(chatId, action, panel.id));
-            if (action === "remove" && panels.length === 1) router.back();
+            if (action === "remove" && panels.length === 1) close();
           }}
         >
           <View accessible accessibilityRole="button" accessibilityLabel={"More for " + (panel.title || "this panel")} style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}>
@@ -256,7 +263,7 @@ function BotPaneSheet() {
         </T>
       )}
       <View style={{ flex: 1 }}>
-        <Body key={panel.kind === "screen" || panel.kind === "device" ? panel.id : panel.kind === "rich_ui" ? panel.id + ":" + (panel.frame ?? panel.updatedAt) : panel.id + ":" + panel.updatedAt} panel={panel} chatId={chatId} />
+        <Body key={panel.kind === "screen" || panel.kind === "device" ? panel.id : panel.kind === "rich_ui" ? panel.id + ":" + (panel.frame ?? panel.updatedAt) : panel.id + ":" + panel.updatedAt} panel={panel} chatId={chatId} close={close} />
       </View>
     </Sheet>
   );

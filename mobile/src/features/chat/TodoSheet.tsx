@@ -15,11 +15,15 @@ import { underWay } from "./turn";
 
 export default function TodoSheet() {
   const { id: chatId = "" } = useLocalSearchParams<{ id: string }>();
+  const send = useTodoSheet((state) => (state.target?.chatId === chatId ? state.target.send : undefined));
+  useEffect(() => () => useTodoSheet.setState({ target: null }), []);
+  return <TodoBody chatId={chatId} send={send} close={() => router.back()} />;
+}
+
+export function TodoBody({ chatId, send, close }: { chatId: string; send?: (text: string) => void; close: () => void }) {
   const view = useWatchedChat(chatId);
   const running = useApp((state) => state.running[chatId]);
   const streaming = useApp((state) => Object.hasOwn(state.parts.live?.streams ?? {}, chatId));
-  const send = useTodoSheet((state) => (state.target?.chatId === chatId ? state.target.send : undefined));
-  useEffect(() => () => useTodoSheet.setState({ target: null }), []);
 
   const newest = running ?? (view && latestTurn(undefined, view.messages, view.runs));
   const todos = sessionTodos(newest?.todos, view?.todos);
@@ -28,7 +32,7 @@ export default function TodoSheet() {
   if (!todos?.length)
     return (
       <Sheet title="Todos">
-        <EmptyState icon={ListChecks} title="No todos right now" action="Back" onAction={() => router.back()} />
+        <EmptyState icon={ListChecks} title="No todos right now" action="Back" onAction={close} />
       </Sheet>
     );
 
@@ -41,7 +45,7 @@ export default function TodoSheet() {
           title="Transfer and continue todos"
           variant="secondary"
           onPress={() => {
-            router.back();
+            close();
             requestAnimationFrame(() => send(TRANSFER_TODOS));
           }}
         />

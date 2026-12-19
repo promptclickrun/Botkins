@@ -2,7 +2,7 @@
 import { router, Stack, useScrollToTop } from "expo-router";
 import { HeaderHeightContext } from "expo-router/react-navigation";
 import { CloudOff, RefreshCw, X } from "lucide-react-native";
-import { type ComponentRef, type ReactNode, type RefObject, useContext, useLayoutEffect, useRef } from "react";
+import { type ComponentRef, type ReactNode, type RefObject, createContext, useContext, useLayoutEffect, useRef, useState } from "react";
 import { ActivityIndicator, Platform, RefreshControl, ScrollView, type StyleProp, useWindowDimensions, View, type ViewStyle } from "react-native";
 import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -217,7 +217,7 @@ export function Page({ title, caption, actions, pinned, viewKey, children, tab, 
   };
   if (!scroll)
     return (
-      <View onAccessibilityEscape={onEscape} style={{ flex: 1, backgroundColor: hasBackdrop ? "transparent" : colors.canvas }}>
+      <View onAccessibilityEscape={onEscape} style={{ flex: 1, ...(tab && !pushedTab ? shape.margins : {}), backgroundColor: hasBackdrop ? "transparent" : colors.canvas }}>
         {hasBackdrop && <BackdropLayer backdrop={backdrop} />}
         {fixed}
         <View style={[{ flex: 1 }, padding, contentStyle]}>{body}</View>
@@ -226,7 +226,7 @@ export function Page({ title, caption, actions, pinned, viewKey, children, tab, 
     );
   const Scroller = keyboard ? KeyboardAwareScrollView : ScrollView;
   return (
-    <View onAccessibilityEscape={onEscape} style={{ flex: 1, backgroundColor: hasBackdrop ? "transparent" : colors.canvas }}>
+    <View onAccessibilityEscape={onEscape} style={{ flex: 1, ...(tab && !pushedTab ? shape.margins : {}), backgroundColor: hasBackdrop ? "transparent" : colors.canvas }}>
       {hasBackdrop && <BackdropLayer backdrop={backdrop} />}
       {fixed}
       <Scroller
@@ -275,16 +275,22 @@ export type SheetProps = {
   footer?: ReactNode;
 };
 
+/** In a Duo work page the same body closes its page, not the enclosing navigation stack. */
+export const WorkPage = createContext<(() => void) | undefined>(undefined);
+
 /** A screen shown as a sheet: a title, a way out, and one action. */
 export function Sheet({ title, children, action, onAction, actionDisabled, actionLoading, onClose, scroll = true, contentStyle, footer }: SheetProps) {
   const { colors, control, type } = useTheme();
-  const { fontScale, width } = useWindowDimensions();
+  const { fontScale, width: windowWidth } = useWindowDimensions();
+  const page = useContext(WorkPage);
+  const [measured, setMeasured] = useState(0);
+  const width = measured || windowWidth;
   const stacked = !!action && width < type.headline.fontSize * fontScale * 18;
   const backdrop = usePrefs((prefs) => prefs.backdrop);
   const hasBackdrop = backdrop !== "clean";
   const button = control.sheetButton;
   const insets = useSafeAreaInsets();
-  const close = onClose ?? (() => router.canGoBack() ? router.back() : router.replace("/"));
+  const close = onClose ?? page ?? (() => router.canGoBack() ? router.back() : router.replace("/"));
   // The native sheet lays out its direct children itself, so these views must not be flattened away.
   const closeIcon = <X size={18} color={colors.ink2} strokeWidth={2.4} />;
   const header = (
@@ -317,10 +323,11 @@ export function Sheet({ title, children, action, onAction, actionDisabled, actio
       </View>
     </View>
   );
-  const padding = { paddingHorizontal: space.xl, paddingTop: space.sm, paddingBottom: insets.bottom + space.xxl, gap: space.xl };
+  const padding = { paddingHorizontal: space.xl, paddingTop: space.sm, paddingBottom: page ? space.md : insets.bottom + space.xxl, gap: space.xl };
   return (
     <View
       collapsable={false}
+      onLayout={event => setMeasured(Math.round(event.nativeEvent.layout.width))}
       onAccessibilityEscape={() => {
         close();
         return true;

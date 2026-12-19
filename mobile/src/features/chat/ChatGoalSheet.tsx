@@ -1,9 +1,10 @@
 import { BookMarked, Check, ChevronLeft, CircleDot, ExternalLink, GitPullRequest, Link2, Pause, Pencil, Play, Plus, Square, Target, X } from "lucide-react-native";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useContext, useLayoutEffect, useRef, useState } from "react";
 import { Alert, Keyboard, KeyboardAvoidingView, Modal, Platform, ScrollView, type ScrollViewInstance, StyleSheet, type TextInputInstance, useWindowDimensions, View } from "react-native";
 import { KeyboardController, KeyboardEvents } from "react-native-keyboard-controller";
 import { useReducedMotion } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { WindowRegion } from "@/ui/windowRegion";
 import { api, attempt } from "@/state/link";
 import { Button, Field, FrostLayer, FullTextScale, IconButton, radius, space, T, Tap, useTheme } from "@/ui";
 import { openLink } from "@/ui/LinkHold";
@@ -56,10 +57,12 @@ function useSheetKeyboardHeight() {
 export function ChatGoalSheet({ id, goal, online, close, agent }: Props) {
   const { colors } = useTheme();
   const safe = useSafeAreaInsets();
+  const region = useContext(WindowRegion);
   const reduced = useReducedMotion();
-  const { height, width, fontScale } = useWindowDimensions();
+  const { height, width: windowWidth, fontScale } = useWindowDimensions();
+  const width = windowWidth - (region.marginRight ?? 0);
   const keyboard = useSheetKeyboardHeight();
-  const room = height - safe.top - (keyboard || safe.bottom);
+  const room = height - safe.top - Math.max(keyboard, region.marginBottom ?? safe.bottom);
   const tight = room < 310;
   const narrow = width - safe.left - safe.right < 365 || fontScale > 1.2;
   const [draft, setDraft] = useState<Draft | undefined>(() => goal ? undefined : { ...blank, action: "start" });
@@ -138,10 +141,10 @@ export function ChatGoalSheet({ id, goal, online, close, agent }: Props) {
   // Keyboard Controller sets Android modal windows to ADJUST_NOTHING. Reserve the IME once, outside the entire sheet.
   return <Modal visible transparent supportedOrientations={["portrait", "landscape", "landscape-left", "landscape-right"]}
     animationType={reduced ? "none" : "slide"} onRequestClose={canGoBack ? back : dismiss}>
-    <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={{ flex: 1, alignItems: "center", justifyContent: "flex-end", paddingTop: safe.top, paddingBottom: Platform.OS === "android" ? keyboard : 0, backgroundColor: colors.scrim }}>
+    <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={{ flex: 1, ...region, alignItems: "center", justifyContent: "flex-end", paddingTop: safe.top, paddingLeft: safe.left, paddingRight: safe.right, paddingBottom: Platform.OS === "android" ? keyboard : 0, backgroundColor: colors.scrim }}>
       <Tap onPress={dismiss} accessible={false} importantForAccessibility="no" style={StyleSheet.absoluteFill} />
       <View accessibilityViewIsModal onAccessibilityEscape={dismiss} style={{ width: "100%", maxWidth: 560, maxHeight: tight ? "100%" : "94%", flexShrink: 1, overflow: "hidden",
-        paddingLeft: safe.left, paddingRight: safe.right, paddingBottom: keyboard ? 0 : Math.max(safe.bottom, space.sm), borderTopLeftRadius: 32, borderTopRightRadius: 32 }}>
+        paddingBottom: keyboard || region.marginBottom ? 0 : Math.max(safe.bottom, space.sm), borderTopLeftRadius: 32, borderTopRightRadius: 32 }}>
         <FrostLayer />
         {!tight && <View style={{ width: 40, height: 5, marginTop: space.sm, alignSelf: "center", borderRadius: radius.pill, backgroundColor: colors.lineStrong }} />}
         {!singleBar && <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm, paddingLeft: canGoBack ? space.sm : space.xl, paddingRight: space.md, flexShrink: 0 }}>

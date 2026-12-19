@@ -6,6 +6,7 @@ import { barTabs, isPin } from "@/state/tabs";
 import { useMemo, useState } from "react";
 import { Modal, ScrollView, View, useWindowDimensions } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { usePageInsets } from "@/ui/windowRegion";
 import { changeAppearance } from "@/features/settings/changes";
 import type { Bot } from "@/link/types";
 import { startBotId } from "@/state/homeTarget";
@@ -81,7 +82,7 @@ function StartPicker({ first, close, onShow }: { first?: boolean; close: () => v
   const { colors } = useTheme();
   const { height, width, fontScale } = useWindowDimensions();
   const motion = useMotion();
-  const insets = useSafeAreaInsets();
+  const insets = usePageInsets(useSafeAreaInsets());
   const primary = useApp(state => state.pairing?.serverId ?? null);
   const bots = useBots();
   const access = useWorkAccess();
@@ -108,10 +109,10 @@ function StartPicker({ first, close, onShow }: { first?: boolean; close: () => v
     else changeAppearance(patch);
     close();
   };
-  const stack = width < (first ? 290 : 370) * fontScale;
+  const stack = width - (insets.left ?? 0) - insets.right < (first ? 290 : 370) * fontScale;
   const title = target ? selected?.title ?? "Unavailable" : "Last used";
-  return <Modal transparent visible animationType={motion ? "fade" : "none"} onShow={onShow} onRequestClose={close}>
-    <View accessibilityViewIsModal onAccessibilityEscape={close} style={{ flex: 1, alignItems: "center", justifyContent: "center", paddingHorizontal: space.lg, paddingTop: insets.top, paddingBottom: insets.bottom, backgroundColor: "rgba(0,0,0,0.48)" }}>
+  return <Modal transparent visible supportedOrientations={["portrait", "landscape", "landscape-left", "landscape-right"]} animationType={motion ? "fade" : "none"} onShow={onShow} onRequestClose={close}>
+    <View accessibilityViewIsModal onAccessibilityEscape={close} style={{ flex: 1, alignItems: "center", justifyContent: "center", paddingLeft: space.lg + (insets.left ?? 0), paddingRight: space.lg + insets.right, paddingTop: insets.top, paddingBottom: insets.bottom, backgroundColor: "rgba(0,0,0,0.48)" }}>
       <Glass style={{ maxHeight: height - insets.top - insets.bottom - 24, maxWidth: 412, width: "100%", borderRadius: 32, overflow: "hidden", backgroundColor: tint(colors.surface, 0.95) }}>
         <ScrollView bounces={false} contentContainerStyle={{ padding: space.lg, gap: space.md }}>
           <T center variant="title1" accessibilityRole="header">{first ? "Where should Botkins open?" : "Start screen"}</T>
