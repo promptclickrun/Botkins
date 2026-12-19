@@ -319,6 +319,8 @@ export function snapshotOf(parts, own = {}) {
     templates: parts.templates ?? [],
     wiki: { revision: parts.revs?.wiki ?? 0 },
     artifacts: { revision: parts.revs?.artifacts ?? 0 },
+    // Standalone hooks ("hooks-v1"): the owner's only, so a member's view has none.
+    ...(Number.isFinite(parts.revs?.hooks) && { hooks: { revision: parts.revs.hooks } }),
     providers: { revision: parts.revs?.providers ?? 0 },
     ...(Number.isFinite(parts.revs?.feedBrief) && { feedBriefRevision: parts.revs.feedBrief }),
     // Things of the host's own computer that a client has no part in.

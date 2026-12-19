@@ -147,6 +147,8 @@ Copilot SDK sessions receive a per-bot plugin directory for supported content. B
 - `errorOccurred` for each failed model request. As on Copilot, its answer doesn't change what happens.
 - `sessionEnd` when Botkins lets the harness process go, or the process ends.
 
+Your own [standalone hooks](HOOKS.md) run at the same points, after the plugins' hooks for each event, so each hook runs once.
+
 `subagentStart` and `subagentStop` are about two kinds of child:
 
 - **Botkins' own children** (`subagent_run`), on any harness that runs hooks (Botkins, Copilot, Pi). Botkins runs the parent turn's `subagentStart` before the child's first message, and what it adds goes before the child's task. It runs `subagentStop` once when the child has answered, with the child's reply. Its `modifiedResponse` is what the parent gets. A child that fails or is stopped has no `subagentStop`. Each hook is told the child's id (the id `subagent_run` returns), `agentType` `botkins-subagent`, the label, and the parent turn. The child's own session runs the plugin's other hooks with that `agentId`, and no session or subagent hooks of its own. A turn without plugin access gives its children no hooks.

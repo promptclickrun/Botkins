@@ -703,8 +703,8 @@ export class Subagents {
   async _hook(task, sessionId, name, input) {
     const handler = task?.pluginHooks?.handlers?.[name];
     if (typeof handler !== "function") return null;
-    // A plugin switched off, removed, taken from this bot or updated to another revision while the child ran hears nothing more.
-    if (task.pluginAuthorized && !task.pluginAuthorized()) return null;
+    // A plugin switched off, removed, taken from this bot or updated to another revision while the child ran hears nothing more:
+    // its handlers check that themselves (hooks.mjs authorizedHooks), so the person's standalone hooks still run.
     try {
       return (await handler({ sessionId, timestamp: new Date(), workingDirectory: "", ...input }, { sessionId })) ?? null;
     } catch {

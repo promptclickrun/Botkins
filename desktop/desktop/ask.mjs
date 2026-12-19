@@ -241,7 +241,7 @@ const SECTION = {
 };
 
 export const ASK_PERSON_DESCRIPTION =
-  "Ask the person a question and wait for the answer, on a rich card in the chat (desktop and phone). Use it when the person needs context to decide: give a one-paragraph `summary`, optional `context` sections (text or a small table, folded by default) and `links`, and `options` each with a `description`, marking the one you recommend. A typed answer is always possible unless allowCustom is false. For several related decisions, pass `questions` (2 to 12): the person steps through them and every answer comes back at once, keyed by question. If the person answers late, the answer comes as a new message.";
+  "Ask the person a question or let them choose an option on a chat card. Wait for their answer. Give a one-paragraph `summary`, optional folded `context` sections (text or a small table) and `links`. Describe each option and mark your recommendation. Typed answers are allowed unless allowCustom is false. For 2 to 12 related decisions, pass `questions` to get all answers at once, keyed by question. Late answers arrive as new messages.";
 
 /** The ask_person tool: a question card with the rich fields above. Only where the person can answer (see tool-policy.mjs). */
 export function askPersonTool(ws, bot, chat, run, task, ask) {

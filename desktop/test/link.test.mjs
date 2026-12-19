@@ -9,6 +9,7 @@ import { Workspace } from "./starter.mjs";
 import { fakeClient, tempDir } from "./fake-copilot.mjs";
 import { oauthMcpServer } from "./oauth-server.mjs";
 import { pluginHandlers } from "../desktop/plugins.mjs";
+import { hookHandlers } from "../desktop/hooks.mjs";
 import { LinkHost, qrPath, REMOTE_METHODS } from "../desktop/link/index.mjs";
 import { COMPOSIO_METHODS, EXTERNAL_AGENT_METHODS, MCP_APP_METHODS } from "../desktop/link/methods.mjs";
 
@@ -23,6 +24,7 @@ const handlers = new Set([...table.matchAll(/^ {4}(?:([\w]+)|"([\w.]+)"): /gm), 
 if (shared.includes("...pluginHandlers(workspace.plugins, savedCredentials)")) {
   for (const name of Object.keys(pluginHandlers({}, {}))) handlers.add(name);
 }
+if (shared.includes("...hookHandlers(workspace.hooks)")) for (const name of Object.keys(hookHandlers({}))) handlers.add(name);
 // Marketplace › Apps: one factory gives every Composio call (desktop/composio.mjs).
 if (/\.\.\.composioHandlers\(/.test(shared)) for (const name of COMPOSIO_METHODS) handlers.add(name);
 // The view of an MCP App in a chat: one factory gives its calls (desktop/mcp-apps.mjs).

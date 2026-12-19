@@ -1,0 +1,25 @@
+{
+  "name": "example-hooks",
+  "schemaVersion": 2,
+  "hooks": [
+    {
+      "name": "format-typescript",
+      "version": "1.0.0",
+      "source": "./hooks/format-typescript.json",
+      "summary": "Run Prettier on a TypeScript file after the bot edits it.",
+      "category": "development",
+      "author": "Botkins",
+      "license": "MIT",
+      "keywords": ["prettier", "format"]
+    },
+    {
+      "name": "protect-env-files",
+      "version": "1.0.0",
+      "source": "./hooks/protect-env-files.json",
+      "summary": "Deny any edit to a .env file.",
+      "category": "development",
+      "author": "Botkins",
+      "license": "MIT"
+    }
+  ]
+}

@@ -2,6 +2,7 @@ import type { AppAccount, MailProvider, MailSettings } from "./shared/appAccount
 import type { WalletProfile } from "./shared/walletProfile";
 import type { OrchestrationPreview, OrchestrationPreviewInput, OrchestrationRule } from "./shared/orchestrationRules";
 import type { MarketPersonality, PersonalityAction, PersonalityLibrary } from "./shared/personalities";
+import type { Hook, HookEvent, HookInput, HookRun, HookTestResult, MarketHookListing, MarketHookPreview } from "./shared/hooks";
 export type { MarketPersonality, Personality, PersonalityAction, PersonalityLibrary } from "./shared/personalities";
 import type { ProactiveAction, ProactiveAlert } from "./shared/proactiveCard";
 export type { ProactiveAlert } from "./shared/proactiveCard";
@@ -182,7 +183,7 @@ export type MarketRecipeUninstallResult = {
   removed: boolean;
 };
 
-export type MarketCatalog = { skills: MarketSkillListing[]; packs: MarketPackListing[]; templates: MarketTemplateListing[]; errors?: { marketplace: string; error: string }[] };
+export type MarketCatalog = { skills: MarketSkillListing[]; packs: MarketPackListing[]; templates: MarketTemplateListing[]; hooks?: MarketHookListing[]; errors?: { marketplace: string; error: string }[] };
 export type MarketSkillReview = CatalogPreview & {
   source: SkillSource & { catalog: string; version: string };
   files: string[]; executable: string[]; size: number; listing: MarketSkillListing;
@@ -1909,6 +1910,8 @@ export type State = {
   mcpServers?: McpServer[];
   /** Goes up whenever the wiki changes; read the wiki itself with wikiTree() and wikiPage(). */
   wiki?: { revision: number };
+  /** Standalone hooks: read them with `hooks.list` when the revision changes ("hooks-v1"). */
+  hooks?: { revision: number; count?: number };
   /** Goes up when a model provider's status or models may have changed (ask providers() and models() again). */
   providers?: {
     revision: number;
@@ -2940,6 +2943,17 @@ declare global {
       setPersonality(botId: string | null, action: PersonalityAction): Promise<PersonalityLibrary>;
       "market.personalityList"(botId: string | null): Promise<{ items: MarketPersonality[]; errors: string[] }>;
       "market.personalityPreview"(botId: string | null, id: string): Promise<MarketPersonality & { text: string; token: string; current: string }>;
+      /** Standalone hooks ("hooks-v1", desktop/hooks.mjs). The owner's alone. */
+      "hooks.list"(): Promise<{ hooks: Hook[]; events: HookEvent[] }>;
+      "hooks.create"(input: HookInput): Promise<Hook>;
+      "hooks.update"(id: string, patch: Partial<HookInput>): Promise<Hook>;
+      "hooks.setEnabled"(id: string, enabled: boolean): Promise<Hook>;
+      "hooks.remove"(id: string): Promise<{ removed: string }>;
+      "hooks.test"(id: string): Promise<HookTestResult>;
+      "hooks.runs"(id: string, limit?: number): Promise<{ runs: HookRun[] }>;
+      /** A Marketplace hook's review and install ("hooks-market-v1"). The install never runs it. */
+      "market.hookPreview"(id: string): Promise<MarketHookPreview>;
+      "market.hookInstall"(token: string, options?: { bots?: "all" | string[]; enabled?: boolean }): Promise<Hook>;
       /** A bot's compiled voice context digest (desktop/voice-context.mjs). Owner-only; from another computer, needs "bot-voice-context-v1". */
       botVoiceContext(botId: string): Promise<BotVoiceContext>;
       /** Rebuilds a bot's compiled voice context digest now. Owner-only; needs "bot-voice-context-v1". */

@@ -344,6 +344,28 @@ botkins plugins bots memory --bot Nova
 - **A command that Botkins prints for you to run** has each word quoted for a shell when it needs it. An id that has a character that cannot be shown is not printed as a command: take it from `botkins plugins list --json`.
 - Only the text of a plugin gets this care. A name that you gave (a bot's name in an error, or in the log) is printed as it is, with its emoji and its joiners. Only a control character and a mark that turns text around are written as a number.
 
+## Hooks
+
+A hook is your own shell command for one event of a chat, with no plugin around it: after a tool edits a file, before a tool runs, when a message is sent, when the bot finishes, and more. It runs on this computer as the user that runs Botkins, in the chat's folder, with your `PATH` and home folder and none of Botkins' own keys.
+
+```sh
+botkins hooks add --name Format --event postToolUse --tools edit,write --files '*.ts' --command 'npx prettier --write "$(jq -r .toolArgs.path)"'
+botkins hooks add --name Gate --event agentStop --command-file gate.sh --bot Nova
+botkins hooks test Format
+botkins hooks runs Format --limit 5
+botkins hooks market show lint@some-market
+botkins hooks market install --yes --token <token> -- lint@some-market
+```
+
+- **The command is shown whole and needs your yes.** `hooks add`, an `hooks edit` that changes what runs (the command, the event, the conditions, the time limit) or gives it to more bots, `hooks enable` and `hooks test` print the whole hook on standard error, also with `--json`, and ask. With no terminal they need `--yes`. A rename, fewer bots and `hooks disable` ask nothing.
+- **The command** comes from `--command <text>`, from `--command-file <path>`, or from standard input with the word `-`. Standard input cannot also answer the question, so `-` needs `--yes`.
+- **Conditions** are for the tool events (`preToolUse`, `postToolUse`, `postToolUseFailure`): `--tools edit,write` and `--files '*.ts,src/**'`. `hooks edit --clear-conditions` takes them away. Without `--bot` a hook is for every bot, also new ones. `--timeout` is 0.25 to 30 seconds (10). `--off` saves it switched off.
+- **`hooks show <hook>`** prints the whole command. **`hooks runs <hook>`** lists the latest runs, newest first, with the end of a failed run's error output, secrets replaced by `[redacted]`. **`hooks test <hook>`** runs it once with a sample event in its own data folder, and nothing goes to a chat.
+- **`hooks remove <hook>`** removes it with its run history and asks first (`--yes` with no terminal).
+- **A hook from a marketplace.** `hooks market show <listing-id>` prints the whole command and a token for exactly that review, good for 10 minutes. At a terminal, `hooks market install <listing-id>` shows it and asks. With no terminal, give `--yes --token <token>`: `--yes` alone is refused. Installing runs nothing.
+- **A bot does not do this from its shell.** With `BOTKINS_BOT_ID` set, `hooks add`, `edit`, `enable`, `test` and `market install` are refused. The bot's `hook_add`, `hook_update` and `hook_test` tools show the person the whole command on a card and ask.
+- **The service keeps the rule too.** Its socket refuses a new command, a change to what runs, more bots, a switch-on, a test, a remove or a marketplace install without `{ "agreed": true }` as the last argument. The log names the hook, never its command.
+
 ## Apps (Composio)
 
 Marketplace › Apps: the apps of your own Composio account. The computer's Composio tool (the tool at `https://connect.composio.dev/mcp`) does the work with its own sign-in. Choose which bots can use it when you sign in with Composio in the app's window, or run `botkins tools add composio --bot Nova --url https://connect.composio.dev/mcp` and then `botkins tools sign-in composio`.

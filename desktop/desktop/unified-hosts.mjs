@@ -31,8 +31,8 @@ export function activeSettingsHostId(chosen, remotes = []) {
 export function settingsViewFor(chosen, remotes) {
   const entry = remotes.find(({ host }) => host.id === chosen);
   if (!entry) return undefined;
-  const { settings, team, adminMode, mcpServers, plugins, skills, providers, remotePhones, macTools, proactive } = entry.snapshot;
-  return { host: entry.host, settings, team, adminMode, mcpServers, plugins, skills, providers, remotePhones, macTools,
+  const { settings, team, adminMode, mcpServers, plugins, skills, providers, remotePhones, macTools, proactive, hooks } = entry.snapshot;
+  return { host: entry.host, settings, team, adminMode, mcpServers, plugins, skills, providers, remotePhones, macTools, ...(hooks && { hooks }),
     ...(proactive && { proactive: { enabled: proactive.enabled, chatMode: proactive.chatMode } }) };
 }
 
@@ -1301,6 +1301,16 @@ const HOST_SCOPED_CALLS = new Set([
   "market.packInstall",
   "market.templatePreview",
   "market.templateInstall",
+  // Standalone hooks are each computer's own ("hooks-v1", "hooks-market-v1").
+  "market.hookPreview",
+  "market.hookInstall",
+  "hooks.list",
+  "hooks.create",
+  "hooks.update",
+  "hooks.setEnabled",
+  "hooks.remove",
+  "hooks.test",
+  "hooks.runs",
   "market.recipeList",
   "market.recipePreview",
   "market.recipeInstall",

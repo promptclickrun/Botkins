@@ -1,3 +1,4 @@
+import { afterConnection } from "@/state/firstRun";
 import { type Href, router, useLocalSearchParams } from "expo-router";
 import { Check, ScanLine, Users } from "lucide-react-native";
 import { useEffect, useRef, useState } from "react";
@@ -72,7 +73,7 @@ export default function Join() {
     await forget(JOIN_ATTEMPT_KEY).catch(() => {});
     setView({ phase: "approved", pairing, teamName: target?.name });
     haptic.success();
-    setTimeout(() => router.dismissTo(startPath(usePrefs.getState())), 1200);
+    setTimeout(() => void afterConnection(startPath(usePrefs.getState())), 1200);
   }
 
   async function receive(next: JoinViewState) {

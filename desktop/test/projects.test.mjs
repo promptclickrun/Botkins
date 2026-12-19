@@ -322,6 +322,9 @@ test("artifacts on a project: attach, move to the front, take off, and one that 
     ["app-accounts-v1", ["mcpCatalog.addMail", "mcpCatalog.removeAccount"]],
     ["install-bots-v1", ["saveSkill", "skills.upload", "skillsCatalog.install", "addSkillFolderAt", "saveMcpServer", "importMcpServers", "mcpCatalog.add"]],
     ["computer-use-model-v1", ["models", "setModel", "setPreferences"]],
+    ["orchestration-rules-v1", ["models", "previewOrchestration", "setPreferences"]],
+    ["hooks-v1", ["hooks.list", "hooks.create", "hooks.update", "hooks.setEnabled", "hooks.remove", "hooks.test", "hooks.runs"]],
+    ["hooks-market-v1", ["market.hookPreview", "market.hookInstall"]],
   ]) {
     gated.add(capability);
     assert.ok(linkCapabilities(new Set(methods)).includes(capability));

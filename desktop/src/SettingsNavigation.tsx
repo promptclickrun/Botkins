@@ -3,7 +3,7 @@ import {
   AudioLines, Bell, Blocks, BrainCircuit, Bug, ChartNoAxesColumn, ChevronLeft, ChevronRight, ChevronsUpDown,
   Clock3, Cpu, FlaskConical, GitBranch, Globe, HardDrive, ImagePlus, Info, LayoutGrid, LockKeyhole, MessageCircle,
   Monitor, MonitorSmartphone, MoonStar, Palette, PanelLeft, Puzzle, Radio, Route, Search, Server, Settings2,
-  ShieldCheck, SlidersHorizontal, Smartphone, Sparkles, Store, UserCircle, Users, UsersRound, Waves, X, type LucideIcon,
+  ShieldCheck, SlidersHorizontal, Smartphone, Sparkles, Store, UserCircle, Users, UsersRound, Waves, Webhook, X, type LucideIcon,
 } from "lucide-react";
 import { GROUPS, parentOf, searchPages, SECTION_TEXT, type SectionId } from "./settingsLayout";
 import { memberTeam } from "./teamAccess";
@@ -14,7 +14,7 @@ const icons: Record<SectionId, LucideIcon> = {
   limits: ChartNoAxesColumn, decision: Route, pool: Blocks,
   appearance: Palette, sliders: Waves, sidebar: PanelLeft, chats: MessageCircle, personalities: Sparkles, voice: AudioLines, notifications: Bell, quiet: MoonStar,
   roster: UsersRound, team: Users, profile: UserCircle, zones: Globe, people: UsersRound, teamwork: UsersRound,
-  tools: Puzzle, channels: Radio, github: GitBranch, skills: Sparkles, marketplace: Store, mcp: Server,
+  tools: Puzzle, channels: Radio, github: GitBranch, skills: Sparkles, hooks: Webhook, marketplace: Store, mcp: Server,
   permissions: ShieldCheck, credentials: LockKeyhole, access: ShieldCheck, this: MonitorSmartphone, computers: Monitor, phone: Smartphone,
   advanced: SlidersHorizontal, harness: Cpu, running: Monitor, storage: HardDrive, node: Cpu, images: ImagePlus,
   experimental: FlaskConical, feedback: Bug, about: Info,

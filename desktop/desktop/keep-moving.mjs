@@ -161,7 +161,8 @@ export function senderKey(item) {
  * Whether a queued message may be read together with the ones beside it: a command (`/compact`) and a
  * spoken line each need a turn of their own. A recipe event is data, not a person's message.
  */
-export const mergeable = (item) => typeof item?.text === "string" && !item.text.startsWith("/") && !item.voiceId && !item.taskId && !item.taskReviewId && !item.recipeEvent;
+// A message a hook sent (`hookChain`) is its own turn: read with another, its chain would be lost and the hook would run again.
+export const mergeable = (item) => typeof item?.text === "string" && !item.text.startsWith("/") && !item.voiceId && !item.taskId && !item.taskReviewId && !item.recipeEvent && !item.hookChain;
 
 /**
  * Takes the next turn's messages off the front of a chat's queue: the first one, and each message

@@ -1,0 +1,10 @@
+{
+  "format": "botkins.hook",
+  "version": 1,
+  "name": "Format TypeScript",
+  "description": "Prettier on each edited .ts or .tsx file.",
+  "event": "postToolUse",
+  "conditions": { "tools": ["edit", "write", "patch"], "files": ["*.ts", "*.tsx"] },
+  "command": "node -e 'let d=\"\";process.stdin.on(\"data\",b=>d+=b).on(\"end\",()=>{const a=JSON.parse(d).toolArgs||{};const f=a.path||a.filePath;if(f)require(\"child_process\").spawnSync(\"npx\",[\"--no-install\",\"prettier\",\"--write\",f],{stdio:\"ignore\"})})'",
+  "timeoutSec": 20
+}

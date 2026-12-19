@@ -59,6 +59,10 @@ export const MARKET_V2_METHODS = [
   "market.catalog", "market.skillImage", "market.skillPreview", "market.skillInstall",
   "market.packPreview", "market.packInstall", "market.templatePreview", "market.templateInstall",
 ];
+/** Standalone hooks ("hooks-v1", desktop/hooks.mjs): a person's own lifecycle hooks, with no plugin. */
+export const HOOK_METHODS = ["hooks.list", "hooks.create", "hooks.update", "hooks.setEnabled", "hooks.remove", "hooks.test", "hooks.runs"];
+/** Standalone hooks from a Marketplace ("hooks-market-v1"): listed, reviewed and installed like a skill. */
+export const HOOK_MARKET_METHODS = ["market.hookPreview", "market.hookInstall"];
 export const PERSONALITY_METHODS = ["personalities", "setPersonality", "market.personalityList", "market.personalityPreview"];
 /** Signed Marketplace A2UI recipes ("a2ui-recipes-market-v1", desktop/recipe-market-host.mjs). */
 export const RECIPE_MARKET_METHODS = [
@@ -337,6 +341,9 @@ export const REMOTE_METHODS = new Set([
   // Marketplace format version 2 ("marketplace-v2-v1"): catalog skills, packs and version 3 templates
   ...MARKET_V2_METHODS,
   ...PERSONALITY_METHODS,
+  // Standalone hooks ("hooks-v1") and the ones a Marketplace lists ("hooks-market-v1")
+  ...HOOK_METHODS,
+  ...HOOK_MARKET_METHODS,
   // Signed Marketplace A2UI recipes ("a2ui-recipes-market-v1")
   ...RECIPE_MARKET_METHODS,
   ...RECIPE_DRAFT_METHODS,
@@ -481,7 +488,7 @@ export function checkedAgentFrom(raw, state) {
 
 /** Both the Link and the receiving app check the caller. Author, script and routing grants are the app's alone. */
 export function deviceSendOptions(options, state, { principal, deviceKind, gadget, browser }) {
-  const { from, agentOrigin: _origin, author: _author, allowScript: _script, routerPolicy: _policy, dispatchModel: _model, ...rest } = options;
+  const { from, agentOrigin: _origin, author: _author, allowScript: _script, routerPolicy: _policy, dispatchModel: _model, hookChain: _hookChain, ...rest } = options;
   if (from?.kind !== "agent") return rest;
   if (principal?.kind !== "owner" || gadget || browser || ![undefined, "phone", "desktop"].includes(deviceKind))
     throw new Error("Only the owner's phone or computer can send a message from an outside agent.");
@@ -688,6 +695,94 @@ function fileArgs(method, args) {
     default:
       return null;
   }
+}
+
+// Standalone hooks (desktop/hooks.mjs checks each field again: these are the shapes).
+const HOOK_FIELDS = ["name", "description", "event", "command", "conditions", "bots", "timeoutSec", "enabled"];
+function hookFields(value, { partial }) {
+  if (!plain(value) || !within(value, HOOK_FIELDS)) refuse("Check the hook.");
+  const out = {};
+  for (const key of ["name", "description", "event"]) {
+    if (value[key] === undefined) continue;
+    if (key === "description" && (value[key] === null || value[key] === "")) { out[key] = null; continue; }
+    if (typeof value[key] !== "string" || value[key].length > 300 || /[\0\r\n]/.test(value[key])) refuse("Check the hook's " + key + ".");
+    out[key] = value[key];
+  }
+  if (value.command !== undefined) {
+    if (typeof value.command !== "string" || !value.command.trim() || value.command.length > 4000 || value.command.includes("\0")) refuse("Give the hook a command of up to 4,000 characters.");
+    out.command = value.command;
+  }
+  if (value.conditions !== undefined) {
+    if (value.conditions === null) out.conditions = null;
+    else {
+      if (!plain(value.conditions) || !within(value.conditions, ["tools", "files"])) refuse("Conditions are tools and files.");
+      const list = (items) => {
+        if (items === undefined) return undefined;
+        if (!Array.isArray(items) || items.length > 20 || !items.every((item) => typeof item === "string" && item.length > 0 && item.length <= 200 && !/[\0\r\n]/.test(item))) refuse("Give up to 20 patterns of one line each.");
+        return [...items];
+      };
+      const tools = list(value.conditions.tools);
+      const files = list(value.conditions.files);
+      out.conditions = { ...(tools && { tools }), ...(files && { files }) };
+    }
+  }
+  if (value.bots !== undefined) {
+    if (value.bots !== "all" && (!Array.isArray(value.bots) || !value.bots.length || value.bots.length > 200 || !value.bots.every((id) => clean(id) && id.length <= 200))) refuse("Choose which bot runs the hook, or all bots.");
+    out.bots = value.bots === "all" ? "all" : [...value.bots];
+  }
+  if (value.timeoutSec !== undefined) {
+    if (typeof value.timeoutSec !== "number" || !Number.isFinite(value.timeoutSec) || value.timeoutSec < 0.25 || value.timeoutSec > 30) refuse("A hook's time limit is 0.25 to 30 seconds.");
+    out.timeoutSec = value.timeoutSec;
+  }
+  if (value.enabled !== undefined) {
+    if (typeof value.enabled !== "boolean") refuse("Check the hook.");
+    out.enabled = value.enabled;
+  }
+  if (!partial && (out.name === undefined || out.event === undefined || out.command === undefined)) refuse("A hook needs a name, an event and a command.");
+  return out;
+}
+const hookId = (value) => {
+  if (!clean(value) || value.length > 100) refuse("That hook can't be found.");
+  return value;
+};
+/** The arguments of a `hooks.*` or `market.hook*` call, cut to its shape. */
+export function hookArgs(method, args) {
+  switch (method) {
+    case "hooks.list":
+      return [];
+    case "hooks.create":
+      if (args.length !== 1) refuse("Check the hook.");
+      return [hookFields(args[0], { partial: false })];
+    case "hooks.update":
+      if (args.length !== 2) refuse("Check the hook.");
+      return [hookId(args[0]), hookFields(args[1], { partial: true })];
+    case "hooks.setEnabled":
+      if (args.length !== 2 || typeof args[1] !== "boolean") refuse("Turn the hook on or off.");
+      return [hookId(args[0]), args[1]];
+    case "hooks.remove":
+    case "hooks.test":
+      if (args.length !== 1) refuse("Choose a hook.");
+      return [hookId(args[0])];
+    case "hooks.runs": {
+      if (args.length < 1 || args.length > 2) refuse("Choose a hook.");
+      return args[1] === undefined ? [hookId(args[0])] : [hookId(args[0]), Math.max(1, Math.min(50, Math.floor(Number(args[1])) || 50))];
+    }
+    case "market.hookPreview":
+      if (args.length !== 1 || !clean(args[0]) || args[0].length > 300) refuse("Choose a hook from Market.");
+      return [args[0]];
+    case "market.hookInstall": {
+      const [token, options = {}] = args;
+      if (args.length < 1 || args.length > 2 || typeof token !== "string" || !/^[0-9a-f-]{36}$/.test(token) || !plain(options) || !within(options, ["bots", "enabled"])) refuse("Open the hook's review again before installing.");
+      const out = {};
+      if (options.bots !== undefined) out.bots = hookFields({ bots: options.bots }, { partial: true }).bots;
+      if (options.enabled !== undefined) {
+        if (typeof options.enabled !== "boolean") refuse("Check the hook.");
+        out.enabled = options.enabled;
+      }
+      return [token, out];
+    }
+  }
+  return args;
 }
 
 // Plugins (docs/plugins.md). Ids are opaque: only their length and shape are checked here.
@@ -1008,6 +1103,7 @@ export function remoteArgs(method, args, context = {}) {
     }
     return [bot];
   }
+  if (HOOK_METHODS.includes(method) || HOOK_MARKET_METHODS.includes(method)) return hookArgs(method, args);
   if (method === "inboxTodos") {
     if (args.length !== 1) throw new Error("Use one to-do request.");
     return [inboxTodoRequest(args[0])];

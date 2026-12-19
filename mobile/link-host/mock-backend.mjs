@@ -11,10 +11,12 @@ import { createHash, randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { basename, join, posix } from "node:path";
 import { fileURLToPath } from "node:url";
+import { isDeepStrictEqual } from "node:util";
 import { demoGitHub } from "./mock-prs.mjs";
 import { STARTERS, starterById } from "./starters.mjs";
 import { DemoSignIns } from "./mock-signin.mjs";
 import { DemoUpdates } from "./mock-update.mjs";
+import { MockHooks } from "./mock-hooks.mjs";
 import { DEMO_FEATURED, demoCatalogAdd, demoCatalogList } from "./mock-catalog.mjs";
 import { uploadSkill } from "./skill-import.mjs";
 import { applyInstallDefaults, assignInstall, changePrivateSkill, forgetBotSwitches, forgetInstall, installBots, renameSharedSkill } from "./install-bots.mjs";
@@ -1720,6 +1722,10 @@ export class MockBackend {
     // "app-update-v1": made-up updates of this computer's own Botkins (mock-update.mjs, BOTKINS_DEV_UPDATE).
     this.updates = new DemoUpdates(this, process.env.BOTKINS_DEV_UPDATE);
     if (this.updates.capable) this.capabilities.push("app-update-v1");
+    // Standalone hooks ("hooks-v1", "hooks-market-v1"; mock-hooks.mjs): in memory, and no command ever runs. BOTKINS_DEV_HOOKS=off or =nomarket.
+    this.demoHooks = new MockHooks(this);
+    this.capabilities.push(...this.demoHooks.capabilities);
+    Object.assign(this.handlers, this.demoHooks.handlers());
     // "agent-templates-v1" (docs/agent-templates.md): made-up templates. Left out with BOTKINS_DEV_AGENTS=off.
     if (process.env.BOTKINS_DEV_AGENTS !== "off") this.capabilities.push("agent-templates-v1", "agent-template-bundles-v1");
     // A chat's workspace files ("workspace-files-v1"): BOTKINS_DEV_FILES=off is a computer from before them.
@@ -3171,7 +3177,7 @@ export class MockBackend {
           const old = before.get(rule.id);
           if (old) {
             const { by: oldBy, updatedAt: oldAt, ...oldFields } = old;
-            if (JSON.stringify(oldFields) === JSON.stringify(fields)) return old;
+            if (isDeepStrictEqual(oldFields, fields)) return old;
           }
           return fields;
         });

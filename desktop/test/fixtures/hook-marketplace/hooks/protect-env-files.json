@@ -1,0 +1,8 @@
+{
+  "format": "botkins.hook",
+  "version": 1,
+  "name": "Protect .env files",
+  "event": "preToolUse",
+  "conditions": { "files": [".env", ".env.*"] },
+  "command": "echo '{\"permissionDecision\":\"deny\",\"permissionDecisionReason\":\"Edits to .env files are blocked by a hook.\"}'"
+}

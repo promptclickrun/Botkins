@@ -148,7 +148,7 @@ export default function NewBot() {
     return () => { live = false; importRequest.current++; };
   }, [hostId, target?.personId, picker]);
   // Install on a template in Marketplace › Agents opens this sheet with its id. Until it arrives, the fields stay as they are.
-  const { template, starter } = useLocalSearchParams<{ template?: string; /** A starter's id, from Home's first-run list. */ starter?: string }>();
+  const { template, starter, firstRun } = useLocalSearchParams<{ template?: string; /** A starter's id, from Home's first-run list. */ starter?: string; /** Opened by guided setup: Create opens the bot's first chat. */ firstRun?: string }>();
   const selection = useRef(0);
   useEffect(() => {
     if (!template || !source || selection.current) return;
@@ -266,6 +266,11 @@ export default function NewBot() {
       const keep = lookForHost(look, id, options);
       if (canManage) await attempt(api["link.setLook"](id, cleanLook(keep)));
       allowRemove();
+      if (firstRun === "1") {
+        // Guided setup ends in the new bot's first chat; optional prompts wait for another launch.
+        void import("@/features/firstRun/finish").then(({ openFirstChat }) => openFirstChat(id));
+        return;
+      }
       router.replace({ pathname: "/bot/[id]", params: { id } });
       // Chief of Staff and Money manager suggest Proactive: its setup steps open over the new bot's page.
       if (start?.starter && starterById(start.starter)?.suggestProactive && teams && canManage) router.push(("/bot/" + encodeURIComponent(id) + "/proactive-setup") as Href);
