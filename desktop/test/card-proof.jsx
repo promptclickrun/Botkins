@@ -53,8 +53,7 @@ function Scene({ spec }) {
     window.botkins.proactiveTrace = async () => null;
     const state = { bots: [bot], settings: {}, board: [req.recommendation] };
     return <div style={{width: 318}}><BoardPanel state={state} only="feed" fail={e => { throw e; }}
-      startChat={async (id, text, send, item) => window.events.push([id, send, item.id])}
-      openNew={id => window.events.push(id)} /></div>;
+      startChat={async (id, text, send, item) => window.events.push([id, send, item.id])} /></div>;
   }
   if (req?.goal) {
     window.botkins.goalRead = async () => ({notes:{files:[]},files:{files:[]}});

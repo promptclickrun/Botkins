@@ -2086,7 +2086,7 @@ function App() {
                   await api.send(id, "/today-panel " + text);
                 }}
                 board={
-                  <BoardPanel state={state} fail={fail} startChat={boardChat} openNew={openNew} />
+                  <BoardPanel state={state} fail={fail} startChat={boardChat} />
                 }
               />
             )}
