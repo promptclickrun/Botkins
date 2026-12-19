@@ -347,6 +347,9 @@ export async function evaluateSuggestions(proposals, evidence, learning, recent 
     }
     traceEntry.status = ordered.length ? "outranked" : "selected";
     if (ordered.length) traceEntry.filter = "ranking";
+    // Only the selected alert needs protection on later replies. The existing
+    // audit may have narrowed a batch to one record. Never serialize bindings.
+    else if (decision.bindings?.length) options.bindCitations?.(refs.filter(ref => byId.get(ref).kind === "live"), decision.bindings);
     ordered.push({
       candidateId, ...identity, text: [title, why, next].filter(Boolean).join("\n\n"), refs, offer,
       ...(options.occurrence && { proposalIndex: entry.index, occurrence: entry.occurrence }),

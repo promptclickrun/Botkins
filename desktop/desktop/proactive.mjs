@@ -1209,6 +1209,7 @@ export class Proactive {
     const evaluation = await evaluateSuggestions(rolling?.candidates ?? proposals.candidates, evidence, gate.learning, recent, {
       check, botId, now, signal, timeZone: this.zone,
       occurrence: rolling?.occurrence,
+      bindCitations: rolling?.bindCitations,
       preview: value => tracePreview(this.ws.scrubOutput(value)),
       current: () => !this.ws.closing && this.current(chat, check.person) && check.rules === this.rulesKey(botId, check.person) &&
         (!live.length || !!this.config(botId)?.sweepHours) && this.refreshEvidence(botId, { ...check }),

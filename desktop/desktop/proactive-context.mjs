@@ -169,6 +169,7 @@ export function personalEvidence(ws, botId, person, { includeActive = false } = 
       const id = message.runId ?? message.steeredRunId;
       const reply = id && tail.findLast((m) => m.runId === id && m.role === "assistant" && !m.interim);
       const text = reply?.text ? "Person: " + message.text.slice(0, 280) + " / Earlier bot reply: " + reply.text.slice(0, 220) : message.text;
+      if (ws.proactive?.recommendations?.unsafeReply(chat, person, index, text)) continue;
       const source = Number.isFinite(message.time) && message.time > 0
         ? { type: "chat", chatId: chat.id, message: index, messageTime: message.time, botId, ...(id && { runId: id }) }
         : undefined;

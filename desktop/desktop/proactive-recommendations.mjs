@@ -24,16 +24,13 @@ const preview = (ws, text) => typeof text === "string" && text.length <= 200 && 
 // prefix or suffix). Compare windows of the compact field, not just its hash.
 // The round holds lengths and fingerprints, never another copy of the source.
 const folded = value => value.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
-function fingerprint(round, value, recordIds) {
+function fingerprint(round, value, guard) {
   const text = folded(value);
   if (!text || text.length > 160) return;
   const hash = digest(text);
   if (!round.bodies.has(text.length)) round.bodies.set(text.length, new Set());
   round.bodies.get(text.length).add(hash);
-  for (const id of recordIds) {
-    if (!round.byEvent.has(id)) round.byEvent.set(id, new Map());
-    round.byEvent.get(id).set(hash, text.length);
-  }
+  guard.hashes.set(hash, text.length);
 }
 
 function embedded(value, bodies, matched) {
@@ -50,9 +47,10 @@ function embedded(value, bodies, matched) {
   return false;
 }
 
-// Protect later joins and responses too. Keep only this event's fingerprints
-// and copies actually rejected for this delivery, never the batch or its text.
+// Protect later joins and responses too. An unresolved batch can still supply
+// a typed outcome, but no new free text can safely pass through it.
 function guarded(row, text) {
+  if (row?.outcomeOnly) return "";
   if (!row?.blocked || !text) return text;
   const bodies = new Map();
   for (const [hash, length] of row.blocked) {
@@ -65,38 +63,53 @@ function guarded(row, text) {
 
 // A source can return a batch. Match stable identifiers, never a sender,
 // subject, arbitrary word overlap, or the position of a record in a batch.
-function subjects(ws, data, round) {
+function subjects(ws, data, round, guard) {
   const ids = new Set();
-  const stack = [[typeof data === "string" ? { text: data } : data, false, []]];
+  const stack = [[typeof data === "string" ? { text: data } : data, false]];
+  let bodyOwner;
   while (stack.length) {
-    const [item, inBody, parents] = stack.pop();
+    const [item, inBody] = stack.pop();
     if (!item || typeof item !== "object") continue;
-    const fields = Object.entries(item);
-    const own = [];
-    for (const [field, value] of fields) {
-      if (!/^(?:matter|matter_?id|fact_?key|event_?key|(?:entity|order|event|record)_?id|id|url)$/i.test(field)) continue;
-      const id = Number.isSafeInteger(value) ? String(value) : identity(value);
-      if (!id) continue;
-      const ref = key(ws, id);
-      own.push(ref);
-      ids.add(ref);
-      // Pre-upgrade alerts used only a one-way digest of the pair.
-      ids.add("fact-" + digest(JSON.stringify([id, identity(item.revision)])));
-    }
-    const recordIds = own.length ? own : parents;
-    for (const [field, value] of fields) {
+    if (guard && Array.isArray(item) && item.length > 1 && (inBody || item.some(v => v && typeof v === "object"))) guard.batch = true;
+    for (const [field, value] of Object.entries(item)) {
       const body = inBody || /^(?:body|body_?preview|(?:plain|html|message)_?body|html|text|message|content|description)$/i.test(field);
       if (value && typeof value === "object") {
-        if (!/^(?:sender|from|author|recipient|owner|account|contact)$/i.test(field)) stack.push([value, body, recordIds]);
-      } else if (round && body && typeof value === "string") {
-        fingerprint(round, value, recordIds);
+        if (!/^(?:sender|from|author|recipient|owner|account|contact)$/i.test(field)) stack.push([value, body]);
+      } else if (guard && body && typeof value === "string" && !/^(?:id|revision|type)$/i.test(field)) {
+        // Separate body-bearing records can also be keyed objects instead of
+        // a list. A sibling label array alone does not make a batch.
+        if (bodyOwner && bodyOwner !== item) guard.batch = true;
+        bodyOwner = item;
+        fingerprint(round, value, guard);
         const first = value.trim().split(/\r?\n/, 1)[0];
-        if (first !== value || first.length > 120) fingerprint(round, first.slice(0, 120), recordIds);
-        if (first.length > 160) fingerprint(round, first.slice(0, 160), recordIds);
+        if (first !== value || first.length > 120) fingerprint(round, first.slice(0, 120), guard);
+        if (first.length > 160) fingerprint(round, first.slice(0, 160), guard);
+      }
+      if (/^(?:matter|matter_?id|fact_?key|event_?key|(?:entity|order|event|record)_?id|id|url)$/i.test(field)) {
+        const id = Number.isSafeInteger(value) ? String(value) : identity(value);
+        if (!id) continue;
+        ids.add(key(ws, id));
+        // Pre-upgrade alerts used only a one-way digest of the pair.
+        ids.add("fact-" + digest(JSON.stringify([id, identity(item.revision)])));
       }
     }
   }
   return ids;
+}
+
+// The verifier's validated live bindings follow the same live-ref order. A
+// record path can narrow a list, never authorize persisting the rest of it.
+// Fingerprint synchronously; neither paths nor records enter the checkpoint.
+function bindCitations(ws, round, refs, bindings) {
+  for (const [i, ref] of refs.entries()) {
+    const source = round.guards.get(ref);
+    if (!source?.batch || !source.hashes.size) continue;
+    const selected = bindings?.[i]?.[1];
+    if (!selected || typeof selected !== "object" || Array.isArray(selected)) continue;
+    const record = { hashes: new Map() };
+    subjects(ws, selected, round, record);
+    if (!record.batch && record.hashes.size) round.guards.set(ref, record);
+  }
 }
 
 // Before the experiment the log kept a first line but no reversible fact key.
@@ -130,7 +143,7 @@ function privateDeliveries(ws, botId, person, originals) {
     if (d.hostId !== work.hostId || d.botId !== botId || d.person !== person || d.status !== "delivered") continue;
     const local = originals.get(d.deliveryId);
     const safe = text => guarded(local, preview(ws, text));
-    const id = text => guarded(local, text) ? key(ws, text) : "ref-" + digest(text);
+    const id = text => (local?.outcomeOnly || guarded(local, text)) ? key(ws, text) : "ref-" + digest(text);
     const row = { runId: d.deliveryId, at: d.at, matter: id(d.matterId), revision: id(d.sourceRevision),
       fact: safe(d.fact), action: safe(d.action), again: safe(d.reAlertWhen) || "material change" };
     const answer = d.resolution;
@@ -145,10 +158,15 @@ function privateDeliveries(ws, botId, person, originals) {
       if (answer.outcome === "remind" && answer.resolutionId && local?.result === "remind" && local.revision === row.revision &&
           local.applied?.at(-1) === digest(answer.resolutionId)) row.again = local.again;
     } else if (d.priorResolution) {
-      row.priorId = d.priorResolution.resolutionId;
-      row.priorResolution = { result: d.priorResolution.outcome, response: safe(d.priorResolution.summary) };
+      const prior = d.priorResolution;
+      const origin = originals.get(prior.deliveryId);
+      const sameRevision = origin && identity(prior.sourceRevision) && origin.revision === key(ws, prior.sourceRevision);
+      row.priorId = prior.resolutionId;
+      row.priorResolution = { result: prior.outcome, response: sameRevision && prior.matterId === d.matterId
+        ? guarded(origin, preview(ws, prior.summary)) : "" };
     }
     if (local?.blocked) row.blocked = local.blocked;
+    if (local?.outcomeOnly) row.outcomeOnly = true;
     rows.push(row);
   }
   return rows;
@@ -268,8 +286,18 @@ class Recommendations {
     const fallback = signal ? signalPointer(signal) : choice.example.key || choice.example.wording;
     const round = this.rounds.get(check);
     const bodies = round?.bodies;
-    const matched = new Map(round?.byEvent.get(key(this.ws, identity(factKey) || fallback)));
+    const matched = new Map();
     const live = evidence.filter(e => e.kind === "live");
+    const cited = live.filter(fact => choice.refs.includes(fact.id));
+    let outcomeOnly = !cited.length && !!bodies?.size;
+    for (const fact of cited) {
+      const guard = round?.guards.get(fact.id);
+      if (!guard || (guard.batch && guard.hashes.size)) {
+        outcomeOnly = true;
+        break;
+      }
+      for (const [hash, length] of guard.hashes) matched.set(hash, length);
+    }
     const safe = text => {
       const compact = preview(this.ws, text);
       return embedded(compact, bodies, matched) || live.some(e => copiesRecord(compact, e)) ? "" : compact;
@@ -284,7 +312,7 @@ class Recommendations {
       matter: id(identity(factKey) || fallback), revision: id(identity(revision) || "original"),
       fact, action: safe(candidate.next) || safe(choice.offer?.label),
       again: safe(proposal?.reAlertWhen) || "material change",
-      ...(matched.size && { blocked: [...matched] }),
+      ...(outcomeOnly ? { outcomeOnly: true } : matched.size && { blocked: [...matched] }),
     });
   }
 
@@ -318,6 +346,24 @@ class Recommendations {
     if (typeof row.again === "number") row.again = "material change";
     delete row.response;
     delete row.followThrough;
+  }
+
+  // Conversation evidence is collected independently of the compact receipt.
+  // Do not let that second path reintroduce a suppressed reply or a bot echo.
+  // A later correction can replace the reply pointer, so check the original
+  // delivery in the chat, not just the receipt's most recent outcome.
+  unsafeReply(chat, person, index, text) {
+    const message = chat.messages[index];
+    const previous = chat.messages[index - 1];
+    if (!message.quote && !previous?.proactiveRunId) return false;
+    const deliveries = message.quote
+      ? chat.messages.slice(0, index).filter(m => m.proactiveRunId && m.text?.trim() === message.quote.trim())
+      : [previous];
+    const { byRun } = this.index(this.receipts(chat.botId, person));
+    return deliveries.some(m => {
+      const row = byRun.get(m.proactiveRunId);
+      return row?.chatId === chat.id && !guarded(row, text);
+    });
   }
 
   // Host-only bridge for an already reconciled external action. The caller
@@ -458,7 +504,7 @@ class Recommendations {
     for (const [id, row] of prior) versions.set(id, version(row));
     for (const [id, row] of index.latest) versions.set(id, version(row));
     this.rounds.set(check, { botId, person, seen, versions, tracked: new Set(), sources: new Map(),
-      bodies: new Map(), byEvent: new Map(), prior });
+      bodies: new Map(), guards: new Map(), prior });
     const ids = subjects(this.ws, check.evidence);
     for (const id of this.replan.get(gate) ?? []) ids.add(id);
     this.replan.delete(gate);
@@ -506,8 +552,12 @@ class Recommendations {
 
   afterRead(botId, check, data, evidenceId) {
     const round = this.rounds.get(check);
-    const ids = subjects(this.ws, data, evidenceId ? round : undefined);
-    if (round && evidenceId) round.sources.set(evidenceId, ids);
+    const guard = round && evidenceId ? { hashes: new Map() } : undefined;
+    const ids = subjects(this.ws, data, round, guard);
+    if (guard) {
+      round.sources.set(evidenceId, ids);
+      round.guards.set(evidenceId, guard);
+    }
     return this.refresh(botId, check, ids);
   }
 
@@ -521,7 +571,9 @@ class Recommendations {
   // alias this time. No proposal field is allowed to assert a reminder.
   evaluation(botId, check, candidates, now) {
     const index = this.index(this.snapshot(botId, check.person));
+    const round = this.rounds.get(check);
     return {
+      bindCitations: round && ((refs, bindings) => bindCitations(this.ws, round, refs, bindings)),
       recent: this.decision(botId, check, candidates, index),
       candidates: candidates.map(candidate => {
         const aliases = index.events.get(identity(candidate?.factKey));

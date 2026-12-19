@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { fakeClient, tempDir } from "./fake-copilot.mjs";
 import { Workspace } from "./starter.mjs";
 import { stubVerifier } from "./fixtures/proactive-verdicts.mjs";
+import { currentContext } from "../desktop/proactive-context.mjs";
 import { dispatch } from "../desktop/routines.mjs";
 import { defaultTeam } from "../desktop/link/team.mjs";
 
@@ -426,7 +427,7 @@ test("the host matter projection wins over a second copy of the same run, refres
   const prompt = p.prompt(bot, c);
   assert.doesNotMatch(prompt, /FORBIDDEN/);
   assert.deepEqual(recent(prompt), [{ at: now, matter: "matter-01", revision: "v1", fact: "Ready Friday", action: "Collect", result: "open",
-    again: "Date changes", priorResolution: { result: "intentional", response: "Old order" } }]);
+    again: "Date changes", priorResolution: { result: "intentional", response: "" } }], "no earlier receipt to guard the summary");
   current.resolution = { ...current.priorResolution, deliveryId: current.deliveryId, sourceRevision: "v1", at: now + 1, outcome: "handled", summary: "Picked up" };
   current.priorResolution = null;
   const tool = await readTool(ws, c, () => ({ matterId: "matter-01" }));
@@ -716,4 +717,170 @@ test("a later private answer cannot first introduce the source body after a clea
   const prompt = live.prompt(bot, check());
   assert.equal(recent(prompt)[0].result, "handled");
   assert.doesNotMatch(prompt, /blue parcel/i);
+});
+
+const parcelBody = "Return the blue parcel to the west desk by Friday.";
+const copiedSummary = "Done: return the BLUE parcel, to the WEST desk by FRIDAY!";
+const otherBody = "An unrelated batch record for the red suitcase.";
+const parcel = { id: "order-17", body: parcelBody };
+
+async function cleanReceipt(t, result, select) {
+  const fixture = setup(t, "compact8");
+  const { p, ws, seen } = fixture;
+  if (select) stubVerifier(ws, select);
+  source(ws, async () => result);
+  seen.answer = async (_, session) => packet(order, await session.tool("fixture_read", {}));
+  const { chat, entry } = p.routine(bot);
+  await dispatch(ws, chat, entry, "manual");
+  assert.equal(seen.calls, 1);
+  const [row] = p.state.bots[bot].recommendations.owner;
+  assert.equal(row.matter, order.factKey);
+  assert.equal(row.fact, order.title);
+  assert.doesNotMatch(JSON.stringify(row), /blue parcel|red suitcase|fixture_read|live-/i);
+  seen.answer = () => "[SILENT]";
+  return { ...fixture, row };
+}
+
+for (const [shape, result] of [
+  ["different event ID", parcel],
+  ["nested child ID", { id: order.factKey, message: { id: "child-id", body: parcelBody } }],
+  ["unkeyed source", { body: parcelBody }],
+  ["ambiguous batch", { rows: [{ id: order.factKey, body: otherBody }, parcel] }],
+]) {
+  test(`cited ${shape}: a real private reply cannot restore the body after two restarts`, async t => {
+    const { restart, row } = await cleanReceipt(t, result);
+    const live = restart("compact8");
+    await live.ws.send(row.chatId, "Done: " + parcelBody, { clientMessageId: "owner-reply" });
+    const prompt = restart("compact8").prompt(bot, check());
+    assert.equal(recent(prompt)[0].result, "reply");
+    assert.doesNotMatch(prompt, /blue parcel|red suitcase/i);
+  });
+
+  test(`cited ${shape}: a normalized action summary stays out of persisted and projected history`, async t => {
+    const { restart, row } = await cleanReceipt(t, result);
+    const live = restart("compact8");
+    assert.ok(settle(live, { at: row.at + 1, deliveryId: row.runId, summary: copiedSummary }));
+    const next = restart("compact8");
+    assert.doesNotMatch(JSON.stringify(next.state.bots[bot].recommendations), /blue parcel|red suitcase/i);
+    const prompt = next.prompt(bot, check());
+    assert.equal(recent(prompt)[0].result, "handled");
+    assert.doesNotMatch(prompt, /blue parcel|red suitcase/i);
+    const c = check();
+    next.prompt(bot, c);
+    assert.deepEqual(next.recommendations.decision(bot, c, [{ factKey: parcel.id }]), [], "a citation is not an event alias");
+    assert.doesNotMatch(JSON.stringify(next.recommendations.decision(bot, c, [order])), /blue parcel|red suitcase/i);
+    if (shape !== "ambiguous batch") {
+      assert.ok(settle(next, { at: row.at + 2, deliveryId: row.runId, resolutionId: "safe", summary: "Collected in person" }));
+      assert.equal(recent(next.prompt(bot, check()))[0].response, "Collected in person");
+    }
+  });
+}
+
+test("a validated batch citation keeps the selected row's guard but not a sibling with a matching proposal key", async t => {
+  const result = { items: [{ id: order.factKey, body: otherBody }, parcel] };
+  const { restart, row } = await cleanReceipt(t, result, () => ({ record: ["items", 1], quote: parcelBody }));
+  const next = restart("compact8");
+  assert.equal(row.blocked?.length, 1);
+  const respond = (summary, i) => {
+    assert.ok(settle(next, { at: row.at + i, deliveryId: row.runId, resolutionId: `r${i}`, summary }));
+    return recent(next.prompt(bot, check()))[0];
+  };
+  const copy = respond(copiedSummary, 1);
+  assert.equal(copy.result, "handled");
+  assert.doesNotMatch(JSON.stringify(copy), /blue parcel/i);
+  assert.equal(respond("Collected in person", 2).response, "Collected in person");
+});
+
+test("an ambiguous source retains the outcome, not batch fingerprints, raw records or a summary", async t => {
+  const batch = { items: [parcel, { id: "another-order", body: otherBody }] };
+  const { row, restart } = await cleanReceipt(t, batch);
+  assert.equal(row.blocked?.length ?? 0, 0);
+  const next = restart("compact8");
+  assert.ok(settle(next, { at: row.at + 1, deliveryId: row.runId, summary: copiedSummary }));
+  const [answer] = recent(next.prompt(bot, check()));
+  assert.equal(answer.result, "handled");
+  assert.ok(!answer.response);
+  joinDelivery(next.ws, { deliveryId: row.runId, at: row.at, resolution: { outcome: "corrected", at: row.at + 2,
+    resolutionId: "fix", sourceRevision: "v1", deliveryId: row.runId, summary: otherBody, matterId: "matter-01" } });
+  const [correction] = recent(next.prompt(bot, check()));
+  assert.equal(correction.result, "corrected");
+  assert.ok(!correction.response);
+});
+
+test("the same private reply cannot re-enter planning through the conversation evidence path", async t => {
+  const { row, restart } = await cleanReceipt(t, parcel);
+  const p = restart("compact8");
+  p.setBot(bot, { watch: ["context"] });
+  await p.ws.send(row.chatId, "Done: " + parcelBody, { clientMessageId: "owner-reply" });
+  const live = restart("compact8");
+  const c = check();
+  c.evidence = currentContext(live.ws, bot, "owner");
+  const prompt = live.prompt(bot, c);
+  assert.equal(recent(prompt)[0].result, "reply");
+  assert.doesNotMatch(prompt, /blue parcel/i);
+});
+
+test("a body-bearing read without any usable citation cannot supply unchecked free text", async t => {
+  const { ws, p, seen, restart } = setup(t, "compact8");
+  source(ws, async () => parcel);
+  seen.answer = async (_, session) => {
+    await session.tool("fixture_read", {});
+    return packet(order);
+  };
+  const { chat, entry } = p.routine(bot);
+  await dispatch(ws, chat, entry, "manual");
+  const [row] = p.state.bots[bot].recommendations.owner;
+  const next = restart("compact8");
+  assert.ok(settle(next, { at: row.at + 1, deliveryId: row.runId, summary: copiedSummary }));
+  assert.doesNotMatch(JSON.stringify(next.state.bots[bot].recommendations), /blue parcel/i);
+  assert.equal(recent(next.prompt(bot, check()))[0].result, "handled");
+});
+
+test("only cited evidence contributes durable fingerprints even when another source uses the proposal key", async t => {
+  const { ws, p, seen, restart } = setup(t, "compact8");
+  source(ws, async ({ selected }) => selected ? parcel : { id: order.factKey, body: otherBody });
+  seen.answer = async (_, session) => {
+    await session.tool("fixture_read", { selected: false });
+    return packet(order, await session.tool("fixture_read", { selected: true }));
+  };
+  const { chat, entry } = p.routine(bot);
+  await dispatch(ws, chat, entry, "manual");
+  const [row] = p.state.bots[bot].recommendations.owner;
+  assert.equal(row.blocked.length, 1);
+  const next = restart("compact8");
+  assert.ok(settle(next, { at: row.at + 1, deliveryId: row.runId, summary: copiedSummary }));
+  assert.doesNotMatch(JSON.stringify(next.state.bots[bot].recommendations), /blue parcel/i);
+  assert.ok(settle(next, { at: row.at + 2, deliveryId: row.runId, resolutionId: "safe", summary: "Already handled" }));
+  assert.equal(recent(next.prompt(bot, check()))[0].response, "Already handled");
+});
+
+test("a v2 prior answer uses the v1 delivery guard across restart and preserves a safe correction", async t => {
+  const { restart, row } = await cleanReceipt(t, { id: order.factKey, body: parcelBody });
+  const live = restart("compact8");
+  const { d, rows } = joinDelivery(live.ws, { deliveryId: row.runId, at: row.at });
+  d.resolution = { deliveryId: row.runId, matterId: d.matterId, sourceRevision: "v1", resolutionId: "first",
+    at: row.at + 1, outcome: "handled", summary: "Done: " + parcelBody };
+  assert.doesNotMatch(live.prompt(bot, check()), /blue parcel/i);
+  rows.unshift({ ...d, deliveryId: "v2-delivery", at: row.at + 2, sourceRevision: "v2", resolution: null, priorResolution: d.resolution });
+  const next = restart("compact8");
+  const store = joinDelivery(next.ws);
+  store.rows.splice(0, 1, ...structuredClone(rows));
+  const prompt = next.prompt(bot, check());
+  const [latest, earlier] = recent(prompt);
+  assert.equal(latest.result, "open");
+  assert.equal(earlier.result, "handled");
+  assert.equal(latest.priorResolution.result, "handled");
+  assert.doesNotMatch(JSON.stringify(earlier), /blue parcel/i);
+  assert.doesNotMatch(prompt, /blue parcel/i);
+  const answer = store.rows[0].priorResolution;
+  answer.summary = "Collected in person";
+  assert.equal(recent(next.prompt(bot, check()))[0].priorResolution.response, answer.summary);
+  answer.sourceRevision = "wrong-revision";
+  const mismatched = recent(next.prompt(bot, check()))[0];
+  assert.equal(mismatched.priorResolution.result, "handled");
+  assert.ok(!mismatched.priorResolution.response, "a revision mismatch cannot supply free text");
+  answer.sourceRevision = "v1";
+  answer.deliveryId = "unbound";
+  answer.summary = copiedSummary;
+  assert.doesNotMatch(next.prompt(bot, check()), /blue parcel/i, "missing receipt cannot supply unchecked text");
 });
