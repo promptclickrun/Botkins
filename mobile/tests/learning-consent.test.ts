@@ -15,9 +15,10 @@ async function flush(backend: MockBackend, queue: Intent[], { lose = false } = {
       lose = false;
       continue;
     }
+    // Every answer finishes the intent: a conflict is never rebased or resent.
     const next = settle(intent, result);
-    queue = next.done ? queue.slice(1) : [next.resend, ...queue.slice(1)];
-    if (next.done && next.message) messages.push(next.message);
+    queue = queue.slice(1);
+    if (next.message) messages.push(next.message);
   }
   return messages;
 }
@@ -25,16 +26,17 @@ async function flush(backend: MockBackend, queue: Intent[], { lose = false } = {
 test("phone setup answer survives an interrupted send, and a later device isn't asked", async () => {
   const backend = new MockBackend();
   assert.equal(asksSetup(await backend.call("learningPolicy", []), true), true);
-  assert.deepEqual(await flush(backend, [setupIntent("yes")], { lose: true }), []);
+  const shown = await backend.call("learningPolicy", []);
+  assert.deepEqual(await flush(backend, [setupIntent("yes", shown)], { lose: true }), []);
   const view = await backend.call("learningPolicy", []);
-  assert.deepEqual([view.consent.state, view.revision], ["yes", 2], "applied once");
+  assert.deepEqual([view.consent.state, view.revision], ["yes", 1], "applied once");
   assert.equal(asksSetup(view, true), false);
-  assert.deepEqual(await flush(backend, [setupIntent("no")]), [LEARNING_COPY.answeredElsewhere]);
+  assert.deepEqual(await flush(backend, [setupIntent("no", shown)]), [LEARNING_COPY.answeredElsewhere]);
 });
 
 test("offline switches: the newest edit per switch is the one sent", async () => {
   const backend = new MockBackend();
-  await flush(backend, [setupIntent("yes")]);
+  await flush(backend, [setupIntent("yes", await backend.call("learningPolicy", []))]);
   const seen = await backend.call("learningPolicy", []);
   let queue: Intent[] = [];
   queue = queueIntent(queue, switchIntent("showUpdates", true, seen));

@@ -11,9 +11,15 @@ const owned = (backend: MockBackend): [string, string] => {
   return [ids[0], ids[1]];
 };
 
-for (const kase of learningPolicyCases(owned(new MockBackend()))) {
+const withMember = (backend: MockBackend) => {
+  const bots = (backend as unknown as { state: { bots: Record<string, unknown>[] } }).state.bots;
+  bots.push({ ...bots[0], id: "member-made", name: "Member made", createdBy: "m_1" });
+  return backend;
+};
+
+for (const kase of learningPolicyCases(owned(new MockBackend()), "member-made")) {
   test("shared case (mock): " + kase.name, async () => {
-    const backend = new MockBackend();
+    const backend = withMember(new MockBackend());
     await runLearningPolicyCase({ view: () => backend.call("learningPolicy", []), set: (change: unknown) => backend.call("setLearningPolicy", [change]) }, kase, assert);
   });
 }

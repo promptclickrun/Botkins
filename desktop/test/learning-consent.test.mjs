@@ -8,6 +8,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Workspace, starterBots } from "./starter.mjs";
 import { fakeClient, tempDir } from "./fake-copilot.mjs";
+import { validateChange } from "../desktop/learning-policy.mjs";
 import { asksSetup, historyRows, LEARNING_COPY, newRequestId, queueIntent, settle, setupIntent, switchIntent, targetLabel } from "../src/shared/learningConsent.ts";
 
 function host(t, { existing = false, selfImprovement } = {}) {
@@ -44,11 +45,11 @@ function device(ws) {
           lose = false;
           continue; // the reply never arrived: the intent stays queued and goes again
         }
+        // Every answer finishes the intent: a conflict is never rebased or resent.
         const next = settle(intent, result);
-        if (next.done) {
-          queue = queue.slice(1);
-          if (next.message) messages.push(next.message);
-        } else queue = [next.resend, ...queue.slice(1)];
+        assert.equal(next.done, true);
+        queue = queue.slice(1);
+        if (next.message) messages.push(next.message);
       }
     },
   };
@@ -59,7 +60,7 @@ test("phone-only setup asks once; a second device never repeats it; Yes is the d
   const phone = device(ws);
   assert.equal(asksSetup(phone.view(), true), true);
   assert.equal(asksSetup(phone.view(), false), false, "a member is never asked");
-  phone.add(setupIntent("yes", "pip"));
+  phone.add(setupIntent("yes", phone.view(), "pip"));
   phone.flush({ lose: true }); // interrupted: the reply was lost, the same request id goes again
   assert.equal(ws.learningPolicy.view().consent.state, "yes");
   assert.equal(ws.learningPolicy.record.receipts.filter((r) => r.kind === "setup").length, 1, "applied once");
@@ -68,7 +69,7 @@ test("phone-only setup asks once; a second device never repeats it; Yes is the d
   // The desktop paired later shows no question; an old wizard screen answering anyway changes nothing.
   const desktop = device(ws);
   assert.equal(asksSetup(desktop.view(), true), false);
-  desktop.add(setupIntent("no"));
+  desktop.add(setupIntent("no", desktop.view()));
   desktop.flush();
   assert.deepEqual(desktop.messages, [LEARNING_COPY.answeredElsewhere]);
   assert.equal(ws.learningPolicy.view().on, true);
@@ -80,7 +81,7 @@ test("phone-only setup asks once; a second device never repeats it; Yes is the d
 test("leaving setup without an answer records skip: off until chosen, and no device asks again", (t) => {
   const ws = host(t);
   const phone = device(ws);
-  phone.add(setupIntent("skip"));
+  phone.add(setupIntent("skip", phone.view()));
   phone.flush();
   const view = ws.learningPolicy.view();
   assert.deepEqual([view.consent.state, view.on, view.needsAnswer], ["skipped", false, false]);
@@ -99,7 +100,7 @@ test("an upgrade keeps its switch and never asks", (t) => {
 
 test("offline edits: a newer edit replaces an unsent one, and a switch another device changed meanwhile keeps the newer choice", (t) => {
   const ws = host(t);
-  ws.learningPolicy.set({ requestId: newRequestId("setup"), setup: "yes" });
+  ws.learningPolicy.set({ requestId: newRequestId("setup"), expectedRevision: 0, setup: "yes" });
   const phone = device(ws);
   const desktop = device(ws);
 
@@ -123,6 +124,7 @@ test("offline edits: a newer edit replaces an unsent one, and a switch another d
 
 test("request ids fit the host's rule and the history reads in plain words, newest first, with Undo only where safe", () => {
   for (const kind of ["setup-yes", "learn", "showUpdates"]) assert.match(newRequestId(kind), /^[\w.:-]{8,128}$/);
+  for (const kind of ["setup-yes", "learn"]) assert.doesNotThrow(() => validateChange({ requestId: newRequestId(kind), expectedRevision: 0, learn: true }));
   const rows = historyRows([
     {
       id: "pip",
@@ -148,7 +150,7 @@ test("request ids fit the host's rule and the history reads in plain words, newe
 
 test("learning calls go to the selected Settings computer and never fall back to this one", async () => {
   const { routeUnifiedCall } = await import("../desktop/unified-hosts.mjs");
-  const change = { requestId: "pin-test-0001", learn: true };
+  const change = { requestId: "pin-test-0001", expectedRevision: 0, learn: true };
   for (const name of ["learningPolicy", "setLearningPolicy"]) {
     const args = name === "setLearningPolicy" ? [change] : [];
     assert.deepEqual(routeUnifiedCall(name, args, { settingsHost: "B", availableHostIds: ["B"] }), { kind: "remote", hostId: "B", name, args });
@@ -157,4 +159,61 @@ test("learning calls go to the selected Settings computer and never fall back to
   }
   // setPreferences already went to B; learning now goes with it.
   assert.equal(routeUnifiedCall("setPreferences", [{ selfImprovement: true }], { settingsHost: "B", availableHostIds: ["B"] }).hostId, "B");
+});
+
+test("each setup choice, made against the revision shown (also offline), applies on the current host; a competing answer is 'answered'", (t) => {
+  for (const [answer, state, on] of [["yes", "yes", true], ["no", "no", false], ["skip", "skipped", false]]) {
+    const ws = host(t);
+    const phone = device(ws);
+    const desktop = device(ws);
+    // Both show the question at revision 0; another change moves the revision before either sends (offline).
+    const shownPhone = phone.view();
+    const shownDesk = desktop.view();
+    ws.learningPolicy.set({ requestId: newRequestId("show"), expectedRevision: 0, showUpdates: true });
+    phone.add(setupIntent(answer, shownPhone, "pip"));
+    phone.flush();
+    const view = ws.learningPolicy.view();
+    assert.deepEqual([view.consent.state, view.on, view.needsAnswer], [state, on, false], answer);
+    assert.deepEqual(phone.messages, [], answer + " applies from an older revision: consent did not move");
+    desktop.add(setupIntent(answer === "yes" ? "no" : "yes", shownDesk));
+    desktop.flush();
+    assert.deepEqual(desktop.messages, [LEARNING_COPY.answeredElsewhere]);
+    assert.equal(ws.learningPolicy.view().consent.state, state, "the first answer stands");
+  }
+});
+
+test("a stale Yes never overrides a newer No: queued offline, or retried after its reply was lost and long forgotten", (t) => {
+  // 1. Skip at r1; the phone queues Learn on offline; another device says No at r2. The phone's Yes stays refused.
+  const ws = host(t);
+  const phone = device(ws);
+  const desktop = device(ws);
+  phone.add(setupIntent("skip", phone.view()));
+  phone.flush();
+  const offline = phone.view();
+  phone.add(switchIntent("learn", true, offline));
+  desktop.add(switchIntent("learn", false, desktop.view()));
+  desktop.flush();
+  assert.equal(ws.learningPolicy.view().consent.state, "no");
+  phone.flush();
+  assert.equal(ws.learningPolicy.view().consent.state, "no", "the newer No stands");
+  assert.deepEqual(phone.messages, [LEARNING_COPY.changedElsewhere]);
+  assert.equal(phone.queue.length, 0, "never resent");
+
+  // 2. Yes applied but its reply was lost; No later; 205 changes and a restart; the old Yes is sent again as is.
+  const dir = join(tempDir(t), "data2");
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "workspace.json"), JSON.stringify({ bots: starterBots, chats: [], runs: [], settings: { autoSummarize: 0 } }));
+  let ws2 = new Workspace(dir, fakeClient().client, () => {}, { learningPolicy: { enabled: true } });
+  const yes = switchIntent("learn", true, ws2.learningPolicy.view());
+  ws2.learningPolicy.set(yes.change); // applied; the device never heard back
+  ws2.learningPolicy.set({ requestId: newRequestId("learn"), expectedRevision: ws2.learningPolicy.view().revision, learn: false });
+  for (let i = 0; i < 205; i++) ws2.learningPolicy.set({ requestId: "t" + i, expectedRevision: ws2.learningPolicy.view().revision, showUpdates: i % 2 === 0 });
+  ws2.close();
+  ws2 = new Workspace(dir, fakeClient().client, () => {}, { learningPolicy: { enabled: true } });
+  t.after(() => ws2.close());
+  const again = device(ws2);
+  again.add(yes);
+  again.flush();
+  assert.equal(ws2.learningPolicy.view().consent.state, "no", "the old Yes is refused, not rebased");
+  assert.deepEqual(again.messages, [LEARNING_COPY.changedElsewhere]);
 });

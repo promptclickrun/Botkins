@@ -3271,7 +3271,7 @@ export type Parts = {
   skills: { folders: { id: string; path: string }[]; plugins: { id: string; path: string }[]; disabled: string[] };
   templates: BotTemplate[];
   /** Each number goes up when what it names changes. `artifacts` (what bots made, "artifacts-v1") is missing on a computer without that index. */
-  revs: { wiki: number; providers: number; artifacts?: number; feedBrief?: number; /** Goes up with each hook saved or run ("hooks-v1"), the owner's only. */ hooks?: number; /** The learning policy's revision ("learning-policy-v1"), -1 while held; the owner's only. */ learningPolicy?: number };
+  revs: { wiki: number; providers: number; artifacts?: number; feedBrief?: number; /** Goes up with each hook saved or run ("hooks-v1"), the owner's only. */ hooks?: number; };
   /** The credentials saved or linked on the computer (never their values). */
   credentials?: Credential[];
   /** Choices made on the computer about what phones may do. */

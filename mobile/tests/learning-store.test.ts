@@ -36,7 +36,8 @@ function world({ keychainFails = false } = {}) {
     "@/state/link": {
       hostView: (id: string) => {
         const h = hosts[id];
-        return h ? { link: h.link, parts: { meta: { you: { kind: h.member ? "member" : "owner" }, capabilities: h.caps }, settings: h.settings ?? {} } } : { link: null, parts: {} };
+        // The settings part as the computer sends it (the dev mock's own state), so its learning marker is real.
+        return h ? { link: h.link, parts: { meta: { you: { kind: h.member ? "member" : "owner" }, capabilities: h.caps }, settings: h.settings ?? h.backend.state.settings ?? {} } } : { link: null, parts: {} };
       },
       pooledEntries: () => Object.entries(hosts).map(([id, h]) => ({ pairing: { serverId: id }, link: h.link, synced: h.synced, parts: {} })),
       callHost: async (id: string, method: string, ...args: unknown[]) => {
@@ -92,12 +93,14 @@ test("an opt-out queued while an earlier write is in flight is kept, sent after 
 test("two computers: each keeps its own view, queue and answer; a member computer gets nothing", async () => {
   const w = world();
   const A = w.add("A");
-  const B = w.add("B", { link: "offline" });
+  const B = w.add("B");
   await w.store.loadLearning("A");
   await w.store.answerSetup("A", "no");
-  // Offline B: the switch waits for B and is never sent to A.
+  // B showed the question, then went offline: the answer waits for B, made against what B showed, and is never sent to A.
   await w.store.loadLearning("B");
+  B.link = "offline";
   await w.store.answerSetup("B", "yes");
+  assert.equal(w.store.hostLearning("B").queue[0].change.expectedRevision, 0);
   assert.equal(A.calls.filter((c) => c[0] === "setLearningPolicy").length, 1);
   assert.equal((await policy(A)).consent.state, "no");
   assert.equal(w.store.hostLearning("B").queue.length, 1);
@@ -149,7 +152,7 @@ test("the setup step shows the computer's decision, not the tap, and only it can
   const w = world();
   const A = w.add("A");
   // Another device answered No already.
-  await A.backend.call("setLearningPolicy", [{ requestId: "other-device-0001", setup: "no" }]);
+  await A.backend.call("setLearningPolicy", [{ requestId: "other-device-0001", expectedRevision: 0, setup: "no" }]);
   const ui = {
     Button: (p: Record<string, unknown>) => el("Button", p),
     Group: (p: { children?: unknown }) => el("Group", null, p.children as never),
@@ -189,13 +192,15 @@ test("two open phones: Skip on one clears the other's question through the marke
   await one.store.loadLearning("A");
   await two.store.loadLearning("A");
   assert.equal(shared.asksSetup(one.store.hostLearning("A").view, true), true);
-  // Phone one has an unsent edit waiting for a computer B that is offline.
-  one.add("B", { link: "offline" });
+  // Phone one has an unsent edit waiting for a computer B that showed the question and then went offline.
+  const B1 = one.add("B");
   await one.store.loadLearning("B");
+  B1.link = "offline";
   await one.store.answerSetup("B", "yes");
   // Phone two skips on A. The computer's settings part carries the new marker to phone one.
   await two.store.answerSetup("A", "skip");
-  A1.settings = { learningRevision: (await policy(A2)).revision };
+  // No marker is set by hand: phone one reads the computer's own settings part, which the Skip moved.
+  assert.equal(A1.backend.state.settings.learningRevision, (await policy(A2)).revision);
   one.nudge();
   await settleAll();
   const view = one.store.hostLearning("A").view;
@@ -246,4 +251,22 @@ test("the question uses the approved words, only for the owner, only while unans
     assert.equal(other.q.owesAnswer(host), false);
     await other.v.unmount();
   }
+});
+
+test("the phone's real store never turns an old Yes into a newer decision: a conflict is final, nothing is resent", async () => {
+  const w = world();
+  const A = w.add("A");
+  await w.store.loadLearning("A");
+  await w.store.answerSetup("A", "skip");
+  // The phone goes offline and queues Learn on; meanwhile another device says No.
+  A.link = "offline";
+  await w.store.changeLearning("A", "learn", true);
+  await A.backend.call("setLearningPolicy", [{ requestId: "desk-no-0001", expectedRevision: (await policy(A)).revision, learn: false }]);
+  A.link = "online";
+  w.nudge();
+  await w.store.flushLearning("A");
+  await settleAll();
+  assert.equal((await policy(A)).consent.state, "no", "the newer No stands");
+  assert.equal(A.calls.filter((c) => c[0] === "setLearningPolicy").length, 2, "skip and one refused Yes, no resend");
+  assert.equal(w.store.hostLearning("A").queue.length, 0);
 });

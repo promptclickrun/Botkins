@@ -8,9 +8,11 @@
 // - Each change the person makes is one intent with one request id. A retry (lost reply, app closed mid-send,
 //   phone offline) resends the same id, so it applies once. A newer change to the same switch replaces an
 //   unsent older one.
-// - An edit made while the computer was away is sent with the revision it was made against. If the computer
-//   moved on, it is resent only when that switch still has the value the person saw; otherwise the other
-//   device's newer choice stands and the person is told.
+// - Every change, setup answers included, is sent with the revision it was made against: the one shown when the
+//   question or switch was on screen. The computer applies it when nothing it changes moved since then
+//   (mobile/link-host/learning-rules.mjs decide), so an edit made offline still lands. When something did move,
+//   the computer answers "conflict" and the other device's newer choice stands: a device never resends an old tap
+//   against a newer revision, since that would turn it into a decision the person didn't make.
 
 export const LEARNING_POLICY_CAP = "learning-policy-v1";
 
@@ -43,7 +45,7 @@ export const LEARNING_COPY = {
 export type PolicyView =
   | { v: 1; available: false }
   | { v: 1; available: true; revision: number; consent: { state: "unset" | "skipped" | "yes" | "no" | "legacy" }; needsAnswer: boolean; on: boolean; showUpdates: boolean };
-export type PolicyChange = { requestId: string; expectedRevision?: number; setup?: "yes" | "no" | "skip"; botId?: string; learn?: boolean; showUpdates?: boolean };
+export type PolicyChange = { requestId: string; expectedRevision: number; setup?: "yes" | "no" | "skip"; botId?: string; learn?: boolean; showUpdates?: boolean };
 export type PolicyResult = { applied: boolean; reason?: "retry" | "answered" | "conflict"; view: PolicyView };
 
 /** Whether this computer has the policy: its capability, and a view that says available. */
@@ -59,7 +61,7 @@ export function decidedText(view: PolicyView | null | undefined, elsewhere: bool
   return elsewhere ? LEARNING_COPY.answeredElsewhere + " " + decided : decided;
 }
 
-/** A request id for one intent: 8 to 128 of letters, digits, . : - _ (desktop/learning-policy.mjs). */
+/** A request id for one intent: letters, digits, . : - _, within the computer's 1 to 200 characters (learning-rules.mjs). */
 export function newRequestId(kind: string, random: () => number = Math.random, now: () => number = Date.now): string {
   const tail = Math.floor(random() * 36 ** 8).toString(36).padStart(8, "0");
   return ("learn-" + kind.replace(/[^\w-]/g, "") + "-" + now().toString(36) + "-" + tail).slice(0, 128);
@@ -68,10 +70,13 @@ export function newRequestId(kind: string, random: () => number = Math.random, n
 /** One change the person made, kept until the computer answers. `key` names the switch it changes. */
 export type Intent = { key: "setup" | "learn" | "showUpdates"; requestId: string; change: PolicyChange; base?: boolean | string; at: number };
 
-/** The intent for a setup answer. No revision: a second device's answer is refused as "answered". */
-export const setupIntent = (answer: "yes" | "no" | "skip", botId?: string, now = Date.now()): Intent => {
+/**
+ * The intent for a setup answer, made against the view the question was shown with (also when the answer is a
+ * skip, or the device is offline). A second device's answer is refused as "answered".
+ */
+export const setupIntent = (answer: "yes" | "no" | "skip", view: Extract<PolicyView, { available: true }>, botId?: string, now = Date.now()): Intent => {
   const requestId = newRequestId("setup-" + answer);
-  return { key: "setup", requestId, change: { requestId, setup: answer, ...(botId && { botId }) }, base: "unset", at: now };
+  return { key: "setup", requestId, change: { requestId, expectedRevision: view.revision, setup: answer, ...(botId && { botId }) }, base: "unset", at: now };
 };
 
 /** The intent for a switch, made against what the person saw (`view`). */
@@ -83,21 +88,16 @@ export function switchIntent(key: "learn" | "showUpdates", value: boolean, view:
 /** Adds an intent to what waits to be sent: a newer one for the same switch replaces the older. */
 export const queueIntent = (queue: readonly Intent[], intent: Intent): Intent[] => [...queue.filter((i) => i.key !== intent.key), intent];
 
-export type Settled = { done: true; message?: string } | { done: false; resend: Intent };
+export type Settled = { done: true; message?: string };
 
 /**
- * What to do with the computer's answer to an intent. Applied or a retry of one already applied: done.
- * Answered elsewhere: done, and say so. A revision conflict: resend once against the new revision when
- * the switch still has the value the person saw; otherwise the newer choice stands.
+ * What to do with the computer's answer to an intent: it is always finished. Applied or a retry of one already
+ * applied: done. Answered elsewhere: say so. A conflict: the computer already checked whether what this intent
+ * changes moved since it was made, so the newer choice stands and the person is told. Never resent.
  */
-export function settle(intent: Intent, result: PolicyResult): Settled {
+export function settle(_intent: Intent, result: PolicyResult): Settled {
   if (result.applied || result.reason === "retry") return { done: true };
   if (result.reason === "answered") return { done: true, message: LEARNING_COPY.answeredElsewhere };
-  const view = result.view;
-  if (result.reason === "conflict" && policyAvailable(view) && intent.key !== "setup") {
-    const now = intent.key === "learn" ? view.on : view.showUpdates;
-    if (now === intent.base) return { done: false, resend: { ...intent, change: { ...intent.change, expectedRevision: view.revision } } };
-  }
   return { done: true, message: LEARNING_COPY.changedElsewhere };
 }
 

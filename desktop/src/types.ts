@@ -1913,8 +1913,6 @@ export type State = {
   wiki?: { revision: number };
   /** Standalone hooks: read them with `hooks.list` when the revision changes ("hooks-v1"). */
   hooks?: { revision: number; count?: number };
-  /** The learning policy's revision ("learning-policy-v1"), -1 while held for recovery. Read learningPolicy() again when it moves. */
-  learningPolicy?: { revision: number };
   /** Goes up when a model provider's status or models may have changed (ask providers() and models() again). */
   providers?: {
     revision: number;

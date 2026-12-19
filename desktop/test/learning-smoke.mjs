@@ -149,7 +149,8 @@ try {
   await page.waitForFunction(() => window.created === 1);
 
   // The second screen: the owner-only marker moves (another device answered) and its question goes.
-  await other.evaluate((revision) => { window.data.settings.learningRevision = revision; window.render(); }, view.revision);
+  // Its settings come from the computer's real snapshot (the marker the policy projected), never set by hand.
+  await other.evaluate((settings) => { window.data.settings = { ...window.data.settings, learningRevision: settings.learningRevision }; window.render(); }, ws.snapshot().settings);
   await other.getByRole("heading", { name: "Should your agents learn as you go?" }).waitFor({ state: "detached" });
 
   // The third screen never saw the marker: its Yes doesn't override the No, and it says what the computer decided.
@@ -161,7 +162,7 @@ try {
   assert.deepEqual([view.consent.state, view.on], ["no", false], "no override");
   for (const p of pages) await p.close();
   // Settings turns learning on for the rest of this run.
-  ws.learningPolicy.set({ requestId: "smoke-learn-on-0001", learn: true });
+  ws.learningPolicy.set({ requestId: "smoke-learn-on-0001", expectedRevision: ws.learningPolicy.view().revision, learn: true });
 
   // ---- 2. A learned change, then the person's own edit to the same file ----
   const before = readProfile(ws, "pip", "USER.md");

@@ -46,20 +46,22 @@ async function withRetro(hc, ws, botId, body) {
   return job;
 }
 
-const correction = (ws, bot = "pip", chatId = "c-" + rid("chat")) => {
+const correction = (ws, bot = "pip", chatId = "c-" + rid("chat"), text = "No, I told you to use metric units.") => {
   let chat = ws.state.chats.find((c) => c.id === chatId);
   if (!chat) {
     chat = { id: chatId, botId: bot, title: "t", time: 0, messages: [] };
     ws.state.chats.push(chat);
   }
   const run = { id: rid("run"), chatId: chat.id, status: "Completed", steps: [], usage: { input: 1200, output: 80 } };
-  chat.messages.push({ role: "user", text: "No, I told you to use metric units.", runId: run.id, time: Date.now() });
+  chat.messages.push({ role: "user", text, runId: run.id, time: Date.now() });
+  // Admitted when the turn starts, as Workspace.send does (494a5b42): only admitted private owner turns are recorded.
+  ws.hillClimber.admit(chat, run);
   return ws.hillClimber.record({ chat, run });
 };
 
 test("opt in once, a correction is kept for the next session with zero learning notices, and history explains it", async (t) => {
   const { ws, hc, posted } = open(t);
-  assert.equal(ws.learningPolicy.set({ requestId: rid("setup"), setup: "yes", botId: "pip" }).applied, true);
+  assert.equal(ws.learningPolicy.set({ expectedRevision: ws.learningPolicy.record.revision, requestId: rid("setup"), setup: "yes", botId: "pip" }).applied, true);
   assert.equal(correction(ws), "pip", "collected once the owner said yes");
   const before = readProfile(ws, "pip", "USER.md");
   await withRetro(hc, ws, "pip", (call, job) => {
@@ -93,7 +95,7 @@ test("opt in once, a correction is kept for the next session with zero learning 
   assert.ok(!("skillHash" in user) && !("profileIdentity" in user));
 
   // Show learning updates on: the next report is posted as before.
-  ws.learningPolicy.set({ requestId: rid("show"), showUpdates: true });
+  ws.learningPolicy.set({ expectedRevision: ws.learningPolicy.record.revision, requestId: rid("show"), showUpdates: true });
   const agents = readProfile(ws, "pip", "AGENTS.md");
   await withRetro(hc, ws, "pip", (call) => {
     call("profile_write", { file: "AGENTS.md", text: agents + "- Show both units in tables.\n" });
@@ -104,7 +106,7 @@ test("opt in once, a correction is kept for the next session with zero learning 
 
 test("Undo after a later edit takes back only the learned line, is retry-safe, and refuses what was changed since", async (t) => {
   const { ws, hc } = open(t);
-  ws.learningPolicy.set({ requestId: rid("setup"), setup: "yes", botId: "pip" });
+  ws.learningPolicy.set({ expectedRevision: ws.learningPolicy.record.revision, requestId: rid("setup"), setup: "yes", botId: "pip" });
   const before = readProfile(ws, "pip", "USER.md");
   await withRetro(hc, ws, "pip", (call) => {
     call("profile_write", { file: "USER.md", text: before + "- Use metric units.\n" });
@@ -118,7 +120,7 @@ test("Undo after a later edit takes back only the learned line, is retry-safe, a
   const learned = readProfile(ws, "pip", "USER.md");
   writeProfile(ws, "pip", { file: "USER.md", text: learned + "- Call me Sam.\n", expectedText: learned });
   // History stays reviewable and Undo works with learning off.
-  ws.learningPolicy.set({ requestId: rid("off"), learn: false });
+  ws.learningPolicy.set({ expectedRevision: ws.learningPolicy.record.revision, requestId: rid("off"), learn: false });
   const after = hc.set("pip", { undo: user.id });
   assert.equal(readProfile(ws, "pip", "USER.md"), before + "- Call me Sam.\n");
   const row = after.history.find((h) => h.id === user.id);
@@ -139,7 +141,7 @@ test("Undo after a later edit takes back only the learned line, is retry-safe, a
 
 test("Undo restores a learned skill only when nobody edited it since, and never during a review", async (t) => {
   const { ws, hc } = open(t);
-  ws.learningPolicy.set({ requestId: rid("setup"), setup: "yes", botId: "pip" });
+  ws.learningPolicy.set({ expectedRevision: ws.learningPolicy.record.revision, requestId: rid("setup"), setup: "yes", botId: "pip" });
   const skill = { name: "unit-check", description: "Use when converting units.", instructions: "1. Convert.\n2. Label the unit.\n3. Check the total." };
   await withRetro(hc, ws, "pip", (call) => {
     call("skill_write", skill);
@@ -167,7 +169,7 @@ test("Undo restores a learned skill only when nobody edited it since, and never 
 
 test("Undo never removes an owner's memory that a review only re-logged, and takes back exactly the line it added", async (t) => {
   const { ws, hc } = open(t);
-  ws.learningPolicy.set({ requestId: rid("setup"), setup: "yes", botId: "pip" });
+  ws.learningPolicy.set({ expectedRevision: ws.learningPolicy.record.revision, requestId: rid("setup"), setup: "yes", botId: "pip" });
   ws.memory.write("pip", "- Has a dog named Biscuit\n- Prefers Celsius\n- Works nights");
   await withRetro(hc, ws, "pip", (call) => {
     assert.equal(call("memory_save", { text: "Prefers Celsius" }).note, "Already remembered.");
@@ -203,7 +205,7 @@ test("Undo never removes an owner's memory that a review only re-logged, and tak
 
 test("profile Undo refuses a legacy entry and a line that duplicated the person's own", async (t) => {
   const { ws, hc } = open(t);
-  ws.learningPolicy.set({ requestId: rid("setup"), setup: "yes", botId: "pip" });
+  ws.learningPolicy.set({ expectedRevision: ws.learningPolicy.record.revision, requestId: rid("setup"), setup: "yes", botId: "pip" });
   const legacy = hc.log("pip", { target: "TOOLS.md", change: "- The printer is upstairs.", why: "older build" });
   writeProfile(ws, "pip", { file: "TOOLS.md", text: "- The printer is upstairs.\n" });
   assert.equal(hc.view("pip").history.find((h) => h.id === legacy.id).canUndo, false);
@@ -236,14 +238,16 @@ test("with the rollout off there is no history and no Undo, even for a learned l
 
 test("quiet: a real repair thread and an eligible sharing suggestion go to private history, never the board", async (t) => {
   const { ws, hc, posted } = open(t);
-  ws.learningPolicy.set({ requestId: rid("setup"), setup: "yes", botId: "pip" });
-  // Two corrections in one chat within the hour open a repair (openRepair, no model).
+  ws.learningPolicy.set({ expectedRevision: ws.learningPolicy.record.revision, requestId: rid("setup"), setup: "yes", botId: "pip" });
+  // Two plain corrections in one chat within the hour open a repair (openRepair, no model). A stated rule
+  // ("I told you to…") is a lesson instead and opens none (494a5b42 hill-climber record).
   const chatId = "c-repair";
-  correction(ws, "pip", chatId);
-  correction(ws, "pip", chatId);
+  const plain = "No, that's wrong.";
+  correction(ws, "pip", chatId, plain);
+  correction(ws, "pip", chatId, plain);
   assert.equal(hc.view("pip").openRepairs.length, 1);
   // The same pattern on another owner bot makes the kept skill eligible to share.
-  correction(ws, "scout");
+  correction(ws, "scout", undefined, plain);
   const pattern = hc.pending("pip")[0].key;
   assert.equal(hc.pending("scout")[0].key, pattern);
   const skill = { name: "unit-check", description: "Use when converting units.", instructions: "1. Convert.\n2. Label the unit.\n3. Check the total." };
@@ -256,9 +260,11 @@ test("quiet: a real repair thread and an eligible sharing suggestion go to priva
   assert.deepEqual(posted, [], "no Feed item, no Idea, nothing shared");
   assert.equal(ws.integrations.skills().some((s) => s.name === "unit-check" && s.origin === "botkins"), false);
   const view = hc.view("pip");
-  assert.equal(view.proposals.filter((p) => p.kind === "share").length, 1);
+  // Under the policy no sharing suggestion is made at all: comparing bots' evidence needs its own permission
+  // (494a5b42 maybePromote), and Show updates never grants it.
+  assert.equal(view.proposals.filter((p) => p.kind === "share").length, 0);
   assert.equal(view.repairs.length, 1);
   const quiet = ws.learningPolicy.view().receipts.filter((r) => r.kind === "quiet-update").map((r) => r.update);
-  assert.ok(quiet.includes("repair") && quiet.includes("share"), JSON.stringify(quiet));
+  assert.ok(quiet.includes("repair") && !quiet.includes("share"), JSON.stringify(quiet));
   assert.ok(!JSON.stringify(ws.learningPolicy.view().receipts).includes("unit-check"), "receipts stay content-free");
 });

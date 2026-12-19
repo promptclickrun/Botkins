@@ -26,39 +26,29 @@
 //
 // Disabled until its gates clear: nothing here runs, writes or migrates unless BOTKINS_ENABLE_LEARNING_POLICY=1
 // (or `enabled: true` in tests). Off, HillClimber keeps its earlier behavior.
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { writeAtomic } from "./atomic-write.mjs";
+// The write rules, shared byte for byte with the phone's dev mock (mobile/link-host/learning-rules.mjs).
+import { BOT_ID, CONSENT_STATES, POLICY_VERSION, REQUESTS_MAX, SETUP_ANSWERS, canonical, decide, hostAllows, intOk, normalizeFields, ownerBot, validateChange } from "./link/learning-rules.mjs";
+export { CONSENT_STATES, POLICY_VERSION, SETUP_ANSWERS, canonical, hostAllows, ownerBot, validateChange };
 
 export const LEARNING_POLICY_CAP = "learning-policy-v1";
-export const POLICY_VERSION = 1;
-export const CONSENT_STATES = Object.freeze(["unset", "skipped", "yes", "no", "legacy"]);
-/** "skipped" is the reference contract's spelling of "skip"; both are accepted. */
-export const SETUP_ANSWERS = Object.freeze(["yes", "no", "skip", "skipped"]);
 export const RECEIPT_KINDS = Object.freeze(["migrate", "setup", "learn", "showUpdates", "agent", "quiet-update"]);
 export const UPGRADE_REQUIRED = "Update Botkins on this device to change learning.";
 export const RECOVERY_REASONS = Object.freeze(["unreadable", "malformed", "unsupported"]);
 export const recoveryMessage = (reason) =>
   "Learning is paused: this computer's learning record " + (reason === "unsupported" ? "is from a newer Botkins. Update Botkins on this computer." : reason === "unreadable" ? "can't be read. Check the data folder's permissions." : "is damaged. Restore learning/policy.json from a backup.") + " Nothing was changed.";
 const RECEIPTS_MAX = 500;
-const REQUESTS_MAX = 200;
-// The reference contract's id: 1 to 200 characters, no spaces or control characters.
-const REQUEST_ID = /^[^\s\x00-\x1f\x7f]{1,200}$/u;
-const BOT_ID = /^[\w-]{1,80}$/;
 
 export const learningPolicyEnabled = (env = process.env) => env?.BOTKINS_ENABLE_LEARNING_POLICY === "1";
 
-/** The effective host switch of a record: consent "yes", or "legacy" that was on. */
-export const hostAllows = (record) => record?.consent?.state === "yes" || (record?.consent?.state === "legacy" && record.consent.legacyOn === true);
-/** Only the owner's own agents learn; an agent a member made is never the owner's data. */
-export const ownerBot = (bot) => !!bot && (bot.createdBy ?? "owner") === "owner";
 
 function fresh(now) {
-  return { v: POLICY_VERSION, revision: 0, epoch: 0, consent: { state: "unset" }, showUpdates: false, optedOut: [], requests: [], receipts: [], createdAt: new Date(now).toISOString() };
+  return { v: POLICY_VERSION, revision: 0, epoch: 0, consent: { state: "unset" }, showUpdates: false, optedOut: [], fields: {}, requests: [], receipts: [], createdAt: new Date(now).toISOString() };
 }
 
-const intOk = (n) => Number.isInteger(n) && n >= 0 && n <= Number.MAX_SAFE_INTEGER;
 /** Reads a saved v1 record strictly, or null when any field is not what this version writes. */
 export function normalizeRecord(raw) {
   if (!raw || typeof raw !== "object" || Array.isArray(raw) || raw.v !== POLICY_VERSION) return null;
@@ -68,6 +58,9 @@ export function normalizeRecord(raw) {
   if (!Array.isArray(raw.optedOut) || !raw.optedOut.every((id) => typeof id === "string" && BOT_ID.test(id))) return null;
   if (!Array.isArray(raw.requests) || !raw.requests.every((r) => r && typeof r.id === "string" && typeof r.hash === "string" && intOk(r.revision))) return null;
   if (!Array.isArray(raw.receipts) || !raw.receipts.every((r) => r && typeof r.id === "string")) return null;
+  // Per-field revisions (learning-rules.mjs decide); a record from before them has none, which reads as 0.
+  const fields = normalizeFields(raw.fields);
+  if (!fields) return null;
   return {
     v: POLICY_VERSION,
     revision: raw.revision,
@@ -75,6 +68,7 @@ export function normalizeRecord(raw) {
     consent: { ...c },
     showUpdates: raw.showUpdates,
     optedOut: [...new Set(raw.optedOut)].sort(),
+    fields,
     requests: raw.requests.slice(-REQUESTS_MAX),
     receipts: raw.receipts.slice(-RECEIPTS_MAX),
     ...(typeof raw.createdAt === "string" && { createdAt: raw.createdAt }),
@@ -85,37 +79,6 @@ export function normalizeRecord(raw) {
 export function recoveryReason(raw) {
   if (raw && typeof raw === "object" && Number.isInteger(raw.v) && raw.v > POLICY_VERSION) return "unsupported";
   return "malformed";
-}
-
-/** JSON with keys sorted at every depth, so equal intents hash equal and different nested intents never do. */
-export function canonical(value) {
-  if (Array.isArray(value)) return "[" + value.map(canonical).join(",") + "]";
-  if (value && typeof value === "object") return "{" + Object.keys(value).sort().filter((k) => value[k] !== undefined).map((k) => JSON.stringify(k) + ":" + canonical(value[k])).join(",") + "}";
-  return JSON.stringify(value);
-}
-const hashOf = (change) => createHash("sha256").update(canonical(change)).digest("hex").slice(0, 32);
-
-/** Validates a write. Returns the change with only known fields, or throws in plain words. */
-export function validateChange(change) {
-  if (!change || typeof change !== "object" || Array.isArray(change)) throw new Error("Give what to change.");
-  for (const key of Object.keys(change)) {
-    if (!["requestId", "expectedRevision", "setup", "botId", "learn", "showUpdates", "agent"].includes(key)) throw new Error("Unknown learning setting: " + key);
-  }
-  if (typeof change.requestId !== "string" || !REQUEST_ID.test(change.requestId)) throw new Error("Give a request id (1 to 200 characters, no spaces).");
-  if (!intOk(change.expectedRevision)) throw new Error("Give expectedRevision: the revision this change was made against.");
-  if (change.setup !== undefined && !SETUP_ANSWERS.includes(change.setup)) throw new Error("Answer yes, no or skip.");
-  if (change.botId !== undefined && (change.setup === undefined || typeof change.botId !== "string" || !BOT_ID.test(change.botId))) throw new Error("botId names the first agent of a setup answer.");
-  for (const key of ["learn", "showUpdates"]) if (change[key] !== undefined && typeof change[key] !== "boolean") throw new Error("Choose on or off.");
-  if (change.agent !== undefined) {
-    const a = change.agent;
-    if (!a || typeof a !== "object" || typeof a.botId !== "string" || !BOT_ID.test(a.botId) || typeof a.on !== "boolean" || Object.keys(a).some((k) => k !== "botId" && k !== "on")) {
-      throw new Error("agent is { botId, on }.");
-    }
-  }
-  const named = ["setup", "learn", "showUpdates", "agent"].filter((k) => change[k] !== undefined);
-  if (!named.length) throw new Error("Give what to change: setup, learn, showUpdates or agent.");
-  if (change.setup !== undefined && named.length > 1) throw new Error("A setup answer is sent on its own.");
-  return change;
 }
 
 let seq = 0;
@@ -171,9 +134,11 @@ export class LearningPolicy {
     this.recovery = { reason, at: new Date(this.now()).toISOString(), message: recoveryMessage(reason) };
     console.error("Learning policy:", this.recovery.message);
     // Older paths read the projection (Upkeep, a rollback build): never leave a stale on there.
+    // The owner-only marker reads -1, so open Learning screens read the view again and show the recovery.
     const settings = this.ws.state.settings;
-    if (settings && settings.selfImprovement !== false) {
+    if (settings && (settings.selfImprovement !== false || settings.learningRevision !== -1)) {
       settings.selfImprovement = false;
+      settings.learningRevision = -1;
       try {
         this.ws.save?.();
       } catch {}
@@ -214,13 +179,23 @@ export class LearningPolicy {
       settings.selfImprovement = hostAllows(r);
       moved = true;
     }
+    // The one owner-only marker devices watch (`settings.learningRevision`): it moves with every applied change, and
+    // reaches the local window, remote desktops (remotehosts snapshotOf), Unified and phones with the settings.
+    // A member's settings never carry it (team.mjs MEMBER_PREFERENCE_FIELDS).
+    if (settings && settings.learningRevision !== r.revision) {
+      settings.learningRevision = r.revision;
+      moved = true;
+    }
     for (const bot of this.ws.state.bots ?? []) if (this.projectBot(bot)) moved = true;
-    if (!moved) return;
+    if (!moved) return false;
     try {
+      // A workspace save also tells the window and paired devices (Workspace.save notifies).
       this.ws.save?.();
+      return true;
     } catch (error) {
       // The record is already committed; the next start projects it again.
       console.error("Learning policy projection:", error.message);
+      return false;
     }
   }
 
@@ -245,15 +220,9 @@ export class LearningPolicy {
     else delete bot.learning;
     return true;
   }
-  /** The owner-only marker in snapshots (`revs.learningPolicy`): a mounted Learning screen reads the policy again when it moves. */
-  get marker() {
-    if (!this.enabled) return undefined;
-    return this.record ? this.record.revision : -1;
-  }
-
   next(now) {
     const r = this.record;
-    return { ...r, revision: r.revision + 1, consent: { ...r.consent }, optedOut: [...r.optedOut], requests: [...r.requests], receipts: [...r.receipts], updatedAt: new Date(now).toISOString() };
+    return { ...r, consent: { ...r.consent }, optedOut: [...r.optedOut], fields: { ...r.fields }, requests: [...r.requests], receipts: [...r.receipts], updatedAt: new Date(now).toISOString() };
   }
   receipt(now, fields) {
     return { v: POLICY_VERSION, id: receiptId(now), at: new Date(now).toISOString(), actor: "owner", ...fields };
@@ -337,75 +306,34 @@ export class LearningPolicy {
   set(change) {
     if (!this.enabled) throw new Error("Learning settings aren't available on this computer yet.");
     if (!this.record) throw new Error(this.recovery.message);
-    validateChange(change);
-    const { requestId, expectedRevision, ...rest } = change;
-    if (rest.setup === "skipped") rest.setup = "skip";
-    const hash = hashOf(rest);
-    const seen = this.record.requests.find((r) => r.id === requestId);
-    if (seen) {
-      if (seen.hash !== hash) throw new Error("That request id was already used for a different change.");
-      return { applied: false, reason: "retry", revision: seen.revision, view: this.view() };
-    }
-    for (const id of [rest.agent?.botId, rest.botId]) {
-      if (id === undefined) continue;
-      const bot = this.bot(id);
-      if (!bot) throw new Error("Unknown bot");
-      if (!ownerBot(bot)) throw new Error("Learning applies only to the owner's agents.");
-    }
-    // A setup answer after another device's answer is "answered", whatever revision it was made against.
-    if (rest.setup !== undefined && this.record.consent.state !== "unset") return { applied: false, reason: "answered", revision: this.record.revision, view: this.view() };
-    if (expectedRevision !== this.record.revision) return { applied: false, reason: "conflict", revision: this.record.revision, view: this.view() };
+    const decision = decide(this.record, change, this.ws.state.bots ?? []);
+    if (decision.kind === "retry") return { applied: false, reason: "retry", revision: decision.revision, view: this.view() };
+    if (decision.kind === "answered") return { applied: false, reason: "answered", revision: this.record.revision, view: this.view() };
+    if (decision.kind === "conflict") return { applied: false, reason: "conflict", revision: this.record.revision, view: this.view() };
+    // Nothing changed (already so): nothing is written and the revision stays, so a retry answers the same.
+    if (decision.kind === "noop") return { applied: true, revision: this.record.revision, view: this.view() };
 
     const now = this.now();
     const at = new Date(now).toISOString();
     const before = this.record;
     const wasOn = hostAllows(before);
-    const next = this.next(now);
-    const receipts = [];
-    if (rest.setup !== undefined) {
-      const state = rest.setup === "skip" ? "skipped" : rest.setup;
-      next.consent = { state, at, source: "setup" };
-      receipts.push({ kind: "setup", requestId, from: before.consent.state, to: state, ...(rest.botId && { botId: rest.botId }) });
-      // Yes applies to the first agent too: an earlier opt-out of that agent is cleared.
-      if (state === "yes" && rest.botId) next.optedOut = next.optedOut.filter((id) => id !== rest.botId);
-    }
-    if (rest.learn !== undefined) {
-      const state = rest.learn ? "yes" : "no";
-      if (before.consent.state !== state) {
-        next.consent = { state, at, source: "settings" };
-        receipts.push({ kind: "learn", requestId, from: before.consent.state, to: state });
-      }
-    }
-    if (rest.showUpdates !== undefined && rest.showUpdates !== before.showUpdates) {
-      next.showUpdates = rest.showUpdates;
-      receipts.push({ kind: "showUpdates", requestId, to: rest.showUpdates });
-    }
-    let agentOff = null;
-    if (rest.agent) {
-      const { botId, on } = rest.agent;
-      if (before.optedOut.includes(botId) === on) {
-        next.optedOut = on ? next.optedOut.filter((id) => id !== botId) : [...next.optedOut, botId].sort();
-        receipts.push({ kind: "agent", requestId, botId, to: on });
-        if (!on) agentOff = botId;
-      }
-    }
-
-    // Nothing changed (already so): nothing is written and the revision stays, so a retry answers the same.
-    const changed = receipts.length > 0 || canonical(next.optedOut) !== canonical(before.optedOut);
-    if (!changed) return { applied: true, revision: before.revision, view: this.view() };
+    const next = { ...this.next(now), ...decision.next, receipts: [...before.receipts], updatedAt: at };
+    if (next.consent.state !== before.consent.state) next.consent = { ...next.consent, at };
     const isOn = hostAllows(next);
+    const agentOff = decision.changes.find((c) => c.kind === "agent" && c.to === false)?.botId ?? null;
     if ((wasOn && !isOn) || agentOff) next.epoch += 1;
-    next.receipts.push(...receipts.map((r) => this.receipt(now, { ...r, revision: next.revision, on: isOn })));
+    next.receipts.push(...decision.changes.filter((c) => !c.silent).map((c) => this.receipt(now, { ...c, requestId: change.requestId, revision: next.revision, on: isOn })));
     next.receipts = next.receipts.slice(-RECEIPTS_MAX);
-    next.requests.push({ id: requestId, hash, revision: next.revision, at });
-    next.requests = next.requests.slice(-REQUESTS_MAX);
+    next.requests = next.requests.map((r) => (r.id === change.requestId && !r.at ? { ...r, at } : r));
     // The commit point: the record with its receipts and the request id, in one atomic write.
     this.commit(next);
-    this.project();
-    // Every effective change reaches the local window and paired devices, through the snapshot's marker.
-    try {
-      this.ws.notify?.();
-    } catch {}
+    // Every effective change reaches the local window and paired devices once, through the snapshot's marker:
+    // the projection's save tells them, or a notify does when nothing was saved.
+    if (!this.project()) {
+      try {
+        this.ws.notify?.();
+      } catch {}
+    }
     if (wasOn && !isOn) this.stopAll(now);
     else if (agentOff) this.stopBot(agentOff, now);
     const view = this.view();

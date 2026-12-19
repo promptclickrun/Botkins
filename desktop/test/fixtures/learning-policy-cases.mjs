@@ -5,8 +5,8 @@
 const toggles = (from, count) =>
   Array.from({ length: count }, (_, i) => ({ change: { requestId: "t" + i, expectedRevision: from + i, showUpdates: i % 2 === 0 }, expect: { applied: true, revision: from + i + 1 } }));
 
-/** @param {[string, string]} bots two owner agent ids */
-export function learningPolicyCases([a, b]) {
+/** @param {[string, string]} bots two owner agent ids @param {string} member an agent a member made */
+export function learningPolicyCases([a, b], member) {
   return [
     {
       name: "a new record starts unanswered at revision 0",
@@ -48,6 +48,32 @@ export function learningPolicyCases([a, b]) {
       ],
     },
     {
+      name: "an offline edit applies from an older revision when nothing it changes moved",
+      steps: [
+        { change: { requestId: "A", expectedRevision: 0, learn: true }, expect: { applied: true, revision: 1 } },
+        { change: { requestId: "B", expectedRevision: 0, showUpdates: true }, expect: { applied: true, revision: 2 } },
+        { change: { requestId: "C", expectedRevision: 0, agent: { botId: a, on: false } }, expect: { applied: true, revision: 3, consent: "yes", agents: { [a]: false } } },
+        { change: { requestId: "D", expectedRevision: 0, learn: false }, expect: { applied: false, reason: "conflict", consent: "yes", revision: 3 } },
+      ],
+    },
+    {
+      name: "a stale Yes queued offline never overrides a newer No",
+      steps: [
+        { change: { requestId: "skip", expectedRevision: 0, setup: "skip" }, expect: { applied: true, revision: 1 } },
+        { change: { requestId: "no", expectedRevision: 1, learn: false }, expect: { applied: true, consent: "no", revision: 2 } },
+        { change: { requestId: "yes", expectedRevision: 1, learn: true }, expect: { applied: false, reason: "conflict", consent: "no", on: false, revision: 2 } },
+      ],
+    },
+    {
+      name: "a member's agent is refused before anything changes",
+      member: true,
+      steps: [
+        { change: { requestId: "m1", expectedRevision: 0, setup: "yes", botId: member }, expect: { throws: /owner's agents/, consent: "unset", revision: 0, on: false } },
+        { change: { requestId: "m2", expectedRevision: 0, agent: { botId: member, on: true } }, expect: { throws: /owner's agents/, revision: 0 } },
+        { change: { requestId: "m1", expectedRevision: 0, setup: "yes" }, expect: { applied: true, consent: "yes", revision: 1 } },
+      ],
+    },
+    {
       name: "a no-op keeps the revision",
       steps: [{ change: { requestId: "n1", expectedRevision: 0, showUpdates: false }, expect: { applied: true, revision: 0 } }],
     },
@@ -61,8 +87,8 @@ export function learningPolicyCases([a, b]) {
         { change: { requestId: "B", expectedRevision: 3, learn: false }, expect: { applied: true, consent: "no" } },
         ...toggles(4, 205),
         { restart: true },
-        { change: { requestId: "A", expectedRevision: 0, learn: true }, expect: { applied: false, consent: "no", revision: 209 } },
-        { change: { requestId: "O", expectedRevision: 1, agent: { botId: a, on: false } }, expect: { applied: false, agents: { [a]: true, [b]: true } } },
+        { change: { requestId: "A", expectedRevision: 0, learn: true }, expect: { applied: false, reason: "conflict", consent: "no", revision: 209 } },
+        { change: { requestId: "O", expectedRevision: 1, agent: { botId: a, on: false } }, expect: { applied: false, reason: "conflict", agents: { [a]: true, [b]: true }, revision: 209 } },
       ],
     },
   ];

@@ -363,7 +363,7 @@ test("scope: owner-only on the Link, and validation refuses unknown or mixed cha
 /** The host policy over a plain synthetic workspace, restartable from its folder. */
 function hostAdapter(t, bots = ["b1", "b2"]) {
   const dir = join(tempDir(t), "policy");
-  const ws = { dir, loadedInUse: false, state: { settings: {}, chats: [], bots: bots.map((id) => ({ id, name: id })) }, save() {} };
+  const ws = { dir, loadedInUse: false, state: { settings: {}, chats: [], bots: [...bots.map((id) => ({ id, name: id })), { id: "mb", name: "mb", createdBy: "m_1" }] }, save() {} };
   let policy = new LearningPolicy(ws, { enabled: true });
   return {
     view: () => policy.view(),
@@ -374,22 +374,24 @@ function hostAdapter(t, bots = ["b1", "b2"]) {
   };
 }
 
-for (const kase of learningPolicyCases(["b1", "b2"])) {
+for (const kase of learningPolicyCases(["b1", "b2"], "mb")) {
   test("shared case (host, with restart): " + kase.name, async (t) => {
     await runLearningPolicyCase(hostAdapter(t), kase, assert);
   });
 }
 
-test("beyond retention a reused request id is a new request held to the current revision", (t) => {
+test("beyond retention a reused request id is a new request: held to what it touches, never to an old change", (t) => {
   const host = hostAdapter(t);
   host.set({ requestId: "A", expectedRevision: 0, agent: { botId: "b1", on: false } });
   for (let i = 0; i < 205; i++) host.set({ requestId: "t" + i, expectedRevision: 1 + i, showUpdates: i % 2 === 0 });
   host.restart();
-  const stale = host.set({ requestId: "A", expectedRevision: 1, agent: { botId: "b2", on: false } });
+  // The same id for b1 again from before its change: b1 moved after revision 0, so it conflicts.
+  const stale = host.set({ requestId: "A", expectedRevision: 0, agent: { botId: "b1", on: true } });
   assert.deepEqual([stale.applied, stale.reason], [false, "conflict"]);
-  const current = host.set({ requestId: "A", expectedRevision: host.view().revision, agent: { botId: "b2", on: false } });
-  assert.equal(current.applied, true, "a new intent made against what the device just read");
-  assert.deepEqual(host.view().agents.map((a) => a.on), [false, false]);
+  // The same id for b2, which nothing changed since revision 1: a new request, and it applies.
+  const fresh = host.set({ requestId: "A", expectedRevision: 1, agent: { botId: "b2", on: false } });
+  assert.equal(fresh.applied, true);
+  assert.deepEqual(host.view().agents.filter((a) => a.id !== "mb").map((a) => a.on), [false, false]);
 });
 
 test("an existing record that can't be used is kept byte for byte, holds learning and writes, and says why", (t) => {
@@ -441,34 +443,48 @@ test("Link: owner phone and desktop only; a gadget, a browser and a member are r
   assert.match(authorize({ kind: "owner" }, defaultTeam(), "setTelemetry", [false], { gadget: true }), /phone or computer/, "control: the existing owner-device call");
 });
 
-test("every effective change notifies, and only the owner's snapshot carries the revision marker", (t) => {
+test("every effective change notifies and moves the one marker, through real snapshots to remote desktops, Unified and phones", async (t) => {
+  const { snapshotOf } = await import("../desktop/remotehosts.mjs");
   for (const answer of ["no", "skip"]) {
     const dir = join(tempDir(t), "data-" + answer);
     seed(dir);
     let notified = 0;
     const ws = new Workspace(dir, fakeClient().client, () => notified++, { learningPolicy: { enabled: true } });
     t.after(() => ws.close());
+    // What each kind of device reads: the local window (snapshot), a phone (Link parts), a remote or Unified desktop (snapshotOf).
+    const markers = () => {
+      const parts = baseParts(ws.snapshot(), {});
+      return [ws.snapshot().settings.learningRevision, parts.settings.learningRevision, snapshotOf(parts).settings.learningRevision];
+    };
+    assert.deepEqual(markers(), [0, 0, 0]);
     const projection = JSON.stringify([ws.state.settings.selfImprovement, ws.state.bots.map((b) => b.learning)]);
-    assert.equal(baseParts(ws.snapshot(), {}).revs.learningPolicy, 0);
     const before = notified;
     put(ws, { requestId: rid(), setup: answer });
     assert.equal(JSON.stringify([ws.state.settings.selfImprovement, ws.state.bots.map((b) => b.learning)]), projection, "no projection change");
     assert.equal(notified, before + 1, answer + " notifies once");
-    assert.equal(ws.snapshot().learningPolicy.revision, 1);
+    assert.deepEqual(markers(), [1, 1, 1]);
     const parts = baseParts(ws.snapshot(), {});
-    assert.equal(parts.revs.learningPolicy, 1);
     assert.equal(JSON.stringify(parts).includes("optedOut"), false, "no policy payload in the snapshot");
     const member = filterParts(parts, { kind: "member", memberId: "m1" }, defaultTeam());
-    assert.equal(member.revs?.learningPolicy, undefined, "a member gets no marker");
+    assert.equal(member.settings?.learningRevision, undefined, "a member gets no marker");
+    assert.throws(() => ws.setPreferences({ learningRevision: 99 }), /Unknown setting/, "no device can set the marker");
     // A no-op changes nothing and says nothing.
     const quiet = notified;
     put(ws, { requestId: rid(), showUpdates: false });
     assert.equal(notified, quiet);
   }
+  // Held for recovery: the marker reads -1 everywhere, so open screens read the view again and show the recovery.
+  const held = join(tempDir(t), "data-held");
+  seed(held, { existing: true });
+  mkdirSync(join(held, "learning"), { recursive: true });
+  writeFileSync(policyFile(held), "{");
+  const hw = open(t, held);
+  const parts = baseParts(hw.snapshot(), {});
+  assert.deepEqual([hw.snapshot().settings.learningRevision, parts.settings.learningRevision, snapshotOf(parts).settings.learningRevision], [-1, -1, -1]);
   const dir = join(tempDir(t), "data-off");
   seed(dir);
   const off = open(t, dir, { enabled: false });
-  assert.equal(off.snapshot().learningPolicy, undefined, "no marker while the policy is not in force");
+  assert.equal(off.snapshot().settings.learningRevision, undefined, "no marker while the policy is not in force");
 });
 
 test("new and imported agents carry the projection from their first save, so a rollback keeps them quiet and members off", async (t) => {

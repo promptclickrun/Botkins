@@ -15,18 +15,11 @@ import type { State } from "./types";
 
 const api = window.botkins;
 
-/** Sends one intent, resending once against a newer revision when settle says so. */
+/** Sends one intent once (a retry resends the same request id); a conflict leaves the newer choice standing. */
 export async function sendIntent(intent: Intent, view: (next: PolicyView) => void): Promise<{ message?: string; result: PolicyResult }> {
-  let current = intent;
-  let result!: PolicyResult;
-  for (let i = 0; i < 2; i++) {
-    result = (await api.setLearningPolicy(current.change)) as PolicyResult;
-    view(result.view);
-    const next = settle(current, result);
-    if (next.done) return { message: next.message, result };
-    current = next.resend;
-  }
-  return { message: LEARNING_COPY.changedElsewhere, result };
+  const result = (await api.setLearningPolicy(intent.change)) as PolicyResult;
+  view(result.view);
+  return { message: settle(intent, result).message, result };
 }
 
 /** The computer the learning calls reach, and whether this person owns it and it has the policy. */
@@ -85,8 +78,10 @@ export function useLearningSetup(remote?: State["remote"], marker?: number) {
   if (asks) shownFor.current = host;
   const send = (choice: "yes" | "no" | "skip"): Promise<boolean> => {
     if (inFlight.current) return inFlight.current;
+    // Made against the view the question was shown with.
+    if (!policyAvailable(view)) return Promise.resolve(false);
     const asked = host;
-    const intent = intents.current.get(choice) ?? setupIntent(choice);
+    const intent = intents.current.get(choice) ?? setupIntent(choice, view);
     intents.current.set(choice, intent);
     setBusy(true);
     setProblem("");

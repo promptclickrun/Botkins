@@ -17,7 +17,8 @@ import { evaluateSuggestions } from '../desktop/proactive-learning.mjs';
 import { stubVerifier } from './fixtures/proactive-verdicts.mjs';
 
 let seq = 0;
-const change = (ws, patch) => ws.learningPolicy.set({ requestId: 'fixture-' + ++seq, ...patch });
+// A fresh owner intent, made against the revision the policy has now (required since f47bf123).
+const change = (ws, patch) => ws.learningPolicy.set({ requestId: 'fixture-' + ++seq, expectedRevision: ws.learningPolicy.record?.revision ?? 0, ...patch });
 const enable = ws => change(ws, { learn: true });
 function setup(t, dir = tempDir(t), fake = fakeClient()) {
   const ws = new Workspace(dir, fake.client, () => {}, { learningPolicy: { enabled: true }, onBattery: () => false });

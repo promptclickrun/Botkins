@@ -627,7 +627,7 @@ test("`botkins bots learning --history` and `--undo-change` follow the rollout a
   const novaId = (await botkins(["bots", "list", "--json"])).json().find((b) => b.name === "Nova").id;
   const ws = running.runtime.workspace;
   const hc = ws.hillClimber;
-  ws.learningPolicy.set({ requestId: "cli-setup-0001", setup: "yes" });
+  ws.learningPolicy.set({ requestId: "cli-setup-0001", expectedRevision: ws.learningPolicy.view().revision, setup: "yes" });
   ws.memory.save(novaId, "Lives near the coast");
   hc.schedule = () => {};
   hc.runRetro = async (id, plan) => {

@@ -8,9 +8,9 @@
 //   phone that was offline resends the same id and the computer applies it once. A keychain that can't be read
 //   is never taken as empty: edits wait in memory and are not called saved.
 // - Replies are matched by request id, never by position: an edit made while an earlier one was in flight is
-//   kept and sent after it. Our own applied write moves the waiting intents onto the new revision; a change from
-//   another device is a conflict, resent only while the switch still has the value the person saw, at most
-//   MAX_ATTEMPTS times.
+//   kept and sent after it. Every intent keeps the revision it was made against; the computer applies it when
+//   nothing it changes moved since (learning-rules.mjs). A conflict is final: the other device's newer choice
+//   stands and the person is told. An intent is never moved onto a newer revision or resent.
 // - Nothing is sent until that computer is online, synced live, has the capability and this person owns it.
 import { create } from "zustand";
 import { LinkError } from "@/link/client";
@@ -20,7 +20,6 @@ import { onComputerChange, useApp } from "@/state/store";
 import { type Intent, LEARNING_COPY, LEARNING_POLICY_CAP, type PolicyResult, type PolicyView, policyAvailable, queueIntent, settle, setupIntent, switchIntent } from "../../../desktop/src/shared/learningConsent";
 
 const KEY = "botkins.learning.intents.v2.";
-const MAX_ATTEMPTS = 3;
 
 export type SetupOutcome = { answer: "yes" | "no" | "skip"; requestId: string; result?: "applied" | "answered" | "failed"; consent?: string };
 export type HostLearning = {
@@ -169,28 +168,16 @@ export async function flushLearning(host: string): Promise<void> {
       // The computer, the pairing or this person's role changed meanwhile: this reply belongs to none of it.
       if (gen(host) !== at) return;
       const next = settle(intent, result);
-      const before = intent.change.expectedRevision;
       const applied = result.applied || result.reason === "retry";
-      const fresh = result.applied === true;
-      const after = result.view && "revision" in result.view ? result.view.revision : undefined;
       patch(host, (s) => {
-        // Matched by request id: an edit made while this one was in flight keeps its place.
-        let queue = s.queue.filter((i) => i.requestId !== intent.requestId);
-        // Our own write moved the revision: what waits was made on top of it, so it moves along.
-        // Only a fresh write: a retry's view may already include another device's later change.
-        if (fresh && after !== undefined && after !== before) {
-          const from = before ?? after - 1;
-          queue = queue.map((i) => (i.change.expectedRevision === from ? { ...i, change: { ...i.change, expectedRevision: after } } : i));
-        }
-        if (!next.done) {
-          const attempts = ((intent as { attempts?: number }).attempts ?? 0) + 1;
-          if (attempts < MAX_ATTEMPTS) queue = [{ ...next.resend, attempts }, ...queue];
-        }
-        const dropped = !next.done && ((intent as { attempts?: number }).attempts ?? 0) + 1 >= MAX_ATTEMPTS;
+        // Matched by request id: an edit made while this one was in flight keeps its place. What waits keeps the
+        // revision it was made against: the computer applies it when nothing it changes moved since, and never
+        // has it moved onto a newer revision here (that could skip another device's change).
+        const queue = s.queue.filter((i) => i.requestId !== intent.requestId);
         const setup = s.setup?.requestId === intent.requestId
           ? { ...s.setup, result: (result.reason === "answered" ? "answered" : applied ? "applied" : "failed") as SetupOutcome["result"], consent: policyAvailable(result.view) ? result.view.consent.state : undefined }
           : s.setup;
-        return { view: newer(s.view, result.view) ? result.view : s.view, queue, inFlight: null, setup, message: dropped ? LEARNING_COPY.changedElsewhere : next.done && next.message ? next.message : s.message };
+        return { view: newer(s.view, result.view) ? result.view : s.view, queue, inFlight: null, setup, message: next.message ?? s.message };
       }, at);
       await persist(host);
     }
@@ -213,7 +200,10 @@ async function add(host: string, intent: Intent) {
 export function answerSetup(host: string, answer: "yes" | "no" | "skip", botId?: string) {
   const current = hostLearning(host).setup;
   if (current && current.answer === answer && current.result !== "failed") return flushLearning(host);
-  const intent = setupIntent(answer, botId);
+  // Made against the view the question was shown with, offline included; without one there was no question.
+  const shown = hostLearning(host).view;
+  if (!policyAvailable(shown)) return Promise.resolve();
+  const intent = setupIntent(answer, shown, botId);
   patch(host, { setup: { answer, requestId: intent.requestId } });
   return add(host, intent);
 }
