@@ -440,6 +440,8 @@ for (const name of [
   "rebuildBotVoiceContext",
   "botLearning",
   "setBotLearning",
+  "learningPolicy",
+  "setLearningPolicy",
   "upkeepRuns",
   "upkeepUndo",
   "upkeepStop",

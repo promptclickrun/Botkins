@@ -383,6 +383,16 @@ export function botsApi({ workspace, handlers, bot }) {
       if (!patch || typeof patch !== "object" || Array.isArray(patch)) throw new ControlError("Give what to change: on, report or reset.", "BAD_ARGUMENT");
       return handlers.setBotLearning(found.id, patch);
     },
+    // ── The computer's learning policy (desktop/learning-policy.mjs, "learning-policy-v1") ──
+    /** Whether agents learn as you go, whether learning updates show, each agent's switch and recent receipts. */
+    async "learning.status"() {
+      return handlers.learningPolicy();
+    },
+    /** One change: { learn?, showUpdates?, agent? } with a request id, so a retried command never applies twice. */
+    async "learning.set"([change]) {
+      if (!change || typeof change !== "object" || Array.isArray(change)) throw new ControlError("Give what to change: learn, showUpdates or agent.", "BAD_ARGUMENT");
+      return handlers.setLearningPolicy(change);
+    },
     /** Background upkeep status and recent runs for a bot (or all bots on this host when ref is omitted). */
     async "bots.upkeep"([ref, limit]) {
       const found = ref ? bot(ref) : null;
