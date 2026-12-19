@@ -59,10 +59,11 @@ export function McpAppCard({ chatId, card, mode = "inline", changeMode }: {
     const frame = ref.current?.contentWindow;
     if (!view || !frame) return;
     let open = true;
+    let switching = false;
     // One question at a time: a second one while the first is open is answered no.
     let asking: ((allowed: boolean) => void) | undefined;
     const question = (text: string, yes: string) =>
-      asking
+      asking || switching
         ? Promise.resolve(false)
         : new Promise<boolean>((resolve) => {
           asking = resolve;
@@ -84,11 +85,19 @@ export function McpAppCard({ chatId, card, mode = "inline", changeMode }: {
     };
     const bridge = new AppBridge(null, { name: "Botkins", version: "1" }, { openLinks: {}, serverTools: {}, serverResources: {} }, { hostContext: context });
     bridge.onrequestdisplaymode = async ({ mode: requested }) => {
-      if (!open || asking || !change.current || requested === mode || (requested !== "inline" && requested !== "pip")) return { mode };
-      change.current(requested);
+      if (!open || switching || asking || !change.current || requested === mode || (requested !== "inline" && requested !== "pip")) return { mode };
+      // The SDK posts the reply after this handler returns. Start teardown in
+      // the next task so the frame receives that reply before React removes it.
+      switching = true;
+      setTimeout(async () => {
+        if (!open) return;
+        await bridge.teardownResource({}, { timeout: 500 }).catch(() => {});
+        if (open) change.current?.(requested);
+      }, 0);
       return { mode: requested };
     };
     bridge.oncalltool = async (params) => {
+      if (switching) return refused("The view is moving.");
       const args = (params.arguments ?? {}) as Record<string, unknown>;
       const first = await api["mcpApps.callTool"](chatId, card.id, params.name, args);
       if ("result" in first) return first.result;
@@ -134,7 +143,7 @@ export function McpAppCard({ chatId, card, mode = "inline", changeMode }: {
       asking?.(false);
       clearTimeout(late);
       window.removeEventListener(APPEARANCE_EVENT, retheme);
-      void bridge.teardownResource({}).catch(() => {});
+      if (!switching) void bridge.teardownResource({}).catch(() => {});
       void bridge.close().catch(() => {});
     };
   }, [view, chatId, card.id, mode, canSwitch]);
@@ -147,7 +156,7 @@ export function McpAppCard({ chatId, card, mode = "inline", changeMode }: {
       data-card-title={name}
       aria-label={name + " from " + card.server}
     >
-      {mode === "pip" && phase === "ready" ? <span className="muted">{card.server}</span> : (
+      {mode === "pip" && phase !== "failed" ? <span className="muted">{card.server}</span> : (
         <div role="status"><A2uiSurface chatId={chatId} surface={appSurface(card, phase === "failed")} /></div>
       )}
       {changeMode && phase === "ready" && (

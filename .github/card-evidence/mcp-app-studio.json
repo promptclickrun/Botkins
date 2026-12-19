@@ -11,8 +11,8 @@
     "source": "desktop/src/McpAppCard.tsx",
     "client": "desktop",
     "route": "Studio > Get the time > Refresh and Set alarm",
-    "action": "Request an unsupported mode, refresh once, deny one write and approve another. Reopen the card and remove account access before switching to Studio.",
-    "outcome": "The app stayed in pip for the unsupported request. The server logged one refresh and one approved write. After access changed Studio showed View unavailable with no frame or mode control.",
+    "action": "Request an unsupported mode, switch modes twice, then narrow the window to 850 pixels. Return to the app tab and click Refresh once. Deny one write and approve another. Reopen the card and remove account access before switching to Studio.",
+    "outcome": "The app stayed in pip for the unsupported request and received both mode replies before teardown. The server logged one refresh in the drawer and one approved write. After access changed Studio showed View unavailable with no frame or mode control.",
     "test": "desktop/test/mcp-apps-smoke.mjs"
   }
 ]

@@ -129,14 +129,17 @@ try {
   await shot(page, "mcp-app-studio");
   await frame.locator("#full").press("Enter");
   await expect(frame.locator("#answer")).toHaveText("pip");
-  await frame.locator("#switch").press("Enter");
+  // The switch tears down its own document; don't wait for a keyup there.
+  await frame.locator("#switch").dispatchEvent("click");
   await expect(page.locator("dialog[open] .mcp-app-card")).toBeVisible();
   await expect(frame.locator("#mode")).toHaveText("inline:inline,pip");
   await expect(frame.locator("#time")).toHaveText("Time: 12:00");
   await shot(page, "mcp-app-returned");
-  await frame.locator("#switch").press("Enter");
+  await frame.locator("#switch").dispatchEvent("click");
   await checkPane();
   assert.deepEqual(await page.evaluate(() => window.modeReplies), ["inline", "pip"]);
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(850, 760));
+  await expect(page.locator("aside.side-pane.drawer")).toBeVisible();
   await pane.getByRole("tab", { name: "Plan", exact: true }).click();
   await expect(card).toHaveCount(0);
   await pane.getByRole("tab", { name: "Get the time" }).click();

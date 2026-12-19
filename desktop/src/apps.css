@@ -59,7 +59,7 @@
   grid-template-columns: minmax(0, 1fr) auto;
   grid-template-rows: auto minmax(160px, 1fr);
 }
-.pane-mcp .mcp-app-card > .muted { align-self: center; overflow-wrap: anywhere; }
+.pane-mcp .mcp-app-card > .muted { display: flex; align-items: center; min-height: 32px; overflow-wrap: anywhere; }
 .pane-mcp .mcp-app-card > [role=status], .pane-mcp .mcp-app-frame { grid-column: 1 / -1; }
 .pane-mcp .mcp-app-frame { min-height: 0; }
 .mcp-app-card.borderless {
@@ -92,11 +92,18 @@
 }
 /* Waiting for the view: a still, empty band (no animation). */
 .mcp-app-frame.loading {
+  position: relative;
   border-radius: var(--radius-sm);
   background: var(--sunken);
 }
-.mcp-app-frame.loading iframe {
-  opacity: 0;
+/* Cover the loading page without taking the frame out of Chromium's hit-test
+   surface. A newly selected Studio tab can be interactive on its first paint. */
+.mcp-app-frame.loading::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--sunken);
+  border-radius: inherit;
 }
 .mcp-app-fallback,
 .mcp-app-ask {
