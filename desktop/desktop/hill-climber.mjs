@@ -22,6 +22,7 @@ import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSyn
 import { dirname, join } from "node:path";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { writeAtomic } from "./atomic-write.mjs";
+import { hostAllows } from "./learning-policy.mjs";
 import { fileURLToPath } from "node:url";
 import { defineTool } from "./providers/provider.mjs";
 import { isRoutineChat } from "./link/routine-chat.mjs";
@@ -507,7 +508,7 @@ export class HillClimber {
     this.judge = judge;
     // Tests replace this to run a retro without a model.
     this.runRetro = (botId, plan) => ws.agentWork.auxiliary(() => {
-      if (this.enabled(botId) && this.running.get(botId) === plan.job) return this.retroSession(botId, plan);
+      if (this.current(botId, plan.job) && this.running.get(botId) === plan.job) return this.retroSession(botId, plan);
     });
     try {
       this.importPlugin();
@@ -526,12 +527,22 @@ export class HillClimber {
   }
 
   // ── Switches ──
+  // With the learning policy in force (desktop/learning-policy.mjs) it decides: consent, host-off, per-agent opt-out.
+  get policy() {
+    return this.ws.learningPolicy?.enabled ? this.ws.learningPolicy : null;
+  }
   get hostOn() {
+    if (this.policy) return hostAllows(this.policy.record);
     return this.ws.state.settings?.selfImprovement !== false;
   }
   enabled(botId) {
+    if (this.policy) return this.policy.allows(botId) === true;
     const bot = this.ws.state.bots.find((b) => b.id === botId);
     return !!bot && this.hostOn && bot.learning?.on !== false;
+  }
+  /** Still allowed, and learning was not switched off anywhere since this job began (no late write after an opt-out). */
+  current(botId, job) {
+    return this.enabled(botId) && (!this.policy || job?.epoch === undefined || job.epoch === this.policy.epoch);
   }
 
   // ── Files of one bot ──
@@ -897,6 +908,7 @@ export class HillClimber {
       const runId = "r" + now.toString(36) + randomUUID().slice(0, 4);
       const job = {
         runId,
+        ...(this.policy && { epoch: this.policy.epoch }),
         plan,
         limit: this.maxChanges(botId).value,
         changes: [],
@@ -921,7 +933,7 @@ export class HillClimber {
       let error;
       try {
         await this.runRetro(botId, { ...plan, runId, job });
-        if (!this.enabled(botId)) throw new Error("Automatic self-improvement was switched off.");
+        if (!this.current(botId, job)) throw new Error("Automatic self-improvement was switched off.");
         if (job.staged.size > 0) {
           const targets = [...job.staged.entries()].map(([path, item]) => ({
             path,
@@ -1038,7 +1050,12 @@ export class HillClimber {
     const unlogged = [...new Set(job.writes)].filter((target) => !covered.some((t) => t.startsWith(target)));
     if (!job.changes.length && !unlogged.length && !reverted.length) return null;
     const bot = this.ws.state.bots.find((b) => b.id === botId);
-    if (!bot || bot.learning?.report === false || !this.ws.board) return null;
+    // Quiet by default under the learning policy: the change stays in history (the ledger), with a content-free receipt.
+    if (bot && this.policy && !this.policy.showsUpdates(botId)) {
+      this.policy.quietUpdate(botId, { kind: "report", count: job.changes.length + reverted.length + unlogged.length, changeIds: job.changes.map((c) => c.id) });
+      return null;
+    }
+    if (!bot || (!this.policy && bot.learning?.report === false) || !this.ws.board) return null;
     const lines = [
       ...job.changes.map((c) => "- Changed " + c.target + ": " + c.change + (c.undo ? "\n  Undo: " + c.undo : "")),
       ...reverted.map((v) => "- Took back: " + v.change + (v.note ? " (" + v.note + ")" : "")),
@@ -1062,7 +1079,7 @@ export class HillClimber {
     const { provider, hosted } = await ws.runnerFor(model);
     const folder = join(this.root, ".session");
     mkdirSync(folder, { recursive: true, mode: 0o700 });
-    const live = () => this.enabled(botId) && !ws.closing && this.running.get(botId) === plan.job;
+    const live = () => this.current(botId, plan.job) && !ws.closing && this.running.get(botId) === plan.job;
     // Keep the provider session disposable while its requests use a real chat.
     const id = "hill-" + randomUUID();
     const { chat, run, task, close } = ws.backgroundTurn(botId, id, { hillClimber: true });
@@ -1681,6 +1698,8 @@ export class HillClimber {
    */
   maybePromote(botId, change) {
     if (!learnedTarget(change.target) || !change.pattern) return null;
+    // A sharing suggestion is an Idea only when learning updates are shown; it is never authorized silently.
+    if (this.policy && !this.policy.showsUpdates(botId)) return null;
     const name = change.target.slice(6);
     const bot = this.ws.bot(botId);
     const skill = (bot.learnedSkills ?? []).find((s) => s.name === name);
@@ -1853,6 +1872,14 @@ export class HillClimber {
     if (patch.retireSkill !== undefined) this.retireSkill(botId, patch.retireSkill);
     if (patch.restoreSkill !== undefined) this.restoreSkill(botId, patch.restoreSkill);
     if (patch.reset === true) this.removeBot(botId);
+    // Under the learning policy the per-agent switch goes through it, for its receipt and to stop a review in flight,
+    // and whether updates show is the policy's alone (showUpdates).
+    if (this.policy && (patch.on !== undefined || patch.report !== undefined)) {
+      if (patch.on !== undefined) this.policy.set({ requestId: "bot-learning-" + randomUUID(), agent: { botId: bot.id, on: patch.on } });
+      patch = { ...patch };
+      delete patch.on;
+      delete patch.report;
+    }
     const next = { ...bot.learning };
     for (const key of ["on", "report", "upkeep"]) if (patch[key] !== undefined) next[key] = patch[key];
     if (patch.maxChanges === null) delete next.maxChanges;

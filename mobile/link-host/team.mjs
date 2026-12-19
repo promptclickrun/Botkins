@@ -164,6 +164,9 @@ const POLICY = {
   rebuildBotVoiceContext: "owner",
   botLearning: "owner",
   setBotLearning: "owner",
+  // The owner answers whether agents learn; a member never reads or changes it ("learning-policy-v1").
+  learningPolicy: "owner",
+  setLearningPolicy: "owner",
   upkeepRuns: "owner",
   upkeepUndo: "owner",
   upkeepStop: "owner",

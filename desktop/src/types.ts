@@ -2961,6 +2961,9 @@ declare global {
       /** What a bot learned (desktop/hill-climber.mjs), and its switch. */
       botLearning(botId: string): Promise<BotLearning>;
       setBotLearning(botId: string, patch: LearningPatch): Promise<BotLearning>;
+      /** The computer's learning consent, updates switch and per-agent opt-outs. Needs "learning-policy-v1". */
+      learningPolicy(): Promise<LearningPolicyView>;
+      setLearningPolicy(change: LearningPolicyChange): Promise<LearningPolicyResult>;
       /** Background upkeep runs, stop, and undo (desktop/upkeep.mjs). Needs "upkeep-v1". */
       upkeepRuns(botId?: string, limit?: number): Promise<UpkeepRunsView>;
       upkeepUndo(promoteId: string): Promise<UpkeepUndoResult>;
@@ -5649,6 +5652,49 @@ export type LearnedSkill = {
   verdict?: "watching" | "kept" | "reverted";
   changeId?: string;
 };
+/** The computer's learning policy ("learning-policy-v1", desktop/learning-policy.mjs), as `learningPolicy` answers it. */
+export type LearningConsent = "unset" | "skipped" | "yes" | "no" | "legacy";
+export type LearningReceipt = {
+  id: string;
+  at: string;
+  kind: "migrate" | "setup" | "learn" | "showUpdates" | "agent" | "quiet-update";
+  from?: LearningConsent;
+  to?: LearningConsent | boolean;
+  on?: boolean;
+  botId?: string;
+  revision?: number;
+  update?: string;
+  count?: number;
+  changeIds?: string[];
+};
+export type LearningPolicyView =
+  | { v: 1; available: false }
+  | {
+      v: 1;
+      available: true;
+      revision: number;
+      consent: { state: LearningConsent; at?: string; source?: "setup" | "settings" | "migration" };
+      /** Show the setup question only while this is true; another device's answer clears it everywhere. */
+      needsAnswer: boolean;
+      /** The computer's effective switch: consent yes, or a legacy install that was on. */
+      on: boolean;
+      /** Show learning updates (off by default): routine learning reports stay in history when off. */
+      showUpdates: boolean;
+      agents: { id: string; on: boolean; learning: boolean }[];
+      receipts: LearningReceipt[];
+    };
+/** One write to the learning policy. Send a new requestId per intent and reuse it for retries. A setup answer goes alone. */
+export type LearningPolicyChange = {
+  requestId: string;
+  expectedRevision?: number;
+  setup?: "yes" | "no" | "skip" | "skipped";
+  /** The first agent of a setup answer. */
+  botId?: string;
+  learn?: boolean;
+  showUpdates?: boolean;
+  agent?: { botId: string; on: boolean };
+};
+export type LearningPolicyResult = { applied: boolean; reason?: "retry" | "answered" | "conflict"; revision?: number; view: LearningPolicyView };
 /** What setBotLearning changes: only what it names. maxChanges null goes back to the default. */
 export type LearningPatch = {
   on?: boolean;

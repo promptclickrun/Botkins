@@ -310,6 +310,7 @@ import { taskLimits } from "./task-limits.mjs";
 import { replyLimits } from "./host-capacity.mjs";
 import { Proactive } from "./proactive.mjs";
 import { HillClimber } from "./hill-climber.mjs";
+import { LearningPolicy } from "./learning-policy.mjs";
 import { createVoiceDigestUpkeepPass, VoiceContext } from "./voice-context.mjs";
 import { createBankCurateUpkeepPass, createConsolidateUpkeepPass } from "./upkeep-memory.mjs";
 import { createDomainsUpkeepPass, createPeopleUpkeepPass } from "./upkeep-people.mjs";
@@ -720,6 +721,8 @@ export class Workspace {
     this.frames = new Frames(this);
     // What this workspace's file said, before the defaults fill in (the harness's migration below).
     const savedSettings = this.state.settings ? { ...this.state.settings } : {};
+    // Whether this install was in use before this start, as saved (desktop/learning-policy.mjs migrates on it).
+    this.loadedInUse = !isNew && (savedSettings.onboarded === true || (this.state.chats?.length ?? 0) > 0);
     const savedNativeBrowser = savedSettings.nativeBrowser;
     const savedNativeBrowserPicked = savedSettings.nativeBrowserPicked;
     this.state.settings = {
@@ -1055,6 +1058,9 @@ export class Workspace {
     // Panels a bot shows beside a chat (desktop/sidepane.mjs).
     this.sidepane = new SidePane(this, options?.sidePane);
     this.templates = new Templates(this);
+    // The owner's learning consent, update visibility and per-agent opt-outs with receipts ("learning-policy-v1",
+    // desktop/learning-policy.mjs). Inert unless BOTKINS_ENABLE_LEARNING_POLICY=1 until its gates clear.
+    this.learningPolicy = new LearningPolicy(this, options?.learningPolicy);
     for (const run of this.state.runs) {
       migrateHarnessRow(run);
       if (run.status === "Working") {
@@ -1810,6 +1816,8 @@ export class Workspace {
     return previewOrchestration(this, input);
   }
   setPreferences(patch, ruleAuthor) {
+    // Under the learning policy an older client's "selfImprovement" is never consent (LearningPolicy.legacyPatch).
+    if (this.learningPolicy?.enabled) patch = this.learningPolicy.legacyPatch("setPreferences", patch);
     const before = this.state.settings;
     const next = changeSettings(before, patch, { ruleAuthor });
     if (patch.realtimeComputerUse === true || (patch.computerUse === true && before.computerUse !== true && next.realtimeComputerUse === true)) {

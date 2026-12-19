@@ -411,6 +411,10 @@ botkins bots learning Nova --keep-skill meeting-times
 botkins bots learning Nova --retire-skill meeting-times --yes
 botkins bots learning Nova --restore-skill meeting-times
 botkins bots learning Nova --forget-skill meeting-times --yes
+botkins learning status
+botkins learning on
+botkins learning updates off
+botkins learning agent nova off
 botkins bots import
 botkins bots import Reviewer
 botkins bots export Nova --include-routines
