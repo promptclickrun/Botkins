@@ -1908,7 +1908,7 @@ export type State = {
   /** Goes up whenever the wiki changes; read the wiki itself with wikiTree() and wikiPage(). */
   wiki?: { revision: number };
   /** Standalone hooks: read them with `hooks.list` when the revision changes ("hooks-v1"). */
-  hooks?: { revision: number; count: number };
+  hooks?: { revision: number; count?: number };
   /** Goes up when a model provider's status or models may have changed (ask providers() and models() again). */
   providers?: {
     revision: number;
