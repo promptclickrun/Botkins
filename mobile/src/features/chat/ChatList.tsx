@@ -132,6 +132,7 @@ function ThreadsHeader({ frame, children }: { frame: ChatBoardFrame; children: R
 
 const leaveSplitPane = () => useChatSplit.setState({ id: null, pin: undefined });
 const openBookList = () => setChatListShown(true);
+const closeList = () => setChatListShown(false);
 
 // The chats with a turn under way, as one string: the screen hears of a turn starting or ending, and
 // of nothing else `live` carries. Worked out once per `live`, whoever asks.
@@ -380,34 +381,40 @@ function ChatListScreen({ ready }: { ready: boolean }) {
   const settings = useSettings();
   const shape = useShape();
   const { width, height } = useWindowDimensions();
-  const split = shape.wide && shape.pose !== "laptop" && !(shape.duo && height > width);
+  // Room for the list beside a chat.
+  const room = shape.wide && shape.pose !== "laptop" && !(shape.duo && height >= width && shape.pose !== "book");
   const tablet = isTablet({ width, height, ios: Platform.OS === "ios", pad: Platform.OS === "ios" && Platform.isPad });
+  // iPhone Duo keeps the chosen chat in this tab in every pose: folding or opening the phone, or
+  // showing Threads, only moves the list around it. The chat is never made again (duo-chat-continuity).
+  const duo = !!shape.duo && !tablet;
+  const split = room || duo;
   const pickedId = useChatSplit((state) => state.id);
   const panePin = useChatSplit((state) => state.pin);
   const taps = useChatSplit((state) => state.taps);
-  // Book pose (Duo) still closes its temporary list overlay on chat selection or pose change.
-  const bookListShown = useChatSplit((state) => (tablet ? false : state.listShown));
+  // The Threads list shown over or beside the Duo chat closes on chat selection or a pose change.
+  const listShown = useChatSplit((state) => (tablet ? false : state.listShown));
   useEffect(() => {
     if (!tablet) setChatListShown(false);
-  }, [tablet, pickedId, taps, shape.pose]);
+  }, [tablet, pickedId, taps, shape.pose, shape.wide]);
 
   const showRoutineChats = !!settings?.showRoutineChats;
   const firstShownId = useMemo(() => {
-    if (!split || pickedId) return null;
+    if (!room || pickedId) return null;
     const first = chats.find((chat) => isChatsPageChat(chat, { showRoutineChats, selectedChatId: null, query: "" }));
     return first?.id ?? null;
-  }, [split, pickedId, chats, showRoutineChats]);
+  }, [room, pickedId, chats, showRoutineChats]);
   const paneId = pickedId ?? firstShownId;
   const focused = useIsFocused();
   const paneChat = paneId ? chats.find((chat) => chat.id === paneId) : undefined;
-  // All chats can use the facing page, including chats without a project folder.
-  const bookChat = split && !tablet && shape.pose === "book" && !bookListShown && !!paneChat;
+  // Flat and opened, the list always stands beside the chat. Elsewhere Threads comes and goes.
+  const fixedList = room && shape.pose === "flat";
+  const toggled = !tablet && !!paneChat && (duo ? !fixedList : room && shape.pose === "book");
   useEdgePaneRegistration({
-    active: focused && bookChat && Boolean(paneId),
+    active: focused && toggled && !listShown,
     leading: { open: openBookList, label: "Threads" },
   });
-  useBackLayer("pane", () => setChatListShown(false), focused && split && !tablet && shape.pose === "book" && bookListShown);
-  useEffect(() => {
+  useBackLayer("pane", closeList, focused && toggled && listShown);
+  useLayoutEffect(() => {
     useChatSplit.setState({ active: split });
   }, [split]);
   // The newest chat is open beside the list until the person picks another (its row is marked).
@@ -450,28 +457,31 @@ function ChatListScreen({ ready }: { ready: boolean }) {
     );
   }
 
-  // Non-tablet wide (iPhone Duo / foldables): preserve existing book-pose and fold-snapped split.
-  if (bookChat && paneId)
-    return (
-      <View style={{ flex: 1, paddingLeft: shape.left, paddingRight: shape.right, backgroundColor: colors.canvas }}>
-        <ChatPane id={paneId} panePin={panePin} onLeave={leaveSplitPane} onList={openBookList} />
-      </View>
-    );
+  // Non-tablet wide (iPhone Duo / foldables): one tree in every pose, so the chat keeps its place in
+  // it and is never made again. Only the list's slot changes: beside the chat (flat, the first page
+  // in book pose), over it (the cover or tabletop's top page) or gone.
+  const list = !paneId ? (room ? "beside" : "full") : fixedList || (toggled && listShown && room) ? "beside" : toggled && listShown ? "over" : "hidden";
+  const over = list === "over";
   const gap = foldGap(shape);
   return (
     <View style={{ flex: 1, flexDirection: "row", backgroundColor: colors.canvas }}>
-      <View style={{ width: shape.left + listWidth(shape, width) }}>
-        <ChatListSidebar ready={ready} active inner pickedId={pickedId} />
-      </View>
+      {list !== "hidden" && (
+        <View style={list === "beside" ? { width: shape.left + listWidth(shape, width) } : over ? [StyleSheet.absoluteFill, { zIndex: 1, backgroundColor: colors.canvas }, shape.margins] : { flex: 1, ...shape.margins }}>
+          <ChatListSidebar ready={ready} active inner={list === "beside"} pickedId={pickedId} onCollapse={over ? closeList : undefined} />
+        </View>
+      )}
       {/* In book pose the fold is the gap between the pages; flat, a hairline. */}
-      <View style={{ width: gap || StyleSheet.hairlineWidth, backgroundColor: gap ? colors.canvas : colors.line }} />
-      <View style={{ flex: 1, paddingRight: shape.right }}>
-        {paneId ? (
-          <ChatPane id={paneId} panePin={panePin} onLeave={leaveSplitPane} />
-        ) : (
+      {list === "beside" && <View style={{ width: gap || StyleSheet.hairlineWidth, backgroundColor: gap ? colors.canvas : colors.line }} />}
+      {paneId ? (
+        <View style={{ flex: 1, paddingLeft: list === "beside" ? 0 : shape.left, paddingRight: shape.right }}
+          pointerEvents={over ? "none" : "auto"} accessibilityElementsHidden={over} importantForAccessibility={over ? "no-hide-descendants" : "auto"}>
+          <ChatPane id={paneId} panePin={panePin} onLeave={leaveSplitPane} onList={toggled ? toggleChatListShown : undefined} listShown={toggled ? listShown : undefined} beside={list === "beside"} covered={over} compact={duo && !room} />
+        </View>
+      ) : room ? (
+        <View style={{ flex: 1, paddingRight: shape.right }}>
           <EmptyState art={<Mascot size={88} />} title="No chat open" />
-        )}
-      </View>
+        </View>
+      ) : null}
     </View>
   );
 }
