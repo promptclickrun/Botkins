@@ -22,7 +22,7 @@ const CATALOG = {
 /** A stand-in for the workspace's Composio client, counting what it is asked. */
 function fakeComposio() {
   const accounts = { github: [] };
-  const calls = { connection: 0, connect: 0, removed: [] };
+  const calls = { connection: 0, connect: 0, removed: [], servers: [] };
   return {
     accounts,
     calls,
@@ -31,13 +31,15 @@ function fakeComposio() {
     async catalog() {
       return CATALOG;
     },
-    async connection(slug) {
+    async connection(slug, serverId) {
       calls.connection++;
+      calls.servers.push(serverId);
       if (!this.signedIn) throw new ComposioError("Sign in with Composio first.");
       return { status: this.statusOnly, accounts: (accounts[slug] ?? []).map((account) => ({ ...account })) };
     },
-    async connect(slug) {
+    async connect(slug, serverId) {
       calls.connect++;
+      calls.servers.push(serverId);
       await new Promise((resolve) => setTimeout(resolve, 5));
       (accounts[slug] ??= []).push({ id: "ca_new", status: "pending" });
       return { redirectUrl: PAGE, pendingId: "ca_new", accounts: accounts[slug] };
@@ -79,6 +81,15 @@ function setup(t, { clock = { now: 1_000_000 } } = {}) {
   return { ws, connects, composio: ws.composio, bot, turn, sent, clock };
 }
 
+function privateSetup(t, options) {
+  const state = setup(t, options);
+  const server = state.ws.state.mcpServers[0];
+  Object.assign(server, { person: "owner", app: "composio" });
+  const invited = new Map();
+  state.ws.chatPeople = (id) => ({ createdBy: state.ws.chat(id)?.createdBy ?? "owner", invited: invited.get(id) ?? [] });
+  return { ...state, server, invited };
+}
+
 test("the bot gets a card only for an app that needs connecting, and the card holds nothing private", async (t) => {
   const { composio, turn } = setup(t);
   const { run, call } = turn();
@@ -113,6 +124,158 @@ test("the tool is there only when this bot's turn may use the computer's Composi
   const { chatId, run, task } = turn();
   ws.chat(chatId).messages.at(-1).author = { memberId: "m1" };
   assert.equal(connects.tools(bot, ws.chat(chatId), run, task).length, 0);
+});
+
+test("Connect uses only the Composio account selected for the live audience", async (t) => {
+  const { ws, connects, composio, bot } = setup(t);
+  const shared = ws.state.mcpServers[0];
+  const privateOwner = { id: "owner-composio", name: "owner-composio", type: "http", url: MCP_URL, enabled: true, oauth: {}, person: "owner", app: "composio" };
+  ws.state.mcpServers.push(privateOwner);
+  ws.teamOf = () => ({
+    members: [{ id: "m_guest", groupId: "g" }],
+    groups: [{ id: "g", roleId: "r" }],
+    roles: [{ id: "r", bots: "all", perms: { mcp: ["use"] } }],
+  });
+  const invited = new Map();
+  ws.chatPeople = (id) => ({ createdBy: ws.chat(id)?.createdBy ?? "owner", invited: invited.get(id) ?? [] });
+  const chat = ws.chat(ws.createChat(bot.id, "Shared Connect"));
+  invited.set(chat.id, ["m_guest"]);
+  const run = { id: "shared-connect-run", chatId: chat.id, status: "Working" };
+  const task = { run, stopped: false };
+  ws.state.runs.unshift(run);
+  ws.active.set(chat.id, task);
+  chat.messages.push({ role: "user", text: "Connect GitHub", runId: run.id, time: 1 });
+
+  const [tool] = connects.tools(bot, chat, run, task);
+  assert.ok(tool, "the explicitly shared Composio server remains available");
+  await tool.handler({ app: "github" });
+  assert.equal(run.connects[0].serverId, shared.id);
+  assert.ok(composio.calls.servers.every((id) => id === shared.id), "connection lookup never selects the owner's private server");
+
+  shared.enabled = false;
+  assert.equal(connects.tools(bot, chat, run, task).length, 0, "a private owner server is not a fallback in a shared turn");
+});
+
+test("a Connect lookup and poll stop when the audience changes away from their account", async (t) => {
+  const { ws, connects, composio, bot } = setup(t);
+  ws.state.mcpServers[0].person = "owner";
+  const invited = new Map();
+  ws.chatPeople = (id) => ({ createdBy: "owner", invited: invited.get(id) ?? [] });
+  const chat = ws.chat(ws.createChat(bot.id, "Private Connect"));
+  const run = { id: "private-connect-run", chatId: chat.id, status: "Working" };
+  const task = { run, stopped: false };
+  ws.state.runs.unshift(run);
+  ws.active.set(chat.id, task);
+  chat.messages.push({ role: "user", text: "Connect GitHub", runId: run.id, time: 1 });
+  const originalCatalog = composio.catalog.bind(composio);
+  composio.catalog = async () => {
+    invited.set(chat.id, ["m_guest"]);
+    return originalCatalog();
+  };
+  await assert.rejects(() => connects.tools(bot, chat, run, task)[0].handler({ app: "github" }), /can't use Composio any more/);
+  assert.equal(composio.calls.connection, 0, "the private lookup did not start after catalog latency changed the audience");
+
+  invited.set(chat.id, []);
+  composio.catalog = originalCatalog;
+  const card = JSON.parse(await connects.tools(bot, chat, run, task)[0].handler({ app: "github" })).card;
+  await connects.open(chat.id, card);
+  const before = composio.calls.connection;
+  invited.set(chat.id, ["m_guest"]);
+  await connects.look("github", ws.state.mcpServers[0].id);
+  assert.equal(composio.calls.connection, before, "a pending private account is not polled for the widened chat");
+});
+
+test("shared private-account attempts complete and fail only the cards still authorized for that account", async (t) => {
+  for (const outcome of ["active", "failed"]) {
+    for (const unavailableIndex of [null, 0, 1]) {
+      const { connects, composio, turn, sent, invited } = privateSetup(t);
+      const turns = [turn(), turn()];
+      const cards = await Promise.all(turns.map(async (current) => (await current.call("github")).card));
+      for (const current of turns) current.done();
+      const opened = await Promise.all(turns.map((current, index) => connects.open(current.chatId, cards[index])));
+      assert.ok(opened.every((state) => state.status === "waiting"), "both private cards join the same pending attempt");
+
+      if (unavailableIndex !== null) invited.set(turns[unavailableIndex].chatId, ["m_guest"]);
+      composio.accounts.github[0].status = outcome;
+      const availableIndex = unavailableIndex === null ? 0 : 1 - unavailableIndex;
+      const available = await connects.check(turns[availableIndex].chatId, cards[availableIndex]);
+      assert.equal(available.status, outcome === "active" ? "connected" : "failed");
+      if (unavailableIndex === null) {
+        assert.equal(turns[1].run.connects[0].status, available.status, "the stable private control updates both cards");
+        assert.deepEqual(sent.map((item) => item.chatId).sort(), outcome === "active" ? turns.map((item) => item.chatId).sort() : []);
+      } else {
+        assert.equal(turns[unavailableIndex].run.connects[0].status, "unavailable", outcome + " completion leaves the unauthorized card unavailable");
+        assert.deepEqual(sent.map((item) => item.chatId), outcome === "active" ? [turns[availableIndex].chatId] : []);
+      }
+      assert.deepEqual(composio.calls.removed, outcome === "active" ? [] : ["ca_new"]);
+    }
+  }
+});
+
+test("starting a Connect attempt rechecks private-account authority after its lookup but keeps an eligible joiner", async (t) => {
+  {
+    const { connects, composio, turn, invited } = privateSetup(t);
+    const current = turn();
+    const card = (await current.call("github")).card;
+    current.done();
+    composio.connection = async () => {
+      invited.set(current.chatId, ["m_guest"]);
+      return { status: null, accounts: [] };
+    };
+    assert.equal((await connects.open(current.chatId, card)).status, "unavailable");
+    assert.equal(composio.calls.connect, 0, "a widened private chat does not start a connection page");
+  }
+
+  {
+    const { connects, composio, turn, invited } = privateSetup(t);
+    const turns = [turn(), turn()];
+    const cards = await Promise.all(turns.map(async (current) => (await current.call("github")).card));
+    for (const current of turns) current.done();
+    const lookupStarted = Promise.withResolvers();
+    const releaseLookup = Promise.withResolvers();
+    composio.connection = async () => {
+      lookupStarted.resolve();
+      await releaseLookup.promise;
+      return { status: null, accounts: [] };
+    };
+    const first = connects.open(turns[0].chatId, cards[0]);
+    await lookupStarted.promise;
+    const second = connects.open(turns[1].chatId, cards[1]);
+    invited.set(turns[0].chatId, ["m_guest"]);
+    releaseLookup.resolve();
+    const [one, two] = await Promise.all([first, second]);
+    assert.equal(one.status, "unavailable");
+    assert.deepEqual([two.status, two.url], ["waiting", PAGE]);
+    assert.equal(composio.calls.connect, 1, "the still-authorized joiner keeps the shared attempt");
+  }
+});
+
+test("a stored waiting card is rechecked after a late active or sign-in lookup before committing", async (t) => {
+  {
+    const { connects, composio, turn, sent } = privateSetup(t);
+    const current = turn();
+    const card = (await current.call("github")).card;
+    current.done();
+    current.run.connects[0].status = "waiting";
+    composio.statusOnly = "active";
+    assert.equal((await connects.check(current.chatId, card)).status, "connected");
+    assert.deepEqual(sent.map((item) => item.chatId), [current.chatId], "a still-private stored card has the existing stable behavior");
+  }
+
+  for (const outcome of ["active", "sign_in"]) {
+    const { connects, composio, turn, sent, invited } = privateSetup(t);
+    const current = turn();
+    const card = (await current.call("github")).card;
+    current.done();
+    current.run.connects[0].status = "waiting";
+    composio.connection = async () => {
+      invited.set(current.chatId, ["m_guest"]);
+      if (outcome === "sign_in") throw new ComposioError("Sign in with Composio first.");
+      return { status: "active", accounts: [] };
+    };
+    assert.equal((await connects.check(current.chatId, card)).status, "unavailable");
+    assert.equal(sent.length, 0, outcome + " cannot resume the widened chat");
+  }
 });
 
 test("presses on two devices and in two chats share one attempt; connecting continues each chat once", async (t) => {

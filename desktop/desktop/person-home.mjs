@@ -47,5 +47,14 @@ export function personHome(dataDir, person) {
   };
 }
 
+/**
+ * The command environment for a turn. `person` is a real person for private turns, or the
+ * chat-and-audience-scoped identity from continuity-guard.mjs for a shared turn. Owner-private
+ * commands retain the computer's home; every other identity gets a separate hashed home.
+ */
+export function commandHome(dataDir, person) {
+  return personHome(dataDir, person);
+}
+
 /** The person whose accounts and home a chat's turns use: whoever the chat belongs to. */
 export const personOfChat = (chat) => (typeof chat?.createdBy === "string" && chat.createdBy ? chat.createdBy : "owner");

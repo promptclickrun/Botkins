@@ -398,14 +398,14 @@ export const tools = {
         },
       },
       mail: {
-        summary: "Add a Himalaya Mail account (IMAP, SMTP, JMAP), or change one",
+        summary: "Add or change a Himalaya Mail account (IMAP and SMTP)",
         usage: "botkins tools mail <provider> <email> [--imap <host:port>] [--smtp <host:port>] [--label <name>] [--organize] [--send] [--shared] [--account <id>]",
         options: {
           imap: { type: "string", value: "host:port", about: "IMAP server, for the provider other" },
           smtp: { type: "string", value: "host:port", about: "SMTP server, for the provider other" },
           label: { type: "string", value: "name", about: "A name for the account, such as Work" },
           organize: { type: "boolean", about: "Let bots flag, move, file and delete mail" },
-          send: { type: "boolean", about: "Let bots send mail as you (each send still asks)" },
+          send: { type: "boolean", about: "Let bots send mail as you, subject to your approval settings" },
           shared: { type: "boolean", about: "The owner's account for everyone, not only you" },
           account: { type: "string", value: "id", about: "Change this account instead of adding one" },
         },

@@ -3,7 +3,7 @@
 import { randomUUID } from "node:crypto";
 import { VideoStreams } from "../link/video.mjs";
 import { injectorFor } from "../link/input.mjs";
-import { REMOTE_METHODS } from "../link/methods.mjs";
+import { REMOTE_METHODS, WORKSPACE_CALLS } from "../link/methods.mjs";
 import { callContext } from "./backend.mjs";
 import { LOOK_LIMIT } from "./space-events.mjs";
 import { listenWorkspace } from "./transport.mjs";
@@ -65,7 +65,7 @@ export function workspaceActions(backend, inject) {
     // The call names the link's revision of the team too. When this workspace holds another, it
     // drops what it holds before the call runs: a member's turn then gets the narrowest limits.
     call(method, args, context, teamRev) {
-      if (!REMOTE_METHODS.has(method) || !Array.isArray(args)) throw new Error("Unknown workspace call.");
+      if ((!REMOTE_METHODS.has(method) && !WORKSPACE_CALLS.has(method)) || !Array.isArray(args)) throw new Error("Unknown workspace call.");
       const who = callContext(context);
       backend.teamCut?.heard(teamRev);
       return backend.call(method, args, who);

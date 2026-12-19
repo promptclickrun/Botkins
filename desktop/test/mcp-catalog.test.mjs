@@ -1190,16 +1190,18 @@ test("a Himalaya account: password in the vault, never in its config; read only 
   assert.match(config, /password\.command = \["\/usr\/bin\/printenv", "BOTKINS_MAIL_PASSWORD"\]/);
   ws.save?.();
   assert.doesNotMatch(JSON.stringify(ws.state.mcpServers), new RegExp(SECRET));
-  // The member's own turn gets the password and their own home; the owner's turn gets no server at all.
+  // Only the member's turn can route the account. Only the host opens its password and home, never the harness.
   const bot = ws.state.bots[0];
-  const own = ws.integrations.serversFor(bot, { person: MEMBER })[server.name];
+  assert.ok(ws.integrations.serversOf(MEMBER).includes(server));
+  assert.ok(!ws.integrations.serversOf("owner").includes(server));
+  assert.equal(ws.integrations.serversFor(bot, { person: MEMBER })[server.name], undefined);
+  const own = ws.mcpApps.upstreamFor(server).config;
   assert.equal(own.env.BOTKINS_MAIL_PASSWORD, SECRET);
   assert.match(own.env.HOME, /people/);
-  assert.equal(ws.integrations.serversFor(bot, { person: "owner" })[server.name], undefined);
   // Organize and Send turn on the server's own flags; leaving the password out keeps the saved one.
   await catalog.addMail({ provider: "fastmail", email: "jordan@fastmail.com", organize: true, send: true, serverId }, null, MEMBER);
   assert.deepEqual(ws.integrations.server(serverId).args.slice(2), ["mcp", "--allow-write", "--allow-send"]);
-  assert.equal(ws.integrations.serversFor(bot, { person: MEMBER })[server.name].env.BOTKINS_MAIL_PASSWORD, SECRET);
+  assert.equal(ws.mcpApps.upstreamFor(server).config.env.BOTKINS_MAIL_PASSWORD, SECRET);
   const listed = catalog.list(MEMBER).entries.find((e) => e.id === "himalaya").accounts[0];
   assert.deepEqual(listed.allows, { read: true, organize: true, send: true });
   assert.equal(listed.email, "jordan@fastmail.com");

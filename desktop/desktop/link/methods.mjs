@@ -51,6 +51,23 @@ export const PI_PACKAGE_METHODS = ["piPackages.browse", "piPackages.preview", "p
 export const MCP_CATALOG_METHODS = ["mcpCatalog.list", "mcpCatalog.add"];
 /** App accounts ("app-accounts-v1"): a person's own account of a catalog app, and Himalaya Mail (desktop/mcp-catalog.mjs). */
 export const APP_ACCOUNT_METHODS = ["mcpCatalog.addMail", "mcpCatalog.removeAccount"];
+export const APP_ACCOUNTS_CAPABILITY = "app-accounts-v1";
+/**
+ * What a member does to their own app accounts. An app without "app-accounts-v1" ignores who called
+ * and would change a shared account, so the link refuses these to a member until the app names it.
+ */
+export const MEMBER_ACCOUNT_CALLS = new Set([
+  "mcpCatalog.add", ...APP_ACCOUNT_METHODS,
+  "signInMcpServer", "cancelMcpSignIn", "signOutMcpServer", "link.startMcpSignIn", "link.finishMcpSignIn",
+]);
+/**
+ * A member's `mcpCatalog.add` as the link passes it to the app: a name no device sends and an older
+ * app does not know, so a link that took a stale list of capabilities still never has a member's
+ * add applied to the shared account. The app takes this name from a member only, and the plain one from the owner only.
+ */
+export const MEMBER_CATALOG_ADD = "mcpCatalog.addForMember";
+/** Calls only the link makes to the app, on a person's behalf. None is in REMOTE_METHODS. */
+export const WORKSPACE_CALLS = new Set([MEMBER_CATALOG_ADD]);
 /**
  * Marketplace format version 2 ("marketplace-v2-v1", desktop/catalog-v2.mjs): the catalog's skills,
  * packs and version 3 templates, each review, and its install. Installs are the owner's (team.mjs).

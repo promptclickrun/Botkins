@@ -69,7 +69,8 @@ test("a member role without use permissions receives no MCP, skills or plugin to
   assert.deepEqual(config.mcp.servers, {});
   assert.deepEqual(config.skills.directories, []);
   assert.deepEqual(config.plugins.directories, []);
-  assert.equal(config.hooks, undefined);
+  assert.deepEqual(Object.keys(config.hooks?.handlers ?? {}), ["onPreToolUse"], "the only pre-tool hook is command-home isolation");
+  assert.equal(typeof config.hooks?.handlers?.onPreToolUse, "function");
   const tools = config.tools.definitions.map((tool) => tool.name);
   assert.ok(!tools.includes("search_plugins"));
   assert.ok(!tools.includes("propose_plugin"));
@@ -127,20 +128,14 @@ test("an invited member's turn in the owner's chat is opened without the owner's
   const second = [...fake.log.configs.values()].at(-1);
   assert.deepEqual(second.mcp.servers, {}, "the session is opened again for the member's turn, without it");
   assert.deepEqual(second.skills.directories, []);
-  // The owner's chat now has two people, so the text starts with its speaker.
-  // The change note stays bounded when many owner tools disappear. The retained tools still refuse calls.
-  assert.match(fake.log.sent.at(-1)[1], /^\[Botkins: this chat has several people: .*the latest is from Avery\.\]\n\[Avery\] A member continues it\n\n\[Botkins: your tools changed\]\nNot in this turn \(still listed, but they answer that they aren't available\): [^\n]* and \d+ more\.$/);
-  const ownerOnly = second.tools.definitions.find((tool) => tool.name === "script_command_create");
-  assert.ok(ownerOnly, "the owner-only tool remains in the session's stable list");
-  const refused = await ownerOnly.handler({});
-  assert.equal(refused.resultType, "failure");
-  assert.match(refused.textResultForLlm, /script_command_create isn't available in this turn/);
-  // The owner's hook tools are the same: listed, and refused in a member's turn (desktop/hook-tools.mjs).
-  const hookTool = second.tools.definitions.find((tool) => tool.name === "hook_add");
-  assert.ok(hookTool, "hook_add remains in the session's stable list");
-  const hookRefused = await hookTool.handler({});
-  assert.equal(hookRefused.resultType, "failure");
-  assert.match(hookRefused.textResultForLlm, /hook_add isn't available in this turn/);
+  const toolNames = second.tools.definitions.map((tool) => tool.name);
+  assert.ok(!toolNames.includes("script_command_create"), "the fresh member session has no owner's tool");
+  assert.ok(!toolNames.includes("hook_add"), "the fresh member session has no owner's hook tool");
+  // The owner's chat now has two people, so the attributed prompt identifies its speaker. A fresh session
+  // has no warm-session tool-change footer because the unavailable owner tools were never loaded into it.
+  const prompt = fake.log.sent.at(-1)[1];
+  assert.match(prompt, /\[Botkins: this chat has several people: .*the latest is from Avery\.\]\n\[Avery\] A member continues it$/);
+  assert.doesNotMatch(prompt, /\[Botkins: your tools changed\]/);
 });
 
 test("a chat's people are its creator and whom the link says were invited", (t) => {

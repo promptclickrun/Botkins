@@ -170,14 +170,19 @@ test("no subagent hook for a plugin that is off, or a turn without plugin access
   const off = await setup(t, reply, { enabled: false });
   assert.equal(off.ws.chat(await run(off)).messages.at(-1).text, "Done");
   assert.deepEqual(off.events(), []);
-  // No plugin access: the turn has no hooks, so neither the child's session nor its lifecycle has any.
+  // Without plugin access only the host's isolated command-home guard remains.
   const bare = await setup(t, reply);
   bare.ws.accessForTurn = () => ({ member: true, skills: true, mcp: true, plugins: false });
   const chatId = await run(bare);
   assert.equal(bare.ws.chat(chatId).messages.at(-1).text, "Done");
   assert.deepEqual(bare.events(), []);
   const childId = [...bare.log.sessions.keys()].find((k) => k.includes("-sub-"));
-  assert.equal(bare.log.configs.get(childId).hooks, undefined);
+  const { handlers } = bare.log.configs.get(childId).hooks;
+  assert.deepEqual(Object.keys(handlers), ["onPreToolUse"]);
+  assert.equal(await handlers.onPreToolUse({ toolName: "read" }), undefined);
+  const shell = await handlers.onPreToolUse({ toolName: "bash", toolArgs: { command: "pwd" } });
+  assert.match(shell.modifiedArgs.command, /^export HOME=.*; pwd$/);
+  assert.deepEqual(bare.events(), []);
 });
 
 // A plugin updated under the same id while a child runs: the child's late hook belongs to the

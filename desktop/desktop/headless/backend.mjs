@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
-import { REMOTE_METHODS } from "../link/methods.mjs";
+import { REMOTE_METHODS, WORKSPACE_CALLS } from "../link/methods.mjs";
 import { handSpaceEvents } from "./space-events.mjs";
 
 /**
@@ -258,7 +258,7 @@ export function headlessBackend(rawRequest, version, { team = () => null, log = 
     // `context` says who called ({ principal } from the link). It goes with the call. The
     // workspace marks a member's chat and message as theirs, and holds their turn to a member's limits.
     async call(method, args, context) {
-      if (!REMOTE_METHODS.has(method)) throw new Error("Unknown workspace call.");
+      if (!REMOTE_METHODS.has(method) && !WORKSPACE_CALLS.has(method)) throw new Error("Unknown workspace call.");
       const who = callContext(context);
       // The workspace hears of a change to the team before the call that follows it: a member who
       // was removed, or moved to a smaller role, does not get one more turn under the old one.

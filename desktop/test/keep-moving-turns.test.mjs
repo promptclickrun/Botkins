@@ -43,7 +43,8 @@ function setup(t, reply) {
   const dir = mkdtempSync(join(tmpdir(), "botkins-keep-moving-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const session = fakeSession(reply);
-  const client = async () => ({ createSession: async () => session, resumeSession: async () => session });
+  session.openings = [];
+  const client = async () => ({ createSession: async config => { session.openings.push(config); return session; }, resumeSession: async () => session });
   const ws = new Workspace(dir, client, () => {});
   return { ws, session, dir, chat: ws.createChat("pip") };
 }
@@ -249,10 +250,11 @@ test("messages queued by one person are read in one turn; another person's get t
   assert.deepEqual(session.sent[1].attachments.map((a) => a.path), [one, two], "each message keeps its attachments");
   assert.match(prompts[2], /from Ann/);
   assert.doesNotMatch(prompts[2], /The person sent 2 messages/);
-  // Ann has no shared teammates. Returning to the owner restores their roster in the context update.
-  const [ownerText, restored] = prompts[3].split("\n\n[Botkins: context updated since this session began]");
-  assert.equal(ownerText, "and later", "the owner after Ann is not read with the owner before her");
-  assert.match(restored, /Your team, now also:[\s\S]*Scout/);
+  // Each identity switch must open a fresh session. The roster belongs in the new context.
+  assert.match(prompts[3], /<\/earlier-conversation>\n\nand later$/, "the owner sends a separate turn after Ann");
+  assert.equal(session.openings.length, 3);
+  assert.doesNotMatch(session.openings[1].systemMessage.content, /Scout/);
+  assert.match(session.openings[2].systemMessage.content, /Scout/);
   const runs = ws.state.runs.filter((run) => run.chatId === chat);
   assert.equal(runs.length, 4);
   const users = ws.chat(chat).messages.filter((m) => m.role === "user");

@@ -21,7 +21,8 @@ import { runScript, scriptEnding, sleepsAgent, SCRIPT_LENGTH, SCRIPT_OUTPUT, SCR
 import { CronExpressionParser } from "cron-parser";
 import { nextTime, textField } from "./panels.mjs";
 import { BOARD_KINDS, GOAL_CATEGORIES } from "./board.mjs";
-import { FEED_BRIEF_MAX, isOwnerOnlyChat, isPreciseLocationText } from "./continuity-guard.mjs";
+import { commandHomePerson, FEED_BRIEF_MAX, isOwnerOnlyChat, isPreciseLocationText } from "./continuity-guard.mjs";
+import { commandHome } from "./person-home.mjs";
 import { geofenceEventMatches, geofenceLabelMatches, MAX_GEOFENCE_LABEL } from "./geofences.mjs";
 import { resolveTimeZone } from "./time-location.mjs";
 import { readFeedTaste } from "./feed-upkeep.mjs";
@@ -236,7 +237,9 @@ const shellQuoted = (text) => "'" + String(text).replaceAll("'", "'\\''") + "'";
 /** What a routine's script finds in its environment besides the person's own, and BOTKINS_ROUTINE=1 (routine-script.mjs). */
 export function routineScriptEnv(ws, chat, entry) {
   const bot = ws.state.bots.find((b) => b.id === chat.botId);
+  const task = entry.createdBy && entry.createdBy !== "owner" ? { author: { memberId: entry.createdBy } } : entry.createdBy === "owner" ? { author: {} } : null;
   return {
+    ...(commandHome(ws.dir, commandHomePerson(ws, chat, task))?.env ?? {}),
     BOTKINS_ROUTINE_ID: chat.id,
     BOTKINS_ROUTINE_NAME: entry.name,
     BOTKINS_ROUTINE_STATE: routineStateDir(ws, chat.id),
@@ -1610,15 +1613,8 @@ function runScriptRoutine(ws, chat, entry, trigger, extra = {}) {
   chat.time = time;
   const folder = join(ws.dir, "files", bot.id);
   mkdirSync(folder, { recursive: true });
-  const env = {
-    ...routineScriptEnv(ws, chat, entry),
-    ...(geo && {
-      BOTKINS_GEOFENCE_LABEL: String(geo.label),
-      BOTKINS_GEOFENCE_EVENT: String(geo.event),
-      BOTKINS_GEOFENCE_AT: new Date(geo.at).toISOString(),
-    }),
-  };
-  mkdirSync(env.BOTKINS_ROUTINE_STATE, { recursive: true, mode: 0o700 });
+  // The command environment is resolved after worker and API waits below, so a live audience
+  // change cannot leave this process holding the HOME captured when the routine was queued.
   // A login shell's profile can put another `botkins` (an older install) first on PATH. This host's launcher goes first again
   // after the profile, so `botkins … --json` in the script is this version's command, talking to this service.
   const launcher = process.platform === "win32" ? null : launcherOn(process.env);
@@ -1658,6 +1654,16 @@ function runScriptRoutine(ws, chat, entry, trigger, extra = {}) {
         }
         if (task.stopped || ws.closing || signal.aborted) return { exitCode: null, stopped: true, output: "" };
       }
+      if (task.stopped || task.discardPrivateOutput || ws.closing) return { exitCode: null, stopped: true, output: "" };
+      const env = {
+        ...routineScriptEnv(ws, chat, entry),
+        ...(geo && {
+          BOTKINS_GEOFENCE_LABEL: String(geo.label),
+          BOTKINS_GEOFENCE_EVENT: String(geo.event),
+          BOTKINS_GEOFENCE_AT: new Date(geo.at).toISOString(),
+        }),
+      };
+      mkdirSync(env.BOTKINS_ROUTINE_STATE, { recursive: true, mode: 0o700 });
       script = runScript(text, { compute: ws.compute, owner: { run: run.id, chat: chat.id, bot: chat.botId, project: chat.projectId, tool: "routine" }, cwd: folder, env: { ...process.env, ...env }, input });
       routines.scripts.add(script);
       return await script.done;
@@ -1670,9 +1676,12 @@ function runScriptRoutine(ws, chat, entry, trigger, extra = {}) {
   };
   task.done = execute().then((result) => {
     if (task.forceFinalized) return;
+    // An audience change invalidated this script's command environment. The process was stopped,
+    // and bytes it printed before Stop belonged to the prior audience, not the newly shared chat.
+    const output = task.discardPrivateOutput ? "" : result.output;
     step.status = result.exitCode === 0 ? "Done" : "Failed";
     step.label = scriptEnding(result);
-    step.output = result.output || "(no output)";
+    step.output = output || (task.discardPrivateOutput ? "(discarded after the chat audience changed)" : "(no output)");
     step.finished = Date.now();
     ws.active.delete(chat.id);
     // A run that Botkins quit during keeps `scriptRunning`, and is ended when it opens again (Workspace's constructor).

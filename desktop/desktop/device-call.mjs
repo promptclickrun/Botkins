@@ -2,7 +2,7 @@ import { memberCanAccessTask } from "./link/task-roles.mjs";
 // A call from a paired device, on its way to the app's handlers: the link backend's `call`.
 // LinkHost passes only names in REMOTE_METHODS, and has already checked what the caller may do.
 import { deviceArgs } from "./folders.mjs";
-import { AVATAR_METHODS, checkedAgentFrom, deviceSendOptions, EXTERNAL_AGENT_METHODS, PERSONALITY_METHODS, projectPromptOptions, RECIPE_DRAFT_METHODS, SHOP_WALLET_METHODS, WALLET_PROFILE_METHODS } from "./link/methods.mjs";
+import { AVATAR_METHODS, checkedAgentFrom, deviceSendOptions, EXTERNAL_AGENT_METHODS, MEMBER_CATALOG_ADD, PERSONALITY_METHODS, projectPromptOptions, RECIPE_DRAFT_METHODS, SHOP_WALLET_METHODS, WALLET_PROFILE_METHODS } from "./link/methods.mjs";
 import { authorize, bundleCreateRefusal, roleOfMember } from "./link/team.mjs";
 
 /**
@@ -43,6 +43,7 @@ const FOR_A_PERSON = {
   moveTaskStage: 3,
   taskStageGate: 3,
   // MCP App card callbacks carry the authenticated calling person ("owner" or member id) for private-owner checks.
+  "mcpApps.view": 3,
   "mcpApps.callTool": 5,
   "mcpApps.readResource": 3,
   // App accounts ("app-accounts-v1"): a member's list shows only their accounts, and what they add is theirs.
@@ -80,6 +81,14 @@ export function asPerson(name, args) {
 
 export function deviceCall({ workspace, handlers, folders }) {
   return async (name, args, context = {}) => {
+    // A member's catalog add comes by its own name (link/methods.mjs MEMBER_CATALOG_ADD), so a link and an app of two versions never take it for the owner's.
+    const memberAdd = context.principal?.kind === "member";
+    if (name === MEMBER_CATALOG_ADD) {
+      if (!memberAdd) throw new Error("Unknown workspace call.");
+      name = "mcpCatalog.add";
+    } else if (name === "mcpCatalog.add" && memberAdd) {
+      throw new Error("Update Botkins on this computer to add your own accounts.");
+    }
     // A separate Link may have older checks or a stale team. Decide before any person handling.
     if (name === "startProjectThread" || name === "startProjectJob") args = [args[0], projectPromptOptions(args[1])];
     if (name === "send" && args[2] && typeof args[2] === "object") {
