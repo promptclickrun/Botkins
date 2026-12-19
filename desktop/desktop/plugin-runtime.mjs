@@ -208,7 +208,7 @@ const MAX_HOOK_ERROR = 4_000;
 /**
  * Runs one hook command with its event as JSON on standard input. Resolves with how it ended:
  * `output` (standard output, or null when it failed), `code`, `timedOut`, `error` (a spawn failure),
- * the last 4,000 characters of standard error (`stderr`) and `ms`. Standalone hooks keep these for
+ * the last 4,000 characters of standard error (`stderr`, with `stderrCut` when more was written) and `ms`. Standalone hooks keep these for
  * their history (desktop/hooks.mjs); a plugin's hook only uses `output`.
  */
 export function runHookProcess(command, input, options) {
@@ -217,13 +217,14 @@ export function runHookProcess(command, input, options) {
     const started = Date.now();
     let output = "";
     let stderr = "";
+    let stderrCut = false;
     let done = false;
     let timer = null;
     const finish = (fields) => {
       if (done) return;
       done = true;
       clearTimeout(timer);
-      resolve({ output: null, code: null, timedOut: false, stderr, ms: Date.now() - started, ...fields });
+      resolve({ output: null, code: null, timedOut: false, stderr, ...(stderrCut && { stderrCut }), ms: Date.now() - started, ...fields });
     };
     let child;
     try {
@@ -242,7 +243,9 @@ export function runHookProcess(command, input, options) {
     });
     // What a hook writes to its error output is read, so that a hook that writes much there is not held up. Only its end is kept.
     child.stderr.on("data", (chunk) => {
-      stderr = (stderr + chunk.toString("utf8")).slice(-MAX_HOOK_ERROR);
+      const next = stderr + chunk.toString("utf8");
+      if (next.length > MAX_HOOK_ERROR) stderrCut = true;
+      stderr = next.slice(-MAX_HOOK_ERROR);
     });
     child.on("error", (error) => finish({ error: String(error?.message ?? error) }));
     child.on("close", (code) => finish({ code, output: code === 0 ? output : null }));

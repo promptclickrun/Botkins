@@ -5,13 +5,14 @@
 // (also with --json), and needs a yes: an answer at a terminal, or --yes. A hook from a marketplace
 // needs more: --yes with the --token that `hooks market show` printed, so the caller looked at it.
 //
-// A bot's shell has BOTKINS_BOT_ID set. A bot does not add, change, switch on, test or install a
+// A bot's shell has BOTKINS_BOT_ID or BOTKINS_BOT_SHELL set. A bot does not add, change, switch on, test or install a
 // hook from here: its hook tools put the whole command on a card and ask the person.
 import { readFileSync } from "node:fs";
 import { ago, CliError, EXIT, table, usage } from "../output.mjs";
 import { confirm, readAll } from "./input.mjs";
 import { safe, shellWord } from "./tools.mjs";
 import { EVENTS } from "../../desktop/plugin-reading.mjs";
+import { inBotShell } from "../../desktop/terminal/reach.mjs";
 
 const EVENT_NAMES = Object.keys(EVENTS);
 const TOOL_EVENTS = ["preToolUse", "postToolUse", "postToolUseFailure"];
@@ -27,7 +28,8 @@ const plural = (n, unit) => n + " " + unit + (n === 1 ? "" : "s");
 
 /** A bot's shell is refused, with the tool that asks the person. */
 function notForBots(context, tool) {
-  if (context.env.BOTKINS_BOT_ID) throw new CliError("A hook runs a shell command on this computer, so a bot does not do this from the command line. Use the " + tool + " tool: it shows the person the whole command and asks.", EXIT.failed, "NOT_FOR_BOTS");
+  // BOTKINS_BOT_ID is set by the Botkins harness; the launcher on every bot's PATH sets BOTKINS_BOT_SHELL on all of them.
+  if (context.env.BOTKINS_BOT_ID || inBotShell(context.env)) throw new CliError("A hook runs a shell command on this computer, so a bot does not do this from the command line. Use the " + tool + " tool: it shows the person the whole command and asks.", EXIT.failed, "NOT_FOR_BOTS");
 }
 
 const botsLine = (hook) => (hook.bots === "all" ? "every bot, also new ones" : hook.botNames?.length ? hook.botNames.map(safe).join(", ") : "no bot");

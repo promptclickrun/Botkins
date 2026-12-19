@@ -303,3 +303,74 @@ test("history is capped per hook and survives a restart", async () => {
   assert.equal(again.runs(hook.id).runs.length, 50);
   assert.equal(again.list()[0].lastRun.outcome, "ok");
 });
+
+test("review fixes: JSON-text arguments match, parallel calls aren't loops, held guards deny, removed hooks leave no history", async () => {
+  assert.deepEqual(filesOf(JSON.stringify({ path: "src/a.ts" })), ["src/a.ts"]);
+  assert.equal(matches({ event: "preToolUse", conditions: { files: [".env"] } }, { toolName: "edit", toolArgs: JSON.stringify({ path: ".env" }) }), true);
+
+  const { ws } = workspace();
+  const hooks = new Hooks(ws);
+  let release;
+  const gate = new Promise((resolve) => (release = resolve));
+  let calls = 0;
+  hooks.run = async () => { calls++; await gate; return { output: "{}", code: 0, ms: 1, stderr: "" }; };
+  const guard = hooks.create({ name: "Guard", event: "preToolUse", command: "true" });
+  const session = hooks.session({ id: "b1" }, { id: "c1" });
+  // Two tool calls at once in one chat both run.
+  const a = session.handlers.onPreToolUse({ toolName: "edit", toolCallId: "t1", toolArgs: {} });
+  const b = session.handlers.onPreToolUse({ toolName: "edit", toolCallId: "t2", toolArgs: {} });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(calls, 2);
+  // The same call re-entering is held back, and a held guard denies the call.
+  const again = await session.handlers.onPreToolUse({ toolName: "edit", toolCallId: "t1", toolArgs: {} });
+  assert.equal(again.permissionDecision, "deny");
+  release();
+  await Promise.all([a, b]);
+
+  // A run that ends after its hook is removed leaves nothing behind.
+  let finish;
+  hooks.run = () => new Promise((resolve) => (finish = resolve));
+  const late = hooks.create({ name: "Late", event: "agentStop", command: "true" });
+  const running = hooks.session({ id: "b1" }, { id: "c2" }).handlers.onAgentStop({});
+  await new Promise((resolve) => setImmediate(resolve));
+  hooks.remove(late.id);
+  finish({ output: "{}", code: 0, ms: 1, stderr: "" });
+  await running;
+  assert.ok(!readFileSync(join(ws.dir, "hook-runs.jsonl"), "utf8").includes(late.id));
+  assert.equal(hooks.history.has(late.id), false);
+  assert.ok(guard.id);
+});
+
+test("review fixes: unreadable secrets withhold the answer and deny a guard; a cut secret never survives", async () => {
+  const { ws } = workspace({ secrets: [SECRET] });
+  ws.activeSecrets = () => { throw new Error("vault locked"); };
+  const hooks = new Hooks(ws);
+  hooks.run = async () => ({ output: JSON.stringify({ additionalContext: "x" }), code: 0, ms: 1, stderr: "" });
+  const guard = hooks.create({ name: "Guard", event: "preToolUse", command: "true" });
+  const out = await hooks.session({ id: "b1" }, { id: "c1" }).handlers.onPreToolUse({ toolName: "edit", toolCallId: "t", toolArgs: {} });
+  assert.equal(out.permissionDecision, "deny");
+  assert.equal(hooks.runs(guard.id).runs[0].outcome, "skipped");
+
+  const { ws: ws2 } = workspace({ secrets: [SECRET] });
+  const hooks2 = new Hooks(ws2);
+  // The runner kept only the end of the error output, which starts in the middle of the secret.
+  hooks2.run = async () => ({ output: null, code: 1, ms: 1, stderr: SECRET.slice(6) + " tail\nreal reason " + SECRET + "\n" + "x".repeat(200), stderrCut: true });
+  const failing = hooks2.create({ name: "Fails", event: "postToolUse", command: "true" });
+  await hooks2.session({ id: "b1" }, { id: "c1" }).handlers.onPostToolUse({ toolName: "edit" });
+  const error = hooks2.runs(failing.id).runs[0].error;
+  assert.ok(!error.includes(SECRET.slice(6)), "no fragment of a secret is kept");
+  assert.match(error, /^real reason \[redacted\]\n/);
+});
+
+test("authorizedHooks gates only the plugin's handlers", async () => {
+  const { authorizedHooks } = await import("../desktop/hooks.mjs");
+  let allowed = true;
+  const plugin = authorizedHooks({ handlers: { onAgentStop: async () => ({ decision: "block", reason: "p" }) } }, () => allowed);
+  const own = { handlers: { onAgentStop: async () => ({ additionalContext: "mine" }) } };
+  const both = combineHooks(plugin, own);
+  assert.equal((await both.handlers.onAgentStop({})).decision, "block");
+  allowed = false;
+  const after = await both.handlers.onAgentStop({});
+  assert.equal(after.decision, undefined);
+  assert.equal(after.additionalContext, "mine");
+});

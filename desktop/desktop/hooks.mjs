@@ -32,6 +32,19 @@ export const HOOK_RUNS_KEPT = 50;
 /** A hook that runs more often than this in a minute is held back: a loop, not work. */
 export const HOOK_RUNS_PER_MINUTE = 120;
 const ERROR_KEPT = 1_000;
+/**
+ * The end of an error, redacted before it is cut. Where it is cut (or where the runner cut the
+ * hook's error output), the partial first line is dropped: a secret cut in two no longer matches.
+ */
+const cutEnd = (text, max = ERROR_KEPT, cut = false) => {
+  let out = typeof text === "string" ? text : "";
+  if (out.length > max) {
+    out = out.slice(-max);
+    cut = true;
+  }
+  if (cut) out = out.includes("\n") ? out.slice(out.indexOf("\n") + 1) : "";
+  return out;
+};
 const DEFAULT_TIMEOUT = 10;
 
 const plain = (value) => !!value && typeof value === "object" && !Array.isArray(value);
@@ -97,6 +110,14 @@ const FILE_KEYS = ["path", "filePath", "file_path", "file", "filename", "target_
 /** The files a tool call names: its path arguments and the files of a patch. */
 export function filesOf(args) {
   const out = new Set();
+  // Some harnesses (the Copilot SDK) hand a tool's arguments over as JSON text.
+  if (typeof args === "string") {
+    try {
+      args = JSON.parse(args);
+    } catch {
+      return [];
+    }
+  }
   if (!plain(args)) return [];
   for (const key of FILE_KEYS) if (typeof args[key] === "string" && args[key]) out.add(args[key]);
   for (const key of ["paths", "files"]) if (Array.isArray(args[key])) for (const item of args[key]) if (typeof item === "string" && item) out.add(item);
@@ -172,6 +193,18 @@ export function combineHooks(first, second) {
     };
   }
   return { ...first, handlers };
+}
+
+/**
+ * A plugin session's hooks that stop answering once `authorized()` is false (a plugin switched off,
+ * removed, taken from the bot or updated while the turn ran). Applied before combineHooks, so this
+ * gates the plugins' handlers and never the person's standalone hooks.
+ */
+export function authorizedHooks(hooks, authorized) {
+  if (!hooks?.handlers || typeof authorized !== "function") return hooks;
+  const handlers = {};
+  for (const [name, handler] of Object.entries(hooks.handlers)) handlers[name] = (...args) => (authorized() ? handler(...args) : undefined);
+  return { ...hooks, handlers };
 }
 
 /** What each event's Test sends, shaped as a real event of that kind. */
@@ -348,7 +381,7 @@ export class Hooks {
     this.history.delete(id);
     this.save();
     this.flush();
-    rmSync(join(this.ws.dir, ".botkins-hook-data", id), { recursive: true, force: true });
+    rmSync(join(this.ws.dir, ".botkins-hook-data", id.replace(/[^\w-]/g, "_")), { recursive: true, force: true });
     return { removed: id };
   }
 
@@ -392,6 +425,8 @@ export class Hooks {
   }
 
   record(run) {
+    // A run that ends after its hook was removed leaves no history behind.
+    if (!this.records.some((row) => row.id === run.hookId)) return;
     this.keep(run);
     try {
       appendFileSync(this.runsFile, JSON.stringify(run) + "\n", { mode: 0o600 });
@@ -406,16 +441,22 @@ export class Hooks {
     const base = { id: randomUUID(), hookId: row.id, revision: row.revision, event, trigger, started, ...(chatId && { chatId }), ...(botId && { botId }), ...(typeof input?.toolName === "string" && { toolName: input.toolName.slice(0, 200) }) };
     // A hook that is running already for this chat is not started again by its own work (a hook
     // that sends a message, or edits a file that it formats): that would be a loop.
-    const key = row.id + "\0" + chatId;
+    // Parallel tool calls in one chat are separate work, not the hook's own: each call has its own key.
+    const key = row.id + "\0" + chatId + "\0" + (typeof input?.toolCallId === "string" ? input.toolCallId : "");
     const minute = (this.recent.get(row.id) ?? []).filter((time) => time > started - 60_000);
     this.recent.set(row.id, minute);
+    // A guard before a tool call that Botkins held back (not the hook's own failure) denies the call:
+    // a skipped "block edits to .env" must not let the edit through.
+    const held = (note) => (event === "preToolUse" ? { permissionDecision: "deny", permissionDecisionReason: "The hook " + shownText(row.name).slice(0, 80) + " couldn't run: " + note } : null);
     if (this.running.has(key)) {
-      this.record({ ...base, outcome: "skipped", ms: 0, note: "This hook was already running for this chat, so its own work didn't start it again." });
-      return null;
+      const note = "This hook was already running for this chat, so its own work didn't start it again.";
+      this.record({ ...base, outcome: "skipped", ms: 0, note });
+      return held(note);
     }
     if (minute.length >= HOOK_RUNS_PER_MINUTE) {
-      this.record({ ...base, outcome: "skipped", ms: 0, note: "This hook ran " + HOOK_RUNS_PER_MINUTE + " times in a minute. Botkins held it back to stop a loop." });
-      return null;
+      const note = "This hook ran " + HOOK_RUNS_PER_MINUTE + " times in a minute. Botkins held it back to stop a loop.";
+      this.record({ ...base, outcome: "skipped", ms: 0, note });
+      return held(note);
     }
     minute.push(started);
     this.running.add(key);
@@ -437,7 +478,12 @@ export class Hooks {
     const parsed = secrets === null ? null : parseHookOutput(result?.output ?? "", event, secrets);
     const printed = typeof result?.output === "string" && result.output.trim();
     const outcome = result?.timedOut ? "timedOut" : result?.error ? "error" : result?.output == null ? "failed" : "ok";
-    const error = outcome === "ok" ? undefined : this.redact(String(result?.error || result?.stderr || (outcome === "timedOut" ? "" : "The command ended with code " + result?.code + ".")).trim().slice(-ERROR_KEPT), secrets);
+    const error = outcome === "ok" ? undefined : cutEnd(this.redact(String(result?.error || result?.stderr || (outcome === "timedOut" ? "" : "The command ended with code " + result?.code + ".")).trim(), secrets), ERROR_KEPT, !result?.error && !!result?.stderr && result?.stderrCut === true);
+    // Without the secrets to check, the answer is not read; a guard before a tool call then denies.
+    if (outcome === "ok" && secrets === null) {
+      this.record({ ...base, outcome: "skipped", ms: Number.isFinite(result?.ms) ? result.ms : Date.now() - started, note: "Botkins couldn't check the answer for secrets, so it was not used." });
+      return held("its answer couldn't be checked for secrets.");
+    }
     const said = summary(event, parsed);
     this.record({
       ...base,

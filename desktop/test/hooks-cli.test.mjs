@@ -179,6 +179,10 @@ test("a bot's shell is sent to its hook tools", { skip }, async () => {
   }
   // Reading is fine.
   assert.equal((await botkins(["hooks", "list"], { env })).exit, 0);
+  // The launcher on every bot's PATH marks its shell too, also for a harness that sets no BOTKINS_BOT_ID.
+  const shell = await botkins(["hooks", "add", "--name", "Y", "--event", "agentStop", "--command", COMMAND, "--yes"], { env: { BOTKINS_BOT_SHELL: "1" } });
+  assert.equal(shell.exit, 1);
+  assert.match(shell.err, /Use the hook_add tool/);
 });
 
 test("`hooks market` shows the whole command with its token; install needs --yes with that token", { skip }, async () => {

@@ -70,7 +70,7 @@ import { CopilotProvider } from "./providers/copilot/index.mjs";
 import { Integrations } from "./integrations.mjs";
 import { forgetBotSwitches } from "./link/install-bots.mjs";
 import { Plugins } from "./plugins.mjs";
-import { combineHooks, Hooks } from "./hooks.mjs";
+import { authorizedHooks, combineHooks, Hooks } from "./hooks.mjs";
 import { hookTools } from "./hook-tools.mjs";
 import { pluginTools } from "./plugin-tools.mjs";
 import { commandNames, matchScriptCommand, RESERVED_COMMANDS, runScriptCommand, scriptChoice, scriptCommandTools } from "./script-commands.mjs";
@@ -5226,7 +5226,10 @@ export class Workspace {
       deferredPromptLine: run.widgetId ? "" : prepared.deferredPromptLine,
       discardSession: true,
       skills: access.skills ? this.integrations.skillsFor(bot, { member: access.member }) : { directories: [], disabled: [] },
-      plugins: plugins.directories ?? [], pluginHooks: plugins.hooks, pluginRevision: this.plugins.generation,
+      plugins: plugins.directories ?? [],
+      // The person's standalone hooks run here too, as in openSession: background work with tools edits files as well.
+      pluginHooks: full ? combineHooks(authorizedHooks(plugins.hooks, () => this.plugins.authorizes(bot.id, plugins.ids ?? [])), this.hooks.session(bot, chat)) : plugins.hooks,
+      pluginRevision: this.hooks.generation ? this.plugins.generation + ":" + this.hooks.generation : this.plugins.generation,
       ...(plugins.hooks && { pluginAuthorized: () => this.plugins.authorizes(bot.id, plugins.ids ?? []) }),
       scrubSecrets: () => this.activeSecrets(),
       handlers: {
@@ -5623,7 +5626,7 @@ export class Workspace {
     const parentHooks = chat.subagent ? task?.pluginHooks : undefined;
     // The person's standalone hooks (desktop/hooks.mjs) join the plugins' on the same handlers, with
     // the same access rule, so every harness runs each hook once at the same points.
-    const turnHooks = allowPlugins && fullPlugins ? combineHooks(pluginSpec.hooks, this.hooks.session(bot, chat)) : undefined;
+    const turnHooks = allowPlugins && fullPlugins ? combineHooks(authorizedHooks(pluginSpec.hooks, () => this.plugins.authorizes(bot.id, pluginSpec.ids ?? [])), this.hooks.session(bot, chat)) : undefined;
     const hooks = allowPlugins && fullPlugins && !(chat.subagent && !parentHooks)
       ? (chat.subagent ? childHooks(turnHooks, chat.subagentId) : turnHooks)
       : undefined;
