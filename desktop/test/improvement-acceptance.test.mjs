@@ -13,7 +13,7 @@ import {
 } from '../desktop/improvement/follow-up.mjs';
 import {
   owner, member, local, scope, setup, track, policy, change, matter, part, delivery, resolution,
-  recommendationCases, roundTrip, order,
+  recommendationCases, roundTrip, order, correction, nextDelivery,
 } from './fixtures/improvement-v1.mjs';
 
 const request = (type, fields, expectedRevision = 1) => command.parse({
@@ -54,6 +54,75 @@ test('1: two private refunds survive restart, shared goal and reassignment witho
   assert.notEqual(changed.sourceRevision, second.sourceRevision);
   assert.equal(deliveryKey(delivery), deliveryKey({ ...delivery, botId: 'b2', fact: 'Different wording' }));
   assert.notEqual(deliveryKey(delivery), deliveryKey({ ...delivery, sourceRevision: 'v2' }));
+});
+
+test('host-local matter, schedule and projection IDs can coincide across hosts, never within one host', () => {
+  const other = { ...matter, hostId: 'h2', title: 'Refund on second host' };
+  const rows = [matter, other];
+  assert.deepEqual(watches.parse(rows), rows);
+  assert.deepEqual(followingRows(rows, owner), part.following);
+  assert.deepEqual(followingRows(rows, { ...owner, hostId: 'h2' }), [{ ...part.following[0], title: other.title }]);
+  assert.deepEqual(followingRows(rows, member), []);
+  for (const duplicate of [{ matterId: 'a' }, { job: matter.job }, { projection: matter.projection }, { eventKey: 'refund-a' }]) {
+    assert.equal(watches.safeParse([matter, other, { ...second, ...duplicate }]).success, false);
+  }
+});
+
+test('a reply follows the verified sender across reassignment and restart without sharing bot history', () => {
+  const sent = { ...matter, lastDeliveryId: 'd1' };
+  const reassign = request('reassign', { matterId: 'a', botId: 'b2' });
+  const moved = roundTrip(editMatter(sent, reassign, owner));
+  const answered = roundTrip(resolveDelivery(moved, delivery, resolution));
+  assert.deepEqual(answered.resolution, resolution);
+  assert.equal(answered.revision, moved.revision + 1);
+  assert.equal(answered.botId, 'b2');
+  assert.deepEqual(answered.job, sent.job);
+  assert.deepEqual(due([answered], 500), [answered]);
+  assert.deepEqual(followingRows([answered], owner), [{ ...part.following[0], botId: 'b2', revision: 3 }]);
+  const context = botId => recommendationContext(local, botId, [delivery], [answered], 8, 'a');
+  assert.deepEqual(context('b2'), { recent: [], matching: null });
+  assert.equal(context('b1').matching.resolution, null);
+  assert.equal(context('b1').matching.priorResolution, null);
+  const third = { ...owner, ownerBotIds: ['b1', 'b2', 'b3'] };
+  const again = roundTrip(editMatter(moved, { ...reassign, botId: 'b3', expectedRevision: 2 }, third));
+  assert.deepEqual(resolveDelivery(again, delivery, resolution).resolution, resolution);
+  assert.throws(() => resolveDelivery(again, { ...delivery, botId: 'b2' }, resolution));
+});
+
+test('neither the new assignee nor another authorized bot can pose as the sender', () => {
+  const sent = { ...matter, lastDeliveryId: 'd1' };
+  const reassign = request('reassign', { matterId: 'a', botId: 'b2' });
+  const moved = roundTrip(editMatter(sent, reassign, owner));
+  for (const changed of [{ hostId: 'h2' }, { person: 'm1' }, { botId: 'b2' }, { botId: 'b3' },
+    { matterId: 'b' }, { deliveryId: 'wrong' }, { status: 'held' }, { sourceRevision: 'v2' }]) {
+    assert.throws(() => resolveDelivery(moved, { ...delivery, ...changed }, resolution));
+  }
+  for (const ctx of [member, { ...owner, hostId: 'h2' }, { ...owner, privateContext: false },
+    { ...owner, ownerBotIds: ['b2'] }, { ...owner, ownerBotIds: ['b1'] }]) {
+    assert.throws(() => editMatter(sent, reassign, ctx));
+    assert.throws(() => resolveDelivery(moved, delivery, resolution, { ...ctx, expectedRevision: 2 }));
+  }
+  assert.throws(() => resolveDelivery({ ...moved, person: 'm1' }, delivery, resolution));
+  assert.throws(() => resolveDelivery(moved, delivery, { ...resolution, person: 'm1' }));
+  assert.throws(() => resolveDelivery(moved, { ...delivery, deliveryId: 'wrong' }, { ...resolution, deliveryId: 'wrong' }));
+  assert.throws(() => resolveDelivery(matter, delivery, resolution));
+});
+
+test('a new delivery after transfer belongs to the new bot without relabeling an earlier private reply', () => {
+  const first = { ...matter, lastDeliveryId: 'd1' };
+  const next = { ...nextDelivery, botId: 'b2' };
+  for (const before of [{ ...first, resolution }, resolveDelivery(first, delivery, resolution)]) {
+    const moved = editMatter(before, request('reassign', { matterId: 'a', botId: 'b2' }, before.revision), owner);
+    const current = roundTrip({ ...moved, lastDeliveryId: 'd2', revision: moved.revision + 1 });
+    const context = recommendationContext(local, 'b2', [delivery, next], [current], 8, 'a');
+    assert.deepEqual(context.recent, [{ ...next, resolution: null, priorResolution: null }]);
+    assert.deepEqual(resolveDelivery(current, delivery, resolution), current);
+    const reply = { ...correction, at: 400, deliveryId: 'd2', sourceRevision: 'v2' };
+    assert.throws(() => resolveDelivery(current, nextDelivery, reply), /sender/i);
+    const updated = resolveDelivery(current, next, reply, { ...local, expectedRevision: current.revision });
+    assert.deepEqual(updated.resolution, reply);
+    assert.deepEqual(resolveDelivery(roundTrip(updated), delivery, resolution), updated);
+  }
 });
 
 test('2: one Yes, quiet correction, private history and compare-before-Undo on the next session', () => {
@@ -139,10 +208,62 @@ test('4: refresh a confirmed order outside the recent window, without suppressin
   }
   rows.push({ ...delivery, sourceRevision: 'v2', at: 600, deliveryId: 'd3' });
   assert.equal(context([answered], 'a', 1).matching.deliveryId, 'd3');
-  assert.equal(context([answered], 'a', 1).matching.resolution.sourceRevision, 'v1');
+  assert.equal(context([answered], 'a', 1).matching.resolution, null);
+  assert.deepEqual(context([answered], 'a', 1).matching.priorResolution, resolution);
   assert.equal(delivered.safeParse({ ...delivery, body: 'extra' }).success, false);
   assert.equal(delivered.safeParse({ ...delivery, fact: 'x'.repeat(4096) }).success, false);
   assert.equal(delivered.safeParse({ ...delivery, status: 'held' }).success, false);
+});
+
+test('a late reply cannot answer the next alert; the prior outcome remains available for comparison', () => {
+  const answered = resolveDelivery(order, delivery, resolution);
+  const current = roundTrip({ ...answered, revision: 3, lastDeliveryId: nextDelivery.deliveryId });
+  const late = { ...resolution, resolutionId: 'late', at: 400 };
+  assert.throws(() => resolveDelivery(current, delivery, late), /superseded/i);
+  assert.throws(() => resolveDelivery({ ...order, lastDeliveryId: 'd2' }, delivery, { ...resolution, at: 400 }));
+  const read = (row, alert) => recommendationContext(local, 'b1', [alert], [row], 1, 'a').matching;
+  for (const alert of [nextDelivery, { ...nextDelivery, sourceRevision: 'v1' }, { ...nextDelivery, deliveryId: 'd1' }]) {
+    const record = read(current, alert);
+    assert.equal(record.resolution, null);
+    assert.deepEqual(record.priorResolution, resolution);
+  }
+  const reply = { ...late, deliveryId: 'd2', sourceRevision: 'v2', outcome: 'handled' };
+  const updated = resolveDelivery(current, nextDelivery, reply);
+  assert.deepEqual(read(updated, nextDelivery).resolution, reply);
+  assert.equal(read(updated, nextDelivery).priorResolution, null);
+  assert.deepEqual(read(updated, delivery).resolution, resolution);
+  assert.equal(read(updated, delivery).priorResolution, null);
+});
+
+test('an older resolution retry cannot overwrite a correction at the same timestamp after restart', () => {
+  const first = resolveDelivery(order, delivery, resolution);
+  const latest = roundTrip(resolveDelivery(first, delivery, correction));
+  assert.equal(latest.revision, 3);
+  assert.deepEqual(latest.resolution, correction);
+  assert.deepEqual(resolveDelivery(latest, delivery, resolution), latest);
+  assert.deepEqual(resolveDelivery(latest, delivery, Object.fromEntries(Object.entries(resolution).reverse())), latest);
+  assert.throws(() => resolveDelivery(latest, delivery, { ...resolution, outcome: 'dismissed' }), /ID conflict/i);
+  assert.throws(() => resolveDelivery(latest, delivery, { ...resolution, at: 500 }), /ID conflict/i);
+  const third = roundTrip(resolveDelivery(latest, delivery, { ...correction, resolutionId: 'r3', at: 500 }));
+  for (const prior of [resolution, correction]) assert.deepEqual(resolveDelivery(third, delivery, prior), third);
+  assert.throws(() => resolveDelivery(third, delivery, { ...resolution, resolutionId: 'late' }), /stale/i);
+});
+
+test('same-revision replies serialize in either order and exact replay precedes revision checks', () => {
+  const writer = { ...local, expectedRevision: order.revision };
+  for (const [first, second] of [[resolution, correction], [correction, resolution]]) {
+    const saved = roundTrip(resolveDelivery(order, delivery, first, writer));
+    assert.throws(() => resolveDelivery(saved, delivery, second, writer), /revision/i);
+    const updated = roundTrip(resolveDelivery(saved, delivery, second, { ...writer, expectedRevision: saved.revision }));
+    assert.deepEqual(resolveDelivery(updated, delivery, first, writer), updated);
+    assert.deepEqual(updated.resolution, second);
+    assert.equal(updated.revision, 3);
+    assert.throws(() => resolveDelivery(updated, delivery, first, { ...member, expectedRevision: 1 }));
+    const context = recommendationContext(local, 'b1', [delivery], [updated], 1, 'a');
+    assert.deepEqual(context.matching.resolution, second);
+    assert.equal(context.matching.priorResolution, null);
+    assert.equal(JSON.stringify(context).includes(first.resolutionId), false);
+  }
 });
 
 test('delivery replays do not consume the caller’s window; tied timestamps sort the same across restarts', () => {
