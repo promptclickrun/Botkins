@@ -91,6 +91,8 @@ When masks match, the host can include a safe `nickname` in the private reply. R
 
 The owner's private follow-ups. Told to devices only while the computer has Following up on and carries both calls. A member, a gadget and a browser get neither the calls nor the part.
 
+Open one computer to manage follow-ups. The part's `hostId` identifies its private store, not a Link address. Never merge it into a pooled board or forward a pending change to a different computer. A retry waits for the same store on a synced owner connection.
+
 - Part `improvement`: `{ version: 1, hostId, following: FollowingRow[] }` (`desktop/src/shared/improvement.ts`). Only active rows: a handled or stopped row leaves it. No evidence, journal or history rides in the part, in settings or in a shared goal. `policy` joins the part at integration.
 - `improvementMutate(command)`: one versioned command (`track`, `snooze`, `handle`, `stop`, `reassign`, `linkGoal`) with the part's `hostId`, a fresh `idempotencyKey` per intent and the row's `revision` as `expectedRevision` (`0` for `track`). Retry the exact command after an interruption: the computer returns the original receipt. On `conflict`, refresh before a new intent. A second `track` of the same event returns the existing row.
 - `improvementRead({ version: 1, hostId, type: "matter", matterId })`: the row's `sourceId` (`chat:<chatId>[:<messageId>]`), resolution `history` and lifecycle `events`.

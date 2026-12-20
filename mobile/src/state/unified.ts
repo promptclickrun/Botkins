@@ -556,6 +556,8 @@ export function mergeUnifiedParts(
     hosts[0]!;
 
   const merged: Partial<Parts> = { ...target.parts };
+  // The Settings computer's private store is not a projection of the pooled board.
+  delete merged.improvement;
   if (settingsHostId && settingsHostId !== target.pairing.serverId) {
     // A fallback host can supply general display settings, but not another computer's computer-use or avatar model controls.
     if (merged.settings) {
@@ -1292,6 +1294,9 @@ export function routeMobileCall(
 ): MobileRouteResult {
   // Only callHost with the original computer may carry personal titles.
   if (method === "inboxTodos") return { kind: "unavailable", hostId: ctx.settingsHostId ?? ctx.primaryId, error: "Reopen My to-dos on that computer." };
+  if (method === "improvementRead" || method === "improvementMutate") {
+    return { kind: "unavailable", hostId: ctx.settingsHostId ?? ctx.primaryId, error: "Open one computer to use Following up." };
+  }
   // Private forms stay on the selected computer. Form text is never a route.
   const liveSettings = (method === "link.voice.options" && args[0] === "live") ||
     (method === "link.voice.set" && !!(args[0] as { live?: unknown } | null)?.live);

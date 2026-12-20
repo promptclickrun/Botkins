@@ -301,7 +301,7 @@ export function snapshotOf(parts, own = {}) {
     ...(Array.isArray(parts.childWork) && { childWork: parts.childWork }),
     panels: parts.panels ?? [],
     board: parts.board ?? [],
-    ...(parts.improvement && { improvement: parts.improvement }),
+    ...(parts.improvement && parts.meta?.you?.kind === "owner" && parts.meta.capabilities?.includes("continuous-improvement-v1") && { improvement: parts.improvement }),
     // The spaces the paired person can open, in their order ("spaces-v1"). A host without Spaces
     // sends none, and the window then shows the Today page from `panels` and `board`.
     ...(Array.isArray(parts.spaces) && { spaces: parts.spaces }),
@@ -1345,6 +1345,13 @@ export class RemoteHosts {
     const parts = slot ? slot.parts : this.current === hostId ? this.parts : null;
     const state = slot ? slot.state : this.current === hostId ? this.state : "offline";
     if (!client || !parts) throw new Error(host.name + " is not connected right now.");
+    if (name === "improvementRead" || name === "improvementMutate") {
+      if (host.member || parts.meta?.you?.kind !== "owner") throw new Error(OWNER_ONLY);
+      if (!parts.meta.capabilities?.includes("continuous-improvement-v1")) throw new Error(updateHost(host.name));
+      if (state !== "online" || !parts.improvement?.hostId || parts.improvement.hostId !== args[0]?.hostId) {
+        throw new Error("Reconnect to the original computer to use Following up.");
+      }
+    }
     if (["saveSkill", "addSkillFolderAt", "skills.upload", "skillsCatalog.install", "market.skillInstall", "market.packInstall", "saveMcpServer", "importMcpServers", "mcpCatalog.add", "mcpCatalog.addMail"].includes(name) &&
         args.some(arg => arg?.bots !== undefined) && !parts.meta?.capabilities?.includes("install-bots-v1")) throw new Error(updateHost(host.name));
     const stillActive = () => (slot ? this.pool.get(hostId)?.client === client : this.client === client && this.current === hostId);

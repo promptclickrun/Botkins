@@ -1957,6 +1957,15 @@ export const api = new Proxy({} as Api, {
       return entry.client.call(method, ...checked.args).then((result) => rescopeMobileResult(method, result, route.hostId, primaryId));
     }
     if (!client) return Promise.reject(new LinkError("offline", "Pair with your computer first."));
+    if (method === "improvementRead" || method === "improvementMutate") {
+      const { pairing, parts, synced, link } = useApp.getState();
+      const request = args[0];
+      if (!synced || link !== "online" || !pairing || pairing.member || parts.meta?.you?.kind !== "owner" ||
+          parts.meta.serverId !== pairing.serverId || !parts.meta.capabilities.includes("continuous-improvement-v1") ||
+          !parts.improvement?.hostId || !request || typeof request !== "object" || !("hostId" in request) || request.hostId !== parts.improvement.hostId) {
+        return Promise.reject(new LinkError("offline", "Reconnect to the original computer to use Following up."));
+      }
+    }
     const checked = guardHostCall(method, args, useApp.getState().parts.meta?.capabilities);
     if (checked.reject) return Promise.reject(checked.reject);
     return client.call(method, ...checked.args);

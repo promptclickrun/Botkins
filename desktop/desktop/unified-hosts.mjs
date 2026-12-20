@@ -556,6 +556,8 @@ export function composeUnifiedDesktopState(localSnap, { localName = "This comput
 
   return {
     ...local,
+    // A private store belongs to one computer, not to every chat in this view.
+    improvement: undefined,
     artifacts: { revision: artifactRevision },
     // Only the grants used by Inbox. Never substitute the local owner's role for a member.
     inboxMembers: Object.fromEntries(remotes.flatMap(({ host, snapshot }) => {
@@ -1436,6 +1438,9 @@ export function hostListRoute(name, args = []) {
 export function routeUnifiedCall(name, args = [], { settingsHost = LOCAL_HOST_ID, availableHostIds = null } = {}) {
   // Only remoteWindow's guarded, bound route may carry personal titles.
   if (name === "inboxTodos") return { kind: "unavailable", hostId: settingsHost, error: "Reopen My to-dos on that computer." };
+  if (name === "improvementRead" || name === "improvementMutate") {
+    return { kind: "unavailable", hostId: settingsHost, error: "Open one computer to use Following up." };
+  }
   // Wallet form values never select a computer. Model lists can explicitly name theirs.
   const libraryOnly = PERSONALITY_METHODS.includes(name) && args[0] === null;
   const avatarSetting = name === "setModel" && args[0] === "avatar";
