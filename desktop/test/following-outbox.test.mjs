@@ -36,6 +36,34 @@ function disk() {
   return d;
 }
 
+test("unlocking during a save merges both Stops without waiting on the same write", { timeout: 2000 }, async () => {
+  const d = disk();
+  await new FollowingOutbox(d.store).send("h1", offline, stopFor("h1", "a"));
+  let reads = 0;
+  const box = new FollowingOutbox({ ...d.store, load: async () => {
+    if (++reads <= 2) throw new Error("locked");
+    return d.text;
+  } });
+  await box.ready();
+  await box.send("h1", offline, stopFor("h1", "b", "m-b"));
+  assert.deepEqual(d.keys(), ["a", "b"]);
+  const cold = new FollowingOutbox(d.store);
+  await cold.ready();
+  assert.deepEqual(cold.pending("h1"), box.pending("h1"));
+});
+
+test("unknown promotion records are preserved and cannot authorize another goal", async () => {
+  const d = disk();
+  d.text = JSON.stringify({ version: 1, entries: [], intents: { matterId: "m-a" } });
+  const original = d.text;
+  const box = new FollowingOutbox(d.store);
+  await box.ready();
+  const result = await promoteToGoal(part("h1"), row, box, { createGoal: assert.fail, call: offline });
+  assert.equal(result.state, "unknown");
+  assert.equal(box.storage, "damaged");
+  assert.deepEqual(JSON.parse(d.text).damaged, [original]);
+});
+
 test("2: an older save never overwrites a newer queue; the device matches what is waiting", async () => {
   const d = disk();
   const box = new FollowingOutbox(d.store);

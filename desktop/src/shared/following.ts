@@ -214,24 +214,32 @@ export class FollowingOutbox {
       try {
         saved = JSON.parse(text);
         if (saved?.version !== OUTBOX_VERSION || !Array.isArray(saved.entries)) throw new Error("unknown");
+        if ((saved.intents !== undefined && !Array.isArray(saved.intents)) ||
+            (saved.damaged !== undefined && !Array.isArray(saved.damaged))) this.#damaged = [text];
       } catch {
         saved = null;
         this.#damaged = [text];
       }
     }
-    if (Array.isArray(saved?.damaged)) this.#damaged = saved.damaged.filter((d) => typeof d === "string");
-    const kept = (saved?.entries ?? []).filter(validEntry).filter((e) => !this.#removed.has(entryKey(e)));
+    const entries = saved?.entries ?? [];
+    const intents = Array.isArray(saved?.intents) ? saved.intents : [];
+    const valid = entries.filter(validEntry);
+    const promotions = intents.filter((i) => i && typeof i.hostId === "string" && typeof i.matterId === "string");
+    if (text && (valid.length !== entries.length || promotions.length !== intents.length)) this.#damaged = [text];
+    if (!this.#damaged.length && Array.isArray(saved?.damaged)) this.#damaged = saved.damaged.filter((d) => typeof d === "string");
+    const kept = valid.filter((e) => !this.#removed.has(entryKey(e)));
     const mine = new Map(this.entries.map((e) => [entryKey(e), e]));
     // Kept entries first (they are older), then what was queued meanwhile. One per host + request ID.
-    this.entries = [...kept.map((e) => mine.get(entryKey(e)) ?? e), ...this.entries.filter((e) => !kept.some((k) => entryKey(k) === entryKey(e)))];
-    const intents = [...(saved?.intents ?? []), ...this.intents].filter((i) => i && typeof i.hostId === "string" && typeof i.matterId === "string");
-    this.intents = [...new Map(intents.map((i) => [intentKey(i.hostId, i.matterId), i])).values()].filter((i) => !this.#removed.has(intentKey(i.hostId, i.matterId)));
+    const merged = new Map(kept.map((e) => [entryKey(e), e]));
+    for (const [key, entry] of mine) merged.set(key, entry);
+    this.entries = [...merged.values()];
+    this.intents = [...new Map([...promotions, ...this.intents].map((i) => [intentKey(i.hostId, i.matterId), i])).values()].filter((i) => !this.#removed.has(intentKey(i.hostId, i.matterId)));
     this.#loaded = true;
     this.#removed.clear();
     this.storage = this.#damaged.length ? "damaged" : "ok";
     this.#notify();
     // Write back only when something was merged in, so a plain read never rewrites the device.
-    if (mine.size || this.#damaged.length || this.intents.length !== (saved?.intents ?? []).length) await this.#persist();
+    if (mine.size || this.#damaged[0] === text || this.entries.length !== entries.length || this.intents.length !== intents.length) await this.#persist();
     return true;
   }
 
@@ -250,11 +258,12 @@ export class FollowingOutbox {
   }
 
   /** One write at a time, each of the queue as it is when it runs. */
-  #persist(): Promise<void> {
+  async #persist(): Promise<void> {
     this.#notify();
-    if (!this.#store) return Promise.resolve();
+    if (!this.#store) return;
+    // Restore can enqueue a merged snapshot. It must never wait behind its own writer.
+    if (!this.#loaded && !(await this.restore())) return;
     const write = this.#writes.then(async () => {
-      if (!this.#loaded && !(await this.restore())) return; // Never replace a queue that was not read.
       const text = JSON.stringify({ version: OUTBOX_VERSION, entries: this.entries, intents: this.intents, ...(this.#damaged.length && { damaged: this.#damaged }) });
       try {
         await this.#store!.save(text);
@@ -264,7 +273,7 @@ export class FollowingOutbox {
       }
       this.#notify();
     });
-    this.#writes = write.catch(() => {});
+    this.#writes = write;
     return write;
   }
 
@@ -381,6 +390,7 @@ export class FollowingOutbox {
     if (!(await this.restore())) return { state: "unknown", message: "This device's saved changes can't be read yet. Try again after unlocking." };
     const waiting = this.linking(hostId, row.matterId);
     if (waiting) return { state: "waiting", goalId: waiting, message: WAITING_LINK };
+    if (this.#damaged.length) return { state: "unknown", message: "Saved changes are damaged. Check Goals and link an existing goal instead." };
     if (this.promotionUnknown(hostId, row.matterId)) return { state: "unknown", message: UNKNOWN_GOAL };
     await this.#intend(hostId, row.matterId);
     if (!this.kept()) {
