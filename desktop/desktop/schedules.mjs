@@ -2,12 +2,14 @@
 import { nextTime } from "./panels.mjs";
 import { dispatch } from "./routines.mjs";
 
+const dueAt = (entry, now) => entry.enabled !== false && entry.nextAt != null && entry.nextAt <= now;
+
 export function tickChatSchedules(workspace, now = Date.now()) {
   if (workspace.closing) return;
   const expired = [];
   for (const chat of workspace.state.chats) {
     if (workspace.active.has(chat.id)) {
-      if (chat.schedules?.some(s => s.proactive && s.enabled !== false && s.nextAt != null && s.nextAt <= now)) {
+      if (chat.schedules?.some(s => s.proactive && dueAt(s, now))) {
         workspace.proactive?.skipWake(chat.botId, chat.createdBy ?? "owner", "scheduled", now, "busy");
       }
       continue;
@@ -22,9 +24,7 @@ export function tickChatSchedules(workspace, now = Date.now()) {
       continue;
     }
     // Paused entries and finished one-time routines (nextAt null) never run.
-    const due = chat.schedules?.find(
-      (s) => s.enabled !== false && s.nextAt != null && s.nextAt <= now,
-    );
+    const due = chat.schedules?.find(s => dueAt(s, now));
     if (!due) continue;
     if (due.recurring)
       due.nextAt = due.cron
@@ -51,5 +51,18 @@ export function tickChatSchedules(workspace, now = Date.now()) {
     workspace.panels?.routines?.remove(chatId).catch((error) => {
       if (!/Unknown (chat|routine)/.test(String(error?.message ?? ""))) console.error("Routine self-destruct:", error.message);
     });
+  }
+  // Private one-shots use the same clock and resume path, but never put source
+  // references in chat.schedules. Their nextAt advances with the checked matter.
+  const jobs = workspace.followUpJobs;
+  if (jobs) {
+    const failed = () => console.error("Private follow-up schedule could not be saved or read.");
+    try {
+      const pending = [];
+      for (const entry of jobs.schedules()) {
+        if (dueAt(entry, now)) pending.push(jobs.dispatch(workspace, entry, now).catch(failed));
+      }
+      if (pending.length) return Promise.all(pending);
+    } catch { failed(); }
   }
 }
