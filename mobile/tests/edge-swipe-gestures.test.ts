@@ -256,6 +256,8 @@ test("IPadThreadsDrawer: AutoClose opens via leading edge, closes via swipe towa
   const rn = makeRN({ width: 1024, height: 768, os: "ios", rtl: false });
   const splitCalls: boolean[] = [];
   let isOpen = false;
+  let mode = "auto-close";
+  let picked = { id: "existing", taps: 0 };
   const registeredBack: { kind: string; active: boolean }[] = [];
 
   const mod = phoneModule("../src/features/chat/IPadThreadsDrawer", {
@@ -266,7 +268,7 @@ test("IPadThreadsDrawer: AutoClose opens via leading edge, closes via swipe towa
     "@/state/prefs": {
       setPrefs: () => {},
       usePrefs: (sel: (p: { threadsMenuMode: string; threadsMenuWidth: number | null }) => unknown) =>
-        sel({ threadsMenuMode: "auto-close", threadsMenuWidth: null }),
+        sel({ threadsMenuMode: mode, threadsMenuWidth: null }),
     },
     "@/ui": {
       androidInnerBandHitSlop,
@@ -289,7 +291,7 @@ test("IPadThreadsDrawer: AutoClose opens via leading edge, closes via swipe towa
     },
     "./split": {
       setChatListShown: (next: boolean) => splitCalls.push(next),
-      useChatSplit: (sel: (s: { listShown: boolean }) => unknown) => sel({ listShown: isOpen }),
+      useChatSplit: (sel: (s: { listShown: boolean }) => unknown) => sel({ ...picked, listShown: isOpen }),
     },
   }) as { IPadThreadsSplit: React.ComponentType<Record<string, unknown>> };
 
@@ -340,6 +342,23 @@ test("IPadThreadsDrawer: AutoClose opens via leading edge, closes via swipe towa
   dismissPan2!.onDeactivate?.({ canceled: false, translationX: -24, translationY: 0, velocityX: -650, velocityY: 0 });
   assert.deepEqual(splitCalls, [false]);
   await openMount.unmount();
+
+  mode = "sticky";
+  const sticky = () => el(mod.IPadThreadsSplit, {
+    shape: { left: 0, right: 0, wide: true, pose: "flat", fold: null, tabRoom: 0 },
+    chatPane: el("Chat", { id: picked.id }), renderSidebar: props => el("Sidebar", props),
+  });
+  const held = await mount(sticky());
+  const sidebar = () => held.root.root.findByType("Sidebar" as never).props;
+  await act(async () => sidebar().onCollapse());
+  isOpen = splitCalls.at(-1)!;
+  splitCalls.length = 0;
+  picked = { id: "new", taps: 1 };
+  await act(async () => held.root.update(sticky()));
+  assert.equal(held.root.root.findByType("Chat" as never).props.id, "new");
+  assert.equal(sidebar().active, false);
+  assert.deepEqual(splitCalls, [], "a new selection does not reopen a collapsed sticky sidebar");
+  await held.unmount();
 });
 
 test("EdgeSwipeHost: iOS leading/trailing edge swipes, RTL mirroring, forward fallback, and Android system-edge freedom", async () => {
@@ -516,7 +535,6 @@ test("Drawer closes via swipe toward its leading edge, cancels midway, and mirro
         X: () => el("X"),
       },
       "@/features/all/open": { openOtherMain: () => {} },
-      "./pickThread": { pickThread: () => {} },
       "@/features/chat/navigate": { openChat: () => {} },
       "@/features/chat/unread": { isUnreadChat: () => false },
       "@/state/computers": { computerActions: () => [] },

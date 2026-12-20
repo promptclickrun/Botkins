@@ -4,8 +4,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { act } from "react";
 import { archivesWhenLeft } from "../src/features/chat/habits";
-import { manyChats, threadsScreen, TWELVE_BOTS } from "./threads-screen";
-import { phoneModule } from "./render-phone";
+import { makeChat, manyChats, threadsScreen, TWELVE_BOTS } from "./threads-screen";
 
 const OPEN = { width: 1006, height: 800 };
 const COVER = { width: 466, height: 678 };
@@ -34,24 +33,18 @@ test("Drawer and Search selections open inside Threads on the cover and tabletop
     const ctx = threadsScreen({ chats: manyChats(40), bots: TWELVE_BOTS, wide: shape.wide, duo: true });
     await ctx.setWindow(shape === FOLDED ? COVER : OPEN);
     await ctx.setShape(shape);
-    const places: string[] = [];
-    const { pickThread } = phoneModule("../src/features/home/pickThread", {
-      "@/features/all/open": { openPlace: place => places.push(place) },
-      "@/features/chat/navigate": { openChat: assert.fail },
-      "@/features/chat/split": { useChatSplit: ctx.useChatSplit },
-      "@/state/link": { primeChat() {} },
-    });
-    pickThread("c3", true);
+    ctx.navigate.openChat("c3");
     const view = await ctx.show();
-    t.after(view.unmount);
     const pane = () => view.root().findByType("ChatPane" as never).props;
     assert.equal(pane().id, "c3");
     await act(async () => void ctx.useChatSplit.setState({ listShown: true }));
-    await act(async () => pickThread("c7", true));
+    await act(async () => ctx.navigate.openChat("c7"));
     assert.equal(pane().id, "c7");
     assert.equal(pane().covered, false);
-    assert.deepEqual(places, ["chats", "chats"]);
+    assert.deepEqual(ctx.routes, ["/chats"]);
+    assert.deepEqual(ctx.opened, ["c3", "c7"]);
     assert.deepEqual(ctx.pushed, []);
+    await view.unmount();
   }
 });
 
@@ -150,6 +143,24 @@ test("other phones keep their fold handoff: the chat goes on its own page when t
   await act(async () => void ctx.useChatSplit.setState({ id: "c4" }));
   await ctx.setShape({ wide: false });
   assert.deepEqual(ctx.pushed, ["c4"]);
+});
+
+test("linked context follows its own thread and Main leaves the current selection alone", async t => {
+  const ctx = threadsScreen({ chats: [makeChat({ id: "c4" }), makeChat({ id: "main", main: true })], wide: true, duo: true });
+  const view = await ctx.show();
+  t.after(view.unmount);
+  await act(async () => ctx.navigate.openChat("c4", { at: "0", draft: "Discuss this", board: "card", pin: "p" }));
+  assert.equal(view.root().findByType("ChatPane" as never).props.panePin, "p");
+  await act(async () => ctx.navigate.openChat("main"));
+  assert.equal(ctx.useChatSplit.getState().id, "c4");
+  assert.deepEqual(ctx.pushed, ["main"]);
+  await act(async () => ctx.splitMod.clearThreadTarget("c4", "draft"));
+  assert.equal(ctx.useChatSplit.getState().target.draft, undefined);
+  assert.equal(ctx.useChatSplit.getState().target.at, "0");
+  await act(async () => ctx.navigate.openChat("different", { board: "new-card" }));
+  await act(async () => ctx.splitMod.clearThreadTarget("c4", "board"));
+  assert.equal(ctx.useChatSplit.getState().target.board, "new-card");
+  assert.equal(ctx.useChatSplit.getState().target.at, undefined);
 });
 
 test("an attachment-only draft keeps a chat out of the archive when it is left", () => {
