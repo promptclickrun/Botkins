@@ -140,7 +140,7 @@ try {
   // Not now, tapped twice: one answer, and the computer's decision shows.
   const no = page.getByRole("button", { name: "Not now, agents don't learn yet" });
   await no.evaluate((el) => { el.click(); el.click(); });
-  await page.getByText("Learning is off. Turn it on in Settings › Learning.").waitFor();
+  await page.getByText("Learning is off. Turn it on in Settings › Chat.").waitFor();
   let view = ws.learningPolicy.view();
   assert.deepEqual([view.consent.state, view.consent.source, view.on, view.showUpdates], ["no", "setup", false, false]);
   assert.equal(ws.learningPolicy.record.receipts.filter((r) => r.kind === "setup").length, 1, "a double tap applies once");
@@ -157,7 +157,7 @@ try {
 
   // The third screen never saw the marker: its Yes doesn't override the No, and it says what the computer decided.
   await stale.getByRole("button", { name: /Yes, learn as we go/ }).click();
-  await stale.getByText("Already answered on another device. Learning is off. Turn it on in Settings › Learning.").waitFor();
+  await stale.getByText("Already answered on another device. Learning is off. Turn it on in Settings › Chat.").waitFor();
   await stale.locator(".learning-setup").evaluate((el) => el.scrollIntoView({ block: "center" }));
   await shoot(stale, "desktop-firstbot-answered-elsewhere-light");
   view = ws.learningPolicy.view();
@@ -182,7 +182,7 @@ try {
   const learned = readProfile(ws, "pip", "USER.md");
   writeProfile(ws, "pip", { file: "USER.md", text: learned + "- Call me Sam.\n", expectedText: learned });
 
-  // ---- 3. Settings › Learning: two independent switches, history with details and Undo ----
+  // ---- 3. Settings › Chat: two independent switches, history with details and Undo ----
   for (const theme of ["light", "dark"]) {
     page = await open("settings", theme);
     await page.getByRole("switch", { name: "Learn as you go" }).waitFor();

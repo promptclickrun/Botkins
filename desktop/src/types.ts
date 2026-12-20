@@ -1327,6 +1327,8 @@ export type UnifiedHostStatus = {
   capabilities?: string[];
   /** That computer's State.providers.revision: goes up when its providers or models may have changed. */
   providersRevision?: number;
+  /** The owner-only marker for an open bot's learning switch, independent of the Settings target. */
+  learningRevision?: number;
 };
 /** One computer on Settings › Computers (desktop/fleet.mjs). "local" is this computer. */
 export type FleetHost = {
@@ -2979,8 +2981,8 @@ declare global {
       botLearning(botId: string): Promise<BotLearning>;
       setBotLearning(botId: string, patch: LearningPatch): Promise<BotLearning>;
       /** The computer's learning consent, updates switch and per-agent opt-outs. Needs "learning-policy-v1". */
-      learningPolicy(): Promise<LearningPolicyView>;
-      /** `host` names the computer this change was made for: a write is refused if Settings moved since (checkLearningTarget). */
+      learningPolicy(scopedBotId?: string): Promise<LearningPolicyView>;
+      /** `host` must still be the target of this bot or Settings (checkLearningTarget). */
       setLearningPolicy(change: LearningPolicyChange, host: string): Promise<LearningPolicyResult>;
       /** Background upkeep runs, stop, and undo (desktop/upkeep.mjs). Needs "upkeep-v1". */
       upkeepRuns(botId?: string, limit?: number): Promise<UpkeepRunsView>;

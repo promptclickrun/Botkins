@@ -13,7 +13,7 @@ import { PERSONALITY_METHODS, SHOP_WALLET_METHODS, WALLET_PROFILE_METHODS } from
 import { isComputerUseSettingsCall } from "./link/settings-sync.mjs";
 
 // Private Wallet forms and shop grants follow the Settings computer only. Their values never pick a computer.
-/** Learn as you go ("learning-policy-v1") is the selected Settings computer's own: never another computer's, never a fallback. */
+/** Host-wide learning follows Settings. A bot's own switch follows its scoped ID instead. */
 export const LEARNING_POLICY_METHODS = ["learningPolicy", "setLearningPolicy"];
 const SETTINGS_WALLET_CALLS = new Set([...WALLET_PROFILE_METHODS, ...SHOP_WALLET_METHODS, ...LEARNING_POLICY_METHODS]);
 
@@ -50,12 +50,16 @@ export function checkSettingsTarget(guard, host, settings, member = false) {
   }
 }
 /**
- * A learning write names the computer it was made for (src/LearningSetup.tsx). It goes there or nowhere: after
- * the person moved Settings to another computer, a retry still in flight is refused, never redirected.
+ * Bind writes to the bot's computer or, for host-wide changes, the Settings computer.
+ * Never redirect a retry after switching computers.
  */
-export function checkLearningTarget(args, target) {
+export function checkLearningTarget(args, target, unified = false) {
   if (args.length !== 2) throw new Error("Name the computer this learning change is for.");
   const expected = args.pop();
+  if (unified && args[0]?.agent) {
+    if (args[0].learn !== undefined || args[0].showUpdates !== undefined) throw new Error("Change the bot's learning switch separately.");
+    target = hostOfId(args[0].agent.botId);
+  }
   if (expected !== target) throw new Error("The selected computer changed. Nothing was saved there.");
 }
 export const MERGED_BUILTIN_PREFIX = "unified~builtin~";
@@ -1458,6 +1462,13 @@ export function hostListRoute(name, args = []) {
   return { hostId, args: next };
 }
 
+function agentPolicyRoute(name, args) {
+  if (name === "learningPolicy" && hasText(args[0])) return { hostId: hostOfId(args[0]), args: [] };
+  if (name !== "setLearningPolicy" || !args[0]?.agent) return null;
+  const { agent } = args[0];
+  return { hostId: hostOfId(agent.botId), args: [{ ...args[0], agent: { ...agent, botId: unscopeId(agent.botId) } }] };
+}
+
 export function routeUnifiedCall(name, args = [], { settingsHost = LOCAL_HOST_ID, availableHostIds = null } = {}) {
   // Only remoteWindow's guarded, bound route may carry personal titles.
   if (name === "inboxTodos") return { kind: "unavailable", hostId: settingsHost, error: "Reopen My to-dos on that computer." };
@@ -1467,7 +1478,7 @@ export function routeUnifiedCall(name, args = [], { settingsHost = LOCAL_HOST_ID
   // Wallet form values never select a computer. Model lists can explicitly name theirs.
   const libraryOnly = PERSONALITY_METHODS.includes(name) && args[0] === null;
   const avatarSetting = name === "setModel" && args[0] === "avatar";
-  const target = hostListRoute(name, args) ?? (libraryOnly || avatarSetting || SETTINGS_WALLET_CALLS.has(name) || isComputerUseSettingsCall(name, args) ? { hostId: settingsHost, args } : null);
+  const target = agentPolicyRoute(name, args) ?? hostListRoute(name, args) ?? (libraryOnly || avatarSetting || SETTINGS_WALLET_CALLS.has(name) || isComputerUseSettingsCall(name, args) ? { hostId: settingsHost, args } : null);
   if (target) {
     if (target.hostId === LOCAL_HOST_ID) return { kind: "local", args: target.args };
     if (Array.isArray(availableHostIds) && !availableHostIds.includes(target.hostId)) {

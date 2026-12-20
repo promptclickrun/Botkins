@@ -5,7 +5,8 @@ import { Maximize2 } from "lucide-react-native";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { StyleSheet, View } from "react-native";
 import { FeedBriefHeader, ItemCard } from "@/features/today/Today";
-import { GoalsList } from "@/features/today/GoalWorkspace";
+import { FollowingUp } from "@/features/today/FollowingUp";
+import { GoalsList, openGoal } from "@/features/today/GoalWorkspace";
 import { rankBoardItems } from "@/features/today/feedRanking";
 import type { Bot, PanelView, SpaceSummary } from "@/link/types";
 import { myself } from "@/features/chat/people";
@@ -204,6 +205,8 @@ export function SpaceView({
   const cards = showFinished ? doneCards : openCards;
   const isFeedSpace = summary.builtin === "feed";
   const isGoalsSpace = summary.builtin === "goals";
+  const following = usePart("improvement");
+  const showFollowing = isGoalsSpace && summary.mine && !summary.merged && !showFinished && !!following;
   const canGoalWorkspaces = useCapability("goal-workspaces-v1");
   const allSpaceGoals = useMemo(() => (content?.cards ?? []).filter((c) => c.kind === "goal"), [content]);
   const hasCardToggle = summary.builtin === "feed" || summary.builtin === "ideas" || summary.builtin === "goals" || doneCards.length > 0;
@@ -308,7 +311,8 @@ export function SpaceView({
               </View>
             ))}
       </TwoUp>}
-      {!panels.length && !cards.length && (
+      {showFollowing && <FollowingUp bots={allBots} goals={allSpaceGoals} openGoal={openGoal} />}
+      {!panels.length && !cards.length && !showFollowing && (
         <EmptyState
           art={<Mascot size={96} />}
           title={showFinished ? "Nothing finished yet" : summary.builtin && summary.builtin !== "today" ? "Nothing here yet" : "Build your first panel"}

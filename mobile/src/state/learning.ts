@@ -1,6 +1,6 @@
 // Learn as you go on the phone ("learning-policy-v1", desktop/desktop/learning-policy.mjs), kept per computer.
 //
-// - Every read and write names its computer (callHost): the first-bot step's computer, or the one Settings is for.
+// - Every read and write names its computer (callHost): the bot's own computer or the one Settings is for.
 //   Nothing falls back to another computer. Nothing is read or sent before that computer is online, synced live,
 //   has the capability and this person owns it.
 // - Each change is one intent with one request id (desktop/src/shared/learningConsent.ts), every write with the
@@ -24,8 +24,8 @@
 import { create } from "zustand";
 import { callHost, hostView, pooledEntries } from "@/state/link";
 import { forget, keep, readKept } from "@/state/keep";
-import { onComputerChange, useApp } from "@/state/store";
-import { afterAnswer, type Intent, LEARNING_COPY, LEARNING_POLICY_CAP, type PolicyChange, type PolicyResult, type PolicyView, policyAvailable, policyHeld, queueIntent, recoveryMessage, sendIntent, setupIntent, switchIntent } from "../../../desktop/src/shared/learningConsent";
+import { onComputerChange, showToast, useApp } from "@/state/store";
+import { afterAnswer, agentIntent, type Intent, LEARNING_COPY, LEARNING_POLICY_CAP, type PolicyChange, type PolicyResult, type PolicyView, policyAvailable, policyHeld, queueIntent, recoveryMessage, sendIntent, setupIntent, switchIntent } from "../../../desktop/src/shared/learningConsent";
 
 const KEY = "botkins.learning.intents.v2.";
 const INDEX = "botkins.learning.hosts.v2";
@@ -207,6 +207,48 @@ export function flushLearning(host: string): Promise<void> {
   running.set(owner, run);
   return run;
 }
+
+// Removing a bot doesn't advance the policy revision. Only a fresh owner roster can distinguish
+// an ineligible bot from a failed delivery. Never infer removal from an error string or a cached view.
+async function retireMissingAgent(host: string, botId: string, revision: number, current: () => boolean): Promise<boolean> {
+  if (!current() || policyHeld(hostLearning(host).view, hostStatus(host).marker)) return false;
+  const pending = hostLearning(host).queue.filter((i) => i.change.agent?.botId === botId);
+  let view: PolicyView;
+  try {
+    view = await callHost<PolicyView>(host, "learningPolicy");
+  } catch (error) {
+    if (current() && !policyHeld(hostLearning(host).view, hostStatus(host).marker)) {
+      const reason = error instanceof Error && error.message ? error.message : LEARNING_COPY.notSavedYet;
+      patch(host, { held: reason, message: reason });
+    }
+    return false;
+  }
+  if (!current()) return false;
+  const state = hostLearning(host);
+  const marker = hostStatus(host).marker;
+  if (policyHeld(state.view, marker)) return false;
+  const held = recoveryMessage(view);
+  if (held) {
+    patch(host, { view, held, message: held });
+    return false;
+  }
+  if (!policyAvailable(view) || view.v !== 1 || !Number.isSafeInteger(view.revision) || !fresher(state.view, view) ||
+      view.revision < Math.max(marker ?? 0, revision)) return false;
+  if (!Array.isArray(view.agents) || !view.agents.every((a) => !!a?.id && typeof a.id === "string" && a.id !== botId)) return false;
+
+  // A tap made during verification keeps its place and its original revision.
+  let queue = state.queue;
+  for (const edit of pending) {
+    markSettled(host, edit);
+    queue = afterAnswer(queue, edit, null);
+  }
+  const message = "Couldn't save a learning change. The bot is no longer available to you.";
+  patch(host, { view, queue, message });
+  showToast(message, "error");
+  await persist(host);
+  return true;
+}
+
 async function flushOnce(host: string): Promise<void> {
   const at = gen(host);
   try {
@@ -227,8 +269,12 @@ async function flushOnce(host: string): Promise<void> {
       try {
         out = await sendIntent({ ...intent, sent: true }, (change: PolicyChange) => callHost<PolicyResult>(host, "setLearningPolicy", change), current);
       } catch (error) {
-        // Not reached, held for recovery (LEARNING_PAUSED), or refused for a reason this phone can't fix now (storage):
-        // kept with the same request id, said, and sent again on the next reconnect, marker change or Try again.
+        if (intent.change.agent) {
+          if (await retireMissingAgent(host, intent.change.agent.botId, intent.change.expectedRevision, current)) continue;
+          const state = hostLearning(host);
+          if (!current() || state.held || policyHeld(state.view, hostStatus(host).marker)) return;
+        }
+        // Unknown outcome or transient failure: keep the exact request until the next trigger.
         const reason = error instanceof Error && error.message ? error.message : LEARNING_COPY.notSavedYet;
         patch(host, { held: reason, message: reason }, at);
         return;
@@ -274,11 +320,15 @@ export function answerSetup(host: string, answer: "yes" | "no" | "skip", botId?:
 /** The first-bot step showed the question for this computer: only then may leaving it record "skip". */
 export const markAsked = (host: string) => patch(host, { asked: true });
 
-/** A switch in Settings › Learning, made against what the person sees there, including an unsent change. */
+/** A switch in Settings › Chat, made against what the person sees there, including an unsent change. */
 export function changeLearning(host: string, key: "learn" | "showUpdates", value: boolean) {
   const state = hostLearning(host);
   if (!policyAvailable(state.view)) return Promise.resolve();
   return add(host, switchIntent(key, value, state.view));
+}
+
+export function changeAgentLearning(host: string, botId: string, on: boolean, revision: number) {
+  return add(host, agentIntent(botId, on, revision));
 }
 
 /** Try again: sends what is held now. */
@@ -314,8 +364,8 @@ const markers = new Map<string, number | undefined>();
 function check() {
   for (const host of knownHosts()) {
     const status = hostStatus(host);
-    // A member never sees the owner's learning: what showed goes, what waits stays and is never sent there.
-    if (status.synced && status.member && hostLearning(host).view) forgetShown(host);
+    // Never show the old policy after a rollback or loss of owner access. Keep unsent changes bound to this host.
+    if (status.synced && (status.member || !status.capable) && hostLearning(host).view) forgetShown(host);
     const ready = learningReady(host);
     // The owner-only marker (settings.learningRevision): another device's change reads the view again.
     const moved = markers.has(host) && markers.get(host) !== status.marker;

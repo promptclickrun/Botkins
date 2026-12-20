@@ -8,6 +8,8 @@ import { BookOpen, ChevronRight, Clock, Eye, History, ListChecks, Minus, Plus, R
 import LoadingGrid from "./LoadingGrid";
 import { useAsk } from "./Pages";
 import { errorText } from "./SettingsRows";
+import { parseScopedBotId } from "./botRowOrder";
+import { agentIntent, LEARNING_COPY, LEARNING_POLICY_CAP, policyAvailable, recoveryMessage, sendIntent, type Intent, type PolicyView } from "./shared/learningConsent";
 import { fmtUsd, UPKEEP_SPEND_NOTE, UPKEEP_SPEND_TITLE, upkeepSpendToday } from "./shared/upkeepSpend";
 import type { Bot, BotLearning as Learning, LearningChange, LearningPatch, LearningPattern, LearnedSkill, RepairThread, State, UpkeepRun } from "./types";
 import "./access.css";
@@ -77,16 +79,23 @@ const fmtDate = (iso?: string | null) => {
   return Number.isFinite(ms) ? new Date(ms).toLocaleDateString() : "";
 };
 
-export default function BotLearning({
-  state,
-  bot,
-  openChat,
-}: {
+type Props = {
   state: State;
   bot: Bot;
   openChat?: (chatId: string, messageIndex?: number) => void;
-}) {
-  const [view, setView] = useState<Learning>();
+};
+
+export default function BotLearning(props: Props) {
+  const { state, bot } = props;
+  const remote = remoteHostFor(state, bot);
+  const host = remote?.id ?? "local";
+  const marker = state.remote?.unified && remote ? state.remote.unifiedHosts?.find((h) => h.id === host)?.learningRevision : state.settings.learningRevision;
+  const policy = remote === undefined ? marker !== undefined : !!remote?.capabilities?.includes(LEARNING_POLICY_CAP);
+  return <BotLearningPage key={`${host}:${bot.id}:${policy}`} {...props} host={host} marker={marker} policy={policy} />;
+}
+
+function BotLearningPage({ state, bot, openChat, host, marker, policy }: Props & { host: string; marker?: number; policy: boolean }) {
+  const [loaded, setView] = useState<Learning>();
   const [error, setError] = useState("");
   const [busyId, setBusyId] = useState<string>();
   const [busySkill, setBusySkill] = useState<string>();
@@ -99,6 +108,23 @@ export default function BotLearning({
   const committedRef = useRef<Learning | undefined>(undefined);
   const saveSeqRef = useRef(0);
   const committedSeqRef = useRef(0);
+  const [policyView, setPolicyView] = useState<PolicyView>();
+  const [saving, setSaving] = useState(false);
+  const pending = useRef<Intent | null>(null);
+  const takePolicy = useCallback((next: PolicyView) => {
+    setPolicyView((held) => policyAvailable(held) && policyAvailable(next) && held.revision > next.revision ? held : next);
+  }, []);
+  const unified = state.remote?.unified;
+  useEffect(() => {
+    if (!policy) return;
+    let live = true;
+    const read = unified ? window.botkins.learningPolicy(bot.id) : window.botkins.learningPolicy();
+    read.then((next) => { if (live) takePolicy(next); }).catch((e) => { if (live) setError(errorText(e)); });
+    return () => { live = false; };
+  }, [bot.id, unified, policy, marker, takePolicy]);
+  const rawId = parseScopedBotId(bot.id)?.rawId ?? bot.id;
+  const agent = policyAvailable(policyView) && marker !== -1 ? policyView.agents.find((a) => a.id === rawId) : undefined;
+  const view = loaded && policy ? { ...loaded, on: agent?.on ?? false, hostOn: policyAvailable(policyView) && policyView.on } : loaded;
   useEffect(() => {
     mountedRef.current = true;
     return () => {
@@ -169,6 +195,27 @@ export default function BotLearning({
       .finally(() => {
         if (mountedRef.current && skillTarget) setBusySkill(undefined);
       });
+  };
+  const toggleLearning = async (on: boolean) => {
+    if (!policy) return set({ on });
+    if (!agent || !policyAvailable(policyView) || saving) return;
+    const previous = pending.current;
+    // A marker refresh must not turn a retry into permission to override a newer choice.
+    const intent = previous?.change.agent?.on === on ? previous : agentIntent(bot.id, on, policyView.revision);
+    pending.current = intent;
+    setSaving(true);
+    setError("");
+    try {
+      const out = await sendIntent(intent, (change) => window.botkins.setLearningPolicy(change, host), () => mountedRef.current);
+      if (out.status === "cancelled") return;
+      pending.current = null;
+      takePolicy(out.result.view);
+      setError(out.message ?? "");
+    } catch (e) {
+      if (mountedRef.current) setError(errorText(e));
+    } finally {
+      if (mountedRef.current) setSaving(false);
+    }
   };
   const stopUpkeep = async () => {
     setError("");
@@ -270,20 +317,22 @@ export default function BotLearning({
         error ? <p className="field-error" role="alert">{error}</p> : <LoadingGrid compact label="Loading" />
       ) : (
         <>
-          <div className="switch-row compact">
+          {policy && !agent ? (
+            policyView ? <p role="status">{recoveryMessage(policyView) ?? LEARNING_COPY.agentUnavailable}</p> : !error && <LoadingGrid compact label="Loading" />
+          ) : <div className="switch-row compact">
             <label htmlFor={id + "-on"}>
               <strong>Learn from chats</strong>
               <small>{!view.hostOn ? "Off on this computer: Settings › Chat." : view.running ? "Reviewing now." : view.lastRetro ? "Last review " + new Date(view.lastRetro.at).toLocaleString() + "." : "No review yet."}</small>
             </label>
-            <Switch id={id + "-on"} aria-label="Learn from chats" checked={view.on} disabled={!view.hostOn} onCheckedChange={(on) => set({ on })} />
-          </div>
-          <div className="switch-row compact">
+            <Switch id={id + "-on"} aria-label="Learn from chats" checked={view.on} disabled={!view.hostOn || saving} onCheckedChange={(on) => void toggleLearning(on)} />
+          </div>}
+          {!policy && <div className="switch-row compact">
             <label htmlFor={id + "-feed"}>
               <strong>Tell me in Feed</strong>
               <small>One post when a review changes something, with how to undo it.</small>
             </label>
             <Switch id={id + "-feed"} aria-label="Tell me in Feed" checked={view.report} disabled={!view.on || !view.hostOn} onCheckedChange={(report) => set({ report })} />
-          </div>
+          </div>}
           {upkeepSupported && view.upkeep !== undefined && (
             <>
               <div className="switch-row compact">

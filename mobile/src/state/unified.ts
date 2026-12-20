@@ -313,6 +313,8 @@ export function scopePartsForHost(
   const tag = { hostId, hostName };
   const out: Record<string, unknown> = {};
   for (const [name, value] of Object.entries(incoming)) {
+    // This private store is available only when following a single computer.
+    if (name === "improvement") continue;
     if (name === "bots" && Array.isArray(value)) {
       out.bots = (value as Bot[]).map((b) => ({
         ...b,

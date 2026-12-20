@@ -175,6 +175,23 @@ test("learning calls go to the selected Settings computer and never fall back to
   assert.equal(routeUnifiedCall("setPreferences", [{ selfImprovement: true }], { settingsHost: "B", availableHostIds: ["B"] }).hostId, "B");
 });
 
+test("a Unified bot's policy read and guarded write follow the bot, not the Settings computer", () => {
+  for (const [id, host] of [["rh~B~pip", "B"], ["pip", "local"]]) {
+    const change = { requestId: "one-tap", expectedRevision: 7, agent: { botId: id, on: false } };
+    const args = [change, host];
+    const options = { settingsHost: "C", availableHostIds: ["B", "C"] };
+    checkLearningTarget(args, "C", true);
+    const read = routeUnifiedCall("learningPolicy", [id], options);
+    const save = routeUnifiedCall("setLearningPolicy", args, options);
+    for (const route of [read, save]) assert.equal(route.hostId ?? route.kind, host);
+    assert.deepEqual(read.args, []);
+    assert.deepEqual(save.args, [{ ...change, agent: { botId: "pip", on: false } }]);
+    assert.throws(() => checkLearningTarget([change, "C"], "C", true), /computer changed/);
+    assert.throws(() => checkLearningTarget([{ ...change, learn: true }, host], "C", true), /separately/);
+    if (host === "B") assert.equal(routeUnifiedCall("setLearningPolicy", args, { ...options, availableHostIds: ["C"] }).kind, "unavailable");
+  }
+});
+
 test("each setup choice, made against the revision shown (also offline), applies on the current host; a competing answer is 'answered'", (t) => {
   for (const [answer, state, on] of [["yes", "yes", true], ["no", "no", false], ["skip", "skipped", false]]) {
     const ws = host(t);

@@ -5,6 +5,7 @@ import { create } from "zustand";
 import type { LinkRoute, LinkState, Pairing } from "@/link/client";
 import type { ChatContext, ChatDetail, Live, Message, ModelInfo, Parts, ProviderStatus, ReasoningView, Run, SkillInfo } from "@/link/types";
 import type { UnifiedHostStatus } from "./unified";
+import { FOLLOWING_CAP } from "../../../desktop/src/shared/following";
 
 /** A chat's messages as loaded so far: a run of them ending at the newest. */
 export type ChatView = {
@@ -331,6 +332,13 @@ export function applyParts(
         if (parts === state.parts) parts = { ...parts };
         Object.assign(parts, { [name]: rows });
       }
+    }
+    // Rollback omits this private part rather than sending an empty list. Check the final batch,
+    // including a late part delivered after the owner or capability changed.
+    if (("meta" in incoming || "improvement" in incoming) && "improvement" in parts &&
+        (state.unified || parts.meta?.you?.kind !== "owner" || !parts.meta.capabilities?.includes(FOLLOWING_CAP))) {
+      if (parts === state.parts) parts = { ...parts };
+      delete parts.improvement;
     }
     // Evict cached/loaded chat pages whose chat disappeared from the authorized live list (deleted or revoked).
     // Only when the list is new (or verified unchanged on the first live resumed sync): a list that

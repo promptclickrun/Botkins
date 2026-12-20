@@ -174,6 +174,19 @@ test("words for snooze, source, history and Track this", () => {
   assert.equal(followingError({ version: 1, status: "conflict", reason: "terminal", currentRevision: 2 }), "This follow-up already ended.");
 });
 
+test("Track this names a reply by a short subject, not a truncated opening", () => {
+  const title = (text) => trackCommand({ hostId: "h1" }, { botId: "b1", chatId: "c1", messageTime: 1, text, now: NOW }, "k").title;
+  const reply = "Got it, Acme promised your $84 refund within 5 business days. I'll check back Friday: Acme denied the first claim, so we may need to escalate with the card issuer.";
+  assert.equal(title(reply), "Acme promised your $84 refund within 5 business days");
+  assert.equal(title("## Summary\n\n**Sure!** The landlord still owes the deposit; follow up after the inspection on Monday morning at the latest."), "The landlord still owes the deposit");
+  assert.equal(title("Okay. Following up with the landlord about the broken dishwasher, the leaking tap and the hallway light that has been out since March"), "Following up with the landlord about the broken dishwasher");
+  const long = title("Checking whether the replacement part ordered for the upstairs bathroom sink arrived before the plumber visit");
+  assert.ok(long.length <= 60 && long.endsWith("…") && !/\s…$/.test(long), long);
+  assert.equal(title("Noted:\n- Call the clinic\n  about the bill\n- Pay the rest"), "Call the clinic about the bill");
+  assert.equal(title("Got it."), "Follow up on this message");
+  assert.equal(title("  \n "), "Follow up on this message");
+});
+
 test("Track this sits after Remind me on the desktop and the phone", () => {
   const nothing = () => {};
   const ids = messageMenuGroups({ actions: { reply: nothing, remind: { schedule: nothing }, track: nothing, fork: nothing, copy: nothing } }).map((g) => g.map((i) => i.id));

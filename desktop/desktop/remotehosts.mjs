@@ -637,6 +637,7 @@ export class RemoteHosts {
         requests: Array.isArray(slot?.parts.live?.requests) ? slot.parts.live.requests.length : 0,
         // Its own model lists' revision: a window keeps each computer's models apart (src/providers.ts).
         providersRevision: slot?.parts.revs?.providers ?? 0,
+        ...(!host.member && slot?.parts.settings?.learningRevision !== undefined && { learningRevision: slot.parts.settings.learningRevision }),
         ...(host.member && { member: true }),
         ...(team && { team }),
       };

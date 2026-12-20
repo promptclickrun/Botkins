@@ -1733,7 +1733,11 @@ else
           const target = remote.inUse()?.id ?? (remote.isUnified() ? settingsHost : LOCAL_HOST_ID);
           if (expected !== target) throw new Error("The selected computer changed. Reopen the recipe to review it there.");
         }
-        if (name === "setLearningPolicy") checkLearningTarget(args, remote.inUse()?.id ?? (remote.isUnified() ? settingsHost : LOCAL_HOST_ID));
+        if (name === "setLearningPolicy") {
+          const using = remote.inUse();
+          const unified = !using && remote.isUnified();
+          checkLearningTarget(args, using?.id ?? (unified ? settingsHost : LOCAL_HOST_ID), unified);
+        }
         if (((name === "setPreferences" || name === "workspacePrune") && args.length === 2) || (name === "clearCache" && args.length === 1)) {
           const guard = args.pop();
           if (guard) {
