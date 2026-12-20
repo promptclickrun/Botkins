@@ -114,7 +114,7 @@ export function directory(a: Access): Section[] {
   const devices = group("Devices");
   devices("computers", "Computers", "/settings/computers", "hosts teams pair connect join switch unified updates control screen remote devices phones gadgets forget unpair", !a.hostedDemo);
   devices("location", "Location", "/settings/location", "timezone time zone home work geofence geofences places arrival departure", !a.hostedDemo);
-  devices("watch", "Apple Watch", "/settings/watch", "watchos wrist voice primary agent bot session", a.ios && !a.hostedDemo);
+  devices("watch", "Apple Watch", "/settings/watch", "watchos wrist voice primary agent bot session chat widget face complication", a.ios && !a.hostedDemo);
   const advanced = group("Advanced");
   advanced("runtime", "Runtime", "/settings/runtime", "engine background startup running computer use built-in browser native headless node host", owner);
   advanced("storage", "Storage", "/settings/storage", "cache data prune trim", owner);

@@ -110,6 +110,9 @@ public final class BotkinsWatchModule: Module {
     AsyncFunction("clear") { () async in
       await self.bridge.clear()
     }
+    AsyncFunction("messageResult") { (requestId: String, chatId: String?, problem: String?) async in
+      await self.bridge.messageResult(requestId, chatId: chatId, problem: problem)
+    }
     AsyncFunction("voiceStarted") { (sessionId: String, inputRate: Int, outputRate: Int, promise: Promise) -> Void in
       Task { @MainActor in
         do {
@@ -158,9 +161,13 @@ private final class PhoneWatchSession: NSObject, WCSessionDelegate {
 
   private var emit: ((String, [String: Any]) -> Void)?
   private var pendingCommands: [[String: Any]] = []
+  private var messageReplies: [String: ([String: Any]) -> Void] = [:]
   private var startTask: UIBackgroundTaskIdentifier = .invalid
   private var startTaskTimer: Task<Void, Never>?
   func shutdown() {
+    for id in Array(messageReplies.keys) {
+      messageResult(id, chatId: nil, problem: "Check the chat on your iPhone.")
+    }
     disconnect?.cancel()
     rtc?.close()
     rtc = nil
@@ -557,10 +564,64 @@ private final class PhoneWatchSession: NSObject, WCSessionDelegate {
   }
 
   nonisolated func session(_ session: WCSession, didReceiveMessage message: [String: Any], replyHandler: @escaping ([String: Any]) -> Void) {
+    if message["kind"] as? String == "face", let head = message["head"] as? String {
+      replyHandler(Self.faceFiles(head))
+      return
+    }
     Task { @MainActor in
+      if message["command"] as? String == "sendMessage" {
+        guard let id = message["requestId"] as? String, UUID(uuidString: id) != nil,
+              messageReplies[id] == nil, messageReplies.count < 4,
+              let text = message["text"] as? String, (1...1500).contains(text.utf16.count),
+              !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !text.contains("\0"),
+              let bot = message["botId"] as? String, (1...200).contains(bot.utf16.count),
+              let computer = message["computerId"] as? String, (1...200).contains(computer.utf16.count),
+              message["chatId"] == nil || (1...200).contains((message["chatId"] as? String)?.utf16.count ?? 0)
+        else {
+          replyHandler(["problem": "Check your message and try again."])
+          return
+        }
+        // Keep the WCSession reply open through the background wake and the computer's send RPC.
+        messageReplies[id] = replyHandler
+        beginStartBackgroundTask()
+        var command: [String: Any] = [
+          "command": "sendMessage", "text": text, "requestId": id, "computerId": computer, "botId": bot,
+        ]
+        command["chatId"] = message["chatId"]
+        dispatchCommand(["command": command])
+        try? await Task.sleep(for: .seconds(22))
+        messageResult(id, chatId: nil, problem: "No confirmation. Check the chat before sending again.")
+        return
+      }
       accept(message)
       replyHandler(["accepted": true])
     }
+  }
+
+  func messageResult(_ id: String, chatId: String?, problem: String?) {
+    guard let reply = messageReplies.removeValue(forKey: id) else { return }
+    pendingCommands.removeAll { ($0["command"] as? [String: Any])?["requestId"] as? String == id }
+    var result: [String: Any] = ["sent": problem == nil]
+    result["chatId"] = chatId
+    result["problem"] = problem
+    reply(result)
+  }
+
+  // Marketplace art is content-addressed. Answer once per head, outside the chat snapshot
+  // budget. Only the eyeless WebPs and their drawing instructions travel to the Watch.
+  private nonisolated static func faceFiles(_ id: String) -> [String: Data] {
+    guard id.hasPrefix("face-"), id.count == 69, id.dropFirst(5).allSatisfy({ $0.isASCII && $0.isHexDigit }),
+          let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else { return [:] }
+    let folder = docs.appendingPathComponent("downloaded-faces").appendingPathComponent(id)
+    var files = [String: Data]()
+    var remaining = 56 * 1024
+    for file in ["manifest.json", "original.webp", "shell.webp", "accent.webp", "paper.webp", "shade.webp", "rest.webp"] {
+      guard let data = try? Data(contentsOf: folder.appendingPathComponent(file)) else { continue }
+      remaining -= data.count
+      if remaining < 0 { return [:] }
+      files[file] = data
+    }
+    return files
   }
 
   nonisolated func session(_ session: WCSession, didReceiveUserInfo userInfo: [String: Any]) {
@@ -610,18 +671,26 @@ private final class PhoneWatchSession: NSObject, WCSessionDelegate {
       }
       return
     }
-    guard let command = message["command"] as? String else { return }
+    guard let command = message["command"] as? String, command != "sendMessage" else { return }
     var value: [String: Any] = ["command": command]
     if let flag = message["value"] as? Bool { value["value"] = flag }
     if message["fresh"] as? Bool == true { value["fresh"] = true }
     if let chat = message["chatId"] as? String, !chat.isEmpty, chat.count <= 200 { value["chatId"] = chat }
     if command == "openOnPhone", let request = message["requestId"] as? String, !request.isEmpty, request.count <= 200 { value["requestId"] = request }
+    if command == "refresh" {
+      value["computerId"] = message["computerId"] as? String
+      value["botId"] = message["botId"] as? String
+    }
     var event: [String: Any] = ["command": value]
     if let revision = message["revision"] as? NSNumber { event["revision"] = revision.int64Value }
     if let sessionId = message["sessionId"] as? String, sessionId.count <= 200 { event["sessionId"] = sessionId }
     if command == "startVoice" || command == "refresh" {
       beginStartBackgroundTask()
     }
+    dispatchCommand(event)
+  }
+
+  private func dispatchCommand(_ event: [String: Any]) {
     if let emit {
       emit("command", event)
     } else {

@@ -1,6 +1,8 @@
 import AVFAudio
+import Combine
 import Foundation
 import WatchConnectivity
+import WidgetKit
 
 @MainActor
 final class WatchSession: NSObject, ObservableObject, WCSessionDelegate {
@@ -13,6 +15,9 @@ final class WatchSession: NSObject, ObservableObject, WCSessionDelegate {
   @Published private(set) var connecting = true
   @Published private(set) var issue: String?
   @Published private(set) var localVoice: WatchVoice?
+  @Published private(set) var thread: WatchThread?
+  private var requestedArt = Set<String>()
+  private var savedDraft: WatchThread?
 
   @Published private(set) var audioPaused = false
   private var activated = false
@@ -40,6 +45,7 @@ final class WatchSession: NSObject, ObservableObject, WCSessionDelegate {
     super.init()
     if let cached = Self.loadCachedSnapshot() {
       snapshot = cached
+      publishIdentity()
     }
     let center = NotificationCenter.default
     mediaObservers = [
@@ -104,7 +110,30 @@ final class WatchSession: NSObject, ObservableObject, WCSessionDelegate {
   func handleSceneActive() {
     guard WCSession.isSupported() else { return }
     if !reachable { beginConnectGrace() }
+    requestedArt.removeAll()
+    fetchArt()
     refresh(silent: true)
+  }
+
+  private func publishIdentity() {
+    if WatchIdentity.replace(with: snapshot.bot.map { WatchIdentity(name: $0.name, look: $0.look) }) {
+      WidgetCenter.shared.reloadAllTimelines()
+    }
+  }
+
+  func fetchArt(for bot: WatchBot? = nil) {
+    guard reachable else { return }
+    let heads = [bot?.look.head, snapshot.bot?.look.head, snapshot.botFor(snapshot.chat?.botId)?.look.head, thread?.bot.look.head]
+    for head in heads.compactMap({ $0 }) where head.hasPrefix("face-") {
+      guard FaceLibrary.shared.art(for: head) == nil, requestedArt.insert(head).inserted else { continue }
+      WCSession.default.sendMessage(["kind": "face", "head": head], replyHandler: { [weak self] reply in
+        guard let files = reply as? [String: Data] else { return }
+        Task { @MainActor in
+          guard let self, self.snapshot.bot != nil, FaceLibrary.shared.install(files, for: head) else { return }
+          if self.snapshot.bot?.look.head == head { WidgetCenter.shared.reloadAllTimelines() }
+        }
+      }, errorHandler: nil)
+    }
   }
 
   func refresh(silent: Bool = false) {
@@ -116,7 +145,49 @@ final class WatchSession: NSObject, ObservableObject, WCSessionDelegate {
       return
     }
     pendingRefresh = false
-    send(["command": "refresh"], silent: silent)
+    var request = thread?.target ?? [:]
+    request["command"] = "refresh"
+    send(request, silent: silent)
+  }
+
+  func openChat(bot: WatchBot, chatId: String?, dictate: Bool = false) {
+    guard let computer = snapshot.computer, thread?.sending != true else { return }
+    if let savedDraft, savedDraft.computerId == computer.id, savedDraft.bot.id == bot.id, savedDraft.chatId == chatId {
+      thread = savedDraft
+      self.savedDraft = nil
+    } else if thread?.chatId != chatId || thread?.bot.id != bot.id {
+      thread = WatchThread(computerId: computer.id, bot: bot, chatId: chatId)
+    }
+    if dictate { thread?.compose(dictation: true) }
+    fetchArt()
+    refresh(silent: true)
+  }
+
+  func closeChat() {
+    guard let thread, !thread.sending else { return }
+    if !thread.draft.isEmpty { savedDraft = thread }
+    self.thread = nil
+    refresh(silent: true)
+  }
+
+  func sendMessage(_ thread: WatchThread) {
+    guard self.thread === thread else { return }
+    guard activated, reachable, snapshot.computer?.id == thread.computerId else {
+      thread.problem = "Reconnect your iPhone to send."
+      return
+    }
+    guard let request = thread.beginSend() else { return }
+    WCSession.default.sendMessage(request, replyHandler: { [weak self] reply in
+      Task { @MainActor in
+        guard let self, self.thread === thread else { return }
+        thread.finishSend(reply)
+        self.refresh(silent: true)
+      }
+    }, errorHandler: { _ in
+      Task { @MainActor in
+        thread.finishSend(["problem": "No confirmation. Check the chat before sending again."])
+      }
+    })
   }
 
   func openOnPhone() {
@@ -240,10 +311,21 @@ final class WatchSession: NSObject, ObservableObject, WCSessionDelegate {
     }
     guard decoded.revision >= snapshot.revision else { return }
     let next = decoded.mergingHydrated(from: snapshot)
+    if next.computer?.id != snapshot.computer?.id || next.bot == nil {
+      thread = nil
+      savedDraft = nil
+    } else if next.hydrating == false {
+      if let thread, next.botFor(thread.bot.id) == nil { self.thread = nil }
+      if let savedDraft, next.botFor(savedDraft.bot.id) == nil { self.savedDraft = nil }
+    }
     snapshot = next
     if next.bot != nil {
       Self.saveCachedSnapshot(next)
+    } else {
+      Self.clearCachedSnapshot()
     }
+    publishIdentity()
+    fetchArt()
     issue = nil
     if !next.voice.active, activeSessionId != nil {
       stopAudio(next.voice.problem)
@@ -267,7 +349,10 @@ final class WatchSession: NSObject, ObservableObject, WCSessionDelegate {
       activeSessionId = nil
       localVoice = nil
       Self.clearCachedSnapshot()
+      thread = nil
+      savedDraft = nil
       snapshot = .empty
+      publishIdentity()
     case "voiceStarted":
       // Older iPhones send a one-way request.
       Task {
@@ -576,6 +661,7 @@ final class WatchSession: NSObject, ObservableObject, WCSessionDelegate {
     disconnect?.cancel()
     disconnect = nil
     if reachable {
+      fetchArt()
       connectGrace?.cancel()
       connectGrace = nil
       connecting = false

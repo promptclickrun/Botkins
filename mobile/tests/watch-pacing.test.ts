@@ -217,3 +217,124 @@ test("Watch coordinator never wipes or overwrites cached Watch data during unboo
   assert.ok(clears >= 1, "genuine unpair clears Watch");
 });
 
+
+test("Watch reads a chosen thread, confirms sends after the RPC and rejects stale recipients", async (t) => {
+  const updates: any[] = [];
+  const sent: unknown[][] = [];
+  const created: string[] = [];
+  let onCommand: (event: any) => void = () => {};
+  let onReach: (event: any) => void = () => {};
+  let holds = 0;
+  let synced = true;
+  let fail = false;
+  let result: (args: unknown[]) => void = () => {};
+  let finishSend: (() => void) | undefined;
+  let block = true;
+  standIn("../modules/botkins-watch", { WatchCompanion: {
+    start: async () => {},
+    update: async (json: string) => { updates.push(JSON.parse(json)); },
+    clear: async () => {},
+    messageResult: async (...args: unknown[]) => { result(args); },
+    addListener(event: string, callback: any) {
+      if (event === "command") onCommand = callback;
+      if (event === "reachability") onReach = callback;
+      return { remove() {} };
+    },
+  } });
+  const { useApp } = load("../src/state/store");
+  const bot = { id: "b", name: "Bea", role: "", look: { head: "brim", palette: "original" } };
+  const second = { ...bot, id: "a", name: "Ada" };
+  const first = { id: "one", botId: bot.id, time: 3, count: 1, title: "First" };
+  const chat = { ...first, id: "two", botId: second.id, time: 1, title: "Second" };
+  const requests = [
+    { id: "primary-request", chatId: first.id },
+    { id: "selected-request", chatId: chat.id, group: { draft: "phone only" } },
+  ];
+  const live = { active: [], streams: {}, thinking: {}, speakers: {}, intents: {}, requests, queued: {} };
+  const parts = { bots: [bot, second], chats: [first, chat], live, meta: { capabilities: ["client-message-id-v1"] } };
+  useApp.setState({ booted: true, synced: true, link: "online", pairing: { serverId: "host", name: "Mac" }, parts, chats: {}, texts: {} });
+  standIn("../src/state/prefs", { usePrefs: { getState: () => ({ watchPrimary: {} }), subscribe: () => () => {} } });
+  const handoffs: string[][] = [];
+  standIn("../src/features/open/opening", { showRequest: (...args: string[]) => handoffs.push(args) });
+  standIn("../src/features/watch/voice", {
+    watchVoiceState: () => ({ status: "idle", muted: false, push: false, level: 0 }),
+    subscribeWatchVoice: () => () => {},
+    watchPrimaryOf: () => bot,
+    endWatchVoice() {},
+  });
+  standIn("../src/state/link", {
+    api: {
+      "link.messages": async () => null,
+      createChat: async (id: string) => { created.push(id); return "new"; },
+      send: async (...args: unknown[]) => {
+        sent.push(args);
+        if (fail) throw new Error("Offline");
+        if (block) await new Promise<void>(resolve => { finishSend = resolve; });
+      },
+    },
+    holdBackgroundLink: () => { holds++; return () => { holds--; }; },
+    syncForPush: async () => synced,
+  });
+  delete load.cache[load.resolve("../src/state/watch")];
+  const watch = load("../src/state/watch");
+  await watch.startWatchCompanion();
+  t.after(() => watch.stopWatchCompanion());
+  onReach({ installed: true, paired: true, reachable: true });
+  const target = { computerId: "host", botId: "a", chatId: "two" };
+  const send = (changes = {}) => new Promise<unknown[]>(resolve => {
+    result = resolve;
+    onCommand({ revision: 1, command: { command: "sendMessage", ...target, requestId: "r", text: " hello ", ...changes } });
+  });
+  const tick = () => new Promise(resolve => setImmediate(resolve));
+  onCommand({ command: { command: "refresh", ...target } });
+  await tick();
+  assert.equal(updates.at(-1).chat.id, chat.id);
+  assert.equal(updates.at(-1).bot.id, bot.id);
+  assert.equal(updates.at(-1).chat.requestId, "selected-request");
+  assert.equal(updates.at(-1).primaryChatId, first.id);
+  assert.doesNotMatch(JSON.stringify(updates.at(-1)), /phone only|primary-request/);
+  const handoff = (requestId: string) => onCommand({ command: { command: "openOnPhone", chatId: chat.id, requestId } });
+  handoff("primary-request");
+  handoff("selected-request");
+  assert.deepEqual(handoffs, [[chat.id, "selected-request"]]);
+  assert.equal(sent.length, 0, "opening a request never submits a message");
+  const pending = send();
+  await tick();
+  assert.equal(holds, 1);
+  assert.deepEqual(sent, [["two", "hello", { delivery: "steer", clientMessageId: "r" }]]);
+  finishSend!();
+  block = false;
+  assert.deepEqual(await pending, ["r", "two", null]);
+  assert.equal(holds, 0);
+  onCommand({ command: { command: "refresh" } });
+  await tick();
+  assert.equal(updates.at(-1).chat.id, first.id);
+  assert.equal(updates.at(-1).chat.requestId, "primary-request");
+  handoff("selected-request");
+  assert.equal(handoffs.length, 1, "a stale request from the previous chat cannot open");
+  for (const invalid of [{ botId: "b" }, { computerId: "before" }, { chatId: "gone" }, { chatId: undefined }]) {
+    assert.ok((await send(invalid))[2]);
+  }
+  for (const invalid of [{ archived: true }, { botIds: ["a", "b"] }, { panelId: "p" }]) {
+    useApp.setState({ parts: { ...parts, chats: [first, { ...chat, ...invalid }] } });
+    assert.ok((await send())[2]);
+  }
+  useApp.setState({ parts: { ...parts, bots: [bot, { ...second, hidden: true }] } });
+  assert.ok((await send())[2]);
+  useApp.setState({ parts, synced: false });
+  assert.ok((await send())[2], "a hydrated snapshot alone does not authorize a send");
+  useApp.setState({ synced: true });
+  synced = false;
+  assert.ok((await send())[2]);
+  assert.equal(sent.length, 1, "no fallback delivery to the primary or another computer");
+  assert.deepEqual(created, []);
+  synced = true;
+  fail = true;
+  assert.deepEqual(await send(), ["r", "two", "Offline"]);
+  fail = false;
+  useApp.setState({ parts: { ...parts, chats: [] } });
+  assert.deepEqual(await send({ chatId: undefined, botId: "b" }), ["r", "new", null]);
+  assert.deepEqual(created, ["b"]);
+  assert.equal(sent.at(-1)?.[0], "new");
+  assert.equal(holds, 0);
+});
