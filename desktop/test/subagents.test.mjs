@@ -513,12 +513,12 @@ test("a person's message steers a working subagent; someone else's waits and con
   await until(() => ws.childWork.live.get(agent.id)?.task.steer, "the worker's steer channel");
   assert.equal(ws.snapshot().childWork[0].messageable, true);
 
-  assert.deepEqual(ws.subagents.message(id, agent.id, "Only the relay suite"), { delivery: "steer" });
+  assert.deepEqual(ws.subagents.message(id, agent.id, "Only the **relay** suite  "), { delivery: "steer" });
   await until(() => steers.length === 1, "the steer");
   assert.equal(steers[0][0], childSession);
-  assert.match(steers[0][1], /wrote this to you directly[^\n]*\nOnly the relay suite$/);
+  assert.match(steers[0][1], /wrote this to you directly[^\n]*\nOnly the \*\*relay\*\* suite  $/);
   await until(() => !agent.queued, "the steered message to leave the queue");
-  assert.deepEqual(agent.messages.map((m) => [m.role, m.text, m.steered]), [["user", "Only the relay suite", true]]);
+  assert.deepEqual(agent.messages.map((m) => [m.role, m.text, m.steered]), [["user", "Only the **relay** suite  ", true]]);
 
   // A live session carries its turn's permissions: a member's message never enters the owner's turn.
   const member = { memberId: "m1", name: "Sam" };
@@ -534,7 +534,7 @@ test("a person's message steers a working subagent; someone else's waits and con
   const followUp = turns()[1][1];
   assert.match(followUp, /Task:\nRun the relay tests/);
   assert.match(followUp, /Sam now writes to you directly/);
-  assert.match(followUp, /The person: Only the relay suite\n\nYou: 17 of 18 pass\n\nNew message:\nAnd the docs\?/);
+  assert.match(followUp, /The person: Only the \*\*relay\*\* suite  \n\nYou: 17 of 18 pass\n\nNew message:\nAnd the docs\?/);
   assert.match(followUp, /The request is from A member/, "the turn is the member's, with the member's tools");
   assert.equal(agent.status, "Running");
   end(childSession, "Docs are current");
@@ -542,7 +542,7 @@ test("a person's message steers a working subagent; someone else's waits and con
   assert.equal(agent.result, "Docs are current");
   const detail = ws.childWorkDetail(id, agent.id);
   assert.deepEqual(detail.messages.map((m) => [m.role, m.text, m.by]), [
-    ["user", "Only the relay suite", undefined],
+    ["user", "Only the **relay** suite  ", undefined],
     ["assistant", "17 of 18 pass", undefined],
     ["user", "And the docs?", "Sam"],
   ]);

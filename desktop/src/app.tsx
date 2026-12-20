@@ -102,7 +102,7 @@ import { hasCoordinator } from "./ProjectCoordinator";
 import { nextAgent } from "./shared/projectCoordinator";
 import { canUseProject } from "./access";
 import { mentionKey, type DraftMention } from "./MentionMenu";
-import { refKey, RECORDS_ONLY_TEXT, withRail, type RailRef } from "./shared/composerRail";
+import { refKey, RECORDS_ONLY_TEXT, withRailSource, type RailRef } from "./shared/composerRail";
 import { teammatesForBot } from "./composerAutocomplete";
 import { applyAppearance, startAppearance } from "./appearance";
 import { BackdropLayer } from "./Backdrop";
@@ -1125,7 +1125,7 @@ function App() {
   async function send(key: string, options?: { attachments?: Attachment[]; quote?: string; mentions?: MentionInput[]; promptTags?: string[]; delivery?: "steer" | "queue" | "interrupt" }, onDispatch?: () => void) {
     const fresh = key === "home" || key === briefKey;
     const fileCount = options?.attachments?.length ?? 0;
-    const rawPrompt = withRail(drafts.get(key).trim(), draftRefs[key]);
+    const rawPrompt = withRailSource(drafts.get(key), draftRefs[key], options?.promptTags);
     if (fileCount && /^\/(?:config|settings|theme|login|agents?|resume|new|clear|btw|ask|copy|compact)(?:\s|$)/i.test(rawPrompt)) {
       throw new Error("Send attachments separately from this command.");
     }

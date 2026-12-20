@@ -3,10 +3,11 @@
 import { router, useLocalSearchParams } from "expo-router";
 import { useMemo, useState } from "react";
 import { View } from "react-native";
+import { MessageEditor } from "@/features/chat/MessageEditor";
 import { openChat } from "@/features/chat/navigate";
 import { useBots, useCan } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
-import { EmptyState, Field, Label, Sheet, space, T } from "@/ui";
+import { EmptyState, Label, Sheet, space, T } from "@/ui";
 import { BotChips } from "@/features/work/bits";
 
 export default function NewPanel() {
@@ -32,7 +33,7 @@ function CreatePanel() {
     setAsking(true);
     const id = await attempt(api.createChat(bot));
     // The chat opens even if the message failed, so the person sees what happened there.
-    if (id) await attempt(api.send(id, "/today-panel " + text.trim()));
+    if (id) await attempt(api.send(id, "/today-panel " + text));
     setAsking(false);
     if (!id) return;
     router.back();
@@ -52,7 +53,8 @@ function CreatePanel() {
         )}
       </View>
       <View style={{ gap: space.lg }}>
-        <Field label="What should the panel show?" placeholder="My weekday priorities, refreshed every morning at 9" value={text} onChangeText={setText} area maxLength={8000} autoFocus />
+        <Label>What should the panel show?</Label>
+        <MessageEditor placeholder="My weekday priorities, refreshed every morning at 9" value={text} onChangeText={setText} maxLength={8000} autoFocus />
       </View>
     </Sheet>
   );

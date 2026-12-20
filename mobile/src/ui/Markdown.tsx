@@ -130,7 +130,7 @@ function fenceClosed(raw: string): boolean {
 export type PathLinks = { has: (path: string) => boolean; find: (text: string) => { start: number; end: number; path: string }[]; open: (path: string) => void };
 
 /** `scale` is the type scale at the person's text size and in their font. */
-type Ctx = { colors: Colors; scale: TypeScale; base: TextStyle; customInk?: string; highlight: boolean; wrap: boolean; foldCode: boolean; notes: Map<string, number>; onLink: (url: string) => void; hold: LinkHoldApi | null; paths?: PathLinks; /** A chat's "@Name" tags. */ tags: InlineTags | null; /** How wide a top-level block is, when the caller knows: a table then needs no layout pass to fit. */ width?: number };
+type Ctx = PromptTags & { tagIcon?: TextStyle; colors: Colors; scale: TypeScale; base: TextStyle; customInk?: string; highlight: boolean; wrap: boolean; foldCode: boolean; notes: Map<string, number>; onLink: (url: string) => void; hold: LinkHoldApi | null; paths?: PathLinks; /** A chat's "@Name" tags. */ tags: InlineTags | null; /** How wide a top-level block is, when the caller knows: a table then needs no layout pass to fit. */ width?: number };
 
 /** Text with the paths in it that open something drawn as links. Without any, the text as it is. */
 function withPaths(text: string, paths: PathLinks | undefined, color: string, k: string): ReactNode {
@@ -231,7 +231,9 @@ function inline(tokens: Token[] | undefined, ctx: Ctx, key = "i"): ReactNode[] {
         return "\n";
       case "text": {
         const text = token as Tokens.Text;
-        return text.tokens ? inline(text.tokens, ctx, k) : withTags(unescape(text.text), ctx.tags, ctx.base.color as string | undefined, k, (piece, at) => withPaths(piece, ctx.paths, ctx.customInk ?? ctx.colors.accentText, at));
+        if (text.tokens) return inline(text.tokens, ctx, k);
+        if (ctx.promptTags?.length) return promptWords(ctx, String(ctx.base.color)).words(unescape(text.text), k);
+        return withTags(unescape(text.text), ctx.tags, ctx.base.color as string | undefined, k, (piece, at) => withPaths(piece, ctx.paths, ctx.customInk ?? ctx.colors.accentText, at));
       }
       case "escape":
         return (token as Tokens.Escape).text;
@@ -398,7 +400,7 @@ function TableBlock({ table, ctx, k }: { table: Tokens.Table; ctx: Ctx; k: strin
   // chat is drawn once. Without one it waits, hidden, for its layout (a card, a nested block).
   const [measured, setMeasured] = useState(0);
   const room = measured || (ctx.width ? Math.floor(ctx.width - 2 * StyleSheet.hairlineWidth) : 0);
-  const cellText: TextStyle = { ...base, fontSize: scale.footnote.fontSize, lineHeight: scale.footnote.lineHeight };
+  const cellText: TextStyle = { ...base, ...(ctx.customInk && { color: colors.ink }), fontSize: scale.footnote.fontSize, lineHeight: scale.footnote.lineHeight };
   const columns = table.header.map((head, c) => {
     const cells = [cellChars(head), ...table.rows.map((row) => cellChars(row[c]))];
     return { word: Math.max(...cells.map((cell) => cell.word)), longest: Math.max(...cells.map((cell) => cell.longest)) };
@@ -408,7 +410,7 @@ function TableBlock({ table, ctx, k }: { table: Tokens.Table; ctx: Ctx; k: strin
   const cell = (content: Tokens.TableCell | undefined, column: number, header: boolean, ck: string) => (
     <View key={ck} style={{ width: widths[column], paddingHorizontal: CELL_PAD, paddingVertical: 8 }}>
       <Text selectable style={[cellText, header && { fontWeight: "700" }, { textAlign: table.align[column] ?? "left" }]}>
-        {content ? inline(content.tokens, ctx, ck) : null}
+        {content ? inline(content.tokens, ctx.customInk ? { ...ctx, base: cellText, customInk: undefined } : ctx, ck) : null}
       </Text>
     </View>
   );
@@ -566,6 +568,28 @@ const INLINE = /\[((?:\\.|[^\]\\\n])+)\]\((https?:\/\/[^\s)]+)\)|`([^`\n]+)`|(ht
 
 type PromptTags = { promptTags?: string[]; tagAction?: (label: string) => (() => void) | undefined };
 
+function promptWords({ colors, tags, paths, tagIcon, promptTags, tagAction }: Pick<Ctx, "colors" | "tags" | "paths" | "tagIcon" | "promptTags" | "tagAction">, linkColor: string) {
+  const tag = (value: string, key: string, onPress?: () => void) => (
+    <Text key={key} style={{ color: tagInk(colors) }} {...(onPress && { onPress, accessibilityRole: "link" as const })}>
+      <Text style={tagIcon}>{value[0]}</Text>{value.slice(1)}
+    </Text>
+  );
+  const untagged = (piece: string, at: string) => withTags(piece, tags, linkColor || undefined, at, (rest, key) => withPaths(rest, paths, linkColor, key));
+  const words = (piece: string, at: string) => {
+    if (!promptTags?.length) return untagged(piece, at);
+    const nodes: ReactNode[] = [];
+    let from = 0;
+    for (const { start, end, label } of labelSpans(piece, promptTags)) {
+      if (from < start) nodes.push(untagged(piece.slice(from, start), at + "-" + from));
+      nodes.push(tag(piece.slice(start, end), at + "-tag" + start, tagAction?.(label)));
+      from = end;
+    }
+    if (from < piece.length) nodes.push(untagged(piece.slice(from), at + "-" + from));
+    return nodes;
+  };
+  return { tag, words };
+}
+
 function InlineOnly({ text, base, paths, plain, promptTags, tagAction }: PromptTags & { text: string; base: TextStyle; paths?: PathLinks; plain?: boolean }) {
   const { colors, type: scale } = useTheme();
   const tags = useContext(InlineTagsContext);
@@ -576,24 +600,7 @@ function InlineOnly({ text, base, paths, plain, promptTags, tagAction }: PromptT
   const tagIcon = useTagIcon();
   const parts = useMemo(() => {
     const out: ReactNode[] = [];
-    const tag = (value: string, key: string, onPress?: () => void) => (
-      <Text key={key} style={{ color: tagInk(colors) }} {...(onPress && { onPress, accessibilityRole: "link" as const })}>
-        <Text style={tagIcon}>{value[0]}</Text>{value.slice(1)}
-      </Text>
-    );
-    const untagged = (piece: string, at: string) => withTags(piece, tags, linkColor || undefined, at, (rest, key) => withPaths(rest, paths, linkColor, key));
-    const words = (piece: string, at: string) => {
-      if (!promptTags?.length) return untagged(piece, at);
-      const nodes: ReactNode[] = [];
-      let from = 0;
-      for (const { start, end, label } of labelSpans(piece, promptTags)) {
-        if (from < start) nodes.push(untagged(piece.slice(from, start), at + "-" + from));
-        nodes.push(tag(piece.slice(start, end), at + "-tag" + start, tagAction?.(label)));
-        from = end;
-      }
-      if (from < piece.length) nodes.push(untagged(piece.slice(from), at + "-" + from));
-      return nodes;
-    };
+    const { tag, words } = promptWords({ colors, tags, paths, tagIcon, promptTags, tagAction }, linkColor);
     let last = 0;
     INLINE.lastIndex = 0;
     for (let match = INLINE.exec(text); match; match = INLINE.exec(text)) {
@@ -648,6 +655,7 @@ export type MarkdownProps = PromptTags & {
   plain?: boolean;
   /** Only links and inline code, for a person's own message. */
   inline?: boolean;
+  user?: boolean;
   /** Colors code blocks. Defaults to the chat setting. */
   highlight?: boolean;
   /** Wraps long code lines instead of scrolling sideways. Defaults to the chat setting. */
@@ -685,7 +693,7 @@ function MarkdownWithPrefs(props: MarkdownProps) {
   return <MarkdownBody {...props} highlight={props.highlight ?? prefHighlight} wrapCode={props.wrapCode ?? prefWrap} />;
 }
 
-function MarkdownBody({ text, color, italic = false, size = "body", plain, inline: inlineOnly, highlight: doHighlight, wrapCode: wrap, foldCode = true, paths, streaming = false, cacheKey, width, promptTags, tagAction }: MarkdownProps & { highlight: boolean; wrapCode: boolean }) {
+function MarkdownBody({ text, color, italic = false, size = "body", plain, user, inline: inlineOnly, highlight: doHighlight, wrapCode: wrap, foldCode = true, paths, streaming = false, cacheKey, width, promptTags, tagAction }: MarkdownProps & { highlight: boolean; wrapCode: boolean }) {
   const { colors, type: scale } = useTheme();
   const openLink = useContext(MessageLink);
   const hold = useContext(LinkHold);
@@ -706,13 +714,14 @@ function MarkdownBody({ text, color, italic = false, size = "body", plain, inlin
   }, [text, plain, inlineOnly, streaming, cacheKey]);
   // The numbering changes only when a new footnote appears, so blocks keep their memo while text streams.
   const noteKey = parsed ? [...parsed.numbers.keys()].join("\u0000") : "";
+  const tagIcon = useTagIcon();
   const customInk = color && color !== colors.ink ? color : undefined;
   const ctx = useMemo<Ctx>(() => {
     const notes = new Map<string, number>(noteKey ? noteKey.split("\u0000").map((id, index) => [id, index + 1]) : []);
-    return { colors, scale, base, customInk, highlight: doHighlight, wrap, foldCode, notes, onLink: openLink, hold, paths, tags, width };
-  }, [colors, scale, base, customInk, doHighlight, wrap, foldCode, noteKey, hold, paths, openLink, tags, width]);
+    return { colors, scale, base, customInk, highlight: doHighlight, wrap, foldCode, notes, onLink: openLink, hold, paths, tags, width, tagIcon, promptTags, tagAction };
+  }, [colors, scale, base, customInk, doHighlight, wrap, foldCode, noteKey, hold, paths, openLink, tags, width, tagIcon, promptTags, tagAction]);
 
-  if (inlineOnly || (plain && openLink !== defaultOpenLink)) return <InlineOnly text={text} base={base} paths={paths} plain={!inlineOnly && plain} promptTags={promptTags} tagAction={tagAction} />;
+  if (inlineOnly || (plain && (user || openLink !== defaultOpenLink))) return <InlineOnly text={text} base={base} paths={paths} plain={!inlineOnly && plain} promptTags={promptTags} tagAction={tagAction} />;
   if (!parsed)
     return (
       <Text selectable maxFontSizeMultiplier={1.35} style={base}>
@@ -720,7 +729,7 @@ function MarkdownBody({ text, color, italic = false, size = "body", plain, inlin
       </Text>
     );
   return (
-    <View style={{ gap: 10 }}>
+    <View style={{ gap: user ? 6 : 10, minWidth: 0 }}>
       {parsed.tokens.map((token, index) => (token.type === "space" ? null : <Block key={index} token={token} ctx={ctx} index={index} />))}
       {parsed.notes.length > 0 && <Footnotes notes={parsed.notes} ctx={ctx} />}
     </View>

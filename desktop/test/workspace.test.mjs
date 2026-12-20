@@ -61,6 +61,9 @@ test("a chat survives reopen, resumes its session and records one work item per 
     second.state.runs.map((r) => r.status),
     ["Completed", "Completed"],
   );
+  const source = "    indented\n**bold**  \n";
+  await second.send(id, source);
+  assert.equal(open().state.chats[0].messages.at(-2).text, source);
 });
 
 test("a failed reply can be retried and an active run resumes in place after restart", async (t) => {

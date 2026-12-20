@@ -99,13 +99,14 @@ try {
 
   // A message steers it while it works: steer only, no Queue.
   const box = chat.getByPlaceholder("Steer Test runner…");
-  await box.fill("Skip the desktop Link tests. Relay only.");
+  await box.fill("Skip the **desktop Link** tests. Relay only.");
   await expect(chat.getByRole("button", { name: "Queue message" })).toHaveCount(0);
   await chat.getByRole("button", { name: "Guide reply" }).click();
   await expect(column.locator("article.user")).toContainText("Skip the desktop Link tests. Relay only.");
+  await expect(column.locator("article.user strong")).toHaveText("desktop Link");
   await expect(column.locator("article.user .message-agent")).toHaveText("Steered");
   await expect(box).toHaveValue("");
-  expect(await page.evaluate(() => window.sent)).toEqual([["relay", "sub-1", "Skip the desktop Link tests. Relay only."]]);
+  expect(await page.evaluate(() => window.sent)).toEqual([["relay", "sub-1", "Skip the **desktop Link** tests. Relay only."]]);
   await shot("2-steered");
 
   // Finished: its answer is its last message, and a message continues it.

@@ -1,12 +1,16 @@
 // Inline references keep their position and their original routing, context and links.
 import assert from "node:assert/strict";
 import test from "node:test";
-import { addRef, MAX_RAIL_REFS, pullLink, withRail } from "../src/shared/composerRail.ts";
+import { addRef, MAX_RAIL_REFS, pullLink, withRail, withRailSource } from "../src/shared/composerRail.ts";
 import { draftPulls } from "../desktop/remote/client/pr-reference.ts";
 import { findHumanMentions } from "../desktop/human-mentions.mjs";
 import { responders } from "../desktop/groups.mjs";
 
 const pr = { kind: "pr", number: 42, title: "Fix [chat] rail", url: "https://github.com/o/r/pull/42" };
+
+test("Markdown drafts retain indentation and hard breaks when expanding a pull reference", () => {
+  assert.equal(withRailSource("    ./docs/a_b.md  \n#42 Fix [chat] rail  \n", [pr]), `    ./docs/a_b.md  \n${pullLink(pr)}  \n`);
+});
 
 test("references stay in place and a deleted reference never comes back on send", () => {
   const refs = [{ kind: "bot", id: "b1", name: "Alfie" }, pr, { kind: "everyone" }];

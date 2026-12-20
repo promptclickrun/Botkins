@@ -4,7 +4,7 @@
 // emoji from the keyboard and sends it as soon as one is typed.
 import { requireNativeView, requireOptionalNativeModule } from "expo";
 import { router } from "expo-router";
-import { Activity, AlignLeft, Bell, CalendarClock, ChevronDown, ChevronLeft, ChevronRight, CircleAlert, Clock, Copy, ExternalLink, FileCode2, FileText, GitFork, ImageDown, Link, type LucideIcon, MailPlus, MessageSquare, Pin, PinOff, Reply, Share, SmilePlus, Square, Target, TextCursor, Volume2 } from "lucide-react-native";
+import { Activity, AlignLeft, Bell, CalendarClock, ChevronDown, ChevronLeft, ChevronRight, CircleAlert, Clock, Copy, ExternalLink, FileCode2, FileText, GitFork, ImageDown, Link, type LucideIcon, MailPlus, MessageSquare, Pin, Pencil, PinOff, Reply, Share, SmilePlus, Square, Target, TextCursor, Volume2 } from "lucide-react-native";
 import { useEffect, useState } from "react";
 import { Alert, Platform, ScrollView, TextInput, View, type ViewProps } from "react-native";
 import { Button, Group, haptic, radius, Row, space, T, Tap, useTheme } from "@/ui";
@@ -22,6 +22,7 @@ const ICONS: Record<string, LucideIcon> = {
   "link-open": ExternalLink, "link-copy": Copy, "link-share": Link,
   "save-card-image": ImageDown,
   activity: Activity,
+  edit: Pencil,
   reply: Reply, remind: Bell, track: Target, fork: GitFork, unread: MailPlus,
   copy: Copy, read: Volume2, stop: Square, select: TextCursor, share: Share,
 };

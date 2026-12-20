@@ -84,24 +84,24 @@
   margin: -4px;
   align-self: stretch;
 }
-.composer-body > .composer-editor > textarea,
-.composer-body > .composer-editor > .composer-highlights {
+.composer-body > .composer-editor .author-field > textarea,
+.composer-body > .composer-editor .author-field > .composer-highlights {
   padding: 4px;
   font-size: calc(15px * var(--text-scale));
   line-height: 1.625;
   min-height: calc(2lh + 8px);
   max-height: 208px;
 }
-.composer-body > .composer-editor > textarea {
+.composer-body > .composer-editor .author-field > textarea {
   resize: none;
   field-sizing: content;
   overflow-y: auto;
   color: var(--ink);
 }
-.composer-body > .composer-editor > textarea:focus-visible {
+.composer-body > .composer-editor .author-field > textarea:focus-visible {
   outline: none;
 }
-.composer-body > .composer-editor > textarea::placeholder {
+.composer-body > .composer-editor .author-field > textarea::placeholder {
   color: var(--faint);
 }
 

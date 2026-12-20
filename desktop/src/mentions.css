@@ -48,14 +48,14 @@
   overflow: hidden;
   color: var(--ink);
 }
-.composer-body > .composer-editor.has-inline-tags > textarea {
+.composer-body > .composer-editor .author-field.has-inline-tags > textarea {
   font-family: BotkinsTags, var(--font-body);
   color: transparent;
   -webkit-text-fill-color: transparent;
   caret-color: var(--ink);
   scrollbar-width: none;
 }
-.composer-editor.has-inline-tags > textarea::selection {
+.composer-editor .author-field.has-inline-tags > textarea::selection {
   background: color-mix(in srgb, var(--accent) 26%, transparent);
   color: transparent;
 }

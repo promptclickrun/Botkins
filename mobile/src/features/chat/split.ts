@@ -56,7 +56,7 @@ export function clearThreadTarget(id: string, key: "at" | "board" | "draft") {
  * and pull requests on the rail and
  * the files already uploaded (one still going up is not carried). Only in memory, until it is sent.
  */
-export type Draft = { text?: string; quote?: string; mentions?: DraftMention[]; refs?: RailRef[]; files?: Attachment[] };
+export type Draft = { source?: boolean; text?: string; quote?: string; mentions?: DraftMention[]; refs?: RailRef[]; files?: Attachment[] };
 export const drafts = new Map<string, Draft>();
 
 type PickedFile = Pick<Attachment, "name" | "uri" | "size" | "kind">;
