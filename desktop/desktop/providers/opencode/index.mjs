@@ -22,13 +22,13 @@ import { pathToFileURL } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 import { sdkPrompt } from "../botkins/prompt.mjs";
 import { ModelProvider, ProviderSession, usageData } from "../provider.mjs";
-import { cliEnv, findBinary, run, versionOf } from "../cli.mjs";
+import { cliLaunch, run, versionOf } from "../cli.mjs";
+import { ProviderCli } from "../cli-resolver.mjs";
 import { buildInventory, resolvePrompt } from "../commands.mjs";
 import { QUIET_CHECK_MS, watchQuiet } from "../liveness.mjs";
 import { SessionStore, missingConversation, resumeOrRecover, serversWithTokens } from "../sessions.mjs";
 import { skillChoices, skillSupport } from "../skills.mjs";
 import { displayValue } from "../../display.mjs";
-import { env } from "../../home.mjs";
 import { modelDetails } from "../../modeldetails.mjs";
 import { resolveContextBreakdown } from "../../tool-schema-size.mjs";
 
@@ -1331,6 +1331,7 @@ export class OpenCodeProvider extends ModelProvider {
     super();
     if (typeof dataDir !== "string" || !dataDir) throw new Error("OpenCode needs a dataDir: Botkins keeps harness data only in its data folder, never in the temporary folder.");
     Object.assign(this, { dataDir, bridge, binary, connect, pollMs, quietCheckMs, shellPollMs, serverIdleMs, listingFreshMs });
+    this.cliResolver = new ProviderCli({ command: "opencode", dataDir, npmPackage: OPENCODE_INSTALL.npmPackage, override: () => this.binary });
     // Requests to the server that haven't answered yet, and the timer that stops an idle server.
     this.inflight = 0;
     this.serverIdleTimer = null;
@@ -1406,7 +1407,7 @@ export class OpenCodeProvider extends ModelProvider {
     this.spawnedBinary = null;
   }
   locate() {
-    return findBinary("opencode", { override: this.binary || env("OPENCODE_BINARY") });
+    return this.cliResolver.locate();
   }
   /** A message from the program, as the person reads it. */
   say(text) {
@@ -1420,7 +1421,7 @@ export class OpenCodeProvider extends ModelProvider {
   async serverEnv({ password }) {
     const home = join(this.dataDir, "server");
     mkdirSync(home, { recursive: true });
-    const env = providerEnvironment(this.compute, await cliEnv({ OPENCODE_SERVER_PASSWORD: password }));
+    const env = providerEnvironment(this.compute, await this.cliResolver.environment({ OPENCODE_SERVER_PASSWORD: password }));
     // The native adapter uses build. Override its preset only in the child
     // server. The bot's private instructions still go to its session alone.
     let config;
@@ -1497,7 +1498,9 @@ export class OpenCodeProvider extends ModelProvider {
     // The server's own folder is an empty one: OpenCode loads the folder it starts in as a project,
     // and each session names the folder it really works in.
     const { cwd, env: childEnv } = await this.serverEnv({ password });
-    const child = spawnAgent(file, ["serve", "--hostname", "127.0.0.1", "--port", String(port)], {
+    const start = cliLaunch(file, ["serve", "--hostname", "127.0.0.1", "--port", String(port)], childEnv);
+    const child = spawnAgent(start.file, start.args, {
+      windowsVerbatimArguments: start.windowsVerbatimArguments,
       cwd,
       env: childEnv,
       stdio: ["ignore", "pipe", "pipe"],
@@ -1897,7 +1900,7 @@ export class OpenCodeProvider extends ModelProvider {
     if (this.connect) return "OpenCode " + ((await (await this.server()).get("/api/info")).version ?? "");
     const file = await this.locate();
     if (!file) return "OpenCode";
-    return "OpenCode " + versionOf((await run(file, ["--version"], { env: await cliEnv() })).stdout);
+    return "OpenCode " + versionOf((await run(file, ["--version"], { env: await this.cliResolver.environment() })).stdout);
   }
 
   // Sessions

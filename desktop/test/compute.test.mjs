@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync, readFileSync, existsSync } from "node:fs";
-import { join } from "node:path";
+import { mkdtempSync, rmSync, writeFileSync, readFileSync, existsSync, symlinkSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import { setTimeout as delay } from "node:timers/promises";
 import { Compute, select, capacity } from "../desktop/compute/host.mjs";
@@ -193,6 +193,18 @@ test("an explicit timeout cancels the guarded process, even without output", { s
   const result = await supervise(host, { ...request("limit"), timeoutMs: 100, file: "/bin/sh", args: ["-c", "sleep 4"] });
   assert.equal(result.signal, "SIGKILL");
   assert.equal(host.view().jobs[0].state, "finished");
+});
+
+test("a provider Node adapter cannot resolve itself through a different name for the data folder", { skip: process.platform === "win32" }, async t => {
+  const { providerEnvironment, resolveTool } = await import("../desktop/compute/launch.mjs");
+  const { dir } = fixture(t);
+  const alias = join(dir, "alias");
+  symlinkSync(dir, alias, "dir");
+  const realBin = dirname(process.execPath);
+  const { PATH } = providerEnvironment({ dir: alias }, { PATH: realBin });
+  const wrapper = PATH.split(":")[0];
+  const canonical = join(dir, "compute/provider");
+  assert.equal(resolveTool(`${canonical}:${realBin}`, "node", wrapper), join(realBin, "node"));
 });
 
 test("provider-owned node launches join the budget while plain probes pass through", { skip: process.platform === "win32" }, async t => {

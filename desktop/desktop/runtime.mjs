@@ -19,6 +19,7 @@ import { describe as describeDisk, disk } from "./disk-health.mjs";
 import { basename, extname, join } from "node:path";
 import { MAX_ZIP_BYTES as MAX_MEMORY_IMPORT_ZIP_BYTES, MEMORY_IMPORT_CAPABILITY } from "./memory-import.mjs";
 import { Providers } from "./providers/index.mjs";
+import { providerCliSetup } from "./providers/cli-resolver.mjs";
 import { CopilotProvider } from "./providers/copilot/index.mjs";
 import { CodexProvider } from "./providers/codex/index.mjs";
 import { ClaudeProvider } from "./providers/claude/index.mjs";
@@ -268,10 +269,11 @@ export const TIMEZONES_CAPABILITY = "timezones-v1";
 export const MODELS_REFRESH = "models-refresh-v1";
 /** Provider CLI version check and wait-for-idle update install ("provider-cli-update-v1"). */
 export const PROVIDER_CLI_UPDATE = "provider-cli-update-v1";
+export const PROVIDER_CLI_SETUP = "provider-cli-setup-v1";
 /** Owner relationships graph (people/ and groups/) and domain profiles ("people-graph-v1"). */
 export const PEOPLE_GRAPH_CAPABILITY = "people-graph-v1";
 export const CAPABILITIES = ["main-chat-v1", "message-reactions-v1", "client-message-id-v1", "voice-turns-v1", "voice-history-v1", "quiet-replies-v1", "models-v2", MODELS_REFRESH, PROVIDER_CLI_UPDATE, "fast-mode-v1", LOOKS_CAPABILITY, ...headCapabilities, SYNC_SETTINGS_CAP, WORK_IN_CHAT_CAP, CHAT_DISPLAY_SWITCHES_CAP, BOT_VOICE, WORKING_SOUND, ROUTINE_DELIVERY, "routine-no-output-v1", ROUTINE_OWNER, ROUTINE_SCRIPTS, ROUTINE_MODELS, ROUTINE_SILENT, ROUTINE_NOTIFY_TARGETS, ROUTINE_SELF_DESTRUCT, ROUTINE_LIGHT_CONTEXT, ROUTINE_RUNS, SUBAGENT_MODELS, MODEL_FAILOVER, COMPACTION_MODELS, WORKFLOWS, CHANNELS, CHANNEL_NOTIFY, A2UI_CAPABILITY, A2UI_CATALOG_CAPABILITY, RECIPE_MARKET_CAPABILITY, WORKSPACE_PRUNE, TOOL_POLICY, PERMISSIONS_CAPABILITY, PAYMENTS, SIMULATORS_CAPABILITY, NODE_REMOTE, FEED_BRIEF, GOAL_WORKSPACES, PANEL_SQLITE, PROACTIVE, PROACTIVE_LEARNING, PROACTIVE_TEAM, PROACTIVE_TRACES_CAPABILITY, BACKGROUND_SYNC_CAPABILITY, SELF_IMPROVEMENT, UPKEEP_CAPABILITY, CONTINUITY_CAPABILITY, MEMORY_IMPORT_CAPABILITY, TIMEZONES_CAPABILITY, PEOPLE_GRAPH_CAPABILITY, BOT_PROFILE_FILES, BOT_VOICE_CONTEXT, BOARD_MENTIONS, PROVIDER_USAGE, CHATGPT_BANKED_RESETS, SIDE_PANE, REMOTE_HOSTS, FILES, FOLDERS, ARTIFACTS, PROJECT_ARTIFACTS, PROJECT_CHAT, PROJECT_COORDINATOR, DECISION_ROUTING, MODEL_ROUTER, TASK_ROLES_CAPABILITY, TASK_INTERJECT_CAPABILITY, TASK_PIPELINES_CAPABILITY, TASK_FACTORY_CAPABILITY, "project-folders-v1", WORKSPACE_FILES, "project-mode-v1", "project-clone-v1", PROJECT_JOBS, "secure-input-v1", "native-browser-v1", "turn-timeline-v1", PLUGINS, PLUGIN_STARTS, HOOKS_CAPABILITY, HOOKS_MARKET_CAPABILITY, PROVIDER_SIGNIN, SPACES, AGENT_TEMPLATES, "agent-template-bundles-v1", COMPOSIO_APPS, MARKET_REFRESH, MCP_APPS, "pi-packages-v1", "pi-packages-remove-v1", "skill-upload-v1", "skills-catalog-v1", "skills-featured-v1", MARKETPLACE_V2, SCRIPT_COMMANDS_CAPABILITY, MCP_CATALOG_CAPABILITY, APP_ACCOUNTS_CAPABILITY, CHAT_TITLE_REGENERATION, CHAT_EXPORT, AGENT_SENDER_CAPABILITY, MARK_CHATS_READ, STOP_HELPER, CHILD_WORK, WORKER_MESSAGE, KEYED_PROVIDERS, CLAUDE_ARTIFACTS_CAPABILITY, IMAGE_GEN_CAPABILITY, USAGE_EXPORT, USAGE_COST, USAGE_RANGE];
-CAPABILITIES.push(PROACTIVE_HOURS, "personalities-v1", "generated-avatars-v1", AVATAR_MODEL_CAP);
+CAPABILITIES.push(PROACTIVE_HOURS, "personalities-v1", "generated-avatars-v1", AVATAR_MODEL_CAP, PROVIDER_CLI_SETUP);
 export const INBOX_TODOS = "inbox-todos-v1";
 export const HOME_WIDGETS = "home-widgets-v1";
 const WIDGET_ICONS = "widget-icons-v1";
@@ -296,6 +298,7 @@ CAPABILITIES.push(INBOX_TODOS, EXTERNAL_AGENTS_CAPABILITY, SIMULATOR_TOUCH, CHAT
  */
 export const linkCapabilities = (methods = REMOTE_METHODS) =>
   carriedCapabilities(methods).filter(name =>
+    (name !== PROVIDER_CLI_SETUP || methods.has("providerCliSetup")) &&
     (name !== ORCHESTRATION_RULES || ['models', 'previewOrchestration', 'setPreferences'].every(call => methods.has(call))) &&
     (name !== "generated-avatars-v1" || AVATAR_METHODS.every(call => methods.has(call))) &&
     (name !== AVATAR_MODEL_CAP || [...AVATAR_METHODS, "models", "setModel"].every(call => methods.has(call))) &&
@@ -1873,6 +1876,7 @@ export async function createRuntime({ host, dataDir, trial = false, stallStacks,
     providerSignInCancel: (session) => signIns.cancel(String(session)),
     providerUseToken: (id, token, options) => signIns.useToken(String(id), token, { service: typeof options?.service === "string" ? options.service : undefined }),
     installProvider: (id) => signIns.install(String(id), { abandonedMs: PHONE_PATIENCE_MS }),
+    providerCliSetup: (id, request) => providerCliSetup(workspace, signIns, id, request),
     updateProviderCli: (id, options) => workspace.updateProviderCli(String(id), { wait: false, channel: options?.channel }),
     setProviderEnabled: (id, enabled) => workspace.setProviderEnabled(id, enabled),
     // The settings of OpenRouter, Azure Foundry or an OpenAI endpoint (their whole settings are replaced), answered with the provider's new status.
@@ -2187,7 +2191,7 @@ export async function createRuntime({ host, dataDir, trial = false, stallStacks,
   const codexVoice =
     codexProvider &&
     new CodexVoice({
-      provider: { locate: () => codexProvider.locate(), status: () => (providers.enabled().includes(codexProvider) ? codexProvider.status() : { installed: false, connected: false }) },
+      provider: { cliResolver: codexProvider.cliResolver, locate: () => codexProvider.locate(), status: () => (providers.enabled().includes(codexProvider) ? codexProvider.status() : { installed: false, connected: false }) },
       onTool: (sessionId, name, args) => voiceDesk.liveTool(sessionId, name, args),
       // A session the link started for a phone says which chat it is for, so its tool calls run there.
       onSession: (sessionId, about) => void voiceDesk.noteSession(sessionId, about),

@@ -40,8 +40,9 @@ export async function supervise(host, options) {
 }
 
 async function execute(host, options) {
-  const { file, args, command, signal, cwd, env = process.env, input, onData, inherit, timeoutMs } = options;
-  const lease = await host.acquire({ ...classify(command ?? [file,...args]), ...options }, signal);
+  const { beforeLaunch, ...request } = options;
+  const { file, args, command, signal, cwd, env = process.env, input, onData, inherit, timeoutMs } = request;
+  const lease = await host.acquire({ ...classify(command ?? [file,...args]), ...request }, signal);
   let guard, timer, tick, sampling, progressDir, root, scope, pid, survivors, prior = [];
   let cpuMs = 0, progress = 0, lastActivity = Date.now(), cancelled = false, uncertain = false;
   let result = { code: null, signal: null };
@@ -85,6 +86,11 @@ async function execute(host, options) {
   }
   try {
     signal?.throwIfAborted();
+    // A queued install may no longer be necessary when its lease becomes available.
+    if (beforeLaunch) {
+      await beforeLaunch();
+      signal?.throwIfAborted();
+    }
     const childEnv = environment(env, lease.workers);
     if (!windows && process.execve && lease.workers) {
       childEnv.PATH = runnerPath(host.dir) + delimiter + (env.PATH ?? "/usr/bin:/bin");

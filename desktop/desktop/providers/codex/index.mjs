@@ -21,13 +21,13 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { ModelProvider, ProviderSession, usageData } from "../provider.mjs";
 import { setProviderBilling, speedOf } from "../../pricing/index.mjs";
-import { StdioRpc, cliEnv, findBinary, versionOf } from "../cli.mjs";
+import { StdioRpc, versionOf } from "../cli.mjs";
+import { ProviderCli } from "../cli-resolver.mjs";
 import { buildInventory, resolvePrompt } from "../commands.mjs";
 import { watchQuiet } from "../liveness.mjs";
 import { SessionStore, mcpText, missingConversation, resumeOrRecover, serversWithTokens } from "../sessions.mjs";
 import { skillChoices, skillSupport } from "../skills.mjs";
 import { displayValue } from "../../display.mjs";
-import { env } from "../../home.mjs";
 import { ReportedLimits, modelDetails } from "../../modeldetails.mjs";
 import { isAstra63, tierRejected } from "../../model-speed.mjs";
 import { RESET_CREDIT_OUTCOMES, codexUsage } from "../../providerusage.mjs";
@@ -790,6 +790,7 @@ export class CodexProvider extends ModelProvider {
   constructor({ dataDir, bridge, binary, spawn, home, version = "0", keepWarmMs = 30 * 60 * 1000, maxWarm = 6 } = {}) {
     super();
     Object.assign(this, { bridge, binary, spawn, appVersion: version, keepWarmMs, maxWarm });
+    this.cliResolver = new ProviderCli({ command: "codex", dataDir, npmPackage: CODEX_INSTALL.npmPackage, override: () => this.binary });
     this.sessions = new SessionStore(dataDir && join(dataDir, "sessions.json"));
     // The Codex home, for Codex's own model catalog. A stand-in Codex (a test's) has none unless it is given one.
     this.home = home ?? (spawn ? null : process.env.CODEX_HOME || join(homedir(), ".codex"));
@@ -803,7 +804,7 @@ export class CodexProvider extends ModelProvider {
     this.spawnedBinary = null;
   }
   locate() {
-    return findBinary("codex", { override: this.binary || env("CODEX_BINARY") });
+    return this.cliResolver.locate();
   }
   isBusy() {
     return this.threads.size > 0 || [...this.loaded.values()].some((entry) => entry.session && (entry.session.turn || entry.session.sending));
@@ -832,7 +833,8 @@ export class CodexProvider extends ModelProvider {
       if (!file) throw new Error("The Codex CLI isn't installed. Install it from https://developers.openai.com/codex/cli and try again.");
       this.spawnedBinary = file;
       // Botkins decides when a thread is unloaded (by unsubscribing); Codex's own delay would only add to that.
-      rpc = new StdioRpc(file, ["app-server", "-c", "thread_unload_delay_secs=0"], { env: providerEnvironment(this.compute, await cliEnv({ CODEX_INTERNAL_ORIGINATOR_OVERRIDE: "Botkins" })) });
+      const env = await this.cliResolver.environment({ CODEX_INTERNAL_ORIGINATOR_OVERRIDE: "Botkins" });
+      rpc = new StdioRpc(file, ["app-server", "-c", "thread_unload_delay_secs=0"], { env: providerEnvironment(this.compute, env) });
     }
     rpc.exited?.then(() => {
       if (this.rpcNow !== rpc) return;

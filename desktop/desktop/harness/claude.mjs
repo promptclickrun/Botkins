@@ -41,6 +41,7 @@
 // against a model endpoint on this computer; only Claude Code's own session id differs, as it
 // does between any two runs).
 import { spawnAgent as spawn } from "../agent-work.mjs";
+import { cliLaunch } from "../providers/cli.mjs";
 import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, watch, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -706,7 +707,8 @@ export class ClaudePool {
           runId = opened.runId;
           spawnEnv.ANTHROPIC_BASE_URL = opened.url;
         }
-        child = this.launch(file, cliArgs({ model, logFile }), { cwd, env: spawnEnv, stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
+        const start = cliLaunch(file, cliArgs({ model, logFile }), spawnEnv);
+        child = this.launch(start.file, start.args, { cwd, env: spawnEnv, stdio: ["pipe", "pipe", "pipe"], windowsHide: true, windowsVerbatimArguments: start.windowsVerbatimArguments });
       } catch (error) {
         if (runId) this.relay?.release(runId);
         if (isWriteFailure(error)) disk.report(error, tmp + "/", { from: "Claude Code runs" });
@@ -1115,7 +1117,8 @@ export async function claudeTurn(body, { file, fastMode, env, cwd, tmp = runFile
       Object.assign(environment, thinkingLevel(effort));
       // The most the model may write, as the runtime set it.
       if (maxTokens) environment.CLAUDE_CODE_MAX_OUTPUT_TOKENS = String(maxTokens);
-      child = launch(file, args, { cwd, env: environment, stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
+      const start = cliLaunch(file, args, environment);
+      child = launch(start.file, start.args, { cwd, env: environment, stdio: ["pipe", "pipe", "pipe"], windowsHide: true, windowsVerbatimArguments: start.windowsVerbatimArguments });
       let said = "";
       child.stderr?.on("data", (chunk) => (said = (said + chunk).slice(-2000)));
       stderr = () => said;

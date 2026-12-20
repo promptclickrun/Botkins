@@ -1030,6 +1030,7 @@ export const SETTINGS_HOST_METHODS = new Set([
   "providers",
   "providerConfigure",
   "updateProviderCli",
+  "providerCliSetup",
   "skills",
   "harnesses",
   "providerUsage",

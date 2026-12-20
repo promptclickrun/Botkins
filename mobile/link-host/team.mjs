@@ -261,6 +261,7 @@ const POLICY = {
   providerSignInCancel: "owner",
   providerUseToken: "owner",
   installProvider: "owner",
+  providerCliSetup: "owner",
   updateProviderCli: "owner",
   createRoutine: ["routines", "create"],
   updateRoutine: ["routines", "manage"],
@@ -1713,6 +1714,7 @@ const BROWSER_ALLOWED_METHODS = new Set([
  * ("credentials-v1", "node-remote-v1", "owner-host-v1"). Checked in `authorize`, which the link runs on every call.
  */
 export const OWNER_DEVICE_ONLY = new Set([
+  "providerCliSetup",
   "avatars.generate", "avatars.result", "avatars.cancel", "avatars.save", "avatars.list", "avatars.read",
   "personalities", "setPersonality", "market.personalityList", "market.personalityPreview",
   "artifacts.saveMarkdown",

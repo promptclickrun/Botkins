@@ -15,7 +15,8 @@ import { createHash } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { ModelProvider, ProviderSession, usageData } from "../provider.mjs";
-import { StdioRpc, cliEnv, findBinary, versionOf } from "../cli.mjs";
+import { StdioRpc, versionOf } from "../cli.mjs";
+import { ProviderCli } from "../cli-resolver.mjs";
 import { buildInventory, resolvePrompt } from "../commands.mjs";
 import { SessionStore, missingConversation, resumeOrRecover, serversWithTokens } from "../sessions.mjs";
 import { skillChoices, skillSupport } from "../skills.mjs";
@@ -417,6 +418,7 @@ export class AcpProvider extends ModelProvider {
     super();
     if (typeof dataDir !== "string" || !dataDir) throw new Error((name || id) + " needs a dataDir: Botkins keeps harness data only in its data folder, never in the temporary folder.");
     Object.assign(this, { id, name, description, command, args, signInCommand: signIn, authUsesXdgData, install, dataDir, bridge, binary, spawn, appVersion: version });
+    this.cliResolver = new ProviderCli({ command, id, dataDir, acpArgs: args, override: () => this.binary });
     this.sessions = new SessionStore(join(dataDir, "sessions.json"));
     this.reported = new ReportedLimits(join(dataDir, "model-limits.json"));
     this.open = new Set();
@@ -426,7 +428,7 @@ export class AcpProvider extends ModelProvider {
     this.cliVersion = "";
   }
   locate() {
-    return findBinary(this.command, { override: this.binary });
+    return this.cliResolver.locate();
   }
   isBusy() {
     return [...this.open].some((session) => session.turn || session.sending);
@@ -456,16 +458,16 @@ export class AcpProvider extends ModelProvider {
     return this.connections.get(key);
   }
   async connect(key, botId, shellHome) {
+    const file = this.spawn ? null : await this.locate();
+    if (!this.spawn && !file) throw Object.assign(new Error(this.name + " isn't installed."), { code: "ENOENT" });
     // HOME and USERPROFILE must still lead the CLI to the host's model account.
-    const env = await cliEnv({ BOTKINS_BOT_ID: botId });
+    const env = await this.cliResolver.environment({ BOTKINS_BOT_ID: botId });
     for (const [key, value] of Object.entries(shellHome ?? {})) {
       if (key.startsWith("XDG_") && !(this.authUsesXdgData && key === "XDG_DATA_HOME")) env[key] = value;
     }
     let rpc;
     if (this.spawn) rpc = await this.spawn(botId, env);
     else {
-      const file = await this.locate();
-      if (!file) throw Object.assign(new Error(this.name + " isn't installed."), { code: "ENOENT" });
       this.spawnedBinary = file;
       rpc = new StdioRpc(file, this.args, { jsonrpc: true, env: providerEnvironment(this.compute, env) });
     }

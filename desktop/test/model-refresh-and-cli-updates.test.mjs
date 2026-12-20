@@ -568,7 +568,7 @@ test("CLI models --refresh [--provider <id>], providers list version/update colu
     cli: () => ({
       command: "beta",
       install: { command: "npm install -g beta-cli", npmPackage: "beta-cli", channel: { kind: "npm", package: "beta-cli" } },
-      binary: async () => "/fake/prefix/bin/beta",
+      binary: async () => "/fake/prefix/lib/node_modules/beta-cli/bin/beta.js",
       version: async () => b.versionNow,
     }),
   });
@@ -709,7 +709,7 @@ test("CLI update reports EACCES permission failures and shadowed duplicate binar
     cli: (self) => ({
       command: "codex",
       install: { command: "npm install -g @openai/codex", npmPackage: "@openai/codex", channel: { kind: "npm", package: "@openai/codex" } },
-      binary: async () => "/usr/local/bin/codex",
+      binary: async () => "/usr/local/lib/node_modules/@openai/codex/bin/codex.js",
       version: async () => self.versionNow,
     }),
   });
@@ -829,7 +829,7 @@ test("wait-for-idle blocks on upkeep activeRuns/runningBots, hillClimber running
     cli: (self) => ({
       command: "codex",
       install: { command: "npm install -g @openai/codex", npmPackage: "@openai/codex", channel: { kind: "npm", package: "@openai/codex" } },
-      binary: async () => "/fake/prefix/bin/codex",
+      binary: async () => "/fake/prefix/lib/node_modules/@openai/codex/bin/codex.js",
       version: async () => self.versionNow,
     }),
   });

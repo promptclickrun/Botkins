@@ -15,6 +15,8 @@ import type { AgentCall } from "../../../desktop/src/shared/agentCalls";
 import type { AppAccount, MailProvider, MailSettings } from "../../../desktop/src/shared/appAccounts";
 import type { ChatGoal, ChatGoalChange } from "../../../desktop/src/shared/chatGoal";
 import type { WalletProfile } from "../../../desktop/src/shared/walletProfile";
+import type { ProviderCliRequest, ProviderCliScan } from "../../../desktop/src/shared/providerCli";
+export type { ProviderCliAccess, ProviderCliCandidate, ProviderCliRequest, ProviderCliScan, ProviderCliState } from "../../../desktop/src/shared/providerCli";
 import type { FollowingPart, ImprovementCommand, ImprovementMutationResult, ImprovementQuery, ImprovementReadResult } from "../../../desktop/src/shared/improvement";
 import type { OrchestrationPreview, OrchestrationPreviewInput, OrchestrationRule } from "../../../desktop/src/shared/orchestrationRules";
 import type { MarketPersonality, PersonalityAction, PersonalityLibrary } from "../../../desktop/src/shared/personalities";
@@ -4162,6 +4164,13 @@ export type Calls = {
   providerConfigure(providerId: string, config: KeyedConfig): ProviderStatus;
   /** Installs a provider's command-line tool with the command the computer names for it (`install.command`). Read it like a sign-in. */
   installProvider(providerId: string): { session: string };
+  /**
+   * The provider's or harness's own command on the Settings computer ("provider-cli-setup-v1"; owner
+   * only): `{action:"scan"}`, `{action:"select", path}` (an absolute path, or null for automatic), or a
+   * confirmed `{action:"enable"|"disable", scope, revision, confirmed:true}` for outside access. The
+   * computer picks every destination. Null for a provider without a separate command.
+   */
+  providerCliSetup(providerId: string, request: ProviderCliRequest): ProviderCliScan | null;
   /** Send options.channel only when cliUpdate.runtime is present. Omit it to keep the host's choice. */
   updateProviderCli(providerId: string, options?: ProviderCliUpdateOptions): ProviderCliUpdateResult;
   providerServices(id: string, query?: string): ProviderService[];

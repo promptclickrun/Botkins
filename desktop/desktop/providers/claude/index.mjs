@@ -19,12 +19,12 @@ import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { ModelProvider, ProviderSession, usageData } from "../provider.mjs";
 import { setProviderBilling } from "../../pricing/index.mjs";
-import { cliEnv, findBinary, run, versionOf } from "../cli.mjs";
+import { cliLaunch, npmShim, run, versionOf } from "../cli.mjs";
+import { ProviderCli } from "../cli-resolver.mjs";
 import { buildInventory, resolvePrompt } from "../commands.mjs";
 import { SessionStore, mcpText, missingConversation, resumeOrRecover, serversWithTokens, transcriptContext, uuidFor } from "../sessions.mjs";
 import { skillChoices, skillSupport } from "../skills.mjs";
 import { displayValue } from "../../display.mjs";
-import { env } from "../../home.mjs";
 import { ReportedLimits, claudeModelId, claudePublished, modelDetails } from "../../modeldetails.mjs";
 import { claudePlan, claudeUsage } from "../../providerusage.mjs";
 import { isFamilyAlias } from "../../model-ids.mjs";
@@ -242,7 +242,7 @@ class ClaudeSession extends ProviderSession {
       cwd: spec.folder,
       env: { ...baseEnv, BOTKINS_BOT_ID: spec.botId, ENABLE_TOOL_SEARCH: "false" },
       ...(spec.shellHome && !spec.sourcesOnly && { hooks: bashHomeHooks(spec.shellHome) }),
-      ...(binary && { pathToClaudeCodeExecutable: binary }),
+      ...(binary && { pathToClaudeCodeExecutable: npmShim(binary) || binary }),
       model: this.model.model,
       ...(info?.supportsFastMode && this.model.fastMode === "fast" && { settings: { fastMode: true } }),
       ...(EFFORTS.includes(effort) && (!info || (info.supportedEffortLevels ?? []).includes(effort)) && { effort }),
@@ -805,6 +805,18 @@ const CLAUDE_INSTALL = {
   channel: { kind: "npm", package: "@anthropic-ai/claude-code" },
 };
 
+function sdkCli() {
+  try {
+    const sdk = dirname(createRequire(import.meta.url).resolve("@anthropic-ai/claude-agent-sdk"));
+    const wanted = JSON.parse(readFileSync(join(sdk, "package.json"), "utf8")).claudeCodeVersion;
+    const file = join(sdk, "..", "claude-agent-sdk-" + process.platform + "-" + process.arch, process.platform === "win32" ? "claude.exe" : "claude");
+    return { wanted, file: existsSync(file) ? file : null };
+  } catch (error) {
+    if (error.code === "MODULE_NOT_FOUND" || error.code === "ENOENT") return {};
+    throw error;
+  }
+}
+
 export class ClaudeProvider extends ModelProvider {
   id = "claude";
   name = "Claude";
@@ -819,6 +831,11 @@ export class ClaudeProvider extends ModelProvider {
   constructor({ dataDir, bridge, binary, sdk, cli } = {}) {
     super();
     Object.assign(this, { bridge, binary, fakeSdk: sdk, fakeCli: cli });
+    this.sdkCli = sdkCli();
+    this.cliResolver = new ProviderCli({
+      command: "claude", dataDir, npmPackage: CLAUDE_INSTALL.npmPackage, override: () => this.binary, bundled: () => this.sdkCli.file,
+      prefer: ready => ready.find(item => !item.bundled && this.current(item)) ?? ready.find(item => item.path === this.sdkCli.file),
+    });
     this.sessions = new SessionStore(dataDir && join(dataDir, "sessions.json"));
     // Each model's limits as Claude Code reported them after a turn.
     this.reported = new ReportedLimits(dataDir && join(dataDir, "model-limits.json"));
@@ -839,9 +856,6 @@ export class ClaudeProvider extends ModelProvider {
         if (!info?.file) return null;
         return { file: info.file, bundled: info.bundled === true };
       },
-      resetLocate: () => {
-        this.located = null;
-      },
     };
   }
   sdk() {
@@ -854,38 +868,15 @@ export class ClaudeProvider extends ModelProvider {
    */
   async locate() {
     if (this.fakeSdk) return null;
-    this.located ??= (async () => {
-      const override = this.binary || env("CLAUDE_BINARY");
-      const installed = await findBinary("claude", { override });
-      let bundled = null;
-      let wanted = "";
-      try {
-        // The SDK doesn't export its package.json, so it is read from beside the SDK's entry file.
-        const sdk = dirname(createRequire(import.meta.url).resolve("@anthropic-ai/claude-agent-sdk"));
-        wanted = JSON.parse(readFileSync(join(sdk, "package.json"), "utf8")).claudeCodeVersion ?? "";
-        const file = join(sdk, "..", "claude-agent-sdk-" + process.platform + "-" + process.arch, process.platform === "win32" ? "claude.exe" : "claude");
-        if (existsSync(file)) bundled = file;
-      } catch {
-        // The SDK's own copy isn't part of this build.
-      }
-      if (!installed) return bundled ? { file: bundled, current: true, bundled: true } : null;
-      const version = await run(installed, ["--version"], { env: await this.env(), timeoutMs: 15000 }).then(({ stdout }) => versionOf(stdout), () => "");
-      // An older Claude Code can't take MCP servers on its input (see sendsServersOnInput).
-      const current = !!wanted && !older(version, wanted);
-      if (!current && bundled && !override) return { file: bundled, current: true, bundled: true };
-      // A version that couldn't be read is asked for again next time, not remembered.
-      return { file: installed, current, retry: !version, bundled: false };
-    })();
-    const found = await this.located;
-    // Not found is looked up again next time: the person may have just installed it.
-    if (!found || found.retry) this.located = null;
-    return found?.file ?? null;
+    return this.cliResolver.locate();
+  }
+  current(item) {
+    return !!item && (item.path === this.sdkCli.file || (!!this.sdkCli.wanted && !older(item.version, this.sdkCli.wanted)));
   }
   async locatedInfo() {
     const file = await this.locate();
     if (!file) return null;
-    const found = this.located ? await this.located : null;
-    return found ?? { file, bundled: false };
+    return { file, bundled: !!this.cliResolver.last?.result.selected?.bundled };
   }
   /**
    * A Claude Code at least as new as the one the SDK ships with reads MCP servers from the SDK's
@@ -895,10 +886,10 @@ export class ClaudeProvider extends ModelProvider {
   async sendsServersOnInput() {
     if (this.fakeSdk) return true;
     await this.locate();
-    return !!(await this.located)?.current;
+    return this.current(this.cliResolver.last?.result.selected);
   }
   async env() {
-    const env = await cliEnv({
+    const env = await this.cliResolver.environment({
       CLAUDE_CODE_ENTRYPOINT: "botkins",
       // Botkins supplies a bot's MCP servers itself. The connectors of the person's claude.ai
       // account and a running editor are left alone: waiting for them made every turn start slowly.
@@ -985,7 +976,9 @@ export class ClaudeProvider extends ModelProvider {
     if (this.fakeCli) return void (await this.fakeCli(["auth", "login"]));
     const file = await this.locate();
     if (!file) throw new Error("Claude Code isn't installed. Install it from https://code.claude.com/docs/en/setup and try again.");
-    const child = (this.login = spawn(file, ["auth", "login", "--claudeai"], { env: await this.env(), stdio: ["pipe", "pipe", "pipe"], windowsHide: true }));
+    const env = await this.env();
+    const start = cliLaunch(file, ["auth", "login", "--claudeai"], env);
+    const child = (this.login = spawn(start.file, start.args, { env, stdio: ["pipe", "pipe", "pipe"], windowsHide: true, windowsVerbatimArguments: start.windowsVerbatimArguments }));
     child.stdin.on("error", () => {});
     let output = "";
     const collect = (chunk) => (output = (output + chunk).slice(-4000));
@@ -1042,7 +1035,7 @@ export class ClaudeProvider extends ModelProvider {
       })(),
       options: {
         env: await this.env(),
-        ...(binary && { pathToClaudeCodeExecutable: binary }),
+        ...(binary && { pathToClaudeCodeExecutable: npmShim(binary) || binary }),
         settingSources: [],
         strictMcpConfig: true,
         mcpServers: {},

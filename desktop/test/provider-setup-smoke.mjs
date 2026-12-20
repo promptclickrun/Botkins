@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { _electron, expect } from "@playwright/test";
 import { seedApp } from "./starter.mjs";
+import { home, copilotStatus } from "./welcome-helper.mjs";
 
 const dir = mkdtempSync(join(tmpdir(), "botkins-provider-setup-"));
 seedApp(dir);
@@ -12,18 +13,34 @@ const file = join(dir, "data", "workspace.json");
 const state = JSON.parse(readFileSync(file));
 state.settings = { ...state.settings, onboarded: true };
 writeFileSync(file, JSON.stringify(state));
-const env = { ...process.env, BOTKINS_DATA_DIR: dir, BOTKINS_PROVIDERS: "codex" };
+const env = { ...process.env, HOME: dir, BOTKINS_DATA_DIR: dir, BOTKINS_PROVIDERS: "codex", BOTKINS_CODEX_BINARY: join(dir, "missing") };
 delete env.ELECTRON_RUN_AS_NODE;
 let app;
 try {
   app = await _electron.launch({ args: ["."], env });
-  const page = await app.firstWindow();
-  await app.evaluate(({ ipcMain }) => {
+  const page = await home(app);
+  page.setDefaultTimeout(8000);
+  await app.evaluate(({ ipcMain }, signedIn) => {
     const provider = { id: "codex", name: "ChatGPT", enabled: true, installed: false, connected: false, signIn: "browser", install: { command: "example install", url: "https://example.org" } };
     let tries = 0;
     let cancelRead;
+    let choice = null, enabled = false;
     const handlers = {
-      providers: () => [provider],
+      providers: () => [signedIn, provider],
+      providerCliSetup: (_e, id, request, host) => {
+        if (host !== "local") throw Error("Unbound computer");
+        if (id !== provider.id) return null;
+        if (request.action === "select") choice = request.path;
+        if (["enable", "disable"].includes(request.action)) {
+          if (!request.confirmed || request.scope !== "user" || request.revision !== String(enabled)) throw Error("Missing confirmation");
+          enabled = request.action === "enable";
+        }
+        const paths = provider.installed ? ["/tools/codex", "/other/codex"] : [];
+        const candidates = paths.map(path => ({ path, version: provider.version, state: "ready", source: "npm" }));
+        const selected = candidates.find(c => c.path === choice) ?? candidates[0] ?? null;
+        const access = selected ? [{ scope: "user", path: "/home/fixture/bin/codex", available: true, enabled, revision: String(enabled) }] : [];
+        return { command: "codex", selected, candidates, state: selected ? "ready" : "missing", access, explicit: !!choice };
+      },
       installProvider: () => ({ session: String(++tries) }),
       providerSignInRead: (_e, id, after) => {
         if (!after) return { events: [{ n: 1, type: "output", text: "Preparing the tool" }], next: 1, done: false };
@@ -47,11 +64,13 @@ try {
       ipcMain.removeHandler(name);
       ipcMain.handle(name, handler);
     }
-  });
+  }, copilotStatus(true));
   await page.reload();
-  await page.getByRole("button", { name: "Not now", exact: true }).click();
-  await page.getByRole("button", { name: "Settings", exact: true }).click();
-  await page.getByRole("tab", { name: "Model providers", exact: true }).click();
+  await page.getByRole("button", { name: "Settings", exact: true }).first().click();
+  await page.keyboard.press(process.platform === "darwin" ? "Meta+k" : "Control+k");
+  const search = page.getByRole("searchbox", { name: "Search settings" });
+  await search.fill("Model providers");
+  await search.press("Enter");
   await page.getByRole("button", { name: /^ChatGPT/ }).click();
   const card = page.locator("[data-provider-card=codex]");
   await expect(card.getByRole("button", { name: "Copy", exact: true })).toBeVisible();
@@ -66,6 +85,22 @@ try {
   await install.click();
   await expect(card.getByText("Preparing the tool")).toBeVisible();
   await expect(card.getByText("ChatGPT is installed (1.2.3).")).toBeVisible();
+  await expect(install).toHaveCount(0);
+  await expect(card.getByLabel("Selected path")).toHaveText("/tools/codex");
+  await card.getByRole("button", { name: "Use /other/codex" }).click();
+  await expect(card.getByLabel("Selected path")).toHaveText("/other/codex");
+  await card.getByRole("button", { name: "Find automatically" }).click();
+  await expect(card.getByLabel("Selected path")).toHaveText("/tools/codex");
+  const enable = card.getByRole("button", { name: "Turn on codex for your account" });
+  const dialog = page.getByRole("dialog", { name: /codex outside Botkins/ });
+  await enable.click();
+  await expect(dialog).toContainText("/home/fixture/bin/codex");
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await enable.click();
+  await dialog.getByRole("button", { name: "Turn on" }).click();
+  await card.getByRole("button", { name: "Turn off codex for your account" }).click();
+  await dialog.getByRole("button", { name: "Turn off" }).click();
+  await expect(enable).toBeVisible();
   await expect(card.getByRole("button", { name: "Sign in to ChatGPT" })).toBeVisible();
   await card.getByRole("button", { name: "Use a token instead" }).click();
   const input = card.getByLabel("Token", { exact: true });

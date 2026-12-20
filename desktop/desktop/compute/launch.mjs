@@ -1,4 +1,4 @@
-import { accessSync, constants, statSync, realpathSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { accessSync, constants, statSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { basename, delimiter, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { randomUUID } from "node:crypto";
@@ -41,10 +41,15 @@ export function providerEnvironment(compute, env) {
 }
 
 export function resolveTool(path, name, bin) {
+  // The shell can canonicalize PATH while the adapter still has the symlinked data path.
+  // Compare file identities so neither name (nor another link) can launch the adapter again.
+  const adapter = statSync(resolve(bin, name), { throwIfNoEntry: false });
   for (const folder of path.split(delimiter)) {
     const file = resolve(folder, name);
     try {
-      if (resolve(folder) === bin || !statSync(file, { throwIfNoEntry: false })?.isFile() || realpathSync(file) === resolve(bin, name)) continue;
+      if (resolve(folder) === bin) continue;
+      const candidate = statSync(file, { throwIfNoEntry: false });
+      if (!candidate?.isFile() || (adapter && candidate.dev === adapter.dev && candidate.ino === adapter.ino)) continue;
       accessSync(file, constants.X_OK);
       return file;
     } catch {}

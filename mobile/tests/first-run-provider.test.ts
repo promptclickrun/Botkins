@@ -58,6 +58,16 @@ test("enables on the bot's computer and opens sign-in there, with the target pas
   await v.unmount();
 });
 
+test("a missing command opens the target's discovery page before an installation can start", async () => {
+  const v = await render({ unified: true, settingsHostId: "A", primary: "B" }, {
+    ...off, enabled: true, installed: false, install: { command: "fixture", url: "https://example.com" },
+  });
+  await v.press();
+  assert.deepEqual(v.pushes, [{ pathname: "/models/[id]", params: { id: "codex", hostId: "A" } }]);
+  assert.deepEqual(v.calls, []);
+  await v.unmount();
+});
+
 test("a different Settings computer stops setup before anything opens on it", async () => {
   const v = await render({ unified: true, settingsHostId: "B", primary: "B" }, { ...off, enabled: true, signIn: "key" });
   await v.press();

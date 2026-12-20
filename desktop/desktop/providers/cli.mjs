@@ -2,94 +2,151 @@
 // Code, OpenCode and the ACP agents), and talking to one over its standard input and output.
 import { execFile } from "node:child_process";
 import { spawnAgent as spawn } from "../agent-work.mjs";
-import { accessSync, constants, statSync } from "node:fs";
-import { homedir } from "node:os";
-import { delimiter, isAbsolute, join } from "node:path";
+import { accessSync, constants, statSync, readFileSync } from "node:fs";
+import { homedir, userInfo } from "node:os";
+import { delimiter, dirname, isAbsolute, join } from "node:path";
 import { readProvider } from "./lines.mjs";
 
 const windows = process.platform === "win32";
 
 /** Where command-line tools are usually installed, for an app that was not started from a shell. */
-function usualFolders(home = homedir()) {
-  const folders = windows
+export function usualFolders(home = homedir(), env = process.env, platform = process.platform, systemDirs) {
+  const folders = platform === "win32"
     ? [
-        join(process.env.APPDATA ?? join(home, "AppData", "Roaming"), "npm"),
-        join(process.env.LOCALAPPDATA ?? join(home, "AppData", "Local"), "Programs"),
+        join(env.APPDATA ?? join(home, "AppData", "Roaming"), "npm"),
+        join(env.LOCALAPPDATA ?? join(home, "AppData", "Local"), "Programs"),
+        join(home, "scoop", "shims"),
+        join(home, "AppData", "Local", "Microsoft", "WinGet", "Links"),
+        join(home, "AppData", "Local", "pnpm"),
+        ...(systemDirs ?? [join(env.ProgramFiles || "C:\\Program Files", "nodejs"), join(env.ProgramData || "C:\\ProgramData", "chocolatey", "bin")]),
         join(home, ".local", "bin"),
         join(home, ".bun", "bin"),
+        join(home, ".volta", "bin"),
+        join(home, "AppData", "Local", "Volta", "bin"),
         join(home, ".opencode", "bin"),
       ]
     : [
         join(home, ".local", "bin"),
         join(home, "bin"),
-        "/opt/homebrew/bin",
-        "/usr/local/bin",
+        ...(systemDirs ?? ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", "/snap/bin", "/home/linuxbrew/.linuxbrew/bin"]),
         join(home, ".npm-global", "bin"),
         join(home, ".bun", "bin"),
         join(home, ".cargo", "bin"),
         join(home, ".volta", "bin"),
+        join(home, ".asdf", "shims"),
+        join(home, ".local", "share", "mise", "shims"),
+        join(home, ".yarn", "bin"),
         join(home, ".opencode", "bin"),
         join(home, ".claude", "local"),
+        join(home, ".codex", "bin"),
+        join(home, ".kiro", "bin"),
+        join(home, ".antigravity", "bin"),
         join(home, "Library", "pnpm"),
         join(home, ".local", "share", "pnpm"),
       ];
   return folders;
 }
 
-let shellPath;
+let shellPath, readingShell;
 /**
  * The PATH of the person's login shell. An app opened from the Dock or Finder starts with a
  * short system PATH, so tools installed with a version manager are only found this way.
  */
-function loginShellPath() {
-  shellPath ??= new Promise((resolve) => {
-    const shell = process.env.SHELL;
-    if (windows || !shell || !isAbsolute(shell)) return resolve("");
+export function loginShell(refresh = false) {
+  if (readingShell) return readingShell;
+  if (!refresh && shellPath) return shellPath;
+  readingShell = new Promise((resolve) => {
+    if (windows) {
+      // A service's inherited Path can predate installation. Read the persisted paths without
+      // starting a profile, importing modules or changing the registry.
+      const shell = join(process.env.SystemRoot || "C:\\Windows", "System32/WindowsPowerShell/v1.0/powershell.exe");
+      const command = `[Console]::OutputEncoding = [Text.UTF8Encoding]::new(); [Console]::Write([Environment]::GetEnvironmentVariable('Path','Machine') + ';' + [Environment]::GetEnvironmentVariable('Path','User'))`;
+      return execFile(shell, ["-NoProfile", "-NonInteractive", "-Command", command], { timeout: 4000, windowsHide: true, maxBuffer: 131072 },
+        (error, output) => resolve({ path: error ? "" : output.trim(), aliases: "" }));
+    }
+    const shell = process.env.SHELL || userInfo().shell;
+    if (!shell || !isAbsolute(shell)) return resolve({ path: "", aliases: "" });
     const mark = "__BOTKINS_PATH__";
-    execFile(
+    const child = execFile(
       shell,
-      ["-ilc", 'printf "%s%s%s" "' + mark + '" "$PATH" "' + mark + '"'],
-      { timeout: 4000, encoding: "utf8", env: { ...process.env, TERM: "dumb" } },
-      (_error, stdout) => resolve(String(stdout ?? "").split(mark)[1] ?? ""),
+      ["-ilc", 'printf "%s%s%s" "' + mark + '" "$PATH" "' + mark + '"; alias'],
+      { cwd: homedir(), timeout: 4000, killSignal: "SIGKILL", encoding: "utf8", maxBuffer: 128 * 1024,
+        env: { HOME: homedir(), USER: process.env.USER, LOGNAME: process.env.LOGNAME, SHELL: shell, TERM: "dumb", PATH: "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin" } },
+      (_error, stdout) => {
+        const [, path = "", aliases = ""] = String(stdout ?? "").split(mark);
+        const commands = [];
+        for (const line of aliases.split("\n")) {
+          const match = /^(?:alias )?([\w.-]+)=(.*)$/.exec(line);
+          if (!match) continue;
+          // Keep simple command names or absolute paths only. A compound alias is a conflict,
+          // never shell text to evaluate or retain as part of a candidate.
+          const value = match[2].replace(/^(['"])(.*)\1$/, "$2");
+          commands.push(match[1] + "=" + (/^(?:[\w.-]+|\/[\w .+/@-]+)$/.test(value) ? value : ""));
+        }
+        resolve({ path, aliases: commands.join("\n") });
+      },
     );
-  });
-  return shellPath;
+    child.stdin?.end();
+  }).then(result => { readingShell = null; return shellPath = result; });
+  return readingShell;
 }
 
 /** The folders to look in for a tool: the app's own PATH, the login shell's, then the usual places. */
 export async function searchPath(env = process.env) {
-  const parts = [env.PATH ?? env.Path ?? "", await loginShellPath(), ...usualFolders()];
-  return [...new Set(parts.flatMap((p) => p.split(delimiter)).filter(Boolean))].join(delimiter);
+  const parts = [env.PATH ?? env.Path ?? "", (await loginShell()).path, ...usualFolders(env.HOME || env.USERPROFILE || homedir(), env)];
+  return [...new Set(parts.flatMap((p) => p.split(delimiter)).filter(isAbsolute))].join(delimiter);
 }
 
-function runnable(file) {
+export function runnable(file, platform = process.platform) {
   try {
     if (!statSync(file).isFile()) return false;
-    if (!windows) accessSync(file, constants.X_OK);
+    if (platform !== "win32") accessSync(file, constants.X_OK);
     return true;
   } catch {
     return false;
   }
 }
 
-/**
- * The full path of a command-line tool, or null when it isn't installed. `override` is a path
- * the person set; it wins when it points at a file that can run.
- */
-export async function findBinary(name, { override, env } = {}) {
-  if (override) return runnable(override) ? override : null;
-  const names = windows ? [name + ".exe", name + ".cmd", name + ".bat", name] : [name];
-  for (const folder of (await searchPath(env)).split(delimiter))
-    for (const n of names) {
+export function binaryNames(name, platform = process.platform) {
+  return platform === "win32" ? [name + ".exe", name + ".cmd", name + ".bat"] : [name];
+}
+
+export async function findBinary(name, { override, env, folders, platform = process.platform } = {}) {
+  if (override) return runnable(override, platform) ? override : null;
+  for (const folder of folders ?? (await searchPath(env)).split(delimiter))
+    for (const n of binaryNames(name, platform)) {
       const file = join(folder, n);
-      if (runnable(file)) return file;
+      if (runnable(file, platform)) return file;
     }
   return null;
+}
+
+/** npm's Windows shims target a script beside the shim. Never evaluate batch text as a command. */
+export function npmShim(file) {
+  if (!/\.(cmd|bat|ps1)$/i.test(file) || !runnable(file, "win32") || statSync(file).size > 32768) return null;
+  const text = readFileSync(file, "utf8");
+  const entry = /(?:%~dp0|%dp0%|\$basedir)[\\/]?(node_modules[\\/](?:@[\w.-]+[\\/])?[\w.-]+[\\/][\w./\\-]+\.[cm]?js)\b/i.exec(text)?.[1];
+  if (!entry || entry.split(/[/\\]/).includes("..")) return null;
+  return join(dirname(file), ...entry.split(/[/\\]/));
+}
+
+export function cliLaunch(file, args, env, platform = process.platform) {
+  if (platform !== "win32" || !/\.(cmd|bat|ps1)$/i.test(file)) return { file, args };
+  const target = npmShim(file);
+  if (target) {
+    const node = [dirname(file), ...(env?.PATH ?? env?.Path ?? "").split(";")].filter(isAbsolute).map(dir => join(dir, "node.exe")).find(path => runnable(path, platform));
+    if (!node) throw new Error("This command needs Node.js. Install Node.js and rescan.");
+    return { file: node, args: [target, ...args] };
+  }
+  // cmd.exe treats metacharacters as syntax even in some quoted strings. Don't interpolate them.
+  if (/\.ps1$/i.test(file) || [file, ...args].some(value => /[\r\n"%&|<>^!]/.test(value))) throw new Error("Choose the program's executable instead of this Windows script.");
+  return { file: join(process.env.SystemRoot || "C:\\Windows", "System32", "cmd.exe"), args: ["/d", "/s", "/c", `"${[file, ...args].map(value => `"${value}"`).join(" ")}"`], windowsVerbatimArguments: true };
 }
 
 /** The environment a tool runs in: the app's own, with the full search path, minus what would confuse a child. */
 export async function cliEnv(extra = {}, base = process.env) {
   const env = { ...base, PATH: await searchPath(base), ...extra };
+  if (windows) delete env.Path;
   // An Electron app started by the child would otherwise run as plain Node and exit.
   delete env.ELECTRON_RUN_AS_NODE;
   // Never leak the host keystore configuration to spawned harness or tool child processes.
@@ -100,14 +157,15 @@ export async function cliEnv(extra = {}, base = process.env) {
 }
 
 /** Runs a tool to the end. Resolves { code, stdout, stderr }; rejects when it can't start or runs too long. */
-export function run(file, args = [], { timeoutMs = 20000, env, cwd, input } = {}) {
+export function run(file, args = [], { timeoutMs = 20000, env, cwd, input, platform } = {}) {
   return new Promise((resolve, reject) => {
-    const child = spawn(file, args, { env, cwd, stdio: ["pipe", "pipe", "pipe"], windowsHide: true, shell: windows && /\.(cmd|bat)$/i.test(file) });
+    const start = cliLaunch(file, args, env, platform);
+    const child = spawn(start.file, start.args, { env, cwd, stdio: ["pipe", "pipe", "pipe"], windowsHide: true, windowsVerbatimArguments: start.windowsVerbatimArguments });
     let stdout = "";
     let stderr = "";
     const timer = setTimeout(() => {
-      child.kill();
-      reject(new Error(file + " took too long to answer."));
+      child.kill("SIGKILL");
+      reject(Object.assign(new Error(file + " took too long to answer."), { code: "ETIMEDOUT" }));
     }, timeoutMs);
     child.stdout.on("data", (chunk) => (stdout = (stdout + chunk).slice(-2_000_000)));
     child.stderr.on("data", (chunk) => (stderr = (stderr + chunk).slice(-200_000)));
@@ -145,7 +203,8 @@ export class StdioRpc {
     this.notifications = new Set();
     this.requests = null;
     this.stderr = "";
-    this.child = spawn(file, args, { env, cwd, stdio: ["pipe", "pipe", "pipe"], windowsHide: true, shell: windows && /\.(cmd|bat)$/i.test(file) });
+    const start = cliLaunch(file, args, env);
+    this.child = spawn(start.file, start.args, { env, cwd, stdio: ["pipe", "pipe", "pipe"], windowsHide: true, windowsVerbatimArguments: start.windowsVerbatimArguments });
     this.exited = new Promise((resolve) => {
       const done = (error) => {
         if (this.closed) return;

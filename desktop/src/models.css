@@ -1018,6 +1018,62 @@ small.error-text {
   font-size: calc(12px * var(--text-scale));
   user-select: all;
 }
+/* A provider's command: the selected copy, the others found, a typed path and outside access (ProviderCommand.tsx). */
+.provider-cli {
+  gap: 10px;
+}
+.provider-cli-copy {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+}
+.provider-cli-copy code {
+  font-size: calc(12px * var(--text-scale));
+}
+.provider-cli-copy .set-button {
+  margin-left: auto;
+}
+.provider-cli-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.provider-cli-path-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px;
+}
+.provider-cli-path-form label {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 220px;
+}
+.provider-cli-path-form input {
+  font-family: var(--mono);
+}
+.provider-cli-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.provider-cli-access {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.provider-cli-scope {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
 .provider-services {
   gap: 10px;
 }
@@ -1171,6 +1227,26 @@ small.error-text {
   min-height: 60px;
   padding: 10px 2px;
 }
+.welcome-command {
+  min-width: 0;
+  font-size: calc(13px * var(--text-scale));
+}
+.welcome-command-button {
+  display: inline-grid;
+  place-items: center;
+  vertical-align: middle;
+  margin: -6px 0 -6px 3px;
+  width: 26px;
+  height: 26px;
+  background: transparent;
+  border: none;
+  color: var(--muted);
+  cursor: pointer;
+}
+.welcome-command-button[aria-expanded="true"], .welcome-command-button:hover {
+  color: var(--ink);
+}
+.welcome-provider > .welcome-command,
 .welcome-provider > .welcome-note,
 .welcome-provider > .welcome-problem {
   flex: 0 0 calc(100% - 40px);

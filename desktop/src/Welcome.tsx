@@ -1,14 +1,15 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowRight, Check, ChevronRight, CircleAlert, LoaderCircle } from "lucide-react";
+import { ArrowRight, Check, ChevronRight, CircleAlert, LoaderCircle, SquareTerminal } from "lucide-react";
 import type { ReactNode } from "react";
 import type { ProviderStatus } from "./types";
 import ProviderIcon from "./ProviderIcon";
 import { BrandTrio } from "./BrandBots";
 import { FirstRunFrame, type OtherPath } from "./FirstRun";
+import { ProviderCommand, ProviderTool, useProviderCli } from "./ProviderCommand";
+import { offersInstall } from "./shared/providerCli";
 import { SETUP_PROVIDERS, currentProviders, describe, isConnected, plainError, refreshModels, reloadProviders, signInLabel, toolName, useModelCatalog, useProviders } from "./providers";
 import { PROVIDER_GROUP_COPY, splitOnboardingProviders } from "./shared/onboardingChoices";
 import { chatReadiness, SETUP_PROBLEM_WORDS } from "./shared/guidedSetup";
-import { ProviderInstall } from "./ProviderSetup";
 import { ProviderKeyed } from "./ProviderKeyed";
 import { Services } from "./ProviderSettings";
 import { useAsk } from "./Pages";
@@ -17,6 +18,56 @@ import "./models.css";
 
 const api = window.botkins;
 export const COPILOT_PLANS = "https://github.com/features/copilot/plans";
+
+/**
+ * A provider whose tool Botkins didn't find. The computer looks for the command first
+ * ("provider-cli-setup-v1"): Get it shows only when the command is missing, and a copy that is
+ * there but doesn't run offers Check again.
+ */
+function ToolAction({ provider: p, onFound, expanded, toggle }: { provider: ProviderStatus; onFound: () => Promise<unknown>; expanded: boolean; toggle: () => void }) {
+  const cli = useProviderCli(p.id, true, "local");
+  useEffect(() => {
+    if (cli.scan?.state === "ready") void onFound();
+  }, [cli.scan]);
+  if (cli.scan === undefined)
+    return cli.problem ? (
+      <button className="welcome-secondary" aria-label={"Look for " + toolName(p) + " again"} onClick={() => void cli.rescan()}>
+        Try again
+      </button>
+    ) : (
+      <span className="welcome-provider-state">
+        <LoaderCircle size={14} className="spin" aria-hidden="true" />
+        Checking…
+      </span>
+    );
+  if (!cli.busy && !cli.problem && offersInstall(cli.scan, p.installed))
+    return (
+      p.install && (
+        <button className="welcome-secondary" aria-label={"Get " + toolName(p)} aria-expanded={expanded} onClick={toggle}>
+          {expanded ? "Close" : "Get it"}
+        </button>
+      )
+    );
+  return (
+    <button
+      className="welcome-secondary"
+      aria-label={"Check " + toolName(p) + " again"}
+      disabled={!!cli.busy}
+      onClick={() => void cli.rescan()}
+    >
+      {cli.busy ? "Checking…" : "Check again"}
+    </button>
+  );
+}
+
+function WelcomeCommand({ id, reload }: { id: string; reload: () => Promise<unknown> }) {
+  const cli = useProviderCli(id, true, "local");
+  return (
+    <div className="welcome-command">
+      <ProviderCommand cli={cli} computer="This computer" onChanged={reload} />
+    </div>
+  );
+}
 
 /** The GitHub mark, for Sign in with GitHub buttons (GitHub Copilot's mark). */
 export function GitHubMark({ size = 16 }: { size?: number }) {
@@ -157,6 +208,7 @@ export default function Welcome({
   /** The provider being switched on. */
   const [adding, setAdding] = useState("");
   const [moreOpen, setMoreOpen] = useState(false);
+  const [command, setCommand] = useState("");
   const primary = useRef<HTMLButtonElement>(null);
   const title = useRef<HTMLHeadingElement>(null);
   const card = useRef<HTMLDivElement>(null);
@@ -247,14 +299,11 @@ export default function Welcome({
           Try again
         </button>
       );
-    if (!p.installed)
-      return (
-        p.install && (
-          <button className="welcome-secondary" aria-label={"Get " + toolName(p)} aria-expanded={open === p.id} onClick={() => { setChosen(p.id); setOpen(open === p.id ? "" : p.id); }}>
-            Get it
-          </button>
-        )
-      );
+    if (!p.installed) return <ToolAction provider={p} onFound={() => reload(true)} expanded={open === p.id} toggle={() => {
+      setChosen(p.id);
+      setCommand("");
+      setOpen(open === p.id ? "" : p.id);
+    }} />;
     if (p.connected && (p.signIn === "browser" || modelsFor(p.id)))
       return (
         <span className="welcome-provider-state on">
@@ -296,7 +345,7 @@ export default function Welcome({
     return (
       <div className="welcome-setup" aria-label={p.name + " setup"} role="group">
         {!p.installed ? (
-          <ProviderInstall provider={p} available windows={/Windows/i.test(navigator.userAgent)} onInstalled={() => reloadProviders(true)} />
+          <ProviderTool provider={p} hostId="local" supported available computer="This computer" windows={/Windows/i.test(navigator.userAgent)} onChanged={() => reloadProviders(true)} />
         ) : p.signIn === "key" && p.keyed ? (
           <ProviderKeyed provider={p} keyed={p.keyed} ask={dialogs.ask} busy={setupBusy} setBusy={setSetupBusy} />
         ) : p.signIn === "services" && !p.starting && !p.error ? (
@@ -336,16 +385,24 @@ export default function Welcome({
   /** One provider: its mark, its name, one line, its action, and under them what its sign-in is waiting for or why it failed. */
   function row(p: ProviderStatus) {
     const failed = problem?.provider === p.id ? problem : undefined;
+    const hasCommand = p.enabled && !p.starting && !p.keyed && p.id !== "copilot" && p.signIn !== "key";
     return (
       <li key={p.id} className="welcome-provider" data-provider-row={p.id} tabIndex={-1} aria-label={p.name}>
         <span className="welcome-provider-icon" aria-hidden="true">
           <ProviderIcon provider={p.id} name={p.name} size={18} />
         </span>
         <span className="welcome-provider-text">
-          <strong>{p.name}</strong>
+          <strong>{p.name}{hasCommand && (
+            <button type="button" className="welcome-command-button" aria-expanded={command === p.id} aria-label={p.name + " command options"} title="Command options" onClick={() => { setOpen(""); setCommand(command === p.id ? "" : p.id); }}>
+              <SquareTerminal size={14} aria-hidden="true" />
+            </button>
+          )}</strong>
           <small>{line(p)}</small>
         </span>
         <span className="welcome-provider-action">{action(p)}</span>
+        {hasCommand && open !== p.id && command === p.id && (
+          <WelcomeCommand id={p.id} reload={() => reload(true)} />
+        )}
         {setup(p)}
         {waiting === p.id && (
           <p className="welcome-note" role="status">

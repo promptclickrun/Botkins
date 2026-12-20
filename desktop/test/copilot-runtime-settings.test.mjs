@@ -72,6 +72,7 @@ await build({
             export const useAsk = () => ({ ask: async (q) => { globalThis.__ASKED__.push(q.title); return globalThis.__CONFIRM__; }, node: null });
             export default function Stub() { return null; }
             export const ago = () => "just now";
+            export const errorText = e => String(e?.message ?? e);
             export const useNow = () => 0;
             export const ProviderInstall = () => null;
             export const ProviderToken = () => null;

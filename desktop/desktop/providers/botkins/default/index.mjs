@@ -1405,7 +1405,8 @@ export class BotkinsEngine extends OpenCodeProvider {
   async serverEnv({ password }) {
     for (const dir of [this.dirs.home, this.dirs.config, this.dirs.data, this.dirs.state, this.dirs.cache, this.dirs.server]) mkdirSync(dir, { recursive: true, mode: 0o700 });
     this.writeConfig();
-    const env = engineEnv(this.baseEnv ?? (await cliEnv()), this.dirs, { password });
+    const base = this.baseEnv ?? await (this.install.resolver?.environment() ?? cliEnv());
+    const env = engineEnv(base, this.dirs, { password });
     if (this.compute && process.platform !== "win32") env.SHELL = shellLauncher(this.compute.dir, env.SHELL);
     return { cwd: this.dirs.server, env };
   }

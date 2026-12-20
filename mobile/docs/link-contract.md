@@ -25,6 +25,12 @@ A host serves many clients at once. Each client has its own credential. Pairing 
 
 Send an optional fifth argument `writeId` as `<client-session UUID>:<positive sequence number>`. Increment the sequence for each new choice and reuse the same ID on retry. The host remembers the highest sequence per message, actor and client session even after removal. Older clients without IDs retain arrival ordering.
 
+### Provider commands (`provider-cli-setup-v1`)
+
+Only an owner phone or computer can call `providerCliSetup(id, request)` on the selected Settings computer. With `{action:"scan"}`, the computer checks installed commands before showing Install. The result is `null` for a provider without a separate command. Otherwise it includes `command`, `state` (`ready`, `missing`, `broken` or `incompatible`), `selected` (a candidate or `null`), `candidates`, `explicit` and `access`. Each candidate has `path`, `version`, `source`, `state` and an optional `message`. Use the provider's account status for sign-in. Only `missing` offers installation. `installProvider(id)` still accepts no command or destination and checks again before it starts.
+
+Use `{action:"select",path}` to check and save an absolute path, or `path:null` for automatic selection. Each access option has `scope` (`user` or `system`), `path`, `enabled`, `available`, `message` and `revision`. Confirm the scope and path before sending `{action:"enable"|"disable",scope,revision,confirmed:true}`. The computer checks the revision again and chooses the destination. Mutations return the updated scan. Never send a pending choice to a different computer. Older computers keep their existing sign-in controls and need an update for these choices.
+
 ### Provider updates (`provider-cli-update-v1`)
 
 Only the owner can call `updateProviderCli(providerId)` on the Settings computer that supplied the provider list. Send only the ID for ordinary updates and for older hosts. If the computer changes before confirmation, cancel the request instead of sending it to a different computer.

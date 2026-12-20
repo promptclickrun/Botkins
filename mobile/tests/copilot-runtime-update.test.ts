@@ -72,6 +72,7 @@ function page(provider: ProviderStatus, hookOverrides: Record<string, unknown> =
     "@/ui": ui,
     "./keyed": { KEYED_CAPABILITY: "keyed-providers-v1", keyedParts: () => ({ any: false }) },
     "./KeyedSettings": { KeyedKey: "KeyedKey", KeyedSettings: "KeyedSettings" },
+    "./ProviderCommand": { ProviderCommand: () => null, useProviderCli: () => ({ scan: null }) },
     "./Services": { Services: "Services" },
     "./signin": { SIGNIN_CAPABILITY: "provider-signin-v1", providerAction: () => ({ kind: "none" }) },
   }) as { default: () => unknown };

@@ -10,16 +10,14 @@ import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { _electron, expect } from "@playwright/test";
-import { seedApp } from "./starter.mjs";
 import { atHome, goHome, setUpHere } from "./welcome-helper.mjs";
 
 const dir = mkdtempSync(join(tmpdir(), "botkins-welcome-"));
 const shots = process.env.WELCOME_SHOTS;
 if (shots) mkdirSync(shots, { recursive: true });
 // GitHub Copilot and Claude only, whatever else this computer has; the provider list itself is stubbed below.
-const env = { ...process.env, BOTKINS_DATA_DIR: dir, BOTKINS_PROVIDERS: "copilot,claude" };
-// A new workspace has no bots; this smoke starts with the three test bots (test/starter.mjs).
-seedApp(dir);
+const env = { ...process.env, HOME: dir, BOTKINS_DATA_DIR: dir, BOTKINS_PROVIDERS: "copilot,claude" };
+// Start with no bots. A bot plus a connected model means another device already finished setup.
 delete env.ELECTRON_RUN_AS_NODE;
 const launch = () =>
   _electron.launch({ args: process.env.BOTKINS_BINARY ? [] : ["."], executablePath: process.env.BOTKINS_BINARY, env });
@@ -51,6 +49,8 @@ const stubAuth = (auth, mode = "ok") =>
     ({ ipcMain }, [auth, mode]) => {
       const t = (globalThis.__welcome ??= { signIns: 0, cancels: 0, signOuts: 0, claude: false });
       t.auth = auth;
+      ipcMain.removeHandler("models");
+      ipcMain.handle("models", () => t.auth.connected ? [{ id: "copilot-fixture", name: "Fixture chat", provider: "copilot", providerName: "GitHub Copilot", available: true, efforts: [] }] : []);
       for (const name of ["auth", "signIn", "cancelSignIn", "signOut", "providers", "setProviderEnabled"]) ipcMain.removeHandler(name);
       ipcMain.handle("auth", () => t.auth);
       ipcMain.handle("providers", () => [
@@ -115,7 +115,16 @@ const stubSetup = (states, mode = "ok") =>
       Object.assign(t, { setup: states, calls: [], cancels: 0 });
       const names = { copilot: "GitHub Copilot", codex: "ChatGPT", claude: "Claude", opencode: "OpenCode" };
       const accounts = { copilot: "octocat", codex: "sam@example.com", claude: "claude@example.com" };
+      ipcMain.removeHandler("models");
+      ipcMain.handle("models", () => Object.entries(t.setup).filter(([, state]) => state.connected).map(([provider]) => ({
+        id: provider + "-fixture", name: "Fixture chat", provider, providerName: names[provider], available: true, efforts: [],
+      })));
       const failures = { copilot: "This account does not have access to GitHub Copilot.", codex: "403 Forbidden: this subscription can't be used.", claude: "Your plan does not include this." };
+      ipcMain.removeHandler("providerCliSetup");
+      ipcMain.handle("providerCliSetup", (_e, id) => {
+        const selected = t.setup[id]?.installed === false ? null : { path: "/tools/" + id, version: "1.2.3", source: "npm", state: "ready" };
+        return { command: id, state: selected ? "ready" : "missing", candidates: selected ? [selected] : [], selected, explicit: false, access: [] };
+      });
       for (const name of ["auth", "signIn", "cancelSignIn", "signOut", "providers", "setProviderEnabled"]) ipcMain.removeHandler(name);
       ipcMain.handle("auth", () => ({ connected: !!t.setup.copilot?.connected, login: t.setup.copilot?.account, type: "user" }));
       ipcMain.handle("providers", () =>
@@ -169,13 +178,15 @@ const button = (name) => page.getByRole("button", { name, exact: true });
 const welcome = () => page.getByRole("heading", { name: /^Welcome/ });
 
 try {
-  // 1. First launch shows the welcome. With this Mac's real sign-ins it offers Continue or a sign-in.
+  // 1. A fresh host offers sign-in without depending on any real model accounts.
   await start();
+  await stubSetup({});
+  await page.reload();
   await welcome().waitFor();
   await expect(page.getByRole("heading", { name: "Home", exact: true })).toHaveCount(0);
   // The first run opens on its first step, Connect a model provider.
   await setUpHere(page);
-  await expect(button("Continue").or(page.getByRole("button", { name: /^Sign in /, disabled: false })).first()).toBeVisible({ timeout: 30000 });
+  await expect(button("Sign in to ChatGPT")).toBeEnabled();
 
   // 2. The three main choices: ChatGPT, Claude and GitHub Copilot, in that order and as equals,
   // whatever order the app's own list has them in. Every state below is made up, so no real account shows.
@@ -248,6 +259,13 @@ try {
   await page.reload();
   await row("codex").getByRole("button", { name: "Get the Codex CLI", exact: true }).waitFor();
   await row("codex").getByText("The Codex CLI isn't on this computer.").waitFor();
+  const options = row("codex").getByRole("button", { name: "ChatGPT command options" });
+  await options.click();
+  await expect(row("codex").getByLabel("Use another path")).toBeVisible();
+  await options.click();
+  await button("Get the Codex CLI").click();
+  await expect(row("codex").getByRole("button", { name: "Install guide" })).toBeVisible();
+  await button("Get the Codex CLI").click();
   await expect(row("codex").getByRole("button", { name: /Sign in/ })).toHaveCount(0);
   await expect(button("Sign in to Claude")).toBeEnabled();
   await shootBoth("welcome-not-installed");
@@ -260,7 +278,7 @@ try {
   await row("claude").getByText("Connected", { exact: true }).waitFor();
   await row("claude").getByText("claude@example.com").waitFor();
   assert.deepEqual((await stubbed()).calls, [["enable", "claude", true], ["signIn", "claude"]]);
-  // One connected is enough to go on: Continue is the one main action, and has the focus.
+  // A connected provider with a listed chat model is enough to go on.
   await expect(button("Continue")).toBeFocused();
   // On the first run the step keeps its own title; the welcome back names the list "Your model providers".
   await expect(page.getByRole("heading", { name: "Connect a model provider" })).toBeVisible();
@@ -285,7 +303,10 @@ try {
   await expect(button("Continue")).toBeFocused();
   await shootBoth("welcome-signed-in");
   await button("Continue").click();
-  await atHome(page);
+  await page.getByRole("heading", { name: "Create your first bot" }).waitFor();
+  await page.getByRole("group", { name: "Starters" }).getByRole("button").first().click();
+  await button("Create bot").click();
+  await goHome(page);
   assert.equal((await page.evaluate(() => window.botkins.snapshot())).settings.onboarded, true);
   // This seeded fixture stays local. Leave the saved onboarding flag untouched for relaunch.
   await page.evaluate(async () => {
@@ -317,6 +338,7 @@ try {
     "Usage",
     "Appearance",
     "Chat",
+    "Personalities",
     "Voice",
     "Notifications",
     "Team & people",

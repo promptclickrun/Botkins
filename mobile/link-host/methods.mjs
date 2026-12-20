@@ -309,6 +309,7 @@ export const REMOTE_METHODS = new Set([
   // Signing in and installing from a phone ("provider-signin-v1"): the computer runs the provider's
   // own sign-in or install command; the phone only names the provider.
   "providerSignInStart", "providerSignInRead", "providerSignInInput", "providerSignInCancel", "providerUseToken", "installProvider", "updateProviderCli",
+  "providerCliSetup",
   // Routines and tasks
   "createRoutine", "updateRoutine", "setRoutineEnabled", "deleteRoutine", "runRoutine", "duplicateRoutine", "routineRuns", "routineRunDetail",
   "previewCadence", "changeSchedule",
@@ -3106,6 +3107,16 @@ function providerArgs(method, args) {
     }
     case "installProvider":
       return [id()];
+    case "providerCliSetup": {
+      const request = args[1];
+      if (args.length !== 2 || !id() || id() !== args[0] || !request || typeof request !== "object" || Array.isArray(request)) throw new Error("Choose a valid model provider.");
+      const { action, path, scope, revision, confirmed } = request;
+      if (action === "scan") return [id(), { action }];
+      if (action === "select" && (path === null || (typeof path === "string" && path.length > 0 && path.length <= 4096 && !/[\x00-\x1f\x7f]/.test(path)))) return [id(), { action, path }];
+      if (["enable", "disable"].includes(action) && ["user", "system"].includes(scope) && confirmed === true && typeof revision === "string" && revision.length > 0 && revision.length <= 128)
+        return [id(), { action, scope, confirmed, revision }];
+      throw new Error("Choose a command path or confirm which accounts can use it.");
+    }
     case "updateProviderCli": {
       if (args.length < 1 || args.length > 2 || typeof args[0] !== "string") throw new Error("Choose a valid model provider.");
       const provider = args[0].trim();

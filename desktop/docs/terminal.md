@@ -114,7 +114,33 @@ botkins providers list
 botkins providers login <provider>
 ```
 
-GitHub Copilot is part of Botkins. The other providers use their own command-line tool. Install that tool on the host so that the `botkins` user can run it, for example in `/usr/local/bin`. `botkins providers list` shows which tools are missing.
+GitHub Copilot is part of Botkins. For a provider that uses a separate command, the host checks existing copies before it offers installation. The host account can differ from your terminal account. A working command may still need `botkins providers login <provider>`.
+
+### Choose a provider command
+
+```sh
+botkins providers command codex --json
+botkins providers command codex --path /opt/tools/bin/codex
+botkins providers command codex --auto
+botkins providers install codex
+```
+
+The first command scans again. It lists paths, versions, sources and any startup problems. Botkins checks the service and login paths, package manager locations, version managers and supported app folders. A path set by the host environment takes precedence. A path you choose stays selected even if the file disappears. Use `--auto` to clear that choice. Only select programs you trust. Botkins runs the command to check it.
+
+Install runs only if the command is missing. Repair a broken copy or choose another one. An app's copy stays under that app's control. On macOS, Botkins checks the Codex helper inside ChatGPT without opening the app. It uses that copy only if it starts independently and supports device sign-in. Otherwise, choose a standalone Codex CLI. The phone and desktop show the same choices under Model providers. For Pi, use Harness.
+
+### Use a command outside Botkins
+
+```sh
+botkins providers command codex --enable user
+botkins providers command codex --disable user
+```
+
+`user` means the account running the host. Botkins adds a shortcut in an existing search path, not a second install. It does not edit shell profiles, the Windows registry or other commands. `--disable` removes only the shortcut. Open a new terminal after a change. Desktop apps may need a new login. A Mac app opened from the Dock or Finder may not use your shell path.
+
+On Linux and macOS, the host account must own its home and shortcut folders. Other accounts must not have write access to them. Bundled Pi runs inside Botkins without a separate Node.js installation. For a shortcut, Botkins checks that a separate Node.js can start Pi and saves that runtime's path in the shortcut.
+
+On Linux and macOS, use `--enable system` or `--disable system` for all accounts. This requires an already privileged host, a protected `/usr/local/bin` and a target and runtime that other accounts cannot change. Botkins does not elevate permissions. Windows offers user access only. Changes require confirmation. With no terminal, give `--yes` with the specific change.
 
 `login` runs the sign-in of the provider on the host and tells you what to do on another device:
 

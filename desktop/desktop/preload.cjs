@@ -654,6 +654,7 @@ for (const name of [
   "providerSignInCancel",
   "providerUseToken",
   "installProvider",
+  "providerCliSetup",
   "updateProviderCli",
   "appInfo",
   "hostResources",

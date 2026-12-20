@@ -1444,6 +1444,7 @@ export class RemoteHosts {
         args = [];
       }
     }
+    if (name === "providerCliSetup" && !parts.meta?.capabilities?.includes("provider-cli-setup-v1")) throw new Error(updateHost(host.name));
     if (name === "updateProviderCli") {
       const caps = parts.meta?.capabilities;
       if (Array.isArray(caps) && !caps.includes("provider-cli-update-v1")) {

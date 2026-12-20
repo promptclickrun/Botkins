@@ -2,7 +2,7 @@ import * as Clipboard from "expo-clipboard";
 import { router, useLocalSearchParams } from "expo-router";
 import * as WebBrowser from "expo-web-browser";
 import { ArrowDownCircle, Copy, Download, ExternalLink, KeyRound, LogOut, Power, RefreshCw } from "lucide-react-native";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ActivityIndicator, Alert, StyleSheet, View } from "react-native";
 import type { ProviderStatus } from "@/link/types";
 import {
@@ -25,6 +25,8 @@ import { useProviderUsage } from "@/state/providerUsage";
 import { showToast, useApp } from "@/state/store";
 import { Button, EmptyState, Group, IconButton, IconTile, Label, Loading, Page, ProviderIcon, radius, Row, space, T, useTheme } from "@/ui";
 import { KEYED_CAPABILITY, keyedParts } from "./keyed";
+import { ProviderCommand, useProviderCli } from "./ProviderCommand";
+import { offersInstall } from "./providerCli";
 import { KeyedKey, KeyedSettings } from "./KeyedSettings";
 import { Limits } from "../settings/Limits";
 import { availableModels, cliStatus, hasProviderUpdate, modelCountLabel, pendingUpdates, providerCopyLabel, runtimeChannel, runtimeSourceLabel, type RuntimeChannel } from "./providerSummary";
@@ -98,7 +100,16 @@ function Detail({ provider, sourceHostId, stale }: { provider: ProviderStatus; s
   const usageView = useProviderUsage(sourceHostId);
   const badge = providerBadge(provider);
   // "provider-signin-v1": the computer runs the sign-in or the install, and the phone finishes it.
-  const action = providerAction(provider, useHostCapability(SIGNIN_CAPABILITY, sourceHostId));
+  const signInCapable = useHostCapability(SIGNIN_CAPABILITY, sourceHostId);
+  const action = providerAction(provider, signInCapable);
+  // "provider-cli-setup-v1": the computer looks for the command before Install shows, and Install shows only when it is missing.
+  const settingsHost = useApp((s) => (s.unified ? (s.settingsHostId ?? s.pairing?.serverId) : s.pairing?.serverId));
+  const computer = useListHostMeta(sourceHostId).name ?? "Your computer";
+  const command = useProviderCli(sourceHostId ?? settingsHost, provider.id);
+  const missing = !command.busy && !command.problem && offersInstall(command.scan, provider.installed);
+  useEffect(() => {
+    if (command.scan && (command.scan.state === "ready") !== provider.installed) void refresh("providers", sourceHostId);
+  }, [command.scan, provider.installed, sourceHostId]);
   // "keyed-providers-v1": the computer takes a keyed provider's endpoint and models from here.
   const configurable = useHostCapability(KEYED_CAPABILITY, sourceHostId);
   const member = useHostMember(sourceHostId);
@@ -113,7 +124,7 @@ function Detail({ provider, sourceHostId, stale }: { provider: ProviderStatus; s
   const runtime = sdk ? cli?.runtime : undefined;
   const canInstall = !!cli && hasProviderUpdate(cli) && (cli.canUpdate || !!runtime?.updateAvailable);
   const cliBusy = cli?.state === "waiting-for-idle" || cli?.state === "updating" || cli?.state === "restarting";
-  const openSheet = (mode: "signin" | "install" | "token") => router.push({ pathname: "/models/signin", params: { id: provider.id, mode } });
+  const openSheet = (mode: "signin" | "install" | "token") => router.push({ pathname: "/models/signin", params: { id: provider.id, mode, hostId: sourceHostId ?? settingsHost } });
 
   const setOn = (on: boolean) => {
     const change = async () => {
@@ -300,7 +311,7 @@ function Detail({ provider, sourceHostId, stale }: { provider: ProviderStatus; s
         </View>
       )}
 
-      {!provider.installed ? (
+      {missing ? (
         <View
           style={{
             gap: space.md,
@@ -314,7 +325,7 @@ function Detail({ provider, sourceHostId, stale }: { provider: ProviderStatus; s
           <T variant="callout" weight="600">
             Install it on your computer first.
           </T>
-          {action.kind === "install" && <Button title="Install on your computer" icon={Download} size="lg" wide onPress={() => openSheet("install")} />}
+          {signInCapable && !!provider.install?.command && <Button title="Install on your computer" icon={Download} size="lg" wide onPress={() => openSheet("install")} />}
           {!!provider.install?.command && (
             <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm, paddingLeft: space.md, borderRadius: radius.sm, backgroundColor: colors.sunken }}>
               <T variant="mono" selectable style={{ flex: 1, paddingVertical: space.md }}>
@@ -328,7 +339,8 @@ function Detail({ provider, sourceHostId, stale }: { provider: ProviderStatus; s
           )}
         </View>
       ) : (
-        <>
+        provider.installed && (
+          <>
           {action.kind === "signin" && <Button title="Sign in" size="lg" wide onPress={() => openSheet("signin")} />}
           {action.kind === "signin" && action.token && <Button title="Use a token instead" icon={KeyRound} variant="ghost" wide onPress={() => openSheet("token")} />}
           {action.kind === "token" && <Button title="Sign in with a token" icon={KeyRound} size="lg" wide onPress={() => openSheet("token")} />}
@@ -359,8 +371,11 @@ function Detail({ provider, sourceHostId, stale }: { provider: ProviderStatus; s
           )}
           {provider.connected && <Limits view={usageView} provider={provider} offline={stale} />}
           {provider.signIn === "services" && <Services providerId={provider.id} sourceHostId={sourceHostId} />}
-        </>
+          </>
+        )
       )}
+
+      <ProviderCommand cli={command} computer={computer} onChanged={() => refresh("providers", sourceHostId)} />
 
       {(!!models?.length || (provider.enabled && provider.connected)) && (
         <View>

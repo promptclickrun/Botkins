@@ -17,6 +17,7 @@ import { Button, Group, Loading, Row, ProviderIcon, space, T, useTheme } from "@
 import { chatReadiness, SETUP_PROBLEM_WORDS, setupProblem } from "../../../../desktop/src/shared/guidedSetup";
 import { PROVIDER_GROUP_COPY, splitOnboardingProviders } from "../../../../desktop/src/shared/onboardingChoices";
 import { providerAction, SIGNIN_CAPABILITY } from "../models/signin";
+import { PROVIDER_CLI_CAPABILITY } from "../models/providerCli";
 
 export function ProviderStep({ hostName, hostId: target, draft, back, done, skip }: { hostName: string; hostId: string | null; draft: unknown; back: () => void; done: () => void; skip: () => void }) {
   const { colors } = useTheme();
@@ -35,6 +36,7 @@ export function ProviderStep({ hostName, hostId: target, draft, back, done, skip
   };
   const member = useHostMember(hostId);
   const capable = useHostCapability(SIGNIN_CAPABILITY, hostId);
+  const canScan = useHostCapability(PROVIDER_CLI_CAPABILITY, hostId);
   const [chosen, setChosen] = useState<string>();
   const [busy, setBusy] = useState("");
   const [problem, setProblem] = useState<string>();
@@ -73,7 +75,8 @@ export function ProviderStep({ hostName, hostId: target, draft, back, done, skip
     // Rechecked after the awaits above: the Settings computer may have changed meanwhile.
     if (!sameHost()) return setProblem("Settings is managing another computer. Choose " + hostName + " in Settings, then try again.");
     const at = target ? { hostId: target } : {};
-    if (action.kind === "install" || action.kind === "signin" || action.kind === "token")
+    // The provider page checks for existing commands before it offers an installation.
+    if ((action.kind === "install" && !canScan) || action.kind === "signin" || action.kind === "token")
       return router.push({ pathname: "/models/signin", params: { id: p.id, mode: action.kind, ...at } } as unknown as Href);
     // A key, a local server, free services or a guide: the provider's own page has every field.
     router.push({ pathname: "/models/[id]", params: { id: p.id, ...at } } as unknown as Href);
@@ -97,7 +100,7 @@ export function ProviderStep({ hostName, hostId: target, draft, back, done, skip
   const status = chosen ? ready : any;
   const name = (id?: string) => providers.value?.find((p) => p.id === id)?.name ?? "The provider";
   const row = (p: ProviderStatus) => (
-    <Row key={p.id} title={p.name} subtitle={p.enabled && p.connected ? "Connected" : p.enabled && !p.installed ? "Install on " + hostName : undefined}
+    <Row key={p.id} title={p.name} subtitle={p.enabled && p.connected ? "Connected" : p.enabled && !p.installed ? (canScan ? "Check on " : "Install on ") + hostName : undefined}
       leading={<ProviderIcon provider={p.id} name={p.name} size={32} tile />} chevron
       value={busy === p.id ? "…" : p.enabled && p.connected ? undefined : p.signIn === "browser" ? "Sign in" : p.signIn === "key" ? "Set up" : "Choose"}
       disabled={!!busy} onPress={() => void start(p)} />
