@@ -1,12 +1,13 @@
 import { requireNativeView } from "expo";
 import { Activity, GitPullRequest, Layers, ListChecks, ListEnd, PanelRight, Users } from "lucide-react-native";
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useEffect } from "react";
 import { Keyboard, Modal, Pressable, StyleSheet, View, type ViewProps } from "react-native";
 import { Fold } from "../../../modules/botkins-fold";
 import { Row, Sheet, useEdgePaneRegistration, useTheme } from "@/ui";
 import { WorkPage } from "@/ui/Screen";
 import { menuBounds, type WindowBox } from "@/ui/duoLayout";
 import { visibleWork, type WorkAction, type WorkKey } from "./duoActions";
+import { useElapsedClock } from "./useElapsedClock";
 import { clock } from "../../../../desktop/src/shared/contextRail";
 
 type Props = { actions: WorkAction[]; selected?: WorkKey; pick: (key: WorkKey) => void };
@@ -41,22 +42,17 @@ export function useWorkPicker({ focused, pane, agents, selected, close, select }
 export function DuoBar({ actions, selected, pick, vertical, height, since, onReady }: Props & {
   vertical: boolean; height: number; since?: number; onReady: (ready: boolean) => void;
 }) {
-  const [now, setNow] = useState(Date.now);
   const active = vertical && !!Anchor && actions.length > 0;
+  const items = visibleWork(actions, height);
+  // Activity can move into More as the rail shrinks. Only a visible label needs the clock.
+  const now = useElapsedClock(active && !!since && items.some(item => item.key === "activity"));
   useEffect(() => {
     if (!active) return;
     return () => onReady(false);
   }, [active, onReady]);
-  // Only the toolbar ticks, never the message list or composer.
-  useEffect(() => {
-    if (!active || !since) return;
-    setNow(Date.now());
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, [active, since]);
   if (!active || !Anchor) return null;
   return <Anchor collapsable={false} pointerEvents="none" style={{ position: "absolute", width: 1, height: 1 }}
-    items={visibleWork(actions, height).map(item => ({
+    items={items.map(item => ({
       ...item, value: item.key === "activity" && since ? clock(now - since) : item.value,
       selected: item.key === selected ? "yes" : "no",
     }))}

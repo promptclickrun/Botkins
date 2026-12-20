@@ -1506,7 +1506,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   // A reply or a tool can finish before the turn. Only the turn owns the working bubble.
   const turnWaits = routedRequests.some(request => !request.detached);
   const showingTurn = working && online && !chat?.waitingForOwner && !turnWaits;
-  const rippleActive = foreground && windowFocused && !decisionOpen && !optionsOpen && !showingGoal && !viewsOpen
+  const chatVisible = foreground && windowFocused && !decisionOpen && !optionsOpen && !showingGoal && !viewsOpen
     && !(workSurface && (sheet || workLayout.kind === "sheet"));
   const [pillHeight, setPillHeight] = useState(44);
   const [titleRowWidth, setTitleRowWidth] = useState(0);
@@ -1686,7 +1686,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
               chatId={chatId} view={view ?? EMPTY_CHAT} pending={pending} runPart={runPart} streaming={streaming} group={group} bot={bot} bots={bots} chatBotId={chat.botId} projectChat={projectChat}
               at={at} pin={destinationPin} finishJump={finishJump} feed={feed} position={position} setPosition={setPosition} resumeLatest={resumeLatest} followLatest={followLatest} sendText={sendText} draftText={draftText} messageActions={messageActions} openPanel={pane.show} openChat={openChat}
               room={room} viewport={viewport} dismissRail={dismissRail}
-              ripple={showingTurn ? (rippleActive ? "active" : "still") : undefined}
+              ripple={showingTurn ? (chatVisible ? "active" : "still") : undefined}
               background={!workEnabled}
               emptyView={empty && (
                 <View style={{ flex: 1, paddingTop: room.top, paddingBottom: room.dock }}>
@@ -1774,7 +1774,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
                 <View onTouchStartCapture={outsideTap.cancel} hitSlop={{ bottom: 12 }} style={{ paddingHorizontal: space.md, gap: space.sm }}>
                   <TalkBar chatId={chatId} botId={chat?.botId} />
                   {!docked && planHost && screenAction?.sharing && <ScreenHelp host={planHost} chatId={chatId} botId={chat.botId}/>}
-                  <VoiceDock chatId={chatId} hero={!!bar} active={focused} screenAction={screenAction} />
+                  <VoiceDock chatId={chatId} hero={!!bar} active={focused} visible={chatVisible} screenAction={screenAction} />
                   {!docked && <CompactionPill chatId={chatId} />}
                   {!docked && !!typingLabel && <TypingRow label={typingLabel} />}
                   {!docked && <ComposerWithDraft
@@ -1841,7 +1841,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   return (
     <View style={{ flex: 1, flexDirection: "row" }} onLayout={shape.duo || tabletWork || progress ? e => setWorkWidth(Math.floor(e.nativeEvent.layout.width)) : undefined}>
       <View style={facing ? { width: workLayout.width, minWidth: 0 } : { flex: 1, minWidth: 0 }}>{column}</View>
-      {placement.bar && <DuoBar actions={actions} selected={selected} pick={pickWork} vertical={shape.hasWorkRail} height={windowHeight} since={working && windowFocused ? turnRun?.time : undefined} onReady={setBarReady} />}
+      {placement.bar && <DuoBar actions={actions} selected={selected} pick={pickWork} vertical={shape.hasWorkRail} height={windowHeight} since={working && placement.native && chatVisible ? turnRun?.time : undefined} onReady={setBarReady} />}
       {panelAgents && <AgentCount chatId={chatId} run={turnRun?.id ?? view?.messages.at(-1)?.runId} update={setAgentSummary} />}
       {facing && <View style={{ flex: 1, minWidth: 0, marginLeft: workLayout.gap, paddingTop: insets.top, paddingBottom: bottomInset, backgroundColor: colors.canvas }}>
         {workSurface ?? (project?.folder ? <ChangesView id={project.id} chatId={chat.id} inline />

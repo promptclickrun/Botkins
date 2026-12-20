@@ -57,6 +57,7 @@ export type ThreadsOptions = {
 export const IDLE_LIVE = { active: [], streams: {}, intents: {}, thinking: {}, speakers: {}, requests: [], queued: {} };
 
 export function threadsScreen({ chats, bots = [{ id: "b1", name: "Glory", role: "Coder" }], sections = [], capabilities = ["chat-sections-v1"], canView = true, canChat = true, live = IDLE_LIVE, childWork, split, wide = false, window, duo }: ThreadsOptions) {
+  const visibility = create(() => ({ focused: true, active: true }));
   const useChatSplit = create(() => ({ active: split?.active ?? false, id: split?.id ?? (null as string | null), taps: 0, pushed: null as string | null, listShown: false }));
   /** One entry for every time a chat's row (or pinned face) drew, by chat id. */
   const rowRenders: string[] = [];
@@ -180,7 +181,7 @@ export function threadsScreen({ chats, bots = [{ id: "b1", name: "Glory", role: 
     useBackLayer: (_kind: string, _close: () => void, active: boolean) => void backLayers.push(active),
     useEdgePaneRegistration: (edge: { active: boolean; leading?: { label: string } | null }) => void edges.push(edge),
     useFrozenWhenHidden: <T,>(value: T) => value,
-    useOnShow: () => true,
+    useOnShow: (enabled = true) => enabled,
     useShape: () => useShapeState(),
     useTabReady: () => true,
     useTextPrompt: () => ({ ask() {}, node: null }),
@@ -297,7 +298,8 @@ export function threadsScreen({ chats, bots = [{ id: "b1", name: "Glory", role: 
   const listMod = phoneModule("../src/features/chat/ChatList", {
     "@/features/home/useWorkAccess": { useCanStartThread: (local: boolean) => local },
     "@react-native-menu/menu": menu,
-    "expo-router": { router: { push() {} }, useIsFocused: () => true },
+    "expo-router": { router: { push() {} }, useIsFocused: () => visibility(s => s.focused) },
+    "@/state/useAppActive": { useAppActive: (enabled: boolean) => visibility(s => enabled && s.active) },
     "lucide-react-native": iconProxy,
     "react-native": rn,
     "react-native-safe-area-context": { useSafeAreaInsets: () => ({ top: 44, bottom: 34, left: 0, right: 0 }) },
@@ -375,6 +377,7 @@ export function threadsScreen({ chats, bots = [{ id: "b1", name: "Glory", role: 
     element,
     show,
     list: list.handle,
+    visibility,
     useChatSplit,
     rowRenders,
     mounts,

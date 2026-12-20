@@ -334,12 +334,16 @@ test("a computer without sync-push-v1 paces all relay poll news at 250 ms", asyn
 });
 
 test("quiet follows heartbeat at 25 seconds and renew at four minutes", async (t) => {
-  const { link, net, relay, fetcher } = await setup();
+  const { link, net, relay, fetcher, room } = await setup();
   t.after(() => link.stop());
   net.direct = false;
   const paired = await pair(fetcher, parsePairingUrl(link.startPairing().url)!, phone);
   const client = new LinkClient(paired, { fetch: fetcher, onState() {}, onParts() {} });
   await client.call("models");
+  // The warm-up socket owns a real 200 ms idle timer. A mocked clearTimeout cannot
+  // cancel it when the follow starts. Keep the session and open its socket on one clock.
+  fetcher.rest();
+  await until(() => !relay.phonesIn(room).length, "the warm-up socket to close");
   t.mock.timers.enable({ apis: ["Date", "setTimeout", "setInterval"], now: Date.now() });
   const advance = async (ms: number) => {
     t.mock.timers.tick(ms);
@@ -355,7 +359,7 @@ test("quiet follows heartbeat at 25 seconds and renew at four minutes", async (t
   const pushes = () => relay.passed.filter(frame => frame[8] === 7);
   try {
     const [session] = link.sessions.values();
-    for (let i = 0; i < 100 && !session.follow; i++) await advance(1);
+    await settle(() => !!session.follow);
     assert.ok(session.follow);
     assert.equal(pushes().length, 0);
     const initial = relay.requests;
@@ -379,7 +383,7 @@ test("quiet follows heartbeat at 25 seconds and renew at four minutes", async (t
     assert.equal(relay.requests, initial);
     for (let i = 0; i < 12 && relay.requests === initial; i++) {
       await advance(1);
-      await settle(() => relay.requests > initial);
+      await settle(() => relay.requests > initial && !!session.follow);
     }
     assert.equal(relay.requests, initial + 1);
     assert.equal(link.sessions.size, 1);

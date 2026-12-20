@@ -20,6 +20,7 @@ import { api, attempt } from "@/state/link";
 import { usePrefs } from "@/state/prefs";
 import { useCanStartThread } from "@/features/home/useWorkAccess";
 import { type AppState, useApp } from "@/state/store";
+import { useAppActive } from "@/state/useAppActive";
 import { isTablet } from "@/ui/shape";
 import { BackdropLayer, CompactHeader, EmptyState, foldGap, Glass, IconButton, LinkBanner, listWidth, Loading, Mascot, radius, space, Tap, tint, useBackLayer, useEdgePaneRegistration, useFrozenWhenHidden, useOnShow, useShape, useTabReady, useTheme } from "@/ui";
 import { ChatBoard, type ChatBoardFrame, useDropHold } from "./ChatBoard";
@@ -149,7 +150,8 @@ function selectRunning(state: AppState): string {
 
 /** The time, kept to the half minute while the list is on show: a row's "5m" is redrawn when it becomes "6m". */
 function useNow(active: boolean): number {
-  const shown = useOnShow() && active;
+  const focused = useIsFocused();
+  const shown = useAppActive(useOnShow(active && focused));
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     if (!shown) return;
@@ -291,7 +293,7 @@ const ChatListSidebar = memo(function ChatListSidebar({
   // Subagents and teammates under their chat ("child-work-v1"), looked up once for the list.
   const workers = useMemo(() => (childWork ? workersByChat(childWork, chats) : undefined), [childWork, chats]);
 
-  const now = useNow(active);
+  const now = useNow(active && ready && synced && (listed.recent.length > 0 || listed.archived.length > 0));
   const env = useMemo<ThreadEnv>(
     () => ({ bots, unified, canView, canChat, movable: canChat && !!sections, markedId, workers, now }),
     [bots, unified, canView, canChat, sections, markedId, workers, now],
