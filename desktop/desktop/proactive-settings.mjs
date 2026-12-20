@@ -168,6 +168,8 @@ export function migrateProactive(saved, state) {
     for (const [id, held] of Object.entries(plain(gate.bots) ? gate.bots : {})) {
       if (!plain(held)) continue;
       gates[id] = { people: Object.fromEntries(Object.entries(plain(held.people) ? held.people : {}).filter(([, own]) => plain(own))) };
+      // Private delivery extensions survive switching back to the baseline.
+      if (plain(held.recommendations)) gates[id].recommendations = held.recommendations;
     }
     return {
       settings: { enabled: old.enabled !== false, bots },
