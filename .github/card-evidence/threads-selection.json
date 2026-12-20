@@ -1,0 +1,37 @@
+[
+  {
+    "source": "mobile/src/features/home/InboxUpdates.tsx",
+    "route": "Phone Work / While you were away / unread chat",
+    "test": "mobile/tests/card-shells.test.ts",
+    "action": "Mount the Work variant without an openThread override and tap the idle unread chat.",
+    "outcome": "One selection for chat-unread without a forced Inbox sheet. Navigation only: no answer, receipt or continuation. Mounted phone test, not a native Work tap."
+  },
+  {
+    "source": "mobile/src/features/home/InboxUpdates.tsx",
+    "route": "Phone Work / Chat cards / optional card",
+    "test": "mobile/tests/card-shells.test.ts",
+    "action": "Open Chat cards without a custom opener and select the optional card after a live update.",
+    "outcome": "The selection targets chat-opt at message 4. No answer, action, patch, receipt or continuation. Mounted phone test, not a native Work tap."
+  },
+  {
+    "source": "mobile/src/features/home/InboxUpdates.tsx",
+    "route": "Phone Inbox / While you were away / ordinary chat",
+    "test": "mobile/tests/brief.test.ts",
+    "action": "Mark an ordinary thread unread and open its update with both half and full Main chat preferences.",
+    "outcome": "The same thread opens without a sheet under both preferences. Navigation only, with no receipt or continuation. Mounted phone test."
+  },
+  {
+    "source": "mobile/src/features/home/InboxUpdates.tsx",
+    "route": "Phone Inbox / Chat cards / Open request",
+    "test": "mobile/tests/brief.test.ts",
+    "action": "Open the ordinary thread's review card at message zero under both Inbox preferences.",
+    "outcome": "One navigation retains the exact chat and message zero. No inline answer, receipt or continuation. Mounted phone test."
+  },
+  {
+    "source": "mobile/src/features/chat/RequestSheet.tsx",
+    "route": "Phone Needs you / Thread",
+    "test": "mobile/tests/card-shells.test.ts",
+    "action": "Tap Thread on the mounted request sheet before responding.",
+    "outcome": "One selection for chat-alpha uses the shared navigator without a standalone route replacement. No answer, receipt or continuation on navigation. Mounted phone test."
+  }
+]

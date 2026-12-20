@@ -5,6 +5,7 @@
 import { router } from "expo-router";
 import { Lightbulb, Tag } from "lucide-react-native";
 import { View } from "react-native";
+import { openChat } from "@/features/chat/navigate";
 import type { UsageReport } from "@/link/types";
 import { Badge, Group, Label, Row, space, T, useTheme } from "@/ui";
 import { Card } from "../settings/shared";
@@ -148,7 +149,7 @@ export function CostBreakdown({ report, modelName }: { report: UsageReport; mode
         <Label>Most expensive chats</Label>
         <Group>
           {chats.length ? (
-            chats.map((row) => <Row key={row.chatId} title={row.title} subtitle={row.botName + " · " + count(row.turns) + " turns"} value={apiPrice(row)} chevron onPress={() => router.push({ pathname: "/chat/[id]", params: { id: row.chatId } })} />)
+            chats.map((row) => <Row key={row.chatId} title={row.title} subtitle={row.botName + " · " + count(row.turns) + " turns"} value={apiPrice(row)} chevron onPress={() => openChat(row.chatId)} />)
           ) : (
             <Row title="No priced turns in this range" />
           )}

@@ -39,9 +39,9 @@ export async function lastOrNewChat(botId: string): Promise<string | undefined> 
   return held?.id ?? (await attempt(startBotThread(botId)));
 }
 
-/** Returns to Home (clearing any transient `/open/*` screen) and opens the chat without stacking duplicates. */
-export function showChat(id: string) {
-  openChat(id, undefined, { resetToHome: true });
+/** Clear the transient `/open/*` screen before showing Main or the selected thread. */
+export function showChat(id: string, main = false) {
+  openChat(id, undefined, { resetToHome: true, main });
 }
 
 export function showRequest(chatId: string, id: string) {

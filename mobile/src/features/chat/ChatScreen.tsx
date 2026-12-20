@@ -51,6 +51,7 @@ import { effectiveModel, effortLabel, findModel, modelName } from "@/state/model
 import { AgentChip } from "@/features/projects/AgentChip";
 import { agentFor, coordinatorModel, holdMessageModel, messageAgent, projectAgents, projectChatStatus, useAgentPicks } from "@/features/projects/projectChat";
 import { type ChatView, chatContext, pendingSends, showToast, useApp } from "@/state/store";
+import { byId } from "@/state/byId";
 import { trackCommand, trackedLabel } from "../../../../desktop/src/shared/following";
 import { call as followingCall, outbox as followingOutbox } from "@/features/today/followingOutbox";
 import { usePrefs } from "@/state/prefs";
@@ -99,7 +100,7 @@ import { ComposerWithDraft, type ModelPill, type SendOptions, useComposerDraft }
 import { MediaInView } from "./GifMedia";
 import { ChangesView } from "./Changes";
 import { ContextMeter } from "./ContextMeter";
-import { drafts, setChatListShown, useChatSplit } from "./split";
+import { clearThreadTarget, drafts, openFromList, setChatListShown, useChatSplit } from "./split";
 import { computerEpoch, holdChat, markWrote, quoteStore, restoreDraft, restoreQuote, setUnsure, useUnsureSends } from "./continuity";
 import { RECORDS_ONLY_TEXT, withRail } from "./rail";
 import { sessionTodos, showTodoPill, todoProgress } from "../../../link-host/session-todos";
@@ -308,7 +309,7 @@ function ChatMenu({ chat, bot, bots, started, working, projects, settings, onArc
         if (action === "people") return void router.push({ pathname: "/chat/people", params: { id: chat.id } });
         if (action.startsWith("changes") && project) router.push(("/chat/changes?id=" + encodeURIComponent(project.id) + "&chatId=" + encodeURIComponent(chat.id)) as Href);
         else if (action === "new" && bot)
-          void attempt(startBotThread(bot.id)).then((id) => id && (onOpen ? onOpen(id) : router.replace({ pathname: "/chat/[id]", params: { id } })));
+          void attempt(startBotThread(bot.id)).then((id) => id && (onOpen ? onOpen(id) : openChatRoute(id)));
         else if (action === "pin") void attempt(api.setChatFlags(chat.id, { pinned: !chat.pinned }), chat.pinned ? "Unpinned" : "Pinned");
         else if (action === "rename") rename();
         else if (action === regenerateTitleAction.id) regenerateTitle(chat.id);
@@ -847,15 +848,20 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   // `at` lands on one message (its place in the whole chat, from 0): Open chat on an artifact.
   const params = useLocalSearchParams<{ id: string; draft?: string; board?: string; at?: string; pin?: string }>();
   const chatId = paneId ?? params.id;
-  const { draft, board, at } = paneId ? { draft: undefined, board: undefined, at: undefined } : params;
+  const target = useChatSplit(state => paneId && !bar && state.target?.id === paneId ? state.target : undefined);
+  const { draft, board, at } = paneId ? target ?? {} : params;
   const requestedPin = paneId ? panePin : params.pin;
   const finishJump = useCallback(() => {
-    if (paneId) useChatSplit.setState({ pin: undefined });
+    if (paneId) clearThreadTarget(paneId, "at");
     else router.setParams({ at: undefined, pin: undefined });
   }, [paneId]);
   const shape = useShape();
   const leave = () => (leavePane ? leavePane() : router.back());
-  const openChat = useCallback((id: string) => (onOpen ? onOpen(id) : paneId ? useChatSplit.setState({ id, pin: undefined }) : openChatRoute(id)), [onOpen, paneId]);
+  const openChat = useCallback((id: string) => {
+    if (onOpen) return onOpen(id);
+    if (paneId && !byId(useApp.getState().parts.chats, id)?.main) return openFromList(id);
+    openChatRoute(id);
+  }, [onOpen, paneId]);
   const insets = useSafeAreaInsets();
   const { width: screenWidth, height: windowHeight } = useWindowDimensions();
   const screenHeight = sheet?.height ?? windowHeight;
@@ -968,9 +974,9 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   const splitActive = useChatSplit((split) => split.active);
   useEffect(() => {
     if (paneId || !splitActive || !focused || useChatSplit.getState().pushed !== chatId) return;
-    useChatSplit.setState({ id: chatId, pin: requestedPin, pushed: null });
+    useChatSplit.setState({ id: chatId, pin: requestedPin, pushed: null, target: at || board ? { id: chatId, at, board } : undefined });
     if (router.canGoBack()) router.back();
-  }, [paneId, splitActive, focused, chatId, requestedPin]);
+  }, [paneId, splitActive, focused, chatId, requestedPin, at, board]);
   useEffect(() => {
     if (paneId) return;
     return () => {
@@ -989,8 +995,9 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   useLayoutEffect(() => {
     if (!draft) return;
     setText(draft);
-    router.setParams({ draft: undefined });
-  }, [draft, setText]);
+    if (paneId) clearThreadTarget(paneId, "draft");
+    else router.setParams({ draft: undefined });
+  }, [draft, setText, paneId]);
   useEffect(() => {
     if (board) setPinnedId(board);
   }, [board]);
@@ -1000,7 +1007,8 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   const boardMentions = !!meta?.capabilities.includes("board-mentions-v1");
   const unpin = () => {
     setPinnedId(undefined);
-    if (board) router.setParams({ board: undefined });
+    if (board && paneId) clearThreadTarget(paneId, "board");
+    else if (board) router.setParams({ board: undefined });
   };
   // Only while the chat isn't in the list: it is loading until the computer says it's gone, and blank on an unfocused page.
   const missing = useChatScreenState(chatId, !focused);
@@ -1377,7 +1385,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
     : paneId
       ? {
           kind: "pane",
-          open: (id) => (onOpen ? onOpen(id) : useChatSplit.setState({ id, pin: undefined })),
+          open: openChat,
         }
       : {
           kind: "route",
@@ -1545,7 +1553,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
         {hasBackdrop && <BackdropLayer backdrop={backdrop} />}
         {sheet && <View style={{ position: "absolute", top: 0, left: 0, right: 0 }}>{sheet.header()}</View>}
         {threadsButton && <View style={{ position: "absolute", top: insets.top + space.xs, left: space.sm }}>{threadsButton}</View>}
-        {missing === "gone" && !paneId ? <EmptyState icon={X} title="This chat is gone" action="Back" onAction={leave} /> : missing === "loading" || paneId ? <Loading /> : null}
+        {missing === "gone" && !bar ? <EmptyState icon={X} title="This chat is gone" action="Back" onAction={leave} /> : missing === "loading" || paneId ? <Loading /> : null}
       </View>
     );
 
@@ -1682,7 +1690,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
         triggerAccessibilityEscape();
         return true;
       }}
-      style={{ flex: 1, backgroundColor: hasBackdrop ? "transparent" : colors.canvas }}
+      style={{ flex: 1, width: compact ? safeWidth : undefined, backgroundColor: hasBackdrop ? "transparent" : colors.canvas }}
     >
       {hasBackdrop && <BackdropLayer backdrop={backdrop} />}
       {/* Work display: the veil, under the chat only: no shape, the backdrop's colours still read. */}

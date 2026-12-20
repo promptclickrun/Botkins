@@ -8,6 +8,7 @@ import { useApp } from "@/state/store";
 import { hostOfId } from "@/state/unified";
 import { EmptyState, LinkBanner, Sheet, T } from "@/ui";
 import { RequestPanel } from "./RequestPanel";
+import { openChat } from "./navigate";
 
 export default function RequestSheet() {
   const { id, chatId, host } = useLocalSearchParams<{ id: string; chatId: string; host?: string }>();
@@ -35,7 +36,7 @@ export default function RequestSheet() {
     else if (seen.current) router.back();
   }, [request, focused, online, synced]);
   return (
-    <Sheet title="Needs you" action={chat ? "Thread" : undefined} onAction={() => router.replace({ pathname: "/chat/[id]", params: { id: chatId } })}>
+    <Sheet title="Needs you" action={chat ? "Thread" : undefined} onAction={() => openChat(chatId, undefined, { replace: true })}>
       <LinkBanner />
       {!!chat?.title && <T variant="headline">{chat.title}</T>}
       {!online || !synced ? <EmptyState title="Waiting for your computer" /> : request && allowed ? (

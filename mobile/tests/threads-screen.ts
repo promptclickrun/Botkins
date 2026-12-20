@@ -52,13 +52,14 @@ export type ThreadsOptions = {
   window?: number;
   /** An iPhone Duo: `setShape` and `setWindow` then fold, unfold and turn it. */
   duo?: boolean;
+  tablet?: boolean;
+  pinned?: boolean;
 };
 
 export const IDLE_LIVE = { active: [], streams: {}, intents: {}, thinking: {}, speakers: {}, requests: [], queued: {} };
 
-export function threadsScreen({ chats, bots = [{ id: "b1", name: "Glory", role: "Coder" }], sections = [], capabilities = ["chat-sections-v1"], canView = true, canChat = true, live = IDLE_LIVE, childWork, split, wide = false, window, duo }: ThreadsOptions) {
+export function threadsScreen({ chats, bots = [{ id: "b1", name: "Glory", role: "Coder" }], sections = [], capabilities = ["chat-sections-v1"], canView = true, canChat = true, live = IDLE_LIVE, childWork, split, wide = false, window, duo, tablet = false, pinned = true }: ThreadsOptions) {
   const visibility = create(() => ({ focused: true, active: true }));
-  const useChatSplit = create(() => ({ active: split?.active ?? false, id: split?.id ?? (null as string | null), taps: 0, pushed: null as string | null, listShown: false }));
   /** One entry for every time a chat's row (or pinned face) drew, by chat id. */
   const rowRenders: string[] = [];
   /** A row that was created, and one that was thrown away, by the chat it held then. */
@@ -216,12 +217,23 @@ export function threadsScreen({ chats, bots = [{ id: "b1", name: "Glory", role: 
     },
     attempt: async (work: Promise<unknown>) => work,
   };
-  const splitMod = {
-    openFromList: (id: string) => void opened.push(id),
-    setChatListShown: (listShown: boolean) => useChatSplit.setState({ listShown }),
-    toggleChatListShown: () => useChatSplit.setState((now) => ({ listShown: !now.listShown })),
-    useChatSplit,
+  const routes: (string | { pathname: string; params?: Record<string, string> })[] = [];
+  const router = {
+    canGoBack: () => routes.length > 0, back: () => routes.pop(),
+    replace: route => routes.splice(-1, 1, route), dismissTo: route => routes.splice(0, routes.length, route),
+    push: route => { routes.push(route); if (route.pathname === "/chat/[id]") pushed.push(route.params.id); },
   };
+  const primeChat = (id: string) => void opened.push(id);
+  const splitMod = phoneModule("../src/features/chat/split", { "@/state/link": { primeChat } });
+  const destinations = phoneModule("../src/features/all/open", {
+    "expo-router": { router }, "@/state/prefs": { usePrefs: { getState: () => ({ bar: pinned ? ["chats"] : [] }) } },
+  });
+  const navigate = phoneModule("../src/features/chat/navigate", {
+    "expo-router": { router }, "expo-router/build/global-state/navigationRef": { navigationRef: { isReady: () => false } },
+    "@/features/spaces/logic": {}, "@/features/all/open": destinations, "@/state/link": { primeChat }, "./split": splitMod,
+  });
+  const { useChatSplit } = splitMod;
+  if (split) useChatSplit.setState(split);
   const sectionMenus = { moveToSection: () => ({ id: "section", title: "Move to section" }), newSection: () => {}, runSectionAction: () => {}, runSectionChoice: () => false, sectionActions: () => [] };
   const menu = { MenuView: (props: { children?: unknown }) => el("MenuView", null, props.children as never) };
 
@@ -298,7 +310,7 @@ export function threadsScreen({ chats, bots = [{ id: "b1", name: "Glory", role: 
   const listMod = phoneModule("../src/features/chat/ChatList", {
     "@/features/home/useWorkAccess": { useCanStartThread: (local: boolean) => local },
     "@react-native-menu/menu": menu,
-    "expo-router": { router: { push() {} }, useIsFocused: () => visibility(s => s.focused) },
+    "expo-router": { router, useIsFocused: () => visibility(s => s.focused) },
     "@/state/useAppActive": { useAppActive: (enabled: boolean) => visibility(s => enabled && s.active) },
     "lucide-react-native": iconProxy,
     "react-native": rn,
@@ -307,13 +319,13 @@ export function threadsScreen({ chats, bots = [{ id: "b1", name: "Glory", role: 
     "@/state/link": link,
     "@/state/prefs": { usePrefs: (select: (prefs: { backdrop: string; chatChipOrder: string[]; threadsMenuMode: string }) => unknown) => select({ backdrop: "clean", chatChipOrder: [], threadsMenuMode: "auto-close" }) },
     "@/state/store": { useApp },
-    "@/ui/shape": { isTablet: () => false },
+    "@/ui/shape": { isTablet: () => tablet },
     "@/ui": ui,
     "./ChatBoard": boardMod,
     "./ChatScreen": { ChatPane },
     "./childWork": childWorkMod,
-    "./IPadThreadsDrawer": { IPadThreadsSplit: "IPadThreadsSplit" },
-    "./navigate": { openChat: (id: string) => void pushed.push(id) },
+    "./IPadThreadsDrawer": { IPadThreadsSplit: ({ chatPane, renderSidebar }) => el("IPadThreadsSplit", null, renderSidebar({ active: true }), chatPane) },
+    "./navigate": navigate,
     "./open": { markChatsPageRead: async () => {} },
     "./split": splitMod,
     "./sectionMenus": sectionMenus,
@@ -379,6 +391,10 @@ export function threadsScreen({ chats, bots = [{ id: "b1", name: "Glory", role: 
     list: list.handle,
     visibility,
     useChatSplit,
+    splitMod,
+    navigate,
+    router,
+    routes,
     rowRenders,
     mounts,
     unmounts,

@@ -1,6 +1,7 @@
 // Pinned destinations use their own tab. From the phone dock, the rest share More.
 // Links from inside another screen keep their standalone page and native Back.
 import { type Href, router } from "expo-router";
+import type { StackState } from "@/features/chat/chatNavigation";
 import { usePrefs } from "@/state/prefs";
 import type { PinId } from "@/state/tabs";
 import { isPin, type PlaceId, placeRoute } from "./places";
@@ -9,6 +10,23 @@ const TAB_ROUTES: Record<PinId, string> = { chats: "/chats", projects: "/studio"
 
 /** Whether a tab is on the bar now. */
 export const onBar = (id: PinId) => usePrefs.getState().bar.includes(id);
+
+/** Remove the picker or deep link, never leaving it under the new conversation. */
+export function showThreads(replace: boolean, stack?: StackState) {
+  const top = stack?.routes.at(-1);
+  if (onBar("chats")) {
+    if (top?.name === "(tabs)") return openPlace("chats");
+    return router.dismissTo("/chats");
+  }
+  const place = stack?.routes.findLast(route => route.name === "place/[id]");
+  const href = { pathname: "/place/[id]", params: { id: "chats" } } as const;
+  if (place?.params?.id === "chats") {
+    if (place !== top) router.dismissTo(href);
+    return;
+  }
+  if (replace) return router.replace(href);
+  openPlace("chats");
+}
 
 export function openPlace(id: PlaceId, from: "page" | "dock" = "page") {
   if (isPin(id) && onBar(id)) return router.navigate(TAB_ROUTES[id] as Href);

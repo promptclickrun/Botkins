@@ -100,6 +100,7 @@ test("Learn from chats targets the bot's computer, follows desktop edits and sho
   await w.store.loadLearning("B");
   const selected = { ...bot, id: scopeId("B", bot.id) };
   const screen = phoneModule("../src/features/bots/BotLearning", {
+    "@/features/chat/navigate": {},
     ...w.modules, "@/state/learning": w.store,
     "@/state/link": { ...w.modules["@/state/link"], attempt: (work: Promise<unknown>) => work },
     "@/state/hooks": { useBot: () => selected, useHostCapability: (cap: string, id: string) => id === "B" && B.caps.includes(cap), useHostMember: () => false, usePart: () => [] },

@@ -7,6 +7,7 @@ import type { UsageReport } from "@/link/types";
 import { shareFrom } from "@/state/files";
 import { useBots, useHostCapability, useHostMember, useModelsFor, useOnline, useSettings } from "@/state/hooks";
 import { BillingFigures, CostBreakdown, DecisionFigures, PriceChart } from "@/features/usage/Cost";
+import { openChat } from "@/features/chat/navigate";
 import { api, attempt, callHost, hostView, loadUnifiedUsage } from "@/state/link";
 import { useApp } from "@/state/store";
 import { exportBotIdForHost } from "@/state/unified";
@@ -102,7 +103,7 @@ function ChatContextRow({ row, index, visible, sort, toneColor }: {
     <Tap
       accessibilityRole="button"
       accessibilityLabel={row.title + ", " + row.botName + ", " + metricSummary + ", cache " + cacheLabel + ", " + subDetail}
-      onPress={() => router.push({ pathname: "/chat/[id]", params: { id: row.chatId } })}
+      onPress={() => openChat(row.chatId)}
       style={[
         { paddingHorizontal: space.lg, paddingVertical: space.md, gap: 6, minHeight: 64 },
         index > 0 && { borderTopWidth: 1, borderTopColor: colors.line },

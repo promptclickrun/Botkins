@@ -4,6 +4,7 @@
 import { router, useLocalSearchParams } from "expo-router";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Alert, View } from "react-native";
+import { openChat } from "@/features/chat/navigate";
 import type { BotLearning as Learning, LearningChange, LearningPatch, LearningPattern, LearnedSkill, RepairThread, SkillEvidenceLink, UpkeepRun, UpkeepStopResult, UpkeepUndoResult } from "@/link/types";
 import { useBot, useHostCapability, useHostMember, usePart } from "@/state/hooks";
 import { changeAgentLearning, learningReady, loadLearning, retryLearning, useLearning } from "@/state/learning";
@@ -171,10 +172,7 @@ export default function BotLearning() {
   const openEvidenceChat = (link: Extract<SkillEvidenceLink, { type: "chat" }>) => {
     const scoped = parseScopedId(botId ?? id ?? "");
     const chatId = scoped ? scopeId(scoped.hostId, link.chatId) : link.chatId;
-    router.push({
-      pathname: "/chat/[id]",
-      params: { id: chatId, ...(typeof link.message === "number" ? { at: String(link.message) } : {}) },
-    });
+    openChat(chatId, typeof link.message === "number" ? { at: String(link.message) } : undefined);
   };
   const stopUpkeep = () => {
     if (!canLoad || !botId || !rpcTarget) return;

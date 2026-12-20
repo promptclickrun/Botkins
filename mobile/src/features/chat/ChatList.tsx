@@ -27,7 +27,7 @@ import { ChatBoard, type ChatBoardFrame, useDropHold } from "./ChatBoard";
 import { ChatPane } from "./ChatScreen";
 import { workersByChat } from "./childWork";
 import { IPadThreadsSplit } from "./IPadThreadsDrawer";
-import { openChat } from "./navigate";
+import { openThreadPage } from "./navigate";
 import { markChatsPageRead } from "./open";
 import { openFromList, setChatListShown, toggleChatListShown, useChatSplit } from "./split";
 import { newSection, runSectionAction, sectionActions } from "./sectionMenus";
@@ -131,7 +131,8 @@ function ThreadsHeader({ frame, children }: { frame: ChatBoardFrame; children: R
   );
 }
 
-const leaveSplitPane = () => useChatSplit.setState({ id: null, pin: undefined });
+const leaveSplitPane = () => useChatSplit.setState({ id: null, pin: undefined, target: undefined });
+const newThread = () => router.push({ pathname: "/chat/new", params: { fromThreads: "1" } });
 const openBookList = () => setChatListShown(true);
 const closeList = () => setChatListShown(false);
 
@@ -335,7 +336,7 @@ const ChatListSidebar = memo(function ChatListSidebar({
             onToggleRoutines={routineChip ? toggleRoutineChats : undefined}
             section={canView ? sections?.find((section) => picked === "section:" + section.id) : undefined}
           />
-          {canStart && <IconButton icon={SquarePen} label="New chat" variant="accent" size={44} onPress={() => router.push("/chat/new")} />}
+          {canStart && <IconButton icon={SquarePen} label="New chat" variant="accent" size={44} onPress={newThread} />}
           {onCollapse && <IconButton icon={PanelLeftClose} label="Collapse threads menu" size={44} onPress={onCollapse} />}
         </>
       }
@@ -346,7 +347,7 @@ const ChatListSidebar = memo(function ChatListSidebar({
       {waiting ? (
         <Loading />
       ) : nothing ? (
-        <EmptyState art={<Mascot size={104} />} title="No chats yet" action={canStart ? "New chat" : undefined} onAction={canStart ? () => router.push("/chat/new") : undefined} />
+        <EmptyState art={<Mascot size={104} />} title="No chats yet" action={canStart ? "New chat" : undefined} onAction={canStart ? newThread : undefined} />
       ) : (
         <View style={{ gap: space.md }}>
           <SearchField value={query} onChange={setQuery} />
@@ -389,6 +390,7 @@ function ChatListScreen({ ready }: { ready: boolean }) {
   const split = room || duo;
   const pickedId = useChatSplit((state) => state.id);
   const panePin = useChatSplit((state) => state.pin);
+  const target = useChatSplit((state) => state.target);
   const taps = useChatSplit((state) => state.taps);
   // The Threads list shown over or beside the Duo chat closes on chat selection or a pose change.
   const listShown = useChatSplit((state) => (tablet ? false : state.listShown));
@@ -404,13 +406,12 @@ function ChatListScreen({ ready }: { ready: boolean }) {
   }, [room, pickedId, chats, showRoutineChats]);
   const paneId = pickedId ?? firstShownId;
   const focused = useIsFocused();
-  const paneChat = paneId ? chats.find((chat) => chat.id === paneId) : undefined;
   // Give the second slot to work instead of squeezing three columns into the inner display.
   const [workFor, setWorkFor] = useState<string | null>(null);
   const flat = room && shape.pose === "flat";
   const canSwap = duo && flat && width - shape.left - shape.right >= 720;
   const fixedList = flat && !(canSwap && workFor && workFor === paneId);
-  const toggled = !tablet && !!paneChat && (duo ? !flat : room && shape.pose === "book");
+  const toggled = !tablet && !!paneId && (duo ? !flat : room && shape.pose === "book");
   useEdgePaneRegistration({
     active: focused && toggled && !listShown,
     leading: { open: openBookList, label: "Threads" },
@@ -421,26 +422,21 @@ function ChatListScreen({ ready }: { ready: boolean }) {
   }, [split]);
   // The newest chat is open beside the list until the person picks another (its row is marked).
   useEffect(() => {
-    if (split && paneId && !pickedId) useChatSplit.setState({ id: paneId });
+    if (split && paneId && !pickedId && !useChatSplit.getState().id) useChatSplit.setState({ id: paneId });
   }, [split, paneId, pickedId]);
   // A picked chat that the list had and lost (deleted elsewhere) is let go.
   const had = useRef<string | null>(null);
   useEffect(() => {
     if (!pickedId) return;
     if (chats.some((chat) => chat.id === pickedId)) had.current = pickedId;
-    else if (had.current === pickedId) useChatSplit.setState({ id: null, pin: undefined });
+    else if (had.current === pickedId) leaveSplitPane();
   }, [chats, pickedId]);
-  // Folding with a chat open beside the list: it goes on its own page, so the person stays in it.
-  // Only while the list is the screen in front; under another tab or page nothing moves.
-  const before = useRef(split);
-  useEffect(() => {
-    const was = before.current;
-    before.current = split;
-    if (was && !split && pickedId && focused) {
-      useChatSplit.setState({ id: null, pin: undefined, pushed: pickedId });
-      openChat(pickedId, panePin ? { pin: panePin } : undefined);
-    }
-  }, [split, pickedId, panePin, focused]);
+  // The list must be under the compact page, not a picker or the tab that started the chat.
+  useLayoutEffect(() => {
+    if (split || !focused || !pickedId || useChatSplit.getState().id !== pickedId) return;
+    useChatSplit.setState({ id: null, pin: undefined, target: undefined, pushed: pickedId });
+    openThreadPage({ id: pickedId, ...(target?.id === pickedId && target), ...(panePin && { pin: panePin }) });
+  }, [split, pickedId, panePin, target, focused]);
 
   if (!split) return <View style={{ flex: 1, ...shape.margins }}><ChatListSidebar ready={ready} active inner={false} pickedId={pickedId} /></View>;
 
