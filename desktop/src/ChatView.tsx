@@ -15,7 +15,6 @@ import AlertActions from "./AlertActions";
 import { alertText } from "./shared/proactiveCard";
 import { helloLine, starterPrompts } from "./shared/starterPrompts";
 import { detectClientTimeZone } from "./shared/timezones";
-import { activeThoughtParagraph } from "./shared/workStory";
 import { cacheNeedsTick, cacheTone, formatCacheStatus } from "./shared/cacheWindow";
 import WorkflowActionCard from "./WorkflowActionCard";
 import A2uiSurface, { pendingDecision } from "./A2uiSurface";
@@ -99,7 +98,7 @@ import { backgroundWork, WorkNotices, type WorkJob } from "./WorkJobs";
 import { LiveSegment } from "./LiveSegment";
 import { ContextRail } from "./ContextRail";
 import { runActivityMenuSummary } from "./island";
-import { storySteps } from "./activityStory";
+import { activeThoughtHeadline, storySteps } from "./activityStory";
 import { ComposerDockContext, GoalContext, QuoteContext } from "./Composer";
 import { GoalButton, GoalSheet } from "./GoalSheet";
 import { MentionChips } from "./MentionMenu";
@@ -1168,7 +1167,7 @@ function ChatViewBody({
       : 0;
   const liveThoughtText =
     latest?.status === "Working" && showThinking
-      ? activeThoughtParagraph(latest.reasoning, liveThinking)
+      ? activeThoughtHeadline(latest.reasoning, liveThinking)
       : "";
   const follow = useCallback(() => {
     const el = scroller.current;
@@ -2015,7 +2014,7 @@ function ChatViewBody({
         more={visibleOlderWork}
       />
     ) : null;
-    const liveThought = live && !hasText && showThinking ? activeThoughtParagraph(orderedRun.reasoning, liveThinking) : "";
+    const liveThought = live && !hasText && showThinking ? activeThoughtHeadline(orderedRun.reasoning, liveThinking) : "";
     const groupTranscript = group
       ? events.map((event) => {
           const visible = event.kind === "reply" || !folded || event.kind === "person" || event.kind === "command" || event.kind === "interim-canvas" || event.kind === "handoff" || event.kind === "call" || event.kind === "image" /* Image generation mount */;
@@ -2045,7 +2044,7 @@ function ChatViewBody({
             {renderAssistantBody(currentBot ?? bot, <LiveReply updates={updates} workspace={workspace} files={files} follow={follow} />)}
           </article>
         )}
-        {/* While the turn runs, its newest thought paragraph streams whole until the reply starts. */}
+        {/* While the turn runs, its newest thought shows as one headline until the reply starts. Activity has the whole thought. */}
         {!!liveThought && (
           <div className="live-thought" aria-live="polite">
             <p>{liveThought}</p>

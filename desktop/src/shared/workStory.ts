@@ -264,35 +264,6 @@ export function pairOfWork(work: WorkInChat): { steps: "open" | "folded"; thinki
 }
 
 /**
- * The newest non-empty paragraph of a streaming thought: splits on blank lines so a newly
- * streaming paragraph replaces the prior one in full with no height clamp or truncation ellipsis.
- */
-export function latestThoughtParagraph(text: string | undefined): string {
-  if (!text) return "";
-  const blocks = text.split(/\r?\n[ \t]*\r?\n+/);
-  for (let i = blocks.length - 1; i >= 0; i--) {
-    const block = blocks[i].trim();
-    if (block) return block;
-  }
-  return "";
-}
-
-/** The newest non-empty thought paragraph across a turn's reasoning items, or a legacy live string. */
-export function activeThoughtParagraph(
-  reasoning: readonly { text: string }[] | undefined,
-  fallback?: string,
-): string {
-  if (reasoning?.length) {
-    for (let i = reasoning.length - 1; i >= 0; i--) {
-      const paragraph = latestThoughtParagraph(reasoning[i].text);
-      if (paragraph) return paragraph;
-    }
-    return "";
-  }
-  return latestThoughtParagraph(fallback);
-}
-
-/**
  * The three independent Chat visibility switches (Updates, Thinking, Tool calls), settled from a
  * saved record. Existing users migrate from their Work in chat choice (off turns Thinking and Tool
  * calls off; lines/full keeps both on) while preserving their saved Updates choice. New users get

@@ -1,7 +1,7 @@
 // The turn a bot is working on now. Its one plain action sits beside Ripple at the end of the chat,
 // and its work opens above the dots (LiveSegment.tsx, the approved 1219 design). This row shows
-// only the bot's newest thought as it streams (muted, at most four lines, its top faded with a mask
-// so it reads on any backdrop; none with Thinking off), and then the reply as it is written.
+// only the bot's newest thought as it streams, as one muted headline (thoughtHeadline; Activity has
+// the whole thought; none with Thinking off), and then the reply as it is written.
 // Interim updates are `TurnText` rows where they came (Updates). A turn that folds once it ends
 // keeps room under its text for the reply's footer and the line above the reply, so the chat's end
 // stays where it is when Ripple goes.
@@ -11,7 +11,7 @@ import { useChatPrefs } from "@/state/chatPrefs";
 import { usePrefs } from "@/state/prefs";
 import { useApp } from "@/state/store";
 import { BotAvatar, Markdown, space, T, useTheme } from "@/ui";
-import { latestThoughtParagraph } from "../../../../desktop/src/shared/workStory";
+import { thoughtHeadline } from "./activityStory";
 import { bubbleFitsContent, resolveAgentBubble } from "./agentBubble";
 import { Aside } from "./Aside";
 import { FEED } from "./feedModel";
@@ -69,8 +69,9 @@ export function LiveTurn({ chatId, bot, group, bots, item }: { chatId: string; b
   const resolved = resolveLiveBody(item, body, latestRun);
   const visible = liveTurnDisplay({ stream: resolved.text, thinking: resolved.thinking, intent, work, showThinking, showUpdates });
   const stream = visible.stream;
-  // The thought gives way to the reply: once text comes, it is the reply's place.
-  const thinking = !stream ? latestThoughtParagraph(visible.thinking) : "";
+  // The thought gives way to the reply: once text comes, it is the reply's place. Its headline is
+  // taken here, once, from the whole thought: a title holds over its body, and Activity has the rest.
+  const thinking = !stream ? thoughtHeadline(visible.thinking) : "";
   return (
     <View style={{ gap: space.sm + 2 }}>
       {(group || item.externalReply) && !!stream && (

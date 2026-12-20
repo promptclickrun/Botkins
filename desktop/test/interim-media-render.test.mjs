@@ -148,6 +148,23 @@ test("ActivityPanel forwards ChatFiles to RichText and shows full interim update
   assert.match(doneHtml, /data-has-files="yes"/, "ActivityPanel forwards ChatFiles to inline interim RichText");
 });
 
+test("ActivityPanel says a thought's title once: the heading, then the thought from after it", () => {
+  const thought = (text) => ({ id: "run-t", chatId: "chat-1", title: "Plan", status: "Completed", time: 1000, finished: 9000, reasoning: [{ id: "t1", text, started: 1200, finished: 1900 }] });
+  const panel = (text) => renderToStaticMarkup(React.createElement(ActivityPanel, { run: thought(text), botName: "Pip", workers: [], updates: [], files: sampleFiles }));
+
+  const titled = panel("**Reading the plan**\n\nThe file lists three legs.\n\n**Checking fares**\n\nCheapest first.");
+  assert.match(titled, /<h3 class="insp-sel-title">Reading the plan<\/h3>/);
+  assert.match(titled, /<div class="insp-thought"><div class="rich-text-stub"[^>]*>The file lists three legs\.\n\n\*\*Checking fares\*\*\n\nCheapest first\.<\/div><\/div>/, "the whole thought from after its title, later titles and all");
+  assert.doesNotMatch(titled, /\*\*Reading the plan\*\*/, "the title is not said again under its heading");
+
+  const bare = panel("**Inspecting the files**");
+  assert.match(bare, /<h3 class="insp-sel-title">Inspecting the files<\/h3>/);
+  assert.doesNotMatch(bare, /insp-thought|No thinking was shared/, "a title with nothing after it has nothing more to show");
+
+  const prose = panel("Why the test fails. The discount runs twice.");
+  assert.match(prose, /<div class="insp-thought"><div class="rich-text-stub"[^>]*>Why the test fails\. The discount runs twice\.<\/div><\/div>/, "a thought with no title reads whole");
+});
+
 test("ChapterSummary renders full interim updates without truncation or a click-to-read button", () => {
   const run = {
     time: 1000,

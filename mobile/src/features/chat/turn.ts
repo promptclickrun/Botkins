@@ -22,7 +22,7 @@ import type { Message, PanePanel, Reasoning, Run, Step, Subagent } from "@/link/
 import type { RouteStep } from "@/features/models/modelRouter";
 import { isBridgeWrapperTool, isLookupStep, isStepCoveredByRail, stepHeadline } from "./activityModel";
 import { crewOf, finishedCrewLine, isBackground } from "./activityStory";
-import { latestThoughtParagraph, workDuration, workLine, type WorkInChat } from "../../../../desktop/src/shared/workStory";
+import { workDuration, workLine, type WorkInChat } from "../../../../desktop/src/shared/workStory";
 import { isAnswerReceipt } from "./agentRailModel";
 import { callDividers, type CallDivider } from "./agentCalls";
 import { filterRunForWorkerLedger, type ChildWorkRow } from "./childWork";
@@ -649,8 +649,9 @@ export function chatTimeline(input: TimelineInput): Item[] {
     }
     const rest = text.slice(offset);
     // The newest part goes with the text being written, at the bottom: the newest thought, as it grows
-    // (an older computer sends it as live text before it lists any thought).
-    const thinking = !liveThinking ? "" : thought ? latestThoughtParagraph(thought.text) : !run.reasoning?.length ? latestThoughtParagraph(input.live?.thinking ?? "") : "";
+    // (an older computer sends it as live text before it lists any thought). It goes as written:
+    // the row takes its one headline from the whole of it (LiveTurn.tsx).
+    const thinking = !liveThinking ? "" : thought ? thought.text.trim() : !run.reasoning?.length ? (input.live?.thinking ?? "").trim() : "";
     const ids = liveThinking && thought ? [thought.id] : run.reasoning?.length ? [] : undefined;
     items.push(...kept(), ...live(run, thinking, group ? rest : rest.replace(/^\s+/, ""), offset, ids, group ? "raw" : "segment"));
   };
@@ -863,7 +864,7 @@ export function chatTimeline(input: TimelineInput): Item[] {
   // The turn under way: always after any standalone messages (such as live voice) that happened while it ran.
   if (!ends) return items;
   if (current && !done.has(current.id)) block(current.id);
-  else if (streaming && !current) items.push(...live(undefined, liveThinking ? latestThoughtParagraph(input.live?.thinking ?? "") : "", input.live?.stream ?? "", 0, undefined, "raw"));
+  else if (streaming && !current) items.push(...live(undefined, liveThinking ? (input.live?.thinking ?? "").trim() : "", input.live?.stream ?? "", 0, undefined, "raw"));
 
   // A screen shown outside any turn sits by its time.
   for (const panel of screens) {
