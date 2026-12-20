@@ -1,7 +1,5 @@
-// The turn a bot is working on now. Its one plain action sits beside Ripple at the end of the chat,
-// and its work opens above the dots (LiveSegment.tsx, the approved 1219 design). This row shows
-// only the bot's newest thought as it streams, as one muted headline (thoughtHeadline; Activity has
-// the whole thought; none with Thinking off), and then the reply as it is written.
+// The streaming reply, or the newest thought when the chat has no typing dots.
+// With dots, LiveSegment owns the thought and the work it opens (useFeedItems.ts).
 // Interim updates are `TurnText` rows where they came (Updates). A turn that folds once it ends
 // keeps room under its text for the reply's footer and the line above the reply, so the chat's end
 // stays where it is when Ripple goes.

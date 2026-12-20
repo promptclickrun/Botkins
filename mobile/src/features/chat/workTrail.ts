@@ -1,9 +1,8 @@
-// A turn's work as the chat shows it (the approved 1219 design, 2026-12-19). While the turn runs,
-// one plain action sits beside Ripple; a tap opens the trail above the dots: the bot's own calls in
-// groups, then a row for each helper, worker and background command the turn started. Once it ended,
-// one muted "Worked for 42s · 2 still running" line above the final reply opens to the same rows.
+// The status above Ripple opens the live trail. A finished reply uses the same groups
+// of calls and rows for each helper, worker and background command.
 // No React Native imports, so tests/work-trail.test.ts runs it.
 import type { Run, Step } from "@/link/types";
+import type { FoldEntry } from "./fold";
 import { isBridgeWrapperTool, isLookupStep, stepHeadline } from "./activityModel";
 import { crewOf, storySteps } from "./activityStory";
 import { type ChildWorkRow, type ChildWorkStatus, filterRunForWorkerLedger, previewWords, waitingReasonWords, workerTree } from "./childWork";
@@ -30,9 +29,8 @@ export type WorkCounts = { running: number; waiting: number; failed: number };
 const STATUS: Record<string, ChildWorkStatus> = { Running: "running", Done: "done", Failed: "failed", Stopped: "stopped" };
 
 /**
- * The plain action beside Ripple: the bot's own call under way (with Tool calls on), else what it
+ * The fallback when there is no thought headline: the bot's own call under way (with Tool calls on), else what it
  * says it is doing, else "Working". Never a helper's call or a background command: those are rows.
- * No thought heading: the live thought is already in the chat when Thinking is on.
  */
 export function liveAction(run: Run | undefined, { intent, tools }: { intent?: string; tools: boolean }): string {
   const step = tools ? foregroundStep(run?.steps) : undefined;
@@ -44,6 +42,18 @@ export function liveAction(run: Run | undefined, { intent, tools }: { intent?: s
 export function trailSteps(run: Run, live: boolean): Step[] {
   const now = live ? foregroundStep(run.steps) : undefined;
   return storySteps(run.steps, run).filter((step) => step !== now && !isBridgeWrapperTool(step.name) && !(isLookupStep(step) && step.status !== "Failed"));
+}
+
+/** Interleave thoughts and calls as in the reply fold. The active call gets its own detail row. */
+export function liveEntries(steps: Step[], reasoning: Run["reasoning"], fallback?: string): FoldEntry[] {
+  const entries = [
+    ...(reasoning ?? []).filter(thought => thought.text.trim()).map(thought => ({
+      at: thought.started, entry: { kind: "thought" as const, key: "t" + thought.id, text: thought.text },
+    })),
+    ...steps.map(step => ({ at: step.started, entry: { kind: "step" as const, key: "s" + step.id, step } })),
+  ].sort((a, b) => a.at - b.at).map(item => item.entry);
+  if (!reasoning?.length && fallback?.trim()) entries.push({ kind: "thought", key: "live", text: fallback });
+  return entries;
 }
 
 /**
@@ -89,7 +99,7 @@ export function workCounts(rows: readonly WorkRow[]): WorkCounts {
   return { running: count("running"), waiting: count("waiting"), failed: count("failed") };
 }
 
-/** The quiet second line beside Ripple: "2 in background". Waiting work says so on its own, in the warning colour. */
+/** The quiet second line above Ripple: "2 in background". Waiting work says so on its own, in the warning colour. */
 export const backgroundWords = (counts: WorkCounts): string => (counts.running ? counts.running + " in background" : "");
 
 export const needsYouWords = (waiting: number): string => (waiting ? waiting + (waiting === 1 ? " needs you" : " need you") : "");

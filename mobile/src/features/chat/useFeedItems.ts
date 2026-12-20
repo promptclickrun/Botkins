@@ -24,10 +24,12 @@ export type FeedItems = {
   prefs: TurnPrefs;
   /** A live turn's row is in the list. */
   live: boolean;
+  /** While the dots are visible, the footer owns the current thought until reply text arrives. */
+  status?: Extract<Item, { kind: "live" }>;
   writing: boolean;
 };
 
-export function useFeedItems({ chatId, view, runPart, streaming, group, pending }: { chatId: string; view: ChatView; /** The chat's run part: the turn under way, or its newest turn when that ended without a reply. */ runPart?: Run | null; streaming: boolean; group: boolean; pending: readonly (Message & { clientMessageId: string })[] }): FeedItems {
+export function useFeedItems({ chatId, view, runPart, streaming, group, pending, statusInFooter }: { chatId: string; view: ChatView; /** The chat's run part: the turn under way, or its newest turn when that ended without a reply. */ runPart?: Run | null; streaming: boolean; statusInFooter?: boolean; group: boolean; pending: readonly (Message & { clientMessageId: string })[] }): FeedItems {
   const timeline = useCapability(TIMELINE_V1);
   const panesOn = useCapability("side-pane-v1");
   const markPositions = useTurnMarks(useShallow((all) => Object.fromEntries(
@@ -84,9 +86,10 @@ export function useFeedItems({ chatId, view, runPart, streaming, group, pending 
     }
     return undefined;
   }, [structural]);
-  // A live row with nothing to draw yet has no place in the list.
-  const showLive = useApp((state) => !liveItem || liveRowVisible(liveItem, state.texts[chatId], state.running[chatId], prefs));
+  // Pass the segment, not its growing body. A paused turn without dots keeps its inline thought.
+  const status = statusInFooter && !hasAnswer ? liveItem : undefined;
+  const showLive = useApp((state) => !liveItem || (!status && liveRowVisible(liveItem, state.texts[chatId], state.running[chatId], prefs)));
   const items = useMemo(() => (showLive || !liveItem ? structural : structural.filter((item) => item !== liveItem)), [structural, liveItem, showLive]);
   const rows = useMemo(() => feedRows(items, pending), [items, pending]);
-  return { items, rows, prefs, live: !!liveItem && showLive, writing };
+  return { items, rows, prefs, live: !!liveItem && showLive, status, writing };
 }

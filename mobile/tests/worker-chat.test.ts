@@ -5,6 +5,7 @@ import { test } from "node:test";
 import { act, createElement as el, type ReactNode } from "react";
 import * as work from "../src/features/chat/childWork";
 import { mount, phoneModule } from "./render-phone";
+import { liveStatus } from "./live-status";
 
 test("a subagent's page reads as a chat, and its message box sends to the worker", async () => {
   const T0 = 1_800_000_000_000;
@@ -33,13 +34,25 @@ test("a subagent's page reads as a chat, and its message box sends to the worker
     "@/state/chatPrefs": { useChatPrefs: (pick: (state: typeof prefs) => unknown) => pick(prefs) },
     "@/ui": { ...theme, Glass: "Glass", Label: "Label", Markdown: "Markdown", T: "Text", Tap: "Tap" },
     "./bits": { workWidth: {} }, "./childWork": work, "./FoldRow": { flipFold() {}, TrailList: "Trail", useFoldOpen: (_key, initial) => initial },
-    "./LiveThought": { LiveThought: "Thought" }, "./Ripple": { Ripple: "Ripple" },
+    "./LiveStatus": liveStatus, "./Ripple": { Ripple: "Ripple" },
   });
-  const live = el(rows.WorkerLive, { row, item: { kind: "work", key: "active", steps: detail.log, thoughts: [], steers: [] }, inView: {} });
+  const live = el(rows.WorkerLive, { row, item: { kind: "work", key: "active", steps: detail.log, thoughts: [{ id: "t", text: "**Reviewing relay**\n\nChecking wake support.", started: T0 + 10 }], steers: [] }, inView: {} });
   prefs.work = "full";
   const preview = await mount(live);
   const dots = preview.root.root.findByType("Ripple");
-  assert.equal(preview.root.root.findAllByType("Trail").length, 1);
+  const status = () => preview.root.root.findByProps({ testID: "live-action" });
+  assert.equal(status().props.accessibilityLabel, "Reviewing relay");
+  assert.equal(status().props.accessibilityState.expanded, true);
+  assert.equal(status().findAllByType("Down").length, 0);
+  assert.equal(dots.parent!.children.at(-1), dots);
+  const trail = preview.root.root.findByType("Trail");
+  assert.equal(trail.props.steps.size, 2);
+  assert.deepEqual(trail.props.lines.map(line => line.kind), ["thought", "stretch"]);
+  prefs.work = "lines";
+  await act(async () => preview.root.update(el(rows.WorkerLive, live.props)));
+  assert.equal(status().props.accessibilityState.expanded, false);
+  assert.equal(status().findAllByType("Right").length, 0);
+  assert.equal(preview.root.root.findAllByType("Trail").length, 0);
   prefs.work = "off";
   await act(async () => preview.root.update(el(rows.WorkerLive, live.props)));
   assert.equal(preview.root.root.findByType("Ripple"), dots);

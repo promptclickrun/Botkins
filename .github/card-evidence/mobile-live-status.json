@@ -1,0 +1,10 @@
+[
+  {
+    "source": "mobile/src/features/chat/useFeedItems.ts",
+    "client": "Mobile",
+    "route": "Chats and Threads with an older interactive card in the feed",
+    "action": "Enter a partial answer, scroll to a later turn, switch from Off to Full, show the typing dots and return to the card.",
+    "outcome": "The status moves into the footer and the separate thought row disappears. The card stays mounted once with its draft and a single action target. No answer, receipt or continuation is triggered by the display change. Tested with the React renderer and a stand-in list and card. Native phone and Duo gestures remain unverified.",
+    "test": "mobile/tests/chat-feed.test.ts"
+  }
+]

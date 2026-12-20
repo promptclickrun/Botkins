@@ -4,6 +4,7 @@ import { createElement as el, Fragment, useState } from "react";
 import { createStore } from "zustand/vanilla";
 import { useApp } from "../src/state/store";
 import { phoneModule } from "./render-phone";
+import { liveStatus } from "./live-status";
 
 const animation = { start() {}, stop() {} };
 const native = {
@@ -30,7 +31,7 @@ const motion = phoneModule("../src/ui/chatMotion", { "react-native": native, "./
 const { Ripple } = phoneModule("../src/features/chat/Ripple", { "react-native": native, "@/ui": ui, "@/ui/chatMotion": motion });
 const { LiveWork } = phoneModule("../src/features/chat/LiveSegment", {
   "@/ui/Shimmer": { Shimmer: "Shimmer" },
-  "@/features/market/art": { BrandIcon: "BrandIcon" },
+  "./LiveStatus": liveStatus, "./WorkRows": { StepLine: "StepLine" },
   "expo-router": { router: { push() {} } },
   "react-native": native, "lucide-react-native": { ChevronRight: "ChevronRight" }, "@/ui": ui,
   "@/state/chatPrefs": { useChatPrefs: (select) => select({ work: "lines", tools: true }) },

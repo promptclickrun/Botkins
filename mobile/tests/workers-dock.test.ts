@@ -1,7 +1,7 @@
 // Focused behavioral tests for the rail over the message box, where the Workers notch was
 // (src/features/chat/workers.tsx WorkerLedger, drawn by ContextRail.tsx; Composer.tsx dock slot,
 // and ChatScreen.tsx placement):
-// 1. No tool or Agents pill (the 1219 design): the turn's one action sits beside Ripple
+// 1. No tool or Agents pill (the 1219 design): the turn's one action sits above Ripple
 //    (LiveSegment.tsx) and its agents are rows in its work. The side pane's segment shows when the
 //    pane holds something, and opens the pane's sheet. The edge swipe opens the Agents sheet, with
 //    active + completed workers together as a tree, while ThreadWorkers keeps both reachable from
@@ -25,6 +25,7 @@ import { create } from "zustand";
 import type { Run } from "../src/link/types";
 import type { ChildWorkRow } from "../src/features/chat/childWork";
 import { mount, phoneModule } from "./render-phone";
+import { liveStatus } from "./live-status";
 
 const T0 = 1_700_000_000_000;
 const row = (over: Partial<ChildWorkRow> & Pick<ChildWorkRow, "id">): ChildWorkRow => ({
@@ -190,8 +191,8 @@ const byId = (screen: Awaited<ReturnType<typeof mount>>, id: string) =>
 const textOf = (node: { children: unknown[] }): string =>
   node.children.map((c) => (typeof c === "string" ? c : textOf(c as { children: unknown[] }))).join("");
 
-/** LiveSegment.tsx (the action beside Ripple and the trail above it) with the real FoldRow and its native pieces stubbed. */
-function loadLiveWork(state: { running: Record<string, Run>; intents?: Record<string, string>; work?: "lines" | "full" | "off"; tools?: boolean; workers?: ChildWorkRow[] }) {
+/** LiveSegment.tsx (the action above Ripple and the trail above it) with the real FoldRow and its native pieces stubbed. */
+function loadLiveWork(state: { running: Record<string, Run>; intents?: Record<string, string>; work?: "lines" | "full" | "off"; tools?: boolean; showThinking?: boolean; thinking?: string; workers?: ChildWorkRow[] }) {
   const pushed: unknown[] = [];
   const motion = { duration() { return this; }, reduceMotion() { return this; } };
   const ui = {
@@ -212,20 +213,19 @@ function loadLiveWork(state: { running: Record<string, Run>; intents?: Record<st
     "./HelperRail": { helperSheet: (_c: string, _r: string, id: string) => ({ helper: id }), commandSheet: (_c: string, _r: string, id: string) => ({ command: id }) },
   });
   const live = phoneModule("../src/features/chat/LiveSegment", {
-    "@/features/market/art": { BrandIcon: "BrandIcon" },
+    "./LiveStatus": liveStatus, "./WorkRows": { StepLine: "StepLine" },
     "@/ui/Shimmer": { Shimmer: "Shimmer" },
     "expo-router": router, "lucide-react-native": icons, "react-native": { View: "View" }, "@/ui": ui,
-    "@/state/store": { useApp: (pick: (s: unknown) => unknown) => pick({ running: state.running, parts: { live: { intents: state.intents ?? {} } } }) },
-    "@/state/chatPrefs": { useChatPrefs: (pick: (s: unknown) => unknown) => pick({ work: state.work ?? "lines", tools: state.tools ?? true, showThinking: true, updates: true }) },
+    "@/state/store": { useApp: (pick: (s: unknown) => unknown) => pick({ running: state.running, texts: { c1: { stream: "", thinking: state.thinking ?? "" } }, parts: { live: { intents: state.intents ?? {} } } }) },
+    "@/state/chatPrefs": { useChatPrefs: (pick: (s: unknown) => unknown) => pick({ work: state.work ?? "lines", tools: state.tools ?? true, showThinking: state.showThinking ?? true, updates: true }) },
     "./FoldRow": foldRow, "./workers": workers,
-    "./turn": { underWay: (run?: Run) => (run?.status === "Working" ? run : undefined) },
   });
   return { ...live, foldRow, pushed };
 }
 
 const allText = (node: { children: unknown[] }): string => node.children.map((c) => (typeof c === "string" ? c : allText(c as { children: unknown[] }))).join(" ");
 
-test("while a turn works, one plain action sits beside Ripple: its own call or what it says, no clock, no pill, the background and needs-you under it", async (t) => {
+test("while a turn works, one plain action sits above Ripple: its own call or what it says, no clock, no pill, the background and needs-you under it", async (t) => {
   const run: Run = {
     id: "r1", chatId: "c1", title: "Rotation", status: "Working", time: T0,
     steps: [
@@ -255,8 +255,9 @@ test("while a turn works, one plain action sits beside Ripple: its own call or w
   assert.equal(action()[0].findAllByType("TriangleAlert" as never).length, 1, "with its mark");
   assert.deepEqual(action()[0].props.accessibilityState, { expanded: false });
   assert.ok(action()[0].props.style.minHeight >= 44);
-  const row0 = screen.root.root.findByProps({ testID: "live-work" }).children[0] as { children: { type: unknown }[] };
-  assert.equal(row0.children[0].type, "Ripple", "the action is beside the dots");
+  const footer = screen.root.root.findByProps({ testID: "live-work" });
+  assert.equal(footer.children.at(-1), screen.root.root.findByType("Ripple" as never), "the dots sit alone below the action");
+  assert.equal(action()[0].findAllByType("ChevronRight" as never).length, 0);
   assert.equal(byId(screen, "rail-live").length + byId(screen, "worker-dock-trigger").length, 0, "no tool or worker pill");
 
   state.tools = false;
@@ -267,6 +268,52 @@ test("while a turn works, one plain action sits beside Ripple: its own call or w
   await act(async () => screen.root.update(render(false)));
   assert.doesNotMatch(allText(action()[0]), /in background/, "Duo's Touch Bar counts the agents");
   assert.match(allText(action()[0]), /1 needs you/, "a waiting worker is still called out");
+});
+
+test("the thought above the dots updates during a search and keeps its marks and details", async t => {
+  const step = { id: "s", name: "web_search", label: "Search", status: "Running" as const, started: T0 + 2,
+    input: JSON.stringify({ query: "fares", domains: ["www.aa.com", "delta.com"] }) };
+  const run: Run = { id: "r1", chatId: "c1", title: "Travel", status: "Working", time: T0, steps: [step],
+    reasoning: [{ id: "t", started: T0 + 1, text: "**Comparing fares**\n\nChecking airline prices." }] };
+  const state = { running: { c1: run }, tools: true, showThinking: true, thinking: "" };
+  const { LiveWork, foldRow } = loadLiveWork(state);
+  foldRow.useOpenFolds.setState({}, true);
+  const status = { kind: "live", key: "live", run, thinking: "", text: "", reasoningIds: ["t"] };
+  const render = () => el(LiveWork, { chatId: "c1", ripple: el("Ripple"), status });
+  const screen = await mount(render());
+  t.after(screen.unmount);
+  const update = () => act(async () => screen.root.update(render()));
+  const action = () => byId(screen, "live-action")[0];
+  const marks = () => action().findAllByType("BrandIcon" as never).map(node => node.props.id);
+  assert.equal(allText(action()).trim(), "Comparing fares");
+  assert.deepEqual(marks(), ["aa", "delta"]);
+  assert.doesNotMatch(allText(screen.root.root), /Checking airline|Searching/);
+  const dots = screen.root.root.findByType("Ripple" as never);
+  state.running.c1 = { ...run, reasoning: [{ ...run.reasoning![0], text: "**Checking stops**\n\nComparing nonstop flights." }] };
+  await update();
+  assert.equal(allText(action()).trim(), "Checking stops");
+  assert.deepEqual(marks(), ["aa", "delta"]);
+  await act(async () => action().props.onPress());
+  assert.match(allText(screen.root.root), /Comparing nonstop flights/);
+  assert.equal(screen.root.root.findByType("StepLine" as never).props.step, step);
+  assert.deepEqual(marks(), ["aa", "delta"]);
+  assert.equal(screen.root.root.findByType("Ripple" as never), dots);
+  state.showThinking = false;
+  await update();
+  assert.match(allText(action()), /Searching 2 websites/);
+  assert.doesNotMatch(allText(screen.root.root), /Checking stops|nonstop/);
+  state.showThinking = true;
+  for (const [name, icon] of [["web_search", "Globe"], ["image_search", "Images"], ["places_search", "MapPin"]]) {
+    state.running.c1 = { ...run, steps: [{ ...step, name, input: "{}" }] };
+    await update();
+    assert.equal(action().findAllByType(icon as never).length, 1);
+    assert.equal(allText(action()).trim(), "Comparing fares");
+  }
+  state.tools = false;
+  await update();
+  assert.equal(action().findAllByType("MapPin" as never).length, 0);
+  assert.equal(screen.root.root.findAllByType("StepLine" as never).length, 0);
+  assert.match(allText(screen.root.root), /Checking airline prices/);
 });
 
 test("Work in chat changes mid-turn, follows new calls in Full and keeps the same dots in all modes", async t => {
@@ -328,23 +375,22 @@ test("a tap opens the work above the dots: grouped calls, then helpers, workers 
   t.after(screen.unmount);
   await act(async () => byId(screen, "live-action")[0].props.onPress());
   const live = screen.root.root.findByProps({ testID: "live-work" });
-  const [trail, dots] = live.children as { findAll: (f: (n: { type: unknown; props: Record<string, unknown> }) => boolean) => { props: Record<string, unknown> }[]; children: { type: unknown }[] }[];
-  assert.equal(dots.children[0].type, "Ripple", "Ripple stays last, under the work");
-  assert.equal(dots.children.length, 1, "the action is not said twice");
+  assert.equal(live.children.at(-1), screen.root.root.findByType("Ripple" as never), "Ripple stays last, under the work");
+  const trail = live;
   const taps = trail.findAll((n) => n.type === "Tap").map((n) => String(n.props.testID ?? n.props.accessibilityLabel));
   assert.deepEqual(taps.slice(0, 1).map((label) => /Read 2 files/.test(label)), [true], "the bot's calls so far, grouped: " + taps[0]);
   assert.deepEqual(taps.slice(1), ["work-row-glory", "work-row-bg", "live-action", "Log"]);
   const active = byId(screen, "live-action")[0];
   assert.match(allText(active), /npm test/);
   assert.deepEqual(active.props.accessibilityState, { expanded: true });
-  assert.equal(active.findAllByType("ChevronUp" as never).length, 1);
+  assert.equal(active.findAllByType("ChevronUp" as never).length, 0);
   assert.deepEqual(foldRow.useOpenFolds.getState(), { "live:c1:r1": true }, "the live trail cannot force the answer fold open");
   await act(async () => byId(screen, "work-row-glory")[0].props.onPress());
   await act(async () => byId(screen, "work-row-bg")[0].props.onPress());
   await act(async () => screen.root.root.findByProps({ accessibilityLabel: "Log" }).props.onPress());
   assert.deepEqual(pushed, [{ worker: "glory" }, { command: "bg" }, { pathname: "/chat/activity", params: { chatId: "c1", runId: "r1" } }], "agents, command output and Stop, and the whole activity stay reachable");
   await act(async () => byId(screen, "live-action")[0].props.onPress());
-  assert.equal((screen.root.root.findByProps({ testID: "live-work" }).children as unknown[]).length, 1, "folded again");
+  assert.equal(byId(screen, "work-row-glory").length, 0, "folded again");
   const dotsBefore = screen.root.root.findByType("Ripple" as never);
   await act(async () => screen.root.update(el(LiveWork, { chatId: "c1", writing: true, ripple: el("Ripple") })));
   assert.equal(byId(screen, "live-action").length, 0, "history has moved above the streaming reply");

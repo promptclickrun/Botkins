@@ -255,6 +255,34 @@ test("a new step, a new message and a reply's words draw only what changed", asy
   assert.equal(list.now.props.data.at(-1).kind, "message", "an interim stream clearing returns the work to Ripple");
 });
 
+test("the footer owns the active thought until the reply starts, with no duplicate live row", async t => {
+  const run: Run = { id: "next", chatId: "c", title: "Next", time: T0, status: "Working",
+    reasoning: [{ id: "t", started: T0 + 10, text: "Checking a file" }] };
+  const chat = { ...longChat(0), total: 1, messages: [{ role: "user", text: "Next", time: T0, runId: run.id }] };
+  const view = mergeChat(undefined, chat as never);
+  const saved = prefs.useChatPrefs.getState();
+  t.after(() => { prefs.useChatPrefs.setState(saved); });
+  prefs.useChatPrefs.setState({ work: "lines", showThinking: true, updates: true });
+  useApp.setState({ running: { c: run }, texts: { c: { stream: "", thinking: "" } } });
+  function Screen({ dots = true }) {
+    const items = feedItems.useFeedItems({ chatId: "c", view, runPart: run, streaming: true, group: false, pending: [], statusInFooter: dots });
+    return el("Feed", { items });
+  }
+  const screen = await mount(el(Screen));
+  t.after(screen.unmount);
+  const items = () => screen.root.root.findByType("Feed" as never).props.items;
+  assert.deepEqual(items().status.reasoningIds, ["t"]);
+  assert.equal(items().rows.some(row => row.kind === "live"), false);
+  await act(async () => screen.root.update(el(Screen, { dots: false })));
+  assert.equal(items().status, undefined);
+  assert.equal(items().live, true, "without dots the thought stays in the transcript");
+  await act(async () => screen.root.update(el(Screen)));
+  await act(async () => useApp.setState({ texts: { c: { stream: "Done", thinking: "" } } }));
+  assert.equal(items().status, undefined);
+  assert.equal(items().writing, true);
+  assert.deepEqual(items().rows.slice(-2).map(row => row.kind), ["fold", "live"]);
+});
+
 test("Ripple stays mounted below tools, replies and quiet gaps, but only moves above the composer in a visible chat", async t => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const phases: number[] = [];
@@ -377,11 +405,12 @@ test("a card the person touched stays mounted when they scroll away, with what t
   }
   const renderRow = (row: feedModel.FeedRow) => el(Card, { row });
   let streaming = true;
+  let statusInFooter = false;
   function Screen() {
     const view = useApp((state) => state.chats.c)!;
     const runPart = useApp(state => state.running.c);
     const stable = useRef(renderRow).current;
-    const items = feedItems.useFeedItems({ chatId: "c", view, runPart, streaming: streaming && !!runPart, group: false, pending: [] });
+    const items = feedItems.useFeedItems({ chatId: "c", view, runPart, streaming: streaming && !!runPart, group: false, pending: [], statusInFooter });
     return el(ChatFeed, { chatId: "c", rows: items.rows, renderRow: stable, me: "owner", viewport: createChatViewport(), room: { top: 60, dock: 80, bottom: 80 }, position: "latest", onPosition: () => {}, earlier: false, loadingEarlier: false, onEarlier: () => {}, jumping: false, activityLine: 20 });
   }
   const screen = await mount(el(Screen));
@@ -431,6 +460,9 @@ test("a card the person touched stays mounted when they scroll away, with what t
   assert.equal(liveRows().length, 0, "Off leaves no reasoning placeholder");
   await act(async () => prefs.useChatPrefs.setState({ work: "full" }));
   assert.equal(liveRows().length, 1, "Full restores the active reasoning");
+  statusInFooter = true;
+  await act(async () => screen.root.update(el(Screen)));
+  assert.equal(liveRows().length, 0, "with dots, the footer replaces the separate thought row");
   assert.equal(mounted().filter(id => id === old).length, 1, "one action target after changing work visibility");
   await act(async () => list.now.show(rows.findIndex((row) => row.key === old) - 3));
   const again = screen.root.root.findAllByType("Card" as never).find((node) => node.props.testID === old)!;

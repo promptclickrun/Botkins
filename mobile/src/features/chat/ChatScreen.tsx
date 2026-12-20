@@ -109,7 +109,7 @@ import { openTodoSheet } from "./todoSheetOpen";
 import { latestTurn } from "./helpers";
 import { answerReceiptLabel, isAgentMessage, isAnswerReceipt } from "./agentRailModel";
 import { LiveTurn, TurnText } from "./LiveTurn";
-// The turn under way: its one action beside Ripple, its work above the dots.
+// The turn under way: its one action above Ripple, its work above the dots.
 import { McpAppCard } from "./McpAppCard";
 import { LiveWork } from "./LiveSegment";
 import { EndedNote, KeptNote, type MessageActions, MessageRow, UserBubble } from "./Messages";
@@ -584,7 +584,7 @@ const NO_MEDIA: never[] = [];
 /** Keep text and legacy turn marks at the list that orders them with messages and steps. */
 function ChatTimelineList({ chatId, view, pending, runPart, streaming, ripple, background, group, bot, bots, chatBotId, projectChat, at, pin, finishJump, feed, position, setPosition, resumeLatest, followLatest, sendText, draftText, messageActions, openPanel, openChat, emptyView, room, viewport, dismissRail }: RowProps & {
   ripple?: ChatFeedProps["ripple"];
-  /** Say beside Ripple how much runs in the background (not on Duo, whose Touch Bar counts the agents). */
+  /** Say above Ripple how much runs in the background (not on Duo, whose Touch Bar counts the agents). */
   background: boolean;
   dismissRail: RefObject<(() => void) | null>;
   /** Which rows are on screen: the screen reads it too, to show the capsule only while the island is away. */
@@ -643,10 +643,9 @@ function ChatTimelineList({ chatId, view, pending, runPart, streaming, ripple, b
     const { messages, from } = canvasPage(view.messages, view.from, clear.before);
     return { ...view, messages, from };
   }, [view, clear?.before]);
-  const rowsOf = useFeedItems({ chatId, view: canvas, runPart, streaming, group, pending });
+  const rowsOf = useFeedItems({ chatId, view: canvas, runPart, streaming, group, pending, statusInFooter: !!ripple });
   const data = rowsOf.items;
-  // The newest thought paragraph streams in the chat whenever the Thinking switch is on.
-  const liveThinking = rowsOf.prefs.showThinking !== false;
+  const liveThinking = rowsOf.prefs.work !== "off" && rowsOf.prefs.showThinking !== false;
   // What every row needs from the chat's settings and the chat itself, read once here (feedLook.ts).
   const chatLook = useChatPrefs(useShallow((prefs) => ({ rich: true, markdown: prefs.markdown, timestamps: prefs.timestamps, highlight: prefs.highlight, wrapCode: prefs.wrapCode, usageLine: prefs.usageLine, showModelUsed: prefs.showModelUsed })));
   const agentMessages = usePrefs((prefs) => prefs.agentMessages);
@@ -793,8 +792,8 @@ function ChatTimelineList({ chatId, view, pending, runPart, streaming, ripple, b
         || (item.kind === "text" && /MEDIA:/i.test(item.text))
         || ((item.kind === "message" || item.kind === "pending") && (!!item.message.attachments?.length || /MEDIA:/i.test(item.message.text))))} />
   ), [chatId, group, bot, bots, sendText, draftText, messageActions, openPanel, openChat, holdFold, viewport, live]);
-  // The turn's one action beside Ripple, and its work above the dots when opened (LiveSegment.tsx).
-  const work = useCallback((dots: ReactNode) => <LiveWork chatId={chatId} ripple={dots} background={background} writing={rowsOf.writing} />, [chatId, background, rowsOf.writing]);
+  // The footer reads the growing thought directly so streaming it never redraws the list.
+  const work = useCallback((dots: ReactNode) => <LiveWork chatId={chatId} ripple={dots} background={background} status={rowsOf.status} writing={rowsOf.writing} />, [chatId, background, rowsOf.status, rowsOf.writing]);
   if (emptyView) return emptyView;
   const transcript = (
     <View style={{ flex: 1 }} {...selectionEnds} onTouchStartCapture={() => dismissRail.current?.()}>
@@ -1683,7 +1682,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   // dispatch, or read-only), skip rendering a floating dock; active workers remain reachable from Threads.
   const workerDockBottom = bottomInset + composerDock + space.sm;
   const workerDockKeyboard = keyboardUp ? keyboardHeight : 0;
-  // The live action stays beside Ripple. Work shortcuts belong to one header or native bar.
+  // The live action stays above Ripple. Work shortcuts belong to one header or native bar.
   const workerDock = shape.duo ? null : (
     <WorkerLedger
       chatId={chatId}
