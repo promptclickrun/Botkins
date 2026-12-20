@@ -172,6 +172,46 @@ for (const kind of ["group", "project"]) test(`a ${kind} child wakes only the me
   assert.match(parents[1].prompt, /@Pip finding/);
 });
 
+test("accepted steering ends a parent's subagent waits, and the late result wakes it once", async t => {
+  const gate = Promise.withResolvers(), started = Promise.withResolvers();
+  const prompts = [];
+  let first, second;
+  // Each turn is admitted at once, so it can take steering while its tool waits.
+  const { ws, log } = setup(t, null, { extra: { send: async (id, options, session) => {
+    const messageId = id + ":" + options.clientTurnId;
+    session.emit({ type: "user.message", id: messageId, data: { messageId, ...(options.mode === "immediate" && { delivery: "steering", clientTurnId: options.clientTurnId }) } });
+    if (options.mode === "immediate") return messageId;
+    void (async () => {
+      if (id.includes("-sub-")) { started.resolve(); return gate.promise; }
+      if (prompts.push(options.prompt) > 1) return "[SILENT]";
+      first = JSON.parse(await session.tool("subagent_run", { task: "Find the bug", async: false }));
+      second = JSON.parse(await session.tool("subagent_wait", { id: first.id }));
+      return "Following the steer";
+    })().then((content) => {
+      session.emit({ type: "assistant.message", data: { originatingMessageId: messageId, content } });
+      session.emit({ type: "session.idle", data: { mode: "interactive" } });
+    });
+    return messageId;
+  } } });
+  const id = ws.createChat("pip");
+  const done = ws.send(id, "Fix this");
+  await started.promise;
+  const task = ws.active.get(id);
+  assert.deepEqual(await ws.steerLiveUpdate(id, "Use the logs", {}), { steered: true, chatId: id });
+  await until(() => first, "the yielded run");
+  assert.equal(first.status, "Running");
+  ws.submit(id, "And the tests", { delivery: "steer" });
+  await task.steering;
+  await until(() => second, "the yielded wait");
+  assert.equal(second.status, "Running");
+  await done;
+  gate.resolve("Finding: off by one");
+  await until(() => prompts.length > 1 && !ws.active.has(id) && !ws.chat(id).childWork, "one parent wake");
+  assert.equal(prompts.length, 2);
+  assert.match(prompts[1], /Finding: off by one/);
+  assert.ok(!log.aborted.some((s) => s.includes("-sub-")), "the subagent was not cancelled");
+});
+
 test("a result collected during child shutdown does not wake the parent again", async t => {
   const closing = Promise.withResolvers(), release = Promise.withResolvers();
   let parents = 0, result;

@@ -96,11 +96,16 @@ export function engineNamer(bridge, codeMode = false, observe) {
       }
       return text + "\n\n";
     }
-    if (dataLines.length !== 1) return release() + text + "\n\n";
+    if (dataLines.length !== 1) {
+      if (dataLines.length) observe?.(null);
+      return release() + text + "\n\n";
+    }
     let data;
     try {
       data = JSON.parse(dataLines[0].slice(5).trim());
     } catch {
+      // The engine may understand a frame we cannot classify. Do not interrupt past it.
+      observe?.(null);
       return release() + text + "\n\n";
     }
     observe?.(data);

@@ -38,6 +38,7 @@ writeFileSync(join(home, ".gitconfig"), "[user]\n\tname = Person From Their Home
 const requests = [];
 // Scripted calls, one per model request that has tools.
 let script = null;
+let stalled;
 const model = createServer((request, response) => {
   let body = "";
   request.on("data", (chunk) => (body += chunk));
@@ -46,6 +47,15 @@ const model = createServer((request, response) => {
     requests.push({ url: request.url, auth: request.headers.authorization, body: parsed });
     response.writeHead(200, { "content-type": "text/event-stream" });
     const chunk = (data) => response.write("data: " + JSON.stringify(data) + "\n\n");
+    if (stalled && parsed?.tools?.length) {
+      if (!stalled.started) {
+        stalled.started = true;
+        response.once("close", stalled.closed.resolve);
+        chunk({ id: "x", object: "chat.completion.chunk", created: 1, model: "live-1", choices: [{ index: 0, delta: { role: "assistant", content: "Old direction." } }] });
+        return; // Only an interrupted model request can make progress.
+      }
+      stalled.next.resolve({ at: performance.now(), messages: parsed.messages });
+    }
     if (script && parsed?.tools?.length && script.length) {
       const [name, args] = script.shift();
       // The tool name arrives split over two deltas and two network writes, as real streams do.
@@ -339,6 +349,27 @@ try {
   await sources.send({ prompt: "Fresh turn" }, 120000);
   const fresh = requests.findLast(r => r.body?.tools?.length).body.messages;
   assert.doesNotMatch(JSON.stringify(fresh.filter(m => m.role === "user")), /cancelled-redirect|late-redirect/);
+  const first = Promise.withResolvers(), liveSteer = Promise.withResolvers();
+  stalled = { closed: Promise.withResolvers(), next: Promise.withResolvers() };
+  sources.on(event => {
+    if (event.type === "assistant.message_delta" && event.data.deltaContent.includes("Old direction")) first.resolve();
+  });
+  const before = requests.length;
+  const original = sources.send({ prompt: "Start a long explanation" }, 10000, liveSteer.resolve);
+  const [redirect] = await Promise.race([Promise.all([liveSteer.promise, first.promise]), original.then(() => assert.fail("No stream"))]);
+  const start = performance.now();
+  assert.equal(await redirect({ prompt: "Use the shorter explanation" }), true);
+  const [next, reply] = await Promise.race([
+    Promise.all([stalled.next.promise, original, stalled.closed.promise]),
+    new Promise((_, reject) => setTimeout(() => reject(Error("The stalled model stream did not yield")), 10000).unref()),
+  ]);
+  stalled = null;
+  console.log(JSON.stringify({ steerToNextRequestMs: Math.round(next.at - start) }));
+  assert.ok(next.at - start < 1500, "local steering must not wait out the old model stream");
+  assert.equal(requests.length, before + 2);
+  assert.equal(JSON.stringify(next.messages).match(/Use the shorter explanation/g)?.length, 1);
+  assert.equal(reply.text, "Hello from the Botkins harness.");
+  assert.deepEqual(queries.sort(), ["alpha", "beta", "stop"], "no tool was replayed");
   await sources.close();
 
   // Vault secrets and plugin hooks on the engine's own tools and an MCP server, on approve-all.

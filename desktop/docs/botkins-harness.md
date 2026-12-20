@@ -41,6 +41,19 @@ The selected reasoning effort and supported Fast mode still apply. An inherited 
 preference stays available for other models. Custom OpenAI-compatible endpoints keep their
 own request options.
 
+### Steering an active chat
+
+The default engine accepts a correction into the session inbox before Botkins interrupts
+generation. The gateway tracks the owning stream, including the wait for its first token.
+Once a tool call starts, an approval is pending or the stream has changed, Botkins leaves
+that step alone. A declined interrupt leaves the correction in the inbox for the next step.
+Stop still cancels undelivered corrections.
+
+Accepted steering releases inline teammate and subagent waits when the chat supports late
+results. Helpers keep working and report back once. A queued message does not release waits.
+From `desktop/`, run `node test/botkins-live.mjs` with the pinned engine to measure time
+from steering to the next corrected model request.
+
 ### Coding turn performance
 
 Both engines can run independent tool calls from one model response concurrently. Within a

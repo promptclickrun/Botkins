@@ -21,6 +21,31 @@ function plan(req, status) {
     arguments: { steps: [{ id: "verify", text: "Verify the job", status }] } };
 }
 
+native("steering before the first token keeps one run and the background shell receipt", async ctx => {
+  const { ws, chat, requests } = ctx;
+  const waiting = Promise.withResolvers(), blocked = Promise.withResolvers();
+  ctx.background = req => {
+    if (requests.length === 1) return { name: "shell", arguments: { command: "sleep 2 && printf 'checked=%s' 8312", background: true } };
+    if (requests.length === 2) {
+      waiting.resolve();
+      return blocked.promise;
+    }
+    if (JSON.stringify(req.messages.at(-1)).includes("checked=8312")) return { text: "Verified 8312." };
+    return { text: "[SILENT]" };
+  };
+  const sent = ws.send(chat.id, "Run this check.");
+  try {
+    await waiting.promise;
+    ws.submit(chat.id, "Focus on the exit code", { delivery: "steer" });
+    await sent;
+    assert.equal(ws.state.runs.length, 1);
+    assert.equal(chat.messages.at(-1).text, "Verified 8312.");
+    assert.equal(chat.messages.filter(m => m.steeredRunId === ws.state.runs[0].id).length, 1);
+    assert.equal(JSON.stringify(requests[2].messages).match(/Focus on the exit code/g)?.length, 1);
+    assert.equal(requests.length, 4, "no replay of the original tool");
+  } finally { blocked.resolve({ text: "Stale answer" }); }
+});
+
 native("a late shell result belongs to the original plan and its final reply reaches the chat once", async ctx => {
   const { ws, chat } = ctx;
   let calls = 0, reminders = 0, deliveries = 0, checkpointed = false;
@@ -111,6 +136,29 @@ test("foreground timeout still needs its result without a plan or an explicit pr
   session.turn.text = ["The tests are still running."];
   launch("timed-out", false); await finish();
   assert.equal(finishes(), 0);
+});
+
+test("steering never interrupts a replacement generation or turns a later Stop into a resume", async () => {
+  const { session, emit, finishes } = fixture();
+  session.promptPayload = () => ({});
+  let holds = 0;
+  const entry = { owner: session, generation: { hold() { holds++; return () => {}; } } };
+  session.provider.registry.set(session.sessionId, entry);
+  let posts = 0;
+  const api = { async post(path) {
+    if (path.endsWith("/prompt")) return { data: { id: "steer-" + ++posts } };
+    return { interrupted: false };
+  } };
+  const admitted = session.postSteer(api, session.sessionId, session.turn, { prompt: "New direction" });
+  session.provider.registry.set(session.sessionId, { ...entry });
+  assert.equal(await admitted, true);
+  assert.equal(holds, 0, "the stream changed owners during admission");
+  assert.equal(await session.postSteer(api, session.sessionId, session.turn, { prompt: "Shorter" }), true);
+  assert.equal(holds, 1);
+  assert.equal(posts, 2, "a declined interrupt must not post a third prompt");
+  emit("execution.interrupted", { reason: "user" });
+  assert.equal(session.turn.stopReason, "interrupted");
+  assert.equal(finishes(), 1);
 });
 
 test("a lost enqueue cannot consume an in-flight steer, including delivery before the POST returns", async () => {

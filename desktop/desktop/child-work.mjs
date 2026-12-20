@@ -938,10 +938,25 @@ function handoffDetail(ws, run, handoff) {
   };
 }
 
-export async function bounded(promise, ms, pending) {
-  let timer;
-  try { return await Promise.race([promise, new Promise((resolve) => { timer = setTimeout(() => resolve(pending()), ms); })]); }
-  finally { clearTimeout(timer); }
+const WAITING = Symbol("waiting");
+
+/** End the inline wait on timeout or steering, without cancelling the child or claiming its result. */
+export async function bounded(promise, ms, pending, parent) {
+  const wait = Promise.withResolvers();
+  const timer = setTimeout(wait.resolve, ms, WAITING);
+  if (parent) (parent.childWaits ??= new Set()).add(wait.resolve);
+  try {
+    const out = await Promise.race([promise, wait.promise]);
+    return out === WAITING ? pending() : out;
+  } finally {
+    clearTimeout(timer);
+    parent?.childWaits?.delete(wait.resolve);
+  }
+}
+
+/** Only waits already active on this turn yield. Future tool calls get their own waits. */
+export function yieldChildWaits(task) {
+  task.childWaits?.forEach(resolve => resolve(WAITING));
 }
 
 /**
