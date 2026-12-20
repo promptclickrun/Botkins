@@ -164,6 +164,12 @@ const POLICY = {
   rebuildBotVoiceContext: "owner",
   botLearning: "owner",
   setBotLearning: "owner",
+  // Goals > Following up is the owner's private projection: a member never reads or changes it, even through a shared goal.
+  improvementRead: "owner",
+  improvementMutate: "owner",
+  // The owner answers whether agents learn; a member never reads or changes it ("learning-policy-v1").
+  learningPolicy: "owner",
+  setLearningPolicy: "owner",
   upkeepRuns: "owner",
   upkeepUndo: "owner",
   upkeepStop: "owner",
@@ -1695,6 +1701,8 @@ export const OWNER_DEVICE_ONLY = new Set([
   "avatars.generate", "avatars.result", "avatars.cancel", "avatars.save", "avatars.list", "avatars.read",
   "personalities", "setPersonality", "market.personalityList", "market.personalityPreview",
   "artifacts.saveMarkdown",
+  // The owner's learning consent and per-agent switches ("learning-policy-v1"): their own phone or computer only.
+  "learningPolicy", "setLearningPolicy",
   "market.recipeDraftPreview", "market.recipeDraftInstall", "market.recipeDraftExport",
   "chat.confirmRecipeWorkflow",
   "chat.saveWidget",

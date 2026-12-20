@@ -45,6 +45,7 @@
     "input.mjs",
     "install-bots.mjs",
     "json-cache.mjs",
+    "learning-rules.mjs",
     "main-chat.mjs",
     "managers.mjs",
     "message-pins.mjs",

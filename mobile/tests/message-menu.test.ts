@@ -140,3 +140,10 @@ test("Remind me sits right after Reply and builds a self-destructing one-time re
   assert.deepEqual(shared.deliver, { to: "chat" });
   assert.equal(shared.deleteAfterRun, true);
 });
+
+test("Track this sits after Remind me, only where the chat offers it", () => {
+  const actions: MessageMenuActions = { reply: nothing, remind: { schedule: nothing }, track: nothing, fork: nothing, copy: nothing };
+  assert.deepEqual(ids(actions), [["reply", "remind", "track", "fork"], ["copy"]]);
+  assert.equal(label(actions, "track"), "Track this");
+  assert.deepEqual(ids({ reply: nothing, copy: nothing }), [["reply"], ["copy"]]);
+});

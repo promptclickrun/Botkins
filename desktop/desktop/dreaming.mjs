@@ -709,6 +709,7 @@ function readLiveDailyEntries(ws, botId, dateStr, erasedHashes, hostKey = "") {
     try {
       const rec = JSON.parse(trimmed);
       if (!rec || rec.tombstone) continue;
+      if (ws.learningPolicy?.enabled && rec.learningEpoch !== ws.learningPolicy.epoch) continue;
       if (rec.source?.type === "chat") {
         const chat = (ws.state?.chats ?? []).find((c) => c.id === rec.source.chatId);
         if (!chat || !isPersonalOwnerChatForBot(ws, chat, botId)) continue;
@@ -725,6 +726,7 @@ function readLiveDailyEntries(ws, botId, dateStr, erasedHashes, hostKey = "") {
 }
 
 function collectOwnerChatTurnsForDay(ws, botId, dateStr, timeZone, erasedHashes, hostKey = "") {
+  const reviewable = ws.hillClimber?.reviewFilter?.(botId);
   const runsById = new Map((ws.state?.runs ?? []).map((r) => [r.id, r]));
   const turns = [];
   const ownerRefs = [];
@@ -737,6 +739,7 @@ function collectOwnerChatTurnsForDay(ws, botId, dateStr, timeZone, erasedHashes,
     for (let i = 0; i < messages.length; i++) {
       const msg = messages[i];
       if (!msg || typeof msg.time !== "number" || !Number.isFinite(msg.time)) continue;
+      if (reviewable && !reviewable(chat, msg)) continue;
       if (localDateString(msg.time, timeZone) !== dateStr) continue;
       const text = typeof msg.text === "string" ? msg.text.trim() : "";
       if (!text) continue;
@@ -763,7 +766,7 @@ function collectOwnerChatTurnsForDay(ws, botId, dateStr, timeZone, erasedHashes,
       ownerRefs.push(...chatOwnerRefs);
       turns.push({
         chatId: chat.id,
-        title: scrub(String(chat.title || "Chat")).slice(0, 80),
+        title: ws.learningPolicy?.enabled ? 'Chat' : scrub(String(chat.title || "Chat")).slice(0, 80),
         messages: chatDayMessages,
       });
     }
@@ -831,6 +834,7 @@ export function collectOwnerDayActivity(ws, botId, dateStr, timeZone, hostKey = 
   const rawSignals = ws?.hillClimber?.signals?.(botId) ?? [];
   const signals = rawSignals
     .filter((s) => {
+      if (ws.learningPolicy?.enabled && (s?.epoch !== ws.learningPolicy.epoch || s?.lesson)) return false;
       if (!s || typeof s.t !== "number") return false;
       const sigChatId = s.chat ?? s.chatId;
       return localDateString(s.t, timeZone) === dateStr && ownerChatIds.has(sigChatId);
@@ -1396,7 +1400,7 @@ export function createDreamUpkeepPass(ws) {
       if (activity.dailyEntries.length === 0 && activity.ownerRefs.length === 0) return null;
 
       const openRepairs = ws.hillClimber?.openRepairs?.(botId) ?? [];
-      const quietClosures = findQuietClosableRepairs(ws, botId, openRepairs, now);
+      const quietClosures = ws.learningPolicy?.enabled ? [] : findQuietClosableRepairs(ws, botId, openRepairs, now);
       const quietClosureIds = new Set(quietClosures.map((c) => c.id));
       const existingSynthesis = readSynthesisMarkdown(ws, botId);
       const existingState = readExistingAlignmentState(ws, botId);

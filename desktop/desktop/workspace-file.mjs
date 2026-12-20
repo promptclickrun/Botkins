@@ -10,7 +10,9 @@ import { sanitizeScopePolicyMap } from "./tool-policy.mjs";
 const workspaceFields = new Set([
   "apps", "board", "bots", "channels", "chats", "claudeArtifacts", "feedBriefs", "frames", "mcpServers", "mediaPass", "panels",
   "hostDispatch", "nodeHost", "outgoingDispatches", "detachedQuestions", "pendingMessages", "proactive", "projects", "runs", "sections", "settings", "skills", "spaces", "tasks", "templates",
-  "toolPolicies", "toolUsage", "inboxTodos", "interactionGroups", "newBotOff", "notes", "mcpTasks",
+  "toolPolicies", "toolUsage", "inboxTodos", "interactionGroups", "newBotOff", "notes",
+  "improvementMatters", // private follow-up matters (desktop/improvement/matters.mjs)
+  "mcpTasks", // private task handles (desktop/mcp-tasks.mjs)
   "workflows", "workflowRuns", "workflowWebhookSeen", "workflowGithubActions", "workflowGithubCursors", "workflowGithubDeliveries", "workflowGithubRuns", "workflowGithubSeen",
   "githubAgent",
   "decisionCalls", // "decision-savings-v1" (desktop/decision-savings.mjs)

@@ -133,6 +133,7 @@ function chatIncludesBot(chat, botId) {
  * prompts, tool results, and member messages are excluded (§6.1).
  */
 function extractChatCandidates(ws, botId, chatId, now) {
+  const reviewable = ws.hillClimber?.reviewFilter?.(botId);
   const chats = Array.isArray(ws?.state?.chats) ? ws.state.chats : [];
   const targets = chatId
     ? chats.filter((c) => c.id === chatId && chatIncludesBot(c, botId))
@@ -151,6 +152,7 @@ function extractChatCandidates(ws, botId, chatId, now) {
     for (let i = 0; i < messages.length; i++) {
       const m = messages[i];
       if (!m || m.role !== "user") continue;
+      if (reviewable && !reviewable(chat, m)) continue;
       const mTime = Number(m.time) || 0;
       const isNew = sinceTime > 0 && mTime > 0 ? mTime > sinceTime : i >= sinceIndex;
       if (!isNew) continue;
@@ -203,6 +205,7 @@ function collectPromotableDailyEntries(ws, botId, allBank, erasedHashes, now) {
   const seenNorms = new Set(norms);
 
   for (const d of dailyEntries) {
+    if (ws.learningPolicy?.enabled && d?.learningEpoch !== ws.learningPolicy.epoch) continue;
     if (!d || d.tombstone || !d.text) continue;
     if (typeof d.confidence !== "number" || d.confidence < 0.5) continue;
     if (isDailyConsolidated(d, seenNorms, byDailySource)) continue;
@@ -214,7 +217,7 @@ function collectPromotableDailyEntries(ws, botId, allBank, erasedHashes, now) {
     if (detected.sensitive && d.confidence < SENSITIVE_CONFIDENCE_MIN) continue;
 
     const norm = normalizeContinuityText(d.text);
-    const existingOther = !detected.sensitive ? normalOtherBotByNorm.get(norm) : null;
+    const existingOther = !ws.learningPolicy?.enabled && !detected.sensitive ? normalOtherBotByNorm.get(norm) : null;
     if (existingOther && BANK_KINDS.has(existingOther.kind)) {
       const nextBots = Array.from(new Set([...(existingOther.bots ?? []), botId]));
       const patches = bankPatchesByKind.get(existingOther.kind) ?? [];
@@ -363,6 +366,7 @@ export function createConsolidateUpkeepPass(ws) {
 
         if (!existingDailyNorms.has(norm)) {
           const dayEntry = {
+            ...(ws.learningPolicy?.enabled && { learningEpoch: ws.learningPolicy.epoch }),
             v: 1,
             id: newEntryId("day"),
             kind: cand.kind,
@@ -382,7 +386,7 @@ export function createConsolidateUpkeepPass(ws) {
           }
         }
 
-        const existingOther = !detected.sensitive ? normalOtherBotByNorm.get(norm) : null;
+        const existingOther = !ws.learningPolicy?.enabled && !detected.sensitive ? normalOtherBotByNorm.get(norm) : null;
         if (existingOther && BANK_KINDS.has(existingOther.kind)) {
           const nextBots = Array.from(new Set([...(existingOther.bots ?? []), botId]));
           const patches = bankPatchesByKind.get(existingOther.kind) ?? [];

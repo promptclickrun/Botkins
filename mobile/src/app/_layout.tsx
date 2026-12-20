@@ -1,13 +1,16 @@
 import "react-native-reanimated";
+import { useFollowingSync } from "@/features/today/followingOutbox";
 import { ChevronLeft } from "lucide-react-native";
 import { IconButton } from "@/ui/Button";
 import "@/device/geofences";
+// Learning changes made offline or cut off mid-send go to the computer when it is back (src/state/learning.ts).
+import "@/state/learning";
 import { DarkTheme, DefaultTheme, router, Stack, ThemeProvider, useNavigationContainerRef, usePathname } from "expo-router";
 import * as SplashScreen from "expo-splash-screen";
 import { useFonts } from "expo-font";
 import { TagFontReady } from "@/ui/inlineTags";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Appearance, Platform } from "react-native";
+import { Appearance, I18nManager, Platform } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { KeyboardProvider } from "react-native-keyboard-controller";
 import { useReducedMotion } from "react-native-reanimated";
@@ -30,7 +33,8 @@ import { openStage, resumesOver } from "@/features/firstRun/logic";
 import { JOIN_ATTEMPT_KEY, resumeDecision } from "@/features/pair/joinLogic";
 import { DemoBanner } from "@/features/pair/DemoBanner";
 import { chatRouteId } from "@/features/chat/chatNavigation";
-import { backdropBaseColor, DecisionBackdrop, EdgeSwipeHost, screenSwipeOptions, ToastHost, useRootBackHandler, useShape, useTheme } from "@/ui";
+import { backdropBaseColor, DecisionBackdrop, EdgeSwipeHost, railEdges, screenSwipeOptions, ToastHost, useRootBackHandler, useShape, useTheme } from "@/ui";
+import { SwipeAway } from "@/ui/SwipeAway";
 import { WindowRegion } from "@/ui/windowRegion";
 import { isSheet } from "@/ui/onShow";
 import { LaunchCover } from "@/ui/LaunchCover";
@@ -58,6 +62,8 @@ sweepAbandonedMemoryImportCache();
 export { Failed as ErrorBoundary };
 
 export default function RootLayout() {
+  // Goals > Following up: changes queued on this phone go to their own computer once it is back.
+  useFollowingSync();
   const [tagFontReady, tagFontError] = useFonts({ BotkinsTags: require("../../../desktop/src/shared/BotkinsTags.ttf") });
   useEffect(() => {
     if (tagFontError) console.warn("Could not load inline command icons", tagFontError);
@@ -189,9 +195,10 @@ export default function RootLayout() {
     statusBarStyle: theme.dark ? "light" : "dark",
   } as const;
   const isIOS = Platform.OS === "ios";
+  const leadingRail = railEdges(shape, I18nManager.isRTL).leading;
   const page = ({ route }: { route: { name: string } }) => ({
     ...pageBase,
-    ...screenSwipeOptions(route.name, { reduceMotion, isSheetOrModal: isSheet(route.name), isIOS }),
+    ...screenSwipeOptions(route.name, { reduceMotion, isSheetOrModal: isSheet(route.name), isIOS, leadingRail }),
   });
   // A sheet fills the width on a narrow screen, rail and all; with room for two panes it is a card away from it.
   const sheet = {
@@ -207,6 +214,15 @@ export default function RootLayout() {
   } as const;
   const tall = { ...sheet, sheetGrabberVisible: false, sheetAllowedDetents: [1] };
   const half = { ...sheet, sheetAllowedDetents: shape.duo ? [1] : [0.6, 1] };
+  // A full-screen sheet on iPhone Duo has no swipe of its own: it is dragged away by its header or
+  // its leading edge (SwipeAway). Everywhere else the system's sheet has its own swipe down.
+  const duoSheets = shape.duo;
+  const screenLayout = (props: Parameters<typeof settingsLayout>[0] & { navigation: { isFocused: () => boolean; canGoBack: () => boolean; goBack: () => void } }) => {
+    const screen = settingsLayout(props);
+    if (!duoSheets || !isSheet(props.route.name)) return screen;
+    const { navigation } = props;
+    return <SwipeAway close={() => { if (navigation.isFocused() && navigation.canGoBack()) navigation.goBack(); }}>{screen}</SwipeAway>;
+  };
 
   return (
     <GestureHandlerRootView style={{ flex: 1, backgroundColor: screenBg }} onTouchStart={demo ? noteDemoActivity : undefined}>
@@ -219,7 +235,7 @@ export default function RootLayout() {
           <WindowRegion.Provider value={shape.margins}>
           <EdgeSwipeHost>
           <DecisionBackdrop>
-          <Stack screenOptions={page} screenLayout={settingsLayout}>
+          <Stack screenOptions={page} screenLayout={screenLayout}>
             {/* Each guard names where it leads. Without it, a phone with no computer was sent to the first open route by file name, which is the team join sheet. */}
             <Stack.Protected guard={!paired} redirectTo="/">
               <Stack.Screen name="welcome" options={{ headerShown: false, contentStyle: { backgroundColor: screenBg }, gestureEnabled: false, fullScreenGestureEnabled: false, animation: "fade", statusBarStyle: "dark" }} />

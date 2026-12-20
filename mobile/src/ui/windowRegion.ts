@@ -3,6 +3,8 @@ import type { Insets } from "./shape";
 
 /** Modal portals do not inherit stack padding. Carry only fold exclusions across that boundary. */
 export const WindowRegion = createContext<{ marginRight?: number; marginBottom?: number }>({});
+/** The side rail's width on each logical side (railEdges in edgeSwipe.ts), from EdgeSwipeHost: a swipe inside a page keeps clear of the edge zones past it. */
+export const EdgeRail = createContext<{ leading: number; trailing: number }>({ leading: 0, trailing: 0 });
 export function usePageInsets(insets: Insets): Insets {
   const { marginRight = 0, marginBottom = 0 } = useContext(WindowRegion);
   return { ...insets, right: (insets.right ?? 0) + marginRight, bottom: Math.max(insets.bottom, marginBottom) };

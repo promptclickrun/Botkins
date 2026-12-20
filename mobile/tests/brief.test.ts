@@ -182,7 +182,7 @@ async function mountUpdate(t, { initial = online, id = item.id, pool = [], clear
   const emit = (name, data?) => act(async () => { listeners.get(name)?.({ data }); });
   const todayModule = phoneModule("../src/features/today/Today", {
     ...imports, "expo-web-browser": {}, "react-native-reanimated": {}, "@/features/bots/AlertActions": { AlertActions: "Recommendation" },
-    "../chat/A2uiSurface": { A2uiSurface: "Surface" }, "./GoalWorkspace": {}, "@/features/work/cron": {},
+    "../chat/A2uiSurface": { A2uiSurface: "Surface" }, "./GoalWorkspace": {}, "./FollowingUp": {}, "@/features/work/cron": {},
     "@/state/link": {
       attempt: p => p.catch(error => { errors.push(error.message); }),
       api: { boardAct: async (id, action) => { calls.push([id, action]); if (action === "clear") await clear(); } },

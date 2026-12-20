@@ -556,6 +556,8 @@ export function mergeUnifiedParts(
     hosts[0]!;
 
   const merged: Partial<Parts> = { ...target.parts };
+  // The Settings computer's private store is not a projection of the pooled board.
+  delete merged.improvement;
   if (settingsHostId && settingsHostId !== target.pairing.serverId) {
     // A fallback host can supply general display settings, but not another computer's computer-use or avatar model controls.
     if (merged.settings) {
@@ -960,6 +962,8 @@ export const WALLET_PROFILE_METHODS = new Set(["walletProfile", "walletSaveProfi
 export const SHOP_WALLET_METHODS = new Set(["shopWalletStatus", "shopWalletAction"]);
 /** Image generation's provider, key, model, address and test picture ("image-gen-v1") are the Settings computer's own. "Try again" follows its chat. */
 export const IMAGE_SETTINGS_METHODS = new Set(["images.settings", "images.set", "images.setKey", "images.test"]);
+/** Learn as you go ("learning-policy-v1") is the selected Settings computer's own; a missing computer is unavailable, never the primary. */
+export const LEARNING_POLICY_METHODS = new Set(["learningPolicy", "setLearningPolicy"]);
 export const SETTINGS_HOST_METHODS = new Set([
   ...INSTALL_METHODS,
   ...PLUGIN_METHODS,
@@ -971,6 +975,7 @@ export const SETTINGS_HOST_METHODS = new Set([
   ...WALLET_PROFILE_METHODS,
   ...SHOP_WALLET_METHODS,
   ...IMAGE_SETTINGS_METHODS,
+  ...LEARNING_POLICY_METHODS,
   // The computer's own app: what it runs and its updates. Settings shows the chosen computer's
   // name and version (its `meta`), so "Update" must update that computer and no other.
   "appInfo",
@@ -1294,11 +1299,14 @@ export function routeMobileCall(
 ): MobileRouteResult {
   // Only callHost with the original computer may carry personal titles.
   if (method === "inboxTodos") return { kind: "unavailable", hostId: ctx.settingsHostId ?? ctx.primaryId, error: "Reopen My to-dos on that computer." };
+  if (method === "improvementRead" || method === "improvementMutate") {
+    return { kind: "unavailable", hostId: ctx.settingsHostId ?? ctx.primaryId, error: "Open one computer to use Following up." };
+  }
   // Private forms stay on the selected computer. Form text is never a route.
   const liveSettings = (method === "link.voice.options" && args[0] === "live") ||
     (method === "link.voice.set" && !!(args[0] as { live?: unknown } | null)?.live);
   const libraryOnly = PERSONALITY_CALLS.has(method) && args[0] === null;
-  if (libraryOnly || liveSettings || method === "mcpCatalog.list" || method === "mcpCatalog.removeAccount" || INSTALL_METHODS.has(method) || PLUGIN_METHODS.has(method) || RECIPE_DRAFT_METHODS.has(method) || HOOK_METHODS.has(method) || HOOK_MARKET_METHODS.has(method) || WALLET_PROFILE_METHODS.has(method) || SHOP_WALLET_METHODS.has(method) || IMAGE_SETTINGS_METHODS.has(method) || isComputerUseSettingsCall(method, args) || (method === "setModel" && args[0] === "avatar")) {
+  if (libraryOnly || liveSettings || method === "mcpCatalog.list" || method === "mcpCatalog.removeAccount" || INSTALL_METHODS.has(method) || PLUGIN_METHODS.has(method) || RECIPE_DRAFT_METHODS.has(method) || HOOK_METHODS.has(method) || HOOK_MARKET_METHODS.has(method) || WALLET_PROFILE_METHODS.has(method) || SHOP_WALLET_METHODS.has(method) || IMAGE_SETTINGS_METHODS.has(method) || LEARNING_POLICY_METHODS.has(method) || isComputerUseSettingsCall(method, args) || (method === "setModel" && args[0] === "avatar")) {
     const hostId = ctx.settingsHostId ?? ctx.primaryId;
     if (!ctx.poolIds.includes(hostId)) return { kind: "unavailable", hostId, error: "That computer is not connected." };
     const options = args[1] as { botIds?: string[] } | undefined;

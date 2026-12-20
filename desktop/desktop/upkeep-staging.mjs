@@ -5,6 +5,8 @@ import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSy
 import { dirname, isAbsolute, join, normalize, relative, resolve, sep } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { writeAtomic } from "./atomic-write.mjs";
+import { validLesson } from './hill-lessons.mjs';
+import { privateBoardItem } from './feed-upkeep.mjs';
 import {
   BOT_ID_RE,
   continuityGuard,
@@ -378,6 +380,14 @@ export function classifyTarget(relPath, { scopes = [], botId } = {}) {
       ok: true, storeId: "S8-state", scope: "bot", botId: m[1], isJson: true,
       maxBytes: STORE_CAPS.alignmentStateBytes, promptVisible: false, forbidSensitive: false, allowToolSource: false,
     };
+  }
+  // One typed slot per reversible correction. Never a profile, shared bank,
+  // instruction file, or a replacement for the existing alignment state.
+  if ((m = /^memory\/([\w-]{1,80})\/alignment\/lessons\/([a-z]+)\.json$/.exec(clean))) {
+    const err = checkBot(m[1]);
+    if (err) return err;
+    return { ok: true, storeId: 'S8-lesson', slot: m[2], botId: m[1], scope: 'bot', isJson: true,
+      maxBytes: 1024, promptVisible: false, forbidSensitive: true, allowToolSource: false };
   }
   // S9: memory/<botId>/alignment/repairs.jsonl
   if ((m = /^memory\/([\w-]{1,80})\/alignment\/repairs\.jsonl$/.exec(clean))) {
@@ -930,6 +940,7 @@ function canBankCurateDemote(line, liveMemoryLength, bankEntries, hostKey = "", 
 // ── Workspace ops helpers (§7.4 / §7.5) ──
 
 export function isOwnerBoardSpace(ws, spaceId) {
+  if (ws.learningPolicy?.enabled) return privateBoardItem(ws, { spaceId });
   if (!spaceId) return true;
   const spaces = ws?.state?.spaces;
   if (!Array.isArray(spaces) || spaces.length === 0) return true;
@@ -1468,6 +1479,7 @@ const VALID_STALE_REASONS = new Set([
 ]);
 
 const VALID_RECOVERY_CODES = new Set([
+  'learning-disabled',
   "invalid-journal",
   "invalid-target",
   "unsafe-target-path",
@@ -1724,6 +1736,7 @@ export function stageChangeSet(ws, changeSet, { hostKey = "" } = {}) {
   }));
 
   const manifest = {
+    ...(ws.learningPolicy?.enabled && { learningEpoch: ws.learningPolicy.epoch }),
     runId,
     passId,
     scopes,
@@ -2166,6 +2179,9 @@ export function validateAndRebase(ws, runDir, { addedLinesByBot, hostKey = "", r
       } catch {
         return { ok: false, status: "rejected", reason: "invalid-json" };
       }
+      if (meta.storeId === 'S8-lesson' && (passId !== 'hill-climber' || !ws.learningPolicy?.enabled || !validLesson(parsed, meta.slot))) {
+        return { ok: false, status: 'rejected', reason: 'invalid-json' };
+      }
       if (meta.storeId === "S11-study") {
         const lines = text.split(/\r?\n/);
         for (let i = 0; i < lines.length; i++) {
@@ -2358,6 +2374,7 @@ function staleSessionsForTargets(ws, targets, { undo = false } = {}) {
   const voiceDigestBots = new Set();
   let touchesMemoryIndex = false;
   for (const t of targets) {
+    if (undo && t.storeId === 'S8-lesson' && t.botId) staleBots.add(t.botId);
     if (
       typeof t.path === "string" &&
       t.path.endsWith(".jsonl") &&
@@ -2390,6 +2407,16 @@ function staleSessionsForTargets(ws, targets, { undo = false } = {}) {
 }
 
 // ── Atomic Promote (§7.5) ──
+
+// Never complete a write under a different grant. An older or rollback build
+// cannot vouch for learning work started with the feature enabled, or vice versa.
+function mayPromote(ws, job) {
+  const policy = ws.learningPolicy;
+  if (!policy?.enabled) return job.learningEpoch === undefined;
+  if (job.learningEpoch !== policy.epoch) return false;
+  if (job.passId === 'hill-climber') return policy.allows(job.botId) === true;
+  return ws.upkeep?.enabledFor(job.botId, job.passId) === true;
+}
 
 /**
  * Validates and atomically promotes a staged run directory.
@@ -2438,6 +2465,10 @@ export async function promoteStaged(ws, runDir, { withLock, lockAlreadyHeld = fa
   if (peek.scopes.includes("owner")) lockKeys.push("owner");
 
   const runCritical = async () => {
+    if (!mayPromote(ws, peek)) {
+      safeRm(ws, safeRunDir, { recursive: true, force: true });
+      return { ok: false, status: 'stopped' };
+    }
     // Idempotency check under lock
     if (ledgerHasRunId(ws, primaryScope, peek.runId)) {
       safeRm(ws, safeRunDir, { recursive: true, force: true });
@@ -2476,6 +2507,7 @@ export async function promoteStaged(ws, runDir, { withLock, lockAlreadyHeld = fa
     }
 
     const { manifest, preparedTargets, preparedOps, droppedTargets = [], droppedOps = [] } = validation;
+    if (!mayPromote(ws, manifest)) return { ok: false, status: 'stopped' };
     const promoteId = makePromoteId(now);
     const undoRoot = undoDir(ws, primaryScope, promoteId);
 
@@ -2529,6 +2561,7 @@ export async function promoteStaged(ws, runDir, { withLock, lockAlreadyHeld = fa
 
     // Step 2: Write `promote.json` with `state: "promoting"`.
     const journal = {
+      ...(manifest.learningEpoch !== undefined && { learningEpoch: manifest.learningEpoch }),
       promoteId,
       runId: manifest.runId,
       passId: manifest.passId,
@@ -2547,6 +2580,10 @@ export async function promoteStaged(ws, runDir, { withLock, lockAlreadyHeld = fa
     const journalPath = assertNoSymlinks(ws.dir, join(safeRunDir, "promote.json"));
     safeWriteAtomic(ws, journalPath, JSON.stringify(journal, null, 2) + "\n");
     _faultInject?.("after-promote-journal", { promoteId, runDir: safeRunDir });
+    if (!mayPromote(ws, journal)) {
+      safeRm(ws, safeRunDir, { recursive: true, force: true });
+      return { ok: false, status: 'stopped' };
+    }
 
     // Step 3: Atomically replace/write each staged target file.
     const briefGoalsRotated = new Set();
@@ -2886,6 +2923,10 @@ export async function recoverStaging(ws, { withLock, now = Date.now() } = {}) {
           opPlan.push({ op, needsApply });
         }
 
+        if (!mayPromote(ws, journal) && (plan.some(s => s.needsWrite) || opPlan.some(s => s.needsApply))) {
+          quarantine('recovery: learning-disabled');
+          return;
+        }
         // Backfill missing .undo/<promoteId>/<path> backups for pending pre-existing files before writing (§7.5).
         const undoRoot = undoDir(ws, primaryScope, journal.promoteId);
         for (const step of plan) {

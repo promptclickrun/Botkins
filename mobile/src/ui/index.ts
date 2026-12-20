@@ -58,6 +58,7 @@ export {
   isInLeadingEdge,
   isInTrailingEdge,
   leadingDirection,
+  railEdges,
   screenSwipeOptions,
   shouldCommitEdgeSwipe,
   shouldDismissSheetDown,

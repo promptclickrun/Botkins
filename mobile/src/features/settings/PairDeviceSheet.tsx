@@ -3,9 +3,10 @@
 // another phone or desktop app can pair directly without visiting the host or asking a bot.
 import * as Clipboard from "expo-clipboard";
 import { Check, CheckCircle2, Copy, Link2, Monitor, QrCode as QrCodeIcon, RefreshCw, Share2 } from "lucide-react-native";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type ReactElement, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Modal, Share, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { SwipeAway } from "@/ui/SwipeAway";
 import { useShape } from "@/ui/useShape";
 import type { PairedDevice, RemotePairing } from "@/link/types";
 import { formatCode } from "@/link/pairing";
@@ -198,10 +199,12 @@ export function PairDeviceSheet({
     });
   };
 
+  // Full screen on iPhone Duo has no swipe down of its own.
+  const swipeAway = (sheet: ReactElement) => shape.duo ? <SwipeAway close={close}>{sheet}</SwipeAway> : sheet;
   return (
     <Modal visible={visible} animationType="slide" supportedOrientations={["portrait", "landscape", "landscape-left", "landscape-right"]} presentationStyle={shape.duo ? "fullScreen" : "pageSheet"} onRequestClose={close}>
       <View style={{ flex: 1, backgroundColor: colors.canvas, ...(shape.duo ? { paddingTop: safe.top, paddingLeft: safe.left, paddingRight: safe.right, ...shape.margins } : {}) }}>
-      <Sheet title="Pair a new device" onClose={close}>
+      {swipeAway(<Sheet title="Pair a new device" onClose={close}>
         {!selected ? (
           <View style={{ gap: space.md }}>
             <Label>Choose a computer</Label>
@@ -339,7 +342,7 @@ export function PairDeviceSheet({
             </Group>
           </View>
         ) : null}
-      </Sheet>
+      </Sheet>)}
       </View>
     </Modal>
   );
