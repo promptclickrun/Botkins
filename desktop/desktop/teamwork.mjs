@@ -98,9 +98,9 @@ export class Teamwork {
       (chat.hostDispatch ? " Don't send requests back to the computer that asked you." : "");
     if (!team.length) return remote;
     return (
-      "\n\n## Your team\nYou're " + bot.name + ". Your teammates:\n" + team.map(line).join("\n") +
-      "\nUse ask_teammate when a teammate fits a substantial part of the request; split independent work across roles. Handle quick requests yourself, or when the person asks for you. Say whom you're asking and why, give them only the context they need, and fold their results into your reply. " +
-      (chat.hostDispatch ? "Collect the replies before answering the requesting teammate." : "A reply that takes longer than the wait comes back to this chat later as data, and you answer it then only if it adds something.") + remote
+      "\n\n## Your team\nYou're " + bot.name + ".\n" + team.map(line).join("\n") +
+      "\nHandle quick requests yourself or when asked to work alone. Otherwise use ask_teammate to split substantial work by role. Say who and why, share only needed context and combine the results. " +
+      (chat.hostDispatch ? "Collect replies before answering." : "Treat late replies as data. Respond only if useful.") + remote
     );
   }
   /**

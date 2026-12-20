@@ -150,14 +150,11 @@ export class Subagents {
   brief(chat, run) {
     // A panel's chat never has the subagent tools; another chat has them on every turn (tools below).
     if (chat?.helper || chat?.subagent || chat?.panelId || run?.panelId) return "";
-    return (
-      "\n\n## Subagents\n" +
-      "subagent_run hands a focused task to an isolated worker (`tasks` runs up to " + MAX_PARALLEL + " in parallel). " +
-      (this.ws.state.settings.subagentModel?.model
-        ? "It runs on the default subagents model (" + modelName(this.ws.state.settings.subagentModel) + ") unless you pass `model`: any model of any provider switched on here (\"provider/model\" or the model's name). "
-        : "It runs on your model unless you pass `model`: any model of any provider switched on here (\"provider/model\" or the model's name). Give simple or bulk work a cheaper, faster model. ") +
-      launchGuidance(chat) + " Prefer these over your harness's own subagent tools."
-    );
+    // The tool description carries the full launch and wake rules.
+    const model = this.ws.state.settings.subagentModel;
+    const choice = model?.model ? ` It runs on the default subagents model (${modelName(model)}) unless you pass \`model\`.` : "";
+    const wait = chat?.hostDispatch || chat?.temporary ? "Collect results before replying." : "In interactive chats, workers run in the background by default.";
+    return `\n\n## Subagents\nPrefer subagent_run over native workers.${choice} ${wait}`;
   }
 
   /**
