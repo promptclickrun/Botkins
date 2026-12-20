@@ -1,10 +1,8 @@
-// The Spaces tab: every space this person can open, as tiles two to a row, with who can open each.
-// Those on Home first (the pinned ones), as larger tiles that say what their first panel says; then
-// the others, and for an owner with Admin mode on what members made; last, the single panels pinned
-// to Home. A hold on a space opens its menu: pin it to Home or take it off, move it up or down
-// (VoiceOver has the same actions), and share it.
+// Current hosts send a flat gallery. Keep the legacy page browser for older computers.
 import { useScrollToTop } from "expo-router";
-import { MailOpen, Plus } from "lucide-react-native";
+import { MailOpen, Menu, Plus } from "lucide-react-native";
+import { openDrawer } from "@/ui/PhoneMenu";
+import { usePageRoot } from "@/ui/pageRoot";
 import { memo, type ReactNode, useEffect, useMemo, useState } from "react";
 import { StyleSheet, useWindowDimensions, View } from "react-native";
 import Animated, { useAnimatedRef, useAnimatedScrollHandler, useSharedValue } from "react-native-reanimated";
@@ -18,7 +16,9 @@ import { type PanelPin, usePrefs } from "@/state/prefs";
 import { panelHeadline } from "@/state/widgetData";
 import { useApp } from "@/state/store";
 import { BackdropLayer, CompactHeader, Dot, EmptyState, HoldMenu, IconButton, IconTile, Label, LinkBanner, Loading, Page, radius, space as gap, T, Tap, type TextPromptOptions, tint, useFrozenWhenHidden, useShape, useTabReady, useTextPrompt, useTheme } from "@/ui";
-import { markSpacesRead, openPanel, openShare, openSpace, setPanelPinned, setPinned, useArranging, useSpaceContent, useSpaces, useSpacesOn } from "./data";
+import { markSpacesRead, openNewPanel, openPanel, openShare, openSpace, setPanelPinned, setPinned, useArranging, useSpaceContent, useSpaces, useSpacesOn } from "./data";
+import { AppGrid } from "./AppGrid";
+import { DrawerCanvas } from "@/ui/drawerOffset";
 import { spaceIcon } from "./icons";
 import { panelPinsHere, rowLine, spaceSections, spaceTitle, withMove } from "./logic";
 
@@ -146,6 +146,7 @@ function SpacesFrame({ children, scroll, scrollEnabled, actions }: { children: R
   const insets = useSafeAreaInsets();
   // Beside the side rail on iPhone Duo, and with no room for a tab bar that is in the rail.
   const shape = useShape();
+  const pushed = usePageRoot();
   const { height } = useWindowDimensions();
   const view = useSharedValue(0);
   const content = useSharedValue(0);
@@ -165,7 +166,10 @@ function SpacesFrame({ children, scroll, scrollEnabled, actions }: { children: R
   return (
     <View style={{ flex: 1, ...shape.margins, backgroundColor: hasBackdrop ? "transparent" : colors.canvas }}>
       {hasBackdrop && <BackdropLayer backdrop={backdrop} />}
-      <CompactHeader title="Spaces" actions={actions} top={insets.top} left={left} right={right} />
+      <CompactHeader title={shape.phoneDock && !pushed ? "Spaces" : <View style={{ flexDirection: "row", alignItems: "center", gap: gap.md }}>
+        <IconButton icon={Menu} label="Menu" size={44} variant="soft" onPress={openDrawer} />
+        <T variant="title2" accessibilityRole="header" style={{ flexShrink: 1 }}>Spaces</T>
+      </View>} actions={actions} top={pushed ? 0 : insets.top} left={left} right={right} />
       <Animated.ScrollView
         ref={scroll.ref}
         style={{ flex: 1, backgroundColor: "transparent" }}
@@ -295,6 +299,7 @@ const SpacesBody = memo(function SpacesBody({
   onNew: () => void;
 }) {
   if (!synced) return <Loading />;
+  if (spaces.some(space => space.apps)) return <AppGrid spaces={spaces} create={canCreate ? onNew : undefined} />;
   return (
     <>
       {!spaces.length ? (
@@ -312,10 +317,13 @@ export default function Spaces() {
   const on = useSpacesOn();
   const rawSynced = useReady();
   const rawSpaces = useSpaces();
-  const canCreate = useCan("today", "create");
+  const mayCreate = useCan("today", "create");
+  const mayChat = useCan("agents", "chat");
   const prompt = useTextPrompt();
   const frozen = useFrozenWhenHidden({ synced: rawSynced, spaces: rawSpaces });
   const { synced, spaces } = frozen;
+  const source = spaces.find(s => s.builtin === "today" && s.mine && s.apps);
+  const canCreate = mayCreate && (!spaces.some(s => s.apps) || (!!source && mayChat));
   const scrollRef = useAnimatedRef<Animated.ScrollView>();
   const scrollOffset = useSharedValue(0);
   const scrollMax = useSharedValue(0);
@@ -333,7 +341,7 @@ export default function Spaces() {
         <EmptyState title="Update the app on your computer" />
       </Page>
     );
-  const ask = () => newSpace(prompt.ask);
+  const ask = () => source ? openNewPanel(source.id, true) : newSpace(prompt.ask);
   const unreadSpaces = changedSpaces(spaces);
   const headerActions = (unreadSpaces.length > 0 || canCreate) ? (
     <>
@@ -350,9 +358,9 @@ export default function Spaces() {
     </>
   ) : undefined;
   return (
-    <SpacesFrame scroll={scroll} scrollEnabled={!dragging} actions={headerActions}>
+    <DrawerCanvas><SpacesFrame scroll={scroll} scrollEnabled={!dragging} actions={headerActions}>
       {prompt.node}
       {!ready ? <Loading /> : <SpacesBody synced={synced} spaces={spaces} canCreate={canCreate} onNew={ask} />}
-    </SpacesFrame>
+    </SpacesFrame></DrawerCanvas>
   );
 }

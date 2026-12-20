@@ -3082,6 +3082,7 @@ export class LinkHost extends LinkHttp {
       }
       // A space that was deleted takes its sharing along; its link's copy leaves the relay.
       if (method === "spaces.remove") this.spaces.removed(String(args[0]));
+      if (method === "spaces.movePanel" && args[1]?.standalone === true && answer?.id) this.spaces.inherit(args[1].spaceId, answer.id);
       // A space's content as this person is sent it, with when they last opened it.
       if (method === "spaces.read") return this.spaceContent(principal, answer, getState());
       // A chat that was deleted takes its invitations and everyone's marks on it along.
@@ -3268,7 +3269,7 @@ export class LinkHost extends LinkHttp {
       next.panels = (next.panels ?? []).filter((panel) => !panel.spaceId || kinds.get(panel.spaceId) === "today").map((panel) => panelView(panel));
       next.board = (next.board ?? []).filter((item) => !item.spaceId || kinds.get(item.spaceId));
       // A space shared by link changed: its copy on the relay follows (not from inside this refresh).
-      const shared = Object.entries(this.store.data.team.spaces ?? {}).filter(([, entry]) => entry?.access === "link");
+      const shared = Object.entries(this.store.data.team.spaces ?? {}).filter(([, entry]) => entry?.share);
       const mark = shared.length ? shared.map(([id]) => id + ":" + (state.spaces.find((space) => space.id === id)?.rev ?? "")).join(",") : "";
       if (mark !== this.spaceLinkMark) {
         this.spaceLinkMark = mark;

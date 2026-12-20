@@ -6,6 +6,9 @@ import { Pressable, ScrollView, StyleSheet, useWindowDimensions, View } from "re
 import { KeyboardController, KeyboardEvents } from "react-native-keyboard-controller";
 import Animated, { LinearTransition } from "react-native-reanimated";
 import { useCanStartThread } from "@/features/home/useWorkAccess";
+import { openPanel, useAppShortcuts } from "@/features/spaces/data";
+import { isAppTab, visibleTabs } from "@/state/tabs";
+import { coverIcon } from "@/features/spaces/icons";
 import { useCan } from "@/state/hooks";
 import { usePrefs } from "@/state/prefs";
 import { useApp } from "@/state/store";
@@ -50,6 +53,7 @@ function Destinations({ page, setPage }: { page: Page; setPage: (page: Page) => 
   // Respect a saved order. On a new phone, put Files within reach alongside Work and Spaces.
   const groups = placeGroups({ bar, hidden, order: full || order.length ? order : ["projects", "work", "spaces", "files"] }, available);
   const places = full ? [...groups.bar, ...groups.more] : groups.more.slice(0, 4);
+  const pins = useAppShortcuts();
   const row = (title: string, Icon: LucideIcon, action: (() => void) | Page) => (
     <Tap key={title} sink={1} feel="select" hitSlop={0} accessibilityLabel={title} onPress={() => {
       if (typeof action === "string") return setPage(action);
@@ -64,6 +68,7 @@ function Destinations({ page, setPage }: { page: Page; setPage: (page: Page) => 
   return <ScrollView key={page} bounces={false} contentContainerStyle={{ padding: space.sm }}>
     {full && row("Back", ChevronLeft, "more")}
     {row("Search", Search, () => router.push("/search"))}
+    {available.includes("spaces") && [...pins].map(([id, { app, space }]) => !bar.includes(id) && <View key={id}>{row(app.title, coverIcon(app), () => openPanel(space.id, app.id))}</View>)}
     {places.map(id => row(placeTitle(id), PLACE_ICONS[id], () => openPlace(id, "dock")))}
     {row(requests ? `Settings (${requests})` : "Settings", Settings, () => router.push("/settings"))}
     {full ? <>
@@ -89,6 +94,15 @@ export function PhoneDock({ state, descriptors, emitter, navigateToTab, insets }
   const back = () => setPage(page === "destinations" ? "more" : "tabs");
   useBackLayer("pane", back, open && focused);
   const { routes } = state;
+  const pins = useAppShortcuts();
+  const saved = usePrefs(p => p.bar);
+  const layout = usePrefs(p => p.barLayout);
+  const available = usePlaces();
+  const dock: (typeof routes[number] | { app: NonNullable<ReturnType<typeof pins.get>> })[] = [...routes];
+  visibleTabs(saved, layout, available, [...pins.keys()]).forEach((id, index) => {
+    const pin = isAppTab(id) && pins.get(id);
+    if (pin) dock.splice(index, 0, { app: pin });
+  });
   const more = routes.find(route => route.name === "all");
   const { size, pad, bottom } = phoneDockMetrics(width, insets);
   const maxHeight = height - insets.top - bottom - space.md;
@@ -106,7 +120,15 @@ export function PhoneDock({ state, descriptors, emitter, navigateToTab, insets }
         <Glass style={{ borderRadius: 32, overflow: "hidden", maxHeight }}>
           {open && more ? <Destinations page={page} setPage={setPage} /> : (
             <View role="tablist" style={{ flexDirection: "row", padding: 4, height: size }}>
-              {routes.map(route => {
+              {dock.map(route => {
+                if ("app" in route) {
+                  const { app, space: source } = route.app;
+                  const Icon = coverIcon(app);
+                  return <Tap key={app.id} hitSlop={0} feel="select" accessibilityRole="tab" accessibilityLabel={app.title} onPress={() => openPanel(source.id, app.id)} style={{ flex: 1, minWidth: 0, alignItems: "center", justifyContent: "center", gap: 2 }}>
+                    <Icon size={22} color={colors.ink} />
+                    <T variant="caption" numberOfLines={1} adjustsFontSizeToFit maxFontSizeMultiplier={1.1} style={{ fontSize: 11, lineHeight: 14 }}>{app.title}</T>
+                  </Tap>;
+                }
                 const { title, tabBarBadge: count, tabBarIcon } = descriptors[route.key]!.options;
                 const selected = current === route.key;
                 const color = selected ? colors.accentText : colors.ink;

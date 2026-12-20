@@ -2342,9 +2342,9 @@ declare global {
       "spaces.remove": (id: string) => Promise<void>;
       "spaces.setProject": (id: string, projectId: string | null) => Promise<void>;
       "spaces.setPanelProject": (panelId: string, projectId: string | null) => Promise<void>;
-      "spaces.newPanel": (input: { spaceId: string; botId: string; prompt: string; start?: SpaceStart; refresh?: { cron: string; timezone: string }; projectId?: string; hostId?: string }) => Promise<{ chatId: string }>;
+      "spaces.newPanel": (input: { spaceId: string; standalone?: boolean; botId: string; prompt: string; start?: SpaceStart; refresh?: { cron: string; timezone: string }; projectId?: string; hostId?: string }) => Promise<{ chatId: string }>;
       "spaces.ask": (input: { spaceId: string; botId: string; text: string; panelId?: string; hostId?: string }) => Promise<{ chatId: string }>;
-      "spaces.movePanel": (panelId: string, to: { spaceId: string; before: string | null }) => Promise<void>;
+      "spaces.movePanel": (panelId: string, to: { spaceId: string; before: string | null; standalone?: boolean }) => Promise<{ id: string } | void>;
       "spaces.patchState": (panelId: string, patch: Record<string, unknown>, label?: string) => Promise<{ rev: number }>;
       "spaces.note": (panelId: string, text: string) => Promise<string>;
       "spaces.removeNote": (panelId: string, noteId: string) => Promise<void>;

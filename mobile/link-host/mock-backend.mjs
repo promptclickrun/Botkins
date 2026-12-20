@@ -2177,6 +2177,7 @@ export class MockBackend {
     if (this.spacesOn) {
       this.state.spaces = this.spaceRecords.map((space) => ({
         ...space,
+        apps: this.state.panels.filter(p => p.spaceId === space.id).map(({ id, title, key, blocks, botId, hidden, updatedAt }) => ({ id, title, key, kind: blocks[0]?.type ?? "app", botId, hidden, updatedAt })),
         items: [
           ...this.state.panels.filter((panel) => panel.spaceId === space.id && !panel.hidden).map((panel) => ({ id: panel.id, botId: panel.botId, updatedAt: panel.updatedAt, ...(panel.last && panel.last.at >= panel.updatedAt && { by: panel.last.by }) })),
           ...this.state.board.filter((item) => item.spaceId === space.id && item.status === "open").map((item) => ({ id: item.id, botId: item.botId, updatedAt: item.updatedAt })),
@@ -4901,6 +4902,7 @@ export class MockBackend {
       if (asked) {
         const what = asked[1].trim();
         const spaceId = this.spacesOn ? (chat.spaceId ?? this.builtin(chat.createdBy || "owner", "today")?.id) : undefined;
+        if (spaceId && this.spaceOf(spaceId).standalone && this.state.panels.some(p => p.spaceId === spaceId)) throw new Error("A Space holds one app.");
         if (spaceId) this.touch(spaceId);
         this.state.panels.push({ ...(spaceId && { spaceId }), ...(chat.createdBy && { createdBy: chat.createdBy }), id: "panel-" + randomUUID().slice(0, 8), key: randomUUID().slice(0, 8), botId: chat.botId, chatId: id, title: clip(what.split("\n")[0], 40), hidden: false, size: "small", revision: 1, updatedAt: now(), routine: null, blocks: [{ type: "markdown", text: "A made-up panel for: " + what }], asks: ["Add last week's numbers", "Make it a chart"] });
       }
@@ -5773,9 +5775,10 @@ export class MockBackend {
       this.touch(panel.spaceId);
     },
     // A new panel: a chat with the bot, in that space, and the person's sentence as "/today-panel" sends it.
-    "spaces.newPanel"({ spaceId, botId, prompt, start, refresh, projectId }) {
+    "spaces.newPanel"({ spaceId, botId, prompt, start, refresh, projectId, standalone }) {
       this.spaceOf(spaceId);
       if (projectId && !this.state.projects.some((project) => project.id === projectId)) throw new Error("This project no longer exists.");
+      if (standalone) spaceId = this.newSpace(clip(prompt, 40), { standalone: true, ...(this.caller.id !== "owner" && { createdBy: this.caller.id }) }).id;
       if (this.state.panels.filter((panel) => panel.spaceId === spaceId).length >= SPACE_LIMIT.panels) throw new Error("A space holds up to " + SPACE_LIMIT.panels + " panels. Remove one first.");
       const chatId = this.handlers.createChat.call(this, botId);
       const chat = this.chat(chatId);
@@ -5799,10 +5802,19 @@ export class MockBackend {
       this.handlers.send.call(this, chatId, asked);
       return { chatId };
     },
-    "spaces.movePanel"(panelId, { spaceId, before }) {
+    "spaces.movePanel"(panelId, { spaceId, before, standalone }) {
       const panel = this.panelOf(panelId);
-      this.spaceOf(spaceId);
+      const page = this.spaceOf(spaceId);
       const from = panel.spaceId;
+      if (standalone) {
+        if (from !== spaceId) throw new Error("This app moved. Open it again from Spaces.");
+        if (page.standalone) return { id: page.id };
+        const app = this.newSpace(panel.title, { standalone: true, createdBy: page.createdBy });
+        panel.spaceId = app.id;
+        this.touch(from);
+        return { id: app.id };
+      }
+      if (from !== spaceId && (page.standalone || this.spaceOf(from).standalone)) throw new Error("A Space holds one app.");
       const rest = this.state.panels.filter((item) => item.id !== panelId);
       const at = before ? rest.findIndex((item) => item.id === before && item.spaceId === spaceId) : -1;
       panel.spaceId = spaceId;

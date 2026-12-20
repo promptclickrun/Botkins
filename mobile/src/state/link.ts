@@ -1897,7 +1897,7 @@ async function handleMergedSpaceCall(method: string, args: unknown[], primaryId:
 
   // spaces.movePanel(panelId, { spaceId, before }): resolve merged destination spaceId to panel's own host.
   if (method === "spaces.movePanel" && typeof args[0] === "string" && args[1] && typeof args[1] === "object") {
-    const to = args[1] as { spaceId?: string; before?: string | null };
+    const to = args[1] as { spaceId?: string; before?: string | null; standalone?: boolean };
     const space = findMerged(to.spaceId);
     if (space?.merged) {
       const panelHost = hostOfId(args[0], primaryId);
@@ -1907,9 +1907,11 @@ async function handleMergedSpaceCall(method: string, args: unknown[], primaryId:
       if (!entry || entry.link !== "online") throw new LinkError("offline", "That computer is not connected.");
       const nextTo = {
         spaceId: src.rawSpaceId,
+        ...(to.standalone && { standalone: true }),
         before: to.before && hostOfId(to.before, primaryId) === src.hostId ? unscopeId(to.before) : null,
       };
-      return entry.client.call("spaces.movePanel", unscopeId(args[0]), nextTo);
+      const result = await entry.client.call("spaces.movePanel", unscopeId(args[0]), nextTo);
+      return rescopeMobileResult(method, result, src.hostId, primaryId);
     }
   }
 

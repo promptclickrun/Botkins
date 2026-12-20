@@ -130,23 +130,29 @@ export const sharingCommands = {
         usage: "botkins sharing link <space> [--new | --off] [--yes]",
         options: {
           new: { type: "boolean", about: "Make another link: the old one stops working" },
-          off: { type: "boolean", about: "Take the link away: the space becomes private" },
+          off: { type: "boolean", about: "Revoke the link. A standalone app keeps its Team access" },
           ...YES,
         },
         arguments: [{ name: "space", required: true }],
-        details: "Anyone with the link can see everything on the space, with no sign-in. They can't change it. The link is a secret that is made to be handed on: it is printed on standard output, and nothing else is, so `botkins sharing link <space> | pbcopy` keeps it out of the screen. A copy of the space is put on the relay and kept up to date. It needs the relay to be on (`botkins relay on`).\nMaking a link, and --new, show what they open first and ask; with no terminal they need --yes. The block is printed on standard error with --yes and with --json too. A link is shown once, when it is made. A space that has a link already prints no link and changes nothing: the command says so on standard error. Make a new link with --new (the old one stops working), or copy the link in the app's window. --off makes the space private and the link stops working; it asks nothing. The log names the space, never the link. Run it with --json to get { id, name, link, made, new }; link is null when nothing was made.",
+        details: "Anyone with the link can see a read-only copy on the relay without signing in. Turn on the relay with `botkins relay on`. The command prints a new link only once, on standard output. --new replaces the existing link. --off revokes the link. A standalone app keeps its Team access; a legacy page becomes private. Creating or replacing a link and revoking an app link require confirmation. Use --yes without a terminal. The log names the space, never the link.",
         async run(context) {
           const ref = one(context, NAME_THE_SPACE);
           const o = context.options;
           if (o.new && o.off) throw usage("Give --new or --off, not both.");
           const found = await context.client.call("sharing.get", ref);
           if (o.off) {
+            if (found.standalone && found.external) {
+              if (!(await confirm(context, "Revoke this link and keep Team access?"))) return EXIT.failed;
+              const done = await context.client.call("sharing.link", found.id, { off: true, agreed: true });
+              context.print(done, s => "Revoked the link for " + safe(s.name) + ". Team access is unchanged.");
+              return;
+            }
             if (found.access !== "link") throw new CliError("The space " + safe(found.name) + " is not shared by link. Who can open it: " + who(found) + ".");
             const done = await context.client.call("sharing.set", found.id, { access: "private" });
             context.print(done, (s) => "The space " + safe(s.name) + " is private now. Its link is taken back: it stops working.");
             return;
           }
-          const making = found.access !== "link";
+          const making = found.access !== "link" && !found.external;
           const another = !making && o.new === true;
           const options = {};
           if (making || another) {

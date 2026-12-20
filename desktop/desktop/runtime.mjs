@@ -1399,7 +1399,11 @@ export async function createRuntime({ host, dataDir, trial = false, stallStacks,
     "spaces.setPanelProject": (panelId, projectId, person) => workspace.spaces.setPanelProject(panelId, projectId, person),
     "spaces.newPanel": (data, person) => workspace.spaces.newPanel(data, person),
     "spaces.ask": (data, person) => workspace.spaces.ask(data, person),
-    "spaces.movePanel": (panelId, where, person) => workspace.spaces.movePanel(panelId, where, person),
+    "spaces.movePanel": (panelId, where, person) => {
+      const result = workspace.spaces.movePanel(panelId, where, person);
+      if (person === undefined && result?.id && where.standalone) link.spaces.inherit(where.spaceId, result.id);
+      return result;
+    },
     "spaces.patchState": (panelId, patch, label, person = "owner") => workspace.spaces.patchState(panelId, patch, label, person),
     "spaces.note": (panelId, text, person = "owner") => workspace.spaces.note(panelId, text, person),
     "spaces.removeNote": (panelId, noteId, person = "owner") => workspace.spaces.removeNote(panelId, noteId, person),
@@ -1619,7 +1623,9 @@ export async function createRuntime({ host, dataDir, trial = false, stallStacks,
     // A panel's calls are for a person ("owner" for this window; a paired device's is handed in
     // by desktop/device-call.mjs), who has to be able to change the panel's space.
     changePanel: (id, action, person = "owner") => {
-      workspace.spaces.need(workspace.spaces.of(workspace.panels.get(id)), person, "change");
+      const source = workspace.spaces.of(workspace.panels.get(id));
+      workspace.spaces.need(source, person, "change");
+      if (action === "delete" && source.standalone) return workspace.spaces.remove(source.id, person).then(() => link?.spaceRemoved?.(source.id));
       workspace.panels.change(id, action);
     },
     routine: (id, data, person = "owner") => {

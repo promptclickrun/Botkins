@@ -331,12 +331,13 @@ export class Spaces {
    * person is told here and not after the bot has done its work.
    * Answers { chatId }; the reply goes on in that chat.
    */
-  newPanel({ spaceId, botId, prompt, start, refresh, projectId } = {}, person = OWNER) {
-    const space = this.get(spaceId);
+  newPanel({ spaceId, botId, prompt, start, refresh, projectId, standalone = false } = {}, person = OWNER) {
+    let space = this.get(spaceId);
     this.need(space, person, "change");
+    if (!standalone && space.standalone) throw new Error("A Space holds one app. Create another Space instead.");
     const sentence = textField(prompt, 4000, "prompt");
     if (start != null && !Object.hasOwn(STARTS, start)) throw new Error("Unknown way to start a panel.");
-    if (this.panels(space.id).length >= LIMITS.panels) throw new Error(space.name + " has " + LIMITS.panels + " panels, which is the most a space holds.");
+    if (!standalone && this.panels(space.id).length >= LIMITS.panels) throw new Error(space.name + " has " + LIMITS.panels + " panels, which is the most a space holds.");
     if (projectId != null) {
       if (person !== OWNER) throw new Error("Only the owner attaches a panel to a project.");
       // (A project that is gone, and a bot that may not use it, are each refused in that check's own words.)
@@ -347,6 +348,12 @@ export class Spaces {
       const zone = refresh.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone;
       nextTime(refresh.cron, zone);
       routine = { cron: String(refresh.cron).trim(), timezone: zone, prompt: sentence };
+    }
+    if (standalone) {
+      if (!this.seesBot(person, botId)) throw new Error("Unknown bot");
+      this.ws.bot(botId);
+      space = { ...record("New space", person), standalone: true, ...(projectId && { projectId }) };
+      this.all.push(space);
     }
     const chat = this.chatAbout(space, botId, person);
     if (routine) chat.panelRoutine = routine;
@@ -380,7 +387,7 @@ export class Spaces {
     const about = chat.aboutPanelId && panels.find((panel) => panel.id === chat.aboutPanelId);
     const bot = (panel) => this.ws.state.bots.find((item) => item.id === panel.botId)?.name ?? "a bot";
     return (
-      "\nThis chat was started from the space " + JSON.stringify(space.name) + " (a page of panels). What you publish here goes to that space." +
+      "\nThis chat was started from the space " + JSON.stringify(space.name) + (space.standalone ? ". Publish a single app here with today_publish. Reuse its key and revision on updates." : " (a page of panels). What you publish here goes to that space.") +
       (panels.length ? " Its panels: " + panels.slice(0, 40).map((panel) => JSON.stringify(panel.title) + " (key " + panel.key + ", by " + bot(panel) + ")").join("; ") + ". Read your own with today_list." : " It has no panels yet.") +
       (about ? " The person is asking about the panel " + JSON.stringify(about.title) + " (key " + about.key + ")." : "")
     );
@@ -389,9 +396,21 @@ export class Spaces {
    * Puts a panel in a space, before one of its panels or at its end. Leaving a space needs to
    * own it or to be the person the panel was made for; entering one needs to be able to change it.
    */
-  movePanel(panelId, { spaceId, before = null } = {}, person = OWNER) {
+  movePanel(panelId, { spaceId, before = null, standalone = false } = {}, person = OWNER) {
     const panel = this.ws.panels.get(panelId);
     const from = this.of(panel);
+    if (standalone) {
+      this.need(from, person, "own");
+      if (from.id !== spaceId || !this.seesBot(person, panel.botId)) throw new Error("This app moved. Open it again from Spaces.");
+      if (from.standalone) return { id: from.id };
+      const projectId = panel.projectId ?? from.projectId;
+      const app = { ...record(panel.title, makerOf(from)), standalone: true, appId: panel.id, sourceId: from.id, ...(projectId && { projectId }) };
+      this.all.push(app);
+      panel.spaceId = app.id;
+      this.touch(from.id);
+      this.ws.save();
+      return { id: app.id };
+    }
     const to = this.get(spaceId);
     this.need(to, person, "change");
     if (from.id === to.id) this.need(from, person, "change");
@@ -405,6 +424,10 @@ export class Spaces {
   part() {
     return this.all.map((space) => ({
       ...space,
+      apps: this.panels(space.id).map(({ id, botId, title, key, hidden, blocks, updatedAt, last }) => ({
+        id, botId, title, key, hidden, kind: blocks?.[0]?.type ?? "app", updatedAt,
+        ...(last?.by && last.at >= updatedAt && { by: last.by }),
+      })),
       items: [
         ...this.panels(space.id).filter((panel) => !panel.hidden).map((panel) => {
           const updatedAt = panel.updatedAt ?? 0;

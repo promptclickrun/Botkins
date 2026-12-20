@@ -136,6 +136,15 @@ test("the spaces part is each person's own view: what they can open, pinned firs
   assert.equal(spaceView(linked, records(), "m_b", { role: role(), names, linkOf }).find((space: SpaceSummary) => space.id === "s_ana_trip").link, undefined);
 });
 
+test("gallery previews exclude other bots and hidden apps for a viewer", () => {
+  const team = teamOf({ spaces: { s_launch: { access: "team", teamCan: "view" } } });
+  const apps = ["mira", "patch", "mira"].map((botId, n) => ({ ...item(`p${n}`, botId), title: `App ${n}`, key: `app-${n}`, kind: "html", hidden: n === 2, state: { private: true } }));
+  const source = [{ ...records()[1], apps }];
+  const [shown] = spaceView(team, source, "m_a", { role: role({ bots: ["mira"] }) });
+  assert.deepEqual(shown.apps, [{ id: "p0", title: "App 0", key: "app-0", kind: "html", changed: true }]);
+  assert.equal(spaceView(team, source, OWNER)[0].apps.length, 3);
+});
+
 test("a panel as a member is sent it", () => {
   const panel = { id: "p1", spaceId: "s", botId: "mira", chatId: "c1", refreshChatId: "c2", projectId: "proj", lastWriter: "secret", title: "T", routine: { cron: "0 8 * * *", timezone: "UTC", prompt: "Owner's words", enabled: true, nextAt: 1 }, state: { a: 1 }, notes: [] };
   assert.equal("lastWriter" in panelView(panel), false);

@@ -215,6 +215,7 @@ export class Board {
     const now = Date.now();
     spaceId ??= this.ws.spaces.forCards("owner", kind).id;
     const space = this.ws.state.spaces?.find((s) => s.id === spaceId);
+    if (space?.standalone) throw new Error("A Space holds one app. Use a board for this item.");
     const spacePerson = opts.person ?? (space ? personOf(space.createdBy) : "owner");
     const isMember = opts.isMember ?? (spacePerson !== "owner");
     const canAccessChat = opts.canAccessChat ?? ((chatId) => this.ws.inChat?.(chatId, spacePerson) === true);

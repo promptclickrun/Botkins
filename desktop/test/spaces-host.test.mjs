@@ -858,6 +858,26 @@ test("a workspace file with an entry that is no space starts, and a chat of some
   assert.deepEqual([live.state.spaces.length, live.state.panels.length], [before, 0]);
 });
 
+test("creating a Space starts an isolated app, keeps updates in place and removes its container with it", async t => {
+  const { ws, during } = setup(t);
+  const today = ws.spaces.ensure("owner").today.id;
+  const made = await during(
+    async tool => void await tool("today_publish", { key: "focus", title: "Focus", blocks }),
+    () => ws.spaces.newPanel({ spaceId: today, botId: "pip", prompt: "A timer", start: "app", standalone: true }),
+  );
+  const source = ws.chat(made.chatId).spaceId;
+  assert.notEqual(source, today);
+  const [app] = ws.spaces.panels(source);
+  assert.equal(ws.spaces.get(source).name, "Focus");
+  assert.throws(() => ws.panels.write("pip", made.chatId, { key: "other", title: "Other", blocks }), /one app/);
+  ws.panels.write("pip", made.chatId, { key: "focus", title: "Focus timer", blocks, revision: app.revision });
+  assert.deepEqual(ws.spaces.panels(source).map(p => p.id), [app.id]);
+  assert.throws(() => ws.panels.change(app.id, "delete"), /revoke its link/);
+  await ws.spaces.remove(source);
+  assert.equal(ws.state.spaces.some(s => s.id === source), false);
+  assert.equal(ws.state.panels.some(p => p.id === app.id), false);
+});
+
 test("a new panel's project is the owner's choice: checked at New panel, kept with the chat, and set when the bot first publishes a new panel", async (t) => {
   const { ws, during, chat } = setup(t);
   ws.state.projects = [{ id: "project-1", name: "Launch" }, { id: "project-2", name: "Money" }];

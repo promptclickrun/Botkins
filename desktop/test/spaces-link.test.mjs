@@ -77,6 +77,37 @@ const refusal = (run) => {
   }
 };
 
+test("sharing one app never opens a sibling, widens team access or changes its panel ID", async (t) => {
+  const { ws, link, turn, chatOf } = await setup(t);
+  const chat = chatOf("pip");
+  const source = ws.spaces.ensure().today.id;
+  await turn(chat, async (tool) => {
+    for (const key of ["ledger", "private"]) await tool("today_publish", { key, title: key, blocks });
+  });
+  const [ledger, sibling] = ws.spaces.panels(source);
+  const picked = { access: "members", grants: [{ id: "m_avery", can: "edit" }] };
+  link.shareSpace("owner", source, picked);
+  assert.throws(() => ws.spaces.movePanel(ledger.id, { spaceId: source, standalone: true }, "m_avery"), /Only the person/);
+  const { id } = ws.spaces.movePanel(ledger.id, { spaceId: source, standalone: true });
+  link.spaces.inherit(source, id);
+  assert.notEqual(id, source);
+  assert.equal(ws.spaces.read(id, "m_avery").panels[0].id, ledger.id);
+  assert.deepEqual(ws.spaces.snapshot(id).panels.map(p => p.title), ["ledger"]);
+  assert.deepEqual(ws.spaces.snapshot(source).panels.map(p => p.title), ["private"]);
+  assert.throws(() => ws.spaces.movePanel(sibling.id, { spaceId: id }), /one app/);
+  assert.throws(() => ws.panels.write("pip", chat, { key: "new", title: "New", blocks, space: id }), /one app/);
+  link.spaces.demoLinks = true;
+  const { link: url } = link.shareSpace("owner", id, { access: "team", external: true });
+  assert.ok(url);
+  assert.equal(link.spaceCan(ws.spaces.get(id), "m_avery"), "edit");
+  assert.equal(link.spaceCan(ws.spaces.get(id), "m_blake"), null);
+  assert.equal(link.shareSpace("owner", id, { access: "private" }).link, url);
+  assert.throws(() => ws.spaces.read(id, "m_avery"), /no longer exists/);
+  assert.equal(ws.spaces.read(source, "m_avery").panels.length, 1);
+  link.shareSpace("owner", id, { access: "private", external: false });
+  assert.equal(link.spacesFor("owner").find(s => s.id === id).link, undefined);
+});
+
 test("a space shared through the real link opens for the member it was shared with, as far as it was shared, and not after it is taken back", async (t) => {
   const { ws, link, turn, chatOf } = await setup(t);
   const launch = ws.spaces.create({ name: "Launch" }, "owner");

@@ -36,6 +36,7 @@ import { chatRouteId } from "@/features/chat/chatNavigation";
 import { backdropBaseColor, DecisionBackdrop, EdgeSwipeHost, railEdges, screenSwipeOptions, ToastHost, useRootBackHandler, useShape, useTheme } from "@/ui";
 import { SwipeAway } from "@/ui/SwipeAway";
 import { WindowRegion } from "@/ui/windowRegion";
+import { DrawerMotion } from "@/ui/drawerOffset";
 import { isSheet } from "@/ui/onShow";
 import { LaunchCover } from "@/ui/LaunchCover";
 import { ScreenShareBar } from "@/ui/ScreenShareBar";
@@ -233,7 +234,7 @@ export default function RootLayout() {
         <ThemeProvider value={navigation}>
           {demo && <DemoBanner />}
           <WindowRegion.Provider value={shape.margins}>
-          <EdgeSwipeHost>
+          <DrawerMotion><EdgeSwipeHost>
           <DecisionBackdrop>
           <Stack screenOptions={page} screenLayout={screenLayout}>
             {/* Each guard names where it leads. Without it, a phone with no computer was sent to the first open route by file name, which is the team join sheet. */}
@@ -477,7 +478,7 @@ export default function RootLayout() {
             </Stack.Protected>
           </Stack>
           </DecisionBackdrop>
-          </EdgeSwipeHost>
+          </EdgeSwipeHost></DrawerMotion>
           {cover === "off" && (pathname === "/brief" || pathname === "/conversation") && paired && !demo && profileLoaded && !profilePrompt && !pendingProfile && !quietPrompts && <StartPrompt />}
           <ScreenShareBar />
           <ToastHost />

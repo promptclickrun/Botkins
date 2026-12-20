@@ -407,6 +407,7 @@ export function scopeRemoteSnapshot(snap, { hostId, hostName, member = false, te
     ? snap.spaces.map((space) => ({
         ...space,
         id: s(space.id),
+        ...(Array.isArray(space.apps) && { apps: space.apps.map(app => ({ ...app, id: s(app.id) })) }),
         ...(hasText(space.projectId) && { projectId: s(space.projectId) }),
         ...meta,
       }))
@@ -686,6 +687,7 @@ export function mergeUnifiedDesktopSpaces(hostSpaces, { primaryHostId = LOCAL_HO
       result.push({
         ...restBase,
         id: mergedBuiltinSpaceId(builtin),
+        apps: group.every(g => Array.isArray(g.entry.apps)) ? group.flatMap(g => g.entry.apps) : undefined,
         builtin,
         mine: true,
         count: totalCount,
@@ -996,6 +998,7 @@ export function rescopeResult(name, hostId, result) {
       }),
     };
   }
+  if (name === "spaces.movePanel" && hasText(result?.id)) return { ...result, id: s(result.id) };
   if (name === "spaces.read" && result && typeof result === "object") {
     const seenItems = result.seenItems && typeof result.seenItems === "object"
       ? Object.fromEntries(Object.entries(result.seenItems).map(([k, v]) => [s(k), v]))

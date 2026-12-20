@@ -12,7 +12,8 @@ import { PhoneDock } from "@/features/all/PhoneDock";
 import { fixedStart } from "@/state/homeTarget";
 import { usePrefs } from "@/state/prefs";
 import { useApp } from "@/state/store";
-import { barTabs, isPin, PINNABLE, type TabId } from "@/state/tabs";
+import { isAppTab, isPin, isRouteTab, PINNABLE, type TabId, visibleTabs } from "@/state/tabs";
+import { useAppShortcuts } from "@/features/spaces/data";
 import { badgeColors, Glass, tint, useShape, useTheme } from "@/ui";
 import { IPAD_TAB_HEIGHT, iPadTabBottom, isTablet } from "@/ui/shape";
 
@@ -99,7 +100,8 @@ export default function TabsLayout() {
   const waiting = useWaitingCount(usePrefs(state => state.inboxDismissed));
   const available = usePlaces();
   const savedBar = usePrefs((prefs) => prefs.bar);
-  const bar = savedBar.filter((id) => available.includes(id));
+  const bar = savedBar.filter((id) => !isAppTab(id) && available.includes(id));
+  const pins = useAppShortcuts();
   const layout = usePrefs((prefs) => prefs.barLayout);
   const [inboxPress, pressInbox] = useState(0);
   const hasBackdrop = usePrefs((prefs) => prefs.backdrop !== "clean");
@@ -120,7 +122,9 @@ export default function TabsLayout() {
   // A tab that is not on the bar is hidden: it can't be shown as a tab then, and opens as a page from All.
   const titles: Record<TabId, string> = { index: "Chat", inbox: "Inbox", chats: "Threads", projects: "Projects", spaces: "Spaces", work: "Work", market: "Market", all: phone ? "More" : "All" };
   const counts: Partial<Record<TabId, number>> = { chats: unread, inbox: waiting, all: elsewhere };
-  const arranged = barTabs(savedBar, layout).filter(on);
+  const visible = visibleTabs(savedBar, layout, available, [...pins.keys()]);
+  const arranged = visible.filter(isRouteTab);
+  const hasApps = visible.some(isAppTab);
   const order: TabId[] = [...arranged, ...PINNABLE.filter((id) => !bar.includes(id))];
   const homePress = fixed ? () => useApp.setState({ browsingHome: undefined }) : undefined;
   const tabs = order.map(id => ({
@@ -129,7 +133,7 @@ export default function TabsLayout() {
     listeners: id === "inbox" ? { tabPress: () => pressInbox(n => n + 1) } : id === "index" && homePress ? { tabPress: homePress } : undefined,
     hidden: !on(id),
   }));
-  const barView = tablet || phone ? <BottomTabs tabs={tabs} tablet={tablet} /> : (
+  const barView = tablet || phone || hasApps ? <BottomTabs tabs={tabs} tablet={tablet && !hasApps} /> : (
     <NativeTabs backBehavior="history" key={order.join()} tintColor={colors.accent} backgroundColor={hasBackdrop ? undefined : colors.canvas} badgeBackgroundColor={badge.background} badgeTextColor={badge.text}>
       {tabs.map(({ id, title, hidden, count, icon, listeners }) => (
         <NativeTabs.Trigger key={id} name={routeName(id)} hidden={hidden} listeners={listeners} disableScrollToTop>

@@ -10,7 +10,7 @@ import { TEXT_SIZE_DEFAULT } from "@/ui/textSize";
 import { normalizeAgentBubbleColor } from "@/features/chat/agentBubble";
 import { cleanSavedFilters, isSwimlaneMode, type SavedTaskFilter, type SwimlaneMode } from "@/features/work/factory";
 import { DEFAULT_AVATAR_ANIMATIONS, readAvatarAnimations } from "./avatarPrefs";
-import { BAR_VERSION, readBar, type PinId, type TabId, USUAL_BAR } from "./tabs";
+import { BAR_VERSION, readBar, type SavedPin, type SavedTab, USUAL_BAR } from "./tabs";
 
 const KEY = "botkins.prefs.v1";
 
@@ -51,8 +51,8 @@ export type Prefs = {
   /** Notices shown one time and closed (a plugin the computer switched off): one key for each computer, plugin and place. */
   toldNotices: string[];
   /** Optional pins alongside Chat, Inbox and More. */
-  bar: PinId[];
-  barLayout: TabId[];
+  bar: SavedPin[];
+  barLayout: SavedTab[];
   /** The order of All's tiles, by a place's id. A place it doesn't name follows in the usual order. */
   allOrder: string[];
   /** The tiles a person put under Hidden in All. */
@@ -74,7 +74,7 @@ export type Prefs = {
   startBot: StartBot | null;
   /** The spaces whose panels show open on the space's page. Every other space shows them as cards. */
   openSpaces: string[];
-  /** The panels pinned to Home, in the order they were pinned. A panel of another computer is kept and not shown. */
+  /** App shortcuts in More or Tabs. Offline and inaccessible apps stay saved but are never shown. */
   homePanels: PanelPin[];
   computerOrder: string[];
   primaryHost: string | null;
