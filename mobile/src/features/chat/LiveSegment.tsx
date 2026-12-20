@@ -13,11 +13,19 @@ import { View } from "react-native";
 import { useChatPrefs } from "@/state/chatPrefs";
 import { useApp } from "@/state/store";
 import { space, T, Tap, useTheme } from "@/ui";
+import { Shimmer } from "@/ui/Shimmer";
 import { foldStory, WORK_LINE } from "./fold";
 import { flipFold, TrailList, useFoldOpen } from "./FoldRow";
 import { underWay } from "./turn";
 import { useChatWorkers } from "./workers";
 import { backgroundWords, liveAction, needsYouWords, trailSteps, workCounts, workRows } from "./workTrail";
+
+function LiveLabel({ action, expanded = false }: { action: string; expanded?: boolean }) {
+  const line = (color: "ink" | "ink2") => (
+    <T variant="subhead" weight={expanded ? "600" : undefined} color={color} numberOfLines={1} style={{ fontSize: 14, lineHeight: 19 }}>{action}</T>
+  );
+  return <Shimmer on smooth style={{ flexShrink: 1 }} lit={line("ink")}>{line("ink2")}</Shimmer>;
+}
 
 /** The warning colour's mark and words for work that waits on the person. */
 function NeedsYou({ words }: { words: string }) {
@@ -74,9 +82,7 @@ export function LiveWork({ chatId, ripple, background = true, writing = false }:
                 accessibilityState={{ expanded: true }}
                 style={{ flexShrink: 1, minHeight: WORK_LINE, flexDirection: "row", alignItems: "center", gap: 6 }}
               >
-                <T variant="subhead" weight="600" color="ink" numberOfLines={1} style={{ flexShrink: 1, fontSize: 14, lineHeight: 19 }}>
-                  {action}
-                </T>
+                <LiveLabel action={action} expanded />
                 <ChevronUp size={14} color={colors.ink2} strokeWidth={2.4} />
               </Tap>
               <Tap
@@ -98,7 +104,7 @@ export function LiveWork({ chatId, ripple, background = true, writing = false }:
       <View style={{ flexDirection: "row", alignItems: "center", gap: 11 }}>
         {ripple}
         {!writing && !tools && updates && !!intent && (
-          <T variant="subhead" color="ink2" numberOfLines={1} style={{ flexShrink: 1 }}>{action}</T>
+          <LiveLabel action={action} />
         )}
         {!writing && !trail && tools && !!run && (
           <Tap
@@ -113,9 +119,7 @@ export function LiveWork({ chatId, ripple, background = true, writing = false }:
             style={{ flexShrink: 1, minHeight: WORK_LINE, flexDirection: "row", alignItems: "center", gap: 6 }}
           >
             <View style={{ flexShrink: 1, minWidth: 0 }}>
-              <T variant="subhead" color="ink2" numberOfLines={1} style={{ fontSize: 14, lineHeight: 19 }}>
-                {action}
-              </T>
+              <LiveLabel action={action} />
               {counts.failed > 0 && <T variant="footnote" color="danger">{counts.failed} failed</T>}
               {!!(hint || waiting) && (
                 <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>

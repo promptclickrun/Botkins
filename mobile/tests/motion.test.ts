@@ -84,7 +84,7 @@ test("every infinite animation loop under src reads useMotion", () => {
 
 test("the marks shown while a bot works step and rest, with no frame loop or spinner", () => {
   const uses: Record<string, RegExp | null> = {
-    "features/chat/LiveSegment.tsx": null,
+    "features/chat/LiveSegment.tsx": /<Shimmer on smooth/,
     "features/chat/AgentMessageRail.tsx": /<BreathDot /,
     "features/chat/RequestPanel.tsx": null,
     "features/chat/TodoList.tsx": /<TurningRing /,

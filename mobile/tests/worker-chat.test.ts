@@ -25,6 +25,7 @@ test("a subagent's page reads as a chat, and its message box sends to the worker
   const prefs = { work: "lines", showThinking: true, tools: true };
   const theme = { useTheme: () => ({ colors: {}, type: {} }), space: {}, radius: {} };
   const rows = phoneModule("../src/features/chat/WorkerChatRows", {
+    "@/ui/Shimmer": { Shimmer: "Shimmer" },
     "lucide-react-native": { ArrowUp: "Up", ChevronDown: "Down", ChevronRight: "Right", Clock: "Clock", CornerUpRight: "Steer" },
     "react-native": { StyleSheet: { hairlineWidth: 1 }, TextInput: "Input", View: "View" },
     "@/state/chatPrefs": { useChatPrefs: (pick: (state: typeof prefs) => unknown) => pick(prefs) },
@@ -61,6 +62,7 @@ test("a subagent's page reads as a chat, and its message box sends to the worker
     assert.ok(screen.root.root.findAllByType("Text").some((node) => text(node) === "Steered"), "a steer says so under the bubble");
     assert.ok(screen.root.root.findAll((node) => node.type === "Tap" && /^Worked for 47 seconds/.test(node.props.accessibilityLabel ?? "")).length, "finished work is the chat's fold line");
     assert.equal(screen.root.root.findAllByType("Ripple").length, 1, "the turn under way shows Ripple");
+    assert.equal(screen.root.root.findByType("Shimmer").props.smooth, true);
     // The message box steers while it works, and clears once the message went.
     const input = () => screen.root.root.findByType("Input");
     assert.equal(input().props.placeholder, "Steer Test runner…");

@@ -28,6 +28,7 @@ const ui = { T: "T", Tap: "Tap", space: { sm: 8, md: 12 }, useTheme: () => ({ co
 const inView = createStore<boolean>(() => true);
 const { Ripple } = phoneModule("../src/features/chat/Ripple", { "react-native": native, "@/ui": ui });
 const { LiveWork } = phoneModule("../src/features/chat/LiveSegment", {
+  "@/ui/Shimmer": { Shimmer: "Shimmer" },
   "expo-router": { router: { push() {} } },
   "react-native": native, "lucide-react-native": { ChevronRight: "ChevronRight" }, "@/ui": ui,
   "@/state/chatPrefs": { useChatPrefs: (select) => select({ work: "lines", tools: true }) },

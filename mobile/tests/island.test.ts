@@ -181,6 +181,7 @@ test("phone LiveThought renders the headline it is given as it is: no clamp, fad
   const native = { View: "View", Text: "Text" };
   const T = (props: Record<string, unknown>) => el("T", props);
   const { LiveThought } = phoneModule("../src/features/chat/LiveThought", {
+    "@/ui/Shimmer": { Shimmer: "Shimmer" },
     "react-native": native,
     "@/ui": { T },
     "./bits": { workWidth: { maxWidth: 600 } },
@@ -191,6 +192,9 @@ test("phone LiveThought renders the headline it is given as it is: no clamp, fad
   const tree = await mount(el(LiveThought, { text: headline }));
   try {
     const textNode = tree.root.root.findByType("T" as never);
+    const shimmer = tree.root.root.findByType("Shimmer" as never);
+    assert.equal(shimmer.props.smooth, true);
+    assert.equal(shimmer.props.lit.props.children, headline);
     assert.equal(textNode.props.children, headline, "renders the headline whole");
     assert.equal(textNode.props.numberOfLines, undefined, "no line clamp");
     assert.equal(textNode.props.ellipsizeMode, undefined, "no truncation ellipsis");
