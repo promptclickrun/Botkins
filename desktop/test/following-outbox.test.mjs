@@ -158,6 +158,49 @@ test("3: an unreadable queue or a goal whose link was never queued is unknown: n
   assert.deepEqual([ok.state, made], ["linked", 1]);
 });
 
+test("a retry cannot bypass the first save or send a discarded Stop with the same key as another host", { timeout: 2000 }, async () => {
+  const d = disk();
+  const box = new FollowingOutbox(d.store);
+  await box.send("h2", offline, stopFor("h2", "same"));
+  const held = later();
+  d.holds.set(d.saves + 1, held);
+  const sent = [];
+  const call = async (cmd) => { sent.push(cmd.hostId); return applied(cmd); };
+  const sending = box.send("h1", call, stopFor("h1", "same"));
+  await new Promise((r) => setImmediate(r));
+  assert.equal(box.pending("h1").length, 1);
+  const retry = box.flush("h1", call);
+  await new Promise((r) => setImmediate(r));
+  const discarded = box.discard("same", "h1");
+  held.release();
+  const [result, answers] = await Promise.all([sending, retry, discarded]);
+  assert.deepEqual(sent, []);
+  assert.equal(result.status, "discarded");
+  assert.deepEqual(answers, []);
+  const cold = new FollowingOutbox(d.store);
+  await cold.ready();
+  assert.deepEqual(cold.entries.map((e) => e.hostId), ["h2"]);
+  await cold.flush("h2", call);
+  assert.deepEqual(sent, ["h2"]);
+});
+
+test("discard after dispatch preserves the host's answer and never promises a retry after a lost reply", async () => {
+  for (const acknowledged of [true, false]) {
+    const box = new FollowingOutbox(disk().store);
+    const started = later(), held = later();
+    const sending = box.send("h1", async (cmd) => {
+      started.release();
+      await held.promise;
+      return acknowledged ? applied(cmd) : offline();
+    }, stopFor("h1", "a"));
+    await started.promise;
+    await box.discard("a", "h1");
+    held.release();
+    assert.equal((await sending)?.status, acknowledged ? "applied" : "unconfirmed");
+    assert.deepEqual(box.pending("h1"), []);
+  }
+});
+
 test("2a: a change discarded while a flush is sending an earlier one is never sent", async () => {
   const d = disk();
   const box = new FollowingOutbox(d.store);

@@ -2,6 +2,7 @@
 // synthetic keychain that can be locked. Review of 7d783923, finding 1. Synthetic data only.
 import assert from "node:assert/strict";
 import test from "node:test";
+import { promoteToGoal } from "../../desktop/src/shared/following";
 import type { ImprovementCommand } from "../../desktop/src/shared/improvement";
 import { phoneModule } from "./render-phone";
 
@@ -26,6 +27,61 @@ const launch = () => phoneModule("../src/features/today/followingOutbox", import
 const stop = (key: string, matterId: string): ImprovementCommand =>
   ({ version: 1, hostId: "h1", idempotencyKey: key, expectedRevision: 1, type: "stop", matterId }) as ImprovementCommand;
 const offline = async (): Promise<never> => { throw new Error("offline"); };
+
+for (const action of ["stop", "linkGoal"] as const) {
+  test(`Discard during the first ${action} keychain write prevents dispatch and cold replay`, { timeout: 4000 }, async () => {
+    keychain.values.clear();
+    keychain.locked = false;
+    const writing = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const sent: ImprovementCommand[] = [];
+    const goals: string[] = [];
+    const adapter = phoneModule("../src/features/today/followingOutbox", {
+      ...imports,
+      "@/state/keep": {
+        ...imports["@/state/keep"],
+        keep: async (key: string, value: string) => {
+          if (JSON.parse(value).entries.length) {
+            writing.resolve();
+            await release.promise;
+          }
+          await imports["@/state/keep"].keep(key, value);
+        },
+      },
+      "@/state/link": { api: { improvementMutate: async (cmd: ImprovementCommand) => {
+        sent.push(cmd);
+        return { version: 1, hostId: cmd.hostId, idempotencyKey: cmd.idempotencyKey, status: "applied", targetId: "m", revision: 2 };
+      } } },
+    });
+    const { outbox, call } = adapter;
+    const sending = action === "stop" ? outbox.send("h1", call, stop("k", "m")) : promoteToGoal(
+      { version: 1, hostId: "h1", following: [] }, { matterId: "m", revision: 1 }, outbox,
+      { key: "k", call, createGoal: async () => { goals.push("goal-1"); return { id: "goal-1" }; } },
+    );
+    await writing.promise;
+    assert.equal(outbox.pending("h1")[0].cmd.type, action);
+    const discarded = outbox.discard("k", "h1");
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    assert.equal(outbox.pending("h1").length, 0);
+    assert.deepEqual(sent, []);
+    release.resolve();
+    const [result] = await Promise.all([sending, discarded]);
+    const cold = launch();
+    await cold.ready();
+    assert.equal(cold.pending("h1").length, 0);
+    assert.equal(cold.promotionUnknown("h1", "m"), false);
+    assert.deepEqual(await cold.flush("h1", call), []);
+    assert.deepEqual(sent, []);
+    if (action === "stop") {
+      assert.equal(result?.status, "discarded");
+    } else {
+      assert.deepEqual(goals, ["goal-1"]);
+      assert.equal(result.state, "discarded");
+      assert.equal(result.goalId, "goal-1");
+      assert.match(result.message, /goal.*kept.*link.*discarded/i);
+    }
+  });
+}
 
 test("1: a launch before first unlock never loses a queued Stop or overwrites the kept queue", async () => {
   const first = launch();

@@ -111,13 +111,22 @@ export function trackCommand(
   };
 }
 
+// Local outcomes are not host receipts. Only null means a retry is still queued.
+type SendResult = ImprovementMutationResult | { status: "discarded" } | { status: "unconfirmed" } | null;
+type SendChange = (cmd: ImprovementCommand) => Promise<ImprovementMutationResult>;
+export const DISCARD_NOTICE = "Discarded the queued change.";
+export const UNCONFIRMED_NOTICE = "The computer didn't confirm the change. Check Following up before trying again.";
+export const DISCARD_WARNING = "This stops retries. It can't undo a change already sent.";
+
 /** What Track this tells the person. A second Track this of a watched event is not an error. */
-export function trackedLabel(result: ImprovementMutationResult | null, storage: OutboxStorage = "ok"): { text: string; ok: boolean } {
+export function trackedLabel(result: SendResult, storage: OutboxStorage = "ok"): { text: string; ok: boolean } {
   if (!result) {
     return storage === "ok" || storage === "damaged"
       ? { text: "Saved here. Tracking starts when the computer is back.", ok: true }
       : { text: "Not saved on this device. Keep the app open until the computer is back.", ok: false };
   }
+  if (result.status === "discarded") return { text: DISCARD_NOTICE, ok: false };
+  if (result.status === "unconfirmed") return { text: UNCONFIRMED_NOTICE, ok: false };
   if (result.status === "applied") return { text: "Tracking in Goals › Following up", ok: true };
   if (result.status === "conflict" && result.reason === "revision") return { text: "Already in Goals › Following up", ok: true };
   if (result.status === "not-found") return { text: "Only a message in your own private chat can be tracked.", ok: false };
@@ -182,6 +191,7 @@ export class FollowingOutbox {
   #writes: Promise<void> = Promise.resolve();
   /** The last write failed: memory (including a discard) is not on the device yet. */
   #dirty = false;
+  #attempts = new WeakMap<PendingChange, Promise<SendResult>>();
   #promoting = new Map<string, Promise<PromoteResult>>();
   #listeners = new Set<() => void>();
 
@@ -314,34 +324,47 @@ export class FollowingOutbox {
     this.entries = this.entries.filter((e) => entryKey(e) !== key);
   }
 
-  /**
-   * Keeps the change first, then sends it to its own host. Returns the host's answer, or null
-   * when it could not be sent: it stays queued for flush(). Check kept() for whether it is on the device.
-   */
-  async send(hostId: string, call: (cmd: ImprovementCommand) => Promise<ImprovementMutationResult>, cmd: ImprovementCommand): Promise<ImprovementMutationResult | null> {
+  async send(hostId: string, call: SendChange, cmd: ImprovementCommand): Promise<SendResult> {
     if (cmd.hostId !== hostId) throw new Error("This change belongs to another computer.");
     await this.restore();
     const key = entryKey({ hostId, cmd });
-    if (!this.entries.some((e) => entryKey(e) === key)) {
-      this.#removed.delete(key);
-      this.entries = [...this.entries, { hostId, cmd, tries: 0 }];
-      await this.#persist();
-    }
-    return this.#attempt(key, call, cmd);
+    const pending = this.entries.find((e) => entryKey(e) === key);
+    if (pending) return this.#attempt(pending, call);
+    this.#removed.delete(key);
+    const entry = { hostId, cmd, tries: 0 };
+    this.entries = [...this.entries, entry];
+    return this.#attempt(entry, call, true);
   }
 
-  async #attempt(key: string, call: (cmd: ImprovementCommand) => Promise<ImprovementMutationResult>, cmd: ImprovementCommand) {
+  // Retry and reconnect must not overtake the first save or send a second copy.
+  #attempt(entry: PendingChange, call: SendChange, saveFirst = false): Promise<SendResult> {
+    const running = this.#attempts.get(entry);
+    if (running) return running;
+    const attempt = this.#dispatch(entry, call, saveFirst).finally(() => this.#attempts.delete(entry));
+    this.#attempts.set(entry, attempt);
+    return attempt;
+  }
+
+  async #dispatch(entry: PendingChange, call: SendChange, saveFirst: boolean): Promise<SendResult> {
+    if (saveFirst) await this.#persist();
+    // Discard can run during persistence. Even a later entry with the same key is a different intent.
+    if (!this.entries.includes(entry)) return { status: "discarded" };
+    let result: ImprovementMutationResult;
     try {
-      const result = await call(cmd);
-      this.#remove(key);
-      await this.#persist();
-      return result;
+      result = await call(entry.cmd);
     } catch (error) {
+      if (!this.entries.includes(entry)) return { status: "unconfirmed" };
       const message = error instanceof Error ? error.message : String(error);
-      this.entries = this.entries.map((e) => (entryKey(e) === key ? { ...e, tries: e.tries + 1, lastError: message } : e));
+      const retry = { ...entry, tries: entry.tries + 1, lastError: message };
+      this.entries = this.entries.map((e) => e === entry ? retry : e);
       await this.#persist();
-      return null;
+      return this.entries.includes(retry) ? null : { status: "unconfirmed" };
     }
+    if (this.entries.includes(entry)) {
+      this.#remove(entryKey(entry));
+      await this.#persist();
+    }
+    return result;
   }
 
   /**
@@ -352,19 +375,20 @@ export class FollowingOutbox {
     await this.restore();
     const answered: { cmd: ImprovementCommand; result: ImprovementMutationResult }[] = [];
     for (const e of this.pending(hostId)) {
-      // A change discarded while an earlier one was being sent is never sent.
-      if (!this.entries.some((x) => entryKey(x) === entryKey(e))) continue;
-      const result = await this.#attempt(entryKey(e), call, e.cmd);
+      const running = this.#attempts.get(e);
+      const result = await (running ?? this.#attempt(e, call));
       if (!result) break;
+      if (running || result.status === "discarded" || result.status === "unconfirmed") continue;
       answered.push({ cmd: e.cmd, result });
     }
     return answered;
   }
 
-  /** The person gives up on one change that has not reached its computer. Ask them first. */
+  /** Remove a confirmed change from the queue immediately. An RPC already sent may still complete. */
   async discard(key: string, hostId?: string) {
-    await this.restore();
-    for (const e of this.entries.filter((x) => x.cmd.idempotencyKey === key && (!hostId || x.hostId === hostId))) this.#remove(entryKey(e));
+    const matches = (e: PendingChange) => e.cmd.idempotencyKey === key && (hostId === undefined || e.hostId === hostId);
+    if (!this.#loaded && !this.entries.some(matches)) await this.restore();
+    for (const e of this.entries.filter(matches)) this.#remove(entryKey(e));
     await this.#persist();
   }
 
@@ -407,18 +431,20 @@ export class FollowingOutbox {
     const goal = await createGoal();
     const cmd = followingCommand(part, row, { type: "linkGoal", goalId: goal.id }, key);
     // The link is kept with the intent dropped in one write; then it is sent.
-    const k = entryKey({ hostId, cmd });
-    this.entries = [...this.entries.filter((e) => entryKey(e) !== k), { hostId, cmd, tries: 0 }];
+    const entry = { hostId, cmd, tries: 0 };
+    const k = entryKey(entry);
+    this.entries = [...this.entries.filter((e) => entryKey(e) !== k), entry];
     this.intents = this.intents.filter((i) => intentKey(i.hostId, i.matterId) !== intentKey(hostId, row.matterId));
-    await this.#persist();
-    const result = await this.#attempt(k, call, cmd);
+    const result = await this.#attempt(entry, call, true);
     if (!result) return { state: "waiting", goalId: goal.id, message: WAITING_LINK };
+    if (result.status === "discarded") return { state: "discarded", goalId: goal.id, message: "Goal kept. The link was discarded." };
+    if (result.status === "unconfirmed") return { state: "unknown", goalId: goal.id, message: "Goal kept. Check Following up to see if it was linked." };
     const problem = followingError(result);
     return problem ? { state: "failed", goalId: goal.id, message: "The goal is made, but it was not linked: " + problem } : { state: "linked", goalId: goal.id, message: "Made a goal and linked it." };
   }
 }
 
-export type PromoteResult = { state: "linked" | "waiting" | "failed" | "unknown"; goalId?: string; message: string };
+export type PromoteResult = { state: "linked" | "waiting" | "discarded" | "failed" | "unknown"; goalId?: string; message: string };
 const WAITING_LINK = "The goal is made. Linking it waits for the computer.";
 const UNKNOWN_GOAL = "A goal may already have been made for this. Check Goals, then clear this to try again.";
 

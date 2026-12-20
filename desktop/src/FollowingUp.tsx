@@ -6,7 +6,7 @@ import { BotAvatar } from "./Avatar";
 import type { ImprovementReadResult } from "./shared/improvement";
 import {
   changeLabel, eventLabel, FOLLOWING_EMPTY, followingCommand, followingError, followingView, pendingLabel, promoteToGoal, snoozeChoices, sourceLabel,
-  storageLabel,
+  DISCARD_NOTICE, DISCARD_WARNING, storageLabel, UNCONFIRMED_NOTICE,
   type FollowingChange, type FollowingView,
 } from "./shared/following";
 import { call, outbox, queueNotice } from "./followingOutbox";
@@ -73,6 +73,8 @@ export default function FollowingUp({ state, goals, openGoal, openChat, fail }: 
     try {
       const result = await outbox.send(part.hostId, call, followingCommand(part, row, next));
       if (!result) setNotice(outbox.kept() ? "Saved here. It reaches the computer when it is back." : storageLabel(outbox.storage) ?? "Not saved on this device.");
+      else if (result.status === "discarded") setNotice(DISCARD_NOTICE);
+      else if (result.status === "unconfirmed") setNotice(UNCONFIRMED_NOTICE);
       else {
         const problem = followingError(result);
         setNotice(problem ?? done);
@@ -131,7 +133,7 @@ export default function FollowingUp({ state, goals, openGoal, openChat, fail }: 
                 <span>{changeLabel(e.cmd, rows)}{e.tries > 0 ? " · tried " + e.tries + (e.tries === 1 ? " time" : " times") : ""}</span>
                 {confirmDiscard === e.cmd.idempotencyKey ? (
                   <span className="goal-confirm-actions" role="alertdialog" aria-label="Confirm discard">
-                    <span>Discard this change? It won't be applied.</span>
+                    <span>Discard this change? {DISCARD_WARNING}</span>
                     <button type="button" onClick={() => setConfirmDiscard("")}>Keep</button>
                     <button type="button" className="goal-danger-btn" onClick={() => void outbox.discard(e.cmd.idempotencyKey, e.hostId).then(() => setConfirmDiscard(""))}>Discard</button>
                   </span>

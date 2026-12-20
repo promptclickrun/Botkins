@@ -7,7 +7,7 @@ import { Alert, StyleSheet, View } from "react-native";
 import type { ImprovementReadResult } from "../../../../desktop/src/shared/improvement";
 import {
   changeLabel, eventLabel, FOLLOWING_EMPTY, followingCommand, followingError, followingView, pendingLabel, promoteToGoal, snoozeChoices, sourceLabel,
-  storageLabel,
+  DISCARD_NOTICE, DISCARD_WARNING, storageLabel, UNCONFIRMED_NOTICE,
   type FollowingChange, type FollowingView,
 } from "../../../../desktop/src/shared/following";
 import { call, outbox } from "./followingOutbox";
@@ -68,6 +68,8 @@ export function FollowingUp({ bots, goals, openGoal }: { bots: Bot[]; goals: Boa
     try {
       const result = await outbox.send(part.hostId, call, followingCommand(part, row, next));
       if (!result) showToast(outbox.kept() ? "Saved here. It reaches the computer when it is back." : storageLabel(outbox.storage) ?? "Not saved on this phone.", outbox.kept() ? "info" : "error");
+      else if (result.status === "discarded") showToast(DISCARD_NOTICE, "info");
+      else if (result.status === "unconfirmed") showToast(UNCONFIRMED_NOTICE, "error");
       else {
         const problem = followingError(result);
         showToast(problem ?? done, problem ? "error" : "success");
@@ -88,7 +90,7 @@ export function FollowingUp({ bots, goals, openGoal }: { bots: Bot[]; goals: Boa
     try {
       // The goal is made first, then linked through the queue: one watch, and never a second goal.
       const done = await promoteToGoal(part, row, outbox, { call, createGoal: () => createFollowingGoal(part.hostId, row.what) });
-      showToast(done.message, done.state === "failed" || done.state === "unknown" ? "error" : "success");
+      showToast(done.message, done.state === "discarded" ? "info" : done.state === "failed" || done.state === "unknown" ? "error" : "success");
     } catch (e) {
       showToast(e instanceof Error ? e.message : String(e), "error");
     } finally {
@@ -129,7 +131,7 @@ export function FollowingUp({ bots, goals, openGoal }: { bots: Bot[]; goals: Boa
                 variant="ghost"
                 size="sm"
                 onPress={() =>
-                  Alert.alert("Discard this change?", changeLabel(e.cmd, rows) + " won't be applied.", [
+                  Alert.alert("Discard this change?", changeLabel(e.cmd, rows) + "\n\n" + DISCARD_WARNING, [
                     { text: "Keep", style: "cancel" },
                     { text: "Discard", style: "destructive", onPress: () => void outbox.discard(e.cmd.idempotencyKey, e.hostId) },
                   ])
