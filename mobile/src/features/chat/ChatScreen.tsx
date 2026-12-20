@@ -109,6 +109,7 @@ import { latestTurn } from "./helpers";
 import { answerReceiptLabel, isAgentMessage, isAnswerReceipt } from "./agentRailModel";
 import { LiveTurn, TurnText } from "./LiveTurn";
 // The turn under way: its one action beside Ripple, its work above the dots.
+import { McpAppCard } from "./McpAppCard";
 import { LiveWork } from "./LiveSegment";
 import { EndedNote, KeptNote, OpenNote, type MessageActions, MessageRow, UserBubble } from "./Messages";
 import { ChatDivider, HandoffDivider } from "./TurnRoute";
@@ -562,6 +563,8 @@ const TimelineRow = memo(function TimelineRow({ item, chatId, group, bot, bots, 
     <KeptNote line={item.line} />
   ) : item.kind === "open" ? (
     <OpenNote line={item.line} again={item.again} onSend={sendText} />
+  ) : item.kind === "mcp-app" ? (
+    <McpAppCard chatId={chatId} card={item.card} rich />
   ) : item.kind === "work-alert" ? (
     <WorkerLine chatId={chatId} runId={item.runId} row={item.row} />
   ) : item.kind === "fold" ? (

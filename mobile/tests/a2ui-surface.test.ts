@@ -389,6 +389,7 @@ test("board titles retain heading semantics and only the panel binding interpret
 
 function messageViews(imports: Record<string, unknown>) {
   return phoneModule("../src/features/chat/Messages", {
+    "./AnswerText": { AnswerText: "Markdown" },
     "./feedLook": { useFeedLook: () => ({ rich: true, chatBotId: "agent" }), useFeedWidth: () => 300 }, "./ChatPeopleLook": { useChatPeople: () => ({}) },
     "@/features/artifacts/data": { useMessageLinks: () => ({}) }, "./readAloudText": { readAloudText: () => "" },
     "./agentRailModel": { isAgentMessage: () => false, isAnswerReceipt: () => false },

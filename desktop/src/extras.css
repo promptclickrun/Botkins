@@ -42,3 +42,43 @@
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
+
+/* A one-pixel intersection target, with no visible button until metadata arrives. */
+button.preview-pending { display: block; width: 100%; height: 1px; min-height: 0; padding: 0; border: 0; opacity: 0; }
+.link-preview { border: 1px solid var(--line); color: var(--ink); }
+.link-preview strong, .link-preview small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.link-preview img { max-height: 130px; width: min(30%, 116px); }
+.reply-photos {
+  display: grid;
+  width: 100%;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  grid-template-rows: repeat(2, minmax(0, 1fr));
+  gap: 2px;
+  aspect-ratio: 1.82;
+  border-radius: 16px;
+  overflow: hidden;
+  background: var(--sunken);
+}
+.reply-photos:empty { display: none; }
+.reply-photos > :first-child { grid-row: 1 / -1; }
+.reply-photos > :only-child { grid-column: 1 / -1; }
+.reply-photos > :nth-child(2):last-child { grid-row: 1 / -1; }
+.reply-photos > a { display: grid; place-items: center; min-width: 0; min-height: 0; }
+.reply-photos > a:focus-visible { outline: 3px solid var(--ring); outline-offset: -4px; }
+.reply-photo img { width: 100%; height: 100%; min-width: 0; min-height: 0; object-fit: cover; }
+.reply-place .reply-photos { margin-bottom: 9px; }
+.reply-place.compact { display: flex; gap: 12px; align-items: flex-start; padding-block: 6px; }
+.reply-place.compact + .reply-place.compact { padding-top: 16px; border-top: 1px solid var(--line); }
+.reply-place.compact .reply-photos { flex: none; width: min(24%, 108px); aspect-ratio: 1; margin: 0; border-radius: 14px; }
+.reply-details { flex: 1; min-width: 0; line-height: 1.4; overflow-wrap: anywhere; }
+.reply-details .reply-name { font-weight: 650; font-size: 1.2em; color: inherit; text-decoration: underline dotted var(--faint); text-underline-offset: 3px; }
+.compact .reply-name { font-size: 1em; }
+.reply-details > .md { margin-top: 6px; }
+.reply-facts { font-size: .94em; margin-top: 2px; }
+@media (prefers-reduced-motion: no-preference) {
+  .reply-photo img, .link-preview { animation: preview-in .18s ease-out; }
+  @keyframes preview-in { from { opacity: 0; } }
+}
+
+.live-sources { display: inline-flex; align-items: center; }
+.live-sources .app-logo + .app-logo { margin-left: -4px; box-shadow: 0 0 0 1px var(--canvas); }

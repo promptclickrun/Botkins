@@ -198,7 +198,7 @@ export default function Window() {
         <View>
           <Label>Conversations</Label>
           <Group>
-            {prefs.linkPreviews !== undefined && <Row leading={<IconTile icon={Link} color={brand.rose} />} title="Show link previews" subtitle="Never a private or local link" toggled={prefs.linkPreviews} disabled={!online} onToggle={(linkPreviews) => setPref({ linkPreviews })} />}
+            {prefs.linkPreviews !== undefined && <Row leading={<IconTile icon={Link} color={brand.rose} />} title="Show link previews" subtitle="Your computer loads public links and photos in replies." toggled={prefs.linkPreviews} disabled={!online} onToggle={(linkPreviews) => setPref({ linkPreviews })} />}
             {prefs.readAloud !== undefined && <Row leading={<IconTile icon={Volume2} color={brand.rose} />} title="Read replies aloud" subtitle="Each new reply in the open chat" toggled={prefs.readAloud} disabled={!online} onToggle={(readAloud) => setPref({ readAloud })} />}
           </Group>
         </View>

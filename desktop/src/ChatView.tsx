@@ -78,7 +78,7 @@ import { RichText, UserText } from "./RichText";
 import { Ripple, rippleShows } from "./Ripple";
 import { ScrollTimeline } from "./ScrollTimeline";
 import type { TimelineAnchor } from "./scrollTimelineModel";
-import { StreamingText } from "./StreamingText";
+import { AnswerText, StreamingText } from "./StreamingText";
 import { inkOn } from "./themes";
 import { useStableFunctions } from "./stable";
 import type { WindowState } from "./hotState";
@@ -108,7 +108,7 @@ import RequestPanel from "./RequestPanel";
 import { FrostSheet, useLiveResponses } from "./FrostSheet";
 import { McpAppCard, type AppMode } from "./McpAppCard";
 import { StopExternalTask } from "./StopExternalTask";
-import { LinkPreviewCard, useReadAloud } from "./Extras";
+import { useReadAloud } from "./Extras";
 import { liveTurnDisplay, updateInChat } from "./liveDisplay";
 import { type IslandUpdate } from "./island";
 import { clearReadingError, readAloud, useReading } from "./voice";
@@ -401,11 +401,11 @@ function ContextRing({ percent }: { percent: number }) {
  * Only this leaf follows a reply's text after the chat has switched to its writing state. Each
  * revealed frame asks the view to follow; while a chase runs that reads nothing (transcriptViewport.ts).
  */
-function LiveReply({ updates, workspace, files, follow }: { updates: WindowState; workspace: string; files: ChatFiles; follow?: () => void }) {
+function LiveReply({ updates, workspace, files, follow, previews }: { previews?: boolean; updates: WindowState; workspace: string; files: ChatFiles; follow?: () => void }) {
   const subscribe = useCallback((fn: () => void) => updates.subscribeText(files.chatId, fn), [updates, files.chatId]);
   const text = useSyncExternalStore(subscribe, () => updates.text(workspace, files.chatId));
   const done = !updates.streaming(workspace, files.chatId);
-  return <StreamingText text={text} files={files} done={done} onReveal={follow} />;
+  return <StreamingText previews={previews} text={text} files={files} done={done} onReveal={follow} />;
 }
 
 /** One conversation: header, transcript, pending requests and the composer slot. */
@@ -1824,7 +1824,7 @@ function ChatViewBody({
         <pre className="command-output">{m.text}</pre>
       ) : m.textFromCards && (m.a2uiSurfaces?.length || (m.runId && runs.get(m.runId)?.cards?.length)) ? null : m.role === "assistant" ? (
         (m.voiceCaption ?? m.text).trim()
-          ? renderAssistantBody(speakerOf(m.botId), <RichText text={m.voiceCaption ?? m.text} files={files} mentions={mentions} />)
+          ? renderAssistantBody(speakerOf(m.botId), <AnswerText previews={state.settings.linkPreviews} text={m.voiceCaption ?? m.text} files={files} mentions={mentions} />)
           : null
       ) : (
         sentText(m)
@@ -1845,7 +1845,6 @@ function ChatViewBody({
         ))}
       <Attachments list={m.attachments} files={files} />
       {sentRecords(m)}
-      {m.role === "assistant" && !m.actionCard && <LinkPreviewCard text={m.text} enabled={!!state.settings.linkPreviews} />}
       <ReactionList state={state} message={m} />
       {turnTagUnder(m, index)}
       {usageUnder(m, index)}
@@ -2042,7 +2041,7 @@ function ChatViewBody({
                 <span className="speaker-name">{currentBot.name}</span>
               </b>
             )}
-            {renderAssistantBody(currentBot ?? bot, <LiveReply updates={updates} workspace={workspace} files={files} follow={follow} />)}
+            {renderAssistantBody(currentBot ?? bot, <LiveReply previews={state.settings.linkPreviews} updates={updates} workspace={workspace} files={files} follow={follow} />)}
           </article>
         )}
         {/* While the turn runs, its newest thought shows as one headline until the reply starts. Activity has the whole thought. */}
@@ -2210,7 +2209,7 @@ function ChatViewBody({
                 <pre className="command-output">{m.text}</pre>
               ) : m.textFromCards && (m.a2uiSurfaces?.length || (m.runId && runs.get(m.runId)?.cards?.length)) ? null : m.role === "assistant" ? (
                 (m.voiceCaption ?? m.text).trim()
-                  ? renderAssistantBody(speakerOf(m.botId), <RichText text={m.voiceCaption ?? m.text} files={files} mentions={mentions} />)
+                  ? renderAssistantBody(speakerOf(m.botId), <AnswerText previews={state.settings.linkPreviews} text={m.voiceCaption ?? m.text} files={files} mentions={mentions} />)
                   : null
               ) : (
                 sentText(m)
@@ -2231,7 +2230,6 @@ function ChatViewBody({
                 ))}
               <Attachments list={m.attachments} files={files} />
               {sentRecords(m)}
-              {m.role === "assistant" && !m.actionCard && <LinkPreviewCard text={m.text} enabled={!!state.settings.linkPreviews} />}
               <ReactionList state={state} message={m} />
               {/* The turn's tag; a reply from before it keeps the router's quiet line. */}
               {turnTagUnder(m, i) ?? (m.role === "assistant" && m.router && (
@@ -2585,7 +2583,7 @@ function ChatViewBody({
                     />
                   ) : message.textFromCards && (message.a2uiSurfaces?.length || (message.runId && runs.get(message.runId)?.cards?.length)) ? null : message.role === "assistant" ? (
                     message.text.trim()
-                      ? renderAssistantBody(speakerOf(message.botId), <RichText text={message.text} files={files} mentions={mentions} />)
+                      ? renderAssistantBody(speakerOf(message.botId), <AnswerText previews={state.settings.linkPreviews} text={message.text} files={files} mentions={mentions} />)
                       : null
                   ) : (
                     sentText(message)
@@ -2660,7 +2658,7 @@ function ChatViewBody({
                   <span className="speaker-name">{speaker.name}</span>
                 </b>
               )}
-              {renderAssistantBody(speaker ?? bot, <LiveReply updates={updates} workspace={workspace} files={files} follow={follow} />)}
+              {renderAssistantBody(speaker ?? bot, <LiveReply previews={state.settings.linkPreviews} updates={updates} workspace={workspace} files={files} follow={follow} />)}
             </article>
           )}
           {busy && !timelineBusy && !group && hasText && showUpdates && !transcriptWindow.hasNewer && (
@@ -2671,7 +2669,7 @@ function ChatViewBody({
                   <span className="speaker-name">{bot.name}</span>
                 </b>
               )}
-              {renderAssistantBody(bot, <LiveReply updates={updates} workspace={workspace} files={files} follow={follow} />)}
+              {renderAssistantBody(bot, <LiveReply previews={state.settings.linkPreviews} updates={updates} workspace={workspace} files={files} follow={follow} />)}
             </article>
           )}
           {/* Keep one stable bubble after both reply paths, never inside a transient update or tool row. */}

@@ -127,7 +127,7 @@ Botkins is built to keep your work yours. This is how.
 | **Notifications are sealed.** | Apple and the relay see only "New message". Your phone opens the text. |
 | **You set the limits.** | Per-chat approvals, per-bot project access, and per-source phone permissions. Unwatched runs (routines, tasks, refreshes) can only read. |
 | **Bot apps are sandboxed.** | Pages that bots make have no network and no file access. Botkins asks before one opens a link. |
-| **No remote content in chats.** | HTML shows as text. Images show as links. Link previews are off by default and never contact private networks. |
+| **Link previews in replies.** | Your computer loads public pages and photos for previews. Private networks are blocked. Turn previews off in Settings → Appearance. HTML in messages stays text. |
 | **Releases are verifiable.** | Each release ships with `SHA256SUMS` and a signature. |
 | **The code is open.** | Read every line. MIT licensed. |
 

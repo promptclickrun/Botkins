@@ -6,6 +6,9 @@
 import { memo, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { OpenCodeBlock, RichBody } from "./RichText";
 import { createBlockSplitter, streamParts } from "./markdownBlocks";
+import { LinkPreviewCard, usePreview } from "./Extras";
+import { replyParts, writingMarkdown, type Photo } from "./shared/replyParts";
+import type { MentionDirectory } from "./PersonBadge";
 import type { ChatFiles } from "./ChatFileLink";
 import {
   nextPacedLength,
@@ -22,12 +25,14 @@ export const StreamingText = memo(function StreamingText({
   text,
   files,
   done = false,
+  previews,
   onReveal,
 }: {
   text: string;
   files?: ChatFiles;
   /** Once the stream has finalized, show the full redacted reply immediately. */
   done?: boolean;
+  previews?: boolean;
   /** Called after each paced reveal frame so the viewport chaser can follow height growth. */
   onReveal?: () => void;
 }) {
@@ -103,20 +108,81 @@ export const StreamingText = memo(function StreamingText({
     onRevealRef.current?.();
   }, [visibleText]);
 
-  const splitter = useRef<ReturnType<typeof createBlockSplitter>>(null);
-  splitter.current ??= createBlockSplitter();
-  const { blocks, openFence } = useMemo(() => streamParts(visibleText, splitter.current!), [visibleText]);
-  const last = blocks.length - 1;
-  // The blocks sit side by side in one box, so the page's spacing between a box's rows holds.
+  return <AnswerText text={done ? visibleText : writingMarkdown(visibleText)} streaming={!done} files={files} previews={previews} />;
+});
+
+type AnswerProps = {
+  text: string; files?: ChatFiles; mentions?: MentionDirectory;
+  previews?: boolean; streaming?: boolean;
+};
+
+const open = (url: string) => (event: React.MouseEvent) => {
+  event.preventDefault();
+  void window.botkins.openLink(url);
+};
+
+function Picture({ photo, optional, host }: { host?: string; photo: Photo; optional: boolean }) {
+  const { ref, preview } = usePreview<HTMLAnchorElement>(photo.url, host);
+  if (preview !== undefined && !preview?.image) {
+    return optional ? null : <a href={photo.url} onClick={open(photo.url)}>{photo.label}</a>;
+  }
   return (
-    <div className="md">
-      {blocks.map((block, index) =>
-        index === last && openFence && !done ? (
-          <OpenCodeBlock key={index} language={openFence.language} code={openFence.code} />
-        ) : block ? (
-          <RichBody key={index} text={block} files={files} fresh={index === last && !done} />
-        ) : null,
-      )}
+    <a ref={ref} href={photo.url} onClick={open(photo.url)} aria-label={photo.label} className="reply-photo">
+      {preview?.image && <img alt={photo.label} src={preview.image} />}
+    </a>
+  );
+}
+
+function Mosaic({ photos, fallback, host }: { host?: string; photos: Photo[]; fallback?: Photo }) {
+  const items = photos.length || !fallback ? photos : [fallback];
+  return (
+    <div className="reply-photos">
+      {items.map((photo, i) => <Picture host={host} key={i + photo.url} photo={photo} optional={!photos.length} />)}
     </div>
+  );
+}
+
+const Prose = memo(function Prose({ text, files, mentions, streaming }: AnswerProps) {
+  const splitter = useRef<ReturnType<typeof createBlockSplitter>>(null);
+  const { blocks, openFence } = useMemo(() => {
+    if (!streaming) return { blocks: [text], openFence: null };
+    splitter.current ??= createBlockSplitter();
+    return streamParts(text, splitter.current);
+  }, [streaming, text]);
+  const last = blocks.length - 1;
+  return <>{blocks.map((block, index) =>
+    index === last && openFence ? (
+      <OpenCodeBlock key={index} language={openFence.language} code={openFence.code} />
+    ) : block ? (
+      <RichBody key={index} text={block} files={files} mentions={mentions} fresh={index === last && streaming} />
+    ) : null,
+  )}</>;
+});
+
+/** The live and saved reply share the same layout. Only assistant text opts into previews. */
+export const AnswerText = memo(function AnswerText({ text, previews, files, mentions, streaming }: AnswerProps) {
+  const answer = useMemo(() => previews ? replyParts(text, streaming) : undefined, [text, previews, streaming]);
+  if (!answer) return <div className="md"><Prose {...{ text, files, mentions, streaming }} /></div>;
+  return (
+    <>
+      <div className="md">
+        {answer.parts.map((part, i) => {
+          const props = { files, mentions, streaming: streaming && i === answer.parts.length - 1 };
+          if (part.kind === "markdown") return <Prose key={i} {...props} text={part.text} />;
+          if (part.kind === "gallery") return <Mosaic host={files?.hostId} key={i} photos={part.photos} />;
+          return (
+            <section className={"reply-place" + (part.compact ? " compact" : "")} key={i + part.url}>
+              <Mosaic host={files?.hostId} photos={part.photos} fallback={{ url: part.url, label: part.name }} />
+              <div className="reply-details">
+                <a href={part.url} onClick={open(part.url)} className="reply-name">{part.name}</a>
+                {part.facts && <div className="reply-facts">{part.facts}</div>}
+                {part.text && <div className="md"><Prose {...props} text={part.text} /></div>}
+              </div>
+            </section>
+          );
+        })}
+      </div>
+      {answer.preview && <LinkPreviewCard host={files?.hostId} key={answer.preview} url={answer.preview} />}
+    </>
   );
 });

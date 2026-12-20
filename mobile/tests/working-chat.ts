@@ -30,6 +30,7 @@ const motion = phoneModule("../src/ui/chatMotion", { "react-native": native, "./
 const { Ripple } = phoneModule("../src/features/chat/Ripple", { "react-native": native, "@/ui": ui, "@/ui/chatMotion": motion });
 const { LiveWork } = phoneModule("../src/features/chat/LiveSegment", {
   "@/ui/Shimmer": { Shimmer: "Shimmer" },
+  "@/features/market/art": { BrandIcon: "BrandIcon" },
   "expo-router": { router: { push() {} } },
   "react-native": native, "lucide-react-native": { ChevronRight: "ChevronRight" }, "@/ui": ui,
   "@/state/chatPrefs": { useChatPrefs: (select) => select({ work: "lines", tools: true }) },

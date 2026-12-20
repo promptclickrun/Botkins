@@ -10,7 +10,8 @@ import type { Bot } from "@/link/types";
 import { useChatPrefs } from "@/state/chatPrefs";
 import { usePrefs } from "@/state/prefs";
 import { useApp } from "@/state/store";
-import { BotAvatar, Markdown, space, T, useTheme } from "@/ui";
+import { BotAvatar, space, T, useTheme } from "@/ui";
+import { AnswerText } from "./AnswerText";
 import { thoughtHeadline } from "./activityStory";
 import { bubbleFitsContent, resolveAgentBubble } from "./agentBubble";
 import { Aside } from "./Aside";
@@ -58,10 +59,10 @@ export function LiveTurn({ chatId, bot, group, bots, item }: { chatId: string; b
           ...(!bubble.isCustom ? { borderWidth: StyleSheet.hairlineWidth, borderColor: colors.line } : null),
         }}
       >
-        <Markdown text={text} plain={!markdown} color={streamTextColor} streaming />
+        <AnswerText text={text} plain={!markdown} color={streamTextColor} streaming />
       </View>
     ) : (
-      <Markdown text={text} plain={!markdown} streaming />
+      <AnswerText text={text} plain={!markdown} streaming />
     );
   // Only this row needs new words. Markdown reuses completed blocks and formats the growing tail when a chunk arrives.
   const body = useApp((state) => state.texts[chatId]);

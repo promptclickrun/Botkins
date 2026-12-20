@@ -130,7 +130,7 @@ function fenceClosed(raw: string): boolean {
 export type PathLinks = { has: (path: string) => boolean; find: (text: string) => { start: number; end: number; path: string }[]; open: (path: string) => void };
 
 /** `scale` is the type scale at the person's text size and in their font. */
-type Ctx = PromptTags & { tagIcon?: TextStyle; colors: Colors; scale: TypeScale; base: TextStyle; customInk?: string; highlight: boolean; wrap: boolean; foldCode: boolean; notes: Map<string, number>; onLink: (url: string) => void; hold: LinkHoldApi | null; paths?: PathLinks; /** A chat's "@Name" tags. */ tags: InlineTags | null; /** How wide a top-level block is, when the caller knows: a table then needs no layout pass to fit. */ width?: number };
+type Ctx = PromptTags & { tail?: (text: string) => ReactNode; tagIcon?: TextStyle; colors: Colors; scale: TypeScale; base: TextStyle; customInk?: string; highlight: boolean; wrap: boolean; foldCode: boolean; notes: Map<string, number>; onLink: (url: string) => void; hold: LinkHoldApi | null; paths?: PathLinks; /** A chat's "@Name" tags. */ tags: InlineTags | null; /** How wide a top-level block is, when the caller knows: a table then needs no layout pass to fit. */ width?: number };
 
 /** Text with the paths in it that open something drawn as links. Without any, the text as it is. */
 function withPaths(text: string, paths: PathLinks | undefined, color: string, k: string): ReactNode {
@@ -160,8 +160,9 @@ function withPaths(text: string, paths: PathLinks | undefined, color: string, k:
 
 const unescape = (text: string) => text.replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'");
 
-function inline(tokens: Token[] | undefined, ctx: Ctx, key = "i"): ReactNode[] {
-  return (tokens ?? []).map((token, index) => {
+function inline(tokens: Token[] | undefined, parent: Ctx, key = "i"): ReactNode[] {
+  return (tokens ?? []).map((token, index, list) => {
+    const ctx = parent.tail && index < list.length - 1 ? { ...parent, tail: undefined } : parent;
     const k = key + index;
     switch (token.type) {
       case "strong":
@@ -233,6 +234,7 @@ function inline(tokens: Token[] | undefined, ctx: Ctx, key = "i"): ReactNode[] {
         const text = token as Tokens.Text;
         if (text.tokens) return inline(text.tokens, ctx, k);
         if (ctx.promptTags?.length) return promptWords(ctx, String(ctx.base.color)).words(unescape(text.text), k);
+        if (ctx.tail && !ctx.paths && !text.text.includes("@")) return <Text key={k}>{ctx.tail(unescape(text.text))}</Text>;
         return withTags(unescape(text.text), ctx.tags, ctx.base.color as string | undefined, k, (piece, at) => withPaths(piece, ctx.paths, ctx.customInk ?? ctx.colors.accentText, at));
       }
       case "escape":
@@ -666,6 +668,8 @@ export type MarkdownProps = PromptTags & {
   paths?: PathLinks;
   /** The text is still arriving. Only blocks followed by a blank-line separator are cached. */
   streaming?: boolean;
+  /** A live reply may animate its final run without reparsing previous blocks. */
+  tail?: (text: string) => ReactNode;
   /**
    * The identity of a finished message (its chat and its place in it). Its parse is then kept
    * while the text stays the same, so a list that mounts the message again doesn't parse it again.
@@ -693,7 +697,7 @@ function MarkdownWithPrefs(props: MarkdownProps) {
   return <MarkdownBody {...props} highlight={props.highlight ?? prefHighlight} wrapCode={props.wrapCode ?? prefWrap} />;
 }
 
-function MarkdownBody({ text, color, italic = false, size = "body", plain, user, inline: inlineOnly, highlight: doHighlight, wrapCode: wrap, foldCode = true, paths, streaming = false, cacheKey, width, promptTags, tagAction }: MarkdownProps & { highlight: boolean; wrapCode: boolean }) {
+function MarkdownBody({ text, color, italic = false, size = "body", plain, user, inline: inlineOnly, highlight: doHighlight, wrapCode: wrap, foldCode = true, paths, streaming = false, tail, cacheKey, width, promptTags, tagAction }: MarkdownProps & { highlight: boolean; wrapCode: boolean }) {
   const { colors, type: scale } = useTheme();
   const openLink = useContext(MessageLink);
   const hold = useContext(LinkHold);
@@ -730,7 +734,7 @@ function MarkdownBody({ text, color, italic = false, size = "body", plain, user,
     );
   return (
     <View style={{ gap: user ? 6 : 10, minWidth: 0 }}>
-      {parsed.tokens.map((token, index) => (token.type === "space" ? null : <Block key={index} token={token} ctx={ctx} index={index} />))}
+      {parsed.tokens.map((token, index) => (token.type === "space" ? null : <Block key={index} token={token} ctx={tail && index === parsed.tokens.length - 1 && (token.type === "paragraph" || token.type === "heading") ? { ...ctx, tail } : ctx} index={index} />))}
       {parsed.notes.length > 0 && <Footnotes notes={parsed.notes} ctx={ctx} />}
     </View>
   );
