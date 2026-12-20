@@ -433,7 +433,7 @@ function ChatListScreen({ ready }: { ready: boolean }) {
   });
   useEdgePaneRegistration({
     active: focused && toggled && !visible && !workBeside,
-    leading: { open: reveal, label: "Threads" },
+    leading: { open: reveal, label: "Threads", chat: true },
   });
   useBackLayer("route", backToThreads, focused && toggled && !room && !visible);
   useBackLayer("pane", collapse, focused && toggled && !flat && visible && (room || !mainList));

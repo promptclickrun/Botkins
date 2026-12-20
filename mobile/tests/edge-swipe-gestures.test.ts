@@ -7,6 +7,7 @@ import { transformFileSync } from "@babel/core";
 import Module, { createRequire } from "node:module";
 import { act, createElement as el } from "react";
 import test from "node:test";
+import { createBackRegistry } from "../src/ui/backPriority";
 import {
   androidInnerBandHitSlop,
   EDGE_SWIPE,
@@ -295,7 +296,7 @@ test("IPadThreadsDrawer: AutoClose opens via leading edge, closes via swipe towa
     },
   }) as { IPadThreadsSplit: React.ComponentType<Record<string, unknown>> };
 
-  // Closed state: openPan uses leading 20pt hitSlop and opens on commit, ignores short cancel.
+  // Closed state: the chat edge opens on commit and ignores short drags.
   const closedMount = await mount(
     el(mod.IPadThreadsSplit, {
       shape: { left: 0, right: 0, wide: true, pose: "flat", fold: null, tabRoom: 0 },
@@ -307,7 +308,8 @@ test("IPadThreadsDrawer: AutoClose opens via leading edge, closes via swipe towa
   // Order inside AutoCloseSplit: openPan, resizePan, dismissPan.
   const [openPan, resizePan, dismissPan] = h.pans.slice(-3);
   assert.equal(openPan!.enabled, true);
-  assert.deepEqual(openPan!.hitSlop, { left: 0, width: EDGE_SWIPE_ZONE });
+  assert.deepEqual(openPan!.hitSlop, { left: 0, width: 44 });
+  assert.equal(openPan!.activeOffsetX, 8);
   assert.equal(dismissPan!.enabled, false);
   // Short drag cancels midway without opening.
   openPan!.onDeactivate?.({ canceled: false, translationX: 25, translationY: 0, velocityX: 60, velocityY: 0 });
@@ -369,6 +371,8 @@ test("EdgeSwipeHost: iOS leading/trailing edge swipes, RTL mirroring, forward fa
     hasLeading: boolean;
     hasTrailing: boolean;
     canGoForward: boolean;
+    chat?: boolean;
+    backRegistry?: ReturnType<typeof createBackRegistry>;
     sheet?: boolean;
     shape?: { rail: "left" | "right" | null; left: number; right: number };
   }) => {
@@ -399,7 +403,7 @@ test("EdgeSwipeHost: iOS leading/trailing edge swipes, RTL mirroring, forward fa
         useForwardHistory: (sel: (s: { lastNav: { routes: typeof routes } }) => unknown) => sel({ lastNav: { routes } }),
       },
       "./backHandler": {
-        backRegistry: { hasActive: () => false, subscribe: () => () => {} },
+        backRegistry: opts.backRegistry ?? createBackRegistry(),
         triggerAccessibilityEscape: () => true,
       },
       "./haptics": { haptic: { select() {} } },
@@ -413,7 +417,7 @@ test("EdgeSwipeHost: iOS leading/trailing edge swipes, RTL mirroring, forward fa
     function Screen() {
       mod.useEdgePaneRegistration({
         active: true,
-        leading: opts.hasLeading ? { open: () => actions.push("open-leading") } : null,
+        leading: opts.hasLeading ? { open: () => actions.push("open-leading"), chat: opts.chat } : null,
         trailing: opts.hasTrailing ? { open: () => actions.push("open-trailing") } : null,
       });
       return el("View");
@@ -424,6 +428,7 @@ test("EdgeSwipeHost: iOS leading/trailing edge swipes, RTL mirroring, forward fa
     const [leadingPan, trailingPan, androidLeadingPan, androidTrailingPan] = h.pans.slice(-4);
     return {
       leadingPan: leadingPan!,
+      currentLeading: () => h.pans.at(-4)!,
       trailingPan: trailingPan!,
       androidLeadingPan: androidLeadingPan!,
       androidTrailingPan: androidTrailingPan!,
@@ -478,10 +483,27 @@ test("EdgeSwipeHost: iOS leading/trailing edge swipes, RTL mirroring, forward fa
   assert.deepEqual(rtlIos.actions, ["open-leading", "forward"]);
   await rtlIos.unmount();
 
-  // iPhone Duo: the rail covers the window's first points, so the strip reaches past it; the other side stays 20 wide.
-  const duo = await runScenario({ os: "ios", canGoBack: false, hasLeading: true, hasTrailing: true, canGoForward: false, shape: { rail: "left", left: 84, right: 0 } });
-  assert.deepEqual(duo.leadingPan.hitSlop, { left: 0, width: 84 + EDGE_SWIPE_ZONE });
+  // Threads can be a non-home tab, with its own Back route on the cover. Neither is an overlay.
+  const registry = createBackRegistry();
+  registry.register("home", "tab", () => {});
+  registry.register("threads", "route", () => {});
+  const duo = await runScenario({ os: "ios", chat: true, backRegistry: registry, canGoBack: false, hasLeading: true, hasTrailing: true, canGoForward: false, shape: { rail: "left", left: 84, right: 0 } });
+  assert.equal(duo.leadingPan.enabled, true, "the Back route must not disable its own swipe");
+  assert.deepEqual(duo.leadingPan.hitSlop, { left: 0, width: 84 + 44 });
+  assert.equal(duo.leadingPan.activeOffsetX, 8);
   assert.deepEqual(duo.trailingPan.hitSlop, { right: 0, width: EDGE_SWIPE_ZONE });
+  for (const kind of ["sheet", "pane"] as const) {
+    await act(async () => registry.register(kind, kind, () => {}));
+    assert.equal(duo.currentLeading().enabled, false);
+    await act(async () => registry.unregister(kind));
+    assert.equal(duo.currentLeading().enabled, true);
+  }
+  const drag = { translationX: 72, translationY: 0, velocityX: 100, velocityY: 0 };
+  duo.currentLeading().onDeactivate?.({ ...drag, canceled: true });
+  duo.currentLeading().onDeactivate?.({ ...drag, translationX: 12 });
+  assert.deepEqual(duo.actions, [], "earlier recognition must not commit a short or cancelled swipe");
+  duo.currentLeading().onDeactivate?.(drag);
+  assert.deepEqual(duo.actions, ["open-leading"]);
   await duo.unmount();
 
   // 4. Android disables both OS edge pans and uses directional 40pt inner-edge bands leaving both OS edges and middle free.

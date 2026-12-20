@@ -58,7 +58,7 @@ export default function BotHome({ page }: { /** Opened as a page from the list o
   const botId = bot?.id;
   const viewer = botId && unified ? access(botId) : undefined;
   const canChat = unified ? !!viewer : canCreate;
-  useEdgePaneRegistration({ active: focused && !page && !!bot && canChat, leading: { open: openDrawer, label: "Menu" } });
+  useEdgePaneRegistration({ active: focused && !page && !!bot && canChat, leading: { open: openDrawer, label: "Menu", chat: true } });
   const want = botId && canChat ? homeChat(chats, botId, viewer?.main ?? main, viewer?.personId ?? person) : undefined;
   const canMake = unified ? viewer?.live : online && canCreate;
   const chatId = want && "id" in want ? want.id : undefined;

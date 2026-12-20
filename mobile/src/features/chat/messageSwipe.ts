@@ -5,7 +5,7 @@
 // - an up or down move gives the touch to the list's scroll at once (FAIL_Y).
 // Worklets, so they run on the UI thread; no React Native imports, so tests/message-swipe.test.ts runs them.
 
-import { EDGE_SWIPE_ZONE } from "@/ui/edgeSwipe";
+import { EDGE_SWIPE_ZONE, edgeSafeStartsAt } from "@/ui/edgeSwipe";
 
 export const MESSAGE_SWIPE = {
   /** Sideways travel before the swipe takes the touch. */
@@ -27,12 +27,13 @@ export const MESSAGE_SWIPE = {
  * Whether a touch that starts at `x` on a screen `width` wide may start a swipe (mirrored for RTL).
  * `rail` is the side rail's width on each side (railEdges): the edge zones begin past it.
  */
-export function swipeStartsAt(x: number, width: number, rtl: boolean = false, rail: { leading: number; trailing: number } = { leading: 0, trailing: 0 }): boolean {
+export function swipeStartsAt(
+  x: number, width: number, rtl = false,
+  rail: { leading: number; trailing: number } = { leading: 0, trailing: 0 },
+  leadingGuard = MESSAGE_SWIPE.EDGE_GUARD,
+): boolean {
   "worklet";
-  if (width <= 0) return false;
-  const leftGuard = rtl ? MESSAGE_SWIPE.TIMELINE_GUARD + rail.trailing : MESSAGE_SWIPE.EDGE_GUARD + rail.leading;
-  const rightGuard = rtl ? MESSAGE_SWIPE.EDGE_GUARD + rail.leading : MESSAGE_SWIPE.TIMELINE_GUARD + rail.trailing;
-  return x >= leftGuard && x <= width - rightGuard;
+  return edgeSafeStartsAt(x, width, rtl, leadingGuard + rail.leading, MESSAGE_SWIPE.TIMELINE_GUARD + rail.trailing);
 }
 
 /** How far the bubble is drawn for a finger `dx` away: 1:1 up to the trigger, then damped, capped at MAX_X. */

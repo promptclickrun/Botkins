@@ -250,11 +250,11 @@ test("native back stays edge-only around horizontal content and honors Reduce Mo
     animation: "default",
   });
 
-  for (const route of ["chat/[id]", "main"]) {
+  for (const route of ["chat/[id]", "main", "chat/worker"]) {
     const pushed = screenSwipeOptions(route, { reduceMotion: false, isIOS: true });
     assert.equal(pushed.gestureEnabled, true);
     assert.equal(pushed.fullScreenGestureEnabled, true, "enable the native content pop recognizer");
-    assert.deepEqual(pushed.gestureResponseDistance, { end: EDGE_SWIPE_ZONE }, "keep swipe-to-reply outside the edge");
+    assert.deepEqual(pushed.gestureResponseDistance, { end: 44 }, "allow initial movement before the native pop decides");
     assert.equal(screenSwipeOptions(route, { reduceMotion: false, isIOS: false }).fullScreenGestureEnabled, false);
     assert.equal(screenSwipeOptions(route, { reduceMotion: false, isSheetOrModal: true }).fullScreenGestureEnabled, false);
   }
@@ -262,7 +262,7 @@ test("native back stays edge-only around horizontal content and honors Reduce Mo
   assert.deepEqual(reduced, {
     gestureEnabled: true,
     fullScreenGestureEnabled: true,
-    gestureResponseDistance: { end: EDGE_SWIPE_ZONE },
+    gestureResponseDistance: { end: 44 },
     keyboardHandlingEnabled: true,
     animation: "fade",
     animationMatchesGesture: true,
@@ -291,7 +291,7 @@ test("iPhone Duo: the edge zones reach past the side rail, on its side only", ()
 
   // Back in a pushed chat starts on the page's own edge, not under the rail.
   const chat = screenSwipeOptions("chat/[id]", { reduceMotion: false, isIOS: true, leadingRail: 84 });
-  assert.deepEqual(chat.gestureResponseDistance, { end: 104 });
+  assert.deepEqual(chat.gestureResponseDistance, { end: 128 });
   assert.equal(screenSwipeOptions("settings/index", { reduceMotion: false, isIOS: true, leadingRail: 84 }).gestureResponseDistance, undefined, "a full-screen swipe needs no strip");
 });
 

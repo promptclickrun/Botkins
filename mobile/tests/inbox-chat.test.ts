@@ -95,10 +95,11 @@ async function mountedSheet(t, initiallyExpanded = false, inset = 44, { platform
     })[0];
   }
   const WindowRegion = createContext({});
+  const EdgeRail = createContext({ leading: 0, trailing: 0 });
   let region = {};
   const { InboxChatSheet } = phoneModule("../src/features/chat/InboxChatSheet", {
     "@/ui": ui,
-    "@/ui/windowRegion": { WindowRegion },
+    "@/ui/windowRegion": { WindowRegion, EdgeRail },
     "@/features/home/strip": { rowTop },
     "expo-router": {
       router: { back: () => events.push("back"), canGoBack: () => history, replace: path => events.push(path) },
@@ -117,7 +118,8 @@ async function mountedSheet(t, initiallyExpanded = false, inset = 44, { platform
     const [state] = useState(() => ({ instance: ++mounts, draft: "", scroll: 0, stream: [] }));
     return el("Chat", { state }, header(el("Title")));
   }
-  const render = () => el(WindowRegion.Provider, { value: region }, el(InboxChatSheet, { initiallyExpanded }, (_, header) => el(Chat, { header })));
+  const render = () => el(EdgeRail.Provider, { value: { leading: region.rail ?? 0, trailing: 0 } },
+    el(WindowRegion.Provider, { value: region }, el(InboxChatSheet, { initiallyExpanded }, (_, header) => el(Chat, { header }))));
   const screen = await mount(render());
   t.after(() => screen.unmount());
   const tree = screen.root.root;
@@ -169,8 +171,8 @@ for (const full of [false, true]) test(`a leading-edge swipe closes only the top
   const { edge, events, swipe, frame, state, setKeyboard, setFocus } = await mountedSheet(t, full);
   const before = state();
   assert.ok(edge()?.enabled, "the whole chat sheet accepts an edge swipe");
-  assert.deepEqual(edge().hitSlop, { left: 0, width: EDGE_SWIPE.ZONE });
-  assert.equal(edge().activeOffsetX, EDGE_SWIPE.ACTIVATE_X);
+  assert.deepEqual(edge().hitSlop, { left: 0, width: 44 });
+  assert.equal(edge().activeOffsetX, 8);
   assert.deepEqual(edge().failOffsetY, [-EDGE_SWIPE.FAIL_Y, EDGE_SWIPE.FAIL_Y]);
   await swipe(24);
   await swipe(140, 750, true);
@@ -191,9 +193,10 @@ for (const full of [false, true]) test(`a leading-edge swipe closes only the top
 });
 
 test("the chat edge mirrors in RTL, respects Reduce Motion and uses the same no-history fallback as Close", async t => {
-  const { edge, events, frame, swipe } = await mountedSheet(t, true, 44, { rtl: true, reduced: true, history: false });
-  assert.deepEqual(edge().hitSlop, { right: 0, width: EDGE_SWIPE.ZONE });
-  assert.equal(edge().activeOffsetX, -EDGE_SWIPE.ACTIVATE_X);
+  const { edge, events, frame, swipe, setRegion } = await mountedSheet(t, true, 44, { rtl: true, reduced: true, history: false });
+  await setRegion({ rail: 84 });
+  assert.deepEqual(edge().hitSlop, { right: 0, width: 128 });
+  assert.equal(edge().activeOffsetX, -8);
   edge().onUpdate?.({ translationX: -60 });
   assert.deepEqual(frame(1), [0, 800]);
   await swipe(120);
