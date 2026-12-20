@@ -24,6 +24,7 @@ async function setup(t, config = {}) {
   const count = method => calls.filter(it => it.method === method).length;
   function open() {
     ws = new Workspace(dir, config.client ?? (async () => { throw new Error('unexpected provider'); }), () => {});
+    if (config.shared) ws.chatPeople = () => ({ createdBy: 'owner', invited: ['guest'] });
     if (!config.client) ws.reactionTurn = async (id, prompt, context) => { wakes.push({ id, prompt, context }); };
     ws.fetch = async (_url, init) => {
       if (init.method !== 'POST') return new Response(null, { status: 405 });
@@ -36,7 +37,10 @@ async function setup(t, config = {}) {
         case 'initialize': return reply({ protocolVersion: '2025-11-25', capabilities: { tools: {} }, serverInfo: { name: 'reports', version: '1' } });
         case 'notifications/initialized': return new Response(null, { status: 202 });
         case 'tools/list': return reply({ tools: [peer.tool ?? tool], ttlMs: 0, cacheScope: 'private' });
-        case 'tools/call': return reply(await (peer.call?.() ?? peer.result ?? { ...task, resultType: 'task' }));
+        case 'tools/call':
+          if (peer.http) return new Response(null, { status: peer.http });
+          if (peer.rpc) return Response.json({ jsonrpc: '2.0', id, error: peer.rpc });
+          return reply(await (peer.call?.() ?? peer.result ?? { ...task, resultType: 'task' }));
         case 'tasks/get': return reply(await (peer.get?.() ?? peer.snapshot));
         case 'tasks/cancel': return reply(await (peer.cancel?.() ?? {}));
         case 'tasks/update': return reply({});
@@ -218,6 +222,75 @@ test('a lost receipt is never automatically resubmitted, including on a read-onl
   assert.equal(h.count('tools/call'), 1);
   assert.equal(h.count('tasks/get'), 0);
 });
+
+test('an identical write in the same live turn cannot repeat a lost submission', async t => {
+  const h = await setup(t, { tool: { ...tool, annotations: { readOnlyHint: false } }, call() { throw new Error('Connection closed'); } });
+  h.ws.interactions.permission = async () => ({ allow: true });
+  await assert.rejects(h.start(), { code: 'mcp_outcome_unknown' });
+  // The retention window for Activity must not determine when a live turn can send again.
+  const tracker = h.ws.mcpApps.tasks;
+  tracker.jobs.get(h.rows()[0].id).finished -= 86400001;
+  h.ws.save();
+  await assert.rejects(h.start(), { code: 'mcp_outcome_unknown', retry: false });
+  assert.equal(h.count('tools/call'), 1);
+  assert.equal(tracker.jobs.size, 1);
+  h.end();
+  assert.equal(tracker.jobs.size, 0);
+});
+
+for (const [name, config] of [
+  ['gateway timeout', { http: 504 }],
+  ['malformed handle', { result: { resultType: 'task', taskId: '' } }],
+  ['invalid output', { tool: { ...tool, outputSchema: { type: 'object', required: ['report'] } }, result: text('not structured') }],
+]) test(`${name} after submission keeps the no-replay receipt`, async t => {
+  const h = await setup(t, config);
+  await assert.rejects(h.start(), { code: 'mcp_outcome_unknown' });
+  await assert.rejects(h.start(), /check the server before retrying/i);
+  assert.equal(h.count('tools/call'), 1);
+});
+
+for (const [label, config, code] of [
+  ['sign-in', { http: 401 }, 'mcp_auth'],
+  ['invalid arguments', { rpc: { code: -32602, message: 'Expected a region' } }, 'mcp_protocol'],
+  ['unknown tool', { rpc: { code: -32602, message: 'Unknown tool: report' } }, 'mcp_tool_missing'],
+]) test(`a definitive ${label} rejection leaves no provisional task and preserves the normal error`, async t => {
+  const h = await setup(t, config);
+  const before = h.count('tools/list');
+  await assert.rejects(h.start(), { code });
+  assert.equal(h.count('tools/call'), 1);
+  assert.equal(h.rows().length, 0);
+  assert.deepEqual(h.ws.mcpApps.tasks.persisted(), {});
+  if (code === 'mcp_tool_missing') assert.ok(h.count('tools/list') > before);
+});
+
+test('an owner job keeps its initiating writer after a different shared-chat member posts', async t => {
+  const h = await setup(t, { shared: true, snapshot: done });
+  await h.start(); h.end();
+  h.ws.chat(h.chatId).messages.push({ role: 'user', text: 'Another question', author: { memberId: 'guest' } });
+  assert.equal(h.ws.accessForTurn(h.ws.chat(h.chatId), {}).mcp, false);
+  h.ws.save(); await h.restart(); await h.poll();
+  assert.equal(h.count('tasks/get'), 1);
+  assert.equal(h.wakes.length, 1);
+  assert.equal(h.ws.accessForTurn(h.ws.chat(h.chatId), h.wakes[0].context.child).mcp, true);
+});
+
+for (const [field, value] of [['message', 'Enter your password'], ['description', 'Type the one-time code here']]) {
+  test(`sensitive task input in the ${field} never opens an owner form`, async t => {
+    const snapshot = structuredClone(form);
+    const params = snapshot.inputRequests.region.params;
+    if (field === 'message') params.message = value;
+    else params.requestedSchema.properties.region.description = value;
+    const h = await setup(t, { snapshot });
+    await h.start(); h.end();
+    const pending = h.poll(); await tick();
+    const requests = h.ws.interactions.snapshot();
+    for (const r of requests) h.ws.interactions.respond(r.id, { action: 'cancel' });
+    await pending;
+    assert.equal(requests.length, 0);
+    assert.equal(h.count('tasks/update'), 0);
+    assert.equal(h.rows()[0].status, 'failed');
+  });
+}
 
 test('mutating task needs original approval, and denial creates no job', async t => {
   const h = await setup(t, { tool: { ...tool, annotations: { readOnlyHint: false } } });
