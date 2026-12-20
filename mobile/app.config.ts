@@ -1,11 +1,12 @@
 import type { ExpoConfig } from "expo/config";
+import { version } from "./package.json";
 
 const remindersPermission = "Let Botkins find and manage reminders for the bots you allow in Device access. You confirm each deletion on this iPhone.";
 
 const config: ExpoConfig = {
   name: "Botkins",
   slug: "botkins",
-  version: "0.1.0",
+  version,
   // The app holds itself upright (src/app/_layout.tsx) and lets go only for the computer's screen.
   orientation: "default",
   icon: "./assets/images/icon.png",
