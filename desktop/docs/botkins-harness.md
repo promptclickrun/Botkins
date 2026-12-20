@@ -50,7 +50,8 @@ that step alone. A declined interrupt leaves the correction in the inbox for the
 Stop still cancels undelivered corrections.
 
 Accepted steering releases inline teammate and subagent waits when the chat supports late
-results. Helpers keep working and report back once. A queued message does not release waits.
+results. If it arrives during helper selection, the call skips the wait after setup. Helpers
+keep working and report back once. Later calls wait normally. A queued message does not release waits.
 From `desktop/`, run `node test/botkins-live.mjs` with the pinned engine to measure time
 from steering to the next corrected model request.
 

@@ -15,7 +15,7 @@ import { isAbsolute, resolve } from "node:path";
 import { defineTool } from "./providers/provider.mjs";
 import { recordActivity } from "./activity.mjs";
 import { recordCanvas } from "./canvas.mjs";
-import { bounded, listenChild, recordChildReasoning, turnLive } from "./child-work.mjs";
+import { bounded, childWaitSignal, listenChild, recordChildReasoning, turnLive } from "./child-work.mjs";
 import { DEFAULT_HARNESS_ENGINE, validateSelection } from "./preferences.mjs";
 import { canonicalModelId } from "./model-ids.mjs";
 import { ROUTER_PATTERNS } from "./router.mjs";
@@ -349,6 +349,8 @@ export class Subagents {
     };
     checkProfiles();
 
+    const background = args.async === true || (args.async == null && backgroundByDefault(chat, run));
+    const waitSignal = !background && lateDelivery(chat, run) ? childWaitSignal(task) : undefined;
     // Validate all specs up front before spawning anything.
     const prepared = [];
     const policy = this.ws.state.settings.orchestrationRules;
@@ -422,12 +424,12 @@ export class Subagents {
     const handles = prepared.map((spec) => this._spawn(chat, bot, run, task, bucket, spec));
     // A routed child that runs Cascade or Critique: its read-only pre-work then the child (see _spawn's `plan`).
 
-    if (args.async === true || (args.async == null && backgroundByDefault(chat, run))) {
+    if (background) {
       const launched = handles.map((h) => ({ id: h.id, label: h.label, status: h.status, ...(h.model && { model: h.model }) }));
       return JSON.stringify(isBatch ? { async: true, subagents: launched } : { async: true, ...launched[0] });
     }
 
-    await bounded(Promise.all(handles.map((h) => h.promise)), this.ws.childWork.waitMs, () => null, lateDelivery(chat, run) ? task : undefined);
+    await bounded(Promise.all(handles.map((h) => h.promise)), this.ws.childWork.waitMs, () => null, waitSignal);
     const results = handles.map((h) => this.report(run, h));
     return JSON.stringify(isBatch ? { results } : results[0]);
   }
@@ -911,7 +913,7 @@ export class Subagents {
     if (pending.length) {
       const ms = Number.isFinite(timeoutMs) ? Math.max(0, Math.min(timeoutMs, cap)) : cap;
       const chat = this.ws.state.chats.find((c) => c.id === run.chatId);
-      await bounded(Promise.all(pending.map((r) => r.promise)), ms, () => null, lateDelivery(chat, run) ? task : undefined);
+      await bounded(Promise.all(pending.map((r) => r.promise)), ms, () => null, lateDelivery(chat, run) ? childWaitSignal(task) : undefined);
     }
     const summaries = targets.map((r) => this.report(run, r));
     return JSON.stringify(id ? summaries[0] : { subagents: summaries, timedOut: targets.some((r) => r.status === "Running") });

@@ -172,8 +172,8 @@ for (const kind of ["group", "project"]) test(`a ${kind} child wakes only the me
   assert.match(parents[1].prompt, /@Pip finding/);
 });
 
-test("accepted steering ends a parent's subagent waits, and the late result wakes it once", async t => {
-  const gate = Promise.withResolvers(), started = Promise.withResolvers();
+test("steering during subagent setup yields the run but a later wait needs its own steer", async t => {
+  const gate = Promise.withResolvers(), planning = Promise.withResolvers(), resume = Promise.withResolvers();
   const prompts = [];
   let first, second;
   // Each turn is admitted at once, so it can take steering while its tool waits.
@@ -182,7 +182,7 @@ test("accepted steering ends a parent's subagent waits, and the late result wake
     session.emit({ type: "user.message", id: messageId, data: { messageId, ...(options.mode === "immediate" && { delivery: "steering", clientTurnId: options.clientTurnId }) } });
     if (options.mode === "immediate") return messageId;
     void (async () => {
-      if (id.includes("-sub-")) { started.resolve(); return gate.promise; }
+      if (id.includes("-sub-")) return gate.promise;
       if (prompts.push(options.prompt) > 1) return "[SILENT]";
       first = JSON.parse(await session.tool("subagent_run", { task: "Find the bug", async: false }));
       second = JSON.parse(await session.tool("subagent_wait", { id: first.id }));
@@ -193,13 +193,17 @@ test("accepted steering ends a parent's subagent waits, and the late result wake
     });
     return messageId;
   } } });
+  ws.router.planDispatch = async () => { planning.resolve(); await resume.promise; return null; };
+  t.after(() => { resume.resolve(); gate.resolve("Stopped"); });
   const id = ws.createChat("pip");
   const done = ws.send(id, "Fix this");
-  await started.promise;
+  await planning.promise;
   const task = ws.active.get(id);
   assert.deepEqual(await ws.steerLiveUpdate(id, "Use the logs", {}), { steered: true, chatId: id });
+  resume.resolve();
   await until(() => first, "the yielded run");
   assert.equal(first.status, "Running");
+  assert.equal(second, undefined, "a new wait must not inherit the previous steer");
   ws.submit(id, "And the tests", { delivery: "steer" });
   await task.steering;
   await until(() => second, "the yielded wait");
