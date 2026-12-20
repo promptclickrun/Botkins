@@ -79,7 +79,7 @@ function orderAction(el, currency) {
 
 // Serialized into a fresh isolated world. The remote object retains the inspected
 // nodes, not their values. A navigation destroys the object, even on a same-URL reload.
-function checkoutDocument({ href, origin, top, card, wallet, stripe, currency, decimals }, proof, equivalent, isAction, pick) {
+function checkoutDocument({ href, origin, top, card, nativeCard, wallet, stripe, currency, decimals }, proof, equivalent, isAction, pick) {
   const doc = document;
   const live = () => document === doc && location.href === href && globalThis.origin === origin &&
     (window === window.top) === top && doc.readyState === "complete" && !doc.prerendering;
@@ -200,9 +200,9 @@ function checkoutDocument({ href, origin, top, card, wallet, stripe, currency, d
   // Do not extend discovery from a checkout to every embed in the document.
   const children = wallet && top && !sheet && scope === doc ? [] : visibleFrames;
   const sources = children.map(el => (!sheet || sheet.contains(el)) && scope.contains(el) && formOf(el) === form ? el.src : "");
-  // Keep a valid billing ZIP already on the merchant page. No copy of the
-  // existing value goes to the host, and Wallet won't overwrite it.
-  const existingZip = wallet && top && sources.some(Boolean) && controls.get('postalCode');
+  // A hosted form may already have a valid billing ZIP even when Link's
+  // virtual card omits it. Leave the value on the page for both card routes.
+  const existingZip = nativeCard && top && !controls.has('number') && sources.some(Boolean) && controls.get('postalCode');
   const keepZip = Boolean(existingZip?.value?.trim() && existingZip.validity.valid);
   const writable = [...controls.keys()].filter(key => !(keepZip && key === 'postalCode'));
   const requiredFields = writable.filter(key => card && required(controls.get(key)));
@@ -567,7 +567,7 @@ class Checkout {
     });
     if (!executionContextId) throw new Error();
     const objectId = await this.invoke(sessionId, { executionContextId }, protectedDocument, [{
-      href, origin, top: depth === 0, card: this.card, wallet: this.wallet, stripe, currency: this.currency, decimals: this.decimals,
+      href, origin, top: depth === 0, card: this.card, nativeCard: this.proof.nativeCard, wallet: this.wallet, stripe, currency: this.currency, decimals: this.decimals,
     }], false);
     const run = (fn, ...args) => this.invoke(sessionId, { objectId }, fn, args);
     const info = await run(function() { return this.inspect(); });
@@ -1039,7 +1039,7 @@ export class NativePayments {
         if (check.refused || !check.value) return refused(REFUSALS.has(check.refused) ? check.refused : 'total_unreadable');
         const frameIds = new Set(checkout.pinned.map(f => f.frame.id));
         this.inspections.set(tab, { id: checkout.id, card, walletTarget, frameIds });
-        return { ...proof, supported: true, method: checkout.method, pageTotal: check.value,
+        return { ...proof, supported: true, method: checkout.method, pageTotal: check.value, checkoutRevision: checkout.id,
           ...(card && { requiredCardFields: checkout.recipients.flatMap(f => f.info.requiredFields) }),
           ...(dirty && { tabId: tab.id, ...(args.savedCardReview && { docToken: tab.docToken }) }),
           ...(walletTarget && { walletTarget: { ...walletTarget } }),

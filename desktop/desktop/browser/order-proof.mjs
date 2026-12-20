@@ -207,15 +207,14 @@ export function orderProof({ phase, tabId, origin, expectedOrder, expectedAmount
       if (!ids.length && pinned) {
         // Marker-free: "Order number: X", "Order #X", or a label node followed by
         // the number. The number must contain a digit, so "Order placed" never counts.
-        const head = /^(?:your )?order\s*(?:number|no\.?|id)?\s*[:#]?\s*#?\s*/i;
         const numberLabel = s => /^(?:(?:your )?order\s*(?:number|no\.?|id|#)|confirmation\s*(?:number|no\.?|#))\s*:?$/i.test(s.trim());
         for (const el of all("*")) {
           const s = own(el);
-          const inline = s.match(/^(?:your )?order\s*(?:number|no\.?|id)?\s*[:#]?\s*#?\s*([a-z0-9][a-z0-9_-]{3,79})$/i);
+          const inline = s.match(/^(?:(?:your )?order\s*(?:number|no\.?|id)?|confirmation\s*(?:number|no\.?|#))\s*[:#]?\s*#?\s*([a-z0-9][a-z0-9_-]{3,79})$/i);
           const prev = el.previousElementSibling;
           const split = /^#?\s*[a-z0-9][a-z0-9_-]{3,79}$/i.test(s) && ((prev && visible(prev) && numberLabel(prev.innerText.replace(/\s+/g, " "))) ||
             (el.parentElement && numberLabel(own(el.parentElement))));
-          const id = inline && head.test(s) && !/^(?:confirmed|placed)$/i.test(inline[1]) ? inline[1] : split ? s.replace(/^#\s*/, "") : null;
+          const id = inline ? inline[1] : split ? s.replace(/^#\s*/, "") : null;
           if (id && /\d/.test(id)) ids.push(id);
         }
       }

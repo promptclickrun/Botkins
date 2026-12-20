@@ -61,7 +61,7 @@ function fixture(t, dir = mkdtempSync(join(tmpdir(), "botkins-shop-"))) {
         card: include ? { brand: "visa", number: "4242424242429876", cvc: "847", exp_month: 12, exp_year: 2030 } : { last4: "9876" },
       };
     },
-    cancelSpendRequest: async (id) => { seen.cancels.push(id); return { ...spend, status: "canceled" }; },
+    cancelSpendRequest: async (id) => { seen.cancels.push(id); return { ...spend, id, status: "canceled" }; },
   });
   const receipt = { verified: true, status: "confirmed", orderId: "order-17", checkoutId: "cart-7", origin, merchantName: "Bookshop", amount: 3500, currency: "usd" };
   const bridge = {
@@ -153,6 +153,7 @@ test("a lost submit response can reconcile later without reusing the canceled fi
   const inspect = f.bridge.paymentInspect;
   f.bridge.paymentInspect = async (device, payload, options) => {
     if (payload.phase === "receipt") {
+      assert.equal(payload.currency, "usd");
       options.signal.throwIfAborted();
       if (!receiptReady) return {};
     }
@@ -165,12 +166,83 @@ test("a lost submit response can reconcile later without reusing the canceled fi
   f.spend.status = "approved";
   const first = JSON.parse(await purchase);
   assert.equal(first.status, "uncertain");
+  assert.equal(first.approval, "approved");
+  assert.equal(first.submissionUnknown, true);
   await assert.rejects(f.tools.payment_request(f.args), /already attempted/);
   receiptReady = true;
   const final = JSON.parse(await f.tools.payment_status({handle:first.handle}));
   assert.equal(final.orderId, f.receipt.orderId);
   assert.equal(final.ordered, true);
   assert.equal(f.seen.fills.length, 1);
+});
+
+test("a rebuilt form for the same Link order replaces the failed spend with a new review key", async t => {
+  const f = fixture(t);
+  const inspect = f.bridge.paymentInspect;
+  let revision = "first";
+  f.bridge.paymentInspect = async (id, payload) => {
+    if (payload.phase === "submit") return { supported: false, refusalCode: "checkout_changed" };
+    return { ...await inspect(id, payload), checkoutRevision: revision };
+  };
+  const buying = f.tools.payment_request(f.args);
+  await waitForReview(f, buying);
+  f.act("payment_review");
+  f.spend.status = "approved";
+  const failed = JSON.parse(await buying);
+  assert.equal(failed.failureStage, "verify_submit");
+  assert.equal(failed.approval, "approved");
+  assert.equal(failed.submitted, false);
+  const fresh = () => f.tools.payment_request({ ...f.args, waitForApproval: false });
+  assert.equal(JSON.parse(await fresh()).handle, failed.handle);
+  assert.equal(f.seen.created.length, 1);
+  revision = "new";
+  f.spend.id = "sr_rebuilt";
+  f.spend.status = "pending_approval";
+  assert.equal(JSON.parse(await fresh()).status, "pending_approval");
+  assert.deepEqual(f.seen.cancels, [failed.id]);
+  assert.notEqual(f.seen.created[0].idempotencyKey, f.seen.created[1].idempotencyKey);
+  assert.equal(f.seen.fills.length, 0);
+});
+
+for (const method of ['wallet', 'card']) test(`${method}: a failed recheck remembers consent without prompting again or leaking the page`, async t => {
+  const f = fixture(t);
+  const local = method === 'wallet' && await withWallet(f);
+  const inspect = f.bridge.paymentInspect;
+  f.bridge.paymentInspect = (id, payload) => {
+    if (payload.phase !== 'fill') return inspect(id, payload);
+    assert.equal(payload.currency, 'usd');
+    assert.equal(payload.claimedOrder, undefined);
+    return Promise.reject(Object.assign(new Error('private checkout URL 4242424242429876'), { code: 'order_mismatch' }));
+  };
+  const buying = f.tools.payment_request(f.args);
+  await new Promise(resolve => setImmediate(resolve));
+  if (local) local.approve(local.open());
+  else {
+    f.act('payment_review');
+    f.spend.status = 'approved';
+  }
+  const failed = JSON.parse(await buying);
+  assert.partialDeepStrictEqual(failed, { status: 'invalid', approval: 'approved', failureStage: 'verify_fill',
+    reason: 'order_mismatch', applied: false, submitted: false, ordered: false, retry: false });
+  assert.match(failed.message, /approved/i);
+  assert.doesNotMatch(JSON.stringify([f.run, failed]), /private checkout|4242424242429876|Needs new approval/);
+  const run = { id: 'next', chatId: f.chat.id, a2uiSurfaces: [] };
+  const task = { run };
+  f.ws.active.set(f.chat.id, task);
+  const tools = Object.fromEntries(f.payments.tools(f.bot, f.chat, run, task).map(t => [t.name, t.handler]));
+  const handle = failed.handle;
+  assert.deepEqual(JSON.parse(await tools.payment_status({ handle })), failed);
+  await assert.rejects(tools.payment_fill({ handle, tabId: 7, submit: true }), /different turn/);
+  const repeated = tools.payment_request(f.args);
+  await new Promise(resolve => setImmediate(resolve));
+  if (run.a2uiSurfaces.length) f.payments.cancel(f.chat.id);
+  assert.equal(JSON.parse(await repeated).handle, handle);
+  assert.equal(run.a2uiSurfaces.length, 0);
+  assert.equal(f.seen.created.length, local ? 0 : 1);
+  assert.equal(f.seen.fills.length, 0);
+  assert.equal(f.seen.credentials, 0);
+  f.chat.activeFork = 'different';
+  await assert.rejects(tools.payment_status({ handle }), /different turn|Unknown or expired/);
 });
 
 for (const wrote of [false,true]) test(`order mismatch allows fresh review only before a write (wrote=${wrote})`, async t => {
@@ -183,11 +255,16 @@ for (const wrote of [false,true]) test(`order mismatch allows fresh review only 
   const result = JSON.parse(await purchase);
   assert.equal(result.submitRefused,"order_mismatch");
   assert.equal(result.ordered,false);
+  assert.equal(result.approval, 'approved');
+  assert.equal(result.retry, false);
   f.spend.id = "sr_fresh";
   f.spend.status = "pending_approval";
   const next = f.tools.payment_request({...f.args, waitForApproval:false});
   if (wrote) return assert.rejects(next, /already attempted/);
-  assert.equal(JSON.parse(await next).status,"pending_approval");
+  assert.equal(JSON.parse(await next).handle, result.handle);
+  assert.equal(f.seen.created.length, 1);
+  f.checkout.delivery = 'Pickup on Friday';
+  assert.equal(JSON.parse(await f.tools.payment_request({...f.args, waitForApproval:false})).status,"pending_approval");
   assert.notEqual(f.seen.created[0].idempotencyKey, f.seen.created[1].idempotencyKey);
   assert.equal(f.seen.credentials,1);
   assert.equal(f.seen.cancels.length,1);
@@ -754,6 +831,8 @@ for (const scenario of ["deny", "changed", "origin", "replaced card", "uncertain
     const result = JSON.parse(await buying);
     assert.equal(result.credentialType, "wallet");
     assert.equal(result.review, scenario === 'deny' ? 'denied' : 'approved');
+    assert.equal(result.approval, result.review);
+    if (scenario === 'origin') assert.equal(result.failureStage, 'verify_tab');
     assert.equal(result.dispatched, ['confirmed', 'uncertain'].includes(scenario));
     if (scenario === 'deny') {
       assert.equal(result.failureStage, undefined);
@@ -782,11 +861,11 @@ for (const scenario of ["deny", "changed", "origin", "replaced card", "uncertain
 }
 
 const realCheckout = { skip: !findChromiumExecutable(), timeout: 30000 };
-async function browserCheckout(t, method) {
+async function browserCheckout(t, method, guest = false) {
   const f = fixture(t);
   const local = method !== "Link" ? await withWallet(f) : null;
-  const hosted = method === 'hosted Wallet' || method === 'split Wallet';
-  const split = method === 'split Wallet';
+  const hosted = guest || method === 'hosted Wallet' || method === 'split Wallet';
+  const split = guest || method === 'split Wallet';
   let tls;
   const listen = (handler) => {
     if (!local) return createServer(handler);
@@ -809,13 +888,27 @@ async function browserCheckout(t, method) {
         <script>document.oninput = () => parent.postMessage('edited', '*')</script>`);
     });
     await new Promise(resolve => fields.listen(0, '127.0.0.1', resolve));
-    processor = `https://localhost:${fields.address().port}`;
+    processor = `${local ? 'https://localhost' : 'http://127.0.0.1'}:${fields.address().port}`;
     t.after(() => { fields.closeAllConnections(); fields.close(); });
   }
   const server = listen((req, res) => {
     if (req.url === "/placed") { counts.submissions++; return res.end(); }
     if (req.url === '/edit') { counts.edits++; return res.end(); }
     res.setHeader("content-type", "text/html");
+    if (guest) return res.end(`<!doctype html><title>Checkout - Bookshop</title><main>
+      <form method="post"><label><input type="radio" checked>Ground shipping (3-6 days) $5.00</label>
+        <input autocomplete="billing postal-code" required value="00000" oninput="fetch('/edit')">
+        ${[0, 1, 2].map(i => `<iframe src="${processor}/hosted/${i}"></iframe>`).join('')}
+        <button>Pay now</button></form>
+      <section role="table"><div role="row">Notebook / Blue 1 $29.99</div>
+        <div role="row">Subtotal $29.99</div><div role="row">Shipping $5.00</div>
+        <div role="row"><div role="rowheader">Total</div><div role="cell">USD
+        <span aria-label="$34.99"><span>$34</span><span>.99</span></span></div></div></section>
+      </main><script>
+        onmessage = e => { if (e.origin === '${processor}' && e.data === 'edited') fetch('/edit') };
+        document.forms[0].onsubmit = async e => { e.preventDefault(); await fetch('/placed');
+          setTimeout(() => document.forms[0].innerHTML = '<h1>Order confirmed</h1><p>Confirmation #GB-7712</p>', 450) };
+      </script>`);
     const inputs = method === 'manual' ? '<input autocomplete="billing postal-code">' : hosted ? `<div role="dialog" aria-label="Add card"><input autocomplete="billing postal-code" value="00000" required oninput="fetch('/edit')">
       ${(split ? [0, 1, 2] : [0]).map(i => `<iframe src="${processor}/hosted/${i}"></iframe>`).join('')}
       <iframe hidden src="${processor}/hosted/0"></iframe><iframe src="${processor}/address"></iframe></div>
@@ -832,18 +925,72 @@ async function browserCheckout(t, method) {
   await new Promise(resolve => server.listen(0,"127.0.0.1",resolve));
   const origin = `${local ? "https" : "http"}://127.0.0.1:${server.address().port}`;
   const engine = new NativeBrowserEngine({ persist: false, displayMode: "headless", allowPrivate: true, extraArgs: local ? ["--ignore-certificate-errors"] : [] });
+  if (guest && !local) engine.payments.fixtureOrigin = processor;
   t.after(async () => { await engine.close(); server.closeAllConnections(); server.close(); });
   const router = new BrowserRouter({ nativeEngine: engine, nativeEnabled: () => true });
   guardWorkingTools(f.ws, new WorkingTab(engine), router);
-  const {tabId} = await router.call("browser_open", {browser:"native",url:origin+"/"});
+  const {tabId} = await router.call("browser_open", {browser:"native",url:origin+(guest ? '/checkouts/cn/fixture-token/en-us' : '/')});
   f.ws.workingTab.target("native", tabId);
   f.spend.merchant_url = origin;
   const agent = f.ws.agentPayments = new AgentPayments(f.ws, { linkWallet: f.wallet, browserTools: router, pollIntervalMs: 15, pollTimeoutMs: 6000 });
   t.after(() => { agent.cancel(f.chat.id); agent.receipts.close(); agent.plans.close(); });
   const tools = Object.fromEntries(agent.tools(f.bot, f.chat, f.run, f.task).map(tool => [tool.name, tool.handler]));
+  if (guest) {
+    f.spend.amount = 3499;
+    Object.assign(f.args, { amount: 3499, delivery: 'Ground shipping (3-6 days)',
+      lineItems: [{ name: 'Notebook', variant: 'Blue', quantity: 1, unitAmount: 2999 }],
+      totals: [{ type: 'shipping', displayText: 'Shipping', amount: 500 }] });
+  }
+  if (guest && local) f.args.context = 'One blue notebook for the reading group.';
   const buy = () => tools.payment_request({ ...f.args, merchantUrl:origin, tabId });
   return { f, engine, local, hosted, processor, origin, tabId, router, tools, buy, counts };
 }
+
+async function waitForReview(f, purchase) {
+  const ended = purchase.then(result => assert.fail(result));
+  const deadline = Date.now() + 8000;
+  while (!f.surface() && Date.now() < deadline) {
+    await Promise.race([ended, new Promise(r => setTimeout(r, 20))]);
+  }
+  assert.ok(f.surface(), 'expected a payment review');
+}
+
+for (const method of ['Wallet', 'Link']) test(`guest checkout: ${method} approval through split fields to a single delayed receipt`, realCheckout, async t => {
+  const { f, local, processor, buy, counts } = await browserCheckout(t, method, true);
+  const purchase = buy();
+  await waitForReview(f, purchase);
+  assert.deepEqual(counts, { submissions: 0, edits: 0 });
+  if (local) {
+    const view = local.open();
+    assert.equal(view.processor, processor);
+    local.event({ review: view.review, decision: 'approve', card: view.cards[1].key, processor });
+  } else {
+    assert.equal(f.act('payment_review', 'owner', { context: { openOnDevice: true } }).reviewUrl, f.spend.approval_url);
+    f.spend.status = 'approved';
+  }
+  const result = JSON.parse(await purchase);
+  assert.equal(result.ordered, true, JSON.stringify(result));
+  assert.equal(result.orderId, 'GB-7712');
+  assert.deepEqual(counts, { submissions: 1, edits: 3 });
+  assert.doesNotMatch(JSON.stringify([result, f.run]), /fixture-token|4242424242429876|app\.link\.com/);
+});
+
+test('guest checkout: a merchant switching currencies during review stops before any card entry', realCheckout, async t => {
+  const { f, engine, tabId, local, processor, buy, counts } = await browserCheckout(t, 'Wallet', true);
+  const purchase = buy();
+  await waitForReview(f, purchase);
+  const view = local.open();
+  const { exceptionDetails } = await engine.cdp.send('Runtime.evaluate', {
+    expression: 'document.querySelector("main").dataset.currency = "CAD"',
+  }, { sessionId: engine.tabsById.get(tabId).sessionId });
+  assert.equal(exceptionDetails, undefined);
+  local.event({ review: view.review, decision: 'approve', card: view.cards[1].key, processor });
+  assert.partialDeepStrictEqual(JSON.parse(await purchase), {
+    approval: 'approved', failureStage: 'verify_fill', status: 'invalid', retry: false,
+    applied: false, submitted: false, ordered: false,
+  });
+  assert.deepEqual(counts, { submissions: 0, edits: 0 });
+});
 
 for (const method of ['Link', 'Wallet', 'hosted Wallet', 'split Wallet']) test(`real browser through owner ${method} action and receipt, exactly one local order`, realCheckout, async t => {
   const { f, local, hosted, processor, origin, tabId, router, buy, counts } = await browserCheckout(t, method);

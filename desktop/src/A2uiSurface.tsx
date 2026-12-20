@@ -4200,7 +4200,7 @@ function SurfaceBody({
           const children = comp.children.map(String);
           const actions = ["payment_cancel", "payment_wallet", "payment_review", "payment_show_browser"];
           const details = children.filter(child => child !== "title" && child !== "amount_metric" && !actions.includes(child));
-          return <div className="a2ui-botkins-card decision-sheet" style={weightStyle} aria-label={a11yLabel}>
+          return <div className="a2ui-botkins-card decision-sheet checkout-review" style={weightStyle} aria-label={a11yLabel}>
             {decisionContext("Checkout")}
             <div className="decision-merchant">{renderNode("title", ctx, depth + 1)}</div>
             <DecisionPages label="Order details">

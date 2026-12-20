@@ -359,7 +359,7 @@ export function sanitizeSpendRequestForModel(
 }
 
 /** Validates spend-request input before contacting Link. */
-export function validateSpendRequestInput(input = {}) {
+export function validateSpendRequestInput(input = {}, { localCard = false } = {}) {
   if (!isPlainObject(input)) {
     throw new LinkWalletError("Payment request arguments must be an object.", { code: "invalid_input" });
   }
@@ -387,7 +387,10 @@ export function validateSpendRequestInput(input = {}) {
   }
 
   const context = typeof input.context === "string" ? input.context.trim() : "";
-  if (context.length < MIN_CONTEXT_LENGTH) {
+  // A saved card purchase stays on the host. Link's minimum explanation
+  // length applies only to spend requests sent to the provider.
+  if (localCard && !context) throw new LinkWalletError("Describe the purchase.", { code: "context_too_short" });
+  if (!localCard && context.length < MIN_CONTEXT_LENGTH) {
     throw new LinkWalletError(
       `context must be at least ${MIN_CONTEXT_LENGTH} characters explaining what is being purchased and why (got ${context.length}).`,
       { code: "context_too_short" },

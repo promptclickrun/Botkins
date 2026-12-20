@@ -19,6 +19,8 @@ import { setDataAtPointer, validateSurfaceTree } from "../link-host/a2ui.mjs";
 import { legacyCard, panelSurface, panelText, quickReplies } from "../../desktop/src/shared/legacyCard";
 
 type Calls = {
+  linkReview?: () => Promise<unknown>;
+  external?: (url: string) => Promise<void>;
   actions: unknown[][];
   functions: unknown[][];
   patches: unknown[][];
@@ -110,6 +112,7 @@ function loadSurface(
     },
     "react-native": {
       Image: "Image",
+      Linking: { openURL: (url: string) => calls.external?.(url) },
       Modal: "Modal",
       ScrollView: "ScrollView",
       StyleSheet: { hairlineWidth: 1, absoluteFill: { position: "absolute", inset: 0 } },
@@ -129,6 +132,7 @@ function loadSurface(
       walletActions: () => wallet?.send,
       chatA2uiAction: (...args: unknown[]) => {
         calls.actions.push(args);
+        if (calls.linkReview) return calls.linkReview();
         return Promise.resolve({ ok: true, idempotent: false, actionId: "a1", route: "bot", surface: {} });
       },
       chatA2uiFunction: (...args: unknown[]) => {
@@ -756,9 +760,67 @@ test("a live checkout opens on order detail without triggering the payment or ac
   assert.deepEqual(calls.openedLinks, []);
 });
 
+for (const live of [true, false]) test(`Link leaves no sheet over chat, including on a canceled review (live=${live})`, async t => {
+  const calls = makeCalls();
+  const { A2uiSurface } = loadSurface(calls);
+  const surface = makeSurface({ surfaceId: "payment_approval_external", components: [
+    { id: "root", component: "Column", children: ["payment_review"] },
+    { id: "payment_review", component: "Button", labelTemplate: "Review in Link", action: { event: { name: "payment_review" } } },
+  ] });
+  const url = "https://app.link.com/approve/example";
+  const launches: string[] = [];
+  calls.linkReview = async () => ({ route: "payment", reviewUrl: url });
+  calls.external = async href => { launches.push(href); };
+  let closed = 0;
+  const render = (open: boolean, data = surface) => el(A2uiSurface, { chatId: "test", surface: data, rich: true, inChat: true,
+    liveReview: live ? { open, close: () => { closed++; } } : undefined });
+  const screen = await mount(render(true));
+  t.after(screen.unmount);
+  const tree = screen.root.root;
+  const open = async () => act(async () => {
+    if (live) screen.root.update(render(true));
+    else tree.findByType("Tap" as never).props.onPress();
+  });
+  if (!live) await open();
+  const press = async () => act(async () => {
+    const action = tree.findByProps({ title: "Review in Link" });
+    action.props.onPress();
+    action.props.onPress();
+  });
+  await press();
+  assert.equal(calls.actions.length, 1);
+  assert.deepEqual(launches, [url]);
+  assert.deepEqual(calls.openedLinks, [], "no browser modal inside a decision modal");
+  assert.equal(closed, live ? 1 : 0);
+  if (live) await act(async () => screen.root.update(render(false)));
+  assert.equal(tree.findAllByType("Modal" as never).length, 0);
+  // Returning without a decision leaves the same request accessible.
+  await open();
+  calls.external = async () => { throw new Error(url); };
+  await press();
+  assert.equal(calls.actions.length, 2);
+  assert.equal(calls.toasts.at(-1)?.tone, "error");
+  assert.ok(!JSON.stringify(calls.toasts).includes(url));
+  if (live) await act(async () => screen.root.update(render(false)));
+  await open();
+  const late = Promise.withResolvers<unknown>();
+  calls.linkReview = () => late.promise;
+  calls.external = async href => { launches.push(href); };
+  await press();
+  await act(async () => {
+    tree.findByType("Modal" as never).props.onRequestClose();
+    if (live) screen.root.update(render(false));
+  });
+  await act(async () => { late.resolve({ route: "payment", reviewUrl: url }); });
+  assert.deepEqual(launches, [url], "a late response cannot reopen a closed review");
+  await act(async () => screen.root.update(render(false, { ...surface, components: [{ id: "root", component: "Text", text: "Ordered" }] })));
+  assert.equal(tree.findAllByType("Modal" as never).length, 0);
+});
+
 test("Wallet chat and sheet use full-size controls and send only one explicit decision", async t => {
   const calls = makeCalls();
-  const native = { Modal: "Modal", Text: "Text", View: "View", StyleSheet: { create: Object, hairlineWidth: 1 }, useWindowDimensions: () => ({ height: 800, fontScale: 3 }) };
+  const size = { width: 320, height: 800, fontScale: 3 };
+  const native = { Modal: "Modal", Text: "Text", View: "View", StyleSheet: { create: Object, hairlineWidth: 1 }, useWindowDimensions: () => size };
   const theme = {
     radius: { sm: 8, md: 12, lg: 14 }, space: { xs: 4, sm: 8, md: 12, lg: 16 },
     useTheme: () => ({ colors: {}, type: new Proxy({}, { get: () => ({}) }), control: { button: { sm: 32, md: 40 } } }),
@@ -776,12 +838,33 @@ test("Wallet chat and sheet use full-size controls and send only one explicit de
     "react-native-svg": { Circle: "Circle" }, "expo-web-browser": {}, "@/features/credentials/CredentialPicker": {},
   });
   const panel = phoneModule("../src/features/chat/WalletPanel", {
-    "react-native": native, "@/ui": ui, "react-native-safe-area-context": { useSafeAreaInsets: () => ({ top: 24, bottom: 24 }) },
+    "react-native": native, "@/ui": ui, "@/ui/windowRegion": { WindowRegion: createContext({}) },
+    "react-native-safe-area-context": { useSafeAreaInsets: () => ({ top: 24, bottom: 24, left: 0, right: 0 }) },
     "lucide-react-native": icons, "./request/parts": parts,
   });
   const view = { review: "order-1", total: "$5 USD", items: [], costs: [], disclosures: ["**Final sale**"], cards: [
     { key: "a", brand: "visa", last4: "0001", unavailable: "Missing code" }, { key: "b", brand: "visa", last4: "0002" },
   ] };
+  const processor = "https://checkout.pci.shopifyinc.com";
+  const guest = { ...view, processor, agent: "Test", merchant: "Case Store", origin: "https://cases.example",
+    total: "$34.99 USD", items: [{ label: "Slim magnetic case for a folding phone · Black tie", detail: "1 × $29.99", amount: "$29.99" }],
+    costs: [{ label: "Shipping", amount: "$5.00" }], delivery: "USPS First-Class (estimated 3–6 business days from ship date)",
+    disclosures: [`Your card details go to \`${processor}\`. Approve only if you trust this payment site.`, ...view.disclosures] };
+  for (const [width, height, fontScale] of [[320, 568, 3], [356, 660, 1], [560, 420, 1.5]]) {
+    Object.assign(size, { width, height, fontScale });
+    const sheet = await mount(el(text.FullTextScale.Provider, { value: true }, el(panel.WalletPanel, { view: guest, decide: () => assert.fail() })));
+    const body = sheet.root.root.findAllByType("ScrollView" as never).find(node => node.props.onContentSizeChange)!;
+    await act(async () => {
+      body.props.onLayout({ nativeEvent: { layout: { height: 200 } } });
+      body.props.onContentSizeChange(width, 900);
+      body.props.onScroll({ nativeEvent: { contentOffset: { y: 700 } } });
+    });
+    assert.equal(sheet.root.root.findAllByProps({ children: processor }).filter(node => node.type === "Text" as never).length, 1);
+    assert.equal(sheet.root.root.findByType("Markdown" as never).props.text, "**Final sale**");
+    assert.deepEqual(await findSpills(sheet.root.toJSON(), width), []);
+    await sheet.unmount();
+  }
+  Object.assign(size, { width: 320, height: 800, fontScale: 3 });
   const sent: unknown[] = [];
   const { A2uiSurface } = loadSurface(calls, undefined, { ui, panel, send: async context => {
     sent.push(context);

@@ -38,7 +38,6 @@ try {
       await expect(radios.first()).toBeDisabled();
       await p.getByRole("button", { name: /Show items/ }).click();
       await expect(p.locator(".decision-item").filter({ hasText: "Three" })).toBeVisible();
-      await p.getByRole("button", { name: "Show taxes and fees" }).click();
       await expect(p.getByText("Tax", { exact: true })).toBeVisible();
       await radios.last().check();
       await p.locator(".decision-pages").press("End");
@@ -75,6 +74,31 @@ try {
       rows.push(row);
       writeFileSync(`${out}/results.json`, JSON.stringify(rows, null, 2));
     }
+  for (const [width, height, mode] of [[320, 568, "dark"], [360, 640, "light"], [560, 420, "light"], [900, 760, "light"]]) {
+    await p.setViewportSize({ width, height });
+    await p.evaluate(mode => { void window.start(mode, false, true); }, mode);
+    const dialog = p.getByRole("dialog");
+    const processor = "https://checkout.pci.shopifyinc.com";
+    const pay = dialog.getByRole("button", { name: "Pay $34.99 USD" });
+    const pages = dialog.locator(".decision-pages");
+    await expect(dialog.getByText(processor, { exact: true })).toHaveCount(1);
+    await expect(dialog.locator("code, a")).toHaveCount(0);
+    await expect(dialog.getByText("Shipping", { exact: true })).toBeVisible();
+    await expect(dialog.getByText("$29.99", { exact: true })).toHaveCount(1);
+    for (const area of [dialog, pages]) assert.ok(await area.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+    await p.screenshot({ path: `${out}/hosted-${width}.png` });
+    if (await pages.evaluate(el => el.scrollHeight > el.clientHeight + 1)) {
+      await expect(pay).toBeDisabled();
+      await pages.press("End");
+    }
+    await expect(pay).toBeEnabled();
+    await expect(pay).toBeInViewport({ ratio: 1 });
+    await pay.click();
+    await p.getByText("Closed").waitFor();
+    assert.deepEqual(await p.evaluate(() => window.sent), [
+      { openWallet: true }, { review: "offline", decision: "approve", card: "demo", processor },
+    ]);
+  }
 } finally {
   await browser.close();
 }

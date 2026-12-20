@@ -1,0 +1,98 @@
+[
+  {
+    "source": "desktop/desktop/agent-payments.mjs",
+    "client": "desktop",
+    "route": "Owner chat → purchase request → Wallet or Link → native guest checkout",
+    "action": "Approve an item and shipping on a local checkout with three hosted card fields, a billing ZIP and a delayed receipt. Repeat with a changed currency.",
+    "outcome": "Both simulated payment methods filled three fields, submitted once and returned one matching order ID. A changed currency stopped before any input. Repeating a failed order check returned its original handle without another review or dispatch.",
+    "test": "desktop/test/link-shopping.test.mjs"
+  },
+  {
+    "source": "desktop/desktop/payment-review.mjs",
+    "client": "desktop",
+    "route": "Chat → purchase approval → Review in Link",
+    "action": "Open a pending Link request, cancel from the sheet and open a request already approved by Link.",
+    "outcome": "The pending review sent one host action and opened one verified URL. Cancellation and an already authorized order still asked for confirmation. Back sent no additional action.",
+    "test": "desktop/test/decision-sheets.test.mjs"
+  },
+  {
+    "source": "desktop/src/A2uiSurface.tsx",
+    "client": "desktop",
+    "route": "Chat → Link checkout sheet",
+    "action": "Read the last of twelve items and press Review in Link.",
+    "outcome": "The last item was reachable. The desktop renderer sent one payment_review action and opened the returned URL once. No payment was made by the renderer.",
+    "test": "desktop/test/decision-sheets.test.mjs"
+  },
+  {
+    "source": "desktop/src/A2uiSurface.tsx",
+    "client": "desktop",
+    "route": "Chat → Wallet checkout sheet",
+    "action": "Minimize checkout while waiting for Wallet, then continue the same review.",
+    "outcome": "The returned Wallet sheet remained actionable. The owner could make one decision on the original request.",
+    "test": "desktop/test/decision-sheets.test.mjs"
+  },
+  {
+    "source": "desktop/src/WalletPanel.tsx",
+    "client": "desktop",
+    "route": "Chat → Wallet → Review purchase",
+    "action": "Read a long item, shipping, delivery, hosted processor and masked card. Scroll when needed and pay. Test Deny, Escape and scheduled approval separately.",
+    "outcome": "Chromium showed one processor origin as plain text. The selected card and exact processor returned in a single approval. Deny and Escape each sent a single denial.",
+    "test": "desktop/test/wallet-safe.mjs"
+  },
+  {
+    "source": "desktop/src/wallet.css",
+    "client": "desktop",
+    "route": "Wallet payment sheet at 320 × 568, 360 × 640, 560 × 420 and 900 × 760",
+    "action": "Read a one-item hosted checkout and activate Pay in light and dark appearances including enlarged text.",
+    "outcome": "Neither the dialog nor its scroll area overflowed horizontally. Pay was fully in view and stayed disabled until the end of a longer review. One approval was delivered.",
+    "test": "desktop/test/wallet-safe.mjs"
+  },
+  {
+    "source": "desktop/src/shared/paymentReview.ts",
+    "client": "desktop",
+    "route": "Wallet → hosted card review from an older host",
+    "action": "Open a review containing a single unit price and the original Markdown processor disclosure.",
+    "outcome": "The price appeared once. The full processor was displayed once without a link or code block and the decision included the reviewed origin.",
+    "test": "desktop/test/wallet-safe.mjs"
+  },
+  {
+    "source": "desktop/src/shared/paymentReview.ts",
+    "client": "mobile",
+    "route": "Wallet → hosted card review with additional merchant terms",
+    "action": "Open a phone purchase with an old processor disclosure and separate final sale terms.",
+    "outcome": "The processor appeared once and the other terms remained visible in the native component harness. A physical phone was unavailable.",
+    "test": "mobile/tests/a2ui-surface.test.ts"
+  },
+  {
+    "source": "mobile/src/features/chat/WalletPanel.tsx",
+    "client": "mobile",
+    "route": "Chat → Wallet → purchase approval",
+    "action": "Render the long item, delivery and processor with varying viewport widths and text sizes. Review and choose Pay, Deny or dismiss.",
+    "outcome": "The React Native and Yoga tests showed no horizontal overflow at 320, 356 and 560 points. Each decision sent once. No physical device or real payment was used.",
+    "test": "mobile/tests/a2ui-surface.test.ts"
+  },
+  {
+    "source": "mobile/src/features/chat/A2uiSurface.tsx",
+    "client": "mobile",
+    "route": "Live chat → incoming Link review → return to chat",
+    "action": "Double tap Review in Link, return without approving, reopen, simulate a launch failure and dismiss while a host reply is pending.",
+    "outcome": "One action opened one external URL with no nested browser. Chat had no remaining modal. The request could reopen and a stale reply caused no launch. The OS launch was mocked.",
+    "test": "mobile/tests/a2ui-surface.test.ts"
+  },
+  {
+    "source": "mobile/src/features/chat/A2uiSurface.tsx",
+    "client": "mobile",
+    "route": "Chat history → Respond → Link or Wallet",
+    "action": "Open an inline payment review, double tap Link and return. Exercise a separate Wallet decision.",
+    "outcome": "The inline Link sheet closed and could reopen from chat. Duplicate presses created one launch. Wallet still sent a single explicit decision. Tested with native view stand-ins.",
+    "test": "mobile/tests/a2ui-surface.test.ts"
+  },
+  {
+    "source": "mobile/src/ui/Decision.tsx",
+    "client": "mobile",
+    "route": "Inline review sheet → external Link approval",
+    "action": "Close the open review from its payment action, then simulate a late URL after manual dismissal.",
+    "outcome": "The component harness found no modal after launch. The late response opened no URL. Physical iOS and Android transitions remain unverified.",
+    "test": "mobile/tests/a2ui-surface.test.ts"
+  }
+]

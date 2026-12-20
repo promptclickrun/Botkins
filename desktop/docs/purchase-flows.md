@@ -28,9 +28,13 @@ For these summaries, Botkins keeps free-form product details and coupon codes ou
 
 For a loading card form, Wallet checks again once before review. If a regular checkout step is missing, `checkout_recovery` gives the bot the same tab and a specific next step. The bot can fix the form and verify the order without opening Screen or retrying a payment. `merchant_continue` also leaves the tab usable.
 
-For saved cards, `review: approved` records your decision. If verification fails, `failureStage` and `reason` explain where checkout stopped. A later turn in the same chat can read the result with `payment_status` while the handle is valid. An unchanged order and card form return the previous verification failure without another prompt. A changed order needs a new review.
+### After approval
 
-`dispatched` means Botkins sent the request to the browser. A lost response can leave `submitted: false` even if the merchant received the order. Check the receipt instead of repeating the purchase. Only `ordered: true` confirms the order.
+On a phone, **Review in Link** closes the sheet and opens the verified destination in Link or the system browser. Returning to chat without a decision leaves the same request available. Opening the page alone grants no permission to pay.
+
+Wallet records the owner's decision in `review`. Both Wallet and Link report `approval` when the decision is known. For Wallet, `dispatched` means the request reached the browser. Only `ordered: true` confirms a matching merchant receipt. If verification stops after approval, `failureStage` and `reason` explain where it stopped. Botkins returns the existing result for a repeated request on an unchanged checkout that failed the order check. An updated order or payment form requires a fresh review.
+
+The built-in browser checks briefly for a delayed confirmation after submission. A lost response can leave `submitted: false` and `submissionUnknown: true`. Use `payment_status` with the original handle to check the outcome in a later turn of the same chat while the handle remains valid. Never repeat the payment.
 
 Bank and merchant verification can still require you. A `manual_step` pauses only the affected tab. Tell the bot when you finish. Before you take control, a new instruction in the same chat or `payment_cancel` with `handoff.id` releases the tab. If you took private control, you can confirm you're finished in the same chat when the bot requests a fresh snapshot. Use the same device or the local app. You don't need to reopen Screen. The browser still checks for private fields, and resuming never approves a payment.
 

@@ -95,11 +95,16 @@ export function PendingResponse({ title, onPress, disabled, onLayout }: {
 
 type ReviewProps = { title: string; children: ReactNode; actions?: ReactNode; label?: string; framed?: boolean };
 
-export function ReviewSheet({ title, children, actions, label = "Respond", framed, preview, choices, bodyHasTitle }: ReviewProps & {
-  preview?: ReactNode; choices?: string[]; bodyHasTitle?: boolean;
+export function ReviewSheet({ title, children, actions, label = "Respond", framed, preview, choices, bodyHasTitle, dismissRef }: ReviewProps & {
+  preview?: ReactNode; choices?: string[]; bodyHasTitle?: boolean; dismissRef?: React.RefObject<(() => void) | null>;
 }) {
   const [open, setOpen] = useState(false);
   const launcher = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    if (!open || !dismissRef) return;
+    dismissRef.current = () => setOpen(false);
+    return () => { dismissRef.current = null; };
+  }, [open, dismissRef]);
   useLayoutEffect(() => {
     if (open || !launcher.current) return;
     AccessibilityInfo.setAccessibilityFocus(launcher.current);

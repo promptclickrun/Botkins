@@ -14,10 +14,10 @@ const badges = {
 // errors, approval URLs, request ids, or the virtual credential into the card.
 export function buildPaymentApprovalA2uiMessages({
   surfaceId, order, amount, currency, merchant, fundingSource, intent, test, status, note,
-  isUpdate = false, canReview, canCancel, orderId, acp, localCard, plan, reviewed, dispatched,
+  isUpdate = false, canReview, canCancel, orderId, acp, localCard, plan, reviewed, dispatched, approval,
 }) {
   const money = (value) => formatMinorUnits(value, currency);
-  const [label, tone] = localCard && reviewed && status === 'invalid'
+  const [label, tone] = ((localCard && reviewed) || approval === 'approved') && status === 'invalid'
     ? [dispatched ? 'Check with merchant' : 'Checkout stopped', 'warning']
     : badges[status] ?? ["Waiting for approval", "accent"];
   const brand = normalizeCardBrand(fundingSource?.brand);
@@ -40,7 +40,8 @@ export function buildPaymentApprovalA2uiMessages({
   add({ id: "status", component: "Badge", label, tone });
   for (const [i, item] of (order?.lineItems ?? []).entries()) {
     const name = [item.name, item.variant, item.sku].filter(Boolean).join(" · ");
-    text(`item_${i}`, `${item.quantity} × ${name} at ${money(item.unitAmount)} each · ${money(item.quantity * item.unitAmount)}`);
+    const price = item.quantity === 1 ? money(item.unitAmount) : `${money(item.unitAmount)} each · ${money(item.quantity * item.unitAmount)}`;
+    text(`item_${i}`, `${item.quantity} × ${name} · ${price}`);
   }
   for (const [i, total] of (order?.totals ?? []).entries()) {
     if (total.type !== "total") text(`cost_${i}`, `${total.displayText} · ${money(total.amount)}`);
@@ -52,14 +53,17 @@ export function buildPaymentApprovalA2uiMessages({
   if (orderId && !localCard && !test) text("protections", "Check Link Activity or your confirmation email for purchase protection eligibility and claim deadlines.", "caption");
   if (note) text("note", note, "caption");
   if (localCard && canCancel && status === "created") {
-    text("intent", plan ? plan.notice : "Would you like to buy this order? Choose a card and approve in Wallet to pay.");
+    text("intent", plan ? plan.notice : "Choose a card and approve this order in Wallet.");
     button("payment_wallet", "Yes, review in Wallet", "primary");
   } else if (canReview) {
     const prompt = intent === "purchase"
-      ? `Place this order for ${money(amount)} after you approve in Link?`
-      : `Fill payment details for ${money(amount)} after you approve in Link? You place the order.`;
-    text("intent", prompt);
-    button("payment_review", "Review in Link", "primary", { prompt, confirmLabel: "Review in Link", cancelLabel: "Back", tone: "warning" });
+      ? `Place this order for ${money(amount)} using your Link approval?`
+      : `Fill payment details for ${money(amount)} using your Link approval? You place the order.`;
+    text("intent", intent === "purchase" ? "After you approve in Link, Botkins submits this order." : "After you approve in Link, Botkins fills the payment details. You place the order.");
+    // Opening a pending request is navigation. Keep explicit confirmation
+    // when Link has already authorized the spend before the owner taps.
+    button("payment_review", "Review in Link", "primary", status === "approved" &&
+      { prompt, confirmLabel: "Review in Link", cancelLabel: "Back", tone: "warning" });
   }
   if (canCancel) button("payment_cancel", status === "scheduled" ? "Cancel plan" : localCard ? "No, cancel" : "Cancel", "default", {
     prompt: "Cancel this payment request?", confirmLabel: "Cancel request", cancelLabel: "Keep request", tone: "negative",
