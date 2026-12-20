@@ -32,7 +32,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { writeAtomic } from "./atomic-write.mjs";
 import { join } from "node:path";
-import { Client, SSEClientTransport, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
+import { Client, ProtocolError, SSEClientTransport, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { TasksClientExtension, TASKS_EXTENSION_ID } from "@modelcontextprotocol/client/ext/tasks";
 import { McpTasks } from "./mcp-tasks.mjs";
 import { getDefaultEnvironment, StdioClientTransport } from "@modelcontextprotocol/client/stdio";
@@ -294,6 +294,17 @@ const UNKNOWN_TOOL = /unknown tool|tool[^.]*not found|no such tool/i;
 /** Whether the server said it doesn't know a tool (an MCP "Unknown tool" error, or a result saying so). */
 function unknownTool(error) {
   return (error?.code === -32602 || error?.code === -32601) && UNKNOWN_TOOL.test(String(error?.message));
+}
+
+// A provisional receipt guards against replay. Discard it only on an explicit rejection,
+// not a timeout, lost response or invalid output after the tool may have run. The SDK also
+// uses InvalidRequest/InvalidParams for its own post-call structured output checks.
+function rejectedBeforeTask(error) {
+  if (error?.mcpDrop) return error.mcpDrop === 'unsent' || error.mcpDrop === 'refused';
+  if (error?.name === 'UnauthorizedError' || [400, 401, 403, 405, 413, 415, 422, 429].includes(error?.status)) return true;
+  if (!(error instanceof ProtocolError)) return false;
+  if (/output schema|validate structured content/i.test(error.message)) return false;
+  return [-32700, -32600, -32601, -32602, -32021, -32022, -32042, 401, 403].includes(error.code);
 }
 
 /**
@@ -627,6 +638,7 @@ export class Upstream {
             params._meta = { 'io.modelcontextprotocol/clientCapabilities': capabilities };
             if (enabled) {
               const receipt = tracking.begin();
+              if (receipt?.uncertain) throw new McpCallError('mcp_outcome_unknown', this.config.name, 'No confirmed task receipt. Check the server before retrying.', { retry: false });
               if (receipt) return receipt;
               const answer = await Promise.race([taskClients.get(client).callTool(params, options), cap]);
               return tracking.accept(answer);
@@ -1162,6 +1174,7 @@ export class McpApps {
         alive();
         return result;
       } catch (error) {
+        if (tracking?.sent && rejectedBeforeTask(error)) tracking.discard();
         if (tracking?.sent) {
           tracking.unknown();
           throw new McpCallError('mcp_outcome_unknown', server.name, 'No confirmed task receipt. Check the server before retrying.', { retry: false });

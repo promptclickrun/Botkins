@@ -5,6 +5,7 @@ import { CallToolResultSchema, ElicitRequestFormParamsSchema, ElicitResultSchema
 import { AjvJsonSchemaValidator } from '@modelcontextprotocol/client/validators/ajv';
 import { chatAudience, personalAccountPerson } from './continuity-guard.mjs';
 import { secretField } from './plugin-runtime.mjs';
+import { privateQuestion } from './ask.mjs';
 
 const hash = data => createHash('sha256').update(JSON.stringify(data)).digest('hex');
 const interval = ms => Math.max(1000, Math.min(2147483647, Number.isSafeInteger(ms) ? ms : 5000));
@@ -13,6 +14,11 @@ const pending = 'Running in the background. The host will return the result to t
 const uncertain = 'No confirmed task receipt. Check the server before retrying.';
 const denied = 'Access changed. Tracking stopped; the remote operation may still be running.';
 const validId = id => typeof id === 'string' && id.length > 0 && id.length <= 1024 && !/[\x00-\x1f\x7f]/.test(id);
+const sensitivePrompt = text => {
+  if (!text) return false;
+  const title = text.normalize('NFKC').replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[_\-.:/]+/g, ' ');
+  return privateQuestion({ title }) || /\b(credentials?|cvv|cvc|card number|security code|authentication code|ssn|social security)\b/i.test(title);
+};
 const visible = (chat, job) => chat && chat.botId === job.botId && (!chat.main || job.forkId === chat.activeFork);
 const valid = (schema, data) => {
   try { return new AjvJsonSchemaValidator().getValidator(schema)(data).valid; }
@@ -40,7 +46,14 @@ export class McpTasks {
       this.timers.delete(job.id);
       this.live.get(job.id)?.controller.abort();
     }
-    const finished = [...this.jobs.values()].filter(j => j.finished && !j.wake).sort((a, b) => b.finished - a.finished);
+    // An uncertain submission is still the run's replay guard, even after it ages out of
+    // Activity. During startup a recoverable run can be Working before it is active again.
+    const finished = [...this.jobs.values()].filter(job => {
+      if (!job.finished || job.wake) return false;
+      if (job.remote) return true;
+      return this.ws.active.get(job.chatId)?.run?.id !== job.runId &&
+        !this.ws.state.runs.some(run => run.id === job.runId && run.status === 'Working');
+    }).sort((a, b) => b.finished - a.finished);
     for (const [i, j] of finished.entries()) if (i >= 40 || j.finished < Date.now() - 86400000) this.jobs.delete(j.id);
     return { mcpTasks: [...this.jobs.values()] };
   }
@@ -87,13 +100,14 @@ export class McpTasks {
         if (existing) {
           owner.context(existing);
           this.detached = true;
-          if (!existing.remote) throw new Error(uncertain);
+          if (!existing.remote) return { uncertain: true };
           return receipt(existing.finished ? 'This operation already ended. Check Activity before retrying.' : pending);
         }
         job = {
           id: randomUUID(), key, started: Date.now(), status: 'running', intent: 'Starting',
           chatId: chat.id, projectId: chat.projectId, botId: bot.id, runId: run.id, forkId: run.forkId,
-          author: task.author, also: task.also ?? [], audience: hash(chatAudience(owner.ws, chat)),
+          // An empty author is the explicit owner. Undefined would inherit a later chat writer.
+          author: task.author ?? {}, also: task.also ?? [], audience: hash(chatAudience(owner.ws, chat)),
           person: personalAccountPerson(owner.ws, chat, task), serverId: server.id, binding: owner.binding(server),
           label: `${server.name} / ${tool.name}`, tool: { name: tool.name, annotations: {
             readOnlyHint: tool.annotations?.readOnlyHint === true, destructiveHint: tool.annotations?.destructiveHint === true,
@@ -105,11 +119,14 @@ export class McpTasks {
         try { owner.ws.save(false); } catch (error) { owner.jobs.delete(job.id); throw error; }
         this.sent = true;
       },
+      discard() {
+        owner.jobs.delete(job.id);
+        this.sent = false;
+        owner.ws.save(false);
+      },
       accept(answer) {
         if (answer.kind === 'result') {
-          owner.jobs.delete(job.id);
-          owner.ws.save(false);
-          this.sent = false;
+          this.discard();
           return answer.result;
         }
         const { taskId, pollIntervalMs } = answer.task;
@@ -267,8 +284,9 @@ export class McpTasks {
         if (JSON.stringify(requestedSchema).length > 32000 || scrub(JSON.stringify(requestedSchema)) !== JSON.stringify(requestedSchema))
           return this.finish(job, 'failed', 'The server requested an unsafe form.');
         const fields = Object.entries(requestedSchema.properties ?? {});
-        if (fields.some(([key, field]) => ['__proto__', 'constructor', 'prototype'].includes(key) || field.format === 'password' ||
-          secretField({ key: `${key} ${field.title ?? ''}` }) || /\b(pin|otp|passcode|cvv|card number)\b/i.test(`${key} ${field.title ?? ''}`)))
+        if (sensitivePrompt(message) || fields.some(([key, field]) =>
+          ['__proto__', 'constructor', 'prototype'].includes(key) || field.format === 'password' ||
+          secretField({ key: `${key} ${field.title ?? ''}` }) || [key, field.title, field.description].some(sensitivePrompt)))
           return this.finish(job, 'failed', 'Task forms cannot collect credentials. Nothing was sent.');
         const task = { childId: job.id };
         job.status = 'waiting';
