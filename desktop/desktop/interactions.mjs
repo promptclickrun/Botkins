@@ -355,6 +355,8 @@ export class Interactions {
       throw new Error('Confirm private entry on the device you used or on the local computer.');
     }
     const { view } = entry;
+    if (view.mcpTask && (person !== 'owner' || (!human && answer.action !== 'cancel') || !['accept', 'cancel', 'decline'].includes(answer.action)))
+      throw new Error('Only the owner can answer this MCP task form.');
     if (view.himalayaSend) {
       if (answer.action === "remember" && !view.recipientGrant) throw new Error("This send cannot be remembered.");
       if (answer.action === "approve" || answer.action === "remember") {

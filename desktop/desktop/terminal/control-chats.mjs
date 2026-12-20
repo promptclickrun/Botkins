@@ -898,6 +898,7 @@ export function chatsApi({ workspace, handlers, bot, remote, sentFrom }) {
       const found = worker(id);
       if (found.status !== "running" && found.status !== "waiting") throw new ControlError("That worker has already ended.", "BAD_ARGUMENT");
       await handlers.stopHelper(found.chatId, found.id);
+      if (found.kind === 'mcp') return { id: found.id, label: found.label, chatId: found.chatId, stopRequested: true };
       return { id: found.id, label: found.label, chatId: found.chatId, stopped: true };
     },
     /** Moves a waiting message to the front and sends it now: into the turn that works, when the model takes it, or as the next turn. */

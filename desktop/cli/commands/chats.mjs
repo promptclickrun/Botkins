@@ -147,7 +147,7 @@ const workerText = (child) =>
     .join("\n");
 
 const workers = {
-  summary: "See and stop subagents and teammate workers",
+  summary: "See and stop subagents, teammates and MCP tasks",
   details: "A bot's subagents (subagent_run) and the teammates it asks (ask_teammate) can keep working after the bot's reply. These commands list the ones that run now or ended in the last day, show one in full, and stop one.",
   commands: {
     list: {
@@ -171,9 +171,9 @@ const workers = {
     stop: {
       summary: "Stop a worker that runs",
       usage: "botkins workers stop <id>",
-      details: "Only that worker stops. The chat that started it goes on, and the bot hears that it was stopped.",
+      details: "The chat that started it goes on. For an MCP task this requests cancellation. Check the final status with workers show.",
       async run(context) {
-        context.print(await context.client.call("workers.stop", one(context, WORKER)), (done) => "Stopped " + safe(done.label) + " (" + done.id + ").");
+        context.print(await context.client.call("workers.stop", one(context, WORKER)), (done) => (done.stopRequested ? "Requested stop for " : "Stopped ") + safe(done.label) + " (" + done.id + ").");
       },
     },
   },

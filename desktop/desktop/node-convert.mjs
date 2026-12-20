@@ -3492,6 +3492,7 @@ export async function undoConversion(ws, { snapshotId, peers } = {}) {
   delete restored.detachedQuestions;
   delete restored.interactionGroups;
   delete restored.outgoingDispatches;
+  delete restored.mcpTasks;
 
   ws.state = restored;
   ws.state.panels ??= [];

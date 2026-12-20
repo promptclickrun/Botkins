@@ -342,7 +342,7 @@ export default function WorkerThread() {
       caption={kindWords(row) + " of " + parentName + " · read-only"}
       footer={
         <View style={{ paddingHorizontal: space.lg, paddingTop: space.sm, paddingBottom: insets.bottom + space.sm, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.line, gap: space.sm }}>
-          {row.stoppable && isWorking(row) && <Button title="Stop worker" variant="danger" wide onPress={() => confirmStop(row.chatId, row.id, row.label, "helper")} />}
+          {row.stoppable && isWorking(row) && <Button title={row.kind === "mcp" ? "Request stop" : "Stop worker"} variant="danger" wide onPress={() => confirmStop(row.chatId, row.id, row.label, row.kind === "mcp" ? "mcp" : "helper")} />}
           <Button title="Open parent chat" variant="secondary" wide onPress={back} />
         </View>
       }
