@@ -10,7 +10,7 @@ import * as SplashScreen from "expo-splash-screen";
 import { useFonts } from "expo-font";
 import { TagFontReady } from "@/ui/inlineTags";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Appearance, I18nManager, Platform } from "react-native";
+import { Appearance, I18nManager, Platform, Pressable, StyleSheet, View } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { KeyboardProvider } from "react-native-keyboard-controller";
 import { useReducedMotion } from "react-native-reanimated";
@@ -71,7 +71,6 @@ export default function RootLayout() {
   }, [tagFontError]);
   const theme = useTheme();
   const shape = useShape();
-  const member = useApp(state => state.parts.meta?.you?.kind === "member");
   const { colors } = theme;
   const reduceMotion = !!useReducedMotion();
   const navRef = useNavigationContainerRef();
@@ -177,7 +176,8 @@ export default function RootLayout() {
   // The tabs lay themselves out: their tab bar is that rail.
   const sides = { paddingLeft: shape.left, paddingRight: shape.right };
   // These screens position both panes in window coordinates, including their own Back controls.
-  const browser = shape.duo ? { headerShown: false, contentStyle: { backgroundColor: screenBg } } : undefined;
+  const destination = { headerShown: false, contentStyle: { backgroundColor: screenBg } };
+  const browser = shape.duo ? destination : undefined;
   const navigation = { ...base, colors: { ...base.colors, background: screenBg, card: screenBg, text: colors.ink, border: colors.line, primary: colors.accent } };
   // A direct link can be the first screen. Keep the native Back item whenever there is history.
   const pageBase = {
@@ -201,9 +201,9 @@ export default function RootLayout() {
     ...pageBase,
     ...screenSwipeOptions(route.name, { reduceMotion, isSheetOrModal: isSheet(route.name), isIOS, leadingRail }),
   });
-  // A sheet fills the width on a narrow screen, rail and all; with room for two panes it is a card away from it.
+  // A Duo sheet owns its safe page and leaves the rest of the window available for dismissal.
   const sheet = {
-    presentation: shape.duo ? "fullScreenModal" : "formSheet",
+    presentation: shape.duo ? "transparentModal" : "formSheet",
     headerShown: false,
     gestureEnabled: true,
     fullScreenGestureEnabled: false,
@@ -211,18 +211,30 @@ export default function RootLayout() {
     ...(reduceMotion ? { animation: "fade" as const } : {}),
     sheetGrabberVisible: true,
     sheetCornerRadius: 28,
-    contentStyle: { backgroundColor: screenBg, ...(shape.wide && !shape.duo ? {} : sides), ...shape.margins, ...(shape.duo ? { paddingTop: shape.top } : {}) },
+    contentStyle: shape.duo ? { backgroundColor: "transparent" } : { backgroundColor: screenBg, ...(shape.wide ? {} : sides), ...shape.margins },
   } as const;
   const tall = { ...sheet, sheetGrabberVisible: false, sheetAllowedDetents: [1] };
   const half = { ...sheet, sheetAllowedDetents: shape.duo ? [1] : [0.6, 1] };
-  // A full-screen sheet on iPhone Duo has no swipe of its own: it is dragged away by its header or
-  // its leading edge (SwipeAway). Everywhere else the system's sheet has its own swipe down.
+  // Outside taps and swipes both go through navigation so unsaved changes keep their guards.
   const duoSheets = shape.duo;
   const screenLayout = (props: Parameters<typeof settingsLayout>[0] & { navigation: { isFocused: () => boolean; canGoBack: () => boolean; goBack: () => void } }) => {
     const screen = settingsLayout(props);
     if (!duoSheets || !isSheet(props.route.name)) return screen;
     const { navigation } = props;
-    return <SwipeAway close={() => { if (navigation.isFocused() && navigation.canGoBack()) navigation.goBack(); }}>{screen}</SwipeAway>;
+    const close = () => {
+      if (navigation.isFocused() && navigation.canGoBack()) navigation.goBack();
+    };
+    return (
+      <View accessibilityViewIsModal style={{ flex: 1, paddingTop: shape.top + 8, paddingLeft: shape.left,
+        paddingRight: shape.right + (shape.margins.marginRight ?? 0), paddingBottom: shape.margins.marginBottom }}>
+        <Pressable accessibilityRole="button" accessibilityLabel="Dismiss sheet" onPress={close}
+          style={[StyleSheet.absoluteFill, { backgroundColor: colors.scrim }]} />
+        <SwipeAway close={close} style={{ flex: 1, width: "100%", maxWidth: 640, alignSelf: "center",
+          borderTopLeftRadius: 28, borderTopRightRadius: 28, overflow: "hidden", backgroundColor: screenBg }}>
+          {screen}
+        </SwipeAway>
+      </View>
+    );
   };
 
   return (
@@ -246,17 +258,15 @@ export default function RootLayout() {
               <Stack.Screen name="index" options={{ headerShown: false, animation: "none" }} />
               <Stack.Screen name="first-run" options={{ headerShown: false, gestureEnabled: false, fullScreenGestureEnabled: false, animation: "fade" }} />
               <Stack.Screen name="(tabs)" options={{ headerShown: false, gestureEnabled: false, fullScreenGestureEnabled: false, contentStyle: { backgroundColor: screenBg } }} />
-              {/* A tab that is not on the bar, opened from All as a page (src/features/all/PlacePage.tsx). */}
-              <Stack.Screen name="place/[id]" options={({ route }) =>
-                shape.duo && (route.params as { id?: string } | undefined)?.id === "chats"
-                  ? { contentStyle: { backgroundColor: screenBg } } : {}} />
+              {/* An unpinned destination opened from the drawer (src/features/all/PlacePage.tsx). */}
+              <Stack.Screen name="place/[id]" options={destination} />
               <Stack.Screen name="inbox-update" options={half} />
               {/* The row of bots draws its own top, under the clock, as it does in its tab. */}
               <Stack.Screen name="main" options={{ headerShown: false, contentStyle: { backgroundColor: screenBg } }} />
               <Stack.Screen name="chat/[id]" dangerouslySingular={chatRouteId} options={({ route }) =>
                 (route.params as { sheet?: string } | undefined)?.sheet === "1" ? {
                   presentation: "transparentModal", headerShown: false, gestureEnabled: false, fullScreenGestureEnabled: false,
-                  animation: reduceMotion ? "fade" : "slide_from_bottom", contentStyle: { backgroundColor: "transparent", ...sides, ...shape.margins },
+                  animation: reduceMotion ? "fade" : "slide_from_bottom", contentStyle: { backgroundColor: "transparent" },
                 } : { contentStyle: { backgroundColor: screenBg, ...sides } }} />
               {/* Links from widgets, Live Activities and notifications (src/features/open): each hands over to a real screen at once. */}
               <Stack.Screen name="open/bot/[id]" options={{ headerShown: false, gestureEnabled: false, fullScreenGestureEnabled: false, animation: "none" }} />
@@ -352,10 +362,10 @@ export default function RootLayout() {
               <Stack.Screen name="models/orchestration-rule" />
               <Stack.Screen name="models/[id]" />
               <Stack.Screen name="models/signin" options={{ ...sheet, sheetAllowedDetents: [0.75, 1] }} />
-              <Stack.Screen name="projects/index" options={member ? undefined : browser} />
-              <Stack.Screen name="work/activity" />
-              <Stack.Screen name="work/tasks" />
-              <Stack.Screen name="work/routines" />
+              <Stack.Screen name="projects/index" options={destination} />
+              <Stack.Screen name="work/activity" options={destination} />
+              <Stack.Screen name="work/tasks" options={destination} />
+              <Stack.Screen name="work/routines" options={destination} />
               <Stack.Screen name="projects/[id]/index" />
               <Stack.Screen name="projects/[id]/chats" />
               <Stack.Screen name="projects/[id]/todos" />
@@ -402,6 +412,7 @@ export default function RootLayout() {
               <Stack.Screen name="settings/desktop" />
               <Stack.Screen name="settings/gadget/[id]" />
               <Stack.Screen name="settings/tabs" />
+              <Stack.Screen name="settings/destinations" options={destination} />
               <Stack.Screen name="settings/appearance" />
               <Stack.Screen name="settings/approvals" />
               <Stack.Screen name="settings/harness" />
@@ -415,7 +426,7 @@ export default function RootLayout() {
               <Stack.Screen name="settings/channels/activity" />
               <Stack.Screen name="settings/github" />
               <Stack.Screen name="settings/teamwork" />
-              <Stack.Screen name="settings/usage" />
+              <Stack.Screen name="settings/usage" options={destination} />
               <Stack.Screen name="settings/usage-report" />
               <Stack.Screen name="settings/limits" />
               <Stack.Screen name="settings/usage-export" options={tall} />
@@ -452,13 +463,13 @@ export default function RootLayout() {
               <Stack.Screen name="credentials/[id]" options={tall} />
               <Stack.Screen name="credentials/manager/[id]" />
               <Stack.Screen name="remote" options={{ headerShown: false, gestureEnabled: false, fullScreenGestureEnabled: false, presentation: "fullScreenModal", animation: "fade", contentStyle: { backgroundColor: screenBg } }} />
-              <Stack.Screen name="wiki/index" />
+              <Stack.Screen name="wiki/index" options={destination} />
               <Stack.Screen name="wiki/page" />
               <Stack.Screen name="wiki/edit" options={tall} />
               <Stack.Screen name="wiki/export" options={tall} />
               <Stack.Screen name="people/index" />
               <Stack.Screen name="people/[slug]" />
-              <Stack.Screen name="artifacts/index" options={browser} />
+              <Stack.Screen name="artifacts/index" options={destination} />
               <Stack.Screen name="artifacts/view" />
               <Stack.Screen
                 name="artifacts/gallery"

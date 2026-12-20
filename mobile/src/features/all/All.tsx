@@ -4,15 +4,11 @@
 // (TileGrid.tsx); a still hold opens its menu with the same choices, and VoiceOver has them as
 // actions. The phone's own bar takes no drag, so "On your bar" is where the bar is arranged.
 // The plain logic is places.ts and grid.ts.
-import { type Href, router, useScrollToTop } from "expo-router";
-import { ArrowUpDown, Search as SearchIcon } from "lucide-react-native";
 import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { useWindowDimensions, View } from "react-native";
 import Animated, { useAnimatedRef, useAnimatedScrollHandler, useSharedValue } from "react-native-reanimated";
 import { changedSpaces, isChatsPageUnread } from "@/features/chat/unread";
 import type { BoardScroll } from "@/features/home/BotBoard";
-import { SettingsButton } from "@/features/home/Home";
-import { openSearch } from "@/features/home/Search";
 import { useSpaces } from "@/features/spaces/data";
 import { taskCounts } from "@/features/work/overview";
 import { useBots, useChats, usePart, useRoutines } from "@/state/hooks";
@@ -20,7 +16,7 @@ import { setPrefs, usePrefs } from "@/state/prefs";
 import { useWaitingCount } from "@/features/home/useWorkAccess";
 import { useApp } from "@/state/store";
 import { BAR_MAX, isAppTab } from "@/state/tabs";
-import { BackdropLayer, brand, CompactHeader, Glass, HoldMenu, IconButton, IconTile, Label, LinkBanner, radius, space, T, Tap, tint, useShape, useTheme } from "@/ui";
+import { BackdropLayer, brand, CompactHeader, Glass, HoldMenu, IconTile, Label, LinkBanner, radius, space, T, Tap, tint, useShape, useTheme } from "@/ui";
 import { countIn, type GridItem, type GridMetrics, moved, stepped } from "./grid";
 import { openPlace } from "./open";
 import { usePlaces } from "./usePlaces";
@@ -61,7 +57,7 @@ function useTileMetrics() {
     head: Math.max(26, Math.ceil(type.label.lineHeight * scale) + space.sm),
     tile: 2 * PAD + ICON + space.sm + Math.ceil(type.headline.lineHeight * scale) + lines * Math.ceil(type.footnote.lineHeight * scale),
   };
-  return { metrics, lines, phoneDock: shape.phoneDock };
+  return { metrics, lines };
 }
 
 /** A tile's ground: glass over a backdrop, the surface color without one (as the Spaces tab's tiles). */
@@ -90,7 +86,7 @@ function PlaceTile({ id, zone, line, layout, choices, onChoice }: { id: PlaceId;
   return (
     <HoldMenu title={title} actions={choices.map((choice) => ({ id: choice, ...words[choice] }))} onPressAction={({ nativeEvent }) => onChoice(nativeEvent.event as Choice)}>
       <Tap
-        onPress={() => openPlace(id, layout.phoneDock ? "dock" : "page")}
+        onPress={() => openPlace(id)}
         feel="select"
         sink={1}
         hitSlop={0}
@@ -134,7 +130,6 @@ function EmptyPlace({ zone }: { zone: Zone }) {
  * scroll view; search scrolls with the tiles.
  */
 function AllFrame({ children, scroll, scrollEnabled }: { children: ReactNode; scroll: BoardScroll; scrollEnabled: boolean }) {
-  useScrollToTop(scroll.ref);
   const { colors } = useTheme();
   const backdrop = usePrefs((prefs) => prefs.backdrop);
   const hasBackdrop = backdrop !== "clean";
@@ -159,18 +154,7 @@ function AllFrame({ children, scroll, scrollEnabled }: { children: ReactNode; sc
   return (
     <View style={{ flex: 1, ...shape.margins, backgroundColor: hasBackdrop ? "transparent" : colors.canvas }}>
       {hasBackdrop && <BackdropLayer backdrop={backdrop} />}
-      <CompactHeader
-        title="All"
-        top={insets.top}
-        left={left}
-        right={right}
-        actions={
-          <>
-            <IconButton icon={ArrowUpDown} label="Arrange tabs" size={44} variant="glass" onPress={() => router.push("/settings/tabs" as Href)} />
-            <SettingsButton />
-          </>
-        }
-      />
+      <CompactHeader title="Edit destinations" top={insets.top} left={left} right={right} />
       <Animated.ScrollView
         ref={scroll.ref}
         style={{ flex: 1, backgroundColor: "transparent" }}
@@ -191,15 +175,6 @@ function AllFrame({ children, scroll, scrollEnabled }: { children: ReactNode; sc
         }}
       >
         <LinkBanner />
-        {/* Search, and "@bot" to start a thread (features/home/Search.tsx). */}
-        <Tap onPress={openSearch} feel="select" accessibilityRole="search" accessibilityLabel="Search, or @bot to start a thread">
-          <Glass style={{ flexDirection: "row", alignItems: "center", gap: space.sm, minHeight: 44, paddingVertical: space.sm, paddingHorizontal: space.md, borderRadius: 22, overflow: "hidden" }}>
-            <SearchIcon size={17} color={colors.muted} strokeWidth={2.3} />
-            <T variant="callout" color="faint" numberOfLines={1} style={{ flex: 1 }}>
-              Search, or @bot to start a thread
-            </T>
-          </Glass>
-        </Tap>
         {children}
       </Animated.ScrollView>
     </View>
@@ -247,11 +222,7 @@ export default function All() {
   const appCount = bar.filter(isAppTab).length;
   const caps = useMemo(() => CAPS.map(cap => ({ ...cap, max: cap.max - appCount })), [appCount]);
   const save = (next: GridItem[]) => {
-    const saved = savedFrom(next, state, available);
-    setPrefs(saved);
-    // The phone's bar is built again when its tabs change (the `key` in the tabs' layout), and every
-    // tab's screen with it. Whatever that does to the tab on show, the person stays on All.
-    if (saved.bar.join() !== bar.join()) setTimeout(() => router.navigate("/all" as Href), 0);
+    setPrefs(savedFrom(next, state, available));
   };
   // A menu choice is the same move a drag makes, on the list with every group in it.
   const choose = (id: PlaceId, choice: Choice) => {

@@ -566,8 +566,12 @@ test("static audit: Android predictive back, native swipe options, Reduce Motion
   assert.match(drawer, /onAccessibilityEscape/);
   assert.match(drawer, /closingRef/);
   assert.match(paneSheet, /edgeStripHitSlop\("leading",\s*rtl\)/);
-  // iPhone Duo's sheets are full screen, with no swipe of their own: the root gives each one SwipeAway.
-  assert.match(layout, /isSheet\(props\.route\.name\)\) return screen;[\s\S]{0,120}<SwipeAway close=/);
+  // Both ways out of a Duo sheet must respect focus and the route's removal guards.
+  const sheet = layout.slice(layout.indexOf("const screenLayout ="), layout.indexOf("<GestureHandlerRootView"));
+  assert.match(sheet, /if \(!duoSheets \|\| !isSheet\(props\.route\.name\)\) return screen/);
+  assert.match(sheet, /navigation\.isFocused\(\) && navigation\.canGoBack\(\)\) navigation\.goBack\(\)/);
+  assert.match(sheet, /<Pressable[^>]+accessibilityLabel="Dismiss sheet"[^>]+onPress=\{close\}/);
+  assert.match(sheet, /<SwipeAway close=\{close\}/);
   assert.match(layout, /screenLayout=\{screenLayout\}/);
   assert.match(workers, /<GestureHandlerRootView/);
   assert.match(forwardHistory, /state\.parts\.channels/);

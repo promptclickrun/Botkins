@@ -5,7 +5,7 @@
 // above the dots: the bot's calls so far in groups, a row for each helper, worker and background
 // command the turn started, and last the current action, which folds it again. Ripple stays where it
 // is, so the action is never said twice. The trail is the same component as a finished turn's
-// (FoldRow.tsx). The reply has its own disclosure, closed by default.
+// (FoldRow.tsx). Work in chat sets the initial state of the live and reply disclosures separately.
 import { router } from "expo-router";
 import { ChevronRight, ChevronUp, TriangleAlert } from "lucide-react-native";
 import { type ReactNode, useMemo } from "react";
@@ -24,7 +24,7 @@ function LiveLabel({ action, expanded = false }: { action: string; expanded?: bo
   const line = (color: "ink" | "ink2") => (
     <T variant="subhead" weight={expanded ? "600" : undefined} color={color} numberOfLines={1} style={{ fontSize: 14, lineHeight: 19 }}>{action}</T>
   );
-  return <Shimmer on smooth style={{ flexShrink: 1 }} lit={line("ink")}>{line("ink2")}</Shimmer>;
+  return <Shimmer on style={{ flexShrink: 1 }} lit={line("ink")}>{line("ink2")}</Shimmer>;
 }
 
 /** The warning colour's mark and words for work that waits on the person. */
@@ -46,14 +46,17 @@ function NeedsYou({ words }: { words: string }) {
  */
 export function LiveWork({ chatId, ripple, background = true, writing = false }: { chatId: string; ripple: ReactNode; background?: boolean; writing?: boolean }) {
   const { colors } = useTheme();
-  const run = useApp((state) => underWay(state.running[chatId]));
-  const intent = useApp((state) => state.parts.live?.intents?.[chatId]);
+  const work = useChatPrefs((prefs) => prefs.work);
+  const visible = !writing && work !== "off";
+  const run = useApp((state) => visible ? underWay(state.running[chatId]) : undefined);
+  const intent = useApp((state) => visible ? state.parts.live?.intents?.[chatId] : undefined);
   const tools = useChatPrefs((prefs) => prefs.tools);
   const workers = useChatWorkers(chatId);
   const updates = useChatPrefs(prefs => prefs.updates);
-  const key = "live:" + chatId + ":" + (run?.id ?? "live");
-  const open = useFoldOpen(key, false) && !writing && tools;
-  const rows = useMemo(() => !writing && tools ? workRows(run, workers) : [], [run, workers, tools, writing]);
+  // A choice for a running turn in Lines must not override Full, or vice versa.
+  const key = (work === "full" ? "live-full:" : "live:") + chatId + ":" + (run?.id ?? "live");
+  const open = useFoldOpen(key, work === "full") && visible && tools;
+  const rows = useMemo(() => visible && tools ? workRows(run, workers) : [], [run, workers, tools, visible]);
   const counts = workCounts(rows);
   const action = liveAction(run, { intent: updates ? intent : undefined, tools });
   // The calls are grouped only while the trail is open.
@@ -103,10 +106,10 @@ export function LiveWork({ chatId, ripple, background = true, writing = false }:
       )}
       <View style={{ flexDirection: "row", alignItems: "center", gap: 11 }}>
         {ripple}
-        {!writing && !tools && updates && !!intent && (
+        {visible && !tools && updates && !!intent && (
           <LiveLabel action={action} />
         )}
-        {!writing && !trail && tools && !!run && (
+        {visible && !trail && tools && !!run && (
           <Tap
             testID="live-action"
             onPress={toggle}

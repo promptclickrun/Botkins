@@ -5,7 +5,7 @@
 // another place or group (BotBoard.tsx), into Pinned to pin it; a still hold opens its menu.
 import { type Href, router, useScrollToTop } from "expo-router";
 import { MenuView } from "@react-native-menu/menu";
-import { ChevronDown, ChevronLeft, ChevronUp, GalleryHorizontalEnd, Plus, Settings, Sunrise } from "lucide-react-native";
+import { ChevronDown, ChevronUp, GalleryHorizontalEnd, Plus, Settings, Sunrise } from "lucide-react-native";
 import { memo, type ReactNode, useEffect, useMemo, useState } from "react";
 import { View } from "react-native";
 import Animated, { FadeIn, useAnimatedRef, useAnimatedScrollHandler, useSharedValue } from "react-native-reanimated";
@@ -464,7 +464,7 @@ export default function Home({ onMain, back }: { onMain?: () => void; back?: boo
     <HomeFrame scroll={scroll} scrollEnabled={!dragging} onScrolled={seen.scrolled} quietLink={link !== "revoked"}>
       <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space.md }}>
         <View style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: space.sm }}>
-          {back ? <IconButton icon={ChevronLeft} label="Back" variant="soft" size={44} onPress={() => router.back()} /> : <PhoneMenu />}
+          <PhoneMenu back={back} />
           {onMain && <IconButton icon={GalleryHorizontalEnd} label="Main chat" variant="soft" size={44} onPress={onMain} />}
           {/* A tap opens the computer's page; a hold opens the switcher. */}
           <HoldMenu title="Computers" actions={computerActions(computers, inUse, directoryHosts, computerOrder, unified)} onPressAction={({ nativeEvent }) => runComputerChoice(nativeEvent.event)} style={{ flexShrink: 1 }}>

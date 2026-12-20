@@ -12,7 +12,7 @@ const labels = {
   chat: {
     realtimeReactions: "Real-time emoji reactions",
     work: "Work in chat", updates: "Updates", showThinking: "Thinking", tools: "Tool calls", textStreaming: "Text streaming",
-    timestamps: "Timestamps", usageLine: "Show usage", usageLineShows: "Usage details", botTap: "Selecting a bot",
+    timestamps: "Timestamps", showModelUsed: "Show model used under each turn", usageLine: "Show usage", usageLineShows: "Usage details", botTap: "Selecting a bot",
     completionPosition: "Scrolling", markdown: "Markdown", highlight: "Color code", wrapCode: "Wrap code", composerStyle: "Composer style",
     busyDelivery: "Send during a reply", enterSends: "Return sends", keepKeyboardOpenAfterSend: "Keep keyboard open",
     readAloud: "Read replies aloud", readAloudPicked: "Read replies aloud", defaultProject: "Default project", inboxPinView: "Chats in Inbox",

@@ -1,6 +1,6 @@
 import { requireNativeView } from "expo";
 import { Activity, GitPullRequest, Layers, ListChecks, ListEnd, PanelRight, Users } from "lucide-react-native";
-import { type ReactNode, useEffect } from "react";
+import { type ReactNode, useLayoutEffect, useRef } from "react";
 import { Keyboard, Modal, Pressable, StyleSheet, View, type ViewProps } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { Fold } from "../../../modules/botkins-fold";
@@ -48,9 +48,14 @@ export function DuoBar({ actions, selected, pick, vertical, height, since, onRea
   const items = visibleWork(actions, height);
   // Activity can move into More as the rail shrinks. Only a visible label needs the clock.
   const now = useElapsedClock(active && !!since && items.some(item => item.key === "activity"));
-  useEffect(() => {
+  const attached = useRef(false);
+  useLayoutEffect(() => {
     if (!active) return;
-    return () => onReady(false);
+    attached.current = true;
+    return () => {
+      attached.current = false;
+      onReady(false);
+    };
   }, [active, onReady]);
   if (!active || !Anchor) return null;
   return <Anchor collapsable={false} pointerEvents="none" style={{ position: "absolute", width: 1, height: 1 }}
@@ -58,7 +63,8 @@ export function DuoBar({ actions, selected, pick, vertical, height, since, onRea
       ...item, value: item.key === "activity" && since ? clock(now - since) : item.value,
       selected: item.key === selected ? "yes" : "no",
     }))}
-    onWorkReady={e => onReady(e.nativeEvent.ready)} onWorkPress={e => pick(e.nativeEvent.key)} />;
+    onWorkReady={e => { if (attached.current) onReady(e.nativeEvent.ready); }}
+    onWorkPress={e => { if (attached.current) pick(e.nativeEvent.key); }} />;
 }
 
 export function WorkChoices({ actions, pick }: Props) {

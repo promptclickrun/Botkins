@@ -9,7 +9,7 @@ export const TABS = [
   { id: "spaces", label: "Spaces" },
   { id: "work", label: "Work" },
   { id: "market", label: "Market" },
-  { id: "all", label: "All" },
+  { id: "all", label: "More" },
 ] as const;
 export type TabId = (typeof TABS)[number]["id"];
 export type AppTab = `app:${string}`;
@@ -18,7 +18,7 @@ export type SavedPin = PinId | AppTab;
 export const appTab = (id: string): AppTab => `app:${id}`;
 export const isAppTab = (id: unknown): id is AppTab => typeof id === "string" && /^app:[^\r\n\0]{1,400}$/.test(id);
 export const isRouteTab = (id: SavedTab): id is TabId => !isAppTab(id);
-/** The tabs that never leave the bar: Chat, Inbox and More (All). */
+/** The tabs that never leave the bar: Chat, Inbox and More. */
 export const PERMANENT: readonly TabId[] = ["index", "inbox", "all"];
 /** A tab a person can put on the bar or take off it. */
 export type PinId = Exclude<TabId, "index" | "inbox" | "all">;

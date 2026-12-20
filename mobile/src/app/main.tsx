@@ -4,5 +4,5 @@ import BotHome from "@/features/home/BotHome";
 import { PageRoot } from "@/ui";
 
 export default function MainPage() {
-  return <PageRoot headerless><BotHome page /></PageRoot>;
+  return <PageRoot><BotHome page /></PageRoot>;
 }

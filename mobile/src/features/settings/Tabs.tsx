@@ -1,5 +1,6 @@
 // Hold and move any tab. Chat, Inbox and the menu stay reachable.
-import { ChevronsUpDown, CircleMinus, CirclePlus, GripHorizontal, Inbox, LayoutGrid, MessageCircle } from "lucide-react-native";
+import { type Href, router } from "expo-router";
+import { Menu, CircleMinus, CirclePlus, GripHorizontal, Inbox, LayoutGrid, MessageCircle } from "lucide-react-native";
 import { Alert, StyleSheet, View } from "react-native";
 import { useAppShortcuts } from "@/features/spaces/data";
 import { coverIcon } from "@/features/spaces/icons";
@@ -10,9 +11,9 @@ import { setPrefs, usePrefs } from "@/state/prefs";
 import { usePlaces } from "@/features/all/usePlaces";
 import { PLACE_ICONS } from "@/features/all/placeIcons";
 import { appTab, BAR_MAX, barTabs, isAppTab, isPin, moveTab, PERMANENT, PINNABLE, type SavedTab, type TabId, TABS, USUAL_BAR } from "@/state/tabs";
-import { Button, IconButton, Label, Page, radius, space, T, useShape, useTheme } from "@/ui";
+import { Button, IconButton, Label, Page, radius, space, T, useTheme } from "@/ui";
 
-const ICONS = { ...PLACE_ICONS, index: MessageCircle, inbox: Inbox, all: LayoutGrid };
+const ICONS = { ...PLACE_ICONS, index: MessageCircle, inbox: Inbox, all: Menu };
 const capacity = BAR_MAX + PERMANENT.length;
 const LABELS = Object.fromEntries(TABS.map((tab) => [tab.id, tab.label])) as Record<TabId, string>;
 
@@ -25,11 +26,9 @@ export function TabEditor({ inDrawer = false }: { inDrawer?: boolean }) {
   const available = usePlaces();
   const saved = usePrefs((prefs) => prefs.bar);
   const layout = usePrefs((prefs) => prefs.barLayout);
-  const { phoneDock } = useShape();
-  const menu = phoneDock ? "More" : "All";
   const shortcuts = useAppShortcuts();
   const visible = (id: SavedTab) => isAppTab(id) ? available.includes("spaces") && shortcuts.has(id) : !isPin(id) || available.includes(id);
-  const title = (id: SavedTab) => isAppTab(id) ? shortcuts.get(id)?.app.title ?? "Space" : id === "all" ? menu : LABELS[id];
+  const title = (id: SavedTab) => isAppTab(id) ? shortcuts.get(id)?.app.title ?? "Space" : LABELS[id];
   const full = barTabs(saved, layout);
   const bar = full.filter(visible);
   const rest = [...shortcuts.keys(), ...PINNABLE].filter((id) => visible(id) && !bar.includes(id));
@@ -91,7 +90,7 @@ export function TabEditor({ inDrawer = false }: { inDrawer?: boolean }) {
               const pinned = item.zone === "bar";
               const permanent = !isPin(id);
               const pin = isAppTab(id) ? shortcuts.get(id) : undefined;
-              const Icon = isAppTab(id) ? pin ? coverIcon(pin.app) : LayoutGrid : id === "all" && phoneDock ? ChevronsUpDown : ICONS[id];
+              const Icon = isAppTab(id) ? pin ? coverIcon(pin.app) : LayoutGrid : ICONS[id];
               const label = title(id);
               const index = bar.indexOf(id);
               const previous = items[at - 1];
@@ -133,8 +132,9 @@ export function TabEditor({ inDrawer = false }: { inDrawer?: boolean }) {
           </View>
         </SortArea>
         <T variant="footnote" color="muted" style={{ paddingHorizontal: space.xs }}>
-          {`Drag to reorder. Chat, Inbox and ${menu} stay on the bar.`}
+          Drag to reorder. Chat, Inbox and More stay on the bar.
         </T>
+        {!inDrawer && <Button title="Edit destinations" variant="secondary" wide onPress={() => router.push("/settings/destinations" as Href)} />}
         <Button title="Usual tabs" variant="secondary" wide disabled={usual} onPress={() => setPrefs({ bar: USUAL_BAR, barLayout: [] })} />
       </Animated.ScrollView>
   );

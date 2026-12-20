@@ -29,14 +29,28 @@ const feedItems = phoneModule("../src/features/chat/useFeedItems", {
 });
 const theme = { colors: new Proxy({}, { get: (_target, key) => String(key) }) as Record<string, string>, type: { footnote: {}, subhead: { lineHeight: 20 } } };
 
-function feedWith(list: ReturnType<typeof standInList>, ripple: unknown = {}) {
+function animatedDots(events: number[]) {
+  const rn = {
+    ...native, Easing: { linear: (t: number) => t },
+    Animated: { View: "Dot", timing: () => ({ start: () => events.push(1), stop: () => events.push(0) }) },
+    useAnimatedValue: () => useState(() => ({ setValue() {}, interpolate: (value: unknown) => value }))[0],
+  };
+  const motion = phoneModule("../src/ui/chatMotion", {
+    "react-native": rn, "./useMotion": { useMotion: (enabled: boolean) => enabled, useLoopLedger() {} },
+  });
+  return { ...motion, ...phoneModule("../src/features/chat/Ripple", {
+    "react-native": rn, "@/ui/chatMotion": motion, "@/ui": { useTheme: () => theme },
+  }) };
+}
+
+function feedWith(list: ReturnType<typeof standInList>, ripple: unknown = { ChatMotion: ({ children }) => children }) {
   return phoneModule("../src/features/chat/ChatFeed", {
     "react-native": native,
     "@legendapp/list/react-native": { LegendList: list.LegendList },
     "react-native-screens/experimental": { ScrollViewMarker: "ScrollViewMarker" },
     "@/ui": { T: "T", Tap: "Tap", space: { xs: 4, sm: 8, md: 12, lg: 16, xl: 20 }, useTheme: () => theme },
     "./FeedTouch": { FeedTouch: ({ children }: { children: ReactNode }) => children },
-    "./Ripple": ripple,
+    "./Ripple": ripple, "@/ui/chatMotion": ripple,
   });
 }
 
@@ -245,13 +259,7 @@ test("Ripple stays mounted below tools, replies and quiet gaps, but only moves a
   const phases: number[] = [];
   const list = standInList();
   const viewport = createChatViewport();
-  const ripple = phoneModule("../src/features/chat/Ripple", {
-    "react-native": {
-      ...native, Animated: { View: "Dot" },
-      useAnimatedValue: () => useState(() => ({ setValue: (n: number) => phases.push(n), interpolate: (value: unknown) => value }))[0],
-    },
-    "@/ui": { useTheme: () => theme, useMotion: (enabled: boolean) => enabled, useLoopLedger: () => {} },
-  });
+  const ripple = animatedDots(phases);
   const { ChatFeed } = feedWith(list, ripple);
   const draw = (rows: unknown[], mode: "active" | "still" | undefined, bottom = 80, position = "latest") => el(ChatFeed, {
     rows, ripple: mode, renderRow: () => el("Message"), me: "owner", viewport, room: { top: 60, dock: 80, bottom },
@@ -272,7 +280,7 @@ test("Ripple stays mounted below tools, replies and quiet gaps, but only moves a
     assert.equal(dots()[0], mark, "a text or tool boundary must not replace the clock");
     t.mock.timers.tick(120);
   }
-  assert.deepEqual(phases, [1, 2, 3, 4, 5]);
+  assert.deepEqual(phases, [1], "the native pass survives every row update");
   const renders = list.calls.renders;
   await act(async () => list.scrollTo(2210));
   assert.equal(phases.at(-1), 0, "the footer is under the dock despite being inside the list viewport");
@@ -319,13 +327,7 @@ test("the turn's work goes with Ripple at the end of the list: the dots stay las
   const phases: number[] = [];
   const list = standInList();
   const viewport = createChatViewport();
-  const ripple = phoneModule("../src/features/chat/Ripple", {
-    "react-native": {
-      ...native, Animated: { View: "Dot" },
-      useAnimatedValue: () => useState(() => ({ setValue: (n: number) => phases.push(n), interpolate: (value: unknown) => value }))[0],
-    },
-    "@/ui": { useTheme: () => theme, useMotion: (enabled: boolean) => enabled, useLoopLedger: () => {} },
-  });
+  const ripple = animatedDots(phases);
   const { ChatFeed } = feedWith(list, ripple);
   let open = false;
   const work = (dots: ReactNode) => el("Work", {}, open ? el("Trail") : null, el("Beside", {}, dots, el("Action")));
@@ -349,7 +351,7 @@ test("the turn's work goes with Ripple at the end of the list: the dots stay las
   await act(async () => box.props.onLayout({ nativeEvent: { layout: { height: 300 } } }));
   assert.equal(list.calls.renders, renders, "the trail's height is read without drawing the list");
   t.mock.timers.tick(120);
-  assert.ok(phases.length >= 2, "Ripple keeps moving under open work");
+  assert.deepEqual(phases, [1], "opening work never restarts the native pass");
 });
 
 test("a card the person touched stays mounted when they scroll away, with what they entered; the newest cards always do", async (t) => {
@@ -373,11 +375,12 @@ test("a card the person touched stays mounted when they scroll away, with what t
     return el("Card", { testID: row.key, typed: typed.current });
   }
   const renderRow = (row: feedModel.FeedRow) => el(Card, { row });
+  let streaming = true;
   function Screen() {
     const view = useApp((state) => state.chats.c)!;
     const runPart = useApp(state => state.running.c);
     const stable = useRef(renderRow).current;
-    const items = feedItems.useFeedItems({ chatId: "c", view, runPart, streaming: !!runPart, group: false, pending: [] });
+    const items = feedItems.useFeedItems({ chatId: "c", view, runPart, streaming: streaming && !!runPart, group: false, pending: [] });
     return el(ChatFeed, { chatId: "c", rows: items.rows, renderRow: stable, me: "owner", viewport: createChatViewport(), room: { top: 60, dock: 80, bottom: 80 }, position: "latest", onPosition: () => {}, earlier: false, loadingEarlier: false, onEarlier: () => {}, jumping: false, activityLine: 20 });
   }
   const screen = await mount(el(Screen));
@@ -413,6 +416,21 @@ test("a card the person touched stays mounted when they scroll away, with what t
   }));
   assert.deepEqual(list.now.props.data.slice(-2).map((row: feedModel.FeedRow) => row.kind), ["fold", "live"]);
   assert.equal(mounted().filter(id => id === old).length, 1, "no duplicate action target while folding");
+
+  // In whole-reply mode the only incoming text may be reasoning. Hide and restore it
+  // while the reader has a partially completed card further up the chat.
+  const saved = prefs.useChatPrefs.getState();
+  t.after(() => { prefs.useChatPrefs.setState(saved); });
+  streaming = false;
+  await act(async () => {
+    prefs.useChatPrefs.setState({ work: "off", showThinking: true });
+    useApp.setState({ texts: { c: { stream: "", thinking: "Checking" } } });
+  });
+  const liveRows = () => list.now.props.data.filter((row: feedModel.FeedRow) => row.kind === "live");
+  assert.equal(liveRows().length, 0, "Off leaves no reasoning placeholder");
+  await act(async () => prefs.useChatPrefs.setState({ work: "full" }));
+  assert.equal(liveRows().length, 1, "Full restores the active reasoning");
+  assert.equal(mounted().filter(id => id === old).length, 1, "one action target after changing work visibility");
   await act(async () => list.now.show(rows.findIndex((row) => row.key === old) - 3));
   const again = screen.root.root.findAllByType("Card" as never).find((node) => node.props.testID === old)!;
   assert.equal(again.props.typed.text, "half an answer");

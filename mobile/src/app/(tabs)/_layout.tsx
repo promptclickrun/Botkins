@@ -1,9 +1,10 @@
 import { useWaitingCount } from "@/features/home/useWorkAccess";
+import { ThreadsTabPress } from "@/features/chat/threadsTab";
 import { InboxTabPress } from "@/features/home/inboxTab";
 import { type Href, Tabs, router, useSegments } from "expo-router";
 import { NativeTabs } from "expo-router/native-tabs";
 import { SymbolView } from "expo-symbols";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Platform, StyleSheet, useWindowDimensions } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { isChatsPageUnread } from "@/features/chat/unread";
@@ -15,6 +16,7 @@ import { useApp } from "@/state/store";
 import { isAppTab, isPin, isRouteTab, PINNABLE, type TabId, visibleTabs } from "@/state/tabs";
 import { useAppShortcuts } from "@/features/spaces/data";
 import { badgeColors, Glass, tint, useShape, useTheme } from "@/ui";
+import { CustomDock } from "@/ui/windowRegion";
 import { IPAD_TAB_HEIGHT, iPadTabBottom, isTablet } from "@/ui/shape";
 
 const icons = {
@@ -25,14 +27,13 @@ const icons = {
   spaces: { sf: { default: "square.stack.3d.up", selected: "square.stack.3d.up.fill" }, md: "layers" },
   work: { sf: { default: "bolt", selected: "bolt.fill" }, md: "bolt" },
   market: { sf: { default: "bag", selected: "bag.fill" }, md: "storefront" },
-  all: { sf: { default: "square.grid.2x2", selected: "square.grid.2x2.fill" }, md: "apps" },
-  more: { sf: { default: "chevron.up.chevron.down", selected: "chevron.up.chevron.down" }, md: "unfold_more" },
+  all: { sf: { default: "line.3.horizontal", selected: "line.3.horizontal" }, md: "menu" },
 } as const;
 
-type BarTab = { id: TabId; title: string; hidden: boolean; count: number; icon: (typeof icons)[keyof typeof icons]; listeners?: { tabPress: () => void } };
+type BarTab = { id: TabId; title: string; hidden: boolean; count: number; icon: (typeof icons)[keyof typeof icons]; listeners?: { tabPress: (event?: { type: string; preventDefault?: () => void }) => void } };
 const routeName = (id: TabId) => id === "projects" ? "studio" : id === "index" ? "conversation" : id === "inbox" ? "brief" : id;
 
-/** Phones expand the dock in place. Tablets keep their floating bar and the Duo keeps its native rail. */
+/** The phone dock and the floating tablet bar share the same tab actions. */
 function BottomTabs({ tabs, tablet }: { tabs: BarTab[]; tablet: boolean }) {
   const theme = useTheme();
   const { colors } = theme;
@@ -111,32 +112,44 @@ export default function TabsLayout() {
   // the tab on show: the bar no longer has it. The person lands on their bot.
   const segments: string[] = useSegments();
   const shown = segments[0] === "(tabs)" ? segments[1] : undefined;
+  const [threadPress, revealThreads] = useState(0);
+  // Record the press synchronously too, so a quick double tap works before React commits the route.
+  const lastTab = useRef(shown);
+  useLayoutEffect(() => { lastTab.current = shown; }, [shown]);
   const activePin = PINNABLE.find((id) => routeName(id) === shown);
   const gone = !!activePin && !on(activePin);
   useEffect(() => {
     if (gone) router.navigate("/conversation" as Href);
   }, [gone]);
-  // What waits in a tab that is not on the bar is counted on All, where that tab is a tile.
+  // Unpinned Threads still contributes its unread count to More.
   const elsewhere = on("chats") ? 0 : unread;
-  // Each tab scrolls its own vertical view when reselected. Settings is a button on Home and on All, not a tab.
-  // A tab that is not on the bar is hidden: it can't be shown as a tab then, and opens as a page from All.
-  const titles: Record<TabId, string> = { index: "Chat", inbox: "Inbox", chats: "Threads", projects: "Projects", spaces: "Spaces", work: "Work", market: "Market", all: phone ? "More" : "All" };
+  const titles: Record<TabId, string> = { index: "Chat", inbox: "Inbox", chats: "Threads", projects: "Projects", spaces: "Spaces", work: "Work", market: "Market", all: "More" };
   const counts: Partial<Record<TabId, number>> = { chats: unread, inbox: waiting, all: elsewhere };
   const visible = visibleTabs(savedBar, layout, available, [...pins.keys()]);
   const arranged = visible.filter(isRouteTab);
   const hasApps = visible.some(isAppTab);
   const order: TabId[] = [...arranged, ...PINNABLE.filter((id) => !bar.includes(id))];
-  const homePress = fixed ? () => useApp.setState({ browsingHome: undefined }) : undefined;
-  const tabs = order.map(id => ({
+  const tabs: BarTab[] = order.map(id => ({
     id, title: titles[id], count: counts[id] ?? 0,
-    icon: icons[id === "all" && phone ? "more" : id],
-    listeners: id === "inbox" ? { tabPress: () => pressInbox(n => n + 1) } : id === "index" && homePress ? { tabPress: homePress } : undefined,
+    icon: icons[id],
+    listeners: { tabPress(event) {
+      // Native tabs report a disabled trigger without selecting it. JS tabs can prevent navigation.
+      if (id === "all") {
+        event?.preventDefault?.();
+        router.push("/drawer" as Href);
+        return;
+      }
+      if (id === "chats" && lastTab.current === "chats") revealThreads(n => n + 1);
+      lastTab.current = routeName(id);
+      if (id === "inbox") pressInbox(n => n + 1);
+      if (id === "index" && fixed) useApp.setState({ browsingHome: undefined });
+    } },
     hidden: !on(id),
   }));
   const barView = tablet || phone || hasApps ? <BottomTabs tabs={tabs} tablet={tablet && !hasApps} /> : (
     <NativeTabs backBehavior="history" key={order.join()} tintColor={colors.accent} backgroundColor={hasBackdrop ? undefined : colors.canvas} badgeBackgroundColor={badge.background} badgeTextColor={badge.text}>
       {tabs.map(({ id, title, hidden, count, icon, listeners }) => (
-        <NativeTabs.Trigger key={id} name={routeName(id)} hidden={hidden} listeners={listeners} disableScrollToTop>
+        <NativeTabs.Trigger key={id} name={routeName(id)} hidden={hidden} listeners={listeners} disabled={id === "all"} disableAutomaticContentInsets={id === "index" || id === "chats"} disableScrollToTop>
           <NativeTabs.Trigger.Label>{title}</NativeTabs.Trigger.Label>
           <NativeTabs.Trigger.Icon {...icon} />
           {count > 0 && <NativeTabs.Trigger.Badge>{String(count)}</NativeTabs.Trigger.Badge>}
@@ -144,5 +157,9 @@ export default function TabsLayout() {
       ))}
     </NativeTabs>
   );
-  return <InboxTabPress value={inboxPress}>{barView}</InboxTabPress>;
+  return (
+    <CustomDock value={hasApps}>
+      <InboxTabPress value={inboxPress}><ThreadsTabPress value={threadPress}>{barView}</ThreadsTabPress></InboxTabPress>
+    </CustomDock>
+  );
 }

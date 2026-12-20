@@ -6,6 +6,7 @@ import { type ComponentRef, type ReactNode, type RefObject, createContext, useCo
 import { ActivityIndicator, Platform, RefreshControl, ScrollView, type StyleProp, useWindowDimensions, View, type ViewStyle } from "react-native";
 import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { rowTop } from "@/features/home/strip";
 import { useShape } from "./useShape";
 import { usePageRoot } from "./pageRoot";
 import { PhoneMenu } from "./PhoneMenu";
@@ -96,21 +97,28 @@ export function LinkBanner() {
 type CompactHeaderProps = {
   title: ReactNode;
   embedded?: boolean;
+  back?: boolean;
   actions?: ReactNode;
   top: number;
   left: number;
   right: number;
 };
 
-export function CompactHeader({ title, actions, top, left, right, embedded }: CompactHeaderProps) {
+export function CompactHeader({ title, actions, top, left, right, embedded, back }: CompactHeaderProps) {
+  const pushed = usePageRoot();
+  const goBack = back ?? pushed;
+  // Match the chat's 8-point outer and 4-point inner margins. The title and its controls
+  // can wrap as a group in a narrow pane without sacrificing any button's touch target.
   return (
-    <View style={{ paddingTop: top + space.xs, paddingBottom: space.sm, paddingLeft: left, paddingRight: right }}>
-      <View style={{ minHeight: 44, flexDirection: "row", alignItems: "center", gap: space.md }}>
-        {!embedded && <PhoneMenu />}
-        <View style={{ flex: 1 }}>
-          {typeof title === "string" ? <T variant="title2" accessibilityRole="header">{title}</T> : title}
+    <View style={{ paddingTop: rowTop(top), paddingBottom: space.xs, paddingLeft: Math.max(0, left - space.sm), paddingRight: Math.max(0, right - space.sm) }}>
+      <View style={{ minHeight: 50, flexDirection: "row", alignItems: "center", flexWrap: "wrap" }}>
+        <View style={{ flexDirection: "row", alignItems: "center", flexGrow: 1, flexShrink: 1, flexBasis: goBack ? 172 : 128 }}>
+          <PhoneMenu swipe={!embedded} back={goBack} />
+          <View style={{ flex: 1, minWidth: 0, marginHorizontal: space.xs }}>
+            {typeof title === "string" ? <T variant="title2" accessibilityRole="header">{title}</T> : title}
+          </View>
         </View>
-        {!!actions && <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>{actions}</View>}
+        {!!actions && <View style={{ flexDirection: "row", alignItems: "center", marginLeft: "auto", gap: space.xs }}>{actions}</View>}
       </View>
     </View>
   );
@@ -130,6 +138,8 @@ export type PageProps = {
   children: ReactNode;
   /** The root screen of a tab: it has no native header, and the tab bar floats over its end. */
   tab?: boolean;
+  /** A standalone top-level destination uses the same single row as its tab, with Back. */
+  destination?: boolean;
   scroll?: boolean;
   onRefresh?: () => void | Promise<void>;
   refreshing?: boolean;
@@ -148,7 +158,7 @@ export type PageProps = {
   scrollRef?: RefObject<ComponentRef<typeof ScrollView> | null>;
 };
 
-export function Page({ title, caption, actions, pinned, viewKey, children, tab, scroll = true, onRefresh, refreshing = false, keyboard, contentStyle, quietLink, footer, onScroll, onViewportChange, scrollRef: externalScrollRef }: PageProps) {
+export function Page({ title, caption, actions, pinned, viewKey, children, tab, destination, scroll = true, onRefresh, refreshing = false, keyboard, contentStyle, quietLink, footer, onScroll, onViewportChange, scrollRef: externalScrollRef }: PageProps) {
   const { colors } = useTheme();
   const backdrop = usePrefs((prefs) => prefs.backdrop);
   const hasBackdrop = backdrop !== "clean";
@@ -165,8 +175,9 @@ export function Page({ title, caption, actions, pinned, viewKey, children, tab, 
   const { insets } = shape.viewport;
   const wrap = useContext(WrapRows);
   const pushedTab = usePageRoot();
-  const nativeTitle = (!tab || pushedTab) && typeof title === "string" ? title : undefined;
-  const compact = tab && !pushedTab && title && !caption;
+  const root = tab || destination;
+  const compact = root && title && !caption;
+  const nativeTitle = !compact && (!tab || pushedTab) && typeof title === "string" ? title : undefined;
   const inlineTitle = nativeTitle === undefined ? title : null;
   const head = !compact && !!(caption || actions || inlineTitle) && (
     <View style={{ flexDirection: "row", alignItems: "flex-end", gap: space.md }}>
@@ -186,20 +197,20 @@ export function Page({ title, caption, actions, pinned, viewKey, children, tab, 
     </View>
   );
   // A fixed row clears the transparent bar once, instead of insetting the list under it again.
-  const top = tab ? insets.top : hasBackdrop && Platform.OS === "ios" ? headerHeight : 0;
+  const top = root ? insets.top : hasBackdrop && Platform.OS === "ios" ? headerHeight : 0;
   const sides = {
-    paddingLeft: space.xl + (tab ? shape.left : 0),
-    paddingRight: space.xl + (tab ? shape.right : 0),
+    paddingLeft: space.xl + (root ? shape.left : 0),
+    paddingRight: space.xl + (root ? shape.right : 0),
   };
   const fixed = compact || pinned ? (
     <>
-      {!!compact && <CompactHeader title={title} actions={actions} top={top} left={sides.paddingLeft} right={sides.paddingRight} />}
+      {!!compact && <CompactHeader title={title} back={pushedTab || (!!destination && !tab)} actions={actions} top={top} left={sides.paddingLeft} right={sides.paddingRight} />}
       {!!pinned && <View style={{ ...sides, paddingTop: compact ? 0 : top + space.xs, paddingBottom: space.sm }}>{pinned}</View>}
     </>
   ) : null;
   const padding = {
     ...sides,
-    paddingTop: fixed ? 0 : (tab || !scroll ? top : 0) + space.xs,
+    paddingTop: fixed ? 0 : (root || !scroll ? top : 0) + space.xs,
     paddingBottom: (tab ? shape.tabRoom : 0) + insets.bottom + space.xxl,
     gap: space.xl,
   };
@@ -217,7 +228,7 @@ export function Page({ title, caption, actions, pinned, viewKey, children, tab, 
   };
   if (!scroll)
     return (
-      <View onAccessibilityEscape={onEscape} style={{ flex: 1, ...(tab && !pushedTab ? shape.margins : {}), backgroundColor: hasBackdrop ? "transparent" : colors.canvas }}>
+      <View onAccessibilityEscape={onEscape} style={{ flex: 1, ...(root ? shape.margins : {}), backgroundColor: hasBackdrop ? "transparent" : colors.canvas }}>
         {hasBackdrop && <BackdropLayer backdrop={backdrop} />}
         {fixed}
         <View style={[{ flex: 1 }, padding, contentStyle]}>{body}</View>
@@ -226,7 +237,7 @@ export function Page({ title, caption, actions, pinned, viewKey, children, tab, 
     );
   const Scroller = keyboard ? KeyboardAwareScrollView : ScrollView;
   return (
-    <View onAccessibilityEscape={onEscape} style={{ flex: 1, ...(tab && !pushedTab ? shape.margins : {}), backgroundColor: hasBackdrop ? "transparent" : colors.canvas }}>
+    <View onAccessibilityEscape={onEscape} style={{ flex: 1, ...(root ? shape.margins : {}), backgroundColor: hasBackdrop ? "transparent" : colors.canvas }}>
       {hasBackdrop && <BackdropLayer backdrop={backdrop} />}
       {fixed}
       <Scroller

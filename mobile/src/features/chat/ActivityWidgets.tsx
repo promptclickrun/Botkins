@@ -165,7 +165,7 @@ export function ShimmerLabel({
       {text}
     </T>
   );
-  // The T3 Code band (ui/Shimmer.tsx): stepped sweeps with rests, still when useMotion says no.
+  // The T3 Code band (ui/Shimmer.tsx): native sweeps with rests, still when useMotion says no.
   return (
     <Shimmer on={active} lit={line("ink")} style={{ flexShrink: 1 }}>
       {line(color)}

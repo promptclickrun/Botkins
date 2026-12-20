@@ -1,8 +1,8 @@
 // The bot's work drawn on the chat itself, the way T3 Code draws it: no card and no border. A step
 // is one quiet row with an icon for its kind ("Read auth/session.ts"). The step running now is the
 // live line: muted, with a band of ink sweeping across it while the bot is on it (`Shimmer`, T3
-// Code's live row; the owner's pick, 2026-11-23). It is stepped and paused off screen, so the
-// battery rule holds; with less motion it is in ink, still. A failed step has its icon and a small X
+// Code's live row; the owner's pick, 2026-11-23). It shares the chat’s native pass and rests off screen.
+// With less motion it is in ink, still. A failed step has its icon and a small X
 // in the danger color. Nothing else here moves. The bot's thinking and its updates are in Aside.tsx.
 import { Ban, Bot, ChevronDown, ChevronRight, Eye, FilePlus, Globe, LayoutTemplate, ListTodo, type LucideIcon, MessageCircleQuestionMark, PanelsTopLeft, Plug, Search, Sparkles, SquarePen, SquareTerminal, Wrench, X } from "lucide-react-native";
 import { router } from "expo-router";

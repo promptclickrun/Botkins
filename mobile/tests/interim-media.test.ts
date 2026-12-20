@@ -4,7 +4,7 @@
 // - Unknown paths stay raw text; known paths render InlineMedia once without the raw MEDIA: line.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { act, createElement as el } from "react";
+import { createContext, act, createElement as el } from "react";
 import type { Artifact, Message, Run } from "../src/link/types";
 import { messageParts, mediaOf, linkedSpans } from "../src/features/artifacts/logic";
 import { detectPaths } from "../src/features/chat/paths";
@@ -12,7 +12,7 @@ import { chatTimeline } from "../src/features/chat/turn";
 import { foldStory } from "../src/features/chat/fold";
 import { mount, phoneModule } from "./render-phone";
 
-const native = { Text: "Text", View: "View", StyleSheet: { hairlineWidth: 0.5 }, Platform: { OS: "ios" }, ActivityIndicator: "ActivityIndicator" };
+const native = { Animated: { View: "Arc" }, Text: "Text", View: "View", StyleSheet: { hairlineWidth: 0.5 }, Platform: { OS: "ios" }, ActivityIndicator: "ActivityIndicator" };
 const theme = { colors: { ink: "ink", ink2: "ink2", muted: "muted", faint: "faint", line: "line", lineStrong: "lineStrong", accent: "accent", accentText: "accentText", danger: "danger", warning: "warning", success: "success", sunken: "sunken" }, type: { body: {}, callout: {}, footnote: {}, subhead: {}, mono: {}, title3: {} } };
 const space = { xs: 4, sm: 8, md: 12, lg: 16, xl: 20, xxl: 24, huge: 32 };
 
@@ -113,7 +113,7 @@ const { Aside, UpdateBody } = phoneModule("../src/features/chat/Aside", {
   "@/state/chatPrefs": prefs,
   "@/ui": uiStub,
   "@/ui/Shimmer": { Shimmer: "Shimmer" },
-  "@/ui/useMotion": { useMotion: () => false },
+  "@/ui/chatMotion": { ChatPhase: createContext(null) },
   "@/features/artifacts/data": artifactDataStub,
   "@/features/artifacts/ArtifactBits": artifactBitsStub,
   "./bits": { plainPreview: (s: string) => s },

@@ -1,6 +1,6 @@
 // Phone shortcuts, the shared Inbox count, pinned and recent threads, and computer controls.
 import { type Href, router, useLocalSearchParams } from "expo-router";
-import { Ellipsis, House, Inbox, MessageCircle, Plus, Search as SearchIcon, Settings, SquarePen, X, type LucideIcon } from "lucide-react-native";
+import { House, Inbox, MessageCircle, Plus, Search as SearchIcon, Settings, SquarePen, X, type LucideIcon } from "lucide-react-native";
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { I18nManager, ScrollView, StyleSheet, useWindowDimensions, View } from "react-native";
 import { GestureDetector, usePanGesture } from "react-native-gesture-handler";
@@ -76,7 +76,8 @@ export default function Drawer() {
   const today = spaces.find(s => s.builtin === "today" && s.mine && s.apps);
   const insets = usePageInsets(useSafeAreaInsets());
   const window = useWindowDimensions();
-  const { width } = useContext(WindowRegion).viewport ?? window;
+  const { viewport, marginBottom = 0 } = useContext(WindowRegion);
+  const { width } = viewport ?? window;
   const reduceMotion = !!useReducedMotion();
   const rtl = I18nManager.isRTL;
   const panelWidth = drawerWidth(Math.max(0, width - (insets.left || 0) - insets.right));
@@ -233,9 +234,11 @@ export default function Drawer() {
       }}
       style={{ flex: 1, flexDirection: "row", paddingLeft: insets.left, paddingRight: insets.right }}
     >
-      <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: "#000000" }, scrimStyle]} />
+      <Tap onPress={close} accessibilityLabel="Close drawer" sink={1} feel="none" hitSlop={0} style={StyleSheet.absoluteFill}>
+        <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: "#000000" }, scrimStyle]} />
+      </Tap>
       <GestureDetector gesture={dismissPan}>
-        <Animated.View style={[{ width: panelWidth }, drawerStyle]}>
+        <Animated.View style={[{ width: panelWidth, marginBottom }, drawerStyle]}>
           <Glass
             tintColor={tint(colors.canvas, dark ? 0.72 : 0.8)}
             style={{
@@ -243,7 +246,7 @@ export default function Drawer() {
               // The dock must stay covered even before the native glass effect is ready.
               backgroundColor: colors.canvas,
               paddingTop: insets.top + space.xs,
-              paddingBottom: insets.bottom,
+              paddingBottom: Math.max(0, insets.bottom - marginBottom),
               borderTopEndRadius: radius.xl,
               borderBottomEndRadius: radius.xl,
               overflow: "hidden",
@@ -263,7 +266,7 @@ export default function Drawer() {
               if (isAppTab(id)) return shortcut(id);
               if (id === "index") return route(id, "Chat", MessageCircle, () => listHome ? openOtherMain("list") : router.navigate("/conversation" as Href));
               if (id === "inbox") return route(id, waiting ? `Inbox · ${waiting}` : "Inbox", Inbox, () => router.navigate("/brief"));
-              if (id === "all") return route(id, "More", Ellipsis, () => router.navigate("/all" as Href));
+              if (id === "all") return null;
               return route(id, placeTitle(id), PLACE_ICONS[id], () => openPlace(id));
             })}
           </View>
@@ -340,10 +343,6 @@ export default function Drawer() {
            </Glass>
         </Animated.View>
       </GestureDetector>
-      {/* Tapping the screen behind the drawer leaves that screen in place. */}
-      <Tap onPress={close} accessibilityLabel="Close drawer" style={{ flex: 1 }} feel="none">
-        <View style={{ flex: 1 }} />
-      </Tap>
     </View>
   );
 }

@@ -5,7 +5,7 @@ import { usePlaces } from "@/features/all/usePlaces";
 import { isAppTab, visibleTabs } from "@/state/tabs";
 import { useAppShortcuts } from "@/features/spaces/data";
 import { useMemo, useState } from "react";
-import { Modal, ScrollView, View, useWindowDimensions } from "react-native";
+import { Modal, ScrollView, StyleSheet, View, useWindowDimensions } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { usePageInsets } from "@/ui/windowRegion";
 import { changeAppearance } from "@/features/settings/changes";
@@ -114,6 +114,7 @@ function StartPicker({ first, close, onShow }: { first?: boolean; close: () => v
   const title = target ? selected?.title ?? "Unavailable" : "Last used";
   return <Modal transparent visible supportedOrientations={["portrait", "landscape", "landscape-left", "landscape-right"]} animationType={motion ? "fade" : "none"} onShow={onShow} onRequestClose={close}>
     <View accessibilityViewIsModal onAccessibilityEscape={close} style={{ flex: 1, alignItems: "center", justifyContent: "center", paddingLeft: space.lg + (insets.left ?? 0), paddingRight: space.lg + insets.right, paddingTop: insets.top, paddingBottom: insets.bottom, backgroundColor: "rgba(0,0,0,0.48)" }}>
+      <Tap onPress={close} accessibilityLabel="Dismiss start screen" hitSlop={0} sink={1} feel="none" style={StyleSheet.absoluteFill} />
       <Glass style={{ maxHeight: height - insets.top - insets.bottom - 24, maxWidth: 412, width: "100%", borderRadius: 32, overflow: "hidden", backgroundColor: tint(colors.surface, 0.95) }}>
         <ScrollView bounces={false} contentContainerStyle={{ padding: space.lg, gap: space.md }}>
           <T center variant="title1" accessibilityRole="header">{first ? "Where should Botkins open?" : "Start screen"}</T>

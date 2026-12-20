@@ -158,9 +158,9 @@ export default function Activity({ dock = false }: { dock?: boolean } = {}) {
   const synced = useReady();
   const workers = useChildWork();
   const [view, setView] = useState<"runs" | "workers">("runs");
-  if (!synced) return <Page tab={dock} title="Activity"><Loading /></Page>;
+  if (!synced) return <Page destination tab={dock} title="Activity"><Loading /></Page>;
   return (
-    <Page tab={dock} title="Activity" viewKey={view} pinned={workers && (
+    <Page destination tab={dock} title="Activity" viewKey={view} pinned={workers && (
       <Segmented options={[{ value: "runs", label: "Requests" }, { value: "workers", label: workingCount(workers) ? "Workers · " + workingCount(workers) : "Workers" }]} value={view} onChange={setView} />
     )}>
       {workers && view === "workers" ? <WorkersList list={workers} /> : <ActivityList />}

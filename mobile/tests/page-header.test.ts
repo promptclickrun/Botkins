@@ -34,7 +34,7 @@ function screens(backdrop: string, pushedTab = false, KeyboardAwareScrollView = 
   const root = { usePageRoot: () => pushedTab };
   const menu = phoneModule("../src/ui/PhoneMenu", {
     "expo-router": { useIsFocused: () => true, router: { push: (route: string) => route } },
-    "lucide-react-native": { Menu: "Menu" }, "./Button": { IconButton: "IconButton" },
+    "lucide-react-native": { Menu: "Menu", ChevronLeft: "Back" }, "./Button": { IconButton: "IconButton" },
     "./useShape": shape, "./pageRoot": root, "./EdgeSwipeHost": { useEdgePaneRegistration() {} },
   });
   return phoneModule("../src/ui/Screen", {
@@ -85,11 +85,21 @@ test("Usage from More keeps the drawer, period picker and dock room; a Settings 
   }
 });
 
-test("wide layouts and pushed off-bar lists do not claim the phone drawer", async t => {
-  for (const pushed of [false, true]) {
-    const screen = await mount(el(page("clean", pushed, "KeyboardScroll", pushed), { title: "Threads", tab: true, quietLink: true }));
-    t.after(screen.unmount);
-    assert.equal(screen.root.root.findAllByType("IconButton").length, 0);
+test("main destinations have one title and one leading drawer button on the dock, wide tabs and standalone pages", async () => {
+  for (const [tab, pushed, dock] of [[true, false, true], [true, false, false], [true, true, false], [false, false, false]]) {
+    const Page = page("clean", pushed, "KeyboardScroll", dock);
+    for (const title of ["Threads", "Inbox", "Projects", "Tasks", "Spaces", "Work", "Market", "Automations", "Wiki", "Usage", "Activity"]) {
+      const screen = await mount(el(Page, { title, tab, destination: !tab, quietLink: true, actions: el("Add") }));
+      const root = screen.root.root;
+      const buttons = root.findAllByType("IconButton");
+      assert.deepEqual(buttons.map(n => n.props.label), pushed || !tab ? ["Menu", "Back"] : ["Menu"], title);
+      assert.equal(buttons[0].props.onPress(), "/drawer");
+      assert.equal(buttons[0].props.size, 44);
+      assert.deepEqual(root.findAllByType("Text").map(n => n.props.children), [title]);
+      assert.equal(root.findAllByType("NativeOptions").length, 0);
+      assert.equal(root.findAllByType("Add").length, 1);
+      await screen.unmount();
+    }
   }
 });
 
@@ -110,7 +120,7 @@ test("a keyboard-aware tab keeps its menu above the scroller and clears the Isla
   const list = root.findByType("KeyboardScroll");
   assert.equal(list.findAllByType("Add").length, 0);
   assert.equal(list.findAllByType("Search").length, 1);
-  assert.equal(root.findByType("Add").parent?.parent?.parent?.props.style.paddingTop, 63);
+  assert.equal(root.findByType("Add").parent?.parent?.parent?.props.style.paddingTop, 61);
   assert.equal(list.props.contentContainerStyle[0].paddingTop, 0);
   assert.equal(list.props.contentInsetAdjustmentBehavior, "never");
 });

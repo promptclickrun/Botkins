@@ -1,5 +1,4 @@
-// Pinned destinations use their own tab. From the phone dock, the rest share More.
-// Links from inside another screen keep their standalone page and native Back.
+// Pinned destinations use their own tab. The rest open as pages with Back.
 import { type Href, router } from "expo-router";
 import type { StackState } from "@/features/chat/chatNavigation";
 import { usePrefs } from "@/state/prefs";
@@ -28,9 +27,8 @@ export function showThreads(replace: boolean, stack?: StackState) {
   openPlace("chats");
 }
 
-export function openPlace(id: PlaceId, from: "page" | "dock" = "page") {
+export function openPlace(id: PlaceId) {
   if (isPin(id) && onBar(id)) return router.navigate(TAB_ROUTES[id] as Href);
-  if (from === "dock") return router.navigate({ pathname: "/all", params: { destination: id } } as Href);
   if (!isPin(id)) {
     const route = placeRoute(id);
     if (route) router.push(route as Href);

@@ -84,7 +84,7 @@ async function picker(prefs: ReturnType<typeof preferences>, settings = false) {
   const bots = [{ id: "a", name: "Pip" }, { id: "b", name: "Patch" }, { id: "hidden", name: "Hidden", hidden: true }];
   const viewer = { live: true, chat: true, main: true, createChat: true, viewChats: true, view: true, personId: "owner" };
   const component = phoneModule("../src/features/home/StartScreen", {
-    "react-native": { Modal: "Modal", ScrollView: "ScrollView", View: "View", useWindowDimensions: () => ({ width: 390, height: 844, fontScale: 1 }) },
+    "react-native": { StyleSheet: { absoluteFill: {} }, Modal: "Modal", ScrollView: "ScrollView", View: "View", useWindowDimensions: () => ({ width: 390, height: 844, fontScale: 1 }) },
     "react-native-safe-area-context": { useSafeAreaInsets: () => ({ top: 0, bottom: 0 }) },
     "@react-native-menu/menu": { MenuView: "Menu" },
     "lucide-react-native": new Proxy({}, { get: (_, key) => String(key) }),
@@ -120,6 +120,8 @@ test("the preview highlights the launch tab without rearranging a default or per
       assert.deepEqual(icons.map(node => node.type), expected);
       assert.deepEqual(icons.filter(node => node.parent?.props.style.backgroundColor === "highlight").map(node => node.type), [label === "Inbox" ? "Inbox" : "MessageCircle"]);
     }
+    await view.tap("Dismiss start screen");
+    assert.equal(view.tree.findAllByType("Modal").length, 0);
     await view.unmount();
   }
 });

@@ -69,7 +69,7 @@ export function useFeedItems({ chatId, view, runPart, streaming, group, pending 
       marks, timeline, group, prefs, ownership,
       screens: panesOn ? panels?.filter((panel) => panel.kind === "screen") : undefined,
       // Whole-reply mode can receive reasoning before it receives any reply text.
-      livePlaceholder: streamOpen || (!!underWay(runPart) && prefs.showThinking !== false),
+      livePlaceholder: streamOpen || (!!underWay(runPart) && prefs.work !== "off" && prefs.showThinking !== false),
       ledgerWorkerIds, workerRuns, writing,
       alertWorkers: hideHistory ? chatWorkers : undefined, visibleRequests,
       bots,

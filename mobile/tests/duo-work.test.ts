@@ -4,6 +4,7 @@ import { act, createContext, createElement as el } from "react";
 import { mount, phoneModule } from "./render-phone";
 import { countPhoneTimers } from "./phone-timers";
 import { fitHeaderWork, visibleWork, workActions, workChoices, workPlacement } from "../src/features/chat/duoActions";
+import { CustomDock } from "../src/ui/windowRegion";
 import { menuBounds } from "../src/ui/duoLayout";
 
 test("the active header owns portrait Duo and tablet work; only a ready Touch Bar takes it away", () => {
@@ -129,7 +130,8 @@ test("Duo never enters the regular iPhone control path while the first hinge sam
     pushed = true;
     await act(() => screen.root.update(el(Probe)));
     const page = screen.root.root.findByType("Shape" as never).props;
-    assert.equal(page.rail, null, "a pushed page must not double-pad for the rail");
+    assert.equal(page.rail, available ? "right" : null, "the headerless destination owns the same safe edges as its tab");
+    assert.equal(page.tabRoom, 0);
     assert.equal(page.hasWorkRail, available, "the system bar still owns the work buttons");
   }
 });
@@ -228,7 +230,13 @@ test("Todos and Activity live only in the native Touch Bar, including while atta
   await act(async () => anchor().props.onWorkReady({ nativeEvent: { ready: false } }));
   assert.equal(taps().length, 0, "detachment never promotes actions into chat");
   assert.deepEqual(ready, [true, false]);
+  const detached = anchor().props;
   await act(async () => root.update(build(false)));
+  const beforeLate = ready.length;
+  detached.onWorkReady({ nativeEvent: { ready: true } });
+  detached.onWorkPress({ nativeEvent: { key: "todos" } });
+  assert.equal(ready.length, beforeLate, "ignore events from the previous bar");
+  assert.deepEqual(picks, ["todos", "activity"]);
   assert.equal(root.toJSON(), null, "no rail means no work row or reserved space");
   await act(async () => root.update(build(true)));
   assert.equal(taps().length, 0);
@@ -294,6 +302,7 @@ test("Duo rotation pairs corner insets with their frame and ignores a late divis
   frame = book;
   await render();
   assert.equal(read().pose, "book", "use the active region without waiting for a hinge angle");
+  assert.equal(read().hasWorkRail, true);
   assert.deepEqual(read().margins, { marginRight: book.width - adapted.right - fold.x });
   await act(() => emit({ ...sample, regions: [] }));
   assert.equal(read().pose, "flat");
@@ -308,4 +317,23 @@ test("Duo rotation pairs corner insets with their frame and ignores a late divis
   assert.equal(read().pose, "laptop");
   assert.deepEqual(read().margins, { marginBottom: 486 });
   assert.equal(read().phoneDock, false);
+
+  // Folding from the inner display may update the outer safe area before the native edge.
+  frame = { width: 466, height: 678 };
+  raw = { top: 0, bottom: 21, left: 0, right: 84 };
+  adapted = { ...raw, left: 26 };
+  await render();
+  assert.equal(read().hasWorkRail, false, "a stale inner sample cannot attach buttons over the cover");
+  await act(() => emit({ window: frame, edge: "leading" }));
+  assert.equal(read().hasWorkRail, false, "the wrong side has no space for the bar");
+  await act(() => emit({ window: frame, edge: "trailing" }));
+  assert.equal(read().hasWorkRail, true);
+  await act(() => emit({ window: frame, edge: null }));
+  assert.equal(read().hasWorkRail, false, "a lingering edge inset alone cannot own the controls");
+
+  await act(() => emit({ window: frame, edge: "trailing" }));
+  await act(() => screen.root.update(el(CustomDock, { value: true }, el(Probe))));
+  assert.equal(read().phoneDock, true, "a pinned Space uses its custom dock even with a vertical bar");
+  assert.equal(read().tabRoom + adapted.bottom, 52 + 13, "composer stops exactly above the floating dock");
+  assert.equal(read().right, 84);
 });

@@ -31,8 +31,8 @@ function Library({ dock }: { dock: boolean }) {
   const params = dock ? {} : route;
   const shape = useShape();
   const [selected, select] = useState<string>();
-  const left = space.xl + (dock && !shape.duo ? shape.left : 0);
-  const right = space.xl + (dock && !shape.duo ? shape.right : 0);
+  const left = space.xl + (!shape.duo ? shape.left : 0);
+  const right = space.xl + (!shape.duo ? shape.right : 0);
   // All › Files opens without a bot: it shows the first tab's bot, and a row of bots to pick another.
   const bots = useBots();
   const homeBot = useHomeId(usePrefs(fixedStart), usePrefs(prefs => prefs.homeBot));
@@ -55,9 +55,6 @@ function Library({ dock }: { dock: boolean }) {
   const header = (
     <View style={{ gap: space.lg, paddingBottom: space.md }}>
       <View style={{ gap: 2 }}>
-        {!dock && !shape.duo && <T variant="display" accessibilityRole="header" numberOfLines={2}>
-          {title}
-        </T>}
         {!folder && !!bot && (
           <T variant="subhead" color="muted" numberOfLines={1}>
             {bot.name}
@@ -97,7 +94,7 @@ function Library({ dock }: { dock: boolean }) {
   const content = (
     <View style={{ flex: 1, backgroundColor: hasBackdrop ? "transparent" : colors.canvas }}>
       {hasBackdrop && <BackdropLayer backdrop={backdrop} />}
-      {dock && !shape.duo && <CompactHeader title="Files" top={insets.top} left={left} right={right} />}
+      {!shape.duo && <CompactHeader back={!dock} title={folder ? title : "Files"} top={insets.top} left={left} right={right} />}
       <FlatList<Artifact>
         style={{ backgroundColor: "transparent" }}
         data={can ? list.items : []}
@@ -114,7 +111,7 @@ function Library({ dock }: { dock: boolean }) {
         onEndReached={() => !list.end && list.more()}
         onEndReachedThreshold={0.5}
         refreshControl={can ? <RefreshControl refreshing={list.refreshing} onRefresh={() => void list.refresh()} tintColor={colors.muted} /> : undefined}
-        contentInsetAdjustmentBehavior={dock || shape.duo ? "never" : "automatic"}
+        contentInsetAdjustmentBehavior="never"
         contentContainerStyle={{ paddingLeft: left, paddingRight: right, paddingTop: space.sm, paddingBottom: shape.duo ? space.xxl : insets.bottom + space.xxl + (dock ? shape.tabRoom : 0) }}
         showsVerticalScrollIndicator={false}
         initialNumToRender={14}

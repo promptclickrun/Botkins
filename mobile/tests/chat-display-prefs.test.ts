@@ -27,6 +27,7 @@ test("chat display and typing preferences use their defaults and preserve choice
     return prefs;
   }
   const defaults = (await restart()).useChatPrefs.getState();
+  assert.equal(defaults.showModelUsed, false);
   assert.equal(defaults.realtimeReactions, true);
   assert.equal(defaults.inboxPinView, "half");
   assert.equal(defaults.composerStyle, "compressed");
@@ -36,7 +37,7 @@ test("chat display and typing preferences use their defaults and preserve choice
 
   // A pick is kept across restarts.
   const fresh = await restart();
-  fresh.setChatPrefs({ work: "off", composerStyle: "full", keepKeyboardOpenAfterSend: true, inboxPinView: "full", realtimeReactions: false });
+  fresh.setChatPrefs({ work: "off", showModelUsed: true, composerStyle: "full", keepKeyboardOpenAfterSend: true, inboxPinView: "full", realtimeReactions: false });
   await Promise.resolve();
   const picked = (await restart()).useChatPrefs.getState();
   assert.equal(picked.realtimeReactions, false);
@@ -44,6 +45,7 @@ test("chat display and typing preferences use their defaults and preserve choice
   assert.equal(picked.composerStyle, "full");
   assert.equal(picked.keepKeyboardOpenAfterSend, true);
   assert.equal(picked.work, "off");
+  assert.equal(picked.showModelUsed, true);
 
   // An older phone's pair, read once into Work in chat (settleSteps and settleThinking, then workFromPair):
   // Saved without a pick, Steps and Thinking were defaults: Lines.
@@ -53,6 +55,7 @@ test("chat display and typing preferences use their defaults and preserve choice
   assert.equal(before.composerStyle, "compressed");
   assert.equal(before.keepKeyboardOpenAfterSend, false, "older installations get the new default");
   assert.equal(before.work, "lines");
+  assert.equal(before.showModelUsed, false);
   // Picked Open steps: Full.
   stored = JSON.stringify({ steps: "show", stepsPicked: true, thinking: "hide" });
   assert.equal((await restart()).useChatPrefs.getState().work, "full");

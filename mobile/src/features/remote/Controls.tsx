@@ -178,6 +178,7 @@ export function ViewerPanel({ panel, close, details, bounds }: {
   return (
     <Modal visible transparent={!!bounds} presentationStyle={bounds ? "overFullScreen" : "pageSheet"} animationType={bounds ? "fade" : "slide"} supportedOrientations={["portrait", "landscape"]} onRequestClose={close}>
       {bounds ? <View accessibilityViewIsModal onAccessibilityEscape={close} style={{ flex: 1, ...bounds, backgroundColor: chrome.glass }}>
+        <Tap onPress={close} accessibilityLabel="Close panel" sink={1} hitSlop={0} feel="none" style={StyleSheet.absoluteFill} />
         <View style={{ flex: 1, borderRadius: 24, overflow: "hidden" }}>{body}</View>
       </View> : body}
     </Modal>

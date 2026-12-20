@@ -3,8 +3,8 @@
 // While the bot is thinking with no step running, "Coding" is the turn's live line and shimmers
 // (`shimmer`, T3 Code's "Thinking" row, the owner's pick 2026-11-23); a live thought then hangs
 // beside the word instead of flowing under it, so the word is one line the band can cross.
-import { useEffect, useState } from "react";
-import { View } from "react-native";
+import { useContext, useEffect, useState } from "react";
+import { Animated, View } from "react-native";
 import Svg, { Circle, Path } from "react-native-svg";
 import { InlineMedia, MediaCarousel } from "@/features/artifacts/ArtifactBits";
 import { useMessageLinks } from "@/features/artifacts/data";
@@ -14,8 +14,7 @@ import type { AvatarState } from "@/state/hooks";
 import { useChatPrefs } from "@/state/chatPrefs";
 import { BotAvatar, Markdown, space, T, Tap, tint, useTheme } from "@/ui";
 import { Shimmer } from "@/ui/Shimmer";
-import { useMotion } from "@/ui/useMotion";
-import { useElapsedClock } from "./useElapsedClock";
+import { ChatPhase } from "@/ui/chatMotion";
 import { WORK_FACE } from "./fold";
 
 /** About three lines of a folded thought: its end, where the bot is now. */
@@ -23,25 +22,26 @@ const TAIL = 150;
 
 const tailOf = (text: string) => (text.length > TAIL ? "…" + text.slice(-TAIL).trimStart() : text);
 
-/** Stepped 45-degree open arc for the newest active interim update. Shares the 1s elapsed clock
- * so it creates zero timers and freezes cleanly when Animations are off or Reduce Motion is on. */
+/** One turn, easing into and out of the same rest as the dots. No elapsed-time subscription. */
 function InterimArc({ color }: { color: string }) {
-  const canMove = useMotion(true);
-  const tick = useElapsedClock(canMove);
-  const deg = canMove ? (Math.floor(tick / 1000) % 8) * 45 : 0;
+  const phase = useContext(ChatPhase);
+  const rotate = phase?.interpolate({
+    inputRange: [0, 0.05, 0.1, 0.15, 0.85, 0.9, 0.95, 1],
+    outputRange: ["0deg", "3deg", "12deg", "30deg", "330deg", "348deg", "357deg", "360deg"],
+  }) ?? "0deg";
   return (
-    <View style={{ width: 14, height: 14, transform: [{ rotate: `${deg}deg` }] }}>
+    <Animated.View style={{ width: 14, height: 14, transform: [{ rotate }] }}>
       <Svg width={14} height={14} viewBox="0 0 16 16" fill="none">
         <Circle cx={8} cy={8} r={5.5} stroke={color} strokeOpacity={0.22} strokeWidth={1.8} />
         <Path d="M8 2.5A5.5 5.5 0 0 1 13.5 8" stroke={color} strokeWidth={1.8} strokeLinecap="round" />
       </Svg>
-    </View>
+    </Animated.View>
   );
 }
 
 /** Both the transcript and the activity list show everything the assistant said.
  * When `canvas` is true (active chat canvas), renders in faded ink with a leading mark:
- * older updates sit in italics with a subtle dot; the newest active update stays upright with a stepped arc. */
+ * older updates sit in italics with a subtle dot; the newest active update stays upright with a turning arc. */
 export function UpdateBody({
   text,
   chatId,

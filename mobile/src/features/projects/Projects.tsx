@@ -1,4 +1,4 @@
-import { router, Stack, useLocalSearchParams } from "expo-router";
+import { router, useLocalSearchParams } from "expo-router";
 import { FolderPlus, Plus, X } from "lucide-react-native";
 import { Fragment, useMemo, useState } from "react";
 import { View } from "react-native";
@@ -130,8 +130,7 @@ function ProjectsScreen({ tab = false }: { tab?: boolean }) {
     );
   }
   return (
-    <Page title={tab ? "Projects" : undefined} tab={tab} actions={tab ? action : undefined} keyboard>
-      {!tab && <Stack.Screen options={{ headerTitle: "Projects", headerRight: () => action }} />}
+    <Page destination title="Projects" tab={tab} actions={action} keyboard>
       {!ready ? <Loading /> : member ? <EmptyState title="Only the owner can manage projects" /> : <ProjectList adding={adding} setAdding={setAdding} />}
     </Page>
   );

@@ -22,7 +22,7 @@ export default function TeamWork({ tasks = false, dock = false }: { tasks?: bool
   const project = projects.find((item) => item.id === picked) ?? projects[0];
   const title = tasks ? "Tasks" : "Projects";
   return (
-    <Page tab={dock} title={title}>
+    <Page destination tab={dock} title={title}>
       {!shared || !project || (tasks && !seeTasks) ? <EmptyState title={"No " + title.toLowerCase() + " shared with your role"} /> : (
         <>
           <Label>Shared projects</Label>

@@ -5,6 +5,7 @@ import { cleanSources, levelsOf } from "../src/device/tools";
 import { act, createElement } from "react";
 import { create } from "zustand";
 import { mount, phoneModule } from "./render-phone";
+import { layoutBoxes } from "./yoga-layout";
 import * as tools from "../src/device/tools";
 
 test("the ordinary iPhone build includes HomeKit and Reminders, without granting either source", () => {
@@ -71,6 +72,37 @@ test("policy sent to a v1 computer never widens a read-only limit or breaks othe
   assert.equal(devicePolicyForHost({ calendar: "read" }, limits, "mac", true).homekitV2, undefined);
 });
 
+test("permission choices wrap at their actual width, with the selection thumb filling the row", async t => {
+  const { Segmented } = phoneModule("../src/ui/Bits", {
+    "react-native": { View: "View", StyleSheet: { hairlineWidth: 0.5 } },
+    "react-native-reanimated": { __esModule: true, default: { View: "AnimatedView" }, useSharedValue: value => ({ value }), useAnimatedStyle: fn => fn(), withSpring: x => x },
+    "@/state/prefs": { usePrefs: fn => fn({ backdrop: "clean" }) },
+    "./Text": { T: props => createElement("T", { ...props, style: { fontSize: 21, lineHeight: 26 } }) }, "./Button": {}, "./Tap": { Tap: "Tap" },
+    "./theme": { useTheme: () => ({ colors: {}, control: { segmented: 34 } }), radius: { md: 16 }, slopFor: () => 0 },
+  });
+  for (const label of ["Set and cancel", "Play and change"]) {
+    const options = [{ label: "Off", value: "off" }, { label: "Read", value: "read" }, { label, value: "interact" }];
+    const { root, unmount } = await mount(createElement("View", null, createElement(Segmented, { options, value: "interact", wrapLabels: true })));
+    t.after(unmount);
+    const text = root.root.findAllByType("T").find(t => t.props.children === label)!;
+    assert.equal(text.props.numberOfLines, 0);
+    assert.ok(text.props.center);
+    const track = root.root.findByProps({ accessibilityRole: "tablist" }).props.style[0];
+    assert.ok(track.minHeight >= 44);
+    assert.equal(track.height, undefined);
+    assert.equal(root.root.findByType("AnimatedView").props.style[0].bottom, 3);
+    for (const width of [240, 280, 340, 480]) {
+      const boxes = await layoutBoxes(root.toJSON(), width, 460);
+      const choice = boxes.filter(b => b.label.endsWith(":Tap"))[2]!;
+      const words = boxes.find(b => b.label.includes(label))!;
+      assert.ok(words.height >= 52, label);
+      assert.ok(choice.height >= words.height + 12);
+      assert.ok(words.x >= choice.x && words.x + words.width <= width);
+      assert.ok(words.y >= choice.y && words.y + words.height <= choice.y + choice.height);
+    }
+  }
+});
+
 test("Apple Home shows the legacy selection separately and requires a tap to enable inventory", async t => {
   const caps = new Set(["device-v1", "device-policy-v1", "device-homekit-v1"]);
   const events: unknown[] = [];
@@ -91,6 +123,7 @@ test("Apple Home shows the legacy selection separately and requires a tap to ena
   const { root, unmount } = await mount(createElement(DeviceAccess));
   t.after(unmount);
   const tabs = () => root.root.findByType("Tabs").props;
+  assert.equal(tabs().wrapLabels, true);
   assert.deepEqual(tabs().options.map(item => item.value), ["off", "interact"]);
   caps.add("device-homekit-v2");
   await act(async () => root.update(createElement(DeviceAccess)));

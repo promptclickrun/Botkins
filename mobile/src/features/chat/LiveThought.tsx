@@ -14,7 +14,7 @@ export function LiveThought({ text, active = true }: { text: string; active?: bo
   const line = (color: "muted" | "ink") => <T variant="subhead" color={color} style={{ fontSize: 15, lineHeight: LIVE_THOUGHT.lineHeight }}>{text}</T>;
   return (
     <View style={workWidth} accessible accessibilityLabel={"Thinking: " + text} accessibilityLiveRegion="polite">
-      <Shimmer on={active} smooth lit={line("ink")}>{line("muted")}</Shimmer>
+      <Shimmer on={active} lit={line("ink")}>{line("muted")}</Shimmer>
     </View>
   );
 }

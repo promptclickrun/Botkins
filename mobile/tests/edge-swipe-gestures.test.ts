@@ -619,6 +619,13 @@ test("Drawer closes via swipe toward its leading edge, cancels midway, and mirro
     assert.equal(closed, 1);
 
     await mounted.unmount();
+    const reopened = await mount(el(mod.default));
+    const outside = reopened.root.root.findByProps({ accessibilityLabel: "Close drawer" });
+    assert.equal(outside.props.style, rn.StyleSheet.absoluteFill);
+    assert.equal(outside.findAllByType("Glass").length, 0, "the menu itself is outside the dismiss target");
+    await act(async () => outside.props.onPress());
+    assert.equal(closed, 2, "tapping the backdrop pops only the drawer");
+    await reopened.unmount();
   }
 });
 

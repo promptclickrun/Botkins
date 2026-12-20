@@ -26,14 +26,27 @@ test("a subagent's page reads as a chat, and its message box sends to the worker
   const theme = { useTheme: () => ({ colors: {}, type: {} }), space: {}, radius: {} };
   const rows = phoneModule("../src/features/chat/WorkerChatRows", {
     "./MessageEditor": { MessageEditor: "Input" },
+    "@/ui/chatMotion": { ChatMotion: "Motion" },
     "@/ui/Shimmer": { Shimmer: "Shimmer" },
     "lucide-react-native": { ArrowUp: "Up", ChevronDown: "Down", ChevronRight: "Right", Clock: "Clock", CornerUpRight: "Steer" },
     "react-native": { StyleSheet: { hairlineWidth: 1 }, TextInput: "Input", View: "View" },
     "@/state/chatPrefs": { useChatPrefs: (pick: (state: typeof prefs) => unknown) => pick(prefs) },
     "@/ui": { ...theme, Glass: "Glass", Label: "Label", Markdown: "Markdown", T: "Text", Tap: "Tap" },
-    "./bits": { workWidth: {} }, "./childWork": work, "./FoldRow": { flipFold() {}, TrailList: "Trail", useFoldOpen: () => false },
+    "./bits": { workWidth: {} }, "./childWork": work, "./FoldRow": { flipFold() {}, TrailList: "Trail", useFoldOpen: (_key, initial) => initial },
     "./LiveThought": { LiveThought: "Thought" }, "./Ripple": { Ripple: "Ripple" },
   });
+  const live = el(rows.WorkerLive, { row, item: { kind: "work", key: "active", steps: detail.log, thoughts: [], steers: [] }, inView: {} });
+  prefs.work = "full";
+  const preview = await mount(live);
+  const dots = preview.root.root.findByType("Ripple");
+  assert.equal(preview.root.root.findAllByType("Trail").length, 1);
+  prefs.work = "off";
+  await act(async () => preview.root.update(el(rows.WorkerLive, live.props)));
+  assert.equal(preview.root.root.findByType("Ripple"), dots);
+  assert.equal(preview.root.root.findAllByType("Trail").length, 0);
+  assert.equal(preview.root.root.findAllByType("Shimmer").length, 0);
+  await preview.unmount();
+  prefs.work = "lines";
   const { default: WorkerThread } = phoneModule("../src/features/chat/WorkerThread", {
     "@legendapp/list/react-native": { LegendList: ({ data, renderItem, ListHeaderComponent }: { data: { key: string }[]; renderItem: (info: { item: unknown }) => ReactNode; ListHeaderComponent: ReactNode }) => el("List", null, ListHeaderComponent, ...data.map((item) => el("Entry", { key: item.key }, renderItem({ item })))) },
     "@react-native-menu/menu": { MenuView: "Menu" },
@@ -64,7 +77,8 @@ test("a subagent's page reads as a chat, and its message box sends to the worker
     assert.ok(screen.root.root.findAllByType("Text").some((node) => text(node) === "Steered"), "a steer says so under the bubble");
     assert.ok(screen.root.root.findAll((node) => node.type === "Tap" && /^Worked for 47 seconds/.test(node.props.accessibilityLabel ?? "")).length, "finished work is the chat's fold line");
     assert.equal(screen.root.root.findAllByType("Ripple").length, 1, "the turn under way shows Ripple");
-    assert.equal(screen.root.root.findByType("Shimmer").props.smooth, true);
+    assert.equal(screen.root.root.findByType("Motion").props.active, true);
+    assert.equal(screen.root.root.findByType("Shimmer").props.on, true);
     // The message box steers while it works, and clears once the message went.
     const input = () => screen.root.root.findByType("Input");
     assert.equal(input().props.placeholder, "Steer Test runner…");

@@ -1,4 +1,4 @@
-import { useLocalSearchParams } from "expo-router";
+import { Stack, useLocalSearchParams } from "expo-router";
 import { LayoutGrid } from "lucide-react-native";
 import { useEffect, useMemo, useState } from "react";
 import { FlatList, type ListViewToken, View } from "react-native";
@@ -45,9 +45,6 @@ export default function Category() {
 
   const header = (
     <View style={{ gap: space.xl, paddingBottom: space.xl }}>
-      <T variant="display" accessibilityRole="header" numberOfLines={2} style={{ marginBottom: space.xs }}>
-        {title}
-      </T>
       <SearchField value={query} onChange={setQuery} label={all ? "Search all apps" : "Search " + title} />
     </View>
   );
@@ -66,6 +63,7 @@ export default function Category() {
 
   return (
     <View style={{ flex: 1, backgroundColor: hasBackdrop ? "transparent" : colors.canvas }}>
+      <Stack.Screen options={{ title }} />
       {hasBackdrop && <BackdropLayer backdrop={backdrop} />}
       <FlatList
         style={{ backgroundColor: "transparent" }}
