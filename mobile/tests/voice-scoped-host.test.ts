@@ -357,12 +357,16 @@ test("VoiceDock and useLiveSession pin secondary calls to target host and ignore
   const started: Record<string, unknown>[] = [];
   let ends = 0;
   const wake: string[] = [];
+  let meterStarts = 0;
+  let sample: (level: number) => void;
   const pipClose: (() => void)[] = [];
   let pipStops = 0;
   class FakeController {
     constructor(readonly opts: Record<string, unknown>) {}
     subscribe(fn: (s: object) => void) {
-      fn({ status: "listening", problem: null, started: true, muted: false, speaker: false, input: "conversation", holding: false, level: 0, metered: false, botSound: false, savesTurns: true, savesHistory: true, captions: [] });
+      const state = { status: "listening", problem: null, started: true, muted: false, speaker: false, input: "conversation", holding: false, level: 0, metered: false, botSound: false, savesTurns: true, savesHistory: true, captions: [] };
+      sample = level => fn({ ...state, level, metered: true });
+      fn(state);
       return () => {};
     }
     start() {
@@ -377,14 +381,14 @@ test("VoiceDock and useLiveSession pin secondary calls to target host and ignore
   const useLiveSessionMod = phoneModule("../src/features/voice/useLiveSession", {
     "react-native": {
       Platform: { OS: "ios" },
-      Animated: { Value: class { stopAnimation() {} }, timing: () => ({ start() {} }) },
+      Animated: { Value: class { stopAnimation() {} interpolate() {} }, timing: () => ({ start() { meterStarts++; } }) },
     },
     "@/state/hooks": { useCapability: () => false },
     "@/state/store": env.storeStub,
     "@/state/useAppActive": { useAppActive: (enabled: boolean) => enabled },
     "@/data/botLook": { colorsOf: () => [], lookOf: () => ({}) },
     "@/ui": { useTheme: () => ({ dark: false }) },
-    "@/ui/useMotion": { useMotion: () => false },
+    "@/ui/useMotion": { useMotion: (enabled = true) => enabled },
     "./liveCall": liveCallMod,
     "./live/session": { LiveSessionController: FakeController, phoneLiveKit: () => ({}) },
     "./workingSound": { liveWorkingSound: { start() {}, stop() {}, onSound: () => () => {} }, phoneWorkingLevel() {} },
@@ -447,6 +451,26 @@ test("VoiceDock and useLiveSession pin secondary calls to target host and ignore
   assert.equal(pipClose.length, 1);
   assert.equal(pipStops, 0);
   assert.deepEqual(wake, ["on"]);
+
+  // A mounted dock stops owning the display when covered, even if the app stays in front.
+  await act(async () => sample(0.1));
+  assert.equal(meterStarts, 1);
+  await act(async () => tree.root.update(createElement(VoiceDock, { chatId: CHAT_B, active: true, visible: false })));
+  await act(async () => sample(0.15));
+  assert.equal(meterStarts, 1, "a sheet covers the focused chat");
+  assert.deepEqual(wake, ["on", "off"]);
+  await act(async () => tree.root.update(createElement(VoiceDock, { chatId: CHAT_B, active: false })));
+  await act(async () => sample(0.2));
+  assert.equal(meterStarts, 1, "no animations for a hidden meter");
+  assert.deepEqual(wake, ["on", "off"]);
+  assert.equal(tree.root.root.findByType("BotAvatar" as never).props.animated, false);
+  assert.equal(ends, 0);
+  assert.equal(pipStops, 0);
+  await act(async () => tree.root.update(createElement(VoiceDock, { chatId: CHAT_B, active: true })));
+  await act(async () => sample(0.3));
+  assert.equal(meterStarts, 2);
+  assert.deepEqual(wake, ["on", "off", "on"]);
+  assert.equal(started.length, 1);
 
   // Switching settingsHostId in Unified mode must NOT restart or end the call.
   await act(async () => {

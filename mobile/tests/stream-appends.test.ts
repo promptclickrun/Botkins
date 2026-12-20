@@ -62,7 +62,9 @@ for (const [phone, host] of [[true, true], [true, false], [false, true]]) {
     const id = chat.id;
     const parts = () => useApp.getState().parts;
     async function change(write: () => void) {
-      await until(() => link.waiters.size === 1);
+      // Start with an idle host. A costly previous build can still be coalescing changes
+      // when the next poll arrives, which would measure that cooldown as delivery time.
+      await until(() => link.waiters.size === 1 && Date.now() >= (link.rebuildDue ?? 0));
       const [waiter] = link.waiters;
       write();
       backend.changed();
@@ -227,6 +229,13 @@ test("bounded thinking previews preserve separators and skip unrelated speakers"
 test("negotiated reasoning appends do not replay a working run", async (t) => {
   const { backend, link, phone } = await setup(t);
   const client = await phone(true, undefined, { lightSteps: true });
+  // Measure distinct builds. During the host's one-second rebuild cooldown a zero-wait
+  // sync can return no changes, leaving this test without a version to acknowledge.
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  const change = () => {
+    t.mock.timers.tick(1001);
+    backend.changed();
+  };
   const chat = backend.state.chats.find((c) => !c.botIds)!;
   const id = chat.id;
   backend.state.streams[id] = "reply";
@@ -245,7 +254,7 @@ test("negotiated reasoning appends do not replay a working run", async (t) => {
   const text = first.parts["text:" + id];
   backend.state.thinking[id] += " next";
   backend.state.runs[0].reasoning[0].text += " next";
-  backend.changed();
+  change();
   const next = await client.call<any>("link.sync", {
     epoch: link.epoch,
     have: first.v,
@@ -264,7 +273,7 @@ test("negotiated reasoning appends do not replay a working run", async (t) => {
   for (let update = 2; update <= 100; update++) {
     backend.state.thinking[id] += " x";
     backend.state.runs[0].reasoning[0].text += " x";
-    backend.changed();
+    change();
     const news = await client.call<any>("link.sync", {
       epoch: link.epoch,
       have: latest.v,
@@ -275,6 +284,7 @@ test("negotiated reasoning appends do not replay a working run", async (t) => {
       wait: 0,
     });
     assert.equal(news.parts["run:" + id], undefined);
+    assert.deepEqual(news.parts["reasoning:" + id].items, [{ id: "thought", started: 1, from: reasoningOffset, add: " x" }]);
     bytes += JSON.stringify(news.parts).length;
     latest = news;
     thinkingOffset += 2;
@@ -282,7 +292,7 @@ test("negotiated reasoning appends do not replay a working run", async (t) => {
   }
   assert.ok(bytes < 100 * 500, "100 reasoning updates stay bounded to deltas");
   backend.state.runs[0].steps[0].input += " changed";
-  backend.changed();
+  change();
   const afterToolBody = await client.call<any>("link.sync", {
     epoch: link.epoch,
     have: latest.v,
@@ -621,11 +631,13 @@ test("the first reply fragment goes at once, and the next chunk waits for the li
 });
 
 test("reply text uses the live clock even without spaces, thinking still waits for sentence ends", async (t) => {
-  const { backend, link, phone } = await setup(t, true, { every: 700, direct: 250, holdMax: 800 });
-  const received: { at: number; news: Record<string, any> }[] = [];
+  const direct = 250;
+  const { backend, link, phone } = await setup(t, true, { every: 700, direct, holdMax: 800 });
+  const received: { at: number; sentAt: number; news: Record<string, any> }[] = [];
   const syncs: Record<string, unknown>[] = [];
   const client = await phone(true, (news) => {
-    received.push({ at: Date.now(), news });
+    const [session] = link.sessions.values();
+    received.push({ at: Date.now(), sentAt: session.lastWords, news });
     applyParts(news);
   }, { textStreaming: () => "chunks" });
   const sync = link.sync.bind(link);
@@ -658,7 +670,9 @@ test("reply text uses the live clock even without spaces, thinking still waits f
     assert.ok(stream[id].startsWith(r.news["text:" + id].stream));
     assert.doesNotMatch(r.news["text:" + id].stream, /[\ud800-\udbff]$/, "split an emoji");
   }
-  for (let i = 1; i < texts.length; i++) assert.ok(texts[i].at - texts[i - 1].at >= 230, "two chunks closer than the live clock");
+  // A slow first HTTP response can put two arrivals close together. Check the rate limit
+  // at the sender, and the latency and number of updates at the phone.
+  for (let i = 1; i < texts.length; i++) assert.ok(texts[i].sentAt - texts[i - 1].sentAt >= direct, "two chunks closer than the live clock");
   // Faster than the slow clock, and not waiting for a sentence's end: that is what makes it feel written.
   assert.ok(texts.some((r, i) => i > 0 && r.at - texts[i - 1].at < 600), "no chunk came sooner than the slow clock");
   assert.ok(texts.some((r) => !/([.!?\u3002]\s*|\n)$/.test(r.news["text:" + id].stream)), "every chunk waited for a sentence's end");

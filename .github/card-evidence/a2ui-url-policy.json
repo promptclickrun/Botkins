@@ -1,0 +1,86 @@
+[
+  {
+    "source": "desktop/src/A2uiSurface.tsx", "client": "desktop", "route": "Chat > media and navigation buttons",
+    "action": "Render a denied image, video and poster, then press a denied and an allowed link.",
+    "outcome": "No blocked request, receipt or continuation. Only the allowed destination reaches the bridge. Three local warnings and one local error contain no path or token.",
+    "test": "desktop/test/card-proof.mjs"
+  },
+  {
+    "source": "desktop/src/A2uiSurface.tsx", "client": "desktop", "route": "Updated cards > media and pending functions",
+    "action": "Change a bound URL and host policy, render a rewritten clip and receive an unactivated openUrl.",
+    "outcome": "The denied source and fallback disappear, the proxy is applied once and one activation refusal returns. No bot turn starts.",
+    "test": "desktop/test/a2ui-render.test.mjs"
+  },
+  {
+    "source": "mobile/src/features/chat/A2uiSurface.tsx", "client": "phone", "route": "Chat > image, audio, video and poster",
+    "action": "Mount the phone renderer with denied and rewritten values, update the data and policy, and simulate missing players.",
+    "outcome": "No denied URI reaches Image, audio, the WebView or a fallback action. A valid HTTPS clip retains its fallback when a player is missing. Verified with the React Native harness, not physical playback.",
+    "test": "mobile/tests/a2ui-surface.test.ts"
+  },
+  {
+    "source": "mobile/src/features/chat/A2uiSurface.tsx", "client": "phone", "route": "Chat > buttons and pending renderer calls",
+    "action": "Press blocked and rewritten links, then mount an unactivated host call.",
+    "outcome": "A rejected press produces a local error and no host action, receipt or continuation. The rewritten URL opens once. The pending call gets one activation refusal.",
+    "test": "mobile/tests/a2ui-surface.test.ts"
+  },
+  {
+    "source": "desktop/src/RichText.tsx", "client": "desktop", "route": "Panel > Markdown link and picture",
+    "action": "Render two external destinations in card Markdown.",
+    "outcome": "Both controls use card navigation and expose no browser href or source.",
+    "test": "desktop/test/a2ui-render.test.mjs"
+  },
+  {
+    "source": "mobile/src/ui/Markdown.tsx", "client": "phone", "route": "Panel > Markdown link and picture",
+    "action": "Press both links in a mounted Markdown panel.",
+    "outcome": "Each sends its destination to the card's navigation handler once.",
+    "test": "mobile/tests/markdown-feed.test.ts"
+  },
+  {
+    "source": "mobile/link-host/a2ui-url.mjs", "client": "phone", "route": "Link > contextual URL policy",
+    "action": "Exercise F-CORE-47 spelling, hosts, ports, rewrites and redactions.",
+    "outcome": "Invalid input never reaches policy. Invalid rewrites cannot widen the baseline.",
+    "test": "desktop/test/a2ui-url-policy.test.mjs"
+  },
+  {
+    "source": "desktop/desktop/link/a2ui-url.mjs", "client": "desktop", "route": "Link > contextual URL policy",
+    "action": "Run the phone vectors against the desktop mirror.",
+    "outcome": "Both clients agree on URL contexts, host matching, blocked values and redaction.",
+    "test": "desktop/test/a2ui-url-policy.test.mjs"
+  },
+  {
+    "source": "mobile/link-host/a2ui.mjs", "client": "phone", "route": "Link > catalog resolution and openUrl",
+    "action": "Resolve annotated bindings, lists and expressions and execute a blocked call.",
+    "outcome": "A denied property has no value. Only the correlated EXECUTION_ERROR goes on the wire.",
+    "test": "desktop/test/a2ui-url-policy.test.mjs"
+  },
+  {
+    "source": "desktop/desktop/link/a2ui.mjs", "client": "desktop", "route": "Link > catalog resolution and openUrl",
+    "action": "Resolve the same catalog and failed navigation through the mirrored runtime.",
+    "outcome": "The data model is unchanged. No blocked destination reaches a handler or confirmation.",
+    "test": "desktop/test/a2ui-url-policy.test.mjs"
+  },
+  {
+    "source": "desktop/desktop/link/a2ui.d.mts", "client": "desktop", "route": "Desktop > surface URL options",
+    "action": "Typecheck and mount the renderer with host callbacks.",
+    "outcome": "The renderer accepts a typed policy and delivers redacted issues.",
+    "test": "desktop/test/a2ui-render.test.mjs"
+  },
+  {
+    "source": "mobile/link-host/a2ui.d.mts", "client": "phone", "route": "Phone > surface URL options",
+    "action": "Typecheck and mount the renderer with host callbacks.",
+    "outcome": "The renderer accepts the shared types and delivers the same issue shapes.",
+    "test": "mobile/tests/a2ui-surface.test.ts"
+  },
+  {
+    "source": "desktop/desktop/link/a2ui-recipe.mjs", "client": "desktop", "route": "Recipe > resolved navigation",
+    "action": "Resolve credentials and private URLs in actions and list items.",
+    "outcome": "Recipe validation rejects the destinations and omits credentials, paths and tokens.",
+    "test": "desktop/test/a2ui-url-policy.test.mjs"
+  },
+  {
+    "source": "mobile/link-host/a2ui-recipe.mjs", "client": "phone", "route": "Recipe > public HTTPS restriction",
+    "action": "Validate private destinations, noncanonical URLs and host rewrites.",
+    "outcome": "The recipe guard retains the stricter public-only boundary on both clients.",
+    "test": "desktop/test/a2ui-url-policy.test.mjs"
+  }
+]

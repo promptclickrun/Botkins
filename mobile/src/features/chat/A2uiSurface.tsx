@@ -90,11 +90,14 @@ import {
   isA2uiAcknowledgement,
   isCardDeckStepResolved,
   isDestructiveA2uiAction,
-  isSafeA2uiMediaUrl,
+  createA2uiSurfaceUrls,
+  type A2uiUrlOptions,
+  type A2uiUrlIssue,
   isSafeA2uiUrl,
   lookupCatalogFunction,
   normalizeA2uiTable,
   parseSpaceDeepLink,
+  recipeUrlPolicy,
   pendingA2uiDecisions,
   resolveAccessibleSpace,
   resolveActionConfirmConfig,
@@ -265,7 +268,7 @@ function requestControls(): typeof import("./RequestPanel") {
   return require("./RequestPanel");
 }
 type DirectDecision = { mode: "direct"; danger: boolean; room: number; bot?: string; onPrivate: () => void; onSent: () => void };
-type Props = {
+type Props = A2uiUrlOptions & {
   /** Only a local projection can lay out nodes around native controls and a scrolling body. */
   localCard?: (node: (id: string) => ReactNode, error: string, setError: (message: string) => void) => ReactNode;
   /** Host-only substitution for a local component, never serialized or sent as an A2UI action. */
@@ -464,7 +467,9 @@ function alignStyle(v: unknown) {
   }
 }
 
-function MobileInlineAudioPlayer({ url, description }: { url: string; description?: string }) {
+type MediaProps = { url?: string; description?: string; onOpenLink: () => void };
+
+function MobileInlineAudioPlayer({ url, description, onOpenLink }: MediaProps) {
   const { colors } = useTheme();
   const [playing, setPlaying] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -493,10 +498,7 @@ function MobileInlineAudioPlayer({ url, description }: { url: string; descriptio
   }, [url]);
 
   const audio = audioModule();
-  const canPlay = isSafeA2uiMediaUrl(url) && !!audio && !failed;
-  const safeExternal = isSafeA2uiUrl(url);
-
-  if (!canPlay) {
+  if (!url || !audio || failed) {
     return (
       <View
         style={{
@@ -514,8 +516,8 @@ function MobileInlineAudioPlayer({ url, description }: { url: string; descriptio
         <T variant="footnote" color="muted" style={{ flex: 1 }}>
           {description || "Audio clip"}
         </T>
-        {safeExternal && (
-          <Button title="Open" icon={ExternalLink} variant="secondary" size="sm" style={{ alignSelf: "center" }} onPress={() => openLink(url)} accessibilityLabel={`Open ${description || "audio"}`} />
+        {url && isSafeA2uiUrl(url) && (
+          <Button title="Open" icon={ExternalLink} variant="secondary" size="sm" style={{ alignSelf: "center" }} onPress={onOpenLink} accessibilityLabel={`Open ${description || "audio"}`} />
         )}
       </View>
     );
@@ -575,7 +577,7 @@ function MobileInlineAudioPlayer({ url, description }: { url: string; descriptio
   );
 }
 
-function MobileInlineVideoPlayer({ url, posterUrl, description }: { url: string; posterUrl?: string; description?: string }) {
+function MobileInlineVideoPlayer({ url, posterUrl, description, onOpenLink }: MediaProps & { posterUrl?: string }) {
   const { colors } = useTheme();
   const [failed, setFailed] = useState(false);
   const webRef = useRef<any>(null);
@@ -595,11 +597,7 @@ function MobileInlineVideoPlayer({ url, posterUrl, description }: { url: string;
     };
   }, [url]);
 
-  const canPlay = isSafeA2uiMediaUrl(url) && !!WebViewComp && !failed;
-  const safeExternal = isSafeA2uiUrl(url);
-  const safePoster = posterUrl && isSafeA2uiUrl(posterUrl, { allowDataImage: true }) ? posterUrl : "";
-
-  if (!canPlay) {
+  if (!url || !WebViewComp || failed) {
     return (
       <View
         style={{
@@ -617,15 +615,16 @@ function MobileInlineVideoPlayer({ url, posterUrl, description }: { url: string;
         <T variant="footnote" color="muted" style={{ flex: 1 }}>
           {description || "Video clip"}
         </T>
-        {safeExternal && (
-          <Button title="Open" icon={ExternalLink} variant="secondary" size="sm" style={{ alignSelf: "center" }} onPress={() => openLink(url)} accessibilityLabel={`Open ${description || "video"}`} />
+        {url && isSafeA2uiUrl(url) && (
+          <Button title="Open" icon={ExternalLink} variant="secondary" size="sm" style={{ alignSelf: "center" }} onPress={onOpenLink} accessibilityLabel={`Open ${description || "video"}`} />
         )}
       </View>
     );
   }
 
-  const escapedSrc = JSON.stringify(url);
-  const escapedPoster = safePoster ? JSON.stringify(safePoster) : "null";
+  // A valid URL can contain a literal closing script tag in its path.
+  const escapedSrc = JSON.stringify(url).replaceAll("<", "\\u003c");
+  const escapedPoster = JSON.stringify(posterUrl ?? null).replaceAll("<", "\\u003c");
   const html = `<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1"><style>html,body{margin:0;padding:0;background:#000;width:100%;height:100%;overflow:hidden}video{width:100%;height:100%;object-fit:contain;display:block}</style></head><body><video id="v" controls playsinline preload="metadata"></video><script>const v=document.getElementById('v');v.src=${escapedSrc};const p=${escapedPoster};if(p)v.poster=p;v.addEventListener('play',()=>window.ReactNativeWebView&&window.ReactNativeWebView.postMessage('play'));v.addEventListener('error',()=>window.ReactNativeWebView&&window.ReactNativeWebView.postMessage('error'));</script></body></html>`;
 
   return (
@@ -699,7 +698,11 @@ export function pendingPurchase(surface: A2uiSurfaceData) {
   return surface.surfaceId.startsWith("payment_approval_") && pendingDecision(surface);
 }
 
-function LiveA2uiSurface({ decision, liveReview, localCard, localContent, localBusy = false, localActionPending, panel, inlineStatus, chatId, surface, inChat, walletCard, preview = false, previewResetKey, spaces: spacesProp, onOpenChat, onOpenSpace, onAction, onFunctionRpc, onPatchData }: Props & { walletCard: boolean }) {
+function LiveA2uiSurface({ decision, liveReview, localCard, localContent, localBusy = false, localActionPending, panel, inlineStatus, chatId, surface, inChat, walletCard, preview = false, previewResetKey, spaces: spacesProp, onOpenChat, onOpenSpace, onAction, onFunctionRpc, onPatchData, urlPolicy, onUrlBlocked }: Props & { walletCard: boolean }) {
+  const policy = surface.recipe ? recipeUrlPolicy(urlPolicy) : urlPolicy;
+  const urls = createA2uiSurfaceUrls({ surfaceId: surface.surfaceId, urlPolicy: policy, onUrlBlocked });
+  const warnings = useRef<Map<string, A2uiUrlIssue> | undefined>(undefined);
+  useEffect(() => { warnings.current = urls.flush(warnings.current); });
   const autoClose = liveReview?.open ? liveReview.close : undefined;
   const { colors, dark, type } = useTheme();
   const hairline = colors.lineStrong;
@@ -889,15 +892,10 @@ function LiveA2uiSurface({ decision, liveReview, localCard, localContent, localB
             inlineCatalogs: surface.inlineCatalogs || [],
             themeMode: dark ? "dark" : "light",
             userActivated: false,
+            surfaceId: surface.surfaceId,
+            urlPolicy: policy,
+            onUrlBlocked,
             handlers: {
-              openUrl: (u) => {
-                const spaceLink = parseSpaceDeepLink(u);
-                if (spaceLink) {
-                  handleOpenSpace(spaceLink.space, spaceLink.panel);
-                  return;
-                }
-                if (isSafeA2uiUrl(u)) openLink(u);
-              },
               openSpace: ({ space, panel }) => handleOpenSpace(space, panel),
               copyToClipboard: async (txt) => copyTextValue(txt),
             },
@@ -1158,6 +1156,26 @@ function LiveA2uiSurface({ decision, liveReview, localCard, localContent, localB
     (onOpenSpace ?? openSpace)(resolved.id, panel);
   };
 
+  const openExternal = (raw: unknown, allowDeepLink = false) => {
+    if (preview) return false;
+    const { url, error } = urls.navigation(raw, allowDeepLink);
+    if (error) {
+      setError("This card can't open that link.");
+      return false;
+    }
+    setError("");
+    const spaceLink = parseSpaceDeepLink(url);
+    if (spaceLink) {
+      const target = resolveAccessibleSpace(accessibleSpaces, spaceLink.space);
+      if (!target) {
+        setError("This space isn't available.");
+        return false;
+      }
+      (onOpenSpace ?? openSpace)(target.id, spaceLink.panel);
+    } else openLink(url);
+    return true;
+  };
+
   // The chat host rejects opposite built-ins, not unrelated events on a historical card.
   const conflictsWithHistory = (action: unknown) => {
     if (preview || onAction || !surface.state || surface.state === "open") return false;
@@ -1191,14 +1209,7 @@ function LiveA2uiSurface({ decision, liveReview, localCard, localContent, localB
       const fnName = fn["@call"];
       const catalogId = fn.catalogId || comp["@catalogId"] || surface.catalogId || A2UI_BASIC_CATALOG_ID;
       if (fnName === "openUrl") {
-        const url = resolveDynamicString(fn.args?.url, activeModel, ctx);
-        const spaceLink = parseSpaceDeepLink(url);
-        if (spaceLink) {
-          handleOpenSpace(spaceLink.space, spaceLink.panel);
-          return true;
-        }
-        if (isSafeA2uiUrl(url)) openLink(url);
-        return true;
+        return openExternal(resolveDynamicValue(fn.args?.url, activeModel, ctx), true);
       }
       if (fnName === "openSpace") {
         const rawSpace = resolveDynamicValue(fn.args?.space, activeModel, ctx);
@@ -1296,7 +1307,11 @@ function LiveA2uiSurface({ decision, liveReview, localCard, localContent, localB
       } else if (isLinkReview(surface.surfaceId, comp.id, resolved.name)) {
         const result = await chatA2uiAction(chatId, { ...payload, context: { openOnDevice: true } });
         const url = linkReviewDestination(result);
-        if (url) openLink(url);
+        if (url) {
+          // The payment provider pins this destination. Never rewrite it.
+          if (urls.navigation(url).url !== url) throw new Error("Could not verify the Link review page.");
+          openLink(url);
+        }
         markOptimisticButton(comp.id, null);
         return true;
       } else {
@@ -1359,7 +1374,7 @@ function LiveA2uiSurface({ decision, liveReview, localCard, localContent, localB
   // Older hosts can send a catalog the phone cannot draw. Keep its confirmations and routing.
   const unsupported = hasUnsupportedA2uiComponent(surface);
   const renderFallback = () => {
-    const summary = summarizeA2uiSurface({ ...surface, dataModel });
+    const summary = summarizeA2uiSurface({ ...surface, dataModel }, urls);
     const plain = (
       <View
         accessible={false}
@@ -6005,7 +6020,7 @@ function LiveA2uiSurface({ decision, liveReview, localCard, localContent, localB
       case "Text": {
         const text = resolveDynamicString(comp.text, dataModel, ctx);
         const variant = typeof comp.variant === "string" ? comp.variant : "body";
-        if (panel === "markdown" && depth === 0) return <Markdown text={text} size="small" />;
+        if (panel === "markdown" && depth === 0) return <Markdown text={text} size="small" onNavigate={href => openExternal(href)} />;
         if (panel === "label" && depth === 0) return <T variant="headline" accessibilityRole="header">{text}</T>;
         if (localCard && variant === "h3") return <T variant="title3" accessibilityRole="header">{text}</T>;
         if (localCard && variant === "caption") return <T variant="subhead" color="muted">{text}</T>;
@@ -6082,7 +6097,6 @@ function LiveA2uiSurface({ decision, liveReview, localCard, localContent, localB
         return <IconComp size={16} color={colors.ink} accessibilityLabel={a11yLabel || name} />;
       }
       case "Image": {
-        const url = resolveDynamicString(comp.url, dataModel, ctx);
         const desc = comp.description !== undefined ? resolveDynamicString(comp.description, dataModel, ctx) : "";
         if (preview) {
           return (
@@ -6091,7 +6105,8 @@ function LiveA2uiSurface({ decision, liveReview, localCard, localContent, localB
             </T>
           );
         }
-        if (!isSafeA2uiUrl(url, { allowDataImage: true })) {
+        const url = urls.media(comp, "url", dataModel, ctx);
+        if (!url) {
           return (
             <T variant="caption" color="muted">
               {desc || "Image unavailable"}
@@ -6118,8 +6133,6 @@ function LiveA2uiSurface({ decision, liveReview, localCard, localContent, localB
         );
       }
       case "Video": {
-        const url = resolveDynamicString(comp.url, dataModel, ctx);
-        const posterUrl = comp.posterUrl !== undefined ? resolveDynamicString(comp.posterUrl, dataModel, ctx) : undefined;
         const desc = comp.description !== undefined ? resolveDynamicString(comp.description, dataModel, ctx) : undefined;
         if (preview) {
           return (
@@ -6128,10 +6141,10 @@ function LiveA2uiSurface({ decision, liveReview, localCard, localContent, localB
             </T>
           );
         }
-        return <MobileInlineVideoPlayer url={url} posterUrl={posterUrl} description={desc} />;
+        return <MobileInlineVideoPlayer url={urls.media(comp, "url", dataModel, ctx)} posterUrl={urls.media(comp, "posterUrl", dataModel, ctx)} description={desc}
+          onOpenLink={() => openExternal(resolveDynamicValue(comp.url, dataModel, ctx))} />;
       }
       case "AudioPlayer": {
-        const url = resolveDynamicString(comp.url, dataModel, ctx);
         const desc = comp.description !== undefined ? resolveDynamicString(comp.description, dataModel, ctx) : undefined;
         if (preview) {
           return (
@@ -6140,7 +6153,8 @@ function LiveA2uiSurface({ decision, liveReview, localCard, localContent, localB
             </T>
           );
         }
-        return <MobileInlineAudioPlayer url={url} description={desc} />;
+        return <MobileInlineAudioPlayer url={urls.media(comp, "url", dataModel, ctx)} description={desc}
+          onOpenLink={() => openExternal(resolveDynamicValue(comp.url, dataModel, ctx))} />;
       }
       case "Row": {
         const isMetricsRow =

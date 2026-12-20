@@ -55,6 +55,14 @@ function shown(node: unknown): string {
   return "";
 }
 
+test("card Markdown hands both web links and pictures to the card's navigation policy", async t => {
+  const opened: string[] = [];
+  const screen = await mount(el(Markdown, { text: "[Docs](https://docs.example/a) ![Photo](https://cdn.example/b)", onNavigate: (href: string) => opened.push(href) }));
+  t.after(screen.unmount);
+  for (const link of screen.root.root.findAllByProps({ accessibilityRole: "link" })) link.props.onPress();
+  assert.deepEqual(opened, ["https://docs.example/a", "https://cdn.example/b"]);
+});
+
 test("sent prompt tags leave code alone and keep task and pull actions", async (t) => {
   const opened: string[] = [];
   const screen = await mount(el(Markdown, {
