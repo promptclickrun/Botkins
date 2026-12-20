@@ -13,7 +13,7 @@ const NO_ACTIVE: ReadonlySet<string> = new Set();
 export const SECTION_NAME_MAX = 40;
 export const sectionName = (value?: string) => value?.trim().slice(0, SECTION_NAME_MAX) ?? "";
 
-/** A heading and its chats. Only the person's own sections can be folded. */
+/** A heading and its chats, identified by a stable key for folding. */
 export type ChatGroup = { key: string; title: string; chats: ChatSummary[]; section?: Section };
 
 /**
@@ -45,10 +45,10 @@ export function arrangeChats(chats: ChatSummary[], sections: Section[] | undefin
 }
 
 /**
- * Unread above Recent, with the usual working and completion order within each group.
+ * Unread above recent chats. Pass the local day to split recent chats into dated sections.
  * Pinned chats have their own row. During a drag the drop targets appear above the list.
  */
-export function arrangeChatsFlat(chats: ChatSummary[], sections: Section[] | undefined, { dragging = false, active = NO_ACTIVE }: { dragging?: boolean; active?: ReadonlySet<string> } = {}): ChatGroup[] {
+export function arrangeChatsFlat(chats: ChatSummary[], sections: Section[] | undefined, { dragging = false, active = NO_ACTIVE, today }: { dragging?: boolean; active?: ReadonlySet<string>; today?: number } = {}): ChatGroup[] {
   const unread: ChatSummary[] = [];
   const recent: ChatSummary[] = [];
   for (const chat of chats) {
@@ -63,7 +63,8 @@ export function arrangeChatsFlat(chats: ChatSummary[], sections: Section[] | und
     for (const section of sections ?? []) groups.push({ key: "section:" + section.id, title: section.name, chats: [], section });
   }
   if (unread.length) groups.push({ key: "unread", title: "Unread", chats: unread.sort(compare) });
-  if (recent.length || dragging) groups.push({ key: "recent", title: "Recent", chats: recent.sort(compare) });
+  if (today !== undefined) groups.push(...arrangeChats(recent, undefined, today, { active }));
+  else if (recent.length || dragging) groups.push({ key: "recent", title: "Recent", chats: recent.sort(compare) });
   return groups;
 }
 

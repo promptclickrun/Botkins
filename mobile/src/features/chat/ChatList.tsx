@@ -1,7 +1,7 @@
 // The Threads tab: the title and its actions stay at the top; under them one list that scrolls as a
 // whole. Its header is the link banner, search, and chips for every chat, the unread ones, the running
-// ones or one of the person's sections; then the pinned chats as rows of faces, pinned messages,
-// Unread, Recent, and the archived ones under a row at the end. This file is the screen: what it
+// ones or one of the person's sections; then pinned chats, pinned messages, unread chats and chats by day,
+// with archived chats under a row at the end. This file is the screen: what it
 // asks the store for, the work over the whole chat array (which runs only when its inputs change),
 // and the two panes. The list, its gestures and the drag are ChatBoard.tsx; the items are
 // threadItems.ts; the rows are ThreadRows.tsx.
@@ -19,6 +19,7 @@ import { api, attempt } from "@/state/link";
 import { usePrefs } from "@/state/prefs";
 import { useCanStartThread } from "@/features/home/useWorkAccess";
 import { type AppState, useApp } from "@/state/store";
+import { useInboxDay } from "@/state/useInboxDay";
 import { useAppActive } from "@/state/useAppActive";
 import { isTablet } from "@/ui/shape";
 import { BackdropLayer, CompactHeader, EmptyState, foldGap, Glass, IconButton, LinkBanner, listWidth, Loading, Mascot, radius, space, Tap, tint, useBackLayer, useEdgePaneRegistration, useFrozenWhenHidden, useOnShow, useShape, useTabReady, useTheme } from "@/ui";
@@ -125,7 +126,7 @@ function MoreMenu({ unread, filing, section, showRoutines, onToggleRoutines }: {
 function ThreadsHeader({ frame, children }: { frame: ChatBoardFrame; children: ReactNode }) {
   return (
     <View style={{ paddingLeft: frame.left, paddingRight: frame.right, paddingBottom: space.sm, gap: space.xl }}>
-      <LinkBanner />
+      <LinkBanner animate={false} />
       {children}
     </View>
   );
@@ -149,20 +150,6 @@ function selectRunning(state: AppState): string {
   return keyOfLive;
 }
 
-/** The time, kept to the half minute while the list is on show: a row's "5m" is redrawn when it becomes "6m". */
-function useNow(active: boolean): number {
-  const focused = useIsFocused();
-  const shown = useAppActive(useOnShow(active && focused));
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    if (!shown) return;
-    setNow(Date.now());
-    const timer = setInterval(() => setNow(Date.now()), 30_000);
-    return () => clearInterval(timer);
-  }, [shown]);
-  return now;
-}
-
 const ChatListSidebar = memo(function ChatListSidebar({
   ready,
   active,
@@ -177,6 +164,8 @@ const ChatListSidebar = memo(function ChatListSidebar({
   pickedId: string | null;
   onCollapse?: () => void;
 }) {
+  const focused = useIsFocused();
+  const shown = useAppActive(useOnShow(active && focused));
   const rawChats = useChats();
   const rawBots = useBots();
   const rawSynced = useReady();
@@ -196,7 +185,7 @@ const ChatListSidebar = memo(function ChatListSidebar({
       held: rawHeld,
       childWork: rawChildWork,
     },
-    active,
+    shown,
   );
   const { chats: storeChats, allBots, synced, running, settings, held, childWork } = frozen;
 
@@ -272,6 +261,16 @@ const ChatListSidebar = memo(function ChatListSidebar({
     startTransition(() => setShowArchived((shown) => !shown));
   }, []);
 
+  const [folded, setFolded] = useState(() => new Set<string>());
+  const onToggleGroup = useCallback((key: string) => {
+    setFolded((current) => {
+      const next = new Set(current);
+      if (!next.delete(key)) next.add(key);
+      return next;
+    });
+  }, []);
+  const today = useInboxDay(shown && ready && synced && conversations.length > 0);
+
   // What the chips and the search leave, in order. All of it is over the whole chat array, so it
   // runs only when a chat, the chip, the search or the running set changes: never for a redraw.
   const listed = useMemo(() => {
@@ -280,12 +279,12 @@ const ChatListSidebar = memo(function ChatListSidebar({
     const archivedHere = (deferredPicked.startsWith("section:") ? chatsForFilter(archived, deferredPicked, sections, unreadIds, runningIds) : archived).filter(matches);
     return {
       pinned: orderThreads(shown.filter((chat) => chat.pinned), runningIds),
-      groups: arrangeChatsFlat(shown, sections, { active: runningIds }),
+      groups: arrangeChatsFlat(shown, sections, { active: runningIds, today }),
       archivedCount: archivedHere.length,
       // Archived chats go by when they last finished, never first for working: they are put away.
       archived: deferredShowArchived ? orderThreads(archivedHere) : NO_CHATS,
     };
-  }, [conversations, archived, bots, deferredNeedle, deferredPicked, sections, unreadIds, runningIds, deferredShowArchived]);
+  }, [conversations, archived, bots, deferredNeedle, deferredPicked, sections, unreadIds, runningIds, deferredShowArchived, today]);
   const { forChat, setPin } = useMessagePins();
   const pins = useMemo(() => pinnedMessageRows(chatsForFilter(chats, deferredPicked, sections, unreadIds, runningIds), bots, deferredNeedle, forChat),
     [chats, deferredPicked, sections, unreadIds, runningIds, bots, deferredNeedle, forChat]);
@@ -293,10 +292,9 @@ const ChatListSidebar = memo(function ChatListSidebar({
   // Subagents and teammates under their chat ("child-work-v1"), looked up once for the list.
   const workers = useMemo(() => (childWork ? workersByChat(childWork, chats) : undefined), [childWork, chats]);
 
-  const now = useNow(active && ready && synced && (listed.groups.length > 0 || listed.archived.length > 0));
   const env = useMemo<ThreadEnv>(
-    () => ({ bots, unified, canView, canChat, movable: canChat && !!sections, markedId, workers, now }),
-    [bots, unified, canView, canChat, sections, markedId, workers, now],
+    () => ({ bots, unified, canView, canChat, movable: canChat && !!sections, markedId, workers, running: runningIds }),
+    [bots, unified, canView, canChat, sections, markedId, workers, runningIds],
   );
   const emptyText = deferredNeedle
     ? "No matches"
@@ -311,7 +309,7 @@ const ChatListSidebar = memo(function ChatListSidebar({
             : "No chats here yet";
   // The items keep their objects while their rows are the same (threadItems.ts).
   const [build] = useState(createThreadItems);
-  const built = useMemo(() => build({ ...listed, pins, emptyText, archivedOpen: deferredShowArchived, env }), [build, listed, pins, emptyText, deferredShowArchived, env]);
+  const built = useMemo(() => build({ ...listed, folded, pins, emptyText, archivedOpen: deferredShowArchived, env }), [build, listed, folded, pins, emptyText, deferredShowArchived, env]);
 
   const empty = synced && chats.length === 0;
   const waiting = !ready || !synced;
@@ -344,7 +342,7 @@ const ChatListSidebar = memo(function ChatListSidebar({
   const header = (
     <ThreadsHeader frame={frame}>
       {waiting ? (
-        <Loading />
+        shown ? <Loading /> : null
       ) : nothing ? (
         <EmptyState art={<Mascot size={104} />} title="No chats yet" action={canStart ? "New chat" : undefined} onAction={canStart ? newThread : undefined} />
       ) : (
@@ -369,7 +367,7 @@ const ChatListSidebar = memo(function ChatListSidebar({
   return (
     <View style={{ flex: 1, backgroundColor: hasBackdrop ? "transparent" : colors.canvas }}>
       {hasBackdrop && <BackdropLayer backdrop={backdrop} />}
-      <ChatBoard items={items} bar={bar} header={header} sections={sections} bots={allBots} frame={frame} onDrop={onDrop} onToggleArchived={onToggleArchived} onOpenPin={openPin} onUnpinMessage={onUnpinMessage} />
+      <ChatBoard shown={shown} onToggleGroup={onToggleGroup} items={items} bar={bar} header={header} sections={sections} bots={allBots} frame={frame} onDrop={onDrop} onToggleArchived={onToggleArchived} onOpenPin={openPin} onUnpinMessage={onUnpinMessage} />
     </View>
   );
 });
@@ -517,7 +515,6 @@ function ChatListScreen({ ready }: { ready: boolean }) {
   );
 }
 
-/** The Chats list holds its avatars still, in their state's pose (see `AvatarMotion`). */
 export default function ChatList() {
   const ready = useTabReady();
   return <ChatListScreen ready={ready} />;

@@ -43,11 +43,12 @@ import { chatDropPlan, type DropTarget, dropTargets, sectionOfChat, targetAt, ty
 import { openFromList } from "./split";
 import { createRowTouches, type RowA11yAction, type RowNode, type ThreadBoard, ThreadBoardContext, type ThreadLook, ThreadLookContext } from "./threadBoard";
 import { type ChatItem, type ThreadItem, threadItemKey, threadItemsEqual, threadItemType } from "./threadItems";
-import { ChatRowBody, makeThreadLook, renderThreadRow, THREAD_ROW } from "./ThreadRows";
+import { ChatRowBody, createThreadSpinners, makeThreadLook, renderThreadRow, THREAD_ROW } from "./ThreadRows";
 import { regenerateTitle, regenerateTitleAction } from "./titleActions";
 
 /** How far past the screen the list keeps rows mounted. */
 const DRAW_DISTANCE = 1000;
+const VIEWABILITY = { itemVisiblePercentThreshold: 50 };
 /** The corners of a grouped surface: the tray of places, and a lifted row. */
 const GROUP_RADIUS = 24;
 const SWIPE_SPRING = { damping: 24, stiffness: 340 };
@@ -315,6 +316,8 @@ export type ChatBoardFrame = {
 export type ChatBoardProps = {
   /** The list, top to bottom (threadItems.ts). */
   items: ThreadItem[];
+  shown: boolean;
+  onToggleGroup: (key: string) => void;
   /** The title and its actions, over the list: it stays put while the list scrolls. */
   bar?: ReactNode;
   /** Everything above the rows: the link banner, search and the chips. It scrolls with them. */
@@ -330,7 +333,7 @@ export type ChatBoardProps = {
   onUnpinMessage: (chat: ChatSummary, pin: MessagePin) => void;
 };
 
-export const ChatBoard = memo(function ChatBoard({ items, bar, header, sections, bots, frame, onDrop, onToggleArchived, onOpenPin, onUnpinMessage }: ChatBoardProps) {
+export const ChatBoard = memo(function ChatBoard({ items, shown, onToggleGroup, bar, header, sections, bots, frame, onDrop, onToggleArchived, onOpenPin, onUnpinMessage }: ChatBoardProps) {
   const theme = useTheme();
   const { width: windowWidth } = useWindowDimensions();
   const rtl = Boolean(I18nManager?.isRTL);
@@ -345,6 +348,7 @@ export const ChatBoard = memo(function ChatBoard({ items, bar, header, sections,
   const me = myself(usePart("meta"));
   const prompt = useTextPrompt();
   const [dragging, setDragging] = useState(false);
+  const [spinners] = useState(createThreadSpinners);
   const [touches] = useState(createRowTouches);
   const [drags] = useState(createDragStore);
 
@@ -396,9 +400,9 @@ export const ChatBoard = memo(function ChatBoard({ items, bar, header, sections,
   }, [edges, frame.edgeTop, frame.edgeBottom, listTop]);
 
   // The gestures keep the worklets of an earlier render; these read the latest props when they run.
-  const latest = useRef({ onDrop, sections, ask: prompt.ask });
+  const latest = useRef({ onDrop, sections, ask: prompt.ask, shown });
   useLayoutEffect(() => {
-    latest.current = { onDrop, sections, ask: prompt.ask };
+    latest.current = { onDrop, sections, ask: prompt.ask, shown };
   });
 
   const fireToggle = () => {
@@ -412,7 +416,7 @@ export const ChatBoard = memo(function ChatBoard({ items, bar, header, sections,
   const started = () => {
     const now = touched.current;
     const run = ++dragRun.current;
-    if (!now || !layer.current || !now.node) return;
+    if (!latest.current.shown || !now || !layer.current || !now.node) return;
     haptic.tap();
     setDragging(true);
     autoScroll.setActive(true);
@@ -455,6 +459,7 @@ export const ChatBoard = memo(function ChatBoard({ items, bar, header, sections,
   };
 
   const dragPan = usePanGesture({
+    enabled: shown,
     manualActivation: true,
     hitSlop: edgeSafeHitSlop(),
     onTouchesDown: (event) => {
@@ -477,7 +482,7 @@ export const ChatBoard = memo(function ChatBoard({ items, bar, header, sections,
       const rested = Date.now() - down.value.t >= DRAG.HOLD_MS;
       if (!rested && moved > DRAG.SWIPE_SLOP) GestureStateManager.fail(event.handlerTag);
       else if (rested && moved >= DRAG.START_PT) {
-        // Only a chat that can be filed lifts; anything else (the header, a face, an archived chat) scrolls the page.
+        // Only a chat that can be filed lifts; anything else (the header, an archived chat) scrolls the page.
         // What is under the finger is said from JS a moment after the touch begins (`onTouch` below):
         // until it is, nothing is decided, so a busy JS thread makes the lift a little late, never lost.
         if (allowed.value & 1) GestureStateManager.activate(event.handlerTag);
@@ -521,9 +526,9 @@ export const ChatBoard = memo(function ChatBoard({ items, bar, header, sections,
         moveX.value = withTiming(0, { duration: DRAG.SETTLE_MS });
         moveY.value = withTiming(0, { duration: DRAG.SETTLE_MS });
       }
-      lifted.value = withTiming(0, { duration: DRAG.SETTLE_MS }, () => {
+      lifted.value = withTiming(0, { duration: DRAG.SETTLE_MS }, (finished) => {
         "worklet";
-        scheduleOnRN(dropped, at);
+        if (finished) scheduleOnRN(dropped, at);
       });
     },
   });
@@ -532,6 +537,7 @@ export const ChatBoard = memo(function ChatBoard({ items, bar, header, sections,
   // (Were it to start by distance alone, a quick flick on the chips above the list could start it
   // before it was told to give up there, and the chips would not scroll.)
   const swipePan = usePanGesture({
+    enabled: shown,
     manualActivation: true,
     hitSlop: edgeSafeHitSlop(),
     onTouchesDown: (event) => {
@@ -568,7 +574,7 @@ export const ChatBoard = memo(function ChatBoard({ items, bar, header, sections,
         GestureStateManager.fail(event.handlerTag);
         return;
       }
-      // A finger that is not on a chat it can mark (the header, a chip, a face, an archived chat)
+      // A finger that is not on a chat it can mark (the header, a chip, an archived chat)
       // swipes nothing: the gesture is never started there, and whatever is under it scrolls.
       if (dx >= SWIPE_READ.ACTIVATE_X && allowed.value & 2) GestureStateManager.activate(event.handlerTag);
     },
@@ -637,6 +643,20 @@ export const ChatBoard = memo(function ChatBoard({ items, bar, header, sections,
   }, false);
   useEffect(() => () => autoScroll.setActive(false), [autoScroll]);
 
+  // A sheet or app switch may interrupt a gesture before the native finalizer runs.
+  // Resetting the shared values also cancels any outstanding springs and drop animation.
+  useLayoutEffect(() => {
+    if (shown) return;
+    dropped(-1);
+    touched.current = null;
+    touches.touch("");
+    allowed.value = 0;
+    swiping.value = false;
+    armed.value = false;
+    swipeX.value = 0;
+    pop.value = 1;
+  }, [shown]);
+
   // The list's own animated styles: three for the row under the finger, two for the drag's layer.
   const slide = useAnimatedStyle(() => ({ transform: [{ translateX: swipeX.value }] }));
   const reveal = useAnimatedStyle(() => {
@@ -687,8 +707,9 @@ export const ChatBoard = memo(function ChatBoard({ items, bar, header, sections,
         else if (action === regenerateTitleAction.id && canRegenerate(chat, rules)) regenerateTitle(chat.id);
         else latest.current.onDrop(chat.id, action);
       },
-      canUnpin: canChat,
-      unpin: (chat) => void attempt(api.setChatFlags(chat.id, { pinned: false })),
+      shown,
+      spinners,
+      toggleGroup: onToggleGroup,
       openPin: onOpenPin,
       unpinMessage: onUnpinMessage,
       toggleArchived: onToggleArchived,
@@ -697,7 +718,7 @@ export const ChatBoard = memo(function ChatBoard({ items, bar, header, sections,
       reveal,
       revealIcon,
     };
-  }, [sections, canView, canChat, canRegenerateTitle, canExportChats, manage, canDelete, me, touches, allowed, bots, onOpenPin, onUnpinMessage, onToggleArchived, slide, reveal, revealIcon]);
+  }, [shown, spinners, onToggleGroup, sections, canView, canChat, canRegenerateTitle, canExportChats, manage, canDelete, me, touches, allowed, bots, onOpenPin, onUnpinMessage, onToggleArchived, slide, reveal, revealIcon]);
 
   const measureScroll = () => {
     scrollMax.value = Math.max(0, contentHeight.current - viewHeight.current);
@@ -721,6 +742,8 @@ export const ChatBoard = memo(function ChatBoard({ items, bar, header, sections,
                 itemsAreEqual={threadItemsEqual}
                 estimatedItemSize={THREAD_ROW.estimate}
                 drawDistance={DRAW_DISTANCE}
+                viewabilityConfig={VIEWABILITY}
+                onViewableItemsChanged={spinners.onViewableItemsChanged}
                 recycleItems
                 ListHeaderComponent={header}
                 style={{ flex: 1, backgroundColor: "transparent" }}

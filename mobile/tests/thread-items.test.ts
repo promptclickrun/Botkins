@@ -1,48 +1,44 @@
 // The Threads list's plain logic (src/features/chat/threadItems.ts and the drag's part of sections.ts):
-// the flat typed items in order, items that keep their object while their row is the same, a
-// time's words and the moment they change, what a search looks in, the places a dragged chat can be
+// the flat typed items in order, items that keep their object while their row is the same,
+// what a search looks in, the places a dragged chat can be
 // dropped on and which one is under the finger, and the running set as one string.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { chatDropPlan, dropTargets, runningChatIds, runningFromKey, runningKey, targetAt } from "../src/features/chat/sections";
-import { chatHaystack, createThreadItems, FACES_PER_ROW, type ChatItem, type ThreadEnv, type ThreadListInput, threadItemKey, threadItemsEqual, threadItemType, timeLabel } from "../src/features/chat/threadItems";
+import { arrangeChats, chatDropPlan, dropTargets, runningChatIds, runningFromKey, runningKey, targetAt } from "../src/features/chat/sections";
+import { chatHaystack, createThreadItems, type ChatItem, type ThreadEnv, type ThreadListInput, threadItemKey, threadItemsEqual, threadItemType } from "../src/features/chat/threadItems";
 import type { Bot, ChatSummary } from "../src/link/types";
-import { ago } from "../src/state/time";
 
 const NOW = new Date(2026, 11, 9, 15, 30, 0).getTime();
 const MIN = 60_000;
-const HOUR = 60 * MIN;
-const DAY = 24 * HOUR;
+const DAY = 24 * 60 * MIN;
 
 const bot = (id: string, name: string): Bot => ({ id, name, role: "Helper" }) as Bot;
 const BOTS = new Map([["b1", bot("b1", "Glory")], ["b2", bot("b2", "Pip")]]);
 const chat = (id: string, more: Partial<ChatSummary> = {}): ChatSummary => ({ id, botId: "b1", title: "Chat " + id, time: NOW - 5 * MIN, count: 2, ...more });
-const env = (more: Partial<ThreadEnv> = {}): ThreadEnv => ({ bots: BOTS, unified: false, canView: true, canChat: true, movable: true, markedId: null, workers: undefined, now: NOW, ...more });
-const input = ({ recent = [], ...more }: Partial<ThreadListInput> & { recent?: ChatSummary[] } = {}) => ({
-  pinned: [], pins: [], groups: recent.length ? [{ key: "recent", title: "Recent", chats: recent }] : [],
-  archivedCount: 0, archivedOpen: false, archived: [], emptyText: "No chats", env: env(), ...more,
-});
+const env = (more: Partial<ThreadEnv> = {}): ThreadEnv => ({ bots: BOTS, unified: false, canView: true, canChat: true, movable: true, markedId: null, workers: undefined, running: new Set(), ...more });
+function input({ pinned = [], recent = [], ...more }: Partial<ThreadListInput> & { recent?: ChatSummary[] } = {}) {
+  const groups = arrangeChats(recent, undefined, NOW, { active: more.env?.running });
+  return { pinned, groups, folded: new Set<string>(), pins: [], archivedCount: 0, archivedOpen: false, archived: [], emptyText: "No chats", env: env(), ...more };
+}
 
-test("the items are the list top to bottom: faces, pinned messages, Recent, then Archived and its chats", () => {
+test("pinned threads, pinned messages, dated threads and archives have distinct stable keys", () => {
   const build = createThreadItems();
   const pinned = ["p1", "p2", "p3", "p4"].map((id) => chat(id, { pinned: true }));
   const pin = { index: 3, preview: "Remember", pinnedAt: NOW, time: NOW };
   const recent = [chat("c1"), chat("c2", { unread: true })];
   const old = [chat("a1", { archived: true })];
   const items = build(input({ pinned, pins: [{ chat: recent[0]!, title: "Chat c1", pin }], recent, archivedCount: 1, archivedOpen: true, archived: old }));
-  assert.deepEqual(items.map(threadItemKey), ["faces:0", "faces:1", "label:pins", 'pin:c1:[null,3]', "label:recent", "chat:c1", "chat:c2", "archived", "chat:a1"]);
-  assert.deepEqual(items.map(threadItemType), ["faces", "faces", "label", "pin", "label", "chat", "chat", "archived", "chat"]);
-  assert.equal(FACES_PER_ROW, 3);
-  const faces = items.filter((item) => item.type === "faces");
-  assert.deepEqual(faces.map((row) => row.faces.map((face) => face.chat.id)), [["p1", "p2", "p3"], ["p4"]]);
+  assert.deepEqual(items.map(threadItemKey), ["label:pinned", "chat:p1", "chat:p2", "chat:p3", "chat:p4", "label:pins", 'pin:c1:[null,3]', "label:day:Today", "chat:c1", "chat:c2", "archived", "chat:a1"]);
+  assert.deepEqual(items.map(threadItemType), ["label", "chat", "chat", "chat", "chat", "label", "pin", "label", "chat", "chat", "archived", "chat"]);
+  assert.deepEqual(build(input({ pinned, recent, folded: new Set(["label:pinned"]) })).map(threadItemKey), ["label:pinned", "label:day:Today", "chat:c1", "chat:c2"]);
 
   // Closed, Archived is its row alone; with no archived chat there is no row.
-  assert.deepEqual(build(input({ recent, archivedCount: 1 })).map(threadItemKey), ["label:recent", "chat:c1", "chat:c2", "archived"]);
-  assert.deepEqual(build(input({ recent })).map(threadItemKey), ["label:recent", "chat:c1", "chat:c2"]);
+  assert.deepEqual(build(input({ recent, archivedCount: 1 })).map(threadItemKey), ["label:day:Today", "chat:c1", "chat:c2", "archived"]);
+  assert.deepEqual(build(input({ recent })).map(threadItemKey), ["label:day:Today", "chat:c1", "chat:c2"]);
   // Nothing to list says why, with the Archived row after it when there are archived chats.
   assert.deepEqual(build(input({ emptyText: "No unread chats", archivedCount: 2 })).map((item) => (item.type === "empty" ? item.text : item.type)), ["No unread chats", "archived"]);
-  // Only pinned chats: no "Recent", and no empty line.
-  assert.deepEqual(build(input({ pinned: pinned.slice(0, 1) })).map(threadItemKey), ["faces:0"]);
+  // Only pinned chats: no dated section, and no empty line.
+  assert.deepEqual(build(input({ pinned: pinned.slice(0, 1) })).map(threadItemKey), ["label:pinned", "chat:p1"]);
   // A key never repeats, whatever the chats handed in.
   const twice = build(input({ recent: [recent[0]!, recent[0]!] })).map(threadItemKey);
   assert.equal(new Set(twice).size, twice.length);
@@ -57,9 +53,9 @@ test("a chat's item says what its row shows", () => {
   const routine = chat("r", { unread: true, schedules: [{ id: "s", routine: true }] as never });
   const [, a, b, c] = build(input({ recent: [group, mine, routine], env: env({ unified: true, markedId: "m" }) })) as ChatItem[];
   assert.equal(a!.preview, "Pip: Done. See x");
-  assert.deepEqual([a!.group, a!.first, a!.second], [true, BOTS.get("b1"), BOTS.get("b2")]);
+  assert.deepEqual(a!.participants, [BOTS.get("b1"), BOTS.get("b2")]);
   assert.deepEqual([a!.unread, a!.nextUnread, a!.movable, a!.picked], [true, false, true, false]);
-  assert.equal(a!.time, "5m");
+  assert.deepEqual(b!.participants, [BOTS.get("b1")]);
   assert.deepEqual([b!.preview, b!.hostName, b!.picked, b!.nextUnread], ["You: hello", "Studio", true, true]);
   // A routine chat is never bold, and has no read mark to toggle.
   assert.deepEqual([c!.unread, c!.nextUnread], [false, null]);
@@ -72,13 +68,13 @@ test("a chat's item says what its row shows", () => {
 
 test("an item keeps its object while its row is the same, and the array too", () => {
   const build = createThreadItems();
-  const chats = Array.from({ length: 1200 }, (_, i) => chat("c" + i, { time: NOW - i * MIN }));
+  const chats = Array.from({ length: 1200 }, (_, i) => chat("c" + i, { time: NOW - i * 1000 }));
   const first = build(input({ recent: chats }));
   assert.equal(first.length, 1201);
 
-  // The same again (a redraw, a later clock that changes no words): the same array.
+  // The same again (a redraw or a fresh array): the same array.
   assert.equal(build(input({ recent: chats })), first);
-  assert.equal(build(input({ recent: [...chats], env: env({ now: NOW + 1000 }) })), first);
+  assert.equal(build(input({ recent: [...chats], env: env() })), first);
 
   // One chat changes: one item is new, every other is the same object.
   const changed = chats.map((one) => (one.id === "c7" ? { ...one, title: "Renamed" } : one));
@@ -98,37 +94,33 @@ test("an item keeps its object while its row is the same, and the array too", ()
   const moved = build(input({ recent: resent, env: env({ markedId: "c4" }) }));
   assert.deepEqual(moved.flatMap((item, index) => (item === picked[index] ? [] : [item.key])), ["chat:c3", "chat:c4"]);
 
-  // A minute on: only the rows whose words changed ("5m" to "6m") are new; a date never is.
-  const later = build(input({ recent: resent, env: env({ markedId: "c4", now: NOW + MIN }) }));
-  const redrawn = later.flatMap((item, index) => (item === moved[index] ? [] : [item.key]));
-  assert.ok(redrawn.includes("chat:c5") && redrawn.includes("chat:c59"), "minutes tick");
-  assert.ok(!redrawn.includes("chat:c1000"), "an hour's or a day's words do not change with the minute");
-  assert.ok(redrawn.length < 80, `only the last hour's chats are redrawn, got ${redrawn.length}`);
-
   // New bots (a rename): every row is worked out again, and only the ones that show it are new.
   const renamed = new Map([["b1", BOTS.get("b1")!], ["b2", bot("b2", "Pippa")]]);
-  const after = build(input({ recent: resent, env: env({ markedId: "c4", now: NOW + MIN, bots: renamed }) }));
-  assert.equal(after, later, "no chat here shows that bot");
+  const after = build(input({ recent: resent, env: env({ markedId: "c4", bots: renamed }) }));
+  assert.equal(after, moved, "no chat here shows that bot");
 });
 
-test("a time's words stay true until the moment they are said to change", () => {
-  for (const back of [0, 20_000, 59_000, MIN, 5 * MIN + 1, 59 * MIN, HOUR, 3 * HOUR + 5, 15 * HOUR, 16 * HOUR, DAY, 2 * DAY, 6 * DAY, 7 * DAY, 8 * DAY + HOUR, 30 * DAY, 400 * DAY]) {
-    const time = NOW - back;
-    const { label, until } = timeLabel(time, NOW);
-    assert.equal(label, ago(time, NOW), `the words are ago()'s, ${back} ms back`);
-    assert.ok(until > NOW, "the change is still to come");
-    if (until === Infinity) {
-      for (const on of [MIN, DAY, 40 * DAY, 900 * DAY]) assert.equal(ago(time, NOW + on), label, `a date stays a date, ${back} ms back`);
-      continue;
-    }
-    // True just before, and for every minute between.
-    for (let at = NOW; at < until; at += Math.max(1000, Math.floor((until - NOW) / 50))) assert.equal(ago(time, at), label, `${back} ms back, ${at - NOW} ms on`);
-    assert.equal(ago(time, until - 1), label);
-  }
-  // The words do change at that moment for a minute and an hour.
-  assert.notEqual(ago(NOW - 5 * MIN, timeLabel(NOW - 5 * MIN, NOW).until), "5m");
-  assert.notEqual(ago(NOW - 3 * HOUR, timeLabel(NOW - 3 * HOUR, NOW).until), ago(NOW - 3 * HOUR, NOW));
-  assert.deepEqual(timeLabel(undefined, NOW), { label: "", until: Infinity });
+test("an active thread moves into Today and returns to its completion day on finish", () => {
+  const build = createThreadItems();
+  const recent = [chat("old", { completedAt: NOW - 2 * DAY }), chat("y", { time: NOW - DAY })];
+  const active = build(input({ recent, env: env({ running: new Set(["old"]) }) }));
+  assert.deepEqual(active.map(threadItemKey), ["label:day:Today", "chat:old", "label:day:Yesterday", "chat:y"]);
+  assert.equal((active[1] as ChatItem).running, true);
+  const idle = build(input({ recent }));
+  assert.deepEqual(idle.map(threadItemKey), ["label:day:Yesterday", "chat:y", "label:day:Earlier", "chat:old"]);
+  assert.equal((idle[3] as ChatItem).running, false);
+  assert.equal(active[3], idle[1]);
+});
+
+test("a worker list can scroll independently of its active thread title", () => {
+  const build = createThreadItems();
+  const recent = [chat("a")];
+  const running = new Set(["a"]);
+  const title = build(input({ recent, env: env({ running }) }))[1];
+  const worker = { id: "w", chatId: "a", kind: "subagent", label: "Worker", runId: "r", status: "running", started: NOW, steps: 0 } as const;
+  const items = build(input({ recent, env: env({ running, workers: new Map([["a", [worker]]]) }) }));
+  assert.deepEqual(items.map(threadItemKey), ["label:day:Today", "chat:a", "workers:a"]);
+  assert.equal(items[1], title);
 });
 
 test("a search looks in a chat's title, its bots' names and its last message, worked out once", () => {

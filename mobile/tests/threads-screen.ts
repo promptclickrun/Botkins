@@ -59,8 +59,8 @@ export type ThreadsOptions = {
 export const IDLE_LIVE = { active: [], streams: {}, intents: {}, thinking: {}, speakers: {}, requests: [], queued: {} };
 
 export function threadsScreen({ chats, bots = [{ id: "b1", name: "Glory", role: "Coder" }], sections = [], capabilities = ["chat-sections-v1"], canView = true, canChat = true, live = IDLE_LIVE, childWork, split, wide = false, window, duo, tablet = false, pinned = true }: ThreadsOptions) {
-  const visibility = create(() => ({ focused: true, active: true }));
-  /** One entry for every time a chat's row (or pinned face) drew, by chat id. */
+  const visibility = create(() => ({ focused: true, active: true, sidebar: true, reduced: false, animations: true }));
+  /** One entry for every time a chat's row drew, by chat id. */
   const rowRenders: string[] = [];
   /** A row that was created, and one that was thrown away, by the chat it held then. */
   const mounts: string[] = [];
@@ -75,7 +75,7 @@ export function threadsScreen({ chats, bots = [{ id: "b1", name: "Glory", role: 
   const panConfigs: PanConfig[] = [];
   let panCalls = 0;
   const measured = { layer: [0, 0, 390, 844], row: [0, 300, 390, 64], place: (index: number) => [20 + index * 120, 60, 110, 44] };
-  const counts = { haptics: 0, taps: 0, loops: 0, frameCallbacks: 0, scrollTo: [] as number[] };
+  const counts = { haptics: 0, taps: 0, loops: 0, starts: 0, scrolling: false, frameCallbacks: 0, scrollTo: [] as number[] };
   const list = createListStub(window);
   /** The chat pane beside the list: each time one was made or thrown away, by its chat. */
   const paneMounts: string[] = [];
@@ -100,6 +100,19 @@ export function threadsScreen({ chats, bots = [{ id: "b1", name: "Glory", role: 
   const node = (frame: () => number[]) => ({ measureInWindow: (done: (x: number, y: number, w: number, h: number) => void) => done(...(frame() as [number, number, number, number])) });
   const iconProxy = new Proxy({}, { get: (_, name) => String(name) });
   const rn = {
+    Easing: { linear: "linear" },
+    Animated: {
+      View: "SpinnerView",
+      Value: class {
+        interpolate() { return "rotate"; }
+        setValue() {}
+      },
+      timing: (_value: unknown, config: unknown) => config,
+      loop: () => ({
+        start() { counts.loops++; counts.starts++; },
+        stop() { counts.loops--; },
+      }),
+    },
     Alert: {
       alert(title: string, message?: string, buttons?: { text?: string; style?: string; onPress?: () => void }[]) {
         alerts.push({ title, message, buttons });
@@ -121,11 +134,11 @@ export function threadsScreen({ chats, bots = [{ id: "b1", name: "Glory", role: 
     useAnimatedStyle: (style: () => unknown) => useRef(style()).current,
     useFrameCallback: () => {
       counts.frameCallbacks++;
-      return useRef({ setActive() {} }).current;
+      return useRef({ setActive(on: boolean) { counts.scrolling = on; } }).current;
     },
     withSpring: (value: unknown) => value,
-    withTiming: (value: unknown, _config?: unknown, done?: () => void) => {
-      done?.();
+    withTiming: (value: unknown, _config?: unknown, done?: (finished: boolean) => void) => {
+      done?.(true);
       return value;
     },
     scrollTo: (_ref: unknown, _x: number, y: number) => void counts.scrollTo.push(y),
@@ -153,7 +166,7 @@ export function threadsScreen({ chats, bots = [{ id: "b1", name: "Glory", role: 
   const theme = {
     colors,
     dark: false,
-    type: { callout: face, subhead: face, footnote: face, caption: face, label: face },
+    type: { headline: face, callout: face, subhead: face, footnote: face, caption: face, label: face },
     control: { field: 50, row: 54, chip: 36 },
   };
   const ui = {
@@ -182,6 +195,7 @@ export function threadsScreen({ chats, bots = [{ id: "b1", name: "Glory", role: 
     useBackLayer: (_kind: string, _close: () => void, active: boolean) => void backLayers.push(active),
     useEdgePaneRegistration: (edge: { active: boolean; leading?: { label: string } | null }) => void edges.push(edge),
     useFrozenWhenHidden: <T,>(value: T) => value,
+    useMotion: (enabled: boolean) => visibility(s => enabled && s.active && s.animations && !s.reduced),
     useOnShow: (enabled = true) => enabled,
     useShape: () => ({ ...useShapeState(), viewport: { ...useWindow(), insets: { top: 44, bottom: 34, left: 0, right: 0 } } }),
     useTabReady: () => true,
@@ -262,7 +276,6 @@ export function threadsScreen({ chats, bots = [{ id: "b1", name: "Glory", role: 
     "react-native-reanimated": reanimated,
     "@/state/hooks": hooks,
     "@/ui": ui,
-    "./bits": { GroupFace: "GroupFace" },
     "./readSwipe": readSwipeMod,
     "./threadBoard": threadBoardMod,
     "./workers": { ThreadWorkers: "ThreadWorkers" },
@@ -324,7 +337,7 @@ export function threadsScreen({ chats, bots = [{ id: "b1", name: "Glory", role: 
     "./ChatBoard": boardMod,
     "./ChatScreen": { ChatPane },
     "./childWork": childWorkMod,
-    "./IPadThreadsDrawer": { IPadThreadsSplit: ({ chatPane, renderSidebar }) => el("IPadThreadsSplit", null, renderSidebar({ active: true }), chatPane) },
+    "./IPadThreadsDrawer": { IPadThreadsSplit: ({ chatPane, renderSidebar }) => el("IPadThreadsSplit", null, renderSidebar({ active: visibility(s => s.sidebar) }), chatPane) },
     "./navigate": navigate,
     "./open": { markChatsPageRead: async () => {} },
     "./split": splitMod,
@@ -389,6 +402,10 @@ export function threadsScreen({ chats, bots = [{ id: "b1", name: "Glory", role: 
     element,
     show,
     list: list.handle,
+    viewable: (...ids: string[]) => act(async () => {
+      const report = list.handle.props!.onViewableItemsChanged as (info: { viewableItems: { key: string }[] }) => void;
+      report({ viewableItems: ids.map(id => ({ key: "chat:" + id })) });
+    }),
     visibility,
     useChatSplit,
     splitMod,
