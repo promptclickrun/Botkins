@@ -716,8 +716,17 @@ export class Teamwork {
     }
     };
     if (provenance || chat.hostDispatch) return work();
-    try { return await bounded(work(), this.ws.childWork.waitMs, pending); }
-    finally { if (this.ws.active.get(chat.id) === parent && !parent.ended) this.ws.childWork.received(chat, entry.id); }
+    // A wait that ends first (time limit or accepted steering) leaves the row for late delivery: the reply
+    // can land before the parent's tool response is sent, and acknowledging then would drop it.
+    let yielded = false;
+    try {
+      return await bounded(work(), this.ws.childWork.waitMs, () => {
+        yielded = true;
+        return pending();
+      }, parent);
+    } finally {
+      if (!yielded && this.ws.active.get(chat.id) === parent && !parent.ended) this.ws.childWork.received(chat, entry.id);
+    }
   }
   async listNodeFiles(chat, bot, run, task, rawArgs, invocation) {
     const { host, project, path: relPath = "" } = rawArgs;

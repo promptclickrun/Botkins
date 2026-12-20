@@ -40,7 +40,8 @@ import { KEYED, KEY_PATHS } from "../providers/keyed/config.mjs";
 import { speedLedger } from "../pricing/index.mjs";
 import { scrubBotkinsRequest, trustedPrompts as appTrustedPrompts, UntrustedPrompt } from "./botkins-scrub.mjs";
 import { bridgeRoute, renameAnswer, toModelNames } from "./botkins-names.mjs";
-import { connectionRoute, isWarmingRequest, botkinsSessions as appBotkinsSessions, SESSION_HEADER } from "./botkins-sessions.mjs";
+import { connectionRoute, isWarmingRequest, botkinsSessions as appBotkinsSessions, SESSION_HEADER, trackGeneration } from "./botkins-sessions.mjs";
+import { leadingSystemText } from "./request-prompt.mjs";
 import { filterResults, resultFilters as appResultFilters, UncheckedResults } from "./botkins-results.mjs";
 import { botkinsTimings as appBotkinsTimings } from "./botkins-timing.mjs";
 import { tapCacheWrites, warmingUsage } from "./botkins-cache-writes.mjs";
@@ -317,7 +318,8 @@ export class Gateway {
               }
             });
           }
-          renameAnswer(response, bridge, botkinsSession?.codeMode, warm?.observe);
+          const primary = botkinsSession && !warming && body.stream === true && leadingSystemText(body, api) === botkinsSession.prompt;
+          renameAnswer(response, bridge, botkinsSession?.codeMode, primary ? trackGeneration(botkinsSession, response) : warm?.observe);
           if (retention === "long") {
             applyLongCache(body, api, path);
             longCache = true;

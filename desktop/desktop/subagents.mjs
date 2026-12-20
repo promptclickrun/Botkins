@@ -55,6 +55,10 @@ function select(bucket, id, ids) {
   return (ids ?? [id]).map((key) => { const rec = bucket?.get(key); if (!rec) throw new Error(`Unknown subagent \"${key}\".`); return rec; });
 }
 
+// Accepted steering ends a wait only where a late result still reaches the chat (ChildWork.begin).
+// Scoped Inbox asks and host dispatch collect their children inside the turn.
+const lateDelivery = (chat, run) => !!chat && !chat.hostDispatch && !run?.inbox;
+
 const cleanLine = (value, max) =>
   typeof value === "string" ? value.replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, max) : "";
 
@@ -426,7 +430,7 @@ export class Subagents {
       return JSON.stringify(isBatch ? { async: true, subagents: launched } : { async: true, ...launched[0] });
     }
 
-    await bounded(Promise.all(handles.map((h) => h.promise)), this.ws.childWork.waitMs, () => null);
+    await bounded(Promise.all(handles.map((h) => h.promise)), this.ws.childWork.waitMs, () => null, lateDelivery(chat, run) ? task : undefined);
     const results = handles.map((h) => this.report(run, h));
     return JSON.stringify(isBatch ? { results } : results[0]);
   }
@@ -909,17 +913,8 @@ export class Subagents {
     const pending = targets.filter((r) => r.status === "Running");
     if (pending.length) {
       const ms = Number.isFinite(timeoutMs) ? Math.max(0, Math.min(timeoutMs, cap)) : cap;
-      let timer;
-      try {
-        await Promise.race([
-          Promise.all(pending.map((r) => r.promise)),
-          new Promise((resolve) => {
-            timer = setTimeout(resolve, ms);
-          }),
-        ]);
-      } finally {
-        clearTimeout(timer);
-      }
+      const chat = this.ws.state.chats.find((c) => c.id === run.chatId);
+      await bounded(Promise.all(pending.map((r) => r.promise)), ms, () => null, lateDelivery(chat, run) ? task : undefined);
     }
     const summaries = targets.map((r) => this.report(run, r));
     return JSON.stringify(id ? summaries[0] : { subagents: summaries, timedOut: targets.some((r) => r.status === "Running") });

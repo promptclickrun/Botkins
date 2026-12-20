@@ -83,9 +83,57 @@ async function rig(t, { retention = "long" } = {}) {
     const res = await fetch(url + connectionRequest(route), { method: "POST", headers: { "content-type": "application/json", authorization: "Bearer " + gateway.secret, [SESSION_HEADER]: session }, body: JSON.stringify(asEngineSends(body)) });
     const text = await res.text();
     assert.equal(res.status, status, text);
+    return text;
   };
   return { send, seen, claudeBodies, contexts, sessions, timings, gateway };
 }
+
+test("a steer can interrupt a stalled answer, but not a tool call", async t => {
+  const { gateway, sessions, send } = await rig(t);
+  const chat = sessions.get(ENGINE_SESSION);
+  const user = { role: "user", content: "hi" };
+  for (const [route, event] of [
+    ["/copilot/chat/completions", { choices: [{ delta: { tool_calls: [{ index: 0, function: { name: "read" } }] } }] }],
+    ["/copilot/responses", { type: "response.output_item.added", item: { type: "function_call", name: "read" } }],
+    ["/copilot/v1/messages", { type: "content_block_start", content_block: { type: "tool_use", name: "read" } }],
+  ]) {
+    let before, after;
+    gateway.copilotRequest = async (_endpoint, _body, _raw, _request, response) => {
+      before = chat.generation;
+      response.writeHead(200, { "content-type": "text/event-stream" });
+      const frame = `data: ${JSON.stringify(event)}\n\n`;
+      response.write(frame.slice(0, -1));
+      response.write(frame.slice(-1));
+      after = chat.generation;
+      response.end();
+    };
+    await send(route, { model: "m", stream: true, [route.endsWith("responses") ? "input" : "messages"]: [user] });
+    assert.ok(before, route);
+    assert.equal(after, undefined, route);
+    assert.equal(before.hold(), undefined, "the previous stream no longer belongs to this steer");
+  }
+});
+
+test("a racing tool frame waits for a declined interrupt and then passes through once", async t => {
+  const { gateway, sessions, send } = await rig(t);
+  const chat = sessions.get(ENGINE_SESSION);
+  let bytesBeforeRelease;
+  gateway.copilotRequest = async (_endpoint, _body, _raw, _request, response) => {
+    response.writeHead(200, { "content-type": "text/event-stream" });
+    response.write('data: {"choices":[{"delta":{"content":"Hi"}}]}\n\n');
+    const release = chat.generation.hold();
+    const start = response.socket.bytesWritten;
+    response.write('data: {"choices":[{"delta":{"tool_calls":[{"function":{"name":"read","arguments":"{}"}}]}}]}\n\n');
+    response.end("data: [DONE]\n\n");
+    await new Promise(resolve => setImmediate(resolve));
+    bytesBeforeRelease = response.socket?.bytesWritten - start;
+    release(false);
+  };
+  const text = await send("/copilot/chat/completions", { model: "m", messages: [{ role: "user", content: "hi" }], stream: true });
+  assert.equal(bytesBeforeRelease, 0);
+  assert.equal(text.match(/"name":"read"/g)?.length, 1);
+  assert.ok(text.endsWith("data: [DONE]\n\n"));
+});
 
 test("only eligible Botkins chats can send transient warming requests, on all three protocols", async t => {
   const { send, seen, sessions, timings } = await rig(t);

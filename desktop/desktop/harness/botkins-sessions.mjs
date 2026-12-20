@@ -27,6 +27,44 @@ export function isWarmingRequest(body, api) {
     (content[0]?.type === "text" || content[0]?.type === "input_text") && content[0].text === WARMING_PROMPT);
 }
 
+// Once a call reaches the engine it may start immediately, before its tool event reaches the host.
+const endings = new Set(["error", "message_stop", "message_delta", "response.completed", "response.incomplete", "response.failed"]);
+
+/** Expose the current response to steering until a tool or terminal frame goes through. */
+export function trackGeneration(session, response) {
+  const clear = () => {
+    if (session.generation === generation) delete session.generation;
+  };
+  const generation = {
+    hold() {
+      if (session.generation !== generation || response.destroyed || response.writableEnded) return;
+      clear();
+      // Hold back a racing tool call until the local interrupt is acknowledged.
+      // end() normally uncorks a ServerResponse even when its caller corked it.
+      const end = response.end;
+      let ending;
+      response.cork();
+      response.end = (...args) => { ending = args; return response; };
+      return interrupted => {
+        response.end = end;
+        if (response.destroyed) return;
+        if (interrupted) return response.destroy();
+        response.uncork();
+        if (ending) response.end(...ending);
+      };
+    },
+  };
+  session.generation = generation;
+  response.once("finish", clear);
+  response.once("close", clear);
+  return event => {
+    if (session.generation !== generation) return;
+    if (!event || event.error || endings.has(event.type) || event.content_block?.type?.includes("tool") ||
+        event.item?.type?.includes("call") || event.type?.includes("call") ||
+        event.choices?.some(choice => choice?.finish_reason || choice?.delta?.tool_calls || choice?.delta?.function_call)) clear();
+  };
+}
+
 export class BotkinsSessions {
   constructor() {
     this.byEngineId = new Map();

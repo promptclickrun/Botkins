@@ -3292,7 +3292,7 @@ export class Tasks {
       tool(
         "task_interject",
         "Send a live update or correction directly to a Task Board job (never hunt for the task's chat id or shell out to `botkins chat`). Allowed only for the task's creator, orchestrator, reviewers, or owner. " +
-          "When the assignee's turn is running on a steerable harness (Botkins, Copilot, native ChatGPT), the update steers live at the next tool boundary in arrival order. " +
+          "When the assignee's turn is running on a steerable harness (Botkins, Copilot, native ChatGPT), updates steer the active turn in arrival order. Running tools may delay delivery. " +
           "When idle, between stages, waiting at a gate, or on a harness without live steering, it queues onto the task and lands in the top Updates section of the next turn or stage prompt.",
         {
           id: { type: "string", description: "Task id from task_list." },

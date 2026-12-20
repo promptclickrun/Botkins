@@ -1,9 +1,12 @@
 // Teamwork (desktop/teamwork.mjs) and message mentions (desktop/mentions.mjs), with fake Copilot sessions.
 import test from "node:test";
 import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
 import { mkdirSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Workspace } from "./starter.mjs";
+import { until } from "./quiet-turns.mjs";
+import { withToolResponse } from "../desktop/tool-delivery.mjs";
 import { helperSessionId, MAX_ASKS, scopedSessionId } from "../desktop/teamwork.mjs";
 import { listFiles } from "../desktop/mentions.mjs";
 import { memberSessionId } from "../desktop/groups.mjs";
@@ -218,6 +221,59 @@ test("an expired teammate wait returns pending once and delivers the answer in t
   gate.resolve("Scout's finding");
   assert.match(await seen.promise, /Scout's finding/);
   assert.equal(asks, 1);
+});
+
+/** A Copilot send that admits each turn at once, so a turn can take steering while its tool waits. */
+const steerable = (turn, accept) => async (id, options, session) => {
+  if (options.mode === "immediate") {
+    if (!accept()) return null;
+    const messageId = id + ":steer:" + options.clientTurnId;
+    session.emit({ type: "user.message", id: messageId, data: { messageId, delivery: "steering", clientTurnId: options.clientTurnId } });
+    return messageId;
+  }
+  const messageId = id + ":message:" + options.clientTurnId;
+  session.emit({ type: "user.message", id: messageId, data: { messageId } });
+  void turn(id, options, session).then((content) => {
+    session.emit({ type: "assistant.message", data: { originatingMessageId: messageId, content } });
+    session.emit({ type: "session.idle", data: { mode: "interactive" } });
+  });
+  return messageId;
+};
+
+test("accepted steering ends a teammate wait at once, and its late reply arrives once", async (t) => {
+  const gate = Promise.withResolvers(), asked = Promise.withResolvers();
+  const prompts = [];
+  let accept = false, asks = 0, result;
+  const { ws, log } = setup(t, null, { extra: { send: steerable(async (id, options, session) => {
+    if (id.includes("-team-")) { asks++; asked.resolve(); return gate.promise; }
+    if (prompts.push(options.prompt) > 1) return "[SILENT]";
+    // The response reaches the provider only on "finish": the reply lands before that.
+    const response = new EventEmitter();
+    result = JSON.parse(await withToolResponse(response, () => session.tool("ask_teammate", { teammate: "Scout", message: "Inspect" })));
+    gate.resolve("Scout's finding");
+    await until(() => ws.state.runs[0].agents[0].status === "Done", "the teammate's answer");
+    response.emit("finish");
+    return "Checking the docs too";
+  }, () => accept) } });
+  const id = ws.createChat("pip");
+  const done = ws.send(id, "Ask Scout");
+  await asked.promise;
+  const task = ws.active.get(id);
+  assert.deepEqual(await ws.steerLiveUpdate(id, "Too early", {}), { steered: false, reason: "rejected" });
+  await tick(20);
+  assert.equal(result, undefined, "a rejected steer leaves the wait running");
+  accept = true;
+  ws.submit(id, "Also check the docs", { delivery: "steer" });
+  await task.steering;
+  await until(() => result, "the yielded wait");
+  assert.equal(result.status, "pending");
+  assert.ok(log.sent.some(([, prompt, options]) => options.mode === "immediate" && prompt.includes("Also check the docs")));
+  await done;
+  await until(() => prompts.length > 1 && !ws.active.has(id) && !ws.chat(id).childWork, "the late reply");
+  assert.equal(prompts.length, 2);
+  assert.match(prompts[1], /Scout's finding/);
+  assert.equal(asks, 1);
+  assert.ok(!log.aborted.some((s) => s.includes("-team-")), "the teammate was not cancelled");
 });
 
 test("asks are limited, deduplicated, and independently stoppable", async (t) => {

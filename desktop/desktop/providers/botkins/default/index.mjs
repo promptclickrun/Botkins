@@ -375,6 +375,8 @@ export class BotkinsSession extends OpenCodeSession {
   }
   async postSteer(api, sessionId, turn, message) {
     const path = `/api/session/${sessionId}`;
+    const entry = this.provider.registry.get(sessionId);
+    const generation = entry?.generation;
     const posting = api.post(path + "/prompt", { ...this.promptPayload(message), delivery: "steer" })
       .then(({ data: { id } }) => ({ id, cancel: () => api.delete(path + "/inbox/" + encodeURIComponent(id)) }));
     (turn.steerPosts ??= []).push(posting);
@@ -388,9 +390,30 @@ export class BotkinsSession extends OpenCodeSession {
         // Only an execution ending AFTER this delivery can contain its reply.
         // An older end may have arrived while the POST was still in flight.
         if (turn.heldEnds > atDelivery && !turn.pendingSteers && !turn.ended) this.finishExecution(turn);
+      } else if (generation && entry.owner === this && this.provider.registry.get(sessionId) === entry) {
+        await this.interruptGeneration(api, path, turn, generation);
       }
     }
     return true;
+  }
+  // Only interrupt the request active before admission. A later one may already include the steer.
+  async interruptGeneration(api, path, turn, generation) {
+    if (turn.goal || turn.preempting || turn.interrupted || this.stopRequested || this.closed ||
+        this.openAsks?.size || this.activeBridgeCalls.size || this.nativeJobs.size) return;
+    const release = generation.hold();
+    if (!release) return;
+    turn.preempting = true;
+    let interrupted = false;
+    try {
+      const result = await api.post(path + "/interrupt?resume=true", undefined, undefined, 2000);
+      interrupted = result?.interrupted === true;
+    } catch (error) {
+      // Admission succeeded. Falling back to the next step must not requeue the same input.
+      console.warn("Could not interrupt generation for steering:", this.scrubOutput(error.message));
+    } finally {
+      release(interrupted);
+      if (!interrupted) turn.preempting = false;
+    }
   }
   async afterTurnStop(_turn) {
     const reason = await agentStopHook(this);
@@ -1146,6 +1169,12 @@ export class BotkinsSession extends OpenCodeSession {
   received(event) {
     const { type, data } = event;
     const turn = this.turn;
+    if (type === "session.execution.interrupted" && turn?.preempting && data.sessionID === this.sessionId &&
+        data.reason === "user" && !turn.interrupted && !this.stopRequested && !this.closed) {
+      // The host keeps one turn. The engine ends only its superseded answer before resuming.
+      Object.assign(turn, { preempting: false, sectionText: "", text: [], any: false, finish: null });
+      return;
+    }
     if (type === "session.execution.succeeded" && turn?.pendingSteers && data.sessionID === this.sessionId)
       turn.heldEnds = (turn.heldEnds ?? 0) + 1;
     if (turn && !turn.ended && !turn.goal && !this.stopRequested && data?.sessionID === this.sessionId) {
