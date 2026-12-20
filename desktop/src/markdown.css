@@ -961,3 +961,9 @@
   color: #fff;
 }
 
+@media (prefers-reduced-motion: no-preference) {
+  .md .ink-previous { animation: previous-word .12s ease-out; }
+  .md .ink-new { animation: arriving-word .21s ease-out; }
+  @keyframes previous-word { from { opacity: .78; } }
+  @keyframes arriving-word { from { opacity: .43; } }
+}

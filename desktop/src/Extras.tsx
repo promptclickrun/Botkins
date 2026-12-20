@@ -3,34 +3,46 @@ import type { LinkPreview, WorkingLevel } from "./types";
 import { liveOn, readAloud, stopReading } from "./voice";
 import { stripCitationLinks } from "./shared/voiceCitations";
 import { workingLevel, workingSound } from "./workingSound";
+import { previewCache } from "./shared/previewCache";
+import { domain } from "./shared/replyParts";
 import "./extras.css";
 
-// Only a link the reader can see gets a preview: Markdown link targets and code are skipped, so a
-// reply can't make Botkins fetch a hidden address.
-const firstLink = (text: string) =>
-  /\bhttps?:\/\/[^\s<>()"'`]+[^\s<>()"'`.,;:!?]/i.exec(
-    text.replace(/```[\s\S]*?```/g, " ").replace(/`[^`]*`/g, " ").replace(/\]\([^)]*\)/g, "] "),
-  )?.[0];
+const previews = previewCache<LinkPreview>(url => window.botkins.linkPreview(url));
 
-/** A card for the first web link in a reply (Bighelp's link previews). Shows nothing when the page has no preview. */
-export function LinkPreviewCard({ text, enabled }: { text: string; enabled: boolean }) {
-  const url = enabled ? firstLink(text) : undefined;
-  const [preview, setPreview] = useState<LinkPreview | null>(null);
+/** Always use the host's public-only fetcher, including when the target is a picture.
+ * Keep long chat histories from starting requests until they approach the viewport. */
+export function usePreview<T extends HTMLElement>(url: string, host = "local") {
+  const ref = useRef<T>(null);
+  const [result, setResult] = useState<{ host: string; url: string; page: LinkPreview | null }>();
   useEffect(() => {
-    setPreview(null);
-    if (!url) return;
+    const el = ref.current;
+    if (!el) return;
     let live = true;
-    window.botkins
-      .linkPreview(url)
-      .then((p) => live && setPreview(p))
-      .catch(() => {});
-    return () => {
-      live = false;
+    const load = () => {
+      void previews.load(host, url).then(page => {
+        if (live) setResult({ host, url, page });
+      });
     };
-  }, [url]);
+    const observer = typeof IntersectionObserver !== "undefined" ? new IntersectionObserver(entries => {
+      if (entries.some(e => e.isIntersecting)) {
+        observer?.disconnect();
+        load();
+      }
+    }, { rootMargin: "240px" }) : null;
+    if (observer) observer.observe(el);
+    else load();
+    return () => { live = false; observer?.disconnect(); };
+  }, [host, url]);
+  return { ref, preview: result?.host === host && result.url === url ? result.page : previews.peek(host, url) };
+}
+
+export function LinkPreviewCard({ url, host }: { url: string; host?: string }) {
+  const { ref, preview } = usePreview<HTMLButtonElement>(url, host);
+  if (preview === undefined) return <button ref={ref} disabled aria-hidden className="preview-pending" />;
   if (!preview) return null;
   return (
     <button
+      ref={ref}
       className="link-preview"
       title={preview.url}
       onClick={() => void window.botkins.openLink(preview.url)}
@@ -38,7 +50,7 @@ export function LinkPreviewCard({ text, enabled }: { text: string; enabled: bool
     >
       {preview.image && <img src={preview.image} alt="" />}
       <span>
-        <small>{preview.site}</small>
+        <small>{domain(preview.url)}</small>
         <strong>{preview.title}</strong>
         {preview.description && <span className="link-preview-text">{preview.description}</span>}
       </span>

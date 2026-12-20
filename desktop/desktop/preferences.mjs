@@ -442,8 +442,8 @@ export const defaultSettings = {
   showThinking: true,
   foldThinking: true,
   showUpdates: true,
-  // Off until the person turns it on: a preview fetches the linked page from this computer.
-  linkPreviews: false,
+  // Fetch public previews here for both clients. An existing saved choice still wins.
+  linkPreviews: true,
   readAloud: false,
   // Off by default: routine-owned chats stay out of the chat list unless shown.
   showRoutineChats: false,

@@ -14,6 +14,7 @@ import { ChatFileContext, FileLink, pathMarkup, useChatFiles, type ChatFiles } f
 import { ChatMedia, ChatMediaGallery } from "./ChatMedia";
 import { mentionMarkup, splitMentions } from "./mentionTags";
 import { MentionContext, MentionTag, type MentionDirectory } from "./PersonBadge";
+import { inkRuns } from "./shared/replyStream";
 import { RecentCache } from "./recentCache";
 
 const CALLOUTS = {
@@ -214,6 +215,7 @@ const components: Components = {
     const tag = node?.properties?.["data-prompt-tag"] ?? node?.properties?.dataPromptTag;
     if (typeof tag === "string") return <PromptTag text={tag} />;
     if (mention != null) return <MentionTag id={String(mention)}>{children}</MentionTag>;
+    if (props.className === "ink-new" || props.className === "ink-previous") return <span key={String(children)} {...props}>{children}</span>;
     return <span {...props}>{children}</span>;
   },
   table: ({ node: _node, ...props }) => (
@@ -238,6 +240,26 @@ const components: Components = {
 };
 // One tilde is everyday writing ("~5 minutes"); only "~~text~~" strikes text out.
 const remarkPlugins: Options["remarkPlugins"] = [[remarkGfm, { singleTilde: false }], remarkCallouts];
+
+function arrivingWords() {
+  return (tree: Node) => {
+    let node = tree;
+    while (node.children?.length) {
+      if (node.tagName === "pre" || node.tagName === "code") return;
+      const last = node.children.at(-1)!;
+      if (last.type === "text") {
+        const runs = inkRuns(last.value ?? "", 1);
+        if (runs.length === 1) return;
+        node.children.splice(-1, 1, ...runs.map((value, i) => i === 0 ? { type: "text", value } : ({
+          type: "element", tagName: "span", properties: { className: i === 1 ? "ink-previous" : "ink-new" }, children: [{ type: "text", value }],
+        })));
+        return;
+      }
+      node = last;
+    }
+  };
+}
+
 // Code is colored only when its block names a language.
 const rehypePlugins: Options["rehypePlugins"] = [[rehypeHighlight, { detect: false }]];
 
@@ -282,7 +304,7 @@ export const RichBody = memo(function RichBody({ text, link, files, mentions, fr
   // The parsed text: from the cache when this text was drawn a little while ago with the same file
   // links and mentions (a chat the person comes back to), else parsed now. Markdown is a plain function.
   const tree = useMemo(() => {
-    const parse = () => Markdown({ children: text, components: own ?? components, remarkPlugins: plugins, rehypePlugins });
+    const parse = () => Markdown({ children: text, components: own ?? components, remarkPlugins: plugins, rehypePlugins: fresh ? [...rehypePlugins!, arrivingWords] : rehypePlugins });
     if (own || fresh) return parse();
     const key = text + "\u0000" + (found.length ? JSON.stringify(found) : "") + "\u0000" + (tags ? JSON.stringify(mentions!.names) : "") + "\u0000" + (promptTags ? JSON.stringify(promptTags) : "");
     let parsed = parsedMarkdown.get(key);

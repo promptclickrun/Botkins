@@ -1,0 +1,58 @@
+[
+  {
+    "source": "desktop/src/ChatView.tsx",
+    "client": "Desktop",
+    "route": "Main chat > saved assistant reply > suggested page",
+    "action": "Enter a local draft, receive a named menu link, check its preview and open it.",
+    "outcome": "The card showed the title and description from the host fixture. One preview request and one open used the menu URL. The draft stayed in place with zero new turns.",
+    "test": "desktop/test/card-chatview.mjs"
+  },
+  {
+    "source": "desktop/src/StreamingText.tsx",
+    "client": "Desktop",
+    "route": "Chat > live and saved assistant text > linked places and photos",
+    "action": "Render a primary recommendation, rating, image, Markdown and an alternative during streaming and after completion. Turn previews off and render again.",
+    "outcome": "Both replies showed the place layouts and formatted text without remote image URLs in the markup. With previews disabled the answer kept the Markdown and omitted the cards.",
+    "test": "desktop/test/reply-render.test.mjs"
+  },
+  {
+    "source": "desktop/src/Extras.tsx",
+    "client": "Desktop",
+    "route": "Main chat > visible link preview",
+    "action": "Open the suggested dinner menu by clicking the preview card.",
+    "outcome": "One click opened the recommended link once without sending a message or starting a turn.",
+    "test": "desktop/test/card-chatview.mjs"
+  },
+  {
+    "source": "mobile/src/features/chat/ChatScreen.tsx",
+    "client": "Phone",
+    "route": "Chat > tool result before the first word > completed reply",
+    "action": "Build the timeline as an MCP app arrives, the run finishes, then the saved message arrives. Include a group reply.",
+    "outcome": "The app appeared once while waiting for text and the saved message took over when present. The timeline test did not launch a native app or interact with an embedded web view.",
+    "test": "mobile/tests/reply-experience.test.ts"
+  },
+  {
+    "source": "mobile/src/features/chat/LiveTurn.tsx",
+    "client": "Phone",
+    "route": "Chat > incoming text > recommended page",
+    "action": "Mount the live answer with previews disabled, hidden, partially written and then visible with a complete link.",
+    "outcome": "Only the complete visible link requested a preview. The phone renderer used a mock paired computer and simulated visibility.",
+    "test": "mobile/tests/reply-view.test.ts"
+  },
+  {
+    "source": "mobile/src/features/chat/AnswerText.tsx",
+    "client": "Phone",
+    "route": "Chat > linked recommendation > tap the preview",
+    "action": "Inspect the host image and accessible name and press the preview once.",
+    "outcome": "The renderer showed the returned image and named the page and domain. The tap opened the exact URL once in the test handler. Native browser launch remains untested.",
+    "test": "mobile/tests/reply-view.test.ts"
+  },
+  {
+    "source": "mobile/src/features/chat/Messages.tsx",
+    "client": "Phone",
+    "route": "Chat > saved answer > preview and place list",
+    "action": "Remount the shared answer after completion and render a primary place with a photo and a second linked place.",
+    "outcome": "The saved answer reused the image without a second relay request. Both place images and the recommendation text appeared in the renderer. Native layout remains untested.",
+    "test": "mobile/tests/reply-view.test.ts"
+  }
+]

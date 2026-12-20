@@ -1,4 +1,4 @@
-// Link previews: title, description, site and a small image for the first visible link in a reply.
+// Link previews: page metadata and bounded pictures for links in an answer.
 // Like Bighelp, private and local-network hosts are never fetched. The address is checked when the
 // connection is made, so a DNS answer that changes between checks can't reach a private host.
 import { lookup as dnsLookup } from "node:dns";
@@ -8,7 +8,7 @@ import { isIP } from "node:net";
 
 const MAX_PAGE = 512 * 1024;
 const SCAN = 64 * 1024; // only the start of a page is parsed
-const MAX_IMAGE = 300 * 1024;
+const MAX_IMAGE = 512 * 1024;
 const TIMEOUT = 6000;
 const FAILURE_TTL = 5 * 60 * 1000;
 
@@ -61,7 +61,7 @@ export function parsePreview(page, url) {
   const tags = new Map();
   for (const [tag] of html.matchAll(/<meta\s[^<>]{0,2000}>/gi)) {
     const key = /(?:property|name)\s*=\s*["']([^"'<>]{1,80})["']/i.exec(tag)?.[1]?.toLowerCase();
-    const content = /content\s*=\s*["']([^"'<>]{0,2000})["']/i.exec(tag)?.[1];
+    const content = /\bcontent\s*=\s*(["'])([^<>]{0,2000}?)\1/i.exec(tag)?.[2];
     if (key && content?.trim() && !tags.has(key)) tags.set(key, decode(content.trim()));
   }
   const first = (...keys) => keys.map((k) => tags.get(k)).find(Boolean);
@@ -111,7 +111,7 @@ function request(url, accept, max, lookup) {
         };
         if (res.statusCode >= 300 && res.statusCode < 400) return done({ status: res.statusCode, location: res.headers.location, headers: res.headers, bytes: Buffer.alloc(0) });
         if (res.statusCode !== 200) return done({ status: res.statusCode, headers: res.headers, bytes: Buffer.alloc(0) });
-        if (Number(res.headers["content-length"] ?? 0) > max) return done({ status: 413, headers: res.headers, bytes: Buffer.alloc(0) });
+        if (!/html/i.test(res.headers["content-type"] ?? "") && Number(res.headers["content-length"] ?? 0) > max) return done({ status: 413, headers: res.headers, bytes: Buffer.alloc(0) });
         const chunks = [];
         let size = 0;
         res.on("data", (chunk) => {
@@ -128,6 +128,13 @@ function request(url, accept, max, lookup) {
   });
 }
 
+// Never forward a remote URL or server-selected MIME parameters to an image view.
+function raster(response) {
+  const type = String(response.headers["content-type"] ?? "").split(";")[0].trim().toLowerCase();
+  if (!/^image\/(png|jpeg|gif|webp)$/.test(type) || !response.bytes.length || response.bytes.length >= MAX_IMAGE) return undefined;
+  return "data:" + type + ";base64," + response.bytes.toString("base64");
+}
+
 export class LinkPreviews {
   constructor({ lookup = dnsLookup, fetchPage = request } = {}) {
     this.lookup = lookup;
@@ -140,7 +147,7 @@ export class LinkPreviews {
     if (url.username || url.password) throw new Error("Links with credentials don't get previews.");
     const host = url.hostname.replace(/^\[|\]$/g, "");
     if (isIP(host) && isPrivateAddress(host)) throw new Error("Private and local addresses don't get previews.");
-    if (/^(localhost|.*\.localhost|.*\.local|.*\.internal|.*\.lan)$/i.test(host)) throw new Error("Local names don't get previews.");
+    if ((!isIP(host) && !host.includes(".")) || /^(localhost|.*\.(?:localhost|local|internal|lan|home\.arpa))\.?$/i.test(host)) throw new Error("Local names don't get previews.");
     return url;
   }
   async get(raw, accept, max) {
@@ -158,20 +165,25 @@ export class LinkPreviews {
   }
   /** A preview for a public web page, or null. Failures are remembered for a few minutes. */
   async preview(url) {
+    if (typeof url !== "string" || url.length > 4096) return null;
     const hit = this.cache.get(url);
     if (hit && hit.expires > Date.now()) return hit.value;
     const value = (async () => {
       try {
-        const page = await this.get(url, "text/html,application/xhtml+xml", MAX_PAGE);
-        if (!/html/i.test(String(page.headers["content-type"] ?? ""))) return null;
+        const page = await this.get(url, "text/html,application/xhtml+xml,image/webp,image/png,image/jpeg,image/gif", MAX_PAGE);
+        const direct = raster(page);
+        if (direct) {
+          const site = new URL(page.url).hostname;
+          return { url: page.url, title: new URL(page.url).pathname.split("/").pop() || site, site, image: direct, description: "" };
+        }
+        if (!/^(?:text\/html|application\/xhtml\+xml)(?:;|$)/i.test(String(page.headers["content-type"] ?? ""))) return null;
         const preview = parsePreview(page.bytes.toString("utf8"), page.url);
-        if (!preview.title) return null;
+        if (!preview.title && !preview.description && !preview.imageUrl) return null;
+        preview.title ||= preview.site;
         if (preview.imageUrl) {
           try {
-            const image = await this.get(preview.imageUrl, "image/*", MAX_IMAGE);
-            const type = String(image.headers["content-type"] ?? "");
-            if (/^image\/(png|jpeg|gif|webp)/.test(type) && image.bytes.length < MAX_IMAGE)
-              preview.image = "data:" + type.split(";")[0] + ";base64," + image.bytes.toString("base64");
+            const image = raster(await this.get(preview.imageUrl, "image/*", MAX_IMAGE));
+            if (image) preview.image = image;
           } catch {}
         }
         delete preview.imageUrl;

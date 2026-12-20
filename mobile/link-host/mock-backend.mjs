@@ -541,7 +541,7 @@ export function seed() {
       showThinking: true,
       foldThinking: true,
       showUpdates: true,
-      linkPreviews: false,
+      linkPreviews: true,
       readAloud: false,
       showRoutineChats: false,
       onboarded: true,

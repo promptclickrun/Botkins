@@ -122,6 +122,7 @@ const { Aside, UpdateBody } = phoneModule("../src/features/chat/Aside", {
 });
 
 const { TurnText } = phoneModule("../src/features/chat/LiveTurn", {
+  "./AnswerText": { AnswerText: "Markdown" },
   "react-native": native,
   "@/state/chatPrefs": prefs,
   "@/state/prefs": { usePrefs: (sel: (p: { agentMessages: string; agentBubbleColor: string }) => unknown) => sel({ agentMessages: "canvas", agentBubbleColor: "theme" }) },

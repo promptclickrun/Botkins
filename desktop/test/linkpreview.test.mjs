@@ -87,3 +87,35 @@ test("a host that resolves to a private address is refused when the connection i
   assert.equal(await new LinkPreviews({ lookup }).preview(`http://rebind.example.com:${port}/`), null);
   assert.equal(hits, 0, "the private server never saw a request");
 });
+
+test("public image links work directly, reject active types and recheck embedded pictures", async () => {
+  const { fetchPage, calls } = fakePages({
+    "https://example.com/meal": { body: "meal", headers: { "content-type": "image/webp; charset=binary" } },
+    "https://example.com/active": { body: "<svg/>", headers: { "content-type": "image/svg+xml" } },
+    "https://example.com/large": { body: "a".repeat(600000), headers: { "content-type": "image/jpeg" } },
+    "https://example.com/place": { body: `<meta property="og:title" content="Sam's"><meta property="og:image" content="http://localhost/photo">` },
+  });
+  const previews = new LinkPreviews({ fetchPage });
+  assert.equal((await previews.preview("https://example.com/meal")).image, "data:image/webp;base64,bWVhbA==");
+  assert.equal(await previews.preview("https://example.com/active"), null);
+  assert.equal(await previews.preview("https://example.com/large"), null);
+  assert.equal(await previews.preview("https://printer/photo"), null);
+  assert.equal((await previews.preview("https://example.com/place")).title, "Sam's");
+  assert.equal(calls.length, 4);
+});
+
+test("preview requests coalesce across live and saved rows, scoped to the paired host", async t => {
+  const { previewCache } = await import("../src/shared/previewCache.ts");
+  t.mock.timers.enable({ apis: ["Date"] });
+  let calls = 0;
+  const cache = previewCache(async url => ({ url, order: ++calls }));
+  const url = "https://dinner.example";
+  const pending = cache.load("a", url);
+  assert.equal(cache.load("a", url), pending);
+  const result = await pending;
+  assert.deepEqual(cache.peek("a", url), result);
+  assert.equal(cache.peek("b", url), undefined);
+  assert.equal((await cache.load("b", url)).order, 2);
+  t.mock.timers.tick(31000);
+  assert.equal(cache.peek("a", url), undefined);
+});

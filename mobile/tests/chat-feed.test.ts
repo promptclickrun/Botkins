@@ -61,6 +61,7 @@ const { Markdown } = phoneModule("../src/ui/Markdown", {
   "./LinkHold": { LinkHold: createContext(null), MessageLink: createContext(openLink), openLink },
 });
 const { LiveTurn } = phoneModule("../src/features/chat/LiveTurn", {
+  "./AnswerText": { AnswerText: Markdown },
   "@/state/store": storeModule, "react-native": native, "@/ui": { Markdown, T: "T", space: { sm: 8 }, useTheme: () => ({ colors: { surface: "#ffffff", ink: "#111111", line: "#e5e5e5" } }) }, "@/state/chatPrefs": prefs,
   "@/state/prefs": { usePrefs: (select: (p: { agentMessages: string; agentBubbleColor: string }) => unknown) => select({ agentMessages: "canvas", agentBubbleColor: "theme" }) },
   "@/state/hooks": { useChatActivity: () => "talking", activityLabel: () => "Replying" }, "./Aside": { Aside: "Aside" }, "./LiveThought": { LiveThought: "LiveThought" },

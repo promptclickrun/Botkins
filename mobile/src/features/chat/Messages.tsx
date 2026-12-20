@@ -35,6 +35,7 @@ import { CONTINUE_OPEN_STEPS } from "./keep";
 import { boardKindLabel, splitBoardQuote } from "./compose";
 import { AlertActions } from "@/features/bots/AlertActions";
 import { ConnectCard } from "./ConnectCard";
+import { AnswerText } from "./AnswerText";
 import { McpAppCard } from "./McpAppCard";
 import { WidgetPreview } from "./WidgetPreview";
 import { WorkflowActionCard } from "./WorkflowActionCard";
@@ -688,7 +689,7 @@ function Reply({ message, index, id, botId, bot, title, markdown, actions, activ
                   {taskCard}
                   {display.map((part, at) =>
                     part.kind === "text" ? (
-                      !taskCard && <Markdown key={at} text={part.text} plain={!markdown} color={textColor} paths={paths} highlight={highlight} wrapCode={wrapCode} cacheKey={id + ":" + at} width={tableWidth} />
+                      !taskCard && <AnswerText key={at} text={part.text} plain={!markdown} color={textColor} paths={paths} highlight={highlight} wrapCode={wrapCode} cacheKey={id + ":" + at} width={tableWidth} />
                     ) : part.kind === "gallery" ? (
                       <MediaCarousel key={`g:${at}:${part.items[0]?.id ?? at}`} items={part.items} allItems={allVisual} />
                     ) : (
@@ -699,7 +700,7 @@ function Reply({ message, index, id, botId, bot, title, markdown, actions, activ
               );
             })()
           ) : (
-            taskCard ?? <Markdown text={message.text} plain={!markdown} color={textColor} paths={paths} highlight={highlight} wrapCode={wrapCode} cacheKey={id} width={tableWidth} />
+            taskCard ?? <AnswerText text={message.text} plain={!markdown} color={textColor} paths={paths} highlight={highlight} wrapCode={wrapCode} cacheKey={id} width={tableWidth} />
           ),
         )}
       </DoubleTap>

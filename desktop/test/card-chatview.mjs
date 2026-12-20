@@ -16,7 +16,7 @@ const { output } = await build({ configLoader: "runner", logLevel: "error", buil
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || "/usr/bin/chromium" });
 const rows = [];
 try {
-  for (const kind of ["handoffs", "short", "long", "group", "deny", "cancel", "review", "one-use", "full", "blocked", "proactive", "plan"]) {
+  for (const kind of ["link-preview", "handoffs", "short", "long", "group", "deny", "cancel", "review", "one-use", "full", "blocked", "proactive", "plan"]) {
     const p = await browser.newPage({ viewport: { width: 1230, height: 820 }, reducedMotion: "reduce" });
     p.setDefaultTimeout(3500);
     const r = { kind, errors: [], wakes: 0, calls: [] };
@@ -138,6 +138,11 @@ try {
             installedFaces: async () => [],
             importableAgents: async () => [],
             mainChat: async () => chat.id,
+            linkPreview: async url => {
+              (window.previewRequests ??= []).push(url);
+              return { url, site: "example.org", title: "Dinner menu", description: "Seasonal specials" };
+            },
+            openLink: async url => { (window.openedUrls ??= []).push(url); },
             "chat.a2uiAction": async (id, payload, guard) => {
               const { result, update } = await window.planFixture(id, payload, guard);
               window.update(update);
@@ -176,6 +181,21 @@ try {
       const input = p.getByRole("combobox", { name: "Message", exact: true });
       await input.fill("Local draft");
       await p.locator(".chat-main").first().waitFor();
+      if (kind === "link-preview") {
+        const url = "https://example.org/menu";
+        chat.messages.push({ role: "assistant", text: "I recommend [dinner](" + url + ").", time: Date.now() });
+        await p.evaluate(data => window.update(data), snap());
+        const card = p.locator(".chat-main .link-preview");
+        await expect(card).toContainText("Dinner menu");
+        await expect(card).toContainText("Seasonal specials");
+        await shot("card");
+        await card.click();
+        assert.deepEqual(await p.evaluate(() => window.previewRequests), [url]);
+        assert.deepEqual(await p.evaluate(() => window.openedUrls), [url]);
+        await expect(input).toHaveValue("Local draft");
+        assert.equal(r.wakes, 0);
+        continue;
+      }
       if (kind === "handoffs") {
         const text = "Two checks need another pass. " + "Keep the earlier result available for comparison. ".repeat(16) + "\n\n```js\nconst preserved = true;\n```";
         const from = { kind: "bot", name: "Pip", botId: "other", via: "teamwork" };

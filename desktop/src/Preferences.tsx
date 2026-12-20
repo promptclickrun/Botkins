@@ -822,7 +822,7 @@ export function AppearanceSettings({ settings, change, fail, bot, open, manageCo
       {manageConversations && <Group title="Conversations">
         <SwitchRow
           label="Show link previews"
-          help="Fetches the first link in a reply, never a private or local one."
+          help="Your computer loads public links and photos in replies."
           checked={!!settings.linkPreviews}
           onChange={(on) => toggle({ linkPreviews: on })}
         />

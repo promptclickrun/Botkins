@@ -1,9 +1,11 @@
 // Keep Ripple mounted across tool changes, interim text and disclosure toggles. No clock:
 // the only periodic work here is Ripple's own visibility-gated motion.
 import { useMemo, useState, type ReactNode } from "react";
-import { ChevronDown, ChevronRight } from "lucide-react";
+import { ChevronDown, ChevronRight, Globe, Images, MapPin } from "lucide-react";
 import { classifyStep, isLookupStep, parseStepInput, stepHeadline, summarizeSteps } from "./activityModel";
 import { storySteps } from "./activityStory";
+import { BrandIcon } from "./BrandIcon";
+import { brandId, toolLine } from "./shared/chatActivity";
 import { KindIcon } from "./ChatActivity";
 import { foregroundStep } from "./shared/contextRail";
 import type { Run, Step } from "./types";
@@ -42,7 +44,9 @@ export function LiveSegment({ run, jobs, openJob, open, showThinking, showTools,
   // stays on the toggle, below the grouped history and above Ripple when expanded.
   const story = useMemo(() => expanded && run ? turnStory(run, [], [], step => step.id === active?.id, { thinking: false }) : null, [expanded, run, active?.id]);
   const update = intent?.replace(/\s+/g, " ").trim().replace(/(…|\.\.\.)$/, "").trimEnd();
-  const label = writing ? "" : active ? actionWords(active) : update || (showThinking ? "Thinking" : expandable ? "Working" : "");
+  const action = active && toolLine(active, actionWords(active));
+  const Icon = action?.icon === "images" ? Images : action?.icon === "places" ? MapPin : action?.icon === "web" ? Globe : undefined;
+  const label = writing ? "" : action ? action.label : update || (showThinking ? "Thinking" : expandable ? "Working" : "");
   return <div className={"live-work" + (expanded ? " expanded" : "")}>
     {story && run && <div className="live-work-history">
       <WorkHistory story={story} run={run} open={open} />
@@ -50,7 +54,11 @@ export function LiveSegment({ run, jobs, openJob, open, showThinking, showTools,
       <button type="button" className="work-story-log" onClick={() => open()}>Log ↗</button>
     </div>}
     {expandable ? <button type="button" className="work-story-line" aria-expanded={expanded} onClick={() => setExpandedRun(expanded ? undefined : run?.id)}>
-      {active && <KindIcon kind={classifyStep(active) ?? "tool"} size={14} />}
+      {action?.marks.length ? (
+        <span className="live-sources" title={action.marks.join(", ")}>
+          {action.marks.map(mark => <BrandIcon key={mark} name={mark} id={brandId(mark)} size={17} />)}
+        </span>
+      ) : Icon ? <Icon size={15} aria-hidden="true" /> : active && <KindIcon kind={classifyStep(active) ?? "tool"} size={14} />}
       <span className="work-story-words">{label}</span>
       {running > 0 && <span className="work-story-time">{running} in background</span>}
       {expanded ? <ChevronDown size={13} aria-hidden="true" /> : <ChevronRight size={13} aria-hidden="true" />}

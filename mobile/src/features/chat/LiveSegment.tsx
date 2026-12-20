@@ -7,7 +7,10 @@
 // is, so the action is never said twice. The trail is the same component as a finished turn's
 // (FoldRow.tsx). Work in chat sets the initial state of the live and reply disclosures separately.
 import { router } from "expo-router";
-import { ChevronRight, ChevronUp, TriangleAlert } from "lucide-react-native";
+import { foregroundStep } from "../../../../desktop/src/shared/contextRail";
+import { BrandIcon } from "@/features/market/art";
+import { brandId, toolLine } from "./chatActivity";
+import { ChevronRight, ChevronUp, Globe, Images, MapPin, TriangleAlert } from "lucide-react-native";
 import { type ReactNode, useMemo } from "react";
 import { View } from "react-native";
 import { useChatPrefs } from "@/state/chatPrefs";
@@ -58,7 +61,16 @@ export function LiveWork({ chatId, ripple, background = true, writing = false }:
   const open = useFoldOpen(key, work === "full") && visible && tools;
   const rows = useMemo(() => visible && tools ? workRows(run, workers) : [], [run, workers, tools, visible]);
   const counts = workCounts(rows);
-  const action = liveAction(run, { intent: updates ? intent : undefined, tools });
+  const fallback = liveAction(run, { intent: updates ? intent : undefined, tools });
+  const active = tools ? foregroundStep(run?.steps) : undefined;
+  const summary = active && toolLine(active, fallback);
+  const action = summary?.label || fallback;
+  const Icon = summary?.icon === "images" ? Images : summary?.icon === "places" ? MapPin : summary?.icon === "web" ? Globe : undefined;
+  const marks = summary?.marks.length ? (
+    <View style={{ flexDirection: "row" }}>
+      {summary.marks.map((mark, i) => <View key={mark} style={{ marginLeft: i ? -4 : 0 }}><BrandIcon name={mark} id={brandId(mark)} size={17} /></View>)}
+    </View>
+  ) : Icon ? <Icon size={15} color={colors.muted} /> : null;
   // The calls are grouped only while the trail is open.
   const trail = useMemo(() => {
     if (!open || !run) return null;
@@ -85,6 +97,7 @@ export function LiveWork({ chatId, ripple, background = true, writing = false }:
                 accessibilityState={{ expanded: true }}
                 style={{ flexShrink: 1, minHeight: WORK_LINE, flexDirection: "row", alignItems: "center", gap: 6 }}
               >
+                {marks}
                 <LiveLabel action={action} expanded />
                 <ChevronUp size={14} color={colors.ink2} strokeWidth={2.4} />
               </Tap>
@@ -121,6 +134,7 @@ export function LiveWork({ chatId, ripple, background = true, writing = false }:
             accessibilityState={{ expanded: false }}
             style={{ flexShrink: 1, minHeight: WORK_LINE, flexDirection: "row", alignItems: "center", gap: 6 }}
           >
+            {marks}
             <View style={{ flexShrink: 1, minWidth: 0 }}>
               <LiveLabel action={action} />
               {counts.failed > 0 && <T variant="footnote" color="danger">{counts.failed} failed</T>}

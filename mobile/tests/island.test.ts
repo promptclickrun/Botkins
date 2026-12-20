@@ -214,6 +214,7 @@ test("phone LiveTurn shows a thought as one headline, taken once from the whole 
   const { mount, phoneModule } = await import("./render-phone");
   const state = { parts: {}, running: {}, texts: {} as Record<string, { stream: string; thinking: string }> };
   const { LiveTurn } = phoneModule("../src/features/chat/LiveTurn", {
+    "./AnswerText": { AnswerText: "Markdown" },
     "react-native": { View: "View", Text: "Text", StyleSheet: { hairlineWidth: 1 } },
     "@/state/store": { useApp: (select: (s: typeof state) => unknown) => select(state) },
     "@/state/chatPrefs": { useChatPrefs: (select: (p: Record<string, unknown>) => unknown) => select({ work: "lines", showThinking: true, updates: true, markdown: true }) },

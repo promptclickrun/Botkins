@@ -212,6 +212,7 @@ function loadLiveWork(state: { running: Record<string, Run>; intents?: Record<st
     "./HelperRail": { helperSheet: (_c: string, _r: string, id: string) => ({ helper: id }), commandSheet: (_c: string, _r: string, id: string) => ({ command: id }) },
   });
   const live = phoneModule("../src/features/chat/LiveSegment", {
+    "@/features/market/art": { BrandIcon: "BrandIcon" },
     "@/ui/Shimmer": { Shimmer: "Shimmer" },
     "expo-router": router, "lucide-react-native": icons, "react-native": { View: "View" }, "@/ui": ui,
     "@/state/store": { useApp: (pick: (s: unknown) => unknown) => pick({ running: state.running, parts: { live: { intents: state.intents ?? {} } } }) },
