@@ -18,6 +18,7 @@ export const MORE_REACTIONS = [
 /** What the chat can do with a held message. Each is left out where it can't be done. */
 export type MessageMenuActions = {
   react?: (emoji: string) => void;
+  edit?: () => void;
   reply?: () => void;
   /** Open the in-sheet reminder picker to schedule a one-shot self-destructing reminder for this message. */
   remind?: {
@@ -82,6 +83,7 @@ export function messageMenuGroups(target: MessageMenuTarget): MenuItem[][] {
     groups.push([{ id: "activity", label: "Turn activity", subtitle: a.activity.detail, tone: a.activity.failed ? "danger" : undefined, run: a.activity.run }]);
   }
   const chat: MenuItem[] = [];
+  if (a.edit) chat.push({ id: "edit", label: "Edit as new message", run: a.edit });
   if (a.reply) chat.push({ id: "reply", label: "Reply", run: a.reply });
   if (a.remind) chat.push({ id: "remind", label: "Remind me", run: () => {} });
   if (a.fork) chat.push({ id: "fork", label: "Fork from here", disabled: a.busy, run: a.fork });

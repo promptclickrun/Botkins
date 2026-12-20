@@ -28,6 +28,7 @@ import {
   X,
 } from "lucide-react";
 import BoardPanel from "./Board";
+import { MarkdownField } from "./MarkdownField";
 import { useAsk, useMenu, type MenuItem } from "./Pages";
 import { HostChip } from "./RemoteHosts";
 import { Block, PanelCard, usePanelManager } from "./Today";
@@ -322,7 +323,7 @@ export function NewPanel({ state, space, botId, close, opened }: { state: State;
             const { chatId } = await api["spaces.newPanel"]({
               spaceId,
               botId: selectedBot,
-              prompt: prompt.trim(),
+              prompt,
               ...(targetHostId && { hostId: targetHostId }),
               ...(start && { start }),
               ...(projectId && { projectId }),
@@ -335,10 +336,8 @@ export function NewPanel({ state, space, botId, close, opened }: { state: State;
           }
         }}
       >
-        <label>
-          What should it show?
-          <textarea rows={3} autoFocus required maxLength={8000} value={prompt} onChange={(e) => setPrompt(e.target.value)} />
-        </label>
+        <label htmlFor="space-panel-request">What should it show?</label>
+        <MarkdownField id="space-panel-request" rows={3} autoFocus required maxLength={4000} value={prompt} change={setPrompt} />
         {mergedSources.length > 1 && (
           <label>
             Computer

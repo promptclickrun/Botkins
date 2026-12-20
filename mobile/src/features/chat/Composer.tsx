@@ -2,10 +2,11 @@
 // the left; on the right are the model in use and the main button
 // (Send with text or a file, Stop while the bot works, else Live voice). "/", "@" and "#" at the
 // caret open a list of suggestions above it.
+import { useMessageEditor } from "./MessageEditor";
 import { MenuView } from "@react-native-menu/menu";
 import { router } from "expo-router";
 import { ArrowUp, AudioLines, BookOpen, CheckSquare, CircleAlert, FileText, FolderKanban, ImageIcon, Layers, Lightbulb, Newspaper, Plus, Quote, Sparkles, Square, SquareSlash, Target, Wrench, X } from "lucide-react-native";
-import { type ComponentRef, type ReactNode, type RefObject, useContext, useEffect, useRef, useState } from "react";
+import { type ComponentRef, type ReactNode, type RefObject, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { Alert, Linking, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { Touchable } from "react-native-gesture-handler";
 import Animated, { type SharedValue, useAnimatedStyle, useDerivedValue, useReducedMotion, useSharedValue, withSpring, withTiming } from "react-native-reanimated";
@@ -300,7 +301,7 @@ export function Composer({
   value: string;
   onChange: (text: string) => void;
   /** Resolves to false when the message didn't go, so the chips come back. */
-  onSend: (options: SendOptions, mentions: DraftMention[]) => Promise<boolean>;
+  onSend: (options: SendOptions, mentions: DraftMention[], source: string) => Promise<boolean>;
   onStop: () => void;
   working: boolean;
   placeholder: string;
@@ -347,7 +348,7 @@ export function Composer({
     keepDraft(chatId, { mentions, files: files.filter((file) => file.status === "done") });
   }, [chatId, mentions, files]);
   const removed = useRef(new Set<string>());
-  const placeCaret = useRef<number | null>(null);
+
   const typingRef = useRef({ active: false, lastSent: 0 });
   const typingTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const canTypingRef = useRef(canTyping);
@@ -424,51 +425,14 @@ export function Composer({
   // A subcommand list shows only when something in it fits what is typed.
   const listOpen = !!trigger || ((!!typedSub || railOptions) && options.length > 0);
 
-  // The field keeps its own text: it is never handed `value` back as a person types. Writing text
-  // into an iPhone's field between keystrokes resets its autocorrect and inline predictions, so
-  // only text that comes from somewhere else (a picked suggestion, a draft that was cleared or put
-  // back) is pushed in, once, with the caret after it.
-  const shown = useRef("");
-  // What was last pushed in as a prop. The phone acts on a pushed text only when it differs from
-  // the one pushed before, whatever was typed since, so a repeat needs a nudge first.
-  const pushed = useRef("");
-  const push = (text: string) => {
-    const field = inputRef.current;
-    if (!field) return;
-    if (text === "") {
-      // Emptying goes by command: it works whatever was pushed before.
-      field.clear();
-      return;
-    }
-    if (text === pushed.current) field.setNativeProps({ text: text + " " });
-    field.setNativeProps({ text });
-    pushed.current = text;
-  };
+  const tokens = useMemo(() => mentions.map(tokenOf), [mentions]);
+  const editor = useMessageEditor(value, onChange, inputRef, tokens, undefined, drafts.get(chatId)?.source);
   useEffect(() => {
-    if (value === shown.current) return;
-    shown.current = value;
-    push(value);
-    // The phone drops a push that crosses a keystroke it has not reported yet. When nothing was
-    // typed since, the same text is pushed once more a moment later, so the field can't be left behind.
-    const again = setTimeout(() => shown.current === value && push(value), 180);
-    const at = placeCaret.current;
-    placeCaret.current = null;
-    if (at == null) return () => clearTimeout(again);
-    inputRef.current?.focus();
-    // After the new text is in the field, or the caret would be clamped to the old text.
-    const frame = requestAnimationFrame(() => inputRef.current?.setSelection(at, at));
-    const later = setTimeout(() => shown.current === value && inputRef.current?.setSelection(at, at), 240);
-    return () => {
-      clearTimeout(again);
-      clearTimeout(later);
-      cancelAnimationFrame(frame);
-    };
-  }, [value, inputRef]);
-
-  const replace = (next: string, at: number) => {
-    placeCaret.current = at;
+    keepDraft(chatId, { text: value, source: editor.source });
+  }, [chatId, editor.source, value]);
+  const replace = (text: string, at: number) => {
     setCaret(at);
-    onChange(next);
+    editor.replace({ text, start: at, end: at });
   };
 
   const pick = (option: Option) => {
@@ -621,8 +585,11 @@ export function Composer({
     if (!botId) return;
     startChatVoice(chatId, botId);
   };
+  const submitting = useRef(false);
   const submit = async () => {
-    if (empty || uploading) return;
+    if (submitting.current || empty || uploading || editor.shown.current !== value) return;
+    submitting.current = true;
+    editor.close();
     stopTyping();
     const sentCommand = command;
     const sentMentions = liveMentions;
@@ -634,7 +601,7 @@ export function Composer({
       ...(sentCommand ? { command: sentCommand } : {}),
       ...(sentMentions.length ? { mentions: sentMentions.map(toInput) } : {}),
       ...(ready.length ? { attachments: ready.map((file) => ({ name: file.name, path: file.path! })) } : {}),
-    }, sentMentions);
+    }, sentMentions, value).finally(() => { submitting.current = false; });
     if (!ok) {
       setCommand((current) => current ?? sentCommand);
       setMentions(current => [...sentMentions, ...current.filter(m => !sentMentions.some(old => mentionKey(old) === mentionKey(m)))]);
@@ -654,6 +621,7 @@ export function Composer({
 
   return (
     <View hitSlop={COMPOSER_EDGE_SLOP} style={{ gap: space.sm }}>
+      {focused && !listOpen && editor.palette}
       {listOpen && (
         <SuggestionList
           options={options}
@@ -723,6 +691,7 @@ export function Composer({
               {plus}
             </MenuView>
           )}
+          {focused && editor.toggle}
           <View style={{ flex: 1, minWidth: 0, paddingVertical: FIELD_PAD }}>
             {/* The copy sizes the native input at its exact width and font scale. The fifth line scrolls inside the input. */}
             <Text
@@ -734,22 +703,23 @@ export function Composer({
               pointerEvents="none"
               style={[type.body, { opacity: 0 }]}
             >
-              {value.endsWith("\n") ? value + "\u200b" : value || " "}
+              {editor.measure.endsWith("\n") ? editor.measure + "\u200b" : editor.measure || " "}
             </Text>
-            <TextInput
+            {editor.decorateField(<TextInput
               ref={inputRef}
+              {...editor.field}
               testID="composer-input"
               onChangeText={(text) => {
-                shown.current = text;
+                editor.field.onChangeText(text);
                 // Typing at the end keeps the caret at the end until the field reports where it is.
                 if (caret >= value.length) setCaret(text.length);
-                onChange(text);
                 if (text.trim()) pulseTyping();
                 else stopTyping();
               }}
-              onSelectionChange={(event) => setCaret(event.nativeEvent.selection.end)}
+              onSelectionChange={(event) => { editor.field.onSelectionChange(event); setCaret(event.nativeEvent.selection.end); }}
               onFocus={() => setFocused(true)}
               onBlur={() => {
+                editor.close();
                 setFocused(false);
                 stopTyping();
               }}
@@ -762,7 +732,8 @@ export function Composer({
               returnKeyType={enterSends ? "send" : "default"}
               onSubmitEditing={
                 enterSends
-                  ? () => {
+                  ? (event) => {
+                      if (event.nativeEvent.text !== editor.shown.current) return;
                       if (listOpen && options[0]) pick(options[0]);
                       else void submit();
                     }
@@ -772,7 +743,7 @@ export function Composer({
               accessibilityLabel={placeholder}
               textAlignVertical="top"
               style={[StyleSheet.absoluteFill, type.body, { color: colors.ink, paddingHorizontal: 0, paddingVertical: FIELD_PAD }]}
-            />
+            />, StyleSheet.absoluteFill)}
           </View>
           {/* The model: only its provider's mark, beside the main button. The chat's header names the model. */}
           <Tap

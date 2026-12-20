@@ -5,7 +5,8 @@
 import { router, useLocalSearchParams } from "expo-router";
 import { Check, FileText, Film, Image as ImageIcon, Link2, MessageSquareText } from "lucide-react-native";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { TextInput, View } from "react-native";
+import { MessageEditor } from "@/features/chat/MessageEditor";
+import { View } from "react-native";
 import { Activities } from "../../../modules/botkins-activity";
 import { upload } from "@/features/chat/uploads";
 import { homeBots, homeChat } from "@/features/home/homeBot";
@@ -217,7 +218,7 @@ export default function OpenShare() {
           <Label>Context</Label>
           <Group>
             <View style={{ padding: space.md }}>
-              <TextInput
+              <MessageEditor
                 value={note}
                 onChangeText={setNote}
                 editable={!sending}

@@ -8,10 +8,11 @@ import { useEffect, useState } from "react";
 import { StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { ChildWorkDetail, Step } from "@/link/types";
+import { useChatPrefs } from "@/state/chatPrefs";
 import { api } from "@/state/link";
 import { useBots, useChat, useWatchedChat } from "@/state/hooks";
 import { useApp } from "@/state/store";
-import { Badge, Button, EmptyState, Label, Page, space, T, Tap, useOnShow, useTheme } from "@/ui";
+import { Badge, Button, EmptyState, Label, Markdown, Page, space, T, Tap, useOnShow, useTheme } from "@/ui";
 import { StepMark } from "./bits";
 import { elapsedWords, isWorking, kindWords, modelWords, statusWords } from "./childWork";
 import { confirmStop } from "./CrewCard";
@@ -21,6 +22,7 @@ import { useElapsedClock } from "./useElapsedClock";
 import { DOT, useChildWork, WorkerMark } from "./workers";
 
 export default function WorkerThread() {
+  const markdown = useChatPrefs(p => p.markdown);
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
   const { chatId, id } = useLocalSearchParams<{ chatId: string; id: string }>();
@@ -90,9 +92,7 @@ export default function WorkerThread() {
         <View style={{ gap: space.xs }}>
           <Label>{parentName + " asked"}</Label>
           <View style={[bubble, { backgroundColor: colors.sunken }]}>
-            <T variant="callout" selectable>
-              {detail.prompt}
-            </T>
+            <Markdown user text={detail.prompt} plain={!markdown} />
           </View>
         </View>
       )}

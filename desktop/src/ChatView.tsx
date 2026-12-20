@@ -41,7 +41,7 @@ import { type CompletionScroll, finalReplyIndex } from "./completionScroll";
 import { isSilentMessage } from "../desktop/link/silent-reply.mjs";
 import { collectReplyMediaAndSurfaces, interimCanvasPayload } from "./interimMedia";
 import { pullRequestUrl } from "../desktop/link/pr-url.mjs";
-import { RichText } from "./RichText";
+import { RichText, UserText } from "./RichText";
 import { ScrollTimeline } from "./ScrollTimeline";
 import type { TimelineAnchor } from "./scrollTimelineModel";
 import { StreamingText } from "./StreamingText";
@@ -304,7 +304,7 @@ function ChatViewBody({
   bot: Bot;
   back: () => void;
   botSettings: () => void;
-  prefill: (text: string) => void;
+  prefill: (text: string, append?: boolean) => void;
   pickModel: () => void;
   side?: SideAnswer;
   dismissSide: () => void;
@@ -415,6 +415,7 @@ function ChatViewBody({
     thinking,
     intent: state.intents[chat.id],
   });
+  const plainPrompts = state.settings.chatDisplay?.markdown === false;
   const foldFinishedSteps = state.settings.foldFinishedSteps ?? state.settings.foldTools !== false;
   // Steps or Thinking set to Open: a one-bot turn's work shows in the activity island
   // (ActivityIsland.tsx) instead of row by row. A group chat keeps its rows, one bot after another.
@@ -897,6 +898,7 @@ function ChatViewBody({
       reading: index >= 0 && reading.key === readKey(index),
       actions: {
         react: index >= 0 && reactionsOn ? (emoji) => void reactNow(index, m.time ?? null, emoji) : undefined,
+        edit: composer && index >= 0 && m.text && !m.answer && messageSide(m, viewer) === "mine" ? () => prefill(m.text, true) : undefined,
         reply: m.text ? () => act.reply(m) : undefined,
         remind:
           canRemind && index >= 0
@@ -1124,7 +1126,7 @@ function ChatViewBody({
           ? renderAssistantBody(speakerOf(m.botId), <RichText text={m.voiceCaption ?? m.text} files={files} mentions={mentions} />)
           : null
       ) : (
-        <RichText text={m.voiceCaption ?? m.text} files={files} mentions={mentions} />
+        <UserText plain={m.role === "user" && plainPrompts} text={m.voiceCaption ?? m.text} files={files} mentions={mentions} />
       )}
       {!!m.a2uiSurfaces?.length &&
         m.a2uiSurfaces.map((surface) => (
@@ -1755,7 +1757,7 @@ function ChatViewBody({
                       ? renderAssistantBody(speakerOf(message.botId), <RichText text={message.text} files={files} mentions={mentions} />)
                       : null
                   ) : (
-                    <RichText text={message.text} files={files} mentions={mentions} />
+                    <UserText plain={message.role === "user" && plainPrompts} text={message.text} files={files} mentions={mentions} />
                   )}
                   {!!message.a2uiSurfaces?.length &&
                     message.a2uiSurfaces.map((surface) => (
@@ -1886,7 +1888,7 @@ function ChatViewBody({
                           ? renderAssistantBody(speakerOf(m.botId), <RichText text={m.voiceCaption ?? m.text} files={files} mentions={mentions} />)
                           : null
                       ) : (
-                        <RichText text={m.voiceCaption ?? m.text} files={files} mentions={mentions} />
+                        <UserText plain={m.role === "user" && plainPrompts} text={m.voiceCaption ?? m.text} files={files} mentions={mentions} />
                       )}
                       {!!m.a2uiSurfaces?.length &&
                         m.a2uiSurfaces.map((surface) => (
@@ -1973,7 +1975,7 @@ function ChatViewBody({
           {pending.map(m => (
             <article className="user" key={m.clientMessageId} aria-label="Sending message">
               {m.quote && <blockquote className="msg-quote">{m.quote}</blockquote>}
-              <RichText text={m.text} files={files} mentions={mentions} />
+              <UserText plain={plainPrompts} text={m.text} files={files} mentions={mentions} />
               <Attachments list={m.attachments} files={files} />
               {!!m.mentions?.length && <MentionChips sent list={m.mentions} />}
             </article>

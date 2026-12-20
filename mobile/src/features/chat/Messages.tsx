@@ -3,7 +3,7 @@
 import * as Clipboard from "expo-clipboard";
 import { router } from "expo-router";
 import { BookOpen, Check, CheckSquare, ChevronDown, ChevronRight, CircleAlert, CirclePause, CornerDownRight, ExternalLink, FileText, FolderKanban, Layers, LayoutGrid, Sparkles, Square, TimerOff, Volume2 } from "lucide-react-native";
-import { memo, useContext, useEffect, useLayoutEffect, useRef, type ComponentRef, type ReactNode, type RefObject } from "react";
+import { memo, useContext, useEffect, useLayoutEffect, useState, useRef, type ComponentRef, type ReactNode, type RefObject } from "react";
 import { findNodeHandle, Platform, ScrollView, Share, StyleSheet, Text, View, type ViewStyle } from "react-native";
 import { GestureDetector, useTapGesture } from "react-native-gesture-handler";
 import Animated, { useAnimatedStyle, useReducedMotion, useSharedValue, withDelay, withTiming } from "react-native-reanimated";
@@ -22,6 +22,7 @@ import { openArtifact, saveToPhotos, useMessageAttachments, useMessageLinks } fr
 import { groupGalleryParts, isVisualMedia, type MessagePart, visualMediaFromParts } from "@/features/artifacts/logic";
 import { workWidth } from "./bits";
 import { CONTINUE_OPEN_STEPS } from "./keep";
+import { promptPreview } from "../../../../desktop/src/shared/authoring";
 import { boardKindLabel, splitBoardQuote } from "./compose";
 import { AlertActions } from "@/features/bots/AlertActions";
 import { ConnectCard } from "./ConnectCard";
@@ -54,6 +55,7 @@ export type { Item };
 export type MessageActions = {
   /** Sends a reaction at once (message-reactions-v1). */
   onReact?: (index: number, time: number | undefined, emoji: string) => void;
+  onEdit?: (text: string) => void;
   onReply: (text: string) => void;
   /** Create a one-shot self-destructing reminder routine for this message. */
   onRemind?: (message: Message, when: ReminderWhen) => Promise<void>;
@@ -411,6 +413,8 @@ function BubbleHighlightRing({ seq, style }: { seq: number; style: ViewStyle }) 
  */
 export function UserBubble({ message, index, timestamps, id, chatId = "", actions, paths, media, side = "right", speaker, person, first = true, highlightSeq = 0 }: { message: Message; index: number; timestamps: boolean; id: string; chatId?: string; actions?: MessageActions; paths?: PathLinks; media: Artifact[]; /** "left" for someone else's message. */ side?: "left" | "right"; /** Who wrote it, when it is someone else's. */ speaker?: string; /** Their badge's look. */ person?: PersonLook; /** The first of their messages in a row: it shows their name and badge. */ first?: boolean; /** Monotonic trigger when jumped to from a pin or the scroll timeline. */ highlightSeq?: number }) {
   const { colors, dark } = useTheme();
+  const markdown = useChatPrefs(prefs => prefs.markdown);
+  const [expanded, setExpanded] = useState(false);
   const left = side === "left";
   const end = left ? "flex-start" : "flex-end";
   const corner = left ? { borderTopLeftRadius: first ? 6 : 20 } : { borderBottomRightRadius: 6 };
@@ -430,6 +434,7 @@ export function UserBubble({ message, index, timestamps, id, chatId = "", action
   const record = message.mentions?.find((mention) => mention.kind === "board");
   const card = record?.kind === "board" ? { kind: boardKindLabel(record.board ?? "feed"), title: record.label, body: record.body ?? "" } : quoted.card;
   const rest = message.answer ? answerText(message) : record ? (message.text ?? "") : quoted.rest;
+  const preview = promptPreview(rest);
   const chips = (message.mentions ?? []).filter((mention) => mention.kind !== "board");
   // An answer to a bot's request shows the request it answered above it, as a quote does.
   const above = message.quote || message.answer?.title;
@@ -531,14 +536,19 @@ export function UserBubble({ message, index, timestamps, id, chatId = "", action
       {!!rest &&
         (selecting ? (
           <View {...selectionTouch} style={{ backgroundColor: colors.bubble, borderRadius: 20, ...corner, paddingHorizontal: 15, paddingVertical: 10 }}>
-            <SelectableText text={rest} markdown={false} color={colors.onBubble} onDone={() => useSelecting.getState().id === id && select(null)} />
+            <SelectableText text={rest} markdown={markdown} color={colors.onBubble} onDone={() => useSelecting.getState().id === id && select(null)} />
             {highlightSeq > 0 && <BubbleHighlightRing seq={highlightSeq} style={{ borderRadius: 20, ...corner }} />}
           </View>
         ) : (
-          <MessageHold onHold={(link) => holdMenu(message, index, actions, { copy: copyText(rest), copyFormat: copyInFormat(rest, speaker ? "Message from " + speaker : "Message"), select: () => select(id), link: link ? linkChoices(link, open) : undefined })}>
+          <MessageHold onHold={(link) => holdMenu(message, index, actions, { edit: !left && index >= 0 && actions?.onEdit && !message.answer ? () => actions.onEdit?.(rest) : undefined, copy: copyText(rest), copyFormat: copyInFormat(rest, speaker ? "Message from " + speaker : "Message"), select: () => select(id), link: link ? linkChoices(link, open) : undefined })}>
             <DoubleTap id={id}>
               <View style={{ backgroundColor: colors.bubble, borderRadius: 20, ...corner, paddingHorizontal: 15, paddingVertical: 10 }}>
-                <Markdown text={rest} inline color={colors.onBubble} paths={paths} />
+                <Markdown text={!expanded && preview !== null ? preview : rest}
+                  user plain={!markdown} color={colors.onBubble} paths={paths} />
+                {preview !== null && <Tap accessibilityRole="button" accessibilityState={{ expanded }} onPress={() => setExpanded(v => !v)}
+                  style={{ minHeight: 44, justifyContent: "center", alignItems: "flex-start" }}>
+                  <T variant="footnote" weight="600" style={{ color: colors.onBubble }}>{expanded ? "Show less" : "Show more"}</T>
+                </Tap>}
                 {highlightSeq > 0 && <BubbleHighlightRing seq={highlightSeq} style={{ borderRadius: 20, ...corner }} />}
               </View>
             </DoubleTap>

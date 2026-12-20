@@ -66,6 +66,7 @@ import { ProfileMigrationPrompt, useMigrationPrompt } from "./ProfileSettings";
 import type { Attachment, BoardItem, Bot, Chat, MarketAgentTemplate, MentionInput, Message, State } from "./types";
 import { tokenOf, type DraftMention } from "./MentionMenu";
 import { teammatesForBot } from "./composerAutocomplete";
+import { messageBody } from "./shared/authoring";
 import { composeSlashPrompt, type DraftCommand } from "./slashCommand";
 import { applyAppearance, startAppearance } from "./appearance";
 import { BackdropLayer } from "./Backdrop";
@@ -766,7 +767,8 @@ function App() {
   }
   async function send(key: string, options?: { attachments?: Attachment[]; quote?: string; mentions?: MentionInput[]; delivery?: "steer" | "queue" }, onDispatch?: () => void) {
     const fileCount = options?.attachments?.length ?? 0;
-    const rawPrompt = composeSlashPrompt(drafts[key] || "", draftCommands[key]);
+    const draft = drafts[key] || "";
+    const rawPrompt = draftCommands[key] ? composeSlashPrompt(draft, draftCommands[key]) : messageBody(draft, (draftMentions[key] ?? []).map(tokenOf));
     const prompt = rawPrompt || (fileCount === 1 ? "See the attached file." : fileCount > 1 ? "See the attached files." : "");
     if (!prompt || prompt === "/" || sending) return;
     setSending(true);
@@ -881,9 +883,9 @@ function App() {
     }
     setModal("model");
   }
-  function prefill(text: string) {
-    setDrafts((p) => ({ ...p, [chatId]: text }));
-    setDraftCommands((p) => ({ ...p, [chatId]: null }));
+  function prefill(text: string, append = false) {
+    setDrafts((p) => ({ ...p, [chatId]: append && p[chatId] ? p[chatId] + "\n\n" + text : text }));
+    if (!append) setDraftCommands((p) => ({ ...p, [chatId]: null }));
     requestAnimationFrame(() =>
       document
         .querySelector<HTMLTextAreaElement>(

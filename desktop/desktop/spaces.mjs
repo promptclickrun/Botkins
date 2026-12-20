@@ -305,7 +305,7 @@ export class Spaces {
   newPanel({ spaceId, botId, prompt, start, refresh, projectId } = {}, person = OWNER) {
     const space = this.get(spaceId);
     this.need(space, person, "change");
-    const sentence = textField(prompt, 4000, "prompt");
+    textField(prompt, 4000, "prompt");
     if (start != null && !Object.hasOwn(STARTS, start)) throw new Error("Unknown way to start a panel.");
     if (this.panels(space.id).length >= LIMITS.panels) throw new Error(space.name + " has " + LIMITS.panels + " panels, which is the most a space holds.");
     if (projectId != null) {
@@ -317,13 +317,13 @@ export class Spaces {
     if (refresh != null) {
       const zone = refresh.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone;
       nextTime(refresh.cron, zone);
-      routine = { cron: String(refresh.cron).trim(), timezone: zone, prompt: sentence };
+      routine = { cron: String(refresh.cron).trim(), timezone: zone, prompt };
     }
     const chat = this.chatAbout(space, botId, person);
     if (routine) chat.panelRoutine = routine;
     if (projectId != null) chat.panelProject = projectId;
     this.ws.save();
-    const sent = this.ws.send(chat.id, "/today-panel " + sentence + (start ? " " + STARTS[start] : ""), person === OWNER ? {} : { author: this.ws.memberAuthor(person) });
+    const sent = this.ws.send(chat.id, "/today-panel " + prompt + (start ? " " + STARTS[start] : ""), person === OWNER ? {} : { author: this.ws.memberAuthor(person) });
     // The turn's own failures are said in the chat; this call has done its part once the chat is there.
     Promise.resolve(sent).catch(() => {});
     return { chatId: chat.id };
@@ -333,11 +333,11 @@ export class Spaces {
     const space = this.get(spaceId);
     // Asking a bot from a space is acting in it: for someone who may change it (the contract's "Who can do what").
     this.need(space, person, "change");
-    const said = textField(text, 32000, "message");
+    textField(text, 32000, "message");
     if (panelId != null && this.ws.panels.get(panelId).spaceId !== space.id) throw new Error("Panel no longer exists");
     const chat = this.chatAbout(space, botId, person, panelId ?? undefined);
     this.ws.save();
-    Promise.resolve(this.ws.send(chat.id, said, person === OWNER ? {} : { author: this.ws.memberAuthor(person) })).catch(() => {});
+    Promise.resolve(this.ws.send(chat.id, text, person === OWNER ? {} : { author: this.ws.memberAuthor(person) })).catch(() => {});
     return { chatId: chat.id };
   }
   /** What a bot is told in a chat that is about a space: its name, and its panels' titles and keys. */

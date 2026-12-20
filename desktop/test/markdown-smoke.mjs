@@ -248,6 +248,19 @@ try {
   await expect(bubble.getByRole("table").getByRole("row")).toHaveCount(2);
   await expect(bubble.locator(".md-code-bar > span")).toHaveText("sh");
   await shoot("user-bubble", bubble);
+  await page.evaluate(() => window.botkins.setPreferences({ chatDisplay: { markdown: false } }));
+  await expect(bubble.locator(".md")).toHaveText(mine);
+  await expect(bubble.getByRole("table")).toHaveCount(0);
+  await page.evaluate(() => window.botkins.setPreferences({ chatDisplay: { markdown: true } }));
+  await expect(bubble.getByRole("table")).toHaveCount(1);
+
+  const entry = page.getByRole("combobox", { name: "Message", exact: true });
+  await entry.fill("Keep this draft");
+  await bubble.locator("p").first().click({ button: "right" });
+  await page.getByRole("button", { name: "Edit as new message" }).click();
+  await entry.press(process.platform === "darwin" ? "Meta+Shift+m" : "Control+Shift+m");
+  await expect(entry).toHaveValue("Keep this draft\n\n" + mine);
+  await entry.fill("");
 
   // A wide table scrolls inside its own frame at the smallest window; the chat does not.
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(760, 560));

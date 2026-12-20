@@ -374,7 +374,8 @@ const cellChars = (cell: Tokens.TableCell | undefined) => {
 function TableBlock({ table, ctx, k }: { table: Tokens.Table; ctx: Ctx; k: string }) {
   const { colors, scale, base } = ctx;
   const [room, setRoom] = useState(0);
-  const cellText: TextStyle = { ...base, fontSize: scale.footnote.fontSize, lineHeight: scale.footnote.lineHeight };
+  // Table cells sit on surface/sunken, including inside an inverse bubble.
+  const cellText: TextStyle = { ...base, ...(ctx.customInk && { color: colors.ink }), fontSize: scale.footnote.fontSize, lineHeight: scale.footnote.lineHeight };
   const columns = table.header.map((head, c) => {
     const cells = [cellChars(head), ...table.rows.map((row) => cellChars(row[c]))];
     return { word: Math.max(...cells.map((cell) => cell.word)), longest: Math.max(...cells.map((cell) => cell.longest)) };
@@ -384,7 +385,7 @@ function TableBlock({ table, ctx, k }: { table: Tokens.Table; ctx: Ctx; k: strin
   const cell = (content: Tokens.TableCell | undefined, column: number, header: boolean, ck: string) => (
     <View key={ck} style={{ width: widths[column], paddingHorizontal: CELL_PAD, paddingVertical: 8 }}>
       <Text selectable style={[cellText, header && { fontWeight: "700" }, { textAlign: table.align[column] ?? "left" }]}>
-        {content ? inline(content.tokens, ctx, ck) : null}
+        {content ? inline(content.tokens, ctx.customInk ? { ...ctx, base: cellText, customInk: undefined } : ctx, ck) : null}
       </Text>
     </View>
   );
@@ -533,12 +534,12 @@ const Footnotes = memo(function Footnotes({ notes, ctx }: { notes: Footnote[]; c
 });
 
 // ---------------------------------------------------------------------------------------------
-// Inline-only text (a person's own message): links and inline code, nothing else.
+// Plain text keeps tags, file paths and pull requests actionable, including
+// the literal label and destination of a Markdown link.
 
 const INLINE = /\[((?:\\.|[^\]\\\n])+)\]\((https?:\/\/[^\s)]+)\)|`([^`\n]+)`|(https?:\/\/[^\s<>]*[^\s<>.,;:!?'")\]])/g;
 
-function InlineOnly({ text, base, paths, plain }: { text: string; base: TextStyle; paths?: PathLinks; plain?: boolean }) {
-  const scale = useTheme().type;
+function PlainMessage({ text, base, paths }: { text: string; base: TextStyle; paths?: PathLinks }) {
   const tags = useContext(InlineTagsContext);
   const openLink = useContext(MessageLink);
   const hold = useContext(LinkHold);
@@ -550,33 +551,20 @@ function InlineOnly({ text, base, paths, plain }: { text: string; base: TextStyl
     let last = 0;
     INLINE.lastIndex = 0;
     for (let match = INLINE.exec(text); match; match = INLINE.exec(text)) {
-      if (plain && !pullRequestUrl(match[2] ?? match[4])) continue;
+      const href = match[2] ?? match[4];
+      if (!href || !pullRequestUrl(href)) continue;
       if (match.index > last) out.push(words(text.slice(last, match.index), "t" + last));
       const k = "u" + match.index;
-      const code = match[3];
-      if (code !== undefined)
-        out.push(
-          <Text
-            key={k}
-            style={[scale.mono, { fontSize: (base.fontSize ?? scale.callout.fontSize) - 2, lineHeight: undefined, color: base.color }, !!paths?.has(code) && { textDecorationLine: "underline" }]}
-            {...(paths?.has(code) && { onPress: () => paths.open(code), accessibilityRole: "link" as const })}
-          >
-            {code}
-          </Text>,
-        );
-      else {
-        const href = match[2] ?? match[4];
-        out.push(
-          <Text key={k} style={{ textDecorationLine: "underline", fontWeight: "600" }} {...linkPress(hold, href, () => openLink(href))} accessibilityRole="link">
-            {plain ? match[0] : match[1]?.replace(/\\([[\]\\])/g, "$1") ?? match[4]}
-          </Text>,
-        );
-      }
+      out.push(
+        <Text key={k} style={{ textDecorationLine: "underline", fontWeight: "600" }} {...linkPress(hold, href, () => openLink(href))} accessibilityRole="link">
+          {match[0]}
+        </Text>,
+      );
       last = match.index + match[0].length;
     }
     if (last < text.length) out.push(words(text.slice(last), "t" + last));
     return out;
-  }, [text, base, paths, linkColor, hold, scale, openLink, plain, tags]);
+  }, [text, base, paths, linkColor, hold, openLink, tags]);
   return (
     <Text selectable maxFontSizeMultiplier={1.35} style={base}>
       {parts}
@@ -594,8 +582,8 @@ export type MarkdownProps = {
   size?: "body" | "small";
   /** Shows the text as written, without Markdown. */
   plain?: boolean;
-  /** Only links and inline code, for a person's own message. */
-  inline?: boolean;
+  /** Compact blocks inside a message from a person. */
+  user?: boolean;
   /** Colors code blocks. Defaults to the chat setting. */
   highlight?: boolean;
   /** Wraps long code lines instead of scrolling sideways. Defaults to the chat setting. */
@@ -609,7 +597,7 @@ export type MarkdownProps = {
 };
 
 /** Renders Markdown. Safe to re-render while a reply streams in. */
-export const Markdown = memo(function Markdown({ text, color, size = "body", plain, inline: inlineOnly, highlight, wrapCode, foldCode = true, paths, streaming = false }: MarkdownProps) {
+export const Markdown = memo(function Markdown({ text, color, size = "body", plain, user, highlight, wrapCode, foldCode = true, paths, streaming = false }: MarkdownProps) {
   const { colors, type: scale } = useTheme();
   const openLink = useContext(MessageLink);
   const hold = useContext(LinkHold);
@@ -622,7 +610,7 @@ export const Markdown = memo(function Markdown({ text, color, size = "body", pla
   const streamCache = useRef<MarkdownStreamCache | undefined>(undefined);
 
   const parsed = useMemo(() => {
-    if (plain || inlineOnly) return null;
+    if (plain) return null;
     const { body, notes } = splitFootnotes(text);
     if (!streaming) {
       streamCache.current = undefined;
@@ -632,7 +620,7 @@ export const Markdown = memo(function Markdown({ text, color, size = "body", pla
     const result = parseStreamingMarkdown(body, lex, streamCache.current, notes.length > 0);
     streamCache.current = result.cache;
     return { tokens: result.tokens, notes, numbers: numberNotes(body, notes) };
-  }, [text, plain, inlineOnly, streaming]);
+  }, [text, plain, streaming]);
   // The numbering changes only when a new footnote appears, so blocks keep their memo while text streams.
   const noteKey = parsed ? [...parsed.numbers.keys()].join("\u0000") : "";
   const customInk = color && color !== colors.ink ? color : undefined;
@@ -641,7 +629,7 @@ export const Markdown = memo(function Markdown({ text, color, size = "body", pla
     return { colors, scale, base, customInk, highlight: doHighlight, wrap, foldCode, notes, onLink: openLink, hold, paths, tags };
   }, [colors, scale, base, customInk, doHighlight, wrap, foldCode, noteKey, hold, paths, openLink, tags]);
 
-  if (inlineOnly || (plain && openLink !== defaultOpenLink)) return <InlineOnly text={text} base={base} paths={paths} plain={!inlineOnly && plain} />;
+  if (plain && (user || openLink !== defaultOpenLink)) return <PlainMessage text={text} base={base} paths={paths} />;
   if (!parsed)
     return (
       <Text selectable maxFontSizeMultiplier={1.35} style={base}>
@@ -649,7 +637,7 @@ export const Markdown = memo(function Markdown({ text, color, size = "body", pla
       </Text>
     );
   return (
-    <View style={{ gap: 10 }}>
+    <View style={{ gap: user ? 6 : 10, minWidth: 0 }}>
       {parsed.tokens.map((token, index) => (token.type === "space" ? null : <Block key={index} token={token} ctx={ctx} index={index} />))}
       {parsed.notes.length > 0 && <Footnotes notes={parsed.notes} ctx={ctx} />}
     </View>

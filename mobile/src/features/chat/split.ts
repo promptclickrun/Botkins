@@ -47,7 +47,7 @@ export function openFromList(id: string, pin?: string) {
  * (folding or unfolding the phone remounts it): the text, a reply's quote, the records mentioned and
  * the files already uploaded (one still going up is not carried). Only in memory, until it is sent.
  */
-export type Draft = { text?: string; quote?: string; mentions?: DraftMention[]; files?: Attachment[] };
+export type Draft = { source?: boolean; text?: string; quote?: string; mentions?: DraftMention[]; files?: Attachment[] };
 export const drafts = new Map<string, Draft>();
 
 /** Changes one chat's kept draft; an empty one is dropped. */

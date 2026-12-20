@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ArrowUp, Square, BrainCircuit, ChevronDown, Plus, X, File, Folder, Quote, Sparkles, SquareSlash, Wrench } from "lucide-react";
 import { Button, Glass } from "glisse";
 import {
@@ -30,6 +30,7 @@ import {
   toDraftCommand,
   type DraftCommand,
 } from "./slashCommand";
+import { MarkdownField, type MessageInput } from "./MarkdownField";
 import { useComposerVoice } from "./ComposerVoice";
 import ProviderIcon, { hasProviderMark } from "./ProviderIcon";
 
@@ -121,7 +122,8 @@ export default function Composer({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [index, setIndex] = useState(0);
-  const input = useRef<HTMLTextAreaElement>(null);
+  const input = useRef<MessageInput>(null);
+  const tokens = useMemo(() => mentions.map(tokenOf), [mentions]);
   const listId = useId();
   // "@" and "#" at the caret open the mention menu: people/bots/teammates in the chat, or projects, wiki pages and files.
   const [caret, setCaret] = useState(draft.length);
@@ -251,7 +253,10 @@ export default function Composer({
     if (skipped) setAttachError("Only files saved on this computer can be attached.");
     return found.length + skipped > 0;
   }
+  const submitting = useRef(false);
   async function submit(queue = false) {
+    if (submitting.current) return;
+    submitting.current = true;
     stopTyping();
     setAttachError("");
     const submittedFiles = files;
@@ -280,6 +285,8 @@ export default function Composer({
         if (quote) reply?.setQuote((current) => current || quote);
       }
       setAttachError(e instanceof Error ? e.message : String(e));
+    } finally {
+      submitting.current = false;
     }
   }
   useEffect(() => {
@@ -481,8 +488,9 @@ export default function Composer({
           if (!sending) void submit();
         }}
       >
-        <textarea
-          ref={input}
+        <MarkdownField
+          input={input}
+          tokens={tokens}
           role="combobox"
           aria-label="Message"
           aria-autocomplete="list"
@@ -502,24 +510,23 @@ export default function Composer({
           onPaste={(e) => {
             if (e.clipboardData.files.length && fromFiles(e.clipboardData.files)) e.preventDefault();
           }}
-          onFocus={(e) => {
+          onFocus={() => {
             focus(true);
-            setCaret(e.currentTarget.selectionStart ?? draft.length);
+            setCaret(input.current?.selectionStart ?? draft.length);
           }}
           onBlur={() => {
             focus(false);
             stopTyping();
           }}
-          onChange={(e) => {
-            const value = e.target.value;
+          change={(value, at) => {
             change(value);
-            setCaret(e.target.selectionStart ?? value.length);
+            setCaret(at);
             dismiss(false);
             setIndex(0);
             if (value.trim()) pulseTyping();
             else stopTyping();
           }}
-          onSelect={(e) => setCaret(e.currentTarget.selectionStart ?? 0)}
+          caret={setCaret}
           onKeyDown={(e) => {
             if (e.nativeEvent.isComposing) return;
             if (

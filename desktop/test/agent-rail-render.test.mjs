@@ -51,7 +51,7 @@ export const chatActivity = () => "idle";`,
         }));
         b.onResolve({ filter: /^\.\/RichText$/ }, () => ({ path: "RichText", namespace: "test-richtext" }));
         b.onLoad({ filter: /.*/, namespace: "test-richtext" }, () => ({
-          contents: `import React from "react"; export function RichText(props) { return React.createElement("div", { className: "rich-text-stub" }, props.text); }`,
+          contents: `import React from "react"; export { RichText as UserText }; export function RichText(props) { return React.createElement("div", { className: "rich-text-stub" }, props.text); }`,
           loader: "js",
         }));
       },

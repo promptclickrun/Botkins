@@ -4,11 +4,12 @@
 // in a one-bot chat, and members + "everyone" in a group chat. Then checks a stored chat with sent mentions and teammate asks.
 // Set BOTKINS_MENTION_SHOTS to a folder to save light and dark screenshots.
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { _electron, expect } from "@playwright/test";
 import { atHome, home } from "./welcome-helper.mjs";
+import { SqliteWorkspaceStore } from "../desktop/workspace-sqlite.mjs";
 import { seedApp } from "./starter.mjs";
 
 const dir = mkdtempSync(join(tmpdir(), "botkins-mentions-ui-"));
@@ -112,7 +113,7 @@ try {
 
   // "@" in a one-bot chat offers teammates and records (projects, wiki, files).
   await typeAtEnd("ask @sc");
-  const atOneBot = page.getByRole("listbox", { name: "Mention a person, bot, project, page or file" });
+  const atOneBot = page.getByRole("listbox", { name: "Mention a person, bot, project, epic, task, page or file" });
   await expect(atOneBot.getByRole("group", { name: "Teammates" }).getByRole("option")).toHaveText([/@Scout/]);
   await page.keyboard.press("Enter");
   await expect(entry()).toHaveValue("ask @Scout ");
@@ -121,12 +122,16 @@ try {
 
   await typeAtEnd("#42");
   await page.getByRole("option", { name: /#42 Fix/ }).click();
+  await expect(entry()).toHaveValue("#42 Fix [login] ");
+  const toggleSource = process.platform === "darwin" ? "Meta+Shift+m" : "Control+Shift+m";
+  await entry().press(toggleSource);
   await expect(entry()).toHaveValue(String.raw`[#42 Fix \[login\]](https://github.com/example/botkins/pull/42) `);
+  await entry().press(toggleSource);
   await entry().fill("");
 
   // "#" lists projects (the chat's own marked) and files, newest first.
   await typeAtEnd("about #");
-  const records = page.getByRole("listbox", { name: "Mention a project, wiki page or file" });
+  const records = page.getByRole("listbox", { name: "Mention a project, epic, task, wiki page or file" });
   await expect(records.getByRole("group", { name: "Projects" }).getByRole("option")).toHaveText([/Mail migration.*This chat/]);
   await expect(records.getByRole("group", { name: "Files" }).getByRole("option")).toHaveText([/report\.md.*Bot files/, /older\.txt.*notes · Bot files/]);
   await shot("hash-menu", page.locator(".composewrap"), true);
@@ -175,20 +180,20 @@ try {
   console.log("Send passed the text and mentions [file, project].");
 
   // The Home composer lists the first bot's records before a chat exists.
-  await sidebar("Home").click();
+  await sidebar("Main").click();
   await typeAtEnd("#");
-  await expect(page.getByRole("listbox", { name: "Mention a project, wiki page or file" }).getByRole("option", { name: /report\.md/ })).toBeVisible();
+  await expect(page.getByRole("listbox", { name: "Mention a project, epic, task, wiki page or file" }).getByRole("option", { name: /report\.md/ })).toBeVisible();
   await page.keyboard.press("Escape");
   await entry().fill("");
   console.log("The Home composer lists the bot's records.");
 
   // In a group chat "@" lists its bots and "everyone"; a bot is picked as plain text, with no chip.
   await page.evaluate(() => window.botkins.createGroupChat(["pip", "scout"], "Mentions group"));
-  await sidebar("Chats").click();
+  await sidebar("Threads").click();
   await page.locator("main").getByText("Mentions group").first().click();
   await expect(entry()).toBeVisible();
   await typeAtEnd("@");
-  const members = page.getByRole("listbox", { name: "Mention a person, bot, project, page or file" });
+  const members = page.getByRole("listbox", { name: "Mention a person, bot, project, epic, task, page or file" });
   await expect(members.getByRole("group", { name: "Bots" })).toBeVisible();
   await expect(members.getByRole("group", { name: "Bots" }).getByRole("option")).toHaveText([/@Pip/, /@Scout/, /@everyone/]);
   await page.keyboard.type("Sc");
@@ -201,7 +206,7 @@ try {
   await expect(chips()).toHaveCount(0);
   // A query that matches nothing shows one muted line; Escape closes and keeps the text.
   await typeAtEnd("@zzz");
-  await expect(page.getByRole("listbox", { name: "Mention a person, bot, project, page or file" })).toContainText("No matching people, bots or records");
+  await expect(page.getByRole("listbox", { name: "Mention a person, bot, project, epic, task, page or file" })).toContainText("No matching people, bots or records");
   await page.keyboard.press("Escape");
   await noMenu();
   await expect(entry()).toHaveValue("@Scout @zzz");
@@ -211,8 +216,8 @@ try {
   // Stored data: a sent message with mentions and a turn with teammate asks.
   await app.close();
   app = undefined;
-  const file = join(dataDir, "data", "workspace.json");
-  const data = JSON.parse(readFileSync(file, "utf8"));
+  const store = new SqliteWorkspaceStore(join(dataDir, "data"));
+  const data = store.load();
   const chat = data.chats.find((c) => c.id === chatId);
   const t = Date.now() - 600000;
   const step = (id, name, label, status, start, secs) => ({ id, name, label, status, started: t + start, finished: t + start + secs * 1000 });
@@ -263,11 +268,12 @@ try {
       ],
     },
   );
-  writeFileSync(file, JSON.stringify(data));
+  store.save(data);
+  store.close();
   await launch();
-  await sidebar("Chats").click();
+  await sidebar("Threads").click();
   await page.locator("main").getByText("Migration check-in").first().click();
-  await expect(page.locator(".chathead h2")).toHaveText("Pip");
+  await expect(page.locator(".chathead h2")).toHaveText("Migration check-in");
 
   // Sent chips under the user message.
   const sentChips = page.locator("article.user").first().getByRole("list", { name: "Mentions" });
@@ -278,48 +284,47 @@ try {
   await expect(sentChips.getByRole("listitem").first().getByRole("button")).toHaveCount(0);
   await shot("sent-chips", page.locator("article.user").first());
 
-  // Rail rows, merged and by status.
-  const rails = page.getByRole("region", { name: "Teamwork" });
+  await page.evaluate(() => window.botkins.setPreferences({ chatDisplay: { steps: "folded", thinking: "hidden", foldFinishedSteps: false } }));
+  // The current agent rail groups asks under one expandable button per turn.
+  const rails = page.getByRole("region", { name: "Agent messages" });
   await expect(rails).toHaveCount(2);
-  await expect(rails.nth(0).getByRole("button")).toHaveText(["Scout answered", "Patch didn't answer", "2 messages with Scout"]);
-  await expect(rails.nth(1).getByRole("button")).toHaveText(["Waiting for Patch", "Scout: Searching the web", "Asking a bot…", "Ask to Scout stopped"]);
-  await expect(rails.nth(1).locator(".team-row.live")).toHaveCount(3);
-  await shot("rail", rails.nth(0));
-  await shot("rail-live", rails.nth(1));
-  // The rail stays when tool calls fold and thinking is hidden.
+  for (const rail of await rails.all()) await rail.getByRole("button").first().click();
+  const done = rails.first().locator(".agent-rail-row");
+  const liveRows = rails.last().locator(".agent-rail-row");
+  await expect(done.locator(".agent-rail-name")).toHaveText(["Scout", "Patch", "Scout", "Scout"]);
+  await expect(rails.first().locator(".status-answered")).toHaveCount(3);
+  await expect(rails.first().locator(".status-failed")).toHaveCount(1);
+  await expect(liveRows).toHaveCount(4);
+  await expect(rails.last().locator(".status-working, .status-asked")).toHaveCount(3);
+  await expect(rails.last().locator(".status-stopped")).toHaveCount(1);
+  await shot("rail", rails.first());
+  await shot("rail-live", rails.last());
   await page.evaluate(() => window.botkins.setPreferences({ foldTools: true, showThinking: false }));
-  await expect(rails.nth(0).getByRole("button")).toHaveCount(3);
+  await expect(done).toHaveCount(4);
 
-  // The detail: the message, what they need back, the reply as Markdown and the steps.
-  const row = button("Scout answered", rails.nth(0));
+  const row = done.first().getByRole("button").first();
   await row.click();
-  const detail = page.getByRole("dialog", { name: "Pip asked Scout" });
-  await expect(detail).toBeVisible();
+  const detail = done.first().locator(".agent-rail-row-body");
   await expect(detail).toContainText("What is the Contoso mail cutover date?");
-  await expect(detail).toContainText("What they need back: A date and who signed off");
+  await expect(detail).toContainText("A date and who signed off");
   await expect(detail.locator("strong", { hasText: "Friday, 14:00 UTC." })).toBeVisible();
   await expect(detail.getByRole("listitem").filter({ hasText: "Ada Park" })).toBeVisible();
-  await expect(detail).toContainText("What Scout did");
-  await expect(detail).toContainText("web_search");
+  await detail.getByRole("button", { name: "2 tool steps" }).click();
   await expect(detail).toContainText("Reading report.md");
-  await expect(detail).toContainText("2 steps · Took 42s");
   await shot("rail-detail", detail);
-  await page.keyboard.press("Escape");
+  await row.click();
   await expect(detail).toBeHidden();
   await expect(row).toBeFocused();
-  // The failed ask shows its error; a merged row shows both messages.
-  await button("Patch didn't answer", rails.nth(0)).click();
-  await expect(page.getByRole("dialog", { name: "Pip asked Patch" })).toContainText("Patch is busy in another chat.");
-  await button("Close", page.getByRole("dialog", { name: "Pip asked Patch" })).click();
-  await button("2 messages with Scout", rails.nth(0)).click();
-  await expect(page.getByRole("dialog", { name: "Pip asked Scout" })).toContainText("Still pending review.");
-  await expect(page.getByRole("dialog", { name: "Pip asked Scout" })).toContainText("Message 2 of 2");
-  await page.keyboard.press("Escape");
-  // A deleted bot shows as "a bot" without crashing.
-  await button("Asking a bot…", rails.nth(1)).click();
-  await expect(page.getByRole("dialog", { name: "Pip asked a bot" })).toBeVisible();
-  await page.keyboard.press("Escape");
-  console.log("Sent chips render; rail rows merge and show each status; the detail opens and Escape returns focus.");
+  for (const [index, text] of ["Patch is busy in another chat.", "Pilot group is done.", "Still pending review."].entries()) {
+    const target = done.nth(index + 1);
+    const toggle = target.getByRole("button").first();
+    await toggle.click();
+    await expect(target.locator(".agent-rail-row-body")).toContainText(text);
+    await toggle.click();
+  }
+  await liveRows.nth(2).getByRole("button").click();
+  await expect(liveRows.nth(2)).toContainText("Can you help?");
+  console.log("Restored chips and agent messages retain their statuses, replies, steps and error details.");
 
   // The smallest window still fits the rail and chips.
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(760, 560));
@@ -328,7 +333,7 @@ try {
   assert.equal(overflow, false, "no horizontal scroll at 760×560");
   await shot("small-window");
   await typeAtEnd("#");
-  await expect(page.getByRole("listbox", { name: "Mention a project, wiki page or file" })).toBeVisible();
+  await expect(page.getByRole("listbox", { name: "Mention a project, epic, task, wiki page or file" })).toBeVisible();
   await shot("small-hash-menu", undefined, true);
   await page.keyboard.press("Escape");
   await entry().fill("");

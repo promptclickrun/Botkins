@@ -55,6 +55,7 @@ export function BotAvatar() { return React.createElement("span", { className: "a
         b.onResolve({ filter: /^\.\/RichText$/ }, () => ({ path: "RichText", namespace: "test-richtext" }));
         b.onLoad({ filter: /.*/, namespace: "test-richtext" }, () => ({
           contents: `import React from "react";
+export { RichText as UserText };
 export function RichText({ text, files }) {
   return React.createElement("div", {
     className: "rich-text-stub",

@@ -7,10 +7,11 @@ import Markdown, { type Components, type Options } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import rehypeHighlight from "rehype-highlight";
 import { Check, Copy, Image as ImageIcon, Info, Lightbulb, MessageSquareWarning, OctagonAlert, TriangleAlert } from "lucide-react";
+import { promptPreview } from "./shared/authoring";
 import "./markdown.css";
 import { ChatFileContext, FileLink, pathMarkup, useChatFiles, type ChatFiles } from "./ChatFileLink";
 import { ChatMedia, ChatMediaGallery } from "./ChatMedia";
-import { mentionMarkup } from "./mentionTags";
+import { mentionMarkup, splitMentions } from "./mentionTags";
 import { MentionContext, MentionTag, type MentionDirectory } from "./PersonBadge";
 
 const api = window.botkins;
@@ -239,3 +240,50 @@ export const RichBody = memo(function RichBody({ text, link, files, mentions }: 
 export const RichText = memo(function RichText({ text, link, files, mentions }: { text: string; link?: LinkRenderer; files?: ChatFiles; mentions?: MentionDirectory }) {
   return <div className="md"><RichBody text={text} link={link} files={files} mentions={mentions} /></div>;
 });
+
+type UserTextProps = { text: string; files?: ChatFiles; mentions?: MentionDirectory; plain?: boolean };
+
+// The plain preference keeps the literal source, including URL destinations.
+// Resolve only paths already checked by ChatFileContext, just like RichBody.
+function PlainUserText({ text, files, mentions }: UserTextProps) {
+  const found = useChatFiles(text, files);
+  const children: ReactNode[] = [];
+  function add(part: string) {
+    for (const word of part.split(/(https?:\/\/[^\s<>]+[^\s<>.,;:!?'")\]])/g)) {
+      if (web(word)) children.push(<Anchor key={children.length} href={word}>{word}</Anchor>);
+      else for (const piece of splitMentions(word, mentions?.names ?? [])) {
+        children.push(typeof piece === "string" ? piece : <MentionTag key={children.length} id={piece.key}>{piece.text}</MentionTag>);
+      }
+    }
+  }
+  let offset = 0;
+  found.forEach(({ start, end }, index) => {
+    if (start < offset) return;
+    add(text.slice(offset, start));
+    children.push(<FileLink key={children.length} index={index}>{text.slice(start, end)}</FileLink>);
+    offset = end;
+  });
+  add(text.slice(offset));
+  return (
+    <ChatFileContext.Provider value={{ files, found }}>
+      <MentionContext.Provider value={mentions ?? null}>
+        <div className="md" style={{ whiteSpace: "pre-wrap" }}>{children}</div>
+      </MentionContext.Provider>
+    </ChatFileContext.Provider>
+  );
+}
+
+/** Keep a long prompt compact until its reader expands it. The owning
+ * article always has the original text for Edit and Copy. */
+export function UserText({ text, files, mentions, plain }: UserTextProps) {
+  const [expanded, setExpanded] = useState(false);
+  const preview = promptPreview(text);
+  const Body = plain ? PlainUserText : RichText;
+  const shown = !expanded && preview !== null ? preview : text;
+  return <>
+    <Body text={shown} files={files} mentions={mentions} />
+    {preview !== null && <button type="button" className="expand-prompt" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+      {expanded ? "Show less" : "Show more"}
+    </button>}
+  </>;
+}

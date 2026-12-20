@@ -1,0 +1,126 @@
+// Real renderer and keyboard. Keep sends local by intercepting IPC before typing.
+import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { _electron, expect } from "@playwright/test";
+import { seedApp } from "./starter.mjs";
+import { home } from "./welcome-helper.mjs";
+
+const dir = mkdtempSync(join(tmpdir(), "botkins-authoring-"));
+seedApp(dir);
+const env = { ...process.env, BOTKINS_DATA_DIR: dir };
+delete env.ELECTRON_RUN_AS_NODE;
+const shots = process.env.MARKDOWN_SHOTS;
+const mod = process.platform === "darwin" ? "Meta" : "Control";
+let app;
+try {
+  app = await _electron.launch({ args: ["."], env });
+  const page = await home(app);
+  const errors = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await page.getByRole("button", { name: "New chat", exact: true }).click();
+  await page.getByRole("dialog").getByRole("button", { name: /Pip/ }).click();
+  await app.evaluate(({ ipcMain, BrowserWindow }) => {
+    BrowserWindow.getAllWindows()[0].setSize(1100, 820);
+    globalThis.sent = [];
+    ipcMain.removeHandler("send");
+    ipcMain.handle("send", (_event, _chat, text) => {
+      globalThis.sent.push(text);
+      return new Promise((resolve) => {
+        globalThis.done = resolve;
+      });
+    });
+  });
+  const input = page.getByRole("combobox", { name: "Message", exact: true });
+  const button = (name) => page.getByRole("button", { name, exact: true });
+  async function shoot(name) {
+    if (!shots) return;
+    mkdirSync(shots, { recursive: true });
+    await page.screenshot({ path: join(shots, name + ".png") });
+  }
+  const typed = "**bold** *emphasis* ~~gone~~ `code`";
+  await input.pressSequentially(typed);
+  await expect(input).toHaveValue("bold emphasis gone code");
+  await expect(page.locator(".author-ink .author-bold")).toHaveText("bold");
+  await input.press(mod + "+Shift+m");
+  await expect(input).toHaveValue(typed);
+  await input.press(mod + "+Shift+m");
+  await input.fill("");
+  await input.press(mod + "+b");
+  await input.pressSequentially("words");
+  await expect(page.locator(".author-ink .author-bold")).toHaveText("words");
+  await input.fill("Selected");
+  await input.selectText();
+  await input.press(mod + "+b");
+  await expect(page.locator(".author-ink .author-bold")).toHaveText("Selected");
+  await input.press(mod + "+z");
+  await expect(page.locator(".author-ink .author-bold")).toHaveCount(0);
+  await input.press(mod + "+Shift+z");
+  await expect(page.locator(".author-ink .author-bold")).toHaveText("Selected");
+
+  const md =
+    "# Launch notes\n- **Review** the [guide](https://example.org)\n- *Check* `app.ts` and ~~old~~ new paths\n> Ready for Friday?\n\n| Task | Who |\n| --- | --- |\n| Draft | Ada |\n\n```js\nconst day = 5;\n```  ";
+  await input.fill("");
+  await app.evaluate(({ clipboard }, text) => clipboard.writeText(text), md);
+  await input.press(mod + "+v");
+  await expect(input).toHaveValue(/^Launch notes\n• Review the guide/);
+  await button("Format message").click();
+  await input.press(mod + "+Home");
+  await shoot("composer");
+  await button("Markdown source").click();
+  await expect(input).toHaveValue(md);
+  await shoot("source");
+  await button("Markdown source").click();
+  await input.press("Enter");
+  const bubble = page.locator("article.user").last();
+  await expect(bubble.locator("strong")).toHaveText("Review");
+  await expect(bubble.getByRole("table")).toHaveCount(1);
+  await expect(bubble.locator("pre")).toContainText("const day");
+  assert.deepEqual(await app.evaluate(() => globalThis.sent), [md]);
+  await shoot("optimistic");
+  await app.evaluate(() => globalThis.done());
+  for (const size of [120, 30000]) {
+    await input.fill("**header**\n" + "a word ".repeat(Math.floor(size / 7)));
+    await input.press(mod + "+End");
+    await input.evaluate((el) => {
+      window.latencies = [];
+      // Start at the browser input event. Stop after React has updated
+      // the formatted glyphs and a layout read has forced their placement.
+      let at;
+      const layer = el.parentElement.querySelector(".author-ink");
+      const observer = new MutationObserver(() => {
+        if (at === undefined) return;
+        layer.getBoundingClientRect();
+        window.latencies.push(performance.now() - at);
+        at = undefined;
+      });
+      observer.observe(layer, { subtree: true, childList: true, characterData: true });
+      el.addEventListener(
+        "input",
+        () => {
+          at = performance.now();
+        },
+        { capture: true, signal: (window.measurement = new AbortController()).signal },
+      );
+      window.measurement.signal.onabort = () => observer.disconnect();
+    });
+    await input.pressSequentially("writing a few more words in this draft");
+    const delays = await input.evaluate(() => {
+      window.measurement.abort();
+      return window.latencies.sort((a, b) => a - b);
+    });
+    assert.ok(delays.length >= 35);
+    console.log({
+      size,
+      samples: delays.length,
+      p50: delays[Math.floor(delays.length * 0.5)],
+      p95: delays[Math.floor(delays.length * 0.95)],
+    });
+    assert.ok((await input.inputValue()).endsWith("this draft"));
+  }
+  assert.deepEqual(errors, []);
+} finally {
+  await app?.close();
+  rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+}

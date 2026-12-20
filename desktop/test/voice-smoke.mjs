@@ -13,12 +13,12 @@
 // No real speech provider, no relay, nothing outside this computer.
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { _electron, expect } from "@playwright/test";
 import { goHome, signedInAs, skipWelcome } from "./welcome-helper.mjs";
-import { starterBots } from "./starter.mjs";
+import { readPersistedWorkspaceText, starterBots } from "./starter.mjs";
 
 const KEY = "sk-voice-smoke-NOT-A-REAL-KEY-0123456789";
 const SPOKEN = "water the roses at six";
@@ -116,8 +116,8 @@ try {
   assert.equal((await voice()).live.provider, null, "no live voice is chosen at first");
   await settings.locator(".voice-feature-row", { hasText: "Dictation" }).click();
   await expect(settings.locator("h2", { hasText: "Dictation" })).toBeVisible();
-  // The local engine isn't built: it is listed, and says how a local server is used instead.
-  await expect(settings.getByLabel("Speech to text", { exact: true }).locator("option", { hasText: "not available yet" })).toBeDisabled();
+  // A fresh fixture has no local speech model installed.
+  await expect(settings.getByLabel("Speech to text", { exact: true }).locator("option", { hasText: "install a model first" })).toBeDisabled();
   await settings.getByLabel("Speech to text", { exact: true }).selectOption("openai");
   await expect.poll(async () => (await voice()).stt.provider).toBe("openai");
   await expect(settings.getByRole("button", { name: "Set up OpenAI", exact: true })).toBeVisible();
@@ -134,7 +134,7 @@ try {
   const pageText = await page.content();
   const inputs = await page.evaluate(() => [...document.querySelectorAll("input, textarea")].map((el) => el.value).join("\n"));
   const visible = JSON.stringify([await voice(), await page.evaluate(() => window.botkins.snapshot())]);
-  for (const [where, text] of [["page", pageText], ["fields", inputs], ["the app's state", visible], ["the workspace file", readFileSync(join(dir, "data", "workspace.json"), "utf8")]])
+  for (const [where, text] of [["page", pageText], ["fields", inputs], ["the app's state", visible], ["the workspace file", readPersistedWorkspaceText(join(dir, "data"))]])
     assert.ok(!text.includes(KEY) && !text.includes(KEY.slice(3, 20)), "the key is not in " + where);
   // The stand-in server takes the place of OpenAI's address (a plain address is allowed for this computer).
   // A key is kept with the address it was given for: the change of address removes the saved key,
@@ -179,7 +179,7 @@ try {
   // No live voice chosen: a note, and a way to Settings › Voice. No chat is made for it.
   const chatsBefore = (await page.evaluate(() => window.botkins.snapshot())).chats.length;
   await button("Live voice").click();
-  await expect(page.getByText("Live voice needs a voice to talk with. Choose one in Settings › Voice.")).toBeVisible();
+  await expect(page.getByText("Choose a live voice in Settings › Voice.")).toBeVisible();
   assert.equal((await page.evaluate(() => window.botkins.snapshot())).chats.length, chatsBefore);
   await button("Choose in Settings › Voice").click();
   await expect(settings.getByRole("tab", { name: "Voice", exact: true })).toHaveAttribute("aria-selected", "true");
@@ -222,13 +222,14 @@ try {
   await expect(button("Stop reply")).toHaveCount(0);
 
   // ---- Dictation through "OpenAI": record, Done, and the words land in the message box, not sent.
-  await entry().fill("Remind me to");
+  await entry().fill("**Remind** me to");
   await entry().press("End");
   await button("Dictate").click();
   await expect(page.getByRole("status", { name: "Recording" })).toBeVisible();
   await page.waitForTimeout(700);
   await button("Done").click();
   await expect(entry()).toHaveValue("Remind me to " + SPOKEN);
+  await expect(page.locator(".author-ink .author-bold")).toHaveText("Remind");
   const recording = heard.find((h) => h.path === "/v1/audio/transcriptions");
   assert.ok(recording && recording.size > 1000 && /multipart\/form-data/.test(recording.type) && recording.text.includes("audio/webm"), "a webm recording went to the stand-in");
   assert.equal((await page.evaluate(() => window.botkins.snapshot())).chats.find((c) => c.id === "chat-pip").messages.length, 2, "dictation sends nothing by itself");

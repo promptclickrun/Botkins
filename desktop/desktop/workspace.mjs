@@ -182,6 +182,12 @@ import { ordered, turnClock, writeTiming } from "./turn-timing.mjs";
 // This identifier only correlates a local bubble with its echo. The host still owns every queue and run ID.
 const clientMessageTag = id => typeof id === "string" && /^[A-Za-z0-9_-]{1,80}$/.test(id) ? { clientMessageId: id } : {};
 
+// Validate exactly as before, retaining indentation and trailing Markdown breaks.
+function messageSource(text, max = 32000) {
+  textField(text, max, "message");
+  return text;
+}
+
 function textFieldOptional(text) {
   if (typeof text !== "string" || text.length > 4000)
     throw new Error("Use up to 4,000 characters for question instructions.");
@@ -1292,7 +1298,7 @@ export class Workspace {
     const also = [...new Set((Array.isArray(rawAlso) ? rawAlso : []).filter((id) => typeof id === "string" && id && id !== "owner"))].slice(0, 8);
     // A routine that sends its result elsewhere tells the bot so, in this turn's prompt (desktop/routines.mjs).
     const where = context.scheduleId != null ? this.panels.routines.destinationNote(this.state.chats.find((c) => c.id === chatId), context.scheduleId) : "";
-    const prompt = textField(text, context.taskId ? 150000 : 32000, "message");
+    const prompt = messageSource(text, context.taskId ? 150000 : 32000);
     const attachments = validateAttachments(files);
     const quote =
       typeof rawQuote === "string" && rawQuote.trim()
@@ -1411,7 +1417,7 @@ export class Workspace {
   joinMessages(chat, run, first, firstRefs, joined) {
     const all = [{ text: first.text, quote: first.quote, attachments: first.attachments ?? [], refs: firstRefs }];
     for (const { item, attachments, refs } of joined) {
-      const added = { role: "user", text: textField(item.text, 32000, "message"), ...clientMessageTag(item.clientMessageId), steeredRunId: run.id, joined: true, time: Date.now(),
+      const added = { role: "user", text: messageSource(item.text), ...clientMessageTag(item.clientMessageId), steeredRunId: run.id, joined: true, time: Date.now(),
         ...(item.author && { author: item.author }),
         ...(typeof item.quote === "string" && item.quote.trim() && { quote: item.quote.trim().slice(0, 4000) }),
         ...(attachments.length && { attachments }),
@@ -1534,7 +1540,7 @@ export class Workspace {
       ...(options.notify === false && { notify: false }),
       ...(options.allowScript === true && { allowScript: true }),
       ...(typeof options.voiceId === "string" && options.voiceId.length <= 256 && { voiceId: options.voiceId }),
-      text: textField(text, 32000, "message"),
+      text: messageSource(text),
       attachments: validateAttachments(options.attachments),
       ...(typeof options.quote === "string" &&
         options.quote.trim() && { quote: options.quote.trim().slice(0, 4000) }),

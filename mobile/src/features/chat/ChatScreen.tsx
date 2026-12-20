@@ -37,7 +37,8 @@ import { ScrollToLatest } from "./ScrollToLatest";
 import { ScrollTimeline } from "./ScrollTimeline";
 import type { MobileTimelineAnchor } from "./scrollTimelineModel";
 import { GroupFace, workWidth } from "./bits";
-import { arrived, composeSlashPrompt, type DraftMention, MAX_MENTIONS, queuedActionLabel, waitingCopies, withBoardQuote } from "./compose";
+import { messageBody } from "../../../../desktop/src/shared/authoring";
+import { arrived, composeSlashPrompt, tokenOf, type DraftMention, MAX_MENTIONS, queuedActionLabel, waitingCopies, withBoardQuote } from "./compose";
 import { archivesWhenLeft } from "./habits";
 import { formatTypingLabel, myPlace, myself, OWNER } from "./people";
 import { messagePinKey } from "./messagePins";
@@ -1040,8 +1041,8 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   /** `fromComposer`: what the person wrote, so a pinned card and a quote go with it. A reply's own buttons send plain text. */
   const send = (value: string, options?: SendOptions, fromComposer = true, mentions: DraftMention[] = []): Promise<boolean> => {
     const command = fromComposer ? options?.command : undefined;
-    const typed = value.trim();
-    const composed = command ? composeSlashPrompt(value, command) : typed;
+    const typed = value.trim() ? value : "";
+    const composed = command ? composeSlashPrompt(value, command) : messageBody(typed, mentions.map(tokenOf));
     // "/btw" and "/ask" are answered beside the chat, also while the bot works.
     const asked = fromComposer && chatId ? sideQuestionOf(composed) : null;
     if (asked) return Promise.resolve(askSide(asked.command, asked.question));
@@ -1166,6 +1167,10 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
       } : undefined,
       isPinned,
       actor: me === OWNER ? "owner" : "member:" + me,
+      onEdit: value => {
+        setText(current => current ? current + "\n\n" + value : value);
+        input.current?.focus();
+      },
       onReply: (value) => {
         setQuote(quoteOf(value));
         input.current?.focus();
@@ -1393,7 +1398,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
                   onUnquote={() => setQuote("")}
                   value={text}
                   onChange={setText}
-                  onSend={(options, mentions) => send(text, options, true, mentions)}
+                  onSend={(options, mentions, source) => send(source, options, true, mentions)}
                   onStop={() => void attempt(api.stop(chatId))}
                   working={working}
                   placeholder={"Message " + (group ? chat.title || "the group" : (bot?.name ?? "your bot"))}

@@ -23,6 +23,7 @@ import {
   MailPlus,
   MessageSquare,
   Pin,
+  Pencil,
   PinOff,
   Reply,
   SmilePlus,
@@ -39,6 +40,7 @@ import "./messagedrawer.css";
 const ICONS: Record<string, LucideIcon> = {
   "save-card-image": ImageDown,
   activity: Activity,
+  edit: Pencil,
   reply: Reply,
   remind: Bell,
   fork: GitFork,

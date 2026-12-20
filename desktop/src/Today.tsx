@@ -1,3 +1,4 @@
+import { MarkdownField } from "./MarkdownField";
 import { useEffect, useRef, useState, type HTMLAttributes, type ReactNode } from "react";
 import {
   ArrowRight,
@@ -460,6 +461,7 @@ export default function Today({
   /** Feed, Ideas and Goals, shown above the panels. */
   board?: ReactNode;
 }) {
+  const [prompt, setPrompt] = useState("");
   const [creating, setCreating] = useState(false);
   const [hidden, showHidden] = useState(false);
   const [asking, setAsking] = useState(false),
@@ -471,7 +473,7 @@ export default function Today({
   useEffect(() => {
     setErr("");
     if (creating) dialog.current?.showModal();
-    else dialog.current?.close();
+    else { dialog.current?.close(); setPrompt(""); }
   }, [creating]);
   useEffect(() => {
     if (!hiddenCount) showHidden(false);
@@ -534,7 +536,7 @@ export default function Today({
               const form = new FormData(e.currentTarget);
               setAsking(true);
               try {
-                await request(String(form.get("bot")), String(form.get("request")));
+                await request(String(form.get("bot")), prompt);
                 setCreating(false);
               } catch (e) {
                 setErr(String(e));
@@ -553,16 +555,16 @@ export default function Today({
                 ))}
               </select>
             </label>
-            <label>
-              What should the panel show?
-              <textarea
-                rows={4}
-                name="request"
-                maxLength={8000}
-                required
-                placeholder="My weekday priorities, refreshed every morning at 9"
-              />
-            </label>
+            <label htmlFor="panel-request">What should the panel show?</label>
+            <MarkdownField
+              id="panel-request"
+              value={prompt}
+              change={setPrompt}
+              rows={4}
+              maxLength={8000}
+              required
+              placeholder="My weekday priorities, refreshed every morning at 9"
+            />
             <button disabled={asking} className="primary">
               Ask bot <ArrowRight size={15} />
             </button>

@@ -3,6 +3,7 @@
 // message box. The plain logic is shared with the phone (src/shared/childWork.ts).
 import { memo, useEffect, useState, type ReactNode } from "react";
 import { Ban, Check, ChevronDown, ChevronLeft, ChevronRight, CircleAlert, Square, X } from "lucide-react";
+import { UserText } from "./RichText";
 import { BotAvatar } from "./Avatar";
 import { useNow } from "./ChatActivity";
 import { useAsk } from "./Pages";
@@ -195,7 +196,7 @@ export function WorkerThread({ state, row, back }: { state: State; row: ChildWor
         {detail?.prompt && (
           <li className="cw-ev task">
             <span className="cw-ev-label">{parentName} asked</span>
-            <p>{detail.prompt}</p>
+            <UserText plain={state.settings.chatDisplay?.markdown === false} text={detail.prompt} />
           </li>
         )}
         {detail?.log.map((step) => (
