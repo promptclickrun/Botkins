@@ -612,6 +612,7 @@ import { appendFileSync } from "node:fs";
 const args = process.argv.slice(2);
 const log = (x) => appendFileSync(${JSON.stringify(piLog)}, JSON.stringify(x) + "\\n");
 if (args.includes("--version")) { console.log("pi/0.68.0"); process.exit(0); }
+if (args.includes("--help")) { console.log("--mode rpc"); process.exit(0); }
 const idAt = args.indexOf("--session-id");
 const sid = idAt >= 0 ? args[idAt + 1] : null;
 log({ sid });

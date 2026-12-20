@@ -150,7 +150,7 @@ test("Next server shell runs a real suite through its session environment with n
   const cmd = "node --test --test-concurrency=1 a.test.mjs";
   host.note(session.BOTKINS_EXEC_TOKEN, "tool", cmd, false);
   writeFileSync(join(dir, "a.test.mjs"), 'import {writeFileSync} from "node:fs"; writeFileSync("received", JSON.stringify([process.execArgv, process.env.BOTKINS_WORKERS, process.env.BOTKINS_EXEC_TOKEN]));');
-  await promisify(execFile)(env.SHELL, ["-c", cmd], { env: session, cwd: dir });
+  await promisify(execFile)(env.SHELL, ["-c", cmd], { env: session, cwd: dir, timeout: 60_000 });
   const [argv, workers, token] = JSON.parse(readFileSync(join(dir, "received")));
   assert.equal(token, null);
   assert.equal(workers, "1");

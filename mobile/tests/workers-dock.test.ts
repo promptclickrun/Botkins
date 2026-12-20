@@ -630,6 +630,11 @@ const fadeIn: Record<string, unknown> = new Proxy({}, { get: () => () => fadeIn 
 test("Composer places dock in-bounds above composer-surface and ChatScreen avoids floating trigger when composer is hidden and double keyboard offsets", async (t) => {
   const iconProxy = new Proxy({}, { get: (_, key) => String(key) });
   const ComposerMod = phoneModule("../src/features/chat/Composer", {
+    "./MessageEditor": phoneModule("../src/features/chat/MessageEditor", {
+      expo: { requireOptionalNativeModule: () => null },
+      "react-native": { View: "View", ScrollView: "ScrollView", StyleSheet: { absoluteFill: {} } },
+      "@/ui": { Glass: "Glass", T: "T", Tap: "Tap", useTheme: () => ({ colors: { ink: "#111" } }), useShape: () => ({ wide: false, rail: null, pose: "flat" }) },
+    }),
     "./GifMedia": {}, "./SketchSheet": {},
     "@react-native-menu/menu": { MenuView: (p: Record<string, unknown>) => el("MenuView", p, p.children as never) },
     "expo-router": { router: { push() {} } },
