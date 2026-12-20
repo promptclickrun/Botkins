@@ -8,6 +8,65 @@ import { isSafePublicHttpsUrl, validateRecipePostResolution } from "../desktop/l
 // F-CORE-47: selected baseline, entries, resolution and redaction cases from
 // a2ui-project/a2ui@1ff5fdaf conformance/core/url_security_policy.yaml.
 for (const [client, api] of Object.entries({ desktop, mobile })) {
+  const mark = "x-a2ui-url-context";
+  const catalogWith = (properties, $defs = {}) => api.validateCatalogDefinition({
+    catalogId: "custom", components: { Product: { type: "object", properties } }, $defs,
+  });
+
+  test(`${client}: URL processing leaves unrelated bindings and calls unevaluated`, () => {
+    const ref = { $ref: "#/$defs/Item" };
+    const catalog = catalogWith({
+      label: { type: "string" }, urlLabel: { [mark]: "none" },
+      plain: { $ref: "#/$defs/Plain" }, gallery: { oneOf: [{ type: "array", items: ref }, { type: "object" }] },
+    }, {
+      Plain: { properties: { child: { $ref: "#/$defs/Plain" }, link: { [mark]: "none" } } },
+      Item: { properties: { child: ref, photo: { [mark]: "media" } } },
+    });
+    const comp = { id: "root", component: "Product", label: { "@path": "/secret" },
+      urlLabel: { "@call": "formatString", args: { value: "${/secret}" } }, plain: { "@path": "/secret" }, gallery: { "@path": "/photos" } };
+    const data = { photos: [{ child: { photo: "javascript:bad" } }], get secret() { assert.fail("unrelated binding evaluated"); } };
+    const issues = [];
+    const scope = api.createA2uiSurfaceUrls({ surfaceId: "test", onUrlBlocked: issue => issues.push(issue) });
+    const result = scope.properties(comp, catalog, data, {});
+    for (const key of ["label", "urlLabel", "plain"]) assert.equal(result[key], comp[key]);
+    assert.equal(result.gallery[0].child.photo, undefined);
+    scope.flush();
+    assert.equal(issues.length, 1);
+  });
+
+  test(`${client}: a URL mark needs a possible string or string item through schema composition`, () => {
+    const scalar = { anyOf: [{ type: "boolean" }, { type: "number" }] };
+    const ref = { $ref: "#/$defs/Scalar" };
+    for (const shape of [scalar, ref, { oneOf: [ref, { type: "null" }] }, { allOf: [{}, scalar] },
+      { type: "array", items: scalar }, { type: "array", items: { oneOf: [ref, { type: "object" }] } },
+      { anyOf: [{ type: "array", items: ref }, { type: "null" }] }]) {
+      assert.throws(() => catalogWith({ url: { [mark]: "media", ...shape } }, { Scalar: scalar }), /x-a2ui-url-context/);
+    }
+    const mixed = { oneOf: [ref, { type: ["string", "null"] }] };
+    assert.doesNotThrow(() => catalogWith({ url: { [mark]: "media", ...mixed },
+      urls: { [mark]: "embed", type: "array", items: mixed } }, { Scalar: scalar }));
+  });
+
+  test(`${client}: annotation-shaped literal data is not a schema`, () => {
+    const literal = { [mark]: "media", child: { [mark]: "not-a-context" } };
+    const schema = { default: literal, const: literal, enum: [literal], examples: [literal] };
+    assert.doesNotThrow(() => catalogWith({ value: schema }));
+    // Names in a property map are never keywords. Unsupported schema locations still fail closed.
+    assert.throws(() => catalogWith({ default: { [mark]: "bad" } }), /x-a2ui-url-context/);
+    assert.throws(() => catalogWith({ value: { patternProperties: { default: { [mark]: "embed" } } } }), /x-a2ui-url-context/);
+  });
+
+  test(`${client}: recursive URL schemas reach the same decision in either traversal order`, () => {
+    const a = { $ref: "#/$defs/A" }, b = { $ref: "#/$defs/B" };
+    const defs = { A: b, B: { ...a, type: "boolean" } };
+    const url = { ...a, [mark]: "media" };
+    const valid = { anyOf: [b, { type: "string" }], [mark]: "media" };
+    for (const props of [{ valid, url }, { url, valid }, { url: { anyOf: [b, a], [mark]: "media" } }]) {
+      assert.throws(() => catalogWith(props, defs), /x-a2ui-url-context/);
+    }
+    assert.doesNotThrow(() => catalogWith({ valid, url }, { A: b, B: { ...a, type: "string" } }));
+  });
+
   test(`${client}: catalog-marked URLs resolve once, after binding and formatting, without mutating data`, () => {
     const keyword = "x-a2ui-url-context";
     const schema = { type: "string", [keyword]: "media" };
