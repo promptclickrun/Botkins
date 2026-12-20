@@ -14,10 +14,12 @@ const badges = {
 // errors, approval URLs, request ids, or the virtual credential into the card.
 export function buildPaymentApprovalA2uiMessages({
   surfaceId, order, amount, currency, merchant, fundingSource, intent, test, status, note,
-  isUpdate = false, canReview, canCancel, orderId, acp, localCard, plan,
+  isUpdate = false, canReview, canCancel, orderId, acp, localCard, plan, reviewed, dispatched,
 }) {
   const money = (value) => formatMinorUnits(value, currency);
-  const [label, tone] = badges[status] ?? ["Waiting for approval", "accent"];
+  const [label, tone] = localCard && reviewed && status === 'invalid'
+    ? [dispatched ? 'Check with merchant' : 'Checkout stopped', 'warning']
+    : badges[status] ?? ["Waiting for approval", "accent"];
   const brand = normalizeCardBrand(fundingSource?.brand);
   const funding = brand && brand !== "unknown" && /^\d{4}$/.test(fundingSource?.last4)
     ? `${brand[0].toUpperCase()}${brand.slice(1)} •••• ${fundingSource.last4}` : "Check payment method in Link";

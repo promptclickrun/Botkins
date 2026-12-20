@@ -55,6 +55,7 @@ export class PaymentFollowup {
     const { botId, chatId, handle, order, tabId, browserDeviceId, credentialType, test, surfaceId } = state;
     const started = this.now();
     const row = { version: 1, handle, chatId, botId, order, tabId, browserDeviceId, credentialType, test,
+      ...(state.localCard && state.reviewed && { review: 'approved' }),
       surfaceId, runId: state.run.id, forkId: state.chat.activeFork, started, attempts: 0, status: "uncertain",
       next: started + OFFSETS[0] * 1000, acp: state.acp?.receiptBinding };
     try { this.save(row); } catch { return false; }
@@ -84,6 +85,7 @@ export class PaymentFollowup {
     const row = this.get(handle);
     if (!row || row.chatId !== chat.id || row.botId !== bot.id || row.forkId !== chat.activeFork || this.now() - row.started >= KEEP) return;
     return { handle, status: row.status, ordered: !!row.orderId, ...(row.orderId && { orderId: row.orderId }),
+      ...(row.review === 'approved' && { review: row.review, dispatched: true }),
       ...(row.next && { nextReceiptCheck: row.next }), test: row.test, retry: false };
   }
 
