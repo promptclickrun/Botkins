@@ -44,7 +44,7 @@ export function useSettingsAccess(): Access & { online: boolean } {
 // Only Settings' scopes belong to this gate. A chat or bot may live on a different computer.
 const itemScopes = ["chat", "bot", "botBackup", "routine", "message"];
 const local = new Set([
-  "settings/index", "settings/history", "settings/appearance", "settings/tabs", "settings/thinking-style", "settings/devices",
+  "settings/index", "settings/history", "settings/appearance", "settings/tabs", "settings/destinations", "settings/thinking-style", "settings/devices",
   "settings/computers", "settings/host/[id]", "settings/gadget/[id]", "settings/desktop", "settings/about", "settings/feedback",
   "settings/energy", "settings/diagnostics", "settings/advanced", "settings/safety", "settings/people",
   "settings/notifications", "settings/location",
@@ -54,10 +54,10 @@ function SettingsGate({ name, scope, children }: { name: string; scope?: string;
   const access = useSettingsAccess();
   const meta = usePart("meta");
   const target = useApp(settingsTarget);
-  if (!meta) return <Page title="Settings"><Loading /></Page>;
+  if (!meta) return <Page destination={name === "settings/usage"} title="Settings"><Loading /></Page>;
   const needsLive = name === "settings/quiet-hours" || name === "settings/location-timezone";
-  if (target !== meta.serverId || (needsLive && !access.online)) return <Page title="Settings"><EmptyState title="This computer is offline" /></Page>;
-  if (!allowsRoute(access, name, scope)) return <Page title="Settings"><EmptyState title="This setting isn't available" text="Check your role and the app version on your computer." /></Page>;
+  if (target !== meta.serverId || (needsLive && !access.online)) return <Page destination={name === "settings/usage"} title="Settings"><EmptyState title="This computer is offline" /></Page>;
+  if (!allowsRoute(access, name, scope)) return <Page destination={name === "settings/usage"} title="Settings"><EmptyState title="This setting isn't available" text="Check your role and the app version on your computer." /></Page>;
   return <Fragment key={meta.serverId}>{children}</Fragment>;
 }
 

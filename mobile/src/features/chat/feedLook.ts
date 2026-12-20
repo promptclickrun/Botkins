@@ -12,6 +12,7 @@ export type FeedLook = {
   highlight: boolean;
   wrapCode: boolean;
   usageLine: boolean;
+  showModelUsed: boolean;
   /** Settings › Appearance: replies on the canvas or in bubbles, and the bubbles' color. */
   agentMessages: string;
   agentBubbleColor: string;
@@ -22,7 +23,7 @@ export type FeedLook = {
   projectChat: boolean;
 };
 
-const DEFAULT: FeedLook = { rich: true, markdown: true, timestamps: false, highlight: true, wrapCode: false, usageLine: false, agentMessages: "canvas", agentBubbleColor: "theme", me: "owner", projectChat: false };
+const DEFAULT: FeedLook = { rich: true, markdown: true, timestamps: false, highlight: true, wrapCode: false, usageLine: false, showModelUsed: false, agentMessages: "canvas", agentBubbleColor: "theme", me: "owner", projectChat: false };
 export const FeedLookContext = createContext<FeedLook>(DEFAULT);
 export const useFeedLook = () => useContext(FeedLookContext);
 

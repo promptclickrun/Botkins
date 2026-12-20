@@ -186,8 +186,8 @@ export function InboxDaybreak({ viewport, children }: { viewport: ReturnType<typ
 }
 
 const styles = StyleSheet.create({
-  hero: { paddingHorizontal: space.xl, paddingTop: space.sm, paddingBottom: 60, marginHorizontal: -space.xl, minHeight: 185 },
-  top: { flexDirection: 'row', minHeight: 44, gap: space.sm, alignItems: 'center' },
+  hero: { paddingHorizontal: space.xl, paddingTop: 0, paddingBottom: 60, marginHorizontal: -space.xl, minHeight: 185 },
+  top: { flexDirection: 'row', marginLeft: -space.sm, minHeight: 50, gap: space.sm, alignItems: 'center' },
   title: { marginTop: 2, marginBottom: space.md, letterSpacing: -0.85 },
   warning: { marginTop: space.xs, borderRadius: 22, backgroundColor: '#ffcf72' },
   besideTower: { maxWidth: '80%' },

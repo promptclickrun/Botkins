@@ -1,7 +1,7 @@
 // One row of the chat: a person's bubble, a bot's reply on the canvas, its work line, cards and suggested replies,
 // and the line for a turn that ended without finishing. Which rows there are, in which order, is turn.ts.
 import { routedLabel } from "@/features/projects/coordinator";
-import { routerLabel, turnTag } from "@/features/models/modelRouter";
+import { routerLabel } from "@/features/models/modelRouter";
 import { ChatDivider, TurnTag } from "./TurnRoute";
 import { isModelSwitch, modelSwitchLine, modelSwitchSpoken } from "./modelSwitch";
 import * as Clipboard from "expo-clipboard";
@@ -56,7 +56,7 @@ import { accentOf, type PersonLook } from "./personLook";
 import { select, selectionTouch, useSelecting } from "./selecting";
 import { runActivityMenuSummary } from "./fold";
 import { type FoldHold, WorkStory } from "./FoldRow";
-import { answerText, type Ending, type Item } from "./turn";
+import { answerText, replyTagRun, type Ending, type Item } from "./turn";
 import { FACE_INDENT, mostIcon } from "./WorkRows";
 import { openLink } from "@/ui/LinkHold";
 import { BotAvatar, Button, DecisionModal, IconButton, InlineCard, linkChoices, Markdown, MessageHold, type PathLinks, radius, SelectableText, space, T, Tap, useMessageLink, useTheme } from "@/ui";
@@ -737,7 +737,7 @@ function ReplyFooter({
 
 export const MessageRow = memo(function MessageRow({ item, chatId, group, bots, onSend, onDraft, onOpenChat, actions, holdFold, replyRef, continues = false, highlightSeq = 0 }: { replyRef?: RefObject<ComponentRef<typeof View> | null>; item: Extract<Item, { kind: "message" }>; chatId: string; group: boolean; bots: Map<string, Bot>; /** It follows a message by the same person: no name or badge again. */ continues?: boolean; onSend: (text: string) => void; /** Text a custom view hands over, for the message box. */ onDraft?: (text: string) => void; onOpenChat?: (chatId: string) => void; actions?: MessageActions; holdFold?: FoldHold; highlightSeq?: number }) {
   // The chat's settings and the chat itself come from the list, read once for all its rows (feedLook.ts).
-  const { rich, markdown, timestamps, me, chatBotId: chatBot, projectChat, usageLine } = useFeedLook();
+  const { rich, markdown, timestamps, me, chatBotId: chatBot, projectChat, usageLine, showModelUsed } = useFeedLook();
   const { message, run, end, latest } = item;
   // Whose voice reads it: the bot that wrote it, or the chat's bot.
   const speaker = message.botId ?? chatBot;
@@ -811,6 +811,7 @@ export const MessageRow = memo(function MessageRow({ item, chatId, group, bots, 
       </View>
     );
   }
+  const tagRun = end && run ? replyTagRun(run, message, group, showModelUsed) : undefined;
   const speakerBot = speaker ? bots.get(speaker) : undefined;
   const exportTitle = speakerBot?.name ? `Message from ${speakerBot.name}` : "Message";
   const activitySummary = run ? runActivityMenuSummary(run) : undefined;
@@ -858,9 +859,8 @@ export const MessageRow = memo(function MessageRow({ item, chatId, group, bots, 
         ))}
       <Reactions message={message} />
       {/* The turn's tag, under its last reply; a reply from before it keeps the router's quiet line. */}
-      {/* A group's run model may be another member's (a reply doesn't record its own): the tag leaves it out there. */}
-      {end && run && turnTag(group ? { ...run, model: undefined } : run) ? (
-        <TurnTag chatId={chatId} run={group ? { ...run, model: undefined } : run} />
+      {tagRun ? (
+        <TurnTag chatId={chatId} run={tagRun} />
       ) : !!message.router && (
         <T variant="footnote" color="muted" numberOfLines={2} accessibilityLabel={"How this reply was made: " + routerLabel(message.router)}>
           {routerLabel(message.router)}

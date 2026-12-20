@@ -846,7 +846,7 @@ export default function Usage({ dock = false }: { dock?: boolean } = {}) {
   const host = useApp((s) => s.unified ? s.settingsHostId ?? s.pairing?.serverId : null);
   const primary = useApp((s) => s.pairing?.serverId);
   const member = useHostMember(host);
-  if (member) return <Page tab={dock} title="Usage"><EmptyState title="Only the owner can see usage" /></Page>;
+  if (member) return <Page destination tab={dock} title="Usage"><EmptyState title="Only the owner can see usage" /></Page>;
   return !dock && tab === "limits" ? <PlansPage /> : <UsageSummary key={host ?? primary} host={host} dock={dock} />;
 }
 
@@ -905,7 +905,7 @@ function UsageSummary({ host, dock }: { host?: string | null; dock: boolean }) {
   const plan = limits.items?.find((item) => limitLine(item));
   const plansLine = limits.supported === false ? "Update the app on your computer" : limits.error ? "Couldn't refresh limits" : plan ? `${plan.name || plan.provider} · ${limitLine(plan)}` : undefined;
   return (
-    <Page tab={dock} title="Usage" viewKey={period} onRefresh={online ? pull : undefined} refreshing={pulling} pinned={
+    <Page destination tab={dock} title="Usage" viewKey={period} onRefresh={online ? pull : undefined} refreshing={pulling} pinned={
       <Segmented options={periods.map((p) => ({ value: String(p.days) as Range, label: p.label }))} value={period} onChange={pick} />
     }>
       {!summary ? (

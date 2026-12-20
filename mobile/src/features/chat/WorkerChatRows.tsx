@@ -15,7 +15,7 @@ import { activeThoughtHeadline, storySteps } from "./activityStory";
 import { workWidth } from "./bits";
 import { previewWords, workerComposerWords, type ChildWorkRow, type ChildWorkStepView, type WorkerChatItem } from "./childWork";
 import { Shimmer } from "@/ui/Shimmer";
-import { SweepVisibility } from "@/ui/sweepVisibility";
+import { ChatMotion } from "@/ui/chatMotion";
 import { type FoldEntry, foldStory, WORK_LINE } from "./fold";
 import { flipFold, TrailList, useFoldOpen } from "./FoldRow";
 import { LiveThought } from "./LiveThought";
@@ -145,24 +145,25 @@ export function WorkerLive({ row, item, inView }: { row: ChildWorkRow; item: Wor
   const { colors } = useTheme();
   const thinking = useChatPrefs((prefs) => prefs.showThinking);
   const tools = useChatPrefs((prefs) => prefs.tools);
-  const key = "worker-live:" + row.id;
-  const open = useFoldOpen(key, false) && tools;
+  const work = useChatPrefs(prefs => prefs.work);
+  const key = (work === "full" ? "worker-live-full:" : "worker-live:") + row.id + ":" + item.key;
+  const open = useFoldOpen(key, work === "full") && tools && work !== "off";
   const current = item.steps.findLast((step) => step.status === "Running");
   const { entries, steps } = useMemo(() => stretchEntries(item, { thinking: false, tools }, current?.id), [item, tools, current?.id]);
   const lines = useMemo(() => (open ? foldStory(entries) : []), [open, entries]);
   const byId = useMemo(() => new Map(steps.map((step) => [step.id, step])), [steps]);
-  const thought = thinking ? activeThoughtHeadline(item.thoughts.filter((entry) => !entry.finished)) : "";
+  const thought = work !== "off" && thinking ? activeThoughtHeadline(item.thoughts.filter((entry) => !entry.finished)) : "";
   const waiting = row.status === "waiting";
   const action = previewWords(row);
   const Chevron = open ? ChevronDown : ChevronRight;
   return (
-    <SweepVisibility.Provider value={inView}>
+    <ChatMotion active={!waiting} inView={inView}>
       <View style={{ gap: space.sm }}>
       {!!thought && <LiveThought text={thought} active={!waiting} />}
       {open && steps.length > 0 && <TrailList chatId={row.chatId} runId={row.runId} lines={lines} steps={byId} rows={[]} />}
       <View style={{ flexDirection: "row", alignItems: "center", gap: 11 }}>
-        <Ripple active={!waiting} inView={inView} />
-        <Tap
+        <Ripple />
+        {work !== "off" && <Tap
           onPress={() => flipFold(key, open)}
           disabled={!tools || !steps.length}
           feel="select"
@@ -174,14 +175,14 @@ export function WorkerLive({ row, item, inView }: { row: ChildWorkRow; item: Wor
           accessibilityLiveRegion="polite"
           style={{ flexShrink: 1, minHeight: WORK_LINE, flexDirection: "row", alignItems: "center", gap: 6 }}
         >
-          <Shimmer on={!waiting} smooth style={{ flexShrink: 1 }} lit={<T variant="subhead" color="ink" numberOfLines={1}>{action}</T>}>
+          <Shimmer on={!waiting} style={{ flexShrink: 1 }} lit={<T variant="subhead" color="ink" numberOfLines={1}>{action}</T>}>
             <T variant="subhead" color={waiting ? "warning" : "ink2"} numberOfLines={1}>{action}</T>
           </Shimmer>
           {tools && steps.length > 0 && <Chevron size={14} color={colors.muted} strokeWidth={2.4} />}
-        </Tap>
+        </Tap>}
       </View>
       </View>
-    </SweepVisibility.Provider>
+    </ChatMotion>
   );
 }
 

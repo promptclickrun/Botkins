@@ -1,4 +1,4 @@
-import { useLocalSearchParams } from "expo-router";
+import { Redirect, useLocalSearchParams } from "expo-router";
 import ArtifactList from "@/features/artifacts/ArtifactList";
 import ChatList from "@/features/chat/ChatList";
 import Market from "@/features/market/Market";
@@ -12,10 +12,9 @@ import TeamWork from "@/features/work/TeamWork";
 import Work, { RoutinesPage } from "@/features/work/Work";
 import { useMember } from "@/state/hooks";
 import { useShape } from "@/ui";
-import All from "./All";
 import { usePlaces } from "./usePlaces";
 
-/** More owns one tab, including when switching directly between two unpinned destinations. */
+/** Keep existing destination links working. The More button itself never selects this route. */
 export default function More() {
   const { destination } = useLocalSearchParams<{ destination?: string }>();
   const { phoneDock } = useShape();
@@ -35,6 +34,6 @@ export default function More() {
     case "activity": return <Activity dock />;
     case "files": return <ArtifactList dock />;
     case "wiki": return <Wiki dock />;
-    case undefined: return <All />;
+    case undefined: return <Redirect href="/conversation" />;
   }
 }

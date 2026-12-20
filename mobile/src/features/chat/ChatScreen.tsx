@@ -1,3 +1,4 @@
+import { useThreadsReselect } from "./threadsTab";
 import { useChangeCounts } from "./useChangeCounts";
 import { AgentPage, WorkerLedger, useChatWorkers } from "./workers";
 import { foregroundRequests, workersOf } from "./childWork";
@@ -60,7 +61,7 @@ import { frostUnder, rowTop, STRIP } from "@/features/home/strip";
 import { contextPercent, contextTone, formatCacheStatus } from "./contextMath";
 import { useCacheClock, useCacheVisible } from "./useCacheClock";
 import { chatDockRoom, dockGap, isTablet } from "@/ui/shape";
-import { AvatarMotion, BackdropLayer, BotAvatar, Button, Chip, EmptyState, Frost, Glass, hasGlass, IconButton, LinkBanner, Loading, radius, slopFor, space, T, Tap, tint, triggerAccessibilityEscape, useOnShow, useShape, useTextPrompt, useTheme } from "@/ui";
+import { AvatarMotion, BackdropLayer, BotAvatar, Button, Chip, EmptyState, Frost, Glass, hasGlass, IconButton, LinkBanner, Loading, PhoneMenu, radius, slopFor, space, T, Tap, tint, triggerAccessibilityEscape, useOnShow, useShape, useTextPrompt, useTheme } from "@/ui";
 import { VeiledChat } from "@/ui/theme";
 import { backdropVeil } from "../../../../desktop/src/shared/backdropVeil";
 import { speakText, stopSpeech } from "@/features/voice/tts";
@@ -645,7 +646,7 @@ function ChatTimelineList({ chatId, view, pending, runPart, streaming, ripple, b
   // The newest thought paragraph streams in the chat whenever the Thinking switch is on.
   const liveThinking = rowsOf.prefs.showThinking !== false;
   // What every row needs from the chat's settings and the chat itself, read once here (feedLook.ts).
-  const chatLook = useChatPrefs(useShallow((prefs) => ({ rich: true, markdown: prefs.markdown, timestamps: prefs.timestamps, highlight: prefs.highlight, wrapCode: prefs.wrapCode, usageLine: prefs.usageLine })));
+  const chatLook = useChatPrefs(useShallow((prefs) => ({ rich: true, markdown: prefs.markdown, timestamps: prefs.timestamps, highlight: prefs.highlight, wrapCode: prefs.wrapCode, usageLine: prefs.usageLine, showModelUsed: prefs.showModelUsed })));
   const agentMessages = usePrefs((prefs) => prefs.agentMessages);
   const agentBubbleColor = usePrefs((prefs) => prefs.agentBubbleColor);
   const me = myself(usePart("meta"));
@@ -1280,12 +1281,23 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   const tabletWork = !shape.duo && canChat && !chat?.hostDispatch && isTablet({
     width: screenWidth, height: windowHeight, ios: Platform.OS === "ios", pad: Platform.OS === "ios" && Platform.isPad,
   });
-  const [barReady, setBarReady] = useState(false);
+  // UIKit can keep the same navigation controller when a fold moves the bar to another edge.
+  // Reattach only its buttons. A readiness event belongs to the display that installed them.
+  const barLayout = [screenWidth, windowHeight, shape.rail, shape.pose].join("/");
+  const [readyLayout, setReadyLayout] = useState<string>();
+  const reportBar = useCallback((ready: boolean) => {
+    setReadyLayout(previous => ready ? barLayout : previous === barLayout ? undefined : previous);
+  }, [barLayout]);
   const [work, setWork] = useState<{ chat: string; key: WorkKey; panel?: string }>();
   const closeWork = useCallback(() => {
     if (work?.chat === chatId && work.key === "panes") void api.sidePane(chatId, "closed").catch(() => {});
     setWork(undefined);
   }, [chatId, work]);
+  useThreadsReselect(() => {
+    if (!onList) return;
+    setViewsOpen(false);
+    if (work) closeWork();
+  });
   const showPanel = useCallback((panel?: string) => {
     setWork(previous => panel ? { chat: chatId, key: "panes", panel } : previous?.key === "panes" ? undefined : previous);
   }, [chatId]);
@@ -1478,7 +1490,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   const box = { width: screenWidth, height: windowHeight, insets, shape };
   const placement = workPlacement({
     duo: workEnabled, tablet: tabletWork, active: focused && shown && !docked,
-    sheet: !!sheet, rail: shape.hasWorkRail, ready: barReady,
+    sheet: !!sheet, rail: shape.hasWorkRail, ready: readyLayout === barLayout,
   });
   const actions = workEnabled ? workActions({
     todos: hasTodos ? progress?.fraction : undefined,
@@ -1541,20 +1553,21 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   const [pillHeight, setPillHeight] = useState(44);
   const [titleRowWidth, setTitleRowWidth] = useState(0);
   const individual = !!bot && !group && !projectChat;
-  const corners = chatHeaderEdges(box, shape.duo && !sheet, !!compact || (!paneId && !sheet));
+  const corners = chatHeaderEdges(box, shape.duo && !sheet, !paneId && !sheet);
   const inset = sheet ? 0 : rowTop(insets.top) + corners.top;
   const inlineHeader = individual || !!paneId || !!sheet || shape.duo;
   const topBar = individual ? inset + (paneBar || 50) + space.xs : inlineHeader ? paneBar : 0;
-  const threadsButton = onList && (compact
-    ? <IconButton icon={ChevronLeft} label="Back to Threads" size={44} onPress={onList} />
-    : <ThreadsToggleButton onList={onList} listShown={listShown} />);
+  const threadsButton = onList && <ThreadsToggleButton compact={compact} listShown={listShown} onList={() => {
+    if (selected) closeWork();
+    onList();
+  }} />;
 
   if (!chat)
     return (
       <View style={{ flex: 1, backgroundColor: hasBackdrop ? "transparent" : colors.canvas, justifyContent: "center" }}>
         {hasBackdrop && <BackdropLayer backdrop={backdrop} />}
         {sheet && <View style={{ position: "absolute", top: 0, left: 0, right: 0 }}>{sheet.header()}</View>}
-        {threadsButton && <View style={{ position: "absolute", top: insets.top + space.xs, left: space.sm }}>{threadsButton}</View>}
+        {threadsButton && <View style={{ position: "absolute", top: inset, left: space.sm }}>{threadsButton}</View>}
         {missing === "gone" && !bar ? <EmptyState icon={X} title="This chat is gone" action="Back" onAction={leave} /> : missing === "loading" || paneId ? <Loading /> : null}
       </View>
     );
@@ -1614,7 +1627,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
         <ThreadBotHeader key={chatId} {...chrome} bot={bot} leading={close} expand={expand}
           open={id => openChatRoute(id, expand ? { sheet: "1" } : { sheet: "1", expanded: "1" })} />
       )) : <ThreadBotHeader key={chatId} {...chrome} bot={bot} open={openChat}
-        leading={paneId ? threadsButton ?? null : <IconButton icon={ChevronLeft} size={44} label="Back" onPress={leave} />} />}
+        extraLeading={!paneId || (!!onList && !listShown)} leading={paneId ? threadsButton ?? null : <PhoneMenu back />} />}
     </View>
   ) : sheet ? (
     <View onLayout={event => setPaneBar(Math.ceil(event.nativeEvent.layout.height))} style={{ position: "absolute", top: 0, left: 0, right: 0 }}>
@@ -1622,7 +1635,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
     </View>
   ) : paneId || shape.duo ? (
     <View onLayout={(event) => setPaneBar(Math.round(event.nativeEvent.layout.height))} style={{
-      position: "absolute", top: 0, left: 0, right: 0, zIndex: 2, paddingTop: insets.top + space.xs + corners.top,
+      position: "absolute", top: 0, left: 0, right: 0, zIndex: 2, paddingTop: inset,
       paddingLeft: corners.left, paddingRight: corners.right,
       paddingBottom: space.xs, backgroundColor: colors.canvas, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.line,
     }}>
@@ -1729,6 +1742,8 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
           </ChatDecisionDepth.Provider>
         )}
         </View>
+        {viewsOpen && <Tap accessibilityLabel="Dismiss chat views" hitSlop={0} feel="none" sink={1}
+          style={StyleSheet.absoluteFill} onPress={() => setViewsOpen(false)} />}
         {(individual || sheet) && <Frost edge="top" veilOnly whole={Math.max(0, topBar - 20)} end={topBar} />}
         {inlineHeader && header}
         <Animated.View onLayout={(event) => setBanners(Math.round(event.nativeEvent.layout.height))} style={[{ position: "absolute", top: topBar, left: 0, right: 0 }, individual && followHeader]}>
@@ -1749,6 +1764,9 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
           </View>
         </Animated.View>
         {/* Dynamic progressive glass frost scoped to the floating bottom chrome (composer + optional status line). */}
+        {!viewsOpen && workSurface && (facing || (table && !keyboardUp)) && (
+          <Tap accessibilityLabel="Dismiss chat work" hitSlop={0} feel="none" sink={1} style={[StyleSheet.absoluteFill, { top: room.top, bottom: dock }]} onPress={closeWork} />
+        )}
         {table && workSurface && !keyboardUp && <View style={{ position: "absolute", left: 0, right: 0, top: table.y + table.height, bottom: dock, overflow: "hidden" }}>{workSurface}</View>}
         <Frost edge="bottom" {...frostUnder(!canChat || !chat.hostDispatch || working ? frostDock : 0)} duration={180} />
         {hasPills && (
@@ -1871,7 +1889,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   return (
     <View style={{ flex: 1, flexDirection: "row" }} onLayout={!shape.duo && (tabletWork || progress) ? e => setWorkWidth(Math.floor(e.nativeEvent.layout.width)) : undefined}>
       <View style={facing ? { width: workLayout.width, minWidth: 0 } : { flex: 1, minWidth: 0 }}>{column}</View>
-      {placement.bar && <DuoBar actions={actions} selected={selected} pick={pickWork} vertical={shape.hasWorkRail} height={windowHeight} since={working && placement.native && chatVisible ? turnRun?.time : undefined} onReady={setBarReady} />}
+      {placement.bar && <DuoBar key={barLayout} actions={actions} selected={selected} pick={pickWork} vertical={shape.hasWorkRail} height={windowHeight} since={working && placement.native && chatVisible ? turnRun?.time : undefined} onReady={reportBar} />}
       {panelAgents && <AgentCount chatId={chatId} run={turnRun?.id ?? view?.messages.at(-1)?.runId} update={setAgentSummary} />}
       {facing && <View style={{ flex: 1, minWidth: 0, marginLeft: workLayout.gap, paddingTop: insets.top, paddingBottom: bottomInset, backgroundColor: colors.canvas }}>
         {workSurface ?? (project?.folder ? <ChangesView id={project.id} chatId={chat.id} inline />
@@ -1892,10 +1910,12 @@ function AgentCount({ chatId, run, update }: { chatId: string; run?: string; upd
   return null;
 }
 
-const ThreadsToggleButton = memo(function ThreadsToggleButton({ onList, listShown }: { onList: () => void; listShown?: boolean }) {
-  const splitShown = useChatSplit((state) => state.listShown);
-  const shown = listShown ?? splitShown;
-  return <IconButton icon={PanelLeft} size={44} label={shown ? "Hide threads" : "Show threads"} onPress={onList} />;
+const ThreadsToggleButton = memo(function ThreadsToggleButton({ onList, listShown, compact }: { onList: () => void; listShown?: boolean; compact?: boolean }) {
+  const shown = useChatSplit(state => listShown ?? state.listShown);
+  return <>
+    {!shown && <PhoneMenu swipe={false} />}
+    <IconButton icon={compact ? ChevronLeft : PanelLeft} size={44} label={compact ? "Back to Threads" : shown ? "Hide threads" : "Show threads"} onPress={onList} />
+  </>;
 });
 
 type ChatScreenProps = {

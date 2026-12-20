@@ -70,6 +70,7 @@ type Chrome = {
   active?: boolean;
   docked?: boolean;
   leading?: ReactNode;
+  extraLeading?: boolean;
   expand?: ReactNode;
   goal?: ReactNode;
   meter?: ReactNode;
@@ -117,7 +118,7 @@ type Phase = "closed" | "opening" | "open" | "closing";
 type Props = Chrome & HomeBar & { home?: boolean };
 const face = 34;
 
-export const BotChatHeader = memo(function BotChatHeader({ bots, chosen, onPick, home, onMove, free, back, status, state, docked, active = true, leading, expand, meter, goal, views, menu, onHeight, dismiss, draft, bannerOffset, todos, agents }: Props) {
+export const BotChatHeader = memo(function BotChatHeader({ bots, chosen, onPick, home, onMove, free, back, status, state, docked, active = true, leading, extraLeading, expand, meter, goal, views, menu, onHeight, dismiss, draft, bannerOffset, todos, agents }: Props) {
   const focused = useIsFocused();
   const shown = useOnShow(focused && active);
   const visible = useAppActive(shown && focused && active);
@@ -140,8 +141,9 @@ export const BotChatHeader = memo(function BotChatHeader({ bots, chosen, onPick,
   const open = mounted && phase === "open";
   const bot = mounted && preview ? preview : current;
   const left = leading === undefined ? <IconButton icon={back ? ChevronLeft : Menu} size={44} label={back ? "Back" : "Menu"} onPress={back ? () => router.back() : openDrawer} /> : leading;
-  const work = fitHeaderWork(width, headerMinimum(!!left, !!expand, canSwitch, true), todos?.progress.fraction, !!agents);
-  const slots = headerSlots(width - work.used, !!left, !!expand, canSwitch, !!goal, !!meter);
+  const controlsWidth = width - (extraLeading ? 44 : 0);
+  const work = fitHeaderWork(controlsWidth, headerMinimum(!!left, !!expand, canSwitch, true), todos?.progress.fraction, !!agents);
+  const slots = headerSlots(controlsWidth - work.used, !!left, !!expand, canSwitch, !!goal, !!meter);
   const latest = useRef({ enabled, onPick, bots });
   useLayoutEffect(() => { latest.current = { enabled, onPick, bots }; });
   const epoch = useRef(0);
@@ -228,7 +230,7 @@ export const BotChatHeader = memo(function BotChatHeader({ bots, chosen, onPick,
   const moveBar = useAnimatedStyle(() => ({ transform: [{ translateY: progress.value * STRIP.face }] }));
   const reveal = useAnimatedStyle(() => ({ opacity: Math.max(0, (progress.value - 0.8) / 0.2) }));
   const rotate = useAnimatedStyle(() => ({ transform: [{ rotate: `${progress.value * 180}deg` }] }));
-  const origin = space.xs + (left ? 44 : 0) + 21;
+  const origin = space.xs + (left ? 44 : 0) + (extraLeading ? 44 : 0) + 21;
   const flight = useAnimatedStyle(() => {
     const p = progress.value;
     return { transform: [

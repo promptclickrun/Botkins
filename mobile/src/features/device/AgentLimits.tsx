@@ -50,7 +50,7 @@ export function AgentLimits({ appleHome = false, homeV2 = false, reminders = fal
         if(source!=='screen' && !legacyHome && (sources[source]==='interact' || current==='read') && levelsOf(source).includes('read')) options.push({value:'read',label:'Read'});
         const level=source==='screen'?'Always asks before sharing':legacyHome?(sources.homekit==='interact'?'Control by name':'Off on this computer'):sources[source]==='read'?'Read only':'Read and interact';
         return <Group key={source}><Row title={source==='screen'?'Screen assistance':SOURCE_NAMES[source]} subtitle={`${name??'All agents'} · ${level}`}/>
-          <Segmented options={options} value={legacyHome && current==='read'?'off':current??'inherit'} onChange={v=>void setAgentLimit(host,agent,source,v==='inherit'?undefined:v as Limit['choice']).catch(()=>Alert.alert('Could not save that rule.'))}/></Group>;
+          <Segmented wrapLabels options={options} value={legacyHome && current==='read'?'off':current??'inherit'} onChange={v=>void setAgentLimit(host,agent,source,v==='inherit'?undefined:v as Limit['choice']).catch(()=>Alert.alert('Could not save that rule.'))}/></Group>;
       })}
     </>}
     {Platform.OS==='ios' && <SharingChoice />}

@@ -23,8 +23,8 @@ export function InboxChatSheet({ children, initiallyExpanded = false }: { childr
   const { viewport, marginBottom = 0, marginRight = 0 } = useContext(WindowRegion);
   const insets = viewport?.insets ?? regular;
   const height = (viewport ?? window).height - marginBottom;
-  // Only Duo gets corner-adapted padding from the stack. Let regular sheets
-  // continue to follow their own cutout as the phone turns.
+  // Keep the dimmed area tappable on both pages. Only the chat surface is confined
+  // to the current safe rectangle, including the corners on the cover.
   const width = viewport ? viewport.width - marginRight - insets.left - insets.right : window.width - marginRight;
   const left = viewport ? 0 : insets.left;
   const right = viewport ? 0 : insets.right;
@@ -140,8 +140,9 @@ export function InboxChatSheet({ children, initiallyExpanded = false }: { childr
   return (
     <GestureDetector gesture={back}>
       <View collapsable={false} accessibilityViewIsModal onAccessibilityEscape={close} style={{ flex: 1, backgroundColor: colors.scrim }}>
-        <Tap accessible={false} onPress={close} sink={1} style={StyleSheet.absoluteFill} />
-        <Animated.View style={[{ flex: 1, overflow: "hidden", backgroundColor: colors.canvas }, sheet]}>
+        <Tap accessible={false} onPress={close} sink={1} hitSlop={0} feel="none" style={StyleSheet.absoluteFill} />
+        <Animated.View style={[{ flex: 1, overflow: "hidden", backgroundColor: colors.canvas, marginBottom,
+          marginLeft: viewport ? insets.left : 0, marginRight: marginRight + (viewport ? insets.right : 0) }, sheet]}>
           {children(height - rest, header)}
         </Animated.View>
       </View>

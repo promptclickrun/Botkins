@@ -18,8 +18,8 @@ function loadAutomationsPage(initialDefault: AutomationsView = "routines") {
       haptic: { select: () => { hapticSelects++; } },
       HoldMenu: (props: { children?: ReactNode }) => el("HoldMenu", props, props.children),
       LiquidSegmented: (props: Record<string, unknown>) => el("LiquidSegmented", props),
-      Page: ({ pinned, children }: { pinned: ReactNode; children: ReactNode }) =>
-        el("Page", {}, pinned, children),
+      Page: ({ pinned, children, actions }: { pinned: ReactNode; children: ReactNode; actions: ReactNode }) =>
+        el("Page", {}, actions, pinned, children),
     },
     { get: (o, k) => (k in o ? o[k as keyof typeof o] : typeof k === "string" ? k : undefined) },
   );

@@ -3,7 +3,7 @@
 // first few shown; and the routines that run next. Each part has "See all": Projects (`/projects`),
 // Tasks (`/work/tasks`, TasksPage.tsx) and Routines (`/work/routines`). Members can open tasks they
 // have a role on, but don't get project or task creation, or the owner's task shortcuts.
-import { type Href, router, Stack, useLocalSearchParams } from "expo-router";
+import { type Href, router, useLocalSearchParams } from "expo-router";
 import { MenuView } from "@react-native-menu/menu";
 import { Activity as ActivityIcon, CircleDashed, FolderClosed, Plus, Trash2, Workflow as WorkflowIcon } from "lucide-react-native";
 import { type ComponentRef, createContext, memo, useContext, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
@@ -777,7 +777,7 @@ export function RoutinesPage({ dock = false }: { dock?: boolean } = {}) {
     </MenuView>
   );
   return (
-    <Page tab={dock} title={dock ? "Automations" : undefined} actions={dock ? add : undefined} viewKey={focus} pinned={
+    <Page destination tab={dock} title="Automations" actions={add} viewKey={focus} pinned={
       <HoldMenu
         title="Open by default"
         actions={[
@@ -797,7 +797,6 @@ export function RoutinesPage({ dock = false }: { dock?: boolean } = {}) {
         />
       </HoldMenu>
     }>
-      {!dock && <Stack.Screen options={{ headerTitle: "Automations", headerRight: () => add }} />}
       {!synced ? <Loading /> : focus === "routines" ? <Routines routines={routines} chats={chats} bots={bots} /> : workflows.length ? (
         <Group>{workflows.map(workflow => <WorkflowRow key={workflow.id} workflow={workflow} latestRun={runs.find(run => run.workflowId === workflow.id)} />)}</Group>
       ) : <EmptyState art={<Mascot size={104} state="planning" />} title="No workflows yet" action={canCreate ? "New workflow" : undefined} onAction={canCreate ? () => openWorkflow("new") : undefined} />}

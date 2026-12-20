@@ -16,8 +16,8 @@ const KEY = "botkins.chatPrefs.v1";
 
 export type ChatPrefs = {
   /**
-   * Work in chat: how work folds above a reply. Off: no line above a
-   * reply; Lines (the default): one quiet line a tap opens; Full: that line open by default.
+   * Work in chat applies during a turn and above its reply. Off hides the work,
+   * Lines starts collapsed and Full starts expanded.
    * The activity sheet has every step and thought either way.
    */
   work: WorkInChat;
@@ -38,6 +38,8 @@ export type ChatPrefs = {
   realtimeReactions: boolean;
   /** A faint line of the turn's tokens (and cost) under each finished reply. Never sent to the model, never in exports. */
   usageLine: boolean;
+  /** Show the model tag even for turns that didn't use Botkins Router. */
+  showModelUsed: boolean;
   /** What that line shows: tokens, or tokens and cost. */
   usageLineShows: "tokens" | "cost";
   /** Where a chat lands once a reply has finished: at its end (latest) or its beginning (src/features/chat/completion.ts). */
@@ -91,6 +93,7 @@ export const chatPrefDefaults: ChatPrefs = {
   timestamps: false,
   realtimeReactions: true,
   usageLine: false,
+  showModelUsed: false,
   usageLineShows: "cost",
   completionPosition: "latest",
   botTap: "main",
@@ -131,6 +134,7 @@ export function loadChatPrefs(): Promise<void> {
           updates: switches.updates,
           showThinking: switches.showThinking,
           tools: switches.tools,
+          showModelUsed: read.showModelUsed === true,
           completionPosition: completionPositionOf(read.completionPosition),
           botTap: botTapOf(read.botTap),
           defaultProject: read.defaultProject && isScopedId(read.defaultProject) ? read.defaultProject : null,

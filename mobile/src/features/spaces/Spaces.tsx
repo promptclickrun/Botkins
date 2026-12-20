@@ -1,8 +1,6 @@
 // Current hosts send a flat gallery. Keep the legacy page browser for older computers.
 import { useScrollToTop } from "expo-router";
-import { MailOpen, Menu, Plus } from "lucide-react-native";
-import { openDrawer } from "@/ui/PhoneMenu";
-import { usePageRoot } from "@/ui/pageRoot";
+import { MailOpen, Plus } from "lucide-react-native";
 import { memo, type ReactNode, useEffect, useMemo, useState } from "react";
 import { StyleSheet, View } from "react-native";
 import Animated, { useAnimatedRef, useAnimatedScrollHandler, useSharedValue } from "react-native-reanimated";
@@ -144,7 +142,6 @@ function SpacesFrame({ children, scroll, scrollEnabled, actions }: { children: R
   const hasBackdrop = backdrop !== "clean";
   // Beside the side rail on iPhone Duo, and with no room for a tab bar that is in the rail.
   const shape = useShape();
-  const pushed = usePageRoot();
   const { height, insets } = shape.viewport;
   const view = useSharedValue(0);
   const content = useSharedValue(0);
@@ -164,10 +161,7 @@ function SpacesFrame({ children, scroll, scrollEnabled, actions }: { children: R
   return (
     <View style={{ flex: 1, ...shape.margins, backgroundColor: hasBackdrop ? "transparent" : colors.canvas }}>
       {hasBackdrop && <BackdropLayer backdrop={backdrop} />}
-      <CompactHeader title={shape.phoneDock && !pushed ? "Spaces" : <View style={{ flexDirection: "row", alignItems: "center", gap: gap.md }}>
-        <IconButton icon={Menu} label="Menu" size={44} variant="soft" onPress={openDrawer} />
-        <T variant="title2" accessibilityRole="header" style={{ flexShrink: 1 }}>Spaces</T>
-      </View>} actions={actions} top={pushed ? 0 : insets.top} left={left} right={right} />
+      <CompactHeader title="Spaces" actions={actions} top={insets.top} left={left} right={right} />
       <Animated.ScrollView
         ref={scroll.ref}
         style={{ flex: 1, backgroundColor: "transparent" }}

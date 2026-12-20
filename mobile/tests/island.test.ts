@@ -193,7 +193,7 @@ test("phone LiveThought renders the headline it is given as it is: no clamp, fad
   try {
     const textNode = tree.root.root.findByType("T" as never);
     const shimmer = tree.root.root.findByType("Shimmer" as never);
-    assert.equal(shimmer.props.smooth, true);
+    assert.equal(shimmer.props.on, true);
     assert.equal(shimmer.props.lit.props.children, headline);
     assert.equal(textNode.props.children, headline, "renders the headline whole");
     assert.equal(textNode.props.numberOfLines, undefined, "no line clamp");
@@ -277,11 +277,10 @@ test("phone turn timeline filters Updates, Thinking, and Tool calls independentl
   const hiddenTools = chatTimeline(input({ messages: [ask, reply], runs: { r1: toolsOnly }, prefs: { work: "lines", updates: true, showThinking: true, tools: false } }));
   assert.deepEqual(shape(hiddenTools), ["user:" + ask.text, "assistant:" + reply.text]);
 
-  // Work in chat Off with Thinking On still shows live thinking while streaming, and omits the finished fold.
+  // Work off hides the live headline even if Thinking was enabled.
   const liveRun = run({ reasoning: [thought("t1", 1, "Para one.\n\nPara two streaming whole")] });
   const liveItems = chatTimeline(input({ messages: [ask], running: liveRun, live: { stream: "" }, prefs: { work: "off", updates: true, showThinking: true, tools: false } }));
-  // The live item carries the thought as written; LiveTurn takes its one headline from it.
-  assert.deepEqual(shape(liveItems), ["user:" + ask.text, "live:+thinking:Para one.\n\nPara two streaming whole"]);
+  assert.deepEqual(shape(liveItems), ["user:" + ask.text]);
 
   // Thinking off hides live thinking even when Work in chat is Lines.
   const noLiveThink = chatTimeline(input({ messages: [ask], running: liveRun, live: { stream: "" }, prefs: { work: "lines", updates: true, showThinking: false, tools: true } }));

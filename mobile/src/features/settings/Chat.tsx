@@ -26,11 +26,11 @@ const BUSY_DELIVERY: { value: ChatPrefs["busyDelivery"]; label: string; subtitle
   { value: "queue", label: "Queue", subtitle: "Waits and sends after the current reply finishes" },
   { value: "interrupt", label: "Interrupt & send", subtitle: "Stops the current reply and sends right away" },
 ];
-// Work in chat (src/features/chat/fold.ts; the words are the desktop app's too). Controls how finished work folds.
+// Work in chat (src/features/chat/fold.ts; the words are the desktop app's too). Controls live work and the summary above a reply.
 const WORK: { value: ChatPrefs["work"]; label: string; subtitle: string }[] = [
-  { value: "off", label: "Off", subtitle: "Hold a reply to see the work" },
-  { value: "lines", label: "Lines", subtitle: "Tap the summary above a reply to see the work" },
-  { value: "full", label: "Full", subtitle: "Show the work expanded above the reply" },
+  { value: "off", label: "Off", subtitle: "Show only typing dots while the bot works" },
+  { value: "lines", label: "Lines", subtitle: "Tap the summary to expand the work" },
+  { value: "full", label: "Full", subtitle: "Expand work as it happens and above the reply" },
 ];
 const THREADS_MENU_MODES: { value: Prefs["threadsMenuMode"]; label: string; subtitle: string }[] = [
   { value: "auto-close", label: "Auto-close", subtitle: "Closes when you pick a chat" },
@@ -91,13 +91,14 @@ export default function Chat() {
       <View>
         <Label>What a reply shows</Label>
         <Group>
-          <ChoiceMenu title="Work in chat" subtitle={choiceLine(WORK, prefs.work, "How work appears above a reply")} value={prefs.work} options={WORK} onChange={(work) => setChatPrefs({ work })} />
+          <ChoiceMenu title="Work in chat" subtitle={choiceLine(WORK, prefs.work, "How work appears in chat")} value={prefs.work} options={WORK} onChange={(work) => setChatPrefs({ work })} />
           <Row title="Updates" subtitle="Interim assistant messages in the chat" toggled={prefs.updates} onToggle={(updates) => setChatPrefs({ updates })} />
           <Row title="Thinking" subtitle="Chain of thought and reasoning in the chat" toggled={prefs.showThinking} onToggle={(showThinking) => setChatPrefs({ showThinking })} />
           <Row title="Tool calls" subtitle="Tool calls and code steps in the chat" toggled={prefs.tools} onToggle={(tools) => setChatPrefs({ tools })} />
           <Row title="Real-time emoji reactions" subtitle="When off, your bot sees reactions with your next message." subtitleLines={3} toggled={prefs.realtimeReactions} onToggle={(realtimeReactions) => setChatPrefs({ realtimeReactions })} />
           <Row title="Text streaming" subtitle="Show the reply as it's written" toggled={prefs.textStreaming} onToggle={(textStreaming) => setChatPrefs({ textStreaming })} />
           <Row title="Timestamps" toggled={prefs.timestamps} onToggle={(timestamps) => setChatPrefs({ timestamps })} />
+          <Row title="Show model used under each turn" titleLines={0} subtitle="Botkins Router always shows its route" subtitleLines={0} toggled={prefs.showModelUsed} onToggle={(showModelUsed) => setChatPrefs({ showModelUsed })} />
           <Row title="Show usage under replies" subtitle="Tokens and cost of each turn, in small text below the reply" subtitleLines={2} toggled={prefs.usageLine} onToggle={(usageLine) => setChatPrefs({ usageLine })} />
           {/* The second row appears only with the switch on, as on the computer. */}
           {prefs.usageLine && <ChoiceMenu title="Show" subtitle="What the line includes" value={prefs.usageLineShows} options={USAGE_LINE} onChange={(usageLineShows) => setChatPrefs({ usageLineShows })} />}

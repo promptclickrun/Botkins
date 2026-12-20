@@ -125,7 +125,7 @@ for (const [on, otherWork, relay] of [[true, false, false], [true, true, false],
 }
 
 
-test("Ripple owns a single clock while visible and leaves no timer after the reply", async (t) => {
+test("Ripple runs without JS step timers and leaves no pending pass after the reply", async (t) => {
   const { backend, mine, start, advance, timers } = await setup(t);
   backend.state.streams[mine.id] = "Ready ";
   backend.changed();
@@ -139,9 +139,10 @@ test("Ripple owns a single clock while visible and leaves no timer after the rep
     }
   });
   assert.ok(!timers.snapshot().active.includes("ui/shimmerSteps.ts"));
-  assert.equal(timers.snapshot().active.filter(source => source === "shared/ripple.ts").length, 1);
+  assert.ok(!timers.snapshot().active.includes("shared/ripple.ts"));
+  assert.ok(!timers.snapshot().active.includes("ui/chatMotion.tsx"), "no JS timer while the native pass is in motion");
   assert.ok(!timers.snapshot().active.includes("features/chat/useElapsedClock.ts"));
-  // The reply lands and the turn ends: the footer unmounts and releases the one timer.
+  // The reply lands and the turn ends: the footer unmounts and releases the native pass.
   delete backend.state.streams[mine.id];
   mine.messages.push({ role: "assistant", text: "Ready." });
   backend.changed();

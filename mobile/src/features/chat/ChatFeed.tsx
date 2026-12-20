@@ -17,7 +17,7 @@ import { createStore } from "zustand/vanilla";
 import { space, T, Tap, useTheme } from "@/ui";
 import { useScrollGate } from "@/ui/useScrollGate";
 import { FeedWidth } from "./feedLook";
-import { still, SweepVisibility } from "@/ui/sweepVisibility";
+import { ChatMotion } from "@/ui/chatMotion";
 import { continuesPerson, createFeedLanding, FEED, FEED_FOLLOW, FEED_FOLLOW_THRESHOLD, feedFixedSize, feedItemType, type FeedRow, foldShift, fromEnd, holdsCard, keptCardRows, wantsEarlierPage } from "./feedModel";
 import { FeedTouch } from "./FeedTouch";
 import { Ripple } from "./Ripple";
@@ -120,7 +120,7 @@ export function ChatFeed({ ref, rows, ripple, work, renderRow, me, viewport, roo
   const scrollGate = useScrollGate();
 
   const far = () => fromEnd(now);
-  // The footer can be inside the list but behind the floating composer. Only it subscribes,
+  // The footer can be inside the list but behind the floating composer. Only ChatMotion subscribes,
   // and only crossing the visible boundary publishes anything. No measurement while scrolling.
   const [rippleInView] = useState(() => createStore<boolean>(() => false));
   const bottomPadding = Math.max(0, FADE_EDGE + room.dock - FEED.GAP);
@@ -266,7 +266,7 @@ export function ChatFeed({ ref, rows, ripple, work, renderRow, me, viewport, roo
         box.current?.measureInWindow((_x, top, _width, height) => Object.assign(now, { top, height }));
       }}
     >
-      <SweepVisibility.Provider value={shown && ripple === "active" ? rippleInView : still}>
+      <ChatMotion active={shown && ripple === "active"} inView={rippleInView}>
       <FeedWidth.Provider value={width}>
         <FeedTouch>
           <EdgeFree>
@@ -364,7 +364,7 @@ export function ChatFeed({ ref, rows, ripple, work, renderRow, me, viewport, roo
                   now.footer = height;
                   trackNewest();
                 }}>
-                  {work ? work(<Ripple active={shown && ripple === "active"} inView={rippleInView} />) : <Ripple active={shown && ripple === "active"} inView={rippleInView} />}
+                  {work ? work(<Ripple />) : <Ripple />}
                 </View>
               ) : null}
               ListHeaderComponent={cleared ? <ClearDivider {...cleared} /> : earlier || loadingEarlier ? <EarlierMessages loading={loadingEarlier} onPress={onEarlier} /> : null}
@@ -372,7 +372,7 @@ export function ChatFeed({ ref, rows, ripple, work, renderRow, me, viewport, roo
           </EdgeFree>
         </FeedTouch>
       </FeedWidth.Provider>
-      </SweepVisibility.Provider>
+      </ChatMotion>
     </View>
   );
 }

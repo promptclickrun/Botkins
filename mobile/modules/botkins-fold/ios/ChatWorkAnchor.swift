@@ -17,10 +17,26 @@ final class ChatWorkAnchor: ExpoView {
   private var rendered: [[String: String]] = []
   private var items: [[String: String]] = []
   private var queued = false
+  private var watchingTraits = false
+  private var ready = false
+
+  private func report(_ value: Bool) {
+    guard ready != value else { return }
+    ready = value
+    onWorkReady(["ready": value])
+  }
 
   override func didMoveToWindow() {
     super.didMoveToWindow()
-    if window == nil { detach() } else { schedule() }
+    guard window != nil else { detach(); return }
+    if #available(iOS 27.1, *), !watchingTraits {
+      watchingTraits = true
+      let traits = UITraitCollection.systemTraitsAffectingVerticalBarEdge + [UITraitHorizontalSizeClass.self, UITraitVerticalSizeClass.self]
+      registerForTraitChanges(traits) { (view: ChatWorkAnchor, _: UITraitCollection) in
+        view.schedule()
+      }
+    }
+    schedule()
   }
 
   override func safeAreaInsetsDidChange() {
@@ -57,6 +73,7 @@ final class ChatWorkAnchor: ExpoView {
     owner = nil
     navigation = nil
     previous = nil
+    report(false)
   }
 
   private func install() {
@@ -68,12 +85,14 @@ final class ChatWorkAnchor: ExpoView {
          nav.topViewController === controller { target = controller; break }
       node = current.next
     }
-    guard let target, let nav = target.navigationController else {
-      detach()
-      onWorkReady(["ready": false])
-      return
+    guard let target, let nav = target.navigationController else { detach(); return }
+    // verticalPreferred also permits horizontal placement. Never reveal a floating navigation
+    // bar when the chat's own controller has lost its vertical bar, even before JS resizes.
+    switch target.traitCollection.verticalBarEdge {
+    case .leading, .trailing: break
+    default: detach(); return
     }
-    if owner !== target {
+    if owner !== target || navigation !== nav {
       detach()
       owner = target
       navigation = nav
@@ -106,7 +125,7 @@ final class ChatWorkAnchor: ExpoView {
     for (index, info) in items.enumerated() {
       guard let key = info["key"], let title = info["label"] else { continue }
       let handler = UIAction(title: title, image: icon(for: info)) { [weak self] _ in
-        guard let self, self.window != nil, self.items.contains(where: { $0["key"] == key }) else { return }
+        guard let self, self.ready, self.window != nil, self.items.contains(where: { $0["key"] == key }) else { return }
         self.onWorkPress(["key": key])
       }
       let item = UIBarButtonItem(primaryAction: handler)
@@ -129,7 +148,7 @@ final class ChatWorkAnchor: ExpoView {
     }
     target.navigationItem.setLeftBarButtonItems(buttons, animated: false)
     nav.setNavigationBarHidden(false, animated: false)
-    onWorkReady(["ready": !buttons.isEmpty && !nav.isNavigationBarHidden])
+    report(!buttons.isEmpty && !nav.isNavigationBarHidden)
   }
 
   private func icon(for info: [String: String]) -> UIImage? {

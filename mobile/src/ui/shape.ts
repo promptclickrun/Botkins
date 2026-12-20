@@ -66,6 +66,16 @@ export function isTablet(input: { width: number; height: number; ios: boolean; p
 /** A side inset this big on one side only is the rail; the notch's inset in landscape is on both. */
 const RAIL_MIN = 44;
 
+function matchesWindow(frame: NativeFoldState["window"], width: number, height: number) {
+  return !frame || (Math.abs(frame.width - width) <= 1 && Math.abs(frame.height - height) <= 1);
+}
+
+/** An inset alone can belong to the previous display. Wait for both the current bar edge and
+ * its space before installing navigation items. Older builds only provide the insets. */
+export function workRailReady(rail: Shape["rail"], insets: Insets, width: number, height: number, native: NativeFoldState | null) {
+  return !!rail && insets[rail] >= RAIL_MIN && (!native?.window || (!!native.edge && matchesWindow(native.window, width, height)));
+}
+
 /**
  * `ios` false (Android, iPad): the inset is not guessed to be a vertical bar. Android's own buttons
  * can sit on one side in landscape, and an iPad window can have a one-sided inset, with the tab bar
@@ -77,7 +87,7 @@ export function shapeOf(input: { width: number; height: number; insets: Insets; 
   const right = Math.max(0, insets.right);
   let rail: Shape["rail"] = null;
   // A bounds change and a hinge event arrive independently. Never mix coordinate spaces.
-  const sample = native?.window && (Math.abs(native.window.width - width) > 1 || Math.abs(native.window.height - height) > 1) ? null : native;
+  const sample = matchesWindow(native?.window, width, height) ? native : null;
   if (sample?.edge) rail = (sample.edge === "leading") !== rtl ? "left" : "right";
   else if (ios && right >= RAIL_MIN && left < RAIL_MIN / 2) rail = "right";
   else if (ios && left >= RAIL_MIN && right < RAIL_MIN / 2) rail = "left";

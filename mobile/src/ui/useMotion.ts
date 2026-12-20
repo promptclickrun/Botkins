@@ -3,7 +3,7 @@
 // the screen this component is on can be seen, and the app is in front. A loop that reads it stops
 // when any of the four changes, and a component that never asks (enabled false) subscribes to nothing.
 //
-// Working marks step and rest; live text runs a finite native sweep and rests between passes.
+// The live chat marks and text share a finite native sweep and rest between passes.
 // Neither needs a JS frame loop.
 // tests/motion.test.ts checks that every infinite loop under src reads this hook.
 import { useEffect } from "react";

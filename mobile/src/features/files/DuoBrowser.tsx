@@ -1,9 +1,9 @@
-import { router, useIsFocused } from "expo-router";
+import { useIsFocused } from "expo-router";
 import { ChevronLeft, ChevronRight } from "lucide-react-native";
 import type { ReactNode } from "react";
 import { I18nManager, View } from "react-native";
 import { useAppActive } from "@/state/useAppActive";
-import { IconButton, space, T, useShape, useTheme } from "@/ui";
+import { CompactHeader, IconButton, space, T, useShape, useTheme } from "@/ui";
 import { arrangePanes } from "@/ui/duoLayout";
 import type { Rect } from "@/ui/shape";
 
@@ -40,11 +40,7 @@ export function DuoBrowser({ title, tab, actions, children, detail, close, file 
   return (
     <View style={{ flex: 1, backgroundColor: colors.canvas }}>
       <View testID="browser-list" style={{ ...frame(list, width, rtl), display: split || !detail ? "flex" : "none" }}>
-        <View style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: space.sm, minHeight: 44 }}>
-          {!tab && back("Back", () => router.canGoBack() ? router.back() : router.replace("/"))}
-          <T variant="title2" accessibilityRole="header" numberOfLines={1} style={{ flex: 1, marginHorizontal: space.sm }}>{title}</T>
-          {actions}
-        </View>
+        <CompactHeader title={title} top={0} left={space.xl} right={space.xl} back={!tab} actions={actions} />
         {children}
       </View>
       {(split || !!detail) && <View testID="browser-detail" style={{ ...frame(body, width, rtl), borderStartWidth: split && !shape.fold ? 1 : 0, borderColor: colors.line }}>

@@ -144,8 +144,9 @@ export function ChatGoalSheet({ id, goal, online, close, agent }: Props) {
   // Keyboard Controller sets Android modal windows to ADJUST_NOTHING. Reserve the IME once, outside the entire sheet.
   return <Modal visible transparent supportedOrientations={["portrait", "landscape", "landscape-left", "landscape-right"]}
     animationType={reduced ? "none" : "slide"} onRequestClose={canGoBack ? back : dismiss}>
-    <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={{ flex: 1, ...region, alignItems: "center", justifyContent: "flex-end", paddingTop: safe.top, paddingLeft: safe.left, paddingRight: safe.right, paddingBottom: Platform.OS === "android" ? keyboard : 0, backgroundColor: colors.scrim }}>
-      <Tap onPress={dismiss} accessible={false} importantForAccessibility="no" style={StyleSheet.absoluteFill} />
+    <Tap onPress={dismiss} accessible={false} importantForAccessibility="no" sink={1} hitSlop={0} feel="none"
+      style={[StyleSheet.absoluteFill, { backgroundColor: colors.scrim }]} />
+    <KeyboardAvoidingView pointerEvents="box-none" behavior={Platform.OS === "ios" ? "padding" : undefined} style={{ flex: 1, ...region, alignItems: "center", justifyContent: "flex-end", paddingTop: safe.top, paddingLeft: safe.left, paddingRight: safe.right, paddingBottom: Platform.OS === "android" ? keyboard : 0 }}>
       <View accessibilityViewIsModal onAccessibilityEscape={dismiss} style={{ width: "100%", maxWidth: 560, maxHeight: tight ? "100%" : "94%", flexShrink: 1, overflow: "hidden",
         paddingBottom: keyboard || region.marginBottom ? 0 : Math.max(safe.bottom, space.sm), borderTopLeftRadius: 32, borderTopRightRadius: 32 }}>
         <FrostLayer />

@@ -19,7 +19,7 @@
 import { isSilentMessage } from "../../../link-host/silent-reply.mjs";
 import { a2uiPromptKind } from "../../../link-host/a2ui-prompt.mjs";
 import type { Message, PanePanel, Reasoning, Run, Step, Subagent } from "@/link/types";
-import type { RouteStep } from "@/features/models/modelRouter";
+import { ROUTER_PROVIDER, turnTag, type RouteStep } from "@/features/models/modelRouter";
 import { isBridgeWrapperTool, isLookupStep, isStepCoveredByRail, stepHeadline } from "./activityModel";
 import { crewOf, finishedCrewLine, isBackground } from "./activityStory";
 import { workDuration, workLine, type WorkInChat } from "../../../../desktop/src/shared/workStory";
@@ -34,8 +34,18 @@ import { keptLine, openLine } from "./keep";
 
 export const TIMELINE_V1 = "turn-timeline-v1";
 
+/** Use this turn's routing evidence, even if the chat has since switched models. A plain
+ * failover can happen without the router. A group's run model may belong to a different bot. */
+export function replyTagRun(run: Run, message: Message, group: boolean, showModelUsed: boolean) {
+  if (run.status === "Working") return;
+  if (!showModelUsed && !run.router && !message.router && run.model?.provider !== ROUTER_PROVIDER &&
+      !run.route?.some(step => step.kind !== "failover")) return;
+  const visible = group ? { ...run, model: undefined } : run;
+  return turnTag(visible) ? visible : undefined;
+}
+
 export type TurnPrefs = {
-  /** Settings › Chat › Work in chat: how finished work folds after a turn ends (off, lines, full). */
+  /** Settings › Chat › Work in chat: how work appears during and after a turn. */
   work: WorkInChat;
   /** Interim assistant messages in the chat (Updates). Left out, they show. */
   updates?: boolean;
@@ -247,7 +257,7 @@ export function resolveLiveBody(item: Extract<Item, { kind: "live" }>, body: Liv
 export function liveRowVisible(item: Extract<Item, { kind: "live" }>, body: LiveBody, run: MaybeRun, prefs: TurnPrefs): boolean {
   if (!item.run) return true;
   if (body && (item.bodyMode === "raw" ? !!body.stream : /\S/.test(body.stream.slice(item.liveFrom ?? 0)))) return true;
-  if (!(prefs.showThinking ?? prefs.work !== "off")) return false;
+  if (prefs.work === "off" || prefs.showThinking === false) return false;
   if (item.reasoningIds && run?.id === item.run.id) {
     const ids = item.reasoningIds;
     const last = run.reasoning?.at(-1);
@@ -498,10 +508,10 @@ export function chatTimeline(input: TimelineInput): Item[] {
     };
   };
   const showUpdates = prefs.updates ?? true;
-  const showThinking = prefs.showThinking ?? prefs.work !== "off";
-  const showTools = prefs.tools ?? prefs.work !== "off";
-  const liveThinking = showThinking;
   const folds = prefs.work !== "off";
+  const showThinking = folds && prefs.showThinking !== false;
+  const showTools = folds && prefs.tools !== false;
+  const liveThinking = showThinking;
   /** The newest part of the turn under way. With a run, nothing to draw means no row: the rail's live segment says what it is doing. */
   const live = (run: Run | undefined, thinking: string, text: string, liveFrom = 0, reasoningIds?: string[], bodyMode: "raw" | "segment" = "segment"): Item[] => {
     if (run && !text && !thinking && !input.livePlaceholder) return [];
@@ -547,7 +557,7 @@ export function chatTimeline(input: TimelineInput): Item[] {
     const kept = (): Item[] => (run && keptLine(run) ? [{ kind: "kept", key: "k" + run.id, run, line: keptLine(run) as string }] : []);
 
     // Without a disclosure, keep exceptional jobs next to the turn that owns them.
-    if (run && (!showTools || (!folds && (!isLive || input.writing)))) {
+    if (run && !showTools) {
       const jobs = workRows(run, input.alertWorkers ?? []);
       for (const row of workAlerts(jobs, input.visibleRequests ?? new Set())) {
         items.push({ kind: "work-alert", key: `alert:${run.id}:${row.key}`, runId: run.id, row });

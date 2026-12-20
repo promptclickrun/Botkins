@@ -12,6 +12,7 @@ import { appSurface, projectSurface, statusSurface } from "../../desktop/src/sha
 import type { A2uiSurface as A2uiSurfaceData } from "../src/link/types";
 import { mount, phoneModule } from "./render-phone";
 import { decisionKit } from "./decision-kit";
+import { replyTagRun } from "../src/features/chat/turn";
 import { findSpills, layoutBoxes } from "./yoga-layout";
 import { handleChatA2uiAction } from "../../desktop/desktop/a2ui-host.mjs";
 import { setDataAtPointer, validateSurfaceTree } from "../link-host/a2ui.mjs";
@@ -397,7 +398,7 @@ function messageViews(imports: Record<string, unknown>) {
     "@/features/voice/tts": {}, "./FeedTouch": { TwiceTarget: "TwiceTarget" }, "@/features/artifacts/ArtifactBits": {}, "@/features/market/recipeIntent": {}, "@/features/artifacts/logic": {},
     "./bits": {}, "./keep": {}, "./compose": {}, "./ConnectCard": {}, "./McpAppCard": {}, "./WidgetPreview": {}, "./WorkflowActionCard": {},
     "./IncomingAgentMessage": {}, "./TaskMessageCard": {}, "@/features/projects/ProjectResultCard": {}, "./PersonBadge": {}, "./personLook": {}, "./selecting": { useSelecting: () => false },
-    "./fold": { runActivityMenuSummary: () => null }, "./FoldRow": {}, "./turn": {}, "./WorkRows": {}, "@/ui/LinkHold": {}, "@/ui/HtmlFrame": {}, "./messageReminder": {}, "./messageExport": {}, "./messageMenuOpen": {},
+    "./fold": { runActivityMenuSummary: () => null }, "./FoldRow": {}, "./turn": { replyTagRun }, "./WorkRows": {}, "@/ui/LinkHold": {}, "@/ui/HtmlFrame": {}, "./messageReminder": {}, "./messageExport": {}, "./messageMenuOpen": {},
     ...imports,
   });
 }

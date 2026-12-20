@@ -91,16 +91,17 @@ function SourceCard({ source, held, onHeld, homeV2 }: { source: DeviceSource; he
       <View style={{ paddingHorizontal: space.lg, paddingVertical: space.md, gap: space.md }}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: space.md }}>
           <IconTile icon={ui.icon} color={ui.color} size={32} />
-          <T variant="callout" weight="600" style={{ flex: 1 }} numberOfLines={1}>
+          <T variant="callout" weight="600" style={{ flex: 1 }}>
             {name}
           </T>
           {!!(status || unavailable) && (
-            <T variant="footnote" color="muted" numberOfLines={1} style={{ maxWidth: "55%" }}>
+            <T variant="footnote" color="muted" style={{ maxWidth: "55%" }}>
               {unavailable && source === "alarms" ? "Unavailable" : status ?? held.access?.reason ?? "Update the app"}
             </T>
           )}
         </View>
         <Segmented
+          wrapLabels
           options={options}
           value={selected}
           onChange={(next) => void change(next)}
@@ -151,7 +152,7 @@ function MacTools() {
   const trustControl = (source: "imessage" | "mail", label: string) => canBgSync && trust && (
     <View style={{ paddingHorizontal: space.lg, paddingVertical: space.md, gap: space.sm }}>
       <Label>{label + " proactive source guidance"}</Label>
-      <Segmented options={TRUST_OPTIONS.filter(o => o.value !== "guide")} value={sourceTrust(trust[source]).mode}
+      <Segmented wrapLabels options={TRUST_OPTIONS.filter(o => o.value !== "guide")} value={sourceTrust(trust[source]).mode}
         onChange={(mode) => void attempt(api.setSourceRecordTypes("mac", source, connectionTrust(mode)))} />
       <T variant="footnote" color="muted">{trustSummary(trust[source])}</T>
     </View>

@@ -13,7 +13,7 @@ import { parsePairingUrl } from "../src/link/pairing";
 import type { ChatDetail, Live, Message, PanePanel, Run, Step, Subagent } from "../src/link/types";
 import { sessionTodos, showTodoPill, todoLabel, todoProgress } from "../link-host/session-todos";
 import { helperDetail, latestTurn, railLabel } from "../src/features/chat/helpers";
-import { answerText, chatTimeline, createTimelineRunSelector, endingOf, indexMessageOwnership, isA2uiProtocolPrompt, liveRowVisible, resolveLiveBody, type Item, markKeys, noteMarks, type RunMarks, stepLabel, TIMELINE_V1, type TimelineInput, underWay, workSummary } from "../src/features/chat/turn";
+import { answerText, chatTimeline, createTimelineRunSelector, endingOf, indexMessageOwnership, isA2uiProtocolPrompt, liveRowVisible, replyTagRun, resolveLiveBody, type Item, markKeys, noteMarks, type RunMarks, stepLabel, TIMELINE_V1, type TimelineInput, underWay, workSummary } from "../src/features/chat/turn";
 import { mergeChat } from "../src/state/store";
 
 const T0 = 1_700_000_000_000;
@@ -214,6 +214,22 @@ test("a reply that already holds the text the phone remembered is not shown twic
   const shown = chatTimeline(input({ messages: [ask, reply], runs: { r1: done }, marks: { r1: { marks: { "s:a": 9 }, text: "Checking.\n\nAll good." } } }));
   assert.deepEqual(shape(shown), ["user:Do the thing", "assistant:Checking.\n\nAll good.", "fold"]);
   assert.deepEqual(inside(shown), ["step:a"], "the remembered text is the reply's, not also in the line");
+});
+
+test("the model tag is opt-in except for turns routed by Botkins Router", () => {
+  const reply: Message = { role: "assistant", text: "Ready", time: at(6) };
+  const direct = run({ status: "Completed", model: { provider: "local", model: "small" } });
+  const router = { level: "balanced", pattern: "single" } as const;
+  const routed = { ...direct, router };
+  assert.equal(replyTagRun(direct, reply, false, false), undefined);
+  assert.equal(replyTagRun(direct, reply, false, true), direct);
+  assert.equal(replyTagRun(routed, reply, false, false), routed);
+  assert.equal(replyTagRun(direct, { ...reply, router }, false, false), direct, "older message trace");
+  assert.equal(replyTagRun({ ...direct, status: "Working" }, reply, false, true), undefined);
+  assert.equal(replyTagRun({ ...direct, model: undefined }, reply, false, true), undefined);
+  assert.equal(replyTagRun(direct, reply, true, true), undefined);
+  assert.equal(replyTagRun(routed, reply, true, false)?.model, undefined);
+  assert.equal(replyTagRun(routed, reply, true, false)?.router, router);
 });
 
 test("Settings › Chat › Work in chat still decides what shows", () => {

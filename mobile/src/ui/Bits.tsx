@@ -65,7 +65,7 @@ export function Chip({ label, selected, onPress, icon: Icon, leading, accessibil
 }
 
 /** Two to four choices side by side; the thumb slides with a spring lens lift to the chosen one. */
-export function Segmented<V extends string>({ options, value, onChange, style }: { options: { value: V; label: string }[]; value: V; onChange: (value: V) => void; style?: StyleProp<ViewStyle> }) {
+export function Segmented<V extends string>({ options, value, onChange, style, wrapLabels = false }: { options: { value: V; label: string }[]; value: V; onChange: (value: V) => void; style?: StyleProp<ViewStyle>; wrapLabels?: boolean }) {
   const { colors, dark, control } = useTheme();
   const hasBackdrop = usePrefs((prefs) => prefs.backdrop !== "clean");
   const slop = slopFor(control.segmented);
@@ -131,9 +131,9 @@ export function Segmented<V extends string>({ options, value, onChange, style }:
           hitSlop={{ top: slop, bottom: slop }}
           accessibilityRole="tab"
           accessibilityState={{ selected: option.value === value }}
-          style={{ flex: 1, alignSelf: "stretch", paddingVertical: 6, alignItems: "center", justifyContent: "center" }}
+          style={{ flex: 1, alignSelf: "stretch", paddingVertical: 6, paddingHorizontal: wrapLabels ? 6 : 0, alignItems: "center", justifyContent: "center" }}
         >
-          <T variant="subhead" weight="600" color={option.value === value ? "ink" : "muted"} numberOfLines={1}>
+          <T variant="subhead" weight="600" color={option.value === value ? "ink" : "muted"} center={wrapLabels} numberOfLines={wrapLabels ? 0 : 1}>
             {option.label}
           </T>
         </Tap>
@@ -146,7 +146,7 @@ export function Segmented<V extends string>({ options, value, onChange, style }:
       onLayout={(event) => (width.value = event.nativeEvent.layout.width)}
       style={[
         {
-          minHeight: control.segmented,
+          minHeight: wrapLabels ? Math.max(44, control.segmented) : control.segmented,
           borderRadius: radius.md,
           backgroundColor: hasBackdrop ? tint(colors.surface, dark ? 0.56 : 0.72) : colors.sunken,
           borderWidth: hasBackdrop ? StyleSheet.hairlineWidth : 0,

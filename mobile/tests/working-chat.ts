@@ -9,7 +9,7 @@ const animation = { start() {}, stop() {} };
 const native = {
   Text: "Text", View: "View", StyleSheet: {},
   Animated: { View: "AnimatedView", timing: () => animation, loop: () => animation, sequence: () => animation },
-  Easing: { ease: (t) => t, inOut: (ease) => ease },
+  Easing: { linear: (t) => t, ease: (t) => t, inOut: (ease) => ease },
   AccessibilityInfo: { isReduceMotionEnabled: async () => false, addEventListener: () => ({ remove() {} }) },
   useAnimatedValue: () => useState(() => ({ setValue() {}, interpolate: () => 0 }))[0],
   useWindowDimensions: () => ({ fontScale: 1, height: 800 }),
@@ -26,7 +26,8 @@ export const { BotAvatar } = phoneModule("../src/ui/BotAvatar", {
 const ui = { T: "T", Tap: "Tap", space: { sm: 8, md: 12 }, useTheme: () => ({ colors: {} }),
   useMotion: (active: boolean) => active, useLoopLedger() {} };
 const inView = createStore<boolean>(() => true);
-const { Ripple } = phoneModule("../src/features/chat/Ripple", { "react-native": native, "@/ui": ui });
+const motion = phoneModule("../src/ui/chatMotion", { "react-native": native, "./useMotion": ui });
+const { Ripple } = phoneModule("../src/features/chat/Ripple", { "react-native": native, "@/ui": ui, "@/ui/chatMotion": motion });
 const { LiveWork } = phoneModule("../src/features/chat/LiveSegment", {
   "@/ui/Shimmer": { Shimmer: "Shimmer" },
   "expo-router": { router: { push() {} } },
@@ -38,5 +39,5 @@ const { LiveWork } = phoneModule("../src/features/chat/LiveSegment", {
 export function WorkingChat({ chatId }) {
   const working = useApp(s => s.running[chatId]?.status === "Working" || s.parts.live?.streams?.[chatId] !== undefined);
   return el(Fragment, null, el(BotAvatar, { state: "talking", animated: true, size: 30 }),
-    working && el(LiveWork, { chatId, ripple: el(Ripple, { inView, active: true }) }));
+    working && el(motion.ChatMotion, { inView, active: true }, el(LiveWork, { chatId, ripple: el(Ripple) })));
 }

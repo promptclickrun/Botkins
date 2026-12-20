@@ -1,6 +1,6 @@
 // Every task (the route `/work/tasks`): full 4-view parity with Desktop (Board | List | Epics | Inbox),
 // unified project switcher + saved filters and swimlanes ("task-factory-v1"), Actor role badges (bots + people), reviewer actions, and Epic child tree.
-import { router, Stack, useLocalSearchParams } from "expo-router";
+import { router, useLocalSearchParams } from "expo-router";
 import {
   AlertTriangle,
   Calendar,
@@ -464,7 +464,7 @@ export default function TasksPage({ dock = false }: { dock?: boolean } = {}) {
   const remaining = allShown.length - shown.length;
 
   return (
-    <TaskPage tab={dock} title={dock ? "Tasks" : undefined} actions={dock ? add : undefined} viewKey={mode} pinned={synced && activeAll.length > 0 && (
+    <TaskPage destination tab={dock} title="Tasks" actions={add} viewKey={mode} pinned={synced && activeAll.length > 0 && (
       <LiquidSegmented
         options={VIEW_MODES.map((m) => ({
           value: m.value,
@@ -475,7 +475,6 @@ export default function TasksPage({ dock = false }: { dock?: boolean } = {}) {
         accessibilityLabel="Tasks view"
       />
     )}>
-      {!dock && <Stack.Screen options={{ headerTitle: "Tasks", headerRight: () => add }} />}
       {!synced ? (
         <Loading />
       ) : activeAll.length === 0 ? (

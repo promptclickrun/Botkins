@@ -82,9 +82,9 @@ test("every infinite animation loop under src reads useMotion", () => {
   assert.ok(gated >= 5, "the loaders, the shimmer, the working marks and the thinking slider read it");
 });
 
-test("the marks shown while a bot works step and rest, with no frame loop or spinner", () => {
+test("chat motion uses a gated native pass without JS frames or independent timers", () => {
   const uses: Record<string, RegExp | null> = {
-    "features/chat/LiveSegment.tsx": /<Shimmer on smooth/,
+    "features/chat/LiveSegment.tsx": /<Shimmer on/,
     "features/chat/AgentMessageRail.tsx": /<BreathDot /,
     "features/chat/RequestPanel.tsx": null,
     "features/chat/TodoList.tsx": /<TurningRing /,
@@ -97,6 +97,10 @@ test("the marks shown while a bot works step and rest, with no frame loop or spi
     assert.doesNotMatch(text, /withRepeat\(/, name + " has no frame loop");
     assert.doesNotMatch(text, /ActivityIndicator/, name + " has no spinner");
   }
+  const chatMotion = readFileSync(join(SRC, "ui/chatMotion.tsx"), "utf8");
+  assert.match(chatMotion, /useMotion\(enabled\)/);
+  assert.match(chatMotion, /useNativeDriver: true/);
+  assert.doesNotMatch(chatMotion, /requestAnimationFrame|setInterval|Animated\.loop|withRepeat/);
   // The stepped marks use React Native's native driver, not a Reanimated frame loop.
   const marks = readFileSync(join(SRC, "ui/WorkMarks.tsx"), "utf8");
   assert.match(marks, /useNativeDriver: true/);

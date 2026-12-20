@@ -23,6 +23,7 @@ import { useAppActive } from "@/state/useAppActive";
 import { isTablet } from "@/ui/shape";
 import { BackdropLayer, CompactHeader, EmptyState, foldGap, Glass, IconButton, LinkBanner, listWidth, Loading, Mascot, radius, space, Tap, tint, useBackLayer, useEdgePaneRegistration, useFrozenWhenHidden, useOnShow, useShape, useTabReady, useTheme } from "@/ui";
 import { ChatBoard, type ChatBoardFrame, useDropHold } from "./ChatBoard";
+import { useThreadsReselect } from "./threadsTab";
 import { ChatPane } from "./ChatScreen";
 import { workersByChat } from "./childWork";
 import { IPadThreadsSplit } from "./IPadThreadsDrawer";
@@ -392,7 +393,9 @@ function ChatListScreen({ ready }: { ready: boolean }) {
   const taps = useChatSplit((state) => state.taps);
   // The Threads list shown over or beside the Duo chat closes on chat selection or a pose change.
   const listShown = useChatSplit((state) => (tablet ? false : state.listShown));
+  const [mainList, setMainList] = useState(false);
   useLayoutEffect(() => {
+    setMainList(false);
     if (!tablet) setChatListShown(false);
   }, [tablet, pickedId, taps, shape.pose, shape.wide]);
 
@@ -408,13 +411,33 @@ function ChatListScreen({ ready }: { ready: boolean }) {
   const [workFor, setWorkFor] = useState<string | null>(null);
   const flat = room && shape.pose === "flat";
   const canSwap = duo && flat && width - shape.left - shape.right >= 720;
-  const fixedList = flat && !(canSwap && workFor && workFor === paneId);
-  const toggled = !tablet && !!paneId && (duo ? !flat : room && shape.pose === "book");
-  useEdgePaneRegistration({
-    active: focused && toggled && !listShown,
-    leading: { open: openBookList, label: "Threads" },
+  // A choice to focus on the chat survives temporary work, rotations and cover visits.
+  // The overlaid list still closes on selection and never changes the docked preference.
+  const [collapsed, setCollapsed] = useState(false);
+  const collapseDock = useCallback(() => setCollapsed(true), []);
+  const showDock = useCallback(() => setCollapsed(false), []);
+  useThreadsReselect(() => {
+    if (!split || !paneId) return;
+    if (flat && !tablet) showDock();
+    else {
+      setMainList(!room);
+      setChatListShown(true);
+    }
   });
-  useBackLayer("pane", closeList, focused && toggled && listShown);
+  const workBeside = canSwap && !!workFor && workFor === paneId;
+  const toggled = !tablet && !!paneId && split;
+  const visible = flat ? !collapsed && !workBeside : listShown;
+  const collapse = flat ? collapseDock : closeList;
+  const revealOverlay = useCallback(() => {
+    setMainList(false);
+    openBookList();
+  }, []);
+  const reveal = flat ? showDock : revealOverlay;
+  useEdgePaneRegistration({
+    active: focused && toggled && !visible && !workBeside,
+    leading: { open: reveal, label: "Threads" },
+  });
+  useBackLayer("pane", closeList, focused && toggled && !flat && listShown);
   useLayoutEffect(() => {
     useChatSplit.setState({ active: split });
   }, [split]);
@@ -456,14 +479,22 @@ function ChatListScreen({ ready }: { ready: boolean }) {
   // Non-tablet wide (iPhone Duo / foldables): one tree in every pose, so the chat keeps its place in
   // it and is never made again. Only the list's slot changes: beside the chat (flat, the first page
   // in book pose), over it (the cover or tabletop's top page) or gone.
-  const list = !paneId ? (room ? "beside" : "full") : fixedList || (toggled && listShown && room) ? "beside" : toggled && listShown ? "over" : "hidden";
+  const list = !paneId ? (room ? "beside" : "full") : !visible ? "hidden" : room ? "beside" : "over";
   const over = list === "over";
   const gap = foldGap(shape);
+  const beside = list === "beside";
+  const available = width - shape.left - shape.right - (shape.margins.marginRight ?? 0);
+  const overlayWidth = mainList ? available : Math.min(380, Math.max(0, available - 44));
   return (
     <View style={{ flex: 1, flexDirection: "row", backgroundColor: colors.canvas }}>
       {list !== "hidden" && (
-        <View style={list === "beside" ? { width: shape.left + listWidth(shape, width) } : over ? [StyleSheet.absoluteFill, { zIndex: 1, backgroundColor: colors.canvas }, shape.margins] : { flex: 1, ...shape.margins }}>
-          <ChatListSidebar ready={ready} active inner={list === "beside"} pickedId={pickedId} onCollapse={over ? closeList : undefined} />
+        <View style={beside ? { width: shape.left + listWidth(shape, width) } : over ? [StyleSheet.absoluteFill, { zIndex: 1 }] : { flex: 1, ...shape.margins }}
+          accessibilityViewIsModal={over} onAccessibilityEscape={over ? closeList : undefined}>
+          {over && !mainList && <Tap accessibilityLabel="Close threads menu" onPress={closeList} sink={1} feel="none" hitSlop={0}
+            style={[StyleSheet.absoluteFill, { backgroundColor: colors.scrim }]} />}
+          <View style={over ? { flex: 1, width: shape.left + overlayWidth + (mainList ? shape.right : 0), marginBottom: shape.margins.marginBottom, backgroundColor: colors.canvas } : { flex: 1 }}>
+            <ChatListSidebar ready={ready} active inner={beside || (over && !mainList)} pickedId={pickedId} onCollapse={toggled ? collapse : undefined} />
+          </View>
         </View>
       )}
       {/* In book pose the fold is the gap between the pages; flat, a hairline. */}
@@ -472,8 +503,9 @@ function ChatListScreen({ ready }: { ready: boolean }) {
         <View style={{ flex: 1, paddingLeft: list === "beside" ? 0 : shape.left, paddingRight: shape.right }}
           pointerEvents={over ? "none" : "auto"} accessibilityElementsHidden={over} importantForAccessibility={over ? "no-hide-descendants" : "auto"}>
           <ChatPane id={paneId} panePin={panePin} onLeave={leaveSplitPane}
-            onList={toggled ? toggleChatListShown : undefined} listShown={toggled ? listShown : undefined}
-            beside={list === "beside"} covered={over} compact={duo && !room} onWork={canSwap ? setWorkFor : undefined} />
+            onList={toggled ? visible ? collapse : reveal : undefined} listShown={visible}
+            beside={beside} covered={over} compact={duo && !room} onWork={canSwap ? setWorkFor : undefined} />
+          {beside && !flat && <Tap accessibilityLabel="Close threads menu" onPress={closeList} sink={1} feel="none" hitSlop={0} style={StyleSheet.absoluteFill} />}
         </View>
       ) : room ? (
         <View style={{ flex: 1, paddingRight: shape.right }}>

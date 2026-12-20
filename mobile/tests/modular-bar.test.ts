@@ -9,6 +9,7 @@ import { create } from "zustand";
 import { type GridMetrics, layoutOf, moved } from "../src/features/all/grid";
 import { allItems, CAPS, placesFor } from "../src/features/all/places";
 import { homeBots, homeChat, pickHomeBot } from "../src/features/home/homeBot";
+import { ThreadsTabPress } from "../src/features/chat/threadsTab";
 import { InboxTabPress } from "../src/features/home/inboxTab";
 import { STRIP } from "../src/features/home/strip";
 import * as activity from "../src/state/sessionActivity";
@@ -109,11 +110,11 @@ test("the tile drag can call every drop-position helper on the UI thread", () =>
 test("the native side rail keeps the person's tabs and counts what waits off the bar on All", async (t) => {
   const left: string[] = [];
   let segments = ["(tabs)", "all"];
-  const tabs = Object.assign((props: object) => el("Tabs", { ...props, presses: useContext(InboxTabPress) }), { Trigger: Object.assign((props: object) => el("Trigger", props), { Badge: "Badge", Label: "Label", Icon: "Icon" }) });
+  const tabs = Object.assign((props: object) => el("Tabs", { ...props, threads: useContext(ThreadsTabPress), presses: useContext(InboxTabPress) }), { Trigger: Object.assign((props: object) => el("Trigger", props), { Badge: "Badge", Label: "Label", Icon: "Icon" }) });
   const { default: Layout } = phoneModule("../src/app/(tabs)/_layout", {
     "@/features/home/useWorkAccess": workAccess,
     "@/features/all/usePlaces": places,
-    "expo-router": { router: { navigate: (to: string) => void left.push(to) }, useSegments: () => segments },
+    "expo-router": { router: { navigate: (to: string) => void left.push(to), push: (to: string) => void left.push(to) }, useSegments: () => segments },
     "react-native": { ...native, Platform: { OS: "ios", isPad: false } }, "react-native-safe-area-context": safeArea,
     "expo-symbols": { SymbolView: "Symbol" },
     "expo-router/native-tabs": { NativeTabs: tabs }, "@/state/hooks": hooks, "@/ui": { ...ui, useShape: () => ({ rail: "right" }) }, "@/state/prefs": prefs,
@@ -178,15 +179,34 @@ test("the native side rail keeps the person's tabs and counts what waits off the
   assert.equal(presses(), 1, "opening Inbox from another tab");
   await act(async () => trigger("brief").props.listeners.tabPress());
   assert.equal(presses(), 2, "reselecting Inbox");
-  assert.equal(trigger("chats").props.listeners, undefined);
+  const threads = () => screen.root.root.findByType("Tabs").props.threads;
+  const press = () => trigger("chats").props.listeners.tabPress();
+  await act(async () => press());
+  assert.equal(threads(), 0, "entering Threads preserves the selected chat");
+  await act(async () => press());
+  assert.equal(threads(), 1, "a second press before route commit reveals the list");
+  segments = ["(tabs)", "conversation"];
+  await act(async () => screen.root.update(el(Layout)));
+  await act(async () => { press(); press(); });
+  assert.equal(threads(), 2, "a double tap also works in one event batch");
+  segments = ["(tabs)", "chats"];
+  await act(async () => screen.root.update(el(Layout)));
+  await act(async () => press());
+  assert.equal(threads(), 3, "reselect after navigating directly to a thread");
+  assert.equal(trigger("all").props.disabled, true);
+  assert.equal(trigger("chats").props.disableAutomaticContentInsets, true);
+  assert.equal(trigger("conversation").props.disableAutomaticContentInsets, true);
+  await act(async () => trigger("all").props.listeners.tabPress({ type: "tabPress" }));
+  assert.equal(left.at(-1), "/drawer");
 });
 
-test("iPad presents the same ordered tabs and badges at the bottom of the window", async (t) => {
+test("iPad presents the same ordered tabs and badges and More prevents tab selection", async (t) => {
+  const opened: string[] = [];
   const { default: Layout } = phoneModule("../src/app/(tabs)/_layout", {
     "@/features/all/PhoneDock": {},
     "@/features/home/useWorkAccess": workAccess,
     "@/features/all/usePlaces": places,
-    "expo-router": { Tabs: Object.assign((p: object) => el("BottomTabs", p), { Screen: "Screen" }), useSegments: () => ["(tabs)", "index"], router: {} },
+    "expo-router": { Tabs: Object.assign((p: object) => el("BottomTabs", p), { Screen: "Screen" }), useSegments: () => ["(tabs)", "index"], router: { push: path => opened.push(path) } },
     "expo-router/native-tabs": { NativeTabs: Object.assign((p: object) => el("NativeTabs", p), { Trigger: Object.assign((p: object) => el("Trigger", p), { Label: "Label", Icon: "Icon", Badge: "Badge" }) }) },
     "expo-symbols": { SymbolView: "Symbol" },
     "react-native": { ...native, Platform: { OS: "ios", isPad: true }, StyleSheet: { absoluteFill: {} } },
@@ -203,9 +223,10 @@ test("iPad presents the same ordered tabs and badges at the bottom of the window
   assert.equal(bar.props.screenOptions.headerShown, false);
   assert.equal(bar.props.screenOptions.tabBarStyle.marginHorizontal, 8);
   const visible = screen.root.root.findAllByType("Screen").filter((route) => !route.props.options.hidden);
-  assert.deepEqual(visible.map((route) => route.props.options.title), ["Chat", "Inbox", "Work", "Threads", "All"]);
+  assert.deepEqual(visible.map((route) => route.props.options.title), ["Chat", "Inbox", "Work", "Threads", "More"]);
   assert.equal(String(visible[3].props.options.tabBarBadge), "1");
-  assert.equal(visible[0].props.listeners, undefined);
+  await act(async () => visible[4].props.listeners.tabPress({ type: "tabPress", preventDefault: () => opened.push("prevented") }));
+  assert.deepEqual(opened, ["prevented", "/drawer"]);
   await act(async () => usePrefs.setState({ mainChat: "brief" }));
   assert.equal(typeof screen.root.root.findAllByType("Screen").find(node => node.props.name === "brief")!.props.listeners.tabPress, "function");
 });
@@ -275,14 +296,15 @@ async function mountPhoneDock(withApp = false) {
   return { screen, visited, keyboard, listeners, labels, tap, before };
 }
 
-test("a Space in a custom tab slot opens the selected app directly and is not repeated in More", async t => {
+test("a Space in a custom tab slot opens directly and remains in the dock under the drawer", async t => {
   const { screen, labels, tap, visited } = await mountPhoneDock(true);
   t.after(screen.unmount);
   assert.equal(labels()[1], "Ledger");
   await tap("Ledger");
   assert.deepEqual(visited, ["app:s/p1"]);
   await tap("More");
-  assert.equal(labels().includes("Ledger"), false, "the expanded More menu must not repeat a bottom tab");
+  assert.equal(visited.at(-1), "/drawer");
+  assert.equal(labels().filter(label => label === "Ledger").length, 1);
 });
 
 test("the Chat dock returns at keyboard dismissal without remounting, even after a quick refocus", async () => {
@@ -308,35 +330,20 @@ test("the Chat dock returns at keyboard dismissal without remounting, even after
   await tap("More");
   await keyboard("keyboardWillShow");
   await keyboard("keyboardWillHide");
-  assert.equal(dock().accessibilityViewIsModal, false);
+  assert.ok(!dock().accessibilityViewIsModal);
   assert.ok(tabList());
   await screen.unmount();
   assert.equal(listeners.size, 0);
 });
 
-test("More expands in place, follows saved choices and grants, and keeps the editor reachable", async t => {
+test("More opens the drawer without replacing the selected screen or rebuilding the dock", async t => {
   const { screen, visited, labels, tap, before } = await mountPhoneDock();
   t.after(screen.unmount);
+  const previous = labels();
   await tap("More");
-  assert.deepEqual(labels(), ["Search", "Wiki", "Tasks", "Work", "Spaces", "Settings", "All destinations", "New thread"]);
-  await tap("Settings");
-  assert.deepEqual(visited, ["/settings"]);
-  await tap("More");
-  await tap("All destinations");
-  assert.ok(labels().includes("Projects") && !labels().includes("Files"));
-  await tap("Back");
-  await tap("Tasks");
-  assert.deepEqual(visited, ["/settings", "/all:tasks"]);
-  for (const [label, route] of [["Usage", "/all:usage"], ["Projects", "/all:projects"], ["Threads", "/chats"]]) {
-    await tap("More");
-    await tap("All destinations");
-    await tap(label);
-    assert.equal(visited.at(-1), route);
-  }
-  await tap("More");
-  await tap("All destinations");
-  await tap("Edit destinations");
-  assert.equal(visited.at(-1), "/all");
+  assert.deepEqual(visited, ["/drawer"]);
+  assert.deepEqual(labels(), previous);
+  assert.equal(screen.root.root.findByProps({ accessibilityLabel: "conversation" }).props.accessibilityState.selected, true);
   const member = { meta: { you: { kind: "member" } }, team: { me: { role: { perms: { projects: ["view"] } } } } };
   await act(async () => useApp.setState({ parts: member as never }));
   await tap("More");
@@ -387,9 +394,9 @@ test("the hamburger opens the chosen destination on native tabs and the compact 
         ["Market", page("market")], ["Spaces", page("spaces")], ["Tasks", "/work/tasks"],
         ["Routines", "/work/routines"], ["Activity", "/work/activity"],
         ["Files", "/artifacts"], ["Wiki", "/wiki"], ["Usage", "/settings/usage"],
-        ["More", "/all"],
       ] as const) {
         const screen = await mount(el(Drawer));
+        assert.equal(screen.root.root.findAllByProps({ accessibilityLabel: "More" }).length, 0);
         const press = screen.root.root.findByProps(title === "Search" || title === "Settings" ? { label: title } : { accessibilityLabel: title }).props.onPress;
         press();
         press();
@@ -404,14 +411,14 @@ test("the hamburger opens the chosen destination on native tabs and the compact 
   }
 });
 
-test("More replaces its destination in place, drops revoked access and returns to the editor", async t => {
+test("legacy destination links recheck access and never reopen the card menu", async t => {
   const { TabRouter } = createRequire(import.meta.url)("../node_modules/expo-router/build/react-navigation/routers/TabRouter.js");
   const tabs = TabRouter({ backBehavior: "history" });
   const routeNames = ["brief", "all", "conversation"];
   const config = { routeNames, routeParamList: {}, routeGetIdList: {} };
   let state = { type: "tab", key: "tabs", routeKeySeq: 2, index: 0, routeNames, routes: [{ name: "brief", key: "brief:1", params: {} }] };
   const More = phoneModule("../src/features/all/More", {
-    "expo-router": { useLocalSearchParams: () => state.routes[state.index].params ?? {} },
+    "expo-router": { Redirect: "Redirect", useLocalSearchParams: () => state.routes[state.index].params ?? {} },
     "@/ui": { useShape: () => ({ phoneDock: true }) }, "@/state/hooks": hooks, "./usePlaces": places,
     "./All": "Editor", "@/features/artifacts/ArtifactList": "Files", "@/features/chat/ChatList": "Threads",
     "@/features/market/Market": "Market", "@/features/projects/Projects": { ProjectsTab: "Projects" },
@@ -437,7 +444,8 @@ test("More replaces its destination in place, drops revoked access and returns t
   await switchTo("tasks");
   assert.equal(root.findByType("Shared").props.tasks, true);
   await switchTo();
-  assert.equal(root.findAllByType("Editor").length, 1);
+  assert.equal(root.findAllByType("Editor").length, 0);
+  assert.equal(root.findByType("Redirect").props.href, "/conversation");
   state = tabs.getStateForAction(state, { type: "GO_BACK" }, config).state;
   assert.equal(state.routes[state.index].name, "brief");
 });
@@ -516,7 +524,7 @@ test("a tile dragged onto the bar is pinned there, and a full bar gives up its l
   await drag("Spaces", "bar", 0);
   assert.deepEqual(state().bar, ["spaces", "chats"]);
   await new Promise((done) => setTimeout(done, 5));
-  assert.deepEqual(went, ["/all"], "the bar is built again: the person stays on All");
+  assert.deepEqual(went, [], "editing the bar never navigates to a menu tab");
   assert.match(menu("Spaces").findByType("Tap").props.accessibilityLabel, /on your bar$/);
   await drag("Market", "bar", 1);
   assert.deepEqual(state().bar, ["spaces", "market"]);
@@ -820,8 +828,10 @@ test("the first tab shows the bot's chat under the row of bots, and Home while t
   assert.equal(screen.root.root.findByType("Empty").props.action, "Start a chat", "without Main chats, a first chat waits for a tap");
 });
 
-test("Settings arranges every tab including Inbox and All and restores the usual order", async t => {
+test("Settings arranges tabs, links to the destination editor and restores the usual order", async t => {
+  const visited: string[] = [];
   const Tabs = phoneModule("../src/features/settings/Tabs", {
+    "expo-router": { router: { push: (path: string) => visited.push(path) } },
     "react-native": { ...native, StyleSheet: { hairlineWidth: 1 } }, "react-native-reanimated": animated,
     "lucide-react-native": new Proxy({}, { get: (_, key) => key }),
     "@/features/all/usePlaces": places,
@@ -850,7 +860,9 @@ test("Settings arranges every tab including Inbox and All and restores the usual
   assert.deepEqual(usePrefs.getState().barLayout, ["all", "inbox", "chats", "index"]);
   await drop("projects", "bar", 1);
   assert.deepEqual(usePrefs.getState().bar, ["projects", "chats"]);
-  await act(async () => tree.findByType("Button").props.onPress());
+  await act(async () => tree.findByProps({ title: "Edit destinations" }).props.onPress());
+  assert.deepEqual(visited, ["/settings/destinations"]);
+  await act(async () => tree.findByProps({ title: "Usual tabs" }).props.onPress());
   assert.deepEqual(usePrefs.getState().barLayout, []);
   assert.deepEqual(usePrefs.getState().bar, USUAL_BAR);
 });

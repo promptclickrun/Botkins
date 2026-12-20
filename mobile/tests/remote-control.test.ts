@@ -363,14 +363,15 @@ test("the connection sheet copies measurements from the playing video and its re
   const controls = phoneModule("../src/features/remote/Controls", {
     "@react-native-menu/menu": {}, "expo-clipboard": { setStringAsync: async text => { report = text; return true; } },
     "lucide-react-native": {}, "react-native": { Modal: "Modal", View: "View", Platform: { OS: "ios" }, StyleSheet: { create: styles => styles } },
-    "@/ui": { Sheet: "Sheet", T: "T", Group: "Group", Label: "Label", Row: "Row", space: {} },
+    "@/ui": { Tap: "Tap", Sheet: "Sheet", T: "T", Group: "Group", Label: "Label", Row: "Row", space: {} },
   });
   const details = {
     route: "relay", state: "Connected", source: "video", display: { label: "Desk" }, quality: "balanced",
     frame: null, video: { width: 1152, height: 720, fps: 23.4 }, live: true,
   };
   const bounds = { paddingLeft: 8, paddingRight: 494, paddingTop: 44, paddingBottom: 21 };
-  const panel = await mount(el(controls.ViewerPanel, { panel: "stats", close() {}, details, bounds }));
+  let closed = 0;
+  const panel = await mount(el(controls.ViewerPanel, { panel: "stats", close() { closed++; }, details, bounds }));
   t.after(panel.unmount);
   assert.equal(panel.root.root.findByType("Modal").props.transparent, true);
   assert.equal(panel.root.root.findByProps({ accessibilityViewIsModal: true }).props.style.paddingRight, 494);
@@ -380,4 +381,6 @@ test("the connection sheet copies measurements from the playing video and its re
   assert.match(report, /Route: Relay connection/);
   assert.match(report, /Requested quality: Balanced · 30 fps/);
   assert.match(report, /Frame rate: 23.4 fps/);
+  await act(async () => panel.root.root.findByProps({ accessibilityLabel: "Close panel" }).props.onPress());
+  assert.equal(closed, 1);
 });

@@ -1,7 +1,7 @@
 /**
  * Resolves what a live turn displays on mobile.
- * Thinking (`showThinking`, falling back to `work !== "off"`) and interim messages / status updates
- * (`showUpdates`) are controlled independently.
+ * Work off hides thinking even when the Thinking switch is saved as on.
+ * Interim messages still follow Updates.
  */
 export function liveTurnDisplay({
   stream,
@@ -18,7 +18,7 @@ export function liveTurnDisplay({
   showThinking?: boolean;
   showUpdates: boolean;
 }) {
-  const thinkingOn = typeof showThinking === "boolean" ? showThinking : work !== "off";
+  const thinkingOn = work !== "off" && showThinking !== false;
   return {
     thinking: thinkingOn && thinking ? thinking : undefined,
     stream: showUpdates ? stream : "",

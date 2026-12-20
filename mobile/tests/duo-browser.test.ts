@@ -24,7 +24,18 @@ function fixture(navigation: { canGoBack(): boolean; back(): void; replace(path:
     "@/state/store": { useApp: read => read({ synced: true, pairing: { serverId: "a" } }) },
     "@/state/prefs": { usePrefs: () => "clean" },
   };
-  const panes = phoneModule("../src/features/files/DuoBrowser", imports);
+  // Keep the real shared header, including its menu and direct-link Back fallback.
+  const menu = phoneModule("../src/ui/PhoneMenu", {
+    "expo-router": imports["expo-router"], "lucide-react-native": imports["lucide-react-native"],
+    "./EdgeSwipeHost": { useEdgePaneRegistration() {} }, "./Button": { IconButton: "Icon" },
+  });
+  const { CompactHeader } = phoneModule("../src/ui/Screen", {
+    ...imports, "./PhoneMenu": menu, "./pageRoot": { usePageRoot: () => false }, "./useShape": {}, "./List": {},
+    "react-native-keyboard-controller": {}, "expo-router/react-navigation": {}, "./Backdrop": {}, "./backHandler": {},
+    "./Glass": {}, "./LoadingGrid": {}, "./Tap": {}, "./theme": { space: { xs: 4, sm: 8 } }, "./Text": { T: "Text" },
+    "@/state/appUpdate": {}, "@/state/link": {}, "@/state/launch": {}, "@/state/useLaunchTiming": {},
+  });
+  const panes = phoneModule("../src/features/files/DuoBrowser", { ...imports, "@/ui": { ...imports["@/ui"], CompactHeader } });
   function FileDetail({ id }) {
     useEffect(() => { reads.push(id); }, [id]);
     return el("Preview", { id });
@@ -46,6 +57,7 @@ test("Duo browser Back leaves an initial route via Home and otherwise pops its c
   const { DuoBrowser } = f.imports["./DuoBrowser"];
   const view = await mount(el(DuoBrowser, { title: "Projects", detail: null, close: assert.fail }));
   t.after(view.unmount);
+  assert.deepEqual(view.root.root.findAllByType("Icon").map(n => n.props.label), ["Menu", "Back"]);
   const back = () => view.root.root.findByProps({ label: "Back" }).props.onPress();
   back();
   history = true;

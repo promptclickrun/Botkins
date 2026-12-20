@@ -54,7 +54,7 @@ export function directory(a: Access): Section[] {
   intelligence("usage", "Usage", "/settings/usage", "tokens cost history spend budget", owner);
   const personal = group("Personal");
   personal("appearance", "Appearance", "/settings/appearance", "theme accent dark light mode color backdrop grid mesh font text size motion animations haptics inbox needs you start screen name tag bubbles");
-  personal("chat", "Chat", "/settings/chat", "steps thinking thoughts work updates tool calls rich cards markdown streaming bot tap default project new thread pinned bots chats in inbox half chat full chat typing return sends keep keyboard open after send composer style compressed full width threads side menu sticky auto-close sidebar width timestamps", a.chat);
+  personal("chat", "Chat", "/settings/chat", "steps thinking thoughts work updates tool calls rich cards markdown streaming bot tap default project new thread pinned bots chats in inbox half chat full chat typing return sends keep keyboard open after send composer style compressed full width threads side menu sticky auto-close sidebar width timestamps show model used under each turn router", a.chat);
   personal("personalities", "Personalities", "/settings/personalities", "personality tone style voice bot profile library", owner && has("personalities-v1"));
   personal("voice", "Voice", "/settings/voice", "speech microphone speak sound engine", owner);
   personal("notifications", "Notifications", "/settings/notifications", "alerts push replies requests live activities reminders", !a.hostedDemo);

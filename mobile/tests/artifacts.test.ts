@@ -23,7 +23,7 @@ const said = (fn: () => unknown) => {
   return null;
 };
 
-test("Files in More clears both landscape edges and the dock; a folder keeps native insets", async t => {
+test("Files and folders clear both landscape edges and show one header with Back on a pushed page", async t => {
   const requests: { folder?: string }[] = [];
   const { default: Files } = phoneModule("../src/features/artifacts/ArtifactList", {
     "@/features/files/DuoBrowser": {}, "./ArtifactView": {},
@@ -43,10 +43,11 @@ test("Files in More clears both landscape edges and the dock; a folder keeps nat
     const root = screen.root.root;
     const list = root.findByType("List").props;
     assert.equal(requests.at(-1)?.folder, dock ? undefined : "sub");
-    assert.equal(root.findAllByType("Header").length, dock ? 1 : 0);
-    assert.equal(list.contentInsetAdjustmentBehavior, dock ? "never" : "automatic");
+    assert.equal(root.findAllByType("Header").length, 1);
+    assert.equal(root.findByType("Header").props.back, !dock);
+    assert.equal(list.contentInsetAdjustmentBehavior, "never");
     const { paddingLeft, paddingRight, paddingBottom } = list.contentContainerStyle;
-    assert.deepEqual([paddingLeft, paddingRight, paddingBottom], dock ? [67, 54, 107] : [20, 20, 45]);
+    assert.deepEqual([paddingLeft, paddingRight, paddingBottom], dock ? [67, 54, 107] : [67, 54, 45]);
   }
 });
 

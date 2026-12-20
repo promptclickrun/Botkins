@@ -191,7 +191,7 @@ const textOf = (node: { children: unknown[] }): string =>
   node.children.map((c) => (typeof c === "string" ? c : textOf(c as { children: unknown[] }))).join("");
 
 /** LiveSegment.tsx (the action beside Ripple and the trail above it) with the real FoldRow and its native pieces stubbed. */
-function loadLiveWork(state: { running: Record<string, Run>; intents?: Record<string, string>; tools?: boolean; workers?: ChildWorkRow[] }) {
+function loadLiveWork(state: { running: Record<string, Run>; intents?: Record<string, string>; work?: "lines" | "full" | "off"; tools?: boolean; workers?: ChildWorkRow[] }) {
   const pushed: unknown[] = [];
   const motion = { duration() { return this; }, reduceMotion() { return this; } };
   const ui = {
@@ -215,7 +215,7 @@ function loadLiveWork(state: { running: Record<string, Run>; intents?: Record<st
     "@/ui/Shimmer": { Shimmer: "Shimmer" },
     "expo-router": router, "lucide-react-native": icons, "react-native": { View: "View" }, "@/ui": ui,
     "@/state/store": { useApp: (pick: (s: unknown) => unknown) => pick({ running: state.running, parts: { live: { intents: state.intents ?? {} } } }) },
-    "@/state/chatPrefs": { useChatPrefs: (pick: (s: unknown) => unknown) => pick({ tools: state.tools ?? true, showThinking: true, updates: true }) },
+    "@/state/chatPrefs": { useChatPrefs: (pick: (s: unknown) => unknown) => pick({ work: state.work ?? "lines", tools: state.tools ?? true, showThinking: true, updates: true }) },
     "./FoldRow": foldRow, "./workers": workers,
     "./turn": { underWay: (run?: Run) => (run?.status === "Working" ? run : undefined) },
   });
@@ -244,7 +244,7 @@ test("while a turn works, one plain action sits beside Ripple: its own call or w
   assert.equal(action().length, 1, "one action");
   const sweep = () => screen.root.root.findAllByType("Shimmer" as never);
   assert.equal(sweep().length, 1);
-  assert.equal(sweep()[0].props.smooth, true);
+  assert.equal(sweep()[0].props.on, true);
   assert.equal(sweep()[0].props.lit.props.children, sweep()[0].props.children.props.children);
   assert.match(allText(action()[0]), /npm test/, "the bot's own call under way");
   assert.doesNotMatch(allText(screen.root.root), /\d:\d\d|Helper call|build:mobile/, "no clock, and neither a helper's call nor a background command is the action");
@@ -266,6 +266,49 @@ test("while a turn works, one plain action sits beside Ripple: its own call or w
   await act(async () => screen.root.update(render(false)));
   assert.doesNotMatch(allText(action()[0]), /in background/, "Duo's Touch Bar counts the agents");
   assert.match(allText(action()[0]), /1 needs you/, "a waiting worker is still called out");
+});
+
+test("Work in chat changes mid-turn, follows new calls in Full and keeps the same dots in all modes", async t => {
+  const run: Run = {
+    id: "r1", chatId: "c1", title: "Review", status: "Working", time: T0,
+    steps: [{ id: "s1", name: "bash", label: "Run", status: "Running", started: T0 + 1, input: JSON.stringify({ command: "npm test" }) }],
+  };
+  const state = { running: { c1: run }, intents: { c1: "Checking results" }, work: "lines" as "lines" | "full" | "off", tools: true };
+  const { LiveWork, foldRow } = loadLiveWork(state);
+  foldRow.useOpenFolds.setState({}, true);
+  const render = () => el(LiveWork, { chatId: "c1", ripple: el("Ripple") });
+  const screen = await mount(render());
+  t.after(screen.unmount);
+  const dots = screen.root.root.findByType("Ripple" as never);
+  const action = () => byId(screen, "live-action")[0];
+  const change = async (mode: typeof state.work) => {
+    state.work = mode;
+    await act(async () => screen.root.update(render()));
+    assert.equal(screen.root.root.findByType("Ripple" as never), dots);
+  };
+  assert.equal(action().props.accessibilityState.expanded, false);
+  await act(async () => action().props.onPress());
+  await act(async () => action().props.onPress());
+  await change("full");
+  assert.equal(action().props.accessibilityState.expanded, true);
+  state.running.c1 = { ...run, steps: [
+    { ...run.steps![0], status: "Done", finished: T0 + 2 },
+    { id: "s2", name: "bash", label: "Run", status: "Running", started: T0 + 3, input: JSON.stringify({ command: "npm run lint" }) },
+  ] };
+  await change("full");
+  assert.equal(action().props.accessibilityState.expanded, true);
+  assert.match(allText(action()), /npm run lint/);
+  await act(async () => action().props.onPress());
+  assert.equal(action().props.accessibilityState.expanded, false);
+  await change("lines");
+  assert.equal(action().props.accessibilityState.expanded, false);
+  await act(async () => action().props.onPress());
+  await change("off");
+  assert.equal(action(), undefined);
+  assert.equal(screen.root.root.findAllByType("Shimmer" as never).length, 0);
+  state.tools = false;
+  await change("off");
+  assert.equal(allText(screen.root.root).trim(), "", "no fallback intent or work label");
 });
 
 test("a tap opens the work above the dots: grouped calls, then helpers, workers and commands as rows, then the action that folds it", async (t) => {
