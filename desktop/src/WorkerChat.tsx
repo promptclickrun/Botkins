@@ -5,13 +5,14 @@
 // row while it works (LiveSegment and Ripple). The header leads back to the parent chat. A subagent
 // takes the person's messages: one steers it while it works and continues it after it finished.
 // The phone shows the same (mobile/src/features/chat/WorkerThread.tsx).
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Glass } from "glisse";
 import { ArrowLeft, ChevronDown, CircleAlert, Clock, MessagesSquare, Square, Wrench } from "lucide-react";
 import { BotAvatar } from "./Avatar";
 import { useNow } from "./ChatActivity";
 import { plainError, StatusBadge, toStep, useStopWorker, useWorkerDetail, WorkerMark, WorkerStepCard } from "./ChildWork";
 import Composer from "./Composer";
+import { useLiveResponses } from "./FrostSheet";
 import { LiveSegment } from "./LiveSegment";
 import { LoadingGrid } from "./LoadingGrid";
 import RequestPanel from "./RequestPanel";
@@ -124,6 +125,31 @@ export function WorkerChat({ state, row, back, open }: { state: State; row: Chil
   const outdated = !!host && !host.capabilities?.includes(WORKER_MESSAGE_CAP);
   const send = window.botkins.messageWorker;
   const canWrite = !!row.messageable && !outdated && typeof send === "function" && teamCan(state, "agents", "chat");
+
+  // The message box floats over the end of the messages, as in the parent chat. Its height, kept in
+  // --compose-room on the column, is the room the messages leave below their last row, so a request
+  // or the newest message rests above the box and never behind it.
+  const main = useRef<HTMLDivElement>(null);
+  const composeArea = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const column = main.current;
+    const area = composeArea.current;
+    if (!column || !area) return;
+    const measure = () => {
+      column.style.setProperty("--compose-room", area.offsetHeight + "px");
+      const el = scroller.current;
+      if (el && atEnd.current) el.scrollTop = el.scrollHeight;
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const sizes = new ResizeObserver(measure);
+    sizes.observe(area);
+    return () => sizes.disconnect();
+  }, []);
+  // A request that arrives while the person reads this chat opens here, as it does in the parent chat.
+  // One that was already waiting when the chat opened stays a launcher the person opens.
+  useLiveResponses(main, "worker:" + row.chatId + ":" + row.id, !tools && (!host || host.state === "online"),
+    requests.filter((request) => !request.restored && !request.detached && (!request.expiresAt || request.expiresAt > Date.now())).map((request) => "request:" + request.id));
 
   // It follows the newest line while the person reads the end, as a chat does.
   useEffect(() => {
@@ -244,7 +270,7 @@ export function WorkerChat({ state, row, back, open }: { state: State; row: Chil
 
   return (
     <div ref={page} className="conversation worker-chat" role="region" aria-label={row.label}>
-      <div className="chat-main">
+      <div className="chat-main" ref={main}>
         <div className="chathead">
           <button type="button" className="chathead-back" aria-label={"Back to " + parentTitle} title={"Back to " + parentTitle} onClick={back}>
             <ArrowLeft size={18} />
@@ -312,7 +338,7 @@ export function WorkerChat({ state, row, back, open }: { state: State; row: Chil
             </div>
           </div>
         </div>
-        <div className="composewrap">
+        <div className="composewrap" ref={composeArea}>
           {notice && <div className="error" role="alert">{notice}</div>}
           {canWrite ? (
             <Composer
