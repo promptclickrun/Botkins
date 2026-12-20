@@ -1362,7 +1362,7 @@ export type SimulatorInputAction =
 export type ChatPane = {
   panels: PanePanel[];
   active: string | null;
-  ask?: { seq: number; panelId?: string | null; close?: true; runId: string; botId: string; at: number };
+  ask?: { seq: number; panelId?: string | null; close?: true; byPerson?: true; runId: string; botId: string; at: number };
   closed?: { runId: string | null; at: number };
 };
 /** One page of a chat's messages. `from` is the index of the first one in the whole chat. */

@@ -705,7 +705,7 @@ export type Chat = {
     /** The id of the tab in front, or null for the chat's own Details. */
     active: string | null;
     /** The latest time a bot asked something of the pane. */
-    ask?: { seq: number; panelId?: string | null; close?: true; runId: string; botId: string; at: number };
+    ask?: { seq: number; panelId?: string | null; close?: true; byPerson?: true; runId: string; botId: string; at: number };
     /** The person closed the pane (runId: the turn that was running, if any). */
     closed?: { runId: string | null; at: number };
   };

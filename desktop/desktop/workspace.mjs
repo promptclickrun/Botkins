@@ -683,7 +683,7 @@ export class Workspace {
         }
         const panel = this.sidepane.pane(chat).panels.find(p => p.kind === "screen") ??
           this.sidepane.add(chat, bot, run, { kind: "screen", title: "Screen" });
-        this.sidepane.front(chat, bot, run, panel);
+        this.sidepane.front(chat, bot, run, panel, { byPerson: true });
         this.save();
       },
       linkWallet: () => this.linkWallet,

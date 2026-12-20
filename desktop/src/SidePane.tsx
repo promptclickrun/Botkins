@@ -87,9 +87,11 @@ function watchOffScreen() {
 }
 
 /**
- * Calls `react(close)` when a bot asks something of the pane of the chat on screen: `close` false
- * to open it, true to close it. Only a rise of `seq` counts. A chat seen for the first time takes
- * the `seq` it has as dealt with, unless the turn that asked is still running.
+ * Calls `react(close)` for an ask of the pane of the chat on screen: true when a bot closes it,
+ * false when the person pressed a button that opens it (`byPerson`) or the rail opens it. A bot
+ * never opens the pane: its new tab waits with a dot on the header's Studio button. Only a rise of
+ * `seq` counts. A chat seen for the first time takes the `seq` it has as dealt with, unless the
+ * turn that asked is still running.
  */
 export function usePaneAsk(state: State, chat: Chat, react: (close: boolean) => void, visible: boolean) {
   const seq = chat.pane?.ask?.seq ?? 0;
@@ -114,8 +116,9 @@ export function usePaneAsk(state: State, chat: Chat, react: (close: boolean) => 
     const ask = chat.pane?.ask;
     const last = handled.get(chat.id);
     handled.set(chat.id, Math.max(last ?? 0, seq));
-    if (!ask) return;
-    const fresh = last === undefined ? state.runs.some((r) => r.id === ask.runId && r.status === "Working") : seq > last;
+    if (!ask || (!ask.close && !ask.byPerson)) return;
+    // Opening a chat never opens its pane: only a close is honored from before it was on screen.
+    const fresh = last === undefined ? !!ask.close && state.runs.some((r) => r.id === ask.runId && r.status === "Working") : seq > last;
     // A show and a removal can arrive in the same snapshot. Ignore a stale target.
     if (fresh && (ask.close || !ask.panelId || chat.pane?.panels.some(p => p.id === ask.panelId))) latest.current(!!ask.close);
   }, [chat.id, seq, visible]);
@@ -334,6 +337,10 @@ export default function Studio({
     if (pdf) return registerPdfSlot(chat.id, front === PDF);
   }, [chat.id, !!pdf, front === PDF]);
   const shownPanel = selectedTab?.panel;
+  // A new tab that comes to the front of the open pane is seen: the header's dot goes.
+  useEffect(() => {
+    if (shownPanel?.unseen) paneAction(chat.id, "select", shownPanel.id);
+  }, [chat.id, shownPanel?.id, shownPanel?.unseen]);
   const inspecting = front === ACTIVITY || front === CREW || front === ROUTE || front === WORKER;
   const project = front === PLAN && chat.projectId && !memberTeam(state) && !state.remote?.using?.member
     ? state.projects?.find((p) => p.id === chat.projectId)
