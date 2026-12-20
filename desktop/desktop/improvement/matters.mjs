@@ -24,7 +24,7 @@ const OWNER = "owner";
 const WATCH_COMMANDS = new Set(["track", "snooze", "handle", "stop", "reassign", "linkGoal"]);
 // Bounded detail caches, not a context window. Rows a matter still points at are kept.
 // The delivery ledger (`sent`) is the durable dedupe identity and is never pruned.
-const KEEP = { deliveries: 1000, sources: 2000, identities: 5000, receipts: 500, lifecycle: 2000 };
+const KEEP = { deliveries: 1000, sources: 2000, identities: 5000, receipts: 500, lifecycle: 2000, reminders: 500 };
 // One watch's lifecycle for the owner's detail read: what changed, when, by which command.
 const lifecycleRow = matterEvent.extend({ matterId: id });
 const EVENT_OF = { snooze: "snoozed", handle: "handled", stop: "stopped", reassign: "reassigned" };
@@ -40,7 +40,13 @@ const observation = z.strictObject({
 const watchFields = z.strictObject({ botId: id, sourceId: id, title: compact, next: compact, nextCheckAt: time });
 const answer = z.strictObject({
   outcome: resolutionRecord.shape.outcome, summary: compact, expectedRevision: revision.optional(),
+  // Only with outcome "remind": the exact time the person asked for.
+  remindAt: time.optional(),
 });
+// An occurrence the person explicitly agreed to: the existing runner sends one reminder at `at`.
+const reminderRow = z.strictObject({ matterId: id, jobId: id, reminderId: id, resolutionId: id, at: time });
+const REMIND_MIN = 60_000;
+const REMIND_MAX = 366 * 86_400_000;
 const response = answer.extend({ resolutionId: id.optional(), at: time.optional() });
 // Same shape as workspace.mjs clientMessageTag: a client-typed message's durable identity.
 const clientMessageId = z.string().regex(/^[A-Za-z0-9_-]{1,80}$/);
@@ -86,6 +92,7 @@ export class Matters {
     this.receipts = uniqueBy(parsedRows(data.receipts, journalEntry).filter(e => e.hostId === this.hostId),
       e => [e.receipt.idempotencyKey]);
     this.lifecycle = parsedRows(data.lifecycle, lifecycleRow);
+    this.reminders = parsedRows(data.reminders, reminderRow).filter(r => this.matters.some(m => m.matterId === r.matterId && m.job.jobId === r.jobId));
     // Saved with no rows once a device may address this host (see pinHost).
     this.pinned = data.pinned === true;
   }
@@ -110,11 +117,11 @@ export class Matters {
   }
 
   persisted() {
-    const { hostId, matters, outcomes, identities, sources, deliveries, sent, receipts, lifecycle, pinned } = this;
+    const { hostId, matters, outcomes, identities, sources, deliveries, sent, receipts, lifecycle, reminders, pinned } = this;
     const any = [matters, outcomes, identities, sources, deliveries, sent, receipts].some(rows => rows.length);
     if (!any && !pinned) return {};
     return { [MATTERS_FIELD]: { version: 1, hostId, matters, outcomes, identities, sources, deliveries, sent, receipts, lifecycle,
-      ...(pinned && { pinned }) } };
+      ...(reminders.length && { reminders }), ...(pinned && { pinned }) } };
   }
 
   // One transaction: apply in memory, save, or restore every collection.
@@ -137,10 +144,12 @@ export class Matters {
    * The store FollowUpJobs (follow-up-jobs.mjs) runs on. snapshot() is the same frozen object until
    * the next commit. transact(change) applies the scheduler's draft in one commit: the next check,
    * the source revision the assignee observed, the delivery receipt and its owner-only post, then
-   * tells the owner's windows and devices. `post` runs inside that commit, never before it.
-   * @param {(delivery: object) => void} post
+   * tells the owner's windows and devices. `guard(row)` rechecks a decided row's source just before
+   * the commit. `post(delivery)` returns null when there is no private chat for it, else a function
+   * that applies the post inside the commit and returns its undo for a failed save.
+   * @param {{post: (delivery: object) => (null | (() => () => void)), guard: (row: object) => boolean}} hooks
    */
-  jobStore(post) {
+  jobStore({ post, guard }) {
     const snapshot = () => this.#snapshot ??= Object.freeze({
       version: 1, hostId: this.hostId, matters: structuredClone(this.matters),
       // One source row per watch: the assignee's own, else the observation it was handed over from.
@@ -162,26 +171,41 @@ export class Matters {
         return delivery.deliveryId;
       });
       if (!changed || base !== this.#snapshot) return false;
-      this.commit(() => {
-        for (const row of draft.matters) {
-          const current = this.matters.find((m) => m.matterId === row.matterId);
-          if (!current || JSON.stringify(current) === JSON.stringify(row)) continue;
-          this.put(row);
-          if (row.state === "handled" && current.state !== "handled") this.#event(row.matterId, "handled");
-        }
-        for (const s of draft.sources) {
-          const m = this.matters.find((row) => row.matterId === s.matterId);
-          if (m?.botId !== s.botId) continue;
-          this.sources = this.sources.map((row) => row.sourceId === s.sourceId && row.botId === s.botId && row.matterId === s.matterId
-            ? { ...row, sourceRevision: s.sourceRevision, at: s.at } : row);
-        }
-        for (const deliveryId of staged) {
-          const d = deliveredSchema.parse(draft.deliveries.find((row) => row.deliveryId === deliveryId));
-          this.sent = [entryOf(d), ...this.sent].sort(newestFirst);
-          this.deliveries = [d, ...this.deliveries].sort(newestFirst);
-          post(structuredClone(d));
-        }
+      const rows = draft.matters.filter((row) => {
+        const current = this.matters.find((m) => m.matterId === row.matterId);
+        return current && JSON.stringify(current) !== JSON.stringify(row);
       });
+      // Recheck just before the commit, after every await: a decided result needs its exact source.
+      if (rows.some((row) => !guard(row))) return false;
+      const deliveries = staged.map((deliveryId) => deliveredSchema.parse(draft.deliveries.find((row) => row.deliveryId === deliveryId)));
+      const posts = deliveries.map((d) => post(structuredClone(d)));
+      if (posts.some((p) => !p)) return false;
+      const undo = [];
+      try {
+        this.commit(() => {
+          for (const row of rows) {
+            const current = this.matters.find((m) => m.matterId === row.matterId);
+            this.put(row);
+            if (row.state === "handled" && current.state !== "handled") this.#event(row.matterId, "handled");
+          }
+          for (const s of draft.sources) {
+            const m = this.matters.find((row) => row.matterId === s.matterId);
+            if (m?.botId !== s.botId) continue;
+            this.sources = this.sources.map((row) => row.sourceId === s.sourceId && row.botId === s.botId && row.matterId === s.matterId
+              ? { ...row, sourceRevision: s.sourceRevision, at: s.at } : row);
+          }
+          for (const d of deliveries) {
+            this.sent = [entryOf(d), ...this.sent].sort(newestFirst);
+            this.deliveries = [d, ...this.deliveries].sort(newestFirst);
+          }
+          // The posts join the same save. A failed save takes them back with the store's rows.
+          for (const apply of posts) undo.push(apply());
+        });
+      } catch (error) {
+        for (const back of undo.reverse()) back();
+        throw error;
+      }
+      // Only now, after the save, tell the owner's windows and devices.
       this.ws?.save?.();
       return true;
     };
@@ -189,8 +213,8 @@ export class Matters {
   }
 
   rows() {
-    const { matters, outcomes, identities, sources, deliveries, sent, receipts, lifecycle } = this;
-    return structuredClone({ matters, outcomes, identities, sources, deliveries, sent, receipts, lifecycle });
+    const { matters, outcomes, identities, sources, deliveries, sent, receipts, lifecycle, reminders } = this;
+    return structuredClone({ matters, outcomes, identities, sources, deliveries, sent, receipts, lifecycle, reminders });
   }
 
   prune() {
@@ -202,6 +226,17 @@ export class Matters {
     this.identities = keep(this.identities, this.keep.identities, i => live.has(i.matterId));
     this.receipts = this.receipts.slice(0, this.keep.receipts);
     this.lifecycle = keep(this.lifecycle, this.keep.lifecycle, e => live.has(e.matterId));
+    this.reminders = this.reminders.filter(r => this.matters.some(m => m.matterId === r.matterId && m.job.jobId === r.jobId && m.job.nextCheckAt !== null))
+      .slice(0, this.keep.reminders);
+  }
+
+  /**
+   * The occurrence FollowUpJobs may send for this job now: the newest reminder the person asked
+   * for that is due. Stable for the same state, so a retry is the same occurrence.
+   */
+  agreedReminder(subject, now) {
+    const r = this.reminders.find(row => row.matterId === subject?.matterId && row.jobId === subject?.jobId && row.at <= now);
+    return r && { hostId: this.hostId, person: OWNER, matterId: r.matterId, jobId: r.jobId, reminderId: r.reminderId, at: r.at };
   }
 
   /** Background work for the owner's own bots on this host. Never a member's bot or chat. */
@@ -345,6 +380,8 @@ export class Matters {
     return this.commit(() => {
       this.put(next);
       this.receipts.unshift(entry);
+      // A later snooze, stop or handled from the owner replaces any reminder they asked for.
+      if (cmd.type === "snooze" || cmd.type === "stop" || cmd.type === "handle") this.reminders = this.reminders.filter(r => r.matterId !== next.matterId);
       if (cmd.type === "linkGoal") this.#event(next.matterId, cmd.goalId ? "linked" : "unlinked", cmd.goalId ? { goalId: cmd.goalId } : {});
       else this.#event(next.matterId, EVENT_OF[cmd.type], {
         ...(cmd.type === "reassign" && { botId: cmd.botId }), ...(cmd.type === "snooze" && { nextCheckAt: cmd.nextCheckAt }),
@@ -560,6 +597,12 @@ export class Matters {
     if (!d || !m || !this.may(work, d.botId) || !this.visible(work, m)) return { applied: false, reason: "not-found" };
     const at = given.at ?? this.now();
     if (at < d.at) return { applied: false, reason: "chronology" };
+    // A reminder is claimed only when it is scheduled: an explicit time on a live watch.
+    const remind = given.outcome === "remind";
+    if (remind !== (given.remindAt !== undefined)) return { applied: false, reason: "remind-time" };
+    if (remind && (!("job" in m) || terminal(m) || given.remindAt < this.now() + REMIND_MIN || given.remindAt > this.now() + REMIND_MAX)) {
+      return { applied: false, reason: "not-scheduled" };
+    }
     const record = resolutionRecord.parse({
       resolutionId: given.resolutionId ?? "resolution-" + randomUUID(), matterId: d.matterId, deliveryId,
       sourceRevision: d.sourceRevision, at, outcome: given.outcome, summary: given.summary,
@@ -571,9 +614,14 @@ export class Matters {
       return { applied: false, reason: reasonOf(error) };
     }
     if (next.revision === m.revision) return { applied: true, replay: true, resolution: record };
+    if (remind) next = { ...next, job: { ...next.job, nextCheckAt: Math.min(next.job.nextCheckAt ?? Infinity, given.remindAt) } };
     return this.commit(() => {
       this.put(next);
-      return { applied: true, replay: false, resolution: record };
+      // The newest answer to this matter supersedes any reminder asked for earlier; only "remind" adds one.
+      this.reminders = this.reminders.filter(r => r.matterId !== next.matterId);
+      if (remind) this.reminders.unshift(reminderRow.parse({ matterId: next.matterId, jobId: next.job.jobId,
+        reminderId: "remind-" + record.resolutionId, resolutionId: record.resolutionId, at: given.remindAt }));
+      return { applied: true, replay: false, resolution: record, ...(remind && { remindAt: given.remindAt }) };
     });
   }
 

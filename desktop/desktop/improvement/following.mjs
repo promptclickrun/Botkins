@@ -152,10 +152,10 @@ function answerTools(ws, bot, chat, run, task, allowed) {
   const target = () => index() >= 0 ? ws.matters.replyTarget(live(), index()) : null;
   if (!target()) return [];
   return [defineTool("follow_up_answer", {
-    description: "The person's message that started this turn replies to an alert you sent them. If it clearly answers that alert, record what it means so the next check compares against it: intentional (they confirm it was expected, like a purchase they made), handled (they dealt with it), corrected (they correct a fact in it), dismissed (they don't want to hear about it), remind (they want a reminder later). summary is a short note in your words. Don't call it when the message is about something else. One answer covers only that alert, never similar ones.",
+    description: "The person's message that started this turn replies to an alert you sent them. If it clearly answers that alert, record what it means so the next check compares against it: intentional (they confirm it was expected, like a purchase they made), handled (they dealt with it), corrected (they correct a fact in it), dismissed (they don't want to hear about it), remind (they ask to be reminded at a time they say; give that time as remindAt in ISO 8601, and only then). summary is a short note in your words. Don't call it when the message is about something else. One answer covers only that alert, never similar ones.",
     parameters: {
       type: "object", additionalProperties: false, required: ["outcome", "summary"],
-      properties: { outcome: { type: "string", enum: OUTCOMES }, summary: { type: "string" } },
+      properties: { outcome: { type: "string", enum: OUTCOMES }, summary: { type: "string" }, remindAt: { type: "string" } },
     },
     handler: (args) => {
       if (task.stopped || ws.closing || !turnLive(ws, chat, task)) throw new Error("This turn is no longer active");
@@ -163,9 +163,14 @@ function answerTools(ws, bot, chat, run, task, allowed) {
       const outcome = String(args?.outcome ?? "");
       const summary = String(args?.summary ?? "").replace(/\s+/g, " ").trim().slice(0, 320);
       if (!OUTCOMES.includes(outcome) || !summary) throw new Error("Give an outcome and a short summary.");
-      const result = ws.matters.answerTurn(ws.matters.ownerWork(), live(), run.id, { outcome, summary });
+      const remindAt = args?.remindAt == null || args.remindAt === "" ? undefined : Date.parse(String(args.remindAt));
+      if (outcome === "remind" && !Number.isFinite(remindAt)) throw new Error("For remind, give remindAt: the time the person asked for, in ISO 8601.");
+      if (outcome !== "remind" && remindAt !== undefined) throw new Error("remindAt goes only with remind.");
+      const result = ws.matters.answerTurn(ws.matters.ownerWork(), live(), run.id, { outcome, summary, ...(outcome === "remind" && { remindAt }) });
       if (result.applied && !result.replay) ws.save?.();
-      return JSON.stringify(result.applied ? { ok: true, note: "Recorded against that alert." } : { ok: false, reason: result.reason });
+      if (result.applied) return JSON.stringify({ ok: true, note: result.remindAt ? "Recorded. A reminder is scheduled for " + new Date(result.remindAt).toISOString() + "." : "Recorded against that alert." });
+      return JSON.stringify({ ok: false, reason: result.reason,
+        ...(result.reason === "not-scheduled" && { note: "No reminder was set. Tell the person; don't promise one." }) });
     },
   })];
 }

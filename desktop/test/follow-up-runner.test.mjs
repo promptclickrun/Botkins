@@ -222,3 +222,187 @@ test("with Following up off the host starts no runner and offers neither tool", 
   await h.tick(Date.now() + 86_400_000);
   assert.equal(h.checks.length, 0);
 });
+
+// ── Review 2: atomic posts, access after every await, stale evidence and explicit reminders ──
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const posted = (ws) => ws.state.chats.flatMap((c) => c.messages.filter((m) => m.followUp).map((m) => ({ chatId: c.id, runId: m.runId })));
+
+/** A commitment due right away on the real clock. */
+async function committed(h, title = "Refund for order D", eventKey = "refund:order-d") {
+  const ws = h.ws;
+  const chat = ws.chat(ws.createChat(ws.state.bots[0].id));
+  calling(h, "follow_up_commit", { title, next: "Check for the refund", nextCheckAt: new Date(Date.now() + 20).toISOString(), eventKey });
+  await ws.send(chat.id, "Follow up until the " + title.toLowerCase() + " arrives.", { clientMessageId: "commit-" + eventKey.replace(/\W/g, "") });
+  await sleep(40);
+  return { chat, title };
+}
+const changed = { status: "changed", fact: "The refund was approved", action: "Watch for the credit", reAlertWhen: "The credit posts" };
+
+test("a failed save takes back the alert post with the receipt; the retry and a restart keep exactly one", async (t) => {
+  const h = host(t);
+  let ws = h.ws;
+  const { chat, title } = await committed(h);
+  const unread = ws.chat(chat.id).unread;
+  const time = ws.chat(chat.id).time;
+  const real = ws.writer.save.bind(ws.writer);
+  let failed = 0;
+  ws.writer.save = (data, active) => {
+    if (!failed && data.chats?.some((c) => c.messages?.some((m) => m.followUp))) {
+      failed++;
+      throw new Error("disk full");
+    }
+    return real(data, active);
+  };
+  h.answer = () => changed;
+  await h.tick(Date.now());
+  assert.equal(failed, 1);
+  assert.deepEqual(posted(ws), [], "no post without its receipt");
+  assert.equal(ws.matters.deliveries.length, 0);
+  assert.equal(ws.chat(chat.id).unread, unread);
+  assert.equal(ws.chat(chat.id).time, time);
+  // The job is still due: the retry posts once, with its receipt.
+  await h.tick(Date.now());
+  assert.equal(posted(ws).length, 1);
+  assert.equal(ws.matters.deliveries.length, 1);
+  assert.equal(posted(ws)[0].runId, ws.matters.deliveries[0].deliveryId);
+  ws = h.boot();
+  assert.equal(posted(ws).length, 1);
+  assert.equal(ws.matters.deliveries.length, 1);
+  assert.equal(h.row(title).lastDeliveryId, posted(ws)[0].runId);
+});
+
+test("an audience change during either await stops the check: no private text to the model, no post anywhere, pending", async (t) => {
+  for (const moment of ["model lookup", "inference"]) {
+    const h = host(t);
+    const ws = h.ws;
+    const { chat, title } = await committed(h);
+    const people = ws.chatPeople.bind(ws);
+    let shared = false;
+    ws.chatPeople = (id) => {
+      const real = people(id);
+      return shared && id === chat.id ? { ...real, invited: [...(real?.invited ?? []), "member-x"] } : real;
+    };
+    if (moment === "model lookup") {
+      const resolve = ws.upkeep.resolveModel.bind(ws.upkeep);
+      ws.upkeep.resolveModel = async (...args) => { shared = true; return resolve(...args); };
+    }
+    h.answer = () => { if (moment === "inference") shared = true; return changed; };
+    await h.tick(Date.now());
+    assert.equal(h.checks.length, moment === "inference" ? 1 : 0, moment + ": the model never sees the chat once it is shared");
+    assert.deepEqual(posted(ws), [], moment);
+    assert.equal(ws.matters.deliveries.length, 0, moment);
+    const row = h.row(title);
+    assert.deepEqual([row.state, row.checkPending], ["pending", true], moment);
+  }
+});
+
+test("a new owner message during the check makes an old 'resolved' stale: one pending check, then a fresh one", async (t) => {
+  const h = host(t);
+  const ws = h.ws;
+  const { chat, title } = await committed(h);
+  const hold = Promise.withResolvers();
+  h.answer = () => hold.promise;
+  const running = h.tick(Date.now());
+  await sleep(5);
+  h.turn = () => "I'll keep watching.";
+  await ws.send(chat.id, "The refund was reversed, this is not resolved. Please keep watching.", { clientMessageId: "reversed-1" });
+  hold.resolve({ status: "resolved" });
+  await running;
+  const row = h.row(title);
+  assert.notEqual(row.state, "handled");
+  assert.equal(row.checkPending, true);
+  assert.equal(h.rows().length, 1, "still in Following up");
+  assert.equal(ws.matters.deliveries.length, 0);
+  // The next check sees the correction and decides on it.
+  h.answer = (p) => {
+    assert.ok(p.conversation.some((m) => /reversed/.test(m.text)));
+    return { status: "unchanged" };
+  };
+  await h.tick(Date.now() + 6 * MIN);
+  assert.equal(h.checks.length, 2);
+  assert.deepEqual([h.row(title).state, h.row(title).checkPending], ["waiting", false]);
+  assert.equal(ws.matters.deliveries.length, 0);
+});
+
+/** An owner reply right after the alert whose turn calls follow_up_answer; returns the tool's answer or error. */
+async function reply(h, chat, text, args, id) {
+  let answer;
+  h.turn = async (prompt, session) => {
+    try { answer = JSON.parse(await session.tool("follow_up_answer", args)); } catch (error) { answer = { error: error.message }; }
+    return "Noted.";
+  };
+  await h.ws.send(chat.id, text, { clientMessageId: id });
+  h.turn = () => "ok";
+  return answer;
+}
+async function alerted(h, title, eventKey) {
+  const { chat } = await committed(h, title, eventKey);
+  h.answer = () => ({ ...changed, nextCheckAt: new Date(Date.now() + 7 * 86_400_000).toISOString() });
+  await h.tick(Date.now());
+  return { chat, title };
+}
+
+test("remind with an explicit time schedules one same-fact reminder through the runner, across a restart", async (t) => {
+  const h = host(t);
+  let ws = h.ws;
+  const { chat, title } = await alerted(h, "Refund for order E", "refund:order-e");
+  assert.equal(ws.matters.deliveries.length, 1);
+  const remindAt = Date.now() + 30 * MIN;
+  const answer = await reply(h, chat, "Please remind me again in 30 minutes.", { outcome: "remind", summary: "Remind in 30 minutes", remindAt: new Date(remindAt).toISOString() }, "remind-30");
+  assert.equal(answer.ok, true);
+  assert.match(answer.note, /reminder is scheduled/);
+  assert.equal(h.row(title).job.nextCheckAt, remindAt, "the week-away check moves to the time asked for");
+
+  ws.save();
+  ws = h.boot();
+  assert.equal(h.row(title).job.nextCheckAt, remindAt);
+  // Not yet due: nothing.
+  await h.tick(remindAt - MIN);
+  const before = h.checks.length;
+  assert.equal(before, 1);
+  // Due: the runner passes the agreed occurrence and the same fact is sent once more.
+  h.answer = (p) => (p.followUp.agreedReminderDue ? changed : { status: "unchanged" });
+  await h.tick(remindAt + MIN);
+  assert.equal(h.checks.at(-1).packet.followUp.agreedReminderDue, true);
+  assert.equal(ws.matters.deliveries.length, 2);
+  assert.ok(ws.matters.deliveries[0].reminderId);
+  assert.equal(posted(ws).length, 2);
+  // The next ordinary check with the same fact sends nothing: the reminder was the one repeat.
+  h.answer = () => changed;
+  await h.tick(Date.now() + 3 * 86_400_000);
+  assert.equal(h.checks.at(-1).packet.followUp.agreedReminderDue, undefined);
+  assert.equal(ws.matters.deliveries.length, 2);
+});
+
+test("remind needs a time, Not now never schedules one, and a later snooze cancels an agreed reminder", async (t) => {
+  const h = host(t);
+  const ws = h.ws;
+  // Remind with no time: refused, nothing recorded or moved.
+  const e = await alerted(h, "Refund for order F", "refund:order-f");
+  const weekAway = h.row(e.title).job.nextCheckAt;
+  const none = await reply(h, e.chat, "Remind me later.", { outcome: "remind", summary: "Later" }, "remind-none");
+  assert.match(none.error, /remindAt/);
+  assert.deepEqual([h.row(e.title).resolutionJournal ?? [], h.row(e.title).job.nextCheckAt], [[], weekAway]);
+
+  // Not now: recorded as dismissed, no reminder, the check stays where it was.
+  const g = await alerted(h, "Refund for order G", "refund:order-g");
+  const gWeek = h.row(g.title).job.nextCheckAt;
+  const dismissed = await reply(h, g.chat, "Not now.", { outcome: "dismissed", summary: "Not now" }, "not-now");
+  assert.equal(dismissed.ok, true);
+  assert.equal(h.row(g.title).job.nextCheckAt, gWeek);
+  assert.equal(ws.matters.reminders.length, 0);
+
+  // An agreed reminder, then a snooze from the desktop: the snooze wins and the reminder is gone.
+  const k = await alerted(h, "Refund for order K", "refund:order-k");
+  const remindAt = Date.now() + 30 * MIN;
+  assert.equal((await reply(h, k.chat, "Remind me in 30 minutes.", { outcome: "remind", summary: "30 minutes", remindAt: new Date(remindAt).toISOString() }, "remind-k")).ok, true);
+  const row = h.row(k.title);
+  const snoozed = ws.following.improvementMutate({ version: 1, hostId: ws.matters.hostId, idempotencyKey: "snooze-k", expectedRevision: row.revision,
+    type: "snooze", matterId: row.matterId, nextCheckAt: Date.now() + 3 * 86_400_000 });
+  assert.equal(snoozed.status, "applied");
+  assert.equal(ws.matters.reminders.length, 0);
+  const checks = h.checks.length;
+  await h.tick(remindAt + MIN);
+  assert.equal(h.checks.length, checks, "no check at the cancelled reminder time");
+});

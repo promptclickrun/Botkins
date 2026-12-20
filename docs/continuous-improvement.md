@@ -14,7 +14,10 @@ and asks the assigned bot's model what changed since it last told the person and
 can't read its source stays pending and retries; it is never treated as resolved. An alert is posted in that private
 chat, with its delivery ID as the run ID, in the same save as its receipt and the next check. When the person replies
 directly to that alert, the bot gets a `follow_up_answer` tool for that turn only, and the answer is recorded against
-that exact alert for the next check to compare against. Neither needs learning or unsolicited suggestions.
+that exact alert for the next check to compare against. "Remind me" is recorded only with the exact time the person
+gave (`remindAt`). The runner then sends that one reminder, and a later answer, snooze, stop or handled replaces it.
+The source is re-read and its private audience re-checked after every await and just before the commit. A post is
+saved with its receipt or not at all. Neither needs learning or unsolicited suggestions.
 
 With no switch set, a host behaves like the earlier release. It advertises neither capability. Proactive keeps the eight-line
 baseline (`lines8`), and learning follows the earlier per-bot `selfImprovement` switches. Phones and desktops show the new
