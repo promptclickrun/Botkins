@@ -811,6 +811,7 @@ test("the command line answers a request that holds a script only after showing 
   const task = {};
   ws.active.set(chatId, task);
   const create = ws.sessionTools(ws.state.bots[0], ws.chat(chatId), { id: "r1" }, task).find((tool) => tool.name === "script_command_create");
+  ws.inventory = async () => ({ choices: [], servers: [], plugins: [] });
   const waiting = create.handler({ name: "ship", description: "Ships.", script: "echo shipping" });
   let view;
   for (let i = 0; i < 100 && !view?.request; i++) { await new Promise((resolve) => setTimeout(resolve, 10)); view = await client.call("chat.read", chatId); }

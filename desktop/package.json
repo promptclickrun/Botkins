@@ -18,7 +18,7 @@
     "prepare": "node scripts/build-widget-icons.mjs",
     "start": "npm run build && node scripts/start.cjs",
     "build": "tsc --noEmit && vite build",
-    "test": "node --test test/*.test.mjs",
+    "test": "node --test --test-timeout=180000 test/*.test.mjs",
     "smokes": "node test/run-smokes.mjs",
     "package": "npm run build && electron-builder --publish never",
     "release": "node scripts/release-draft.mjs",

@@ -4,7 +4,7 @@ import WidgetKit
 @main
 struct BotkinsWatchWidgets: WidgetBundle {
   var body: some Widget {
-    BotkinShortcut(destination: .home)
+    BotkinShortcut()
     BotkinShortcut(destination: .chat)
   }
 }
@@ -15,6 +15,10 @@ private enum Destination: String {
 
 private struct BotkinShortcut: Widget {
   let destination: Destination
+
+  init() { self.init(destination: .home) }
+
+  init(destination: Destination) { self.destination = destination }
 
   var body: some WidgetConfiguration {
     StaticConfiguration(kind: "app.botkins.watch." + destination.rawValue, provider: IdentityProvider()) { entry in

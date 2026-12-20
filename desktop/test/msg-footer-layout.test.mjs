@@ -35,6 +35,7 @@ await build({
         b.onLoad({ filter: /.*/, namespace: "stub-ui" }, () => ({
           contents: `export default function Stub() { return null; }
 export const BotAvatar = Stub;
+export const activityLabel = Stub; export const botActivity = Stub; export const chatActivity = Stub;
 export const ConnectCard = Stub; export const McpAppCard = Stub; export const RichText = Stub; export const Block = Stub;
 export const BackdropPreview = Stub; export const GlassSegmented = Stub; export const tabWidthCss = () => ({}); export const ProviderInstall = Stub;`,
           loader: "js",

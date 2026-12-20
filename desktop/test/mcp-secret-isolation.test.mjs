@@ -331,6 +331,8 @@ test("cliEnv strips BOTKINS_KEY_FILE and BOTKINS_KEY_SOURCE, and spawned Pi proc
   const envLog = join(dir, "child-env.json");
   const script = join(dir, "env-pi.mjs");
   writeFileSync(script, [
+    'if (process.argv.includes("--help")) { console.log("--mode rpc"); process.exit(0); }',
+    'if (process.argv.includes("--version")) { console.log("1.6.0"); process.exit(0); }',
     'import { writeFileSync } from "node:fs";',
     `writeFileSync(${JSON.stringify(envLog)}, JSON.stringify({ keyFile: process.env.BOTKINS_KEY_FILE ?? null, keySource: process.env.BOTKINS_KEY_SOURCE ?? null, safe: process.env.SAFE_VAR ?? null }));`,
     'let buf = "";',

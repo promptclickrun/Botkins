@@ -28,7 +28,9 @@ function makeFakePi(dir, scriptBody) {
   const binDir = join(dir, "bin");
   mkdirSync(binDir, { recursive: true });
   const fixture = join(binDir, "fake-pi.mjs");
-  writeFileSync(fixture, scriptBody);
+  writeFileSync(fixture, `if (process.argv.includes("--help")) { console.log("--mode rpc"); process.exit(0); }
+if (process.argv.includes("--version")) { console.log("1.6.0"); process.exit(0); }
+${scriptBody}`);
   const bin = join(binDir, "pi");
   writeFileSync(bin, "#!/bin/sh\nexec " + JSON.stringify(process.execPath) + " " + JSON.stringify(fixture) + ' "$@"\n');
   chmodSync(bin, 0o755);
