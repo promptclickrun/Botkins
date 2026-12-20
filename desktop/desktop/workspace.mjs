@@ -1240,6 +1240,7 @@ export class Workspace {
     }
     this.mcpApps?.tasks?.recover();
     this.childWork.recover();
+    this.subagents.recover();
     this.reactionTurns.resume();
     this.tasks.recoverExternal();
     this.workflows.recoverExternal();

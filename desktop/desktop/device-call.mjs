@@ -39,6 +39,8 @@ const FOR_A_PERSON = {
   moveTask: 3,
   reviewTask: 3,
   interjectTask: 3,
+  // A message to a subagent is the calling person's ("worker-message-v1").
+  messageWorker: 3,
   // A pipeline stage move or gate decision stamps the calling person too ("task-pipelines-v1").
   moveTaskStage: 3,
   taskStageGate: 3,

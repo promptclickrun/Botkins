@@ -4083,6 +4083,8 @@ export type Calls = {
   changeChatGoal(chatId: string, change: ChatGoalChange): void;
   /** One subagent or teammate worker in full, or null when it is gone ("child-work-v1"). */
   childWorkDetail(chatId: string, id: string): ChildWorkDetail | null;
+  /** Writes to a subagent ("worker-message-v1"): it steers one that works, when its harness takes a message mid-turn, and continues one that finished. */
+  messageWorker(chatId: string, id: string, text: string): { delivery: "steer" | "queue" | "follow-up" };
   unqueue(chatId: string, itemId: string): void;
   sendNow(chatId: string, itemId: string, options?: { mode?: "steer" | "interrupt" }): void;
   retry(runId: string): void;

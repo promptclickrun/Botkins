@@ -97,6 +97,11 @@ test("the demo computer lists a helper as a worker and opens it with its steps",
   const open = await demo.call("childWorkDetail", [chat.id, "sub-1"], {});
   assert.equal(open.prompt, "Scan it");
   assert.deepEqual(open.log.map((s: { label: string }) => s.label), ["Read a file"]);
+  // The demo takes a message to a subagent ("worker-message-v1"): it steers one that works.
+  assert.ok(demo.capabilities.includes("worker-message-v1"));
+  assert.equal(listed.messageable, true);
+  assert.deepEqual(await demo.call("messageWorker", [chat.id, "sub-1", "Skip the docs"], {}), { delivery: "steer" });
+  assert.deepEqual((await demo.call("childWorkDetail", [chat.id, "sub-1"], {})).messages.map((m: { role: string; text: string; steered?: boolean }) => [m.role, m.text, m.steered]), [["user", "Skip the docs", true]]);
 });
 
 test("ledger formatting shows model + reasoning effort when reported, omits when absent, and summarizes statuses", () => {

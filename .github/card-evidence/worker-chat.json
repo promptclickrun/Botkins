@@ -1,0 +1,10 @@
+[
+  {
+    "source": "desktop/src/WorkerChat.tsx",
+    "client": "Desktop",
+    "route": "Threads > a chat's worker > its own chat, while it waits on a request",
+    "test": "desktop/test/alt-launchers.mjs",
+    "action": "Open the waiting subagent from Threads at full width and at 360px with 135 percent text. Open its request, pick an answer, close with Escape, reopen, fail the first send, then send again.",
+    "outcome": "The request launcher sits in the worker's chat under its task, with no moving turn beside it. Focus returns to the launcher, the pick is kept, the failed send wakes nothing, and the second send answers once and removes the launcher."
+  }
+]

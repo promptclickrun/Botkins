@@ -36,6 +36,8 @@ Register each new segment from its own module with `registerRailSegment(key, hoo
 
 Agents shows running workers over total workers for this turn. Its side pane groups workers by `parentAgentId` in `workerTree`. Keep History (`workerHistory`) beside Tools. Confirm every Stop. See the `context-rail`, `child-work-tree` and `workers-notch-render` tests.
 
+A worker opens in the chat pane as a chat of its own (`src/WorkerChat.tsx`, `workerChat` in `src/shared/childWork.ts`). Draw it with the parent chat's own pieces (`WorkStory`, `LiveSegment`, `Ripple`, `Composer`) and keep the way back to the parent in its header. Only a row with `messageable` takes messages (`messageWorker`, `worker-message-v1`). See `test/worker-chatview.mjs`.
+
 ## A turn's work in the chat
 
 Keep `chatDisplay.work` compatible with the old Steps and Thinking pair. See `src/chatDisplay.ts` and [the Link contract](desktop/link/CONTRACT.md).

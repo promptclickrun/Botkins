@@ -11,22 +11,23 @@ test('Activity and worker details confirm an MCP stop before sending its local I
     botId: 'bot', started: 1, steps: 0, status: 'running', intent: 'Exporting', stoppable: true };
   const native = { Alert: { alert: (_: string, message: string, buttons: typeof dialogs[number]['buttons']) => dialogs.push({ message, buttons }) },
     View: 'View', Platform: { select: () => 'monospace' }, StyleSheet: { hairlineWidth: 1 } };
-  const link = { api: { stopHelper: async (...args: string[]) => { calls.push(args); }, childWorkDetail: async () => ({ ...row, log: [] }) } };
-  const ui = { Button: 'Button', T: 'Text', Tap: 'Tap', Group: 'Group', Label: 'Label', Chip: 'Chip', space: {}, radius: {},
+  const link = { api: { stopHelper: async (...args: string[]) => { calls.push(args); }, childWorkDetail: async () => ({ ...row, log: [] }) }, hostView: () => ({}) };
+  const ui = { Button: 'Button', IconButton: 'IconButton', T: 'Text', Tap: 'Tap', Group: 'Group', Label: 'Label', Chip: 'Chip', space: {}, radius: {},
     Page: ({ footer, children }: { footer: ReactNode; children: ReactNode }) => el('Page', null, children, footer),
     useOnShow: () => true, useTheme: () => ({ colors: {} }) };
-  const store = { useApp: (pick: (s: unknown) => unknown) => pick({ parts: {} }) };
+  const store = { showToast() {}, useApp: (pick: (s: unknown) => unknown) => pick({ parts: {}, pairing: null }) };
   const clock = { useElapsedClock: () => 1000 };
   const base = { 'react-native': native, '@/state/link': link, '@/state/store': store, '@/ui': ui, './useElapsedClock': clock,
-    '@/state/useAppActive': { useAppActive: () => true }, '@/state/hooks': { useBots: () => [], useChats: () => [], useChat: () => ({}), useWatchedChat: () => {} } };
+    '@/state/useAppActive': { useAppActive: () => true }, '@/state/hooks': { useBots: () => [], useCan: () => true, useChats: () => [], useChat: () => ({}), useHostCapability: () => true, useWatchedChat: () => {} } };
   const crew = phoneModule('../src/features/chat/CrewCard', { ...base, './crew': {} });
-  const workers = { WorkerMark: 'WorkerMark', useChildWork: () => [row], DOT: {} };
+  const workers = { WorkerMark: 'WorkerMark', useChatWorkers: () => [row], useChildWork: () => [row], DOT: {} };
   const { WorkersList } = phoneModule('../src/features/work/Activity', { ...base, '@/features/chat/CrewCard': crew,
     '@/features/chat/navigate': {}, '@/features/chat/ActivityWidgets': {}, '@/features/chat/activityModel': {}, '@/state/time': {},
     '@/features/chat/childWork': work, '@/features/chat/useElapsedClock': clock, '@/features/chat/workers': workers, './bits': {}, './notifyTargets': {} });
   const { default: WorkerThread } = phoneModule('../src/features/chat/WorkerThread', { ...base, './CrewCard': crew, './workers': workers,
-    './childWork': work, './navigate': {}, './RequestPanel': {}, './RunActivity': {}, 'lucide-react-native': { ChevronLeft: 'Back' },
-    'expo-router': { useLocalSearchParams: () => row }, 'react-native-safe-area-context': { useSafeAreaInsets: () => ({ bottom: 0 }) },
+    './childWork': work, './navigate': {}, './RequestPanel': {}, './RunActivity': {}, './WorkerChatRows': {}, 'lucide-react-native': { ChevronDown: 'Down', ChevronLeft: 'Back', Wrench: 'Wrench' },
+    'expo-router': { router: {}, useLocalSearchParams: () => row }, 'react-native-safe-area-context': { useSafeAreaInsets: () => ({ bottom: 0 }) },
+    'react-native-keyboard-controller': { KeyboardStickyView: 'Sticky' }, '@react-native-menu/menu': { MenuView: 'Menu' }, '@/state/unified': { hostOfId: () => 'host' },
     '@legendapp/list/react-native': { LegendList: 'List' } });
   for (const [index, Component] of [WorkersList, WorkerThread].entries()) {
     row = { ...row, intent: 'Exporting', stoppable: true };

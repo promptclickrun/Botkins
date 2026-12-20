@@ -9,6 +9,7 @@ import { createGroupChat, memberSessionId } from "../desktop/groups.mjs";
 import { Workspace } from "./starter.mjs";
 import { MAX_PARALLEL, MAX_SUBAGENTS } from "../desktop/subagents.mjs";
 import { fakeClient, tempDir, tick } from "./fake-copilot.mjs";
+import { lightRun } from "../desktop/link/parts.mjs";
 
 function setup(t, reply, options = {}) {
   const dir = tempDir(t);
@@ -483,4 +484,133 @@ test("a Default subagents model that is no longer offered falls back to the pare
   const chatId = ws.createChat("pip");
   await ws.send(chatId, "Go");
   assert.equal(ws.chat(chatId).messages.at(-1).text, "parent's");
+});
+
+test("a person's message steers a working subagent; someone else's waits and continues it under their own name", async (t) => {
+  const steers = [], parent = [];
+  const { ws, log } = setup(t, undefined, { extra: { send(id, options, session) {
+    const messageId = id + ":" + log.sent.length;
+    const steer = options.mode === "immediate";
+    if (steer) steers.push([id, options.prompt]);
+    session.emit({ type: "user.message", id: messageId, data: { messageId, clientTurnId: options.clientTurnId, delivery: steer ? "steering" : undefined } });
+    // The parent starts one worker and ends its turn. A worker's turn ends when the test says so.
+    if (!steer && !id.includes("-sub-")) queueMicrotask(async () => {
+      if (parent.push(options.prompt) === 1) await session.tool("subagent_run", { task: "Run the relay tests", label: "Test runner" });
+      session.emit({ type: "assistant.message", data: { originatingMessageId: messageId, content: parent.length === 1 ? "Started." : "[SILENT]" } });
+      session.emit({ type: "session.idle", data: { mode: "interactive" } });
+    });
+    return Promise.resolve(messageId);
+  } } });
+  const end = (sid, content) => {
+    const session = log.sessions.get(sid);
+    session.emit({ type: "assistant.message", data: { content } });
+    session.emit({ type: "session.idle", data: { mode: "interactive" } });
+  };
+  const id = ws.createChat("pip");
+  await ws.send(id, "Start");
+  const agent = ws.state.runs[0].agents[0];
+  const childSession = [...log.sessions.keys()].find((key) => key.includes("-sub-"));
+  await until(() => ws.childWork.live.get(agent.id)?.task.steer, "the worker's steer channel");
+  assert.equal(ws.snapshot().childWork[0].messageable, true);
+
+  assert.deepEqual(ws.subagents.message(id, agent.id, "Only the relay suite"), { delivery: "steer" });
+  await until(() => steers.length === 1, "the steer");
+  assert.equal(steers[0][0], childSession);
+  assert.match(steers[0][1], /wrote this to you directly[^\n]*\nOnly the relay suite$/);
+  await until(() => !agent.queued, "the steered message to leave the queue");
+  assert.deepEqual(agent.messages.map((m) => [m.role, m.text, m.steered]), [["user", "Only the relay suite", true]]);
+
+  // A live session carries its turn's permissions: a member's message never enters the owner's turn.
+  const member = { memberId: "m1", name: "Sam" };
+  assert.deepEqual(ws.subagents.message(id, agent.id, "And the docs?", { author: member }), { delivery: "queue" });
+  await tick(5);
+  assert.equal(steers.length, 1);
+  assert.deepEqual(ws.childWorkDetail(id, agent.id).queued.map((m) => [m.text, m.by]), [["And the docs?", "Sam"]]);
+
+  end(childSession, "17 of 18 pass");
+  // The waiting message continues the worker in a new session that reads its conversation.
+  const turns = () => log.sent.filter(([sid, , options]) => sid === childSession && options.mode !== "immediate");
+  await until(() => turns().length === 2, "the follow-up turn");
+  const followUp = turns()[1][1];
+  assert.match(followUp, /Task:\nRun the relay tests/);
+  assert.match(followUp, /Sam now writes to you directly/);
+  assert.match(followUp, /The person: Only the relay suite\n\nYou: 17 of 18 pass\n\nNew message:\nAnd the docs\?/);
+  assert.match(followUp, /The request is from A member/, "the turn is the member's, with the member's tools");
+  assert.equal(agent.status, "Running");
+  end(childSession, "Docs are current");
+  await until(() => agent.status === "Done", "the follow-up to finish");
+  assert.equal(agent.result, "Docs are current");
+  const detail = ws.childWorkDetail(id, agent.id);
+  assert.deepEqual(detail.messages.map((m) => [m.role, m.text, m.by]), [
+    ["user", "Only the relay suite", undefined],
+    ["assistant", "17 of 18 pass", undefined],
+    ["user", "And the docs?", "Sam"],
+  ]);
+  assert.equal(detail.queued, undefined);
+  // The parent had not read the first answer when the follow-up began: it gets both, once.
+  await until(() => parent.length === 2, "the parent to read the answers");
+  assert.match(parent[1], /"earlier":\{[^}]*17 of 18 pass[^]*"result":\{[^}]*Docs are current/);
+  await tick(20);
+  assert.equal(parent.length, 2);
+  assert.equal(ws.chat(id).childWork, undefined);
+});
+
+test("a message to a finished subagent continues it, and its new answer goes back to the parent as data", async (t) => {
+  const worker = [], parent = [];
+  const { ws } = setup(t, async (id, options, session) => {
+    if (id.includes("-sub-")) return { data: { content: worker.push(options.prompt) === 1 ? "first answer" : "second answer" } };
+    if (parent.push(options.prompt) === 1) await session.tool("subagent_run", { async: false, task: "Inspect", label: "Checker" });
+    return { data: { content: parent.length === 1 ? "Parent done" : "[SILENT]" } };
+  });
+  const id = ws.createChat("pip");
+  await ws.send(id, "Start");
+  const agent = ws.state.runs[0].agents[0];
+  assert.equal(agent.result, "first answer");
+  assert.equal(agent.messages, undefined, "an answer is kept once, as the result");
+  assert.throws(() => ws.subagents.message(id, "nope", "Hello"), /no longer listed/);
+  assert.throws(() => ws.subagents.message(id, agent.id, "  "), /Write a message first/);
+
+  assert.deepEqual(ws.subagents.message(id, agent.id, "Which file?"), { delivery: "follow-up" });
+  assert.equal(agent.status, "Running");
+  await until(() => agent.status === "Done", "the follow-up to finish");
+  assert.equal(agent.result, "second answer");
+  assert.deepEqual(agent.messages.map((m) => [m.role, m.text]), [["assistant", "first answer"], ["user", "Which file?"]]);
+  assert.match(worker[1], /Task:\nInspect\n\nYou worked on the task above earlier\.[^]*You: first answer\n\nNew message:\nWhich file\?$/);
+  await until(() => parent.length === 2, "the parent to read the new answer");
+  assert.match(parent[1], /wrote to this subagent directly[^]*second answer/);
+  // Phones and members get the run without the worker's conversation: `childWorkDetail` has it.
+  const sent = lightRun(ws.state.runs.find((run) => run.agents?.includes(agent))).agents[0];
+  assert.deepEqual([sent.id, sent.result, sent.messages, sent.spec], [agent.id, "second answer", undefined, undefined]);
+});
+
+test("a stopped subagent stays stopped: what waited for it goes with the person's next message", async (t) => {
+  let release;
+  const worker = [];
+  const { ws } = setup(t, async (id, options, session) => {
+    if (!id.includes("-sub-")) {
+      if (options.prompt.includes("Start")) await session.tool("subagent_run", { task: "Inspect", label: "Checker" });
+      return { data: { content: "[SILENT]" } };
+    }
+    if (worker.push(options.prompt) === 1) await new Promise((resolve) => (release = resolve));
+    return { data: { content: "answer " + worker.length } };
+  });
+  const id = ws.createChat("pip");
+  await ws.send(id, "Start");
+  const agent = ws.state.runs[0].agents[0];
+  await until(() => release, "the worker to start");
+  // This fake harness takes no message mid-turn, so the message waits.
+  assert.deepEqual(ws.subagents.message(id, agent.id, "Also check tax"), { delivery: "queue" });
+  ws.stopHelper(id, agent.id);
+  release();
+  await until(() => agent.status === "Stopped", "the stop");
+  await tick(20);
+  assert.equal(worker.length, 1, "nothing restarts a worker the person stopped");
+  assert.equal(agent.queued.length, 1);
+  ws.subagents.recover();
+  await tick(20);
+  assert.equal(worker.length, 1, "a restart leaves it stopped too");
+  ws.subagents.message(id, agent.id, "Go on");
+  await until(() => agent.status === "Done", "the follow-up");
+  assert.match(worker[1], /New message:\nAlso check tax\n\nGo on$/);
+  assert.equal(agent.queued, undefined);
 });

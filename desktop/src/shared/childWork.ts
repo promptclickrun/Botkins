@@ -15,7 +15,17 @@ export type ChildWorkStepView = {
   more?: boolean;
 };
 export type ChildWorkReasoning = { id: string; text: string; started: number; finished?: number };
-export type ChildWorkMessage = { role: "user" | "assistant"; text: string; time?: number };
+export type ChildWorkMessage = {
+  role: "user" | "assistant";
+  text: string;
+  time?: number;
+  /** A person's message that went into the worker's turn while it worked ("worker-message-v1"). */
+  steered?: boolean;
+  /** Who wrote it, when a team member did. */
+  by?: string;
+  /** A waiting message's id (`queued`). */
+  id?: string;
+};
 export type ChildWorkRow = {
   id: string;
   /** agent: a bot called to answer a group or project turn. task: a Task Board task handed to another bot. */
@@ -46,16 +56,22 @@ export type ChildWorkRow = {
   parentAgentId?: string;
   /** The start of its answer, once it finished: one short line for the row's preview. */
   resultPreview?: string;
+  /** A person can write to it with `messageWorker` ("worker-message-v1"): it steers it while it works and continues it after. */
+  messageable?: boolean;
 };
 export type ChildWorkDetailView = ChildWorkRow & {
   prompt?: string;
   result?: string;
   reasoning?: ChildWorkReasoning[];
   messages?: ChildWorkMessage[];
+  /** What people wrote to it that waits for its turn to end ("worker-message-v1"). */
+  queued?: ChildWorkMessage[];
   log: ChildWorkStepView[];
 };
 
 export const CHILD_WORK_CAP = "child-work-v1";
+/** The computer takes a person's message to a subagent (`messageWorker`); a worker that takes one says `messageable`. */
+export const WORKER_MESSAGE_CAP = "worker-message-v1";
 
 /** A request from a helper (including one from an earlier turn) is not a pause of the
  * foreground speaker. Its own launcher still opens the request. Pass only this chat's rows. */
@@ -451,7 +467,7 @@ export type WorkerHistoryItem =
   | { kind: "task"; key: string; text: string }
   | { kind: "step"; key: string; at?: number; step: ChildWorkStepView }
   | { kind: "thought"; key: string; id: string; at?: number; text: string; finished?: number }
-  | { kind: "message"; key: string; at?: number; role: ChildWorkMessage["role"]; text: string }
+  | { kind: "message"; key: string; at?: number; role: ChildWorkMessage["role"]; text: string; steered?: boolean; by?: string }
   | { kind: "reply"; key: string; text: string }
   | { kind: "ended"; key: string; status: "failed" | "stopped"; text: string };
 
@@ -499,7 +515,7 @@ export function workerHistory(detail: ChildWorkDetailView): WorkerHistoryItem[] 
   };
   place(detail.reasoning?.filter((r) => r.text?.trim()) ?? [], 0, (r) => r.started, (r, at) => ({ kind: "thought", key: "thought-" + r.id, id: r.id, ...(at && { at }), text: r.text, ...(r.finished && { finished: r.finished }) }));
   place(detail.log ?? [], 1, (s) => s.started, (s, at) => ({ kind: "step", key: "step-" + s.id, ...(at && { at }), step: s }));
-  place(messages, 2, (m) => m.time, (m, at, index) => ({ kind: "message", key: "message-" + index, ...(at && { at }), role: m.role, text: m.text }));
+  place(messages, 2, (m) => m.time, (m, at, index) => ({ kind: "message", key: "message-" + index, ...(at && { at }), role: m.role, text: m.text, ...(m.steered && { steered: true }), ...(m.by && { by: m.by }) }));
   timed.sort((a, b) => a.at - b.at || a.rank - b.rank || a.index - b.index);
   out.push(...timed.map((entry) => entry.item));
   if (reply) out.push({ kind: "reply", key: "reply", text: reply });
@@ -518,6 +534,53 @@ export function workerCoverage(agents: readonly { id: string; parentAgentId?: st
   }
   return covered ?? listed;
 }
+
+/** One entry of a worker's own chat: a message as a chat draws it, or the work between two messages as one fold. */
+export type WorkerChatItem =
+  | { kind: "task"; key: string; text: string }
+  | { kind: "said"; key: string; role: ChildWorkMessage["role"]; text: string; at?: number; steered?: boolean; by?: string }
+  | { kind: "work"; key: string; steps: ChildWorkStepView[]; thoughts: ChildWorkReasoning[]; /** Where a person steered it, for the fold's own lines. */ steers: { key: string; at: number; text: string }[]; /** The worker is on it now: the chat draws it as its live turn. */ live: boolean }
+  | { kind: "queued"; key: string; text: string; by?: string }
+  | { kind: "ended"; key: string; status: "failed" | "stopped"; text: string };
+
+/**
+ * A worker's history as a chat reads it ("worker-message-v1"): its task, then what was said, with
+ * each stretch of steps and thinking between two messages as one piece of work (a chat folds it
+ * into a line before the reply it led to). A message that steered it does not end the stretch: as
+ * in the parent chat, it stands before the work it went into. While the worker works, the last
+ * piece is its live turn, empty when it has done nothing since the last message. Waiting messages
+ * come last.
+ */
+export function workerChat(detail: ChildWorkDetailView): WorkerChatItem[] {
+  const out: WorkerChatItem[] = [];
+  let work: Extract<WorkerChatItem, { kind: "work" }> | undefined;
+  for (const item of workerHistory(detail)) {
+    if (item.kind === "step" || item.kind === "thought") {
+      if (!work) out.push((work = { kind: "work", key: "work-" + item.key, steps: [], thoughts: [], steers: [], live: false }));
+      if (item.kind === "step") work.steps.push(item.step);
+      else work.thoughts.push({ id: item.id, text: item.text, started: item.at ?? detail.started, ...(item.finished && { finished: item.finished }) });
+      continue;
+    }
+    if (item.kind === "message" && item.steered && work) {
+      work.steers.push({ key: item.key, at: item.at ?? 0, text: item.text });
+      out.splice(out.indexOf(work), 0, { kind: "said", key: item.key, role: item.role, text: item.text, ...(item.at && { at: item.at }), steered: true, ...(item.by && { by: item.by }) });
+      continue;
+    }
+    work = undefined;
+    if (item.kind === "message") out.push({ kind: "said", key: item.key, role: item.role, text: item.text, ...(item.at && { at: item.at }), ...(item.steered && { steered: true }), ...(item.by && { by: item.by }) });
+    else if (item.kind === "reply") out.push({ kind: "said", key: item.key, role: "assistant", text: item.text });
+    else out.push(item);
+  }
+  if (isWorking(detail)) {
+    if (work) work.live = true;
+    else out.push({ kind: "work", key: "work-live", steps: [], thoughts: [], steers: [], live: true });
+  }
+  (detail.queued ?? []).forEach((message, index) => out.push({ kind: "queued", key: "queued-" + (message.id ?? index), text: message.text, ...(message.by && { by: message.by }) }));
+  return out;
+}
+
+/** The message box's placeholder in a worker's chat: a message steers it while it works and continues it after. */
+export const workerComposerWords = (row: Pick<ChildWorkRow, "status" | "label">) => (isWorking(row) ? "Steer " : "Follow up with ") + row.label + "…";
 
 /**
  * Returns a view of `run` with any teammate asks, helper agents, and rail-covered steps already

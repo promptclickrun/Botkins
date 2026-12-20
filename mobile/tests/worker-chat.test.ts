@@ -1,0 +1,78 @@
+// A worker's own chat on the phone (src/features/chat/WorkerThread.tsx with WorkerChatRows.tsx;
+// "worker-message-v1"): it reads as a chat, and its message box steers the subagent.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { act, createElement as el, type ReactNode } from "react";
+import * as work from "../src/features/chat/childWork";
+import { mount, phoneModule } from "./render-phone";
+
+test("a subagent's page reads as a chat, and its message box sends to the worker", async () => {
+  const T0 = 1_800_000_000_000;
+  const row: work.ChildWorkRow = { kind: "subagent", label: "Test runner", chatId: "chat", id: "sub-1", runId: "run", botId: "bot", started: T0, steps: 2, status: "running", stoppable: true, messageable: true };
+  const detail = {
+    ...row,
+    prompt: "Run the relay tests.",
+    log: [
+      { id: "s1", name: "bash", label: "npm test", status: "Done", started: T0 + 1000, finished: T0 + 48_000 },
+      { id: "s2", name: "read", label: "Read held-wake.test.ts", status: "Running", started: T0 + 60_000 },
+    ],
+    messages: [
+      { role: "assistant", text: "Relay suite first.", time: T0 + 50_000 },
+      { role: "user", text: "Skip the docs.", time: T0 + 55_000, steered: true },
+    ],
+  };
+  const sent: string[][] = [];
+  const prefs = { work: "lines", showThinking: true, tools: true };
+  const theme = { useTheme: () => ({ colors: {}, type: {} }), space: {}, radius: {} };
+  const rows = phoneModule("../src/features/chat/WorkerChatRows", {
+    "lucide-react-native": { ArrowUp: "Up", ChevronDown: "Down", ChevronRight: "Right", Clock: "Clock", CornerUpRight: "Steer" },
+    "react-native": { StyleSheet: { hairlineWidth: 1 }, TextInput: "Input", View: "View" },
+    "@/state/chatPrefs": { useChatPrefs: (pick: (state: typeof prefs) => unknown) => pick(prefs) },
+    "@/ui": { ...theme, Glass: "Glass", Label: "Label", Markdown: "Markdown", T: "Text", Tap: "Tap" },
+    "./bits": { workWidth: {} }, "./childWork": work, "./FoldRow": { flipFold() {}, TrailList: "Trail", useFoldOpen: () => false },
+    "./LiveThought": { LiveThought: "Thought" }, "./Ripple": { Ripple: "Ripple" },
+  });
+  const { default: WorkerThread } = phoneModule("../src/features/chat/WorkerThread", {
+    "@legendapp/list/react-native": { LegendList: ({ data, renderItem, ListHeaderComponent }: { data: { key: string }[]; renderItem: (info: { item: unknown }) => ReactNode; ListHeaderComponent: ReactNode }) => el("List", null, ListHeaderComponent, ...data.map((item) => el("Entry", { key: item.key }, renderItem({ item })))) },
+    "@react-native-menu/menu": { MenuView: "Menu" },
+    "expo-router": { router: {}, useLocalSearchParams: () => ({ chatId: "chat", id: "sub-1" }) },
+    "lucide-react-native": { ChevronDown: "Down", ChevronLeft: "Back", CircleDashed: "Circle", Wrench: "Wrench" },
+    "react-native": { Platform: { select: () => "monospace" }, StyleSheet: { hairlineWidth: 1 }, View: "View" },
+    "react-native-keyboard-controller": { KeyboardStickyView: "Sticky" },
+    "react-native-safe-area-context": { useSafeAreaInsets: () => ({ bottom: 0 }) },
+    "@/state/link": { api: { childWorkDetail: async () => detail, messageWorker: async (...args: string[]) => (sent.push(args), { delivery: "steer" }) }, hostView: () => ({}) },
+    "@/state/hooks": { useBots: () => [{ id: "bot", name: "Glory" }], useCan: () => true, useChat: () => ({ id: "chat", title: "Fix relay" }), useHostCapability: () => true, useWatchedChat() {} },
+    "@/state/store": { showToast() {}, useApp: (pick: (state: unknown) => unknown) => pick({ parts: {}, pairing: null }) },
+    "@/state/unified": { hostOfId: () => "host" },
+    "@/state/useAppActive": { useAppActive: () => true },
+    "@/ui": { ...theme, useOnShow: () => true, Badge: "Badge", Button: "Button", EmptyState: "Empty", IconButton: "IconButton", T: "Text", Tap: "Tap",
+      Page: ({ title, actions, footer, children }: { title: ReactNode; actions: ReactNode; footer: ReactNode; children: ReactNode }) => el("Page", null, title, actions, children, footer) },
+    "./childWork": work, "./CrewCard": {}, "./navigate": {}, "./RequestPanel": {}, "./RunActivity": { StepRow: "Step" },
+    "./useElapsedClock": { useElapsedClock: () => T0 + 70_000 },
+    "./WorkerChatRows": rows,
+    "./workers": { DOT: {}, WorkerMark: "Mark", useChatWorkers: () => [row], useChildWork: () => [row] },
+  });
+  const screen = await mount(el(WorkerThread));
+  try {
+    await act(async () => {});
+    const text = (node: { props: { children?: unknown } }) => [node.props.children].flat(Infinity).filter((part) => typeof part === "string").join("");
+    const said = screen.root.root.findAllByType("Markdown").map((node) => node.props.text);
+    assert.deepEqual(said, ["Run the relay tests.", "Relay suite first.", "Skip the docs."], "the task opens it, then what was said in order");
+    assert.ok(screen.root.root.findAllByType("Text").some((node) => text(node) === "Steered"), "a steer says so under the bubble");
+    assert.ok(screen.root.root.findAll((node) => node.type === "Tap" && /^Worked for 47 seconds/.test(node.props.accessibilityLabel ?? "")).length, "finished work is the chat's fold line");
+    assert.equal(screen.root.root.findAllByType("Ripple").length, 1, "the turn under way shows Ripple");
+    // The message box steers while it works, and clears once the message went.
+    const input = () => screen.root.root.findByType("Input");
+    assert.equal(input().props.placeholder, "Steer Test runner…");
+    await act(async () => input().props.onChangeText("  Relay only  "));
+    await act(async () => screen.root.root.find((node) => node.type === "Tap" && node.props.accessibilityLabel === "Guide reply").props.onPress());
+    assert.deepEqual(sent, [["chat", "sub-1", "Relay only"]]);
+    assert.equal(input().props.value, "");
+    // The tool calls open from the header and lead back to the conversation.
+    await act(async () => screen.root.root.findByType("IconButton").props.onPress());
+    assert.equal(screen.root.root.findAllByType("Step").length, 2);
+    assert.equal(screen.root.root.findAllByType("Markdown").length, 0);
+  } finally {
+    await screen.unmount();
+  }
+});

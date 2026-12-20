@@ -725,14 +725,14 @@ try {
     },
   );
 
-  // 5. ChildWork.tsx (WorkerThread full read-only thread view)
+  // 5. WorkerChat.tsx (a worker as a chat of its own)
   await runCase(
     () => {
       const now = Date.now();
       const chat = makeBaseChat("thread-1", { main: false, title: "Refactor queue" });
       return createFullAppSession({
         id: "childwork-thread",
-        hostName: "ChildWork.tsx (WorkerThread)",
+        hostName: "WorkerChat.tsx",
         initialState: {
           chats: [chat],
           childWork: [],
@@ -788,9 +788,9 @@ try {
       await kid.waitFor();
       await kid.click();
 
-      const thread = p.locator("section.cw-thread");
+      const thread = p.locator(".worker-chat");
       await thread.waitFor();
-      const launcher = thread.locator("li.cw-ev.request .frost-launcher").first();
+      const launcher = thread.locator(".worker-request .frost-launcher").first();
       await launcher.waitFor();
       assert.equal(await p.locator("dialog.frost-sheet[open]").count(), 0);
       r.launcher = await measure(launcher);
@@ -2012,9 +2012,9 @@ try {
     {
       id: "compact-childwork",
       host: "childwork",
-      hostName: "ChildWork.tsx WorkerThread (360x640 dark 1.35x)",
+      hostName: "WorkerChat.tsx (360x640 dark 1.35x)",
       spec: { host: "childwork", worker: baseWorker, state: makeCompactState() },
-      triggerSel: "li.cw-ev.request .frost-launcher button.frost-trigger",
+      triggerSel: ".worker-request .frost-launcher button.frost-trigger",
       actionSel: "dialog.frost-sheet[open] .ask-option",
     },
     {

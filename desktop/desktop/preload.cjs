@@ -609,6 +609,7 @@ for (const name of [
   "stopHelper",
   "changeChatGoal",
   "childWorkDetail",
+  "messageWorker",
   "stepDetail",
   "warmChat",
   "recordVoiceLine",
