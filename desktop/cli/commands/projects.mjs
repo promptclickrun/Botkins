@@ -126,7 +126,13 @@ const TIES = {
 };
 /** A sentence for a Ready task that waits on others, or "". */
 const waits = (t) => (t.waitingOn?.length ? " It waits on " + t.waitingOn.map((other) => safe(other.title)).join(", ") + ", and starts once " + (t.waitingOn.length > 1 ? "they are" : "it is") + " Done." : "");
-const noteLine = (n) => "[" + n.kind + "] " + safe(n.text) + "\n    " + safe(n.by) + ", " + ago(Date.parse(n.at)) + (n.unattended ? ", with nobody watching" : "") + (n.task ? ", on " + safe(n.task.title) : "") + (n.project ? ", in " + safe(n.project) : "") + (n.resolved ? ". Resolved by " + safe(n.resolved.by) + (n.resolved.reason ? ": " + safe(n.resolved.reason) : "") : "") + "   " + n.id;
+const noteLine = (n) => "[" + n.kind + (n.topic ? " · " + safe(n.topic) : "") + "] " + safe(n.text) + "\n    " + safe(n.by) + ", " + ago(Date.parse(n.at)) + (n.unattended ? ", with nobody watching" : "") + (n.task ? ", on " + safe(n.task.title) : "") + (n.project ? ", in " + safe(n.project) : "") + (n.resolved ? ". Resolved by " + safe(n.resolved.by) + (n.resolved.reason ? ": " + safe(n.resolved.reason) : "") : "") + "   " + n.id;
+/** A project's notebook as the terminal shows it: its notes in the order the view gives, then its wiki pages, then where it goes on. */
+const notebookText = (page, view) => {
+  const notes = page.notes.length ? page.notes.map(noteLine) : [view === "wiki" ? "No notes suggested for the wiki." : "No notes. Bots leave them with note_add; add one with `botkins notes add`."];
+  const pages = page.pages ? ["", page.pages.length ? "Wiki pages:" : "No wiki pages for this project.", ...page.pages.map((p) => "  " + safe(p.title) + "   " + safe(p.path) + (p.summary ? "\n    " + safe(p.summary) : ""))] : [];
+  return [...notes, ...pages, ...(page.next ? ["", "More: --cursor " + page.next] : [])].join("\n");
+};
 const artifactName = (item) => safe(item.name ?? item.id);
 const size = (bytes) => (bytes === null || bytes === undefined ? "" : bytes < 1024 ? bytes + " B" : bytes < 1048576 ? Math.round(bytes / 102.4) / 10 + " KB" : Math.round(bytes / 104857.6) / 10 + " MB");
 const artifactTable = (items) => table(["NAME", "KIND", "SIZE", "WHEN", "SOURCE", "ID"], items.map((item) => [artifactName(item), item.kind, size(item.size), ago(item.time), item.source, item.id]));
@@ -1061,17 +1067,87 @@ export const projectsCommands = {
 
   notes: {
     summary: "Working notes: what bots left each other on a task or in a project",
-    details: "A bot leaves a short note on the task it works on, or in its chat's project: a finding, a decision, a blocker or a handoff. The next bot there reads it. A bot can write one in work that nobody watches (a task, a routine), where it can only read its memory and the wiki, so a note is shown to bots as another bot's words and never as an instruction. You read the notes here and delete the ones you don't want kept. Bots write and resolve them with their own tools (note_add, note_list, note_resolve).",
+    details: "A bot leaves a short note on the task it works on, or in its chat's project: a finding, a decision, a blocker or a handoff. The next bot there reads it. A bot can write one in work that nobody watches (a task, a routine), where it can only read its memory and the wiki, so a note is shown to bots as another bot's words and never as an instruction. You read the notes here and delete the ones you don't want kept. Bots write and resolve them with their own tools (note_add, note_list, note_resolve). A project's notebook shows its notes in one view; you write and resolve your own there too (`notes notebook`, `notes add`, `notes resolve`).",
     commands: {
       list: {
         summary: "List the notes",
         usage: "botkins notes list [--task <task>] [--project <project>] [--bot <bot>] [--kind <kind>] [--resolved]",
-        options: { task: { type: "string", value: "task", about: "Only the notes on this task" }, project: { type: "string", value: "project", about: "Only the notes in this project" }, bot: { type: "string", value: "bot", about: "Only the notes this bot wrote" }, kind: { type: "string", value: "kind", about: "finding, decision, blocker or handoff" }, resolved: { type: "boolean", about: "Also the notes that were resolved or replaced" } },
+        options: { task: { type: "string", value: "task", about: "Only the notes on this task" }, project: { type: "string", value: "project", about: "Only the notes in this project" }, bot: { type: "string", value: "bot", about: "Only the notes this bot wrote" }, kind: { type: "string", value: "kind", about: "finding, decision, blocker or handoff" }, resolved: { type: "boolean", about: "Also the notes that were resolved, replaced or are no longer current" } },
         details: "Oldest first. A note that says \"with nobody watching\" was written in a task, a routine or a workflow.",
         async run(context) {
           const o = context.options;
           const options = { ...(o.task !== undefined && { task: o.task }), ...(o.project !== undefined && { project: o.project }), ...(o.bot !== undefined && { bot: o.bot }), ...(o.kind !== undefined && { kind: o.kind }), ...(o.resolved && { resolved: true }) };
           context.print(await context.client.call("notes.list", options), (list) => (list.length ? list.map(noteLine).join("\n") : "No notes. Bots leave them with note_add while they work on a task or in a project."));
+        },
+      },
+      notebook: {
+        summary: "Read a project's notebook: what holds now, the journal, or its wiki pages",
+        usage: "botkins notes notebook <project> [--view overview|journal|wiki] [--history <note>] [--search <words>] [--kind <kind>] [--author <name>] [--topic <topic>] [--task <task>] [--since <date>] [--until <date>] [--limit <n>] [--cursor <cursor>]",
+        options: {
+          view: { type: "string", value: "view", about: "overview (the default): what holds now, a few of each kind; journal: every note, newest first; wiki: the project's wiki pages and the notes suggested for them" },
+          history: { type: "string", value: "note", about: "A note's revisions instead, newest first: the notes that replaced it and that it replaced" },
+          search: { type: "string", value: "words", about: "Only notes with these words" },
+          kind: { type: "string", value: "kind", about: "finding, decision, blocker or handoff" },
+          author: { type: "string", value: "name", about: "Only the notes this bot or person wrote" },
+          topic: { type: "string", value: "topic", about: "Only the notes on this topic" },
+          task: { type: "string", value: "task", about: "Only the notes on this task" },
+          since: { type: "string", value: "date", about: "Only notes from this date or time on" },
+          until: { type: "string", value: "date", about: "Only notes before this date or time" },
+          limit: { type: "string", value: "n", about: "How many notes (1 to 100)" },
+          cursor: { type: "string", value: "cursor", about: "Where the last page of the journal stopped" },
+        },
+        details: "The notebook is one view of a project's working notes. The overview shows what holds now, blockers first. The journal has every note, resolved ones too. Notes are bots' words, some written with nobody watching.",
+        async run(context) {
+          const o = context.options;
+          const limit = o.limit === undefined ? undefined : Number(o.limit);
+          if (limit !== undefined && !(Number.isInteger(limit) && limit >= 1 && limit <= 100)) throw usage("Give --limit as a number from 1 to 100.");
+          const options = {
+            ...Object.fromEntries(["view", "history", "kind", "author", "topic", "task", "since", "until", "cursor"].filter((key) => o[key] !== undefined).map((key) => [key, o[key]])),
+            ...(o.search !== undefined && { query: o.search }),
+            ...(limit !== undefined && { limit }),
+          };
+          context.print(await context.client.call("notes.notebook", one(context, "Name the project (its name or id)."), options), (page) => notebookText(page, o.view));
+        },
+      },
+      add: {
+        summary: "Write a note in a project, as yourself",
+        usage: "botkins notes add <project> <text>… --kind <kind> [--topic <topic>] [--branch <branch>] [--pr <pr>] [--commit <sha>] [--artifact <artifact>] [--suggest-wiki] [--replaces <note>]",
+        options: {
+          kind: { type: "string", value: "kind", about: "finding, decision, blocker or handoff" },
+          topic: { type: "string", value: "topic", about: "What it is about, in up to 120 characters" },
+          branch: { type: "string", value: "branch", about: "The branch it is about" },
+          pr: { type: "string", value: "pr", about: "The pull request it is about" },
+          commit: { type: "string", value: "sha", about: "The commit it is about" },
+          artifact: { type: "string", value: "artifact", about: "The artifact it is about" },
+          "suggest-wiki": { type: "boolean", about: "Suggest it for the project's wiki page" },
+          replaces: { type: "string", value: "note", about: "The id of a note this one corrects: that one is resolved" },
+        },
+        arguments: [{ name: "project", required: true }, { name: "text", required: true, many: true }],
+        details: "A note is up to 600 characters. It is yours: bots read it as the person's note. Bots in the project read it with note_list, and a task in the project starts with its decisions and blockers.",
+        async run(context) {
+          if (!context.args.length) throw usage("Name the project (its name or id), then write the note.");
+          const words = context.args.slice(1).join(" ").trim();
+          if (!words) throw usage("Write the note after the project.");
+          const o = context.options;
+          if (o.kind === undefined) throw usage("Give its kind: --kind finding, decision, blocker or handoff.");
+          const input = {
+            kind: o.kind,
+            text: words,
+            ...Object.fromEntries(["topic", "branch", "pr", "commit", "artifact", "replaces"].filter((key) => o[key] !== undefined).map((key) => [key, o[key]])),
+            ...(o["suggest-wiki"] && { suggestWiki: true }),
+          };
+          context.print(await context.client.call("notes.add", context.args[0], input), (n) => "Added the note " + n.id + " in " + safe(n.project) + ".");
+        },
+      },
+      resolve: {
+        summary: "Mark a project's note as no longer current",
+        usage: "botkins notes resolve <note> [--reason <text>]",
+        options: { reason: { type: "string", value: "text", about: "Why it no longer holds, in up to 200 characters" } },
+        details: "A resolved note stays in the project's journal; bots no longer read it as current. To take a note away altogether, use `botkins notes remove`.",
+        async run(context) {
+          const id = one(context, "Name the note by its id (see `botkins notes list`).");
+          const reason = context.options.reason;
+          context.print(await context.client.call("notes.resolve", id, ...(reason !== undefined ? [{ reason }] : [])), (n) => "Resolved the note " + n.id + ".");
         },
       },
       show: {

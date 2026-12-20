@@ -27,11 +27,12 @@ import { useSpaces, useSpacesOn } from "@/features/spaces/data";
 import { STATUS_LABEL } from "@/features/work/bits";
 import { actorDisplayName, buildEpicRollups, effectiveAssignee, effectiveOrchestrator } from "@/features/work/taskViews";
 import type { Artifact, Bot, BotTask, ChatSummary, Project, ProjectColor } from "@/link/types";
-import { useBots, useCan, useCapability, useChats, useMember, useOnline, usePart } from "@/state/hooks";
+import { useBots, useCan, useCapability, useChats, useHostCapability, useHostMember, useMember, useOnline, usePart } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
 import { usePrefs } from "@/state/prefs";
 import { useApp } from "@/state/store";
 import { ago } from "@/state/time";
+import { parseScopedId } from "@/state/unified";
 import {
   Badge,
   BotAvatar,
@@ -54,6 +55,8 @@ import {
 } from "@/ui";
 import { PROJECT_COLORS, projectColor } from "./colors";
 import { buildProjectIndex, chatActiveStatus, type ProjectIndexKey, type ProjectIndexRow } from "./logic";
+import { NOTEBOOK_CAPABILITY } from "../../../../desktop/src/shared/projectNotebook";
+import { ProjectNotebook } from "./ProjectNotebook";
 import { PROJECT_CHAT } from "./projectChat";
 import { ProjectFactory } from "./ProjectFactory";
 import { studioCrew, studioWork } from "./studio";
@@ -205,7 +208,7 @@ export function ProjectIndex({ project, onClose }: { project: Project; onClose?:
   const Columns = onClose ? Fragment : TwoUp;
   const hasBackdrop = usePrefs((prefs) => prefs.backdrop !== "clean");
   const [editing, setEditing] = useState(false);
-  const [view, setView] = useState<StudioView>("Plan");
+  const [chosen, setView] = useState<StudioView>("Plan");
   const [dockHeight, setDockHeight] = useState(54);
   const insets = useSafeAreaInsets();
   const bottom = onClose ? space.md : Math.max(space.md, insets.bottom);
@@ -223,6 +226,13 @@ export function ProjectIndex({ project, onClose }: { project: Project; onClose?:
   // A project's Coordinator ("project-coordinator-v1"): its Brief and setting, and work starts from the project chat.
   const coordinatorOn = useCapability("project-coordinator-v1") && !member && chatOn;
   const spacesOn = useSpacesOn();
+  // The Notebook ("project-notebook-v1") is the owner's, on the computer that keeps the project.
+  const primaryHost = useApp((state) => state.pairing?.serverId ?? null);
+  const projectHost = parseScopedId(project.id)?.hostId ?? primaryHost;
+  const notebookHost = useHostCapability(NOTEBOOK_CAPABILITY, projectHost);
+  const notebookMember = useHostMember(projectHost);
+  const notebookOn = notebookHost && !notebookMember && !member;
+  const view: StudioView = chosen === "Notebook" && !notebookOn ? "Plan" : chosen;
 
   const chats = useChats();
   const live = useProjectLive(usePart("live"));
@@ -323,7 +333,7 @@ export function ProjectIndex({ project, onClose }: { project: Project; onClose?:
   const recent = view === "Threads" ? work.threads.slice(0, 4) : work.threads.slice(0, 1);
   const dock = !editing && canChat && !member;
 
-  const tabs = <StudioTabs view={view} select={setView} />;
+  const tabs = <StudioTabs view={view} select={setView} notebook={notebookOn} />;
   const actions = editing ? (
     <BarButton title="Cancel" onPress={() => setEditing(false)} />
   ) : !synced || member ? null : (
@@ -354,7 +364,7 @@ export function ProjectIndex({ project, onClose }: { project: Project; onClose?:
       pinned={pinned}
       quietLink={!!onClose}
       viewKey={editing ? "edit" : view}
-      keyboard={editing}
+      keyboard={editing || view === "Notebook"}
       contentStyle={!editing && { gap: space.sm, paddingBottom: bottom + space.xl + (dock ? dockHeight : 0) }}
       footer={dock && <StudioChat embedded={!!onClose} project={project} crew={crew} chatOn={chatOn} bottom={bottom} synced={synced} onHeight={setDockHeight} />}
     >
@@ -401,6 +411,7 @@ export function ProjectIndex({ project, onClose }: { project: Project; onClose?:
               </View>
             )}
             {view === "Tasks" && !member && <StudioTasks project={project} tasks={work.tasks} bots={bots} allTasks={allTasks ?? []} />}
+            {view === "Notebook" && <ProjectNotebook key={JSON.stringify([projectHost, project.id])} project={project} bots={bots} active={focused && online && synced} />}
             {view === "Files" && (
               <>
                 <Group inset={64}>

@@ -363,6 +363,9 @@ export const WORKSPACE = {
   startTask: cmd("tasks start"),
   deleteTask: cmd("tasks remove"),
   deleteNote: cmd("notes remove"),
+  projectNotebook: cmd("notes notebook"),
+  saveProjectNote: cmd("notes add"),
+  resolveProjectNote: cmd("notes resolve"),
   wikiTree: cmd("wiki tree"),
   wikiPage: cmd("wiki show"),
   searchWiki: cmd("wiki search"),
@@ -953,6 +956,8 @@ export const CHANGES = {
   "tasks.remove": (args, value) => value?.title ?? args?.[0],
   // A working note is named by its id: never its words, which a bot wrote.
   "notes.remove": (args, value) => value?.removed ?? args?.[0],
+  "notes.add": (args, value) => value?.id ?? null,
+  "notes.resolve": (args, value) => value?.id ?? args?.[0],
   // ── The wiki (control-wiki.mjs) ──
   // (By the page's or section's path: the name that the wiki gives it, not its text.)
   "wiki.add": (args, value) => value?.path ?? args?.[0]?.title,
@@ -1173,7 +1178,7 @@ export const MORE_READS = {
   chats: ["chats.list", "chats.get", "chats.goalLook", "chats.search", "chats.queue", "chats.helpers", "chats.mentions", "chats.aside", "chats.sections", "chats.projectLook", "chats.messages", "chats.export", "workers.list", "workers.show"], // (`chats.aside` asks the chat's model a question that the chat does not keep.)
   hooks: ["hooks.list", "hooks.get", "hooks.review", "hooks.runs", "market.hookPreview"], // (`market.hookPreview` reads the listing and keeps a review token for 10 minutes; it runs nothing.)
   routines: ["routines.get", "routines.runs", "routines.runDetail", "routines.review", "routines.when", "routines.schedules", "workflows.list", "workflows.export", "workflows.deliveries", "workflows.pipelines", "github.status", "github.installUrl"],
-  projects: ["projects.list", "projects.get", "projects.threadStatus", "projects.route", "projects.artifacts", "projects.changes", "projects.diff", "jobs.list", "jobs.setup", "jobs.status", "todos.list", "todos.get", "tasks.list", "tasks.inbox", "tasks.stats", "tasks.filters", "tasks.filterApply", "tasks.get", "tasks.notes", "notes.list", "notes.get", "artifacts.list", "artifacts.read", "artifacts.resolve"],
+  projects: ["projects.list", "projects.get", "projects.threadStatus", "projects.route", "projects.artifacts", "projects.changes", "projects.diff", "jobs.list", "jobs.setup", "jobs.status", "todos.list", "todos.get", "tasks.list", "tasks.inbox", "tasks.stats", "tasks.filters", "tasks.filterApply", "tasks.get", "tasks.notes", "notes.list", "notes.get", "notes.notebook", "artifacts.list", "artifacts.read", "artifacts.resolve"],
   wiki: ["wiki.tree", "wiki.find", "wiki.page", "wiki.search", "wiki.history", "wiki.version", "wiki.exportPlan"],
   prefs: ["preferences.get", "preferences.harnesses", "usage.report", "usage.export", "usage.turns", "usage.chat", "usage.cache", "usage.job", "usage.prices", "cache.info", "workspace.stats", "macTools.status"],
   credentials: ["credentials.list", "credentials.grants", "credentials.audit", "credentials.vault", "credentials.managers", "protonPass.installPlan", "protonPass.signInRead", "providers.usage", "providers.installPlan", "providers.install.read", "providers.install.input", "providers.install.cancel", "providers.updatePlan", "permissions.overview", "permissions.routines", "permissions.spaces", "permissions.recipients.list", "permissions.recipients.audit", "permissions.codes.list"],

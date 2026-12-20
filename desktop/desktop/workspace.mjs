@@ -613,6 +613,7 @@ export class Workspace {
     if (useSqlite) {
       try {
         this.sqlite = new SqliteWorkspaceStore(dir, {
+          directNotes: true,
           lazySteps: options?.lazySteps !== false,
           scrubStepOutput: (text) => this.scrubOutput(text),
         });
@@ -1317,6 +1318,7 @@ export class Workspace {
     // removes the folder afterwards awaits it, so no program it started still writes there.
     this.mcpClosed = this.mcpApps?.close();
     this.frames?.closeAll?.();
+    this.notes?.close();
     this.sqlite?.close();
   }
   /**
@@ -7715,6 +7717,12 @@ export class Workspace {
     // Keep changing activity out of both the cached roster and the tool definitions.
     const teamHint = !note && this.teamwork.work.hint(bot, chat, run, task);
     if (teamHint) prompt += "\n\n" + teamHint;
+    if (chat.projectId && !note && !task.recovering && !run.taskId && !run.taskReviewId && !run.reaction && !run.workflowRunId &&
+        !run.proactive && !run.coordinatorWake && !run.inbox && run.scheduleId == null && !run.panelId && !agentOriginOf(task) &&
+        isOwnerOnlyChat(this, chat) && !this.accessForTurn(chat, task).member &&
+        ["always", "deferred"].includes(this.policyFor(bot, chat, run, task, "note_list", { family: "notes" }))) {
+      prompt += this.notes.handoff(chat, bot, session);
+    }
     // The person's goal leads are offered on the person's turns: an outside agent's message neither
     // reads them nor marks one offered.
     if (!note && !run.planTurn && !agentOriginOf(task) && !run?.scheduleId && !run?.panelId && !run?.taskId && typeof input.prompt === "string") {

@@ -12,11 +12,13 @@ export type ProjectThread = { chat: Chat; subtitle: string; status: ThreadStatus
 export type ThreadGroup = { key: "needs-you" | "working" | "recent"; title: string; threads: ProjectThread[] };
 export const RECENT_THREADS = 30;
 
-export type StudioTab = "plan" | "threads" | "tasks" | "files" | "activity";
+export type StudioTab = "plan" | "threads" | "tasks" | "notebook" | "files" | "activity";
+/** Notebook is owner-only. Older hosts show the update prompt. */
 export const STUDIO_TABS: readonly { id: StudioTab; label: string }[] = [
   { id: "plan", label: "Plan" },
   { id: "threads", label: "Threads" },
   { id: "tasks", label: "Tasks" },
+  { id: "notebook", label: "Notebook" },
   { id: "files", label: "Files" },
   { id: "activity", label: "Activity" },
 ];

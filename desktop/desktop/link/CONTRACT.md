@@ -495,6 +495,21 @@ A project keeps a list of artifacts: `Project.artifacts?: string[]`, artifact id
 
 The link cuts each call to a project id (200 characters) and an artifact id or path (4,096). All three are the owner's, like every project call. The computer's sentences: "This artifact no longer exists.", "A project holds up to 200 artifacts. Remove one first.", "Unknown project". An artifact that is gone drops out of the list by itself.
 
+## A project's notebook (`project-notebook-v1`)
+
+A project's working notes in one view: what bots left each other on its tasks and in it (a finding, a decision, a blocker or a handoff), and the owner's own. The computer's app names the capability. The shapes are shared: `desktop/src/shared/projectNotebook.ts` (`NotebookQuery`, `NotebookPage`, `NotebookNote`, `NotebookInput`).
+
+| Call | Answer |
+| --- | --- |
+| `projectNotebook(projectId, query?)` | `NotebookPage`: `{ notes, next?, pages?, related? }`. The first wiki result also includes up to 12 current notes whose topics match its pages. |
+| `saveProjectNote(projectId, input)` | the `NotebookNote` written |
+| `resolveProjectNote(projectId, noteId, reason?)` | the `NotebookNote`, resolved |
+
+- `query.view` is `"overview"` (the default: the current notes, balanced across the kinds), `"journal"` (every note, newest first, resolved ones too; pass `next` back as `cursor` for the next page) or `"wiki"` (the project's wiki pages in `pages`, and the notes suggested for the wiki). `query.history`, a note's id, answers that note's revisions instead, newest first. `query`, `kind`, `author`, `topic`, `task`, `since`, `until` and `limit` (1 to 100) narrow it.
+- `input` is `{ kind, text, topic?, branch?, pr?, commit?, artifact?, suggestWiki?, replaces? }`. `text` is up to 600 characters and `topic` up to 120. A note never says who wrote it: the computer marks the owner's note `author: "person"`. The link drops any other key. Wiki pages are written with the wiki's own calls (`createWikiPageFor`, `saveWikiPage`).
+- A note's `id` is its own on its computer, named with its project. With several computers, a note's `botId` and `task.id` come scoped like any other id; the project id picks the computer, never a note's words.
+- **Only the owner** reads and writes the notebook: notes can come from work nobody watched. A member's call is refused with "Only the owner can do that." The link cuts each call to a project id (200 characters), a note id (80) and a reason (200). The computer's sentences include "Unknown project" and "There is no note with that id.".
+
 ## A chat's workspace files (`workspace-files-v1`)
 
 A read-only file browser beside a chat. It opens at the agent's workspace (the folder the chat works in) and can go up from there to the top of the disk, and into any folder the computer lets the app read. The computer's app names the capability. All three calls are the owner's (a member is refused as for every owner call): it is the same reach the owner already has through `artifacts.read` with a whole path. None of them writes, renames or deletes anything.

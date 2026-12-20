@@ -800,6 +800,23 @@ test("unified desktop rescopes projectArtifacts and add/removeProjectArtifact ID
   assert.deepEqual(rescopeResult("removeProjectArtifact", "srv-a", ["art-2"]), [scopeId("srv-a", "art-2")]);
 });
 
+test("unified desktop routes a project's notebook by its project alone and scopes its notes' bot and task", () => {
+  const project = scopeId("srv-a", "p1");
+  // A note's words that look like another computer's id never pick the computer or change.
+  const text = "See " + scopeId("srv-b", "chat-9") + " for details.";
+  assert.deepEqual(routeUnifiedCall("saveProjectNote", [project, { kind: "finding", text, replaces: "n_1" }]), { kind: "remote", hostId: "srv-a", name: "saveProjectNote", args: ["p1", { kind: "finding", text, replaces: "n_1" }] });
+  assert.deepEqual(routeUnifiedCall("resolveProjectNote", [project, "n_1", text]), { kind: "remote", hostId: "srv-a", name: "resolveProjectNote", args: ["p1", "n_1", text] });
+  assert.deepEqual(routeUnifiedCall("projectNotebook", [project, { task: scopeId("srv-a", "t1"), query: text }]), { kind: "remote", hostId: "srv-a", name: "projectNotebook", args: ["p1", { task: "t1", query: text }] });
+  assert.deepEqual(routeUnifiedCall("projectNotebook", ["p1", { query: text }]), { kind: "local", args: ["p1", { query: text }] });
+  assert.equal(routeUnifiedCall("projectNotebook", [project], { availableHostIds: [] }).kind, "unavailable");
+  const note = { id: "n_1", kind: "handoff", text: "Next", botId: "b1", task: { id: "t1", title: "Parser" }, replaces: "n_0" };
+  const page = rescopeResult("projectNotebook", "srv-a", { notes: [note, { ...note, botId: undefined, task: { title: "Gone" } }], next: "4" });
+  assert.deepEqual(page.notes[0], { ...note, botId: scopeId("srv-a", "b1"), task: { id: scopeId("srv-a", "t1"), title: "Parser" } });
+  assert.deepEqual(page.notes[1].task, { title: "Gone" });
+  assert.equal(page.next, "4");
+  assert.equal(rescopeResult("resolveProjectNote", "srv-a", note).id, "n_1");
+});
+
 test("routeUnifiedCall routes simulators.* by chatId without stripping args[0].hostId for multi-hop Node Hosts", () => {
   const remoteChat = scopeId("srv-linux", "chat-42");
 

@@ -154,3 +154,46 @@ test("folder edits, chat folder, clone and mode changes are owner-only", async (
     await stop();
   }
 });
+
+test("a project's notebook is the owner's alone, and the link cuts each call to its shape", async () => {
+  const team = { groups: [{ id: "g", roleId: "r" }], roles: [{ id: "r" }] };
+  for (const method of ["projectNotebook", "saveProjectNote", "resolveProjectNote"]) {
+    assert.ok(REMOTE_METHODS.has(method), method);
+    assert.equal(TEAM_METHODS[method], "owner", method);
+    assert.equal(authorize({ kind: "member", groupId: "g" }, team, method), "Only the owner can do that.");
+  }
+  assert.deepEqual(remoteArgs("projectNotebook", ["p1"]), ["p1"]);
+  assert.deepEqual(remoteArgs("projectNotebook", ["p1", { view: "journal", kind: "decision", cursor: "3", limit: 10, history: "n_1", extra: 1 }]), ["p1", { view: "journal", kind: "decision", history: "n_1", cursor: "3", limit: 10 }]);
+  assert.throws(() => remoteArgs("projectNotebook", ["p1", { view: "everything" }]), /overview, journal or wiki/);
+  assert.throws(() => remoteArgs("projectNotebook", ["p1", { limit: 500 }]), /1 to 100/);
+  // The author is never the caller's to say: anything but the note's own facts is dropped.
+  assert.deepEqual(remoteArgs("saveProjectNote", ["p1", { kind: "finding", text: "Found it", topic: "Parser", author: "bot", by: "Mira", botId: "b1", suggestWiki: true }]), ["p1", { kind: "finding", text: "Found it", topic: "Parser", suggestWiki: true }]);
+  assert.throws(() => remoteArgs("saveProjectNote", ["p1", { kind: "rumor", text: "x" }]), /kind is one of/);
+  assert.throws(() => remoteArgs("saveProjectNote", ["p1", { kind: "finding", text: "x".repeat(601) }]), /under 600/);
+  assert.throws(() => remoteArgs("saveProjectNote", ["p1", { kind: "finding", text: "x", topic: "t".repeat(121) }]), /120 characters/);
+  assert.deepEqual(remoteArgs("resolveProjectNote", ["p1", "n_1", "Fixed", "extra"]), ["p1", "n_1", "Fixed"]);
+  assert.deepEqual(remoteArgs("resolveProjectNote", ["p1", "n_1"]), ["p1", "n_1"]);
+  assert.throws(() => remoteArgs("resolveProjectNote", [{ id: "p1" }, "n_1"]), /Unknown project/);
+
+  const { backend, call, stop } = await demo();
+  try {
+    assert.ok(backend.capabilities.includes("project-notebook-v1"));
+    const project = backend.state.projects[0] as Project;
+    type Page = { notes: { id: string; kind: string; author: string; by: string; resolved?: object; replaces?: string }[]; next?: string; pages?: unknown[] };
+    const overview = await call<Page>("projectNotebook", project.id);
+    assert.equal(overview.notes[0].kind, "blocker");
+    assert.ok(overview.notes.every((note) => !note.resolved));
+    const written = await call<Page["notes"][number]>("saveProjectNote", project.id, { kind: "decision", text: "Ship on Monday.", author: "bot" });
+    assert.deepEqual([written.author, written.by], ["person", "You"]);
+    const journal = await call<Page>("projectNotebook", project.id, { view: "journal", limit: 2 });
+    assert.equal(journal.notes[0].id, written.id);
+    assert.equal(journal.next, "2");
+    const resolved = await call<Page["notes"][number]>("resolveProjectNote", project.id, written.id, "Moved to Tuesday.");
+    assert.ok(resolved.resolved);
+    assert.ok(!(await call<Page>("projectNotebook", project.id)).notes.some((note) => note.id === written.id));
+    assert.ok(Array.isArray((await call<Page>("projectNotebook", project.id, { view: "wiki" })).pages));
+    await assert.rejects(call("resolveProjectNote", project.id, "n_nothing"), /no note with that id/);
+  } finally {
+    await stop();
+  }
+});

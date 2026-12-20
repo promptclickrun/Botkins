@@ -862,6 +862,16 @@ export function rescopeResult(name, hostId, result) {
   if (name === "interjectTask" && result && typeof result === "object" && hasText(result.id)) {
     return { ...result, id: s(result.id) };
   }
+  // A notebook's notes keep their own ids (a note is named with its project); their bot and task are scoped.
+  const scopeNote = (note) => note && typeof note === "object" ? {
+    ...note,
+    ...(hasText(note.botId) && { botId: s(note.botId) }),
+    ...(hasText(note.task?.id) && { task: { ...note.task, id: s(note.task.id) } }),
+  } : note;
+  if (name === "projectNotebook" && result && typeof result === "object" && Array.isArray(result.notes)) {
+    return { ...result, notes: result.notes.map(scopeNote), ...(Array.isArray(result.related) && { related: result.related.map(scopeNote) }) };
+  }
+  if (name === "saveProjectNote" || name === "resolveProjectNote") return scopeNote(result);
   if (name === "forkChat" && typeof result === "string") return s(result);
   // Artifacts keep their host's IDs scoped, so a later read, thumbnail or copy goes back to it.
   const scopeArtifact = (item) => item && typeof item === "object" ? {
@@ -1410,6 +1420,8 @@ const FIRST_ID_ONLY_ROUTED_METHODS = new Set([
   "spaces.patchState",
   "spaces.note",
   "spaces.removeNote",
+  // A project's notebook ("project-notebook-v1"): the project picks the computer, never a note's words.
+  "projectNotebook", "saveProjectNote", "resolveProjectNote",
 ]);
 
 /**
@@ -1474,6 +1486,10 @@ export function routeUnifiedCall(name, args = [], { settingsHost = LOCAL_HOST_ID
       }
       if (name === "changeChatGoal" && args[1]?.agent) {
         args = [args[0], { ...args[1], agent: unscopeValueForHost(args[1].agent, parsed.hostId) }];
+      }
+      // A notebook's task filter is a task of the same computer.
+      if (name === "projectNotebook" && hasText(args[1]?.task) && parseScopedId(args[1].task)?.hostId === parsed.hostId) {
+        args = [args[0], { ...args[1], task: unscopeId(args[1].task) }];
       }
       return { kind: "remote", hostId: parsed.hostId, name, args: [parsed.rawId, ...args.slice(1)] };
     }

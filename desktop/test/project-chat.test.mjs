@@ -111,6 +111,29 @@ test("each message goes to the agent picked for it, who catches up on what the o
   assert.equal(chat.messages.at(-1).botId, "scout");
 });
 
+test("each agent gets a compact notebook once per private project session, outside the instructions", async (t) => {
+  const { ws, log } = setup(t);
+  t.after(() => ws.close());
+  const project = ws.projects.create({ name: "Site" });
+  const id = ws.projects.projectChat(project, "pip");
+  ws.notes.saveForOwner(project, { kind: "decision", text: "Use blue because the map is printed." });
+  for (let i = 0; i < 30; i++) ws.notes.saveForOwner(project, { kind: "finding", text: "Finding " + i });
+  for (const botId of ["pip", "pip", "scout"]) await ws.send(id, "Check the plan", { agent: { botId } });
+  for (const [session, prompt] of [log.sent[0], log.sent[2]]) {
+    assert.match(prompt, /Use blue because the map is printed/);
+    assert.doesNotMatch(prompt, /Finding 12/);
+    assert.doesNotMatch(log.configs.get(session).systemMessage.content, /Use blue/);
+  }
+  assert.doesNotMatch(log.sent[1][1], /Use blue/);
+  ws.setBotToolPolicy("patch", "note_list", "off");
+  await ws.send(id, "Check the plan", { agent: { botId: "patch" } });
+  assert.doesNotMatch(log.sent.at(-1)[1], /Use blue/);
+  ws.setBotToolPolicy("patch", "note_list", "always");
+  ws.chatPeople = () => ({ createdBy: "owner", invited: ["guest"] });
+  await ws.send(id, "Check the plan", { agent: { botId: "patch" } });
+  assert.doesNotMatch(log.sent.at(-1)[1], /Use blue/);
+});
+
 test("the model picked for one message reaches that agent's session and no other turn", async (t) => {
   const { ws, log } = setup(t);
   const project = { id: ws.projects.create({ name: "Site" }) };
