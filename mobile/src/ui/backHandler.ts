@@ -1,6 +1,6 @@
 // Unified back handler for Android hardware/predictive back and iOS VoiceOver accessibilityEscape.
 // On Android with enableOnBackInvokedCallback=true, the BackHandler listener attaches ONLY while
-// an active drawer, pane, sheet, or route guard is mounted so native predictive back stays intact.
+// an overlay, route guard or tab return is active so native predictive back stays intact.
 import { router } from "expo-router";
 import { useEffect, useId, useRef } from "react";
 import { BackHandler, Platform } from "react-native";
@@ -10,7 +10,7 @@ export const backRegistry = createBackRegistry();
 
 /**
  * Registers an active overlay or route back guard in the unified dismissal order:
- * pane (drawer/side pane) -> sheet (modal/sheet) -> route (screen guard) -> stack pop.
+ * pane (drawer/side pane) -> sheet (modal/sheet) -> route (screen guard) -> tab root or stack pop.
  */
 export function useBackLayer(kind: BackLayerKind, onBack: () => boolean | void, active: boolean = true) {
   const id = useId();
@@ -30,7 +30,7 @@ export function useBackLayer(kind: BackLayerKind, onBack: () => boolean | void, 
 }
 
 /**
- * Dispatches back through the single unified order (pane -> sheet -> route -> pop).
+ * Dispatches back through the single unified order (pane -> sheet -> route -> tab -> pop).
  * Used by VoiceOver two-finger scrub (onAccessibilityEscape) and the root Android BackHandler.
  */
 export function triggerAccessibilityEscape(): boolean {
@@ -45,7 +45,7 @@ export function triggerAccessibilityEscape(): boolean {
 
 /**
  * Mounts ONE Android BackHandler at the app root, attached only while at least one overlay or
- * custom route guard is active. When none are active, Android's native predictive back runs untouched.
+ * custom route or tab handler is active. When none are active, Android's native predictive back runs untouched.
  */
 export function useRootBackHandler() {
   useEffect(() => {

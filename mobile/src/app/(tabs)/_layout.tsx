@@ -11,11 +11,11 @@ import { isChatsPageUnread } from "@/features/chat/unread";
 import { usePlaces } from "@/features/all/usePlaces";
 import { PhoneDock } from "@/features/all/PhoneDock";
 import { fixedStart } from "@/state/homeTarget";
-import { usePrefs } from "@/state/prefs";
+import { startPath, usePrefs } from "@/state/prefs";
 import { useApp } from "@/state/store";
 import { isAppTab, isPin, isRouteTab, PINNABLE, type TabId, visibleTabs } from "@/state/tabs";
 import { useAppShortcuts } from "@/features/spaces/data";
-import { badgeColors, Glass, tint, useShape, useTheme } from "@/ui";
+import { badgeColors, Glass, tint, useBackLayer, useShape, useTheme } from "@/ui";
 import { CustomDock } from "@/ui/windowRegion";
 import { IPAD_TAB_HEIGHT, iPadTabBottom, isTablet } from "@/ui/shape";
 
@@ -43,7 +43,7 @@ function BottomTabs({ tabs, tablet }: { tabs: BarTab[]; tablet: boolean }) {
   const available = width - 2 * Math.max(insets.left, insets.right);
   const barWidth = Math.min(available - 16, tabs.filter(tab => !tab.hidden).length * 82);
   return (
-    <Tabs backBehavior="history" tabBar={tablet ? undefined : props => <PhoneDock {...props} />} screenOptions={{
+    <Tabs backBehavior="none" tabBar={tablet ? undefined : props => <PhoneDock {...props} />} screenOptions={{
       headerShown: false,
       tabBarPosition: "bottom",
       tabBarLabelPosition: "below-icon",
@@ -112,6 +112,10 @@ export default function TabsLayout() {
   // the tab on show: the bar no longer has it. The person lands on their bot.
   const segments: string[] = useSegments();
   const shown = segments[0] === "(tabs)" ? segments[1] : undefined;
+  // A reordered bar can start with More. Back at a tab root goes directly to
+  // the person's chosen start screen after any overlays and page guards.
+  const home = usePrefs(startPath);
+  useBackLayer("tab", () => router.navigate(home), !!shown && shown !== home.slice(1));
   const [threadPress, revealThreads] = useState(0);
   // Record the press synchronously too, so a quick double tap works before React commits the route.
   const lastTab = useRef(shown);
@@ -147,7 +151,7 @@ export default function TabsLayout() {
     hidden: !on(id),
   }));
   const barView = tablet || phone || hasApps ? <BottomTabs tabs={tabs} tablet={tablet && !hasApps} /> : (
-    <NativeTabs backBehavior="history" key={order.join()} tintColor={colors.accent} backgroundColor={hasBackdrop ? undefined : colors.canvas} badgeBackgroundColor={badge.background} badgeTextColor={badge.text}>
+    <NativeTabs backBehavior="none" key={order.join()} tintColor={colors.accent} backgroundColor={hasBackdrop ? undefined : colors.canvas} badgeBackgroundColor={badge.background} badgeTextColor={badge.text}>
       {tabs.map(({ id, title, hidden, count, icon, listeners }) => (
         <NativeTabs.Trigger key={id} name={routeName(id)} hidden={hidden} listeners={listeners} disabled={id === "all"} disableAutomaticContentInsets={id === "index" || id === "chats"} disableScrollToTop>
           <NativeTabs.Trigger.Label>{title}</NativeTabs.Trigger.Label>

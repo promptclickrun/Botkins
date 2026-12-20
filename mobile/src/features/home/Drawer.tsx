@@ -14,7 +14,8 @@ import { PLACE_ICONS } from "@/features/all/placeIcons";
 import { placeGroups, placeTitle } from "@/features/all/places";
 import { usePlaces } from "@/features/all/usePlaces";
 import { TabEditor } from "@/features/settings/Tabs";
-import { openNewPanel, openPanel, openSpace, useAppShortcuts, useSpaces } from "@/features/spaces/data";
+import { openNewPanel, useAppShortcuts, useSpaces } from "@/features/spaces/data";
+import { spaceRoute } from "@/features/spaces/logic";
 import { coverIcon, spaceIcon } from "@/features/spaces/icons";
 import { isAppTab, visibleTabs } from "@/state/tabs";
 import { openChat } from "@/features/chat/navigate";
@@ -207,9 +208,7 @@ export default function Drawer() {
     if (!pin) return null;
     const selected = current === pin.app.id;
     return route(id, pin.app.title, coverIcon(pin.app), () => {
-      if (selected) return;
-      if (current) router.replace({ pathname: "/space/panel", params: { id: pin.app.id, spaceId: pin.space.id } } as Href);
-      else openPanel(pin.space.id, pin.app.id);
+      if (!selected) router.navigate(spaceRoute(pin.space.id, pin.app.id) as Href);
     }, selected);
   };
 
@@ -277,12 +276,12 @@ export default function Drawer() {
             {more.map(id => route(id, placeTitle(id), PLACE_ICONS[id], () => openPlace(id)))}
             {today && canCreateSpace && canChatHere && route("new", "Create a space", Plus, () => openNewPanel(today.id, true))}
             {route("bots", "All bots", House, () => listHome ? router.navigate("/conversation" as Href) : openOtherMain("carousel"))}
-            {places.includes("spaces") && spaces.filter(s => s.mine && s.builtin && s.builtin !== "today").map(s => route(s.id, s.name, spaceIcon(s), () => openSpace(s.id)))}
+            {places.includes("spaces") && spaces.filter(s => s.mine && s.builtin && s.builtin !== "today").map(s => route(s.id, s.name, spaceIcon(s), () => router.navigate(spaceRoute(s.id) as Href)))}
           </View>
 
           {channels && channels.length > 0 && <View style={{ borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.line, paddingTop: space.md }}>
             <Label>Channels</Label>
-            {channels.map(c => <Tap key={c.id} onPress={go(() => router.push({ pathname: "/settings/channels/[id]", params: { id: c.id } } as Href))} accessibilityLabel={c.label} style={{ minHeight: 44, flexDirection: "row", gap: space.md, alignItems: "center", paddingHorizontal: space.md }}>
+            {channels.map(c => <Tap key={c.id} onPress={go(() => router.navigate({ pathname: "/settings/channels/[id]", params: { id: c.id } } as Href))} accessibilityLabel={c.label} style={{ minHeight: 44, flexDirection: "row", gap: space.md, alignItems: "center", paddingHorizontal: space.md }}>
               <ChannelKindTile kind={c.kind} size={21} /><T variant="callout" style={{ flex: 1 }}>{c.label}</T>
             </Tap>)}
           </View>}
@@ -304,7 +303,7 @@ export default function Drawer() {
         <View style={{ paddingHorizontal: space.md, paddingTop: space.sm, gap: space.sm, borderTopWidth: 0.5, borderTopColor: colors.line }}>
           <HoldMenu title="Computers" actions={computerActions(computers, inUse, directory, order, unified)} onPressAction={({ nativeEvent }) => runComputerChoice(nativeEvent.event)}>
             <Tap
-              onPress={go(() => router.push((unified ? "/settings/computers" : "/settings/desktop") as Href))}
+              onPress={go(() => router.navigate((unified ? "/settings/computers" : "/settings/desktop") as Href))}
               feel="select"
               accessibilityLabel={computer.label + (online ? ", connected" : ", not connected")}
               accessibilityHint="Hold to switch computers"
@@ -336,7 +335,7 @@ export default function Drawer() {
             )}
             <View style={{ flex: 1 }} />
             <IconButton icon={SearchIcon} label="Search" variant="soft" size={44} onPress={go(() => router.push("/search" as Href))} />
-            <IconButton icon={Settings} label="Settings" variant="soft" size={44} onPress={go(() => router.push("/settings" as Href))} />
+            <IconButton icon={Settings} label="Settings" variant="soft" size={44} onPress={go(() => router.navigate("/settings" as Href))} />
           </View>
         </View>
         </>}

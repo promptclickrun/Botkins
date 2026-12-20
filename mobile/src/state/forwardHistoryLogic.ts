@@ -262,11 +262,12 @@ export function reduceForwardHistory(
   const prevRoutes = prev.routes;
   const nextRoutes = next.routes;
 
-  // Same stack keys: check if active tab changed inside `(tabs)`.
+  // A drawer pick can pop several pages and change the tab in one action.
+  // Those abandoned pages must never become Forward targets in the new tab.
+  if (prev.activeTab && next.activeTab && prev.activeTab !== next.activeTab) {
+    return { stack: [], lastNav: next, pendingHref: null };
+  }
   if (prevRoutes.length === nextRoutes.length && samePrefix(prevRoutes, nextRoutes, nextRoutes.length)) {
-    if (prev.activeTab && next.activeTab && prev.activeTab !== next.activeTab) {
-      return { stack: [], lastNav: next, pendingHref: null };
-    }
     return { ...state, lastNav: next };
   }
 

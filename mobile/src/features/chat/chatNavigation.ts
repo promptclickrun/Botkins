@@ -8,6 +8,7 @@ export type StackState = { routes: readonly StackRoute[]; index?: number; active
 
 export type ChatRouter = {
   push: (href: ChatHref) => void;
+  replace: (href: ChatHref) => void;
   dismissTo: (href: ChatHref | "/conversation" | "/brief") => void;
   setParams: (params: Record<string, string | undefined>) => void;
 };
@@ -34,14 +35,14 @@ export function chatInStack(state: StackState | undefined, id: string): "top" | 
  * Navigates to `chat/[id]` without ever stacking the same chat twice:
  * - Already on top: updates any extra params (`draft`, `board`, `at`) in place and does not push.
  * - Already in the stack below another screen: pops back to it (`dismissTo`) so Back never repeats it.
- * - Absent (or stack state unavailable): pushes it (`dangerouslySingular` on the screen still guards against duplicates).
+ * - Switching chats replaces the open conversation. The root navigator also handles links from its children.
  */
 export function navigateToChat(
   params: ChatParams,
   nav: ChatRouter,
   state?: StackState,
   options?: { resetToHome?: boolean },
-): "noop" | "params" | "dismissTo" | "push" {
+): "noop" | "params" | "dismissTo" | "push" | "replace" {
   const href: ChatHref = { pathname: "/chat/[id]", params };
   if (options?.resetToHome) {
     // Pop to the tab stack itself. The bare root is a launch redirect and isn't on the stack.
@@ -76,6 +77,10 @@ export function navigateToChat(
     index <= (state.index ?? state.routes.length - 1) && route.name === "chat/[id]" && route.params?.sheet === "1"
   )) {
     href.params = { ...params, sheet: "1", expanded: "1" };
+  }
+  if (state?.routes[state.index ?? state.routes.length - 1]?.name === "chat/[id]") {
+    nav.replace(href);
+    return "replace";
   }
   nav.push(href);
   return "push";

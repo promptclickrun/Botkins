@@ -1,13 +1,14 @@
 // Pure priority queue for dismissing overlays and handling back in a deterministic order:
-// open drawer or side pane first -> open sheet or modal -> screen route guard -> stack pop.
+// open drawer or side pane first -> open sheet or modal -> screen route guard -> tab root or stack pop.
 // Zero React Native imports so tests exercise the exact ordering directly in Node.
 
-export type BackLayerKind = "pane" | "sheet" | "route";
+export type BackLayerKind = "pane" | "sheet" | "route" | "tab";
 
 const LAYER_WEIGHT: Record<BackLayerKind, number> = {
   pane: 300,
   sheet: 200,
   route: 100,
+  tab: 0,
 };
 
 export type BackLayer = {
@@ -51,7 +52,7 @@ export function createBackRegistry() {
     },
 
     /**
-     * Dispatches back in strict priority order: pane -> sheet -> route -> fallbackPop.
+     * Dispatches back in strict priority order: pane -> sheet -> route -> tab -> fallbackPop.
      * Returns true if a registered layer or fallbackPop handled the action.
      */
     dispatch(fallbackPop?: () => boolean): boolean {

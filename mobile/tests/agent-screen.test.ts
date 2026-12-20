@@ -62,7 +62,7 @@ function screenFixture() {
   const ui = { radius: {}, space: {}, T: "T", Button: "Button", Tap: "Tap", HoldMenu: "Menu", useTheme: () => ({ colors: {} }) };
   const native = { StyleSheet: { create: styles => styles }, View: "View", ActivityIndicator: "Spinner", useWindowDimensions: () => ({ width: 390, height: 844 }) };
   const live = phoneModule("../src/features/pane/LiveScreen", {
-    "expo-image": { Image: "Image" }, "lucide-react-native": { Monitor: "Monitor" }, "expo-router": { useIsFocused: () => true, router: { push: route => routes.push(route), navigate: route => routes.push(route) } },
+    "expo-image": { Image: "Image" }, "lucide-react-native": { Monitor: "Monitor" }, "expo-router": { useIsFocused: () => true, router: { push: route => routes.push(route) } },
     "react-native": native,
     "@/features/credentials/shared": { useOwnerCheck: () => state(s => s.owner), checkOwner: async () => { state.setState({ owner: "open" }); return true; } },
     "@/features/remote/Picture": { PictureSlots: "JPEG" }, "@/state/hooks": { usePart: key => state(s => s.parts[key]), useOnline: () => true },

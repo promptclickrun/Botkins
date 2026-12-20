@@ -15,6 +15,7 @@ import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { KeyboardProvider } from "react-native-keyboard-controller";
 import { useReducedMotion } from "react-native-reanimated";
 import { loadFaces } from "@/state/faceFiles";
+import { screenNavigation } from "@/state/screenNavigation";
 import { useForwardHistoryTracker } from "@/state/forwardHistory";
 import { startSettingsSync } from "@/state/settingsSync";
 import { boot, noteDemoActivity } from "@/state/link";
@@ -248,7 +249,7 @@ export default function RootLayout() {
           <WindowRegion.Provider value={shape.region}>
           <DrawerMotion><EdgeSwipeHost>
           <DecisionBackdrop>
-          <Stack screenOptions={page} screenLayout={screenLayout}>
+          <Stack screenOptions={page} screenLayout={screenLayout} UNSTABLE_router={screenNavigation}>
             {/* Each guard names where it leads. Without it, a phone with no computer was sent to the first open route by file name, which is the team join sheet. */}
             <Stack.Protected guard={!paired} redirectTo="/">
               <Stack.Screen name="welcome" options={{ headerShown: false, contentStyle: { backgroundColor: screenBg }, gestureEnabled: false, fullScreenGestureEnabled: false, animation: "fade", statusBarStyle: "dark" }} />

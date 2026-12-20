@@ -219,7 +219,7 @@ export function threadsScreen({ chats, bots = [{ id: "b1", name: "Glory", role: 
   };
   const routes: (string | { pathname: string; params?: Record<string, string> })[] = [];
   const router = {
-    canGoBack: () => routes.length > 0, back: () => routes.pop(),
+    navigate: route => routes.push(route), canGoBack: () => routes.length > 0, back: () => routes.pop(),
     replace: route => routes.splice(-1, 1, route), dismissTo: route => routes.splice(0, routes.length, route),
     push: route => { routes.push(route); if (route.pathname === "/chat/[id]") pushed.push(route.params.id); },
   };

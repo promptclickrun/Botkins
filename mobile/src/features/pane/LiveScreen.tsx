@@ -245,7 +245,7 @@ export function GateCover({ gate }: { gate: Gate }) {
         </T>
       )}
       {gate.kind === "covered" && <Button title={WORDS.show} variant="secondary" size="sm" loading={gate.checking} onPress={showScreen} />}
-      {gate.kind === "off" && gate.headless && <Button title="Open computer settings" variant="secondary" size="sm" onPress={() => router.navigate("/settings/desktop")} />}
+      {gate.kind === "off" && gate.headless && <Button title="Open computer settings" variant="secondary" size="sm" onPress={() => router.push("/settings/desktop")} />}
     </View>
   );
 }

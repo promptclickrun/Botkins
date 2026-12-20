@@ -135,7 +135,7 @@ function screens(pool = [], inboxPinView = "half") {
     "@/features/chat/navigate": { openChat: (id, params) => open({ id, params }) }, "@/features/chat/open": { openInboxMain: open },
     "@/features/chat/RequestPanel": { RequestPanel: "RequestPanel" },
     "@/features/projects/colors": { projectColor: () => "blue" },
-    "@/features/all/open": phoneModule("../src/features/all/open", { "expo-router": { router: { push: open } }, "@/state/prefs": prefs }),
+    "@/features/all/open": phoneModule("../src/features/all/open", { "expo-router": { router: { navigate: open } }, "@/state/prefs": prefs }),
     "@/features/projects/StudioCover": { StudioCover: "StudioCover" },
     "./Search": { openInboxSearch: () => open("/search") }, "./bits": { SplitRow: "SplitRow", taskSubtitle: () => "" },
   };

@@ -391,12 +391,15 @@ function ChatListScreen({ ready }: { ready: boolean }) {
   const panePin = useChatSplit((state) => state.pin);
   const target = useChatSplit((state) => state.target);
   const taps = useChatSplit((state) => state.taps);
-  // The Threads list shown over or beside the Duo chat closes on chat selection or a pose change.
+  // A temporary sidebar closes on a pose change. Back to the full list is a
+  // navigation choice and survives rotation and folding until the next pick.
   const listShown = useChatSplit((state) => (tablet ? false : state.listShown));
   const [mainList, setMainList] = useState(false);
   useLayoutEffect(() => {
     setMainList(false);
-    if (!tablet) setChatListShown(false);
+  }, [tablet, pickedId, taps]);
+  useLayoutEffect(() => {
+    if (!tablet) closeList();
   }, [tablet, pickedId, taps, shape.pose, shape.wide]);
 
   const showRoutineChats = !!settings?.showRoutineChats;
@@ -414,30 +417,28 @@ function ChatListScreen({ ready }: { ready: boolean }) {
   // A choice to focus on the chat survives temporary work, rotations and cover visits.
   // The overlaid list still closes on selection and never changes the docked preference.
   const [collapsed, setCollapsed] = useState(false);
-  const collapseDock = useCallback(() => setCollapsed(true), []);
-  const showDock = useCallback(() => setCollapsed(false), []);
-  useThreadsReselect(() => {
-    if (!split || !paneId) return;
-    if (flat && !tablet) showDock();
-    else {
-      setMainList(!room);
-      setChatListShown(true);
-    }
-  });
   const workBeside = canSwap && !!workFor && workFor === paneId;
   const toggled = !tablet && !!paneId && split;
-  const visible = flat ? !collapsed && !workBeside : listShown;
-  const collapse = flat ? collapseDock : closeList;
-  const revealOverlay = useCallback(() => {
+  const visible = flat ? (mainList || !collapsed) && !workBeside : mainList || listShown;
+  const collapse = useCallback(() => {
     setMainList(false);
-    openBookList();
-  }, []);
-  const reveal = flat ? showDock : revealOverlay;
+    if (flat) setCollapsed(true);
+    else closeList();
+  }, [flat]);
+  const showDock = useCallback(() => setCollapsed(false), []);
+  const backToThreads = useCallback(() => setMainList(true), []);
+  const reveal = flat ? showDock : room ? openBookList : backToThreads;
+  useThreadsReselect(() => {
+    if (!split || !paneId) return;
+    if (tablet) setChatListShown(true);
+    else reveal();
+  });
   useEdgePaneRegistration({
     active: focused && toggled && !visible && !workBeside,
     leading: { open: reveal, label: "Threads" },
   });
-  useBackLayer("pane", closeList, focused && toggled && !flat && listShown);
+  useBackLayer("route", backToThreads, focused && toggled && !room && !visible);
+  useBackLayer("pane", collapse, focused && toggled && !flat && visible && (room || !mainList));
   useLayoutEffect(() => {
     useChatSplit.setState({ active: split });
   }, [split]);
@@ -468,7 +469,7 @@ function ChatListScreen({ ready }: { ready: boolean }) {
     return (
       <IPadThreadsSplit
         shape={shape}
-        chatPane={<ChatPane id={paneId} panePin={panePin} onLeave={leaveSplitPane} onList={toggleChatListShown} />}
+        chatPane={<ChatPane id={paneId} panePin={panePin} onLeave={leaveSplitPane} onOpen={openFromList} onList={toggleChatListShown} />}
         renderSidebar={({ active, onCollapse }) => (
           <ChatListSidebar ready={ready} active={active} inner pickedId={pickedId} onCollapse={onCollapse} />
         )}
@@ -489,8 +490,8 @@ function ChatListScreen({ ready }: { ready: boolean }) {
     <View style={{ flex: 1, flexDirection: "row", backgroundColor: colors.canvas }}>
       {list !== "hidden" && (
         <View style={beside ? { width: shape.left + listWidth(shape, width) } : over ? [StyleSheet.absoluteFill, { zIndex: 1 }] : { flex: 1, ...shape.margins }}
-          accessibilityViewIsModal={over} onAccessibilityEscape={over ? closeList : undefined}>
-          {over && !mainList && <Tap accessibilityLabel="Close threads menu" onPress={closeList} sink={1} feel="none" hitSlop={0}
+          accessibilityViewIsModal={over} onAccessibilityEscape={over && !mainList ? collapse : undefined}>
+          {over && !mainList && <Tap accessibilityLabel="Close threads menu" onPress={collapse} sink={1} feel="none" hitSlop={0}
             style={[StyleSheet.absoluteFill, { backgroundColor: colors.scrim }]} />}
           <View style={over ? { flex: 1, width: shape.left + overlayWidth + (mainList ? shape.right : 0), marginBottom: shape.margins.marginBottom, backgroundColor: colors.canvas } : { flex: 1 }}>
             <ChatListSidebar ready={ready} active inner={beside || (over && !mainList)} pickedId={pickedId} onCollapse={toggled ? collapse : undefined} />
@@ -502,10 +503,10 @@ function ChatListScreen({ ready }: { ready: boolean }) {
       {paneId ? (
         <View style={{ flex: 1, paddingLeft: list === "beside" ? 0 : shape.left, paddingRight: shape.right }}
           pointerEvents={over ? "none" : "auto"} accessibilityElementsHidden={over} importantForAccessibility={over ? "no-hide-descendants" : "auto"}>
-          <ChatPane id={paneId} panePin={panePin} onLeave={leaveSplitPane}
+          <ChatPane id={paneId} panePin={panePin} onLeave={leaveSplitPane} onOpen={openFromList}
             onList={toggled ? visible ? collapse : reveal : undefined} listShown={visible}
             beside={beside} covered={over} compact={duo && !room} onWork={canSwap ? setWorkFor : undefined} />
-          {beside && !flat && <Tap accessibilityLabel="Close threads menu" onPress={closeList} sink={1} feel="none" hitSlop={0} style={StyleSheet.absoluteFill} />}
+          {beside && !flat && <Tap accessibilityLabel="Close threads menu" onPress={collapse} sink={1} feel="none" hitSlop={0} style={StyleSheet.absoluteFill} />}
         </View>
       ) : room ? (
         <View style={{ flex: 1, paddingRight: shape.right }}>

@@ -98,7 +98,9 @@ test("Duo: collapse and reopen Threads without losing the chosen chat, also afte
   await ctx.setShape(FOLDED);
   await act(async () => chat.props.onList());
   assert.equal(chat.props.covered, true);
-  await act(async () => view.root().findByProps({ accessibilityLabel: "Close threads menu" }).props.onPress());
+  assert.equal(view.root().findAllByProps({ accessibilityLabel: "Close threads menu" }).length, 0, "Back returns to the full list");
+  assert.equal(ctx.backLayers.at(-1), false, "Back from the list does not go back to the previous chat");
+  await act(async () => ctx.navigate.openChat("c3"));
   assert.equal(chat.props.covered, false);
   await ctx.setWindow(OPEN);
   await ctx.setShape(FLAT);
@@ -208,6 +210,34 @@ test("other phones keep their fold handoff: the chat goes on its own page when t
   await act(async () => void ctx.useChatSplit.setState({ id: "c4" }));
   await ctx.setShape({ wide: false });
   assert.deepEqual(ctx.pushed, ["c4"]);
+});
+
+test("a bot switch inside a folded thread changes the pane and one Back restores the list", async t => {
+  const ctx = threadsScreen({ chats: [makeChat({ id: "c4" }), makeChat({ id: "main", main: true })], wide: false, duo: true });
+  await ctx.setWindow(COVER);
+  await ctx.setShape(FOLDED);
+  ctx.useChatSplit.setState({ id: "c4" });
+  const view = await ctx.show();
+  t.after(view.unmount);
+  const chat = () => view.root().findByType("ChatPane" as never).props;
+  await act(async () => chat().onOpen("main"));
+  assert.equal(chat().id, "main");
+  assert.deepEqual(ctx.pushed, []);
+  await act(async () => chat().onList());
+  assert.equal(chat().covered, true);
+  assert.equal(view.root().findAllByProps({ accessibilityLabel: "Close threads menu" }).length, 0);
+  assert.ok(view.titles().length > 0);
+  await ctx.setWindow(OPEN);
+  await ctx.setShape(TABLE);
+  assert.equal(chat().covered, true, "changing pose can't undo Back");
+  await ctx.setShape(BOOK);
+  assert.equal(chat().beside, true);
+  await ctx.setWindow(COVER);
+  await ctx.setShape(FOLDED);
+  assert.equal(chat().covered, true);
+  await act(async () => ctx.navigate.openChat("c4"));
+  assert.equal(chat().id, "c4");
+  assert.equal(chat().covered, false);
 });
 
 test("linked context follows its own thread and Main leaves the current selection alone", async t => {
