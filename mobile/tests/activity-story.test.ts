@@ -2,7 +2,7 @@
 // file as the desktop app's src/activityStory.ts).
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { activityView, crewLanes, crewLine, crewOf, storyChapters, thoughtHeading, type StoryRun, type StoryStep } from "../src/features/chat/activityStory";
+import { activeThoughtHeadline, activityView, crewLanes, crewLine, crewOf, storyChapters, thoughtHeading, thoughtBody, thoughtHeadline, type StoryRun, type StoryStep } from "../src/features/chat/activityStory";
 
 const T0 = 1_700_000_000_000;
 const at = (seconds: number) => T0 + seconds * 1000;
@@ -90,6 +90,75 @@ test("a thought's heading is its bold or Markdown title, else its first sentence
   assert.deepEqual(thoughtHeading("Looking at the dates. Then fares."), { heading: "Looking at the dates", snippet: "Then fares." });
   assert.equal(thoughtHeading("short words").heading, "short words");
   assert.ok(thoughtHeading("word ".repeat(40)).heading.endsWith("…"));
+});
+
+test("the chat's one line for a thought as it streams: the heading over its newest paragraph", () => {
+  // A title alone, as ChatGPT's summaries come: the title, without its marks.
+  assert.equal(thoughtHeadline("**Inspecting the files**"), "Inspecting the files");
+  // A title and then its body, as Copilot's come: the title stays while the body streams, and reads once.
+  const body = "I am going through the three legs of the trip to see which of them is the cheapest one to move to Friday.";
+  assert.equal(thoughtHeadline("**Reading the plan**\n\n" + body), "Reading the plan");
+  assert.equal(thoughtHeadline("**Reading the plan**\n\n" + body + "\n\nA second paragraph under the same title, as long as the first one was and then some more."), "Reading the plan");
+  assert.equal(thoughtHeadline("**Reading the plan** " + body), "Reading the plan", "a title and its body in one paragraph");
+  // The next title takes over once it is whole. Until then the one before it holds.
+  assert.equal(thoughtHeadline("**Reading the plan**\n\n" + body + "\n\n**Checking fa"), "Reading the plan");
+  assert.equal(thoughtHeadline("**Reading the plan**\n\n" + body + "\n\n**Checking fares**"), "Checking fares");
+  assert.equal(thoughtHeadline("**Reading the plan**\n\n" + body + "\n\n**Checking fares**\r\n \r\nCheapest first.\n\n  \n"), "Checking fares");
+  assert.equal(thoughtHeadline("## Checking fares\n\nCheapest first."), "Checking fares", "a Markdown heading is a title too");
+  // A first title still on its way shows its words so far, never its marks.
+  assert.equal(thoughtHeadline("**Reading the pl"), "Reading the pl");
+  // No titles, as Claude's summaries come: the newest paragraph's first sentence or clause.
+  assert.equal(thoughtHeadline("Looked at the dates. They are fine.\n\nI'm checking the edge cases now: an empty cart gives NaN even in Oregon, since 0/0 is NaN."), "I'm checking the edge cases now");
+  // The line has room for 256 characters, so a sentence too long for an Activity heading reads whole here.
+  const long = "The kettle's sale price is wrong because the catalog leaves out the sale's last day, so the kettle shows 39.99 on the 30th.";
+  assert.ok(long.length > 80 && thoughtHeading(long).heading.endsWith("…"), "Activity still cuts its heading short");
+  assert.equal(thoughtHeadline("Looked at the dates.\n\n" + long + " The mug is fine."), long.slice(0, -1));
+  // A sentence still on its way shows its words so far, with nothing put after them.
+  assert.equal(thoughtHeadline(long.slice(0, 100)), long.slice(0, 100));
+  // Past 256 it is cut at a word, with the mark that says so.
+  const endless = Array.from({ length: 60 }, (_, i) => "leg" + i).join(" and ");
+  const cut = thoughtHeadline(endless);
+  assert.ok(endless.length > 256 && cut.length <= 256 && cut.length > 240 && cut.endsWith("…"), cut);
+  assert.ok(endless.startsWith(cut.slice(0, -1) + " "), "cut between words");
+  const fits = "word ".repeat(51) + "w";
+  assert.equal(fits.length, 256);
+  assert.equal(thoughtHeadline(fits), fits, "256 characters fit whole");
+  assert.ok(thoughtHeadline(fits + "s").endsWith("…"), "one more does not");
+  for (const none of [undefined, "", "   \n\n  "]) assert.equal(thoughtHeadline(none), "");
+});
+
+test("the newest thought with words in it gives the chat's line; an older computer's live text stands in", () => {
+  assert.equal(activeThoughtHeadline([{ text: "**Planning**\n\nFirst the files." }, { text: "**Comparing fares**" }, { text: "   " }]), "Comparing fares");
+  assert.equal(activeThoughtHeadline([{ text: "**Planning**\n\nFirst the files." }, { text: "Why the test fails. The discount runs twice." }]), "Why the test fails", "a title belongs to its own thought only");
+  assert.equal(activeThoughtHeadline([{ text: "  " }], "Live text."), "", "listed thoughts with no words: no line, and no stand-in");
+  assert.equal(activeThoughtHeadline(undefined, "**Legacy title**\n\nIts body, which an older computer sends as live text."), "Legacy title");
+  assert.equal(activeThoughtHeadline([], "Old live text. More of it."), "Old live text");
+  assert.equal(activeThoughtHeadline(undefined), "");
+});
+
+test("a chapter's thought as written, without the title its heading already says", () => {
+  const run: StoryRun = {
+    time: at(0),
+    reasoning: [
+      thought("t1", 1, "**Reading the plan**\n\nThe file lists three legs.\n\n**Checking fares**\n\nCheapest first."),
+      thought("t2", 9, "**Inspecting the files**"),
+      thought("t3", 20, "## Planning\nFirst the files."),
+      thought("t4", 30, "Why the test fails. The discount runs twice."),
+    ],
+    steps: [step("a", 3), step("b", 12), step("c", 22)],
+  };
+  const [first, second, third, fourth] = storyChapters(run);
+  assert.equal(first.heading, "Reading the plan");
+  assert.equal(first.thought?.body, "The file lists three legs.\n\n**Checking fares**\n\nCheapest first.", "the title is said once, and a later title stays in the text");
+  assert.equal(first.thought?.text.startsWith("**Reading the plan**"), true, "the whole text is still there");
+  assert.equal(second.heading, "Inspecting the files");
+  assert.equal(second.thought?.body, "", "a title with nothing after it leaves nothing to say again");
+  assert.deepEqual([third.heading, third.thought?.body], ["Planning", "First the files."]);
+  assert.equal(fourth.thought?.body, "Why the test fails. The discount runs twice.", "a thought with no title reads whole");
+  // The same rule for a thought under way, which the phone opens under its title in Working now.
+  assert.equal(thoughtBody(" **Reading the plan** \n\nThe file lists three legs. "), "The file lists three legs.");
+  assert.equal(thoughtBody("**Inspecting the files**"), "");
+  assert.equal(thoughtBody("Why the test fails."), "Why the test fails.");
 });
 
 test("the crew: helpers and background commands in the order they started, with what each is doing", () => {

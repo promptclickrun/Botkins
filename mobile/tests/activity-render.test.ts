@@ -313,6 +313,11 @@ test("the phone pins current work separately from newest-first history until the
   const idle = { ...run, steps: [], agents: [] };
   await act(async () => state.setState({ running: { c: { ...idle, reasoning: [{ id: "t", text: "**Reading results**\nDetails", started: 10_000 }] } } }));
   assert.equal(pin.findAllByType("T").some((node) => node.props.children === "Reading results"), true);
+  // Opened, a thought reads from after its title: the row above it already says the title.
+  await act(async () => pin.findByType("Tap").props.onPress());
+  assert.deepEqual(pin.findAllByType("Markdown").map((node) => node.props.text), ["Details"]);
+  await act(async () => log.findByProps({ accessibilityLabel: "Thought: Details. Show the whole thought" }).props.onPress());
+  assert.deepEqual(log.findAllByType("Markdown").map((node) => node.props.text), ["Details"], "the same in the history under it");
   await act(async () => state.setState({ running: { c: idle } }));
   assert.equal(pin.findAllByType("T").some((node) => node.props.children === "Replying…"), true);
   await act(async () => state.setState({ running: { c: { ...run, finished: 12_000 } } }));

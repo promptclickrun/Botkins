@@ -18,7 +18,7 @@ const outFile = join(new URL(".", import.meta.url).pathname, `.msg-footer-bundle
 const srcDir = new URL("../src/", import.meta.url).pathname;
 
 await build({
-  stdin: { contents: `export { MessageFooter } from "./ChatActivity"; export { WorkStory } from "./WorkStory"; export * from "./WorkJobs"; export { ChatDisplaySettings } from "./Preferences"; export { activeThoughtParagraph } from "./shared/workStory";`, resolveDir: srcDir, loader: "ts" },
+  stdin: { contents: `export { MessageFooter } from "./ChatActivity"; export { WorkStory } from "./WorkStory"; export * from "./WorkJobs"; export { ChatDisplaySettings } from "./Preferences"; export { activeThoughtHeadline } from "./activityStory";`, resolveDir: srcDir, loader: "ts" },
   outfile: outFile,
   bundle: true,
   format: "esm",
@@ -50,7 +50,7 @@ try {
 } finally {
   try { unlinkSync(outFile); } catch {}
 }
-const { MessageFooter, WorkStory, ChatDisplaySettings, activeThoughtParagraph } = mod;
+const { MessageFooter, WorkStory, ChatDisplaySettings, activeThoughtHeadline } = mod;
 
 const actions = React.createElement("div", { className: "msg-actions", role: "toolbar" }, React.createElement("button", null, "Copy"));
 const run = { id: "r1", chatId: "c1", time: 0, finished: 42_000, status: "Completed", steps: [{ id: "s1", name: "bash", label: "npm test", status: "Done", started: 1000, finished: 2000 }] };
@@ -137,7 +137,7 @@ test("hover and focus-within both mask the row's end, and Reduce Motion drops th
   assert.equal(decls(canvas, ".msg-actions", "prefers-reduced-motion").transition, "none");
 });
 
-test("desktop .live-thought renders the entire active paragraph without height cap, line clamp, fade mask, or ellipsis", () => {
+test("desktop .live-thought renders the newest thought as one headline, with no height cap, line clamp, fade mask, or ellipsis of its own", () => {
   const chatCss = rules("chat.css");
   const liveBox = decls(chatCss, ".live-thought");
   const liveText = decls(chatCss, ".live-thought p");
@@ -149,12 +149,19 @@ test("desktop .live-thought renders the entire active paragraph without height c
   assert.equal(liveText["-webkit-line-clamp"], undefined, "no line clamp on .live-thought p");
   assert.equal(liveText["text-overflow"], undefined, "no ellipsis on .live-thought p");
 
+  const show = (reasoning) => renderToStaticMarkup(React.createElement("div", { className: "live-thought", "aria-live": "polite" }, React.createElement("p", null, activeThoughtHeadline(reasoning))));
+
+  // A model that titles its thoughts: the title is the line, and it holds while its paragraphs stream.
+  const titled = show([{ text: "**Checking the settings file**\n\nThe theme key is read in two places, and only one of them falls back to the default." }]);
+  assert.match(titled, /<p>Checking the settings file<\/p>/, "the title alone is the headline");
+  assert.doesNotMatch(titled, /theme key|\*\*/, "its paragraphs and its marks stay in Activity");
+
+  // A model that writes prose: the newest paragraph's first sentence, not the paragraph.
   const paraOne = "First paragraph checking the settings file.";
-  const paraTwo = "Second paragraph has five sentences to verify that nothing gets truncated at two or four lines. Sentence two checks desktop CSS. Sentence three checks mobile LiveThought. Sentence four checks scroll follow. Sentence five confirms the whole paragraph appears intact.";
-  const shown = activeThoughtParagraph([{ text: paraOne + "\n\n" + paraTwo }]);
-  const html = renderToStaticMarkup(React.createElement("div", { className: "live-thought", "aria-live": "polite" }, React.createElement("p", null, shown)));
-  assert.ok(html.includes(paraTwo), "the whole newest paragraph renders");
-  assert.ok(!html.includes(paraOne), "the previous paragraph is replaced when a new paragraph starts");
+  const paraTwo = "Second paragraph has five sentences to verify the row, and its first one runs well past the eighty characters an Activity heading gets. Sentence two checks desktop CSS. Sentence three checks mobile LiveThought. Sentence four checks scroll follow. Sentence five ends it.";
+  const prose = show([{ text: paraOne + "\n\n" + paraTwo }]);
+  assert.match(prose, /<p>Second paragraph has five sentences to verify the row, and its first one runs well past the eighty characters an Activity heading gets<\/p>/, "one whole sentence of the newest paragraph, with room for 256 characters");
+  assert.doesNotMatch(prose, /Sentence two|First paragraph/, "the rest of it, and the paragraph before, stay in Activity");
 });
 
 test("WorkStory hides only thoughts or tool calls when their switch is off, and ChatDisplaySettings renders all four controls", () => {

@@ -329,7 +329,8 @@ try {
     const close = page.getByRole("button", { name: "Close Studio" });
     if (await close.isVisible()) await close.click();
   };
-  await expect(column.locator(".live-thought")).toContainText(secondThought);
+  // One headline of the newest thought: its sentence, without the full stop. Activity has the thought.
+  await expect(column.locator(".live-thought")).toHaveText(secondThought.replace(/\.$/, ""));
   await expect(column).not.toContainText(titles[0]);
   await expect(column).not.toContainText(firstThought);
   await expect(column).toContainText(interim);

@@ -21,7 +21,7 @@ import { UpdateBody } from "./Aside";
 import { Badge, EmptyState, Group, Label, Markdown, Row, Sheet, space, T, Tap, type Tone, useTheme } from "@/ui";
 import { CommandCard, DiffCard, KindIcon, StepDetailView, ThinkingBlock } from "./ActivityWidgets";
 import { formatLookupLine, formatWorkingDuration, isCodingKind, isLookupStep, lookupSteps, parseStepInput, stepHeadline, summarizeSteps, visibleSteps } from "./activityModel";
-import { activityView, type Chapter, type CrewMember, crewOf, isLive, storyChapters, type StoryUpdate, thoughtHeading } from "./activityStory";
+import { activityView, type Chapter, type CrewMember, crewOf, isLive, storyChapters, type StoryUpdate, thoughtBody, thoughtHeading } from "./activityStory";
 import { clockOffset, countWords, failedTail, openChapters } from "./crew";
 import { TodoList, TodoSummaryLine } from "./TodoList";
 import { StepMark } from "./bits";
@@ -267,7 +267,8 @@ const ChapterView = memo(function ChapterView({ chapter, start, startOpen, stepI
         {!!thought?.snippet &&
           (whole ? (
             <Tap onPress={() => setWhole(false)} feel="select" hitSlop={0} accessibilityLabel="Show less of this thought" accessibilityState={{ expanded: true }}>
-              <Markdown text={thought.text} size="small" plain={!markdown} color={colors.ink2} />
+              {/* The heading above already says a thought's title: the whole thought starts after it. */}
+              <Markdown text={thought.body} size="small" plain={!markdown} color={colors.ink2} />
             </Tap>
           ) : (
             <Tap onPress={() => setWhole(true)} feel="select" hitSlop={0} accessibilityLabel={"Thought: " + thought.snippet + ". Show the whole thought"} accessibilityState={{ expanded: false }}>
@@ -457,7 +458,7 @@ export default function RunActivity({ target }: { target?: ActivityTarget } = {}
             ))}
             {thought && (
               <WorkingRow key={thought.id} title={thoughtHeading(thought.text).heading} name={botName(run.reasoning?.find((item) => item.id === thought.id)?.botId)} started={thought.started}>
-                <Markdown text={thought.text} size="small" plain={!markdown} color={colors.ink2} />
+                {!!thoughtBody(thought.text) && <Markdown text={thoughtBody(thought.text)} size="small" plain={!markdown} color={colors.ink2} />}
               </WorkingRow>
             )}
             {!active.length && !thought && <WorkingRow title={activityLabel(status) || run.status} name={botName()} started={run.time} />}
