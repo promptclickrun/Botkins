@@ -211,7 +211,7 @@ test("the composer sends a pasted picture through addFiles, the photo picker's o
   // A chat that takes no files says what the attach button says.
   assert.match(source, /if \(attachBlocked\) return Alert\.alert\("Can't attach files here", attachBlocked\)/);
   // The wrapper fills the same frame the field filled, and the field keeps its own props.
-  assert.match(source, /<PasteWrap onPaste=\{onPasteInput\} style=\{StyleSheet\.absoluteFill\}>\s*\{editor\.decorateField\(<TextInput\s+ref=\{inputRef\}\s+testID="composer-input"/);
+  assert.match(source, /<PasteWrap onPaste=\{onPasteInput\} style=\{StyleSheet\.absoluteFill\}>\s*\{decorateField\(<TextInput\s+ref=\{inputRef\}\s+testID="composer-input"/);
   assert.match(source, /style=\{\[StyleSheet\.absoluteFill, type\.body, \{ color: inputColor, paddingHorizontal: 0, paddingVertical: EDITOR_INSET \}\]\}/);
   // The field stays uncontrolled: no `value` is given to it.
   assert.doesNotMatch(source.slice(source.indexOf("<PasteWrap"), source.indexOf("</PasteWrap>")), /\bvalue=\{/);

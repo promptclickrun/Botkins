@@ -52,6 +52,7 @@ function loadComposer(overrides: {
   onHapticTap?: () => void;
   onCompact?: () => void;
   platform?: "ios" | "android";
+  wide?: boolean;
   body?: { ink: string; fontSize: number };
   drafts?: Map<string, unknown>;
   suggestions?: Record<string, unknown>;
@@ -134,7 +135,7 @@ function loadComposer(overrides: {
       },
       radius: { sm: 10, md: 14, lg: 20, xl: 28, pill: 999 },
       space: { xs: 4, sm: 8, md: 12, lg: 16, xl: 20, xxl: 24, huge: 32 },
-      useShape: () => ({pose:"flat"}),
+      useShape: () => ({ pose: "flat", wide: overrides.wide }),
       useTheme: () => ({
         colors: {
           ink: overrides.body?.ink ?? "#111",
@@ -1225,8 +1226,48 @@ test("switching chats and restoring a failed send keep unsent edits with their o
   assert.deepEqual(field().children, ["First draft\nnew edit"]);
 });
 
-test("typed Markdown, selection, undo and send use the same native draft", async t => {
-  const { ComposerMod } = loadComposer({ enterSends: true });
+test("iOS chat keeps the native field and measures the literal draft through selection and re-focus", async t => {
+  const { ComposerMod } = loadComposer({ platform: "ios", wide: true, enterSends: true });
+  const sent: string[] = [];
+  const ref = createRef();
+  function Chat() {
+    const { store } = ComposerMod.useComposerDraft("duo");
+    return el(ComposerMod.ComposerWithDraft, {
+      draft: store, chatId: "duo", botId: "test", bots: new Map(), model: { name: "Model" },
+      inputRef: ref, keyboardProgress: { value: 1 }, onSend: async (text: string) => { sent.push(text); return true; },
+    });
+  }
+  const screen = await mount(el(Chat));
+  t.after(screen.unmount);
+  const root = screen.root.root;
+  const field = () => root.findByProps({ testID: "composer-input" });
+  const input = field();
+  const draft = "**plan**\nsecond\nthird\nfourth\nfifth";
+  await act(async () => {
+    input.props.onFocus();
+    root.findByProps({ testID: "composer-surface" }).findAll(n => !!n.props.onLayout)[0].props.onLayout({ nativeEvent: { layout: { width: 330 } } });
+    input.props.onChangeText(draft);
+  });
+  const copy = () => root.find(n => !!n.props.onTextLayout);
+  assert.deepEqual(copy().children, [draft]);
+  await act(async () => {
+    copy().props.onTextLayout({ nativeEvent: { lines: Array.from({ length: 5 }, () => ({ height: 24, width: 100 })) } });
+    input.props.onSelectionChange({ nativeEvent: { selection: { start: 2, end: 6 } } });
+  });
+  assert.equal(field().props.scrollEnabled, true);
+  assert.equal(root.findAllByType("MarkdownSurface" as never).length, 0);
+  assert.equal(root.findAll(n => n.props.accessibilityLabel === "Bold" || n.props.accessibilityLabel === "Format message").length, 0);
+  await act(async () => { input.props.onBlur(); input.props.onFocus(); });
+  assert.equal(field(), input);
+  assert.equal(input.props.value, undefined);
+  const next = draft.replace("plan", "edit");
+  await act(async () => input.props.onChangeText(next));
+  await act(async () => input.props.onSubmitEditing({ nativeEvent: { text: next } }));
+  assert.deepEqual(sent, [next]);
+});
+
+test("Android typed Markdown, selection, undo and send use the same native draft", async t => {
+  const { ComposerMod } = loadComposer({ platform: "android", enterSends: true });
   const sent: string[] = [];
   const ref = createRef();
   function Chat() {

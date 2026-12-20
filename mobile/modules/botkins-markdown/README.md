@@ -2,6 +2,8 @@
 
 This Expo view decorates a single multiline React Native input. Build a new native client to install it. An older binary keeps the source field and formatting commands. The mobile composer contains no web view.
 
+The main iOS chat composer uses the native text field directly, without this view or the Aa palette. Markdown stays visible while typing and renders after sending. The decoration and shortcut checks below apply to Android chat and the smaller fields that use `MessageEditor`.
+
 The source string and UTF-16 selections stay in the input. A plan from `desktop/src/shared/authoring.ts` holds the exact source and ranges. Native code checks the buffer before applying a plan and defers styling during marked or composing text. Only the editor's own spans or attributes are changed. The desktop textarea maps visible selections back to the same source. Neither client serializes a rendered document to save a draft or send a message.
 
 The editor recognizes a conservative subset of Markdown. Tables stay editable as source rows and render as tables after sending. Switch to Markdown source to inspect a URL or edit hidden syntax directly. The link action switches to source and selects the destination for a selected label. Use Aa for formatting and history, or Command on Apple keyboards and Control elsewhere with B, I, K, backtick, Shift-S, Shift-M, Z, or Shift-Z. These apply bold, italic, link, code, strike, source, undo, or redo respectively.
