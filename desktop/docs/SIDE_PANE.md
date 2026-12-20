@@ -1,6 +1,6 @@
 # Studio and the shared chat pane
 
-A bot can open the pane beside a chat and show a panel in it: a page it wrote (a rich UI), a table, a website, or the Screen panel. This file is the contract between the desktop app (which holds the state and gives bots the tools) and every screen that shows a chat: the desktop window, a paired phone, and another computer paired to this one.
+A bot can add a panel to the pane beside a chat: a page it wrote (a rich UI), a table, a website, or the Screen panel. This file is the contract between the desktop app (which holds the state and gives bots the tools) and every screen that shows a chat: the desktop window, a paired phone, and another computer paired to this one.
 
 The code is `desktop/sidepane.mjs` (state and tools), `desktop/webviewer.mjs` (the website viewer's guards) and `src/SidePane.tsx` (the pane in the window). The app lists the capability `"side-pane-v1"`.
 
@@ -20,10 +20,11 @@ type Chat = {
   pane?: {
     panels: PanePanel[];          // the tabs, oldest first. At most 8.
     active: string | null;        // the id of the tab in front, or null for the chat's own Details
-    ask?: {                       // the latest time a bot asked something of the pane
+    ask?: {                       // the latest ask of the pane: a bot's to close it, or a person's button to open it
       seq: number;                // goes up by one with every ask
       panelId?: string | null;    // the tab to show (null: Details)
-      close?: true;               // the bot asked for the pane to close instead
+      close?: true;               // a bot asked for the pane to close
+      byPerson?: true;            // a button the person pressed asked for the pane to open (a checkout's Show browser)
       runId: string;              // the turn that asked
       botId: string;              // the bot that asked
       at: number;                 // when (ms since 1970)
@@ -40,7 +41,7 @@ type PanePanel = {
   createdAt: number;
   updatedAt: number;
   pinned?: true;                  // the person pinned it
-  unseen?: true;                  // added while the person couldn't see it (pane closed by them, or another tab pinned in front)
+  unseen?: true;                  // added by a bot and not yet looked at
   frame?: string;                 // rich_ui: the id of the stored page, the same kind of view as an html block (custom view)
   columns?: string[];             // table
   rows?: string[][];              // table: every row as wide as `columns`
@@ -55,28 +56,27 @@ type PanePanel = {
 
 ## What a client does
 
-- **Tabs.** Show the chat's own Details first, then one tab for each panel, with its title and the name or avatar of the bot that opened it (`botId`). `active` says which is in front. A tab with `unseen` gets a mark until the person looks at it.
-- **Opening.** When `pane.ask.seq` goes up for the chat that is on the person's screen, and `ask.close` is not set, open the pane and show `ask.panelId`. Only the client the person is using for that chat reacts: a client that doesn't have the chat on screen does nothing, and when the person opens that chat later the tabs are simply there. A client seeing a chat for the first time treats the `seq` it finds as already handled, unless the turn that asked (`ask.runId`) is still running.
+- **Tabs.** Show the chat's own Details first, then one tab for each panel, with its title and the name or avatar of the bot that opened it (`botId`). `active` says which is in front. A tab with `unseen` gets a mark until the person looks at it. While the pane is closed, the button that opens it gets the same mark.
+- **Opening.** A bot never opens the pane, and neither does opening a chat. The person opens it. When `pane.ask.seq` goes up with `ask.byPerson` for the chat that is on the person's screen, open the pane and show `ask.panelId`. Ignore an ask with neither `close` nor `byPerson`: older hosts sent one for every new panel. A client that doesn't have the chat on screen does nothing. A client seeing a chat for the first time treats the `seq` it finds as already handled.
 - **Closing on request.** When `seq` goes up with `ask.close`, close the pane (the tabs stay).
 - **The person's choices go back to the app** through one call, `sidePane(chatId, action, panelId?)`:
   - `"select"` with a panel id, or with no id for Details: the tab the person chose.
   - `"remove"`: the person closed a tab. The panel is gone for every client.
   - `"pin"`, `"unpin"`: a pinned tab is never dropped to make room, and a bot's new panel doesn't take its place in front.
-  - `"closed"`: the person closed the pane. For the rest of the running turn no bot opens it again; a new panel waits as a tab with `unseen`.
-  - `"opened"`: the person opened the pane themselves.
-- **Never reopen in a loop.** A client doesn't open the pane except on a rise of `seq`. The app doesn't raise `seq` while `closed.runId` is the running turn.
+  - `"closed"`: the person closed the pane. `side_pane_list` tells the running turn's bot.
+  - `"opened"`: the person opened the pane themselves. The tab in front is no longer `unseen`.
 
 ## What each kind shows
 
 ### Studio on desktop
 
-**Studio** opens work alongside a thread. Open it from the chat header, a decision in **Briefing** or the output on **Canvas**. The view switcher returns to the most recent accessible Studio thread in scope. When there's no thread yet, start one with the existing chat picker. Opening a thread normally leaves Studio closed until the person or a fresh bot request opens it.
+**Studio** opens work alongside a thread. Open it from the chat header, a decision in **Briefing** or the output on **Canvas**. The view switcher returns to the most recent accessible Studio thread in scope. When there's no thread yet, start one with the existing chat picker. Opening a thread leaves Studio closed. When a bot adds a panel, the header's **Studio** button shows a dot until the person opens it.
 
 - Drag the vertical divider to allocate space. Arrow keys resize in 16-pixel steps. Hold Shift for 48-pixel steps. Double-click or press Home to restore the automatic split. Narrow windows use an adjustable drawer. The device remembers the split and drawer proportions separately, including those of the project chat dock.
 - **Focus** temporarily gives Studio the whole work area. **Show chat** restores the split. Desktop and phone preview widths share the same running frame.
 - A bot can call `side_pane_show` with an interactive HTML document. A user gesture inside the sandbox can call `window.botkins.sendAnswer(text)` to append an answer to this thread’s draft. The person reviews and sends it. A bot can use `side_pane_update` with the same ID for subsequent revisions.
-- `side_pane_close` with an ID removes the calling bot’s item across devices. Removing the last displayed item dismisses Studio, preserving a local view such as Files or Plan if the person is looking at it. Omitting the ID hides Studio and keeps every tab. Automatic dismissal leaves subsequent requests eligible to open Studio.
-- Closing Studio yourself keeps its tabs and suppresses new open requests for that turn. Removing an individual tab asks for confirmation because the change affects paired devices.
+- `side_pane_close` with an ID removes the calling bot’s item across devices. Removing the last displayed item dismisses Studio, preserving a local view such as Files or Plan if the person is looking at it. Omitting the ID hides Studio and keeps every tab.
+- Closing Studio yourself keeps its tabs. Removing an individual tab asks for confirmation because the change affects paired devices.
 
 On desktop, **Thread** is the single-bot Details view (`active: null`). **Plan** shows the thread's checklist and any available project to-dos. **Files** appears when the host supports workspace files. **Activity** shows the selected or latest turn. These local views and **Artifacts** do not count toward the eight bot panels. Group chats omit the single-bot card.
 
@@ -120,7 +120,7 @@ On a paired desktop, the person can open the viewer from the Screen tab or the c
 
 Offered in a turn the person is there for (not a routine, a task, a Today panel refresh or a helping teammate).
 
-Bots use chat by default. They open Studio only when keeping something beside the conversation is more useful than showing it in chat. During visible browser automation or interactive desktop work, a bot can offer Screen as a card in chat. Creating the card preserves the selected panel and the open-request sequence. The person can open the card or hold it to close it.
+Bots use chat by default. They add a panel only when keeping something beside the conversation is more useful than showing it in chat, and point to it in the reply. During visible browser automation or interactive desktop work, a bot can offer Screen as a card in chat. Creating the card preserves the selected panel. The person can open the card or hold it to close it.
 
 | Tool | Asks first? | Arguments | Answer |
 | --- | --- | --- | --- |
@@ -132,7 +132,7 @@ Bots use chat by default. They open Studio only when keeping something beside th
 
 Rules the tools keep:
 
-- `opened: false` with a `note` when the person closed the pane during this turn: the panel is a tab, and the pane stays closed.
+- `opened: false` with a `note`: the panel waits as a tab in front (behind a pinned tab, if any), marked `unseen`. The pane doesn't open by itself.
 - A bot changes and closes only the panels it opened. The person closes anything.
 - A chat keeps at most 8 panels. The oldest one that isn't pinned makes room. One reply shows at most 8.
 - A rich UI is limited like an html block (300,000 characters of page, 200,000 of data). A table has at most 12 columns and 200 rows of text, 500 characters a cell.

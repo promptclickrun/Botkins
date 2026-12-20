@@ -73,15 +73,16 @@ const shot = async name => {
   await page.screenshot({ path: join(shots, name + ".png") });
 };
 const button = name => page.getByRole("button", { name, exact: true });
-const ask = (seq, panels, close = false) => app.evaluate(async ({ BrowserWindow, ipcMain }, { seq, panels, close, thread }) => {
+// `byPerson`: a button the person pressed opens Studio. A bot's own open ask (older hosts) never does.
+const ask = (seq, panels, close = false, byPerson = !close) => app.evaluate(async ({ BrowserWindow, ipcMain }, { seq, panels, close, byPerson, thread }) => {
   const sender = BrowserWindow.getAllWindows()[0].webContents;
   const state = await ipcMain._invokeHandlers.get("snapshot")({ senderFrame: sender.mainFrame, sender });
   const chat = state.chats.find(c => c.id === thread);
   const active = panels.at(-1)?.id ?? null;
   const previous = chat.pane.ask;
-  chat.pane = { panels, active, ask: seq ? { seq, panelId: active, close, botId: chat.botId, runId: "issue", at: Date.now() } : previous };
+  chat.pane = { panels, active, ask: seq ? { seq, panelId: active, close, byPerson, botId: chat.botId, runId: "issue", at: Date.now() } : previous };
   sender.send("changed", state);
-}, { seq, panels, close, thread });
+}, { seq, panels, close, byPerson, thread });
 try {
   page = await home(app);
   page.setDefaultTimeout(10000);
@@ -208,7 +209,7 @@ try {
   await button("Show chat").click();
   await expect(editor).toBeVisible();
 
-  // A new request can reopen Studio. Closing the final item should dismiss
+  // A person's button can reopen Studio; a bot's ask can't. Closing the final item should dismiss
   // the stage, except when the person is using a different, local view.
   const table = { id: randomUUID(), kind: "table", title: "Proofs", botId: "pip",
     createdAt: now, updatedAt: now, columns: ["Story"], rows: [["Kalsoy"]] };
@@ -218,14 +219,17 @@ try {
   await expect(revise).toBeVisible();
   await ask(null, []);
   await expect(pane).toHaveCount(0);
-  await ask(2, [table]);
+  await ask(2, [{ ...table, unseen: true }], false, false);
+  await expect(pane).toHaveCount(0);
+  await expect(page.locator(".chathead-details .pane-dot")).toBeVisible();
+  await ask(3, [table]);
   await expect(pane).toBeVisible();
   await page.getByRole("tab", { name: "Plan", exact: true }).click();
   await ask(null, []);
   await expect(page.getByRole("tabpanel", { name: "Plan" })).toBeVisible();
-  await ask(3, [table]);
+  await ask(4, [table]);
   await expect(pane.locator("td")).toHaveText("Kalsoy");
-  await ask(4, [table], true);
+  await ask(5, [table], true);
   await expect(pane).toHaveCount(0);
   await button("Open Studio").click();
   await expect(pane.locator("td")).toHaveText("Kalsoy");

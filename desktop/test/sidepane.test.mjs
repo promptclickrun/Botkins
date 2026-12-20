@@ -55,15 +55,15 @@ test("a turn's tools are among the session tools", (t) => {
   assert.ok(!names({ id: "r", scheduleId: "s" }).some((name) => name.startsWith("side_pane_")));
 });
 
-test("a table opens the pane as a tab in front, with the bot that opened it", async (t) => {
+test("a table waits as a new tab in front, with the bot that made it, and the pane doesn't open", async (t) => {
   const { turn, pane } = rig(t);
-  const { call, run } = turn();
+  const { call } = turn();
   const out = await call("side_pane_show", { kind: "table", title: "  Open   invoices ", columns: ["Account", "Due"], rows: [["Acme", 120], ["Globex", "75"]] });
-  assert.deepEqual([out.kind, out.title, out.opened], ["table", "Open invoices", true]);
+  assert.deepEqual([out.kind, out.title, out.opened], ["table", "Open invoices", false]);
+  assert.match(out.note, /doesn't open by itself/);
   const [panel] = pane().panels;
   assert.deepEqual([panel.id, panel.kind, panel.botId, panel.columns, panel.rows], [out.id, "table", "pip", ["Account", "Due"], [["Acme", "120"], ["Globex", "75"]]]);
-  assert.equal(pane().active, panel.id);
-  assert.deepEqual([pane().ask.seq, pane().ask.panelId, pane().ask.runId, pane().ask.botId], [1, panel.id, run.id, "pip"]);
+  assert.deepEqual([pane().active, panel.unseen, pane().ask], [panel.id, true, undefined], "the header shows a dot; nothing asks the pane to open");
 });
 
 test("a rich UI is stored as a sandboxed view of the chat, and updates replace its page or its data", async (t) => {
@@ -76,13 +76,12 @@ test("a rich UI is stored as a sandboxed view of the chat, and updates replace i
   assert.deepEqual(ws.frames.data(panel.frame), { won: 3 });
   assert.equal(ws.frames.chatFor(panel.frame), chat.id, "an answer from the page goes to this chat");
   const first = panel.frame;
-  const seq = pane().ask.seq;
   assert.deepEqual(await call("side_pane_update", { id: out.id, data: { won: 4 }, title: "Pipeline, today" }), { id: out.id, kind: "rich_ui", title: "Pipeline, today", updated: true });
   assert.notEqual(panel.frame, first, "new data is a new stored view, so an open page loads it");
   assert.deepEqual(ws.frames.data(panel.frame), { won: 4 });
   assert.equal(ws.frames.html(panel.frame), PAGE, "the page is kept when only data is sent");
   assert.ok(!existsSync(ws.frames.file(first, ".html")), "the earlier view is removed");
-  assert.equal(pane().ask.seq, seq, "an update doesn't ask for the pane to open");
+  assert.equal(pane().ask, undefined, "nothing asks for the pane to open");
   await assert.rejects(call("side_pane_show", { kind: "rich_ui", title: "Empty" }), /needs its page/);
   await assert.rejects(call("side_pane_update", { id: out.id }), /Send `html`, `data` or `title`/);
   assert.equal(pane().panels.length, 1, "a refused panel leaves no tab");
@@ -96,7 +95,7 @@ test("several panels are tabs: the newest in front, the earlier ones kept", asyn
   const c = await call("side_pane_web", { url: "https://example.com/pricing" });
   assert.deepEqual(pane().panels.map((p) => [p.kind, p.title]), [["table", "A"], ["rich_ui", "B"], ["web", "example.com"]]);
   assert.equal(pane().active, c.id);
-  assert.equal(pane().ask.seq, 3);
+  assert.ok(pane().panels.every((p) => p.unseen) && !pane().ask);
   const list = await call("side_pane_list", {});
   assert.deepEqual(list.panels.map((p) => [p.id, p.in_front ?? false, p.yours]), [[a.id, false, true], [b.id, false, true], [c.id, true, true]]);
   assert.equal(list.closed_by_person, false);
@@ -115,45 +114,28 @@ test("the Screen panel is one per chat, only shown, and details brings the chat'
   assert.deepEqual(Object.keys(pane().panels[0]).sort(), ["botId", "createdAt", "id", "kind", "title", "updatedAt"], "the panel holds no setting: the switch stays the person's");
   assert.ok(!/setScreen|screenMode|setPhoneScreen/.test(String(ws.sidepane.tools)) && !Object.keys(tools).some((name) => /screen/.test(name)), "no tool changes who may see the screen");
   const details = await call("side_pane_show", { kind: "details" });
-  assert.deepEqual([details.kind, details.opened, pane().active, pane().ask.panelId], ["details", true, null, null]);
+  assert.deepEqual([details.kind, details.opened, pane().active, pane().ask], ["details", false, null, undefined]);
 });
 
-test("a pane the person closed stays closed for the rest of that turn, and opens again in the next", async (t) => {
+test("a bot never opens the pane, closed or not; opening it marks the tab seen; a person's button does open it", async (t) => {
   const { ws, chat, turn, pane } = rig(t);
   const one = turn();
   await one.call("side_pane_show", { kind: "table", title: "A", columns: ["x"], rows: [] });
   ws.sidepane.act(chat.id, "closed");
-  assert.equal(pane().closed.runId, one.run.id);
-  const seq = pane().ask.seq;
-  const quiet = await one.call("side_pane_show", { kind: "table", title: "B", columns: ["x"], rows: [] });
-  assert.equal(quiet.opened, false);
-  assert.match(quiet.note, /stays closed/);
-  assert.equal(pane().ask.seq, seq, "nothing asks the pane to open again");
-  assert.deepEqual(pane().panels.map((p) => [p.title, p.unseen ?? false]), [["A", false], ["B", true]], "the panel waits as a tab the person hasn't seen");
-  assert.equal((await one.call("side_pane_web", { url: "https://example.com" })).opened, false, "a website doesn't open it either");
+  const b = await one.call("side_pane_show", { kind: "table", title: "B", columns: ["x"], rows: [] });
+  assert.equal(b.opened, false);
   assert.equal((await one.call("side_pane_list", {})).closed_by_person, true);
-  one.end();
-  // The next turn is a new request of the person's: the pane may open for it.
-  const two = turn();
-  const next = await two.call("side_pane_show", { kind: "table", title: "C", columns: ["x"], rows: [] });
-  assert.equal(next.opened, true);
-  assert.equal(pane().ask.seq, seq + 1);
-  assert.equal(pane().closed, undefined);
-});
-
-test("closing the pane between turns doesn't silence the next turn, and opening it marks the tab seen", async (t) => {
-  const { ws, chat, turn, pane } = rig(t);
-  const one = turn();
-  await one.call("side_pane_show", { kind: "table", title: "A", columns: ["x"], rows: [] });
-  ws.sidepane.act(chat.id, "closed");
-  await one.call("side_pane_show", { kind: "table", title: "B", columns: ["x"], rows: [] });
+  assert.deepEqual(pane().panels.map((p) => [p.title, p.unseen ?? false]), [["A", true], ["B", true]]);
   one.end();
   ws.sidepane.act(chat.id, "opened");
   assert.equal(pane().closed, undefined);
-  assert.ok(!pane().panels.find((p) => p.title === "B").unseen);
-  ws.sidepane.act(chat.id, "closed");
-  assert.equal(pane().closed.runId, null, "closed while nothing runs");
-  assert.equal((await turn().call("side_pane_show", { kind: "table", title: "C", columns: ["x"], rows: [] })).opened, true);
+  assert.deepEqual(pane().panels.map((p) => [p.title, p.unseen ?? false]), [["A", true], ["B", false]], "only the tab in front is seen");
+  assert.equal(pane().ask, undefined);
+  // A checkout's Show browser is the person's own press: it opens the pane on that panel.
+  const two = turn();
+  const screen = ws.sidepane.add(chat, ws.bot("pip"), two.run, { kind: "screen", title: "Screen" });
+  assert.deepEqual(ws.sidepane.front(chat, ws.bot("pip"), two.run, screen, { byPerson: true }), { opened: true });
+  assert.deepEqual([pane().active, pane().ask.panelId, pane().ask.byPerson, screen.unseen], [screen.id, screen.id, true, undefined]);
 });
 
 test("closing or opening the pane of a chat with no panels leaves nothing behind", (t) => {
@@ -178,7 +160,7 @@ test("the person chooses a tab, pins one and closes one; a pinned tab stays in f
   const c = await call("side_pane_show", { kind: "table", title: "C", columns: ["x"], rows: [] });
   assert.equal(pane().active, a.id, "a bot doesn't take the person off a tab they pinned");
   assert.match(c.note, /pinned another panel/);
-  assert.deepEqual([pane().panels.find((p) => p.id === c.id).unseen, pane().ask.panelId], [true, a.id]);
+  assert.equal(pane().panels.find((p) => p.id === c.id).unseen, true);
   ws.sidepane.act(chat.id, "select", c.id);
   assert.equal(pane().panels.find((p) => p.id === c.id).unseen, undefined);
   ws.sidepane.act(chat.id, "unpin", a.id);
@@ -225,9 +207,9 @@ test("a bot changes and closes its own panels only, and can ask for the pane to 
   assert.equal((await scout.call("side_pane_list", {})).panels[0].yours, false);
   assert.deepEqual(await scout.call("side_pane_update", { id: (await scout.call("side_pane_show", { kind: "table", title: "Scout's", columns: ["a", "b"], rows: [] })).id, rows: [["1", "2"]] }).then((out) => out.updated), true);
   assert.deepEqual(pane().panels[1].rows, [["1", "2"]]);
-  const seq = pane().ask.seq;
+  assert.equal(pane().ask, undefined);
   assert.deepEqual(await scout.call("side_pane_close", {}), { closed: "pane", left: 2 });
-  assert.deepEqual([pane().ask.seq, pane().ask.close], [seq + 1, true]);
+  assert.deepEqual([pane().ask.seq, pane().ask.close], [1, true]);
   const own = pane().panels[1].id;
   assert.deepEqual(await scout.call("side_pane_close", { id: own }), { closed: own, left: 1 });
   await assert.rejects(scout.call("side_pane_close", { id: own }), /no longer exists/);
@@ -237,9 +219,9 @@ test("a website's address is checked before anything is shown", async (t) => {
   const { turn, pane } = rig(t);
   const { call } = turn();
   const out = await call("side_pane_web", { url: " https://www.example.com/pricing?plan=team ", title: "Pricing" });
-  assert.deepEqual([out.kind, out.title, out.url, out.opened], ["web", "Pricing", "https://www.example.com/pricing?plan=team", true]);
+  assert.deepEqual([out.kind, out.title, out.url, out.opened], ["web", "Pricing", "https://www.example.com/pricing?plan=team", false]);
   assert.equal((await call("side_pane_web", { url: "http://localhost:5173/" })).title, "localhost", "a site running on this computer can be shown");
-  assert.equal((await call("side_pane_web", { url: "http://127.0.0.1:3000/" })).opened, true);
+  assert.equal((await call("side_pane_web", { url: "http://127.0.0.1:3000/" })).title, "127.0.0.1");
   const before = pane().panels.length;
   for (const [url, why] of [
     ["file:///etc/passwd", /Only http and https/],
