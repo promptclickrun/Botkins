@@ -91,7 +91,8 @@ export default function FollowingUp({ state, goals, openGoal, openChat, fail }: 
     setBusy(row.matterId);
     try {
       // The goal is made first, then linked through the queue: one watch, and never a second goal.
-      const done = await promoteToGoal(part, row, outbox, { call, createGoal: () => window.botkins.goalCreate!({ title: row.what, category: "other" }) });
+      const guard = { hostId: state.remote?.using?.id ?? "local", selection: state.remote?.selection ?? 0 };
+      const done = await promoteToGoal(part, row, outbox, { call, createGoal: () => window.botkins.goalCreate!({ title: row.what, category: "other" }, guard) });
       setNotice(done.message);
     } catch (e) {
       fail(e);

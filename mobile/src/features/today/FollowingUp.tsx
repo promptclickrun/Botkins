@@ -13,7 +13,7 @@ import { call, outbox } from "./followingOutbox";
 import { openChat } from "@/features/chat/navigate";
 import type { BoardItem, Bot } from "@/link/types";
 import { usePart } from "@/state/hooks";
-import { api } from "@/state/link";
+import { api, createFollowingGoal } from "@/state/link";
 import { showToast, useApp } from "@/state/store";
 import { Badge, BotAvatar, Button, Group, Label, radius, Row, space, T, useTheme } from "@/ui";
 
@@ -86,7 +86,7 @@ export function FollowingUp({ bots, goals, openGoal }: { bots: Bot[]; goals: Boa
     setBusy(true);
     try {
       // The goal is made first, then linked through the queue: one watch, and never a second goal.
-      const done = await promoteToGoal(part, row, outbox, { call, createGoal: () => api.goalCreate({ title: row.what, category: "other" }) });
+      const done = await promoteToGoal(part, row, outbox, { call, createGoal: () => createFollowingGoal(part.hostId, row.what) });
       showToast(done.message, done.state === "failed" ? "error" : "success");
     } catch (e) {
       showToast(e instanceof Error ? e.message : String(e), "error");

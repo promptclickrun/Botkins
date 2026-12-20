@@ -25,6 +25,7 @@ import {
   unscopeValueForHost,
 } from "../desktop/unified-hosts.mjs";
 import { RemoteHosts, snapshotOf } from "../desktop/remotehosts.mjs";
+import { remoteWindow } from "../desktop/remote-window.mjs";
 import { decide } from "../desktop/notify.mjs";
 import { hostsApi } from "../desktop/terminal/control-hosts.mjs";
 
@@ -133,6 +134,20 @@ test("a private follow-up cannot cross a host switch or use its matter namespace
   assert.equal(snapshotOf(remote.parts).improvement, undefined);
   await assert.rejects(remote.call("improvementMutate", [request]));
   assert.equal(sent.length, 1);
+});
+
+test("after an asynchronous queue restore, promotion cannot put a private title on a different computer", async () => {
+  const sent = [];
+  const remote = {
+    selection: 2, isUnified: () => false, inUse: () => ({ id: "link-b", state: "online" }),
+    bind: () => ({ still: () => true, capabilities: ["continuous-improvement-v1"], call: (name, args) => sent.push([name, args]) }),
+  };
+  const route = remoteWindow({ remote, host: {}, local: () => assert.fail("local fallback") });
+  const goal = { title: "Private title", category: "other" };
+  await assert.rejects(route.call("goalCreate", [goal, { selection: 1, hostId: "link-a" }]), /computer changed/);
+  assert.equal(sent.length, 0);
+  await route.call("goalCreate", [goal, { selection: 2, hostId: "link-b" }]);
+  assert.deepEqual(sent, [["goalCreate", [goal]]]);
 });
 
 test("scopeId and parseScopedId round-trip arbitrary host and entity IDs including tildes", () => {

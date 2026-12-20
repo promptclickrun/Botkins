@@ -1916,6 +1916,19 @@ async function handleMergedSpaceCall(method: string, args: unknown[], primaryId:
   return undefined;
 }
 
+function followingHostMatches(hostId: unknown) {
+  const { pairing, parts, synced, link } = useApp.getState();
+  return !pool.size && synced && link === "online" && !!pairing && !pairing.member && parts.meta?.you?.kind === "owner" &&
+    parts.meta.serverId === pairing.serverId && parts.meta.capabilities.includes("continuous-improvement-v1") &&
+    !!parts.improvement?.hostId && hostId === parts.improvement.hostId;
+}
+
+/** A promotion can resume after the keychain unlocks. Recheck before sending even the goal title. */
+export function createFollowingGoal(hostId: string, title: string) {
+  if (!followingHostMatches(hostId)) throw new LinkError("offline", "The computer changed. Reopen Following up.");
+  return api.goalCreate({ title, category: "other" });
+}
+
 /** The computer's calls, by name: `await api.addBot({...})`. Each rejects with a LinkError. */
 export const api = new Proxy({} as Api, {
   get: (_target, method: string) => (...args: unknown[]) => {
@@ -1958,11 +1971,8 @@ export const api = new Proxy({} as Api, {
     }
     if (!client) return Promise.reject(new LinkError("offline", "Pair with your computer first."));
     if (method === "improvementRead" || method === "improvementMutate") {
-      const { pairing, parts, synced, link } = useApp.getState();
       const request = args[0];
-      if (!synced || link !== "online" || !pairing || pairing.member || parts.meta?.you?.kind !== "owner" ||
-          parts.meta.serverId !== pairing.serverId || !parts.meta.capabilities.includes("continuous-improvement-v1") ||
-          !parts.improvement?.hostId || !request || typeof request !== "object" || !("hostId" in request) || request.hostId !== parts.improvement.hostId) {
+      if (!request || typeof request !== "object" || !("hostId" in request) || !followingHostMatches(request.hostId)) {
         return Promise.reject(new LinkError("offline", "Reconnect to the original computer to use Following up."));
       }
     }

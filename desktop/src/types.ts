@@ -2587,7 +2587,7 @@ declare global {
       /** One versioned Following up change. Retry the exact command after an interruption. */
       improvementMutate(input: ImprovementCommand): Promise<ImprovementMutationResult>;
       /** Creates a top-level goal or level-1 subgoal ("goal-workspaces-v1"). */
-      goalCreate?(input: GoalCreateInput): Promise<BoardItem>;
+      goalCreate?(input: GoalCreateInput, guard?: { hostId: string; selection: number }): Promise<BoardItem>;
       /** Reads a goal's board record, subgoals, study state, progress log, briefing letters, notes, and files ("goal-workspaces-v1"). */
       goalRead?(goalId: string, opts?: GoalReadOptions): Promise<GoalWorkspaceDetail>;
       /** Appends a dated §4 provenance progress entry to a goal's progress.jsonl ("goal-workspaces-v1"). */
