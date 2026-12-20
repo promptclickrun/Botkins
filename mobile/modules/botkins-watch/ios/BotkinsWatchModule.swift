@@ -161,14 +161,18 @@ private final class PhoneWatchSession: NSObject, WCSessionDelegate {
 
   private var emit: ((String, [String: Any]) -> Void)?
   private var pendingCommands: [[String: Any]] = []
-  private var messageReplies: [String: ([String: Any]) -> Void] = [:]
+  private static let launchLimit: Duration = .seconds(22)
+  private static let resultLimit: Duration = .seconds(60)
+  private var messages = WatchMessageResults()
+  private var messageTimeouts: [String: Task<Void, Never>] = [:]
   private var startTask: UIBackgroundTaskIdentifier = .invalid
   private var startTaskTimer: Task<Void, Never>?
   func shutdown() {
-    for id in Array(messageReplies.keys) {
+    for id in messages.ids {
       messageResult(id, chatId: nil, problem: "Check the chat on your iPhone.")
     }
     disconnect?.cancel()
+    disconnect = nil
     rtc?.close()
     rtc = nil
     if voiceSession != nil { try? AVAudioSession.sharedInstance().setActive(false, options: [.notifyOthersOnDeactivation]) }
@@ -183,6 +187,7 @@ private final class PhoneWatchSession: NSObject, WCSessionDelegate {
   private var outputRate: UInt32 = 24_000
   private var lastSnapshot: String?
   private var disconnect: Task<Void, Never>?
+  private var lastContact = ContinuousClock.now
   private var rtc: WatchRTCPeer?
   private var lastRtcLevel = Date.distantPast
   private var keepAliveEngine: AVAudioEngine?
@@ -280,6 +285,8 @@ private final class PhoneWatchSession: NSObject, WCSessionDelegate {
     guard let session = self.session, session.isPaired, session.isWatchAppInstalled, session.isReachable else {
       throw Exception(name: "E_WATCH_UNREACHABLE", description: "The Watch and iPhone are not reachable.")
     }
+    self.disconnect?.cancel()
+    self.disconnect = nil
     self.voiceSession = sessionId
     self.inputSequence = 0
     self.outputSequence = 0
@@ -333,6 +340,7 @@ private final class PhoneWatchSession: NSObject, WCSessionDelegate {
     try? AVAudioSession.sharedInstance().setActive(false, options: [.notifyOthersOnDeactivation])
     self.endStartBackgroundTask()
     self.disconnect?.cancel()
+    self.disconnect = nil
     var message: [String: Any] = ["kind": "voiceEnded", "sessionId": sessionId]
     message["reason"] = reason
     self.send(message)
@@ -492,8 +500,8 @@ private final class PhoneWatchSession: NSObject, WCSessionDelegate {
 
   private func sendOutputPacket(_ data: Data, over session: WCSession, sessionId: String) {
     session.sendMessageData(data, replyHandler: nil) { [weak self] error in
-      // Reachability already gives a disconnected Watch time to return.
-      if (error as? WCError)?.code == .notReachable { return }
+      // Live audio cannot be replayed. Drop individual frames lost during a wrist transition.
+      if let code = (error as? WCError)?.code, code == .notReachable || code == .deliveryFailed { return }
       Task { @MainActor in
         guard let self, self.voiceSession == sessionId else { return }
         let event = self.rtc?.sessionId == sessionId ? "rtcInterrupted" : "interrupted"
@@ -518,23 +526,32 @@ private final class PhoneWatchSession: NSObject, WCSessionDelegate {
       "installed": session.isWatchAppInstalled,
     ])
     if !reachable { cacheLatestSnapshot(session) }
-    disconnect?.cancel()
-    disconnect = nil
-    if !reachable, let id = voiceSession {
-      disconnect = Task { @MainActor [weak self] in
-        try? await Task.sleep(nanoseconds: 3_000_000_000)
-        guard !Task.isCancelled, self?.session?.isReachable == false, self?.voiceSession == id else { return }
-        if self?.rtc?.sessionId == id {
-          self?.emit?("rtcInterrupted", ["sessionId": id, "failed": true])
-        } else {
-          self?.emit?("interrupted", ["sessionId": id, "began": true, "failed": true])
+    if reachable || !session.isPaired || !session.isWatchAppInstalled {
+      disconnect?.cancel()
+      disconnect = nil
+      return
+    }
+    // iPhone reachability describes interactive delivery to the Watch. Its microphone can
+    // still be live. Only end after a full minute with neither reachability nor call audio.
+    guard let id = voiceSession, disconnect == nil else { return }
+    lastContact = .now
+    disconnect = Task { @MainActor [weak self] in
+      while let self, self.voiceSession == id, !Task.isCancelled {
+        let deadline = self.lastContact.advanced(by: .seconds(60))
+        try? await Task.sleep(until: deadline, clock: .continuous)
+        guard !Task.isCancelled, self.voiceSession == id else { return }
+        if session.isReachable {
+          self.tellReachability(session)
+          return
         }
-        self?.send(["kind": "voiceEnded", "sessionId": id, "reason": "The Watch and iPhone lost their connection."])
-        self?.rtc?.close()
-        self?.rtc = nil
-        self?.stopKeepAliveAudio()
-        try? AVAudioSession.sharedInstance().setActive(false, options: [.notifyOthersOnDeactivation])
-        self?.voiceSession = nil
+        if self.lastContact.duration(to: .now) < .seconds(60) { continue }
+        let event = self.rtc?.sessionId == id ? "rtcInterrupted" : "interrupted"
+        let reason = "The Watch and iPhone lost their connection."
+        self.emit?(event, ["sessionId": id, "began": true, "failed": true, "problem": reason])
+        self.rtc?.close()
+        self.rtc = nil
+        self.voiceEnded(id, reason)
+        return
       }
     }
   }
@@ -569,9 +586,12 @@ private final class PhoneWatchSession: NSObject, WCSessionDelegate {
       return
     }
     Task { @MainActor in
+      if message["kind"] as? String == "messageStatus", let id = message["requestId"] as? String {
+        replyHandler(messages.status(id) ?? [:])
+        return
+      }
       if message["command"] as? String == "sendMessage" {
         guard let id = message["requestId"] as? String, UUID(uuidString: id) != nil,
-              messageReplies[id] == nil, messageReplies.count < 4,
               let text = message["text"] as? String, (1...1500).contains(text.utf16.count),
               !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !text.contains("\0"),
               let bot = message["botId"] as? String, (1...200).contains(bot.utf16.count),
@@ -581,16 +601,40 @@ private final class PhoneWatchSession: NSObject, WCSessionDelegate {
           replyHandler(["problem": "Check your message and try again."])
           return
         }
-        // Keep the WCSession reply open through the background wake and the computer's send RPC.
-        messageReplies[id] = replyHandler
+        if let known = messages.status(id) {
+          replyHandler(known)
+          return
+        }
+        // A cold launch, sync and send can outlive the interactive WCSession reply.
+        // Older Watches expect the final result in that same reply.
+        let separate = message["separateResult"] as? Bool == true
+        let deliver: ([String: Any]) -> Void
+        if separate {
+          deliver = { [weak self] receipt in self?.sendReceipt(receipt) }
+        } else {
+          deliver = replyHandler
+        }
+        guard messages.begin(id, deliver: deliver) else {
+          replyHandler(["problem": "Please wait for the other messages to send."])
+          return
+        }
         beginStartBackgroundTask()
+        if separate { replyHandler(["pending": id]) }
+        messageTimeouts[id] = Task { @MainActor [weak self] in
+          try? await Task.sleep(for: Self.launchLimit)
+          guard !Task.isCancelled, let self else { return }
+          // Drop commands still awaiting JS boot. Allow an already dispatched RPC to finish.
+          if separate && !self.pendingCommands.contains(where: { ($0["command"] as? [String: Any])?["requestId"] as? String == id }) {
+            try? await Task.sleep(for: Self.resultLimit - Self.launchLimit)
+            guard !Task.isCancelled else { return }
+          }
+          self.messageResult(id, chatId: nil, problem: "Check the chat before trying again.")
+        }
         var command: [String: Any] = [
           "command": "sendMessage", "text": text, "requestId": id, "computerId": computer, "botId": bot,
         ]
         command["chatId"] = message["chatId"]
         dispatchCommand(["command": command])
-        try? await Task.sleep(for: .seconds(22))
-        messageResult(id, chatId: nil, problem: "No confirmation. Check the chat before sending again.")
         return
       }
       accept(message)
@@ -599,12 +643,23 @@ private final class PhoneWatchSession: NSObject, WCSessionDelegate {
   }
 
   func messageResult(_ id: String, chatId: String?, problem: String?) {
-    guard let reply = messageReplies.removeValue(forKey: id) else { return }
+    messageTimeouts.removeValue(forKey: id)?.cancel()
     pendingCommands.removeAll { ($0["command"] as? [String: Any])?["requestId"] as? String == id }
-    var result: [String: Any] = ["sent": problem == nil]
-    result["chatId"] = chatId
-    result["problem"] = problem
-    reply(result)
+    messages.finish(id, chatId: chatId, problem: problem)
+  }
+
+  /// Only the receipt may be delivered later. Never queue a send or a draft for replay.
+  private func sendReceipt(_ receipt: [String: Any]) {
+    guard let session, session.activationState == .activated, session.isWatchAppInstalled else { return }
+    if session.isReachable {
+      session.sendMessage(receipt, replyHandler: { _ in }) { _ in
+        if session.activationState == .activated && session.isWatchAppInstalled {
+          session.transferUserInfo(receipt)
+        }
+      }
+    } else {
+      session.transferUserInfo(receipt)
+    }
   }
 
   // Marketplace art is content-addressed. Answer once per head, outside the chat snapshot
@@ -642,6 +697,7 @@ private final class PhoneWatchSession: NSObject, WCSessionDelegate {
           packet.sessionId == voiceSession,
           packet.sequence > inputSequence else { return }
     inputSequence = packet.sequence
+    if disconnect != nil { lastContact = .now }
     if rtc?.sessionId == packet.sessionId {
       rtc?.input(packet.pcm)
       return
@@ -672,6 +728,7 @@ private final class PhoneWatchSession: NSObject, WCSessionDelegate {
       return
     }
     guard let command = message["command"] as? String, command != "sendMessage" else { return }
+    if command == "endVoice", let id = message["sessionId"] as? String, id != voiceSession { return }
     var value: [String: Any] = ["command": command]
     if let flag = message["value"] as? Bool { value["value"] = flag }
     if message["fresh"] as? Bool == true { value["fresh"] = true }

@@ -2,7 +2,7 @@
 // keeps the same composer, keyboard, watched reply and anchored transcript in place.
 import { router, useIsFocused, useNavigation } from "expo-router";
 import { Maximize2, X } from "lucide-react-native";
-import { type ReactNode, useContext, useEffect, useRef, useState } from "react";
+import { type ReactNode, useContext, useLayoutEffect, useRef, useState } from "react";
 import { WindowRegion } from "@/ui/windowRegion";
 import { I18nManager, Keyboard, Platform, StyleSheet, useWindowDimensions, View } from "react-native";
 import { GestureDetector, usePanGesture } from "react-native-gesture-handler";
@@ -18,11 +18,16 @@ export type SheetHeader = (content?: ReactNode, botHeader?: (close: ReactNode, e
 
 export function InboxChatSheet({ children, initiallyExpanded = false }: { children: (height: number, header: SheetHeader) => ReactNode; initiallyExpanded?: boolean }) {
   const { colors } = useTheme();
-  const { height: displayHeight, width: displayWidth } = useWindowDimensions();
-  const region = useContext(WindowRegion);
-  const height = displayHeight - (region.marginBottom ?? 0);
-  const width = displayWidth - (region.marginRight ?? 0);
-  const insets = useSafeAreaInsets();
+  const window = useWindowDimensions();
+  const regular = useSafeAreaInsets();
+  const { viewport, marginBottom = 0, marginRight = 0 } = useContext(WindowRegion);
+  const insets = viewport?.insets ?? regular;
+  const height = (viewport ?? window).height - marginBottom;
+  // Only Duo gets corner-adapted padding from the stack. Let regular sheets
+  // continue to follow their own cutout as the phone turns.
+  const width = viewport ? viewport.width - marginRight - insets.left - insets.right : window.width - marginRight;
+  const left = viewport ? 0 : insets.left;
+  const right = viewport ? 0 : insets.right;
   const focused = useIsFocused();
   const navigation = useNavigation();
   const closing = useRef(false);
@@ -37,10 +42,14 @@ export function InboxChatSheet({ children, initiallyExpanded = false }: { childr
   // Only a dismissal drag may translate the composer below that edge.
   const pull = useSharedValue(0);
   const duration = reduced ? 0 : 220;
-  useEffect(() => {
-    top.value = withTiming(rest, { duration });
-    pull.value = withTiming(0, { duration });
-  }, [top, pull, rest, duration, focused]);
+  const previousSize = useRef({ width, height });
+  useLayoutEffect(() => {
+    const resized = previousSize.current.width !== width || previousSize.current.height !== height;
+    previousSize.current = { width, height };
+    // A fold or rotation has already moved the stack. Don't animate from the old display.
+    top.value = resized ? rest : withTiming(rest, { duration });
+    pull.value = resized ? 0 : withTiming(0, { duration });
+  }, [top, pull, rest, duration, focused, width, height]);
   const close = () => {
     // A notification can push another chat before a gesture reaches the JS thread.
     if (closing.current || !navigation.isFocused()) return;
@@ -119,7 +128,7 @@ export function InboxChatSheet({ children, initiallyExpanded = false }: { childr
     !full && <IconButton label="Expand chat" icon={Maximize2} size={44} onPress={expand} />,
   ) : (
     <GestureDetector gesture={pan}>
-      <View collapsable={false} style={{ paddingLeft: insets.left + space.sm, paddingRight: insets.right + space.sm, paddingBottom: space.xs }}>
+      <View collapsable={false} style={{ paddingLeft: left + space.sm, paddingRight: right + space.sm, paddingBottom: space.xs }}>
         <Glass style={{ flexDirection: "row", alignItems: "center", minHeight: 50, borderRadius: radius.pill, paddingHorizontal: space.xs }}>
           <IconButton label="Close chat" icon={X} size={44} onPress={close} />
           {content ?? <View style={{ flex: 1 }} />}

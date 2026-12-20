@@ -11,8 +11,7 @@ import { MenuView } from "@react-native-menu/menu";
 import { router, useIsFocused } from "expo-router";
 import { Ellipsis, PanelLeftClose, Search, SquarePen, X } from "lucide-react-native";
 import { memo, type ReactNode, startTransition, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Platform, StyleSheet, TextInput, useWindowDimensions, View } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { Platform, StyleSheet, TextInput, View } from "react-native";
 import type { ChatSummary, MessagePin, Section } from "@/link/types";
 import { useBots, useCan, useCapability, useChats, useOnline, usePart, useSettings, useReady } from "@/state/hooks";
 import { isRoutineChat } from "../../../link-host/routine-chat.mjs";
@@ -203,10 +202,9 @@ const ChatListSidebar = memo(function ChatListSidebar({
   const { colors } = useTheme();
   const backdrop = usePrefs((prefs) => prefs.backdrop);
   const hasBackdrop = backdrop !== "clean";
-  const insets = useSafeAreaInsets();
   // Beside the side rail on iPhone Duo, and with no room for a tab bar that is in the rail.
   const shape = useShape();
-  const { height } = useWindowDimensions();
+  const { height, insets } = shape.viewport;
   const frame = useMemo<ChatBoardFrame>(
     () => ({
       // The title bar above the list takes the status bar's room.
@@ -215,9 +213,9 @@ const ChatListSidebar = memo(function ChatListSidebar({
       left: space.xl + shape.left,
       right: inner ? space.lg : space.xl + shape.right,
       edgeTop: insets.top,
-      edgeBottom: height - shape.tabRoom - insets.bottom,
+      edgeBottom: height - (shape.margins.marginBottom ?? 0) - shape.tabRoom - insets.bottom,
     }),
-    [insets.top, insets.bottom, shape.tabRoom, shape.left, shape.right, inner, height],
+    [insets.top, insets.bottom, shape.tabRoom, shape.left, shape.right, shape.margins.marginBottom, inner, height],
   );
 
   const [query, setQuery] = useState("");
@@ -380,7 +378,7 @@ function ChatListScreen({ ready }: { ready: boolean }) {
   const chats = useChats();
   const settings = useSettings();
   const shape = useShape();
-  const { width, height } = useWindowDimensions();
+  const { width, height } = shape.viewport;
   // Room for the list beside a chat.
   const room = shape.wide && shape.pose !== "laptop" && !(shape.duo && height >= width && shape.pose !== "book");
   const tablet = isTablet({ width, height, ios: Platform.OS === "ios", pad: Platform.OS === "ios" && Platform.isPad });
@@ -394,7 +392,7 @@ function ChatListScreen({ ready }: { ready: boolean }) {
   const taps = useChatSplit((state) => state.taps);
   // The Threads list shown over or beside the Duo chat closes on chat selection or a pose change.
   const listShown = useChatSplit((state) => (tablet ? false : state.listShown));
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!tablet) setChatListShown(false);
   }, [tablet, pickedId, taps, shape.pose, shape.wide]);
 

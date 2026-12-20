@@ -18,6 +18,7 @@ final class WatchSession: NSObject, ObservableObject, WCSessionDelegate {
   @Published private(set) var thread: WatchThread?
   private var requestedArt = Set<String>()
   private var savedDraft: WatchThread?
+  private var messageTimeout: Task<Void, Never>?
 
   @Published private(set) var audioPaused = false
   private var activated = false
@@ -109,10 +110,18 @@ final class WatchSession: NSObject, ObservableObject, WCSessionDelegate {
 
   func handleSceneActive() {
     guard WCSession.isSupported() else { return }
-    if !reachable { beginConnectGrace() }
     requestedArt.removeAll()
-    fetchArt()
-    refresh(silent: true)
+    pendingRefresh = true
+    let session = WCSession.default
+    if session.activationState == .activated {
+      activated = true
+      updateReachability(session)
+    } else {
+      activated = false
+      reachable = false
+      session.activate()
+    }
+    if !reachable { beginConnectGrace() }
   }
 
   private func publishIdentity() {
@@ -171,23 +180,50 @@ final class WatchSession: NSObject, ObservableObject, WCSessionDelegate {
   }
 
   func sendMessage(_ thread: WatchThread) {
-    guard self.thread === thread else { return }
-    guard activated, reachable, snapshot.computer?.id == thread.computerId else {
+    guard self.thread === thread, thread.canSend else { return }
+    guard activated, WCSession.default.isReachable, snapshot.computer?.id == thread.computerId else {
+      thread.composing = true
       thread.problem = "Reconnect your iPhone to send."
       return
     }
-    guard let request = thread.beginSend() else { return }
+    guard let request = thread.beginSend(), let id = thread.requestId else { return }
+    messageTimeout?.cancel()
+    messageTimeout = Task { @MainActor [weak self, weak thread] in
+      // Ask for a missed receipt before exposing a manual retry. No message text
+      // is sent by the query, even when the original acknowledgement was lost.
+      try? await Task.sleep(for: .seconds(20))
+      guard !Task.isCancelled, let self, let thread, self.thread === thread, thread.requestId == id else { return }
+      self.checkMessageStatus()
+      try? await Task.sleep(for: .seconds(10))
+      if !Task.isCancelled && self.thread === thread { thread.unconfirmed(id) }
+    }
     WCSession.default.sendMessage(request, replyHandler: { [weak self] reply in
+      Task { @MainActor in self?.receiveResult(reply, for: id) }
+    }, errorHandler: { [weak self] _ in
+      // Delivery of the acknowledgement can fail even though the phone has the message.
       Task { @MainActor in
-        guard let self, self.thread === thread else { return }
-        thread.finishSend(reply)
-        self.refresh(silent: true)
-      }
-    }, errorHandler: { _ in
-      Task { @MainActor in
-        thread.finishSend(["problem": "No confirmation. Check the chat before sending again."])
+        guard let self, self.thread?.requestId == id else { return }
+        self.checkMessageStatus()
       }
     })
+  }
+
+  private func checkMessageStatus() {
+    guard activated, reachable, let id = thread?.requestId else { return }
+    WCSession.default.sendMessage(["kind": "messageStatus", "requestId": id], replyHandler: { [weak self] reply in
+      guard (reply["requestId"] as? String) == id else { return }
+      Task { @MainActor in self?.receiveResult(reply, for: id) }
+    }, errorHandler: nil)
+  }
+
+  private func receiveResult(_ result: [String: Any], for id: String) {
+    let target = thread?.requestId == id ? thread : savedDraft
+    guard let target, target.finishSend(result, for: id) else { return }
+    if target === thread {
+      messageTimeout?.cancel()
+      messageTimeout = nil
+      refresh(silent: true)
+    }
   }
 
   func openOnPhone() {
@@ -279,7 +315,12 @@ final class WatchSession: NSObject, ObservableObject, WCSessionDelegate {
 
   func endVoice() {
     cancelPendingVoiceStart()
-    send(["command": "endVoice"], silent: true)
+    let ended = activeSessionId
+    send(["command": "endVoice"], silent: true) {
+      // Never queue an unscoped control. This hangup belongs only to the old call.
+      guard let ended, WCSession.default.activationState == .activated else { return }
+      WCSession.default.transferUserInfo(["command": "endVoice", "sessionId": ended])
+    }
     stopAudio(nil)
   }
 
@@ -318,6 +359,10 @@ final class WatchSession: NSObject, ObservableObject, WCSessionDelegate {
       if let thread, next.botFor(thread.bot.id) == nil { self.thread = nil }
       if let savedDraft, next.botFor(savedDraft.bot.id) == nil { self.savedDraft = nil }
     }
+    if thread == nil {
+      messageTimeout?.cancel()
+      messageTimeout = nil
+    }
     snapshot = next
     if next.bot != nil {
       Self.saveCachedSnapshot(next)
@@ -329,6 +374,10 @@ final class WatchSession: NSObject, ObservableObject, WCSessionDelegate {
     issue = nil
     if !next.voice.active, activeSessionId != nil {
       stopAudio(next.voice.problem)
+    }
+    if localVoice?.status == "ended", let ended = localVoice?.sessionId, next.voice.sessionId == ended {
+      // A delayed snapshot must not resurrect a call we hung up while unreachable.
+      return
     }
     if activeSessionId != nil, activeSessionId == next.voice.sessionId {
       localVoice = next.voice
@@ -343,12 +392,16 @@ final class WatchSession: NSObject, ObservableObject, WCSessionDelegate {
   private func accept(_ message: [String: Any]) {
     if let text = message["snapshot"] { acceptSnapshot(text) }
     switch message["kind"] as? String {
+    case "messageResult":
+      if let id = message["requestId"] as? String { receiveResult(message, for: id) }
     case "clear":
       cancelPendingVoiceStart()
       stopAudio(nil)
       activeSessionId = nil
       localVoice = nil
       Self.clearCachedSnapshot()
+      messageTimeout?.cancel()
+      messageTimeout = nil
       thread = nil
       savedDraft = nil
       snapshot = .empty
@@ -526,6 +579,8 @@ final class WatchSession: NSObject, ObservableObject, WCSessionDelegate {
   }
 
   private func stopAudio(_ reason: String?, deactivateSession: Bool = true) {
+    disconnect?.cancel()
+    disconnect = nil
     interruptibleAttempt = nil
     resuming?.cancel()
     resuming = nil
@@ -558,7 +613,10 @@ final class WatchSession: NSObject, ObservableObject, WCSessionDelegate {
     WCSession.default.sendMessageData(data, replyHandler: nil) { [weak self] error in
       Task { @MainActor in
         guard let self, self.activeSessionId == sessionId else { return }
-        if (error as? WCError)?.code == .notReachable { return }
+        if let code = (error as? WCError)?.code, code == .notReachable || code == .deliveryFailed {
+          if self.reachable && !WCSession.default.isReachable { self.updateReachability(.default) }
+          return
+        }
         let reason = "Watch audio could not reach the iPhone. " + error.localizedDescription
         self.send(["kind": "audioInterrupted", "sessionId": sessionId, "failed": true, "problem": reason])
         self.stopAudio(reason)
@@ -656,11 +714,13 @@ final class WatchSession: NSObject, ObservableObject, WCSessionDelegate {
   }
 
   private func updateReachability(_ session: WCSession) {
-    reachable = session.isReachable
+    let wasReachable = reachable
+    reachable = activated && session.isReachable
     paired = session.isCompanionAppInstalled
-    disconnect?.cancel()
-    disconnect = nil
     if reachable {
+      disconnect?.cancel()
+      disconnect = nil
+      checkMessageStatus()
       fetchArt()
       connectGrace?.cancel()
       connectGrace = nil
@@ -671,16 +731,18 @@ final class WatchSession: NSObject, ObservableObject, WCSessionDelegate {
         waiting.task.cancel()
         sendStartVoiceCommand(chatId: waiting.chatId)
       }
-      if pendingRefresh || activeSessionId == nil {
+      if pendingRefresh || !wasReachable || activeSessionId == nil {
         refresh(silent: true)
       }
       return
     }
-    guard activeSessionId != nil else { return }
+    guard let id = activeSessionId, disconnect == nil else { return }
+    // Keep the audio session active through wrist-down or a temporary radio handoff.
     disconnect = Task { @MainActor [weak self] in
-      try? await Task.sleep(for: .seconds(3))
-      guard !Task.isCancelled, self?.reachable == false else { return }
-      self?.stopAudio("The Watch and iPhone lost their connection.")
+      try? await Task.sleep(for: .seconds(60))
+      guard !Task.isCancelled, let self, self.activeSessionId == id else { return }
+      if session.isReachable { self.updateReachability(session) }
+      else { self.stopAudio("The Watch and iPhone lost their connection.") }
     }
   }
 

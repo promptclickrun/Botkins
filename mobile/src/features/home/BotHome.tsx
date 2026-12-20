@@ -3,7 +3,6 @@
 import { useIsFocused } from "expo-router";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { View } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ChatPane } from "@/features/chat/ChatScreen";
 import { BotChatHeader } from "@/features/chat/BotChatHeader";
 import { openChat } from "@/features/chat/navigate";
@@ -29,10 +28,9 @@ function Waiting({ strip, children }: { strip?: ReactNode; children: ReactNode }
   const { colors } = useTheme();
   const backdrop = usePrefs((prefs) => prefs.backdrop);
   const hasBackdrop = backdrop !== "clean";
-  const insets = useSafeAreaInsets();
   const shape = useShape();
   return (
-    <View style={{ flex: 1, ...shape.margins, backgroundColor: hasBackdrop ? "transparent" : colors.canvas, paddingLeft: shape.left, paddingRight: shape.right, paddingTop: rowTop(insets.top) }}>
+    <View style={{ flex: 1, ...shape.margins, backgroundColor: hasBackdrop ? "transparent" : colors.canvas, paddingLeft: shape.left, paddingRight: shape.right, paddingTop: rowTop(shape.top) }}>
       {hasBackdrop && <BackdropLayer backdrop={backdrop} />}
       {strip}
       <View style={{ paddingHorizontal: space.xl, paddingTop: space.sm }}>

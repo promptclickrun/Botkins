@@ -152,7 +152,6 @@ export function Page({ title, caption, actions, pinned, viewKey, children, tab, 
   const { colors } = useTheme();
   const backdrop = usePrefs((prefs) => prefs.backdrop);
   const hasBackdrop = backdrop !== "clean";
-  const insets = useSafeAreaInsets();
   const headerHeight = useContext(HeaderHeightContext) ?? 0;
   const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
   useScrollToTop(scrollRef);
@@ -163,6 +162,7 @@ export function Page({ title, caption, actions, pinned, viewKey, children, tab, 
   }, [viewKey]);
   // A tab's root lays itself out beside the side rail (a pushed page gets that room from its stack).
   const shape = useShape();
+  const { insets } = shape.viewport;
   const wrap = useContext(WrapRows);
   const pushedTab = usePageRoot();
   const nativeTitle = (!tab || pushedTab) && typeof title === "string" ? title : undefined;

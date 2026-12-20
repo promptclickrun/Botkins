@@ -18,7 +18,7 @@ function chatOptions(insets = { top: 0, bottom: 0, left: 0, right: 84 }) {
   return phoneModule("../src/features/chat/ChatOptions", {
     "react-native": { Platform: { OS: "ios" }, Modal: "Modal", Pressable: "Pressable", ScrollView: "ScrollView", View: "View", StyleSheet: {}, useWindowDimensions: () => ({ width: 466, height: 678 }) },
     "react-native-safe-area-context": { useSafeAreaInsets: () => insets },
-    "@/ui/useShape": { useShape: () => ({ ...insets, rail: "right", pose: "flat", fold: null }) },
+    "@/ui/useShape": { useShape: () => ({ ...insets, viewport: { width: 466, height: 678, insets }, rail: "right", pose: "flat", fold: null }) },
     "lucide-react-native": new Proxy({}, { get: (_, key) => String(key) }),
     "@/ui": { Glass: "Glass", T: "T", Row: "Row", Button: "Button", radius: {}, space: { sm: 8, lg: 16 }, tint: () => "", useTheme: () => ({ colors: {} }) },
   }).ChatOptions;

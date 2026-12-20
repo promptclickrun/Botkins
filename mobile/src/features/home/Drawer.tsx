@@ -1,13 +1,13 @@
 // Phone shortcuts, the shared Inbox count, pinned and recent threads, and computer controls.
 import { type Href, router, useLocalSearchParams } from "expo-router";
 import { Ellipsis, House, Inbox, MessageCircle, Plus, Search as SearchIcon, Settings, SquarePen, X, type LucideIcon } from "lucide-react-native";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { I18nManager, ScrollView, StyleSheet, useWindowDimensions, View } from "react-native";
 import { GestureDetector, usePanGesture } from "react-native-gesture-handler";
 import Animated, { Easing, useAnimatedReaction, useAnimatedStyle, useReducedMotion, useSharedValue, withSpring, withTiming } from "react-native-reanimated";
 import { useDrawerOffset } from "@/ui/drawerOffset";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { usePageInsets } from "@/ui/windowRegion";
+import { usePageInsets, WindowRegion } from "@/ui/windowRegion";
 import { scheduleOnRN } from "react-native-worklets";
 import { openOtherMain, openPlace } from "@/features/all/open";
 import { PLACE_ICONS } from "@/features/all/placeIcons";
@@ -75,7 +75,8 @@ export default function Drawer() {
   const more = placeGroups({ bar, order: moreOrder, hidden }, places).more;
   const today = spaces.find(s => s.builtin === "today" && s.mine && s.apps);
   const insets = usePageInsets(useSafeAreaInsets());
-  const { width } = useWindowDimensions();
+  const window = useWindowDimensions();
+  const { width } = useContext(WindowRegion).viewport ?? window;
   const reduceMotion = !!useReducedMotion();
   const rtl = I18nManager.isRTL;
   const panelWidth = drawerWidth(Math.max(0, width - (insets.left || 0) - insets.right));
@@ -190,6 +191,7 @@ export default function Drawer() {
 
   // Each choice closes the drawer first, then goes, so the next screen isn't drawn under it.
   const go = (then: () => void) => () => {
+    if (closingRef.current) return;
     finishClose();
     setTimeout(then, 0);
   };
@@ -268,7 +270,8 @@ export default function Drawer() {
           <View style={{ borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.line, paddingTop: space.md }}>
             <Label>More</Label>
             {places.includes("spaces") && [...pins.keys()].filter(id => !tabs.includes(id)).map(shortcut)}
-            {more.map(id => route(id, placeTitle(id), PLACE_ICONS[id], () => openPlace(id, "dock")))}
+            {/* The drawer is a stack route. Open the selected page directly after dismissing it. */}
+            {more.map(id => route(id, placeTitle(id), PLACE_ICONS[id], () => openPlace(id)))}
             {today && canCreateSpace && canChatHere && route("new", "Create a space", Plus, () => openNewPanel(today.id, true))}
             {route("bots", "All bots", House, () => listHome ? router.navigate("/conversation" as Href) : openOtherMain("carousel"))}
             {places.includes("spaces") && spaces.filter(s => s.mine && s.builtin && s.builtin !== "today").map(s => route(s.id, s.name, spaceIcon(s), () => openSpace(s.id)))}

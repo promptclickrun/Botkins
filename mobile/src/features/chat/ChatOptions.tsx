@@ -1,10 +1,9 @@
 import type { MenuAction } from "@react-native-menu/menu";
 import { Archive, ArchiveRestore, ChevronLeft, Ellipsis, Eraser, Info, ListChecks, MessagesSquare, Minimize2, RotateCcw, Search, Target, Users, X } from "lucide-react-native";
 import { useState } from "react";
-import { Modal, Platform, Pressable, ScrollView, StyleSheet, useWindowDimensions, View } from "react-native";
+import { Modal, Platform, Pressable, ScrollView, StyleSheet, View } from "react-native";
 import { useShape } from "@/ui/useShape";
 import { menuBounds } from "@/ui/duoLayout";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Button, Glass, radius, Row, space, T, tint, useTheme } from "@/ui";
 import { archiveExplanation, clearExplanation, resetExplanation } from "../../../../desktop/src/shared/chatCanvas";
 
@@ -21,8 +20,8 @@ type Props = {
 
 export function ChatOptions({ main, started, contextSummary, actions, onClose, onPick, onViews, onWork }: Props) {
   const { colors, dark } = useTheme();
-  const insets = useSafeAreaInsets();
-  const bounds = menuBounds({ ...useWindowDimensions(), insets, shape: useShape() });
+  const shape = useShape();
+  const bounds = menuBounds({ ...shape.viewport, shape });
   const [pending, setPending] = useState<"clearCanvas" | "archive" | "reset" | "more">();
   const [submenu, setSubmenu] = useState<string>();
   // UIKit cannot present the Duo work sheet while the menu is still dismissing.

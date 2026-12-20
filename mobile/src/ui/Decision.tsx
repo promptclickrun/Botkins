@@ -129,8 +129,9 @@ export function ReviewSheet({ title, children, actions, label = "Respond", frame
 
 export function DecisionModal({ title, children, actions, framed, close, closeLabel = "Close review" }: ReviewProps & { close: () => void; closeLabel?: string }) {
   const { colors } = useTheme();
-  const safe = useSafeAreaInsets();
-  const region = useContext(WindowRegion);
+  const regular = useSafeAreaInsets();
+  const { viewport, ...region } = useContext(WindowRegion);
+  const safe = viewport?.insets ?? regular;
   const nested = useContext(InsideDecision);
   const setDepth = useContext(ChatDecisionDepth);
   useLayoutEffect(() => {

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { act, createElement as el, useState } from "react";
+import { act, createContext, createElement as el, useState } from "react";
 import { useApp } from "../src/state/store";
 import { scopeId } from "../src/state/unified";
 import { rowTop } from "../src/features/home/strip";
@@ -94,8 +94,11 @@ async function mountedSheet(t, initiallyExpanded = false, inset = 44, { platform
       };
     })[0];
   }
+  const WindowRegion = createContext({});
+  let region = {};
   const { InboxChatSheet } = phoneModule("../src/features/chat/InboxChatSheet", {
     "@/ui": ui,
+    "@/ui/windowRegion": { WindowRegion },
     "@/features/home/strip": { rowTop },
     "expo-router": {
       router: { back: () => events.push("back"), canGoBack: () => history, replace: path => events.push(path) },
@@ -114,7 +117,7 @@ async function mountedSheet(t, initiallyExpanded = false, inset = 44, { platform
     const [state] = useState(() => ({ instance: ++mounts, draft: "", scroll: 0, stream: [] }));
     return el("Chat", { state }, header(el("Title")));
   }
-  const render = () => el(InboxChatSheet, { initiallyExpanded }, (_, header) => el(Chat, { header }));
+  const render = () => el(WindowRegion.Provider, { value: region }, el(InboxChatSheet, { initiallyExpanded }, (_, header) => el(Chat, { header })));
   const screen = await mount(render());
   t.after(() => screen.unmount());
   const tree = screen.root.root;
@@ -149,6 +152,7 @@ async function mountedSheet(t, initiallyExpanded = false, inset = 44, { platform
   };
   const setKeyboard = visible => act(async () => { keyboard = visible; screen.root.update(render()); });
   const expand = () => tree.findAllByProps({ label: "Expand chat" });
+  const setRegion = next => act(async () => { region = next; screen.root.update(render()); });
   const setInsets = next => act(async () => { insets = next; screen.root.update(render()); });
   const headerInsets = () => {
     const style = tree.findByType("AnimatedView").props.style.at(-1)();
@@ -158,7 +162,7 @@ async function mountedSheet(t, initiallyExpanded = false, inset = 44, { platform
     const { paddingTop = 0, paddingLeft, paddingRight } = header.props.style;
     return [style.marginTop + style.paddingTop + paddingTop, paddingLeft, paddingRight];
   };
-  return { events, expand, drag, state, frame, move, setKeyboard, setInsets, headerInsets, edge, swipe, setFocus };
+  return { events, expand, drag, state, frame, move, setKeyboard, setInsets, setRegion, headerInsets, edge, swipe, setFocus };
 }
 
 for (const full of [false, true]) test(`a leading-edge swipe closes only the top ${full ? "full" : "compact"} chat`, async t => {
@@ -281,3 +285,28 @@ for (const trigger of ["header", "button", "keyboard"]) {
     assert.deepEqual(events, []);
   });
 }
+
+test("Duo sheets follow the display and leave both corner insets to the stack", async t => {
+  const { headerInsets, setRegion, state } = await mountedSheet(t, true);
+  const start = state();
+  for (const [width, height, left, right, top] of [[466, 678, 84, 24, 0], [678, 466, 24, 84, 0], [951, 669, 84, 24, 0], [669, 951, 0, 0, 48]]) {
+    await setRegion({ viewport: { width, height, insets: { left, top, right, bottom: 20 } } });
+    assert.deepEqual(headerInsets(), [rowTop(top), 8, 8]);
+    assert.equal(state(), start);
+  }
+});
+
+test("a half sheet takes the new display height without first animating from the previous fold", async t => {
+  const { headerInsets, setRegion, state } = await mountedSheet(t);
+  const start = state();
+  const insets = { left: 22, right: 84, top: 0, bottom: 16 };
+  await setRegion({ viewport: { width: 466, height: 678, insets } });
+  assert.deepEqual(headerInsets(), [Math.round(678 * 0.3) + 4, 8, 8]);
+  await setRegion({ viewport: { width: 678, height: 466, insets } });
+  assert.deepEqual(headerInsets(), [4, 8, 8]);
+  await setRegion({ viewport: { width: 669, height: 951, insets }, marginBottom: 486 });
+  assert.deepEqual(headerInsets(), [4, 8, 8]);
+  await setRegion({ viewport: { width: 669, height: 951, insets } });
+  assert.deepEqual(headerInsets(), [Math.round(951 * 0.3) + 4, 8, 8]);
+  assert.equal(state(), start);
+});

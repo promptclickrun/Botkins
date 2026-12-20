@@ -117,7 +117,7 @@ test("Duo never enters the regular iPhone control path while the first hinge sam
     let pushed = false;
     const { useShape } = phoneModule("../src/ui/useShape", {
       "react-native": { I18nManager: { isRTL: false }, Platform: { OS: "ios", isPad: false, select: () => 64 }, useWindowDimensions: () => ({ width: 466, height: 678 }) },
-      "react-native-safe-area-context": { useSafeAreaInsets: () => ({ top: 0, left: 0, right: pushed && available ? 84 : 0, bottom: 0 }) },
+      "react-native-safe-area-context": { useSafeAreaFrame: () => ({ width: 466, height: 678 }), useSafeAreaInsets: () => ({ top: 0, left: 0, right: pushed && available ? 84 : 0, bottom: 0 }) },
       "../../modules/botkins-fold": { Fold: { available: () => available, addListener() {}, state: () => new Promise(() => {}) } },
       "./pageRoot": { usePageRoot: () => pushed },
     });
@@ -139,7 +139,7 @@ test("a late startup read cannot replace a newer hinge and toolbar event", async
   const initial = new Promise(done => { resolve = done; });
   const { useShape } = phoneModule("../src/ui/useShape", {
     "react-native": { I18nManager: { isRTL: false }, Platform: { OS: "ios", isPad: false, select: () => 64 }, useWindowDimensions: () => ({ width: 951, height: 669 }) },
-    "react-native-safe-area-context": { useSafeAreaInsets: () => ({ top: 0, left: 84, right: 0, bottom: 0 }) },
+    "react-native-safe-area-context": { useSafeAreaFrame: () => ({ width: 951, height: 669 }), useSafeAreaInsets: () => ({ top: 0, left: 84, right: 0, bottom: 0 }) },
     "../../modules/botkins-fold": { Fold: { available: () => true, addListener(_: string, update: typeof emit) { emit = update; }, state: () => initial } },
     "./pageRoot": { usePageRoot: () => false },
   });
@@ -247,4 +247,65 @@ test("a missing native view cannot create a second work toolbar", async t => {
   const { root, unmount } = await mount(el(DuoBar, { actions: workActions({ todos: "1/3", panes: 0, pulls: 0, activity: "", queued: 0 }), pick: assert.fail, vertical: true, height: 678 }));
   t.after(unmount);
   assert.equal(root.toJSON(), null);
+});
+
+test("Duo rotation pairs corner insets with their frame and ignores a late division from another display", async t => {
+  let emit!: (state: object) => void;
+  let frame = { width: 466, height: 678 };
+  let dimensions = frame;
+  let raw = { top: 0, bottom: 21, left: 0, right: 84 };
+  let adapted = { ...raw, left: 26 };
+  const { useShape } = phoneModule("../src/ui/useShape", {
+    "react-native": { I18nManager: { isRTL: false }, Platform: { OS: "ios", isPad: false, select: () => 64 }, useWindowDimensions: () => dimensions },
+    "react-native-safe-area-context": {
+      useSafeAreaFrame: () => frame,
+      useSafeAreaInsets: (options?: { cornerAdaptation?: string }) => options?.cornerAdaptation === "horizontal" ? adapted : raw,
+    },
+    "../../modules/botkins-fold": { Fold: { available: () => true, addListener(_: string, update: typeof emit) { emit = update; }, state: () => new Promise(() => {}) } },
+    "./pageRoot": { usePageRoot: () => false },
+  });
+  function Probe() { return el("Shape", useShape()); }
+  const screen = await mount(el(Probe));
+  t.after(screen.unmount);
+  const read = () => screen.root.root.findByType("Shape" as never).props;
+  const render = () => act(() => screen.root.update(el(Probe)));
+  const initial = read().viewport;
+  assert.deepEqual(initial.insets, adapted);
+  assert.equal(read().rail, "right");
+  dimensions = { width: 678, height: 466 };
+  await render();
+  assert.deepEqual(read().viewport, initial, "never combine new width and old corners");
+  frame = dimensions;
+  for (const left of [84, 0]) {
+    raw = { top: 0, bottom: 16, left, right: 84 - left };
+    adapted = { ...raw, left: left || 30, right: raw.right || 32 };
+    await render();
+    assert.deepEqual(read().viewport, { ...frame, insets: adapted });
+    assert.equal(read().wide, false);
+    assert.equal(read().rail, left ? "left" : "right");
+    assert.equal(read().tabRoom, 0);
+  }
+  const book = { width: 951, height: 669 };
+  const fold = { x: 465, y: 0, width: 21, height: 669 };
+  const division = { kind: "division", frame: fold, active: true };
+  const sample = { window: book, edge: "trailing", hinge: null, regions: [division] };
+  await act(() => emit(sample));
+  assert.equal(read().pose, "flat");
+  frame = book;
+  await render();
+  assert.equal(read().pose, "book", "use the active region without waiting for a hinge angle");
+  assert.deepEqual(read().margins, { marginRight: book.width - adapted.right - fold.x });
+  await act(() => emit({ ...sample, regions: [] }));
+  assert.equal(read().pose, "flat");
+  assert.equal(read().top, 0);
+  frame = { width: 669, height: 951 };
+  raw = { left: 0, right: 0, top: 44, bottom: 34 };
+  adapted = raw;
+  await act(() => emit({ ...sample }));
+  assert.equal(read().rail, null);
+  assert.equal(read().pose, "flat");
+  await act(() => emit({ window: frame, edge: null, regions: [{ ...division, frame: { x: 0, y: 465, width: 669, height: 21 } }] }));
+  assert.equal(read().pose, "laptop");
+  assert.deepEqual(read().margins, { marginBottom: 486 });
+  assert.equal(read().phoneDock, false);
 });

@@ -5,7 +5,6 @@ import * as Clipboard from "expo-clipboard";
 import { Check, CheckCircle2, Copy, Link2, Monitor, QrCode as QrCodeIcon, RefreshCw, Share2 } from "lucide-react-native";
 import { type ReactElement, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Modal, Share, View } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { SwipeAway } from "@/ui/SwipeAway";
 import { useShape } from "@/ui/useShape";
 import type { PairedDevice, RemotePairing } from "@/link/types";
@@ -46,7 +45,7 @@ export function PairDeviceSheet({
 }) {
   const { colors } = useTheme();
   const shape = useShape();
-  const safe = useSafeAreaInsets();
+  const safe = shape.viewport.insets;
   const active = useAppActive(visible);
   const [selectedId, setSelectedId] = useState(initialHostId);
   const [qrSize, setQrSize] = useState(220);

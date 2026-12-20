@@ -28,7 +28,7 @@ const places = phoneModule("../src/features/all/usePlaces", {
 const insets = { top: 0, bottom: 0, right: 0, left: 0, tabRoom: 0 };
 const space = { xs: 4, sm: 8, md: 12, lg: 16, xl: 20, xxl: 24 };
 const ui = {
-  useTheme: () => ({ colors: {}, dark: false, type: { headline: { fontSize: 16, lineHeight: 22 }, footnote: { fontSize: 13, lineHeight: 18 }, label: { lineHeight: 16 } } }), useShape: () => insets, space, radius: { lg: 20 }, tint: () => "", badgeColors: () => ({}), brand: {}, haptic: { tap() {}, select() {} },
+  useTheme: () => ({ colors: {}, dark: false, type: { headline: { fontSize: 16, lineHeight: 22 }, footnote: { fontSize: 13, lineHeight: 18 }, label: { lineHeight: 16 } } }), useShape: () => ({ ...insets, viewport: { width: 390, height: 800, insets } }), space, radius: { lg: 20 }, tint: () => "", badgeColors: () => ({}), brand: {}, haptic: { tap() {}, select() {} },
   BackdropLayer: "Backdrop", BotAvatar: "Avatar", Dot: "Dot", EmptyState: "Empty", Glass: "Glass", HoldMenu: "Menu", IconButton: "IconButton", IconTile: "IconTile",
   Label: "Label", LinkBanner: "Banner", Loading: "Loading", T: "T", Tap: "Tap",
   CompactHeader: ({ actions, ...props }: Record<string, unknown>) => el("CompactHeader", props, actions as never),
@@ -347,6 +347,61 @@ test("More expands in place, follows saved choices and grants, and keeps the edi
   assert.ok(!labels().includes("New thread"), "the settings computer cannot grant chat to another computer");
   await act(async () => useApp.setState({ unified: false, unifiedHosts: [] }));
   assert.equal(usePrefs.getState(), before);
+});
+
+test("the hamburger opens the chosen destination on native tabs and the compact dock", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const icons = new Proxy({}, { get: (_, name) => String(name) });
+  const visited: unknown[] = [];
+  const visit = (route: unknown) => { visited.push(route); };
+  const expo = { router: { canGoBack: () => true, back: () => visit("back"), push: visit, navigate: visit }, useLocalSearchParams: () => ({}) };
+  const open = phoneModule("../src/features/all/open", { "expo-router": expo, "@/state/prefs": prefs });
+  const before = useApp.getState();
+  const saved = usePrefs.getState();
+  usePrefs.setState({ ...START });
+  useApp.setState({ parts: {}, unifiedHosts: [], pairings: [] });
+  try {
+    for (const phoneDock of [false, true]) {
+      const Drawer = phoneModule("../src/features/home/Drawer", {
+        "expo-router": expo, "lucide-react-native": icons,
+        "react-native": { ...native, StyleSheet: {}, I18nManager: { isRTL: false } },
+        "react-native-gesture-handler": gestures, "react-native-safe-area-context": safeArea,
+        "react-native-reanimated": { ...animated, useReducedMotion: () => true, Easing: native.Easing },
+        "react-native-worklets": {}, "@/ui/drawerOffset": { useDrawerOffset: () => null },
+        "@/features/all/open": open, "@/features/all/usePlaces": { usePlaces: () => OWNER },
+        "@/features/all/placeIcons": { PLACE_ICONS: icons }, "@/features/settings/Tabs": {},
+        "@/features/spaces/data": { ...spaces, useSpaces: () => [] }, "@/features/spaces/icons": {},
+        "@/state/computers": { computerActions: () => [] }, "@/state/hooks": hooks, "@/state/link": {},
+        "@/state/prefs": prefs, "@/state/profile": { useProfileHosts: () => [] },
+        "@/features/settings/channels/ui": { useIsChannelsOwner: () => false },
+        "@/features/chat/navigate": {}, "@/features/chat/unread": { isUnreadChat: () => false }, "./computers": {},
+        "./useWorkAccess": { useWaitingCount: () => 0, useWorkAccess: () => () => undefined },
+        "./useCarousel": { useCarousel: () => ({}) }, "./homeBot": { showsBotList: () => false },
+        "@/ui": { ...ui, useShape: () => ({ phoneDock }), leadingDirection: () => 1, EDGE_SWIPE: {}, useBackLayer() {} },
+      }).default;
+      const page = (id: string) => ({ pathname: "/place/[id]", params: { id } });
+      for (const [title, target] of [
+        ["Chat", "/conversation"], ["Inbox", "/brief"], ["All bots", page("home")],
+        ["Search", "/search"], ["Settings", "/settings"],
+        ["Threads", "/chats"], ["Work", "/work"], ["Projects", "/projects"],
+        ["Market", page("market")], ["Spaces", page("spaces")], ["Tasks", "/work/tasks"],
+        ["Routines", "/work/routines"], ["Activity", "/work/activity"],
+        ["Files", "/artifacts"], ["Wiki", "/wiki"], ["Usage", "/settings/usage"],
+        ["More", "/all"],
+      ] as const) {
+        const screen = await mount(el(Drawer));
+        const press = screen.root.root.findByProps(title === "Search" || title === "Settings" ? { label: title } : { accessibilityLabel: title }).props.onPress;
+        press();
+        press();
+        t.mock.timers.tick(0);
+        await screen.unmount();
+        assert.deepEqual(visited.splice(0), ["back", target], title);
+      }
+    }
+  } finally {
+    useApp.setState(before);
+    usePrefs.setState(saved);
+  }
 });
 
 test("More replaces its destination in place, drops revoked access and returns to the editor", async t => {

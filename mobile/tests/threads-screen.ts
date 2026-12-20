@@ -183,7 +183,7 @@ export function threadsScreen({ chats, bots = [{ id: "b1", name: "Glory", role: 
     useEdgePaneRegistration: (edge: { active: boolean; leading?: { label: string } | null }) => void edges.push(edge),
     useFrozenWhenHidden: <T,>(value: T) => value,
     useOnShow: (enabled = true) => enabled,
-    useShape: () => useShapeState(),
+    useShape: () => ({ ...useShapeState(), viewport: { ...useWindow(), insets: { top: 44, bottom: 34, left: 0, right: 0 } } }),
     useTabReady: () => true,
     useTextPrompt: () => ({ ask() {}, node: null }),
     useTheme: () => theme,

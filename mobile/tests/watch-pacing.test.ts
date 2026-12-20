@@ -91,6 +91,8 @@ test("Watch startVoice and refresh commands bypass stale revision filtering and 
   let onCommand: (event: any) => void = () => {};
   let onReach: (event: any) => void = () => {};
   let voiceStarts = 0;
+  let voiceEnds = 0;
+  let sessionId: string | undefined;
   let holds = 0;
   let releases = 0;
   let syncs = 0;
@@ -108,11 +110,11 @@ test("Watch startVoice and refresh commands bypass stale revision filtering and 
   standIn("../src/state/prefs", { usePrefs: { getState: () => ({ watchPrimary: {} }), subscribe: () => () => {} } });
   standIn("../src/features/open/opening", {});
   standIn("../src/features/watch/voice", {
-    watchVoiceState: () => ({ status: "idle", muted: false, push: false, level: 0 }),
+    watchVoiceState: () => ({ status: sessionId ? "listening" : "idle", sessionId, muted: false, push: false, level: 0 }),
     subscribeWatchVoice: () => () => {},
     watchPrimaryOf: () => (load("../src/state/store").useApp.getState().parts.bots ?? []).find((bot: any) => !bot.hidden),
     startWatchVoice: async () => { voiceStarts++; },
-    endWatchVoice() {},
+    endWatchVoice() { voiceEnds++; },
   });
   standIn("../src/state/link", {
     api: { "link.messages": async () => null },
@@ -147,6 +149,20 @@ test("Watch startVoice and refresh commands bypass stale revision filtering and 
   assert.equal(holds, 1, "refresh holds the background link while syncing");
   assert.equal(releases, 1, "refresh releases its background hold once done");
   assert.ok(updates.length > beforeUpdates, "refresh forces a fresh snapshot publish even with identical content");
+
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  sessionId = "live";
+  onReach({ paired: true, installed: true, reachable: false });
+  t.mock.timers.tick(15_000);
+  assert.equal(voiceEnds, 0, "a dimmed Watch leaves teardown to the native audio bridge");
+  onReach({ paired: true, installed: true, reachable: true });
+  onCommand({ command: { command: "endVoice" }, sessionId: "old", revision: 1 });
+  onCommand({ command: { command: "endVoice" }, revision: 1 });
+  assert.equal(voiceEnds, 0, "stale or unrelated hangups cannot stop a new call");
+  onCommand({ command: { command: "endVoice" }, sessionId, revision: 1 });
+  assert.equal(voiceEnds, 1, "a matching hangup remains valid after missed snapshots");
+  onReach({ paired: false, installed: false, reachable: false });
+  assert.equal(voiceEnds, 2, "unpairing ends an active session immediately");
 });
 
 test("Watch coordinator never wipes or overwrites cached Watch data during unbooted, locked, or unhydrated wakes", async (t) => {

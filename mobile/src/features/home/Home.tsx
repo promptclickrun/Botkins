@@ -7,9 +7,8 @@ import { type Href, router, useScrollToTop } from "expo-router";
 import { MenuView } from "@react-native-menu/menu";
 import { ChevronDown, ChevronLeft, ChevronUp, GalleryHorizontalEnd, Plus, Settings, Sunrise } from "lucide-react-native";
 import { memo, type ReactNode, useEffect, useMemo, useState } from "react";
-import { useWindowDimensions, View } from "react-native";
+import { View } from "react-native";
 import Animated, { FadeIn, useAnimatedRef, useAnimatedScrollHandler, useSharedValue } from "react-native-reanimated";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { scheduleOnRN } from "react-native-worklets";
 import { openBotChat } from "@/features/chat/open";
 import { NeedsYou } from "./NeedsYou";
@@ -178,10 +177,9 @@ function HomeFrame({ children, scroll, scrollEnabled, onScrolled, quietLink }: {
   const { colors } = useTheme();
   const backdrop = usePrefs((prefs) => prefs.backdrop);
   const hasBackdrop = backdrop !== "clean";
-  const insets = useSafeAreaInsets();
   // Beside the side rail on iPhone Duo, and with no room for a tab bar that is in the rail.
   const shape = useShape();
-  const { height } = useWindowDimensions();
+  const { height, insets } = shape.viewport;
   const view = useSharedValue(0);
   const content = useSharedValue(0);
   const told = useSharedValue(0);

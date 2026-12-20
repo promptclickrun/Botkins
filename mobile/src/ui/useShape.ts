@@ -2,12 +2,12 @@
 // whether there is room for two panes, and the fold on a partly open iPhone Duo.
 import { useMemo } from "react";
 import { I18nManager, Platform, useWindowDimensions } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useSafeAreaFrame, useSafeAreaInsets } from "react-native-safe-area-context";
 import { create } from "zustand";
 import { Fold } from "../../modules/botkins-fold";
-import { foldPages, pageMargins } from "./duoLayout";
+import { foldPages, pageMargins, safeRect } from "./duoLayout";
 import { usePageRoot } from "./pageRoot";
-import { IPAD_TAB_HEIGHT, iPadTabBottom, isTablet, type NativeFoldState, phoneDockMetrics, shapeOf } from "./shape";
+import { hasWideRoom, IPAD_TAB_HEIGHT, iPadTabBottom, isTablet, type NativeFoldState, phoneDockMetrics, shapeOf } from "./shape";
 
 /** Room above the safe area for native bars. The floating phone dock uses its own geometry. */
 export const TAB_BAR_ROOM = Platform.select({ ios: 64, default: 80 });
@@ -42,25 +42,39 @@ export function useTablet(): boolean {
 }
 
 export function useShape() {
-  const insets = useSafeAreaInsets();
-  const { width, height } = useWindowDimensions();
-  const native = useFoldState((state) => state.native);
-  const tablet = useTablet();
-  // A tab's root shown as a pushed page has no tab bar to clear (see pageRoot.tsx).
   const page = usePageRoot();
+  const regular = useSafeAreaInsets();
+  // Use the sides to clear the rounded mask, leaving the full height beside the Touch Bar.
+  // PageRoot supplies its own insets because the stack already owns the physical edges.
+  const corners = useSafeAreaInsets(foldingPhone && !page ? { cornerAdaptation: "horizontal" } : undefined);
+  const frame = useSafeAreaFrame();
+  const window = useWindowDimensions();
+  // React Native dimensions can arrive before (or after) the safe area. Its provider delivers
+  // frame and insets together, including when a native tab gets a different bar from the stack.
+  const { width, height } = foldingPhone && frame.width > 0 && frame.height > 0 ? frame : window;
+  const native = useFoldState((state) => state.native);
+  const tablet = isTablet({ width, height, ios: Platform.OS === "ios", pad: Platform.OS === "ios" && Platform.isPad });
   return useMemo(() => {
-    const tabBar = tablet ? Math.max(0, IPAD_TAB_HEIGHT + iPadTabBottom(insets.bottom) - insets.bottom) : TAB_BAR_ROOM;
+    const tabBar = tablet ? Math.max(0, IPAD_TAB_HEIGHT + iPadTabBottom(regular.bottom) - regular.bottom) : TAB_BAR_ROOM;
     const ios = Platform.OS === "ios" && !tablet;
-    const base = shapeOf({ width, height, insets, tabBar, native, rtl: I18nManager.isRTL, ios });
-    // The inner portrait screen has no vertical bar. Don't treat iPads or ordinary notches as hinges.
-    const box = { width, height, insets, shape: base };
+    // Detect the rail from the ordinary insets. An enlarged corner is never a second rail.
+    const base = shapeOf({ width, height, insets: regular, tabBar, native, rtl: I18nManager.isRTL, ios });
+    const duo = ios && (foldingPhone || !!base.rail || !!base.fold || native?.hinge != null);
+    let insets = regular;
+    if (duo && !page) {
+      const r = safeRect({ width, height, insets: corners, shape: base });
+      insets = { left: r.x, right: Math.max(0, width - r.x - r.width), top: r.y, bottom: Math.max(0, height - r.y - r.height) };
+    }
+    const viewport = { width, height, insets };
+    const box = { ...viewport, shape: base };
     const shape = { ...base, ...(foldPages(box) ? {} : { pose: "flat" as const, fold: null }),
-      // PageRoot clears layout insets, not the system's ability to host Touch Bar actions.
-      hasWorkRail: !!base.rail, duo: ios && (foldingPhone || !!base.rail || !!base.fold || native?.hinge != null),
-      margins: pageMargins(box), top: insets.top };
+      left: insets.left, right: insets.right, top: insets.top, viewport,
+      wide: hasWideRoom(width - insets.left - insets.right, height),
+      hasWorkRail: !!base.rail, duo, margins: pageMargins(box) };
+    const region = duo ? { ...shape.margins, viewport } : shape.margins;
     // A transient missing rail must not swap the whole tab navigator out from under Threads.
-    const phoneDock = !tablet && !shape.duo && !shape.rail && !(Platform.OS === "ios" && shape.wide);
-    if (page) return { ...shape, phoneDock, rail: null, left: 0, right: 0, tabRoom: 0, margins: {} as typeof shape.margins };
-    return { ...shape, phoneDock, tabRoom: phoneDock ? phoneDockMetrics(width, insets).tabRoom : shape.tabRoom };
-  }, [width, height, insets, native, page, tablet]);
+    const phoneDock = !tablet && !duo && !shape.rail && !(Platform.OS === "ios" && shape.wide);
+    if (page) return { ...shape, region, phoneDock, rail: null, left: 0, right: 0, tabRoom: 0, margins: {} as typeof shape.margins };
+    return { ...shape, region, phoneDock, tabRoom: phoneDock ? phoneDockMetrics(width, insets).tabRoom : shape.tabRoom };
+  }, [width, height, regular, corners, native, page, tablet]);
 }

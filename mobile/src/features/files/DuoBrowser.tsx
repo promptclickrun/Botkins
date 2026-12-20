@@ -1,8 +1,7 @@
 import { router, useIsFocused } from "expo-router";
 import { ChevronLeft, ChevronRight } from "lucide-react-native";
 import type { ReactNode } from "react";
-import { I18nManager, useWindowDimensions, View } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { I18nManager, View } from "react-native";
 import { useAppActive } from "@/state/useAppActive";
 import { IconButton, space, T, useShape, useTheme } from "@/ui";
 import { arrangePanes } from "@/ui/duoLayout";
@@ -27,8 +26,7 @@ function frame(r: Rect, width: number, rtl: boolean) {
 /** The route supplies the whole window. Keep the detail in the same React slot even on the cover. */
 export function DuoBrowser({ title, tab, actions, children, detail, close, file }: Props) {
   const shape = useShape();
-  const { width, height } = useWindowDimensions();
-  const insets = useSafeAreaInsets();
+  const { width, height, insets } = shape.viewport;
   const { colors } = useTheme();
   const focused = useIsFocused();
   const active = useAppActive(!!file);

@@ -19,7 +19,7 @@ function fixture(navigation: { canGoBack(): boolean; back(): void; replace(path:
     "react-native-safe-area-context": { useSafeAreaInsets: () => ({ top: 10, bottom: 20, left: 80, right: 8 }) },
     "lucide-react-native": new Proxy({}, { get: (_, key) => String(key) }),
     "expo-router": { router: { push: assert.fail, back: assert.fail, ...navigation }, Stack: { Screen: "Screen" }, useLocalSearchParams: () => ({}), useIsFocused: useVisible },
-    "@/ui": { useShape: useDeviceShape, useTheme: () => ({ colors: {}, control: {}, type: {} }),
+    "@/ui": { useShape: () => ({ ...useDeviceShape(), viewport: { ...size, insets: { top: 10, bottom: 20, left: 80, right: 8 } } }), useTheme: () => ({ colors: {}, control: {}, type: {} }),
       space: { xl: 20, lg: 16, sm: 8 }, radius: {}, Page: "Page", IconButton: "Icon", T: "Text", Row: "Row", LinkBanner: "Banner", EmptyState: "Empty", Group: "Group", Chip: "Chip" },
     "@/state/store": { useApp: read => read({ synced: true, pairing: { serverId: "a" } }) },
     "@/state/prefs": { usePrefs: () => "clean" },
