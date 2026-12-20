@@ -1,7 +1,7 @@
 // The shared Goals > Following up client logic (both apps), against real Workspaces on ws.matters.
 // Synthetic data only. Covers review blockers 3 and 4 of c2b07432.
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -19,12 +19,15 @@ const client = async () => ({
   resumeSession: async () => ({ on: () => () => {}, disconnect: async () => {}, abort: async () => {}, send: async () => "m1" }),
   deleteSession: async () => {},
 });
-function host(t, dir = mkdtempSync(join(tmpdir(), "following-host-"))) {
+function host(t, dir) {
+  const created = !dir;
+  dir ??= mkdtempSync(join(tmpdir(), "following-host-"));
   const ws = new Workspace(dir, client, () => {}, { following: { enabled: true } });
   t.after(() => {
     ws.feedUpkeep?.stop();
     ws.nodeHost?.close();
     ws.hostDispatch?.close();
+    if (created) rmSync(dir, { recursive: true, force: true });
   });
   if (!ws.state.chats.some((c) => c.id === "c1")) {
     ws.state.chats.unshift({ id: "c1", botId: ws.state.bots[0].id, title: "Orders", time: NOW, established: true, messages: [

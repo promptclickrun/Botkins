@@ -126,6 +126,9 @@ test("Track this checks the message, chat and bot on the host; refusals write no
     { ...track(ws, chat, botId, chat.messages[0], "bad-source"), sourceId: "chat:" + chat.id },
   ];
   for (const cmd of refused) assert.equal(ws.following.improvementMutate(cmd).status, "not-found", cmd.idempotencyKey);
+  const malformed = track(ws, chat, botId, chat.messages[0], "invalid", { nextCheckAt: -1 });
+  assert.equal(ws.following.improvementMutate(malformed).status, "invalid");
+  assert.deepEqual(ws.matters.persisted(), before, "a rejected request must not record a private source");
   ws.peopleOf = () => ({ invited: ["member-alice"] });
   assert.equal(ws.following.improvementMutate(track(ws, chat, botId, chat.messages[0], "shared")).status, "not-found");
   assert.equal(ws.following.improvementMutate({ ...track(ws, chat, botId, chat.messages[0], "other-host"), hostId: "host-elsewhere" }).status, "wrong-host");

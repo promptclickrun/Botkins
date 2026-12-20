@@ -10,7 +10,7 @@ import { createHash } from "node:crypto";
 import { defineTool } from "../providers/provider.mjs";
 import { isOwnerOnlyChat } from "../continuity-guard.mjs";
 import { turnLive } from "../child-work.mjs";
-import { IMPROVEMENT } from "./contract.mjs";
+import { access, IMPROVEMENT } from "./contract.mjs";
 
 /** Off until integration enables it after the benchmark passes. */
 export const followingEnabled = (env = process.env) => env.BOTKINS_ENABLE_FOLLOWING === "1";
@@ -79,6 +79,9 @@ export function followingHandlers(ws, { enabled, ownerGoalIds }) {
         if (!replay) {
           const found = trackedMessage(ws, input.sourceId, input.botId);
           if (!found) return { version: 1, status: "not-found" };
+          // Observing evidence persists it, so validate the whole command first.
+          const status = access(ctx, input);
+          if (status !== "ok") return { version: 1, status };
           // Already watched by the agent's commitment: the person sees that row, not a second one.
           const committed = commitmentsOf(ws, found.chat, found.message).filter((m) => ws.matters.visible(ctx, m));
           if (committed.length) {

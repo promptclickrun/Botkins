@@ -858,19 +858,7 @@ botkins spaces remove Reading
 
 ### Following up
 
-Goals > Following up lists what you asked an agent to track and what an agent committed to do. Each row is private to the owner, even when it is linked to a shared goal. The commands work only after the computer turns Following up on.
-
-```sh
-botkins following list
-botkins following show m-1234
-botkins following snooze m-1234 2026-12-21T09:00
-botkins following handled m-1234
-botkins following stop m-1234
-botkins following link m-1234 <goal-id|none>
-```
-
-- **A handled or stopped row leaves the list.** Its history stays readable with `following show`. An agent never restarts a stopped follow-up; tracking the same thing again yourself reopens the same row.
-- **A change reads the row's current revision first.** If a phone changed it at the same time, the command says so and changes nothing.
+When Following up is on, open **Goals > Following up** on the owner's computer or paired phone. Follow-ups stay private even when linked to a shared goal. The command line shares a control socket with bots, so it cannot read or change these rows.
 
 ### Sharing a space
 
