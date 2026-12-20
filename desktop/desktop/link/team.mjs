@@ -439,6 +439,10 @@ const POLICY = {
   addProjectArtifact: "owner",
   removeProjectArtifact: "owner",
   projectArtifacts: ["projects", "files"],
+  // A project's notebook ("project-notebook-v1") reads bots' notes from work nobody watched, and writes as the owner: the owner's alone.
+  projectNotebook: "owner",
+  saveProjectNote: "owner",
+  resolveProjectNote: "owner",
   updateTodo: ["projects", "contribute"],
   deleteTodo: ["projects", "deleteTodo"],
   moveTodo: ["projects", "contribute"],

@@ -1025,6 +1025,8 @@ export class Tasks {
    */
   tie(task, links, by = "person") {
     const before = (task.dependsOn ?? []).join();
+    // A move must not give the new project the old project's notes, or expose later task edits to the old project.
+    if (task.projectId && "projectId" in links && task.projectId !== links.projectId) this.ws.notes?.removeTask(task, true);
     for (const [key, value] of Object.entries(links)) {
       if (value === null) delete task[key];
       else task[key] = value;

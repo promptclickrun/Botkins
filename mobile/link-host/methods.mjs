@@ -118,6 +118,12 @@ export const DECISION_METHODS = ["decisionModels", "testProjectRouting"];
 export const ROUTER_METHODS = ["routerStatus", "setRouter"];
 /** Task pipelines ("task-pipelines-v1"; desktop/pipelines.mjs). Reading, moving a task's stage and deciding a gate are a person's on a task they may act on (team.mjs); the rest the owner's. `pipelineArgs` cuts each to its shape. */
 export const PIPELINE_METHODS = ["taskPipelines", "saveTaskPipeline", "deleteTaskPipeline", "setProjectPipeline", "setProjectShipBypassRules", "setTaskPipeline", "moveTaskStage", "taskStageGate"];
+/**
+ * A project's notebook ("project-notebook-v1"; desktop/notes.mjs), the owner's alone (team.mjs): its working notes in
+ * one view, and the owner's own note and resolve. `notebookArgs` cuts each to its shape; the computer checks each again.
+ */
+export const PROJECT_NOTEBOOK = "project-notebook-v1";
+export const NOTEBOOK_METHODS = ["projectNotebook", "saveProjectNote", "resolveProjectNote"];
 export const JOB_METHODS = new Set(["projectJobSetup", "approveJobSetup", "startProjectJob", "projectJobStatus", "bringInJob", "catchUpJob", "removeJobWorktree", "startJobTurn"]);
 export const CLAUDE_ARTIFACT_METHODS = ["claudeArtifacts.status", "claudeArtifacts.setModel", "claudeArtifacts.setBotApproval", "claudeArtifacts.revokeBotApproval"];
 /**
@@ -326,6 +332,8 @@ export const REMOTE_METHODS = new Set([
   "addTodo", "updateTodo", "deleteTodo", "moveTodo",
   // What a project keeps of the artifacts ("project-artifacts-v1"): a list of ids on the project.
   "addProjectArtifact", "removeProjectArtifact", "projectArtifacts",
+  // A project's notebook ("project-notebook-v1"): its working notes, and the owner's own.
+  ...NOTEBOOK_METHODS,
   // Jobs from a project's page ("project-jobs-v1"): a prompt per bot, each in a chat and a git worktree of its own.
   ...JOB_METHODS,
   // A project's Coordinator, Brief and threads ("project-coordinator-v1").
@@ -1695,7 +1703,7 @@ export function remoteArgs(method, args, context = {}) {
     if (!botId || !runId) throw new Error("Choose a bot and proactive run.");
     return [botId, runId];
   }
-  return nodeArgs(method, args) ?? fileArgs(method, args) ?? pluginArgs(method, args) ?? marketArgs(method, args) ?? marketV2Args(method, args) ?? recipeMarketArgs(method, args) ?? catalogArgs(method, args) ?? mcpAppArgs(method, args) ?? claudeArtifactArgs(method, args) ?? imageArgs(method, args) ?? upkeepArgs(method, args) ?? goalArgs(method, args) ?? continuityMemoryArgs(method, args) ?? memoryImportArgs(method, args) ?? peopleArgs(method, args) ?? simulatorArgs(method, args) ?? providerArgs(method, args) ?? appUpdateArgs(method, args) ?? projectArtifactArgs(method, args) ?? jobArgs(method, args) ?? coordinatorArgs(method, args) ?? decisionArgs(method, args) ?? routerArgs(method, args) ?? pipelineArgs(method, args) ?? spaceArgs(method, args) ?? args;
+  return nodeArgs(method, args) ?? fileArgs(method, args) ?? pluginArgs(method, args) ?? marketArgs(method, args) ?? marketV2Args(method, args) ?? recipeMarketArgs(method, args) ?? catalogArgs(method, args) ?? mcpAppArgs(method, args) ?? claudeArtifactArgs(method, args) ?? imageArgs(method, args) ?? upkeepArgs(method, args) ?? goalArgs(method, args) ?? continuityMemoryArgs(method, args) ?? memoryImportArgs(method, args) ?? peopleArgs(method, args) ?? simulatorArgs(method, args) ?? providerArgs(method, args) ?? appUpdateArgs(method, args) ?? projectArtifactArgs(method, args) ?? notebookArgs(method, args) ?? jobArgs(method, args) ?? coordinatorArgs(method, args) ?? decisionArgs(method, args) ?? routerArgs(method, args) ?? pipelineArgs(method, args) ?? spaceArgs(method, args) ?? args;
 }
 
 /**
@@ -2810,6 +2818,75 @@ function projectArtifactArgs(method, args) {
   const artifact = args[1];
   if (typeof artifact !== "string" || !artifact || artifact.length > 4096 || artifact.includes("\0")) throw new Error("This artifact no longer exists.");
   return [project, artifact];
+}
+
+const NOTEBOOK_KINDS = ["blocker", "decision", "handoff", "finding"];
+const NOTEBOOK_VIEWS = ["overview", "journal", "wiki"];
+// A query's words and filters, and their longest. The computer reads each again.
+// `history` is a note's id: the notebook answers that note's revisions, newest first.
+const NOTEBOOK_FILTERS = { history: 80, query: 200, author: 200, topic: 120, task: 200, since: 64, until: 64, cursor: 200 };
+// A note's optional facts, and their longest. `author` and `by` are never among them: the computer says who wrote it.
+const NOTEBOOK_FACTS = { topic: 120, branch: 200, pr: 200, commit: 200, artifact: 4096, replaces: 80 };
+
+/**
+ * A project's notebook ("project-notebook-v1"), cut to its shape: a project id first, then a query
+ * (`projectNotebook`), a note of the owner's own (`saveProjectNote`: kind, text up to 600 characters and
+ * the optional facts above, any other key dropped) or a note's id and a reason (`resolveProjectNote`).
+ * Null for any other call.
+ */
+export function notebookArgs(method, args) {
+  if (!NOTEBOOK_METHODS.includes(method)) return null;
+  const project = args[0];
+  if (typeof project !== "string" || !project || project.length > 200 || project.includes("\0")) refuse("Unknown project");
+  const fits = (value, max) => typeof value === "string" && value.length <= max && !value.includes("\0");
+  if (method === "projectNotebook") {
+    const query = args[1];
+    if (query === undefined || query === null) return [project];
+    if (!plain(query)) refuse("Choose what the notebook shows.");
+    const out = {};
+    if (query.view !== undefined) {
+      if (!NOTEBOOK_VIEWS.includes(query.view)) refuse("Choose overview, journal or wiki.");
+      out.view = query.view;
+    }
+    if (query.kind !== undefined) {
+      if (!NOTEBOOK_KINDS.includes(query.kind)) refuse("A note's kind is one of " + NOTEBOOK_KINDS.join(", ") + ".");
+      out.kind = query.kind;
+    }
+    for (const [key, max] of Object.entries(NOTEBOOK_FILTERS)) {
+      if (query[key] === undefined) continue;
+      if (!fits(query[key], max)) refuse("Use up to " + max + " characters for the notebook's " + key + ".");
+      out[key] = query[key];
+    }
+    if (query.limit !== undefined) {
+      if (!Number.isInteger(query.limit) || query.limit < 1 || query.limit > 100) refuse("Choose a limit from 1 to 100.");
+      out.limit = query.limit;
+    }
+    return [project, out];
+  }
+  if (method === "saveProjectNote") {
+    const input = args[1];
+    if (!plain(input)) refuse("Write a note: its kind and its text.");
+    if (!NOTEBOOK_KINDS.includes(input.kind)) refuse("A note's kind is one of " + NOTEBOOK_KINDS.join(", ") + ".");
+    if (typeof input.text !== "string" || !input.text.trim() || input.text.includes("\0")) refuse("Write the note first.");
+    if (input.text.trim().length > 600) refuse("Keep a note under 600 characters.");
+    const out = { kind: input.kind, text: input.text };
+    for (const [key, max] of Object.entries(NOTEBOOK_FACTS)) {
+      if (input[key] === undefined || input[key] === null || input[key] === "") continue;
+      if (!fits(input[key], max)) refuse("Use up to " + max + " characters for the note's " + key + ".");
+      out[key] = input[key];
+    }
+    if (input.suggestWiki !== undefined) {
+      if (typeof input.suggestWiki !== "boolean") refuse("Use true or false for suggestWiki.");
+      out.suggestWiki = input.suggestWiki;
+    }
+    return [project, out];
+  }
+  const note = args[1];
+  if (typeof note !== "string" || !note || note.length > 80 || note.includes("\0")) refuse("There is no note with that id.");
+  const reason = args[2];
+  if (reason === undefined || reason === null || reason === "") return [project, note];
+  if (!fits(reason, 200)) refuse("Keep the reason under 200 characters.");
+  return [project, note, reason];
 }
 
 /**

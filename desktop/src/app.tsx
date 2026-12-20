@@ -1932,6 +1932,7 @@ function App() {
             newThread={canChat ? () => { setChatProject(workspaceProject.id); setModal("chat"); } : undefined}
             details={(section) => projects({ projectId: workspaceProject.id, details: section ?? "overview" })}
             openTasks={(taskId, filter) => openTask(taskId, workspaceProject.id, filter)}
+            openWiki={(path) => wiki(path)}
           >
           <ChatView
             {...studioProps}

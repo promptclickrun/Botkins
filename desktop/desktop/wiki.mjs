@@ -524,6 +524,17 @@ export class Wiki {
   record(page) {
     return this.records(page)[0];
   }
+  /** The existing project record, its topic folder and pages that explicitly link to it. Owner views only. */
+  projectPages(project, query = "") {
+    const pages = [...this.scan().pages.values()].filter(page => !page.template);
+    const roots = new Set(pages.filter(page => this.records(page).some(r => r.id === project.id)).map(page => page.path));
+    const folders = [...roots].map(path => path.slice(0, -3) + "/");
+    const needle = fold(query.trim());
+    return pages.filter(page => roots.has(page.path) || page.links.some(target => roots.has(target)) || folders.some(dir => page.path.startsWith(dir)))
+      .filter(page => !needle || fold(page.title + " " + page.content).includes(needle))
+      .sort((a, b) => Number(roots.has(b.path)) - Number(roots.has(a.path)) || b.updatedAt - a.updatedAt)
+      .map(({ path, title, summary, updatedAt }) => ({ path, title, summary, updatedAt }));
+  }
   /**
    * Whether every one of `bots` may use a page. With access for all bots (the default) they may.
    * A bot limited to certain projects may use a page only when the page is about them: it is a
