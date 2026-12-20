@@ -128,7 +128,7 @@ test("completed work leaves the overview, reopens without data loss, and stays s
   for (const kind of ["finding", "decision", "blocker", "handoff"]) await bot.note_add({ kind, text: kind, topic: "Routes" });
   Object.assign(task, { status: "done", branch: "feat/trails", prUrl: "https://github.com/example/maps/pull/42", mergeCommit: "aabbccdd" });
   assert.deepEqual(ws.notes.notebook(id).notes.map(n => n.kind), ["blocker", "decision"]);
-  for (const query of ["feat/trails", "#42", "aabbccdd", "signage"]) {
+  for (const query of ["feat/trails", "#42", "PR 42", "aabbccdd", "signage"]) {
     const page = ws.notes.notebook(id, { view: "journal", topic: "routes", author: "Pip", query });
     assert.equal(page.notes.length, 4, query);
     assert.equal(page.notes[0].historical, true);
@@ -158,6 +158,63 @@ test("moving a task leaves its project notes behind and does not share its new t
   assert.deepEqual(decision.task, { title: "Signage" });
   assert.equal(decision.branch, undefined);
   assert.equal(ws.notes.notebook(from, { view: "journal" }).notes.length, 2);
+  const edited = ws.notes.saveForOwner(from, { kind: "decision", text: "Use the other gate.", replaces: decision.id });
+  assert.deepEqual(edited.task, { title: "Signage" });
+  ws.state.settings.access = { allBots: false };
+  ws.bot("pip").access = { all: false, projects: [to] };
+  assert.deepEqual((await bot.note_list({ task: id, resolved: true })).notes, []);
+});
+
+test("a stale task reference from before notebooks cannot grant the new assignee access to the former project", async (t) => {
+  const { ws } = setup(t);
+  const from = ws.projects.create({ name: "Camp" });
+  const to = ws.projects.create({ name: "Studio" });
+  const id = ws.tasks.save({ title: "Signage", botId: "pip", projectId: from });
+  const original = await turn(ws, "pip", ws.createChat("pip"), { taskId: id }).note_add({ kind: "decision", text: "Former project" });
+  // A pre-notebook move left taskId on notes belonging to the former project.
+  const task = ws.tasks.get(id);
+  Object.assign(task, { projectId: to, botId: "scout", title: "Unrelated work" });
+  ws.state.settings.access = { allBots: false };
+  const scout = ws.bot("scout");
+  scout.access = { all: false, projects: [to] };
+  const reader = turn(ws, "scout", ws.createChat("scout"), { taskId: id });
+  assert.equal(ws.notes.brief(task, scout), "");
+  const prior = turn(ws, "pip", ws.createChat("pip"), { taskId: id });
+  ws.bot("pip").access = { all: true };
+  assert.deepEqual((await prior.note_list({ task: id })).notes, [], "task filters exclude stale links even with access to both projects");
+  const edit = ws.notes.saveForOwner(from, { kind: "decision", text: "Owner correction", replaces: original.id });
+  assert.deepEqual(edit.task, { title: "Signage" });
+  assert.equal(ws.notes.find(edit.id).taskId, undefined);
+  assert.deepEqual((await reader.note_list({ resolved: true })).notes, []);
+  assert.deepEqual(ws.notes.ofTasks([id]), []);
+  await assert.rejects(reader.note_resolve({ id: original.id }), /no note with that id/);
+  assert.deepEqual(ws.notes.notebook(from, { history: edit.id }).notes.map(n => n.id), [edit.id, original.id]);
+  ws.projects.remove(from);
+  assert.deepEqual((await reader.note_list({ resolved: true })).notes, []);
+});
+
+test("removing an intermediate revision preserves both directions of the surviving history and leaves no dangling ends", (t) => {
+  const { ws } = setup(t);
+  const project = ws.projects.create({ name: "Camp" });
+  const save = (text, replaces) => ws.notes.saveForOwner(project, { kind: "decision", text, replaces }).id;
+  const a = save("East");
+  const b = save("West", a);
+  const c = save("North", b);
+  ws.sqlite.db.exec("CREATE TEMP TRIGGER fail_drop BEFORE DELETE ON notes BEGIN SELECT RAISE(ABORT, 'delete failed'); END");
+  assert.throws(() => ws.notes.remove(b), /delete failed/);
+  assert.deepEqual(ws.notes.notebook(project, { history: a }).notes.map(n => n.id), [c, b, a]);
+  ws.sqlite.db.exec("DROP TRIGGER fail_drop");
+  ws.notes.remove(b);
+  assert.equal(ws.notes.find(b), null);
+  for (const history of [a, c]) assert.deepEqual(ws.notes.notebook(project, { history }).notes.map(n => n.id), [c, a]);
+  assert.equal(ws.notes.find(a).resolved.replacedBy, c);
+  assert.equal(ws.notes.find(c).replaces, a);
+  ws.notes.remove(a);
+  assert.equal(ws.notes.find(c).replaces, undefined);
+  const d = save("South", c);
+  ws.notes.remove(d);
+  assert.equal(ws.notes.find(c).resolved.replacedBy, undefined);
+  assert.deepEqual(ws.notes.notebook(project).notes, [], "deletion cannot revive an obsolete decision");
 });
 
 test("edits keep both authors, refuse stale or cross-project writes and never promote an unattended suggestion", async (t) => {
