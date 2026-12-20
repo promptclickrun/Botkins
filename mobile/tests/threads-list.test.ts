@@ -205,19 +205,23 @@ test("marking a thread unread moves it above Recent and reading it restores the 
   const ctx = threadsScreen({ chats, live: { ...IDLE_LIVE, active: ["busy"] } });
   const view = await ctx.show();
   t.after(view.unmount);
-  const titles = () => ctx.list.props!.data.map((item) => (item as { title: string }).title);
-  const headers = () => view.root().findAll((node) => node.type === ("Text" as never) && node.props.accessibilityRole === "header").map((node) => node.props.children);
+  // Recycled cells stay mounted in allocation order, including cells hidden off screen.
+  const titles = () => view.root()
+    .findAll((node) => node.type === ("ListCell" as never) && !node.props.hidden)
+    .sort((a, b) => a.props.index - b.props.index)
+    .map((cell) => {
+      const heading = cell.findAll((node) => node.type === ("Text" as never) && node.props.accessibilityRole === "header")[0];
+      return heading ? heading.props.children : cell.findByType("Tap" as never).props.accessibilityLabel.split(", ")[0];
+    });
   const original = ["Recent", "Working", "Latest", "Middle"];
   assert.deepEqual(titles(), original);
   await act(async () => void applyParts({ chats: chats.map((chat) => chat.id === "middle" ? { ...chat, unread: true } : chat) }));
   assert.deepEqual(titles(), ["Unread", "Middle", "Recent", "Working", "Latest"]);
-  assert.deepEqual(headers(), ["Unread", "Recent"]);
   await view.pressChip("Unread");
   assert.deepEqual(titles(), ["Unread", "Middle"]);
   await view.pressChip("All");
   await act(async () => void applyParts({ chats }));
   assert.deepEqual(titles(), original);
-  assert.deepEqual(headers(), ["Recent"]);
 });
 
 test("pinned chats are rows of faces, pinned messages and Archived are rows of their own, and an empty list says why", async (t) => {
