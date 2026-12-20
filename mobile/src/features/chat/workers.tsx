@@ -104,7 +104,7 @@ export function WorkerMark({ row, bots, size = 20 }: { row: ChildWorkRow; bots: 
   return (
     <View style={{ width: size, height: size, borderRadius: size * 0.3, borderWidth: 1.5, borderColor: colors.ink2, alignItems: "center", justifyContent: "center" }}>
       <T variant="caption" weight="700" color="ink2" style={{ fontSize: Math.max(9, size * 0.45), lineHeight: size * 0.6 }}>
-        {row.kind === "teammate" ? "T" : "S"}
+        {row.kind === "mcp" ? "M" : row.kind === "teammate" ? "T" : "S"}
       </T>
     </View>
   );

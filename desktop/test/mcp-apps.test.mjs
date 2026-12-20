@@ -191,8 +191,8 @@ test("a server is looked at once, then run by Botkins: the harness doesn't get i
   assert.ok(Object.keys(configs.at(-1).mcp.servers).includes("clock"), "the harness has the server on the first turn");
   assert.ok(!configs.at(-1).tools.definitions.some((tool) => tool.name.startsWith("clock__")));
   await discovered();
-  assert.equal(requests()[0].method, "initialize");
-  assert.deepEqual(requests()[0].ui, { mimeTypes: ["text/html;profile=mcp-app"] }, "Botkins says it shows views");
+  assert.deepEqual(requests().slice(0, 2).map(r => r.method), ["server/discover", "initialize"], "legacy server falls back after discovery");
+  assert.deepEqual(requests()[1].ui, { mimeTypes: ["text/html;profile=mcp-app"] }, "Botkins says it shows views");
   assert.equal(requests().filter((entry) => entry.method === "tools/list").length, 2, "every page of tools is read");
   assert.deepEqual(JSON.parse(readFileSync(join(ws.dir, "mcp-apps.json"), "utf8"))["clock-id"].views, true);
 
@@ -935,7 +935,7 @@ test("401 twice gives mcp_auth", async (t) => {
   assert.equal(error.retry, false);
   assert.match(error.message, /^MCP server "fake" needs sign-in again: .+\. Tell the person to open Settings > MCP servers > fake and sign in\.$/);
   assert.deepEqual(asked, ["initial", "reauth"], "one reauth, then it gives up");
-  assert.equal(fake.seen.filter((e) => e.method === "initialize").length, 2, "one connect attempt, renewed once: a refused sign-in is not retried");
+  assert.deepEqual(fake.seen.map(e => e.method), ["server/discover", "server/discover"], "one connect attempt, renewed once: a refused sign-in is not retried");
   assert.doesNotMatch(error.message, /tok-/, "no token in the message");
   // Composio's and a plugin's say where to sign in.
   const { callErrorMessage } = await import("../desktop/mcp-apps.mjs");

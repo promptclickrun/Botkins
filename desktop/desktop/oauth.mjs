@@ -761,6 +761,7 @@ export class McpOAuth {
     const again = !!this.read(server)?.accessToken;
     const account = accountOf(reply);
     this.write(server, {
+      grantId: b64(randomBytes(18)),
       issuer: found.issuer,
       tokenEndpoint: meta.token_endpoint,
       ...(meta.revocation_endpoint && { revocationEndpoint: meta.revocation_endpoint }),
@@ -904,6 +905,7 @@ export class McpOAuth {
     // A browser sign-in that is still open would write over this one.
     this.cancel(server.id);
     this.write(server, {
+      grantId: b64(randomBytes(18)),
       issuer: found.issuer,
       tokenEndpoint: meta.token_endpoint,
       ...(meta.revocation_endpoint && { revocationEndpoint: meta.revocation_endpoint }),

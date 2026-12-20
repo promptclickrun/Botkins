@@ -12,11 +12,13 @@ import { useElapsedClock } from "./useElapsedClock";
 
 export const STOP_HELPER = "stop-helper-v1";
 /** Asks first, then stops one helper or background command on the computer. */
-export function confirmStop(chatId: string, id: string, name: string, kind: "helper" | "command", done?: () => void) {
-  Alert.alert("Stop " + name + "?", kind === "helper" ? "It stops where it is. The bot keeps going." : "The process on your computer ends.", [
+export function confirmStop(chatId: string, id: string, name: string, kind: "helper" | "command" | "mcp", done?: () => void) {
+  const message = kind === "mcp" ? "The server may finish before it receives your request. Check Activity for the outcome." :
+    kind === "helper" ? "It stops where it is. The bot keeps going." : "The process on your computer ends.";
+  Alert.alert("Stop " + name + "?", message, [
     { text: "Cancel", style: "cancel" },
     {
-      text: kind === "helper" ? "Stop helper" : "Stop process",
+      text: kind === "mcp" ? "Request stop" : kind === "helper" ? "Stop helper" : "Stop process",
       style: "destructive",
       onPress: () =>
         void api.stopHelper(chatId, id).then(

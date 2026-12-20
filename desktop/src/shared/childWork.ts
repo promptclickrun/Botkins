@@ -19,7 +19,7 @@ export type ChildWorkMessage = { role: "user" | "assistant"; text: string; time?
 export type ChildWorkRow = {
   id: string;
   /** agent: a bot called to answer a group or project turn. task: a Task Board task handed to another bot. */
-  kind: "subagent" | "teammate" | "helper" | "agent" | "task";
+  kind: "subagent" | "teammate" | "helper" | "agent" | "task" | "mcp";
   label: string;
   chatId: string;
   runId: string;
@@ -93,13 +93,14 @@ export const statusTone: Record<ChildWorkStatus, "accent" | "warning" | "positiv
 export const kindWords = (row: Pick<ChildWorkRow, "kind" | "host">) =>
   row.kind === "teammate"
     ? row.host ? "Teammate on " + row.host : "Teammate"
-    : row.kind === "subagent" ? "Subagent" : row.kind === "agent" ? "Agent" : row.kind === "task" ? "Task" : "Helper";
+    : row.kind === "mcp" ? "MCP task" : row.kind === "subagent" ? "Subagent" : row.kind === "agent" ? "Agent" : row.kind === "task" ? "Task" : "Helper";
 
 /**
  * The model a worker runs on, short: "gpt-5.2" for "openai/gpt-5.2". A teammate on another
  * computer has no model here (that computer chose it), so it says where it runs instead.
  */
-export function modelWords(row: Pick<ChildWorkRow, "model" | "host">): string {
+export function modelWords(row: Pick<ChildWorkRow, "model" | "host"> & Partial<Pick<ChildWorkRow, "kind">>): string {
+  if (row.kind === "mcp") return "MCP server";
   if (row.model) return row.model.includes("/") ? row.model.slice(row.model.indexOf("/") + 1) : row.model;
   return row.host ? "Runs on " + row.host : "Model not reported";
 }
@@ -206,6 +207,7 @@ export function waitingReasonWords(row: Pick<ChildWorkRow, "status" | "detail" |
 
 /** The line under a worker's name: its latest step, what it is doing, or why it ended. */
 export function latestWords(row: ChildWorkRow): string {
+  if (row.kind === "mcp" && row.status === "done") return "Done";
   if (row.status === "failed" || row.status === "stopped") return row.detail ?? statusWords[row.status];
   if (row.status === "waiting") return waitingReasonWords(row) ?? row.latest?.label ?? row.intent ?? statusWords.waiting;
   return row.latest?.label ?? row.intent ?? (isWorking(row) ? "Starting" : row.steps + (row.steps === 1 ? " step" : " steps"));
@@ -407,6 +409,7 @@ export function plainLine(text: string, max = PREVIEW_MAX): string {
  * first line (or latest step, or step count) once done, and why it ended when it failed or stopped.
  */
 export function previewWords(row: ChildWorkRow): string {
+  if (row.kind === "mcp" && row.status === "done") return "Done";
   if (row.status === "failed" || row.status === "stopped") return plainLine(row.detail ?? statusWords[row.status]);
   if (row.status === "waiting") return plainLine(waitingReasonWords(row) ?? row.latest?.label ?? row.intent ?? statusWords.waiting);
   if (row.status === "running") return plainLine(row.latest?.label ?? row.intent ?? "Starting");

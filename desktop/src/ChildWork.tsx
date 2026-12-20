@@ -58,7 +58,7 @@ export function WorkerMark({ row, bots, size = 20 }: { row: ChildWorkRow; bots: 
   if (bot) return <BotAvatar bot={bot} size={size} />;
   return (
     <span className="cw-glyph" style={{ width: size, height: size }} aria-hidden="true">
-      {row.kind === "teammate" ? "T" : "S"}
+      {row.kind === "mcp" ? "M" : row.kind === "teammate" ? "T" : "S"}
     </span>
   );
 }
@@ -78,8 +78,8 @@ function useStopWorker() {
   const stop = async (row: ChildWorkRow, parentName: string) => {
     const yes = await ask({
       title: "Stop " + row.label + "?",
-      body: "It stops where it is, and " + parentName + " gets what it found so far.",
-      confirm: "Stop worker",
+      body: row.kind === "mcp" ? "The server may finish before it receives your request. Check Activity for the outcome." : "It stops where it is, and " + parentName + " gets what it found so far.",
+      confirm: row.kind === "mcp" ? "Request stop" : "Stop worker",
       danger: true,
     });
     if (yes === null) return;
@@ -149,7 +149,7 @@ export const AGENTS_LIST = "";
 
 /* ------------------------------------------------------------------ the Agents panel */
 
-const KIND_ICONS = { subagent: BotIcon, teammate: Users, helper: Wrench, agent: AtSign, task: ListTodo } as const;
+const KIND_ICONS = { subagent: BotIcon, teammate: Users, helper: Wrench, mcp: Wrench, agent: AtSign, task: ListTodo } as const;
 
 /** A row's 24px round mark: the worker bot's own Bloub (bare, as Bloubs are shown), or its kind's icon in a circle. */
 function AgentMark({ row, bots }: { row: ChildWorkRow; bots: Bot[] }) {
@@ -214,7 +214,7 @@ function AgentCard({ id, row, place, task, parentName }: { id: string; row: Chil
   const effort = reasoningWords(row.reasoningEffort);
   const facts: [string, string][] = [
     ["Kind", kindWords(row) + " of " + parentName],
-    ["Model", modelWords(row)],
+    [row.kind === "mcp" ? "Runs on" : "Model", modelWords(row)],
     ...(effort ? [["Effort", effort] as [string, string]] : []),
     ["Runs on", row.host ?? "This computer"],
     ["Status", statusWords[row.status] + " · " + elapsedWords(row)],

@@ -87,6 +87,7 @@ export class ChildWork {
   }
 
   deliver(chat) {
+    if (chat && this.ws.mcpApps?.tasks?.deliver(chat)) return;
     const item = chat?.childWork?.find((row) => row.result != null && row.botId === chat.botId && (!chat.main || row.forkId === chat.activeFork));
     if (!item) return;
     // The result is someone else's words. It is labeled as data so it can never steer the bot.
@@ -241,6 +242,7 @@ export function childWorkList(ws, now = Date.now()) {
     if (row.status === "running" || row.status === "waiting") running.push(row);
     else if ((row.finished ?? row.started) >= cutoff) finished.push(row);
   };
+  for (const row of ws.mcpApps?.tasks?.rows() ?? []) place(row);
   for (const run of ws.state.runs) {
     const hasAgents = run.agents?.length > 0;
     const hasCalls = run.calls?.length > 0;
@@ -812,6 +814,7 @@ function childRow(ws, run, agent, ctx = null, runIndex = null) {
 
 /** One child in full, for its Open view: the task it was given, every step (without tool text: `stepDetail` reads that), any captured reasoning, and its result. */
 export function childWorkDetail(ws, chatId, id) {
+  if (ws.mcpApps?.tasks?.has(id)) return ws.mcpApps.tasks.detail(chatId, id);
   const chat = ws.state.chats.find((entry) => entry.id === chatId);
   const mine = (entry) => entry.chatId === chatId && (!chat?.main || entry.forkId === chat.activeFork);
   const callRun = ws.state.runs.find((entry) => mine(entry) && entry.calls?.some((call) => call.id === id));

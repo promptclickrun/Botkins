@@ -33,6 +33,8 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import { writeAtomic } from "./atomic-write.mjs";
 import { join } from "node:path";
 import { Client, SSEClientTransport, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
+import { TasksClientExtension, TASKS_EXTENSION_ID } from "@modelcontextprotocol/client/ext/tasks";
+import { McpTasks } from "./mcp-tasks.mjs";
 import { getDefaultEnvironment, StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { defineTool, PREPARE_INTERACTION } from "./providers/provider.mjs";
 import { displayValue } from "./display.mjs";
@@ -80,6 +82,10 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 export const MCP_APPS = "mcp-apps-v1";
 export const UI_EXTENSION = "io.modelcontextprotocol/ui";
 export const VIEW_MIME = "text/html;profile=mcp-app";
+const viewCapabilities = () => ({ extensions: { [UI_EXTENSION]: { mimeTypes: [VIEW_MIME] } } });
+const taskClients = new WeakMap();
+const acceptsTasks = client => client?.getProtocolEra?.() === "modern" &&
+  !!client.getServerCapabilities()?.extensions?.[TASKS_EXTENSION_ID] && taskClients.has(client);
 export const MAX_VIEW_HTML = 2_000_000;
 const MAX_PAYLOAD = 1_000_000;
 const MAX_ARGS = 200_000;
@@ -476,10 +482,12 @@ export class Upstream {
     if (this.client) return Promise.resolve(this.client);
     this.opening ??= this.withRequestScope(alive, async () => {
       this.state = "opening";
+      const extension = new TasksClientExtension();
       const client = new Client(
         { name: "Botkins", version: String(this.version) },
         {
-          capabilities: { extensions: { [UI_EXTENSION]: { mimeTypes: [VIEW_MIME] } } },
+          capabilities: viewCapabilities(),
+          ...(this.config.type !== 'sse' && { versionNegotiation: { mode: 'auto', probe: { timeoutMs: 2500 } }, extensions: [extension] }),
           // The server's tools changed: they are listed again at once, and the catalog replaced (McpApps.relist).
           listChanged: {
             tools: {
@@ -493,6 +501,7 @@ export class Upstream {
           },
         },
       );
+      if (this.config.type !== 'sse') taskClients.set(client, extension);
       // The connection ended by itself (the program exited, the stream closed): the next request reconnects.
       client.onclose = () => {
         if (this.client !== client) return;
@@ -586,7 +595,7 @@ export class Upstream {
    * MAX_CALL_MS in all. A drop under it is marked on the error (`mcpDrop`) and the connection let go of, so
    * the caller (McpApps.call) can decide whether to send it again on a fresh one. The span is the caller's.
    */
-  async call(name, args, { alive = () => {}, beforeSend } = {}) {
+  async call(name, args, { alive = () => {}, beforeSend, tracking } = {}) {
     return this.withRequestScope(alive, async () => {
       const client = await this.open({ alive });
       alive();
@@ -604,11 +613,43 @@ export class Upstream {
         });
         try {
           beforeSend?.();
-          return await Promise.race([client.callTool({ name, arguments: args ?? {} }, { timeout: this.callMs, resetTimeoutOnProgress: true, maxTotalTimeout: MAX_CALL_MS, onprogress: () => {}, signal: controller.signal }), cap]);
+          const options = { timeout: this.callMs, resetTimeoutOnProgress: true, maxTotalTimeout: MAX_CALL_MS, onprogress: () => {}, signal: controller.signal };
+          const params = { name, arguments: args ?? {} };
+          if (client.getProtocolEra?.() === 'modern') {
+            // Capabilities are per request. Never detach a view, a scoped/background read or an
+            // operation whose caller depends on an immediate result, even on a shared connection.
+            const capabilities = viewCapabilities();
+            const enabled = tracking && acceptsTasks(client);
+            if (enabled) {
+              capabilities.extensions[TASKS_EXTENSION_ID] = {};
+              if (tracking.forms) capabilities.elicitation = { form: {} };
+            }
+            params._meta = { 'io.modelcontextprotocol/clientCapabilities': capabilities };
+            if (enabled) {
+              const receipt = tracking.begin();
+              if (receipt) return receipt;
+              const answer = await Promise.race([taskClients.get(client).callTool(params, options), cap]);
+              return tracking.accept(answer);
+            }
+          }
+          const result = await Promise.race([client.callTool(params, options), cap]);
+          if (result?.resultType === 'task') throw new Error('Unexpected MCP task handle. Check the server before retrying.');
+          return result;
         } finally {
           clearTimeout(timer);
         }
       });
+    });
+  }
+  async taskRequest(method, id, answers, { alive, signal }) {
+    return this.withRequestScope(alive, async () => {
+      const client = await this.open({ alive });
+      alive();
+      if (!acceptsTasks(client)) throw Object.assign(new Error('MCP Tasks unavailable on reconnect.'), { code: 'TASKS_UNAVAILABLE' });
+      const api = taskClients.get(client);
+      const options = { signal, timeout: OPEN_MS };
+      return this.request(client, () => method === 'update' ? api.update(id, answers, options) :
+        method === 'cancel' ? api.cancel(id, options) : api.get(id, options));
     });
   }
   /** `alive` runs after each transport wait and again after the resource response is parsed. */
@@ -688,6 +729,8 @@ export class McpApps {
   /** `ws` is the workspace. `connect` makes an Upstream (tests give a stand-in). */
   constructor(ws, { connect, readyMs, firstListMs = readyMs ?? FIRST_LIST_MS, connectGapMs = CONNECT_GAP_MS, now = Date.now, random = Math.random, log = (line) => console.warn(line) } = {}) {
     this.ws = ws;
+    this.tasks = new McpTasks(this, resultText, ws.state?.mcpTasks);
+    if (ws.state?.mcpTasks) delete ws.state.mcpTasks;
     this.dir = join(ws.dir, "mcp-views");
     this.file = join(ws.dir, "mcp-apps.json");
     this.connect = connect ?? ((server) => this.upstreamFor(server));
@@ -722,7 +765,7 @@ export class McpApps {
     this.upstreams = new Map();
     /** approvalId → bound card send approval ticket ({ chatId, cardId, caller, serverId, toolName, argsDigest, expiresAt }) */
     this.pendingCardApprovals = new Map();
-    /** server id → { key, views: boolean } */
+    /** server id → { key, views: boolean, tasks: boolean } */
     this.known = this.read();
     this.looking = new Map();
     /** run → how many views its calls started reading, kept here rather than in the synced run. */
@@ -738,9 +781,9 @@ export class McpApps {
       return {};
     }
   }
-  remember(server, views, key = serverKey(server)) {
+  remember(server, views, key = serverKey(server), tasks = false) {
     if (this.closing) return;
-    this.known[server.id] = { key, views };
+    this.known[server.id] = { key, views, tasks };
     try {
       mkdirSync(this.ws.dir, { recursive: true });
       writeAtomic(this.file, JSON.stringify(this.known));
@@ -1106,7 +1149,7 @@ export class McpApps {
    * is safe to repeat (read-only and not destructive); otherwise the result is `mcp_outcome_unknown`. Before a
    * second send, the call passes the same checks as the first again (`recheck`). Other failures become an McpCallError.
    */
-  async send(server, tool, args, { alive = () => {}, commit = () => true, onUpstream = () => {}, mailApproval } = {}) {
+  async send(server, tool, args, { alive = () => {}, commit = () => true, onUpstream = () => {}, mailApproval, tracking } = {}) {
     if (this.checkHimalayaSend(server, tool, args) && !mailApproval) throw new Error("This Himalaya Mail send needs a host permission check.");
     const started = Date.now();
     for (let sent = 0; ; sent++) {
@@ -1115,10 +1158,14 @@ export class McpApps {
       if (sent > 0) await this.recheck(server, tool, upstream, { alive, commit });
       alive();
       try {
-        const result = await upstream.call(tool.name, args, { alive, beforeSend: mailApproval });
+        const result = await upstream.call(tool.name, args, { alive, beforeSend: mailApproval, tracking });
         alive();
         return result;
       } catch (error) {
+        if (tracking?.sent) {
+          tracking.unknown();
+          throw new McpCallError('mcp_outcome_unknown', server.name, 'No confirmed task receipt. Check the server before retrying.', { retry: false });
+        }
         if (!mailApproval && sent === 0 && (error?.mcpDrop === "unsent" || (error?.mcpDrop === "uncertain" && safeToRepeat(tool)))) continue;
         throw this.callFailure(server, tool, error, started);
       }
@@ -1189,11 +1236,11 @@ export class McpApps {
    * and turns a failure into an McpCallError that is logged, stored and put on the span. A success sets the
    * server's last_ok_at and resets its failures.
    */
-  async call(server, tool, args, { turn = null, alive = () => {}, commit = this.commitGuard(server), mailApproval } = {}) {
+  async call(server, tool, args, { turn = null, alive = () => {}, commit = this.commitGuard(server), mailApproval, tracking } = {}) {
     const span = this.span({ turn, server, tool });
     let result;
     try {
-      result = await this.send(server, tool, args, { alive, commit, mailApproval, onUpstream: (upstream) => (span.upstream = upstream) });
+      result = await this.send(server, tool, args, { alive, commit, mailApproval, tracking, onUpstream: (upstream) => (span.upstream = upstream) });
     } catch (error) {
       span.error = error instanceof McpCallError ? error.code : "failed";
       span.end(false);
@@ -1303,6 +1350,7 @@ export class McpApps {
    * servers follow the same rule (their removal and changes retire them through `dropPlugin`).
    */
   sweep(now = this.now()) {
+    this.tasks.recheck();
     const servers = new Map((this.ws.integrations?.servers ?? []).map((server) => [server.id, server]));
     for (const [id, upstream] of this.upstreams) {
       const plugin = String(id).startsWith("plugin-mcp:");
@@ -1312,7 +1360,7 @@ export class McpApps {
       if (gone || (typeof upstream.disconnect !== "function" && now - upstream.used > IDLE_MS)) {
         this.upstreams.delete(id);
         void this.retire(upstream);
-      } else if (now - upstream.used > IDLE_MS && !upstream.busy && upstream.client) {
+      } else if (now - upstream.used > IDLE_MS && !upstream.busy && upstream.client && !this.tasks.activeOn(id)) {
         (this.pending ??= []).push(Promise.resolve(upstream.disconnect({ terminate: true })).catch(() => {}));
       }
     }
@@ -1329,6 +1377,7 @@ export class McpApps {
    */
   close() {
     this.closing = true;
+    this.tasks.close();
     clearInterval(this.timer);
     this.spans?.flush();
     this.pending = [...(this.pending ?? []), ...this.listing.values(), ...this.relisting.values(), ...this.looking.values()];
@@ -1358,18 +1407,19 @@ export class McpApps {
     ]).then(() => clearTimeout(timer));
   }
 
-  /** Whether Botkins should own a server's calls: managed apps and servers found to have views. */
+  /** Whether Botkins should own a server's calls: managed apps, views or durable tasks. */
   wanted(server) {
     if (isHimalayaServer(server) || server === composioServer(this.ws.integrations?.servers) || isComposioServer(server, this.ws.integrations?.servers)) return true;
     const known = this.known[server.id];
-    return !!known && known.key === serverKey(server) && known.views;
+    return !!known && known.key === serverKey(server) && !!(known.views || known.tasks);
   }
   /** Looks at a server's tools in the background, once per settings, and keeps whether it has views. */
   discover(server) {
     if (this.closing) return;
     const settings = serverKey(server);
     const key = server.id + " " + settings;
-    if (this.known[server.id]?.key === settings || this.looking.has(key) || this.backingOff(server)) return;
+    const known = this.known[server.id];
+    if ((known?.key === settings && typeof known.tasks === 'boolean') || this.looking.has(key) || this.backingOff(server)) return;
     // Taken before it connects: what it finds is kept only for the settings (and sign-in) it looked with.
     const commit = this.commitGuard(server);
     const work = (async () => {
@@ -1379,8 +1429,9 @@ export class McpApps {
         const tools = await this.fetchList(server, upstream);
         const views = tools.some((tool) => viewOf(tool));
         if (!commit()) return;
-        this.remember(server, views, settings);
-        if (!views && !upstream.usedForReads) {
+        const tasks = acceptsTasks(upstream.client);
+        this.remember(server, views, settings, tasks);
+        if (!views && !tasks && !upstream.usedForReads) {
           if (this.upstreams.get(server.id) === upstream) this.upstreams.delete(server.id);
           await this.retire(upstream);
         }
@@ -2052,8 +2103,11 @@ export class McpApps {
         validate();
       }
       checkComposioBackground();
-      let result = await this.call(server, tool, args, { turn: run?.id ?? null, alive: checkSend, commit });
+      const tracking = !background && !isComposio && !trustedComposio && !onResult &&
+        this.tasks.tracking({ bot, chat, run, task, server, tool, args });
+      let result = await this.call(server, tool, args, { turn: run?.id ?? null, alive: checkSend, commit, tracking });
       checkSend();
+      if (tracking?.detached) return resultText(result);
       if (background && isComposio && String(tool.name || "").toUpperCase() === "COMPOSIO_SEARCH_TOOLS" && !result?.isError) {
         result = filterComposioSearchResult(this.ws.state?.settings, result);
       }

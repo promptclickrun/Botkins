@@ -10,6 +10,9 @@ import {
   WORKER_TREE_DEPTH_CAP,
   agoWords,
   endedWords,
+  kindWords,
+  modelWords,
+  workerSpecWords,
   previewWords,
   workerHistory,
   workerStatusWords,
@@ -21,6 +24,15 @@ const S = 1000;
 const MIN = 60 * S;
 const row = (over) => ({ kind: "subagent", label: over.id, chatId: "c1", runId: "r1", botId: "alfie", status: "running", started: T0, steps: 0, ...over });
 const ids = (tree) => tree.map((node) => node.row.id);
+
+test('MCP work shows server progress instead of inventing an agent model or a step count', () => {
+  const job = row({ id: 'j', kind: 'mcp', intent: 'Stopping' });
+  assert.equal(kindWords(job), 'MCP task');
+  assert.equal(modelWords(job), 'MCP server');
+  assert.equal(workerSpecWords(job), 'MCP server');
+  assert.equal(previewWords(job), 'Stopping');
+  assert.equal(previewWords({ ...job, status: 'done' }), 'Done');
+});
 
 test("a flat list: working ones first, each part newest first; no indent, no children", () => {
   const rows = [

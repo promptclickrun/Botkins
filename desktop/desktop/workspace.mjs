@@ -1236,6 +1236,7 @@ export class Workspace {
     for (const chatId of this.queues.keys()) {
       if (!this.active.has(chatId)) this.drain(chatId);
     }
+    this.mcpApps?.tasks?.recover();
     this.childWork.recover();
     this.reactionTurns.resume();
     this.tasks.recoverExternal();
@@ -1534,7 +1535,8 @@ export class Workspace {
     const saved = track("workspace.save");
     try {
       this.writer.save({ ...persisted, ...this.interactions.groupState(), ...this.hostDispatch?.persisted(), ...this.nodeHost?.persisted(), ...this.claudeArtifacts?.persisted(), ...this.notes?.persisted(),
-        ...this.inboxTodos?.persisted(), ...this.matters?.persisted(), ...(outgoing?.size && { outgoingDispatches: [...outgoing.values()] }) }, this.active);
+        ...this.inboxTodos?.persisted(), ...this.matters?.persisted(), ...this.mcpApps?.tasks?.persisted(),
+        ...(outgoing?.size && { outgoingDispatches: [...outgoing.values()] }) }, this.active);
     } finally {
       saved();
     }
@@ -3678,7 +3680,7 @@ export class Workspace {
         }
         return { ok: false, status: "failed", error: message };
       } finally {
-        if (!this.closing && this.queues.has(chat.id)) setImmediate(() => this.drain(chat.id));
+        if (!this.closing && (this.queues.has(chat.id) || this.mcpApps?.tasks?.pending(chat))) setImmediate(() => this.drain(chat.id));
       }
     });
     this.setCompaction(chat.id, "compacting", { startedAt, promise: work });
@@ -3916,6 +3918,7 @@ export class Workspace {
       idle();
       if (action === "reset") leavePlan(chat);
       changeMainContext(chat, action, value);
+      if (this.mcpApps?.tasks?.pending(chat)) setImmediate(() => this.drain(chat.id));
       this.inbox.recover();
       this.recordCacheBreak(chat, "new_session");
       this.reactionTurns.schedule(chat);
@@ -8043,7 +8046,7 @@ export class Workspace {
       for (const item of this.queues.get(chat.id) ?? []) delete item.steerFailed;
       this.events.emit("turn", { chat, run });
       this.save();
-      if (this.queues.has(chat.id) || chat.childWork?.length) setImmediate(() => this.drain(chat.id));
+      if (this.queues.has(chat.id) || chat.childWork?.length || this.mcpApps?.tasks?.pending(chat)) setImmediate(() => this.drain(chat.id));
     }
   }
   async readSessionTodos(session, chat, run, task) {
@@ -9245,7 +9248,7 @@ export class Workspace {
       }
       // Messages sent while this turn ran go next, in order.
       if (chat.pendingReactions && (!task.message?.reactionPlan || run.status === "Completed")) this.reactionTurns.schedule(chat);
-      if (this.queues.has(chat.id) || chat.childWork?.length) setImmediate(() => this.drain(chat.id));
+      if (this.queues.has(chat.id) || chat.childWork?.length || this.mcpApps?.tasks?.pending(chat)) setImmediate(() => this.drain(chat.id));
     }
   }
   /**
@@ -9350,6 +9353,7 @@ export class Workspace {
    */
   async stopHelper(chatId, id) {
     if (typeof id !== "string" || !id) throw new Error("Choose a helper or a command to stop.");
+    if (this.mcpApps?.tasks?.has(id)) return this.mcpApps.tasks.stop(chatId, id);
     if (this.childWork.stop(chatId, id)) return;
     const called = this.active.get(chatId)?.run?.calls?.find((call) => call.id === id);
     if (called) {
@@ -9474,7 +9478,7 @@ export class Workspace {
     this.catalogs.delete(chatId);
     if (chat) this.events.emit("turn", { chat, run });
     this.save();
-    if (this.queues.has(chatId) || chat.childWork?.length) setImmediate(() => this.drain(chatId));
+    if (this.queues.has(chatId) || chat.childWork?.length || this.mcpApps?.tasks?.pending(chat)) setImmediate(() => this.drain(chatId));
     return true;
   }
 
