@@ -1,4 +1,4 @@
-// Pinned destinations use their own tab. The rest open as pages with Back.
+// Pick a section with navigate. A pushed detail still goes back to the section that opened it.
 import { type Href, router } from "expo-router";
 import type { StackState } from "@/features/chat/chatNavigation";
 import { usePrefs } from "@/state/prefs";
@@ -23,7 +23,7 @@ export function showThreads(replace: boolean, stack?: StackState) {
     if (place !== top) router.dismissTo(href);
     return;
   }
-  if (replace) return router.replace(href);
+  if (replace && top?.name !== "(tabs)") return router.replace(href);
   openPlace("chats");
 }
 
@@ -31,11 +31,11 @@ export function openPlace(id: PlaceId) {
   if (isPin(id) && onBar(id)) return router.navigate(TAB_ROUTES[id] as Href);
   if (!isPin(id)) {
     const route = placeRoute(id);
-    if (route) router.push(route as Href);
+    if (route) router.navigate(route as Href);
     return;
   }
-  if (id === "projects") router.push("/projects");
-  else router.push({ pathname: "/place/[id]", params: { id } } as unknown as Href);
+  if (id === "projects") router.navigate("/projects");
+  else router.navigate({ pathname: "/place/[id]", params: { id } } as unknown as Href);
 }
 
 /**
@@ -48,10 +48,10 @@ export function backToChats() {
 
 /** Push the full list over Inbox or Carousel without changing the first tab. */
 export function openAllBots() {
-  router.push({ pathname: "/place/[id]", params: { id: "home" } } as Href);
+  router.navigate({ pathname: "/place/[id]", params: { id: "home" } } as Href);
 }
 
 export function openOtherMain(now: "carousel" | "list") {
   if (now === "carousel") openAllBots();
-  else router.push("/main" as Href);
+  else router.navigate("/main" as Href);
 }

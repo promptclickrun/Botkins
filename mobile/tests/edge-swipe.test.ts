@@ -497,6 +497,16 @@ test("snapshotFromRootState unwraps Expo Router __root container, slices to acti
   assert.equal(fh.lastNav?.activeTab, "index");
 });
 
+test("the tab fallback cannot consume Back ahead of a pane, sheet or editor", () => {
+  const reg = createBackRegistry();
+  const seen: string[] = [];
+  for (const kind of ["route", "tab", "sheet", "pane"] as const) {
+    reg.register(kind, kind, () => { seen.push(kind); reg.unregister(kind); });
+  }
+  while (reg.hasActive()) reg.dispatch();
+  assert.deepEqual(seen, ["pane", "sheet", "route", "tab"]);
+});
+
 test("unified back priority closes drawer/pane first, then sheet, then route guard, then pops stack", () => {
   const reg = createBackRegistry();
   const events: string[] = [];

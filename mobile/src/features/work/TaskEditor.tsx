@@ -1063,7 +1063,7 @@ function Editor({
                   title={child.title}
                   subtitle={`${displayActor(effectiveAssignee(child))} · ${STATUS_LABEL[child.status]}`}
                   chevron
-                  onPress={() => router.push({ pathname: "/task/[id]", params: { id: child.id } })}
+                  onPress={() => router.push({ pathname: "/task/[id]", params: { id: child.id, parentId: task.id } })}
                 />
               ))}
             </Group>

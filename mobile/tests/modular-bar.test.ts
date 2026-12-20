@@ -19,7 +19,8 @@ import { mount, phoneModule } from "./render-phone";
 
 const START = { barLayout: [] as string[], carouselOrders: {} as Record<string, string[]>, bar: ["chats", "work"] as typeof USUAL_BAR, allOrder: [] as string[], allHidden: [] as string[], homeBot: null as string | null, nameTag: true, backdrop: "clean", mainChat: "carousel" };
 const usePrefs = create(() => ({ ...START }));
-const prefs = { usePrefs, setPrefs: (patch: object) => usePrefs.setState(patch) };
+const { startPath } = phoneModule("../src/state/prefs", { "@/state/keep": {} });
+const prefs = { usePrefs, startPath, setPrefs: (patch: object) => usePrefs.setState(patch) };
 const workAccess = phoneModule("../src/features/home/useWorkAccess", { "@/state/link": { pooledEntries: () => [] } });
 const spaces = { useSpacesOn: () => true, useAppShortcuts: () => new Map() };
 const hooks = phoneModule("../src/state/hooks", { "@/ui/useOnShow": {}, "./useAppActive": {}, "./link": {}, "./sessionActivity": activity });
@@ -29,6 +30,7 @@ const places = phoneModule("../src/features/all/usePlaces", {
 const insets = { top: 0, bottom: 0, right: 0, left: 0, tabRoom: 0 };
 const space = { xs: 4, sm: 8, md: 12, lg: 16, xl: 20, xxl: 24 };
 const ui = {
+  useBackLayer() {},
   useTheme: () => ({ colors: {}, dark: false, type: { headline: { fontSize: 16, lineHeight: 22 }, footnote: { fontSize: 13, lineHeight: 18 }, label: { lineHeight: 16 } } }), useShape: () => ({ ...insets, viewport: { width: 390, height: 800, insets } }), space, radius: { lg: 20 }, tint: () => "", badgeColors: () => ({}), brand: {}, haptic: { tap() {}, select() {} },
   BackdropLayer: "Backdrop", BotAvatar: "Avatar", Dot: "Dot", EmptyState: "Empty", Glass: "Glass", HoldMenu: "Menu", IconButton: "IconButton", IconTile: "IconTile",
   Label: "Label", LinkBanner: "Banner", Loading: "Loading", T: "T", Tap: "Tap",
@@ -56,7 +58,11 @@ const OWNER = placesFor({ member: false, spaces: true, today: true });
 
 for (const platform of ["ios", "android"] as const) test(`${platform}: launch, switch and go back on both phone layouts`, async () => {
   const { TabRouter } = createRequire(import.meta.url)("../node_modules/expo-router/build/react-navigation/routers/TabRouter.js");
-  const expo = { Redirect: "Redirect", Tabs: Object.assign((p: object) => el("Tabs", p), { Screen: "Screen" }), useSegments: () => ["(tabs)"], router: {} };
+  const opened: string[] = [];
+  let segments = ["(tabs)"];
+  let back: (() => void) | undefined;
+  const expo = { Redirect: "Redirect", Tabs: Object.assign((p: object) => el("Tabs", p), { Screen: "Screen" }), useSegments: () => segments,
+    router: { navigate: (to: string) => opened.push(to) } };
   const { startPath } = phoneModule("../src/state/prefs", { "@/state/keep": {} }, platform);
   const Start = phoneModule("../src/app/index", { "expo-router": expo, "@/state/prefs": { ...prefs, startPath } }, platform).default;
   const Layout = phoneModule("../src/app/(tabs)/_layout", {
@@ -66,7 +72,11 @@ for (const platform of ["ios", "android"] as const) test(`${platform}: launch, s
     "react-native-safe-area-context": safeArea, "@/state/prefs": prefs,
     "@/features/home/useWorkAccess": { useWaitingCount: () => 3 }, "@/features/all/usePlaces": { usePlaces: () => OWNER },
     "@/features/all/PhoneDock": {}, "@/features/chat/unread": { isChatsPageUnread: () => false },
-    "@/ui": { ...ui, useShape: () => ({ phoneDock: true }) },
+    "@/ui": { ...ui, useShape: () => ({ phoneDock: true }),
+      useBackLayer: (kind: string, handler: () => void, active: boolean) => {
+        assert.equal(kind, "tab");
+        back = active ? handler : undefined;
+      } },
   }, platform).default;
   for (const custom of [false, true]) for (const mainChat of ["carousel", "list", "brief"]) {
     usePrefs.setState({ ...START, mainChat, bar: custom ? ["projects", "chats"] : USUAL_BAR,
@@ -75,6 +85,7 @@ for (const platform of ["ios", "android"] as const) test(`${platform}: launch, s
     const initial = root.root.root.findByType("Redirect").props.href.slice(1);
     await root.unmount();
     assert.equal(initial, mainChat === "brief" ? "brief" : "conversation");
+    segments = ["(tabs)", initial];
     const layout = await mount(el(Layout));
     const visible = layout.root.root.findAllByType("Screen").filter(node => !node.props.options.hidden);
     assert.deepEqual(visible.map(node => node.props.options.title), custom ? ["More", "Projects", "Inbox", "Threads", "Chat"] : ["Chat", "Threads", "Inbox", "More"]);
@@ -89,10 +100,19 @@ for (const platform of ["ios", "android"] as const) test(`${platform}: launch, s
       state = router.getStateForAction(state, { type: "JUMP_TO", payload: { name } }, config).state;
       assert.equal(state.routes[state.index].name, name);
     }
-    for (const name of [other, initial]) {
-      state = router.getStateForAction(state, { type: "GO_BACK" }, config).state;
-      assert.equal(state.routes[state.index].name, name);
-    }
+    assert.equal(router.getStateForAction(state, { type: "GO_BACK" }, config).state, undefined, "no stale tab trail");
+    const show = async (...next: string[]) => {
+      segments = next;
+      await act(async () => layout.root.update(el(Layout)));
+    };
+    await show("(tabs)", "chats");
+    assert.ok(back);
+    back();
+    assert.equal(opened.at(-1), "/" + initial, "one Back returns to the chosen start, even with More first");
+    await show("(tabs)", initial);
+    assert.equal(back, undefined);
+    await show("settings", "chat");
+    assert.equal(back, undefined, "a real page has its own Back");
     await layout.unmount();
   }
 });

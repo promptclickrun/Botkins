@@ -233,8 +233,8 @@ test("one hundred unrelated store changes leave the tab badges' chat and task co
     "react-native": { ...native, Platform: { OS: "ios", isPad: false }, StyleSheet: { absoluteFill: {} } },
     "react-native-safe-area-context": { useSafeAreaInsets: () => insets },
     "expo-symbols": { SymbolView: "Symbol" },
-    "expo-router/native-tabs": {}, "@/state/hooks": hooks, "@/ui": { ...ui, tint: () => "", useShape: () => ({ phoneDock: true }) },
-    "@/state/prefs": { usePrefs: (select) => select({ bar: ["chats", "work"], homeBot: null, backdrop: "clean" }) },
+    "expo-router/native-tabs": {}, "@/state/hooks": hooks, "@/ui": { ...ui, useBackLayer() {}, tint: () => "", useShape: () => ({ phoneDock: true }) },
+    "@/state/prefs": { startPath: () => "/conversation", usePrefs: (select) => select({ bar: ["chats", "work"], homeBot: null, backdrop: "clean" }) },
     "@/features/spaces/data": { useSpacesOn: () => true, useAppShortcuts: () => new Map() },
     "@/features/home/useWorkAccess": phoneModule("../src/features/home/useWorkAccess", {
       "@/state/link": { pooledEntries: () => [] },
