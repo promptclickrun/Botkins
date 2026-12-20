@@ -161,6 +161,8 @@ The project website is in [`docs/`](docs/). GitHub Pages serves it from the `mai
 
 ## Contributions
 
+See the [contributor guide](CONTRIBUTING.md) for project principles and verification examples.
+
 Open a pull request to change the default branch. A reviewer must approve the latest changes. The repository owner can merge a pull request without an approval.
 
 If your change affects battery life, use the [energy efficiency guide](ENERGY.md) to check what runs while a feature is active, idle and out of view. Include the comparison in your pull request.
