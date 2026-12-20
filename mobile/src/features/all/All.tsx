@@ -9,7 +9,6 @@ import { ArrowUpDown, Search as SearchIcon } from "lucide-react-native";
 import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { useWindowDimensions, View } from "react-native";
 import Animated, { useAnimatedRef, useAnimatedScrollHandler, useSharedValue } from "react-native-reanimated";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { changedSpaces, isChatsPageUnread } from "@/features/chat/unread";
 import type { BoardScroll } from "@/features/home/BotBoard";
 import { SettingsButton } from "@/features/home/Home";
@@ -49,8 +48,9 @@ const ICON = 36;
 
 function useTileMetrics() {
   const { type } = useTheme();
-  const { width, fontScale } = useWindowDimensions();
+  const { fontScale } = useWindowDimensions();
   const shape = useShape();
+  const { width } = shape.viewport;
   const scale = Math.min(1.35, Math.max(1, fontScale));
   const half = (width - shape.left - shape.right - (shape.margins?.marginRight ?? 0) - 2 * space.xl - space.md) / 2 - 2 * PAD;
   const columns = half < type.headline.fontSize * scale * 5 ? 1 : 2;
@@ -138,18 +138,17 @@ function AllFrame({ children, scroll, scrollEnabled }: { children: ReactNode; sc
   const { colors } = useTheme();
   const backdrop = usePrefs((prefs) => prefs.backdrop);
   const hasBackdrop = backdrop !== "clean";
-  const insets = useSafeAreaInsets();
   // Beside the side rail on iPhone Duo, and with no room for a tab bar that is in the rail.
   const shape = useShape();
-  const { height } = useWindowDimensions();
+  const { height, insets } = shape.viewport;
   const view = useSharedValue(0);
   const content = useSharedValue(0);
   const { edges, offset, max } = scroll;
   // The scroll view starts under the title bar: a dragged tile scrolls it from the bar's bottom edge.
   const [scrollTop, setScrollTop] = useState(0);
   useEffect(() => {
-    edges.value = { top: Math.max(insets.top, scrollTop), bottom: height - shape.tabRoom - insets.bottom };
-  }, [edges, insets.top, insets.bottom, height, shape.tabRoom, scrollTop]);
+    edges.value = { top: Math.max(insets.top, scrollTop), bottom: height - (shape.margins?.marginBottom ?? 0) - shape.tabRoom - insets.bottom };
+  }, [edges, insets.top, insets.bottom, height, shape.tabRoom, shape.margins?.marginBottom, scrollTop]);
   const left = space.xl + shape.left;
   const right = space.xl + shape.right;
   const onScroll = useAnimatedScrollHandler({

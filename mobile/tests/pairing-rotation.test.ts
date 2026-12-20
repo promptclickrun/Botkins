@@ -28,7 +28,7 @@ function harness() {
     "expo-camera": { CameraView: "CameraView", useCameraPermissions: () => [camera, async () => { events.push("request"); }, refresh] },
     "expo-router": { useLocalSearchParams: () => ({}), router: { push: (path: string) => events.push(path), replace: (path: string) => events.push(path), canGoBack: () => true, back: () => events.push("back"), dismissTo: () => events.push("join") } },
     "@/ui": views({ useTheme: () => ({ colors: {} }), brand: {}, radius: {}, space: { sm: 8, md: 12, lg: 16, xl: 20 }, haptic: { tap: noop, success: noop, warn: noop } }),
-    "@/ui/duoLayout": layout, "@/ui/useShape": { useShape: () => ({ duo: true, margins: {} }) },
+    "@/ui/duoLayout": layout, "@/ui/useShape": { useShape: () => ({ duo: true, margins: {}, viewport: { ...size, insets: { left: 0, right: 84, top: 0, bottom: 21 } } }) },
     "@/ui/SwipeAway": { SwipeAway: ({ children }: { children: unknown }) => children },
     "@/link/client": { LinkError: Error }, "@/link/pairing": pairing, "@/link/relay": { isRelayHost: () => false },
     "@/state/useAppActive": { useAppActive: () => app.active }, "@/state/store": { showToast: () => events.push("toast") },

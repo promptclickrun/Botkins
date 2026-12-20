@@ -27,9 +27,8 @@ const agree = "Agree and start demo";
 test("Welcome keeps its four choices and offers demo entry separately", async () => {
   const pushed: string[] = [];
   const { default: Welcome } = phoneModule("../src/features/pair/Welcome", {
-    "react-native": { View: "View", ScrollView: "Scroll", useWindowDimensions: () => ({ width: 375, height: 812 }) },
-    "react-native-safe-area-context": { useSafeAreaInsets: () => ({ top: 40, bottom: 30, left: 0, right: 0 }) },
-    "@/ui/useShape": { useShape: () => ({ pose: "flat", fold: null }) },
+    "react-native": { View: "View", ScrollView: "Scroll" },
+    "@/ui/useShape": { useShape: () => ({ pose: "flat", fold: null, viewport: { width: 375, height: 812, insets: { top: 40, bottom: 30, left: 0, right: 0 } } }) },
     "react-native-reanimated": { View: "View", FadeIn: { duration() {} }, FadeInDown: { delay: () => ({ duration() {} }) } },
     "expo-image": { Image: "Image" }, "../../../assets/images/wordmark.png": 1, "../../../assets/images/welcome.jpg": 2,
     "expo-router": { router: { push: (path: string) => pushed.push(path) } },

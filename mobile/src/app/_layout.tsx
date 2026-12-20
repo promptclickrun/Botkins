@@ -233,7 +233,7 @@ export default function RootLayout() {
         <TagFontReady.Provider value={tagFontReady}>
         <ThemeProvider value={navigation}>
           {demo && <DemoBanner />}
-          <WindowRegion.Provider value={shape.margins}>
+          <WindowRegion.Provider value={shape.region}>
           <DrawerMotion><EdgeSwipeHost>
           <DecisionBackdrop>
           <Stack screenOptions={page} screenLayout={screenLayout}>

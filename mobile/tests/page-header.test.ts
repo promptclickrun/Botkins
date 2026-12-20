@@ -30,7 +30,7 @@ test("discarding a draft defers follow-up navigation and cannot pop a different 
 });
 
 function screens(backdrop: string, pushedTab = false, KeyboardAwareScrollView = "KeyboardScroll", phoneDock = true) {
-  const shape = { useShape: () => ({ left: 0, right: 0, tabRoom: 64, phoneDock }) };
+  const shape = { useShape: () => ({ left: 0, right: 0, tabRoom: 64, phoneDock, viewport: { insets: { top: 59, bottom: 34 } } }) };
   const root = { usePageRoot: () => pushedTab };
   const menu = phoneModule("../src/ui/PhoneMenu", {
     "expo-router": { useIsFocused: () => true, router: { push: (route: string) => route } },

@@ -36,7 +36,6 @@ const WATCH_PROGRESS_MS = 1_000;
  * once and other changes at most this often, reachable or not: a glance does not need every tick.
  */
 const WATCH_IDLE_PROGRESS_MS = 15_000;
-let disconnected: ReturnType<typeof setTimeout> | null = null;
 let revision = Date.now();
 let sentSignature = "";
 let reachable = false;
@@ -220,22 +219,22 @@ function hostChanged() {
 }
 
 function onCommand(value: unknown, commandRevision?: number, sessionId?: string) {
-  if (useApp.getState().hostedDemo) return;
   const command = parseWatchCommand(value);
   if (!command) return;
-  // Like refresh, a send can wake a newly launched iPhone. Validate its exact destination after sync.
+  const demo = useApp.getState().hostedDemo;
   if (command.command === "sendMessage") {
-    void sendFromWatch(command);
+    // Like refresh, a send can wake a newly launched iPhone. Revalidate after sync.
+    if (demo) void WatchCompanion?.messageResult(command.requestId, null, "Reconnect your computer on iPhone.").catch(() => {});
+    else void sendFromWatch(command);
     return;
   }
-  // Only reject stale session controls or openOnPhone; startVoice and refresh must always work
-  // even if the iPhone restarted (resetting `revision = Date.now()`) or streamed >8 updates while
-  // the Watch was unreachable.
-  if (command.command !== "refresh" && command.command !== "startVoice" && typeof commandRevision === "number" && commandRevision < revision - 8) return;
-  if (["mute", "interrupt", "press", "release", "endVoice"].includes(command.command)) {
-    const active = watchVoiceState().sessionId;
-    if (sessionId && active && sessionId !== active) return;
-  }
+  if (demo) return;
+  // A dimmed Watch can miss many snapshots. A control naming the exact live session
+  // is still current. Unscoped controls and phone handoffs need a recent snapshot.
+  const control = ["mute", "interrupt", "press", "release", "endVoice"].includes(command.command);
+  if (control && sessionId) {
+    if (sessionId !== watchVoiceState().sessionId) return;
+  } else if ((control || command.command === "openOnPhone") && typeof commandRevision === "number" && commandRevision < revision - 8) return;
   switch (command.command) {
     case "startVoice":
       void startWatchVoice({ chatId: command.chatId, fresh: command.fresh });
@@ -306,13 +305,16 @@ async function sendFromWatch(command: WatchSend) {
       delivery: "steer",
       ...(withIds && { clientMessageId: command.requestId }),
     });
-    void refreshPage(true, true);
-    publishSoon(true);
   } catch (error) {
     problem = error instanceof Error ? error.message.slice(0, 200) : "Check the chat before trying again.";
   } finally {
+    // Confirm the actual send independently of any subsequent snapshot or page fetch.
+    void WatchCompanion?.messageResult(command.requestId, chatId ?? null, problem).catch(() => {});
     releaseHold();
-    await WatchCompanion?.messageResult(command.requestId, chatId ?? null, problem).catch(() => {});
+  }
+  if (!problem) {
+    void refreshPage(true, true);
+    publishSoon(true);
   }
 }
 
@@ -331,16 +333,6 @@ async function refreshFromWatch() {
   }
 }
 
-function disconnectSoon() {
-  if (disconnected) clearTimeout(disconnected);
-  disconnected = setTimeout(() => {
-    disconnected = null;
-    if (!reachable && watchVoiceState().status !== "idle" && watchVoiceState().status !== "ended") {
-      endWatchVoice("The Watch and iPhone lost their connection.");
-    }
-  }, 3_000);
-}
-
 /** Starts once at app boot. Older and Android builds quietly do nothing. */
 export async function startWatchCompanion() {
   if (begun || !WatchCompanion) return;
@@ -355,11 +347,12 @@ export async function startWatchCompanion() {
       if (publishing) clearTimeout(publishing);
       publishing = null;
       if (reachable) {
-        if (disconnected) clearTimeout(disconnected);
-        disconnected = null;
         sentSignature = "";
         void refreshPage();
-      } else if (watchVoiceState().sessionId) disconnectSoon();
+      } else if (!installed && voiceOpen()) {
+        endWatchVoice("The Watch is no longer paired.");
+      }
+      // Only the native bridge knows whether audio is still flowing while the wrist is down.
       publishSoon(true);
     }),
   );
@@ -417,8 +410,6 @@ export async function startWatchCompanion() {
 export function stopWatchCompanion() {
   if (publishing) clearTimeout(publishing);
   publishing = null;
-  if (disconnected) clearTimeout(disconnected);
-  disconnected = null;
   for (const subscription of subs.splice(0)) subscription.remove();
   for (const stop of stops.splice(0)) stop();
   endWatchVoice();

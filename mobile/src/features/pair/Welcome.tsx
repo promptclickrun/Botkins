@@ -1,9 +1,8 @@
 import { Image } from "expo-image";
 import { type Href, router } from "expo-router";
 import { type LucideIcon, Plus, QrCode, UserRound, Users } from "lucide-react-native";
-import { ScrollView, useWindowDimensions, View } from "react-native";
+import { ScrollView, View } from "react-native";
 import Animated, { FadeIn, FadeInDown } from "react-native-reanimated";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { brand, radius, space, T, Tap, useTheme } from "@/ui";
 import { useProfile } from "@/state/profile";
 import { useShape } from "@/ui/useShape";
@@ -39,9 +38,9 @@ function Choice({ icon: Icon, color, title, subtitle, href, primary }: { icon: L
 
 export default function Welcome() {
   const { colors } = useTheme();
-  const insets = useSafeAreaInsets();
-  const { width, height } = useWindowDimensions();
-  const { first, second } = pairingLayout({ width, height, insets, shape: useShape() });
+  const shape = useShape();
+  const { insets } = shape.viewport;
+  const { first, second } = pairingLayout({ ...shape.viewport, shape });
   const profile = useProfile((state) => state.session);
   // The artwork and the action panel never compete for the same height. Reserve a scrollable
   // action area even in a short landscape window or when the person uses larger text.

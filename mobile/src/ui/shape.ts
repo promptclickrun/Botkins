@@ -46,6 +46,10 @@ export function phoneDockMetrics(width: number, insets: Insets) {
 export const WIDE_MIN = 640;
 /** And the least height: a phone on its side is wide enough but too short for a list beside a chat. */
 const TALL_MIN = 500;
+
+export function hasWideRoom(contentWidth: number, height: number) {
+  return contentWidth >= WIDE_MIN && height >= TALL_MIN;
+}
 /** The narrowest window that gets the tablet layout (the floating bottom bar, the Threads split). */
 export const TABLET_MIN = 700;
 
@@ -78,11 +82,13 @@ export function shapeOf(input: { width: number; height: number; insets: Insets; 
   else if (ios && right >= RAIL_MIN && left < RAIL_MIN / 2) rail = "right";
   else if (ios && left >= RAIL_MIN && right < RAIL_MIN / 2) rail = "left";
   const regions = sample?.regions;
-  const band = regions ? regions.find(r => r.active && r.kind === "division")?.frame : sample?.fold;
-  const fold = sample?.hinge === "partial" && band && band.width >= 0 && band.height >= 0 ? band : null;
+  // UIKit activates the division independently of the hinge sensor. Only older builds need both.
+  const band = regions ? regions.find(r => r.active && r.kind === "division")?.frame
+    : sample?.hinge === "partial" ? sample.fold : null;
+  const fold = band && band.width >= 0 && band.height >= 0 ? band : null;
   const occlusions = regions?.filter(r => r.active && r.kind === "occlusion").map(r => r.frame);
   const pose = !fold ? "flat" : fold.height >= fold.width ? "book" : "laptop";
-  return { rail, left, right, tabRoom: rail ? 0 : tabBar, wide: width - left - right >= WIDE_MIN && height >= TALL_MIN, pose, fold, ...(occlusions?.length && { occlusions }) };
+  return { rail, left, right, tabRoom: rail ? 0 : tabBar, wide: hasWideRoom(width - left - right, height), pose, fold, ...(occlusions?.length && { occlusions }) };
 }
 
 /** The list's width beside what it opens: a list column while flat, and the page before the fold in

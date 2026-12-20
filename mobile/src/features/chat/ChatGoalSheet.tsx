@@ -56,10 +56,13 @@ function useSheetKeyboardHeight() {
 
 export function ChatGoalSheet({ id, goal, online, close, agent }: Props) {
   const { colors } = useTheme();
-  const safe = useSafeAreaInsets();
-  const region = useContext(WindowRegion);
+  const regular = useSafeAreaInsets();
+  const { viewport: display, ...region } = useContext(WindowRegion);
+  const safe = display?.insets ?? regular;
   const reduced = useReducedMotion();
-  const { height, width: windowWidth, fontScale } = useWindowDimensions();
+  const window = useWindowDimensions();
+  const { fontScale } = window;
+  const { height, width: windowWidth } = display ?? window;
   const width = windowWidth - (region.marginRight ?? 0);
   const keyboard = useSheetKeyboardHeight();
   const room = height - safe.top - Math.max(keyboard, region.marginBottom ?? safe.bottom);

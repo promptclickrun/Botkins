@@ -1,4 +1,4 @@
-// The pose of a folding iPhone (iPhone Duo): the hinge, the fold's band and the vertical bar's edge.
+// iPhone Duo layout in window points. Only active divisions and camera occlusions affect layout.
 // The native half is ios/BotkinsFoldModule.swift; a build without it, Android, or an iPhone before
 // iOS 27.1 has `Fold === null` (or reports no hinge), and the layout falls back to the safe area.
 import { type EventSubscription, requireOptionalNativeModule } from "expo-modules-core";
@@ -12,9 +12,9 @@ export type FoldRegion = {
   margins: { top: number; left: number; bottom: number; right: number };
 };
 export type NativeFold = {
-  /** null on a phone without a hinge. "partial" is anything between closed and open. */
+  /** Legacy field. Current builds report "partial" while a division is active, otherwise null. */
   hinge: "unknown" | "closed" | "partial" | "open" | null;
-  /** Degrees, 0 closed to 180 open. */
+  /** Only older builds include a hinge angle. */
   angle?: number;
   /** Which edge holds the vertical bar (the side rail), when there is one. */
   edge: "leading" | "trailing" | null;

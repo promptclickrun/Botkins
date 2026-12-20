@@ -33,7 +33,6 @@ import { useKeyboardState, useReanimatedKeyboardAnimation } from "react-native-k
 import Animated, { FadeIn, ReduceMotion, useAnimatedStyle, useReducedMotion, useSharedValue, withDelay, withRepeat, withSequence, withTiming } from "react-native-reanimated";
 import { useStore } from "zustand";
 import { useShallow } from "zustand/react/shallow";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ScrollToTopGuard } from "react-native-screens/experimental";
 import type { Bot, ChatContext, ChatSummary, Message, MessagePin, Preferences, Project, QueuedMessage, Run } from "@/link/types";
 import { useChatPrefs } from "@/state/chatPrefs";
@@ -862,8 +861,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
     if (paneId && !byId(useApp.getState().parts.chats, id)?.main) return openFromList(id);
     openChatRoute(id);
   }, [onOpen, paneId]);
-  const insets = useSafeAreaInsets();
-  const { width: screenWidth, height: windowHeight } = useWindowDimensions();
+  const { width: screenWidth, height: windowHeight, insets } = shape.viewport;
   const screenHeight = sheet?.height ?? windowHeight;
   // The request overlay shares the chat's keyboard-adjusted viewport.
   const keyboardUp = useKeyboardState((state) => state.isVisible);
@@ -1506,7 +1504,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
     agents: panelAgents ? (agentCount ? "panel" : undefined) : hasAgentsRail ? () => openAgentsRef.current?.() : undefined,
   });
   // A pane that replaces Threads already owns the full safe width before onLayout catches up.
-  const safeWidth = screenWidth - insets.left - insets.right;
+  const safeWidth = Math.max(0, screenWidth - insets.left - insets.right);
   const wideWork = !shape.duo && !sheet && workWidth >= 720 && windowHeight >= 500;
   const openTodos = () => {
     dismissRail.current?.();
@@ -1522,7 +1520,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   const workLayout = widePanel
     ? { kind: "wide" as const, width: workWidth - 326, gap: 0 }
     : beside ? { kind: "sheet" as const, width: workWidth, gap: 0 }
-    : chatWorkLayout(box, onWork ? safeWidth : workWidth || safeWidth, !!selected);
+    : chatWorkLayout(box, shape.duo ? safeWidth : workWidth || safeWidth, !!selected);
   const table = !sheet && shape.duo && workLayout.kind === "table" ? shape.fold : null;
   const workBody = selected === "todos" ? <TodoBody chatId={chatId} close={closeWork} send={sendText} />
     : selected === "panes" ? <ChatPaneContent embedded chatId={chatId} wanted={currentWork?.panel} select={showPanel} close={closeWork} />
@@ -1694,7 +1692,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
         triggerAccessibilityEscape();
         return true;
       }}
-      style={{ flex: 1, width: compact ? safeWidth : undefined, backgroundColor: hasBackdrop ? "transparent" : colors.canvas }}
+      style={{ flex: 1, minWidth: 0, backgroundColor: hasBackdrop ? "transparent" : colors.canvas }}
     >
       {hasBackdrop && <BackdropLayer backdrop={backdrop} />}
       {/* Work display: the veil, under the chat only: no shape, the backdrop's colours still read. */}
@@ -1871,7 +1869,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   );
   const column = bar && bot ? <VoiceAvatarTransition key={bot.id} bot={bot} chatId={chatId}>{chatColumn}</VoiceAvatarTransition> : chatColumn;
   return (
-    <View style={{ flex: 1, flexDirection: "row" }} onLayout={shape.duo || tabletWork || progress ? e => setWorkWidth(Math.floor(e.nativeEvent.layout.width)) : undefined}>
+    <View style={{ flex: 1, flexDirection: "row" }} onLayout={!shape.duo && (tabletWork || progress) ? e => setWorkWidth(Math.floor(e.nativeEvent.layout.width)) : undefined}>
       <View style={facing ? { width: workLayout.width, minWidth: 0 } : { flex: 1, minWidth: 0 }}>{column}</View>
       {placement.bar && <DuoBar actions={actions} selected={selected} pick={pickWork} vertical={shape.hasWorkRail} height={windowHeight} since={working && placement.native && chatVisible ? turnRun?.time : undefined} onReady={setBarReady} />}
       {panelAgents && <AgentCount chatId={chatId} run={turnRun?.id ?? view?.messages.at(-1)?.runId} update={setAgentSummary} />}

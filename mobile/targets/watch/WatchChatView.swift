@@ -14,6 +14,9 @@ struct ChatPage: View {
     let bot = session.snapshot.botFor(thread.bot.id) ?? thread.bot
     VStack(spacing: 4) {
       Conversation(chat: chat, loading: thread.chatId != nil && chat == nil)
+      if thread.sending && !thread.composing {
+        ProgressView("Sending…").font(.caption2)
+      }
       HStack(spacing: 0) {
         WatchAction(icon: thread.draft.isEmpty ? "keyboard" : "square.and.pencil",
                     label: thread.draft.isEmpty ? "Type a message" : "Edit draft") {
@@ -32,6 +35,7 @@ struct ChatPage: View {
         WatchAction(icon: "mic.fill", label: "Dictate a message") { dictate() }
       }
       .frame(maxWidth: 168)
+      .disabled(thread.sending)
     }
     .sheet(isPresented: $thread.composing) {
       MessageComposer(thread: thread)
@@ -46,18 +50,18 @@ struct ChatPage: View {
   }
 
   private func dictate() {
+    guard session.thread === thread, !thread.sending else { return }
     thread.dictating = false
     guard let controller = WKApplication.shared().visibleInterfaceController else {
       thread.compose(dictation: false)
       return
     }
-    // nil suggestions asks watchOS for dictation. The system controls available languages
-    // and input modes. Always show the transcript for review before sending.
+    // A nonempty result is the system input controller’s Send action. Cancel returns nil.
     controller.presentTextInputController(withSuggestions: nil, allowedInputMode: .plain) { results in
-      guard let text = (results?.first as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return }
+      let text = results?.first as? String
       Task { @MainActor in
-        thread.draft = thread.draft.isEmpty ? text : thread.draft + " " + text
-        thread.compose(dictation: false)
+        guard session.thread === thread, thread.acceptDictation(text) else { return }
+        session.sendMessage(thread)
       }
     }
   }
@@ -74,6 +78,8 @@ private struct MessageComposer: View {
         VStack(spacing: 6) {
           TextField("Message", text: $thread.draft)
             .focused($editing)
+            .submitLabel(.send)
+            .onSubmit { session.sendMessage(thread) }
             .disabled(thread.sending)
             .accessibilityLabel("Message to \(thread.bot.name)")
           if thread.tooLong {

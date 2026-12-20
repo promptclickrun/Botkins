@@ -2,13 +2,12 @@ import { CameraView, useCameraPermissions } from "expo-camera";
 import { router } from "expo-router";
 import { Camera, ChevronDown, ChevronUp, HelpCircle, Keyboard, X } from "lucide-react-native";
 import { useEffect, useRef, useState } from "react";
-import { ActivityIndicator, Linking, ScrollView, useWindowDimensions, View } from "react-native";
+import { ActivityIndicator, Linking, ScrollView, View } from "react-native";
 import { useAppActive } from "@/state/useAppActive";
 import { pairingLayout } from "@/ui/duoLayout";
 import { useShape } from "@/ui/useShape";
 import { GestureDetector, usePanGesture } from "react-native-gesture-handler";
 import Animated, { useAnimatedStyle, useReducedMotion, useSharedValue, withSpring, withTiming } from "react-native-reanimated";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { scheduleOnRN } from "react-native-worklets";
 import { parseJoinUrl, parsePairingUrl } from "@/link/pairing";
 import { showToast } from "@/state/store";
@@ -19,7 +18,6 @@ import { usePairing } from "./usePairing";
 /** The camera, looking for the pairing code a computer shows. */
 export default function Scan() {
   const { colors } = useTheme();
-  const insets = useSafeAreaInsets();
   const [permission, request, refresh] = useCameraPermissions();
   const { busy, error, start, ready, leave, close: closeScan } = usePairing();
   const active = useAppActive();
@@ -52,8 +50,9 @@ export default function Scan() {
   }
   const [helpOpen, setHelpOpen] = useState(false);
   const last = useRef({ data: "", time: 0 });
-  const { width, height } = useWindowDimensions();
-  const { first, second, frame } = pairingLayout({ width, height, insets, shape: useShape() });
+  const shape = useShape();
+  const { height } = shape.viewport;
+  const { first, second, frame } = pairingLayout({ ...shape.viewport, shape });
   const controls = second ?? first;
   const helpHeight = second ? controls.height : Math.min(controls.height * 0.48, helpOpen ? 338 : 164);
   const top = first.y + 58;

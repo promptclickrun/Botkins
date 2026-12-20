@@ -4,9 +4,8 @@ import { MailOpen, Menu, Plus } from "lucide-react-native";
 import { openDrawer } from "@/ui/PhoneMenu";
 import { usePageRoot } from "@/ui/pageRoot";
 import { memo, type ReactNode, useEffect, useMemo, useState } from "react";
-import { StyleSheet, useWindowDimensions, View } from "react-native";
+import { StyleSheet, View } from "react-native";
 import Animated, { useAnimatedRef, useAnimatedScrollHandler, useSharedValue } from "react-native-reanimated";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { changedSpaces } from "@/features/chat/unread";
 import type { BoardScroll } from "@/features/home/BotBoard";
 import type { SpaceSummary } from "@/link/types";
@@ -143,11 +142,10 @@ function SpacesFrame({ children, scroll, scrollEnabled, actions }: { children: R
   const { colors } = useTheme();
   const backdrop = usePrefs((prefs) => prefs.backdrop);
   const hasBackdrop = backdrop !== "clean";
-  const insets = useSafeAreaInsets();
   // Beside the side rail on iPhone Duo, and with no room for a tab bar that is in the rail.
   const shape = useShape();
   const pushed = usePageRoot();
-  const { height } = useWindowDimensions();
+  const { height, insets } = shape.viewport;
   const view = useSharedValue(0);
   const content = useSharedValue(0);
   const { edges, offset, max } = scroll;

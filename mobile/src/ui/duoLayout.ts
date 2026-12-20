@@ -28,19 +28,17 @@ export function safeRect({ width, height, insets, shape, bounds }: WindowBox): R
   return r;
 }
 
-/** Both route and tab containers already clear the rail. Only add missing corner clearance. */
+/** The cover can report zero at its top strip. The inner display needs only the measured
+ * safe area: horizontal corner adaptation already keeps the menu off its rounded edge. */
 export function chatHeaderEdges(box: WindowBox, duo: boolean, pushed = false) {
   if (!duo) return { top: 0, left: 0, right: 0 };
   const { width, height, insets, shape } = box;
-  // The glass itself must start below UIKit's 24pt mask even if safeAreaInsets.top is zero.
-  const landscape = shape.wide && width > height;
   const cover = pushed && shape.rail && height > width && !shape.wide;
   const safe = safeRect(box);
-  const corner = landscape ? 8 : 0;
   return {
-    top: Math.max(safe.y, landscape || cover ? 24 : 0) - insets.top,
-    left: Math.max(corner, safe.x) - insets.left,
-    right: Math.max(corner, width - safe.x - safe.width, insets.right) - insets.right,
+    top: Math.max(safe.y, cover ? 24 : 0) - insets.top,
+    left: safe.x - insets.left,
+    right: Math.max(0, width - safe.x - safe.width - insets.right),
   };
 }
 

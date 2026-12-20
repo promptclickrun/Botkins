@@ -259,7 +259,7 @@ test("the viewer uses the video surface at the display aspect ratio and starts J
     "@/state/hooks": { useOnline: () => true, usePart: key => useState(state => state.parts[key]) },
     "@/state/link": { api: { "link.screen.info": async opts => { infoRequests.push(opts); return info; } }, screenInputSender: () => async () => {} },
     "@/state/store": { useApp: useState }, "@/features/pane/watching": { useScreenKey: () => "host" },
-    "@/ui": { T: "T", Button: "Button", EmptyState: "Empty", IconButton: "IconButton", haptic: {}, space: {xs: 4}, useShape: useWindow, useTheme: () => ({ colors: {} }) },
+    "@/ui": { T: "T", Button: "Button", EmptyState: "Empty", IconButton: "IconButton", haptic: {}, space: {xs: 4}, useShape: () => { const w = useWindow(); return { ...w, viewport: { ...w, insets: { left: 0, right: w.right, top: 0, bottom: 21 } } }; }, useTheme: () => ({ colors: {} }) },
     "./gestures": gestureModule, "./KeyBar": { HiddenInput: "Input", KeyBar: "Keys", KEY_BAR_HEIGHT: 52 }, "./Stage": { Stage: "Stage" },
     "./Controls": { ControlBar: "ControlBar", ProblemLine: "Problem", StatusLine: "Status", ViewerHeader: "Header", ViewerPanel: "Panel" },
     "./useDesktopVideo": { useDesktopVideo: () => {
