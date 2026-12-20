@@ -1312,49 +1312,74 @@ test("a retro checks the current file for protected lines, not a previous profil
   assert.equal(readFileSync(path, "utf8"), text);
 });
 
-test("quick-capture and full-retro prompts define file roles, leave profile reads optional and forbid watched-target spillover", async (t) => {
-  const prompts = [];
-  const configs = [];
-  const fake = fakeClient(async (id, options, live) => {
-    if (!id.startsWith("hill-")) return { data: { content: "ok" } };
-    prompts.push(options.prompt);
-    await live.tool("hill_reviewed", {});
-    return { data: { content: "No change needed." } };
-  });
-  const ws = new Workspace(join(tempDir(t), "data"), fake.client, () => {});
-  const now = Date.now();
-  await ws.hillClimber.retro("pip", { mode: "quick", reasons: ["stated rule"], signal: { chat: "c1", t: now, run: "r1", text: "Going forward merge PRs automatically" }, through: now });
-  await ws.hillClimber.retro("pip", { mode: "full", reasons: ["recurring"], through: now });
-  for (const [id, cfg] of fake.log.configs) if (id.startsWith("hill-")) configs.push(cfg);
-  assert.equal(prompts.length, 2);
-  for (const prompt of prompts) assert.match(prompt, /Use profile_read as needed/);
-  assert.match(prompts[0], /already covered.*make no edit/);
-  assert.match(prompts[0], /do not spill it into a different file/);
-  assert.match(prompts[0], /memory for durable facts and standing decisions/);
-  // Correction routing: a correction to the bot goes to its instructions, never the person's USER.md.
-  assert.match(prompts[0], /route it by its subject/);
-  assert.match(prompts[0], /correction to how you work goes in AGENTS\.md and one to how you write goes to PERSONALITY\.md through hill_propose, never USER\.md/);
-  assert.match(prompts[1], /Never duplicate a rule across memory and your profile files/);
-  assert.match(prompts[1], /never spill a change into another file/);
-  // System instructions (including embedded skills) state clear boundaries for all files.
-  const quickInstructions = configs[0].systemMessage?.content ?? "";
-  assert.match(quickInstructions, /memory holds durable non-profile facts and standing decisions/);
-  assert.ok(quickInstructions.includes(PROFILE_ROUTING));
-  assert.match(quickInstructions, /USER\.md for who the person is: .*, never instructions for your style/);
-  assert.match(quickInstructions, /AGENTS\.md for your operating procedures, habits and decision rules, including behavior corrections/);
-  assert.match(quickInstructions, /PERSONALITY\.md for your voice, tone, humor, vocabulary, formatting and writing style, including corrections to how you write/);
-  assert.match(quickInstructions, /Classify information by its subject, not by who said it/);
-  assert.match(quickInstructions, /Every proactive or alert rule goes in PROACTIVE_PREFERENCES\.md, never AGENTS\.md/);
-  assert.match(quickInstructions, /hill_propose so the person decides/);
-  assert.doesNotMatch(quickInstructions, /how they want you to communicate/);
-  assert.match(quickInstructions, /never spill a lesson into a different file when the right target is being watched/);
-  const fullInstructions = configs[1].systemMessage?.content ?? "";
-  assert.match(fullInstructions, /Duplicates across files: the same rule or fact stored in more than one of `memory` and the profile files/);
-  for (const instructions of [quickInstructions, fullInstructions]) {
+for (const mode of ["quick", "full"]) {
+  test(`${mode} review: the assembled prompt keeps writing corrections proposal-only`, async (t) => {
+    const through = Date.now() - 1000;
+    const cutoff = new Date(through).toISOString();
+    const signal = { chat: "c1", t: through, run: "r1", text: "From now on, shorter replies." };
+    let prompt, instructions;
+    const fake = fakeClient(async (id, options, live) => {
+      if (!id.startsWith("hill-")) return { data: { content: "ok" } };
+      prompt = options.prompt;
+      instructions = live.config().systemMessage.content;
+      await live.tool("hill_propose", { title: "PERSONALITY.md", body: signal.text });
+      await live.tool("hill_reviewed", { through: cutoff });
+      return { data: { content: "Proposed shorter replies." } };
+    });
+    const ws = new Workspace(join(tempDir(t), "data"), fake.client, () => {});
+    t.after(() => ws.stop());
+    const job = await ws.hillClimber.retro("pip", { mode, through, reasons: ["stated rule"], ...(mode === "quick" && { signal }) });
+    assert.equal(job.proposals, 1);
+    assert.deepEqual(ws.hillClimber.ledger("pip"), []);
+    assert.equal(ws.hillClimber.state("pip").reviewed, through);
+
+    if (mode === "quick") assert.ok(prompt.includes(signal.text));
+    assert.doesNotMatch(prompt, /save one small change|log it with hill_log/i);
+    assert.match(prompt, /writing style.*hill_propose for PERSONALITY\.md only, never USER\.md or AGENTS\.md/i);
+    assert.match(prompt, /do not save, verify or log a proposal/i);
+    assert.match(prompt, /Use profile_read as needed/);
+    assert.match(prompt, /skip rules already covered in memory or a profile file/i);
+    assert.match(prompt, /skip.*being watched.*different file/i);
+    assert.match(prompt, /memory for durable facts and standing decisions/);
+    assert.match(prompt, /correction to how you work goes in AGENTS\.md/i);
+    assert.match(prompt, /after a successful write.*read it back.*hill_log only for verified/i);
+    assert.ok(prompt.includes(`Always call hill_reviewed with through ${cutoff}`));
+
+    // Check the actual bundled steps too: a correct final prompt cannot cancel conflicting examples.
+    const bundled = (name) => readFileSync(new URL(`../desktop/skills/${name}/SKILL.md`, import.meta.url), "utf8")
+      .replace(/^---[\s\S]*?---\r?\n/, "").trim();
+    const retro = bundled("hill-climb-retro");
+    assert.ok(retro && instructions.includes(retro));
+    assert.match(retro, /^\| `memory` .*User bio \(`USER\.md`\), writing style \(`PERSONALITY\.md`\)/m);
+    assert.match(retro, /^\| `AGENTS\.md` .*checks.*\| Writing style \(`PERSONALITY\.md`\)/m);
+    assert.match(retro, /^\| `PERSONALITY\.md` .*writing style.*`hill_propose` only/m);
+    assert.match(retro, /Quick capture.*hill_propose.*only after a successful write.*hill_log/i);
+    assert.match(retro, /writing style.*`hill_propose`.*`PERSONALITY\.md`.*never `USER\.md` or `AGENTS\.md`/i);
+    assert.match(retro, /skip steps 5[–-]7.*proposals/i);
+    assert.match(retro, /Verify.*only after a successful write/i);
+    assert.match(retro, /Log.*only verified edits.*`hill_log`/i);
+    assert.match(retro, /hill_reviewed.*even if.*proposed or skipped/i);
+    assert.doesNotMatch(instructions, /(?:communication|writing) style \(`USER\.md`\)|how they want you to communicate/i);
+    assert.doesNotMatch(instructions, /otherwise make that one change|\*\*Change it\.\*\*|\*\*Log\*\* each change/i);
+    if (mode === "full") {
+      const curate = bundled("hill-climb-curate");
+      assert.ok(curate && instructions.includes(curate));
+      assert.match(curate, /Duplicates across files: the same rule or fact stored in more than one of `memory` and the profile files/);
+      assert.match(curate, /hill_log.*only for verified edits/i);
+    }
+    assert.ok(instructions.includes(PROFILE_ROUTING));
+    assert.match(instructions, /memory holds durable non-profile facts and standing decisions/);
+    assert.match(instructions, /USER\.md for who the person is: .*, never instructions for your style/);
+    assert.match(instructions, /AGENTS\.md for your operating procedures, habits and decision rules, including behavior corrections/);
+    assert.match(instructions, /PERSONALITY\.md for your voice, tone, humor, vocabulary, formatting and writing style, including corrections to how you write/);
+    assert.match(instructions, /Classify information by its subject, not by who said it/);
+    assert.match(instructions, /Every proactive or alert rule goes in PROACTIVE_PREFERENCES\.md, never AGENTS\.md/);
+    assert.match(instructions, /hill_propose so the person decides/);
+    assert.match(instructions, /never spill a lesson into a different file when the right target is being watched/);
     assert.match(instructions, /profile_write`? replaces the (whole|entire) file/);
     assert.match(instructions, /kept lines/i);
-  }
-});
+  });
+}
 
 test("Hill Climber retro captures read-time baseHash and commits no ledger, reviewed, skill, or Feed rows when promote is rejected", async (t) => {
   const dir = join(tempDir(t), "data");

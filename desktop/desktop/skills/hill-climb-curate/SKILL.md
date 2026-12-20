@@ -16,7 +16,7 @@ Learning helps only if what you keep stays short, current and loadable. This pas
    - Two learned skills that cover the same work: merge into one.
 3. **Plan** a short list of edits: merge, cut, sharpen, move to a better home.
 4. **Apply** only what is clearly safe and yours. Unattended, remove only the exact profile line scored `revert` for that file. Use `hill_propose` for other profile cuts or rewrites. Removing a rule the person set, deleting a skill, or changing IDENTITY.md or PERSONALITY.md needs the person's yes: ask in a chat, or `hill_propose` in a review nobody watches.
-5. **Verify** each file reads cleanly and still says everything it needs to.
-6. **Log** each change with `hill_log` (with undo), then report: line counts before and after, what moved or went, and what you left for the person.
+5. **Verify** only files you successfully changed. Read them back and check that nothing needed was lost.
+6. **Log** with `hill_log` and undo steps only for verified edits. Never log proposals, skips or reversions as new changes. Report line counts before and after, what moved or went, and what you left for the person.
 
 Never rewrite a whole file just to restyle it. Never delete what another bot or the person owns.
