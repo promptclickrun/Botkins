@@ -343,6 +343,44 @@ async function alerted(h, title, eventKey) {
   return { chat, title };
 }
 
+test("an earlier ordinary check cannot silently postpone the owner's explicit reminder", async (t) => {
+  const h = host(t);
+  const title = "Early check before a reminder";
+  const { chat } = await committed(h, title, "refund:order-before-remind");
+  const now = Date.now();
+  const first = now + 30 * MIN;
+  const remindAt = now + 120 * MIN;
+  h.answer = () => ({ ...changed, nextCheckAt: new Date(first).toISOString() });
+  await h.tick(now);
+  assert.equal(h.ws.matters.deliveries.length, 1);
+  const result = await reply(h, chat, "Please remind me in two hours.", {
+    outcome: "remind", summary: "In two hours", remindAt: new Date(remindAt).toISOString(),
+  }, "repeat-after-check");
+  assert.equal(result.ok, true);
+  assert.equal(h.row(title).job.nextCheckAt, first);
+  h.answer = p => p.followUp.agreedReminderDue ? changed : {
+    status: "unchanged", nextCheckAt: new Date(now + 7 * 86_400_000).toISOString(),
+  };
+  await h.tick(first + MIN);
+  assert.equal(h.checks.length, 2);
+  assert.equal(h.ws.matters.deliveries.length, 1, "no early reminder");
+  assert.equal(h.checks.at(-1).packet.followUp.agreedReminderDue, undefined);
+  const occurrence = h.ws.matters.reminders[0].reminderId;
+  assert.equal(h.row(title).job.nextCheckAt, remindAt);
+  h.ws.save();
+  h.boot();
+  await h.tick(remindAt + MIN);
+  assert.equal(h.checks.length, 3);
+  assert.equal(h.ws.matters.deliveries.length, 2);
+  assert.equal(h.ws.matters.deliveries[0].reminderId, occurrence);
+  h.ws.save();
+  h.boot();
+  await h.tick(now + 3 * 86_400_000);
+  assert.equal(h.checks.length, 4);
+  assert.equal(h.checks.at(-1).packet.followUp.agreedReminderDue, undefined);
+  assert.equal(h.ws.matters.deliveries.length, 2, "a consumed reminder is not repeated");
+});
+
 test("remind with an explicit time schedules one same-fact reminder through the runner, across a restart", async (t) => {
   const h = host(t);
   let ws = h.ws;

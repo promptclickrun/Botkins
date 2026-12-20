@@ -158,6 +158,6 @@ export function followUpJobs(ws) {
     store: ws.matters.jobStore({ post: (delivery) => post(ws, delivery), guard: (row) => guard(ws, row) }),
     context: () => (ws.followingOn && !ws.closing ? ws.matters.ownerWork() : null),
     check: (input, signal) => check(ws, input, signal),
-    reminderFor: (subject, now) => ws.matters.agreedReminder(subject, now),
+    reminderFor: (subject) => ws.matters.agreedReminder(subject),
   });
 }

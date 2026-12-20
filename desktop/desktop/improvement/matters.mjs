@@ -231,11 +231,11 @@ export class Matters {
   }
 
   /**
-   * The occurrence FollowUpJobs may send for this job now: the newest reminder the person asked
-   * for that is due. Stable for the same state, so a retry is the same occurrence.
+   * The agreed time also constrains earlier checks. FollowUpJobs decides when the occurrence
+   * is due and uses its stable ID to avoid repeating a delivered reminder.
    */
-  agreedReminder(subject, now) {
-    const r = this.reminders.find(row => row.matterId === subject?.matterId && row.jobId === subject?.jobId && row.at <= now);
+  agreedReminder(subject) {
+    const r = this.reminders.find(row => row.matterId === subject?.matterId && row.jobId === subject?.jobId);
     return r && { hostId: this.hostId, person: OWNER, matterId: r.matterId, jobId: r.jobId, reminderId: r.reminderId, at: r.at };
   }
 

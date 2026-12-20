@@ -173,8 +173,8 @@ export class FollowUpJobs {
       matterId: m.matterId, jobId: m.job.jobId }, now));
     if (!parsed.success) return;
     const r = parsed.data;
-    if (r.hostId !== m.hostId || r.matterId !== m.matterId || r.jobId !== m.job.jobId || r.at > now) return;
-    return r.reminderId;
+    if (r.hostId !== m.hostId || r.matterId !== m.matterId || r.jobId !== m.job.jobId) return;
+    return r;
   }
 
   /** @param {Workspace} ws @param {Entry} entry @param {number} now */
@@ -200,8 +200,8 @@ export class FollowUpJobs {
     const checkId = digest(JSON.stringify([hostId, person, matterId, jobId, nextCheckAt]));
     const { records } = this.#index();
     const occurrence = this.#occurrence(m, now);
-    const spent = occurrence && records.some(d => d.matterId === matterId && d.reminderId === occurrence);
-    const reminderId = spent ? undefined : occurrence;
+    const spent = occurrence && records.some(d => d.matterId === matterId && d.reminderId === occurrence.reminderId);
+    const reminderId = occurrence && !spent && occurrence.at <= now ? occurrence.reminderId : undefined;
     const live = () => {
       if (signal.aborted || !canRead(this.#context(), hostId, botId)) return false;
       const latest = this.#index();
@@ -245,7 +245,13 @@ export class FollowUpJobs {
       const current = draft.matters[index];
       const source = sourceOf(draft, m);
       if (signal.aborted || draft.version !== 1 || draft.hostId !== hostId || !this.#current(ws, entry, current) ||
-          source?.sourceRevision !== sourceRevision || this.#occurrence(current, now) !== occurrence) return false;
+          source?.sourceRevision !== sourceRevision) return false;
+      const agreed = this.#occurrence(current, now);
+      if (agreed?.reminderId !== occurrence?.reminderId || agreed?.at !== occurrence?.at) return false;
+      // An intervening automatic check may run earlier, but must not skip the agreed time.
+      if (agreed && !spent && agreed.at > now && next.job.nextCheckAt !== null) {
+        next.job.nextCheckAt = Math.min(next.job.nextCheckAt, agreed.at);
+      }
       const row = receipt ? stageDelivery(draft, stagePrivate, next, receipt) : next;
       if (!row) return false;
       if (source && !row.checkPending && source.sourceRevision !== row.sourceRevision) {
