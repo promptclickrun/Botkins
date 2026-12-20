@@ -246,10 +246,16 @@ test("Watch reads a chosen thread, confirms sends after the RPC and rejects stal
   const second = { ...bot, id: "a", name: "Ada" };
   const first = { id: "one", botId: bot.id, time: 3, count: 1, title: "First" };
   const chat = { ...first, id: "two", botId: second.id, time: 1, title: "Second" };
-  const parts = { bots: [bot, second], chats: [first, chat], meta: { capabilities: ["client-message-id-v1"] } };
+  const requests = [
+    { id: "primary-request", chatId: first.id },
+    { id: "selected-request", chatId: chat.id, group: { draft: "phone only" } },
+  ];
+  const live = { active: [], streams: {}, thinking: {}, speakers: {}, intents: {}, requests, queued: {} };
+  const parts = { bots: [bot, second], chats: [first, chat], live, meta: { capabilities: ["client-message-id-v1"] } };
   useApp.setState({ booted: true, synced: true, link: "online", pairing: { serverId: "host", name: "Mac" }, parts, chats: {}, texts: {} });
   standIn("../src/state/prefs", { usePrefs: { getState: () => ({ watchPrimary: {} }), subscribe: () => () => {} } });
-  standIn("../src/features/open/opening", {});
+  const handoffs: string[][] = [];
+  standIn("../src/features/open/opening", { showRequest: (...args: string[]) => handoffs.push(args) });
   standIn("../src/features/watch/voice", {
     watchVoiceState: () => ({ status: "idle", muted: false, push: false, level: 0 }),
     subscribeWatchVoice: () => () => {},
@@ -284,6 +290,14 @@ test("Watch reads a chosen thread, confirms sends after the RPC and rejects stal
   await tick();
   assert.equal(updates.at(-1).chat.id, chat.id);
   assert.equal(updates.at(-1).bot.id, bot.id);
+  assert.equal(updates.at(-1).chat.requestId, "selected-request");
+  assert.equal(updates.at(-1).primaryChatId, first.id);
+  assert.doesNotMatch(JSON.stringify(updates.at(-1)), /phone only|primary-request/);
+  const handoff = (requestId: string) => onCommand({ command: { command: "openOnPhone", chatId: chat.id, requestId } });
+  handoff("primary-request");
+  handoff("selected-request");
+  assert.deepEqual(handoffs, [[chat.id, "selected-request"]]);
+  assert.equal(sent.length, 0, "opening a request never submits a message");
   const pending = send();
   await tick();
   assert.equal(holds, 1);
@@ -295,6 +309,9 @@ test("Watch reads a chosen thread, confirms sends after the RPC and rejects stal
   onCommand({ command: { command: "refresh" } });
   await tick();
   assert.equal(updates.at(-1).chat.id, first.id);
+  assert.equal(updates.at(-1).chat.requestId, "primary-request");
+  handoff("selected-request");
+  assert.equal(handoffs.length, 1, "a stale request from the previous chat cannot open");
   for (const invalid of [{ botId: "b" }, { computerId: "before" }, { chatId: "gone" }, { chatId: undefined }]) {
     assert.ok((await send(invalid))[2]);
   }
