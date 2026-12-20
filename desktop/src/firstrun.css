@@ -11,7 +11,8 @@
   overflow-y: auto;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  place-items: center;
+  /* Safe: a step taller than the window starts at the top and scrolls, instead of losing its top. */
+  place-items: safe center;
   padding: 28px 24px;
   background: var(--ground, var(--rail));
 }
@@ -392,4 +393,35 @@
 }
 .welcome-setup .welcome-check > .welcome-provider-state {
   margin-right: auto;
+}
+
+/* ---- Step 2: the one learning question (src/LearningSetup.tsx) ---- */
+.learning-setup {
+  margin: 0 0 16px;
+  padding: 16px;
+  border-radius: 16px;
+  background: var(--surface);
+  box-shadow: 0 0 0 1px var(--line);
+}
+.learning-setup h3 {
+  margin: 0;
+  font-size: calc(16px * var(--text-scale));
+  font-weight: 700;
+}
+.learning-setup p {
+  margin: 6px 0 0;
+  color: var(--ink-2);
+  font-size: calc(14px * var(--text-scale));
+}
+.learning-setup-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+.learning-setup-tag {
+  margin-left: 6px;
+  font-size: calc(12px * var(--text-scale));
+  font-weight: 600;
+  opacity: 0.85;
 }

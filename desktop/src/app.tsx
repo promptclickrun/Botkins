@@ -120,6 +120,7 @@ import "./glisse.css";
 import "./ui/liquid-glass/liquid-glass.css";
 import "./ui.css";
 import "./sidebar.css";
+import { settingsState } from "./settingsHost";
 import "./redo.css";
 import "./desk/desktop.css";
 
@@ -1501,6 +1502,7 @@ function App() {
         other={setSetupPath}
         remote={state.remote}
         saved={state.templates}
+        learningRevision={(settingsState(state) ?? state).settings.learningRevision}
         created={async (id, after) => {
           const next = await api.snapshot();
           receiveSnapshot(next);

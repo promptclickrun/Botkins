@@ -709,7 +709,7 @@ export const botsCommands = {
       },
       learning: {
         summary: "Show what a bot learned from your corrections and its failures, or turn it on or off",
-        usage: "botkins bots learning <bot> [--on | --off] [--feed <on|off>] [--max-changes <1-10|default>] [--upkeep <on|off>] [--pass <id=on|off>]... [--runs] [--undo <promoteId>] [--stop] [--keep-skill <name>] [--retire-skill <name>] [--restore-skill <name>] [--forget-skill <name>] [--reset] [--yes]",
+        usage: "botkins bots learning <bot> [--on | --off] [--feed <on|off>] [--max-changes <1-10|default>] [--upkeep <on|off>] [--pass <id=on|off>]... [--runs] [--undo <promoteId>] [--history] [--undo-change <changeId>] [--stop] [--keep-skill <name>] [--retire-skill <name>] [--restore-skill <name>] [--forget-skill <name>] [--reset] [--yes]",
         options: {
           on: { type: "boolean", about: "Turn the bot's self-improvement on" },
           off: { type: "boolean", about: "Turn it off: nothing is recorded and no review runs" },
@@ -719,6 +719,8 @@ export const botsCommands = {
           pass: { type: "string", multiple: true, value: "id=on|off", about: "Turn one background upkeep pass on or off for this bot (repeat for more)" },
           runs: { type: "boolean", about: "List recent background upkeep runs for this bot" },
           undo: { type: "string", value: "promoteId", about: "Undo one promoted background upkeep run" },
+          history: { type: "boolean", about: "List what the bot learned, why, and whether Undo can take it back" },
+          "undo-change": { type: "string", value: "changeId", about: "Take back one learned change; later edits stay, and a change edited since is left as it is" },
           stop: { type: "boolean", about: "Stop the background upkeep pass currently running for this bot" },
           "keep-skill": { type: "string", value: "name", about: "Mark one learned skill as kept" },
           "retire-skill": { type: "string", value: "name", about: "Retire one learned skill (moved aside, restorable)" },
@@ -727,7 +729,7 @@ export const botsCommands = {
           reset: { type: "boolean", about: "Forget every signal, change and count it kept" },
           ...YES,
         },
-        details: "Each bot notes the times you correct it, state a rule, or one of its tools fails, with no model. When a pattern comes back (3 times in 2 chats within 30 days), when you state a rule outright, or when an earlier change can be judged, it reviews itself quietly and changes only its own memory, USER.md, AGENTS.md and its own learned skills (a shared skill's name makes a private version for this bot only), at most --max-changes changes at a time (3 unless the bot or the preference `selfImprovementMaxChanges` says otherwise), each with how to undo it. Background upkeep runs registered passes during quiet moments and overnight (`botkins preferences set upkeep on|off` is the computer switch), including the daily `skills-review` pass that evaluates trial skills when their review window closes. Anything other bots read comes to you as an Idea. --undo, --retire-skill, --forget-skill and --reset ask first (--yes with no terminal).",
+        details: "Each bot notes the times you correct it, state a rule, or one of its tools fails, with no model. When a pattern comes back (3 times in 2 chats within 30 days), when you state a rule outright, or when an earlier change can be judged, it reviews itself quietly and changes only its own memory, USER.md, AGENTS.md and its own learned skills (a shared skill's name makes a private version for this bot only), at most --max-changes changes at a time (3 unless the bot or the preference `selfImprovementMaxChanges` says otherwise), each with how to undo it. Background upkeep runs registered passes during quiet moments and overnight (`botkins preferences set upkeep on|off` is the computer switch), including the daily `skills-review` pass that evaluates trial skills when their review window closes. Anything other bots read comes to you as an Idea. --history lists each learned change with its reason; --undo-change takes one back without touching later edits. --undo, --undo-change, --retire-skill, --forget-skill and --reset ask first (--yes with no terminal).",
         async run(context) {
           const ref = one(context, "Name the bot (its name or id).");
           const o = context.options;
@@ -746,6 +748,25 @@ export const botsCommands = {
             if (!(await confirm(context, "Undo upkeep run " + safe(id) + "?"))) return EXIT.failed;
             const res = await call(context, "bots.upkeep.undo", id);
             return void context.print(res, (r) => (r.ok ? "Undid upkeep run " + safe(r.promoteId ?? id) + "." : "Could not undo " + safe(id) + ": " + safe(r.reason ?? "unknown error") + "."));
+          }
+          if (o["undo-change"] !== undefined) {
+            const id = String(o["undo-change"]).trim();
+            const before = await call(context, "bots.learning", ref);
+            const entry = (before.history ?? []).find((h) => h.id === id);
+            if (!before.history) throw usage("Learning history isn't available on this computer yet.");
+            if (!entry) throw usage("No learned change " + safe(id) + " was found for " + named(before.name ?? ref) + ". See --history.");
+            if (!(await confirm(context, "Undo “" + safe(entry.change).slice(0, 80) + "” for " + named(before.name) + "? Only what was learned is taken back."))) return EXIT.failed;
+            const view = await call(context, "bots.learning.set", ref, { undo: id });
+            return void context.print(view, (v) => ((v.history ?? []).find((h) => h.id === id)?.status === "reverted" ? "Undid " + safe(id) + "." : learningText(v)));
+          }
+          if (o.history) {
+            const view = await call(context, "bots.learning", ref);
+            if (!view.history) throw usage("Learning history isn't available on this computer yet.");
+            return void context.print(view, (v) =>
+              v.history?.length
+                ? table(["CHANGE ID", "WHEN", "STATUS", "UNDO", "CHANGE", "WHY"], v.history.map((h) => [safe(h.id), String(h.at ?? "").slice(0, 16).replace("T", " "), safe(h.status), h.canUndo ? "yes" : "-", safe(h.change).slice(0, 50), safe(h.why ?? "").slice(0, 50)]))
+                : "Nothing learned yet.",
+            );
           }
           if (o.stop) {
             const res = await call(context, "bots.upkeep.stop", ref);

@@ -80,6 +80,7 @@ function isEligibleOwnerConversation(ws, chat, botId) {
  */
 export function hasOwnerChatActivitySince(ws, botId, since = 0) {
   if (!ws || !botId) return false;
+  const reviewable = ws.hillClimber?.reviewFilter?.(botId);
   const cutoff = Number.isFinite(Number(since)) ? Number(since) : 0;
   for (const chat of ws.state?.chats ?? []) {
     if (!isEligibleOwnerConversation(ws, chat, botId)) continue;
@@ -88,6 +89,7 @@ export function hasOwnerChatActivitySince(ws, botId, since = 0) {
       const m = messages[i];
       // A bot's or an outside agent's message is not the owner being here.
       if (!m || m.role !== "user" || m.from) continue;
+      if (reviewable && !reviewable(chat, m)) continue;
       const t = Number(m.time) || 0;
       if (t > cutoff) return true;
       if (t > 0 && t <= cutoff) break;
@@ -98,6 +100,7 @@ export function hasOwnerChatActivitySince(ws, botId, since = 0) {
 
 /** Collects bounded owner-only chat excerpts since `since`, each paired with a verifiable §4 chat source. */
 export function collectOwnerChatExcerpts(ws, botId, since = 0, { maxMessages = MAX_CHAT_EXCERPTS } = {}) {
+  const reviewable = ws.hillClimber?.reviewFilter?.(botId);
   const cutoff = Number.isFinite(Number(since)) ? Number(since) : 0;
   const rows = [];
   for (const chat of ws.state?.chats ?? []) {
@@ -109,6 +112,7 @@ export function collectOwnerChatExcerpts(ws, botId, since = 0, { maxMessages = M
     for (let i = 0; i < messages.length; i++) {
       const m = messages[i];
       if (!m || (m.role !== "user" && m.role !== "assistant")) continue;
+      if (reviewable && !reviewable(chat, m)) continue;
       if (m.from || (m.runId && marked.has(m.runId))) continue;
       if (m.role === "user" && m.author?.memberId && m.author.memberId !== "owner") continue;
       const t = Number(m.time) || 0;
@@ -122,7 +126,7 @@ export function collectOwnerChatExcerpts(ws, botId, since = 0, { maxMessages = M
         messageIndex: i,
         messageTime: t,
         ...(m.runId ? { runId: m.runId } : {}),
-        chatTitle: scrubText(chat.title || "", { multiline: false }).slice(0, 80),
+        chatTitle: ws.learningPolicy?.enabled ? '' : scrubText(chat.title || "", { multiline: false }).slice(0, 80),
         role: m.role,
         time: t,
         text: cleaned,

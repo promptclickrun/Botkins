@@ -1,4 +1,5 @@
 import { DemoImages, IMAGE_TURN } from "./mock-images.mjs";
+import { decide as decideLearning, hostAllows, ownerBot } from "./learning-rules.mjs";
 import { setReaction } from "./message-reactions.mjs";
 import { changedFolders, repositoryName } from "./project-folders.mjs";
 // A stand-in for the desktop app, for developing and testing the phone app without it.
@@ -2601,6 +2602,17 @@ export class MockBackend {
     chat.time = now();
     this.changed();
   }
+  /** A bot's synthetic learning history, kept per bot so Undo sticks (botLearning, setBotLearning). */
+  learningHistoryOf(id, fresh, day) {
+    this.learningHistory ??= new Map();
+    if (!this.learningHistory.has(id)) {
+      this.learningHistory.set(id, fresh ? [
+        { id: "demo-change-2", at: day(1), target: "USER.md", change: "- Give times in Central.", why: "You corrected the time zone twice", scope: "own", status: "watching", evidence: "2 corrections in 2 chats", watch: "central|time zone", before: { turns: 30, friction: 4, rate: 13.3 }, after: { turns: 12, friction: 0, rate: 0 }, verdict: "wait", reason: "too few turns since the change", usage: { input: 3400, output: 210, cacheRead: 900, cost: 0.0042, model: "cheap-model" }, canUndo: true },
+        { id: "demo-change-1", at: day(6), target: "memory", change: "Prefers metric units", why: "You said so", scope: "own", status: "kept", note: "the watched problem has not come back", canUndo: false, undoNote: "This was changed again since, so Botkins left it as it is. Edit it by hand if you still want it gone." },
+      ] : []);
+    }
+    return this.learningHistory.get(id);
+  }
   bot(id) {
     const bot = this.state.bots.find((b) => b.id === id);
     if (!bot) throw new Error("This bot no longer exists.");
@@ -4255,6 +4267,9 @@ export class MockBackend {
         upkeepPasses: [],
         upkeepRuns: runs,
         openRepairs: [],
+        // The on-demand learning history with Undo (desktop/hill-climber.mjs history), synthetic.
+        history: this.learningHistoryOf(id, fresh, day).map((h) => ({ ...h })),
+        proposals: [],
         learnedSkills: (
           bot.learnedSkills ??
           (fresh && id === "bot-mira"
@@ -4323,6 +4338,17 @@ export class MockBackend {
     },
     setBotLearning(id, patch) {
       const bot = this.bot(id);
+      // Undo goes alone and takes back one learned change; a second Undo of it changes nothing.
+      if (patch?.undo !== undefined) {
+        if (Object.keys(patch).length > 1) throw new Error("Undo is sent on its own.");
+        const entry = this.learningHistoryOf(id, !this.learningReset?.has(id), (n) => new Date(Date.now() - n * 86_400_000).toISOString()).find((h) => h.id === patch.undo);
+        if (!entry) throw new Error("That change isn't in the history.");
+        if (entry.status !== "reverted") {
+          if (!entry.canUndo) throw new Error(entry.undoNote ?? "This was changed again since, so Botkins left it as it is. Edit it by hand if you still want it gone.");
+          Object.assign(entry, { status: "reverted", byYou: true, canUndo: false, note: "Undone by you" });
+        }
+        return this.handlers.botLearning.call(this, id);
+      }
       const next = { ...bot.learning };
       for (const key of ["on", "report", "upkeep"]) if (typeof patch?.[key] === "boolean") next[key] = patch[key];
       if (patch?.maxChanges !== undefined && patch.maxChanges !== null && !(Number.isInteger(patch.maxChanges) && patch.maxChanges >= 1 && patch.maxChanges <= 10)) throw new Error("Changes per review is a whole number from 1 to 10.");
@@ -4376,6 +4402,31 @@ export class MockBackend {
       bot.learning = Object.keys(next).length ? next : undefined;
       if (patch?.reset === true) (this.learningReset ??= new Set()).add(id);
       return this.handlers.botLearning.call(this, id);
+    },
+    // The computer's learning policy ("learning-policy-v1"): every write is decided by the host's own rules
+    // (learning-rules.mjs decide), held in memory, and runs the same cases (desktop/test/fixtures/learning-policy-cases.mjs).
+    learningPolicy() {
+      const p = (this.learningPolicyState ??= { revision: 0, consent: { state: "unset" }, showUpdates: false, optedOut: [], fields: {}, requests: [], receipts: [] });
+      const on = hostAllows(p);
+      const owned = this.state.bots.filter(ownerBot);
+      return { v: 1, available: true, revision: p.revision, consent: { ...p.consent }, needsAnswer: p.consent.state === "unset", on, showUpdates: p.showUpdates,
+        agents: owned.map((b) => ({ id: b.id, on: !p.optedOut.includes(b.id), learning: on && !p.optedOut.includes(b.id) })), receipts: p.receipts.slice(-50).reverse() };
+    },
+    setLearningPolicy(change) {
+      this.handlers.learningPolicy.call(this);
+      const p = this.learningPolicyState;
+      const view = () => this.handlers.learningPolicy.call(this);
+      const decision = decideLearning(p, change, this.state.bots);
+      if (decision.kind === "retry") return { applied: false, reason: "retry", revision: decision.revision, view: view() };
+      if (decision.kind === "answered" || decision.kind === "conflict") return { applied: false, reason: decision.kind, revision: p.revision, view: view() };
+      if (decision.kind === "noop") return { applied: true, revision: p.revision, view: view() };
+      const at = new Date().toISOString();
+      Object.assign(p, decision.next, { consent: { ...decision.next.consent, at } });
+      p.receipts.push(...decision.changes.filter((c) => !c.silent).map((c, i) => ({ id: "lrc_mock_" + p.revision + "_" + i, at, revision: p.revision, ...c })));
+      // The one owner-only marker other open devices watch, as the host projects it.
+      this.state.settings.learningRevision = p.revision;
+      this.changed();
+      return { applied: true, revision: p.revision, view: view() };
     },
     upkeepRuns(botId, limit) {
       const n = typeof limit === "number" && limit > 0 ? limit : 50;

@@ -53,16 +53,21 @@ export function decisionProfile(ws, bot) {
 
 export function decisionContext(ws, bot, check, gate, { deciding = false } = {}) {
   const owner = check.person === "owner";
-  const history = gate.learning?.history ?? [];
-  const recipes = skillCatalog(history).filter((r) => r.up || r.down).map(({ label, up, down }) => ({ label, up, down }));
+  const training = !ws.learningPolicy?.enabled || ws.proactive.trainingAllowed(bot.id, check);
+  const history = (training ? gate.learning?.history ?? [] : []).filter(row => !ws.learningPolicy?.enabled ||
+    (row.epoch === check.learningEpoch && ws.proactive.privateDelivery(bot.id, gate.alerts?.find(a => a.runId === row.runId))));
+  const recipes = skillCatalog(history).filter((r) => r.up || r.down).map(({ label, sources, up, down }) => ({
+    label: ws.learningPolicy?.enabled ? sources.join(' + ') : label, up, down,
+  }));
   const outcomes = gate.log.filter((l) => l.outcome === "alerted" || l.outcome === "held").map((l) => {
     const row = history.find((h) => h.runId === l.runId);
     const alert = gate.alerts?.find((a) => a.runId === l.runId);
     const item = alert?.itemId && ws.state.board.find((i) => i.id === alert.itemId);
     return { at: l.at, outcome: l.outcome, said: l.said, reason: l.outcome === "held" ? l.detailCode ?? l.reason : undefined,
       ...(alert?.result && { result: alert.result }), ...(item && { status: item.status }),
-      ...(item?.reason && row?.vote && !isPreciseLocationText(item.reason) && { feedback: item.reason }),
-      method: row?.method ?? l.method, vote: row?.vote, chosen: alert?.chosen, until: alert?.until };
+      ...(!ws.learningPolicy?.enabled && item?.reason && row?.vote && !isPreciseLocationText(item.reason) && { feedback: item.reason }),
+      method: ws.learningPolicy?.enabled ? undefined : row?.method ?? l.method, vote: row?.vote,
+      ...(row?.response && { response: row.response }), chosen: alert?.chosen, until: alert?.until };
   });
   const personal = deciding && ws.proactive.config(bot.id).watch.includes("context") ? currentContext(ws, bot.id, check.person) : check.evidence.filter((e) => e.kind !== "signal");
   const context = { recipes, outcomes, personal: personal.map(({ kind, text }) => ({ kind, text })) };
@@ -70,7 +75,7 @@ export function decisionContext(ws, bot, check, gate, { deciding = false } = {})
   const chat = ws.proactive.routine(bot.id, check.person)?.chat;
   const enabled = (name) => ["always", "deferred"].includes(ws.policyFor(bot, chat, { proactive: true }, null, name));
   const { preferences, partsOff, synthesis, people } = readOwnerProactiveContext(ws, bot.id);
-  Object.assign(context, { preferences, partsOff, synthesis, people, feedTaste: readFeedTaste(ws, bot.id).trim(), notes: enabled("note_list") ? workingNotes(ws, bot) : [] });
+  Object.assign(context, { preferences, partsOff, synthesis, people, feedTaste: training ? readFeedTaste(ws, bot.id).trim() : '', notes: enabled("note_list") ? workingNotes(ws, bot) : [] });
   if (deciding) {
     context.profile = decisionProfile(ws, bot);
     const memory = new Set(ws.memory.entries(bot.id).filter((line) => !isPreciseLocationText(line)));

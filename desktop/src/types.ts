@@ -1,3 +1,4 @@
+import type { HistoryEntry as LearningHistoryEntry, KeptProposal } from "./shared/learningConsent";
 import type { AppAccount, MailProvider, MailSettings } from "./shared/appAccounts";
 import type { WalletProfile } from "./shared/walletProfile";
 import type { FollowingPart, ImprovementCommand, ImprovementMutationResult, ImprovementQuery, ImprovementReadResult } from "./shared/improvement";
@@ -2970,6 +2971,10 @@ declare global {
       /** What a bot learned (desktop/hill-climber.mjs), and its switch. */
       botLearning(botId: string): Promise<BotLearning>;
       setBotLearning(botId: string, patch: LearningPatch): Promise<BotLearning>;
+      /** The computer's learning consent, updates switch and per-agent opt-outs. Needs "learning-policy-v1". */
+      learningPolicy(): Promise<LearningPolicyView>;
+      /** `host` names the computer this change was made for: a write is refused if Settings moved since (checkLearningTarget). */
+      setLearningPolicy(change: LearningPolicyChange, host: string): Promise<LearningPolicyResult>;
       /** Background upkeep runs, stop, and undo (desktop/upkeep.mjs). Needs "upkeep-v1". */
       upkeepRuns(botId?: string, limit?: number): Promise<UpkeepRunsView>;
       upkeepUndo(promoteId: string): Promise<UpkeepUndoResult>;
@@ -4565,6 +4570,8 @@ export type Preferences = {
   teamwork?: boolean;
   /** On (the default): bots learn from the owner's corrections and their own failures (desktop/hill-climber.mjs). Each bot has its own switch too. Missing on an older computer. */
   selfImprovement?: boolean;
+  /** The learning policy's revision ("learning-policy-v1"), -1 while held for recovery; the owner's only. Read learningPolicy() again when it moves. */
+  learningRevision?: number;
   /** On (the default): background upkeep passes run on this computer (desktop/upkeep.mjs). Each bot has its own switch too. Missing on an older computer. */
   upkeep?: boolean;
   /** Whether owner-scoped bank memories are shared across bots ("continuity-v1"): "off" (default), "people", or "all". */
@@ -5579,6 +5586,10 @@ export type BotLearning = {
   pending: LearningPattern[];
   open: LearningChange[];
   recent: LearningChange[];
+  /** The on-demand learning history with Undo, newest first (src/shared/learningConsent.ts). Older computers leave it out. */
+  history?: LearningHistoryEntry[];
+  /** Suggestions kept in the history while learning updates are quiet. */
+  proposals?: KeptProposal[];
   lastRetro?: { at: string; mode: "quick" | "full"; reasons: string[]; status: string; changes?: number; error?: string };
   reviewedThrough?: string;
   /** Background upkeep fields ("upkeep-v1"). */
@@ -5658,6 +5669,49 @@ export type LearnedSkill = {
   verdict?: "watching" | "kept" | "reverted";
   changeId?: string;
 };
+/** The computer's learning policy ("learning-policy-v1", desktop/learning-policy.mjs), as `learningPolicy` answers it. */
+export type LearningConsent = "unset" | "skipped" | "yes" | "no" | "legacy";
+export type LearningReceipt = {
+  id: string;
+  at: string;
+  kind: "migrate" | "setup" | "learn" | "showUpdates" | "agent" | "quiet-update";
+  from?: LearningConsent;
+  to?: LearningConsent | boolean;
+  on?: boolean;
+  botId?: string;
+  revision?: number;
+  update?: string;
+  count?: number;
+  changeIds?: string[];
+};
+export type LearningPolicyView =
+  | { v: 1; available: false; recovery?: { reason: "unreadable" | "malformed" | "unsupported"; at: string; message: string } }
+  | {
+      v: 1;
+      available: true;
+      revision: number;
+      consent: { state: LearningConsent; at?: string; source?: "setup" | "settings" | "migration" };
+      /** Show the setup question only while this is true; another device's answer clears it everywhere. */
+      needsAnswer: boolean;
+      /** The computer's effective switch: consent yes, or a legacy install that was on. */
+      on: boolean;
+      /** Show learning updates (off by default): routine learning reports stay in history when off. */
+      showUpdates: boolean;
+      agents: { id: string; on: boolean; learning: boolean }[];
+      receipts: LearningReceipt[];
+    };
+/** One write to the learning policy. Send a new requestId per intent and reuse it for retries, always with the revision it was made against. A setup answer goes alone. */
+export type LearningPolicyChange = {
+  requestId: string;
+  expectedRevision: number;
+  setup?: "yes" | "no" | "skip" | "skipped";
+  /** The first agent of a setup answer. */
+  botId?: string;
+  learn?: boolean;
+  showUpdates?: boolean;
+  agent?: { botId: string; on: boolean };
+};
+export type LearningPolicyResult = { applied: boolean; reason?: "retry" | "answered" | "conflict"; revision?: number; view: LearningPolicyView };
 /** What setBotLearning changes: only what it names. maxChanges null goes back to the default. */
 export type LearningPatch = {
   on?: boolean;
@@ -5670,7 +5724,10 @@ export type LearningPatch = {
   retireSkill?: string;
   restoreSkill?: string;
   reset?: true;
+  /** Takes back one learned change (sent alone); refused when what it added was changed since. Needs `history` in the view. */
+  undo?: string;
 };
+export type { HistoryEntry as LearningHistoryEntry, KeptProposal } from "./shared/learningConsent";
 
 /** One side of a model-switch divider: the choice and its label as the model picker names it. */
 export type ModelSwitchSide = { model: string; provider?: string; reasoningEffort?: string; label: string };

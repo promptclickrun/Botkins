@@ -281,7 +281,7 @@ export async function verifySuggestions(candidates, byId, options = {}) {
   if (!pending.length) return decisions;
   const blocked = () => {
     if (signal?.aborted || (current && !current())) return "cancelled";
-    if (!upkeep?.enabledFor(botId, pass.id)) return "upkeep_disabled";
+    if (!(upkeep?.canAuditDelivery?.(botId) ?? upkeep?.enabledFor(botId, pass.id))) return "upkeep_disabled";
   };
   let model;
   let outputSchema = verdictSchema;
@@ -321,7 +321,7 @@ export async function verifySuggestions(candidates, byId, options = {}) {
       if (!model) return stop("no_model");
       let reason = blocked();
       if (reason) return stop(reason);
-      const ask = () => upkeep.runPassModel({ botId, pass, model, signal }, {
+      const ask = () => upkeep.runPassModel({ botId, pass, model, signal, canSend: options.canSend }, {
         instructions: attempt ? repairInstructions : instructions, prompt, outputSchema,
         maxOutputTokens: Math.max(8192, 4096 * batch.length),
       });

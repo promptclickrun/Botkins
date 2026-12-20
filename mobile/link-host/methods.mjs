@@ -288,6 +288,8 @@ export const REMOTE_METHODS = new Set([
   "importableAgents", "importAgents", "setBotAccess", "setBotIntegrations", "botTools", "setBotToolPolicy", "hostToolPolicy", "setHostToolPolicy", "botMemory", "setBotMemory", ...CONTINUITY_MEMORY_METHODS, ...MEMORY_IMPORT_METHODS, ...PEOPLE_GRAPH_METHODS, "botProfile", "setBotProfile", "botVoiceContext", "rebuildBotVoiceContext", "botLearning", "setBotLearning", ...UPKEEP_METHODS,
   // Goals > Following up ("continuous-improvement-v1"): the owner's private rows. Versioned, self-describing commands.
   "improvementRead", "improvementMutate",
+  // The computer's learning consent, update visibility and per-agent opt-outs ("learning-policy-v1"). The owner's only.
+  "learningPolicy", "setLearningPolicy",
   "addSection", "renameSection", "deleteSection", "orderSections",
   "saveTemplate", "renameTemplate", "deleteTemplate", "exportTemplateText", "importTemplateText",
   // Chats

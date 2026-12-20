@@ -1120,24 +1120,28 @@ export function SummarySettings({ settings, change, fail }: Props) {
   );
 }
 
-/** Settings › Chat › Self-improvement: the computer's switch (desktop/hill-climber.mjs). Each bot's own is on its page. Hidden for an older computer. */
-export function SelfImprovementSettings({ settings, change, fail }: Props) {
+/**
+ * Settings › Chat › Self-improvement: the computer's switch (desktop/hill-climber.mjs). Each bot's own is on its page. Hidden for an older computer.
+ * With the learning policy (`learning`, src/LearningSettings.tsx) its switch is Learn as you go there, and this group keeps the rest.
+ */
+export function SelfImprovementSettings({ settings, change, fail, learning }: Props & { learning?: { on: boolean } }) {
   if (settings.selfImprovement === undefined) return null;
+  const off = learning ? !learning.on : settings.selfImprovement === false;
   return (
-    <Group title="Self-improvement" footer="Bots learn from your corrections and their own failures, and run quiet background upkeep passes. Each bot's page has its own switches and change log.">
-      <SwitchRow label="Bots learn from chats" checked={settings.selfImprovement !== false} onChange={(selfImprovement) => void change({ selfImprovement }).catch(fail)} />
+    <Group title={learning ? "Reviews and upkeep" : "Self-improvement"} footer={learning ? "How often agents review their chats, and quiet background upkeep. Each bot's page has its own switches." : "Bots learn from your corrections and their own failures, and run quiet background upkeep passes. Each bot's page has its own switches and change log."}>
+      {!learning && <SwitchRow label="Bots learn from chats" checked={settings.selfImprovement !== false} onChange={(selfImprovement) => void change({ selfImprovement }).catch(fail)} />}
       {settings.upkeep !== undefined && (
         <SwitchRow
           label="Background upkeep"
           help="Quiet-moment and scheduled upkeep passes for bots on this computer."
           checked={settings.upkeep !== false}
-          disabled={settings.selfImprovement === false}
+          disabled={off}
           onChange={(upkeep) => void change({ upkeep }).catch(fail)}
         />
       )}
       <Row label="Changes per review">
         {(id) => (
-          <select id={id} value={settings.selfImprovementMaxChanges ?? 3} disabled={settings.selfImprovement === false} onChange={(e) => void change({ selfImprovementMaxChanges: Number(e.target.value) }).catch(fail)}>
+          <select id={id} value={settings.selfImprovementMaxChanges ?? 3} disabled={off} onChange={(e) => void change({ selfImprovementMaxChanges: Number(e.target.value) }).catch(fail)}>
             {Array.from({ length: 10 }, (_, i) => i + 1).map((n) => (
               <option key={n} value={n}>
                 {n === 3 ? "3 (default)" : n}
