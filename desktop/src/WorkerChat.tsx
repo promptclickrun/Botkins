@@ -9,6 +9,7 @@ import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "re
 import { Glass } from "glisse";
 import { ArrowLeft, ChevronDown, CircleAlert, Clock, MessagesSquare, Square, Wrench } from "lucide-react";
 import { BotAvatar } from "./Avatar";
+import { activeThoughtHeadline } from "./activityStory";
 import { useNow } from "./ChatActivity";
 import { plainError, StatusBadge, toStep, useStopWorker, useWorkerDetail, WorkerMark, WorkerStepCard } from "./ChildWork";
 import Composer from "./Composer";
@@ -23,7 +24,6 @@ import { UpdateHost } from "./UpdateHost";
 import { observeVisibleAnimation } from "./visibleAnimation";
 import { WorkStory } from "./WorkStory";
 import { elapsedWords, isWorking, kindWords, modelWords, reasoningWords, statusWords, WORKER_MESSAGE_CAP, workerChat, workerComposerWords, workersOf, type ChildWorkRow, type WorkerChatItem } from "./shared/childWork";
-import { activeThoughtParagraph } from "./shared/workStory";
 import type { Run, State } from "./types";
 
 /** What the person was writing to each worker, kept while the window is open: leaving its chat and coming back loses nothing. */
@@ -233,7 +233,7 @@ export function WorkerChat({ state, row, back, open }: { state: State; row: Chil
       const live = item.live && !requests.length;
       const run = workRun(row, { ...item, live });
       if (live) {
-        const thought = showThinking ? activeThoughtParagraph(item.thoughts.filter((entry) => !entry.finished)) : "";
+        const thought = showThinking ? activeThoughtHeadline(item.thoughts.filter((entry) => !entry.finished)) : "";
         return (
           <div key={item.key}>
             {!!thought && <div className="live-thought" aria-live="polite"><p>{thought}</p></div>}
