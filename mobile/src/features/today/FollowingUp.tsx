@@ -6,7 +6,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Alert, StyleSheet, View } from "react-native";
 import type { ImprovementReadResult } from "../../../../desktop/src/shared/improvement";
 import {
-  eventLabel, FOLLOWING_EMPTY, followingCommand, followingError, followingView, pendingLabel, promoteToGoal, snoozeChoices, sourceLabel,
+  changeLabel, eventLabel, FOLLOWING_EMPTY, followingCommand, followingError, followingView, pendingLabel, promoteToGoal, snoozeChoices, sourceLabel,
+  storageLabel,
   type FollowingChange, type FollowingView,
 } from "../../../../desktop/src/shared/following";
 import { call, outbox } from "./followingOutbox";
@@ -66,7 +67,7 @@ export function FollowingUp({ bots, goals, openGoal }: { bots: Bot[]; goals: Boa
     setBusy(true);
     try {
       const result = await outbox.send(part.hostId, call, followingCommand(part, row, next));
-      if (!result) showToast("Saved here. It reaches the computer when it is back.");
+      if (!result) showToast(outbox.kept() ? "Saved here. It reaches the computer when it is back." : storageLabel(outbox.storage) ?? "Not saved on this phone.", outbox.kept() ? "info" : "error");
       else {
         const problem = followingError(result);
         showToast(problem ?? done, problem ? "error" : "success");
@@ -87,7 +88,7 @@ export function FollowingUp({ bots, goals, openGoal }: { bots: Bot[]; goals: Boa
     try {
       // The goal is made first, then linked through the queue: one watch, and never a second goal.
       const done = await promoteToGoal(part, row, outbox, { call, createGoal: () => createFollowingGoal(part.hostId, row.what) });
-      showToast(done.message, done.state === "failed" ? "error" : "success");
+      showToast(done.message, done.state === "failed" || done.state === "unknown" ? "error" : "success");
     } catch (e) {
       showToast(e instanceof Error ? e.message : String(e), "error");
     } finally {
@@ -104,13 +105,31 @@ export function FollowingUp({ bots, goals, openGoal }: { bots: Bot[]; goals: Boa
   return (
     <View style={{ gap: space.sm }} accessibilityLabel="Following up">
       <Label>Following up</Label>
+      {!!storageLabel(outbox.storage) && <T variant="footnote" color="warning" accessibilityRole="alert">{storageLabel(outbox.storage)}</T>}
       {waiting.length > 0 && (
-        <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space.sm }} accessibilityLiveRegion="polite">
-          <T variant="footnote" color="muted" style={{ flexShrink: 1 }}>{pendingLabel(waiting)}</T>
-          <Button title="Retry" variant="ghost" size="sm" disabled={!synced} onPress={() => void outbox.flush(part.hostId, call)} />
-          {waiting.some((e) => e.tries > 0) && (
-            <Button title="Discard" variant="ghost" size="sm" onPress={() => void Promise.all(waiting.map((e) => outbox.discard(e.cmd.idempotencyKey)))} />
-          )}
+        <View style={{ gap: space.xs }} accessibilityLiveRegion="polite">
+          <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space.sm }}>
+            <T variant="footnote" color="muted" style={{ flexShrink: 1 }}>{pendingLabel(waiting)}</T>
+            <Button title="Retry" variant="ghost" size="sm" disabled={!synced} onPress={() => void outbox.flush(part.hostId, call)} />
+          </View>
+          {waiting.map((e) => (
+            <View key={e.cmd.idempotencyKey} style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
+              <T variant="caption" color="muted" style={{ flex: 1 }} numberOfLines={2}>
+                {changeLabel(e.cmd, rows) + (e.tries > 0 ? " · tried " + e.tries + (e.tries === 1 ? " time" : " times") : "")}
+              </T>
+              <Button
+                title="Discard"
+                variant="ghost"
+                size="sm"
+                onPress={() =>
+                  Alert.alert("Discard this change?", changeLabel(e.cmd, rows) + " won't be applied.", [
+                    { text: "Keep", style: "cancel" },
+                    { text: "Discard", style: "destructive", onPress: () => void outbox.discard(e.cmd.idempotencyKey, e.hostId) },
+                  ])
+                }
+              />
+            </View>
+          ))}
         </View>
       )}
       {!rows.length ? (
@@ -174,7 +193,10 @@ export function FollowingUp({ bots, goals, openGoal }: { bots: Bot[]; goals: Boa
             >
               <Button title="Link goal" icon={Link2} variant="secondary" size="sm" disabled={busy || !synced} />
             </MenuView>
-            {!open.goalId && !outbox.linking(part.hostId, open.matterId) && <Button title="Make it a goal" icon={Target} variant="secondary" size="sm" disabled={busy || !synced} onPress={() => void promote(open)} />}
+            {!open.goalId && outbox.promotionUnknown(part.hostId, open.matterId) && (
+              <Button title="A goal may exist. Checked, try again" variant="ghost" size="sm" onPress={() => void outbox.forgetPromotion(part.hostId, open.matterId)} />
+            )}
+            {!open.goalId && !outbox.linking(part.hostId, open.matterId) && !outbox.promotionUnknown(part.hostId, open.matterId) && <Button title="Make it a goal" icon={Target} variant="secondary" size="sm" disabled={busy || !synced} onPress={() => void promote(open)} />}
             <Button title="Stop tracking" icon={BellOff} variant="ghost" size="sm" disabled={busy || !synced} onPress={() => stop(open)} />
           </View>
         </View>

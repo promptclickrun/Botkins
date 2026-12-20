@@ -1356,7 +1356,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
               void followingOutbox
                 .send(following.hostId, followingCall, cmd)
                 .then((result) => {
-                  const said = trackedLabel(result);
+                  const said = trackedLabel(result, followingOutbox.storage);
                   showToast(said.text, said.ok ? "success" : "error");
                 })
                 .catch((e) => showToast(e instanceof Error ? e.message : String(e), "error"));

@@ -5,7 +5,8 @@ import { BellOff, Check, ChevronDown, ChevronRight, Clock, ExternalLink, Link2, 
 import { BotAvatar } from "./Avatar";
 import type { ImprovementReadResult } from "./shared/improvement";
 import {
-  eventLabel, FOLLOWING_EMPTY, followingCommand, followingError, followingView, pendingLabel, promoteToGoal, snoozeChoices, sourceLabel,
+  changeLabel, eventLabel, FOLLOWING_EMPTY, followingCommand, followingError, followingView, pendingLabel, promoteToGoal, snoozeChoices, sourceLabel,
+  storageLabel,
   type FollowingChange, type FollowingView,
 } from "./shared/following";
 import { call, outbox, queueNotice } from "./followingOutbox";
@@ -25,6 +26,7 @@ export default function FollowingUp({ state, goals, openGoal, openChat, fail }: 
   const [detail, setDetail] = useState<Detail | null>(null);
   const [busy, setBusy] = useState("");
   const [confirmStop, setConfirmStop] = useState(false);
+  const [confirmDiscard, setConfirmDiscard] = useState("");
   const [snoozing, setSnoozing] = useState(false);
   const [notice, setNotice] = useState("");
   const [, rerender] = useState(0);
@@ -70,7 +72,7 @@ export default function FollowingUp({ state, goals, openGoal, openChat, fail }: 
     setNotice("");
     try {
       const result = await outbox.send(part.hostId, call, followingCommand(part, row, next));
-      if (!result) setNotice("Saved here. It reaches the computer when it is back.");
+      if (!result) setNotice(outbox.kept() ? "Saved here. It reaches the computer when it is back." : storageLabel(outbox.storage) ?? "Not saved on this device.");
       else {
         const problem = followingError(result);
         setNotice(problem ?? done);
@@ -111,13 +113,27 @@ export default function FollowingUp({ state, goals, openGoal, openChat, fail }: 
         <small>{rows.length}</small>
       </div>
       {(notice || queueNotice.text) && <p className="following-notice" role="status">{notice || queueNotice.text}</p>}
+      {storageLabel(outbox.storage) && <p className="following-notice tone-warning" role="alert">{storageLabel(outbox.storage)}</p>}
       {waiting.length > 0 && (
         <div className="following-queue" role="status">
           <span>{pendingLabel(waiting)}</span>
           <button type="button" className="link-button" disabled={!!busy} onClick={() => void outbox.flush(part.hostId, call).then(() => rerender((n) => n + 1))}>Retry</button>
-          {waiting.some((e) => e.tries > 0) && (
-            <button type="button" className="link-button" disabled={!!busy} onClick={() => void Promise.all(waiting.map((e) => outbox.discard(e.cmd.idempotencyKey)))}>Discard</button>
-          )}
+          <ul className="following-queue-list">
+            {waiting.map((e) => (
+              <li key={e.cmd.idempotencyKey}>
+                <span>{changeLabel(e.cmd, rows)}{e.tries > 0 ? " · tried " + e.tries + (e.tries === 1 ? " time" : " times") : ""}</span>
+                {confirmDiscard === e.cmd.idempotencyKey ? (
+                  <span className="goal-confirm-actions" role="alertdialog" aria-label="Confirm discard">
+                    <span>Discard this change? It won't be applied.</span>
+                    <button type="button" onClick={() => setConfirmDiscard("")}>Keep</button>
+                    <button type="button" className="goal-danger-btn" onClick={() => void outbox.discard(e.cmd.idempotencyKey, e.hostId).then(() => setConfirmDiscard(""))}>Discard</button>
+                  </span>
+                ) : (
+                  <button type="button" className="link-button" disabled={!!busy} onClick={() => setConfirmDiscard(e.cmd.idempotencyKey)}>Discard</button>
+                )}
+              </li>
+            ))}
+          </ul>
         </div>
       )}
       {!rows.length ? (
@@ -210,7 +226,10 @@ export default function FollowingUp({ state, goals, openGoal, openChat, fail }: 
                             {goalOptions.map((g) => <option key={g.id} value={g.id}>{g.title}</option>)}
                           </select>
                         </label>
-                        {!open.goalId && !outbox.linking(hostId, open.matterId) && window.botkins.goalCreate && (
+                        {!open.goalId && outbox.promotionUnknown(hostId, open.matterId) && (
+                          <button type="button" className="link-button" onClick={() => void outbox.forgetPromotion(part.hostId, open.matterId)}>A goal may already exist. Checked, try again</button>
+                        )}
+                        {!open.goalId && !outbox.linking(hostId, open.matterId) && !outbox.promotionUnknown(hostId, open.matterId) && window.botkins.goalCreate && (
                           <button type="button" disabled={!!busy} onClick={() => void promote(open)}><Target size={14} /> Make it a goal</button>
                         )}
                         <button type="button" className="goal-delete-btn" disabled={!!busy} onClick={() => setConfirmStop(true)}><BellOff size={14} /> Stop tracking</button>

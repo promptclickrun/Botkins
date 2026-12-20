@@ -112,8 +112,12 @@ export function trackCommand(
 }
 
 /** What Track this tells the person. A second Track this of a watched event is not an error. */
-export function trackedLabel(result: ImprovementMutationResult | null): { text: string; ok: boolean } {
-  if (!result) return { text: "Saved here. Tracking starts when the computer is back.", ok: true };
+export function trackedLabel(result: ImprovementMutationResult | null, storage: OutboxStorage = "ok"): { text: string; ok: boolean } {
+  if (!result) {
+    return storage === "ok" || storage === "damaged"
+      ? { text: "Saved here. Tracking starts when the computer is back.", ok: true }
+      : { text: "Not saved on this device. Keep the app open until the computer is back.", ok: false };
+  }
   if (result.status === "applied") return { text: "Tracking in Goals › Following up", ok: true };
   if (result.status === "conflict" && result.reason === "revision") return { text: "Already in Goals › Following up", ok: true };
   if (result.status === "not-found") return { text: "Only a message in your own private chat can be tracked.", ok: false };
@@ -142,40 +146,98 @@ export type PendingChange = {
   tries: number;
   lastError?: string;
 };
+/** A goal made for a row whose link has not been kept yet: until it is, the link state is unknown. */
+export type PromotionIntent = { hostId: string; matterId: string; at: number };
+/**
+ * ok: memory and the device agree. unavailable: the kept queue could not be read yet (a phone
+ * before its first unlock), so it is neither replaced nor treated as empty. damaged: it could not
+ * be parsed; its bytes are kept beside the queue. unsaved: the last write failed.
+ */
+export type OutboxStorage = "loading" | "ok" | "unavailable" | "damaged" | "unsaved";
 const OUTBOX_VERSION = 1;
+const entryKey = (e: { hostId: string; cmd: { idempotencyKey: string } }) => e.hostId + "\n" + e.cmd.idempotencyKey;
+const intentKey = (hostId: string, matterId: string) => hostId + "\n" + matterId;
+const validEntry = (e: PendingChange) => !!e && typeof e.hostId === "string" && e.cmd?.hostId === e.hostId && typeof e.cmd.idempotencyKey === "string" && typeof e.tries === "number";
 
 /**
  * Changes waiting to reach their computer, kept on the device across restarts. Each is tied to
- * the one host it was made for and is only ever sent there, with its own key, so the computer
- * applies it once. A change leaves only when its computer answers (applied, conflict or refusal,
- * which the caller shows) or the person discards it: never silently. A handled or stopped row
- * is hidden meanwhile.
+ * the one host it was made for and only ever sent there, with its own key, so the computer
+ * applies it once. A change leaves only when its computer answers or the person discards it.
+ *
+ * Writes run one at a time, each with the queue as it is when it runs, so an older write never
+ * lands after a newer one. Nothing is written until the kept queue has been read: a queue that
+ * cannot be read yet is retried before each change, and what was kept is merged with what was
+ * queued meanwhile (by host and request ID), never replaced.
  */
 export class FollowingOutbox {
   entries: PendingChange[] = [];
-  #ready: Promise<void>;
-  #listeners = new Set<() => void>();
+  intents: PromotionIntent[] = [];
+  storage: OutboxStorage = "loading";
   #store?: OutboxStore;
+  #loaded = false;
+  #damaged: string[] = [];
+  /** Settled or discarded while the kept queue was unreadable: never brought back by a merge. */
+  #removed = new Set<string>();
+  #restoring: Promise<boolean> | null = null;
+  #writes: Promise<void> = Promise.resolve();
+  #promoting = new Map<string, Promise<PromoteResult>>();
+  #listeners = new Set<() => void>();
 
   constructor(store?: OutboxStore) {
     this.#store = store;
-    this.#ready = this.#load();
+    if (!store) {
+      this.#loaded = true;
+      this.storage = "ok";
+    } else void this.restore();
   }
 
-  async #load() {
+  /** Reads the kept queue once it can be read. True when memory now holds everything kept. */
+  restore(): Promise<boolean> {
+    if (this.#loaded) return Promise.resolve(true);
+    this.#restoring ??= this.#read().finally(() => {
+      this.#restoring = null;
+    });
+    return this.#restoring;
+  }
+
+  async #read(): Promise<boolean> {
+    let text: string | null;
     try {
-      const text = await this.#store?.load();
-      const saved = text ? JSON.parse(text) : null;
-      if (saved?.version === OUTBOX_VERSION && Array.isArray(saved.entries)) {
-        this.entries = saved.entries.filter((e: PendingChange) => e && typeof e.hostId === "string" && e.cmd?.hostId === e.hostId && typeof e.cmd.idempotencyKey === "string");
-      }
+      text = (await this.#store!.load()) ?? null;
     } catch {
-      // Unreadable: start empty and keep the bytes until the next change is saved.
+      this.storage = "unavailable";
+      this.#notify();
+      return false;
     }
+    let saved: { version?: number; entries?: PendingChange[]; intents?: PromotionIntent[]; damaged?: string[] } | null = null;
+    if (text) {
+      try {
+        saved = JSON.parse(text);
+        if (saved?.version !== OUTBOX_VERSION || !Array.isArray(saved.entries)) throw new Error("unknown");
+      } catch {
+        saved = null;
+        this.#damaged = [text];
+      }
+    }
+    if (Array.isArray(saved?.damaged)) this.#damaged = saved.damaged.filter((d) => typeof d === "string");
+    const kept = (saved?.entries ?? []).filter(validEntry).filter((e) => !this.#removed.has(entryKey(e)));
+    const mine = new Map(this.entries.map((e) => [entryKey(e), e]));
+    // Kept entries first (they are older), then what was queued meanwhile. One per host + request ID.
+    this.entries = [...kept.map((e) => mine.get(entryKey(e)) ?? e), ...this.entries.filter((e) => !kept.some((k) => entryKey(k) === entryKey(e)))];
+    const intents = [...(saved?.intents ?? []), ...this.intents].filter((i) => i && typeof i.hostId === "string" && typeof i.matterId === "string");
+    this.intents = [...new Map(intents.map((i) => [intentKey(i.hostId, i.matterId), i])).values()].filter((i) => !this.#removed.has(intentKey(i.hostId, i.matterId)));
+    this.#loaded = true;
+    this.#removed.clear();
+    this.storage = this.#damaged.length ? "damaged" : "ok";
+    this.#notify();
+    // Write back only when something was merged in, so a plain read never rewrites the device.
+    if (mine.size || this.#damaged.length || this.intents.length !== (saved?.intents ?? []).length) await this.#persist();
+    return true;
   }
 
-  ready(): Promise<void> {
-    return this.#ready;
+  /** Resolves after the first read attempt, whether or not the kept queue could be read. */
+  async ready(): Promise<void> {
+    await this.restore();
   }
 
   subscribe(listener: () => void): () => void {
@@ -183,9 +245,32 @@ export class FollowingOutbox {
     return () => this.#listeners.delete(listener);
   }
 
-  async #changed() {
+  #notify() {
     for (const listener of this.#listeners) listener();
-    await this.#store?.save(JSON.stringify({ version: OUTBOX_VERSION, entries: this.entries }));
+  }
+
+  /** One write at a time, each of the queue as it is when it runs. */
+  #persist(): Promise<void> {
+    this.#notify();
+    if (!this.#store) return Promise.resolve();
+    const write = this.#writes.then(async () => {
+      if (!this.#loaded && !(await this.restore())) return; // Never replace a queue that was not read.
+      const text = JSON.stringify({ version: OUTBOX_VERSION, entries: this.entries, intents: this.intents, ...(this.#damaged.length && { damaged: this.#damaged }) });
+      try {
+        await this.#store!.save(text);
+        this.storage = this.#damaged.length ? "damaged" : "ok";
+      } catch {
+        this.storage = "unsaved";
+      }
+      this.#notify();
+    });
+    this.#writes = write.catch(() => {});
+    return write;
+  }
+
+  /** Changes that reached memory and, when storage is ok, this device. */
+  kept(): boolean {
+    return this.storage === "ok" || this.storage === "damaged";
   }
 
   /** What is waiting for this host, oldest first. */
@@ -205,32 +290,42 @@ export class FollowingOutbox {
     return e && e.cmd.type === "linkGoal" ? e.cmd.goalId : null;
   }
 
-  async #settle(key: string, outcome: { result: ImprovementMutationResult } | { error: unknown }) {
-    if ("result" in outcome) this.entries = this.entries.filter((e) => e.cmd.idempotencyKey !== key);
-    else {
-      const message = outcome.error instanceof Error ? outcome.error.message : String(outcome.error);
-      this.entries = this.entries.map((e) => (e.cmd.idempotencyKey === key ? { ...e, tries: e.tries + 1, lastError: message } : e));
-    }
-    await this.#changed();
+  /** A goal may exist for this row with no link kept (the app stopped in between). */
+  promotionUnknown(hostId: string | undefined, matterId: string): boolean {
+    return !!hostId && this.intents.some((i) => i.hostId === hostId && i.matterId === matterId) && !this.linking(hostId, matterId);
+  }
+
+  #remove(key: string) {
+    if (!this.#loaded) this.#removed.add(key);
+    this.entries = this.entries.filter((e) => entryKey(e) !== key);
   }
 
   /**
-   * Keeps the change on the device first, then sends it to its own host. Returns the host's
-   * answer, or null when it could not be sent: it stays queued for flush().
+   * Keeps the change first, then sends it to its own host. Returns the host's answer, or null
+   * when it could not be sent: it stays queued for flush(). Check kept() for whether it is on the device.
    */
   async send(hostId: string, call: (cmd: ImprovementCommand) => Promise<ImprovementMutationResult>, cmd: ImprovementCommand): Promise<ImprovementMutationResult | null> {
     if (cmd.hostId !== hostId) throw new Error("This change belongs to another computer.");
-    await this.#ready;
-    if (!this.entries.some((e) => e.cmd.idempotencyKey === cmd.idempotencyKey)) {
+    await this.restore();
+    const key = entryKey({ hostId, cmd });
+    if (!this.entries.some((e) => entryKey(e) === key)) {
+      this.#removed.delete(key);
       this.entries = [...this.entries, { hostId, cmd, tries: 0 }];
-      await this.#changed();
+      await this.#persist();
     }
+    return this.#attempt(key, call, cmd);
+  }
+
+  async #attempt(key: string, call: (cmd: ImprovementCommand) => Promise<ImprovementMutationResult>, cmd: ImprovementCommand) {
     try {
       const result = await call(cmd);
-      await this.#settle(cmd.idempotencyKey, { result });
+      this.#remove(key);
+      await this.#persist();
       return result;
     } catch (error) {
-      await this.#settle(cmd.idempotencyKey, { error });
+      const message = error instanceof Error ? error.message : String(error);
+      this.entries = this.entries.map((e) => (entryKey(e) === key ? { ...e, tries: e.tries + 1, lastError: message } : e));
+      await this.#persist();
       return null;
     }
   }
@@ -240,27 +335,89 @@ export class FollowingOutbox {
    * hosts are left alone. Stops at the first one that still cannot be sent.
    */
   async flush(hostId: string, call: (cmd: ImprovementCommand) => Promise<ImprovementMutationResult>): Promise<{ cmd: ImprovementCommand; result: ImprovementMutationResult }[]> {
-    await this.#ready;
+    await this.restore();
     const answered: { cmd: ImprovementCommand; result: ImprovementMutationResult }[] = [];
-    for (const { cmd } of this.pending(hostId)) {
-      try {
-        const result = await call(cmd);
-        await this.#settle(cmd.idempotencyKey, { result });
-        answered.push({ cmd, result });
-      } catch (error) {
-        await this.#settle(cmd.idempotencyKey, { error });
-        break;
-      }
+    for (const e of this.pending(hostId)) {
+      const result = await this.#attempt(entryKey(e), call, e.cmd);
+      if (!result) break;
+      answered.push({ cmd: e.cmd, result });
     }
     return answered;
   }
 
-  /** The person gives up on a change that has not reached its computer. */
-  async discard(key: string) {
-    await this.#ready;
-    this.entries = this.entries.filter((e) => e.cmd.idempotencyKey !== key);
-    await this.#changed();
+  /** The person gives up on one change that has not reached its computer. Ask them first. */
+  async discard(key: string, hostId?: string) {
+    await this.restore();
+    for (const e of this.entries.filter((x) => x.cmd.idempotencyKey === key && (!hostId || x.hostId === hostId))) this.#remove(entryKey(e));
+    await this.#persist();
   }
+
+  /** Clears an unknown promotion after the person checked Goals. */
+  async forgetPromotion(hostId: string, matterId: string) {
+    await this.restore();
+    if (!this.#loaded) this.#removed.add(intentKey(hostId, matterId));
+    this.intents = this.intents.filter((i) => intentKey(i.hostId, i.matterId) !== intentKey(hostId, matterId));
+    await this.#persist();
+  }
+
+  async #intend(hostId: string, matterId: string) {
+    this.intents = [...this.intents.filter((i) => intentKey(i.hostId, i.matterId) !== intentKey(hostId, matterId)), { hostId, matterId, at: Date.now() }];
+    await this.#persist();
+  }
+
+  /** One promotion per host and row at a time, whatever request ID each caller made. */
+  promote(hostId: string, matterId: string, run: () => Promise<PromoteResult>): Promise<PromoteResult> {
+    const k = intentKey(hostId, matterId);
+    const running = this.#promoting.get(k);
+    if (running) return running;
+    const next = run().finally(() => this.#promoting.delete(k));
+    this.#promoting.set(k, next);
+    return next;
+  }
+
+  /** Internal to promoteToGoal: keep the intent, make the goal, queue the link, drop the intent. */
+  async promoteSteps(part: FollowingPart, row: Pick<FollowingRow, "matterId" | "revision">, createGoal: () => Promise<{ id: string }>, call: (cmd: ImprovementCommand) => Promise<ImprovementMutationResult>, key?: string): Promise<PromoteResult> {
+    const hostId = part.hostId;
+    if (!(await this.restore())) return { state: "unknown", message: "This device's saved changes can't be read yet. Try again after unlocking." };
+    const waiting = this.linking(hostId, row.matterId);
+    if (waiting) return { state: "waiting", goalId: waiting, message: WAITING_LINK };
+    if (this.promotionUnknown(hostId, row.matterId)) return { state: "unknown", message: UNKNOWN_GOAL };
+    await this.#intend(hostId, row.matterId);
+    if (!this.kept()) {
+      await this.forgetPromotion(hostId, row.matterId);
+      return { state: "unknown", message: "This device couldn't save the change, so no goal was made." };
+    }
+    const goal = await createGoal();
+    const cmd = followingCommand(part, row, { type: "linkGoal", goalId: goal.id }, key);
+    // The link is kept with the intent dropped in one write; then it is sent.
+    const k = entryKey({ hostId, cmd });
+    this.entries = [...this.entries.filter((e) => entryKey(e) !== k), { hostId, cmd, tries: 0 }];
+    this.intents = this.intents.filter((i) => intentKey(i.hostId, i.matterId) !== intentKey(hostId, row.matterId));
+    await this.#persist();
+    const result = await this.#attempt(k, call, cmd);
+    if (!result) return { state: "waiting", goalId: goal.id, message: WAITING_LINK };
+    const problem = followingError(result);
+    return problem ? { state: "failed", goalId: goal.id, message: "The goal is made, but it was not linked: " + problem } : { state: "linked", goalId: goal.id, message: "Made a goal and linked it." };
+  }
+}
+
+export type PromoteResult = { state: "linked" | "waiting" | "failed" | "unknown"; goalId?: string; message: string };
+const WAITING_LINK = "The goal is made. Linking it waits for the computer.";
+const UNKNOWN_GOAL = "A goal may already have been made for this. Check Goals, then clear this to try again.";
+
+/** One queued change in plain words, for its own Discard. */
+export function changeLabel(cmd: ImprovementCommand, rows: { matterId: string; what: string }[]): string {
+  const what = "matterId" in cmd ? rows.find((r) => r.matterId === cmd.matterId)?.what ?? "a follow-up" : "title" in cmd ? cmd.title : "a follow-up";
+  const verb = { track: "Track", snooze: "Snooze", handle: "Mark handled", stop: "Stop tracking", reassign: "Reassign", linkGoal: "Link a goal to" }[cmd.type as string] ?? "Change";
+  return verb + ": " + what;
+}
+
+/** Plain words for storage trouble, for the Following up header. */
+export function storageLabel(storage: OutboxStorage): string | null {
+  if (storage === "unavailable") return "Saved changes on this device can't be read yet. New changes wait in memory.";
+  if (storage === "unsaved") return "Changes could not be saved on this device. Keep the app open until the computer is back.";
+  if (storage === "damaged") return "Some saved changes on this device were damaged and set aside.";
+  return null;
 }
 
 /** Plain words for what is waiting, for the Following up header. */
@@ -279,22 +436,16 @@ export function answeredLabel(answered: { cmd: ImprovementCommand; result: Impro
 }
 
 /**
- * Make it a goal: the goal first, then the link through the queue. When the link cannot be sent,
- * the goal exists and the same link waits; retrying never makes a second goal.
+ * Make it a goal: the goal first, then the link through the queue. Waits for the kept queue to be
+ * read, runs once per row at a time, and never makes a goal while an earlier one's link is unknown.
  */
-export async function promoteToGoal(
+export function promoteToGoal(
   part: FollowingPart,
   row: Pick<FollowingRow, "matterId" | "revision">,
   outbox: FollowingOutbox,
   { createGoal, call, key }: { createGoal: () => Promise<{ id: string }>; call: (cmd: ImprovementCommand) => Promise<ImprovementMutationResult>; key?: string },
-): Promise<{ state: "linked" | "waiting" | "failed"; goalId?: string; message: string }> {
-  const waiting = outbox.linking(part.hostId, row.matterId);
-  if (waiting) return { state: "waiting", goalId: waiting, message: "The goal is made. Linking it waits for the computer." };
-  const goal = await createGoal();
-  const result = await outbox.send(part.hostId, call, followingCommand(part, row, { type: "linkGoal", goalId: goal.id }, key));
-  if (!result) return { state: "waiting", goalId: goal.id, message: "The goal is made. Linking it waits for the computer." };
-  const problem = followingError(result);
-  return problem ? { state: "failed", goalId: goal.id, message: "The goal is made, but it was not linked: " + problem } : { state: "linked", goalId: goal.id, message: "Made a goal and linked it." };
+): Promise<PromoteResult> {
+  return outbox.promote(part.hostId, row.matterId, () => outbox.promoteSteps(part, row, createGoal, call, key));
 }
 
 /** The source of a row, for its detail: the chat it came from when there is one. */

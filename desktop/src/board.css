@@ -1018,3 +1018,26 @@
   align-items: center;
   gap: 6px;
 }
+.following-notice.tone-warning {
+  color: var(--warning);
+}
+.following-queue {
+  display: grid;
+  gap: 4px;
+  margin: 4px 10px 0;
+  font-size: calc(13px * var(--text-scale));
+  color: var(--muted);
+}
+.following-queue-list {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.following-queue-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}

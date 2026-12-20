@@ -1451,7 +1451,7 @@ function ChatViewBody({
               const cmd = trackCommand(part, { botId: chat.botId, chatId: chat.id, messageTime: m.time!, text: m.text, now: Date.now() });
               void followingOutbox
                 .send(part.hostId, followingCall, cmd)
-                .then((result) => setNotice(trackedLabel(result).text))
+                .then((result) => setNotice(trackedLabel(result, followingOutbox.storage).text))
                 .catch((e) => setNotice(e instanceof Error ? e.message : String(e)));
             }
           : undefined,
