@@ -195,29 +195,87 @@ function schemasAt(nodes, defs) {
   return [...schemas];
 }
 
+// Only two shapes can carry URLs. Intersect constraints at the same node;
+// anyOf and oneOf need at least one possible branch.
+const STRING = 1, STRING_LIST = 2, EITHER = STRING | STRING_LIST;
+function urlShapes(node, defs, shapes) {
+  const types = node.type === undefined ? ["string", "array"] : [node.type].flat();
+  let possible = types.includes("string") ? STRING : 0;
+  if (types.includes("array") && (shapes(node.items) & STRING)) possible |= STRING_LIST;
+  possible &= shapes(localDefinition(node, defs));
+  if (Array.isArray(node.allOf)) for (const branch of node.allOf) possible &= shapes(branch);
+  for (const key of ["anyOf", "oneOf"]) {
+    if (Array.isArray(node[key])) possible &= node[key].reduce((mask, branch) => mask | shapes(branch), 0);
+  }
+  return possible;
+}
+
+// A recursive reference starts unconstrained. Revisit its dependents when a
+// shape is ruled out, so a cycle cannot cache an order-dependent answer.
+// Each node loses at most two bits, and only marked subgraphs are visited.
+function validateUrlShapes(marked, defs) {
+  const pending = new Set(marked);
+  const shapes = new Map();
+  const parents = new Map();
+  for (const node of pending) {
+    pending.delete(node);
+    const possible = urlShapes(node, defs, child => {
+      if (child === false) return 0;
+      if (!child || typeof child !== "object") return EITHER;
+      if (!parents.has(child)) parents.set(child, new Set());
+      parents.get(child).add(node);
+      if (!shapes.has(child)) pending.add(child);
+      return shapes.get(child) ?? EITHER;
+    });
+    if (!possible && marked.has(node)) throw new Error(`Invalid ${mark}: expected a string or list of strings.`);
+    const previous = shapes.get(node) ?? EITHER;
+    shapes.set(node, possible);
+    if (possible !== previous) for (const parent of parents.get(node) ?? []) pending.add(parent);
+  }
+}
+
+// Follow only schema edges that the resolver can actually traverse. In
+// particular, an unrelated binding must not read the model or run a call.
+function containsUrl(schemas, defs) {
+  const pending = new Set(schemas);
+  for (const node of pending) {
+    if (contexts.includes(node[mark])) return true;
+    const children = [node.items, node.additionalProperties, ...Object.values(node.properties ?? {})];
+    for (const child of schemasAt(children, defs)) pending.add(child);
+  }
+  return false;
+}
+
+const literals = new Set(["default", "examples", "enum", "const"]);
+const unsupportedMaps = new Set(["patternProperties", "dependentSchemas", "definitions", "functions"]);
+
 /** Refuse unsupported annotations instead of silently leaving a URL unchecked. */
 export function validateUrlAnnotations(catalog) {
   const seen = [new Set(), new Set()];
+  const marked = new Set();
   function visit(node, supported) {
     if (!node || typeof node !== "object") return;
     const visited = seen[Number(supported)];
     if (visited.has(node)) return;
     visited.add(node);
     if (Object.hasOwn(node, mark) && node[mark] !== "none") {
-      const types = [node.type].flat();
-      const strings = !node.type || types.includes("string");
-      const list = types.includes("array") && (!node.items?.type || [node.items.type].flat().includes("string"));
-      if (!supported || !contexts.includes(node[mark]) || !(strings || list)) throw new Error(`Invalid or unsupported ${mark} annotation.`);
+      if (!supported || !contexts.includes(node[mark])) {
+        throw new Error(`Invalid or unsupported ${mark} annotation.`);
+      }
+      marked.add(node);
     }
     visit(localDefinition(node, catalog.$defs), supported);
     for (const [key, child] of Object.entries(node)) {
-      if (!child || typeof child !== "object") continue;
+      if (!child || typeof child !== "object" || literals.has(key)) continue;
       if (key === "properties" || (node === catalog && (key === "components" || key === "$defs")) || branches.includes(key)) {
         for (const sub of Object.values(child)) visit(sub, supported);
+      } else if (unsupportedMaps.has(key)) {
+        for (const sub of Object.values(child)) visit(sub, false);
       } else visit(child, supported && (key === "items" || key === "additionalProperties"));
     }
   }
   visit(catalog, true);
+  validateUrlShapes(marked, catalog.$defs);
 }
 
 /** Resolve only data covered by the schema. Never turn data into another
@@ -230,6 +288,7 @@ export function resolveCatalogUrls(comp, catalog, resolve, check) {
     if (schemas.length === 0 && !inherited) return input;
     const rank = schemas.reduce((n, s) => Math.max(n, priorities.indexOf(s[mark])), inherited);
     const binding = !bound && path.length && (input?.["@path"] !== undefined || input?.["@call"] !== undefined);
+    if (binding && !rank && !containsUrl(schemas, catalog.$defs)) return input;
     const value = binding ? resolve(input) : input;
     if (typeof value === "string" && rank) return check(value, priorities[rank], path);
     if (Array.isArray(value)) {
