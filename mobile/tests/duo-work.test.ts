@@ -3,9 +3,9 @@ import assert from "node:assert/strict";
 import { act, createContext, createElement as el } from "react";
 import { mount, phoneModule } from "./render-phone";
 import { countPhoneTimers } from "./phone-timers";
-import { fitHeaderWork, visibleWork, workActions, workChoices, workPlacement } from "../src/features/chat/duoActions";
+import { fitHeaderWork, workActions, workMenu, workPlacement } from "../src/features/chat/duoActions";
 import { CustomDock } from "../src/ui/windowRegion";
-import { menuBounds } from "../src/ui/duoLayout";
+import { menuBounds, workSlots } from "../src/ui/duoLayout";
 
 test("the active header owns portrait Duo and tablet work; only a ready Touch Bar takes it away", () => {
   const portrait = { duo: true, tablet: false, active: true, sheet: false, rail: false, ready: false };
@@ -20,15 +20,49 @@ test("the active header owns portrait Duo and tablet work; only a ready Touch Ba
   assert.deepEqual(workPlacement({ ...portrait, active: false }), { bar: false, native: false, header: false, agents: false });
 });
 
-test("Duo native overflow and portrait chat work never duplicate the two shortcuts", () => {
+test("Duo native overflow and portrait chat work never duplicate the shortcuts", () => {
   const all = workActions({ todos: "1/3", agents: "2", activity: "", panes: 1, pulls: 1, queued: 1 });
-  assert.deepEqual(workChoices(all, false, 900).map(item => item.key), ["activity", "pr", "queue"]);
-  for (const height of [466, 678, 951]) {
-    const direct = visibleWork(all, height).filter(item => item.key !== "more");
-    assert.deepEqual([...direct, ...workChoices(all, true, height)], all);
+  for (let count = 0; count <= all.length; count++) for (let slots = 1; slots <= 7; slots++) {
+    const actions = all.slice(0, count);
+    const { buttons, choices } = workMenu(actions, slots, true);
+    const direct = buttons.filter(item => item.key !== "more");
+    assert.equal(buttons.length, Math.min(count, slots));
+    assert.equal(buttons.at(-1)?.key === "more", count > slots);
+    assert.deepEqual([...direct, ...choices], actions);
+    if (count > slots) assert.equal(buttons.at(-1)?.value, String(choices.length));
   }
-  const pair = workActions({ todos: "1/3", agents: "2", panes: 0, pulls: 0, queued: 0 });
-  assert.deepEqual(workChoices(pair, false, 900), []);
+  const fallback = workMenu(all, 0, false);
+  assert.deepEqual(fallback.buttons, []);
+  assert.deepEqual(fallback.choices.map(item => item.key), ["activity", "pr", "queue"]);
+  assert.deepEqual(workMenu(all.slice(0, 3), 3, false).choices, []);
+});
+
+test("active Duo cover keeps Todos, Side panes and an ellipsis above four tabs", async t => {
+  const { DuoBar, WorkChoices } = phoneModule("../src/features/chat/DuoWork", {
+    "./useElapsedClock": { useElapsedClock: Date.now },
+    "react-native-gesture-handler": {}, "@/ui/SwipeAway": {},
+    expo: { requireNativeView: () => "Anchor" },
+    "../../../modules/botkins-fold": { Fold: { hasWorkBar: () => true } },
+    "react-native": {}, "lucide-react-native": { Users: "Users", Activity: "Activity", GitPullRequest: "PR" },
+    "@/ui/Screen": {}, "@/ui": { Row: "Row", Sheet: "Sheet", useTheme: () => ({ colors: {} }) },
+  });
+  const actions = workActions({ todos: "3/4", panes: 1, agents: "1 done", activity: "", pulls: 1, queued: 0 });
+  const { buttons, choices } = workMenu(actions, workSlots(678, 4), true);
+  const picks: string[] = [];
+  const pick = (key: string) => picks.push(key);
+  const { root, unmount } = await mount(el(DuoBar, { actions: buttons, pick, onReady() {} }));
+  t.after(unmount);
+  const anchor = root.root.findByType("Anchor" as never);
+  assert.deepEqual(anchor.props.items.map((item: { key: string }) => item.key), ["todos", "panes", "more"]);
+  assert.equal(anchor.props.items[2].symbol, "ellipsis");
+  assert.equal(anchor.props.items[2].value, "3");
+  await act(() => anchor.props.onWorkPress({ nativeEvent: { key: "more" } }));
+  assert.deepEqual(picks, ["more"]);
+  await act(() => root.update(el(WorkChoices, { actions: choices, pick })));
+  const rows = root.root.findAllByType("Row" as never);
+  assert.deepEqual(rows.map(row => row.props.title), ["Agents, 1 done", "Activity", "Pull requests, 1"]);
+  for (const row of rows) row.props.onPress();
+  assert.deepEqual(picks, ["more", "agents", "activity", "pr"]);
 });
 
 test("the work targets never exceed the measured space, even with a long count or only one action", () => {
@@ -159,9 +193,9 @@ test("Duo actions are contextual, ordered, and never hide a pending decision in 
   assert.deepEqual(workActions(idle), []);
   const all = workActions({ todos: "3/7", agents: "2", activity: "2:02", panes: 2, pulls: 1, queued: 3 });
   assert.deepEqual(all.map(item => item.key), ["todos", "panes", "agents", "activity", "pr", "queue"]);
-  assert.deepEqual(visibleWork(all, 466).map(item => item.key), ["todos", "panes", "more"]);
-  assert.equal(visibleWork(all, 678).at(-1)?.value, "2");
-  assert.equal(visibleWork(all, 951).length, 6);
+  assert.deepEqual(workMenu(all, workSlots(466, 0), true).buttons.map(item => item.key), ["todos", "panes", "more"]);
+  assert.equal(workMenu(all, workSlots(678, 4), true).buttons.at(-1)?.value, "4");
+  assert.equal(workMenu(all, workSlots(951, 5), true).buttons, all);
   assert.deepEqual(workActions({ ...idle, activity: "" }).map(item => item.label), ["Activity"]);
 });
 
@@ -181,8 +215,8 @@ test("Duo shares the elapsed clock only while Activity fits on the visible rail"
   t.mock.timers.enable({ apis: ["Date", "setInterval"], now: 10_000 });
   const timers = countPhoneTimers(t);
   const actions = workActions({ todos: "1/3", panes: 1, agents: "2", activity: "", pulls: 1, queued: 1 });
-  const build = (height: number) => el(DuoBar, { actions, vertical: true, height, since: 1_000, onReady() {}, pick() {} });
-  const screen = await mount(build(466));
+  const build = (height: number) => el(DuoBar, { actions: workMenu(actions, workSlots(height, 4), true).buttons, since: 1_000, onReady() {}, pick() {} });
+  const screen = await mount(build(678));
   t.after(screen.unmount);
   const clocks = () => timers.snapshot().active.filter(name => /DuoWork|useElapsedClock/.test(name));
   assert.deepEqual(clocks(), [], "Activity is in More");
@@ -196,7 +230,7 @@ test("Duo shares the elapsed clock only while Activity fits on the visible rail"
   await act(async () => screen.root.update(build(951)));
   const items = screen.root.root.findByType("Anchor" as never).props.items;
   assert.equal(items.find((item: { key: string }) => item.key === "activity").value, "1:09");
-  await act(async () => screen.root.update(build(466)));
+  await act(async () => screen.root.update(build(678)));
   assert.deepEqual(clocks(), []);
 });
 
@@ -207,13 +241,13 @@ test("Todos and Activity live only in the native Touch Bar, including while atta
     expo: { requireNativeView: () => "Anchor" },
     "../../../modules/botkins-fold": { Fold: { hasWorkBar: () => true } },
     "react-native": { ScrollView: "ScrollView", View: "View", Modal: "Modal" },
-    "lucide-react-native": { ListChecks: "Check", PanelRight: "Panes", Layers: "Layers", Activity: "Activity" },
+    "lucide-react-native": { ListChecks: "Check", PanelRight: "Panes", Ellipsis: "Ellipsis", Activity: "Activity" },
     "@/ui": { Glass: "Glass", T: "Text", Tap: "Tap", space: {}, useTheme: () => ({ colors: {} }) },
     "@/ui/Screen": {},
   });
   const picks: string[] = [], ready: boolean[] = [];
   const actions = workActions({ todos: "3/7", panes: 2, pulls: 0, queued: 0, activity: "2:02" });
-  const build = (vertical: boolean, idle = false) => el(DuoBar, { actions: idle ? [] : actions, pick: (key: string) => picks.push(key), onReady: (value: boolean) => ready.push(value), vertical, height: 678 });
+  const build = (vertical: boolean, idle = false) => el(DuoBar, { actions: idle || !vertical ? [] : actions, pick: (key: string) => picks.push(key), onReady: (value: boolean) => ready.push(value) });
   const { root, unmount } = await mount(build(true));
   t.after(unmount);
   const taps = () => root.root.findAllByType("Tap" as never);
@@ -252,7 +286,7 @@ test("a missing native view cannot create a second work toolbar", async t => {
     expo: {}, "../../../modules/botkins-fold": { Fold: null }, "react-native": {},
     "lucide-react-native": {}, "@/ui/Screen": {}, "@/ui": { useTheme: () => ({ colors: {} }) },
   });
-  const { root, unmount } = await mount(el(DuoBar, { actions: workActions({ todos: "1/3", panes: 0, pulls: 0, activity: "", queued: 0 }), pick: assert.fail, vertical: true, height: 678 }));
+  const { root, unmount } = await mount(el(DuoBar, { actions: workActions({ todos: "1/3", panes: 0, pulls: 0, activity: "", queued: 0 }), pick: assert.fail }));
   t.after(unmount);
   assert.equal(root.toJSON(), null);
 });

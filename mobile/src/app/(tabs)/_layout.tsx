@@ -16,7 +16,7 @@ import { useApp } from "@/state/store";
 import { isAppTab, isPin, isRouteTab, PINNABLE, type TabId, visibleTabs } from "@/state/tabs";
 import { useAppShortcuts } from "@/features/spaces/data";
 import { badgeColors, Glass, tint, useBackLayer, useShape, useTheme } from "@/ui";
-import { CustomDock } from "@/ui/windowRegion";
+import { CustomDock, NativeTabCount } from "@/ui/windowRegion";
 import { IPAD_TAB_HEIGHT, iPadTabBottom, isTablet } from "@/ui/shape";
 
 const icons = {
@@ -150,7 +150,8 @@ export default function TabsLayout() {
     } },
     hidden: !on(id),
   }));
-  const barView = tablet || phone || hasApps ? <BottomTabs tabs={tabs} tablet={tablet && !hasApps} /> : (
+  const bottomTabs = tablet || phone || hasApps;
+  const barView = bottomTabs ? <BottomTabs tabs={tabs} tablet={tablet && !hasApps} /> : (
     <NativeTabs backBehavior="none" key={order.join()} tintColor={colors.accent} backgroundColor={hasBackdrop ? undefined : colors.canvas} badgeBackgroundColor={badge.background} badgeTextColor={badge.text}>
       {tabs.map(({ id, title, hidden, count, icon, listeners }) => (
         <NativeTabs.Trigger key={id} name={routeName(id)} hidden={hidden} listeners={listeners} disabled={id === "all"} disableAutomaticContentInsets={id === "index" || id === "chats"} disableScrollToTop>
@@ -163,7 +164,9 @@ export default function TabsLayout() {
   );
   return (
     <CustomDock value={hasApps}>
-      <InboxTabPress value={inboxPress}><ThreadsTabPress value={threadPress}>{barView}</ThreadsTabPress></InboxTabPress>
+      <NativeTabCount value={bottomTabs ? 0 : arranged.length}>
+        <InboxTabPress value={inboxPress}><ThreadsTabPress value={threadPress}>{barView}</ThreadsTabPress></InboxTabPress>
+      </NativeTabCount>
     </CustomDock>
   );
 }

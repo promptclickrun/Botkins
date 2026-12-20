@@ -1,5 +1,5 @@
 import { requireNativeView } from "expo";
-import { Activity, GitPullRequest, Layers, ListChecks, ListEnd, PanelRight, Users } from "lucide-react-native";
+import { Activity, Ellipsis, GitPullRequest, ListChecks, ListEnd, PanelRight, Users } from "lucide-react-native";
 import { type ReactNode, useLayoutEffect, useRef } from "react";
 import { Keyboard, Modal, Pressable, StyleSheet, View, type ViewProps } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
@@ -8,12 +8,12 @@ import { Row, Sheet, useEdgePaneRegistration, useTheme } from "@/ui";
 import { WorkPage } from "@/ui/Screen";
 import { SwipeAway } from "@/ui/SwipeAway";
 import { menuBounds, type WindowBox } from "@/ui/duoLayout";
-import { visibleWork, type WorkAction, type WorkKey } from "./duoActions";
+import type { WorkAction, WorkKey } from "./duoActions";
 import { useElapsedClock } from "./useElapsedClock";
 import { clock } from "../../../../desktop/src/shared/contextRail";
 
 type Props = { actions: WorkAction[]; selected?: WorkKey; pick: (key: WorkKey) => void };
-const icons = { todos: ListChecks, panes: PanelRight, agents: Users, activity: Activity, queue: ListEnd, pr: GitPullRequest, more: Layers };
+const icons = { todos: ListChecks, panes: PanelRight, agents: Users, activity: Activity, queue: ListEnd, pr: GitPullRequest, more: Ellipsis };
 const Anchor = Fold?.hasWorkBar?.() ? requireNativeView<ViewProps & {
   items: (WorkAction & { selected: string })[];
   onWorkReady: (e: { nativeEvent: { ready: boolean } }) => void;
@@ -41,13 +41,12 @@ export function useWorkPicker({ focused, pane, agents, selected, close, select }
 }
 
 /** UIKit owns the shortcuts while ready. Otherwise the chat header fits them into the current pane. */
-export function DuoBar({ actions, selected, pick, vertical, height, since, onReady }: Props & {
-  vertical: boolean; height: number; since?: number; onReady: (ready: boolean) => void;
+export function DuoBar({ actions, selected, pick, since, onReady }: Props & {
+  since?: number; onReady: (ready: boolean) => void;
 }) {
-  const active = vertical && !!Anchor && actions.length > 0;
-  const items = visibleWork(actions, height);
+  const active = !!Anchor && actions.length > 0;
   // Activity can move into More as the rail shrinks. Only a visible label needs the clock.
-  const now = useElapsedClock(active && !!since && items.some(item => item.key === "activity"));
+  const now = useElapsedClock(active && !!since && actions.some(item => item.key === "activity"));
   const attached = useRef(false);
   useLayoutEffect(() => {
     if (!active) return;
@@ -59,7 +58,7 @@ export function DuoBar({ actions, selected, pick, vertical, height, since, onRea
   }, [active, onReady]);
   if (!active || !Anchor) return null;
   return <Anchor collapsable={false} pointerEvents="none" style={{ position: "absolute", width: 1, height: 1 }}
-    items={items.map(item => ({
+    items={actions.map(item => ({
       ...item, value: item.key === "activity" && since ? clock(now - since) : item.value,
       selected: item.key === selected ? "yes" : "no",
     }))}
