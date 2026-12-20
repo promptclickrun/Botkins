@@ -62,7 +62,10 @@ const BRIDGE = String.raw`(() => {
   addEventListener("message", (event) => {
     const m = event.data;
     if (event.source !== parent || !m || m.botkins !== 1) return;
-    if (m.type === "theme") {
+    if (m.type === "inset" && Number.isFinite(m.top)) {
+      root.style.setProperty("--inset-top", Math.max(0, Math.min(400, Math.round(m.top))) + "px");
+      root.dataset.fullscreenSpace = "true";
+    } else if (m.type === "theme") {
       mode = m.mode === "dark" ? "dark" : "light";
       root.dataset.theme = mode;
       if (look === "app") root.style.colorScheme = mode;
@@ -172,7 +175,8 @@ const BASE_STYLE =
   ":root{" + LIGHT_VARS + "}" +
   // In :where(), so any rule of the page's own wins.
   ':where(:root){font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif}' +
-  ":where(html,body){margin:0}";
+  ":where(html,body){margin:0}" +
+  ":where(html[data-fullscreen-space]){box-sizing:border-box;padding-top:var(--inset-top);scroll-padding-top:var(--inset-top)}";
 
 /** JSON that is safe inside a <script>: no way to end the script or start a comment. */
 const LINE_SEPARATORS = [String.fromCharCode(0x2028), String.fromCharCode(0x2029)];

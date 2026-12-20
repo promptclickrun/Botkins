@@ -19,7 +19,8 @@ import { mount, phoneModule } from "./render-phone";
 const START = { barLayout: [] as string[], carouselOrders: {} as Record<string, string[]>, bar: ["chats", "work"] as typeof USUAL_BAR, allOrder: [] as string[], allHidden: [] as string[], homeBot: null as string | null, nameTag: true, backdrop: "clean", mainChat: "carousel" };
 const usePrefs = create(() => ({ ...START }));
 const prefs = { usePrefs, setPrefs: (patch: object) => usePrefs.setState(patch) };
-const workAccess = phoneModule("../src/features/home/useWorkAccess", { "@/state/link": {} });
+const workAccess = phoneModule("../src/features/home/useWorkAccess", { "@/state/link": { pooledEntries: () => [] } });
+const spaces = { useSpacesOn: () => true, useAppShortcuts: () => new Map() };
 const hooks = phoneModule("../src/state/hooks", { "@/ui/useOnShow": {}, "./useAppActive": {}, "./link": {}, "./sessionActivity": activity });
 const places = phoneModule("../src/features/all/usePlaces", {
   "@/state/hooks": hooks, "@/features/spaces/data": { useSpacesOn: () => true },
@@ -58,6 +59,7 @@ for (const platform of ["ios", "android"] as const) test(`${platform}: launch, s
   const { startPath } = phoneModule("../src/state/prefs", { "@/state/keep": {} }, platform);
   const Start = phoneModule("../src/app/index", { "expo-router": expo, "@/state/prefs": { ...prefs, startPath } }, platform).default;
   const Layout = phoneModule("../src/app/(tabs)/_layout", {
+    "@/features/spaces/data": spaces,
     "expo-router": expo, "expo-router/native-tabs": {}, "expo-symbols": { SymbolView: "Symbol" },
     "react-native": { ...native, Platform: { OS: platform, isPad: false }, StyleSheet: { absoluteFill: {} } },
     "react-native-safe-area-context": safeArea, "@/state/prefs": prefs,
@@ -116,7 +118,7 @@ test("the native side rail keeps the person's tabs and counts what waits off the
     "expo-symbols": { SymbolView: "Symbol" },
     "expo-router/native-tabs": { NativeTabs: tabs }, "@/state/hooks": hooks, "@/ui": { ...ui, useShape: () => ({ rail: "right" }) }, "@/state/prefs": prefs,
     "@/features/all/PhoneDock": {},
-    "@/features/spaces/data": { useSpacesOn: () => true },
+    "@/features/spaces/data": spaces,
     "@/features/chat/unread": { isChatsPageUnread: (chat: { unread?: boolean }) => !!chat.unread },
   });
   usePrefs.setState({ ...START });
@@ -189,7 +191,7 @@ test("iPad presents the same ordered tabs and badges at the bottom of the window
     "expo-symbols": { SymbolView: "Symbol" },
     "react-native": { ...native, Platform: { OS: "ios", isPad: true }, StyleSheet: { absoluteFill: {} } },
     "react-native-safe-area-context": safeArea, "@/state/hooks": hooks, "@/ui": ui, "@/state/prefs": prefs,
-    "@/features/spaces/data": { useSpacesOn: () => true },
+    "@/features/spaces/data": spaces,
     "@/features/chat/unread": { isChatsPageUnread: (chat: { unread?: boolean }) => !!chat.unread },
   });
   usePrefs.setState({ ...START, bar: ["work", "chats"] });
@@ -219,7 +221,7 @@ test("a wide iPhone window (the Duo opened) keeps the native tabs; the tablet ba
     // The test build inlines Platform.OS as "ios", so Android tablets are covered by isTablet in shape.test.ts.
     "react-native": { ...native, useWindowDimensions: () => ({ width: 951, height: 900 }), Platform: { OS: "ios", isPad: false }, StyleSheet: { absoluteFill: {} } },
     "react-native-safe-area-context": safeArea, "@/state/hooks": hooks, "@/ui": { ...ui, useShape: () => ({ wide: true }) }, "@/state/prefs": prefs,
-    "@/features/spaces/data": { useSpacesOn: () => true },
+    "@/features/spaces/data": spaces,
     "@/features/chat/unread": { isChatsPageUnread: (chat: { unread?: boolean }) => !!chat.unread },
   });
   usePrefs.setState({ ...START, bar: ["work", "chats"] });
@@ -230,12 +232,17 @@ test("a wide iPhone window (the Duo opened) keeps the native tabs; the tablet ba
   assert.equal(screen.root.root.findAllByType("NativeTabs").length, 1);
 });
 
-async function mountPhoneDock() {
+async function mountPhoneDock(withApp = false) {
   const visited: string[] = [];
   const listeners = new Map<string, () => void>();
   const keyboard = (event: string) => act(async () => { listeners.get(event)?.(); });
   const router = { push: (path: string) => visited.push(path), navigate: (to: string | { pathname: string; params: { destination: string } }) => visited.push(typeof to === "string" ? to : `${to.pathname}:${to.params.destination}`) };
   const { PhoneDock } = phoneModule("../src/features/all/PhoneDock", {
+    "@/features/spaces/data": {
+      useAppShortcuts: () => withApp ? new Map([["app:p1", { app: { id: "p1", title: "Ledger" }, space: { id: "s" } }]]) : new Map(),
+      openPanel: (spaceId: string, id: string) => visited.push(`app:${spaceId}/${id}`),
+    },
+    "@/features/spaces/icons": { coverIcon: () => "LedgerIcon" },
     "expo-router": { router, useIsFocused: () => true },
     "react-native": { ...native, Pressable: "Pressable", StyleSheet: { absoluteFill: {} }, BackHandler: { addEventListener: () => ({ remove() {} }) } },
     "react-native-keyboard-controller": {
@@ -255,6 +262,7 @@ async function mountPhoneDock() {
     "lucide-react-native": new Proxy({}, { get: (_, key) => String(key) }),
   });
   usePrefs.setState({ ...START, bar: USUAL_BAR, allOrder: ["wiki", "files", "tasks"], allHidden: ["files"] });
+  if (withApp) prefs.setPrefs({ bar: ["app:p1", "chats"], barLayout: ["all", "app:p1", "chats", "inbox", "index"] });
   const before = usePrefs.getState();
   useApp.setState({ parts: {}, link: "online", synced: true });
   const routes = ["all", "chats", "brief", "conversation"].map(name => ({ name, key: name }));
@@ -266,6 +274,16 @@ async function mountPhoneDock() {
   const tap = (label: string) => act(async () => { buttons().find(node => node.props.accessibilityLabel === label)!.props.onPress(); });
   return { screen, visited, keyboard, listeners, labels, tap, before };
 }
+
+test("a Space in a custom tab slot opens the selected app directly and is not repeated in More", async t => {
+  const { screen, labels, tap, visited } = await mountPhoneDock(true);
+  t.after(screen.unmount);
+  assert.equal(labels()[1], "Ledger");
+  await tap("Ledger");
+  assert.deepEqual(visited, ["app:s/p1"]);
+  await tap("More");
+  assert.equal(labels().includes("Ledger"), false, "the expanded More menu must not repeat a bottom tab");
+});
 
 test("the Chat dock returns at keyboard dismissal without remounting, even after a quick refocus", async () => {
   const { screen, keyboard, listeners, tap } = await mountPhoneDock();
@@ -756,7 +774,7 @@ test("Settings arranges every tab including Inbox and All and restores the usual
     "@/features/spaces/useSortScroll": { useSortScroll: () => ({}) },
     "@/features/spaces/sortable": { useSorter: ({ build, onDrop }) => ({ items: build(), sorter: { onDrop } }),
       SortArea: "Area", SortCell: "Cell", SortHandle: "Handle" },
-    "@/features/spaces/data": { useSpacesOn: () => true }, "@/state/hooks": hooks, "@/state/prefs": prefs,
+    "@/features/spaces/data": spaces, "@/features/spaces/icons": { coverIcon: () => "Icon" }, "@/state/hooks": hooks, "@/state/prefs": prefs,
     "@/ui": { ...ui, Page: "Page", Button: "Button", useTheme: () => ({ control: { row: 44 }, colors: {} }) },
   }).default;
   usePrefs.setState({ ...START, mainChat: "brief", bar: USUAL_BAR });
