@@ -420,7 +420,7 @@ test('private proactive votes follow only the exact delivered revision and lates
   const chat = ws.chat(ws.createChat('pip'));
   const delivery = { person: 'owner', hostId: 'local', botId: 'pip', deliveryId: 'alert-1', sourceRevision: 'r2', matterId: 'private-matter' };
   const resolution = { ...delivery, outcome: 'corrected', summary: 'synthetic-private-note' };
-  ws.matters = { hostId: 'local', deliveries: [delivery], matter: () => ({ ...delivery, lastDeliveryId: 'alert-1', resolution }) };
+  ws.matters = { hostId: 'local', deliveries: [delivery], matter: () => ({ ...delivery, lastDeliveryId: 'alert-1', resolution }), persisted: () => ({}) };
   const send = (id, epoch = ws.learningPolicy.epoch) => {
     const run = { id, status: 'Completed', chatId: gate.chatId, delivery: { chatId: chat.id }, proactive: true };
     const check = { person: 'owner', keys: [id], learningEpoch: epoch, at: Date.now(), evidence: [],

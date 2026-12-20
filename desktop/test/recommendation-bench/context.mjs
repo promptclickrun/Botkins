@@ -63,7 +63,8 @@ export function prepare(c, version) {
     .map(({ matter }) => ({ id: "signal", kind: "signal", text: matter }));
   const check = { person: c.person, sweep: true, at: c.now, evidence };
   const base = Proactive.prototype.prompt.call({ ws, zone: "UTC", gate: () => gate,
-    config: () => ({ maxPerDay: 6 }), rulesKey: () => "synthetic", canConsultSources: () => true }, c.bot, check);
+    config: () => ({ maxPerDay: 6 }), rulesKey: () => "synthetic", canConsultSources: () => true,
+    learningFor: Proactive.prototype.learningFor }, c.bot, check);
   const blocks = base.split("\n\n");
   const linesAt = blocks.findIndex(s => s.startsWith("You already told"));
   const outcomesAt = blocks.findIndex(s => s.startsWith("Recent outcomes."));
