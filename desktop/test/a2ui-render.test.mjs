@@ -1964,3 +1964,354 @@ test("Desktop A2uiSurface preview mode strictly blocks all host fallbacks while 
     else Object.defineProperty(globalThis, "navigator", { configurable: true, value: prevNav });
   }
 });
+
+// ---- Host URL policy (urlPolicy / onUrlBlocked) runtime renderer tests ----
+const URL_POLICY_CATALOG = "https://botkins.app/a2ui/catalog/v1.json";
+const PROXY_PREFIX = "https://proxy.botkins.test/m?u=";
+
+test("A2UI panel Markdown never exposes a raw web target for browser navigation", () => {
+  const surface = { surfaceId: "markdown", dataModel: {}, components: [{ id: "root", component: "Text",
+    text: "[Docs](https://docs.example/test?SECRET) ![Photo](https://cdn.example/photo?SECRET)" }] };
+  const html = renderToStaticMarkup(React.createElement(A2uiSurface, { chatId: "", panel: "markdown", surface, readOnly: true }));
+  assert.equal(html.match(/role="link"/g)?.length, 2);
+  assert.doesNotMatch(html, /SECRET|href=|src=/);
+});
+
+// Renders nested function components inline (InlineMediaPlayer etc.) so their hooks and effects run in the harness.
+function expandTree(node) {
+  if (Array.isArray(node)) return node.map(expandTree);
+  if (!node || typeof node !== "object") return node;
+  if (node.$$portal) return { ...node, children: expandTree(node.children) };
+  if (typeof node.type === "function") return expandTree(node.type(node.props ?? {}));
+  if (node.props && node.props.children !== undefined) {
+    return { ...node, props: { ...node.props, children: expandTree(node.props.children) } };
+  }
+  return node;
+}
+
+function policyHarness(getProps) {
+  interactiveMod.__resetHooks();
+  return () => {
+    interactiveMod.__beginRender();
+    const tree = expandTree(interactiveMod.A2uiSurface(getProps()));
+    interactiveMod.__flushEffects();
+    return tree;
+  };
+}
+
+// Mount and let effects (warnings) settle: render, flush, render again.
+function settle(render, times = 3) {
+  let tree;
+  for (let i = 0; i < times; i++) tree = render();
+  return tree;
+}
+
+function assertRedacted(text, secrets, label) {
+  for (const s of secrets) assert.ok(!String(text).includes(s), `${label} must not leak "${s}": ${text}`);
+}
+
+function assertBlockedIssue(issue, severity, secrets) {
+  assert.equal(issue.code, "URL_BLOCKED");
+  assert.equal(issue.severity, severity);
+  assert.equal(typeof issue.context, "string");
+  assert.ok(issue.context.length > 0, "issue.context must be set");
+  assert.equal(typeof issue.message, "string");
+  assert.ok(issue.message.length > 0, "issue.message must be set");
+  // F-CORE-47 retains only the normalized origin in these local diagnostics.
+  assert.ok(secrets.some(host => issue.message === `Blocked ${issue.context} URL: https://${host}`));
+  assert.doesNotMatch(JSON.stringify(issue), /SECRET|uid=|token=|pixel\.png|poster\.jpg|clip\.mp4|track\.mp3/);
+  assertRedacted(issue.context, secrets, "issue.context");
+}
+
+function denyHosts(hosts, log) {
+  return {
+    sanitize: (url, context) => {
+      log?.push({ url, context });
+      return hosts.some((h) => url.includes(h)) ? null : url;
+    },
+  };
+}
+
+function mediaAttrs(tree) {
+  return findElements(tree, (el) => typeof el.type === "string" && (el.props?.src !== undefined || el.props?.poster !== undefined || el.props?.href !== undefined))
+    .map((el) => ({ type: el.type, src: el.props.src, poster: el.props.poster, href: el.props.href }));
+}
+
+test("urlPolicy: host-denied media and blocked posters never reach the DOM or an external fallback, and warn once redacted", async () => {
+  const prevWin = globalThis.window;
+  const hostOpens = [];
+  globalThis.window = { botkins: { openLink: (u) => hostOpens.push(u) }, addEventListener() {}, removeEventListener() {} };
+  const secrets = ["tracker.example", "cdn.example", "uid=42", "SECRET1", "SECRET2"];
+  try {
+    const surface = {
+      surfaceId: "url-policy-media",
+      catalogId: URL_POLICY_CATALOG,
+      dataModel: {},
+      components: [
+        { id: "root", component: "Column", children: ["img", "vid", "aud", "okvid"] },
+        { id: "img", component: "Image", url: "https://tracker.example/pixel.png?uid=42" },
+        { id: "vid", component: "Video", url: "https://cdn.example/clip.mp4?sig=SECRET1", posterUrl: "https://cdn.example/poster.jpg" },
+        { id: "aud", component: "AudioPlayer", url: "https://cdn.example/track.mp3?sig=SECRET2" },
+        { id: "okvid", component: "Video", url: "https://media.ok.example/ok.mp4", posterUrl: "https://tracker.example/poster.jpg?uid=42" },
+      ],
+    };
+    const log = [];
+    const issues = [];
+    const opened = [];
+    const props = {
+      chatId: "chat-1",
+      surface,
+      rich: true,
+      urlPolicy: denyHosts(["tracker.example", "cdn.example"], log),
+      onUrlBlocked: (issue) => issues.push(issue),
+      onOpenLink: (u) => opened.push(u),
+    };
+
+    // Real React SSR: nothing denied lands in markup, no external "Open link" fallback for denied media.
+    const html = renderToStaticMarkup(React.createElement(A2uiSurface, props));
+    assertRedacted(html, secrets, "SSR markup");
+    assert.ok(!html.includes("<img"), "denied Image must not render an <img>");
+    assert.ok(!html.includes("<audio"), "denied AudioPlayer must not render an <audio>");
+    assert.ok(!/Open link/.test(html), "denied media must not offer an external Open link fallback");
+    assert.ok(html.includes('src="https://media.ok.example/ok.mp4"'), "allowed video still renders inline");
+    assert.ok(!/poster=/.test(html), "blocked poster must not be set on the allowed video");
+    assert.ok(log.some((c) => c.url === "https://cdn.example/clip.mp4?sig=SECRET1" && c.context === "media"), "media URLs are checked with context 'media'");
+    assert.ok(log.every((c) => ["navigation", "media", "embed"].includes(c.context)));
+
+    // Mounted harness: effects run, warnings flush, still no denied attrs or fallback buttons.
+    const render = policyHarness(() => props);
+    let tree = settle(render);
+    for (const a of mediaAttrs(tree)) assertRedacted(JSON.stringify(a), secrets, `${a.type} attrs`);
+    const okVideo = findElements(tree, (el) => el.type === "video")[0];
+    assert.ok(okVideo, "allowed video must mount");
+    assert.equal(okVideo.props.src, "https://media.ok.example/ok.mp4");
+    assert.ok(!okVideo.props.poster, "blocked poster must not reach the mounted <video>");
+    assert.equal(findElements(tree, (el) => el.type === "button" && /Open link/.test(collectText(el))).length, 0);
+    assert.equal(opened.length + hostOpens.length, 0);
+
+    assert.equal(issues.length, 5, "one warning for each denied image, clip, track and poster");
+    for (const issue of issues) assertBlockedIssue(issue, "warning", secrets);
+    const settledCount = issues.length;
+    tree = settle(render);
+    assert.equal(issues.length, settledCount, "re-rendering unchanged input must not repeat warnings");
+  } finally {
+    interactiveMod.__resetHooks();
+    globalThis.window = prevWin;
+  }
+});
+
+test("urlPolicy: rewritten URLs are used as returned and never sanitized twice", async () => {
+  const prevWin = globalThis.window;
+  const hostOpens = [];
+  globalThis.window = { botkins: { openLink: (u) => hostOpens.push(u) }, addEventListener() {}, removeEventListener() {} };
+  try {
+    const log = [];
+    const rewrite = (u) => PROXY_PREFIX + encodeURIComponent(u);
+    const urlPolicy = { sanitize: (url, context) => { log.push({ url, context }); return rewrite(url); } };
+    const issues = [];
+    const opened = [];
+    const surface = {
+      surfaceId: "url-policy-rewrite",
+      catalogId: URL_POLICY_CATALOG,
+      dataModel: {},
+      components: [
+        { id: "root", component: "Column", children: ["img", "vid", "btn"] },
+        { id: "img", component: "Image", url: "https://images.example/a.png" },
+        { id: "vid", component: "Video", url: "https://media.example/v.mp4", posterUrl: "https://media.example/p.jpg" },
+        { id: "btn", component: "Button", child: "lbl", action: { functionCall: { "@call": "openUrl", args: { url: "https://docs.example/page" } } } },
+        { id: "lbl", component: "Text", text: "Read docs" },
+      ],
+    };
+    const props = { chatId: "chat-1", surface, rich: true, urlPolicy, onUrlBlocked: (i) => issues.push(i), onOpenLink: (u) => opened.push(u) };
+
+    const html = renderToStaticMarkup(React.createElement(A2uiSurface, props));
+    const attr = (u) => rewrite(u).replaceAll("&", "&amp;");
+    assert.ok(html.includes(`src="${attr("https://images.example/a.png")}"`), "img uses the rewritten URL");
+    assert.ok(html.includes(`src="${attr("https://media.example/v.mp4")}"`), "video uses the rewritten URL");
+    assert.ok(html.includes(`poster="${attr("https://media.example/p.jpg")}"`), "poster uses the rewritten URL");
+
+    const render = policyHarness(() => props);
+    let tree = settle(render);
+    const img = findElements(tree, (el) => el.type === "img")[0];
+    const video = findElements(tree, (el) => el.type === "video")[0];
+    assert.equal(img?.props.src, rewrite("https://images.example/a.png"));
+    assert.equal(video?.props.src, rewrite("https://media.example/v.mp4"));
+    assert.equal(video?.props.poster, rewrite("https://media.example/p.jpg"));
+
+    const btn = findElements(tree, (el) => el.type === "button" && collectText(el) === "Read docs")[0];
+    assert.ok(btn);
+    await btn.props.onClick();
+    tree = render();
+    assert.deepEqual(opened, [rewrite("https://docs.example/page")], "openUrl opens the rewritten URL exactly once");
+    assert.equal(hostOpens.length, 0);
+    assert.ok(log.some((c) => c.url === "https://docs.example/page" && c.context === "navigation"), "openUrl is checked with context 'navigation'");
+    assert.ok(!log.some((c) => c.url.startsWith(PROXY_PREFIX)), "a rewritten URL must not be passed back through sanitize");
+    assert.equal(issues.length, 0);
+  } finally {
+    interactiveMod.__resetHooks();
+    globalThis.window = prevWin;
+  }
+});
+
+test("urlPolicy: a blocked user-activated openUrl has no host side effects and shows a redacted error", async () => {
+  const prevWin = globalThis.window;
+  const hostCalls = [];
+  const windowOpens = [];
+  globalThis.window = {
+    botkins: {
+      openLink: (...a) => hostCalls.push(["openLink", a]),
+      "shell.openExternal": async (...a) => hostCalls.push(["shell.openExternal", a]),
+      "chat.a2uiAction": async (...a) => hostCalls.push(["chat.a2uiAction", a]),
+      "chat.a2uiFunction": async (...a) => hostCalls.push(["chat.a2uiFunction", a]),
+    },
+    open: (...a) => { windowOpens.push(a); return null; },
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  const secrets = ["evil.example", "SECRET3", "token="];
+  try {
+    const issues = [];
+    const opened = [];
+    const actions = [];
+    const rpcs = [];
+    const surface = {
+      surfaceId: "url-policy-open",
+      catalogId: URL_POLICY_CATALOG,
+      dataModel: {},
+      components: [
+        { id: "root", component: "Column", children: ["btn"] },
+        { id: "btn", component: "Button", child: "lbl", action: { functionCall: { "@call": "openUrl", args: { url: "https://evil.example/leak?token=SECRET3" } } } },
+        { id: "lbl", component: "Text", text: "Open report" },
+      ],
+    };
+    const props = {
+      chatId: "chat-1",
+      surface,
+      rich: true,
+      urlPolicy: denyHosts(["evil.example"]),
+      onUrlBlocked: (i) => issues.push(i),
+      onOpenLink: (u) => opened.push(u),
+      onAction: async (...a) => { actions.push(a); },
+      onFunctionRpc: async (...a) => { rpcs.push(a); return null; },
+    };
+    const render = policyHarness(() => props);
+    let tree = settle(render);
+    const btn = findElements(tree, (el) => el.type === "button" && collectText(el) === "Open report")[0];
+    assert.ok(btn);
+    await btn.props.onClick();
+    tree = settle(render);
+
+    assert.deepEqual(opened, [], "onOpenLink must not run");
+    assert.deepEqual(hostCalls, [], "no host bridge calls");
+    assert.deepEqual(windowOpens, [], "no window.open");
+    assert.deepEqual(actions, [], "no bot action");
+    assert.deepEqual(rpcs, [], "no function RPC");
+
+    const err = findElements(tree, (el) => el.props?.className === "a2ui-error")[0];
+    assert.ok(err, "blocked openUrl must show an inline error");
+    assertRedacted(collectText(err), secrets, "inline error");
+    assert.equal(issues.length, 1, "one URL_BLOCKED report per blocked activation");
+    assertBlockedIssue(issues[0], "error", secrets);
+  } finally {
+    interactiveMod.__resetHooks();
+    globalThis.window = prevWin;
+  }
+});
+
+test("urlPolicy: a pending host openUrl without user activation is refused with USER_ACTIVATION_REQUIRED", async () => {
+  const prevWin = globalThis.window;
+  const hostOpens = [];
+  globalThis.window = { botkins: { openLink: (u) => hostOpens.push(u) }, addEventListener() {}, removeEventListener() {} };
+  try {
+    const rpcs = [];
+    const opened = [];
+    const log = [];
+    const surface = {
+      surfaceId: "url-policy-pending",
+      catalogId: URL_POLICY_CATALOG,
+      dataModel: {},
+      pendingRendererCalls: [
+        { surfaceId: "url-policy-pending", functionCallId: "rc-open-1", callFunction: { "@call": "openUrl", catalogId: "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json", args: { url: "https://botkins.app/faq" } } },
+      ],
+      components: [{ id: "root", component: "Text", text: "Pending" }],
+    };
+    const props = {
+      chatId: "chat-1",
+      surface,
+      rich: true,
+      urlPolicy: { sanitize: (url, context) => { log.push({ url, context }); return url; } },
+      onUrlBlocked: () => {},
+      onOpenLink: (u) => opened.push(u),
+      onFunctionRpc: async (_chatId, payload) => { rpcs.push(payload); return null; },
+    };
+    const render = policyHarness(() => props);
+    settle(render);
+    await new Promise(setImmediate);
+    settle(render);
+
+    assert.deepEqual(opened, [], "unactivated openUrl must not open");
+    assert.deepEqual(hostOpens, []);
+    const resp = rpcs.find((p) => p?.kind === "rendererFunctionResponse")?.response;
+    assert.ok(resp, "renderer must answer the pending call");
+    assert.equal(resp.functionCallId, "rc-open-1");
+    assert.equal(resp.error?.code, "USER_ACTIVATION_REQUIRED");
+    assert.equal(rpcs.filter((p) => p?.kind === "rendererFunctionResponse").length, 1, "answered once");
+  } finally {
+    interactiveMod.__resetHooks();
+    globalThis.window = prevWin;
+  }
+});
+
+test("urlPolicy: dynamic data and policy updates re-check media URLs", async () => {
+  const prevWin = globalThis.window;
+  globalThis.window = { botkins: { openLink() {} }, addEventListener() {}, removeEventListener() {} };
+  const secrets = ["blocked.example", "SECRET4"];
+  try {
+    const issues = [];
+    const components = [
+      { id: "root", component: "Column", children: ["vid"] },
+      { id: "vid", component: "Video", url: { "@path": "/clip" }, posterUrl: { "@path": "/poster" } },
+    ];
+    let surface = {
+      surfaceId: "url-policy-dynamic",
+      catalogId: URL_POLICY_CATALOG,
+      updatedAt: 1,
+      components,
+      dataModel: { clip: "https://media.ok.example/a.mp4", poster: "https://media.ok.example/a.jpg" },
+    };
+    let urlPolicy = denyHosts(["blocked.example"]);
+    const render = policyHarness(() => ({ chatId: "chat-1", surface, rich: true, urlPolicy, onUrlBlocked: (i) => issues.push(i) }));
+    const videos = (t) => findElements(t, (el) => el.type === "video");
+
+    let tree = settle(render);
+    assert.equal(videos(tree)[0]?.props.src, "https://media.ok.example/a.mp4");
+    assert.equal(videos(tree)[0]?.props.poster, "https://media.ok.example/a.jpg");
+    assert.equal(issues.length, 0);
+
+    // Data update to a denied clip and poster
+    surface = { ...surface, updatedAt: 2, dataModel: { clip: "https://blocked.example/b.mp4?sig=SECRET4", poster: "https://blocked.example/b.jpg" } };
+    tree = settle(render);
+    assert.ok(videos(tree).every((v) => !v.props.src), "denied clip must not stay on a <video>");
+    for (const a of mediaAttrs(tree)) assertRedacted(JSON.stringify(a), secrets, `${a.type} attrs`);
+    assert.equal(findElements(tree, (el) => el.type === "button" && /Open link/.test(collectText(el))).length, 0);
+    assert.ok(issues.length >= 1, "denied update must warn");
+    for (const issue of issues) assertBlockedIssue(issue, "warning", secrets);
+
+    // Data update back to an allowed clip
+    surface = { ...surface, updatedAt: 3, dataModel: { clip: "https://media.ok.example/c.mp4", poster: "https://media.ok.example/c.jpg" } };
+    tree = settle(render);
+    assert.equal(videos(tree)[0]?.props.src, "https://media.ok.example/c.mp4");
+    assert.equal(videos(tree)[0]?.props.poster, "https://media.ok.example/c.jpg");
+
+    // Policy update now denies the same clip
+    const before = issues.length;
+    urlPolicy = denyHosts(["media.ok.example"]);
+    tree = settle(render);
+    assert.ok(videos(tree).every((v) => !v.props.src), "a new policy must re-check already rendered media");
+    for (const a of mediaAttrs(tree)) assertRedacted(JSON.stringify(a), ["media.ok.example"], `${a.type} attrs`);
+    assert.ok(issues.length > before, "policy change that blocks media must warn");
+  } finally {
+    interactiveMod.__resetHooks();
+    globalThis.window = prevWin;
+  }
+});

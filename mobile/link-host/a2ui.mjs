@@ -10,6 +10,8 @@
 // and fallback semantics.
 
 import { AVATAR_EXPRESSIONS, normalizeAvatarState } from "./avatar-activity.mjs";
+import { applyA2uiUrlPolicy, a2uiUrlIssue, checkA2uiOpenUrl, reportA2uiUrlIssue, resolveCatalogUrls, validateUrlAnnotations } from "./a2ui-url.mjs";
+export { applyA2uiUrlPolicy, checkA2uiOpenUrl, createA2uiUrlPolicy, isSafeA2uiMediaUrl, isSafeA2uiUrl, parseSpaceDeepLink, recipeUrlPolicy, redactA2uiUrl } from "./a2ui-url.mjs";
 
 export const A2UI_VERSION = "1.0";
 export const A2UI_BOTKINS_CATALOG_VERSION = 3;
@@ -274,36 +276,6 @@ function byteSize(value) {
 }
 
 /**
- * Parses a Botkins space deep link (`botkins://space/<id>?panel=<key>`).
- * Returns `{ space, panel? }` when valid, or `null` otherwise.
- */
-export function parseSpaceDeepLink(raw) {
-  if (typeof raw !== "string") return null;
-  const s = raw.trim();
-  if (!s || s.length > 2048 || /[\u0000-\u001f]/.test(s)) return null;
-  let parsed;
-  try {
-    parsed = new URL(s);
-  } catch {
-    return null;
-  }
-  if (parsed.protocol !== "botkins:") return null;
-  if (parsed.hostname.toLowerCase() !== "space") return null;
-  const trimmedPath = parsed.pathname.replace(/^\/+|\/+$/g, "");
-  if (!trimmedPath || trimmedPath.includes("/")) return null;
-  let space;
-  try {
-    space = decodeURIComponent(trimmedPath).trim();
-  } catch {
-    return null;
-  }
-  if (!space) return null;
-  const panelRaw = parsed.searchParams.get("panel");
-  const panel = typeof panelRaw === "string" && panelRaw.trim() ? panelRaw.trim() : undefined;
-  return panel ? { space, panel } : { space };
-}
-
-/**
  * Resolves a space reference (id or name) strictly against the list of spaces the viewer can open.
  * Matches exact id first, then case-insensitive name (preferring non-builtin or viewer's own built-in space).
  * Returns `null` when the space is unknown or not accessible to the viewer.
@@ -321,39 +293,6 @@ export function resolveAccessibleSpace(spaces, reference) {
     open.find((item) => typeof item.name === "string" && item.name.toLowerCase() === lower) ??
     null
   );
-}
-
-/**
- * Checks that a URL is safe for external openLink or image display.
- * When `allowDeepLink` is true (e.g. `openUrl`), valid `botkins://space/<id>?panel=<key>` deep links are allowed.
- * For Video/AudioPlayer inline playback, use `isSafeA2uiMediaUrl`.
- */
-export function isSafeA2uiUrl(raw, { allowDataImage = false, allowDeepLink = false } = {}) {
-  if (typeof raw !== "string") return false;
-  const s = raw.trim();
-  if (!s || s.length > 4096 || /[\u0000-\u001f]/.test(s)) return false;
-  if (/^https?:\/\//i.test(s)) return true;
-  if (allowDeepLink && parseSpaceDeepLink(s) !== null) return true;
-  if (allowDataImage && /^data:image\/(?:png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/i.test(s)) return true;
-  return false;
-}
-
-/**
- * Checks whether a Video/AudioPlayer URL is safe for inline playback:
- * only `https://` or a Botkins-served media URL (`botkins-media://`, `/media/`, `/artifacts/`, or
- * localhost loopback served by Botkins). Explicitly rejects `data:` (including `data:video/*` and `data:audio/*`),
- * `file:`, `javascript:`, and arbitrary unencrypted `http:` URLs.
- */
-export function isSafeA2uiMediaUrl(raw) {
-  if (typeof raw !== "string") return false;
-  const s = raw.trim();
-  if (!s || s.length > 4096 || /[\u0000-\u001f]/.test(s)) return false;
-  if (/^data:/i.test(s) || /^javascript:/i.test(s) || /^file:/i.test(s)) return false;
-  if (/^https:\/\//i.test(s)) return true;
-  if (/^botkins-media:\/\//i.test(s)) return true;
-  if (/^\/(?:media|artifacts|api\/media)\//i.test(s) && !s.includes("..")) return true;
-  if (/^http:\/\/(?:127\.0\.0\.1|localhost)(?::\d{1,5})?\/(?:media|artifacts|api\/media|files)\//i.test(s) && !s.includes("..")) return true;
-  return false;
 }
 
 /** Sanitizes a JSON value recursively, rejecting prototype-pollution keys and excessive depth. */
@@ -616,6 +555,7 @@ export function validateCatalogDefinition(raw) {
     throw new Error(`Catalog definition exceeds ${A2UI_LIMITS.maxInlineCatalogBytes} bytes.`);
   }
   const cat = sanitizeJsonValue(raw);
+  validateUrlAnnotations(cat);
   for (const key of Object.keys(cat)) {
     if (!CATALOG_TOP_KEYS.has(key)) throw new Error(`Catalog definition has unknown top-level property "${key}".`);
   }
@@ -706,6 +646,7 @@ export function validateCatalogDefinition(raw) {
     catalogId: cat.catalogId.trim(),
     ...(cat.$schema ? { $schema: cat.$schema } : {}),
     ...(cat.$id ? { $id: cat.$id } : {}),
+    ...(cat.$defs ? { $defs: cat.$defs } : {}),
     protocolVersion: cat.protocolVersion || "1.0",
     ...(cat.title ? { title: cat.title } : {}),
     ...(cat.description ? { description: cat.description } : {}),
@@ -2464,6 +2405,37 @@ export function resolveDynamicString(value, dataModel, ctx = {}) {
   return "";
 }
 
+// One scope per render. Resolve in the current list item, never when the
+// message is stored. Only committed renders deliver local warnings.
+export function createA2uiSurfaceUrls({ surfaceId, urlPolicy, onUrlBlocked }) {
+  const warnings = new Map();
+  function check(raw, context, comp, ctx, path, allowDataImage = false) {
+    const url = applyA2uiUrlPolicy(raw, context, { policy: urlPolicy, allowDataImage });
+    if (!url) {
+      const key = JSON.stringify([surfaceId, comp.id, ctx.scopePath, path]);
+      warnings.set(key, a2uiUrlIssue(raw, context, "warning", surfaceId));
+    }
+    return url;
+  }
+  return {
+    media(comp, field, model, ctx) {
+      const raw = resolveDynamicValue(comp[field], model, ctx);
+      if (raw != null) return check(raw, "media", comp, ctx, field, comp.component === "Image" || field === "posterUrl");
+    },
+    properties(comp, catalog, model, ctx) {
+      return resolveCatalogUrls(comp, catalog, value => resolveDynamicValue(value, model, ctx),
+        (raw, context, path) => check(raw, context, comp, ctx, path));
+    },
+    navigation: (raw, allowDeepLink = false) => checkA2uiOpenUrl(raw, { surfaceId, urlPolicy, onUrlBlocked, allowDeepLink }),
+    flush(previous) {
+      for (const [key, warning] of warnings) {
+        if (previous?.get(key)?.message !== warning.message) reportA2uiUrlIssue(warning, onUrlBlocked);
+      }
+      return warnings;
+    },
+  };
+}
+
 export function resolveDynamicNumber(value, dataModel, ctx = {}) {
   const v = resolveDynamicValue(value, dataModel, ctx);
   if (typeof v === "number" && Number.isFinite(v)) return v;
@@ -2884,6 +2856,9 @@ export async function executeRendererFunctionCall(callMessage, {
   inlineCatalogs = [],
   themeMode = "light",
   userActivated = false,
+  urlPolicy,
+  onUrlBlocked,
+  surfaceId,
   handlers = {},
 } = {}) {
   const req = callMessage?.callRendererFunction || callMessage;
@@ -2927,31 +2902,25 @@ export async function executeRendererFunctionCall(callMessage, {
 
   // Side-effecting functions require confirmation / user activation.
   if (fnName === "openUrl") {
-    const url = typeof resolvedArgs.url === "string" ? resolvedArgs.url.trim() : "";
-    if (!isSafeA2uiUrl(url, { allowDeepLink: true })) {
-      return buildRendererFunctionResponseEnvelope({
-        functionCallId,
-        error: { code: "UNSAFE_URL", message: "Refused unsafe URL." },
-      });
-    }
-    if (typeof handlers.confirmSideEffect === "function") {
-      const ok = await handlers.confirmSideEffect({ name: fnName, catalogId, args: resolvedArgs });
-      if (!ok) {
-        return buildRendererFunctionResponseEnvelope({
-          functionCallId,
-          error: { code: "USER_DECLINED", message: "User declined opening URL." },
-        });
-      }
-    } else if (!userActivated && !handlers.openUrl) {
+    const confirm = handlers.confirmSideEffect;
+    if (!userActivated && typeof confirm !== "function") {
       return buildRendererFunctionResponseEnvelope({
         functionCallId,
         error: { code: "USER_ACTIVATION_REQUIRED", message: "openUrl requires explicit user confirmation." },
       });
     }
-    if (typeof handlers.openUrl === "function") {
-      await handlers.openUrl(url);
+    const result = checkA2uiOpenUrl(resolvedArgs.url, { urlPolicy, onUrlBlocked, surfaceId: surfaceId ?? req.surfaceId });
+    if (result.error) return buildRendererFunctionResponseEnvelope({ functionCallId, error: result.error });
+    try {
+      // Only ask for confirmation of the destination we will actually open.
+      if (confirm && !await confirm({ name: fnName, catalogId, args: { url: result.url } })) {
+        return buildRendererFunctionResponseEnvelope({ functionCallId, error: { code: "USER_DECLINED", message: "User declined opening URL." } });
+      }
+      await handlers.openUrl(result.url);
+      return buildRendererFunctionResponseEnvelope({ functionCallId, value: null });
+    } catch {
+      return buildRendererFunctionResponseEnvelope({ functionCallId, error: { code: "EXECUTION_ERROR", message: "Could not open the link." } });
     }
-    return buildRendererFunctionResponseEnvelope({ functionCallId, value: null });
   }
 
   if (fnName === "openSpace") {
@@ -3584,7 +3553,7 @@ export function hasUnsupportedA2uiComponent(surface) {
  * Extracts a concise plain-text summary and clickable action descriptors from a surface.
  * Used for `message.text` fallbacks, rich-cards-off rendering, and unknown-catalog fallback.
  */
-export function summarizeA2uiSurface(surface) {
+export function summarizeA2uiSurface(surface, urls) {
   if (!surface || surface.deleted || !Array.isArray(surface.components)) {
     return { lines: [], actions: [], text: "" };
   }
@@ -3612,8 +3581,11 @@ export function summarizeA2uiSurface(surface) {
     const visitKey = `${id}@${ctx.scopePath || ""}`;
     if (seen.has(visitKey)) return;
     seen.add(visitKey);
-    const c = byId.get(id);
-    if (!c) return;
+    const original = byId.get(id);
+    if (!original) return;
+    const catalogId = original["@catalogId"] || surface.catalogId;
+    const catalog = surface.inlineCatalogs?.find(cat => cat.catalogId === catalogId);
+    const c = catalog ? (urls ??= createA2uiSurfaceUrls({ surfaceId: surface.surfaceId })).properties(original, catalog, data, ctx) : original;
     switch (c.component) {
       case "Text": {
         const s = resolveDynamicString(c.text, data, ctx).trim();
@@ -3626,13 +3598,12 @@ export function summarizeA2uiSurface(surface) {
         break;
       }
       case "Video": {
-        const u = resolveDynamicString(c.url, data, ctx).trim();
-        if (u) lines.push(`[Video: ${u}]`);
+        lines.push("[Video]");
         break;
       }
       case "AudioPlayer": {
-        const desc = c.description ? resolveDynamicString(c.description, data, ctx).trim() : resolveDynamicString(c.url, data, ctx).trim();
-        if (desc) lines.push(`[Audio: ${desc}]`);
+        const desc = c.description ? resolveDynamicString(c.description, data, ctx).trim() : "";
+        lines.push(desc ? `[Audio: ${desc}]` : "[Audio]");
         break;
       }
       case "Button": {

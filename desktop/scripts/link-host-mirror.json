@@ -8,6 +8,7 @@
     "a2ui-prompt.mjs",
     "a2ui-recipe.d.mts",
     "a2ui-recipe.mjs",
+    "a2ui-url.mjs",
     "a2ui.d.mts",
     "a2ui.mjs",
     "activity-steps.d.mts",

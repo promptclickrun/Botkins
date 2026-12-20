@@ -47,6 +47,9 @@ function makeCalls(): Calls {
   };
 }
 
+type UrlPolicy = { sanitize: (url: string, context: "navigation" | "media" | "embed") => string | null };
+type UrlBlockedIssue = { code: "URL_BLOCKED"; severity: "warning" | "error"; context: string; message: string };
+
 let windowSize = { width: 390, height: 844 };
 
 function loadSurface(
@@ -58,6 +61,7 @@ function loadSurface(
   ],
   wallet?: { ui: Record<string, unknown>; panel: unknown; send: (context: unknown) => Promise<unknown> },
   plan?: Record<string, unknown>,
+  playersAvailable = true,
 ) {
   const iconStubs = new Proxy(
     {},
@@ -90,10 +94,10 @@ function loadSurface(
       Polyline: "Polyline",
     },
     "react-native-webview": {
-      WebView: "WebView",
+      WebView: playersAvailable ? "WebView" : null,
     },
     "@/features/voice/native": {
-      audioModule: () => ({
+      audioModule: () => playersAvailable && ({
         createAudioPlayer: ({ uri }: { uri: string }) => ({
           play: () => calls.audioPlays.push(uri),
           pause: () => {
@@ -190,6 +194,8 @@ function loadSurface(
       spaces?: Array<{ id: string; name?: string; builtin?: string; mine?: boolean; can?: string | null }>;
       onOpenChat?: (chatId: string) => void;
       onOpenSpace?: (spaceId: string, panelKey?: string) => void;
+      urlPolicy?: UrlPolicy;
+      onUrlBlocked?: (issue: UrlBlockedIssue) => void;
     }) => ReturnType<typeof el>;
   };
 }
@@ -470,9 +476,10 @@ test("chat status rows give wrapped text the full gap between the icon and cente
 
 test("media fallback actions stay centered beside multiline descriptions", async t => {
   const calls = makeCalls();
-  const { A2uiSurface } = loadSurface(calls);
+  // A missing player can offer HTTPS externally. A policy denial cannot.
+  const { A2uiSurface } = loadSurface(calls, undefined, undefined, undefined, false);
   for (const component of ["AudioPlayer", "Video"]) {
-    const url = `http://example.org/${component}`;
+    const url = `https://example.org/${component}`;
     const description = "Recording of the full design review and follow-up discussion";
     const surface = makeSurface({ components: [{ id: "root", component, url, description }] });
     const screen = await mount(el(A2uiSurface, { chatId: "main", surface, rich: true }));
@@ -482,7 +489,7 @@ test("media fallback actions stay centered beside multiline descriptions", async
     const boxes = await layoutBoxes(tree, 300, 600);
     const text = boxes.find(b => b.label.includes("Recording"))!, open = boxes.find(b => b.label.includes(':Button("Open")'))!;
     assert.ok(text.height > open.height && Math.abs(text.y + text.height / 2 - open.y - open.height / 2) < 1, component);
-    screen.root.root.findByProps({ title: "Open" }).props.onPress();
+    await act(async () => screen.root.root.findByProps({ title: "Open" }).props.onPress());
     assert.deepEqual(calls.openedLinks.splice(0), [url]);
   }
   assert.deepEqual(calls.actions, []);
@@ -3045,4 +3052,248 @@ test("shared local projections emit UAX #31 component graphs and keep their surf
   assertGeneratedGraph(status, "statusSurface");
   assertGeneratedGraph(projectSurface({ kind: "task", state: "done", title: "P", taskId: odd, botId: "b" }, () => "Bot"), "projectSurface");
   assertGeneratedGraph(appSurface({ id: odd, server: "s", tool: "t" }, true), "appSurface");
+});
+
+// ---- Host URL policy (urlPolicy / onUrlBlocked) runtime renderer tests ----
+const URL_POLICY_CATALOG = "https://botkins.app/a2ui/catalog/v1.json";
+const BASIC_CATALOG = "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json";
+const PROXY_PREFIX = "https://proxy.botkins.test/m?u=";
+type PolicyLog = Array<{ url: string; context: string }>;
+
+function denyHosts(hosts: string[], log?: PolicyLog): UrlPolicy {
+  return {
+    sanitize: (url, context) => {
+      log?.push({ url, context });
+      return hosts.some((h) => url.includes(h)) ? null : url;
+    },
+  };
+}
+
+function assertRedacted(text: unknown, secrets: string[], label: string) {
+  for (const s of secrets) assert.ok(!String(text).includes(s), `${label} must not leak "${s}": ${text}`);
+}
+
+function assertBlockedIssue(issue: UrlBlockedIssue, severity: "warning" | "error", secrets: string[]) {
+  assert.equal(issue.code, "URL_BLOCKED");
+  assert.equal(issue.severity, severity);
+  assert.equal(typeof issue.context, "string");
+  assert.ok(issue.context.length > 0, "issue.context must be set");
+  assert.equal(typeof issue.message, "string");
+  assert.ok(issue.message.length > 0, "issue.message must be set");
+  // F-CORE-47 retains only the normalized origin in these local diagnostics.
+  assert.ok(secrets.some(host => issue.message === `Blocked ${issue.context} URL: https://${host}`));
+  assert.doesNotMatch(JSON.stringify(issue), /SECRET|uid=|token=|pixel\.png|poster\.jpg|clip\.mp4|track\.mp3/);
+  assertRedacted(issue.context, secrets, "issue.context");
+}
+
+const tick = () => act(async () => { await Promise.resolve(); });
+
+test("urlPolicy: host-denied media and blocked posters never reach native loads or an external fallback, and warn once redacted", async (t) => {
+  const calls = makeCalls();
+  const { A2uiSurface } = loadSurface(calls);
+  const secrets = ["tracker.example", "cdn.example", "uid=42", "SECRET1", "SECRET2"];
+  const surface: A2uiSurfaceData = {
+    surfaceId: "url-policy-media",
+    version: "1.0",
+    catalogId: URL_POLICY_CATALOG,
+    components: [
+      { id: "root", component: "Column", children: ["img", "vid", "aud", "okvid"] },
+      { id: "img", component: "Image", url: "https://tracker.example/pixel.png?uid=42" },
+      { id: "vid", component: "Video", url: "https://cdn.example/clip.mp4?sig=SECRET1", posterUrl: "https://cdn.example/poster.jpg" },
+      { id: "aud", component: "AudioPlayer", url: "https://cdn.example/track.mp3?sig=SECRET2" },
+      { id: "okvid", component: "Video", url: "https://media.ok.example/ok.mp4", posterUrl: "https://tracker.example/poster.jpg?uid=42" },
+    ],
+    dataModel: {},
+  };
+  const log: PolicyLog = [];
+  const issues: UrlBlockedIssue[] = [];
+  const urlPolicy = denyHosts(["tracker.example", "cdn.example"], log);
+  const draw = () => el(A2uiSurface, { chatId: "chat-1", surface, rich: true, urlPolicy, onUrlBlocked: (i) => issues.push(i) });
+  const screen = await mount(draw());
+  t.after(screen.unmount);
+  await tick();
+  const tree = screen.root.root;
+
+  assertRedacted(JSON.stringify(screen.root.toJSON()), secrets, "rendered native tree");
+  assert.equal(tree.findAllByType("Image" as never).length, 0, "denied Image must not load");
+  const webviews = tree.findAllByType("WebView" as never);
+  assert.equal(webviews.length, 1, "only the allowed video mounts a WebView");
+  const html = String(webviews[0].props.source?.html ?? "");
+  assert.ok(html.includes(JSON.stringify("https://media.ok.example/ok.mp4")), "allowed video loads inline");
+  assertRedacted(html, secrets, "WebView html");
+  assert.ok(html.includes("const p=null"), "blocked poster must not be passed to the player");
+  const buttons = tree.findAllByType("Button" as never);
+  assert.ok(!buttons.some((b) => b.props.title === "Open"), "denied media must not offer an external Open fallback");
+  assert.ok(!buttons.some((b) => b.props.title === "Play"), "denied audio must not offer Play");
+  assert.deepEqual(calls.audioPlays, []);
+  assert.deepEqual(calls.openedLinks, []);
+  assert.ok(log.some((c) => c.url === "https://cdn.example/clip.mp4?sig=SECRET1" && c.context === "media"), "media URLs are checked with context 'media'");
+  assert.ok(log.every((c) => ["navigation", "media", "embed"].includes(c.context)));
+
+  assert.equal(issues.length, 5, "one warning for each denied image, clip, track and poster");
+  for (const issue of issues) assertBlockedIssue(issue, "warning", secrets);
+  const settled = issues.length;
+  await act(async () => screen.root.update(draw()));
+  await tick();
+  assert.equal(issues.length, settled, "re-rendering unchanged input must not repeat warnings");
+});
+
+test("urlPolicy: rewritten URLs are used as returned and never sanitized twice", async (t) => {
+  const calls = makeCalls();
+  const { A2uiSurface } = loadSurface(calls);
+  const log: PolicyLog = [];
+  const rewrite = (u: string) => PROXY_PREFIX + encodeURIComponent(u);
+  const urlPolicy: UrlPolicy = { sanitize: (url, context) => { log.push({ url, context }); return rewrite(url); } };
+  const issues: UrlBlockedIssue[] = [];
+  const surface: A2uiSurfaceData = {
+    surfaceId: "url-policy-rewrite",
+    version: "1.0",
+    catalogId: URL_POLICY_CATALOG,
+    components: [
+      { id: "root", component: "Column", children: ["img", "vid", "btn"] },
+      { id: "img", component: "Image", url: "https://images.example/a.png" },
+      { id: "vid", component: "Video", url: "https://media.example/v.mp4", posterUrl: "https://media.example/p.jpg" },
+      { id: "btn", component: "Button", child: "lbl", action: { functionCall: { "@call": "openUrl", args: { url: "https://docs.example/page" } } } },
+      { id: "lbl", component: "Text", text: "Read docs" },
+    ],
+    dataModel: {},
+  };
+  const screen = await mount(el(A2uiSurface, { chatId: "chat-1", surface, rich: true, urlPolicy, onUrlBlocked: (i) => issues.push(i) }));
+  t.after(screen.unmount);
+  await tick();
+  const tree = screen.root.root;
+
+  const images = tree.findAllByType("Image" as never);
+  assert.equal(images.length, 1);
+  assert.equal(images[0].props.source?.uri, rewrite("https://images.example/a.png"));
+  const html = String(tree.findAllByType("WebView" as never)[0]?.props.source?.html ?? "");
+  assert.ok(html.includes(JSON.stringify(rewrite("https://media.example/v.mp4"))), "video loads the rewritten URL");
+  assert.ok(html.includes(JSON.stringify(rewrite("https://media.example/p.jpg"))), "poster uses the rewritten URL");
+
+  const btn = tree.findAllByType("Button" as never).find((b) => b.props.title === "Read docs");
+  assert.ok(btn);
+  await act(async () => { await btn!.props.onPress(); });
+  assert.deepEqual(calls.openedLinks, [rewrite("https://docs.example/page")], "openUrl opens the rewritten URL exactly once");
+  assert.ok(log.some((c) => c.url === "https://docs.example/page" && c.context === "navigation"), "openUrl is checked with context 'navigation'");
+  assert.ok(!log.some((c) => c.url.startsWith(PROXY_PREFIX)), "a rewritten URL must not be passed back through sanitize");
+  assert.equal(issues.length, 0);
+});
+
+test("urlPolicy: a blocked user-activated openUrl has no host side effects and shows a redacted error", async (t) => {
+  const calls = makeCalls();
+  const { A2uiSurface } = loadSurface(calls);
+  const secrets = ["evil.example", "SECRET3", "token="];
+  const issues: UrlBlockedIssue[] = [];
+  const surface: A2uiSurfaceData = {
+    surfaceId: "url-policy-open",
+    version: "1.0",
+    catalogId: URL_POLICY_CATALOG,
+    components: [
+      { id: "root", component: "Column", children: ["btn"] },
+      { id: "btn", component: "Button", child: "lbl", action: { functionCall: { "@call": "openUrl", args: { url: "https://evil.example/leak?token=SECRET3" } } } },
+      { id: "lbl", component: "Text", text: "Open report" },
+    ],
+    dataModel: {},
+  };
+  const screen = await mount(el(A2uiSurface, { chatId: "chat-1", surface, rich: true, urlPolicy: denyHosts(["evil.example"]), onUrlBlocked: (i) => issues.push(i) }));
+  t.after(screen.unmount);
+  const tree = screen.root.root;
+  const btn = tree.findAllByType("Button" as never).find((b) => b.props.title === "Open report");
+  assert.ok(btn);
+  await act(async () => { await btn!.props.onPress(); });
+  await tick();
+
+  assert.deepEqual(calls.openedLinks, [], "openLink must not run");
+  assert.deepEqual(calls.actions, [], "no bot action");
+  assert.deepEqual(calls.functions, [], "no function RPC");
+  assert.deepEqual(calls.copied, []);
+  assert.deepEqual(calls.openedSpaces, []);
+  const errors = tree.findAllByType("T" as never).filter((n) => n.props.color === "danger");
+  assert.ok(errors.length >= 1, "blocked openUrl must show an inline error");
+  for (const e of errors) assertRedacted(JSON.stringify(e.props.children), secrets, "inline error");
+  for (const toast of calls.toasts) assertRedacted(toast.message, secrets, "toast");
+  assert.equal(issues.length, 1, "one URL_BLOCKED report per blocked activation");
+  assertBlockedIssue(issues[0], "error", secrets);
+});
+
+test("urlPolicy: a pending host openUrl without user activation is refused with USER_ACTIVATION_REQUIRED", async (t) => {
+  const calls = makeCalls();
+  const { A2uiSurface } = loadSurface(calls);
+  const surface: A2uiSurfaceData = {
+    surfaceId: "url-policy-pending",
+    version: "1.0",
+    catalogId: URL_POLICY_CATALOG,
+    pendingRendererCalls: [
+      { surfaceId: "url-policy-pending", functionCallId: "rc-open-1", callFunction: { "@call": "openUrl", catalogId: BASIC_CATALOG, args: { url: "https://botkins.app/faq" } } },
+    ],
+    components: [{ id: "root", component: "Text", text: "Pending" }],
+    dataModel: {},
+  };
+  const urlPolicy: UrlPolicy = { sanitize: (url) => url };
+  const screen = await mount(el(A2uiSurface, { chatId: "chat-1", surface, rich: true, urlPolicy, onUrlBlocked: () => {} }));
+  t.after(screen.unmount);
+  await tick();
+
+  assert.deepEqual(calls.openedLinks, [], "unactivated openUrl must not open");
+  const responses = calls.functions.map((c) => c[1] as any).filter((p) => p?.kind === "rendererFunctionResponse");
+  assert.equal(responses.length, 1, "renderer answers the pending call once");
+  assert.equal(responses[0].response.functionCallId, "rc-open-1");
+  assert.equal(responses[0].response.error?.code, "USER_ACTIVATION_REQUIRED");
+});
+
+test("urlPolicy: dynamic data and policy updates re-check media URLs", async (t) => {
+  const calls = makeCalls();
+  const { A2uiSurface } = loadSurface(calls);
+  const secrets = ["blocked.example", "SECRET4"];
+  const issues: UrlBlockedIssue[] = [];
+  const base: A2uiSurfaceData = {
+    surfaceId: "url-policy-dynamic",
+    version: "1.0",
+    catalogId: URL_POLICY_CATALOG,
+    updatedAt: 1,
+    components: [
+      { id: "root", component: "Column", children: ["img", "vid"] },
+      { id: "img", component: "Image", url: { "@path": "/img" } },
+      { id: "vid", component: "Video", url: { "@path": "/clip" }, posterUrl: { "@path": "/poster" } },
+    ],
+    dataModel: { img: "https://media.ok.example/a.png", clip: "https://media.ok.example/a.mp4", poster: "https://media.ok.example/a.jpg" },
+  };
+  const draw = (surface: A2uiSurfaceData, urlPolicy: UrlPolicy) =>
+    el(A2uiSurface, { chatId: "chat-1", surface, rich: true, urlPolicy, onUrlBlocked: (i) => issues.push(i) });
+  const allowOk = denyHosts(["blocked.example"]);
+  const screen = await mount(draw(base, allowOk));
+  t.after(screen.unmount);
+  await tick();
+  const tree = screen.root.root;
+  const webHtml = () => tree.findAllByType("WebView" as never).map((w) => String(w.props.source?.html ?? "")).join("\n");
+
+  assert.equal(tree.findAllByType("Image" as never)[0]?.props.source?.uri, "https://media.ok.example/a.png");
+  assert.ok(webHtml().includes(JSON.stringify("https://media.ok.example/a.mp4")));
+  assert.equal(issues.length, 0);
+
+  // Data update to denied URLs
+  await act(async () => screen.root.update(draw({ ...base, updatedAt: 2, dataModel: { img: "https://blocked.example/b.png?sig=SECRET4", clip: "https://blocked.example/b.mp4?sig=SECRET4", poster: "https://blocked.example/b.jpg" } }, allowOk)));
+  await tick();
+  assertRedacted(JSON.stringify(screen.root.toJSON()), secrets, "rendered native tree");
+  assert.equal(tree.findAllByType("Image" as never).length, 0);
+  assertRedacted(webHtml(), secrets, "WebView html");
+  assert.ok(!tree.findAllByType("Button" as never).some((b) => b.props.title === "Open"), "no external fallback for denied media");
+  assert.ok(issues.length >= 1, "denied update must warn");
+  for (const issue of issues) assertBlockedIssue(issue, "warning", secrets);
+
+  // Data update back to allowed URLs
+  const allowed = { ...base, updatedAt: 3, dataModel: { img: "https://media.ok.example/c.png", clip: "https://media.ok.example/c.mp4", poster: "https://media.ok.example/c.jpg" } };
+  await act(async () => screen.root.update(draw(allowed, allowOk)));
+  await tick();
+  assert.equal(tree.findAllByType("Image" as never)[0]?.props.source?.uri, "https://media.ok.example/c.png");
+  assert.ok(webHtml().includes(JSON.stringify("https://media.ok.example/c.mp4")));
+
+  // Policy update now denies the same URLs
+  const before = issues.length;
+  await act(async () => screen.root.update(draw(allowed, denyHosts(["media.ok.example"]))));
+  await tick();
+  assertRedacted(JSON.stringify(screen.root.toJSON()), ["media.ok.example"], "rendered native tree after policy change");
+  assert.equal(tree.findAllByType("Image" as never).length, 0, "a new policy must re-check already rendered media");
+  assertRedacted(webHtml(), ["media.ok.example"], "WebView html after policy change");
+  assert.ok(issues.length > before, "policy change that blocks media must warn");
 });
