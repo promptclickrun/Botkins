@@ -28,6 +28,10 @@ For these summaries, Botkins keeps free-form product details and coupon codes ou
 
 For a loading card form, Wallet checks again once before review. If a regular checkout step is missing, `checkout_recovery` gives the bot the same tab and a specific next step. The bot can fix the form and verify the order without opening Screen or retrying a payment. `merchant_continue` also leaves the tab usable.
 
+For saved cards, `review: approved` records your decision. If verification fails, `failureStage` and `reason` explain where checkout stopped. A later turn in the same chat can read the result with `payment_status` while the handle is valid. An unchanged order and card form return the previous verification failure without another prompt. A changed order needs a new review.
+
+`dispatched` means Botkins sent the request to the browser. A lost response can leave `submitted: false` even if the merchant received the order. Check the receipt instead of repeating the purchase. Only `ordered: true` confirms the order.
+
 Bank and merchant verification can still require you. A `manual_step` pauses only the affected tab. Tell the bot when you finish. Before you take control, a new instruction in the same chat or `payment_cancel` with `handoff.id` releases the tab. If you took private control, you can confirm you're finished in the same chat when the bot requests a fresh snapshot. Use the same device or the local app. You don't need to reopen Screen. The browser still checks for private fields, and resuming never approves a payment.
 
 ## Shop and store limits

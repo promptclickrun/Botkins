@@ -28,14 +28,37 @@ const INSPECTION_CODES = new Set(["saved_card_only", "duplicate_fields", "invali
   "total_unreadable", "total_mismatch", "cross_site_action", "origin_changed", "frame_origin", "frame_unavailable", "checkout_unverified", "verification_required", "3ds_required"]);
 
 import { checkoutHelp, checkoutRecovery } from './browser/checkout-help.mjs';
-function manualStep(handoff) {
+function walletOutcome(state) {
+  if (!state?.localCard || state.shop) return {};
+  const review = state.reviewed ? 'approved' : state.status === 'created' ? 'pending' : state.status;
+  // releaseUnwritten clears the journal claim, not the fact that we called the browser.
+  const outcome = { review, dispatched: state.fillStage === 'browser_fill', retry: false };
+  if (state.status === 'uncertain') return { ...outcome, failureStage: state.submitted ? 'receipt' : 'dispatch' };
+  if (state.status === 'invalid' && state.failureReason) {
+    return { ...outcome, failureStage: state.fillStage, reason: state.failureReason };
+  }
+  return outcome;
+}
+
+function walletFailure(state, code) {
+  state.fillStage ??= 'review_resume';
+  state.failureReason = INSPECTION_CODES.has(code) ? code : 'checkout_unverified';
+  if (state.dispatched || state.fillStage === 'dispatch_claim') {
+    return 'You approved this order in Wallet. Check the merchant for an existing order. Do not retry.';
+  }
+  const help = state.fillStage === 'wallet_card' ? 'Check the selected card in Wallet.' : checkoutHelp(state.failureReason);
+  return `You approved this order in Wallet. Nothing was submitted. ${help}`;
+}
+
+function manualStep(handoff, state) {
   return JSON.stringify({ status: 'manual_step', handle: handoff.id, submitted: false, ordered: false,
-    message: checkoutHelp(handoff.reason), handoff });
+    ...walletOutcome(state), message: checkoutHelp(handoff.reason), handoff });
 }
 
 function refuseInspection(state, reason) {
   const code = INSPECTION_CODES.has(reason) ? reason : "checkout_unverified";
-  state.wallet.recordAudit({ action: `refused_${code}`, status: "refused", credentialType: state.credentialType, test: state.test });
+  state.wallet.recordAudit({ action: `refused_${code}`, status: "refused", credentialType: state.credentialType, test: state.test,
+    ...(state.localCard && state.reviewed && { note: `wallet:approved:${state.fillStage}` }) });
   throw Object.assign(new Error(checkoutHelp(code)), { code });
 }
 
@@ -100,6 +123,16 @@ function wireCard(raw) {
 
 function sameOrder(a, b) {
   try { compareOrder(a, b); return true; } catch { return false; }
+}
+
+// A new tab or regenerated frame ID alone does not fix a failed order check.
+// Compare the freshly inspected terms and form, never the bot's description.
+function unchangedWalletFailure(prior, state) {
+  return state.localCard && prior.localCard && prior.reviewed && prior.status === 'invalid' && !prior.dispatched &&
+    ['verify_tab', 'verify_fill', 'verify_submit', 'browser_fill'].includes(prior.fillStage) &&
+    prior.journal.checkoutKey === state.journal.checkoutKey && sameOrder(prior.order, state.order) &&
+    prior.walletTarget?.processor === state.walletTarget?.processor &&
+    JSON.stringify(prior.requiredCardFields) === JSON.stringify(state.requiredCardFields);
 }
 
 function verifyTerms(req, state, now) {
@@ -302,6 +335,9 @@ export class AgentPayments {
       ...(state.localCard && phase !== 'receipt' && { wallet: true, walletTarget: state.walletTarget }),
       ...(phase === "receipt" && { checkoutId: state.order.checkoutId }),
       ...(phase === "review" && claim && { claimedOrder: claim }),
+      // A bare $ still needs its currency on recheck. Use the reviewed order, not a new claim.
+      ...(state.browserDeviceId === 'native' && state.credentialType === 'card' &&
+        (phase === 'fill' || phase === 'submit') && { currency: state.order.currency }),
     }, { signal: phase === "receipt" ? AbortSignal.timeout(8000) : state.controller.signal }).catch(err => {
       if (err?.secretTabProtected) {
         state.secretTabProtected = true;
@@ -386,18 +422,18 @@ export class AgentPayments {
       handle, id: spendRequestId, status, amount, currency, credentialType: state.localCard ? "wallet" : credentialType, merchantName: state.order.merchantName,
       ...(state.merchantAccountId && { merchantAccountId: state.merchantAccountId }), formattedAmount: formatMinorUnits(amount, currency),
       applied: applied === true, submitted: submitted === true, ordered: status === "ordered", ...(orderId && { orderId }),
-      ...(state.note && { message: state.note }),
+      ...walletOutcome(state), ...(state.note && { message: state.note }),
       ...(state.followup && status === "uncertain" && { nextReceiptCheck: this.receipts.get(handle)?.next }), ...extra,
     });
   }
 
-  #stop(state, reason = "canceled") {
+  #stop(state, reason = "canceled", note) {
     if (!ACTIVE.has(state.status) && state.status !== "submitting") return;
     // A dispatch may already have reached the merchant. Never report a successful
     // cancellation after crossing this boundary, even if the transport aborted.
     state.status = state.dispatched && state.status !== "filled" ? "uncertain" : reason;
     state.note = state.status === "uncertain" ? "Check for a merchant receipt. Do not order again." :
-      reason === "invalid" ? "The order could not be verified. Review it again before paying." : "Checkout stopped.";
+      note ?? (reason === "invalid" ? "The order could not be verified. Review it again before paying." : "Checkout stopped.");
     state.controller.abort();
     state.finishReview?.(null);
     state.unsubscribe?.();
@@ -547,6 +583,8 @@ export class AgentPayments {
     if (context.decision !== "approve" || count !== (processor ? 4 : 3) || !selected) throw new Error("Choose a card in Wallet.");
     const unavailable = state.sheet.unavailable.get(selected.key);
     if (unavailable) throw new Error(unavailable);
+    // Record the decision before resuming. A later verification failure cannot undo it.
+    if (!state.shop) state.reviewed = true;
     state.finishReview(selected);
     return answer;
   }
@@ -564,7 +602,6 @@ export class AgentPayments {
     });
     if (!selected) return this.#result(state);
     this.#check(state);
-    state.reviewed = true;
     state.status = "approved";
     if (state.plan) {
       const planId = this.plans.approve(state, selected);
@@ -706,7 +743,8 @@ export class AgentPayments {
     const controller = new AbortController();
     this.#creating.set(controller, ctx.chat.id);
     const state = {
-      ...ctx, wallet, controller, localCard, store, chatId: ctx.chat.id, botId: ctx.bot.id, manual, intent: manual ? "fill" : args.intent,
+      ...ctx, wallet, controller, localCard, store, chatId: ctx.chat.id, botId: ctx.bot.id, forkId: ctx.chat.activeFork,
+      manual, intent: manual ? "fill" : args.intent,
       merchantName: input.merchantName, browserSelector: input.browser,
       // What the bot says it is buying. A page without item markers is checked
       // against this; the page's own total must still equal the amount.
@@ -750,6 +788,11 @@ export class AgentPayments {
         if (other.expiresAt <= this.now()) {
           this.#stop(other, "expired");
           this.#handles.delete(other.handle);
+        } else if (unchangedWalletFailure(other, state)) {
+          if (other.chatId !== state.chatId || other.botId !== state.botId || other.forkId !== state.forkId) {
+            throw new Error('This checkout failed verification. Check the order before requesting another review.');
+          }
+          return this.#result(other);
         } else if (other.journal.checkoutKey === journal.checkoutKey && (ACTIVE.has(other.status) || other.voidPending)) {
           if (other.localCard !== localCard || other.chatId !== state.chatId || other.botId !== state.botId || other.browserDeviceId !== state.browserDeviceId ||
               other.tabId !== state.tabId || other.merchantHandle !== state.merchantHandle || !!other.acp !== !!acp) {
@@ -810,6 +853,10 @@ export class AgentPayments {
       this.#audit(state, "created");
       this.#post(state);
     } catch (err) {
+      if (localCard && state.reviewed && state.status === 'created') {
+        this.#stop(state, 'invalid', walletFailure(state, err?.code));
+        return this.#result(state);
+      }
       // Inspection can fail before the normal duplicate-order checks. Never
       // suggest another route while this tab already has a review or a write.
       const pending = [...this.#handles.values()].some(other => other !== state && (other.tabId === state.tabId || other.tabId === args.tabId) &&
@@ -956,6 +1003,15 @@ export class AgentPayments {
     return this.#reconcile(state, receipt);
   }
 
+  async #recheck(state, phase) {
+    const current = await this.#inspect(state, phase);
+    try { compareOrder(state.order, current); }
+    catch (err) {
+      if (state.localCard) refuseInspection(state, 'order_mismatch');
+      throw err;
+    }
+  }
+
   async #fill(state, { tabId, browser, submit = false }, selected) {
     this.#check(state);
     if (state.localCard && !selected) throw new Error("Approve this order in Wallet.");
@@ -982,12 +1038,17 @@ export class AgentPayments {
     let cvcs = [];
     let outcome;
     let cardMeta;
+    state.fillStage = 'verify_tab';
     try {
       const tab = await this.#resolveBrowserForTab(tabId, browser || state.browserDeviceId || state.browserSelector);
       const { browserDeviceId } = tab;
       this.#check(state);
-      if ((state.browserDeviceId && browserDeviceId !== state.browserDeviceId) || tab.tabOrigin !== tabOrigin) throw new Error("Checkout does not match the approved merchant.");
-      if (!state.manual || !isCard) compareOrder(order, await this.#inspect(state, "fill"));
+      if ((state.browserDeviceId && browserDeviceId !== state.browserDeviceId) || tab.tabOrigin !== tabOrigin) {
+        if (state.localCard) refuseInspection(state, 'origin_changed');
+        throw new Error("Checkout does not match the approved merchant.");
+      }
+      state.fillStage = 'verify_fill';
+      if (!state.manual || !isCard) await this.#recheck(state, 'fill');
       this.#check(state);
       if (!state.localCard) {
         raw = await wallet.retrieveSpendRequest(spendRequestId, { include: [credentialType], signal: controller.signal });
@@ -995,9 +1056,11 @@ export class AgentPayments {
         verifyTerms(raw, state, this.now());
         if (raw.status !== "approved") throw new Error("Cannot fill checkout: spend request is not approved.");
       }
-      if (submit) compareOrder(order, await this.#inspect(state, "submit"));
+      state.fillStage = 'verify_submit';
+      if (submit) await this.#recheck(state, 'submit');
       this.#check(state);
       if (state.localCard) {
+        state.fillStage = 'wallet_card';
         const { entry, cvv } = selected;
         const { store } = state;
         // Saving a credential replaces the entry, even for a same-last-four edit.
@@ -1030,24 +1093,28 @@ export class AgentPayments {
       }
       this.#check(state);
       // No await between the final liveness check, durable claim, and dispatch.
+      state.fillStage = 'dispatch_claim';
       state.journal.claim(spendRequestId);
       if (!state.browserDeviceId) Object.assign(state, tab);
       payload.tabId = state.tabId;
       state.dispatched = true;
       state.status = "submitting";
       if (submit && !state.manual) state.followup = this.receipts.track(state);
+      state.fillStage = 'browser_fill';
       outcome = await (isCard ? bridge.paymentCardFill : bridge.paymentLptFill).call(bridge, browserDeviceId, payload, { signal: controller.signal });
       if (browserDeviceId === 'native' && outcome?.tabId) state.tabId = outcome.tabId;
     } catch (err) {
       // Once a review has been approved, do not propose alternate routes.
       const handoff = !state.plannedCheck && !state.dispatched && !err?.secretTabProtected && await offerCheckoutHandoff(this.ws, state, err?.code);
+      if (state.localCard) {
+        if (handoff) state.fillStage = 'manual_step';
+        this.#stop(state, 'invalid', state.dispatched ? undefined : walletFailure(state, err?.code));
+        if (handoff) return manualStep(handoff, state);
+        return state.dispatched ? this.#reconcile(state) : this.#result(state);
+      }
       if (handoff) {
         this.#stop(state, "invalid");
         return manualStep(handoff);
-      }
-      if (state.localCard) {
-        this.#stop(state, "invalid");
-        return state.dispatched ? this.#reconcile(state) : this.#result(state);
       }
       const safe = new Error(redactPaymentSecrets(err?.message || "Payment failed.", secrets, cvcs));
       if (INSPECTION_CODES.has(err?.code)) {
@@ -1108,7 +1175,8 @@ export class AgentPayments {
       }
       extra.approvedAmount = state.amount;
       state.status = reason ? "invalid" : "uncertain";
-      state.note = !state.dispatched ? "Checkout changed before filling. Review the cart and request re-approval." :
+      state.note = state.localCard && reason ? walletFailure(state, reason) :
+        !state.dispatched ? "Checkout changed before filling. Review the cart and request re-approval." :
         reason ? "Check with the merchant before requesting re-approval. Do not repeat this payment." : "Check with the merchant before trying again.";
       state.unsubscribe?.();
       this.#audit(state, `submit_refused_${extra.submitRefused}`);
@@ -1194,6 +1262,9 @@ export class AgentPayments {
         }
         const state = ["payment_request", "payment_profile"].includes(name) ? null : this.#lookupHandle(args.handle, chat, bot);
         if (state?.shop) throw new Error('Use the current Wallet review or check Shop orders in Wallet.');
+        // A finished Wallet review is a read-only result, not a grant for this turn.
+        if (name === 'payment_status' && state.localCard && !state.dispatched && state.forkId === chat.activeFork &&
+            ['invalid', 'denied', 'canceled', 'expired'].includes(state.status)) return this.#result(state);
         if (state && state.task !== task && name !== "payment_cancel" && !(name === "payment_status" && state.dispatched)) {
           throw new Error("This approval belongs to a different turn.");
         }
@@ -1215,7 +1286,7 @@ export class AgentPayments {
       tool("payment_profile", "Check saved Wallet contact and address choices before asking for checkout details. For an owner-requested checkout, fill only missing contact or shipping fields in the selected native browser tab. Use the exact HTTPS origin and revision from check. Never submits an order.",
         { action: { type: "string", enum: ["check", "fill"] }, tabId: tabIdSchema, origin: text, revision: { type: "integer", minimum: 0 },
           fields: { type: "string", enum: ["contact", "shipping", "both"] }, addressId: text }, ["action"], args => this.#profile(ctx, args)),
-      tool("payment_status", "Check Link approval, reconcile a merchant receipt or check a manual_step using handoff.id as the handle. Changed orders need a new review.",
+      tool("payment_status", "Read a Wallet review outcome, check Link approval, reconcile a merchant receipt or check a manual_step using handoff.id as the handle. Changed orders need a new review.",
         { handle: text, ...waitFields }, ["handle"], (args, state) => {
           if (args.updateAmount !== undefined) {
             this.#stop(state, "invalid");
