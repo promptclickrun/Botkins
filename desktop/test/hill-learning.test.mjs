@@ -9,16 +9,17 @@ import { collectOwnerChatExcerpts } from '../desktop/goal-study.mjs';
 import { collectOwnerDayActivity } from '../desktop/dreaming.mjs';
 import { buildFeedTasteSummary } from '../desktop/feed-upkeep.mjs';
 import { recoverStaging } from '../desktop/upkeep-staging.mjs';
-import { decisionContext } from '../desktop/proactive-context.mjs';
+import { decisionContext, personalEvidence } from '../desktop/proactive-context.mjs';
 import { preference } from '../desktop/hill-lessons.mjs';
 import { recordActivity } from '../desktop/activity.mjs';
 import { defaultTeam } from '../desktop/link/team.mjs';
-import { evaluateSuggestions } from '../desktop/proactive-learning.mjs';
+import { digest, evaluateSuggestions } from '../desktop/proactive-learning.mjs';
 import { stubVerifier } from './fixtures/proactive-verdicts.mjs';
 
 let seq = 0;
-// A fresh owner intent, made against the revision the policy has now (required since f47bf123).
-const change = (ws, patch) => ws.learningPolicy.set({ requestId: 'fixture-' + ++seq, expectedRevision: ws.learningPolicy.record?.revision ?? 0, ...patch });
+const change = (ws, patch) => ws.learningPolicy.set({
+  requestId: 'fixture-' + ++seq, expectedRevision: ws.learningPolicy.record?.revision ?? 0, ...patch,
+});
 const enable = ws => change(ws, { learn: true });
 function setup(t, dir = tempDir(t), fake = fakeClient()) {
   const ws = new Workspace(dir, fake.client, () => {}, { learningPolicy: { enabled: true }, onBattery: () => false });
@@ -152,6 +153,58 @@ test('owner correction reaches the very next session, survives restart and Undo 
   await reload.ws.upkeep.undo('pip', a.promoteId);
   await ask();
   assert.doesNotMatch(reload.log.sent.at(-1)[1], /Prefer (metric|imperial) units/);
+});
+
+test('bare negatives never save or recall the rejected preference; a punctuated correction still applies', async t => {
+  const { ws, hc, log } = setup(t);
+  enable(ws);
+  const send = text => ws.send(ws.createChat('pip'), text);
+  for (const text of ['No bullets.', 'No metric units.', 'No detailed replies.']) await send(text);
+  await send('How far is a marathon?');
+  assert.doesNotMatch(log.sent.at(-1)[1], /Prefer (bullet points|metric units|detailed replies)/);
+  assert.equal(hc.lessonAt('pip', 'format').value?.code, 'prose');
+  assert.equal(hc.lessonAt('pip', 'units').value, null);
+  assert.equal(hc.lessonAt('pip', 'length').value, null);
+  assert.deepEqual(hc.signals('pip').filter(r => r.lesson).map(r => r.lesson), ['prose']);
+  await send('No, use metric units.');
+  await send('How far is a marathon?');
+  assert.match(log.sent.at(-1)[1], /Prefer metric units/);
+  assert.equal(hc.lessonAt('pip', 'units').value.reason, 'owner');
+});
+
+test('same-code owner confirmation upgrades an inference once and survives restart, competing habits and Undo', async t => {
+  const { ws, hc, dir } = setup(t);
+  enable(ws);
+  const send = text => ws.send(ws.createChat('pip'), text);
+  for (let i = 0; i < 3; i++) await send('Use metric units.');
+  const inferred = hc.lessonAt('pip', 'units').value;
+  assert.equal(inferred.reason, 'repeated');
+  assert.equal(ws.upkeep.view('pip').runs.length, 1);
+  await send('Always use metric units.');
+  const owner = hc.lessonAt('pip', 'units').value;
+  assert.equal(owner.reason, 'owner');
+  assert.equal(owner.evidence.length, 1);
+  await send('I prefer metric units.');
+  assert.deepEqual(hc.lessonAt('pip', 'units').value, owner);
+  const rows = ws.upkeep.view('pip').runs;
+  assert.equal(rows.length, 2);
+  const upgrade = rows[0].promoteId;
+  await ws.close();
+  const reload = setup(t, dir);
+  const ask = text => reload.ws.send(reload.ws.createChat('pip'), text);
+  for (let i = 0; i < 2; i++) await ask('Use imperial units.');
+  await ask('How far is a marathon?');
+  assert.match(reload.log.sent.at(-1)[1], /Prefer metric units/);
+  assert.deepEqual(reload.hc.lessonAt('pip', 'units').value, owner);
+  await ask('Always use imperial units.');
+  await ask('How far is a marathon?');
+  assert.match(reload.log.sent.at(-1)[1], /Prefer imperial units/);
+  const later = reload.ws.upkeep.view('pip').runs[0];
+  await assert.rejects(reload.ws.upkeep.undo('pip', upgrade), /later change/);
+  await reload.ws.upkeep.undo('pip', later.promoteId);
+  assert.deepEqual(reload.hc.lessonAt('pip', 'units').value, owner);
+  await reload.ws.upkeep.undo('pip', upgrade);
+  assert.deepEqual(reload.hc.lessonAt('pip', 'units').value, inferred);
 });
 
 test('one request, duplicates in one chat, silence and unsafe text do not become habits', async t => {
@@ -412,6 +465,90 @@ test('private proactive votes follow only the exact delivered revision and lates
   assert.equal(row.vote, 'up');
   assert.equal(gate.learning.history.length, 1);
   assert.deepEqual(p.recentSuggestions('owner', Date.now()).map(r => r.key), ['alert-3', 'alert-2', 'alert-1']);
+});
+
+function ratedAlerts(t) {
+  const { ws } = setup(t);
+  enable(ws);
+  const p = ws.proactive;
+  const calls = stubVerifier(ws);
+  ws.upkeep.resolveModel = async () => ws.state.settings.upkeepModel;
+  ws.setPreferences({ proactive: { enabled: true } });
+  ws.memory.entries = () => ['Synthetic interest'];
+  p.inHours = () => true;
+  p.setBot('pip', { enabled: true, setUp: true, sweepHours: 0, watch: ['context'], people: { owner: { on: true } } });
+  const gate = p.gate('pip');
+  const chatId = ws.createChat('pip');
+  const evidence = personalEvidence(ws, 'pip', 'owner').filter(e => e.kind === 'memory');
+  const feature = evidence[0].id;
+  const check = () => ({ person: 'owner', reason: 'check', at: Date.now(), evidence, keys: [], learningEpoch: ws.learningPolicy.epoch });
+  const deliver = (chatId, vote = 'up') => {
+    const id = 'training-' + ++seq;
+    p.finished({ id, status: 'Completed', chatId: gate.chatId, delivery: { chatId }, proactive: true }, {
+      ...check(), keys: [id], fingerprint: { key: id, wording: id },
+      choice: { key: id, method: 'method-' + digest('fixture'), sources: ['memory'], features: [feature], steps: [] },
+    });
+    if (vote) p.feedback('pip', id, 'owner', vote);
+    return id;
+  };
+  const audit = async () => {
+    const wake = check();
+    const prompt = p.prompt('pip', wake);
+    const before = calls.length;
+    await p.decide(ws.chat(gate.chatId), wake, { candidates: [{ title: 'New fixture', method: 'fixture', refs: [feature] }] });
+    assert.equal(calls.length, before + 1);
+    const candidate = calls.at(-1).packet.candidates[0];
+    return { prompt: prompt.includes('favor this interest'), weight: candidate.feedback[feature] ?? 0,
+      recipe: candidate.recipe?.up ?? 0, recipes: decisionContext(ws, ws.bot('pip'), wake, gate).recipes.length,
+      rated: p.view('pip').learning.rated };
+  };
+  const ids = Array.from({ length: 6 }, () => deliver(chatId));
+  assert.ok(gate.learning.weights[feature] > 0);
+  return { ws, p, gate, chatId, ids, deliver, feature, audit };
+}
+
+const noTraining = { prompt: false, weight: 0, recipe: 0, recipes: 0, rated: 0 };
+for (const reason of ['shared', 'previous epoch', 'unmarked', 'missing receipt']) {
+  test(`Proactive excludes ${reason} examples from prompt, audit, recipes and next vote`, async t => {
+    const { ws, p, gate, chatId, ids, deliver, feature, audit } = ratedAlerts(t);
+    const allowed = await audit();
+    assert.deepEqual(allowed, { prompt: true, weight: gate.learning.weights[feature], recipe: 6, recipes: 1, rated: 6 });
+    if (reason === 'shared') ws.peopleOf = id => ({ invited: id === chatId ? ['guest'] : [] });
+    if (reason === 'previous epoch') { change(ws, { learn: false }); enable(ws); }
+    if (reason === 'unmarked') for (const row of gate.learning.history) delete row.epoch;
+    if (reason === 'missing receipt') gate.alerts = [];
+    assert.deepEqual(await audit(), noTraining);
+    assert.ok(p.received('owner', [ids[0]]));
+    const fresh = ws.createChat('pip');
+    deliver(fresh);
+    assert.deepEqual(gate.learning.weights, {});
+    assert.equal(gate.learning.evaluation, null);
+    assert.deepEqual(await audit(), { ...noTraining, recipe: 1, recipes: 1, rated: 1 });
+    assert.equal(gate.learning.history.length, 7, 'delivery history survives loss of training eligibility');
+    for (let i = 0; i < 5; i++) deliver(fresh);
+    assert.deepEqual(await audit(), allowed);
+  });
+}
+
+test('private refit ignores stale incumbents and eviction cannot revive a withdrawn audience', async t => {
+  const { ws, gate, chatId, feature, deliver, audit } = ratedAlerts(t);
+  const fresh = ws.createChat('pip');
+  ws.peopleOf = id => ({ invited: id === chatId ? ['guest'] : [] });
+  for (let i = 0; i < 5; i++) deliver(fresh);
+  gate.learning.weights = { [feature]: 4, obsolete: 4 };
+  deliver(fresh);
+  assert.ok(gate.learning.weights[feature] > 0);
+  assert.equal(gate.learning.weights.obsolete, undefined);
+  assert.equal(gate.learning.evaluation.trained, 4);
+  assert.equal((await audit()).rated, 6);
+  ws.peopleOf = () => ({ invited: ['guest'] });
+  const other = ws.createChat('pip');
+  ws.peopleOf = id => ({ invited: [chatId, fresh].includes(id) ? ['guest'] : [] });
+  for (let i = 0; i < 69; i++) deliver(other, null);
+  assert.equal(gate.learning.history.length, 80);
+  assert.deepEqual(gate.learning.weights, {});
+  assert.equal(gate.learning.evaluation, null);
+  assert.deepEqual(await audit(), noTraining);
 });
 
 test('feed taste requires independent private ratings, not discussion, one vote or a shared item', t => {

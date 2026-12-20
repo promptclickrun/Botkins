@@ -29,7 +29,10 @@ export const fingerprint = value => createHash('sha256').update(JSON.stringify(v
 // cannot silently turn into a standing preference by matching a substring.
 export function preference(text) {
   const line = text.replace(/[.!]+$/, '').replace(/^(?:no[,!] )?i (?:already )?(?:told|asked) you to /, 'correction: ');
-  if (/^(?:never use|stop using|don't use|do not use) (?:bullets|bullet points)$/.test(line)) return { code: 'prose', explicit: true };
+  if (/^(?:no|never use|stop using|don't use|do not use) (?:bullets|bullet points)$/.test(line)) return { code: 'prose', explicit: true };
+  // “No X” rejects X. Only treat “No” as a discourse marker before a
+  // separate instruction, never as an instruction to adopt the object.
+  if (/^no\b/.test(line) && !/^no[,:!] (?:please )?(?:always |i prefer |i want you to |i'd rather |use |give me |write in |reply in |keep )/.test(line)) return null;
   const match = /^(?:(no|correction|actually|wrong|from now on|going forward)[,:!]? )?(?:please )?(?:(always|i prefer|i want you to|i'd rather) )?(?:(?:use|give me|write in|reply in|keep) )?((?:metric|imperial)(?: units)?|celsius|fahrenheit|(?:12|24)[- ]hour(?: time| clock)?|bullet points|bullets|prose|paragraphs|(?:short|brief|concise|detailed) (?:replies|answers|responses)|(?:your )?(?:replies|answers|responses|it) (?:short|brief|concise|detailed))( instead| from now on| going forward)?$/.exec(line);
   if (!match || line === match[3]) return null;
   const [, correction, rule, value, suffix] = match;
