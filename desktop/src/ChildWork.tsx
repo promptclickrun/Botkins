@@ -1,10 +1,10 @@
 // Subagents and teammate workers ("child-work-v1") in the window: the Agents panel in the side pane
-// (nested rows on a rail, live status and elapsed time, a hover card, Stop), a worker's history read
-// as a conversation with its Tools beside it, its rows under the parent chat in Threads, and
-// Activity's Workers table. The panel's layout follows T3 Code's Agents panel
+// (nested rows on a rail, live status and elapsed time, a hover card, Stop, and one worker's History
+// and Tools), its rows under the parent chat in Threads, and Activity's Workers table. A worker
+// opens as a chat of its own in the chat pane (WorkerChat.tsx). The panel's layout follows T3 Code's Agents panel
 // (apps/web/src/components/chat/ThreadSubagentsPanel.tsx, MIT; see THIRD-PARTY-NOTICES.txt). The
 // plain logic is shared with the phone (src/shared/childWork.ts, src/shared/contextRail.ts).
-import { memo, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { createContext, memo, useContext, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { AtSign, Ban, Bot as BotIcon, Check, ChevronDown, ChevronLeft, ChevronRight, CircleAlert, GitFork, ListTodo, Square, Users, Wrench, X } from "lucide-react";
 import { BotAvatar } from "./Avatar";
@@ -50,7 +50,7 @@ export function showsWorkers(state: Pick<State, "remote" | "childWork">) {
   return Array.isArray(state.childWork) && (!using || using.capabilities.includes(CHILD_WORK_CAP));
 }
 
-const plainError = (e: unknown) => (e instanceof Error ? e.message : String(e)).replace(/^Error invoking remote method '[^']+':\s*(Error:\s*)?/, "");
+export const plainError = (e: unknown) => (e instanceof Error ? e.message : String(e)).replace(/^Error invoking remote method '[^']+':\s*(Error:\s*)?/, "");
 
 /** A worker's face: its own bot's Bloub for a teammate, a small "S" mark for a subagent. */
 export function WorkerMark({ row, bots, size = 20 }: { row: ChildWorkRow; bots: Bot[]; size?: number }) {
@@ -63,7 +63,7 @@ export function WorkerMark({ row, bots, size = 20 }: { row: ChildWorkRow; bots: 
   );
 }
 
-function StatusBadge({ row }: { row: ChildWorkRow }) {
+export function StatusBadge({ row }: { row: ChildWorkRow }) {
   return <span className={"badge cw-badge tone-" + statusTone[row.status] + " " + row.status}>{statusWords[row.status]}</span>;
 }
 
@@ -71,7 +71,7 @@ function StatusBadge({ row }: { row: ChildWorkRow }) {
 const Dot = ({ row }: { row: ChildWorkRow }) => <i className={"cw-dot " + row.status} aria-hidden="true" />;
 
 /** Stop one worker, after a yes. Answers whether it was asked to stop. */
-function useStopWorker() {
+export function useStopWorker() {
   const { ask, node } = useAsk();
   const [error, setError] = useState<string>();
   const [stopping, setStopping] = useState<string>();
@@ -402,7 +402,7 @@ function AgentsList({ state, rows, open }: { state: State; rows: ChildWorkRow[];
 
 type DetailTab = "history" | "tools";
 
-function useWorkerDetail(row: ChildWorkRow, visible: boolean) {
+export function useWorkerDetail(row: ChildWorkRow, visible: boolean) {
   const [detail, setDetail] = useState<ChildWorkDetail | null>();
   const [failed, setFailed] = useState<string>();
   const [retrySeq, setRetrySeq] = useState(0);
@@ -455,7 +455,7 @@ function StepIconGlyph({ status }: { status?: string }) {
   return <X size={13} className="bad" aria-hidden="true" />;
 }
 
-function toStep(step: ChildWorkStepView): Step {
+export function toStep(step: ChildWorkStepView): Step {
   return {
     id: step.id,
     name: step.name ?? step.label,
@@ -468,7 +468,7 @@ function toStep(step: ChildWorkStepView): Step {
   };
 }
 
-function WorkerStepCard({
+export function WorkerStepCard({
   step,
   chatId,
   runId,
@@ -577,22 +577,18 @@ function HistoryEntry({ item, row, parentName }: { item: WorkerHistoryItem; row:
 }
 
 /**
- * Shared body of a worker's detail view: its specs, then History (its task, steps, thinking and
- * messages in time order, then its answer or how it ended, as a conversation) and Tools, with Stop.
+ * Opens a worker as a chat of its own in the chat pane (WorkerChat.tsx), where a subagent takes the
+ * person's messages. The window provides it; a place without it (a side pane on its own) offers no way there.
  */
-function WorkerDetailBody({
-  state,
-  row,
-  compact,
-  back,
-  backLabel,
-}: {
-  state: State;
-  row: ChildWorkRow;
-  compact?: boolean;
-  back?: () => void;
-  backLabel?: string;
-}) {
+export const OpenWorkerChat = createContext<((row: ChildWorkRow) => void) | undefined>(undefined);
+
+/**
+ * One worker in the side pane's Agents tab: its specs, then History (its task, steps, thinking and
+ * messages in time order, then its answer or how it ended) and Tools, with Stop, a way back to the
+ * list, and a way on to its own chat.
+ */
+function WorkerDetailBody({ state, row, back }: { state: State; row: ChildWorkRow; back: () => void }) {
+  const openChat = useContext(OpenWorkerChat);
   const thread = useRef<HTMLElement>(null);
   const [visible, setVisible] = useState(false);
   useEffect(() => observeVisibleAnimation(thread.current, (_, onScreen) => setVisible(onScreen)), []);
@@ -612,22 +608,14 @@ function WorkerDetailBody({
   const working = isWorking(row);
 
   return (
-    <section ref={thread} className={"cw-thread" + (compact ? " compact" : "")} aria-label={row.label}>
-      {compact && back && (
-        <button type="button" className="cw-crumb cw-back" onClick={back}>
-          <ChevronLeft size={14} aria-hidden="true" />
-          {backLabel || "All agents"}
-        </button>
-      )}
+    <section ref={thread} className="cw-thread compact" aria-label={row.label}>
+      <button type="button" className="cw-crumb cw-back" onClick={back}>
+        <ChevronLeft size={14} aria-hidden="true" />
+        All agents
+      </button>
       <div className="cw-thread-head" role="group" aria-label="Worker">
-        <WorkerMark row={row} bots={state.bots} size={compact ? 28 : 36} />
+        <WorkerMark row={row} bots={state.bots} size={28} />
         <div className="cw-thread-title">
-          {back && !compact && (
-            <button type="button" className="cw-crumb" onClick={back}>
-              <ChevronLeft size={14} aria-hidden="true" />
-              {backLabel || parent?.title || "Parent chat"}
-            </button>
-          )}
           <h2>{row.label}</h2>
           <div className="cw-specs">
             <StatusBadge row={row} />
@@ -636,12 +624,6 @@ function WorkerDetailBody({
             {effort && <span className="cw-effort-tag">Reasoning: {effort}</span>}
           </div>
         </div>
-        {!compact && row.stoppable && working && (
-          <button type="button" className="secondary danger" disabled={stopping === row.id} onClick={() => void stop(row, parentName)}>
-            <Square size={13} aria-hidden="true" />
-            {stopping === row.id ? "Stopping…" : "Stop"}
-          </button>
-        )}
       </div>
 
       <div className="cw-detail-tabs" role="tablist" aria-label="Worker detail sections">
@@ -699,17 +681,18 @@ function WorkerDetailBody({
       </div>
 
       <footer className="cw-thread-foot">
-        <span>{kindWords(row)} of {parentName} · read-only</span>
-        {compact && row.stoppable && working ? (
+        <span>{kindWords(row)} of {parentName}</span>
+        {openChat && (
+          <button type="button" className="secondary" onClick={() => openChat(row)}>
+            Open chat
+          </button>
+        )}
+        {row.stoppable && working ? (
           <button type="button" className="secondary danger" disabled={stopping === row.id} onClick={() => void stop(row, parentName)}>
             <Square size={13} aria-hidden="true" />
             {stopping === row.id ? "Stopping…" : "Stop worker"}
           </button>
-        ) : !compact && back ? (
-          <button type="button" className="secondary" onClick={back}>
-            Open parent chat
-          </button>
-        ) : (
+        ) : !openChat && (
           <StatusBadge row={row} />
         )}
       </footer>
@@ -725,16 +708,8 @@ function WorkerDetailBody({
  */
 export function WorkerInspectorPanel({ state, rows, selectedId, select }: { state: State; rows: ChildWorkRow[]; selectedId?: string; select: (id: string | undefined) => void }) {
   const row = selectedId ? rows.find((r) => r.id === selectedId) : undefined;
-  if (row) return <WorkerDetailBody key={row.id} state={state} row={row} compact back={() => select(AGENTS_LIST)} backLabel="All agents" />;
+  if (row) return <WorkerDetailBody key={row.id} state={state} row={row} back={() => select(AGENTS_LIST)} />;
   return <AgentsList state={state} rows={rows} open={(picked) => select(picked.id)} />;
-}
-
-/**
- * A worker as a read-only thread (reached from Threads or Activity): breadcrumb back to the parent
- * chat, its History and Tools, and Stop in the header.
- */
-export function WorkerThread({ state, row, back }: { state: State; row: ChildWorkRow; back: () => void }) {
-  return <WorkerDetailBody key={row.id} state={state} row={row} back={back} />;
 }
 
 /* ------------------------------------------------------------------ Activity */

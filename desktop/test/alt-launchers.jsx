@@ -4,7 +4,8 @@ import { createRoot } from "react-dom/client";
 import { applyAppearance } from "../src/appearance";
 import { WorkNeeds } from "../src/WorkBar";
 import { HomePage } from "../src/Pages";
-import { WorkerInspectorPanel, WorkerThread } from "../src/ChildWork";
+import { WorkerInspectorPanel } from "../src/ChildWork";
+import { WorkerChat } from "../src/WorkerChat";
 import { TaskDrawer } from "../src/TaskDrawer";
 import { WorkflowInspector } from "../src/WorkflowInspector";
 import { StudioReview } from "../src/desk/StudioReview";
@@ -87,7 +88,7 @@ function Scene({ initial }) {
   if (spec.host === "childwork") {
     return (
       <div className="chat-with-list" style={{ height: "100dvh" }}>
-        <WorkerThread state={state} row={spec.worker} back={() => window.altEvents.push({ kind: "back" })} />
+        <WorkerChat state={state} row={spec.worker} back={() => window.altEvents.push({ kind: "back" })} open={() => {}} />
       </div>
     );
   }

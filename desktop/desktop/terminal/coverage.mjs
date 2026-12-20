@@ -116,6 +116,7 @@ export const WORKSPACE = {
   stopHelper: cmd("chats stop-helper"),
   // A subagent or teammate worker in full ("child-work-v1"). `workers stop` stops one through stopHelper.
   childWorkDetail: cmd("workers show"),
+  messageWorker: cmd("workers message"),
   // (A side question is a person's act in a chat, which the phone has as /btw: it gets a command with the chat commands.)
   mainChat: cmd("chat"),
   changeMainFork: cmd("chats switch-fork"),
@@ -868,6 +869,7 @@ export const CHANGES = {
   "chats.stop": (args, value) => value?.id,
   "chats.stopHelper": (args, value) => value?.id,
   "workers.stop": (args, value) => value?.id,
+  "workers.message": (args, value) => value?.id,
   "chats.sections.add": (args, value) => value?.name,
   "chats.sections.rename": (args, value) => value?.id,
   "chats.sections.delete": (args, value) => value?.id,

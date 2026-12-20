@@ -54,17 +54,21 @@ test("a covered worker makes no reads, slow reads coalesce changes, and the fina
   const calls: ((value: null) => void)[] = [];
   const Worker = phoneModule("../src/features/chat/WorkerThread", {
     "@legendapp/list/react-native": { LegendList: "List" },
-    "expo-router": { useLocalSearchParams: () => ({ chatId: "c", id: "w" }) },
-    "lucide-react-native": { ChevronLeft: "Chevron", CircleDashed: "Circle" },
+    "@react-native-menu/menu": { MenuView: "Menu" },
+    "expo-router": { router: {}, useLocalSearchParams: () => ({ chatId: "c", id: "w" }) },
+    "lucide-react-native": { ChevronDown: "Chevron", ChevronLeft: "Chevron", CircleDashed: "Circle", Wrench: "Wrench" },
     "react-native": { Platform: { select: () => "" }, StyleSheet: {}, View: "View" },
+    "react-native-keyboard-controller": { KeyboardStickyView: "Sticky" },
     "react-native-safe-area-context": { useSafeAreaInsets: () => ({ bottom: 0 }) },
-    "@/state/link": { api: { childWorkDetail: () => new Promise((resolve) => calls.push(resolve)) } },
-    "@/state/hooks": { useBots: () => [], useChat: () => undefined, useWatchedChat() {} },
+    "@/state/link": { api: { childWorkDetail: () => new Promise((resolve) => calls.push(resolve)) }, hostView: () => ({}) },
+    "@/state/hooks": { useBots: () => [], useCan: () => true, useChat: () => undefined, useHostCapability: () => true, useWatchedChat() {} },
+    "@/state/store": { showToast() {}, useApp: (pick: (state: unknown) => unknown) => pick({ parts: {}, pairing: null }) },
+    "@/state/unified": { hostOfId: () => "host" },
     ...hooks,
-    "@/ui": { ...hooks["@/ui/useOnShow"], useTheme: () => ({ colors: {} }), space: {}, radius: {}, Page: "Page", Tap: "Tap", T: "Text", Badge: "Badge", Button: "Button" },
-    "./CrewCard": {}, "./navigate": {}, "./RequestPanel": {}, "./RunActivity": {},
+    "@/ui": { ...hooks["@/ui/useOnShow"], useTheme: () => ({ colors: {} }), space: {}, radius: {}, Page: "Page", Tap: "Tap", T: "Text", Badge: "Badge", Button: "Button", IconButton: "IconButton", EmptyState: "Empty" },
+    "./CrewCard": {}, "./navigate": {}, "./RequestPanel": {}, "./RunActivity": {}, "./WorkerChatRows": {},
     "./useElapsedClock": { useElapsedClock: () => Date.now() },
-    "./workers": { DOT: {}, WorkerMark: "Mark", useChildWork: () => [work()] },
+    "./workers": { DOT: {}, WorkerMark: "Mark", useChatWorkers: () => [], useChildWork: () => [work()] },
   }).default;
   t.mock.timers.enable({ apis: ["setInterval"] });
   const screen = await mount(el(Worker));

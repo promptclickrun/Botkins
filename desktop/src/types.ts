@@ -3086,6 +3086,8 @@ declare global {
       changeChatGoal(chatId: string, change: ChatGoalChange): Promise<void>;
       /** One subagent or teammate worker in full, or null when it is gone ("child-work-v1"). */
       childWorkDetail?(chatId: string, id: string): Promise<ChildWorkDetail | null>;
+      /** Writes to a subagent ("worker-message-v1"): it steers one that works, when its harness takes a message mid-turn, and continues one that finished. */
+      messageWorker?(chatId: string, id: string, text: string): Promise<{ delivery: "steer" | "queue" | "follow-up" }>;
       /** On-demand step input/output when loaded lazily from the SQLite store. */
       stepDetail?(chatId: string, runId: string, stepId: string): Promise<{ input?: string; output?: string } | null>;
       /** The account behind one model provider. Without an id, the default provider (GitHub Copilot). */

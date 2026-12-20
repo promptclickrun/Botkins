@@ -147,7 +147,7 @@ const workerText = (child) =>
     .join("\n");
 
 const workers = {
-  summary: "See and stop subagents, teammates and MCP tasks",
+  summary: "See, message and stop subagents, teammates and MCP tasks",
   details: "A bot's subagents (subagent_run) and the teammates it asks (ask_teammate) can keep working after the bot's reply. These commands list the ones that run now or ended in the last day, show one in full, and stop one.",
   commands: {
     list: {
@@ -166,6 +166,18 @@ const workers = {
       usage: "botkins workers show <id>",
       async run(context) {
         context.print(await context.client.call("workers.show", one(context, WORKER)), workerText);
+      },
+    },
+    message: {
+      summary: "Write to a subagent",
+      usage: "botkins workers message <id> <text>…",
+      arguments: [{ name: "id", required: true }, { name: "text", required: true, many: true }],
+      details: "While the subagent works, the message steers it when its harness takes one mid-turn; otherwise it waits for the turn to end. After it finished, the message continues it and its new answer goes back to the chat that started it. Teammates, tasks and router workers do not take messages.",
+      async run(context) {
+        const words = context.args.slice(1).join(" ").trim();
+        if (!words) throw usage(WORKER + " Then give the message.");
+        context.print(await context.client.call("workers.message", context.args[0], words), (done) =>
+          (done.delivery === "steer" ? "Steered " : done.delivery === "queue" ? "Queued for " : "Continued ") + safe(done.label) + " (" + done.id + ").");
       },
     },
     stop: {

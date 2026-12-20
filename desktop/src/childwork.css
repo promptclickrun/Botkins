@@ -648,3 +648,43 @@
   clip: rect(0 0 0 0);
   white-space: nowrap;
 }
+
+/* A worker as a chat of its own (WorkerChat.tsx): the parent chat's page, with its own head. */
+.worker-chat .chathead-title small { display: flex; align-items: baseline; gap: 4px; min-width: 0; }
+.worker-chat .chathead-title { flex: 1 1 0; }
+.worker-chat .chathead-title .cw-crumb { display: block; flex: 0 1 auto; font: inherit; font-weight: 600; text-align: left; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.worker-chat .chathead-title .cw-crumb:is(:hover, :focus-visible) { text-decoration: underline; }
+.worker-chat .chathead-title .worker-kind { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.worker-chat .chathead-tools { display: flex; align-items: center; gap: 8px; flex: none; }
+.worker-chat .chathead-tools > * { flex: none; white-space: nowrap; }
+.worker-chat .chathead-tools > button.secondary { display: inline-flex; align-items: center; gap: 5px; }
+.worker-chat .chathead-tools .cw-specs { margin-top: 0; flex-wrap: nowrap; }
+.worker-chat .worker-agents { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.worker-chat .chat-options [role="menuitemradio"][aria-checked="true"] { font-weight: 650; }
+.worker-chat .chat-options .cw-dot { margin: 0 5px; }
+.worker-chat .worker-tools { padding: 8px 0 0; max-width: none; }
+.worker-chat .worker-request { margin: 8px 0; }
+.worker-ended {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 10px 0;
+  color: var(--muted);
+  font-size: calc(13px * var(--text-scale));
+}
+.worker-ended.failed { color: var(--danger); }
+/* A narrow pane keeps the status and Stop; the model and its thinking are in the Agents panel. */
+@media (max-width: 1100px) {
+  .worker-chat .cw-effort-tag { display: none; }
+}
+@media (max-width: 960px) {
+  .worker-chat .cw-model-chip, .worker-chat .cw-spec-elapsed { display: none; }
+}
+/* A narrow window: the status and controls take a row of their own under the title. */
+@media (max-width: 640px) {
+  .worker-chat .chathead { flex-wrap: wrap; row-gap: 4px; }
+  .worker-chat .chathead-tools { flex: 1 0 100%; justify-content: flex-end; }
+}
+/* Larger text keeps the title clear of the line under it. */
+.worker-chat .chathead-title h2 { line-height: calc(20px * var(--text-scale)); }
+.worker-chat .chathead-title small { line-height: calc(16px * var(--text-scale)); }

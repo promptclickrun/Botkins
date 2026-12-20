@@ -301,7 +301,7 @@ export const REMOTE_METHODS = new Set([
   // Chats
   "mainChat", "changeMainFork", "setProactiveChatMode", "createChat", "createGroupChat", "setChatFlags", "markChatsRead", "renameChat", "regenerateChatTitle", "exportChatText", "deleteChat", "forkChat", "reactToMessage", "chat.cardAction", "chat.a2uiAction", "chat.a2uiFunction", "chat.a2uiPatchData", "warmChat",
   "setChatProject", "startProjectChat", "projectChat", "recordVoiceLine",
-  "send", "stop", "stopHelper", "changeChatGoal", "childWorkDetail", "unqueue", "sendNow", "retry", "compact", "sideQuestion", "respond", "clearApprovals",
+  "send", "stop", "stopHelper", "changeChatGoal", "childWorkDetail", "messageWorker", "unqueue", "sendNow", "retry", "compact", "sideQuestion", "respond", "clearApprovals",
   "mentionables", "catalog", "linkPreview",
   // Models and providers
   "models", "setModel", "modelHolds", "clearModelHold", "previewOrchestration", "providers", "harnesses", "setProviderEnabled", "providerConfigure", "auth", "signIn", "cancelSignIn", "signOut",
@@ -1253,6 +1253,12 @@ export function remoteArgs(method, args, context = {}) {
   }
   if (method === "routineRunDetail" && (args.length !== 2 || !clean(args[0]) || !clean(args[1]))) throw new Error("Choose the run to open.");
   if (method === "childWorkDetail" && (args.length !== 2 || !clean(args[0]) || !clean(args[1]))) throw new Error("Choose the subagent or teammate to open.");
+  if (method === "messageWorker") {
+    if (args.length !== 3 || !clean(args[0]) || !clean(args[1])) throw new Error("Choose the subagent to write to.");
+    if (typeof args[2] !== "string" || !args[2].trim()) throw new Error("Write a message first.");
+    if (args[2].length > 16000) throw new Error("Keep a message under 16,000 characters.");
+    return [args[0], args[1], args[2].trim()];
+  }
   if (method === "mainChat" && (args.length !== 1 || !clean(args[0]))) throw new Error("Choose a bot.");
   if (method === "botTools") {
     if (args.length !== 1 || !clean(args[0])) throw new Error("Choose a bot.");

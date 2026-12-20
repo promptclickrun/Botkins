@@ -725,14 +725,14 @@ try {
     },
   );
 
-  // 5. ChildWork.tsx (WorkerThread full read-only thread view)
+  // 5. WorkerChat.tsx (a worker as a chat of its own)
   await runCase(
     () => {
       const now = Date.now();
       const chat = makeBaseChat("thread-1", { main: false, title: "Refactor queue" });
       return createFullAppSession({
         id: "childwork-thread",
-        hostName: "ChildWork.tsx (WorkerThread)",
+        hostName: "WorkerChat.tsx",
         initialState: {
           chats: [chat],
           childWork: [],
@@ -788,9 +788,9 @@ try {
       await kid.waitFor();
       await kid.click();
 
-      const thread = p.locator("section.cw-thread");
+      const thread = p.locator(".worker-chat");
       await thread.waitFor();
-      const launcher = thread.locator("li.cw-ev.request .frost-launcher").first();
+      const launcher = thread.locator(".worker-request .frost-launcher").first();
       await launcher.waitFor();
       assert.equal(await p.locator("dialog.frost-sheet[open]").count(), 0);
       r.launcher = await measure(launcher);
@@ -832,6 +832,69 @@ try {
       assert.equal(interactions.snapshot().length, 0);
       r.cleared = true;
       await shot("done");
+    },
+  );
+
+  // 5b. WorkerChat.tsx with its message box: a long chat keeps a waiting request clear of the box,
+  // and a request that arrives while the person reads the chat opens there.
+  await runCase(
+    () => {
+      const now = Date.now();
+      const chat = makeBaseChat("thread-1", { main: false, title: "Refactor queue" });
+      return createFullAppSession({
+        id: "childwork-writable",
+        hostName: "WorkerChat.tsx (message box, long chat)",
+        initialState: { chats: [chat], childWork: [] },
+        handlers: {
+          childWorkDetail: async ([chatId, workerId], state) => {
+            const row = (state.childWork ?? []).find((w) => w.chatId === chatId && w.id === workerId);
+            return {
+              result: row
+                ? {
+                    ...row,
+                    prompt: "Audit secondary launchers and report findings.",
+                    log: [],
+                    messages: Array.from({ length: 15 }, (_, i) => ({
+                      role: i % 2 ? "user" : "assistant",
+                      text: "Message " + (i + 1) + " of a long worker chat, long enough to fill the pane and scroll.",
+                      time: now - 9000 + i * 100,
+                    })),
+                  }
+                : null,
+            };
+          },
+        },
+      });
+    },
+    async ({ p, r, state, chats, now, shot, pushState, askQuestion, askPermission }) => {
+      const { view } = await askQuestion(chats[0]);
+      const worker = { id: "cw-1", kind: "subagent", label: "Audit subagent", chatId: chats[0].id, runId: "run-parent", botId: "one", status: "waiting", started: now - 12000, steps: 0, stoppable: true, messageable: true, requests: [view.id] };
+      state.childWork = [worker];
+      await p.goto("http://localhost/index.html");
+      await pushState();
+      await p.getByRole("button", { name: "Threads", exact: true }).click();
+      await p.locator("button.cw-kid").first().click();
+      const thread = p.locator(".worker-chat");
+      await thread.locator(".composer-glass").waitFor();
+      await thread.locator("article.user", { hasText: "Message 14" }).waitFor();
+      // A request that was already waiting stays a launcher. At the end of the chat it rests above the message box.
+      const launcher = thread.locator(".worker-request .frost-launcher").first();
+      await launcher.waitFor();
+      assert.equal(await p.locator("dialog.frost-sheet[open]").count(), 0);
+      await expect.poll(async () => (await measure(launcher.locator("button.frost-trigger"))).hit).toBe(true);
+      const box = await thread.locator(".composewrap .composer-glass").boundingBox();
+      const button = await launcher.locator("button.frost-trigger").boundingBox();
+      assert.ok(button.y + button.height <= box.y + 1, "the request sits above the message box, not behind it");
+      r.launcher = await measure(launcher);
+      await shot("launcher");
+      // One that arrives while the person reads this chat opens here.
+      const fresh = await askPermission(chats[0]);
+      state.childWork = [{ ...worker, requests: [view.id, fresh.view.id] }];
+      await pushState();
+      await p.locator("dialog.frost-sheet[open]").waitFor();
+      r.dialog = (await checkDialog(p, r)).dialog;
+      r.freshOpened = true;
+      await shot("open");
     },
   );
 
@@ -2012,9 +2075,9 @@ try {
     {
       id: "compact-childwork",
       host: "childwork",
-      hostName: "ChildWork.tsx WorkerThread (360x640 dark 1.35x)",
+      hostName: "WorkerChat.tsx (360x640 dark 1.35x)",
       spec: { host: "childwork", worker: baseWorker, state: makeCompactState() },
-      triggerSel: "li.cw-ev.request .frost-launcher button.frost-trigger",
+      triggerSel: ".worker-request .frost-launcher button.frost-trigger",
       actionSel: "dialog.frost-sheet[open] .ask-option",
     },
     {

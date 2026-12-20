@@ -1,55 +1,47 @@
-// One subagent or teammate worker as a read-only page (route /chat/worker; "child-work-v1"): its
-// specs, then History (its task as the opening message, its thinking, steps and messages in time
-// order, then its answer or how it ended, as a conversation; workerHistory in childWork.ts) and
-// Tools, inline approvals, step details via link.step, and Stop in the footer while it can be
-// stopped. A long history stays smooth: the page is one recycling list (LegendList).
-// The desktop app shows the same (desktop/src/ChildWork.tsx, WorkerInspectorPanel / WorkerThread).
+// One subagent or teammate worker as a chat of its own (route /chat/worker; "child-work-v1",
+// "worker-message-v1"). It reads like the parent chat: its task is the opening message, what it
+// said are its messages, each stretch of work folds into the chat's own line, and Ripple shows the
+// turn under way (workerChat in childWork.ts; the rows are in WorkerChatRows.tsx). The header leads
+// back to the parent chat and to its other agents. A subagent takes the person's messages: one
+// steers it while it works and continues it after. Tool calls open from the header, with step
+// details via link.step; approvals show inline; Stop asks first. A long chat stays smooth: the
+// page is one recycling list (LegendList).
+// The desktop app shows the same (desktop/src/WorkerChat.tsx).
 import { LegendList } from "@legendapp/list/react-native";
-import { useLocalSearchParams } from "expo-router";
-import { ChevronLeft, CircleDashed } from "lucide-react-native";
+import { MenuView } from "@react-native-menu/menu";
+import { router, useLocalSearchParams } from "expo-router";
+import { ChevronDown, ChevronLeft, CircleDashed, Wrench } from "lucide-react-native";
 import { type ReactElement, useEffect, useMemo, useState } from "react";
 import { Platform, StyleSheet, View } from "react-native";
+import { KeyboardStickyView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import type { AgentRequest, ChildWorkDetail, ChildWorkStep, Step } from "@/link/types";
-import { api } from "@/state/link";
-import { useBots, useChat, useWatchedChat } from "@/state/hooks";
+import { createStore } from "zustand";
+import type { AgentRequest, ChildWorkDetail, ChildWorkStep } from "@/link/types";
+import { api, hostView } from "@/state/link";
+import { useBots, useCan, useChat, useHostCapability, useWatchedChat } from "@/state/hooks";
 import { useAppActive } from "@/state/useAppActive";
-import { useApp } from "@/state/store";
-import { Badge, Button, EmptyState, Label, Page, radius, space, T, Tap, useOnShow, useTheme } from "@/ui";
-import { elapsedWords, isWorking, kindWords, modelWords, previewWords, reasoningWords, statusWords, stepDurationWords, workerHistory, type WorkerHistoryItem } from "./childWork";
+import { showToast, useApp } from "@/state/store";
+import { hostOfId } from "@/state/unified";
+import { Badge, Button, EmptyState, IconButton, Page, radius, space, T, Tap, useOnShow, useTheme } from "@/ui";
+import { elapsedWords, isWorking, kindWords, modelWords, reasoningWords, statusWords, stepDurationWords, WORKER_MESSAGE_CAP, workerChat, type WorkerChatItem } from "./childWork";
 import { confirmStop } from "./CrewCard";
 import { openChat } from "./navigate";
 import { RequestPanel } from "./RequestPanel";
 import { StepRow } from "./RunActivity";
 import { useElapsedClock } from "./useElapsedClock";
-import { DOT, useChildWork, WorkerMark } from "./workers";
+import { toStep, WorkerLive, WorkerMessageBox, WorkerPerson, WorkerQueued, WorkerSaid, WorkerWork } from "./WorkerChatRows";
+import { DOT, useChatWorkers, useChildWork, WorkerMark } from "./workers";
 
 const MONO = Platform.select({ ios: "Menlo", default: "monospace" });
 
-type WorkerTab = "history" | "tools";
-
 /** One row of the page's list. */
 type Entry =
-  | { key: string; kind: "history"; item: WorkerHistoryItem }
+  | { key: string; kind: "chat"; item: WorkerChatItem }
   | { key: string; kind: "request"; request: AgentRequest }
   | { key: string; kind: "tool"; step: ChildWorkStep }
-  | { key: string; kind: "live"; text: string }
   | { key: string; kind: "note"; text: string; retry?: boolean };
 
-const entryType = (entry: Entry) => (entry.kind === "history" ? entry.item.kind : entry.kind);
-
-function toStep(step: ChildWorkStep): Step {
-  return {
-    id: step.id,
-    name: step.name ?? step.label,
-    ...(step.source && { source: step.source }),
-    label: step.label,
-    status: (step.status as Step["status"]) ?? "Done",
-    started: step.started ?? 0,
-    ...(step.finished && { finished: step.finished }),
-    ...(step.more && { more: true }),
-  };
-}
+const entryType = (entry: Entry) => (entry.kind !== "chat" ? entry.kind : entry.item.kind === "said" ? entry.item.role : entry.item.kind === "work" && entry.item.live ? "live" : entry.item.kind);
 
 function workerReads(chatId: string, id: string) {
   type Listener = (detail: ChildWorkDetail | null | undefined) => void;
@@ -108,8 +100,18 @@ export default function WorkerThread() {
   const [detail, setDetail] = useState<ChildWorkDetail | null>();
   const [failed, setFailed] = useState(false);
   const [retrySeq, setRetrySeq] = useState(0);
-  const [tab, setTab] = useState<WorkerTab>("history");
+  const [tools, setTools] = useState(false);
   const working = !!row && isWorking(row);
+  const siblings = useChatWorkers(chatId);
+  // Ripple moves while the page shows.
+  const inView = useMemo(() => createStore(() => true), []);
+  useEffect(() => inView.setState(onShow, true), [inView, onShow]);
+  // The computer the parent chat is on takes messages to workers, and this person may write in chats.
+  const primary = useApp((state) => state.pairing?.serverId ?? null);
+  const host = hostOfId(chatId, primary);
+  const capable = useHostCapability(WORKER_MESSAGE_CAP, host);
+  const mayWrite = useCan("agents", "chat");
+  const mayStop = useCan("chats", "control");
 
   // Reset cached detail when opening a different worker so stale data never flashes.
   useEffect(() => {
@@ -145,7 +147,7 @@ export default function WorkerThread() {
 
   const parentName = parentBot?.name ?? "The bot";
   const requests = useMemo(() => (row ? (liveRequests ?? []).filter((request) => row.requests?.includes(request.id)) : []), [liveRequests, row]);
-  const history = useMemo(() => (detail && row ? workerHistory({ ...detail, status: row.status, ...(row.detail && { detail: row.detail }) }) : []), [detail, row]);
+  const items = useMemo(() => (detail && row ? workerChat({ ...detail, status: row.status, ...(row.detail && { detail: row.detail }) }) : []), [detail, row]);
   const steps = detail?.log ?? [];
   const toolSteps = steps.filter((s) => !!s.name || !!s.more);
   const entries = useMemo<Entry[]>(() => {
@@ -156,19 +158,18 @@ export default function WorkerThread() {
         : detail === null
           ? [{ key: "gone", kind: "note", text: "This worker's record is gone." }]
           : [];
-    if (tab === "tools") {
+    if (tools) {
       if (state.length || !detail) return state;
       return toolSteps.length
         ? toolSteps.map((step) => ({ key: "tool-" + step.id, kind: "tool" as const, step }))
         : [{ key: "no-tools", kind: "note", text: working ? "No tool calls yet." : "No tool calls recorded." }];
     }
     if (state.length || !detail) return [...requests.map((request) => ({ key: "request-" + request.id, kind: "request" as const, request })), ...state];
-    const out: Entry[] = history.map((item) => ({ key: item.key, kind: "history" as const, item }));
+    const out: Entry[] = items.map((item) => ({ key: item.key, kind: "chat" as const, item }));
     for (const request of requests) out.push({ key: "request-" + request.id, kind: "request", request });
-    if (working && !requests.length) out.push({ key: "live", kind: "live", text: previewWords(row) });
-    if (!history.length && !working) out.push({ key: "empty", kind: "note", text: "Nothing was recorded for this worker." });
+    if (!items.length && !working) out.push({ key: "empty", kind: "note", text: "Nothing was recorded for this worker." });
     return out;
-  }, [row, detail, failed, tab, toolSteps, history, requests, working]);
+  }, [row, detail, failed, tools, toolSteps, items, requests, working]);
 
   if (!row)
     return (
@@ -178,27 +179,22 @@ export default function WorkerThread() {
     );
 
   const effort = reasoningWords(row.reasoningEffort);
-  const bubble = {
-    backgroundColor: colors.surface,
-    borderRadius: radius.md,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.line,
-    paddingHorizontal: space.md,
-    paddingVertical: space.sm + 2,
-    gap: 4,
-  } as const;
   const back = () => openChat(row.chatId);
-
-  const said = (label: string, text: string, background: string, variant: "callout" | "footnote" = "callout") => (
-    <View style={{ gap: space.xs }}>
-      <Label>{label}</Label>
-      <View style={[bubble, { backgroundColor: background }]}>
-        <T variant={variant} color={variant === "footnote" ? "ink2" : undefined} selectable>
-          {text}
-        </T>
-      </View>
-    </View>
-  );
+  const parentTitle = parent?.title || (parent?.main ? parentName : "Parent chat");
+  const canWrite = !!row.messageable && capable && mayWrite;
+  const needsUpdate = !!row.messageable && !capable && mayWrite;
+  const canStop = !!row.stoppable && working && mayStop;
+  const hostName = (host && hostView(host).pairing?.name) || "your computer";
+  const send = async (text: string) => {
+    try {
+      await api.messageWorker(row.chatId, row.id, text);
+      void reads.refresh();
+      return true;
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : "That didn't work.", "error");
+      return false;
+    }
+  };
 
   const renderEntry = ({ item: entry }: { item: Entry }): ReactElement => {
     let body: ReactElement;
@@ -208,15 +204,6 @@ export default function WorkerThread() {
         <T variant="footnote" color="muted">
           {entry.text}
         </T>
-      );
-    else if (entry.kind === "live")
-      body = (
-        <View accessibilityLiveRegion="polite" style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
-          <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: row.status === "waiting" ? colors.warning : colors.info }} />
-          <T variant="footnote" color={row.status === "waiting" ? "warning" : "muted"} style={{ flex: 1 }}>
-            {entry.text}
-          </T>
-        </View>
       );
     else if (entry.kind === "tool") {
       const dur = stepDurationWords(entry.step);
@@ -240,25 +227,22 @@ export default function WorkerThread() {
     } else {
       const item = entry.item;
       body =
-        item.kind === "task"
-          ? said(parentName + " asked", item.text, colors.sunken)
-          : item.kind === "thought"
-            ? said("Thinking", item.text, colors.surface, "footnote")
-            : item.kind === "message"
-              ? said(item.role === "assistant" ? row.label : `${parentName} → ${row.label}`, item.text, item.role === "assistant" ? colors.surface : colors.sunken)
-              : item.kind === "reply"
-                ? said(row.label + " answered", item.text, colors.successSoft)
-                : item.kind === "ended"
-                  ? (
-                      <T variant="callout" color={item.status === "failed" ? "danger" : "muted"} selectable>
-                        {item.text}
-                      </T>
-                    )
-                  : (
-                      <View style={{ backgroundColor: colors.surface, borderRadius: radius.md }}>
-                        <StepRow step={toStep(item.step)} chatId={row.chatId} runId={row.runId} />
-                      </View>
-                    );
+        item.kind === "task" ? (
+          <WorkerSaid speaker={parentName + " asked"} text={item.text} />
+        ) : item.kind === "said" && item.role === "user" ? (
+          <WorkerPerson text={item.text} note={[item.by, item.steered && "Steered"].filter(Boolean).join(" · ") || undefined} />
+        ) : item.kind === "said" ? (
+          <WorkerSaid speaker={row.label} mark={<WorkerMark row={row} bots={bots} size={20} />} text={item.text} />
+        ) : item.kind === "work" ? (
+          // A worker that waits on the person shows their request, not a turn that moves.
+          item.live && !requests.length ? <WorkerLive row={row} item={item} inView={inView} /> : <WorkerWork row={row} item={item} />
+        ) : item.kind === "queued" ? (
+          <WorkerQueued text={item.text} by={item.by} />
+        ) : (
+          <T variant="callout" color={item.status === "failed" ? "danger" : "muted"} selectable>
+            {item.text}
+          </T>
+        );
     }
     return <View style={{ paddingBottom: space.md }}>{body}</View>;
   };
@@ -280,30 +264,14 @@ export default function WorkerThread() {
         )}
       </View>
 
-      <View accessibilityRole="tablist" style={{ flexDirection: "row", gap: space.xs, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.line, paddingBottom: space.xs + 2 }}>
-        {(
-          [
-            ["history", "History"],
-            ["tools", `Tools (${detail ? toolSteps.length : row.steps})`],
-          ] as const
-        ).map(([key, label]) => {
-          const selected = tab === key;
-          return (
-            <Tap
-              key={key}
-              onPress={() => setTab(key)}
-              feel="select"
-              accessibilityRole="tab"
-              accessibilityState={{ selected }}
-              style={{ minHeight: 44, justifyContent: "center", paddingHorizontal: space.sm + 2, borderRadius: radius.sm, backgroundColor: selected ? colors.accentSoft : "transparent" }}
-            >
-              <T variant="footnote" weight="600" color={selected ? "ink" : "muted"}>
-                {label}
-              </T>
-            </Tap>
-          );
-        })}
-      </View>
+      {tools && (
+        <Tap onPress={() => setTools(false)} feel="select" accessibilityRole="button" accessibilityLabel="Back to the conversation" style={{ minHeight: 44, flexDirection: "row", alignItems: "center", gap: 2, alignSelf: "flex-start" }}>
+          <ChevronLeft size={16} color={colors.accentText} strokeWidth={2.2} />
+          <T variant="subhead" weight="600" color="accentText">
+            Conversation
+          </T>
+        </Tap>
+      )}
 
       {failed && (
         <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space.sm, paddingHorizontal: space.md, paddingVertical: space.xs + 2, borderRadius: radius.sm, backgroundColor: colors.dangerSoft }}>
@@ -325,10 +293,10 @@ export default function WorkerThread() {
       scroll={false}
       title={
         <View style={{ gap: space.xs }}>
-          <Tap onPress={back} accessibilityRole="link" accessibilityLabel={"Back to " + (parent?.title || "the parent chat")} style={{ flexDirection: "row", alignItems: "center", gap: 2, alignSelf: "flex-start" }}>
+          <Tap onPress={back} accessibilityRole="link" accessibilityLabel={"Back to " + parentTitle} style={{ minHeight: 44, flexDirection: "row", alignItems: "center", gap: 2, alignSelf: "flex-start" }}>
             <ChevronLeft size={16} color={colors.accentText} strokeWidth={2.2} />
             <T variant="subhead" weight="600" color="accentText" numberOfLines={1}>
-              {parent?.title || "Parent chat"}
+              {parentTitle}
             </T>
           </Tap>
           <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
@@ -339,12 +307,44 @@ export default function WorkerThread() {
           </View>
         </View>
       }
-      caption={kindWords(row) + " of " + parentName + " · read-only"}
-      footer={
-        <View style={{ paddingHorizontal: space.lg, paddingTop: space.sm, paddingBottom: insets.bottom + space.sm, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.line, gap: space.sm }}>
-          {row.stoppable && isWorking(row) && <Button title={row.kind === "mcp" ? "Request stop" : "Stop worker"} variant="danger" wide onPress={() => confirmStop(row.chatId, row.id, row.label, row.kind === "mcp" ? "mcp" : "helper")} />}
-          <Button title="Open parent chat" variant="secondary" wide onPress={back} />
+      caption={kindWords(row) + " of " + parentName + (row.messageable ? "" : " · read-only")}
+      actions={
+        <View style={{ flexDirection: "row", alignItems: "center", gap: space.xs }}>
+          <IconButton icon={Wrench} label={"Tool calls, " + (detail ? toolSteps.length : row.steps)} variant={tools ? "soft" : "plain"} accessibilityState={{ selected: tools }} onPress={() => setTools(!tools)} />
+          {siblings.length > 1 && (
+            // The parent chat first, then its agents: a title menu, since a strip of tabs overruns a phone.
+            <MenuView
+              title="Parent chat and its agents"
+              shouldOpenOnLongPress={false}
+              actions={[{ id: "parent", title: parentTitle, subtitle: "Parent chat" }, ...siblings.map((one) => ({ id: one.id, title: one.label, subtitle: statusWords[one.status], state: one.id === row.id ? ("on" as const) : ("off" as const) }))]}
+              onPressAction={({ nativeEvent }) => (nativeEvent.event === "parent" ? back() : router.setParams({ chatId: row.chatId, id: nativeEvent.event }))}
+            >
+              <View accessible accessibilityRole="button" accessibilityLabel={siblings.length + " agents"} accessibilityHint="Opens the parent chat or another agent" style={{ minHeight: 44, flexDirection: "row", alignItems: "center", gap: 2, paddingHorizontal: space.sm }}>
+                <T variant="footnote" weight="600" color="ink2">
+                  {siblings.length + " agents"}
+                </T>
+                <ChevronDown size={14} color={colors.muted} strokeWidth={2.4} />
+              </View>
+            </MenuView>
+          )}
         </View>
+      }
+      footer={
+        canStop || canWrite || needsUpdate ? (
+          // The message box rides up with the keyboard, and sits on the keyboard without the home indicator's gap.
+          <KeyboardStickyView offset={{ opened: insets.bottom }}>
+            <View style={{ paddingHorizontal: space.lg, paddingTop: space.sm, paddingBottom: insets.bottom + space.sm, gap: space.sm }}>
+              {canStop && <Button title={row.kind === "mcp" ? "Request stop" : "Stop worker"} variant="danger" size="sm" wide onPress={() => confirmStop(row.chatId, row.id, row.label, row.kind === "mcp" ? "mcp" : "helper")} />}
+              {canWrite ? (
+                <WorkerMessageBox key={row.id} row={row} working={working} send={send} />
+              ) : needsUpdate ? (
+                <T variant="footnote" color="muted" style={{ textAlign: "center" }}>
+                  {`Update ${hostName} to do this from here.`}
+                </T>
+              ) : null}
+            </View>
+          </KeyboardStickyView>
+        ) : undefined
       }
     >
       <LegendList<Entry>

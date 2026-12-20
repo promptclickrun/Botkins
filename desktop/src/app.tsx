@@ -1,4 +1,5 @@
-import { showsWorkers, WorkerThread } from "./ChildWork";
+import { OpenWorkerChat, showsWorkers } from "./ChildWork";
+import { WorkerChat } from "./WorkerChat";
 import { useFollowingSync } from "./followingOutbox";
 import type { ChildWorkRow } from "./shared/childWork";
 import { getFaces, setFaces } from "./downloadedFaces";
@@ -1788,6 +1789,7 @@ function App() {
     <AvatarAnimations enabled={state.settings.appearance.avatarAnimations !== false}>
     <ModelPickerState.Provider value={state}>
     <ThinkingAppearance.Provider value={state.settings.appearance}>
+    <OpenWorkerChat.Provider value={workerOpen}>
     <BackdropLayer backdrop={backdropOf(state.settings.appearance.backdrop)} />
     <div data-page={inCanvas ? "Canvas" : deferredProfileBot ? "Profile" : deferredChat ? "Chat" : deferredPage} className={"shell collapsed team-shell" + (sideShown ? " with-side" : "") + (resizingSide ? " resizing-side" : "")} style={shellStyle} inert={modal === "settings"}>
       <aside aria-label="Side menu" inert={sheet}>
@@ -1922,7 +1924,7 @@ function App() {
           </div>
         ) : inCanvas || showingInbox && canInbox && !inboxChat ? null : deferredChat && deferredBot && openWorkerRow?.chatId === deferredChat.id ? (
           <div className="chat-with-list">
-            <WorkerThread key={openWorkerRow.id} state={state} row={openWorkerRow} back={() => open(openWorkerRow.chatId)} />
+            <WorkerChat key={openWorkerRow.id} state={state} row={openWorkerRow} back={() => open(openWorkerRow.chatId)} open={openWorker} />
           </div>
         ) : deferredChat && deferredBot && workspaceProject ? (
           <ProjectWorkspace
@@ -2345,6 +2347,7 @@ function App() {
       const id = await newChat(botId);
       setDrafts(prev => ({ ...prev, [id]: text }));
     } : undefined} />
+    </OpenWorkerChat.Provider>
     </ThinkingAppearance.Provider>
     </ModelPickerState.Provider>
     </AvatarAnimations>

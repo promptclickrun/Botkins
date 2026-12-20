@@ -112,6 +112,8 @@ type Props = {
   noVoice?: boolean;
   /** Text only, with no files to attach. */
   textOnly?: boolean;
+  /** A message sent while busy can only steer (a worker's chat, WorkerChat.tsx): no Queue beside Send. */
+  steerOnly?: boolean;
 };
 
 export default function Composer({
@@ -151,6 +153,7 @@ export default function Composer({
   noVoice,
   attachments,
   textOnly,
+  steerOnly,
 }: Props) {
   const [focused, focus] = useState(false);
   const [dismissed, dismiss] = useState(false);
@@ -872,7 +875,7 @@ export default function Composer({
                 Steer
               </button>
             )}
-            {busy && !side && ready && busyDelivery !== "queue" && (
+            {busy && !side && ready && busyDelivery !== "queue" && !steerOnly && (
               <button type="button" className="composer-control composer-delivery" aria-label="Queue message" title="Send after this reply" disabled={sending} onClick={() => void submit("queue")}>
                 Queue
               </button>

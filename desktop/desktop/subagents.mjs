@@ -19,6 +19,7 @@ import { bounded, listenChild, recordChildReasoning, turnLive } from "./child-wo
 import { DEFAULT_HARNESS_ENGINE, validateSelection } from "./preferences.mjs";
 import { canonicalModelId } from "./model-ids.mjs";
 import { ROUTER_PATTERNS } from "./router.mjs";
+import { senderKey } from "./keep-moving.mjs";
 import { checkRules, resolveDelegation, scopedRules, workTypeField } from './orchestration.mjs';
 import { confirmDelegation, overrideParameter, workTypeParameter } from './orchestration-tools.mjs';
 
@@ -35,6 +36,10 @@ export const SUBAGENT_MODELS = "subagent-models-v1";
 const TASK_MAX = 16000;
 const RESULT_MAX = 32000;
 const LABEL_MAX = 80;
+// A worker's own chat ("worker-message-v1"): how much of a person's message and of what the worker says between steps is kept, and how many.
+const MESSAGE_MAX = 4000;
+const INTERIM_MAX = 2000;
+const MESSAGES_KEPT = 30;
 // "provider/model", the model part as the model itself rather than a family alias ("claude/claude-opus-5-5", desktop/model-ids.mjs).
 const modelName = (model) => (model?.model ? (model.provider ? model.provider + "/" : "") + canonicalModelId(model.model) : undefined);
 const idsSchema = { type: "array", items: { type: "string" }, description: "Select these subagent IDs instead of one id." };
@@ -468,8 +473,123 @@ export class Subagents {
     return summary;
   }
 
+  /**
+   * A person's message to a subagent ("worker-message-v1"). While it works the message steers it,
+   * when its harness can take one mid-turn and the person is the one it works for; otherwise it
+   * waits and continues the worker once this turn ends. A finished worker is continued at once: a
+   * new session reads its saved conversation, and its new answer goes back to the parent chat.
+   */
+  message(chatId, id, text, { author } = {}) {
+    const chat = this.ws.chat(String(chatId));
+    const said = typeof text === "string" ? text.trim() : "";
+    if (!said) throw new Error("Write a message first.");
+    if (said.length > TASK_MAX) throw new Error(`Keep a message under ${TASK_MAX.toLocaleString("en-US")} characters.`);
+    const run = this.ws.state.runs.find((entry) => entry.chatId === chat.id && (!chat.main || entry.forkId === chat.activeFork) && entry.agents?.some((agent) => agent.id === id));
+    const agent = run?.agents.find((entry) => entry.id === id);
+    if (!agent) throw new Error("That subagent is no longer listed.");
+    if (!agent.spec || !this.ws.state.bots.some((bot) => bot.id === agent.spec.botId)) throw new Error("This worker can't take messages.");
+    this.ws.access.assertChat(chat, this.ws.projects.botsOf(chat));
+    const item = { id: randomUUID(), text: said, time: Date.now(), ...(author && { author }) };
+    (agent.queued ??= []).push(item);
+    this.ws.save();
+    const task = this._working(agent.id);
+    const delivery = !task ? "follow-up" : task.steer && senderKey(item) === senderKey(task) ? "steer" : "queue";
+    this._flush(chat, run, agent);
+    this.ws.notify();
+    return { delivery };
+  }
+
+  /** The live child task of a worker that is still on a turn. */
+  _working(id) {
+    const live = this.ws.childWork.live.get(id);
+    return live && !live.task.ended ? live.task : undefined;
+  }
+
+  /** Delivers what people wrote to a worker: into its turn when that can take it, else as its next turn. */
+  _flush(chat, run, agent) {
+    const task = this._working(agent.id);
+    if (!task) return this._resume(chat, run, agent);
+    // A live session carries its turn's tools and permissions: only the person it works for steers it (Workspace.flushSteering).
+    const next = () => agent.queued?.find((item) => senderKey(item) === senderKey(task));
+    if (!task.steer || task.steering || !next()) return;
+    task.steering = (async () => {
+      for (let item = next(); item && task.steer && !task.stopped && !task.ended; item = next()) {
+        const prompt = `[${item.author?.name ?? "The person"} wrote this to you directly while you work. Where it differs from your task, follow it.]\n${item.text}`;
+        if (!(await task.steer({ prompt, attachments: [] }).catch(() => false))) break;
+        this._take(agent, [item], true);
+        this.ws.save();
+        this.ws.notify();
+      }
+    })().finally(() => delete task.steering);
+  }
+
+  /** Moves delivered messages into the worker's conversation, after the answer it had given before them. */
+  _take(agent, items, steered = false) {
+    agent.messages ??= [];
+    if (!steered && agent.result) {
+      agent.messages.push({ role: "assistant", text: agent.result, time: agent.finished ?? Date.now() });
+      delete agent.result;
+    }
+    for (const item of items) agent.messages.push({ role: "user", text: item.text.slice(0, MESSAGE_MAX), time: Date.now(), ...(steered && { steered: true }), ...(item.author && { author: item.author }) });
+    if (agent.messages.length > MESSAGES_KEPT) agent.messages.splice(0, agent.messages.length - MESSAGES_KEPT);
+    agent.queued = agent.queued.filter((item) => !items.includes(item));
+    if (!agent.queued.length) delete agent.queued;
+    delete agent.held;
+  }
+
+  /** Continues a worker that is not on a turn with the messages waiting for it, one sender's at a time. */
+  _resume(chat, run, agent) {
+    const first = agent.queued?.[0];
+    const bot = this.ws.state.bots.find((entry) => entry.id === agent.spec?.botId);
+    if (!first || !bot || this.ws.closing || !this.ws.state.chats.includes(chat)) return;
+    const batch = agent.queued.filter((item) => senderKey(item) === senderKey(first));
+    this._take(agent, batch);
+    // An answer the parent has not read yet goes to it with the new one, as one result under the worker's id
+    // (the oldest unread one: the answer to the parent's own task).
+    const unread = chat.childWork?.find((row) => row.id === agent.id && row.result != null);
+    const earlier = unread?.earlier ?? unread?.result;
+    this.ws.childWork.acknowledge(chat, agent.id, true);
+    const lines = agent.messages.slice(0, agent.messages.length - batch.length).map((m) => (m.role === "assistant" ? "You" : m.author?.name ?? "The person") + ": " + m.text).join("\n\n");
+    // The person starts this turn, not the parent's: the parent turn's plugins do not hear it start or stop.
+    const record = this._spawn(chat, bot, run, { author: first.author, followUp: true, ...(earlier && { earlier }) }, this._bucket(run), {
+      resume: {
+        id: agent.id,
+        prompt:
+          `You worked on the task above earlier. ${first.author?.name ?? "The person"} now writes to you directly. ` +
+          "Answer them. Your reply also goes back to the parent agent. Your earlier tool results are not kept: read anything you need again.\n\n" +
+          (lines ? "Conversation since the task:\n" + (lines.length > 30000 ? "…" + lines.slice(-30000) : lines) + "\n\n" : "") +
+          "New message:\n" + batch.map((item) => item.text).join("\n\n"),
+      },
+      body: agent.prompt ?? "",
+      label: agent.name,
+      modelOverride: agent.spec.model,
+      folderOverride: agent.spec.folder,
+      readonly: agent.spec.readonly === true,
+      // The person dispatches this turn now, under the delegation rules as they are now.
+      policy: this.ws.state.settings.orchestrationRules,
+    });
+    // Its parent turn ended and let go of its workers' records (`releaseRun`): a follow-up's own goes when the last one ends.
+    const done = () => {
+      const records = this.runs.get(run.id);
+      if (run.status !== "Working" && records && [...records.values()].every((one) => one.status !== "Running")) this.releaseRun(run.id);
+    };
+    record.promise.then(done, done);
+  }
+
+  /** After a restart: messages that were waiting for a worker's turn to end continue it now, unless it was stopped (`held`). */
+  recover() {
+    for (const run of this.ws.state.runs) {
+      for (const agent of run.agents ?? []) {
+        const chat = agent.queued?.length && !agent.held && agent.spec && this.ws.state.chats.find((entry) => entry.id === run.chatId);
+        if (chat) this._flush(chat, run, agent);
+      }
+    }
+  }
+
   _spawn(chat, bot, run, task, bucket, spec) {
-    const id = "sub-" + randomUUID().slice(0, 12);
+    // A follow-up continues a saved worker under its own id (`_resume`); anything else starts a new one.
+    const again = spec.resume;
+    const id = again?.id ?? "sub-" + randomUUID().slice(0, 12);
     const started = Date.now();
     const record = {
       id,
@@ -493,7 +613,7 @@ export class Subagents {
     bucket.set(id, record);
 
     // Emit subagent.started into the parent run so Desktop + Mobile Activity Island renders it immediately.
-    recordCanvas(run, chat, task, {
+    if (!again) recordCanvas(run, chat, task, {
       type: "subagent.started",
       data: {
         toolCallId: id,
@@ -506,17 +626,25 @@ export class Subagents {
     });
     const agent = run.agents.find((a) => a.id === id);
     const effective = spec.modelOverride ?? this.ws.effectiveModel(chat);
-    Object.assign(agent, {
+    // A group speaker's view is temporary. Save the wake on the real chat and
+    // route it back to this speaker, even if the next message names another bot.
+    const owner = chat.group && !spec.routerWorker ? this.ws.chat(chat.id) : chat;
+    // A person can write to a plain subagent of an ordinary chat turn (`message`). What a follow-up needs to open it
+    // again is kept with it. A router worker, a plugin profile's child and a group speaker's child stay read-only.
+    const messageable = !spec.profile && !spec.routerWorker && !spec.enforceReadonly && !spec.parentAgentId && owner === chat && !chat.group && !chat.hostDispatch && !run.inbox && !run.panelId && run.scheduleId == null;
+    if (again) {
+      Object.assign(agent, { status: "Running", started, stoppable: true });
+      delete agent.finished;
+      delete agent.detail;
+    } else Object.assign(agent, {
       childWork: true,
       stoppable: true,
       ...(spec.parentAgentId && { parentAgentId: spec.parentAgentId }),
       model: record.model ?? modelName(effective),
       ...(spec.orchestration && { orchestration: spec.orchestration }),
       ...(effective?.reasoningEffort && { reasoningEffort: effective.reasoningEffort }),
+      ...(messageable && { spec: { botId: bot.id, ...(spec.modelOverride && { model: spec.modelOverride }), ...(spec.folderOverride && { folder: spec.folderOverride }), ...(spec.readonly && { readonly: true }) } }),
     });
-    // A group speaker's view is temporary. Save the wake on the real chat and
-    // route it back to this speaker, even if the next message names another bot.
-    const owner = chat.group && !spec.routerWorker ? this.ws.chat(chat.id) : chat;
     task = this.ws.childWork.begin(owner, run, task, id, "Subagent", spec.label, owner !== chat ? bot.id : undefined);
     if (spec.profile) task.pluginProfile = spec.profile;
     // Mark the actual child task before openSession so workspace.policyFor() & sessionTools() enforce read-only
@@ -589,6 +717,14 @@ export class Subagents {
             if (recordChildReasoning(agent, event, { scrubText: (text) => this.ws.scrubOutput(text) })) this.ws.notify();
           } else if (event.type?.startsWith("tool.")) {
             recordActivity(run, { ...event, agentId: id }, this.ws.notify, { scrubText: (text) => this.ws.scrubOutput(text) });
+          } else if (event.type === "assistant.message" && !event.agentId && agent.spec && typeof event.data?.content === "string" && event.data.content.trim()) {
+            // What it says between its steps reads as its messages in its own chat. Its answer is `result`, kept once (below).
+            const said = { role: "assistant", text: this.ws.scrubOutput(event.data.content.trim()).slice(0, INTERIM_MAX), time: Date.now(), ...(event.data.messageId != null && { messageId: event.data.messageId }) };
+            const last = (agent.messages ??= []).at(-1);
+            if (last?.role === "assistant" && last.messageId != null && last.messageId === said.messageId) Object.assign(last, said);
+            else agent.messages.push(said);
+            if (agent.messages.length > MESSAGES_KEPT) agent.messages.splice(0, agent.messages.length - MESSAGES_KEPT);
+            this.ws.notify();
           }
         });
 
@@ -609,11 +745,23 @@ export class Subagents {
         // duplicate rows with the parent stuck on "Starting".
         const prepared = !spec.profile && spec.plan && spec.plan.pattern !== "single" ? await this.ws.router.preWork(chat, bot, run, task, spec.plan, { body: spec.body, attachments: task.attachments, readonly: spec.readonly === true, parentAgentId: id }).catch(() => "") : "";
         if (over()) throw new Error(record.stoppedByTool ? "Subagent stopped." : "Parent turn stopped.");
-        const rawPrompt = extra + (whose ? whose + "\n" : "") + this.childTask(spec) + prepared;
+        const rawPrompt = extra + (whose ? whose + "\n" : "") + this.childTask(spec) + (again ? "\n\n" + again.prompt : prepared);
         if (spec.profile && !task.pluginAuthorized?.()) throw new Error("This plugin profile is no longer available.");
         const prompt = spec.routerWorker ? this.ws.scrubOutput(rawPrompt) : rawPrompt;
         checkRules(this.ws, spec.policy);
-        let { text } = await session.send({ prompt });
+        // A harness that takes a message mid-turn hands over its channel: what a person writes to this worker steers it (`_flush`).
+        // One that would interrupt the turn to steer keeps the message for the worker's next turn instead.
+        const onReady = agent.spec && !session.interruptsForSteering ? (deliver) => {
+          task.steer = deliver;
+          this._flush(owner, run, agent);
+        } : undefined;
+        let text;
+        try {
+          ({ text } = await session.send({ prompt }, undefined, onReady));
+        } finally {
+          delete task.steer;
+          await task.steering;
+        }
         if (over()) throw new Error(record.stoppedByTool ? "Subagent stopped." : "Parent turn stopped.");
         if (!text) throw new Error("Subagent returned an empty reply.");
         // subagentStop once, when the child has answered (not when it failed or was stopped). A
@@ -630,6 +778,9 @@ export class Subagents {
           type: "subagent.completed",
           data: { toolCallId: id, result: record.reply },
         });
+        // Its answer is its `result`: the same words are not kept a second time as its last message.
+        if (agent.messages?.at(-1)?.role === "assistant" && agent.messages.at(-1).text === record.reply.trim().slice(0, INTERIM_MAX)) agent.messages.pop();
+        if (agent.messages && !agent.messages.length) delete agent.messages;
         this.ws.notify();
         return this._summary(record);
       } catch (error) {
@@ -685,6 +836,12 @@ export class Subagents {
     record.promise = execute().finally(() => this.ws.agentWork.release(task)).then((result) => {
       if (spec.plan) this.ws.router?.settleDispatch(run, spec.plan, id);
       this.ws.childWork.finish(owner, id, result);
+      // What people wrote while it could not be steered continues it now. A worker that was stopped stays
+      // stopped: what waits for it goes with the next message a person sends it.
+      if (agent.queued?.length) {
+        if (result?.status === "Stopped") agent.held = true;
+        else this._flush(owner, run, agent);
+      }
       return result;
     }).catch(error => {
       // Even if cleanup throws, never strand a dispatch waiting for the worker to close.

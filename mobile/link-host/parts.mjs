@@ -248,9 +248,20 @@ const clippedStep = (s) =>
   });
 
 /** A run as a chat shows it. Long tool text is cut: a phone shows the start of it. */
+/**
+ * A run's helpers without a subagent's own conversation ("worker-message-v1"): what people wrote
+ * to it, what it said between steps, and what the computer keeps to continue it. A client reads
+ * the conversation with `childWorkDetail` when it opens the worker; a run never carries it.
+ */
+function leanAgents(run) {
+  if (!run.agents?.some((agent) => agent.spec || agent.messages || agent.queued)) return undefined;
+  return { agents: run.agents.map(({ spec: _spec, messages: _messages, queued: _queued, held: _held, ...agent }) => agent) };
+}
+
 function runDetail(run) {
   return {
     ...run,
+    ...leanAgents(run),
     ...(run.usage && { usage: cleanUsage(run) }),
     ...(run.steps && { steps: run.steps.map(clippedStep) }),
     ...(run.teamwork && { teamwork: run.teamwork.map((ask) => ({ ...ask, ...(ask.steps && { steps: ask.steps.map(clippedStep) }) })) }),
@@ -513,7 +524,8 @@ const KEEPS_TEXT = /^(ask_user|ask_person|ask)$/i;
  * Most of a long turn's bytes are these two fields, and a chat only shows them when a step is opened.
  */
 export function lightRun(run) {
-  if (!run || !Array.isArray(run.steps)) return run;
+  if (run && !Array.isArray(run.steps)) return leanAgents(run) ? { ...run, ...leanAgents(run) } : run;
+  if (!run) return run;
   const helpers = new Set((run.agents ?? []).map((agent) => agent.id));
   const light = (step) => {
     const long = (text) => typeof text === "string" && text.length > LIGHT_STEP_TEXT;
@@ -523,6 +535,7 @@ export function lightRun(run) {
   };
   return {
     ...run,
+    ...leanAgents(run),
     steps: run.steps.map(light),
     ...(run.teamwork && { teamwork: run.teamwork.map((ask) => ({ ...ask, ...(ask.steps && { steps: ask.steps.map(light) }) })) }),
   };

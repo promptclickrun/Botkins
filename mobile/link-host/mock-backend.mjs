@@ -1696,7 +1696,7 @@ export class MockBackend {
         return { ok: true, deduped: false, event: payload, routines: [], workflows: [], proactive: { delivered: false, reason: "demo" } };
       };
     }
-    this.capabilities.push("project-folders-v1", "project-mode-v1", "project-clone-v1", "mark-chats-read-v1", "stop-helper-v1", "child-work-v1", "compaction-models-v1", ROUTINE_RUNS, "usage-export-v1", "usage-range-v1", ...(process.env.BOTKINS_DEV_COST === "off" ? [] : ["usage-cost-v2"]));
+    this.capabilities.push("project-folders-v1", "project-mode-v1", "project-clone-v1", "mark-chats-read-v1", "stop-helper-v1", "child-work-v1", "worker-message-v1", "compaction-models-v1", ROUTINE_RUNS, "usage-export-v1", "usage-range-v1", ...(process.env.BOTKINS_DEV_COST === "off" ? [] : ["usage-cost-v2"]));
     // "project-jobs-v1": BOTKINS_DEV_JOBS=off is a computer from before jobs.
     if (process.env.BOTKINS_DEV_JOBS !== "off") this.capabilities.push("project-jobs-v1");
     this.capabilities.push("host-resources-v1", "telemetry-v1", PROACTIVE_HOURS);
@@ -2218,6 +2218,8 @@ export class MockBackend {
           ...(agent.stoppable && { stoppable: true }),
           ...(agent.parentAgentId && { parentAgentId: agent.parentAgentId }),
           ...(agent.status === "Done" && agent.result && { resultPreview: String(agent.result).slice(0, 200) }),
+          // The demo's subagents take messages ("worker-message-v1").
+          messageable: true,
         };
       });
     }).filter((row) => row.status === "running" || (row.finished ?? row.started) > now() - 86_400_000);
@@ -2233,6 +2235,7 @@ export class MockBackend {
       ...(agent.prompt && { prompt: agent.prompt }),
       ...(agent.result && { result: agent.result }),
       ...(agent.reasoning?.length && { reasoning: agent.reasoning }),
+      ...(agent.messages?.length && { messages: agent.messages }),
       log: (run.steps ?? []).filter((step) => step.agentId === id).map((step) => ({
         id: step.id,
         ...(step.name && { name: step.name }),
@@ -4913,6 +4916,18 @@ export class MockBackend {
     // One subagent or teammate worker in full ("child-work-v1").
     childWorkDetail(chatId, id) {
       return this.childWorkDetail(chatId, id);
+    },
+    // A person's message to a subagent ("worker-message-v1"). The demo steers one that works and answers one that finished at once.
+    messageWorker(chatId, id, text) {
+      const agent = this.state.runs.find((run) => run.chatId === chatId && run.agents?.some((one) => one.id === id))?.agents.find((one) => one.id === id);
+      if (!agent) throw new Error("That subagent is no longer listed.");
+      const working = agent.status === "Running";
+      agent.messages ??= [];
+      if (!working && agent.result) agent.messages.push({ role: "assistant", text: agent.result, time: now() - 1 });
+      agent.messages.push({ role: "user", text, time: now(), ...(working && { steered: true }) });
+      if (!working) agent.result = "This is the demo computer, so nothing ran. On your own computer the subagent picks the task up again from here.";
+      this.changed();
+      return { delivery: working ? "steer" : "follow-up" };
     },
     // Image generation ("image-gen-v1"; link-host/mock-images.mjs): made-up settings and Try again.
     "images.settings"() {
