@@ -102,9 +102,11 @@ test("Notebook reads only while shown, opens on Overview, loads more by cursor, 
   await act(async () => root.findAllByType("Menu").find((item) => item.props.title === "Blocked")!.props.onPressAction({ nativeEvent: { event: "resolve" } }));
   const alert = screen.alert()!;
   assert.equal(alert.title, "Resolve this note?");
+  assert.ok(!calls.some(([method]) => method === "resolve"));
   await act(async () => alert.buttons.find((button) => button.text === "Resolve")!.onPress!());
   assert.deepEqual(calls.at(-2), ["resolve", "p", "b", undefined]);
   assert.equal(calls.at(-1)![0], "read");
+  assert.deepEqual(calls.map(([method]) => method).filter(method => method !== "read"), ["save", "save", "resolve"]);
   assert.deepEqual(opened, []);
 });
 
@@ -123,7 +125,7 @@ test("History fetches older edits without paging through unrelated journal entri
 
 test("Journal groups by day and topic; Wiki offers to create a missing project page and keeps a remote project's wiki on its computer", async (t) => {
   const screen = notebookScreen({
-    journal: { notes: [note("f", { topic: "Route map", pr: "42" })] },
+    journal: { notes: [note("f", { topic: "Route map", pr: "42", historical: true })] },
     wiki: { notes: [note("s", { suggestWiki: true, text: "Offline copy" })], pages: [] },
   });
   const { ProjectNotebook, calls, opened } = screen;
@@ -134,11 +136,17 @@ test("Journal groups by day and topic; Wiki offers to create a missing project p
   assert.deepEqual(calls.at(-1), ["read", "p", { view: "journal" }]);
   assert.ok(root.findByProps({ children: "Route map" }));
   assert.ok(root.findByProps({ accessibilityLabel: "PR 42" }));
+  assert.ok(root.findByProps({ children: "In history" }));
+  assert.equal(root.findAllByProps({ accessibilityLabel: "Note actions, Mira" }).length, 0);
+  await act(async () => root.findByProps({ accessibilityLabel: "PR 42" }).props.onPress());
+  assert.deepEqual(calls.at(-1), ["read", "p", { view: "journal", query: "42" }]);
+  await act(async () => root.findByProps({ title: "Clear" }).props.onPress());
 
   await act(async () => root.findByType("Segmented").props.onChange("wiki"));
   assert.ok(root.findByProps({ label: "Suggested for the wiki" }));
+  assert.ok(!calls.some(([method]) => method !== "read"));
   await act(async () => root.findByProps({ title: "No wiki page for this project yet" }).props.trailing.props.onPress());
-  assert.deepEqual(calls.find((call) => call[0] === "wiki"), ["wiki", { kind: "project", id: "p" }]);
+  assert.deepEqual(calls.filter(([method]) => method !== "read"), [["wiki", { kind: "project", id: "p" }]]);
   assert.deepEqual(opened, [["page", "projects/fieldnotes.md"]]);
 
   const remote = await mount(el(ProjectNotebook, { project: { id: scopeId("office", "p"), name: "Fieldnotes" }, bots: [], active: true }));
