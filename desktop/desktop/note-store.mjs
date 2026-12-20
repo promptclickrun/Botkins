@@ -43,7 +43,7 @@ export class NoteStore {
     this.update = this.db.prepare(`UPDATE notes SET task_id=?, project_id=?, bot_id=?, kind=?, created_at=?, data=? WHERE id=?`);
     this.drop = this.db.prepare("DELETE FROM notes WHERE id=?");
     this.byId = this.db.prepare("SELECT data FROM notes WHERE id=?");
-    this.previous = this.db.prepare(`SELECT id FROM notes WHERE project_id=? AND json_extract(data, '$.resolved.replacedBy')=?`);
+    this.previous = this.db.prepare(`SELECT id FROM notes WHERE project_id IS ? AND json_extract(data, '$.resolved.replacedBy')=?`);
     this.duplicates = this.db.prepare(`SELECT data FROM notes WHERE project_id IS ? AND task_id IS ? AND kind=?
       AND json_extract(data,'$.text')=? AND json_extract(data,'$.resolved') IS NULL`);
   }

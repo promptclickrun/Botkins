@@ -79,6 +79,7 @@ function matches(note, { query, author, topic, task }) {
   if (task && task !== note.task?.id && task !== note.task?.title) return false;
   if (!query) return true;
   const prNumber = note.pr?.match(/(?:^#?|\/pull\/)(\d+)/)?.[1];
+  if (prNumber && query === `pr ${prNumber}`) return true;
   const terms = [note.id, note.text, note.by, note.at, note.topic, note.task?.title, note.task?.id, note.branch, note.pr,
     prNumber && "#" + prNumber, note.commit, note.artifact, note.resolved?.reason];
   return terms.some(term => term && fold(term).includes(query));
@@ -149,6 +150,7 @@ export class Notes {
   collect(filter, limit = Infinity) {
     const notes = [];
     for (const { note } of this.store.rows(filter)) {
+      if (filter.taskIds && note.projectId && !this.taskFor(note)) continue;
       if (valid(note)) notes.push(note);
       if (notes.length >= limit) break;
     }
@@ -156,6 +158,11 @@ export class Notes {
   }
   ofTasks(ids) {
     return ids.length ? this.collect({ taskIds: ids, reverse: false }) : [];
+  }
+  /** Older workspaces kept task IDs after a move. A stale ID never grants access to its old project. */
+  taskFor(note) {
+    const task = this.task(note.taskId);
+    return note.projectId && task?.projectId !== note.projectId ? null : task;
   }
   current(note, task = this.task(note.taskId)) {
     return !note.resolved && !(transient(note) && (note.retired || finished(task)));
@@ -183,7 +190,7 @@ export class Notes {
   }
   /** Whether a bot may read a note: it is on a task the bot works with or the turn is on, or in a project the bot can use. */
   reads(bot, note, scope, linked = this.linked(scope?.task)) {
-    const task = this.task(note.taskId);
+    const task = this.taskFor(note);
     if (task && (task.id === scope?.task?.id || this.own(bot, task) || linked.has(task.id))) return true;
     const project = this.project(note.projectId);
     return !!project && canUseProject(this.ws.state, bot, project);
@@ -226,9 +233,8 @@ export class Notes {
       this.mayResolve(bot, old, watched);
     }
     const facts = metadata(old && bot !== owner ? { ...references(old), ...input } : input);
-    // A correction must not silently detach a task, or move its content to a different audience.
-    const linked = old ? this.task(old.taskId) : task;
-    const target = old?.projectId && linked?.projectId !== old.projectId ? null : linked;
+    // Keep the original audience even when editing from another task in this project.
+    const target = old ? this.taskFor(old) : task;
     const authorId = bot === owner ? null : bot.id;
     const refs = references(facts, target?.projectId === projectId ? target : null);
     if (chat?.job?.branch && !refs.branch && !old && (!task || task.threadChatId === chat.id)) refs.branch = chat.job.branch;
@@ -293,12 +299,35 @@ export class Notes {
   remove(id) {
     const note = this.find(id);
     if (!note) throw new Error("This note no longer exists.");
-    this.store.write(() => this.store.drop.run(note.id));
+    this.store.write(() => {
+      const previous = this.previous(note);
+      const next = this.find(note.resolved?.replacedBy);
+      const before = previous?.resolved?.replacedBy === note.id && this.sameHistory(note, previous) ? previous : null;
+      const after = next && (!next.replaces || next.replaces === note.id) && this.sameHistory(note, next) ? next : null;
+      // Keep a superseded decision resolved even if the last revision is deleted.
+      if (before) {
+        before.resolved.replacedBy = after?.id;
+        this.store.change(before);
+      }
+      if (after) {
+        after.replaces = before?.id;
+        this.store.change(after);
+      }
+      this.store.drop.run(note.id);
+    });
     return note;
+  }
+  sameHistory(note, other) {
+    return note.projectId === other.projectId && (note.projectId != null || note.taskId === other.taskId);
+  }
+  previous(note) {
+    // Pre-notebook revisions only recorded the forward link.
+    return this.find(note.replaces ?? this.store.previous.get(note.projectId ?? null, note.id)?.id);
   }
   /** A deleted task's notes go with it, but for those of a project: they stay there, with the task's title. */
   removeTask(task, moving = false) {
-    const notes = this.ofTasks([task.id]);
+    // The task may already be off the board. Clean up even links that are no longer readable.
+    const notes = Array.from(this.store.rows({ taskIds: [task.id] }), row => row.note);
     if (!notes.length) return false;
     this.store.write(() => {
       for (const note of notes) {
@@ -317,7 +346,7 @@ export class Notes {
     const notes = this.collect({ projectId });
     this.store.write(() => {
       for (const note of notes) {
-        if (!note.taskId) this.store.drop.run(note.id);
+        if (!this.taskFor(note)) this.store.drop.run(note.id);
         else this.store.change({ ...note, projectId: undefined });
       }
     }, false);
@@ -376,7 +405,9 @@ export class Notes {
       const found = [];
       for (const { order, note } of this.store.rows({ ...filter, kind, before: keys[index] })) {
         if (!valid(note) || !allowed(note)) continue;
-        const item = this.view(note, tasks.get(note.taskId) ?? null);
+        const task = tasks.get(note.taskId) ?? null;
+        if (note.projectId && note.taskId && task?.projectId !== note.projectId && scope.projectId !== note.projectId) continue;
+        const item = this.view(note, task);
         if (!matches(item, filters)) continue;
         found.push({ order, item, index });
         if (found.length > limit) break;
@@ -432,8 +463,7 @@ export class Notes {
       if (notes.length >= 24) return { notes, next: note.id };
       seen.add(note.id);
       notes.push(this.view(note));
-      // Pre-notebook revisions only recorded the forward link.
-      note = this.find(note.replaces ?? this.store.previous.get(projectId, note.id)?.id);
+      note = this.previous(note);
     }
     return { notes };
   }

@@ -6609,7 +6609,12 @@ export class MockBackend {
         .filter((note) => note.projectId === id)
         .filter((note) => (!query.kind || note.kind === query.kind) && (!query.author || note.by === query.author) && (!query.topic || note.topic === query.topic))
         .filter((note) => (!query.task || note.task?.id === query.task || note.task?.title === query.task) && (!query.since || note.at >= query.since) && (!query.until || note.at <= query.until))
-        .filter((note) => !words || [note.text, note.topic ?? "", note.by].some((each) => each.toLowerCase().includes(words)))
+        .filter((note) => {
+          if (!words) return true;
+          const number = note.pr?.match(/(?:^#?|\/pull\/)(\d+)/)?.[1];
+          if (number && words === `pr ${number}`) return true;
+          return [note.text, note.topic, note.by, note.pr, number && "#" + number].some(value => value?.toLowerCase().includes(words));
+        })
         .toSorted((a, b) => b.at.localeCompare(a.at));
       const shown = (note) => notebookNote(note, project);
       // A note's revisions, newest first: from the note that replaced it last, back through what each replaced.
