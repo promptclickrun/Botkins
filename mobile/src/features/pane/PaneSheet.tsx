@@ -33,6 +33,7 @@ import {
   Tap,
   trailingDirection,
   useBackLayer,
+  useShape,
   useTheme,
 } from "@/ui";
 import { handToChat } from "./inbox";
@@ -134,6 +135,7 @@ export default function PaneSheet() {
   const { width } = useWindowDimensions();
   const reduceMotion = !!useReducedMotion();
   const rtl = I18nManager.isRTL;
+  const { duo } = useShape();
   const close = useCallback(() => {
     if (router.canGoBack()) router.back();
   }, []);
@@ -145,6 +147,8 @@ export default function PaneSheet() {
   const closeDir: 1 | -1 = trailingDirection(rtl) > 0 ? -1 : 1;
   const dragX = useSharedValue(0);
   const dismissPan = usePanGesture({
+    // iPhone Duo's full-screen sheets get this swipe from the root (SwipeAway in src/app/_layout.tsx).
+    enabled: !duo,
     hitSlop: edgeStripHitSlop("leading", rtl),
     activeOffsetX: closeDir > 0 ? EDGE_SWIPE.ACTIVATE_X : -EDGE_SWIPE.ACTIVATE_X,
     failOffsetX: closeDir > 0 ? -EDGE_SWIPE.FAIL_OPPOSITE_X : EDGE_SWIPE.FAIL_OPPOSITE_X,

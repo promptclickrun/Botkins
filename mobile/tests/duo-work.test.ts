@@ -47,6 +47,7 @@ test("an Agents swipe dismisses the keyboard before opening and never toggles th
   let edge: { active: boolean; trailing: { open: () => void; label: string } | null };
   const { useWorkPicker } = phoneModule("../src/features/chat/DuoWork", {
     "./useElapsedClock": {},
+    "react-native-gesture-handler": {}, "@/ui/SwipeAway": {},
     expo: {}, "../../../modules/botkins-fold": { Fold: null },
     "react-native": { Keyboard: { dismiss: () => record("dismiss") } },
     "lucide-react-native": {}, "@/ui/Screen": {},
@@ -85,6 +86,7 @@ test("chat work uses one safe portal page and keeps escape local after resizing 
     "./useElapsedClock": {},
     expo: {}, "../../../modules/botkins-fold": { Fold: null },
     "react-native": { Modal: "Modal", View: "View", Pressable: "Pressable", StyleSheet: {} },
+    "react-native-gesture-handler": { GestureHandlerRootView: "GestureRoot" }, "@/ui/SwipeAway": { SwipeAway: "SwipeAway" },
     "lucide-react-native": {}, "@/ui/Screen": { WorkPage: createContext(null) }, "@/ui": { useTheme: () => ({ colors: {} }) },
   });
   const box = { width: 951, height: 669, insets: { top: 16, bottom: 21, left: 84, right: 0 },
@@ -96,11 +98,18 @@ test("chat work uses one safe portal page and keeps escape local after resizing 
   const portal = root.root.findByProps({ accessibilityViewIsModal: true });
   assert.deepEqual(portal.props.style, { flex: 1, ...menuBounds(box) });
   assert.equal(portal.props.style.paddingLeft, 92);
+  // Over the chat or beside it, the page is dragged away, and Android's Modal has a gesture root for it.
+  assert.ok(root.root.findByType("GestureRoot" as never));
+  const swipe = () => root.root.findByType("SwipeAway" as never).props;
+  assert.equal(swipe().leaves, true);
+  swipe().close();
+  assert.equal(closed, 1);
   await act(() => root.update(build(false)));
   const page = root.root.findByType("Body").parent;
   assert.equal(page.props.style.marginRight, undefined, "the surrounding chat already placed the page");
   page.props.onAccessibilityEscape();
-  assert.equal(closed, 1);
+  swipe().close();
+  assert.equal(closed, 3);
 });
 
 test("Duo never enters the regular iPhone control path while the first hinge sample is pending", async t => {
@@ -161,6 +170,7 @@ test("Duo shares the elapsed clock only while Activity fits on the visible rail"
     "@/state/useAppActive": { useAppActive: (enabled: boolean) => enabled && foreground },
   });
   const { DuoBar } = phoneModule("../src/features/chat/DuoWork", {
+    "react-native-gesture-handler": {}, "@/ui/SwipeAway": {},
     "./useElapsedClock": elapsed,
     expo: { requireNativeView: () => "Anchor" },
     "../../../modules/botkins-fold": { Fold: { hasWorkBar: () => true } },
@@ -191,6 +201,7 @@ test("Duo shares the elapsed clock only while Activity fits on the visible rail"
 test("Todos and Activity live only in the native Touch Bar, including while attaching and rotating", async t => {
   const { DuoBar } = phoneModule("../src/features/chat/DuoWork", {
     "./useElapsedClock": { useElapsedClock: Date.now },
+    "react-native-gesture-handler": {}, "@/ui/SwipeAway": {},
     expo: { requireNativeView: () => "Anchor" },
     "../../../modules/botkins-fold": { Fold: { hasWorkBar: () => true } },
     "react-native": { ScrollView: "ScrollView", View: "View", Modal: "Modal" },
@@ -229,6 +240,7 @@ test("Todos and Activity live only in the native Touch Bar, including while atta
 test("a missing native view cannot create a second work toolbar", async t => {
   const { DuoBar } = phoneModule("../src/features/chat/DuoWork", {
     "./useElapsedClock": { useElapsedClock: Date.now },
+    "react-native-gesture-handler": {}, "@/ui/SwipeAway": {},
     expo: {}, "../../../modules/botkins-fold": { Fold: null }, "react-native": {},
     "lucide-react-native": {}, "@/ui/Screen": {}, "@/ui": { useTheme: () => ({ colors: {} }) },
   });

@@ -29,6 +29,7 @@ function harness() {
     "expo-router": { useLocalSearchParams: () => ({}), router: { push: (path: string) => events.push(path), replace: (path: string) => events.push(path), canGoBack: () => true, back: () => events.push("back"), dismissTo: () => events.push("join") } },
     "@/ui": views({ useTheme: () => ({ colors: {} }), brand: {}, radius: {}, space: { sm: 8, md: 12, lg: 16, xl: 20 }, haptic: { tap: noop, success: noop, warn: noop } }),
     "@/ui/duoLayout": layout, "@/ui/useShape": { useShape: () => ({ duo: true, margins: {} }) },
+    "@/ui/SwipeAway": { SwipeAway: ({ children }: { children: unknown }) => children },
     "@/link/client": { LinkError: Error }, "@/link/pairing": pairing, "@/link/relay": { isRelayHost: () => false },
     "@/state/useAppActive": { useAppActive: () => app.active }, "@/state/store": { showToast: () => events.push("toast") },
     "@/state/prefs": { startPath: noop, usePrefs: { getState: noop } }, "@/state/profile": { useProfile: { getState: () => ({}) } },

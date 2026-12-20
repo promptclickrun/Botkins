@@ -31,6 +31,7 @@ import {
   isInLeadingEdge,
   isInTrailingEdge,
   leadingDirection,
+  railEdges,
   screenSwipeOptions,
   shouldCommitEdgeSwipe,
   shouldDismissSheetDown,
@@ -274,6 +275,24 @@ test("native back stays edge-only around horizontal content and honors Reduce Mo
     assert.equal(sliderPage.fullScreenGestureEnabled, true);
     assert.equal(sliderPage.gestureResponseDistance?.end, EDGE_SWIPE_ZONE);
   }
+});
+
+test("iPhone Duo: the edge zones reach past the side rail, on its side only", () => {
+  // The opened Duo's rail takes the window's first 84 points; a notch in landscape is on both sides and is no rail.
+  const duo = { rail: "left" as const, left: 84, right: 0 };
+  assert.deepEqual(railEdges(duo, false), { leading: 84, trailing: 0 });
+  assert.deepEqual(railEdges({ rail: "right", left: 0, right: 84 }, false), { leading: 0, trailing: 84 });
+  assert.deepEqual(railEdges(duo, true), { leading: 0, trailing: 84 }, "RTL: a left rail is on the trailing side");
+  assert.deepEqual(railEdges({ rail: null, left: 59, right: 59 }, false), { leading: 0, trailing: 0 });
+
+  assert.deepEqual(edgeStripHitSlop("leading", false, EDGE_SWIPE_ZONE, 84), { left: 0, width: 104 });
+  assert.deepEqual(edgeStripHitSlop("trailing", true, EDGE_SWIPE_ZONE, 84), { left: 0, width: 104 });
+  assert.deepEqual(edgeStripHitSlop("trailing", false, EDGE_SWIPE_ZONE, 0), { right: 0, width: 20 });
+
+  // Back in a pushed chat starts on the page's own edge, not under the rail.
+  const chat = screenSwipeOptions("chat/[id]", { reduceMotion: false, isIOS: true, leadingRail: 84 });
+  assert.deepEqual(chat.gestureResponseDistance, { end: 104 });
+  assert.equal(screenSwipeOptions("settings/index", { reduceMotion: false, isIOS: true, leadingRail: 84 }).gestureResponseDistance, undefined, "a full-screen swipe needs no strip");
 });
 
 test("forward history records pops, navigates forward, clears on new navigation or tab switch, and never revives deleted items", () => {
@@ -547,6 +566,9 @@ test("static audit: Android predictive back, native swipe options, Reduce Motion
   assert.match(drawer, /onAccessibilityEscape/);
   assert.match(drawer, /closingRef/);
   assert.match(paneSheet, /edgeStripHitSlop\("leading",\s*rtl\)/);
+  // iPhone Duo's sheets are full screen, with no swipe of their own: the root gives each one SwipeAway.
+  assert.match(layout, /isSheet\(props\.route\.name\)\) return screen;[\s\S]{0,120}<SwipeAway close=/);
+  assert.match(layout, /screenLayout=\{screenLayout\}/);
   assert.match(workers, /<GestureHandlerRootView/);
   assert.match(forwardHistory, /state\.parts\.channels/);
   assert.doesNotMatch(joinScreen, /BackHandler\.addEventListener/);

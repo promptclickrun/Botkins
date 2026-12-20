@@ -25,6 +25,8 @@ export const EDGE_SWIPE = {
   SHEET_DISMISS_DISTANCE: 84,
   /** Downward velocity (pt/s) that commits a sheet dismiss flick. */
   SHEET_DISMISS_VELOCITY: 600,
+  /** Height of the strip at the top of a custom sheet (its header) that drags it down. */
+  SHEET_GRAB_HEIGHT: 60,
   /** Margin inside left/right screen edges on Android where the OS owns system back gestures. */
   ANDROID_SYSTEM_EDGE: 24,
   /** Width of Android's inner-edge pane swipe band sitting just inside ANDROID_SYSTEM_EDGE. */
@@ -112,16 +114,33 @@ export function edgeSafeHitSlop(zone: number = EDGE_SWIPE_ZONE): { left: number;
 }
 
 /**
+ * The side rail's width on each logical side (iPhone Duo puts the system bars in a vertical bar on
+ * one edge). The window's first points on that side are the rail's, so a full-window edge zone
+ * must reach past it to the content's own edge. Zero where there is no rail: a notch's inset on
+ * both sides in landscape is not one, and the zone stays at the window's edge.
+ */
+export function railEdges(
+  shape: { rail: "left" | "right" | null; left: number; right: number },
+  rtl: boolean,
+): { leading: number; trailing: number } {
+  const left = shape.rail === "left" ? Math.max(0, shape.left) : 0;
+  const right = shape.rail === "right" ? Math.max(0, shape.right) : 0;
+  return rtl ? { leading: right, trailing: left } : { leading: left, trailing: right };
+}
+
+/**
  * RNGH hitSlop restricting a parent pan detector strictly to the leading or trailing edge zone.
- * Keeps interior touches and button taps completely unaffected.
+ * Keeps interior touches and button taps completely unaffected. `rail` (railEdges) widens the zone
+ * of a full-window detector so it reaches past the side rail on that side.
  */
 export function edgeStripHitSlop(
   side: EdgeSide,
   rtl: boolean,
   zone: number = EDGE_SWIPE_ZONE,
+  rail: number = 0,
 ): { left?: number; right?: number; width: number } {
   const onLeft = (side === "leading" && !rtl) || (side === "trailing" && rtl);
-  return onLeft ? { left: 0, width: zone } : { right: 0, width: zone };
+  return onLeft ? { left: 0, width: zone + rail } : { right: 0, width: zone + rail };
 }
 
 /** Whether an interior swipe starting at screen-space x is clear of both navigation edge zones. */
@@ -348,10 +367,14 @@ export type StackSwipeOptions = {
   animationMatchesGesture?: boolean;
 };
 
-/** Computes native-stack gesture and motion options for a pushed route. */
+/**
+ * Computes native-stack gesture and motion options for a pushed route. `leadingRail` (railEdges)
+ * is the side rail's width on the leading side: the stack measures its strip from the window's
+ * edge, so the strip reaches past the rail to the page's own edge.
+ */
 export function screenSwipeOptions(
   routeName: string,
-  opts: { reduceMotion: boolean; isSheetOrModal?: boolean; isIOS?: boolean } = { reduceMotion: false },
+  opts: { reduceMotion: boolean; isSheetOrModal?: boolean; isIOS?: boolean; leadingRail?: number } = { reduceMotion: false },
 ): StackSwipeOptions {
   const isSheetOrModal = opts.isSheetOrModal ?? false;
   const isIOS = opts.isIOS ?? true;
@@ -363,7 +386,7 @@ export function screenSwipeOptions(
   return {
     gestureEnabled,
     fullScreenGestureEnabled: edgeOnly || (isIOS && allowsFullScreenSwipe(routeName, isSheetOrModal)),
-    ...(edgeOnly && { gestureResponseDistance: { end: EDGE_SWIPE_ZONE } }),
+    ...(edgeOnly && { gestureResponseDistance: { end: EDGE_SWIPE_ZONE + (opts.leadingRail ?? 0) } }),
     keyboardHandlingEnabled: true,
     animation: opts.reduceMotion ? "fade" : "default",
     ...(opts.reduceMotion ? { animationMatchesGesture: true } : {}),

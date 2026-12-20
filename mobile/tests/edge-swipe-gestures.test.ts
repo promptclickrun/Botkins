@@ -84,6 +84,7 @@ function makeGestureHarness() {
     },
     useReducedMotion: () => false,
     useSharedValue: (v: unknown) => ({ value: v }),
+    withDelay: (_ms: number, v: unknown) => v,
     withRepeat: (v: unknown) => v,
     withSpring: (v: unknown) => v,
     withTiming: (v: unknown, _cfg?: unknown, cb?: (done: boolean) => void) => {
@@ -350,6 +351,7 @@ test("EdgeSwipeHost: iOS leading/trailing edge swipes, RTL mirroring, forward fa
     hasTrailing: boolean;
     canGoForward: boolean;
     sheet?: boolean;
+    shape?: { rail: "left" | "right" | null; left: number; right: number };
   }) => {
     const h = makeGestureHarness();
     const rn = makeRN({ width: 390, height: 844, os: opts.os, rtl: opts.rtl });
@@ -383,6 +385,7 @@ test("EdgeSwipeHost: iOS leading/trailing edge swipes, RTL mirroring, forward fa
       },
       "./haptics": { haptic: { select() {} } },
       "./theme": { lift: () => ({}), useTheme: () => ({ colors: COLORS, dark: false }) },
+      "./useShape": { useShape: () => opts.shape ?? { rail: null, left: 0, right: 0 } },
     }) as {
       EdgeSwipeHost: React.ComponentType<{ children?: unknown }>;
       useEdgePaneRegistration: (arg: Record<string, unknown>) => void;
@@ -455,6 +458,12 @@ test("EdgeSwipeHost: iOS leading/trailing edge swipes, RTL mirroring, forward fa
   });
   assert.deepEqual(rtlIos.actions, ["open-leading", "forward"]);
   await rtlIos.unmount();
+
+  // iPhone Duo: the rail covers the window's first points, so the strip reaches past it; the other side stays 20 wide.
+  const duo = await runScenario({ os: "ios", canGoBack: false, hasLeading: true, hasTrailing: true, canGoForward: false, shape: { rail: "left", left: 84, right: 0 } });
+  assert.deepEqual(duo.leadingPan.hitSlop, { left: 0, width: 84 + EDGE_SWIPE_ZONE });
+  assert.deepEqual(duo.trailingPan.hitSlop, { right: 0, width: EDGE_SWIPE_ZONE });
+  await duo.unmount();
 
   // 4. Android disables both OS edge pans and uses directional 40pt inner-edge bands leaving both OS edges and middle free.
   const androidRoot = await runScenario({ os: "android", canGoBack: false, hasLeading: true, hasTrailing: true, canGoForward: true });
@@ -577,4 +586,48 @@ test("Drawer closes via swipe toward its leading edge, cancels midway, and mirro
 
     await mounted.unmount();
   }
+});
+
+test("SwipeAway: a sheet with no swipe of its own is dragged away by its header or its leading edge", async () => {
+  const run = async (props: { leaves?: boolean } = {}) => {
+    const h = makeGestureHarness();
+    let closed = 0;
+    const { SwipeAway } = phoneModuleForPlatform("../src/ui/SwipeAway", "ios", {
+      "react-native": makeRN({ width: 951, height: 669 }),
+      "react-native-gesture-handler": h.gestureHandler,
+      "react-native-reanimated": h.reanimated,
+      "react-native-worklets": h.worklets,
+    }) as { SwipeAway: React.ComponentType<{ close: () => void; leaves?: boolean; children?: unknown }> };
+    const mounted = await mount(el(SwipeAway, { close: () => closed++, ...props }, el("View")));
+    const [side, down] = h.pans.slice(-2);
+    return { side: side!, down: down!, closed: () => closed, unmount: mounted.unmount };
+  };
+  const end = (translationX: number, translationY: number, velocityX = 0, velocityY = 0, canceled = false) => ({ canceled, translationX, translationY, velocityX, velocityY });
+
+  const sheet = await run();
+  // Only the header strip drags down, and only downward, so the list under it keeps its scroll.
+  assert.deepEqual(sheet.down.hitSlop, { top: 0, height: EDGE_SWIPE.SHEET_GRAB_HEIGHT });
+  assert.equal(sheet.down.activeOffsetY, 10);
+  assert.equal(sheet.down.failOffsetY, -10);
+  assert.deepEqual(sheet.side.hitSlop, { left: 0, width: EDGE_SWIPE_ZONE });
+  await act(async () => sheet.down.onDeactivate?.(end(0, 40)));
+  await act(async () => sheet.side.onDeactivate?.(end(30, 0)));
+  await act(async () => sheet.down.onDeactivate?.(end(0, 200, 0, 0, true)));
+  assert.equal(sheet.closed(), 0, "a short or interrupted drag comes back");
+  await act(async () => sheet.down.onDeactivate?.(end(0, EDGE_SWIPE.SHEET_DISMISS_DISTANCE)));
+  assert.equal(sheet.closed(), 1, "pulled down by its header");
+  await act(async () => sheet.down.onDeactivate?.(end(0, 24, 0, EDGE_SWIPE.SHEET_DISMISS_VELOCITY)));
+  assert.equal(sheet.closed(), 2, "flicked down");
+  await act(async () => sheet.side.onDeactivate?.(end(EDGE_SWIPE.COMMIT_DISTANCE, 0)));
+  assert.equal(sheet.closed(), 3, "swiped in from its leading edge");
+  await act(async () => sheet.side.onDeactivate?.(end(-200, 0)));
+  assert.equal(sheet.closed(), 3, "the other way does nothing");
+  await sheet.unmount();
+
+  // A work page closes once it has slid off.
+  const page = await run({ leaves: true });
+  await act(async () => page.down.onDeactivate?.(end(0, 120)));
+  await act(async () => page.side.onDeactivate?.(end(90, 0)));
+  assert.equal(page.closed(), 2);
+  await page.unmount();
 });

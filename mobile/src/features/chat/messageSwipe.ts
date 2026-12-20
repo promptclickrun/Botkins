@@ -23,12 +23,15 @@ export const MESSAGE_SWIPE = {
   MAX_X: 96,
 } as const;
 
-/** Whether a touch that starts at `x` on a screen `width` wide may start a swipe (mirrored for RTL). */
-export function swipeStartsAt(x: number, width: number, rtl: boolean = false): boolean {
+/**
+ * Whether a touch that starts at `x` on a screen `width` wide may start a swipe (mirrored for RTL).
+ * `rail` is the side rail's width on each side (railEdges): the edge zones begin past it.
+ */
+export function swipeStartsAt(x: number, width: number, rtl: boolean = false, rail: { leading: number; trailing: number } = { leading: 0, trailing: 0 }): boolean {
   "worklet";
   if (width <= 0) return false;
-  const leftGuard = rtl ? MESSAGE_SWIPE.TIMELINE_GUARD : MESSAGE_SWIPE.EDGE_GUARD;
-  const rightGuard = rtl ? MESSAGE_SWIPE.EDGE_GUARD : MESSAGE_SWIPE.TIMELINE_GUARD;
+  const leftGuard = rtl ? MESSAGE_SWIPE.TIMELINE_GUARD + rail.trailing : MESSAGE_SWIPE.EDGE_GUARD + rail.leading;
+  const rightGuard = rtl ? MESSAGE_SWIPE.EDGE_GUARD + rail.leading : MESSAGE_SWIPE.TIMELINE_GUARD + rail.trailing;
   return x >= leftGuard && x <= width - rightGuard;
 }
 
