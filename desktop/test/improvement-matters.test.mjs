@@ -250,12 +250,14 @@ test("review 2: only the owner's own client-typed reply directly after that aler
   deliver(f, b.matterId, { deliveryId: "alert-b", at: 250 });
   const reply = said("That was me", 300);
   const base = chatWith(alert("alert-a", 200), alert("alert-b", 250), reply);
+  const saves = f.ws.saves;
   for (const [field, value] of [["from", { kind: "bot", botId: "b2" }], ["automatic", true], ["taskResult", { taskId: "t" }],
-    ["taskUpdate", { taskId: "t" }], ["author", { memberId: "m1", name: "Sam" }], ["quote", "Order 1 was charged."],
+    ["taskUpdate", true], ["taskCardId", "t"], ["author", { memberId: "m1", name: "Sam" }], ["quote", "Order 1 was charged."],
     ["taskTitle", "Task"], ["agent", { botId: "b2" }]]) {
     const chat = chatWith(alert("alert-b", 250), { ...reply, [field]: value });
     assert.equal(f.m.replyTarget(chat, 1), null, field);
     assert.equal(f.m.resolveReply(f.work, chat, 1, yes).applied, false, field);
+    assert.equal(f.ws.saves, saves, field);
   }
   const { clientMessageId: _, ...untagged } = reply;
   assert.equal(f.m.replyTarget(chatWith(alert("alert-b", 250), untagged), 1), null, "no durable message identity");

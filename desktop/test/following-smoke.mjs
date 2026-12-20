@@ -67,7 +67,9 @@ try {
     await expect(page.getByText("Tracking in Goals › Following up").first()).toBeVisible();
   }
   const part = () => page.evaluate(async () => (await window.botkins.snapshot()).improvement);
-  assert.equal((await part()).following.length, 1);
+  const tracked = await part();
+  assert.equal(tracked.following.length, 1);
+  const [{ matterId }] = tracked.following;
 
   // Goals > Following up: what, who, next and when on the row.
   await openBoard(page, "Goals");
@@ -90,17 +92,35 @@ try {
   await detail.getByRole("button", { name: "Snooze" }).click();
   await detail.getByRole("button", { name: "Next week" }).click();
   await expect(row).toContainText("Snoozed");
+  await expect(section.getByRole("status")).toHaveText("Snoozed.");
+  const snoozed = await part();
+  assert.equal(snoozed.following[0].matterId, matterId);
+  assert.equal(snoozed.following[0].state, "snoozed");
   await shoot("following-detail");
 
   // Stop asks first; Cancel keeps it.
   await detail.getByRole("button", { name: "Stop tracking" }).click();
   await expect(section.getByRole("alertdialog", { name: "Confirm stop tracking" })).toBeVisible();
   await section.getByRole("alertdialog").getByRole("button", { name: "Cancel" }).click();
+  assert.deepEqual(await part(), snoozed);
 
   // Mark handled: the row leaves the active list.
-  await detail.getByRole("button", { name: "Mark handled" }).click();
+  const handle = detail.getByRole("button", { name: "Mark handled" });
+  await handle.scrollIntoViewIfNeeded();
+  assert.ok(await handle.evaluate((button) => {
+    const { x, y, width, height } = button.getBoundingClientRect();
+    return button.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+  }), "The expanded row must not cover Mark handled");
+  await handle.click();
+  await expect(section.getByRole("status")).toHaveText("Marked handled.");
   await expect(section.getByRole("button", { name: /The refund for order A/ })).toHaveCount(0);
   await expect(section).toContainText("Nothing to follow up on");
+  const history = await page.evaluate((query) => window.botkins.improvementRead(query), {
+    version: 1, hostId: tracked.hostId, type: "matter", matterId,
+  });
+  assert.deepEqual(history.events.map((event) => event.kind), ["tracked", "linked", "snoozed", "handled"]);
+  const sourceRuns = await page.evaluate(async (id) => (await window.botkins.snapshot()).runs.filter((run) => run.chatId === id).map((run) => run.id), chatId);
+  assert.deepEqual(sourceRuns, [runId], "Board actions must not start a chat continuation");
   await shoot("following-handled");
   // The goal carries nothing of the follow-up.
   const goal = (await page.evaluate(async () => (await window.botkins.snapshot()).board)).find((i) => i.kind === "goal");
