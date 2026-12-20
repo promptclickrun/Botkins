@@ -39,8 +39,9 @@ export const LEARNING_COPY = {
   historyEmpty: "Nothing learned yet.",
   notSavedYet: "Not saved on your computer yet. Botkins tries again when it's back, or try now.",
   historyFailed: "Botkins couldn't read the history for every agent. What shows may be incomplete.",
-  answeredYes: "Your agents learn as you go. Change it in Settings › Learning.",
-  answeredNo: "Learning is off. Turn it on in Settings › Learning.",
+  answeredYes: "Your agents learn as you go. Change it in Settings › Chat.",
+  answeredNo: "Learning is off. Turn it on in Settings › Chat.",
+  agentUnavailable: "Learning isn't available for this bot.",
   answeredElsewhere: "Already answered on another device.",
   changedElsewhere: "Changed on another device. Showing the latest.",
   undo: "Undo",
@@ -50,8 +51,8 @@ export const LEARNING_COPY = {
 /** The parts of the policy view (LearningPolicyView) this logic reads. */
 export type PolicyView =
   | { v: 1; available: false; recovery?: { reason: string; message: string } }
-  | { v: 1; available: true; revision: number; consent: { state: "unset" | "skipped" | "yes" | "no" | "legacy" }; needsAnswer: boolean; on: boolean; showUpdates: boolean };
-export type PolicyChange = { requestId: string; expectedRevision: number; setup?: "yes" | "no" | "skip"; botId?: string; learn?: boolean; showUpdates?: boolean };
+  | { v: 1; available: true; revision: number; consent: { state: "unset" | "skipped" | "yes" | "no" | "legacy" }; needsAnswer: boolean; on: boolean; showUpdates: boolean; agents: { id: string; on: boolean }[] };
+export type PolicyChange = { requestId: string; expectedRevision: number; setup?: "yes" | "no" | "skip"; botId?: string; learn?: boolean; showUpdates?: boolean; agent?: { botId: string; on: boolean } };
 export type PolicyResult = { applied: boolean; reason?: "retry" | "answered" | "conflict"; revision?: number; view: PolicyView };
 
 /** The computer holds its learning record for recovery (marker -1, or a view with `recovery`): nothing is sent there. */
@@ -84,7 +85,7 @@ export function newRequestId(kind: string, random: () => number = Math.random, n
 
 /** One change the person made, kept until the computer answers. `key` names the switch it changes. */
 export type Intent = {
-  key: "setup" | "learn" | "showUpdates";
+  key: "setup" | "learn" | "showUpdates" | `agent:${string}`;
   requestId: string;
   change: PolicyChange;
   base?: boolean | string;
@@ -96,7 +97,7 @@ export type Intent = {
 };
 
 /** The policy field an intent changes: setup and Learn as you go are both consent. */
-export const intentField = (intent: Pick<Intent, "key">) => (intent.key === "showUpdates" ? "showUpdates" : "consent");
+export const intentField = (intent: Pick<Intent, "key">) => (intent.key === "setup" || intent.key === "learn" ? "consent" : intent.key);
 
 /**
  * The intent for a setup answer, made against the view the question was shown with (also when the answer is a
@@ -111,6 +112,11 @@ export const setupIntent = (answer: "yes" | "no" | "skip", view: Extract<PolicyV
 export function switchIntent(key: "learn" | "showUpdates", value: boolean, view: Extract<PolicyView, { available: true }>, now = Date.now()): Intent {
   const requestId = newRequestId(key);
   return { key, requestId, change: { requestId, expectedRevision: view.revision, [key]: value }, base: key === "learn" ? view.on : view.showUpdates, at: now };
+}
+
+export function agentIntent(botId: string, on: boolean, expectedRevision: number): Intent {
+  const requestId = newRequestId("agent");
+  return { key: `agent:${botId}`, requestId, change: { requestId, expectedRevision, agent: { botId, on } }, at: Date.now() };
 }
 
 /** Adds an intent to what waits to be sent: a newer one for the same switch replaces the older. */

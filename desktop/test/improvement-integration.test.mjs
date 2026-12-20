@@ -94,9 +94,11 @@ test("one host: learning, Following up and rolling context together; rollback ke
   ws = open(t, dir, ROLLED_BACK);
   assert.equal(ws.proactive.recommendations, undefined, "rollback override wins over the selector");
   assert.equal(ws.learningPolicy.view().available, false);
+  assert.equal(ws.snapshot().settings.learningRevision, undefined, "the local window can use the legacy switch after rollback");
   assert.equal(ws.followingOn, false);
   assert.equal(followingPart(ws, ws.followingOn), undefined, "no rows go to devices while off");
-  assert.notEqual(ws.following.improvementRead({ version: 1, hostId: before.matters.improvementMatters.hostId, type: "matter", matterId: made.matterId }).type, "matter");
+  const query = { version: 1, hostId: before.detail.hostId, type: "matter", matterId: made.matterId };
+  assert.deepEqual(ws.following.improvementRead(query), { version: 1, status: "unsupported" });
   assert.deepEqual(ws.proactive.config(first.id), before.preferences);
   // The due job does not run while rolled back.
   assert.equal(ws.followUpJobs, undefined);

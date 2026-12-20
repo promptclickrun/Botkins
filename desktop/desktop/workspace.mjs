@@ -1089,6 +1089,8 @@ export class Workspace {
     // desktop/learning-policy.mjs). Inert unless BOTKINS_ENABLE_LEARNING_POLICY=1 until its gates clear.
     this.learningPolicy = new LearningPolicy(this, options?.learningPolicy);
     if (!this.learningPolicy.enabled) {
+      // A rollback keeps the projected switches but no longer serves revisioned policy writes.
+      delete this.state.settings.learningRevision;
       try { this.hillClimber.importPlugin(); } catch (error) { console.error('Hill Climber import:', error.message); }
     } else {
       let epoch = this.learningPolicy.epoch;

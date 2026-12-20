@@ -9,6 +9,7 @@ import { fakeClient, tempDir } from "./fake-copilot.mjs";
 import { deviceCall } from "../desktop/device-call.mjs";
 import { tickChatSchedules } from "../desktop/schedules.mjs";
 import { followingPart, messageSource } from "../desktop/improvement/following.mjs";
+import { trackCommand } from "../src/shared/following.ts";
 
 const OWNER = { principal: { kind: "owner" } };
 const MIN = 60_000;
@@ -21,8 +22,8 @@ function host(t, { following = true } = {}) {
     h.turns.push({ prompt, tools: session.toolNames() });
     return { data: { content: await h.turn(prompt, session) } };
   });
-  h.boot = () => {
-    const ws = new Workspace(dir, client, () => {}, { following: { enabled: following } });
+  h.boot = (enabled = following) => {
+    const ws = new Workspace(dir, client, () => {}, { following: { enabled } });
     t.after(() => ws.close());
     ws.state.settings.upkeepModel = { provider: "copilot", model: "little-owl" };
     // Unsolicited suggestions off: explicit follow-ups never depend on them.
@@ -40,7 +41,7 @@ function host(t, { following = true } = {}) {
     return ws;
   };
   h.boot();
-  h.rows = () => followingPart(h.ws, true)?.following ?? [];
+  h.rows = () => followingPart(h.ws, h.ws.followingOn)?.following ?? [];
   h.row = (title) => h.ws.matters.matters.find((m) => m.title === title);
   h.tick = (at) => tickChatSchedules(h.ws, at);
   return h;
@@ -119,6 +120,36 @@ test("Track this from the phone and an agent commitment both run on the schedule
   assert.deepEqual(h.checks.slice(2).map((c) => c.packet.followUp.title), ["Refund for order B"]);
   assert.equal(h.row("Refund for order B").checkPending, false);
   assert.equal(ws.matters.deliveries.length, 1, "no second alert");
+});
+
+test("the same short subject leads the row and alert, including watches from older clients", async (t) => {
+  const h = host(t);
+  const ws = h.ws;
+  const botId = ws.state.bots[0].id;
+  const now = Date.now();
+  const text = "Got it, Acme promised your $84 refund within five business days and I'll check with them again on Friday.";
+  const chats = [ws.chat(ws.createChat(botId)), ws.chat(ws.createChat(botId))];
+  for (const [i, chat] of chats.entries()) {
+    chat.messages.push({ role: "assistant", text, time: now });
+    const cmd = trackCommand(ws.snapshot().improvement, { botId, chatId: chat.id, messageTime: now, text, now });
+    if (i) cmd.title = text.slice(0, 79) + "…";
+    const receipt = await h.call("improvementMutate", [{ ...cmd, nextCheckAt: now + MIN }], OWNER);
+    assert.equal(receipt.status, "applied");
+  }
+  assert.deepEqual(h.rows().map(r => r.title), ["Acme promised your $84 refund", "Acme promised your $84 refund"]);
+  h.answer = () => ({ status: "changed", fact: "Acme denied the claim", action: "Review the decision", reAlertWhen: "A new decision arrives" });
+  await h.tick(now + 90_000);
+  for (const chat of chats) assert.equal(chat.messages.at(-1).text, "Acme promised your $84 refund: Acme denied the claim\n\nReview the decision");
+  const ids = ws.matters.deliveries.map(d => d.deliveryId);
+  assert.equal(ids.length, 2);
+  ws.close();
+  const off = h.boot(false);
+  assert.deepEqual(h.rows(), []);
+  off.close();
+  const restored = h.boot();
+  assert.equal(h.rows().length, 2);
+  await h.tick(now + 2 * MIN);
+  assert.deepEqual(restored.matters.deliveries.map(d => d.deliveryId), ids, "no duplicate alerts after rollback and re-enable");
 });
 
 test("a verified reply in a real owner turn is recorded against its alert, and the next check sees it", async (t) => {

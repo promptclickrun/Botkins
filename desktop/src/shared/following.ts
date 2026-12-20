@@ -97,14 +97,35 @@ export function followingCommand(part: FollowingPart, row: Pick<FollowingRow, "m
   return { version: 1, hostId: part.hostId, idempotencyKey: key, expectedRevision: row.revision, matterId: row.matterId, ...change } as ImprovementCommand;
 }
 
+/** Store a short subject in the outbox, not a clipped copy of the bot's reply. */
+function trackSubject(text: string): string {
+  const parts = text.slice(0, 1024)
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+    .replace(/\*\*|__|~~|`/g, "")
+    .split(/\n\s*\n|(?:^|\n)\s*(?:#{1,6}|>|[-*+]|\d+[.)])\s+|[.!?]\s+/)
+    .map((line) => line.replace(/[\s\x00-\x1f\x7f]+/g, " ").trim()
+      .replace(/^(?:got it|ok(?:ay)?|sure|yes|done|noted|understood|of course|will do)(?:[,.!:;]+|\s+[-–—])\s*/i, "")
+      .replace(/[.!?:;,]+$/, ""))
+    .filter(Boolean);
+  let subject = parts.find((s) => s.split(" ").length >= 3) ?? parts[0] ?? "";
+  if (subject.length > 60) {
+    const clause = subject.split(/[:;,]\s|\s[-–—]\s/, 1)[0];
+    if (clause.length >= 16 && clause.length <= 60) subject = clause;
+    else {
+      const end = subject.lastIndexOf(" ", 59);
+      subject = subject.slice(0, end >= 16 ? end : 59).replace(/[\uD800-\uDBFF]$/, "") + "…";
+    }
+  }
+  return subject.charAt(0).toUpperCase() + subject.slice(1);
+}
+
 /** "Track this" on a message: one private row for that message, checked tomorrow morning by default. */
 export function trackCommand(
   part: FollowingPart,
   { botId, chatId, messageTime, text, now }: { botId: string; chatId: string; messageTime: number; text: string; now: number },
   key = newKey(),
 ): ImprovementCommand {
-  const first = text.replace(/[\x00-\x1f\x7f]+/g, " ").replace(/\s+/g, " ").trim();
-  const title = (first.length > 80 ? first.slice(0, 79).trimEnd() + "…" : first) || "Follow up on this message";
+  const title = trackSubject(text) || "Follow up on this message";
   return {
     version: 1, hostId: part.hostId, idempotencyKey: key, expectedRevision: 0, type: "track", botId,
     sourceId: "chat:" + chatId + ":" + messageTime, title, next: "Check back on this", nextCheckAt: at(now, 1, 9),

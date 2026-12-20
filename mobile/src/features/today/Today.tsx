@@ -603,6 +603,7 @@ export function TodayContent({ seen }: { seen?: SeenSignal }) {
     return (board ?? []).filter((item) => item.status === "open" && !(item.snoozedUntil && item.snoozedUntil > now));
   }, [board]);
   const allGoals = useMemo(() => (board ?? []).filter((item) => item.kind === "goal"), [board]);
+  const following = usePart("improvement");
   const done = useMemo(() => (board ?? []).filter((item) => item.status !== "open").sort((a, b) => b.updatedAt - a.updatedAt), [board]);
   const shownPanels = useMemo(() => (panels ?? []).filter((panel) => !panel.hidden), [panels]);
   const hiddenPanels = useMemo(() => (panels ?? []).filter((panel) => panel.hidden), [panels]);
@@ -616,7 +617,7 @@ export function TodayContent({ seen }: { seen?: SeenSignal }) {
         : openAll.filter((item) => item.kind === segment).length;
   const filled = SEGMENTS.filter((segment) => count(segment.value) > 0);
   // Panels stays offered, so a first panel can always be asked for.
-  const options = filled.length >= 2 ? SEGMENTS.filter((segment) => segment.value === "panels" || count(segment.value) > 0) : SEGMENTS;
+  const options = filled.length >= 2 ? SEGMENTS.filter((segment) => segment.value === "panels" || (segment.value === "goal" && following) || count(segment.value) > 0) : SEGMENTS;
   const segment = options.some((option) => option.value === chosen) ? chosen : options[0].value;
   const showing = segment !== "panels" && finished;
 
@@ -652,9 +653,9 @@ export function TodayContent({ seen }: { seen?: SeenSignal }) {
           {segment !== "panels" ? (
             <>
               {segment === "feed" && <FeedBriefHeader />}
+              {segment === "goal" && !showing && following && <FollowingUp bots={allBots} goals={allGoals} openGoal={openGoal} />}
               {segment === "goal" && canGoalWorkspaces ? (
                 <>
-                  {!showing && <FollowingUp bots={allBots} goals={allGoals} openGoal={openGoal} />}
                   <GoalsList items={list} allGoals={allGoals} bots={bots} showFinished={showing} />
                   {list.filter((item) => !item.parentGoalId).length === 0 &&
                     (showing ? (

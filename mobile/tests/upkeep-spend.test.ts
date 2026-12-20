@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createElement } from "react";
+import { act, createElement } from "react";
 import { learningHost, SELF_IMPROVEMENT, UPKEEP, upkeepSpendToday } from "../src/features/bots/upkeep";
 import { scopeId } from "../src/state/unified";
 import { mount, phoneModule } from "./render-phone";
@@ -34,6 +34,7 @@ test("legacy budget holds and limit fields never offer a limit, while the owner 
       "react-native": { Alert: {}, View: "View" },
       "@react-native-community/datetimepicker": {},
       "@/state/store": { useApp: (fn: Function) => fn(state) },
+      "@/state/learning": { useLearning: () => undefined, learningReady: () => false },
       "@/state/hooks": {
         useBot: () => bot, useBots: () => [bot], useSettings: () => ({}), useCan: () => true, useCapability: () => true,
         useChats: () => [{ id: "c" }], usePart: (key: "meta" | "proactive") => state.parts[key],
@@ -75,6 +76,8 @@ test("legacy budget holds and limit fields never offer a limit, while the owner 
       assert.equal(spend.props.value, "$0.125");
       assert.ok(page.root.root.findByProps({ title: "Stop upkeep" }));
       assert.deepEqual(titles(page).filter((t) => limitWords.test(t)), []);
+      await act(async () => page.root.root.findByProps({ title: "Learn from chats" }).props.onToggle(false));
+      assert.deepEqual(calls[1], ["secondary", "setBotLearning", "b", { on: false }]);
     } else {
       assert.deepEqual(calls, [], "a member never reads the bot's learning");
       assert.deepEqual(titles(page).filter((t) => t === "Spent today"), []);

@@ -42,6 +42,7 @@ writeFileSync(file, JSON.stringify(ws));
 
 app = await launch();
 let errors = [];
+let query;
 try {
   const page = await home(app);
   page.on("pageerror", (e) => errors.push(e.message));
@@ -115,9 +116,8 @@ try {
   await expect(section.getByRole("status")).toHaveText("Marked handled.");
   await expect(section.getByRole("button", { name: /The refund for order A/ })).toHaveCount(0);
   await expect(section).toContainText("Nothing to follow up on");
-  const history = await page.evaluate((query) => window.botkins.improvementRead(query), {
-    version: 1, hostId: tracked.hostId, type: "matter", matterId,
-  });
+  query = { version: 1, hostId: tracked.hostId, type: "matter", matterId };
+  const history = await page.evaluate((query) => window.botkins.improvementRead(query), query);
   assert.deepEqual(history.events.map((event) => event.kind), ["tracked", "linked", "snoozed", "handled"]);
   const sourceRuns = await page.evaluate(async (id) => (await window.botkins.snapshot()).runs.filter((run) => run.chatId === id).map((run) => run.id), chatId);
   assert.deepEqual(sourceRuns, [runId], "Board actions must not start a chat continuation");
@@ -130,7 +130,19 @@ try {
   await app.close();
 }
 
+// Roll back with a real stored matter and the same local window API, outside Link.
+delete env.BOTKINS_ENABLE_FOLLOWING;
+app = await launch();
+try {
+  const page = await home(app);
+  assert.equal(await page.evaluate(async () => (await window.botkins.snapshot()).improvement), undefined);
+  assert.deepEqual(await page.evaluate((query) => window.botkins.improvementRead(query), query), { version: 1, status: "unsupported" });
+} finally {
+  await app.close();
+}
+
 // Restart: still handled, one matter, no check scheduled.
+env.BOTKINS_ENABLE_FOLLOWING = "1";
 app = await launch();
 try {
   const page = await home(app);

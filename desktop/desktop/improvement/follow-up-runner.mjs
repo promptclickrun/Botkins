@@ -12,6 +12,7 @@
 import { createHash } from "node:crypto";
 import { parseModelJson } from "../model-json.mjs";
 import { FollowUpJobs } from "./follow-up-jobs.mjs";
+import { followUpSubject } from "./follow-up.mjs";
 
 const OWNER = "owner";
 const PASS = { id: "follow-up-check" };
@@ -139,7 +140,7 @@ function post(ws, delivery) {
   return () => {
     const before = { length: chat.messages.length, time: chat.time, unread: chat.unread };
     const time = Math.max(Date.now(), delivery.at);
-    const title = matter.title ? matter.title + ": " : "";
+    const title = matter.title ? followUpSubject(matter.title) + ": " : "";
     chat.messages.push({ role: "assistant", text: title + delivery.fact + "\n\n" + delivery.action, time,
       runId: delivery.deliveryId, proactiveRunId: delivery.deliveryId, followUp: { matterId: delivery.matterId } });
     chat.time = time;

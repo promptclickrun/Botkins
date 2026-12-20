@@ -25,7 +25,7 @@ import { create } from "zustand";
 import { callHost, hostView, pooledEntries } from "@/state/link";
 import { forget, keep, readKept } from "@/state/keep";
 import { onComputerChange, useApp } from "@/state/store";
-import { afterAnswer, type Intent, LEARNING_COPY, LEARNING_POLICY_CAP, type PolicyChange, type PolicyResult, type PolicyView, policyAvailable, policyHeld, queueIntent, recoveryMessage, sendIntent, setupIntent, switchIntent } from "../../../desktop/src/shared/learningConsent";
+import { afterAnswer, agentIntent, type Intent, LEARNING_COPY, LEARNING_POLICY_CAP, type PolicyChange, type PolicyResult, type PolicyView, policyAvailable, policyHeld, queueIntent, recoveryMessage, sendIntent, setupIntent, switchIntent } from "../../../desktop/src/shared/learningConsent";
 
 const KEY = "botkins.learning.intents.v2.";
 const INDEX = "botkins.learning.hosts.v2";
@@ -274,11 +274,15 @@ export function answerSetup(host: string, answer: "yes" | "no" | "skip", botId?:
 /** The first-bot step showed the question for this computer: only then may leaving it record "skip". */
 export const markAsked = (host: string) => patch(host, { asked: true });
 
-/** A switch in Settings › Learning, made against what the person sees there, including an unsent change. */
+/** A switch in Settings › Chat, made against what the person sees there, including an unsent change. */
 export function changeLearning(host: string, key: "learn" | "showUpdates", value: boolean) {
   const state = hostLearning(host);
   if (!policyAvailable(state.view)) return Promise.resolve();
   return add(host, switchIntent(key, value, state.view));
+}
+
+export function changeAgentLearning(host: string, botId: string, on: boolean, revision: number) {
+  return add(host, agentIntent(botId, on, revision));
 }
 
 /** Try again: sends what is held now. */
@@ -314,8 +318,8 @@ const markers = new Map<string, number | undefined>();
 function check() {
   for (const host of knownHosts()) {
     const status = hostStatus(host);
-    // A member never sees the owner's learning: what showed goes, what waits stays and is never sent there.
-    if (status.synced && status.member && hostLearning(host).view) forgetShown(host);
+    // Never show the old policy after a rollback or loss of owner access. Keep unsent changes bound to this host.
+    if (status.synced && (status.member || !status.capable) && hostLearning(host).view) forgetShown(host);
     const ready = learningReady(host);
     // The owner-only marker (settings.learningRevision): another device's change reads the view again.
     const moved = markers.has(host) && markers.get(host) !== status.marker;

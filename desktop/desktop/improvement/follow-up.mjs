@@ -57,6 +57,17 @@ export function due(rows, now) {
   return watches.parse(rows).filter(m => m.job.nextCheckAt !== null && m.job.nextCheckAt <= now);
 }
 
+/** Keep previously tracked replies and agent commitments concise without rewriting their receipts.
+ * @param {string} title */
+export function followUpSubject(title) {
+  const subject = title.replace(/^(?:got it|okay|sure|noted)[,.:!]+\s+/i, '').trim() || title;
+  const lead = subject.split(/\s+(?:within|and I['’]ll|so I['’]ll)\s+|[.!?;]\s+/i, 1)[0];
+  if (lead.length >= 16 && lead.length <= 60) return lead;
+  if (subject.length <= 60) return subject;
+  const end = subject.lastIndexOf(' ', 60);
+  return subject.slice(0, end >= 16 ? end : 60).replace(/[\uD800-\uDBFF]$/, '');
+}
+
 /** @param {Matter[]} rows @param {HostContext} ctx */
 export function followingRows(rows, ctx) {
   if (!authorized(ctx, ctx.hostId)) return [];
@@ -64,7 +75,7 @@ export function followingRows(rows, ctx) {
     if (!authorized(ctx, m.hostId, m.botId) || !m.projection || m.job.nextCheckAt === null) return [];
     const { matterId, revision, botId, title, next, state, checkPending } = m;
     const { projectionId, goalId } = m.projection;
-    return [followingRow.parse({ matterId, revision, botId, title, next, state, checkPending,
+    return [followingRow.parse({ matterId, revision, botId, title: followUpSubject(title), next, state, checkPending,
       projectionId, nextCheckAt: m.job.nextCheckAt, ...(goalId && { goalId }) })];
   });
 }

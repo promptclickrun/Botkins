@@ -6,7 +6,7 @@ Three parts ship together and are all off by default:
 | --- | --- | --- | --- |
 | Owner learning policy (one setup question, quiet history, Undo) | `BOTKINS_ENABLE_LEARNING_POLICY=1` | `learning-policy-v1` (`learningPolicy`, `setLearningPolicy`) | `desktop/desktop/learning-policy.mjs`, `learning-rules.mjs`, `hill-climber.mjs` |
 | Goals > Following up (private matters, independent checks) | `BOTKINS_ENABLE_FOLLOWING=1` | `continuous-improvement-v1` (`improvementRead`, `improvementMutate`) | `desktop/desktop/improvement/` |
-| Rolling recommendation context for Proactive | Workspace option `recommendationContext` | none | `desktop/desktop/proactive-recommendations.mjs` |
+| Rolling recommendation context for Proactive | Test harness only: `recommendationContext` | none | `desktop/desktop/proactive-recommendations.mjs` |
 
 While Following up is on, the host runs each private follow-up on the existing chat schedule tick
 (`desktop/desktop/improvement/follow-up-runner.mjs`). A check reads the owner's private chat the follow-up came from
@@ -52,7 +52,7 @@ so the default stays `lines8`.
 
 Each step needs a separate approval. Nothing in this repository turns a step on.
 
-1. Internal hosts: set the two environment switches on hosts we own. Leave `recommendationContext` unset.
+1. Internal hosts: set the two environment switches on hosts we own. Proactive stays on `lines8`.
 2. A small opt-in group of owners, then a larger one. Keep a control group on the earlier behavior.
 3. Recommendation context only after a benchmark run with measured counters passes the gate above.
 
@@ -84,8 +84,9 @@ To roll back:
 
 1. Unset `BOTKINS_ENABLE_LEARNING_POLICY` and `BOTKINS_ENABLE_FOLLOWING`, and restart the host. Devices stop seeing the
    capabilities. Learning falls back to the per-bot switches.
-2. Set the Workspace option `recommendationContextRollback: true`. It wins over any `recommendationContext` and restores
-   `lines8` without erasing stored delivery history, watches or preferences.
+2. No Proactive change is needed on a running host. It uses `lines8` and has no setting or environment variable for
+   recommendation context. In a test harness that constructs `Workspace` directly, omit `recommendationContext` or pass
+   `recommendationContextRollback: true` to override the test variant and restore `lines8`.
 
 Turning the switches back on restores the same consent, opt-outs, rows, checks and history.
 `desktop/test/improvement-integration.test.mjs` checks this round trip on one host, and
