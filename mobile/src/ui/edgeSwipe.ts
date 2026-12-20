@@ -7,8 +7,10 @@ export const EDGE_SWIPE_ZONE = 20;
 export const EDGE_SWIPE = {
   /** Screen-edge zone width reserved for navigation gestures. */
   ZONE: EDGE_SWIPE_ZONE,
-  /** iOS chat Back gets a thumb-width strip. The native stack checks x after the finger starts moving. */
+  /** Leading strip reserved at touch-down for iOS chat navigation. */
   CHAT_ZONE: 44,
+  /** react-native-screens checks the current x at recognition. Allow the initial travel on pushed chats only. */
+  CHAT_NATIVE_TRAVEL: 24,
   /** Start tracking a chat drag sooner without lowering the distance to commit it. */
   CHAT_ACTIVATE_X: 8,
   /** Inward horizontal travel before a custom edge gesture activates. */
@@ -388,10 +390,11 @@ export function screenSwipeOptions(
   const chat = routeName === "chat/[id]" || routeName === "main" || routeName === "chat/worker";
   const edgeOnly = isIOS && !isSheetOrModal && (chat ||
     (routeName.startsWith("settings/") && FULL_SCREEN_SWIPE_EXCLUDED.has(routeName)));
+  const end = (opts.leadingRail ?? 0) + (chat ? EDGE_SWIPE.CHAT_ZONE + EDGE_SWIPE.CHAT_NATIVE_TRAVEL : EDGE_SWIPE_ZONE);
   return {
     gestureEnabled,
     fullScreenGestureEnabled: edgeOnly || (isIOS && allowsFullScreenSwipe(routeName, isSheetOrModal)),
-    ...(edgeOnly && { gestureResponseDistance: { end: (chat ? EDGE_SWIPE.CHAT_ZONE : EDGE_SWIPE_ZONE) + (opts.leadingRail ?? 0) } }),
+    ...(edgeOnly && { gestureResponseDistance: { end } }),
     keyboardHandlingEnabled: true,
     animation: opts.reduceMotion ? "fade" : "default",
     ...(opts.reduceMotion ? { animationMatchesGesture: true } : {}),
