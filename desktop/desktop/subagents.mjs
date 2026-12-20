@@ -481,8 +481,8 @@ export class Subagents {
    */
   message(chatId, id, text, { author } = {}) {
     const chat = this.ws.chat(String(chatId));
-    const said = typeof text === "string" ? text.trim() : "";
-    if (!said) throw new Error("Write a message first.");
+    const said = typeof text === "string" ? text : "";
+    if (!said.trim()) throw new Error("Write a message first.");
     if (said.length > TASK_MAX) throw new Error(`Keep a message under ${TASK_MAX.toLocaleString("en-US")} characters.`);
     const run = this.ws.state.runs.find((entry) => entry.chatId === chat.id && (!chat.main || entry.forkId === chat.activeFork) && entry.agents?.some((agent) => agent.id === id));
     const agent = run?.agents.find((entry) => entry.id === id);

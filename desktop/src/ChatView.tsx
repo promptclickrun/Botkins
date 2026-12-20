@@ -74,7 +74,7 @@ import { isSilentMessage } from "../desktop/link/silent-reply.mjs";
 import { collectReplyMediaAndSurfaces, interimCanvasPayload } from "./interimMedia";
 import { pullRequestUrl } from "../desktop/link/pr-url.mjs";
 import { ChatPullRequests } from "./ChatPullRequests"; // PR card mount
-import { RichText } from "./RichText";
+import { RichText, UserText } from "./RichText";
 import { Ripple, rippleShows } from "./Ripple";
 import { ScrollTimeline } from "./ScrollTimeline";
 import type { TimelineAnchor } from "./scrollTimelineModel";
@@ -1423,6 +1423,7 @@ function ChatViewBody({
       reading: index >= 0 && reading.key === readKey(index),
       actions: {
         react: canSend && index >= 0 && reactionsOn ? (emoji) => void reactNow(index, m.time ?? null, emoji) : undefined,
+        edit: canSend && index >= 0 && m.text && !m.answer && messageSide(m, viewer) === "mine" ? () => prefill(m.text, true) : undefined,
         reply: canSend && m.text ? () => act.reply(m) : undefined,
         remind:
           canRemind && index >= 0
@@ -1749,7 +1750,7 @@ function ChatViewBody({
     if (r?.kind === "project" && openProject && state.projects?.some(p => p.id === r.id)) return () => openProject(r.id);
   }
   const sentText = (m: Message) => (
-    <RichText text={m.voiceCaption ?? m.text} files={files} mentions={mentions} promptTags={m.promptTags}
+    <UserText plain={state.settings.chatDisplay?.markdown === false} text={m.voiceCaption ?? m.text} files={files} mentions={mentions} promptTags={m.promptTags}
       tagAction={m.mentions?.length ? label => recordAction(m.mentions?.find(r => r.kind !== "board" && "#" + r.label === label)) : undefined} />
   );
   const sentRecords = (m: Message) => m.mentions?.length ? (

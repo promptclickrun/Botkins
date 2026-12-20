@@ -12,6 +12,7 @@ import { findNodeHandle, Platform, Share, StyleSheet, Text, View, type ViewStyle
 import Animated, { useAnimatedStyle, useReducedMotion, useSharedValue, withDelay, withTiming } from "react-native-reanimated";
 import { captureViewToFile, exportMessagePdf, hasNativeExport } from "../../../modules/botkins-export";
 import type { Artifact, Bot, Card, Message, Run, Step } from "@/link/types";
+import { promptPreview } from "../../../../desktop/src/shared/authoring";
 import { useChatPrefs } from "@/state/chatPrefs";
 import { useHostMember, useModels, usePart, useWatchedChat } from "@/state/hooks";
 import { parseScopedId } from "@/state/unified";
@@ -71,6 +72,7 @@ export type MessageActions = {
   /** Sends a reaction at once (message-reactions-v1). */
   onReact?: (index: number, time: number | undefined, emoji: string) => void;
   canVoice?: boolean;
+  onEdit?: (text: string) => void;
   onReply?: (text: string) => void;
   /** Create a one-shot self-destructing reminder routine for this message. */
   onRemind?: (message: Message, when: ReminderWhen) => Promise<void>;
@@ -403,6 +405,8 @@ function AgentCaption({ agent, routed, bots }: { agent: NonNullable<Message["age
 
 export function UserBubble({ message, index, timestamps, id, chatId = "", actions, paths, media, side = "right", speaker, person, first = true, highlightSeq = 0, agentBots, taskCard }: { /** A project chat's bots: the message shows who it went to. */ agentBots?: Map<string, Bot>; message: Message; index: number; timestamps: boolean; id: string; chatId?: string; actions?: MessageActions; paths?: PathLinks; media: Artifact[]; taskCard?: ReactNode; /** "left" for someone else's message. */ side?: "left" | "right"; /** Who wrote it, when it is someone else's. */ speaker?: string; /** Their badge's look. */ person?: PersonLook; /** The first of their messages in a row: it shows their name and badge. */ first?: boolean; /** Monotonic trigger when jumped to from a pin or the scroll timeline. */ highlightSeq?: number }) {
   const { colors, dark } = useTheme();
+  const { markdown, highlight, wrapCode } = useFeedLook();
+  const [expanded, setExpanded] = useState(false);
   const left = !taskCard && side === "left";
   const end = left || taskCard ? "flex-start" : "flex-end";
   const corner = left ? { borderTopLeftRadius: first ? 6 : 20 } : { borderBottomRightRadius: 6 };
@@ -423,6 +427,7 @@ export function UserBubble({ message, index, timestamps, id, chatId = "", action
   const record = message.mentions?.find((mention) => mention.kind === "board");
   const card = record?.kind === "board" ? { kind: boardKindLabel(record.board ?? "feed"), title: record.label, body: record.body ?? "" } : quoted.card;
   const rest = message.answer ? answerText(message) : record ? (message.text ?? "") : quoted.rest;
+  const preview = taskCard ? null : promptPreview(rest);
   const chips = (message.mentions ?? []).filter((mention) => mention.kind !== "board" && !message.promptTags?.includes("#" + mention.label));
   const tagAction = (label: string) => {
     const m = message.mentions?.find(r => r.kind !== "board" && "#" + r.label === label);
@@ -532,14 +537,20 @@ export function UserBubble({ message, index, timestamps, id, chatId = "", action
       {(!!rest || !!taskCard) &&
         (selecting && rest ? (
           <View {...selectionTouch} style={{ backgroundColor: colors.bubble, borderRadius: 20, ...corner, paddingHorizontal: 15, paddingVertical: 10 }}>
-            <SelectableText text={rest} markdown={false} color={colors.onBubble} onDone={() => useSelecting.getState().id === id && select(null)} />
+            <SelectableText text={rest} markdown={markdown} color={colors.onBubble} onDone={() => useSelecting.getState().id === id && select(null)} />
             {highlightSeq > 0 && <BubbleHighlightRing seq={highlightSeq} style={{ borderRadius: 20, ...corner }} />}
           </View>
         ) : (
-          <MessageHold onHold={(link) => holdMenu(message, index, actions, { copy: copyText(rest), copyFormat: copyInFormat(rest, speaker ? "Message from " + speaker : "Message"), select: () => select(id), link: link ? linkChoices(link, open) : undefined })}>
+          <MessageHold onHold={(link) => holdMenu(message, index, actions, { edit: !left && !taskCard && !message.answer && index >= 0 && actions?.onEdit ? () => actions.onEdit?.(rest) : undefined, copy: copyText(rest), copyFormat: copyInFormat(rest, speaker ? "Message from " + speaker : "Message"), select: () => select(id), link: link ? linkChoices(link, open) : undefined })}>
             <DoubleTap id={id}>
               <View style={taskCard ? undefined : { backgroundColor: colors.bubble, borderRadius: 20, ...corner, paddingHorizontal: 15, paddingVertical: 10 }}>
-                {taskCard ?? <Markdown text={rest} inline color={colors.onBubble} paths={paths} highlight={false} wrapCode={false} promptTags={message.promptTags} tagAction={message.mentions?.length ? tagAction : undefined} />}
+                {taskCard ?? <Markdown text={!expanded && preview !== null ? preview : rest} user plain={!markdown}
+                  color={colors.onBubble} paths={paths} highlight={highlight} wrapCode={wrapCode} cacheKey={id}
+                  promptTags={message.promptTags} tagAction={message.mentions?.length ? tagAction : undefined} />}
+                {preview !== null && <Tap accessibilityRole="button" accessibilityState={{ expanded }} onPress={() => setExpanded(v => !v)}
+                  style={{ minHeight: 44, justifyContent: "center", alignItems: "flex-start" }}>
+                  <T variant="footnote" weight="600" style={{ color: colors.onBubble }}>{expanded ? "Show less" : "Show more"}</T>
+                </Tap>}
                 {highlightSeq > 0 && <BubbleHighlightRing seq={highlightSeq} style={taskCard ? { borderRadius: radius.lg } : { borderRadius: 20, ...corner }} />}
               </View>
             </DoubleTap>

@@ -17,7 +17,7 @@ import { useLiveResponses } from "./FrostSheet";
 import { LiveSegment } from "./LiveSegment";
 import { LoadingGrid } from "./LoadingGrid";
 import RequestPanel from "./RequestPanel";
-import { RichText } from "./RichText";
+import { RichText, UserText } from "./RichText";
 import { Ripple } from "./Ripple";
 import { teamCan } from "./teamAccess";
 import { UpdateHost } from "./UpdateHost";
@@ -174,14 +174,14 @@ export function WorkerChat({ state, row, back, open }: { state: State; row: Chil
     setDraft(value);
   };
   const submit = async (_options?: unknown, onDispatch?: () => void) => {
-    const text = draft.trim();
-    if (!text || typeof send !== "function") return false;
+    const text = draft;
+    if (!text.trim() || typeof send !== "function") return false;
     setSending(true);
     setNotice(undefined);
     try {
       onDispatch?.();
       await send(row.chatId, row.id, text);
-      change("");
+      if (drafts.get(row.id) === text) change("");
       atEnd.current = true;
       retry();
       return true;
@@ -215,7 +215,7 @@ export function WorkerChat({ state, row, back, open }: { state: State; row: Chil
       return (
         <article className="user" key={item.key}>
           <b className="visually-hidden">{item.by ?? "You"}</b>
-          <RichText text={item.text} />
+          <UserText text={item.text} plain={state.settings.chatDisplay?.markdown === false} />
           {(item.by || item.steered) && <small className="message-agent">{[item.by, item.steered && "Steered"].filter(Boolean).join(" · ")}</small>}
         </article>
       );

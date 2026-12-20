@@ -4,7 +4,8 @@
 // under way, and the message box that steers a subagent or continues it.
 import { ArrowUp, ChevronDown, ChevronRight, Clock, CornerUpRight } from "lucide-react-native";
 import { type ReactNode, useMemo, useState } from "react";
-import { StyleSheet, TextInput, View } from "react-native";
+import { MessageEditor } from "./MessageEditor";
+import { StyleSheet, View } from "react-native";
 import { type StoreApi } from "zustand";
 import type { Step } from "@/link/types";
 import { useChatPrefs } from "@/state/chatPrefs";
@@ -51,10 +52,11 @@ export function WorkerSaid({ speaker, mark, text }: { speaker: string; mark?: Re
 /** What a person wrote to the worker: their bubble at the right, as in a chat. */
 export function WorkerPerson({ text, note }: { text: string; note?: string }) {
   const { colors } = useTheme();
+  const markdown = useChatPrefs(p => p.markdown);
   return (
     <View style={{ alignItems: "flex-end", gap: 4, paddingLeft: "16%" }} accessible accessibilityLabel={(note ? note + ". " : "") + text}>
       <View style={{ backgroundColor: colors.bubble, borderRadius: 20, borderBottomRightRadius: 6, paddingHorizontal: 15, paddingVertical: 10 }}>
-        <Markdown text={text} inline color={colors.onBubble} highlight={false} wrapCode={false} />
+        <Markdown text={text} user plain={!markdown} color={colors.onBubble} />
       </View>
       {!!note && (
         <T variant="caption" color="muted">
@@ -200,14 +202,14 @@ export function WorkerMessageBox({ row, working, send }: { row: ChildWorkRow; wo
   const submit = async () => {
     if (!ready) return;
     setSending(true);
-    const went = await send(text.trim());
+    const went = await send(text);
     setSending(false);
-    if (went) change("");
+    if (went && drafts.get(row.id) === text) change("");
   };
   const Icon = working ? CornerUpRight : ArrowUp;
   return (
     <Glass style={{ borderRadius: 27, flexDirection: "row", alignItems: "flex-end", paddingLeft: space.lg, paddingRight: 6, paddingVertical: 6, gap: space.sm }}>
-      <TextInput
+      <View style={{ flex: 1 }}><MessageEditor
         testID="worker-message"
         value={text}
         onChangeText={change}
@@ -218,8 +220,8 @@ export function WorkerMessageBox({ row, working, send }: { row: ChildWorkRow; wo
         multiline
         maxFontSizeMultiplier={1.3}
         accessibilityLabel={workerComposerWords(row)}
-        style={[type.callout, { flex: 1, color: colors.ink, maxHeight: 132, minHeight: 32, paddingTop: 6, paddingBottom: 6 }]}
-      />
+        style={[type.callout, { color: colors.ink, maxHeight: 132, minHeight: 32, paddingTop: 6, paddingBottom: 6 }]}
+      /></View>
       <Tap
         onPress={() => void submit()}
         disabled={!ready}

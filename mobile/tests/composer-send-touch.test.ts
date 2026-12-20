@@ -47,6 +47,7 @@ const fadeIn: Record<string, unknown> = new Proxy({}, { get: () => () => fadeIn 
 
 function loadComposer(overrides: {
   deny?: string[];
+  enterSends?: boolean;
   canVoice?: boolean;
   onHapticTap?: () => void;
   onCompact?: () => void;
@@ -61,7 +62,7 @@ function loadComposer(overrides: {
 
   const split = phoneModule("../src/features/chat/split", { "@/state/link": {}, "./navigate": {} });
   for (const [id, draft] of overrides.drafts ?? []) split.drafts.set(id, draft);
-  const ComposerMod = phoneModule("../src/features/chat/Composer", {
+  const imports = {
     "./GifMedia": { LocalGif: "LocalGif", MediaInView: createContext(true) },
     "./SketchSheet": { SketchSheet: "SketchSheet" },
     "@react-native-menu/menu": { MenuView: (p: { children?: unknown }) => el("MenuView", p, p.children as never) },
@@ -96,7 +97,7 @@ function loadComposer(overrides: {
     "react-native-svg": { __esModule: true, default: "Svg", Circle: "Circle" },
     "@/state/chatPrefs": {
       useChatPrefs: (sel: (p: { enterSends: boolean; composerStyle: string }) => unknown) =>
-        sel({ enterSends: false, composerStyle: "compressed" }),
+        sel({ enterSends: overrides.enterSends ?? false, composerStyle: "compressed" }),
     },
     "@/state/hooks": {
       useCan: (scope: string, action: string) => !overrides.deny?.includes(scope + "." + action),
@@ -133,6 +134,7 @@ function loadComposer(overrides: {
       },
       radius: { sm: 10, md: 14, lg: 20, xl: 28, pill: 999 },
       space: { xs: 4, sm: 8, md: 12, lg: 16, xl: 20, xxl: 24, huge: 32 },
+      useShape: () => ({pose:"flat"}),
       useTheme: () => ({
         colors: {
           ink: overrides.body?.ink ?? "#111",
@@ -183,7 +185,11 @@ function loadComposer(overrides: {
       ...overrides.suggestions,
     },
     "./uploads": { MAX_BYTES: 1024, MAX_FILES: 4, sizeOf: () => 100, upload: overrides.upload ?? (async (_: string, name: string) => ({ path: `/uploads/${name}` })) },
+  };
+  const editor = phoneModule("../src/features/chat/MessageEditor", {
+    ...imports, expo: { requireOptionalNativeModule: () => true, requireNativeView: () => "MarkdownSurface" },
   }, overrides.platform);
+  const ComposerMod = phoneModule("../src/features/chat/Composer", { ...imports, "./MessageEditor": editor }, overrides.platform);
 
   return { ComposerMod, hapticCalls, drafts: split.drafts };
 }
@@ -1217,4 +1223,45 @@ test("switching chats and restoring a failed send keep unsent edits with their o
     field().props.onChangeText("new edit");
   });
   assert.deepEqual(field().children, ["First draft\nnew edit"]);
+});
+
+test("typed Markdown, selection, undo and send use the same native draft", async t => {
+  const { ComposerMod } = loadComposer({ enterSends: true });
+  const sent: string[] = [];
+  const ref = createRef();
+  function Chat() {
+    const { store } = ComposerMod.useComposerDraft("markdown");
+    return el(ComposerMod.ComposerWithDraft, {
+      draft: store, chatId: "markdown", botId: "test", working: false, bots: new Map(),
+      model: { name: "Model", provider: "copilot" }, inputRef: ref, keyboardProgress: { value: 1 },
+      onSend: async (value: string) => { sent.push(value); return true; },
+    });
+  }
+  const screen = await mount(el(Chat));
+  t.after(screen.unmount);
+  const root = screen.root.root;
+  const field = () => root.findByProps({ testID: "composer-input" }).props;
+  const surface = () => root.findByType("MarkdownSurface" as never).props;
+  const command = (action: string) => act(async () => surface().onFormat({ nativeEvent: { action, start: 2, end: 6 } }));
+  const source = "**plan**";
+  for (let i = 1; i <= source.length; i++) {
+    await act(async () => field().onChangeText(source.slice(0, i)));
+    assert.equal(field().value, undefined);
+    assert.equal(surface().decoration.source, source.slice(0, i));
+    assert.equal(surface().decoration.runs.length, i === source.length ? 3 : 0);
+  }
+  await command("source");
+  assert.deepEqual(surface().decoration.runs, []);
+  await command("source");
+  await command("bold");
+  assert.equal(surface().decoration.source, "plan");
+  await command("undo");
+  assert.equal(surface().decoration.source, source);
+  await act(async () => field().onSubmitEditing({ nativeEvent: { text: source + " newer" } }));
+  assert.deepEqual(sent, []);
+  await act(async () => {
+    field().onSubmitEditing({ nativeEvent: { text: source } });
+    root.find(n => typeof n.type === "string" && n.props.testID === "composer-send").props.onPress();
+  });
+  assert.deepEqual(sent, [source]);
 });

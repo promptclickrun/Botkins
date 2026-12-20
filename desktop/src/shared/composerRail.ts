@@ -1,4 +1,5 @@
 // Inline reference identities kept with a draft. Records travel separately as validated mentions.
+import { messageBody } from "./authoring.ts";
 import { promptSegments } from "./promptTags.ts";
 
 /** A person or bot the message addresses, "@everyone" in a group chat, or a pull request it refers to. */
@@ -31,12 +32,17 @@ export function addRef(list: readonly RailRef[], ref: RailRef): RailRef[] | null
 
 /** Keep addresses where the person typed them. Only a picked pull needs Markdown on the wire. */
 export function withRail(text: string, refs: readonly RailRef[] = []): string {
+  return withRailSource(text.trim(), refs);
+}
+
+export function withRailSource(text: string, refs: readonly RailRef[] = [], tags: string[] = []): string {
+  text = messageBody(text, tags);
   const pulls = refs.filter(ref => ref.kind === "pr");
-  if (!pulls.length) return text.trim();
+  if (!pulls.length) return text;
   const links = new Map(pulls.map(pull => [refLabel(pull), pullLink(pull)]));
   return promptSegments(text, [], [...links.keys()])
     .map(part => part.kind === "reference" ? links.get(part.text) ?? part.text : part.text)
-    .join("").trim();
+    .join("");
 }
 
 /** The words sent when only records are on the rail: the computer wants some text with a message. */

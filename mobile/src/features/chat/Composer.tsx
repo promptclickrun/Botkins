@@ -6,6 +6,7 @@
 // the field, the model's mark and the main button (Send with text or a file, Stop while the bot
 // works, else Live voice). Once the text wraps it expands: the text on top, and the controls in a
 // row under it with the model's name. "/", "@" and "#" at the caret open a list of suggestions above it.
+import { useMessageEditor } from "./MessageEditor";
 import { MenuView } from "@react-native-menu/menu";
 import { router } from "expo-router";
 import { ArrowUp, AudioLines, ChevronDown, CircleAlert, FileText, Film, Lightbulb, Newspaper, Pause, Plus, Quote, Sparkles, Square, Target, X } from "lucide-react-native";
@@ -621,6 +622,7 @@ export function Composer({
     transfers.clear();
   }, [transfers]);
   const placeCaret = useRef<number | null>(null);
+  const rangeEnd = useRef<number | null>(null);
   const typingRef = useRef({ active: false, lastSent: 0 });
   const typingTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const canTypingRef = useRef(canTyping);
@@ -760,10 +762,12 @@ export function Composer({
   useLayoutEffect(() => {
     const at = placeCaret.current;
     placeCaret.current = null;
-    if (at == null || !inputRef.current) return;
+    const end = rangeEnd.current ?? at;
+    rangeEnd.current = null;
+    if (at == null || end == null || !inputRef.current) return;
     inputRef.current?.focus();
     const frame = requestAnimationFrame(() => {
-      if (shown.current === value) inputRef.current?.setSelection(at, at);
+      if (shown.current === value) inputRef.current?.setSelection(at, end);
     });
     return () => cancelAnimationFrame(frame);
   }, [value, inputRef, hasInlineTags]);
@@ -774,6 +778,15 @@ export function Composer({
     setCaret(at);
     onChange(next, source);
   };
+
+  const editor = useMessageEditor(value, text => onChange(text, "keyboard"), inputRef, labels, undefined,
+    drafts.get(chatId)?.source, next => {
+      rangeEnd.current = next.end;
+      replace(next.text, next.start, "keyboard");
+    });
+  useEffect(() => {
+    keepDraft(chatId, { source: editor.source });
+  }, [chatId, editor.source, !!value]);
 
   const pick = (option: Option) => {
     cancelBlur();
@@ -971,12 +984,15 @@ export function Composer({
   const preferred = useChatPrefs((prefs) => prefs.busyDelivery ?? "steer");
   const activeBusyDelivery = !mayStop && preferred === "interrupt" ? "queue" : preferred;
   const deliveries = mayStop ? DELIVERIES : DELIVERIES.filter(option => option.id !== "interrupt");
+  const submitting = useRef(false);
   const submit = async (delivery?: Delivery) => {
-    if (empty || uploading) return;
+    if (submitting.current || empty || uploading) return;
     if (files.length && attachBlocked) return Alert.alert("Can't attach files here", attachBlocked);
     if (ready.length !== files.length) return showToast("Remove the failed attachment before sending.", "error");
     if (files.length > MAX_FILES) return showToast(`Remove files until you have ${MAX_FILES} or fewer.`, "error");
     stopTyping();
+    submitting.current = true;
+    editor.close();
     const sentMentions = activeMentions;
     const sentRefs = activeRefs;
     const sentFiles = files;
@@ -990,7 +1006,7 @@ export function Composer({
       ...(sentRefs.length ? { refs: sentRefs } : {}),
       ...(ready.length ? { attachments: ready.map((file) => ({ name: file.name, path: file.path! })) } : {}),
       ...(sentDelivery ? { delivery: sentDelivery } : {}),
-    }, sentMentions);
+    }, sentMentions).finally(() => { submitting.current = false; });
     if (!ok) {
       setMentions(current => [...sentMentions, ...current.filter(m => !sentMentions.some(old => mentionKey(old) === mentionKey(m)))]);
       setRefs(current => [...sentRefs, ...current.filter(r => !sentRefs.some(old => refKey(old) === refKey(r)))]);
@@ -1098,6 +1114,7 @@ export function Composer({
         addFiles([{ uri, name: "Sketch.png", size: sizeOf(uri), kind: "image" }]);
         setSketch(false);
       }} />}
+      {focused && !coveredByDecision && !listOpen && editor.palette}
       {listOpen && (
         <SuggestionList
           options={options}
@@ -1179,13 +1196,13 @@ export function Composer({
                 }}
                 style={[type.body, { position: "absolute", top: 0, left: 0, width: measureWidth, opacity: 0 }]}
               >
-                {taggedText ?? (value || " ")}{value.endsWith("\n") ? "\u200b" : ""}
+                {editor.measure === value && taggedText ? taggedText : editor.measure || " "}{value.endsWith("\n") ? "\u200b" : ""}
               </Text>
             )}
             {/* The field floats over the row: over its slot while compact, over the whole top once expanded. */}
             <Animated.View style={editorStyle}>
               <PasteWrap onPaste={onPasteInput} style={StyleSheet.absoluteFill}>
-                <TextInput
+                {editor.decorateField(<TextInput
                   ref={inputRef}
                   testID="composer-input"
                   editable={!coveredByDecision}
@@ -1196,6 +1213,7 @@ export function Composer({
                     const { start, end } = selection.current;
                     const edit = hasInlineTags && start === end ? deletedTag(value, text, segments) : null;
                     if (edit) {
+                      editor.remember({text: value, start, end});
                       replace(edit.text, edit.caret, "keyboard");
                       if (edit.text.trim()) pulseTyping();
                       else stopTyping();
@@ -1204,11 +1222,12 @@ export function Composer({
                     shown.current = text;
                     // Typing at the end keeps the caret at the end until the field reports where it is.
                     if (caret >= value.length) setCaret(text.length);
-                    onChange(text, "keyboard");
+                    editor.field.onChangeText(text);
                     if (text.trim()) pulseTyping();
                     else stopTyping();
                   }}
                   onSelectionChange={(event) => {
+                    editor.field.onSelectionChange(event);
                     selection.current = event.nativeEvent.selection;
                     setCaret(selection.current.end);
                   }}
@@ -1237,7 +1256,8 @@ export function Composer({
                   returnKeyType={enterSends ? "send" : "default"}
                   onSubmitEditing={
                     enterSends
-                      ? () => {
+                      ? (event) => {
+                          if (event.nativeEvent.text !== shown.current) return;
                           if (listOpen && options[0]) pick(options[0]);
                           else void submit();
                         }
@@ -1249,7 +1269,7 @@ export function Composer({
                   style={[StyleSheet.absoluteFill, type.body, { color: inputColor, paddingHorizontal: 0, paddingVertical: EDITOR_INSET }]}
                 >
                   {value ? taggedText ?? (run ? value : null) : null}
-                </TextInput>
+                </TextInput>, StyleSheet.absoluteFill)}
               </PasteWrap>
             </Animated.View>
             <View
@@ -1266,6 +1286,7 @@ export function Composer({
               <View style={[{ minWidth: 0, flexShrink: 1, flexDirection: "row", alignItems: "center" }, expanded ? { flex: 1, justifyContent: "flex-end" } : undefined]}>
                 <Animated.View key={expanded ? "expanded" : "compact"} entering={controlsEntering} style={{ minWidth: 0, flexShrink: 1, flexDirection: "row", alignItems: "center" }}>
                   {/* In a project chat: who the next message goes to. Then the model, always beside the main button. */}
+                  {focused && !coveredByDecision && editor.toggle}
                   {agent}
                   <View style={expanded ? { minWidth: 0, flexShrink: 1 } : { flexShrink: 0 }}>
                     <ModelChip

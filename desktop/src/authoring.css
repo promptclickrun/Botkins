@@ -1,0 +1,98 @@
+.authoring {
+  min-width: 0;
+  position: relative;
+  padding-right: 34px;
+}
+.author-field { position: relative; }
+.author-field .author-ink, .author-field textarea, .composer .author-field textarea {
+  box-sizing: border-box;
+  display: block;
+  width: 100%;
+  padding: 4px 2px;
+  border: 0;
+  font: inherit;
+  font-size: calc(15px * var(--text-scale));
+  line-height: 22px;
+  min-height: 30px;
+  max-height: 160px;
+  background: transparent;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  tab-size: 4;
+  resize: none;
+  field-sizing: content;
+}
+.author-field textarea { position: relative; }
+.author-ink {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+  color: var(--ink);
+}
+.author-field.has-format textarea {
+  -webkit-text-fill-color: transparent;
+  caret-color: var(--ink);
+}
+.author-field.has-format textarea::selection {
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+}
+.author-ink :is(.author-heading,.author-bold,.author-mention) { -webkit-text-stroke: 0.055em; }
+.author-ink :is(.author-italic,.author-quote), .fmt-italic { font-style: oblique; }
+.author-ink .author-strike, .fmt-strike { text-decoration: line-through; }
+.author-ink :is(.author-fence,.author-code,.author-mention) {
+  background: color-mix(in srgb, currentColor 9%, transparent);
+  border-radius: 4px;
+}
+.author-ink .author-link { text-decoration: underline; text-underline-offset: 2px; }
+.author-ink :is(.author-link,.author-bar,.author-dot,.author-number) { color: var(--accent-text); }
+.authoring button {
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  flex: none;
+  color: var(--ink-2);
+  padding: 0;
+  width: 32px;
+  height: 32px;
+  display: inline-grid;
+  place-items: center;
+  font-size: calc(14px * var(--text-scale));
+}
+.authoring .format-toggle { position: absolute; right: 0; bottom: 0; }
+.author-tools {
+  display: flex;
+  align-items: center;
+  width: fit-content;
+  max-width: 100%;
+  overflow: auto;
+  margin: 0 0 6px;
+  border-radius: 22px;
+  background: color-mix(in srgb, var(--surface) 76%, transparent);
+  backdrop-filter: blur(18px);
+  box-shadow: inset 0 0 0 1px var(--line);
+  padding: 3px;
+}
+.authoring .fmt-bold { font-weight: 750; }
+.authoring button:is(:hover,:focus-visible,[aria-expanded=true],[aria-pressed=true]) {
+  background: var(--sunken);
+  color: var(--ink);
+}
+@media (forced-colors: active) {
+  .author-ink { display: none; }
+  .author-field.has-format textarea { -webkit-text-fill-color: currentColor; }
+}
+
+/* The table has its own neutral ink even when sent on a vivid bubble. */
+article.user .md-table { background: var(--surface); }
+article.user .md :is(h5, h6, a, blockquote), article.user .md li::marker { color: inherit; }
+article.user .md a { text-decoration: underline; text-underline-offset: 2px; }
+article.user .md { overflow-wrap: anywhere; line-height: 1.45; }
+article.user .md > * + * { margin-top: 6px; }
+article.user .expand-prompt {
+  background: transparent;
+  padding: 6px 0 0;
+  color: inherit;
+  font-weight: 600;
+  font-size: 0.9em;
+}

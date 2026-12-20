@@ -18,6 +18,7 @@ test("Cancel stops a paused Share Sheet handoff before clearing the staged file 
   const state = { parts: { bots } };
   const result = Promise.withResolvers<{ path: string }>();
   const { default: OpenShare } = phoneModule("../src/features/open/OpenShare", {
+    "@/features/chat/MessageEditor": { MessageEditor: "TextInput" },
     "react-native": { View: "View", TextInput: "TextInput" },
     "expo-router": { router: { replace: () => order.push("dismiss") }, useLocalSearchParams: () => ({ id: "share" }) },
     "lucide-react-native": { Check: "Check", Film: "Film" },
@@ -74,7 +75,7 @@ test("parseSharedPayload parses links, text, context note, and attachments safel
   assert.equal(parsed.id, "share-1");
   assert.equal(parsed.hostId, "host-a");
   assert.equal(parsed.botId, "bot-alfie");
-  assert.equal(parsed.note, "Summarize this for me");
+  assert.equal(parsed.note, "  Summarize this for me  ");
   assert.equal(parsed.text, "Selected quote");
   assert.deepEqual(parsed.urls, ["https://example.com/article"]);
   assert.equal(parsed.attachments.length, 3);
@@ -208,4 +209,11 @@ test("Share Extension Keychain group stays isolated from notify/widgets and Swif
   ]) {
     assert.ok(swiftClient.includes(token), `ShareLinkClient.swift missing Link v1 constant: ${token}`);
   }
+});
+
+test("shared Markdown survives the handoff without losing code indentation or hard breaks", () => {
+  const text = "    code\n**line**  \n";
+  const payload = parseSharedPayload(JSON.stringify({ id: "markdown", text }));
+  assert.ok(payload);
+  assert.equal(formatSharedMessage(payload, 0), text);
 });

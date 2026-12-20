@@ -1,4 +1,5 @@
-import { Fragment, createContext, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { MarkdownField, type MessageInput } from "./MarkdownField";
+import { createContext, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { focusRequestOnArrowUp } from "./shared/composerStack";
 import { dropRecipe } from "./recipeStudio";
 import { ArrowUp, Square, BrainCircuit, ChevronDown, CornerUpRight, ListPlus, LoaderCircle, Paperclip, X, File, Folder, Quote, Sparkles, SquareTerminal, Target, Wrench, PencilLine } from "lucide-react";
@@ -174,8 +175,7 @@ export default function Composer({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [index, setIndex] = useState(0);
-  const input = useRef<HTMLTextAreaElement>(null);
-  const backdrop = useRef<HTMLDivElement>(null);
+  const input = useRef<MessageInput>(null);
   const listId = useId();
   // "@" and "#" at the caret open the mention menu: people/bots/teammates in the chat, or projects, wiki pages and files.
   const [caret, setCaret] = useState(draft.length);
@@ -407,6 +407,7 @@ export default function Composer({
     document.addEventListener("paste", listener);
     return () => document.removeEventListener("paste", listener);
   }, []);
+  const submitting = useRef(false);
   async function submit(override?: "steer" | "queue" | "interrupt") {
     stopTyping();
     setAttachError("");
@@ -426,6 +427,8 @@ export default function Composer({
       return;
     }
     const uploads = submittedFiles.map(({ preview, ...file }) => file);
+    if (submitting.current) return;
+    submitting.current = true;
     let dispatched = false;
     try {
       const sent = await send({
@@ -452,6 +455,8 @@ export default function Composer({
         if (quote) reply?.setQuote((current) => current || quote);
       }
       setAttachError(e instanceof Error ? e.message : String(e));
+    } finally {
+      submitting.current = false;
     }
   }
   const needCatalog = showCatalog || hasSlashText;
@@ -511,17 +516,13 @@ export default function Composer({
   const segments = useMemo(() => promptSegments(draft, knownCaps, referenceLabels(
     refs.map(refLabel), mentions, [...(people ?? []), ...(members?.length ? [...members, { name: "everyone" }] : teammates ?? [])], found.data,
   )), [draft, knownCaps, refs, mentions, people, members, teammates, found.data]);
-  const labels = tagLabels(segments);
-  const hasInlineTags = labels.length > 0;
+  const labels = useMemo(() => tagLabels(segments), [segments]);
   const activeMentions = mentions.filter(m => m.kind === "board" || labels.includes("#" + m.label));
   useEffect(() => {
     if (activeMentions.length !== mentions.length) setMentions(activeMentions);
     const kept = refs.filter(ref => labels.includes(refLabel(ref)));
     if (kept.length !== refs.length) setRefs(kept);
   }, [activeMentions, mentions, labels, refs, setMentions, setRefs]);
-  useLayoutEffect(() => {
-    if (backdrop.current && input.current) backdrop.current.scrollTop = input.current.scrollTop;
-  }, [draft, hasInlineTags]);
   const query = (slash?.query ?? "").toLowerCase();
   const atStart = slash ? slash.start === 0 : true;
   const parent =
@@ -659,23 +660,10 @@ export default function Composer({
             ))}
           </ul>
         )}
-        <div className={"composer-editor" + (hasInlineTags ? " has-inline-tags" : "")}>
-          {hasInlineTags && (
-            <div className="composer-highlights" ref={backdrop} aria-hidden="true">
-              {segments.map((seg, i) =>
-                seg.kind === "text" ? (
-                  <Fragment key={i}>{seg.text.split(/([/@#])/).map((part, j) => j % 2 ? <span className="plain-sigil" key={j}>{part}</span> : part)}</Fragment>
-                ) : (
-                  <mark key={i} className="prompt-tag">
-                    <span>{seg.text[0]}</span>{seg.text.slice(1)}
-                  </mark>
-                ),
-              )}
-              {draft.endsWith("\n") ? "\u200b" : null}
-            </div>
-          )}
-        <textarea
-          ref={input}
+        <div className="composer-editor">
+        <MarkdownField
+          input={input}
+          tokens={labels}
           role="combobox"
           aria-label="Message"
           aria-autocomplete="list"
@@ -692,16 +680,13 @@ export default function Composer({
           maxLength={32000}
           placeholder={placeholder}
           value={draft}
-          onScroll={(e) => {
-            if (backdrop.current) backdrop.current.scrollTop = e.currentTarget.scrollTop;
-          }}
           onPaste={(e) => {
             if (takeData(e.clipboardData)) e.preventDefault();
           }}
           onFocus={(e) => {
             cancelBlur();
             focus(true);
-            setCaret(e.currentTarget.selectionStart ?? draft.length);
+            setCaret(input.current?.selectionStart ?? draft.length);
           }}
           onBlur={() => {
             stopTyping();
@@ -713,16 +698,15 @@ export default function Composer({
               focus(false);
             }, 150);
           }}
-          onChange={(e) => {
-            const value = e.target.value;
+          change={(value, at) => {
             change(value);
-            setCaret(e.target.selectionStart ?? value.length);
+            setCaret(at);
             dismiss(false);
             setIndex(0);
             if (value.trim()) pulseTyping();
             else stopTyping();
           }}
-          onSelect={(e) => setCaret(e.currentTarget.selectionStart ?? 0)}
+          caret={setCaret}
           onKeyDown={(e) => {
             if (e.nativeEvent.isComposing) return;
             // ArrowUp from an empty box (no text and no chips) goes to the request waiting over it, to answer it from the keyboard (shared/composerStack.ts).
@@ -733,7 +717,7 @@ export default function Composer({
               return;
             }
             const edit = !e.metaKey && !e.ctrlKey && !e.altKey &&
-              tagDeletion(draft, segments, e.currentTarget.selectionStart, e.currentTarget.selectionEnd, e.key);
+              tagDeletion(draft, segments, input.current!.selectionStart, input.current!.selectionEnd, e.key);
             if (edit) {
               e.preventDefault();
               change(edit.text);

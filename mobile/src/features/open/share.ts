@@ -35,8 +35,8 @@ export function parseSharedPayload(raw: string | null | undefined): SharedPayloa
   const rec = parsed as Record<string, unknown>;
   const id = typeof rec.id === "string" ? rec.id.trim() : "";
   if (!id) return null;
-  const note = typeof rec.note === "string" ? rec.note.trim() : "";
-  const text = typeof rec.text === "string" && rec.text.trim() ? rec.text.trim() : null;
+  const note = typeof rec.note === "string" && rec.note.trim() ? rec.note : "";
+  const text = typeof rec.text === "string" && rec.text.trim() ? rec.text : null;
   const urls = Array.isArray(rec.urls)
     ? rec.urls.filter((u): u is string => typeof u === "string" && !!u.trim()).map((u) => u.trim())
     : [];
@@ -147,12 +147,11 @@ export function shouldAutoSendSharedPayload(
  */
 export function formatSharedMessage(payload: Pick<SharedPayload, "note" | "text" | "urls" | "attachments">, uploadedCount: number): string {
   const parts: string[] = [];
-  const note = payload.note.trim();
-  if (note) parts.push(note);
+  if (payload.note.trim()) parts.push(payload.note);
   const uniqueUrls = [...new Set(payload.urls.map((u) => u.trim()).filter(Boolean))];
   if (uniqueUrls.length) parts.push(uniqueUrls.join("\n"));
   const sharedText = (payload.text ?? "").trim();
-  if (sharedText && !uniqueUrls.includes(sharedText)) parts.push(sharedText);
+  if (payload.text && sharedText && !uniqueUrls.includes(sharedText)) parts.push(payload.text);
   if (parts.length) return parts.join("\n\n");
   if (uploadedCount === 1) return "See the shared file.";
   if (uploadedCount > 1) return "See the shared files.";

@@ -1,0 +1,5 @@
+{
+  "platforms": ["apple", "android"],
+  "apple": { "modules": ["BotkinsMarkdownModule"] },
+  "android": { "modules": ["app.botkins.markdown.BotkinsMarkdownModule"] }
+}
