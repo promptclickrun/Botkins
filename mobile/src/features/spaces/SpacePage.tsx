@@ -1,18 +1,19 @@
 // A space: its name, who can open it, its panels and cards. The bar pins it to Home, shares it (its maker
-// only) and has its menu; the plus button at the foot adds a panel.
+// only) and has its menu. Add panel belongs to the Duo rail or the header, never over content.
+import { requireNativeView } from "expo";
 import { MenuView } from "@react-native-menu/menu";
 import { router, Stack, useLocalSearchParams } from "expo-router";
 import { Ellipsis, Pin, PinOff, Plus, Share } from "lucide-react-native";
-import { type ComponentRef, useCallback, useEffect, useRef } from "react";
-import { Alert, ScrollView, View } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { type ComponentRef, useCallback, useEffect, useRef, useState } from "react";
+import { Alert, ScrollView, View, type ViewProps } from "react-native";
+import { Fold } from "../../../modules/botkins-fold";
 import type { SpaceSummary } from "@/link/types";
 import { useCan, usePart } from "@/state/hooks";
 import { trackResource } from "@/state/ledger";
 import { api, attempt } from "@/state/link";
 import { showToast, useApp } from "@/state/store";
 import { useAppActive } from "@/state/useAppActive";
-import { EmptyState, IconButton, Loading, Page, space as gap, type TextPromptOptions, useOnShow, useTextPrompt, useTheme } from "@/ui";
+import { EmptyState, IconButton, Loading, Page, space as gap, type TextPromptOptions, useOnShow, useShape, useTextPrompt, useTheme } from "@/ui";
 import { resolveAccessibleSpace } from "../../../link-host/a2ui.mjs";
 import { lookingAt, openNewPanel, openShare, setPinned, useSpaces, useSpacesOn } from "./data";
 import { holds, NOTIFY, spaceTitle, whoCanOpen } from "./logic";
@@ -45,12 +46,10 @@ function remove(space: SpaceSummary) {
 }
 
 /** Pin, Share and the menu, for the bar. Also used over a space shown from the list. */
-function BarButtons({ space, spaces }: { space: SpaceSummary; spaces: SpaceSummary[] }) {
+function BarButtons({ space, spaces, mayAdd, onRail }: { space: SpaceSummary; spaces: SpaceSummary[]; mayAdd: boolean; onRail: boolean }) {
   const { colors } = useTheme();
   const prompt = useTextPrompt();
-  const canCreate = useCan("today", "create");
   const own = space.can === "own" && !space.merged;
-  const mayAdd = canCreate && (space.can === "own" || space.can === "edit");
   return (
     <View style={{ flexDirection: "row", alignItems: "center", gap: gap.xs }}>
       <IconButton icon={space.pinned ? PinOff : Pin} label={space.pinned ? "Take off Home" : "Pin to Home"} onPress={() => setPinned(spaces, space.id, !space.pinned)} />
@@ -75,23 +74,18 @@ function BarButtons({ space, spaces }: { space: SpaceSummary; spaces: SpaceSumma
           <Ellipsis size={20} color={colors.ink} strokeWidth={2.2} />
         </View>
       </MenuView>
+      {mayAdd && !onRail && <IconButton icon={Plus} label="Add panel" size={44} onPress={() => openNewPanel(space.id)} />}
       {prompt.node}
     </View>
   );
 }
 
-/** Floating + button at the bottom-right corner to add a new panel. */
-function AddPanelButton({ space }: { space: SpaceSummary }) {
-  const insets = useSafeAreaInsets();
-  const canCreate = useCan("today", "create");
-  const mayAdd = canCreate && (space.can === "own" || space.can === "edit");
-  if (!mayAdd) return null;
-  return (
-    <View pointerEvents="box-none" style={{ position: "absolute", right: gap.lg, bottom: insets.bottom + gap.sm }}>
-      <IconButton icon={Plus} label="Add panel" variant="accent" size={50} onPress={() => openNewPanel(space.id)} />
-    </View>
-  );
-}
+const panelAction = [{ key: "add-panel", label: "Add panel", symbol: "plus", value: "", selected: "no" }];
+const Rail = Fold?.hasWorkBar?.() ? requireNativeView<ViewProps & {
+  items: typeof panelAction;
+  onWorkReady: (e: { nativeEvent: { ready: boolean } }) => void;
+  onWorkPress: (e: { nativeEvent: { key: string } }) => void;
+}>("BotkinsFold") : null;
 
 export default function SpacePage() {
   const { id, panel } = useLocalSearchParams<{ id: string; panel?: string }>();
@@ -101,6 +95,11 @@ export default function SpacePage() {
   const space = resolveAccessibleSpace(spaces, id);
   const projects = usePart("projects");
   const shown = useOnShow();
+  const shape = useShape();
+  const mayAdd = useCan("today", "create") && (space?.can === "own" || space?.can === "edit");
+  const rail = on && shown && mayAdd && shape.duo && shape.hasWorkRail && Rail;
+  const [ready, setReady] = useState(false);
+  useEffect(() => { if (!rail) setReady(false); }, [rail]);
   const active = useAppActive(shown);
   const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
   const deniedToastForRef = useRef("");
@@ -141,11 +140,13 @@ export default function SpacePage() {
   const project = space.projectId ? projects?.find((one) => one.id === space.projectId)?.name : undefined;
   return (
     <View style={{ flex: 1 }}>
-      <Page scrollRef={scrollRef} title={spaceTitle(space)} caption={[whoCanOpen(space), project].filter(Boolean).join(" · ")} contentStyle={{ paddingBottom: 96 }}>
-        <Stack.Screen options={{ headerRight: () => <BarButtons space={space} spaces={spaces} /> }} />
+      <Page scrollRef={scrollRef} title={spaceTitle(space)} caption={[whoCanOpen(space), project].filter(Boolean).join(" · ")}>
+        <Stack.Screen options={{ headerRight: () => <BarButtons space={space} spaces={spaces} mayAdd={mayAdd} onRail={!!rail && ready} /> }} />
         <SpaceView space={space} focusPanelKey={panel} onFocusPanelY={scrollToPanelY} />
       </Page>
-      <AddPanelButton space={space} />
+      {rail && Rail && <Rail collapsable={false} pointerEvents="none" style={{ position: "absolute", width: 1, height: 1 }}
+        items={panelAction} onWorkReady={e => setReady(e.nativeEvent.ready)}
+        onWorkPress={e => { if (e.nativeEvent.key === "add-panel") openNewPanel(space.id); }} />}
     </View>
   );
 }

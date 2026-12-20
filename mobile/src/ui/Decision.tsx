@@ -116,8 +116,11 @@ export function ReviewSheet({ title, children, actions, label = "Respond", frame
       {preview}
       {!!choices?.length && <T variant="footnote" color="ink2" center>{choices.join(", ")}</T>}
       <Tap accessibilityRole="button" accessibilityLabel={`${label}: ${title}`} accessibilityHint={choices?.join(", ")} onPress={event => { launcher.current = event?.nativeEvent.target ?? null; Keyboard.dismiss(); setOpen(true); }}
-        style={{ minHeight: 48, justifyContent: "center", alignItems: "center", borderRadius: radius.lg, backgroundColor: respond ? colors.accent : colors.accentSoft, padding: space.md }}>
-        <T variant="subhead" weight="600" color={respond ? colors.onAccent : colors.accentText}>{label}</T>
+        style={{ minHeight: 48, justifyContent: "center", alignSelf: respond ? "flex-end" : "stretch", maxWidth: "100%" }}>
+        <View style={{ minHeight: respond ? 34 : 48, alignItems: "center", justifyContent: "center", borderRadius: radius.lg,
+          backgroundColor: respond ? colors.accent : colors.accentSoft, paddingHorizontal: space.lg, paddingVertical: respond ? space.xs : space.md }}>
+          <T variant="subhead" weight="600" color={respond ? colors.onAccent : colors.accentText}>{label}</T>
+        </View>
       </Tap>
     </InlineCard>
     {open && <DecisionModal title={bodyHasTitle ? "" : title} actions={actions} framed={framed} close={() => setOpen(false)}>{children}</DecisionModal>}
