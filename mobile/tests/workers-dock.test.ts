@@ -212,6 +212,7 @@ function loadLiveWork(state: { running: Record<string, Run>; intents?: Record<st
     "./HelperRail": { helperSheet: (_c: string, _r: string, id: string) => ({ helper: id }), commandSheet: (_c: string, _r: string, id: string) => ({ command: id }) },
   });
   const live = phoneModule("../src/features/chat/LiveSegment", {
+    "@/ui/Shimmer": { Shimmer: "Shimmer" },
     "expo-router": router, "lucide-react-native": icons, "react-native": { View: "View" }, "@/ui": ui,
     "@/state/store": { useApp: (pick: (s: unknown) => unknown) => pick({ running: state.running, parts: { live: { intents: state.intents ?? {} } } }) },
     "@/state/chatPrefs": { useChatPrefs: (pick: (s: unknown) => unknown) => pick({ tools: state.tools ?? true, showThinking: true, updates: true }) },
@@ -241,6 +242,10 @@ test("while a turn works, one plain action sits beside Ripple: its own call or w
   t.after(screen.unmount);
   const action = () => byId(screen, "live-action");
   assert.equal(action().length, 1, "one action");
+  const sweep = () => screen.root.root.findAllByType("Shimmer" as never);
+  assert.equal(sweep().length, 1);
+  assert.equal(sweep()[0].props.smooth, true);
+  assert.equal(sweep()[0].props.lit.props.children, sweep()[0].props.children.props.children);
   assert.match(allText(action()[0]), /npm test/, "the bot's own call under way");
   assert.doesNotMatch(allText(screen.root.root), /\d:\d\d|Helper call|build:mobile/, "no clock, and neither a helper's call nor a background command is the action");
   assert.match(allText(action()[0]), /2 in background/, "Pip and the build run; Glory waits, so it is not counted as running");
@@ -299,6 +304,7 @@ test("a tap opens the work above the dots: grouped calls, then helpers, workers 
   const dotsBefore = screen.root.root.findByType("Ripple" as never);
   await act(async () => screen.root.update(el(LiveWork, { chatId: "c1", writing: true, ripple: el("Ripple") })));
   assert.equal(byId(screen, "live-action").length, 0, "history has moved above the streaming reply");
+  assert.equal(screen.root.root.findAllByType("Shimmer" as never).length, 0);
   assert.equal(screen.root.root.findByType("Ripple" as never), dotsBefore);
 });
 

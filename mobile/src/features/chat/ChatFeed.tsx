@@ -17,6 +17,7 @@ import { createStore } from "zustand/vanilla";
 import { space, T, Tap, useTheme } from "@/ui";
 import { useScrollGate } from "@/ui/useScrollGate";
 import { FeedWidth } from "./feedLook";
+import { still, SweepVisibility } from "@/ui/sweepVisibility";
 import { continuesPerson, createFeedLanding, FEED, FEED_FOLLOW, FEED_FOLLOW_THRESHOLD, feedFixedSize, feedItemType, type FeedRow, foldShift, fromEnd, holdsCard, keptCardRows, wantsEarlierPage } from "./feedModel";
 import { FeedTouch } from "./FeedTouch";
 import { Ripple } from "./Ripple";
@@ -265,6 +266,7 @@ export function ChatFeed({ ref, rows, ripple, work, renderRow, me, viewport, roo
         box.current?.measureInWindow((_x, top, _width, height) => Object.assign(now, { top, height }));
       }}
     >
+      <SweepVisibility.Provider value={shown && ripple === "active" ? rippleInView : still}>
       <FeedWidth.Provider value={width}>
         <FeedTouch>
           <EdgeFree>
@@ -370,6 +372,7 @@ export function ChatFeed({ ref, rows, ripple, work, renderRow, me, viewport, roo
           </EdgeFree>
         </FeedTouch>
       </FeedWidth.Provider>
+      </SweepVisibility.Provider>
     </View>
   );
 }

@@ -13,6 +13,8 @@ import { workLine } from "../../../../desktop/src/shared/workStory";
 import { activeThoughtHeadline, storySteps } from "./activityStory";
 import { workWidth } from "./bits";
 import { previewWords, workerComposerWords, type ChildWorkRow, type ChildWorkStepView, type WorkerChatItem } from "./childWork";
+import { Shimmer } from "@/ui/Shimmer";
+import { SweepVisibility } from "@/ui/sweepVisibility";
 import { type FoldEntry, foldStory, WORK_LINE } from "./fold";
 import { flipFold, TrailList, useFoldOpen } from "./FoldRow";
 import { LiveThought } from "./LiveThought";
@@ -152,8 +154,9 @@ export function WorkerLive({ row, item, inView }: { row: ChildWorkRow; item: Wor
   const action = previewWords(row);
   const Chevron = open ? ChevronDown : ChevronRight;
   return (
-    <View style={{ gap: space.sm }}>
-      {!!thought && <LiveThought text={thought} />}
+    <SweepVisibility.Provider value={inView}>
+      <View style={{ gap: space.sm }}>
+      {!!thought && <LiveThought text={thought} active={!waiting} />}
       {open && steps.length > 0 && <TrailList chatId={row.chatId} runId={row.runId} lines={lines} steps={byId} rows={[]} />}
       <View style={{ flexDirection: "row", alignItems: "center", gap: 11 }}>
         <Ripple active={!waiting} inView={inView} />
@@ -169,13 +172,14 @@ export function WorkerLive({ row, item, inView }: { row: ChildWorkRow; item: Wor
           accessibilityLiveRegion="polite"
           style={{ flexShrink: 1, minHeight: WORK_LINE, flexDirection: "row", alignItems: "center", gap: 6 }}
         >
-          <T variant="subhead" color={waiting ? "warning" : "ink2"} numberOfLines={1} style={{ flexShrink: 1 }}>
-            {action}
-          </T>
+          <Shimmer on={!waiting} smooth style={{ flexShrink: 1 }} lit={<T variant="subhead" color="ink" numberOfLines={1}>{action}</T>}>
+            <T variant="subhead" color={waiting ? "warning" : "ink2"} numberOfLines={1}>{action}</T>
+          </Shimmer>
           {tools && steps.length > 0 && <Chevron size={14} color={colors.muted} strokeWidth={2.4} />}
         </Tap>
       </View>
-    </View>
+      </View>
+    </SweepVisibility.Provider>
   );
 }
 
