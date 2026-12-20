@@ -129,3 +129,18 @@ test("an encoded Watch snapshot remains inside application-context size and pars
   assert.equal(parseWatchCommand({ command: "mute", value: "yes" }), null);
   assert.equal(parseWatchCommand({ command: "unknown" }), null);
 });
+
+test("Watch sends preserve the intended recipient and never truncate a draft", () => {
+  const target = { computerId: "host", botId: "bot", chatId: "chat" };
+  const send = { command: "sendMessage", ...target, requestId: "request-1", text: "hello" };
+  assert.deepEqual(parseWatchCommand({ ...send, text: "  hello  ", unrelated: "ignore" }), send);
+  assert.deepEqual(parseWatchCommand({ ...target, command: "refresh" }), { command: "refresh", target });
+  for (const invalid of [
+    { botId: "" }, { computerId: undefined }, { requestId: null }, { chatId: "" }, { chatId: 7 },
+    { chatId: "x".repeat(201) }, { text: "\n" }, { text: "a\0b" }, { text: "x".repeat(WATCH_TEXT_LIMIT + 1) },
+  ]) assert.equal(parseWatchCommand({ ...send, ...invalid }), null);
+  const snapshot = watchSnapshotOf({ state: state(), chatId: older.id, revision: 4 });
+  assert.equal(snapshot.chat?.id, older.id);
+  assert.equal(snapshot.primaryChatId, chat.id, "the widget's destination survives opening another thread");
+  assert.equal(snapshot.hydrating, false);
+});

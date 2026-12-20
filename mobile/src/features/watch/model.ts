@@ -47,8 +47,10 @@ export type WatchSnapshot = {
   revision: number;
   at: number;
   computer: { id: string; name: string; online: boolean } | null;
-  /** The primary Watch Botkin: the one Start session talks to. */
+  /** The Watch home and complications always show this Botkin. */
   bot: WatchBot | null;
+  primaryChatId?: string;
+  hydrating?: boolean;
   /** Every Botkin a session row names, primary first. */
   bots: WatchBot[];
   sessions: WatchSessionRow[];
@@ -143,7 +145,8 @@ export function watchSnapshotOf({ state, revision, voice = {}, chatId, primaryId
   const bots = state.parts.bots ?? [];
   const primary = watchPrimaryBot(bots, primaryId);
   const visible = new Set(bots.filter((bot) => !bot.hidden).map((bot) => bot.id));
-  const selectedId = chatId ?? (primary ? chatForTap(state.parts.chats ?? [], primary.id, "latest")?.id : undefined);
+  const primaryChatId = primary ? chatForTap(state.parts.chats ?? [], primary.id, "latest")?.id : undefined;
+  const selectedId = chatId ?? primaryChatId;
   const summary = state.parts.chats?.find((chat) => chat.id === selectedId && visible.has(chat.botId) && watchTalkable(chat));
   const chatBot = summary ? bots.find((bot) => bot.id === summary.botId) : undefined;
   const view = summary ? state.chats[summary.id] : undefined;
@@ -179,6 +182,8 @@ export function watchSnapshotOf({ state, revision, voice = {}, chatId, primaryId
     at: Date.now(),
     computer: pairing ? { id: pairing.serverId, name: clip(pairing.name, 160), online: state.link === "online" } : null,
     bot: primary ? watchBot(primary) : null,
+    primaryChatId,
+    hydrating: state.parts.bots === undefined,
     bots: [...(primary ? [primary] : []), ...bots.filter((bot) => bot !== primary && !bot.hidden && named.has(bot.id))].map(watchBot),
     sessions,
     chat,
@@ -218,6 +223,9 @@ function utf8Bytes(value: string) {
   return bytes;
 }
 
+export type WatchTarget = { computerId: string; botId: string; chatId?: string };
+export type WatchSend = WatchTarget & { command: "sendMessage"; requestId: string; text: string };
+
 export type WatchCommand =
   /** No chatId: the primary Botkin's latest chat (older Watches). `fresh`: a new chat with it. */
   | { command: "startVoice"; chatId?: string; fresh?: boolean }
@@ -226,7 +234,8 @@ export type WatchCommand =
   | { command: "press" }
   | { command: "release" }
   | { command: "endVoice" }
-  | { command: "refresh" }
+  | { command: "refresh"; target?: WatchTarget }
+  | WatchSend
   | { command: "openOnPhone"; chatId?: string; requestId?: string };
 
 /** Only known controls with bounded IDs enter application code. */
@@ -234,6 +243,16 @@ export function parseWatchCommand(value: unknown): WatchCommand | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const input = value as Record<string, unknown>;
   const command = input.command;
+  if (command === "sendMessage" || command === "refresh") {
+    const { computerId, botId, chatId, requestId, text } = input;
+    if (command === "refresh" && chatId === undefined) return { command };
+    const validId = (id: unknown): id is string => typeof id === "string" && !!id.trim() && id.length <= 200;
+    if (!validId(computerId) || !validId(botId) || (chatId !== undefined && !validId(chatId))) return null;
+    const target = { computerId, botId, ...(chatId && { chatId }) };
+    if (command === "refresh") return { command, target };
+    if (!validId(requestId) || typeof text !== "string" || text.includes("\0") || !text.trim() || text.length > WATCH_TEXT_LIMIT) return null;
+    return { command, ...target, requestId, text: text.trim() };
+  }
   if (command === "mute") return typeof input.value === "boolean" ? { command, value: input.value } : null;
   if (command === "openOnPhone") {
     const chatId = typeof input.chatId === "string" && input.chatId.length <= 200 ? input.chatId : undefined;
@@ -248,7 +267,7 @@ export function parseWatchCommand(value: unknown): WatchCommand | null {
     if (chatId) return { command, chatId };
     return input.fresh === true ? { command, fresh: true } : { command };
   }
-  if (command === "interrupt" || command === "press" || command === "release" || command === "endVoice" || command === "refresh") {
+  if (command === "interrupt" || command === "press" || command === "release" || command === "endVoice") {
     return { command };
   }
   return null;

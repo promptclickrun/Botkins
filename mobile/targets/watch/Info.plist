@@ -2,6 +2,13 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "https://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+  <key>CFBundleURLTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleURLSchemes</key>
+      <array><string>botkins-watch</string></array>
+    </dict>
+  </array>
   <key>NSMicrophoneUsageDescription</key>
   <string>Botkins uses the Watch microphone when you start live voice with a Botkin.</string>
   <key>UIBackgroundModes</key>

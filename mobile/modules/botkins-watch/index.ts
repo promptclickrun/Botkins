@@ -11,6 +11,7 @@ type Native = {
   update(snapshot: string): Promise<void>;
   updateProgress?(snapshot: string): Promise<void>;
   clear(): Promise<void>;
+  messageResult(requestId: string, chatId: string | null, problem: string | null): Promise<void>;
   voiceStarted(sessionId: string, inputRate: number, outputRate: number): Promise<void>;
   voiceEnded(sessionId: string, reason: string | null): Promise<void>;
   play(sessionId: string, pcm16: string): void;
