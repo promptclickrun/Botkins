@@ -30,7 +30,7 @@ async function versions(dir, suffix, match = /^v?\d/) {
   } catch (error) {
     if (!["ENOENT", "ENOTDIR", "EACCES", "EPERM"].includes(error.code)) throw error;
   }
-  return entries.sort((a, b) => b.localeCompare(a, "en", { numeric: true })).slice(0, 12).map(name => join(dir, name, suffix));
+  return entries.sort((a, b) => b.localeCompare(a, "en", { numeric: true })).map(name => join(dir, name, suffix));
 }
 
 function appFolders(command, platform, home, env, systemDirs) {

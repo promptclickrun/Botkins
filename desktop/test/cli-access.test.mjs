@@ -43,6 +43,22 @@ function fixture({ platform = "linux", onPath = true } = {}) {
 
 const byScope = (entries, scope) => entries.find((e) => e.scope === scope);
 
+test("a writable home blocks both adding and removing a shortcut inside otherwise private folders", { skip: process.platform === "win32" }, async () => {
+  const f = fixture();
+  const user = byScope(await f.run(), "user");
+  const enable = { action: "enable", scope: "user", revision: user.revision, confirmed: true };
+  chmodSync(f.home, 0o775);
+  const blocked = byScope(await f.run(), "user");
+  assert.equal(blocked.available, false);
+  await assert.rejects(f.run(enable), /changed|private/);
+  assert.equal(existsSync(user.path), false);
+  chmodSync(f.home, 0o700);
+  const on = byScope(await f.run(enable), "user");
+  chmodSync(f.home, 0o777);
+  await assert.rejects(f.run({ ...enable, action: "disable", revision: on.revision }), /changed|private/);
+  assert.equal(existsSync(user.path), true);
+});
+
 test("turns user access on after consent, starts it in a clean terminal, and turns it off", { skip: process.platform === "win32" }, async () => {
   const f = fixture();
   const user = byScope(await f.run(), "user");

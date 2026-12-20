@@ -4,6 +4,7 @@ import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, realpathSy
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { ProviderCli, providerCliSetup } from "../desktop/providers/cli-resolver.mjs";
+import { launcher } from "../desktop/providers/pi/index.mjs";
 import { buildUpdatePlan, detectBinaryCopy } from "../desktop/providers/cli-updates.mjs";
 import { SignIns } from "../desktop/terminal/signin.mjs";
 
@@ -42,6 +43,47 @@ test("split npm prefixes, login PATH and repeated symlinks: skip the unrelated c
   assert.equal(result.selected.realPath, target);
   assert.equal(result.selected.version, "1.2.3");
   assert.match(result.selected.source, /npm/i);
+});
+
+test("discovery continues past a full batch of incompatible commands to a working copy", posix, async t => {
+  const { home, options, cli } = fixture(t);
+  const dirs = Array.from({ length: 13 }, (_, i) => join(home, `.nvm/versions/node/v24.${12 - i}.0/bin`));
+  for (const dir of dirs.slice(0, -1)) cli(join(dir, "claude"), "1.0.0", "unrelated program");
+  const good = cli(join(dirs.at(-1), "claude"));
+  const resolver = new ProviderCli(options);
+  const result = await resolver.scan();
+  assert.equal(result.selected?.path, good);
+  assert.equal(result.candidates.filter(item => item.state === "incompatible").length, 12);
+});
+
+test("bundled Pi works internally without Node but needs a verified external runtime for a shortcut", async t => {
+  const { home, bin, options, file } = fixture(t);
+  const bundle = file(join(home, "app/bundle/cli.js"), '#!/usr/bin/env node\nconsole.log(process.argv[2] === "--version" ? "1.2.3" : "--mode rpc")');
+  const cliResolver = new ProviderCli({ ...options, command: "pi", launcher, bundled: () => bundle, loginPath: join(home, ".local/bin") });
+  const workspace = { providers: { require: () => ({ cliResolver }) }, isProviderBusy: () => false };
+  const setup = request => providerCliSetup(workspace, { open: () => false }, "pi", request);
+  const initial = await setup({ action: "scan" });
+  assert.equal(initial.state, "ready");
+  assert.equal(initial.access[0].available, false);
+  assert.match(initial.access[0].message, /Node\.js/);
+  mkdirSync(bin);
+  const node = join(bin, process.platform === "win32" ? "node.exe" : "node");
+  if (process.platform === "win32") copyFileSync(process.execPath, node);
+  else {
+    file(node, "#!/bin/sh\nexit 1\n");
+    const incompatible = await setup({ action: "scan" });
+    assert.equal(incompatible.state, "ready");
+    assert.equal(incompatible.access[0].available, false);
+    rmSync(node);
+    symlinkSync(process.execPath, node);
+  }
+  const [user] = (await setup({ action: "scan" })).access;
+  assert.equal(user.available, true, user.message);
+  const change = { scope: "user", confirmed: true, revision: user.revision };
+  const [enabled] = (await setup({ ...change, action: "enable" })).access;
+  assert.equal(enabled.enabled, true);
+  await setup({ ...change, action: "disable", revision: enabled.revision });
+  assert.equal(existsSync(user.path), false);
 });
 
 test("simple login aliases resolve without evaluating shell text; environment overrides still win", posix, async t => {

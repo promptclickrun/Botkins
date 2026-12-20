@@ -138,6 +138,8 @@ botkins providers command codex --disable user
 
 `user` means the account running the host. Botkins adds a shortcut in an existing search path, not a second install. It does not edit shell profiles, the Windows registry or other commands. `--disable` removes only the shortcut. Open a new terminal after a change. Desktop apps may need a new login. A Mac app opened from the Dock or Finder may not use your shell path.
 
+On Linux and macOS, the host account must own its home and shortcut folders. Other accounts must not have write access to them. Bundled Pi runs inside Botkins without a separate Node.js installation. For a shortcut, Botkins checks that a separate Node.js can start Pi and saves that runtime's path in the shortcut.
+
 On Linux and macOS, use `--enable system` or `--disable system` for all accounts. This requires an already privileged host, a protected `/usr/local/bin` and a target and runtime that other accounts cannot change. Botkins does not elevate permissions. Windows offers user access only. Changes require confirmation. With no terminal, give `--yes` with the specific change.
 
 `login` runs the sign-in of the provider on the host and tells you what to do on another device:

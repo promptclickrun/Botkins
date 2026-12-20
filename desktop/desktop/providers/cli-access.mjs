@@ -129,12 +129,20 @@ async function checkSelected(ctx) {
   if (!s) return no("Choose a working command first.");
   if (s.state !== "ready" || typeof s.path !== "string" || !isAbsolute(s.path) || typeof s.realPath !== "string"
     || !isAbsolute(s.realPath)) return no("Choose a working command first.");
-  if (s.node !== undefined && (typeof s.node !== "string" || !isAbsolute(s.node))) return no("Choose a working command first.");
+  const runtime = s.externalNode ?? s.node;
+  const needsNode = "This copy needs a compatible Node.js outside Botkins. Choose a standalone copy or install Node.js and check again.";
+  if (s.externalNode === null) return no(needsNode);
+  if (runtime !== undefined && (typeof runtime !== "string" || !isAbsolute(runtime))) return no("Choose a working command first.");
   const real = await realpath(s.path).catch(() => null);
   if (!real || real !== s.realPath) return no("The command changed. Check again.");
-  if (!(await runnable(ctx, real, !s.node))) return no(`${s.path} can't run.`);
-  const node = s.node ? await realpath(s.node).catch(() => null) : null;
-  if (s.node && !(node && (await runnable(ctx, node, true)))) return no(`${s.node} can't run.`);
+  if (!(await runnable(ctx, real, !runtime))) return no(`${s.path} can't run.`);
+  const node = runtime ? await realpath(runtime).catch(() => null) : null;
+  if (runtime && !(node && (await runnable(ctx, node, true)))) return no(`${runtime} can't run.`);
+  // Botkins can launch a bundled script with Electron. A shortcut has no such runtime.
+  if (s.externalNode && ctx.verifiedNode !== node) {
+    if (!(await ctx.verify(s.path, { ...ctx.shellEnv }, node))) return no(needsNode);
+    ctx.verifiedNode = node;
+  }
   if (ctx.windows && !node && !/\.(exe|cmd|bat)$/i.test(s.path)) return no("Windows can't start this command from a terminal.");
   if (s.script && !(await runnable(ctx, s.script, false))) return no("The package changed. Check again.");
   // Windows npm launchers are batch, not JavaScript. Pin the script that passed the probe.
@@ -330,12 +338,13 @@ async function userFolderProblem(ctx, dir) {
   const real = await realpath(existing).catch(() => null);
   const refuseFolder = message => ({ enable: message, disable: message });
   if (!real || !inside(realHome, real)) return refuseFolder(`${dir} is outside your home folder.`);
-  for (let p = existing; p !== ctx.home; p = dirname(p)) {
-    if (!inside(ctx.home, p) || p === dirname(p)) return refuseFolder("Choose a folder inside your home folder.");
+  const home = resolvePath(ctx.home);
+  for (let p = existing; ; p = dirname(p)) {
+    if (!inside(home, p) || p === dirname(p)) return refuseFolder("Choose a folder inside your home folder.");
     const info = await lstat(p);
     if (info.isSymbolicLink() || !info.isDirectory() || (!ctx.windows && (info.uid !== ctx.uid || info.mode & 0o022))) return refuseFolder(`${dir} isn't a private command folder.`);
+    if (same(ctx, p, home)) return null;
   }
-  return null;
 }
 
 async function systemEntry(ctx, target, resolved) {

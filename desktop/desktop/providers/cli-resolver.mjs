@@ -92,6 +92,12 @@ export class ProviderCli {
       if (result.broken) return fail("The command failed to start. Check its runtime and rescan.");
       const version = result.version || "";
       if (!result.compatible) return { ...entry, version, state: "incompatible", message: `This copy does not support the ${command} features Botkins needs.` };
+      if (script) {
+        // A launcher can use the app's Node internally. Never export that launcher to shells.
+        const runtime = await findBinary("node", { folders: search.folders, platform });
+        const externalNode = platform === "win32" && !/\.exe$/i.test(runtime) ? null : runtime;
+        return { ...entry, version, state: "ready", externalNode };
+      }
       return { ...entry, version, state: "ready", ...(node && { node }), ...(shim && { script: shim }) };
     } catch (error) {
       if (error.code === "BOTKINS_PROVIDER_EXIT" || error.code === -32601) return { ...entry, state: "incompatible", version: "", message: "This copy did not start the provider protocol." };
@@ -130,10 +136,10 @@ export class ProviderCli {
         unique.set(identity, { path: entry.path, realPath, source, bundled: !!owned });
       } else if (owned) Object.assign(previous, { bundled: true, source });
     }
-    // Keep the provider's own bundled fallback in the bounded probe set even on a busy PATH.
-    const candidates = [...unique.values()].slice(0, 12);
-    const fallback = [...unique.values()].find(item => item.path === bundled);
-    if (fallback && !candidates.includes(fallback)) candidates.push(fallback);
+    // Search roots are bounded. Keep the usual alternatives list short, but don't let a
+    // batch of broken installs hide the first usable command farther down the search path.
+    const found = [...unique.values()];
+    const candidates = [];
     let next = 0;
     const worker = async () => {
       while (next < candidates.length) {
@@ -141,7 +147,14 @@ export class ProviderCli {
         candidates[index] = await this.inspect(candidates[index], search);
       }
     };
-    await Promise.all(Array.from({ length: Math.min(candidates.length, 3) }, worker));
+    while (next < found.length) {
+      const batch = found.slice(next, next + 12);
+      candidates.push(...batch);
+      await Promise.all(Array.from({ length: Math.min(batch.length, 3) }, worker));
+      if (candidates.some(item => item.state === "ready")) break;
+    }
+    const fallback = found.slice(next).find(item => item.path === bundled);
+    if (fallback) candidates.push(await this.inspect(fallback, search));
     const ready = candidates.filter(item => item.state === "ready");
     const selected = (choice ? ready.find(item => item.path === choice) : this.options.prefer?.(ready) ?? ready[0]) ?? null;
     return { command, selected, explicit: !!choice, candidates, state: selected ? "ready" : candidates[0]?.state ?? "missing", loginPath: search.loginPath, alias: search.alias };
@@ -207,9 +220,15 @@ export class ProviderCli {
     return env;
   }
 
-  async verify(file, cleanEnv, version) {
-    const answer = await probe(file, cleanEnv, { ...this.options, launcher: undefined });
-    return !!answer.compatible && answer.version === version;
+  async verify(file, cleanEnv, version, node) {
+    const launcher = node ? (script, args) => ({ file: node, args: [script, ...args] }) : undefined;
+    try {
+      const answer = await probe(file, cleanEnv, { ...this.options, launcher });
+      return !!answer.compatible && answer.version === version;
+    } catch (error) {
+      if (node && ["EACCES", "ENOENT", "ENOEXEC", "ETIMEDOUT"].includes(error.code)) return false;
+      throw error;
+    }
   }
 }
 
@@ -241,7 +260,7 @@ export async function providerCliSetup(workspace, signIns, id, request) {
     }
     const access = await cliAccess({
       ...resolver.options, selected: scan.selected, loginPath, alias,
-      verify: (file, clean) => resolver.verify(file, clean, scan.selected.version),
+      verify: (file, clean, node) => resolver.verify(file, clean, scan.selected.version, node),
     }, action === "select" ? { action: "scan" } : request);
     const describe = ({ path, version, source, state, message }) => ({ path, version, source, state, ...(message && { message }) });
     return { ...scan, candidates: scan.candidates.map(describe), selected: scan.selected && describe(scan.selected), access };
