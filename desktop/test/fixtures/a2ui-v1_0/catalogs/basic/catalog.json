@@ -36,6 +36,7 @@
           "const": "Image"
         },
         "url": {
+          "x-a2ui-url-context": "media",
           "$ref": "common_types.json#/$defs/DynamicString",
           "description": "The URL of the image to display."
         },
@@ -162,10 +163,12 @@
           "const": "Video"
         },
         "url": {
+          "x-a2ui-url-context": "media",
           "$ref": "common_types.json#/$defs/DynamicString",
           "description": "The URL of the video to display."
         },
         "posterUrl": {
+          "x-a2ui-url-context": "media",
           "$ref": "common_types.json#/$defs/DynamicString",
           "description": "The URL of the poster image to display before the video plays."
         },
@@ -182,6 +185,7 @@
           "const": "AudioPlayer"
         },
         "url": {
+          "x-a2ui-url-context": "media",
           "$ref": "common_types.json#/$defs/DynamicString",
           "description": "The URL of the audio to be played."
         },

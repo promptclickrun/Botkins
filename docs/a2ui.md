@@ -166,6 +166,18 @@ Botkins supports bidirectional A2UI v1.0 function RPC over Link (`chat.a2uiFunct
   - Routes to a workflow resume/trigger (for workflow-backed surfaces) or a follow-up bot turn with arguments framed as untrusted user data.
   - Bot replies via `a2ui_respond` (or `render_ui` with `agentFunctionResponse`) are schema-checked against `returnType` and deduplicated per `functionCallId`.
 
+## URL policy (v1, F-CORE-47)
+
+Desktop and phone apply the [A2UI URL policy](https://github.com/a2ui-project/a2ui/blob/1ff5fdafe9b0d2d8ea310ef5e7ebc7742e12bd9d/specification/proposals/url_security_policy.md) after resolving bindings, list scopes and functions. Botkins keeps a narrower baseline:
+
+- `media`: Images and video posters accept HTTPS and bounded base64 raster images. Inline audio and video accept HTTPS and Botkins media routes. A rejected property resolves to no value. A blocked clip has no external fallback. If playback fails for an allowed clip, opening it externally requires a separate navigation check.
+- `navigation`: `openUrl` requires activation or explicit confirmation. Only HTTPS and internal `botkins://space/<id>?panel=<key>` links are supported. Space access is checked against the viewer's spaces. Recipe links must remain public HTTPS, including after edits or rewrites.
+- `embed`: HTTPS only. A catalog annotation never adds an executable widget to an unknown card.
+
+Pass `urlPolicy` as a trusted renderer prop, never in a surface or its data model. For example, `createA2uiUrlPolicy({ media: ["cdn.example.org"], navigation: ["*.example.org:443"] })` permits that exact media host and navigation to subdomains on port 443. Wildcards exclude the apex. Omitted lists deny network hosts. Without a host policy, the Botkins baseline still runs. A synchronous `sanitize(url, context)` may deny or rewrite once. A rewrite must pass the baseline again. Delivery redirects remain the responsibility of the browser, media loader or trusted proxy.
+
+Mark custom URL properties in the catalog with `x-a2ui-url-context`. Supported values are `media`, `navigation`, `embed` and `none`. Invalid or unsupported marks fail catalog loading. `onUrlBlocked` receives a local `URL_BLOCKED` warning for a blocked property or an error for a blocked navigation. Reports omit credentials, paths, queries, fragments and data payloads. Blocked renderer RPCs return `EXECUTION_ERROR` with the original correlation ID. A missing gesture returns `USER_ACTIVATION_REQUIRED` before URL policy runs.
+
 ## Inline Video & Audio Players
 
 - **Desktop:** Native HTML5 `<video controls playsInline preload="metadata">` and `<audio controls preload="metadata">`.

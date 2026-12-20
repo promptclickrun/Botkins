@@ -78,6 +78,26 @@ export function resolveAccessibleSpace<T extends { id: string; name?: string; bu
 ): T | null;
 export function isSafeA2uiUrl(raw: unknown, opts?: { allowDataImage?: boolean; allowDeepLink?: boolean }): boolean;
 export function isSafeA2uiMediaUrl(raw: unknown): boolean;
+export type A2uiUrlContext = "media" | "navigation" | "embed";
+export type A2uiUrlPolicy = { sanitize: (url: string, context: A2uiUrlContext) => string | null | undefined };
+export type A2uiUrlIssue = { surfaceId?: string; code: "URL_BLOCKED"; severity: "warning" | "error"; context: A2uiUrlContext; message: string };
+export type A2uiUrlOptions = { urlPolicy?: A2uiUrlPolicy; onUrlBlocked?: (issue: A2uiUrlIssue) => void };
+export function createA2uiUrlPolicy(options?: Partial<Record<A2uiUrlContext, readonly string[]>> & {
+  rewrite?: Partial<Record<A2uiUrlContext, (url: string) => string | null | undefined>>;
+}): A2uiUrlPolicy;
+export function applyA2uiUrlPolicy(raw: unknown, context: A2uiUrlContext, options?: {
+  policy?: A2uiUrlPolicy; allowDataImage?: boolean; allowDeepLink?: boolean;
+}): string | undefined;
+export function redactA2uiUrl(raw: unknown): string;
+export function recipeUrlPolicy(policy?: A2uiUrlPolicy): A2uiUrlPolicy;
+export function checkA2uiOpenUrl(raw: unknown, options?: A2uiUrlOptions & { surfaceId?: string; allowDeepLink?: boolean }):
+  { url: string; error?: never } | { error: { code: "INVALID_ARGS" | "EXECUTION_ERROR"; message: string }; url?: never };
+export function createA2uiSurfaceUrls(options: A2uiUrlOptions & { surfaceId: string }): {
+  media(comp: Record<string, unknown>, field: "url" | "posterUrl", model: unknown, ctx: Record<string, unknown>): string | undefined;
+  properties(comp: Record<string, unknown>, catalog: Record<string, unknown>, model: unknown, ctx: Record<string, unknown>): Record<string, unknown>;
+  navigation(raw: unknown, allowDeepLink?: boolean): ReturnType<typeof checkA2uiOpenUrl>;
+  flush(previous?: Map<string, A2uiUrlIssue>): Map<string, A2uiUrlIssue>;
+};
 export function sanitizeJsonValue(value: unknown, depth?: number): any;
 export function validateCatalogDefinition(raw: unknown): Record<string, any>;
 export function buildCatalogRegistry(extraCatalogs?: Array<Record<string, any>>): Map<string, any>;
@@ -182,7 +202,8 @@ export function resolveActionConfirmConfig(
 ): { prompt: string; confirmLabel: string; cancelLabel: string; tone: string } | null;
 export function executeRendererFunctionCall(
   callMessage: unknown,
-  opts?: {
+  opts?: A2uiUrlOptions & {
+    surfaceId?: string;
     dataModel?: Record<string, any>;
     surfaceCatalogId?: string;
     inlineCatalogs?: Array<Record<string, any>>;
@@ -233,7 +254,7 @@ export function applyA2uiMessages(
   agentFunctionResponses: Array<Record<string, any>>;
 };
 export function hasUnsupportedA2uiComponent(surface: A2uiSurfaceState | null | undefined): boolean;
-export function summarizeA2uiSurface(surface: A2uiSurfaceState | null | undefined): {
+export function summarizeA2uiSurface(surface: A2uiSurfaceState | null | undefined, urls?: ReturnType<typeof createA2uiSurfaceUrls>): {
   lines: string[];
   actions: Array<{
     componentId: string;
