@@ -152,6 +152,29 @@ function savedMap(pairings: Pairing[], current = pairings[0]!.serverId): Record<
   return map;
 }
 
+test("a restored promotion sends its title only to the synced owner computer that supplied the row", async (t) => {
+  const { dir, launch } = makeHarness(t);
+  const backend = new MockBackend();
+  const host = new LinkHost({ backend, relay: false, port: 0, dir: join(dir, "host") });
+  await host.setEnabled(true);
+  t.after(() => host.stop());
+  const pairing = await pair(fetch, { hosts: ["127.0.0.1:" + host.port], code: host.startPairing().code }, { name: "phone", platform: "ios" });
+  const { link, store } = launch(savedMap([pairing]));
+  await link.boot();
+  await until(() => store.useApp.getState().synced, "first live sync");
+  const { parts } = store.useApp.getState();
+  const meta = parts.meta!;
+  const improvement = { version: 1 as const, hostId: "current-store", following: [] };
+  store.useApp.setState({ parts: { ...parts, improvement, meta: { ...meta, capabilities: [...meta.capabilities, "continuous-improvement-v1"] } } });
+  const count = backend.state.board.length;
+  assert.throws(() => link.createFollowingGoal("previous-store", "Private title"), /computer changed/);
+  await assert.rejects(link.api.improvementRead({ version: 1, type: "matter", hostId: "previous-store", matterId: "m1" }), /original computer/);
+  assert.equal(backend.state.board.length, count);
+  const goal = await link.createFollowingGoal(improvement.hostId, "My goal");
+  assert.equal(goal.title, "My goal");
+  assert.equal(backend.state.board.length, count + 1);
+});
+
 test("same-epoch cold resume skips unchanged parts, restores live page/pane, keeps writes gated until synced, and sends a 1-row chat delta on first edit", async (t) => {
   const { dir, bootFiles, launch, stopClients } = makeHarness(t);
   const backend = new MockBackend();
