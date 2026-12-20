@@ -106,6 +106,8 @@ async function check(ws, input, signal) {
   if (signal?.aborted || !after || after.revision !== before.revision) throw new Error("Source changed during the check");
   const answer = typeof reply?.text === "string" ? parseModelJson(reply.text, reply.stopReason) : null;
   if (!answer || !["resolved", "changed", "unchanged"].includes(answer.status)) throw new Error("Unreadable check");
+  // A due reminder the person asked for is not skipped by "nothing new": retry it pending.
+  if (input.reminderId && answer.status === "unchanged") throw new Error("Agreed reminder not restated");
   const done = Date.now();
   const asked = Date.parse(String(answer.nextCheckAt ?? ""));
   const nextCheckAt = Number.isFinite(asked) ? Math.max(asked, done + MIN_NEXT) : done + DAY;

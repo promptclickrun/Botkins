@@ -444,3 +444,31 @@ test("remind needs a time, Not now never schedules one, and a later snooze cance
   await h.tick(remindAt + MIN);
   assert.equal(h.checks.length, checks, "no check at the cancelled reminder time");
 });
+
+test("an 'unchanged' answer at a due agreed reminder retries pending, then sends it once; no duplicate after restart", async (t) => {
+  const h = host(t);
+  let ws = h.ws;
+  const { chat, title } = await alerted(h, "Refund for order R", "refund:order-r");
+  const remindAt = Date.now() + 30 * MIN;
+  assert.equal((await reply(h, chat, "Remind me in 30 minutes.", { outcome: "remind", summary: "30 minutes", remindAt: new Date(remindAt).toISOString() }, "remind-r")).ok, true);
+  // Due, but the model says nothing new: no receipt, still pending, retried soon (not in a day).
+  h.answer = () => ({ status: "unchanged", nextCheckAt: new Date(Date.now() + 86_400_000).toISOString() });
+  await h.tick(remindAt + MIN);
+  assert.equal(ws.matters.deliveries.length, 1);
+  const row = h.row(title);
+  assert.equal(row.checkPending, true);
+  assert.ok(row.job.nextCheckAt <= remindAt + 7 * MIN, "a bounded retry, not a day later");
+  // The retry restates the agreed fact: one reminder post.
+  h.answer = (p) => (p.followUp.agreedReminderDue ? changed : { status: "unchanged" });
+  await h.tick(remindAt + 7 * MIN);
+  assert.equal(h.checks.at(-1).packet.followUp.agreedReminderDue, true);
+  assert.equal(ws.matters.deliveries.length, 2);
+  assert.ok(ws.matters.deliveries[0].reminderId);
+  // Restart and later ticks: no duplicate.
+  ws.save();
+  ws = h.boot();
+  h.answer = () => changed;
+  await h.tick(Date.now() + 3 * 86_400_000);
+  assert.equal(ws.matters.deliveries.length, 2);
+  assert.equal(posted(ws).length, 2);
+});
