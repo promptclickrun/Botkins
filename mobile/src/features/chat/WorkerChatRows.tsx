@@ -1,6 +1,6 @@
 // The rows of a worker's own chat (WorkerThread.tsx; "worker-message-v1"), drawn as the parent
 // chat draws them: a message with its speaker, the person's bubble, a stretch of work folded into
-// the chat's own line (FoldRow.tsx's trail, by the Work in chat setting), Ripple beside the action
+// the chat's own line (FoldRow.tsx's trail, by the Work in chat setting), Ripple below the action
 // under way, and the message box that steers a subagent or continues it.
 import { ArrowUp, ChevronDown, ChevronRight, Clock, CornerUpRight } from "lucide-react-native";
 import { type ReactNode, useMemo, useState } from "react";
@@ -14,11 +14,10 @@ import { workLine } from "../../../../desktop/src/shared/workStory";
 import { activeThoughtHeadline, storySteps } from "./activityStory";
 import { workWidth } from "./bits";
 import { previewWords, workerComposerWords, type ChildWorkRow, type ChildWorkStepView, type WorkerChatItem } from "./childWork";
-import { Shimmer } from "@/ui/Shimmer";
 import { ChatMotion } from "@/ui/chatMotion";
 import { type FoldEntry, foldStory, WORK_LINE } from "./fold";
 import { flipFold, TrailList, useFoldOpen } from "./FoldRow";
-import { LiveThought } from "./LiveThought";
+import { LiveStatus } from "./LiveStatus";
 import { Ripple } from "./Ripple";
 
 type Work = Extract<WorkerChatItem, { kind: "work" }>;
@@ -86,8 +85,8 @@ export function WorkerQueued({ text, by }: { text: string; by?: string }) {
 }
 
 /** The story of a stretch: its thoughts, its steps and where the person steered, by time. */
-function stretchEntries(item: Work, show: { thinking: boolean; tools: boolean }, without?: string): { entries: FoldEntry[]; steps: Step[] } {
-  const steps = show.tools ? storySteps(item.steps.map(toStep)).filter((step) => step.id !== without) : [];
+function stretchEntries(item: Work, show: { thinking: boolean; tools: boolean }): { entries: FoldEntry[]; steps: Step[] } {
+  const steps = show.tools ? storySteps(item.steps.map(toStep)) : [];
   const timed: { at: number; order: number; entry: FoldEntry }[] = [];
   if (show.thinking) for (const thought of item.thoughts) if (/\S/.test(thought.text)) timed.push({ at: thought.started, order: 0, entry: { kind: "thought", key: "r" + thought.id, text: thought.text.trim() } });
   for (const steer of item.steers) timed.push({ at: steer.at, order: 1, entry: { kind: "person", key: "p" + steer.key, text: steer.text } });
@@ -140,47 +139,37 @@ export function WorkerWork({ row, item }: { row: ChildWorkRow; item: Work }) {
   );
 }
 
-/** The worker's turn under way: its newest thought, then Ripple beside what it does now. A tap opens the turn's work above the dots. */
+/** The same status and disclosure as the parent chat. A waiting decision takes priority. */
 export function WorkerLive({ row, item, inView }: { row: ChildWorkRow; item: Work; inView: StoreApi<boolean> }) {
-  const { colors } = useTheme();
-  const thinking = useChatPrefs((prefs) => prefs.showThinking);
-  const tools = useChatPrefs((prefs) => prefs.tools);
+  const thinking = useChatPrefs(prefs => prefs.showThinking);
+  const tools = useChatPrefs(prefs => prefs.tools);
   const work = useChatPrefs(prefs => prefs.work);
   const key = (work === "full" ? "worker-live-full:" : "worker-live:") + row.id + ":" + item.key;
-  const open = useFoldOpen(key, work === "full") && tools && work !== "off";
-  const current = item.steps.findLast((step) => step.status === "Running");
-  const { entries, steps } = useMemo(() => stretchEntries(item, { thinking: false, tools }, current?.id), [item, tools, current?.id]);
-  const lines = useMemo(() => (open ? foldStory(entries) : []), [open, entries]);
-  const byId = useMemo(() => new Map(steps.map((step) => [step.id, step])), [steps]);
-  const thought = work !== "off" && thinking ? activeThoughtHeadline(item.thoughts.filter((entry) => !entry.finished)) : "";
+  const current = tools && work !== "off" ? item.steps.findLast(step => step.status === "Running") : undefined;
+  const expandable = (tools && item.steps.length > 0) || (thinking && item.thoughts.some(entry => /\S/.test(entry.text)));
+  const open = useFoldOpen(key, work === "full") && expandable && work !== "off";
+  const trail = useMemo(() => {
+    if (!open) return null;
+    const { entries, steps } = stretchEntries(item, { thinking, tools });
+    return { lines: foldStory(entries), steps: new Map(steps.map(step => [step.id, step])) };
+  }, [open, item, thinking, tools]);
+  const thought = work !== "off" && thinking ? activeThoughtHeadline(item.thoughts.filter(entry => !entry.finished)) : "";
   const waiting = row.status === "waiting";
-  const action = previewWords(row);
-  const Chevron = open ? ChevronDown : ChevronRight;
   return (
     <ChatMotion active={!waiting} inView={inView}>
-      <View style={{ gap: space.sm }}>
-      {!!thought && <LiveThought text={thought} active={!waiting} />}
-      {open && steps.length > 0 && <TrailList chatId={row.chatId} runId={row.runId} lines={lines} steps={byId} rows={[]} />}
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 11 }}>
+      <View>
+        {trail && <TrailList chatId={row.chatId} runId={row.runId} lines={trail.lines} steps={trail.steps} rows={[]} />}
+        {work !== "off" && (
+          <LiveStatus
+            headline={thought}
+            step={current ? toStep(current) : undefined}
+            fallback={tools || waiting ? previewWords(row) : row.intent || "Working"}
+            waiting={waiting}
+            open={open}
+            toggle={expandable ? () => flipFold(key, open) : undefined}
+          />
+        )}
         <Ripple />
-        {work !== "off" && <Tap
-          onPress={() => flipFold(key, open)}
-          disabled={!tools || !steps.length}
-          feel="select"
-          sink={0.99}
-          accessibilityRole="button"
-          accessibilityLabel={action}
-          accessibilityHint={open ? "Hides the work" : "Shows the work"}
-          accessibilityState={{ expanded: open }}
-          accessibilityLiveRegion="polite"
-          style={{ flexShrink: 1, minHeight: WORK_LINE, flexDirection: "row", alignItems: "center", gap: 6 }}
-        >
-          <Shimmer on={!waiting} style={{ flexShrink: 1 }} lit={<T variant="subhead" color="ink" numberOfLines={1}>{action}</T>}>
-            <T variant="subhead" color={waiting ? "warning" : "ink2"} numberOfLines={1}>{action}</T>
-          </Shimmer>
-          {tools && steps.length > 0 && <Chevron size={14} color={colors.muted} strokeWidth={2.4} />}
-        </Tap>}
-      </View>
       </View>
     </ChatMotion>
   );

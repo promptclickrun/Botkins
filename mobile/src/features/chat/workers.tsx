@@ -256,7 +256,7 @@ const AgentSheetRow = memo(function AgentSheetRow({ node, first, now, onOpen }: 
  * mounts it as before), in a band of real layout space directly above the composer:
  * - One glass capsule (ContextRail.tsx) with the side pane's segment and any segment another
  *   feature registered. With none it takes no room at all. The turn's action and its agents are in
- *   the chat itself since the 1219 design: beside Ripple, and as rows in the turn's work.
+ *   the chat itself since the 1219 design: above Ripple, and as rows in the turn's work.
  * - The edge swipe (`openAgentsRef`) dismisses the keyboard and opens the Agents sheet over the
  *   composer (clamped clear of the keyboard and the top), with the chat's workers as a tree:
  *   running first, then newest, nested ones on a hairline rail. A row opens its history (`WorkerThread`).

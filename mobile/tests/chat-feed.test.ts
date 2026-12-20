@@ -255,6 +255,34 @@ test("a new step, a new message and a reply's words draw only what changed", asy
   assert.equal(list.now.props.data.at(-1).kind, "message", "an interim stream clearing returns the work to Ripple");
 });
 
+test("the footer owns the active thought until the reply starts, with no duplicate live row", async t => {
+  const run: Run = { id: "next", chatId: "c", title: "Next", time: T0, status: "Working",
+    reasoning: [{ id: "t", started: T0 + 10, text: "Checking a file" }] };
+  const chat = { ...longChat(0), total: 1, messages: [{ role: "user", text: "Next", time: T0, runId: run.id }] };
+  const view = mergeChat(undefined, chat as never);
+  const saved = prefs.useChatPrefs.getState();
+  t.after(() => { prefs.useChatPrefs.setState(saved); });
+  prefs.useChatPrefs.setState({ work: "lines", showThinking: true, updates: true });
+  useApp.setState({ running: { c: run }, texts: { c: { stream: "", thinking: "" } } });
+  function Screen({ dots = true }) {
+    const items = feedItems.useFeedItems({ chatId: "c", view, runPart: run, streaming: true, group: false, pending: [], statusInFooter: dots });
+    return el("Feed", { items });
+  }
+  const screen = await mount(el(Screen));
+  t.after(screen.unmount);
+  const items = () => screen.root.root.findByType("Feed" as never).props.items;
+  assert.deepEqual(items().status.reasoningIds, ["t"]);
+  assert.equal(items().rows.some(row => row.kind === "live"), false);
+  await act(async () => screen.root.update(el(Screen, { dots: false })));
+  assert.equal(items().status, undefined);
+  assert.equal(items().live, true, "without dots the thought stays in the transcript");
+  await act(async () => screen.root.update(el(Screen)));
+  await act(async () => useApp.setState({ texts: { c: { stream: "Done", thinking: "" } } }));
+  assert.equal(items().status, undefined);
+  assert.equal(items().writing, true);
+  assert.deepEqual(items().rows.slice(-2).map(row => row.kind), ["fold", "live"]);
+});
+
 test("Ripple stays mounted below tools, replies and quiet gaps, but only moves above the composer in a visible chat", async t => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const phases: number[] = [];

@@ -1,4 +1,4 @@
-// A turn's work as the chat shows it (the approved 1219 design): one plain action beside Ripple
+// A turn's work as the chat shows it (the approved 1219 design): one plain action above Ripple
 // while the turn runs, the grouped calls and the turn's helpers, workers and background commands as
 // rows when it opens, and "Worked for 42s · 2 still running" above the final reply once it ended.
 // The plain logic is src/features/chat/workTrail.ts.
@@ -37,7 +37,7 @@ test("when work is hidden only unresolved waits and failures remain, without dup
   assert.deepEqual(workAlerts(rows, new Set()).map(row => row.id).sort(), ["build", "check", "wait"]);
 });
 
-test("the action beside Ripple is the bot's own running call, else what it says it is doing, never a helper's or a background command's", () => {
+test("the fallback above Ripple is the bot's own running call, else what it says it is doing, never a helper's or a background command's", () => {
   const working = run({ steps: [step("a", 1), build(), step("h", 7, { agentId: "glory", status: "Running", finished: undefined })] });
   assert.equal(liveAction(working, { intent: "Testing rotation", tools: true }), "Testing rotation");
   assert.equal(liveAction(working, { tools: true }), "Working");

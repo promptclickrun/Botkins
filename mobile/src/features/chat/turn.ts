@@ -13,7 +13,7 @@
 // Work in chat (Settings › Chat; workStory.ts, shared with the desktop app) decides how a turn's
 // work shows. A finished turn folds to one quiet line above its final reply (none with Off), and
 // opened it reads as story lines with a row for each helper, worker and command. While a turn runs,
-// its one action sits beside Ripple (LiveSegment.tsx): the chat shows only the newest thought as it
+// its one action sits above Ripple (LiveSegment.tsx): the chat shows only the newest thought as it
 // streams, then the reply. No step, helper or crew is a row of its own in the chat; the turn's
 // activity has every one.
 import { isSilentMessage } from "../../../link-host/silent-reply.mjs";
@@ -95,7 +95,7 @@ export type Item =
   | { kind: "work-alert"; key: string; runId: string; row: WorkRow }
   /**
    * The newest part of the turn under way: the newest thought as it streams (`thinking`, none with
-   * Work in chat Off), then the text being written. Its action is beside Ripple (LiveSegment.tsx).
+   * Work in chat Off), then the text being written. Its action is above Ripple (LiveSegment.tsx).
    */
   | { kind: "live"; key: "live"; run?: Run; thinking: string; text: string; externalReply?: boolean; /** IDs of reasoning bodies in this active segment, after its last structural boundary. */ reasoningIds?: string[]; /** The body offset already represented by legacy text rows. */ liveFrom?: number; /** A group/fallback body is raw; a single-turn body starts after its cut and trims its leading separator. */ bodyMode?: "raw" | "segment"; /** Room under the text for the turn's line, so the reply stays put when the line appears under it. */ reserve?: true }
   /**
@@ -658,7 +658,7 @@ export function chatTimeline(input: TimelineInput): Item[] {
     const rest = text.slice(offset);
     // The newest part goes with the text being written, at the bottom: the newest thought, as it grows
     // (an older computer sends it as live text before it lists any thought). It goes as written:
-    // the row takes its one headline from the whole of it (LiveTurn.tsx).
+    // the status takes one headline from the whole of it.
     const thinking = !liveThinking ? "" : thought ? thought.text.trim() : !run.reasoning?.length ? (input.live?.thinking ?? "").trim() : "";
     const ids = liveThinking && thought ? [thought.id] : run.reasoning?.length ? [] : undefined;
     items.push(...kept(), ...live(run, thinking, group ? rest : rest.replace(/^\s+/, ""), offset, ids, group ? "raw" : "segment"));
