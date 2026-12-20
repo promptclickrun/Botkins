@@ -522,11 +522,15 @@ test("Drawer closes via swipe toward its leading edge, cancels midway, and mirro
     const mod = phoneModule("../src/features/home/Drawer", {
       "react-native": rn,
       "react-native-gesture-handler": h.gestureHandler,
-      "react-native-reanimated": h.reanimated,
+      "react-native-reanimated": { ...h.reanimated, useAnimatedReaction: () => {} },
+      "@/ui/drawerOffset": { useDrawerOffset: () => null },
       "react-native-worklets": h.worklets,
       "react-native-safe-area-context": { useSafeAreaInsets: () => ({ top: 47, bottom: 34, left: 0, right: 0 }) },
-      "expo-router": { router: { canGoBack: () => true, back: () => closed++, push: () => {} } },
+      "expo-router": { useLocalSearchParams: () => ({ app: "p1" }), router: { canGoBack: () => true, back: () => closed++, push: () => {} } },
       "lucide-react-native": {
+        MessageCircle: () => el("MessageCircle"),
+        Inbox: () => el("Inbox"),
+        Ellipsis: () => el("Ellipsis"),
         House: () => el("House"),
         LayoutGrid: () => el("LayoutGrid"),
         Search: () => el("Search"),
@@ -535,12 +539,21 @@ test("Drawer closes via swipe toward its leading edge, cancels midway, and mirro
         X: () => el("X"),
       },
       "@/features/all/open": { openOtherMain: () => {} },
+      "@/features/all/placeIcons": { PLACE_ICONS: { spaces: () => el("LayoutGrid") } },
+      "@/features/all/usePlaces": { usePlaces: () => ["spaces"] },
+      "@/features/settings/Tabs": { TabEditor: () => el("TabEditor") },
+      "@/features/settings/channels/ui": { useIsChannelsOwner: () => true },
+      "@/features/spaces/icons": { coverIcon: () => () => el("AppIcon") },
+      "@/features/spaces/data": {
+        useSpaces: () => [],
+        useAppShortcuts: () => new Map([["app:p1", { space: { id: "s" }, app: { id: "p1", title: "Ledger" } }]]),
+      },
       "@/features/chat/navigate": { openChat: () => {} },
       "@/features/chat/unread": { isUnreadChat: () => false },
       "@/state/computers": { computerActions: () => [] },
-      "@/state/hooks": { useBots: () => [], useCan: () => true, useChats: () => [] },
+      "@/state/hooks": { useBots: () => [], useCan: () => true, useChats: () => [], usePart: () => [] },
       "@/state/link": { api: {}, attempt: async () => {} },
-      "@/state/prefs": { usePrefs: () => undefined },
+      "@/state/prefs": { usePrefs: (select: (prefs: Record<string, unknown>) => unknown) => select({ bar: rtl ? ["app:p1"] : [], barLayout: [], allOrder: [], allHidden: [] }) },
       "@/state/profile": { useProfileHosts: () => [] },
       "@/state/store": {
         useApp: (sel: (s: Record<string, unknown>) => unknown) =>
@@ -587,6 +600,9 @@ test("Drawer closes via swipe toward its leading edge, cancels midway, and mirro
 
     const mounted = await mount(el(mod.default));
     const panel = mounted.root.root.findByType("Glass").props.style;
+    const ledger = mounted.root.root.findAllByType("Tap").filter(tap => tap.props.accessibilityLabel === "Ledger");
+    assert.equal(ledger.length, 1, "a pinned app has exactly one shortcut, in More or in Tabs");
+    assert.equal(ledger[0].props.accessibilityState.selected, true);
     assert.equal(panel.backgroundColor, COLORS.canvas, "the dock must stay covered even before the native glass renders");
     const dismissPan = h.pans[h.pans.length - 1]!;
     assert.equal(dismissPan.activeOffsetX, rtl ? 14 : -14);

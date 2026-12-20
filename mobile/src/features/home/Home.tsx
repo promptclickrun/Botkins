@@ -17,7 +17,7 @@ import { useWorkViewers } from "@/features/home/useWorkAccess";
 import { isUnreadChat } from "@/features/chat/unread";
 import { openPlace } from "@/features/all/open";
 import { usePlaces } from "@/features/all/usePlaces";
-import { useSpacesOn } from "@/features/spaces/data";
+import { useSpaces, useSpacesOn } from "@/features/spaces/data";
 import { HomePins } from "@/features/spaces/HomePins";
 import { makeSeenSignal, TodayContent } from "@/features/today/Today";
 import { addable } from "@/features/bots/agents";
@@ -312,6 +312,7 @@ const HomeBody = memo(function HomeBody({
   // Today sits open under the bots until the person folds it; the choice is kept.
   const todayOpen = usePrefs((prefs) => prefs.todayOpen);
   const spacesOn = useSpacesOn();
+  const legacyPages = !useSpaces().some(space => space.apps);
   const Fold = todayOpen ? ChevronUp : ChevronDown;
   const queueDay = inboxDay(useInboxDay(!!requests?.length));
   const waiting = requests?.filter(request => currentRequest(request, queueDay)) ?? [];
@@ -382,7 +383,7 @@ const HomeBody = memo(function HomeBody({
             />
           )}
           {/* A computer with spaces shows what the person pinned here, where Today sat; one without keeps Today. */}
-          {canSeeToday && spacesOn && <HomePins />}
+          {canSeeToday && spacesOn && legacyPages && <HomePins />}
           {/* Today is always under the bots, even with nothing open: it has its own empty states. */}
           {canSeeToday && !spacesOn && (
             <View style={{ gap: space.lg }}>

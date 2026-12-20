@@ -2,7 +2,8 @@ import { MenuView } from "@react-native-menu/menu";
 import { Bell, ChevronsUpDown, CircleCheck, Inbox, MessageCircle, SquarePen, Users } from "lucide-react-native";
 import { PLACE_ICONS } from "@/features/all/placeIcons";
 import { usePlaces } from "@/features/all/usePlaces";
-import { barTabs, isPin } from "@/state/tabs";
+import { isAppTab, visibleTabs } from "@/state/tabs";
+import { useAppShortcuts } from "@/features/spaces/data";
 import { useMemo, useState } from "react";
 import { Modal, ScrollView, View, useWindowDimensions } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -38,7 +39,7 @@ function Preview({ screen, bots, bot }: { screen: Screen; bots: Bot[]; bot?: Bot
   const bar = usePrefs(p => p.bar);
   const layout = usePrefs(p => p.barLayout);
   const available = usePlaces();
-  const dock = barTabs(bar, layout).filter(id => !isPin(id) || available.includes(id));
+  const dock = visibleTabs(bar, layout, available, [...useAppShortcuts().keys()]);
   const active = screen === "brief" ? "inbox" : "index";
   return <View accessible accessibilityLabel={screen === "carousel" ? `Preview of ${name}'s chat` : `${first} preview`}
     style={{ backgroundColor: colors.canvas, borderRadius: 22, overflow: "hidden", gap: space.sm, paddingBottom: space.md }}>
@@ -67,7 +68,7 @@ function Preview({ screen, bots, bot }: { screen: Screen; bots: Bot[]; bot?: Bot
     <View style={{ ...line, paddingHorizontal: space.md }}>
       <View style={{ ...line, flex: 1, padding: 4, backgroundColor: colors.surface, borderRadius: 28 }}>
         {dock.map(id => {
-          const Icon = dockIcons[id];
+          const Icon = dockIcons[isAppTab(id) ? "spaces" : id];
           return <View key={id} style={{ flex: 1, alignItems: "center", paddingVertical: 6, borderRadius: 20, backgroundColor: id === active ? tint(colors.ink, 0.1) : undefined }}>
             <Icon size={18} color={colors.ink} />
           </View>;

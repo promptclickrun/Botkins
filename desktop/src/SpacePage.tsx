@@ -37,6 +37,7 @@ import SharePopover, { isOwner } from "./SpaceShare";
 import NotesSheet from "./SpaceNotes";
 import VersionsSheet, { exportPanelSnapshot } from "./SpaceVersions";
 import OpenedPanel from "./SpacePanelOpen";
+import { AppShortcuts, Gallery, useAppPins, useAppShare } from "./SpaceApps";
 import { usePanelDrag, usePanelResize, useSpaceDrag } from "./SpaceArrange";
 import { CadencePicker, ZoneInput, cronFromCadence } from "./Routines";
 import { memberTeam, teamCan } from "./teamAccess";
@@ -127,6 +128,10 @@ export function SidebarSpaces({
   const unreadSpaces = changedSpaces(spaces);
   // Pinned spaces are dragged up and down; a line shows where one lands.
   const drag = useSpaceDrag(spaces, fail);
+  if (spaces.some(s => s.apps)) return <div className="app-shortcuts">
+    <button className="side-row" aria-current={selected === "all" ? "page" : undefined} onClick={openAll}><LayoutGrid size={18} />Spaces</button>
+    {spaces.filter(s => s.mine && s.builtin && s.builtin !== "today").map(s => <button className="side-row" key={s.id} aria-current={selected === s.id ? "page" : undefined} onClick={() => openSpace(s.id)}><SpaceIcon space={s} size={18} />{s.name}</button>)}
+  </div>;
   async function create() {
     const name = await dialogs.ask({ title: "New space", confirm: "Create", field: { label: "Name", value: "", max: 40 } });
     if (!name) return;
@@ -195,9 +200,15 @@ export function SidebarSpaces({
 }
 
 /** All spaces: Pinned, More and, for the owner, From members. */
-export function AllSpaces({ state, openSpace, fail }: { state: State; openSpace: (id: string) => void; fail: (e: unknown) => void }) {
+export function AllSpaces({ state, openSpace, openNew, fail }: { state: State; openSpace: (id: string, panel?: string) => void; openNew: (id: string) => void; fail: (e: unknown) => void }) {
   const menu = useMenu();
   const spaces = state.spaces ?? [];
+  const [adding, setAdding] = useState(false);
+  const source = spaces.find(s => s.mine && s.builtin === "today" && s.apps);
+  if (spaces.some(s => s.apps)) return <>
+    <Gallery state={state} open={openSpace} fail={fail} create={source && teamCan(state, "agents", "chat") ? () => setAdding(true) : undefined} />
+    {adding && source && <NewPanel standalone state={state} space={source} botId={state.bots[0]?.id ?? ""} close={() => setAdding(false)} opened={openNew} />}
+  </>;
   // "From members" is what Admin mode shows the owner. A computer without Admin mode shows the owner everything, as before it.
   const { pinned, more, fromMembers } = spaceSections(spaces, isOwner(state) && state.adminMode !== false);
   const list = (title: string, items: SpaceSummary[]) =>
@@ -267,16 +278,16 @@ const STARTS: { id: SpaceStart; label: string }[] = [
  * the space's own project when the space has one, else on None, and the computer sets it as the
  * panel's project when the bot first publishes the panel. A member's sheet has no such row.
  */
-export function NewPanel({ state, space, botId, close, opened }: { state: State; space: SpaceSummary; botId: string; close: () => void; opened: (chatId: string) => void }) {
+export function NewPanel({ state, space, botId, close, opened, standalone = false }: { state: State; space: SpaceSummary; botId: string; close: () => void; opened: (chatId: string) => void; standalone?: boolean }) {
   const ref = useRef<HTMLDialogElement>(null);
   const [prompt, setPrompt] = useState("");
   const [spaceId, setSpaceId] = useState(space.id);
-  const [start, setStart] = useState<SpaceStart>();
+  const [start, setStart] = useState<SpaceStart | undefined>(standalone ? "app" : undefined);
   const [refresh, setRefresh] = useState(false);
   const [cadence, setCadence] = useState<Cadence>({ kind: "weekdays", time: "09:00" });
   const [zone, setZone] = useState(() => Intl.DateTimeFormat().resolvedOptions().timeZone);
   // The spaces a panel may be made in: the open one first, then every other the person can change.
-  const choices = [space, ...(state.spaces ?? []).filter((s) => s.id !== space.id && s.can !== "view")];
+  const choices = [space, ...(state.spaces ?? []).filter((s) => s.id !== space.id && !s.standalone && s.can !== "view")];
   const chosenSpace = choices.find((s) => s.id === spaceId) ?? space;
   const mergedSources = chosenSpace.merged?.sources ?? [];
   const defaultMergedHost =
@@ -309,9 +320,9 @@ export function NewPanel({ state, space, botId, close, opened }: { state: State;
     ref.current?.showModal();
   }, []);
   return (
-    <dialog ref={ref} className="space-sheet" aria-label="New panel" onCancel={close} onClose={close}>
+    <dialog ref={ref} className="space-sheet" aria-label={standalone ? "New space" : "New panel"} onCancel={close} onClose={close}>
       <div className="sectionhead">
-        <h2>New panel</h2>
+        <h2>{standalone ? "New space" : "New panel"}</h2>
         <button type="button" aria-label="Close dialog" onClick={close}>
           <X size={19} />
         </button>
@@ -324,6 +335,7 @@ export function NewPanel({ state, space, botId, close, opened }: { state: State;
           setError("");
           try {
             const { chatId } = await api["spaces.newPanel"]({
+              ...(standalone && { standalone: true }),
               spaceId,
               botId: selectedBot,
               prompt: prompt.trim(),
@@ -382,7 +394,7 @@ export function NewPanel({ state, space, botId, close, opened }: { state: State;
             ))}
           </div>
         </div>
-        {choices.length > 1 && (
+        {!standalone && choices.length > 1 && (
           <label>
             Space
             <select value={spaceId} onChange={(e) => setSpaceId(e.target.value)}>
@@ -519,6 +531,8 @@ function useSpaceFullscreen(shell: RefObject<HTMLDivElement | null>) {
 export function SpacePage({
   state,
   space,
+  openApp,
+  backToSpaces,
   focusPanel,
   open,
   openNew,
@@ -531,6 +545,8 @@ export function SpacePage({
   space: SpaceSummary;
   /** Panel key to scroll to and highlight once panels are loaded (e.g. from openSpace / botkins://space/<id>?panel=<key>). */
   focusPanel?: { key: string; n: number };
+  openApp: (id: string, panel?: string) => void;
+  backToSpaces: () => void;
   open: (chatId: string) => void;
   /** Opens a chat the computer just made. */
   openNew: (chatId: string) => void;
@@ -542,7 +558,7 @@ export function SpacePage({
 }) {
   const [content, setContent] = useState<SpaceContent>();
   const heldSig = useRef("");
-  const readSig = spaceReadSignature(space);
+  const readSig = space.id + ":" + spaceReadSignature(space);
   // What changed is told against the visit before this one, so the line and dots stay while the page is open.
   const seenAt = useRef<number | undefined>(undefined);
   const changedAtOpen = useRef(space.changed);
@@ -555,13 +571,17 @@ export function SpacePage({
   const [highlightedPanelId, setHighlightedPanelId] = useState<string | null>(null);
   const handledFocusRef = useRef<string>("");
   /** The panel currently opened as a full-screen app, or null. */
+  const shortcut = space.apps?.find(app => app.id === focusPanel?.key) ?? space.apps?.find(app => app.key === focusPanel?.key || space.standalone);
+  const direct = !!space.apps && (!!space.standalone || !!focusPanel?.key);
+  const appPins = useAppPins(state, fail);
+  const appShare = useAppShare(state, fail);
   const [openedId, setOpenedId] = useState<string | null>(null);
   const openPanel = (id: string) => setOpenedId(id);
-  const closePanel = () => setOpenedId(null);
+  const closePanel = () => direct ? backToSpaces() : setOpenedId(null);
   const menu = useMenu();
   const dialogs = useAsk();
   const name = spaceName(space);
-  const panels = content?.panels ?? [];
+  const panels = content?.id === space.id ? content.panels : [];
   const me = personOf(state);
   const [notesOf, setNotesOf] = useState("");
   const [versionsOf, setVersionsOf] = useState("");
@@ -589,13 +609,13 @@ export function SpacePage({
   const grid = useRef<HTMLDivElement>(null);
   const shell = useRef<HTMLDivElement>(null);
   const full = useSpaceFullscreen(shell);
-  const manager = usePanelManager(panels, open, name, (shown, close) => {
+  const manager = usePanelManager(panels, open, direct ? "Spaces" : name, (shown, close) => {
     const panel = panels.find((p) => p.id === shown.id);
     if (!panel) return null;
-    const targets = arrange ? moveTargets(state.spaces ?? [], space, panel, me) : [];
+    const targets = arrange && !direct ? moveTargets(state.spaces ?? [], space, panel, me).filter(s => !s.standalone) : [];
     return (
       <>
-        <button
+        {!direct && <button
           onClick={() => {
             close();
             openedPanel(panel);
@@ -604,7 +624,7 @@ export function SpacePage({
         >
           <Maximize2 size={16} />
           Open
-        </button>
+        </button>}
         {targets.length > 0 && (
           <label>
             Space
@@ -651,8 +671,14 @@ export function SpacePage({
         )}
       </>
     );
-  });
-  const addAllowed = !view && teamCan(state, "today", "create") && teamCan(state, "agents", "chat");
+  }, direct ? {
+    ...((!space.standalone || space.can === "own") && teamCan(state, "today", "delete") && { remove: async (id: string) => {
+      if (space.standalone) await api["spaces.remove"](space.id);
+      else await api.changePanel(id, "delete");
+      backToSpaces();
+    } }),
+  } : undefined);
+  const addAllowed = !space.apps && !view && teamCan(state, "today", "create") && teamCan(state, "agents", "chat");
   const bot = askBot(state.bots, panels);
 
   // The content is asked for, and asked again when the space's rev (or merged sources) changes.
@@ -666,11 +692,11 @@ export function SpacePage({
           seenAt.current = next.seenAt;
           if (next.seenItems) setOpenedItems((now) => ({ ...next.seenItems, ...now }));
           // Seen once it is read, so the read still says when it was opened before.
-          void api["link.spaces.seen"](space.id).catch(() => {});
+          if (!direct) void api["link.spaces.seen"](space.id).catch(fail);
         } else if (!document.hidden) {
           // A change that arrives while the person is here is seen too, so the space is not left
           // marked changed once they leave. The line and dots still tell it until then.
-          void api["link.spaces.seen"](space.id).catch(() => {});
+          if (!direct) void api["link.spaces.seen"](space.id).catch(fail);
         }
         heldSig.current = readSig;
         setContent(next);
@@ -704,7 +730,7 @@ export function SpacePage({
 
   // Scroll to and highlight a panel targeted by openSpace({ space, panel }) or botkins://space/<id>?panel=<key>.
   useEffect(() => {
-    if (!focusPanel?.key || !content) return;
+    if (direct || !focusPanel?.key || !content) return;
     const token = `${space.id}:${focusPanel.key}:${focusPanel.n}`;
     if (handledFocusRef.current === token) return;
     const wanted = focusPanel.key.trim();
@@ -793,7 +819,10 @@ export function SpacePage({
     close();
   }
 
-  const opened = openedId ? panels.find((p) => p.id === openedId) : undefined;
+  const opened = panels.find(p => p.id === (direct ? shortcut?.id : openedId));
+  useEffect(() => {
+    if (direct && opened && !document.hidden) void api["link.spaces.seen"](space.id, opened.id).catch(fail);
+  }, [direct, space.id, opened?.id, opened?.updatedAt]);
   const openedNotes = opened?.notes?.length ?? 0;
   const openedBusy = !!opened?.refreshChatId && opened.refreshChatId in state.streams;
   const openedHtmlOnly = !!opened && opened.blocks.length > 0 && opened.blocks.every((b) => b.type === "html");
@@ -882,7 +911,10 @@ export function SpacePage({
   const fullLabel = full.on ? "Exit full screen" : "Full screen";
   return (
     <div ref={shell} className={"space-shell" + (full.on ? " fullscreen" : "")}>
-      <div className="content space-page">
+      {direct ? !opened && <div className="content space-page"><div className="page">
+        <button className="btn soft" onClick={backToSpaces}>Back to Spaces</button>
+        <p>{content ? "Space unavailable" : "Opening space…"}</p>
+      </div></div> : <div className="content space-page">
         <div className="page wide space-body">
           {full.on ? (
             // In full screen the space is alone: its name and the way out, in a row that fades when idle.
@@ -983,15 +1015,21 @@ export function SpacePage({
           )}
           {body}
         </div>
-      </div>
+      </div>}
       {opened && (
         <OpenedPanel
           key={opened.id}
           title={opened.title}
           frameIds={opened.blocks.flatMap((b) => (b.type === "html" ? [b.frame] : []))}
           close={closePanel}
+          navigation={direct && <>
+            <button data-close className="side-row" onClick={backToSpaces}><LayoutGrid size={19} />Spaces</button>
+            <AppShortcuts state={state} open={openApp} fail={fail} />
+          </>}
           actions={
             <>
+              {shortcut && <button title={appPins.ids.includes(opened.id) ? "Unpin from Home" : "Pin to Home"} aria-label={appPins.ids.includes(opened.id) ? "Unpin from Home" : "Pin to Home"} onClick={() => void appPins.toggle(shortcut)}>{appPins.ids.includes(opened.id) ? <PinOff size={16} /> : <Pin size={16} />}</button>}
+              {shortcut && space.can === "own" && <button title="Share and invite" aria-label="Share and invite" onClick={() => void appShare.share(space, shortcut)}><Share size={16} /></button>}
               {!view && (
                 <button
                   type="button"
@@ -1048,6 +1086,7 @@ export function SpacePage({
             </>
           }
         >
+          {appPins.dialogs.node}{appShare.node}
           <div className={"space-app-stage" + (openedHtmlOnly ? " full-bleed" : " doc")}>
             {opened.blocks.map((block, i) => (
               <Block key={i} block={block} title={opened.title} store={openedStore} />

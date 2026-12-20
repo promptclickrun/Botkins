@@ -2,7 +2,7 @@
 // only) and has its menu. Add panel belongs to the Duo rail or the header, never over content.
 import { requireNativeView } from "expo";
 import { MenuView } from "@react-native-menu/menu";
-import { router, Stack, useLocalSearchParams } from "expo-router";
+import { type Href, router, Stack, useLocalSearchParams } from "expo-router";
 import { Ellipsis, Pin, PinOff, Plus, Share } from "lucide-react-native";
 import { type ComponentRef, useCallback, useEffect, useRef, useState } from "react";
 import { Alert, ScrollView, View, type ViewProps } from "react-native";
@@ -16,7 +16,7 @@ import { useAppActive } from "@/state/useAppActive";
 import { EmptyState, IconButton, Loading, Page, space as gap, type TextPromptOptions, useOnShow, useShape, useTextPrompt, useTheme } from "@/ui";
 import { resolveAccessibleSpace } from "../../../link-host/a2ui.mjs";
 import { lookingAt, openNewPanel, openShare, setPinned, useSpaces, useSpacesOn } from "./data";
-import { holds, NOTIFY, spaceTitle, whoCanOpen } from "./logic";
+import { holds, NOTIFY, spaceRoute, spaceTitle, whoCanOpen } from "./logic";
 import { SpaceView } from "./SpaceView";
 
 function rename(space: SpaceSummary, ask: (options: TextPromptOptions) => void) {
@@ -93,10 +93,14 @@ export default function SpacePage() {
   const synced = useApp((state) => state.synced);
   const spaces = useSpaces();
   const space = resolveAccessibleSpace(spaces, id);
+  const target = space?.apps?.find(app => panel ? app.key === panel || app.id === panel : space.standalone);
+  useEffect(() => {
+    if (target && space && synced) router.replace(spaceRoute(space.id, target.id) as Href);
+  }, [synced, space?.id, target?.id]);
   const projects = usePart("projects");
   const shown = useOnShow();
   const shape = useShape();
-  const mayAdd = useCan("today", "create") && (space?.can === "own" || space?.can === "edit");
+  const mayAdd = useCan("today", "create") && !space?.apps && (space?.can === "own" || space?.can === "edit");
   const rail = on && shown && mayAdd && shape.duo && shape.hasWorkRail && Rail;
   const [ready, setReady] = useState(false);
   useEffect(() => { if (!rail) setReady(false); }, [rail]);
@@ -137,6 +141,7 @@ export default function SpacePage() {
       </Page>
     );
   if (!space) return <Page title="Space">{synced ? <EmptyState title="Space unavailable" text="This space doesn't exist or you don't have access to it." /> : <Loading />}</Page>;
+  if (target) return <Loading />;
   const project = space.projectId ? projects?.find((one) => one.id === space.projectId)?.name : undefined;
   return (
     <View style={{ flex: 1 }}>

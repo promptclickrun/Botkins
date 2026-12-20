@@ -87,6 +87,7 @@ import ProjectsPage, { type ProjectsTarget } from "./Projects";
 import { TeamWork, TeamWiki } from "./TeamWork";
 import WikiPage, { type WikiTarget } from "./Wiki";
 import { AllSpaces, SidebarSpaces, SpacePage } from "./SpacePage";
+import { AppShortcuts } from "./SpaceApps";
 import AllPage from "./AllPage";
 import { MenuPlaces } from "./MenuPlaces";
 import { hasSpaces } from "./spaces";
@@ -860,6 +861,8 @@ function App() {
     });
   }
   function openSpace(id: string, panelKey?: string) {
+    const source = state?.spaces?.find(s => s.id === id);
+    if (source?.apps && !panelKey && !source.standalone && (!source.builtin || source.builtin === "today")) return nav("AllSpaces");
     const alreadyOpen = page === "Space" && spaceId === id && !chatId && !profileId;
     leave(() => {
       nav("Space");
@@ -869,7 +872,7 @@ function App() {
       } else {
         setSpacePanelTarget(null);
       }
-      if (alreadyOpen && state?.spaces?.some((s) => s.id === id && s.changed > 0)) {
+      if (alreadyOpen && !panelKey && state?.spaces?.some((s) => s.id === id && s.changed > 0)) {
         void api["link.spaces.seen"](id).catch(fail);
       }
     });
@@ -1420,7 +1423,8 @@ function App() {
   }, [phoneFinished]);
   // With Spaces, Today is a space; without them (another computer, an older Botkins) there are no space pages.
   const spaces = !!state && hasSpaces(state);
-  const openedSpace = page === "Space" ? state?.spaces?.find((s) => s.id === spaceId) : undefined;
+  const appSource = spacePanelTarget?.spaceId === spaceId && state?.spaces?.find(s => s.apps?.some(app => app.id === spacePanelTarget.panel));
+  const openedSpace = page === "Space" ? appSource || state?.spaces?.find((s) => s.id === spaceId) : undefined;
   const hadSpace = useRef("");
   useEffect(() => {
     if (!state) return;
@@ -1813,6 +1817,7 @@ function App() {
             <InboxIcon size={19} /><span>Inbox</span>{inboxWaiting > 0 && <span className="count-badge waiting">{inboxWaiting}</span>}
           </button>
         )}
+        {placeAllowed("Spaces") && state.spaces?.some(s => s.apps) && <AppShortcuts state={state} open={openSpace} fail={fail} collapsed={!sideShown} />}
         <MenuPlaces
           rows={menuRows}
           sidebar={state.settings.sidebar}
@@ -2067,9 +2072,11 @@ function App() {
           />
         ) : deferredPage === "Space" && deferredOpenedSpace ? (
           <SpacePage
-            key={host + ":" + deferredOpenedSpace.id}
+            key={host + ":" + (spacePanelTarget?.panel && deferredOpenedSpace.apps ? spacePanelTarget.spaceId + ":" + spacePanelTarget.panel : deferredOpenedSpace.id)}
             state={state}
             space={deferredOpenedSpace}
+            openApp={openSpace}
+            backToSpaces={() => nav("AllSpaces")}
             focusPanel={spacePanelTarget?.spaceId === deferredOpenedSpace.id ? { key: spacePanelTarget.panel, n: spacePanelTarget.n } : undefined}
             open={open}
             openNew={(id) => void openNew(id).catch(fail)}
@@ -2086,7 +2093,7 @@ function App() {
         ) : (
           <div className="content">
             {deferredPage === "All" && <AllPage state={state} waiting={waiting} places={allowedPlaces} go={goPlace} arrange={arrange} said={arranged} />}
-            {deferredPage === "AllSpaces" && <AllSpaces state={state} openSpace={openSpace} fail={fail} />}
+            {deferredPage === "AllSpaces" && <AllSpaces state={state} openSpace={openSpace} openNew={id => void openNew(id).catch(fail)} fail={fail} />}
             {/* The Market: apps, bots, skills, plugins and Pi packages to add (Settings › Marketplace has the same). */}
             {deferredPage === "Market" && <MarketPage state={state} bots={state.bots} createBot={createBot} />}
             {deferredPage === "Today" && !spaces && (

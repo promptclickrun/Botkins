@@ -851,11 +851,13 @@ botkins spaces list
 botkins spaces add "Reading"
 botkins spaces show Reading
 botkins panels new --space Reading --bot Nova --start checklist --refresh weekdays --at 07:30 "Books I want to read this month"
+botkins panels new --space Today --bot Nova --standalone --start app "Track my reading"
 botkins panels list --space Reading
 botkins panels show "Books I want to read"
 botkins panels routine set "Books I want to read" --cadence weekly --days mon --at 09:00 --file refresh.md
 botkins panels refresh "Books I want to read"
 botkins panels move "Books I want to read" Today --before "Weather"
+botkins panels move "Books I want to read" Today --standalone
 botkins panels set-state "Books I want to read" done '["Dune"]' --label "finished a book"
 botkins panels note "Books I want to read" "Ask Sam for the next one"
 botkins spaces ask Reading --bot Nova --panel "Books I want to read" "What is new in this panel?"
@@ -897,6 +899,7 @@ botkins sharing notify Launch daily
 - **A link is a secret that is made to be handed on.** Anyone who has it can see everything on the space, with no sign-in. They can't change it. `sharing link` makes it and prints it on standard output, once, when it makes it, and nothing else does: `sharing list`, `sharing show` and `--json` say that a space has a link, and not what it is. The log names the space and `(link)`, never the link. `botkins sharing link <space> | pbcopy` keeps it off the screen. A space that has a link already gets no link from `sharing link`: the command says that a link is shown only when it is made. `--new` makes another and prints it, and the old one stops working. To copy a link that exists, use the app's window. `--off` makes the space private, and the link stops working. A link needs the relay to be on (`botkins relay on`).
 - **Four changes make a space visible to more people, and each asks first:** a link (and `--new`), a space shared with all members (`sharing set --all-members`), picked people that add a person who cannot open the space now or give a person more to do (view to edit), and the team's switch that lets members make links (`sharing links on`). Each prints what it opens, and to whom, then asks. For picked people, the block says who is added and who gets more, compared with the space as it is now. With no terminal it needs `--yes`, and the refusal names the flag. The block goes to standard error also with `--yes` and `--json`. The service's own call refuses these four unless the caller says that it agreed, so a program on the socket cannot go round the question. Narrower changes (private, a list that only takes people away or gives them less, `links off`) ask nothing.
 - **`sharing set --view` and `--edit` name every person who can open the space.** The list replaces the one the space had. The maker needs no mention. The app refuses a member whose role cannot open spaces. A space that was shared by link and gets another level loses its link.
+- **A standalone app has its own access.** `panels new --standalone` creates a private Space. `panels move <panel> <current-page> --standalone` separates an older app from that page and its links, retaining Team access. `sharing link <space> --off` revokes an app link without changing Team grants. A legacy page becomes private instead.
 - **`sharing links off` leaves the links that exist.** Members can not make new ones. Take one away with `sharing link <space> --off`. `botkins sharing links` with no word shows the switch, when the phone link says what it is. A phone link that does not say gets the answer that the switch is not known.
 - **The order, the pins and Notify me are the owner's own.** `sharing order` puts the spaces you name first, in your order. `sharing pin` and `sharing unpin` change the pins. `sharing notify` is off, daily or all.
 - **No command says that you opened a space or look at it now.** Those are what the window and the phone send as a space comes into view. A terminal is no device.

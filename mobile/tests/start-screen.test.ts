@@ -90,6 +90,7 @@ async function picker(prefs: ReturnType<typeof preferences>, settings = false) {
     "lucide-react-native": new Proxy({}, { get: (_, key) => String(key) }),
     "@/features/all/placeIcons": { PLACE_ICONS: { chats: "ThreadsIcon", market: "MarketIcon", projects: "ProjectsIcon" } },
     "@/features/all/usePlaces": { usePlaces: () => ["market", "projects", "chats"] },
+    "@/features/spaces/data": { useAppShortcuts: () => new Map() },
     "@/state/hooks": { useBots: () => bots, useBot: (id: string) => bots.find(b => b.id === id) },
     "@/state/prefs": prefs, "@/state/useAppActive": { useAppActive: () => true },
     "@/features/settings/changes": { changeAppearance: prefs.setPrefs },

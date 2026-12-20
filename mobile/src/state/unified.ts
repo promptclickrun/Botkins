@@ -467,6 +467,7 @@ export function scopePartsForHost(
       out.spaces = (value as SpaceSummary[]).map((sp) => ({
         ...sp,
         id: s(sp.id),
+        ...(sp.apps && { apps: sp.apps.map(app => ({ ...app, id: s(app.id) })) }),
         ...(sp.projectId ? { projectId: s(sp.projectId) } : {}),
         ...tag,
       }));
@@ -774,6 +775,7 @@ export function mergeUnifiedSpaces(
       const mergedSummary: SpaceSummary = {
         ...base,
         id: mergedBuiltinSpaceId(item.builtin),
+        apps: group.every(g => g.entry.apps) ? group.flatMap(g => g.entry.apps ?? []) : undefined,
         builtin: item.builtin,
         mine: true,
         count: totalCount,
@@ -1893,6 +1895,7 @@ export function rescopeMobileResult<T>(method: string, result: T, hostId: string
   }
   const obj = result as Record<string, unknown>;
   const out: Record<string, unknown> = { ...obj };
+  if (method === "spaces.movePanel" && typeof obj.id === "string") out.id = s(obj.id);
   if (typeof obj.id === "string" && (method === "addBot" || method === "newChat" || method === "forkChat" || method === "addProject" || method === "saveTask" || method === "interjectTask" || method === "spaces.create" || method === "saveSection" || method === "saveChatSection")) {
     out.id = s(obj.id);
   }

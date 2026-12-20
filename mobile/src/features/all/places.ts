@@ -3,7 +3,7 @@
 // ("On your bar", "Off your bar" and "Hidden"), what a drop or a menu choice saves, and the one line each
 // tile says. Unpinned places open in More from the phone dock or as standalone pages. No React Native
 // imports, so tests/places.test.ts runs it.
-import { BAR_MAX, PINNABLE, type PinId } from "@/state/tabs";
+import { BAR_MAX, isAppTab, PINNABLE, type PinId, type SavedPin } from "@/state/tabs";
 import { type GridCap, type GridItem, keysIn } from "./grid";
 
 export type PlaceId = PinId | "tasks" | "routines" | "activity" | "files" | "wiki" | "usage";
@@ -61,14 +61,14 @@ export const ZONE_TITLES: Record<Zone, string> = { bar: "On your bar", more: "Of
 export const CAPS: GridCap[] = [{ zone: "bar", max: BAR_MAX, spill: "more" }];
 
 /** What All shows and saves. */
-export type AllState = { bar: readonly PinId[]; order: readonly string[]; hidden: readonly string[] };
+export type AllState = { bar: readonly SavedPin[]; order: readonly string[]; hidden: readonly string[] };
 
 /**
  * All's tiles in their groups. "Hidden" shows once something is in it, and while a tile is dragged
  * so one can be dropped there. A tile that is a tab may go to the bar; any tile may be hidden.
  */
 export function placeGroups(state: AllState, available: readonly PlaceId[]) {
-  const bar = state.bar.filter((id) => available.includes(id));
+  const bar = state.bar.filter((id): id is PinId => !isAppTab(id) && available.includes(id));
   const offBar = placeOrder(state.order).filter(id => available.includes(id) && !(isPin(id) && bar.includes(id)));
   return { bar, more: offBar.filter(id => !state.hidden.includes(id)), hidden: offBar.filter(id => state.hidden.includes(id)) };
 }
@@ -85,14 +85,16 @@ export function allItems(state: AllState, available: readonly PlaceId[], draggin
  * computer without spaces) after the ones shown, while there is room; the order keeps the places
  * that are not shown where they were, after the ones that are.
  */
-export function savedFrom(items: readonly GridItem[], before: AllState, available: readonly PlaceId[]): { bar: PinId[]; allOrder: PlaceId[]; allHidden: PlaceId[] } {
+export function savedFrom(items: readonly GridItem[], before: AllState, available: readonly PlaceId[]): { bar: SavedPin[]; allOrder: PlaceId[]; allHidden: PlaceId[] } {
   const bar = keysIn(items, "bar").filter(isPin);
   const more = keysIn(items, "more").filter(isPlace);
   const hidden = keysIn(items, "hidden").filter(isPlace);
-  const unseen = before.bar.filter((id) => !available.includes(id));
+  const unseen = before.bar.filter((id) => !isAppTab(id) && !available.includes(id));
+  const saved: SavedPin[] = [...bar, ...unseen].slice(0, BAR_MAX - before.bar.filter(isAppTab).length);
+  for (const id of before.bar.filter(isAppTab)) saved.splice(before.bar.indexOf(id), 0, id);
   const shown = [...more, ...hidden, ...bar];
   return {
-    bar: [...bar, ...unseen].slice(0, BAR_MAX),
+    bar: saved.slice(0, BAR_MAX),
     allOrder: [...shown, ...placeOrder(before.order).filter((id) => !shown.includes(id))],
     allHidden: [...hidden, ...before.hidden.filter(isPlace).filter((id) => !available.includes(id))],
   };

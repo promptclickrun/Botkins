@@ -1712,7 +1712,7 @@ export type SpaceAccess = "private" | "members" | "team" | "link";
 export type SpaceCan = "own" | "edit" | "view";
 export type SpaceNotify = "off" | "daily" | "all";
 /** A space as one person is sent it in the `spaces` part ("spaces-v1"; docs/spaces.md): the spaces they can open, pinned first. */
-export type SpaceSummary = {
+export type SpaceSummary = import("../../../desktop/src/shared/spaceApps").AppSource & {
   id: string;
   name: string;
   /** One of the four every person has. Another person's is shown with its maker: "Maya's Today". */
@@ -1772,7 +1772,7 @@ export type SpaceContent = {
   contributingHosts?: number;
 };
 export type PanelStart = "checklist" | "tracker" | "chart" | "table" | "notes" | "app";
-export type SpaceShareInput = { access: SpaceAccess; grants?: { id: string; can: "view" | "edit" }[]; teamCan?: "view" | "edit" };
+export type SpaceShareInput = { access: SpaceAccess; grants?: { id: string; can: "view" | "edit" }[]; teamCan?: "view" | "edit"; external?: boolean };
 export type ProvenanceSource =
   | { type: "chat"; chatId: string; message: number; messageTime: number; botId: string; runId?: string }
   | { type: "import"; importId: string; provider: "summary" | "chatgpt" | "claude" | "gemini" | "mail" | "calendar"; file?: string; line?: number }
@@ -4489,10 +4489,10 @@ export type Calls = {
   "spaces.setProject"(id: string, projectId: string | null): void;
   "spaces.setPanelProject"(panelId: string, projectId: string | null): void;
   /** Starts a chat with the bot in that space and sends the sentence; the app opens the chat. */
-  "spaces.newPanel"(input: { spaceId: string; botId: string; prompt: string; start?: PanelStart; refresh?: { cron: string; timezone: string }; /** The new panel's project. Owner only. */ projectId?: string }): { chatId: string };
+  "spaces.newPanel"(input: { spaceId: string; standalone?: boolean; botId: string; prompt: string; start?: PanelStart; refresh?: { cron: string; timezone: string }; /** The new panel's project. Owner only. */ projectId?: string }): { chatId: string };
   "spaces.ask"(input: { spaceId: string; botId: string; text: string; panelId?: string }): { chatId: string };
   /** `before`: a panel id, or null for the end. */
-  "spaces.movePanel"(panelId: string, to: { spaceId: string; before: string | null }): void;
+  "spaces.movePanel"(panelId: string, to: { spaceId: string; before: string | null; standalone?: boolean }): { id: string } | void;
   /** An app panel's state: a shallow merge of top-level keys; null removes a key. `label` says what the person did. */
   "spaces.patchState"(panelId: string, patch: Record<string, unknown>, label?: string): { rev: number };
   "spaces.note"(panelId: string, text: string): string;

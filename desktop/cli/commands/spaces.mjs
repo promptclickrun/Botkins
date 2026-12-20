@@ -331,14 +331,15 @@ export const spacesCommands = {
       },
       move: {
         summary: "Put a panel in a space, at its end or before another panel",
-        usage: "botkins panels move <panel> <space> [--before <panel>] [--space <space>]",
+        usage: "botkins panels move <panel> <space> [--before <panel> | --standalone] [--space <space>]",
         arguments: [{ name: "panel", required: true }, { name: "space", required: true }],
-        options: { ...PANEL_SPACE, before: { type: "string", value: "panel", about: "Put it before this panel of the target space (its title or id). Without it: at the end" } },
+        options: { ...PANEL_SPACE, standalone: { type: "boolean", about: "Name the current page to separate an app. Keeps team access, leaves old page links." }, before: { type: "string", value: "panel", about: "Put it before this panel of the target space (its title or id). Without it: at the end" } },
         details: "A bot has one panel for each key in a space, and a space holds up to 40 panels. The same space puts the panel in order there. (--space here names where the panel is now.)",
         async run(context) {
           if (context.args.length !== 2) throw usage("Name the panel, then the space to put it in.");
           const found = await findPanel(context, context.args[0]);
-          context.print(await context.client.call("panel.move", found.id, context.args[1], context.options.before !== undefined ? { before: context.options.before } : {}), (p) => "The panel " + safe(p.title) + " is in " + safe(p.space.name) + ".");
+          if (context.options.standalone && context.options.before !== undefined) throw usage("Use either --standalone or --before.");
+          context.print(await context.client.call("panel.move", found.id, context.args[1], context.options.standalone ? { standalone: true } : context.options.before !== undefined ? { before: context.options.before } : {}), (p) => "The panel " + safe(p.title) + " is in " + safe(p.space.name) + ".");
         },
       },
       project: {
@@ -366,12 +367,13 @@ export const spacesCommands = {
       },
       new: {
         summary: "Ask a bot to make a new panel from a sentence (a turn of the bot's model)",
-        usage: "botkins panels new --space <space> --bot <bot> [--start <kind>] [--refresh <when>] [--at <HH:MM>] [--days <list>] [--timezone <zone>] [--project <project>] [<sentence>…] [--file <path>] [--yes]",
+        usage: "botkins panels new --space <space> --bot <bot> [--standalone] [--start <kind>] [--refresh <when>] [--at <HH:MM>] [--days <list>] [--timezone <zone>] [--project <project>] [<sentence>…] [--file <path>] [--yes]",
         arguments: [{ name: "sentence", required: false, many: true }],
         options: {
           space: { type: "string", value: "space", about: "The space the panel goes in (its name or id)" },
           bot: { type: "string", value: "bot", about: "The bot that makes and refreshes the panel (name or id)" },
           start: { type: "string", value: "kind", about: "How it starts: " + startsList },
+          standalone: { type: "boolean", about: "Create a private Space for this app on the same computer" },
           refresh: { type: "string", value: "when", about: "Refresh it on a schedule: daily, weekdays, weekly, or a cron line of five fields in quotes" },
           ...SCHEDULE_OPTIONS,
           project: { type: "string", value: "project", about: "Attach the panel to this project (name or id)" },
@@ -388,7 +390,7 @@ export const spacesCommands = {
           if (o.space === undefined || o.bot === undefined) throw usage("Name the space with --space <space> and the bot with --bot <bot>.");
           if (o.refresh === undefined && (o.at !== undefined || o.days !== undefined || o.timezone !== undefined)) throw usage("--at, --days and --timezone go with --refresh.");
           const sentence = await wordsOrFile(context, 0, "sentence");
-          const data = { space: o.space, bot: o.bot, text: sentence, ...(o.start !== undefined && { start: o.start }), ...(o.project !== undefined && { project: o.project }) };
+          const data = { space: o.space, bot: o.bot, text: sentence, ...(o.standalone && { standalone: true }), ...(o.start !== undefined && { start: o.start }), ...(o.project !== undefined && { project: o.project }) };
           let review;
           if (o.refresh !== undefined) {
             data.refresh = refreshFrom(o);

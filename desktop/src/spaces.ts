@@ -22,7 +22,7 @@ export type MergedSpaceSource = {
 };
 
 /** A space as one person is sent it, in that person's order (the `spaces` part). */
-export type SpaceSummary = {
+export type SpaceSummary = import("./shared/spaceApps").AppSource & {
   id: string;
   name: string;
   builtin?: SpaceBuiltin;
@@ -102,7 +102,7 @@ export type SpaceContent = {
   contributingHosts?: number;
 };
 export type SpaceGrant = { id: string; can: "view" | "edit" };
-export type SpaceShareInput = { access: SpaceAccess; grants?: SpaceGrant[]; teamCan?: "view" | "edit" };
+export type SpaceShareInput = { access: SpaceAccess; grants?: SpaceGrant[]; teamCan?: "view" | "edit"; external?: boolean };
 
 export const PANEL_SQLITE_CAPABILITY = "panel-sqlite-v1";
 

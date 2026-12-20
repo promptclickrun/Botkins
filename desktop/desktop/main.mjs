@@ -1652,10 +1652,11 @@ else
           if (!src) throw new Error("A panel can only move to a space on the same computer.");
           const nextTo = {
             spaceId: src.rawSpaceId,
+            ...(to.standalone && { standalone: true }),
             before: typeof to.before === "string" && hostOfId(to.before) === src.hostId ? unscopeId(to.before) : null,
           };
           if (src.hostId === LOCAL_HOST_ID) return localFn(...asPerson("spaces.movePanel", [unscopeId(args[0]), nextTo]));
-          return remote.callHost(src.hostId, "spaces.movePanel", [unscopeId(args[0]), nextTo]);
+          return rescopeResult(name, src.hostId, await remote.callHost(src.hostId, "spaces.movePanel", [unscopeId(args[0]), nextTo]));
         }
       }
 

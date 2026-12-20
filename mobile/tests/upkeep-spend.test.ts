@@ -51,6 +51,7 @@ test("legacy budget holds and limit fields never offer a limit, while the owner 
       "@/ui": new Proxy({ space: { xs: 4 }, useTheme: () => ({ colors: {} }) }, { get: (o, k) => Reflect.get(o, k) ?? String(k) }),
       "@/features/settings/Chat": { ChoiceMenu: "ChoiceMenu" }, "./ProfileFiles": { ProfileFileField: "ProfileFileField" },
       "@/features/chat/people": { myself: () => "owner" },
+      "@/features/chat/navigate": { openChat: (...args: unknown[]) => pushed.push(args) },
     };
     const screen = (name: string) => mount(createElement(phoneModule("../src/features/" + name, mocks).default));
     const titles = (r: Awaited<ReturnType<typeof screen>>) => r.root.root.findAll((n) => typeof n.props.title === "string").map((n) => n.props.title as string);

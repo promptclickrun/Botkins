@@ -1,5 +1,11 @@
 # The link contract for clients
 
+## App gallery
+
+`spaces-v1` summaries with `apps` support the flat gallery. Each entry is a role-filtered `{id,title,key,kind,hidden?,changed}` preview, never a page, saved state or executable code. Missing `apps` means the old page UI. Scope the app ID on the source computer before merging built-ins. Keep Feed, Ideas and Goals as destinations. A gallery card opens `spaces.read` with the source ID and selects just that app.
+
+`spaces.newPanel({standalone:true,...})` starts a private single-app Space. Before sharing a legacy app separately, its owner can use `spaces.movePanel(panelId,{spaceId,before:null,standalone:true})` with its **current** source. It returns `{id}` for the dedicated Space. Never fall back to sharing the original page. The panel ID, data, versions and routine stay intact. Older group links no longer include a separated app. Team access carries over until explicitly set for that app. A dedicated Space rejects all additional apps and board content. Only a summary marked `standalone` accepts `link.spaces.share` with `external:true|false` to create or revoke a read-only link independently of team access. Omit `external` on team edits to keep the link. Legacy page sharing keeps its original semantics.
+
 `device-policy-v1`: an owner phone may send `{v:2,ceiling,overrides:[{person,agent,source,choice}]}` as the second `link.device.sources` argument. Both ends enforce it. `device-messages-v1` enables a native draft, never sending. `screenAssist` is a cancellable owner-only ephemeral visual question. `feedback-clips-v1` requires separate affirmative public approval.
 
 `device-homekit-v1` and `device-reminders-v1` require `device-policy-v1`, the person's own connected iPhone, the selected computer and a private interactive chat. A capability advertises host support only. The phone advertises its own authorized sources. Both ends check agent identity and grant. Pin `deviceId` to a listed phone, never fall back to another one. If multiple iPhones qualify, require a choice.

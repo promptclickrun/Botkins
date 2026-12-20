@@ -2756,6 +2756,7 @@ function spaceArgs(method, args) {
       if (refresh !== undefined && !(refresh && typeof refresh === "object" && typeof refresh.cron === "string" && refresh.cron.trim().split(/\s+/).length === 5 && refresh.cron.length <= 160 && typeof refresh.timezone === "string" && refresh.timezone.length <= 80)) refuse("That refresh schedule can't be used.");
       return [{
         spaceId: id(object.spaceId, "space"),
+        ...(object.standalone === true && { standalone: true }),
         botId: id(object.botId, "bot"),
         prompt: words(object.prompt, SPACE_SIZES.prompt, "Say what the panel should show."),
         ...(object.start !== undefined && { start: object.start }),
@@ -2768,7 +2769,7 @@ function spaceArgs(method, args) {
       return [{ spaceId: id(object.spaceId, "space"), botId: id(object.botId, "bot"), text: words(object.text, SPACE_SIZES.prompt, "Write what you want to ask."), ...(object.panelId !== undefined && { panelId: id(object.panelId, "panel") }) }];
     case "spaces.movePanel": {
       const to = args[1] !== null && typeof args[1] === "object" && !Array.isArray(args[1]) ? args[1] : {};
-      return [id(args[0], "panel"), { spaceId: id(to.spaceId, "space"), before: optional(to.before, "panel") }];
+      return [id(args[0], "panel"), { spaceId: id(to.spaceId, "space"), before: optional(to.before, "panel"), ...(to.standalone === true && { standalone: true }) }];
     }
     case "spaces.patchState": {
       const patch = args[1];

@@ -10,6 +10,7 @@ import { myself } from "@/features/chat/people";
 import type { SpaceAccess, SpaceSummary } from "@/link/types";
 import { useCan, useMember, usePart } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
+import { appLinkInput } from "../../../../desktop/src/shared/spaceApps";
 import { showToast, useApp } from "@/state/store";
 import { EmptyState, Group, IconTile, Label, Row, Sheet, space as gap, T, Tap, useTheme } from "@/ui";
 import { useSpace } from "./data";
@@ -33,6 +34,12 @@ function Mark({ on, check }: { on: boolean; check?: boolean }) {
 function choose(space: SpaceSummary, choice: ShareChoice) {
   if (choice.disabled || choice.access === space.access) return;
   const share = (access: SpaceAccess) => void attempt(api["link.spaces.share"](space.id, access === "members" ? { access, grants: (space.people ?? []).map((person) => ({ id: person.id, can: person.can })) } : { access }));
+  if (choice.access === "private") {
+    Alert.alert("Remove access?", space.external ? "The external link will still work." : "Other team members will no longer have access.", [
+      { text: "Cancel", style: "cancel" }, { text: "Remove", style: "destructive", onPress: () => share("private") },
+    ]);
+    return;
+  }
   if (choice.access !== "link") return share(choice.access);
   Alert.alert("Share by link?", "Anyone with the link can see everything on this space. They can't change it.", [
     { text: "Cancel", style: "cancel" },
@@ -57,7 +64,13 @@ export default function ShareSheet() {
       </Sheet>
     );
   const people = team?.people ?? [];
-  const choices = shareChoices(space, { people, computer, linkSharing: team?.linkSharing === true, relay: host?.relay === true }, { member, manage });
+  const allChoices = shareChoices(space, { people, computer, linkSharing: team?.linkSharing === true, relay: host?.relay === true }, { member, manage });
+  const choices = allChoices.filter(c => !space.standalone || c.access !== "link");
+  const linkChoice = allChoices.find(c => c.access === "link");
+  const external = !!space.external;
+  const toggleLink = () => Alert.alert(external ? "Revoke link?" : "Invite by link?", external ? "Anyone with the link will lose this way to open the app." : "Anyone with this link can view a read-only copy of this app. Team access stays the same.", [
+    { text: "Cancel", style: "cancel" }, { text: external ? "Revoke" : "Create link", style: external ? "destructive" : "default", onPress: () => void attempt(api["link.spaces.share"](space.id, appLinkInput(space, !external))) },
+  ]);
   const rows = pickRows(people, space, me);
   const note = linkNote(space);
   const notify = NOTIFY.find((choice) => choice.value === space.notify) ?? NOTIFY[1]!;
@@ -75,7 +88,7 @@ export default function ShareSheet() {
   return (
     <Sheet title={"Share " + spaceTitle(space)} action="Done" onAction={() => router.back()}>
       <View>
-        <Label>Who can open it</Label>
+        <Label>{space.standalone ? "Team access" : "Who can open it"}</Label>
         <Group>
           {choices.map((choice) => (
             <Tap key={choice.access} onPress={() => choose(space, choice)} disabled={!!choice.disabled} feel="select" sink={1} hitSlop={0} accessibilityRole="radio" accessibilityState={{ selected: choice.access === space.access, disabled: !!choice.disabled }} accessibilityLabel={choice.title + ", " + (choice.disabled ?? choice.line)}>
@@ -103,7 +116,11 @@ export default function ShareSheet() {
             {rows.map((row) => (
               <View key={row.id} style={{ minHeight: 56, paddingLeft: gap.lg, paddingRight: gap.md, flexDirection: "row", alignItems: "center", gap: gap.md }}>
                 <Tap
-                  onPress={() => void attempt(api["link.spaces.share"](space.id, withPick(space, row.id, row.can ? null : "view")))}
+                  onPress={() => {
+                    const change = () => void attempt(api["link.spaces.share"](space.id, withPick(space, row.id, row.can ? null : "view")));
+                    if (row.can) Alert.alert(`Remove access for ${row.name}?`, undefined, [{ text: "Cancel", style: "cancel" }, { text: "Remove", style: "destructive", onPress: change }]);
+                    else change();
+                  }}
                   feel="select"
                   sink={1}
                   hitSlop={0}
@@ -146,9 +163,11 @@ export default function ShareSheet() {
         </Group>
       )}
 
+      {space.standalone && <Label>Outside your team</Label>}
       <Group>
-        {space.access === "link" && !!space.link && <Row leading={<IconTile icon={Link} color={colors.ink2} />} title="Copy link" onPress={() => void copy()} />}
-        {space.access === "link" && !!space.link && <Row leading={<IconTile icon={RefreshCw} color={colors.ink2} />} title="New link" onPress={newLink} />}
+        {space.standalone && <Row title={external ? "Revoke link" : "Invite by link"} subtitle={(!external && linkChoice?.disabled) || "View only · This app"} disabled={!external && !!linkChoice?.disabled} onPress={toggleLink} />}
+        {!!space.link && <Row leading={<IconTile icon={Link} color={colors.ink2} />} title="Copy link" onPress={() => void copy()} />}
+        {!!space.link && <Row leading={<IconTile icon={RefreshCw} color={colors.ink2} />} title="New link" onPress={newLink} />}
         {!!note && <Row leading={<IconTile icon={Link} color={colors.ink2} />} title={note} disabled />}
         <MenuView title="Notify me" actions={NOTIFY.map((choice) => ({ id: choice.value, title: choice.label, state: choice.value === space.notify ? ("on" as const) : ("off" as const) }))} onPressAction={({ nativeEvent }) => void attempt(api["link.spaces.notify"](space.id, nativeEvent.event as SpaceSummary["notify"]))}>
           <Row leading={<IconTile icon={Bell} color={colors.ink2} />} title="Notify me" value={notify.label} />

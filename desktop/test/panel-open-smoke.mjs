@@ -9,7 +9,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { _electron, expect } from "@playwright/test";
 import { signedInAs, skipWelcome } from "./welcome-helper.mjs";
-import { openSpaces } from "./spaces-helper.mjs";
 
 const shotsDir = process.env.PANEL_OPEN_SHOTS;
 if (shotsDir) mkdirSync(shotsDir, { recursive: true });
@@ -168,6 +167,9 @@ try {
   await signedInAs(app);
   await app.evaluate(({ BrowserWindow, ipcMain }, fixture) => {
     const w = BrowserWindow.getAllWindows()[0];
+    w.__flatSpaces = () => {
+      fixture.spaces[0].apps = fixture.content.s_launch.panels.map(({ id, key, title }) => ({ id, key, title, kind: "html", changed: false }));
+    };
     const real = ipcMain._invokeHandlers.get("snapshot");
     const add = (s) => (s && typeof s === "object" ? { ...s, spaces: fixture.spaces, team: { name: "Studio", groups: [], members: [], invites: [], requests: [], roles: [], people: [fixture.owner], linkSharing: true }, adminMode: true } : s);
     ipcMain.removeHandler("snapshot");
@@ -185,9 +187,10 @@ try {
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1400, 900));
   await skipWelcome(win);
 
-  // The spaces are listed in the side column once Spaces is open.
-  await openSpaces(win);
-  await win.getByRole("navigation", { name: "Spaces" }).getByRole("button", { name: /^Launch/ }).click();
+  // Use the gallery itself so the legacy path also works with a collapsed side column.
+  const spacesButton = win.getByRole("complementary", { name: "Side menu" }).getByRole("button", { name: "Spaces", exact: true }).first();
+  await spacesButton.click();
+  await win.locator(".all-spaces .space-row").filter({ hasText: "Launch" }).first().click();
   await expect(win.getByRole("button", { name: "Open Launch board" })).toBeVisible();
 
   const dialog = win.locator("dialog.space-opened");
@@ -326,9 +329,9 @@ try {
   await win.getByRole("button", { name: "Open Status summary" }).click();
   await expect(dialog).toBeVisible();
   await expect(dialog).toHaveClass(/fullscreen/);
-  const secondIframe = dialog.locator(`iframe[src="botkins-app://frame-${frameId3}/"]`);
+  const secondIframe = dialog.locator(`iframe[src^="botkins-app://frame-${frameId3}/"]`);
   await expect(secondIframe).toBeVisible();
-  const secondBtn = dialog.frameLocator(`iframe[src="botkins-app://frame-${frameId3}/"]`).locator("#focus-second");
+  const secondBtn = secondIframe.contentFrame().locator("#focus-second");
   await expect(secondBtn).toBeVisible();
   await secondBtn.click();
   const secondFrame = await (await secondIframe.elementHandle())?.contentFrame();
@@ -346,9 +349,9 @@ try {
   // 10. Shortcut is bound to the open panel's frame ids, not other custom frames.
   // Even if main still holds `frameId` as open when focus is in `frameId2`, neither
   // `before-input-event` nor `frame-panel-key` swallows or forwards Cmd/Ctrl+Shift+F.
-  const otherIframe = win.locator(`iframe[src="botkins-app://frame-${frameId2}/"]`).first();
+  const otherIframe = win.locator(`iframe[src^="botkins-app://frame-${frameId2}/"]`).first();
   await expect(otherIframe).toBeVisible();
-  const otherBtn = win.frameLocator(`iframe[src="botkins-app://frame-${frameId2}/"]`).first().locator("#focus-other");
+  const otherBtn = otherIframe.contentFrame().locator("#focus-other");
   await expect(otherBtn).toBeVisible();
   await otherBtn.click();
   const otherFrame = await (await otherIframe.elementHandle())?.contentFrame();
@@ -390,6 +393,41 @@ try {
     });
   }
 
+  // The new host summary goes straight from each gallery card into a single full-bleed app.
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].__flatSpaces());
+  await win.reload();
+  await skipWelcome(win);
+  await spacesButton.click();
+  const gallery = win.locator(".app-gallery");
+  await expect(gallery.locator("article")).toHaveCount(2);
+  await expect(win.getByRole("heading", { name: "Spaces", exact: true })).toBeVisible();
+  await win.locator(".page-head").evaluate(el => Promise.all(el.getAnimations().map(a => a.finished)));
+  if (shotsDir) await win.screenshot({ path: join(shotsDir, "03-gallery.png") });
+  await expect(win.locator(".app-gallery iframe")).toHaveCount(0);
+  await gallery.getByRole("button", { name: "Open Launch board" }).click();
+  await expect(dialog.locator("iframe")).toHaveCount(1);
+  await expect(win.locator(".space-page iframe")).toHaveCount(0);
+  await expect(dialog.getByRole("button", { name: "Back to Spaces" })).toBeVisible();
+  await expect(dialog.frameLocator("iframe").locator("#focus-inside")).toBeVisible();
+  const title = dialog.frameLocator("iframe").getByRole("heading", { name: "Q2 Launch Command Board" });
+  const topBar = await dialog.locator(".app-back").boundingBox();
+  await expect.poll(async () => (await title.boundingBox())?.y).toBeGreaterThan(topBar.y + topBar.height);
+  await dialog.frameLocator("iframe").locator("#focus-inside").click();
+  await dialog.getByRole("button", { name: "Share and invite" }).click();
+  await expect(win.getByRole("dialog", { name: "Share this app separately?" })).toBeVisible();
+  await win.getByRole("button", { name: "Cancel", exact: true }).click();
+  if (shotsDir) await win.screenshot({ path: join(shotsDir, "04-app.png") });
+  assert.equal(await dialog.evaluate(el => el.clientWidth === innerWidth && el.clientHeight === innerHeight), true);
+  await dialog.getByRole("button", { name: "Pin to Home" }).click();
+  await dialog.getByRole("button", { name: "Menu", exact: true }).click();
+  await expect(dialog.getByRole("dialog", { name: "Side menu" }).getByRole("button", { name: "Launch board", exact: true })).toBeVisible();
+  if (shotsDir) await win.screenshot({ path: join(shotsDir, "05-drawer.png") });
+  await dialog.getByRole("button", { name: "Close menu" }).click();
+  await dialog.getByRole("button", { name: "Back to Spaces" }).click();
+  await expect(gallery).toBeVisible();
+  await win.getByRole("navigation", { name: "Pinned Spaces" }).getByRole("button", { name: "Launch board", exact: true }).click();
+  await dialog.getByRole("button", { name: "Back to Spaces" }).click();
+  await expect(gallery).toBeVisible();
   assert.deepEqual(errors, [], "Unexpected renderer errors: " + errors.join("; "));
   console.log("Panel open smoke passed.");
 } finally {

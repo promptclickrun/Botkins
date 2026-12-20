@@ -1,6 +1,15 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { BAR_VERSION, barLayoutOf, moveTab, barFromOrder, barOf, barTabs, readBar, USUAL_BAR, withoutPin, withPin, withPinMoved } from "../src/state/tabs";
+import { BAR_VERSION, barLayoutOf, moveTab, barFromOrder, barOf, barTabs, readBar, USUAL_BAR, withoutPin, withPin, withPinMoved, appTab, visibleTabs } from "../src/state/tabs";
+
+test("two Space tabs retain their exact slots after a restart and disappear without access", () => {
+  const a = appTab("one:p1"), b = appTab("two:p1");
+  const layout = moveTab(moveTab(barTabs(["chats"]), a, 0), b, 3);
+  const saved = readBar({ barVersion: BAR_VERSION, barLayout: layout, bar: [a, b, a, "app:"] });
+  assert.deepEqual(visibleTabs(saved.bar, saved.barLayout, ["spaces"], [a, b]), [a, "index", b, "inbox", "all"]);
+  assert.deepEqual(visibleTabs(saved.bar, saved.barLayout, ["spaces"], [b]), ["index", b, "inbox", "all"]);
+  assert.deepEqual(visibleTabs(saved.bar, saved.barLayout, [], [a, b]), ["index", "inbox", "all"]);
+});
 
 test("untouched defaults upgrade, deliberate pins and layouts survive", () => {
   for (const bar of [undefined, ["home", "work"], ["chats", "work"], ["chats", "projects"]]) {

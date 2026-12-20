@@ -22,7 +22,8 @@ import { panelProject, REFRESH, spaceTitle, STARTS } from "./logic";
 const START_ICONS: Record<PanelStart, LucideIcon> = { checklist: ListChecks, tracker: TrendingUp, chart: ChartColumn, table: Table, notes: FileText, app: AppWindow };
 
 export default function NewPanel() {
-  const { spaceId } = useLocalSearchParams<{ spaceId?: string }>();
+  const { spaceId, standalone } = useLocalSearchParams<{ spaceId?: string; standalone?: string }>();
+  const creatingApp = standalone === "1";
   const { colors } = useTheme();
   const canCreate = useCan("today", "create");
   const canChat = useCan("agents", "chat");
@@ -32,11 +33,11 @@ export default function NewPanel() {
   const primaryId = useApp((s) => s.pairing?.serverId ?? null);
   const settingsHost = usePrefs((p) => p.settingsHost);
   // A panel goes in a space the person may change.
-  const places = useMemo(() => spaces.filter((space) => space.can === "own" || space.can === "edit"), [spaces]);
+  const places = useMemo(() => spaces.filter((space) => !space.standalone && (space.can === "own" || space.can === "edit")), [spaces]);
   const [place, setPlace] = useState<string | undefined>(spaceId);
   const [chosenHost, setChosenHost] = useState<string | null>(null);
   const [chosen, setChosen] = useState<string | null>(null);
-  const [start, setStart] = useState<PanelStart | null>(null);
+  const [start, setStart] = useState<PanelStart | null>(creatingApp ? "app" : null);
   const [refresh, setRefresh] = useState("never");
   // The owner's "Project" row. Until the person picks, it follows the space's own project.
   const member = useMember();
@@ -44,7 +45,7 @@ export default function NewPanel() {
   const [pickedProject, setPickedProject] = useState<string | null | undefined>(undefined);
   const [text, setText] = useState("");
   const [asking, setAsking] = useState(false);
-  const space = places.find((one) => one.id === place) ?? places[0];
+  const space = places.find((one) => one.id === place) ?? (creatingApp ? undefined : places[0]);
   const mergedSources = space?.merged?.sources ?? [];
   const defaultMergedHost =
     (settingsHost && mergedSources.some((s) => s.hostId === settingsHost) ? settingsHost : null) ??
@@ -61,7 +62,7 @@ export default function NewPanel() {
   if (!canCreate || !canChat) return <Sheet title="New panel"><EmptyState title="Your team role can't create panels" /></Sheet>;
   const bot = (chosen && hostBots.some((b) => b.id === chosen) ? chosen : null) ?? hostBots[0]?.id ?? null;
   const needsHostPick = !!space?.merged && mergedSources.length > 1 && !targetHostId;
-  const ready = !!bot && !!space && !needsHostPick && !!text.trim() && !asking;
+  const ready = !!bot && !!space && (!creatingApp || !!space.apps) && !needsHostPick && !!text.trim() && !asking;
   const every = REFRESH.find((choice) => choice.value === refresh) ?? REFRESH[0]!;
   const projectId = member ? undefined : panelProject(pickedProject, space, projects);
 
@@ -70,6 +71,7 @@ export default function NewPanel() {
     setAsking(true);
     const payload = {
       spaceId: space.id,
+      ...(creatingApp && { standalone: true }),
       botId: bot,
       prompt: text.trim(),
       ...(targetHostId && { hostId: targetHostId }),
@@ -77,7 +79,7 @@ export default function NewPanel() {
       ...(projectId && { projectId }),
       ...(every.cron && { refresh: { cron: every.cron, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone } }),
     };
-    const made = await attempt(api["spaces.newPanel"](payload as Parameters<typeof api["spaces.newPanel"]>[0]));
+    const made = await attempt(api["spaces.newPanel"](payload));
     setAsking(false);
     if (!made) return;
     router.back();
@@ -85,7 +87,7 @@ export default function NewPanel() {
   };
 
   return (
-    <Sheet title="New panel" action="Create" onAction={() => void create()} actionDisabled={!ready} actionLoading={asking}>
+    <Sheet title={creatingApp ? "New space" : "New panel"} action="Create" onAction={() => void create()} actionDisabled={!ready} actionLoading={asking}>
       <View>
         <Label>What should it show?</Label>
         <Field placeholder="A checklist for launch week that the team can tick off" value={text} onChangeText={setText} area maxLength={8000} autoFocus accessibilityLabel="What should it show?" />
@@ -120,9 +122,9 @@ export default function NewPanel() {
         </View>
       </View>
       <Group>
-        <MenuView title="Space" actions={places.map((one) => ({ id: one.id, title: spaceTitle(one), state: one.id === space?.id ? ("on" as const) : ("off" as const) }))} onPressAction={({ nativeEvent }) => setPlace(nativeEvent.event)}>
+        {!creatingApp && <MenuView title="Space" actions={places.map((one) => ({ id: one.id, title: spaceTitle(one), state: one.id === space?.id ? ("on" as const) : ("off" as const) }))} onPressAction={({ nativeEvent }) => setPlace(nativeEvent.event)}>
           <Row title="Space" value={space ? spaceTitle(space) : "None"} trailing={<ChevronRight size={16} color={colors.faint} strokeWidth={2.4} />} />
-        </MenuView>
+        </MenuView>}
         {mergedSources.length > 1 && (
           <MenuView
             title="Computer"

@@ -1071,9 +1071,9 @@ export const itemSeenAt = (view, spaceId, itemId) => Math.max(Number(view.seen[s
  * and links are off (the relay is off).
  */
 function linkFields(share, context, spaceId) {
-  const link = share.access === "link" && share.share && context.linkOf ? context.linkOf(share.share) : null;
+  const link = share.share && context.linkOf ? context.linkOf(share.share) : null;
   const leaving = context.leaving?.has?.(spaceId) === true;
-  return { ...(link && { link }), ...(leaving ? { linkState: "leaving" } : share.access === "link" && !link && context.linkOf && { linkState: "off" }) };
+  return { ...(link && { link }), ...(leaving ? { linkState: "leaving" } : (share.access === "link" || share.share) && !link && context.linkOf && { linkState: "off" }) };
 }
 
 /**
@@ -1110,11 +1110,17 @@ export function spaceView(team, records, person, context = {}) {
     const plainIdx = pinOrder.indexOf(space.id);
     return plainIdx >= 0 ? plainIdx : undefined;
   };
-  const summaries = open.map(({ space, can }) => {
+  const summaries = open.flatMap(({ space, can }) => {
     const share = spaceShare(team, space.id);
     const maker = makerOf(space);
     const mine = maker === person;
     const items = (Array.isArray(space.items) ? space.items : []).filter((item) => sees(item.botId));
+    const apps = Array.isArray(space.apps) ? space.apps.filter(app => sees(app.botId) && (!app.hidden || acts(can))).map(app => ({
+      id: app.id, title: app.title, key: app.key, kind: app.kind, ...(app.hidden && { hidden: true }),
+      changed: (Number(app.updatedAt) || 0) > itemSeenAt(view, space.id, app.id) && app.by !== person,
+    })) : undefined;
+    // The title of a standalone Space is itself the app's title.
+    if (space.standalone && !apps?.length && (space.apps?.length || can !== "own")) return [];
     const picked = share.access === "members" && share.grants.some((grant) => grant.id === person);
     // "Once a day" for a space the person made or was picked for; off for one shared with everyone, and for a member's as the owner sees it.
     const notify = ["off", "daily", "all"].includes(view.notify[space.id]) ? view.notify[space.id] : mine || picked ? "daily" : "off";
@@ -1123,6 +1129,8 @@ export function spaceView(team, records, person, context = {}) {
     return {
       id: space.id,
       name: space.name,
+      ...(apps && { apps }),
+      ...(space.standalone && { standalone: true, ...(can === "own" && { external: !!share.share }) }),
       ...(BUILTINS.includes(space.builtin) && { builtin: space.builtin }),
       by: { id: maker, name: nameOf(maker) },
       mine,
@@ -1242,6 +1250,7 @@ function spaceRule(principal, team, role, method, args, lookups) {
       const from = panel ? spaceOf(panel.spaceId) : null;
       const leaving = canIn(from);
       if (!leaving) return GONE_PANEL;
+      if (args[1]?.standalone && (leaving !== "own" || args[1].spaceId !== from.id || !visible(role, panel.botId))) return MAKER_ONLY;
       if (leaving !== "own" && panel.createdBy !== me) return MAKER_ONLY;
       return change(spaceOf(args[1]?.spaceId), GONE_SPACE);
     }
@@ -1295,6 +1304,11 @@ function spaceRule(principal, team, role, method, args, lookups) {
       const refusal = own(space);
       if (refusal) return refusal;
       const after = spaceShare({ spaces: { [space.id]: args[1] } }, space.id);
+      if (space.standalone && (args[1]?.external !== undefined || args[1]?.access === "link")) {
+        if (args[1]?.external === false || spaceShare(team, space.id).share) return "";
+        if (!may("manage")) return "Your team role can't do that.";
+        return team?.linkSharing === true ? "" : "The owner hasn't turned on sharing by link for members.";
+      }
       if (!widensShare(spaceShare(team, space.id), after)) return "";
       if (!may("manage")) return "Your team role can't do that.";
       return after.access === "link" && team?.linkSharing !== true ? "The owner hasn't turned on sharing by link for members." : "";
