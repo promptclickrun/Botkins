@@ -27,6 +27,7 @@ const hold = () => {
 function world({ keychain = new Map<string, string>(), hosts = {} as Record<string, Host>, pooled = true, primary = "A" } = {}) {
   const add = (id: string, over: Partial<Host> = {}) => (hosts[id] = { backend: new MockBackend(), link: "online", synced: true, member: false, caps: [shared.LEARNING_POLICY_CAP], hold: null, calls: [], ...over });
   const keychainState = { readFails: false, writeFails: false, writes: 0 };
+  const errors: string[] = [];
   const resets = new Set<() => void>();
   const app = create(() => ({ tick: 0, pairing: { serverId: primary }, unified: pooled, synced: true }));
   class LinkError extends Error {
@@ -72,7 +73,10 @@ function world({ keychain = new Map<string, string>(), hosts = {} as Record<stri
       },
       forget: async (key: string) => void keychain.delete(key),
     },
-    "@/state/store": { onComputerChange: (f: () => void) => void resets.add(f), useApp: app },
+    "@/state/store": {
+      onComputerChange: (f: () => void) => void resets.add(f), useApp: app,
+      showToast: (text: string, tone: string) => { if (tone === "error") errors.push(text); },
+    },
     "../../../desktop/src/shared/learningConsent": shared,
   };
   const store = phoneModule("../src/state/learning", modules);
@@ -80,9 +84,9 @@ function world({ keychain = new Map<string, string>(), hosts = {} as Record<stri
   const switchComputer = () => resets.forEach((f) => f());
   // In primary-only mode the phone's own sync flag is the one that counts.
   const setSynced = (value: boolean) => app.setState({ synced: value });
-  return { store, hosts, add, keychain, keychainState, nudge, switchComputer, setSynced, app, modules };
+  return { store, hosts, add, keychain, keychainState, nudge, switchComputer, setSynced, app, modules, errors };
 }
-const policy = (h: Host) => h.backend.call("learningPolicy", []) as Promise<{ consent: { state: string }; on: boolean; showUpdates: boolean; revision: number }>;
+const policy = (h: Host) => h.backend.call("learningPolicy", []) as Promise<Extract<shared.PolicyView, { available: true }>>;
 const write = async (h: Host, change: Record<string, unknown>) => h.backend.call("setLearningPolicy", [{ requestId: "other-" + Math.random().toString(36).slice(2, 10), expectedRevision: (await policy(h)).revision, ...change }]);
 const settleAll = async () => { for (let i = 0; i < 30; i++) await new Promise((r) => setTimeout(r, 0)); };
 const sends = (h: Host) => h.calls.filter((c) => c[0] === "setLearningPolicy").length;
@@ -129,6 +133,77 @@ test("Learn from chats targets the bot's computer, follows desktop edits and sho
   assert.deepEqual(changes().at(-1), pending.change, "retry preserves the original intent and revision");
   assert.equal((await policy(B)).agents.find((a: { id: string }) => a.id === bot.id).on, true);
   assert.equal(sends(A), 0);
+});
+
+test("a deleted bot's undelivered edit cannot block another bot and the computer opting out after restart", async () => {
+  const w = world();
+  const A = w.add("A");
+  await write(A, { setup: "yes" });
+  await w.store.loadLearning("A");
+  const { revision, agents: [removed, other] } = await policy(A);
+  A.before = (method) => { if (method === "setLearningPolicy") throw new Error("Lost connection"); };
+  await w.store.changeAgentLearning("A", removed.id, false, revision);
+  const first = w.store.hostLearning("A").queue[0];
+  assert.equal(w.store.hostLearning("A").held, "Lost connection");
+  assert.deepEqual(w.errors, []);
+
+  A.link = "offline";
+  await A.backend.call("deleteBot", [removed.id]);
+  await w.store.changeAgentLearning("A", removed.id, true, revision);
+  await w.store.changeAgentLearning("A", other.id, false, revision);
+  await w.store.changeLearning("A", "learn", false);
+  const later = w.store.hostLearning("A").queue.slice(2).map((i: shared.Intent) => i.change);
+  assert.equal(later.length, 2);
+  await write(A, { showUpdates: true }); // another field moved; the two original revisions still apply
+  A.calls.length = 0;
+  A.link = "online";
+  A.before = undefined;
+  const restarted = world({ keychain: w.keychain, hosts: w.hosts });
+  await settleAll();
+  const saved = await policy(A);
+  assert.deepEqual([saved.agents.find(a => a.id === other.id)?.on, saved.on, saved.showUpdates], [false, false, true]);
+  assert.deepEqual(flips(A), [first.change, ...later], "retire the deleted bot's follower, preserve unrelated requests exactly");
+  assert.equal(restarted.errors.length, 1);
+  assert.match(restarted.errors[0], /bot.*learning|learning.*bot/i);
+  assert.equal(restarted.store.hostLearning("A").held, null);
+  assert.deepEqual(restarted.store.hostLearning("A").queue, []);
+  assert.equal(w.keychain.size, 0);
+  A.calls.length = 0;
+  world({ keychain: w.keychain, hosts: w.hosts });
+  await settleAll();
+  assert.equal(sends(A), 0, "the rejected edits stay gone");
+});
+
+test("an ineligible bot requires a fresh owner answer, not the cached roster or a failed verification read", async () => {
+  const w = world();
+  const A = w.add("A");
+  await write(A, { setup: "yes" });
+  await w.store.loadLearning("A");
+  const bot = A.backend.state.bots[0];
+  const { revision } = await policy(A);
+  bot.createdBy = "member";
+  let attempted = false;
+  A.before = (method) => {
+    if (method === "setLearningPolicy") attempted = true;
+    if (method === "learningPolicy" && attempted) throw new Error("Cannot verify the change");
+  };
+  await w.store.loadLearning("A"); // even a cached view with no such bot is not proof after a refused write
+  await w.store.changeAgentLearning("A", bot.id, false, revision);
+  const pending = w.store.hostLearning("A").queue[0];
+  assert.ok(pending?.sent);
+  assert.ok(w.store.hostLearning("A").held);
+  assert.deepEqual(w.errors, []);
+  A.before = undefined;
+  A.held = true;
+  await w.store.retryLearning("A");
+  assert.equal(w.store.hostLearning("A").held, PAUSED);
+  assert.deepEqual(w.store.hostLearning("A").queue, [pending]);
+  A.held = false;
+  await w.store.retryLearning("A");
+  assert.deepEqual(flips(A), [pending.change, pending.change]);
+  assert.equal(w.errors.length, 1);
+  assert.deepEqual(w.store.hostLearning("A").queue, []);
+  assert.equal(w.keychain.size, 0);
 });
 
 test("an opt-out queued while an earlier write is in flight is kept, sent after it, and saved until applied", async () => {

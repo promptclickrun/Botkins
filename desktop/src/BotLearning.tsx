@@ -200,8 +200,8 @@ function BotLearningPage({ state, bot, openChat, host, marker, policy }: Props &
     if (!policy) return set({ on });
     if (!agent || !policyAvailable(policyView) || saving) return;
     const previous = pending.current;
-    const intent = previous?.change.agent?.on === on && previous.change.expectedRevision === policyView.revision
-      ? previous : agentIntent(bot.id, on, policyView.revision);
+    // A marker refresh must not turn a retry into permission to override a newer choice.
+    const intent = previous?.change.agent?.on === on ? previous : agentIntent(bot.id, on, policyView.revision);
     pending.current = intent;
     setSaving(true);
     setError("");

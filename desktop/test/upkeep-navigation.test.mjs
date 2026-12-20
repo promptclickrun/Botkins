@@ -133,6 +133,55 @@ test("Learn from chats uses the displayed policy revision, follows another devic
   assert.deepEqual(errors, []);
 });
 
+test("retrying a failed Learn from chats opt-in cannot undo another device's newer opt-out", async (t) => {
+  const { page, errors } = await profilePage(t);
+  if (!page) return;
+  const { Workspace } = await import("./starter.mjs");
+  const { fakeClient, tempDir } = await import("./fake-copilot.mjs");
+  const ws = new Workspace(tempDir(t), fakeClient().client, () => {}, { learningPolicy: { enabled: true } });
+  t.after(() => ws.close());
+  const policy = ws.learningPolicy;
+  policy.set({ requestId: "setup", expectedRevision: 0, setup: "yes" });
+  const phone = async (on) => {
+    const expectedRevision = policy.view().revision;
+    const result = policy.set({ requestId: `phone-${expectedRevision}`, expectedRevision, agent: { botId: "pip", on } });
+    await page.evaluate((learningRevision) => window.learning({ learningRevision }), result.revision);
+    await page.locator(`[aria-label="Learn from chats"][aria-checked="${on}"]:not(:disabled)`).waitFor();
+  };
+  const writes = [];
+  await page.exposeFunction("policy", () => policy.view());
+  await page.exposeFunction("save", (change) => {
+    writes.push(change);
+    if (writes.length === 1) throw new Error("Delivery failed");
+    return policy.set(change);
+  });
+  await page.evaluate(() => Object.assign(window.botkins, { learningPolicy: window.policy, setLearningPolicy: window.save }));
+  await phone(false);
+  const toggle = page.getByLabel("Learn from chats");
+  await toggle.click();
+  const failure = page.getByRole("alert").filter({ hasText: "Delivery failed" });
+  await failure.waitFor();
+  assert.equal(writes[0].expectedRevision, 2);
+  await phone(true);
+  await phone(false);
+  assert.equal(await failure.isVisible(), true);
+  await toggle.click();
+  await failure.waitFor({ state: "detached" });
+  await page.locator('[aria-label="Learn from chats"]:not(:disabled)').waitFor();
+  assert.deepEqual(writes[1], writes[0], "retry the original request ID and revision");
+  assert.equal(policy.view().revision, 4);
+  assert.equal(policy.allows("pip"), false);
+  assert.equal(await toggle.isChecked(), false);
+  await page.getByRole("alert").filter({ hasText: "Changed on another device" }).waitFor();
+  await toggle.click();
+  await page.locator('[aria-label="Learn from chats"][aria-checked="true"]:not(:disabled)').waitFor();
+  assert.notEqual(writes[2].requestId, writes[0].requestId);
+  assert.equal(writes[2].expectedRevision, 4);
+  assert.equal(policy.allows("pip"), true);
+  assert.equal(await page.getByRole("alert").count(), 0);
+  assert.deepEqual(errors, []);
+});
+
 test("Proactive shows the paused clock and edits opening days; upkeep reports today's spend without limit controls", async (t) => {
   const { page, errors } = await profilePage(t);
   if (!page) return;
