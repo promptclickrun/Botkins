@@ -405,11 +405,12 @@ test("a card the person touched stays mounted when they scroll away, with what t
   }
   const renderRow = (row: feedModel.FeedRow) => el(Card, { row });
   let streaming = true;
+  let statusInFooter = false;
   function Screen() {
     const view = useApp((state) => state.chats.c)!;
     const runPart = useApp(state => state.running.c);
     const stable = useRef(renderRow).current;
-    const items = feedItems.useFeedItems({ chatId: "c", view, runPart, streaming: streaming && !!runPart, group: false, pending: [] });
+    const items = feedItems.useFeedItems({ chatId: "c", view, runPart, streaming: streaming && !!runPart, group: false, pending: [], statusInFooter });
     return el(ChatFeed, { chatId: "c", rows: items.rows, renderRow: stable, me: "owner", viewport: createChatViewport(), room: { top: 60, dock: 80, bottom: 80 }, position: "latest", onPosition: () => {}, earlier: false, loadingEarlier: false, onEarlier: () => {}, jumping: false, activityLine: 20 });
   }
   const screen = await mount(el(Screen));
@@ -459,6 +460,9 @@ test("a card the person touched stays mounted when they scroll away, with what t
   assert.equal(liveRows().length, 0, "Off leaves no reasoning placeholder");
   await act(async () => prefs.useChatPrefs.setState({ work: "full" }));
   assert.equal(liveRows().length, 1, "Full restores the active reasoning");
+  statusInFooter = true;
+  await act(async () => screen.root.update(el(Screen)));
+  assert.equal(liveRows().length, 0, "with dots, the footer replaces the separate thought row");
   assert.equal(mounted().filter(id => id === old).length, 1, "one action target after changing work visibility");
   await act(async () => list.now.show(rows.findIndex((row) => row.key === old) - 3));
   const again = screen.root.root.findAllByType("Card" as never).find((node) => node.props.testID === old)!;
