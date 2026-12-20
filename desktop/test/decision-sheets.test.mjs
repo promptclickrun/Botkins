@@ -469,19 +469,41 @@ test("desktop decision sheets", async (t) => {
     await button("Allow once").click();
     assert.deepEqual(await page.evaluate(() => window.answer), { action: "approve", reviewed: true });
   });
-  await t.test("the checkout sheet keeps both Link review and cancellation confirmations", async () => {
+  await t.test("the checkout sheet opens pending Link review once and still confirms cancellation", async () => {
     const [creation, update] = buildPaymentApprovalA2uiMessages({
       surfaceId: "payment_approval_demo", merchant: "Field Press", amount: 4820, currency: "usd", intent: "purchase",
-      canReview: true, canCancel: true, order: { lineItems: Array.from({ length: 12 }, (_, i) => ({ name: `Print ${i}`, quantity: 1, unitAmount: 400 })) },
+      status: "pending_approval", canReview: true, canCancel: true, order: { lineItems: Array.from({ length: 12 }, (_, i) => ({ name: `Print ${i}`, quantity: 1, unitAmount: 400 })) },
     });
-    await page.evaluate(surface => window.pay(surface), { ...creation.createSurface, ...update.updateComponents, dataModel: {} });
+    await page.evaluate(surface => {
+      window.reviewCalls = [];
+      window.botkins["chat.a2uiAction"] = async (_, {name, context}) => {
+        window.reviewCalls.push([name, context]);
+        return { route: "payment", reviewUrl: "https://app.link.com/approve/example" };
+      };
+      window.botkins.openLink = url => window.reviewCalls.push(url);
+      window.pay(surface);
+    }, { ...creation.createSurface, ...update.updateComponents, dataModel: {} });
     await page.locator(".frost-trigger").click();
     await page.getByRole("dialog").getByText(/Print 11/).first().scrollIntoViewIfNeeded();
     await button("Review in Link").click();
-    await page.getByRole("alertdialog", { name: /Place this order for \$48.20/ }).waitFor();
-    await button("Back").click();
+    await page.waitForFunction(() => window.reviewCalls.length === 2);
+    assert.deepEqual(await page.evaluate(() => window.reviewCalls), [
+      ["payment_review", {openOnDevice:true}], "https://app.link.com/approve/example",
+    ]);
     await button("Cancel").click();
     await page.getByRole("alertdialog", { name: "Cancel this payment request?" }).waitFor();
+  });
+  await t.test("an already approved Link request still confirms before continuing", async () => {
+    const [creation, update] = buildPaymentApprovalA2uiMessages({
+      surfaceId: "payment_approval_authorized", merchant: "Field Press", amount: 4820, currency: "usd", intent: "purchase",
+      status: "approved", canReview: true, canCancel: true,
+    });
+    await page.evaluate(surface => window.pay(surface), { ...creation.createSurface, ...update.updateComponents, dataModel: {} });
+    await page.locator(".frost-trigger").click();
+    await button("Review in Link").click();
+    await page.getByRole("alertdialog", { name: /Place this order for \$48.20/ }).waitFor();
+    await button("Back").click();
+    assert.equal(await page.evaluate(() => window.reviewCalls.length), 2);
   });
   await t.test("a delayed Wallet review remains actionable after minimizing checkout", async () => {
     const [creation, update] = buildPaymentApprovalA2uiMessages({ surfaceId: "payment_approval_delay", merchant: "Field Press", amount: 4820, currency: "usd", localCard: true, status: "created", canCancel: true });

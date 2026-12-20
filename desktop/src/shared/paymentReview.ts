@@ -20,6 +20,17 @@ export function initialWalletCard(view: WalletReview) {
   return view.cards.length === 1 && !view.cards[0].unavailable ? view.cards[0].key : null;
 }
 
+// The host includes the processor in Markdown for older clients. Show its
+// exact origin once as wrapping, non-interactive text. Keep other terms intact.
+export function walletNotices(view: WalletReview) {
+  const legacy = "Your card details go to `" + view.processor + "`. Approve only if you trust this payment site.";
+  return view.disclosures?.filter(line => !view.processor || line !== legacy) ?? [];
+}
+
+export function walletItem(item: WalletReview["items"][number]) {
+  return item.detail === `1 × ${item.amount}` ? { ...item, label: `1 × ${item.label}`, detail: "" } : item;
+}
+
 export async function reviewWallet(
   send: (context: Record<string, unknown>) => Promise<{ route: string; walletReview?: WalletReview } | null>,
   show: (sheet: WalletSheet | null) => void,

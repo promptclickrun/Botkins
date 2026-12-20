@@ -60,7 +60,7 @@ import {
 } from "lucide-react-native";
 import * as Clipboard from "expo-clipboard";
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Alert, Image, Platform, ScrollView, StyleSheet, TextInput, useWindowDimensions, View } from "react-native";
+import { Alert, Image, Linking, Platform, ScrollView, StyleSheet, TextInput, useWindowDimensions, View } from "react-native";
 import { Svg, Circle, Line, Polyline } from "react-native-svg";
 import type { A2uiActionPayload, A2uiComponent, A2uiFunctionRpcPayload, A2uiPatchDataPayload, A2uiSurface as A2uiSurfaceData, AgentRequest } from "@/link/types";
 import { type AvatarState, useBots, usePart } from "@/state/hooks";
@@ -742,7 +742,9 @@ function LiveA2uiSurface({ decision, liveReview, localCard, localContent, localB
   const [busyId, setBusyId] = useState<string | null>(null);
   const [wallet, setWallet] = useState<WalletSheet | null>(null);
   const walletPanel = wallet && walletCard && <WalletPanel {...wallet} />;
-  const walletBusy = useRef(false);
+  const paymentBusy = useRef(false);
+  const dismissReview = useRef<(() => void) | null>(null);
+  const liveSession = useRef<symbol | null>(null);
   const [walletDone, setWalletDone] = useState(false);
   const confirmButtons = surface.surfaceId.startsWith("payment_approval_") ? { width: "100%" as const, gap: space.sm } : { flexDirection: "row" as const, gap: 6 };
   const [optimisticButtons, setOptimisticButtons] = useState<Record<string, "sending" | "sent">>({});
@@ -1267,7 +1269,7 @@ function LiveA2uiSurface({ decision, liveReview, localCard, localContent, localB
         setBusyId(null);
       }
     }
-    if (!actionObj.event || busyId || localBusy || localActionPending?.() || walletBusy.current || walletDone || conflictsWithHistory(actionObj)) return false;
+    if (!actionObj.event || busyId || localBusy || localActionPending?.() || paymentBusy.current || walletDone || conflictsWithHistory(actionObj)) return false;
 
     const checkErrors = evaluateChecks(comp, activeModel, ctx);
     if (checkErrors.length) {
@@ -1291,7 +1293,7 @@ function LiveA2uiSurface({ decision, liveReview, localCard, localContent, localB
     };
 
     // Two presses can arrive before React commits the disabled state.
-    walletBusy.current = walletCard;
+    paymentBusy.current = surface.surfaceId.startsWith("payment_approval_");
     setBusyId(comp.id);
     markOptimisticButton(comp.id, "sending");
     setError("");
@@ -1305,12 +1307,29 @@ function LiveA2uiSurface({ decision, liveReview, localCard, localContent, localB
         markOptimisticButton(comp.id, null);
         return true;
       } else if (isLinkReview(surface.surfaceId, comp.id, resolved.name)) {
+        const session = liveSession.current;
+        const dismiss = autoClose ?? dismissReview.current;
         const result = await chatA2uiAction(chatId, { ...payload, context: { openOnDevice: true } });
         const url = linkReviewDestination(result);
         if (url) {
           // The payment provider pins this destination. Never rewrite it.
           if (urls.navigation(url).url !== url) throw new Error("Could not verify the Link review page.");
-          openLink(url);
+          // The host can retire this sheet while Link is open. Never present
+          // Safari over a React Native modal whose presenter can disappear.
+          // Fold the live request or reset the inline launcher, keeping the
+          // original request available if the person returns without paying.
+          if (session !== liveSession.current || (!autoClose && dismiss !== dismissReview.current)) {
+            markOptimisticButton(comp.id, null);
+            return false;
+          }
+          dismiss?.();
+          try {
+            await Linking.openURL(url);
+          } catch {
+            showToast("Could not open Link. Reopen this request to try again.", "error");
+            markOptimisticButton(comp.id, null);
+            return false;
+          }
         }
         markOptimisticButton(comp.id, null);
         return true;
@@ -1335,7 +1354,7 @@ function LiveA2uiSurface({ decision, liveReview, localCard, localContent, localB
       setError(e instanceof Error ? e.message : String(e));
       return false;
     } finally {
-      walletBusy.current = false;
+      paymentBusy.current = false;
       setBusyId(null);
     }
   };
@@ -1349,6 +1368,11 @@ function LiveA2uiSurface({ decision, liveReview, localCard, localContent, localB
   // The live sheet lives outside the chat tree. Release its queue slot even when
   // an in-place answer finishes before the next host snapshot arrives.
   const released = useRef(false);
+  useEffect(() => {
+    if (!surface.surfaceId.startsWith("payment_approval_") || folded || !needsResponse) return;
+    liveSession.current = Symbol();
+    return () => { liveSession.current = null; };
+  }, [folded, needsResponse, surface.surfaceId]);
   useEffect(() => {
     if (!autoClose || needsResponse) released.current = false;
     else if (!wallet && !busyId && !released.current) {
@@ -1366,7 +1390,7 @@ function LiveA2uiSurface({ decision, liveReview, localCard, localContent, localB
       {!!error && <T variant="footnote" color="danger">{error}</T>}
     </DecisionModal>
   ) : (
-    <ReviewSheet title={title} actions={actions} preview={previewContent} choices={choices} bodyHasTitle={bodyHasTitle}>
+    <ReviewSheet dismissRef={dismissReview} title={title} actions={actions} preview={previewContent} choices={choices} bodyHasTitle={bodyHasTitle}>
       {body}
       {!!error && <T variant="footnote" color="danger">{error}</T>}
     </ReviewSheet>
@@ -1615,6 +1639,13 @@ function LiveA2uiSurface({ decision, liveReview, localCard, localContent, localB
       case "Metric": {
         const label = resolveDynamicString(comp.label, dataModel, ctx);
         const value = resolveDynamicString(comp.value, dataModel, ctx);
+        if (surface.surfaceId.startsWith("payment_approval_") && comp.id === "amount_metric") {
+          return <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "baseline", justifyContent: "space-between",
+            borderTopWidth: StyleSheet.hairlineWidth, borderColor: hairline, paddingTop: space.sm, gap: space.xs }}>
+            <T variant="headline" style={{ flexShrink: 1 }}>{label}</T>
+            <T variant="title3" weight="700" style={{ flexShrink: 1, fontVariant: ["tabular-nums"] }}>{value}</T>
+          </View>;
+        }
         const note = comp.note !== undefined ? resolveDynamicString(comp.note, dataModel, ctx) : "";
         const delta = comp.delta !== undefined ? resolveDynamicString(comp.delta, dataModel, ctx) : "";
         const palette = metricTonePalette(comp.tone, colors, dark);
@@ -6340,7 +6371,7 @@ function LiveA2uiSurface({ decision, liveReview, localCard, localContent, localB
             title={copiedId === comp.id ? "Copied" : !answered && optState === "sent" ? "Sent" : baseTitle}
             icon={answered || optState === "sent" ? Check : undefined}
             variant={ctx.decisionAction ? (variant === "primary" ? "accent" : "ghost") : variant}
-            wide={ctx.decisionAction || !!localCard}
+            wide={ctx.decisionAction || !!localCard || surface.surfaceId.startsWith("payment_approval_")}
             wrapLabel={ctx.decisionAction || !!localCard}
             size={localCard || (ctx.decisionAction && variant === "primary") ? "md" : "sm"}
             style={localCard ? { minHeight: 48, paddingHorizontal: space.sm, borderRadius: radius.md } : ctx.decisionAction ? (variant === "primary" ? { minHeight: 48, borderRadius: radius.pill } : {
@@ -6723,17 +6754,23 @@ function LiveA2uiSurface({ decision, liveReview, localCard, localContent, localB
       const details = ids.filter(id => id.startsWith("item_") || id.startsWith("cost_"));
       const actions = ["payment_cancel", "payment_wallet", "payment_review", "payment_show_browser"];
       const ctx = { scopePath: "" };
-      const body = <View style={{ gap: space.md }}>
-        {renderChildren(ids.filter(id => ["title", "site", "status"].includes(id)), ctx, startDepth)}
-        {!!details.length && <View>
-          {details.map(id => <View key={id} style={{ paddingVertical: space.md, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.lineStrong }}>{renderNode(id, ctx, startDepth + 1)}</View>)}
+      const body = <View style={{ gap: space.sm }}>
+        {renderChildren(ids.filter(id => (!needsResponse && id === "title") || id === "site" || id === "status"), ctx, startDepth)}
+        {!!details.length && <View style={{ gap: space.xs, paddingTop: space.sm, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: hairline }}>
+          {renderChildren(details, ctx, startDepth)}
         </View>}
         {renderChildren(ids.filter(id => !["title", "site", "status"].includes(id) && !details.includes(id) && !actions.includes(id)), ctx, startDepth)}
       </View>;
       const controls = actions.filter(id => ids.includes(id));
-      const buttons = renderChildren(controls, ctx, startDepth);
+      const buttons = <>
+        {renderChildren(controls.filter(id => id === "payment_wallet" || id === "payment_review"), ctx, startDepth)}
+        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.sm }}>
+          {renderChildren(controls.filter(id => id === "payment_cancel" || id === "payment_show_browser"), ctx, startDepth,
+            { flexGrow: 1, flexBasis: Object.keys(pendingConfirm).length ? "100%" : 135, maxWidth: "100%" })}
+        </View>
+      </>;
       return needsResponse && controls.length ? review(labelOfChild("title", ctx) || "Checkout", body, buttons,
-        renderChildren(ids.filter(id => ["site", "status", "amount_metric"].includes(id) || details.includes(id)), ctx, startDepth)) : <>{body}{buttons}</>;
+        renderChildren(ids.filter(id => ["site", "status", "amount_metric"].includes(id) || details.includes(id)), ctx, startDepth), undefined, false) : <>{body}{buttons}</>;
     }
     return renderNode(effectiveRootId, { scopePath: "", isRoot: true }, startDepth);
   };

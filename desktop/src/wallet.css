@@ -1,3 +1,10 @@
+.checkout-review .decision-content .decision-item {
+  min-height: 0;
+  padding-block: 6px;
+  box-shadow: none;
+}
+.checkout-review .decision-item > p { margin: 0; }
+.checkout-review.decision-sheet .decision-actions { padding-top: 8px; }
 .wallet-review {
   min-width: 0;
   overflow-wrap: anywhere;
@@ -5,12 +12,25 @@
   line-height: 1.45;
   font-variant-numeric: tabular-nums;
 }
-.wallet-review .wallet-merchant { padding: 4px 42px 12px 0; border-bottom: 1px solid var(--frost-rim); }
-.wallet-merchant strong { display: block; font: 600 calc(23px * var(--text-scale))/1.25 var(--font-display); letter-spacing: -.035em; }
-.wallet-total { display: flex; justify-content: space-between; flex-wrap: wrap; padding: 12px 0 4px; font-size: calc(17px * var(--text-scale)); }
+.wallet-review .wallet-merchant { padding: 4px 42px 8px 0; border-bottom: 1px solid var(--frost-rim); }
+.wallet-review .wallet-merchant small { min-height: 0; }
+.wallet-merchant strong { display: block; font: 600 calc(20px * var(--text-scale))/1.25 var(--font-display); letter-spacing: -.025em; }
+.wallet-merchant > span { color: var(--muted); font-size: calc(13px * var(--text-scale)); }
+.wallet-total { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 4px 12px; padding-top: 8px; font-size: calc(17px * var(--text-scale)); }
 .wallet-review small { display: block; color: var(--muted); font-size: calc(13px * var(--text-scale)); }
 .wallet-review button[aria-expanded] { font: inherit; font-weight: 600; cursor: pointer; background: transparent; color: var(--accent-text); border: 0; min-height: 38px; text-align: left; }
-.wallet-review div.decision-item { display: flex; justify-content: space-between; gap: 12px; }
+.wallet-review .decision-content :is(.decision-item, .decision-summary) { padding-block: 8px; }
+.wallet-review .decision-content div.decision-item, .wallet-review .wallet-cost {
+  display: flex; justify-content: space-between; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; min-height: 0;
+}
+.wallet-review :is(div.decision-item, .wallet-cost) > span:first-child { flex: 1 1 10em; }
+.wallet-review :is(div.decision-item, .wallet-cost) > :last-child { margin-inline-start: auto; }
+.wallet-review .decision-content .wallet-cost { padding-block: 3px; }
+.wallet-review.decision-sheet .decision-actions > button:not(.primary) { flex: 1 0 4.5em; }
+.wallet-review.decision-sheet .decision-actions > button.primary { flex: 2 1 9em; }
+@media (max-width: 350px) {
+  .wallet-review.decision-sheet .decision-actions > button.primary > svg { display: none; }
+}
 .wallet-review label {
   display: flex;
   gap: 10px;

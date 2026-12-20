@@ -53,7 +53,7 @@ Go to the final payment or review step. Check the seller, items, quantity, deliv
 
 ## 4. Ask for the payment
 
-Use `payment_request` with `intent: "purchase"` only for an explicit purchase. For a requested Link fill without submission, use `intent: "fill"` and stop after fill. Include the exact final `amount` in minor units (USD 26.31 is `2631`), ISO `currency` and `context` describing what and why in 100 to 2000 characters. Use one route:
+Use `payment_request` with `intent: "purchase"` only for an explicit purchase. For a requested Link fill without submission, use `intent: "fill"` and stop after fill. Include the exact final `amount` in minor units (USD 26.31 is `2631`), ISO `currency` and `context` describing what and why in up to 2000 characters. A short description is enough for a saved Wallet card. Use at least 100 characters for Link and Shop Pay.
 
 | Route | `credentialType` | Additional fields |
 |---|---|---|
@@ -75,6 +75,8 @@ Example: the owner asks for one blue mug from Example Goods for the office. A ve
 For the same order quoted directly with `credentialType: "shop_pay"`, replace `browser`, `tabId` and `merchantUrl` with the returned `merchant` handle. These are alternatives. Never send both.
 
 Wait for the owner's Wallet review for Shop Pay or a saved card, or Link approval for Stripe. Only a matching, previously approved Shop allowance explicitly requested for direct checkout can replace that Shop review. Never approve for the owner. Stop on denial or dismissal. The protected flow submits once.
+
+If `approval: "approved"` comes back with `failureStage`, acknowledge the approval and explain the returned message. Do not ask for another approval on the same checkout. In a later turn, use `payment_status` with the original handle to check the result. If `submissionUnknown: true`, the merchant may have received the order even when `submitted` is false. Check for a receipt and never resubmit.
 
 On `checkout_recovery`, read a fresh snapshot on the returned browser and tab. Diagnose what is missing and use the ordinary controls to fix it. Check the result before you request review again. If nothing changed, use a different supported approach within the original request, not a blind retry. Do not switch payment methods without permission. Never start over after a possible submission, partial fill or pending approval.
 
