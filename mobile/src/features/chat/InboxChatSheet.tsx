@@ -3,7 +3,7 @@
 import { router, useIsFocused, useNavigation } from "expo-router";
 import { Maximize2, X } from "lucide-react-native";
 import { type ReactNode, useContext, useLayoutEffect, useRef, useState } from "react";
-import { WindowRegion } from "@/ui/windowRegion";
+import { EdgeRail, WindowRegion } from "@/ui/windowRegion";
 import { I18nManager, Keyboard, Platform, StyleSheet, useWindowDimensions, View } from "react-native";
 import { GestureDetector, usePanGesture } from "react-native-gesture-handler";
 import { useKeyboardState } from "react-native-keyboard-controller";
@@ -62,12 +62,13 @@ export function InboxChatSheet({ children, initiallyExpanded = false }: { childr
   // UIKit pops pushed chats, but not transparent modals. Use the same leading strip here,
   // leaving Android's system edges and swipes starting on messages alone.
   const rtl = I18nManager.isRTL;
+  const rail = useContext(EdgeRail);
   const direction = leadingDirection(rtl);
   const back = usePanGesture({
     enabled: Platform.OS === "ios" && focused,
-    hitSlop: edgeStripHitSlop("leading", rtl),
+    hitSlop: edgeStripHitSlop("leading", rtl, EDGE_SWIPE.CHAT_ZONE, rail.leading),
     maxPointers: 1,
-    activeOffsetX: direction * EDGE_SWIPE.ACTIVATE_X,
+    activeOffsetX: direction * EDGE_SWIPE.CHAT_ACTIVATE_X,
     failOffsetX: -direction * EDGE_SWIPE.FAIL_OPPOSITE_X,
     failOffsetY: [-EDGE_SWIPE.FAIL_Y, EDGE_SWIPE.FAIL_Y],
     onUpdate: event => {

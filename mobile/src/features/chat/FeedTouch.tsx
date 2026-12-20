@@ -11,14 +11,14 @@
 // makes the hold and the double tap give up at once, so a long or a double press there is still a press.
 import { CornerUpLeft } from "lucide-react-native";
 import { createContext, type ReactNode, useContext, useMemo, useState } from "react";
-import { I18nManager, useWindowDimensions, View } from "react-native";
+import { I18nManager, Platform, useWindowDimensions, View } from "react-native";
 import { GestureDetector, GestureStateManager, useCompetingGestures, useLongPressGesture, usePanGesture, useTapGesture } from "react-native-gesture-handler";
 import Animated, { type SharedValue, useAnimatedStyle, useSharedValue, withSpring } from "react-native-reanimated";
 import { scheduleOnRN } from "react-native-worklets";
 import { useStore } from "zustand";
 import { createStore, type StoreApi } from "zustand/vanilla";
 import { haptic, T, useTheme } from "@/ui";
-import { edgeSafeHitSlop, leadingDirection } from "@/ui/edgeSwipe";
+import { EDGE_SWIPE, edgeSafeHitSlop, leadingDirection } from "@/ui/edgeSwipe";
 import { HOLD_MS } from "@/ui/Tap";
 import { type TouchClaim, TouchTargets, type TouchTargetsApi } from "@/ui/touchTargets";
 import { EdgeRail } from "@/ui/windowRegion";
@@ -48,6 +48,7 @@ export function FeedTouch({ children }: { children: ReactNode }) {
   const { width } = useWindowDimensions();
   const rtl = Boolean(I18nManager?.isRTL);
   const rail = useContext(EdgeRail);
+  const leadingGuard = Platform.OS === "ios" ? EDGE_SWIPE.CHAT_ZONE : MESSAGE_SWIPE.EDGE_GUARD;
   const replyDir = leadingDirection(rtl);
   // What the touch under way would do, said by the row's parts as it began.
   const [touch] = useState(() => ({ event: null as unknown, hold: undefined as TouchClaim["hold"], twice: undefined as TouchClaim["twice"], swipe: undefined as TouchClaim["swipe"], lastTwice: undefined as string | undefined }));
@@ -105,7 +106,7 @@ export function FeedTouch({ children }: { children: ReactNode }) {
       may.value = -1;
       // A bubble still springing back from the last swipe is put back at once: the one sliding style is about to move to this touch's row.
       if (x.value !== 0) x.value = 0;
-      if (first && !swipeStartsAt(first.absoluteX, width, rtl, rail)) {
+      if (first && !swipeStartsAt(first.absoluteX, width, rtl, rail, leadingGuard)) {
         GestureStateManager.fail(event.handlerTag);
       }
     },
@@ -117,7 +118,7 @@ export function FeedTouch({ children }: { children: ReactNode }) {
       const dy = first.absoluteY - down.value.y;
       if (Math.abs(dy) > MESSAGE_SWIPE.FAIL_Y) GestureStateManager.fail(event.handlerTag);
       else if (Math.abs(dx) >= MESSAGE_SWIPE.ACTIVATE_X) {
-        if (!swipeStartsAt(down.value.x, width, rtl, rail) || may.value === 0) GestureStateManager.fail(event.handlerTag);
+        if (!swipeStartsAt(down.value.x, width, rtl, rail, leadingGuard) || may.value === 0) GestureStateManager.fail(event.handlerTag);
         else if (may.value > 0) GestureStateManager.activate(event.handlerTag);
         // Not known yet: the next move decides.
       }

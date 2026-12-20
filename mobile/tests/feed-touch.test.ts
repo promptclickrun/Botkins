@@ -41,7 +41,7 @@ function world(manager?: typeof GestureStateManager) {
   };
   const ui = { haptic: { tap() {}, select() {} }, T: "T", useTheme: () => ({ colors: { muted: "muted" } }) };
   const feed = phoneModule("../src/features/chat/FeedTouch", {
-    "react-native": { View: "View", useWindowDimensions: () => ({ width: 390, height: 844 }) },
+    "react-native": { View: "View", Platform: { OS: "ios" }, useWindowDimensions: () => ({ width: 390, height: 844 }) },
     "react-native-gesture-handler": gestures,
     "react-native-reanimated": reanimated,
     "react-native-worklets": { scheduleOnRN: (fn: (...args: unknown[]) => void, ...args: unknown[]) => fn(...args) },
@@ -197,9 +197,9 @@ test("forty mounted message rows have one hold, one double tap and one swipe bet
   state.activated.length = 0;
   // From the screen's left edge (the back swipe) it never starts.
   state.failed.length = 0;
-  config.pan.onTouchesDown({ handlerTag: 3, allTouches: [{ absoluteX: 10, absoluteY: 400 }] });
+  config.pan.onTouchesDown({ handlerTag: 3, allTouches: [{ absoluteX: 36, absoluteY: 400 }] });
   await touch(6);
-  config.pan.onTouchesMove({ handlerTag: 3, allTouches: [{ absoluteX: 40, absoluteY: 401 }] });
+  config.pan.onTouchesMove({ handlerTag: 3, allTouches: [{ absoluteX: 66, absoluteY: 401 }] });
   assert.ok(state.failed.includes(3) && state.activated.length === 0);
   assert.equal(made.hold + made.twice + made.pan, 3, "touching rows made no gesture");
 });

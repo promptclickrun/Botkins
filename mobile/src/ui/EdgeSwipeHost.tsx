@@ -2,7 +2,7 @@
 // panes, and Safari-style forward navigation. Leaves pushed-screen leading-edge back untouched for
 // react-native-screens on iOS, and never competes with Android's left/right system back edges.
 import { ChevronLeft, ChevronRight, PanelLeft, PanelRight } from "lucide-react-native";
-import { type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useSyncExternalStore } from "react";
 import { I18nManager, Platform, StyleSheet, useWindowDimensions, View } from "react-native";
 import { GestureDetector, GestureStateManager, usePanGesture, useSimultaneousGestures } from "react-native-gesture-handler";
 import Animated, {
@@ -35,7 +35,7 @@ import { EdgeRail } from "./windowRegion";
 
 export type EdgePaneSlot = {
   id: string;
-  leading?: { open: () => void; label?: string };
+  leading?: { open: () => void; label?: string; chat?: boolean };
   trailing?: { open: () => void; label?: string };
 };
 
@@ -48,8 +48,8 @@ const useEdgePaneStore = create<{ slots: EdgePaneSlot[] }>(() => ({ slots: [] })
  */
 export function useEdgePaneRegistration(options: {
   active?: boolean;
-  leading?: { open: () => void; label?: string } | null;
-  trailing?: { open: () => void; label?: string } | null;
+  leading?: EdgePaneSlot["leading"] | null;
+  trailing?: EdgePaneSlot["trailing"] | null;
 }) {
   const id = useId();
   const leadingRef = useRef(options.leading);
@@ -60,6 +60,7 @@ export function useEdgePaneRegistration(options: {
   const hasLeading = Boolean(options.active !== false && options.leading);
   const hasTrailing = Boolean(options.active !== false && options.trailing);
   const leadingLabel = options.leading?.label;
+  const chat = options.leading?.chat;
   const trailingLabel = options.trailing?.label;
 
   useEffect(() => {
@@ -75,6 +76,7 @@ export function useEdgePaneRegistration(options: {
         leading: {
           open: () => leadingRef.current?.open(),
           label: leadingLabel,
+          chat,
         },
       }),
       ...(hasTrailing && {
@@ -92,17 +94,10 @@ export function useEdgePaneRegistration(options: {
         slots: state.slots.filter((slot) => slot.id !== id),
       }));
     };
-  }, [id, hasLeading, hasTrailing, leadingLabel, trailingLabel]);
+  }, [id, hasLeading, hasTrailing, leadingLabel, trailingLabel, chat]);
 }
 
-function useOverlayActive(): boolean {
-  const [active, setActive] = useState(() => backRegistry.hasActive());
-  useEffect(() => {
-    setActive(backRegistry.hasActive());
-    return backRegistry.subscribe(() => setActive(backRegistry.hasActive()));
-  }, []);
-  return active;
-}
+const topBackLayer = () => backRegistry.ordered()[0]?.kind;
 
 const INDICATOR_SIZE = 44;
 const INDICATOR_TRAVEL = 36;
@@ -121,7 +116,7 @@ export function EdgeSwipeHost({ children }: { children: ReactNode }) {
   const slots = useEdgePaneStore((state) => state.slots);
   const lastNav = useForwardHistory((state) => state.lastNav);
   const canGoForward = useCanGoForward();
-  const overlayOpen = useOverlayActive();
+  const backLayer = useSyncExternalStore(backRegistry.subscribe, topBackLayer, topBackLayer);
 
   const topRoute = lastNav?.routes[lastNav.routes.length - 1];
   const canGoBack = (lastNav?.routes.length ?? 1) > 1;
@@ -144,13 +139,15 @@ export function EdgeSwipeHost({ children }: { children: ReactNode }) {
   const isIOS = Platform.OS === "ios";
   const isAndroid = Platform.OS === "android";
 
-  // iOS: leading edge opens root panel ONLY when nothing to pop back to (native UIKit owns back on pushed screens).
-  const iosLeadingEnabled = isIOS && !canGoBack && !isModalOrSheet && !overlayOpen && Boolean(activeLeading);
+  // On the Duo cover the route handler IS Back to Threads. Only an actual overlay should block it.
+  const chat = activeLeading?.chat;
+  const leadingBlocked = chat ? backLayer === "sheet" || backLayer === "pane" : !!backLayer;
+  const iosLeadingEnabled = isIOS && !canGoBack && !isModalOrSheet && !leadingBlocked && Boolean(activeLeading);
   // iOS: trailing edge opens trailing side pane if present, else Safari-style forward navigation.
-  const iosTrailingEnabled = isIOS && !isModalOrSheet && !overlayOpen && (Boolean(activeTrailing) || canGoForward);
+  const iosTrailingEnabled = isIOS && !isModalOrSheet && !backLayer && (Boolean(activeTrailing) || canGoForward);
   // Android: never touch OS back edges (0..24pt) or middle content; use directional 40pt inner-edge bands.
-  const androidLeadingEnabled = isAndroid && !canGoBack && !isModalOrSheet && !overlayOpen && Boolean(activeLeading);
-  const androidTrailingEnabled = isAndroid && !isModalOrSheet && !overlayOpen && Boolean(activeTrailing);
+  const androidLeadingEnabled = isAndroid && !canGoBack && !isModalOrSheet && !backLayer && Boolean(activeLeading);
+  const androidTrailingEnabled = isAndroid && !isModalOrSheet && !backLayer && Boolean(activeTrailing);
 
   const triggerLeading = useCallback(() => {
     activeLeading?.open();
@@ -177,8 +174,8 @@ export function EdgeSwipeHost({ children }: { children: ReactNode }) {
 
   const leadingPan = usePanGesture({
     enabled: iosLeadingEnabled,
-    hitSlop: edgeStripHitSlop("leading", rtl, EDGE_SWIPE.ZONE, leadingRail),
-    activeOffsetX: leadDir > 0 ? EDGE_SWIPE.ACTIVATE_X : -EDGE_SWIPE.ACTIVATE_X,
+    hitSlop: edgeStripHitSlop("leading", rtl, chat ? EDGE_SWIPE.CHAT_ZONE : EDGE_SWIPE.ZONE, leadingRail),
+    activeOffsetX: leadDir * (chat ? EDGE_SWIPE.CHAT_ACTIVATE_X : EDGE_SWIPE.ACTIVATE_X),
     failOffsetX: leadDir > 0 ? -EDGE_SWIPE.FAIL_OPPOSITE_X : EDGE_SWIPE.FAIL_OPPOSITE_X,
     failOffsetY: [-EDGE_SWIPE.FAIL_Y, EDGE_SWIPE.FAIL_Y],
     onBegin: (event) => {

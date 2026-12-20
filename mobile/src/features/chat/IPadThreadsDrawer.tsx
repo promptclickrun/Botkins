@@ -202,13 +202,11 @@ function AutoCloseSplit({
   const isIOS = Platform.OS === "ios";
   const isAndroid = Platform.OS === "android";
 
-  // Interactive UI-thread open gesture: leading 20pt edge on iOS, directional 40pt inner-edge band on Android.
+  // Android leaves the system Back edge free and uses the inner band instead.
   const openPan = usePanGesture({
     enabled: !open && (isIOS || isAndroid),
-    hitSlop: isIOS ? edgeStripHitSlop("leading", rtl) : androidInnerBandHitSlop("leading", rtl),
-    activeOffsetX: isIOS
-      ? leadDir > 0 ? EDGE_SWIPE.ACTIVATE_X : -EDGE_SWIPE.ACTIVATE_X
-      : leadDir > 0 ? EDGE_SWIPE.ANDROID_INTERIOR_ACTIVATE_X : -EDGE_SWIPE.ANDROID_INTERIOR_ACTIVATE_X,
+    hitSlop: isIOS ? edgeStripHitSlop("leading", rtl, EDGE_SWIPE.CHAT_ZONE) : androidInnerBandHitSlop("leading", rtl),
+    activeOffsetX: leadDir * (isIOS ? EDGE_SWIPE.CHAT_ACTIVATE_X : EDGE_SWIPE.ANDROID_INTERIOR_ACTIVATE_X),
     failOffsetX: leadDir > 0 ? -EDGE_SWIPE.FAIL_OPPOSITE_X : EDGE_SWIPE.FAIL_OPPOSITE_X,
     failOffsetY: [-EDGE_SWIPE.FAIL_Y, EDGE_SWIPE.FAIL_Y],
     onTouchesDown: (event) => {

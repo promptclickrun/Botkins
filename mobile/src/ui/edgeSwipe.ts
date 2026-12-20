@@ -7,6 +7,12 @@ export const EDGE_SWIPE_ZONE = 20;
 export const EDGE_SWIPE = {
   /** Screen-edge zone width reserved for navigation gestures. */
   ZONE: EDGE_SWIPE_ZONE,
+  /** Leading strip reserved at touch-down for iOS chat navigation. */
+  CHAT_ZONE: 44,
+  /** react-native-screens checks the current x at recognition. Allow the initial travel on pushed chats only. */
+  CHAT_NATIVE_TRAVEL: 24,
+  /** Start tracking a chat drag sooner without lowering the distance to commit it. */
+  CHAT_ACTIVATE_X: 8,
   /** Inward horizontal travel before a custom edge gesture activates. */
   ACTIVATE_X: 12,
   /** Opposite horizontal travel that immediately fails a directional edge swipe. */
@@ -381,12 +387,14 @@ export function screenSwipeOptions(
   const gestureEnabled = !GESTURE_DISABLED_ROUTES.has(routeName);
   // On iOS 26+ a transcript can win over the old edge recognizer. Restrict the native
   // content pop to the leading strip so message swipes, bot rows and sliders still work.
-  const edgeOnly = isIOS && !isSheetOrModal && (routeName === "chat/[id]" || routeName === "main" ||
+  const chat = routeName === "chat/[id]" || routeName === "main" || routeName === "chat/worker";
+  const edgeOnly = isIOS && !isSheetOrModal && (chat ||
     (routeName.startsWith("settings/") && FULL_SCREEN_SWIPE_EXCLUDED.has(routeName)));
+  const end = (opts.leadingRail ?? 0) + (chat ? EDGE_SWIPE.CHAT_ZONE + EDGE_SWIPE.CHAT_NATIVE_TRAVEL : EDGE_SWIPE_ZONE);
   return {
     gestureEnabled,
     fullScreenGestureEnabled: edgeOnly || (isIOS && allowsFullScreenSwipe(routeName, isSheetOrModal)),
-    ...(edgeOnly && { gestureResponseDistance: { end: EDGE_SWIPE_ZONE + (opts.leadingRail ?? 0) } }),
+    ...(edgeOnly && { gestureResponseDistance: { end } }),
     keyboardHandlingEnabled: true,
     animation: opts.reduceMotion ? "fade" : "default",
     ...(opts.reduceMotion ? { animationMatchesGesture: true } : {}),
