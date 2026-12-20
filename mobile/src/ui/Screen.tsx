@@ -33,7 +33,7 @@ export { TAB_BAR_ROOM } from "./useShape";
  * nothing for a connect on launch or a short reconnect: only one that lasts LINK_BANNER_GRACE_MS is
  * said, calmly (src/state/launch.ts). Amber is for a computer that can't be reached, red for a removed phone.
  */
-export function LinkBanner() {
+export function LinkBanner({ animate = true }: { animate?: boolean } = {}) {
   const { colors } = useTheme();
   const link = useApp((state) => state.link);
   const synced = useApp((state) => state.synced);
@@ -53,7 +53,7 @@ export function LinkBanner() {
         accessibilityLabel={"Connecting to " + name + ". Try again"}
         style={{ flexDirection: "row", alignItems: "center", gap: space.md, padding: space.md, paddingLeft: space.lg, borderRadius: radius.md, backgroundColor: colors.sunken }}
       >
-        <ActivityIndicator color={colors.muted} />
+        {animate && <ActivityIndicator color={colors.muted} />}
         <T variant="subhead" color="muted" style={{ flex: 1 }} numberOfLines={2}>
           {"Connecting to " + name + "…"}
         </T>
@@ -68,7 +68,7 @@ export function LinkBanner() {
         accessibilityLabel={"Botkins on " + name + " is restarting to update. Try again"}
         style={{ flexDirection: "row", alignItems: "center", gap: space.md, padding: space.md, paddingLeft: space.lg, borderRadius: radius.md, backgroundColor: colors.infoSoft }}
       >
-        <ActivityIndicator color={colors.info} />
+        {animate && <ActivityIndicator color={colors.info} />}
         <T variant="subhead" weight="600" color="info" style={{ flex: 1 }} numberOfLines={2}>
           {"Botkins on " + name + " is restarting to update"}
         </T>

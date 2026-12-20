@@ -6,7 +6,7 @@
 // 4. A chip or a search keeps the rows that stay: a row is reused, never thrown away and made again.
 // 5. The title and its actions stay put; the header (search, chips) and everything else scroll as
 //    one list, and the list's props are the ones a recycling list needs.
-// 6. A chat that is working holds its face still in the list: no animation loop is started.
+// 6. Only visible active threads animate. All avatars hold still.
 // 7. Hold-then-move: the chat lifts into a layer over the list, Pinned and the sections show as
 //    places, and letting go on one pins or files it; no row is measured but the lifted one.
 // 8. Two panes: the chat open beside the list is the marked row, and picking another redraws two rows.
@@ -24,33 +24,100 @@ const settle = async (turns = 40) => {
   for (let i = 0; i < turns; i++) await act(async () => void (await new Promise((done) => setTimeout(done, 2))));
 };
 
-test("Threads stops its timestamp clock under a sheet and in the background, then resumes once", async t => {
-  const ctx = threadsScreen({ chats: [makeChat({ id: "recent", time: Date.now() })] });
-  t.mock.timers.enable({ apis: ["Date", "setInterval"], now: Date.now() });
+test("Threads shares the midnight clock only in front and catches up on return", async t => {
+  const now = new Date(2026, 6, 1, 23, 59).getTime();
+  const ctx = threadsScreen({ chats: [makeChat({ id: "recent", time: now })] });
+  t.mock.timers.enable({ apis: ["Date", "setTimeout", "setInterval"], now });
   const timers = countPhoneTimers(t);
   const screen = await ctx.show();
   t.after(screen.unmount);
-  const clocks = () => timers.snapshot().active.filter(name => name === "features/chat/ChatList.tsx").length;
+  const clocks = () => timers.snapshot().active.filter(name => name === "state/useInboxDay.ts").length;
+  const heading = () => (ctx.list.props!.data[0] as { title: string }).title;
+  assert.equal(heading(), "Today");
   assert.equal(clocks(), 1);
+  assert.ok(!timers.snapshot().active.includes("features/chat/ChatList.tsx"));
+  await act(async () => t.mock.timers.tick(60_000));
+  assert.equal(heading(), "Yesterday");
   await act(async () => ctx.visibility.setState({ focused: false }));
   assert.equal(clocks(), 0, "covered by a sheet");
   await act(async () => ctx.visibility.setState({ focused: true, active: false }));
   assert.equal(clocks(), 0, "the app is in the background");
-  await act(async () => t.mock.timers.tick(90_000));
-  assert.equal(timers.snapshot().fired["features/chat/ChatList.tsx"] ?? 0, 0);
+  await act(async () => t.mock.timers.tick(86_400_000));
+  assert.equal(timers.snapshot().fired["state/useInboxDay.ts"], 1);
   await act(async () => ctx.visibility.setState({ active: true }));
+  assert.equal(heading(), "Earlier");
   assert.equal(clocks(), 1);
   await act(async () => void applyParts({ chats: [] }));
-  assert.equal(clocks(), 0, "no timestamps to display");
+  assert.equal(clocks(), 0, "no dates to display");
+});
+
+test("only visible active sessions share one rotation, including pinned chats and stream-only turns", async t => {
+  const chats = [makeChat({ id: "p", pinned: true }), makeChat({ id: "s" }), makeChat({ id: "idle" })];
+  const live = { ...IDLE_LIVE, active: ["p"], streams: { s: "Hello" } };
+  const ctx = threadsScreen({ chats, live, tablet: true, wide: true });
+  const view = await ctx.show();
+  t.after(view.unmount);
+  const moving = () => view.root().findAllByType("SpinnerView" as never).filter(node => !!node.props.style.transform).length;
+  assert.deepEqual(ctx.list.props!.viewabilityConfig, { itemVisiblePercentThreshold: 50 });
+  assert.equal(ctx.counts.loops, 0, "mounting buffered rows starts nothing");
+  await ctx.viewable("p", "s", "idle");
+  assert.equal(moving(), 2);
+  assert.equal(ctx.counts.loops, 1);
+  assert.equal(view.row("Chat idle").findAllByType("SpinnerView" as never).length, 0);
+  await act(async () => void applyParts({ live: { ...live, streams: { s: "Hello again" } } }));
+  assert.equal(ctx.counts.starts, 1, "a token does not restart the loop");
+  await ctx.viewable("s");
+  assert.equal(moving(), 1);
+  assert.equal(ctx.counts.starts, 1);
+  await ctx.viewable("idle");
+  assert.equal(ctx.counts.loops, 0, "scrolling away stops even mounted rows");
+  await ctx.viewable("p", "s");
+  for (const key of ["active", "focused", "sidebar", "animations", "reduced"] as const) {
+    const off = key === "reduced";
+    await act(async () => ctx.visibility.setState({ [key]: off }));
+    assert.equal(ctx.counts.loops, 0, key);
+    assert.equal(moving(), 0, key);
+    await act(async () => ctx.visibility.setState({ [key]: !off }));
+    assert.equal(ctx.counts.loops, 1, key);
+    assert.equal(moving(), 2, key);
+  }
+  await act(async () => void applyParts({ live: IDLE_LIVE }));
+  assert.equal(ctx.counts.loops, 0, "turns finished");
+  assert.equal(moving(), 0);
+  await act(async () => void applyParts({ live }));
+  assert.equal(ctx.counts.loops, 1);
+  await act(async () => void view.screen.root.update(null));
+  assert.equal(ctx.counts.loops, 0, "leaving the screen releases the native animation");
+});
+
+test("one-line titles keep a still avatar or a stack of every group participant", async t => {
+  const chats = [
+    makeChat({ id: "group", pinned: true, botIds: ["b3", "b2", "b5", "b4", "b0", "b1"] }),
+    makeChat({ id: "solo", botId: "b1", last: { role: "assistant", text: "Finished" } }),
+    makeChat({ id: "project", projectChat: true, lastAgent: "b2" }),
+  ];
+  const ctx = threadsScreen({ chats, bots: TWELVE_BOTS });
+  const view = await ctx.show();
+  t.after(view.unmount);
+  for (const chat of chats) {
+    const row = view.row(chat.title);
+    const titles = row.findAllByType("Text" as never);
+    assert.deepEqual(titles.map(node => node.props.children), [chat.title]);
+    assert.equal(titles[0]!.props.numberOfLines, 1);
+    const avatars = row.findAllByType("BotAvatar" as never);
+    assert.deepEqual(avatars.map(node => node.props.bot.id), chat.botIds ?? [chat.lastAgent ?? chat.botId]);
+    assert.ok(avatars.every(node => node.props.still && !node.props.animated));
+    for (const avatar of avatars) assert.ok(row.props.accessibilityLabel.includes(avatar.props.bot.name));
+  }
 });
 
 test("1,200 chats mount one screenful of rows, and no batch follows", async (t) => {
-  const chats = manyChats(1200);
+  const chats = manyChats(1200, new Date().setHours(23, 59, 59, 0));
   const ctx = threadsScreen({ chats, bots: TWELVE_BOTS, sections: TWO_SECTIONS });
   const view = await ctx.show();
   t.after(view.unmount);
 
-  // The list holds every chat, and the Unread and Recent labels.
+  // The list holds every chat, and the Unread and Today labels.
   assert.equal(ctx.list.props!.data.length, 1202);
   const first = view.rows().length;
   assert.ok(first > 0 && first <= LIST_WINDOW, `a screenful of rows is mounted, not 1,200 (got ${first})`);
@@ -99,7 +166,7 @@ test("the list is one recycling list with the header inside it", async (t) => {
   assert.equal(view.root().findByType("ListHeader" as never).findAllByType("CompactHeader" as never).length, 0);
   // The link banner, search and the chips are the list's header: they scroll with the rows.
   const header = view.root().findByType("ListHeader" as never);
-  assert.equal(header.findAllByType("LinkBanner" as never).length, 1);
+  assert.equal(header.findByType("LinkBanner" as never).props.animate, false);
   assert.equal(header.findAllByType("TextInput" as never).length, 1);
   assert.equal(header.findAllByType("ChatChips" as never).length, 1);
   assert.equal(view.root().findAllByType("ScrollView" as never).length, 0, "no plain scroll view of rows is left");
@@ -196,7 +263,7 @@ test("a chip or a search keeps the rows that stay", async (t) => {
   assert.equal(ctx.mounts.length, made);
 });
 
-test("marking a thread unread moves it above Recent and reading it restores the usual order", async (t) => {
+test("marking a thread unread moves it above dated sections and reading it restores the usual order", async (t) => {
   const chats = [
     makeChat({ id: "busy", title: "Working", time: 1 }),
     makeChat({ id: "middle", title: "Middle", time: 4, completedAt: 2 }),
@@ -213,10 +280,10 @@ test("marking a thread unread moves it above Recent and reading it restores the 
       const heading = cell.findAll((node) => node.type === ("Text" as never) && node.props.accessibilityRole === "header")[0];
       return heading ? heading.props.children : cell.findByType("Tap" as never).props.accessibilityLabel.split(", ")[0];
     });
-  const original = ["Recent", "Working", "Latest", "Middle"];
+  const original = ["Today", "Working", "Earlier", "Latest", "Middle"];
   assert.deepEqual(titles(), original);
   await act(async () => void applyParts({ chats: chats.map((chat) => chat.id === "middle" ? { ...chat, unread: true } : chat) }));
-  assert.deepEqual(titles(), ["Unread", "Middle", "Recent", "Working", "Latest"]);
+  assert.deepEqual(titles(), ["Unread", "Middle", "Today", "Working", "Earlier", "Latest"]);
   await view.pressChip("Unread");
   assert.deepEqual(titles(), ["Unread", "Middle"]);
   await view.pressChip("All");
@@ -224,7 +291,7 @@ test("marking a thread unread moves it above Recent and reading it restores the 
   assert.deepEqual(titles(), original);
 });
 
-test("pinned chats are rows of faces, pinned messages and Archived are rows of their own, and an empty list says why", async (t) => {
+test("pinned threads fold, open and unpin, pinned messages and Archived keep their own rows", async (t) => {
   const now = Date.now();
   const chats = [
     makeChat({ id: "p1", title: "Pinned one", pinned: true, time: now - 1000 }),
@@ -240,15 +307,20 @@ test("pinned chats are rows of faces, pinned messages and Archived are rows of t
   t.after(view.unmount);
 
   const types = () => ctx.list.props!.data.map((item, index) => ctx.list.props!.getItemType!(item, index));
-  assert.deepEqual(types(), ["faces", "faces", "label", "pin", "label", "chat", "label", "chat", "archived"]);
-  const faces = view.root().findAll((one) => one.type === ("Tap" as never) && String(one.props.accessibilityLabel).endsWith(", pinned"));
-  assert.deepEqual(faces.map((one) => String(one.props.accessibilityLabel).split(",")[0]), ["Pinned one", "Pinned two", "Pinned three", "Pinned four"]);
-  assert.deepEqual(view.titles(), ["Recent two", "Recent one"], "a pinned chat is not listed again under Recent");
-  // A face opens its chat; a hold offers Unpin.
-  await act(async () => void faces[1]!.props.onPress());
+  assert.deepEqual(types(), ["label", "chat", "chat", "chat", "chat", "label", "pin", "label", "chat", "label", "chat", "archived"]);
+  const all = ["Pinned one", "Pinned two", "Pinned three", "Pinned four", "Recent two", "Recent one"];
+  assert.deepEqual(view.titles(), all);
+  const heading = () => view.root().findAll((one) => one.type === ("Tap" as never) && one.props.accessibilityLabel === "Pinned")[0]!;
+  await act(async () => void heading().props.onPress());
+  assert.deepEqual(heading().props.accessibilityState, { expanded: false });
+  assert.deepEqual(view.titles(), ["Recent two", "Recent one"]);
+  await act(async () => void heading().props.onPress());
+  assert.deepEqual(view.titles(), all);
+  await act(async () => void view.row("Pinned two").props.onPress());
   assert.deepEqual(ctx.opened, ["p2"]);
-  const menus = view.root().findAll((one) => one.type === ("HoldMenu" as never) && (one.props.actions as { id: string }[])[0]?.id === "unpin");
-  await act(async () => void menus[0]!.props.onPressAction({ nativeEvent: { event: "unpin" } }));
+  await view.touch("Pinned one");
+  const menu = view.root().findAll((one) => one.type === ("HoldMenu" as never) && one.props.actions[0]?.title === "Unpin")[0]!;
+  await act(async () => void menu.props.onPressAction({ nativeEvent: { event: "pin" } }));
   assert.deepEqual(ctx.flagCalls, [{ id: "p1", flags: { pinned: false } }]);
 
   // Archived: a row at the end with its count; a tap shows the archived chats under it.
@@ -256,11 +328,11 @@ test("pinned chats are rows of faces, pinned messages and Archived are rows of t
   assert.deepEqual(archived.props.accessibilityState, { expanded: false });
   await act(async () => void archived.props.onPress());
   assert.deepEqual(types().slice(-2), ["archived", "chat"]);
-  assert.deepEqual(view.titles(), ["Recent two", "Recent one", "Old one"]);
+  assert.deepEqual(view.titles(), [...all, "Old one"]);
 
   // Put away again, then nothing unread but one: the chip's list; then a search that matches nothing says so.
   await act(async () => void archived.props.onPress());
-  assert.deepEqual(view.titles(), ["Recent two", "Recent one"]);
+  assert.deepEqual(view.titles(), all);
   await view.pressChip("Unread");
   assert.deepEqual(view.titles(), ["Recent two"]);
   await view.search("zebra");
@@ -342,7 +414,7 @@ test("hold a chat, then move: it lifts into a layer over the list and a drop on 
   assert.equal(ctx.sectionCalls.length, 1);
   assert.equal(ctx.flagCalls.length, 0);
 
-  // Onto Pinned: it is pinned, and shows as a face at once.
+  // Onto Pinned: it is pinned, and moves to the first row at once.
   drag.onTouchesDown!({ handlerTag: 5, allTouches: [{ absoluteX: 100, absoluteY: 320 }] });
   await view.touch("Conversation 5");
   now += DRAG.HOLD_MS + 10;
@@ -352,8 +424,27 @@ test("hold a chat, then move: it lifts into a layer over the list and a drop on 
   await act(async () => void drag.onUpdate!({ translationX: 0, absoluteX: 40, absoluteY: 80 }));
   await act(async () => void drag.onFinalize!());
   assert.deepEqual(ctx.flagCalls, [{ id: "c5", flags: { pinned: true } }]);
-  assert.equal(view.root().findAll((one) => one.type === ("Tap" as never) && one.props.accessibilityLabel === "Conversation 5, unread, pinned").length, 1);
-  assert.ok(!view.titles().includes("Conversation 5"));
+  assert.equal(view.titles()[0], "Conversation 5");
+  assert.match(view.row("Conversation 5").props.accessibilityLabel, /unread, pinned$/);
+  assert.equal(view.titles().filter(title => title === "Conversation 5").length, 1);
+});
+
+test("backgrounding mid-drag stops edge scrolling and cancels the drop", async t => {
+  const ctx = threadsScreen({ chats: manyChats(10), sections: TWO_SECTIONS });
+  const view = await ctx.show();
+  t.after(view.unmount);
+  await view.touch("Conversation 2");
+  const { drag } = ctx.pans();
+  await act(async () => void drag.onActivate!({ absoluteX: 100, absoluteY: 328 }));
+  assert.equal(ctx.counts.scrolling, true);
+  await act(async () => ctx.visibility.setState({ active: false }));
+  assert.equal(ctx.counts.scrolling, false);
+  await act(async () => void drag.onFinalize!());
+  await act(async () => ctx.visibility.setState({ active: true }));
+  assert.equal(ctx.list.props!.scrollEnabled, true);
+  assert.equal(ctx.counts.scrolling, false);
+  assert.deepEqual(ctx.flagCalls, []);
+  assert.deepEqual(ctx.sectionCalls, []);
 });
 
 test("an archived chat, and a person who cannot chat, lift nothing; VoiceOver still moves a chat", async (t) => {
@@ -465,7 +556,7 @@ test("a working chat's face holds still in the list: no animation loop is starte
   });
   const settled = async () => act(async () => void (await new Promise((done) => setTimeout(done, 5))));
 
-  // As the Threads list draws a working chat: its state's pose and its dots, and nothing that moves.
+  // A still avatar must also hold its typing dots still when given a busy pose.
   const still = await mount(el(BotAvatar, { bot: { id: "b1" }, size: 44, state: "thinking", animated: false, still: true }));
   t.after(still.unmount);
   await settled();
@@ -475,7 +566,7 @@ test("a working chat's face holds still in the list: no animation loop is starte
   const dots = still.root.root.findAll((one) => one.type === ("View" as never) && one.props.style?.borderRadius > 0 && one.props.style?.opacity === 0.72);
   assert.equal(dots.length, 3, "the three dots still show that it is working");
 
-  // A row can also request a static avatar without the Threads override.
+  // A row can also request a static avatar without the still override.
   const elsewhere = await mount(el(BotAvatar, { bot: { id: "b1" }, size: 44, state: "thinking", animated: false }));
   t.after(elsewhere.unmount);
   await settled();

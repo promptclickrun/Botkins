@@ -114,13 +114,13 @@ export function WorkerMark({ row, bots, size = 20 }: { row: ChildWorkRow; bots: 
  * A chat's workers under its row in Threads: the working ones as rows, the finished ones folded
  * into one "N finished" line.
  */
-export const ThreadWorkers = memo(function ThreadWorkers({ rows, bots }: { rows: ChildWorkRow[]; bots: readonly Bot[] }) {
+export const ThreadWorkers = memo(function ThreadWorkers({ rows, bots }: { rows: readonly ChildWorkRow[]; bots: readonly Bot[] }) {
   const { colors } = useTheme();
   const [unfolded, setUnfolded] = useState(false);
   const finished = rows.filter((row) => !isWorking(row));
   const shown = unfolded ? rows : rows.filter(isWorking);
   return (
-    <View accessibilityLabel={chatWorkersLine(rows)} style={{ paddingLeft: 60, paddingBottom: space.sm, gap: 2 }}>
+    <View accessibilityLabel={chatWorkersLine(rows)} style={{ paddingLeft: 44, paddingBottom: space.sm, gap: 2 }}>
       {shown.map((row) => {
         const reason = waitingReasonWords(row);
         return (

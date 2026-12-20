@@ -11,6 +11,7 @@ import type { TextStyle, View, ViewStyle } from "react-native";
 import type { AnimatedStyle } from "react-native-reanimated";
 import type { Bot, ChatSummary, MessagePin } from "@/link/types";
 import type { Colors } from "@/ui/themes";
+import type { createThreadSpinners } from "./ThreadRows";
 import type { ChatItem } from "./threadItems";
 
 /** 0: an ordinary row. 1: the row under the finger. 2: the row lifted in a drag (its copy floats over the list). */
@@ -63,9 +64,9 @@ export type ThreadBoard = {
   onMenu: (item: ChatItem, event: string) => void;
   a11yActionsOf: (item: ChatItem) => RowA11yAction[] | undefined;
   onA11yAction: (item: ChatItem, name: string) => void;
-  /** Whether a pinned face has its Unpin menu. */
-  canUnpin: boolean;
-  unpin: (chat: ChatSummary) => void;
+  shown: boolean;
+  spinners: ReturnType<typeof createThreadSpinners>;
+  toggleGroup: (key: string) => void;
   openPin: (chat: ChatSummary, pin: MessagePin) => void;
   unpinMessage: (chat: ChatSummary, pin: MessagePin) => void;
   toggleArchived: () => void;
@@ -87,7 +88,7 @@ export type ThreadLook = {
   /** A row's least height. */
   rowMin: number;
   text: Record<
-    "title" | "titleUnread" | "time" | "timeUnread" | "preview" | "previewUnread" | "live" | "liveWaiting" | "host" | "label" | "face" | "faceUnread" | "pin" | "pinChat" | "rowTitle" | "count" | "empty" | "reveal",
+    "title" | "titleUnread" | "liveWaiting" | "host" | "label" | "pin" | "pinChat" | "rowTitle" | "count" | "empty" | "reveal",
     TextStyle
   >;
 };
