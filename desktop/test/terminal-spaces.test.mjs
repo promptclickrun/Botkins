@@ -64,6 +64,31 @@ async function service(t) {
   return { dir, paths, running, client, botkins, changes, everything, workspace, sent, seed };
 }
 
+test("terminal separates one app and revokes its external link without removing team access", { skip }, async t => {
+  const { botkins, workspace, seed, running } = await service(t);
+  await botkins(["bots", "add", "Nova"]);
+  const today = workspace.spaces.ensure().today.id;
+  const made = await botkins(["panels", "new", "--space", "Today", "--standalone", "--bot", "Nova", "Focus", "--json"]);
+  assert.equal(made.exit, 0, made.err);
+  assert.equal(made.json().space.id, workspace.chat(made.json().chatId).spaceId);
+  assert.notEqual(made.json().space.id, today);
+  const app = seed(today, "Radio");
+  const { link } = running.runtime;
+  link.spaces.demoLinks = true;
+  link.shareSpace("owner", today, { access: "team", teamCan: "edit" });
+  const moved = await botkins(["panels", "move", app.id, "Today", "--standalone", "--json"]);
+  assert.equal(moved.exit, 0, moved.err);
+  assert.notEqual(app.spaceId, today);
+  const call = (...args) => botkins(["sharing", "link", app.spaceId, "--yes", ...args]);
+  const issued = await call();
+  assert.equal(issued.exit, 0, issued.err);
+  const actual = () => link.spacesFor("owner").find(s => s.id === app.spaceId);
+  assert.equal(actual().external, true);
+  const revoked = await call("--off");
+  assert.equal(revoked.exit, 0, revoked.err);
+  assert.deepEqual([actual().external, actual().access, actual().teamCan], [false, "team", "edit"]);
+});
+
 test("a space and its panels: ask for a panel, change it in every way, answer a card, and the log has no text", { skip }, async (t) => {
   const { botkins, client, changes, paths, workspace, sent, seed } = await service(t);
   await botkins(["bots", "add", "Nova"]);

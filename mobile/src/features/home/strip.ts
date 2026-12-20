@@ -20,11 +20,14 @@ export const STRIP = {
   pull: 24,
 } as const;
 
+export function headerMinimum(leading: boolean, expand: boolean, switcher: boolean, compact = false) {
+  // Two 4pt insets and the glass border. A compact title keeps 56pt beside the 42pt face.
+  return 10 + (compact ? 98 : 108) + 44 * (1 + Number(leading) + Number(expand) + Number(switcher));
+}
+
 /** Reserve independent hit targets before fitting optional controls into the measured pane. */
 export function headerSlots(width: number, leading: boolean, expand: boolean, switcher: boolean, goal: boolean, context: boolean) {
-  // Two 4 pt insets and the glass border. Always keep the menu and a usable profile target.
-  const fixed = 1 + Number(leading) + Number(expand) + Number(switcher);
-  const room = Math.floor((width - 10 - 108) / 44) - fixed;
+  const room = Math.floor((width - headerMinimum(leading, expand, switcher)) / 44);
   const meter = context && room > 0;
   const target = goal && room > Number(meter);
   const views = room > Number(meter) + Number(target);

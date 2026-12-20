@@ -15,6 +15,10 @@
 // read folders that stay where they are (linked folders) and plugin folders.
 // MCP servers are stored in the workspace file (mode 0600). Their environment values and headers
 // often hold keys, so the app's page never receives them: it sees the names only.
+//
+// App accounts: a server with `person` is that person's own account of an app (`app`, a catalog
+// id). It reaches only their turns (serversOf), runs in their own home (desktop/person-home.mjs),
+// and only they or the owner may change it. A server with no `person` is shared, for everyone.
 export { parseSkill, slug } from "./link/skill-format.mjs";
 import { parseSkill, slug } from "./link/skill-format.mjs";
 import { applyInstallDefaults, assignInstall, changePrivateSkill, forgetInstall, installBots, renameSharedSkill, sharedSkillOff } from "./link/install-bots.mjs";
@@ -33,6 +37,9 @@ import {
   validateSkillMeasure,
 } from "./learned-skills.mjs";
 import { reachable } from "./terminal/reach.mjs";
+import { personHome } from "./person-home.mjs";
+import { appOf } from "./mcp-catalog.mjs";
+import { isHimalayaServer } from "./himalaya.mjs";
 import { createHash, randomUUID } from "node:crypto";
 import { cpSync, existsSync, lstatSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
@@ -277,10 +284,10 @@ const isPlugin = (path) => PLUGIN_MANIFESTS.some((file) => existsSync(join(path,
 // How secrets were stored before the vault: text in a development run, "enc:v1:" + keychain-encrypted otherwise.
 const SEALED = "enc:v1:";
 /** One stored server as the provider contract's MCP configuration. `open` reads its secrets from the vault. */
-const serverConfig = (s, open, botExposure) => {
+const serverConfig = (s, open, botExposure, home) => {
   const exposure = botExposure ?? s.exposure;
   return s.type === "stdio"
-    ? { type: "stdio", command: s.command, args: [...(s.args ?? [])], env: open(s.env), tools: ["*"], ...(s.cwd && existsSync(s.cwd) && { workingDirectory: s.cwd }), ...(exposure && { exposure }) }
+    ? { type: "stdio", command: s.command, args: [...(s.args ?? [])], env: home ? { ...home.env, ...open(s.env) } : open(s.env), tools: ["*"], ...(s.cwd && existsSync(s.cwd) && { workingDirectory: s.cwd }), ...(exposure && { exposure }) }
     : { type: s.type, url: s.url, headers: open(s.headers), tools: ["*"], ...(exposure && { exposure }) };
 };
 
@@ -442,7 +449,7 @@ export class Integrations {
    * their names, and a remote server shows how it signs in: `auth.oauth` with the state of the
    * sign-in, never a token.
    */
-  publicServers() {
+  publicServers(viewer = null) {
     // Names whose stored value is gone from the vault (removed there, or not readable on this computer).
     const lost = (map) =>
       Object.entries(map ?? {})
@@ -452,7 +459,9 @@ export class Integrations {
             : typeof value === "string" && value.startsWith(SEALED) && (this.ws.secrets?.open?.(value.slice(SEALED.length)) ?? null) === null,
         )
         .map(([key]) => key);
-    return this.servers.map(({ env, headers, oauth, ...rest }) => {
+    // A member sees the shared servers and their own accounts, never another member's. The owner sees all, by name and state only.
+    const shown = viewer && viewer !== "owner" ? this.servers.filter((s) => !s.person || s.person === viewer) : this.servers;
+    return shown.map(({ env, headers, oauth, ...rest }) => {
       return {
         ...rest,
         ...(env && { env: Object.keys(env) }),
@@ -511,10 +520,25 @@ export class Integrations {
   get redirectUrl() {
     return "http://127.0.0.1:" + REDIRECT_PORT + "/callback";
   }
-  saveServer(data) {
+  /**
+   * Adds or edits a server. `person` (a member id) makes it that member's own account: only their
+   * turns use it, and only they or the owner may change it. `app` names the catalog app it is an
+   * account of. Both are kept from the stored server on an edit: a server never changes hands.
+   * `label` names the account ("Work"): a sent one replaces it (blank clears it), and an edit that
+   * leaves it out, like the Settings editor's, keeps it.
+   * Names must be unique across everyone, so a member's account is named after them.
+   */
+  saveServer(data, options = {}) {
+    const by = options.by ?? "owner";
     const existing = data?.id ? this.server(data.id) : null;
+    if (existing && by !== "owner" && existing.person !== by) throw new Error("Only " + (existing.person ? "its owner" : "the computer's owner") + " can change " + existing.name + ".");
+    // ("owner" as `person` is the owner's own account, used only in the owner's turns; no `person` is shared.)
+    const person = existing ? existing.person : by !== "owner" ? by : typeof data?.person === "string" && data.person ? data.person : undefined;
+    const app = existing ? existing.app : typeof data?.app === "string" && /^[a-z0-9][a-z0-9-]{0,47}$/.test(data.app) ? data.app : undefined;
+    const label = typeof data?.label === "string" ? data.label.trim().slice(0, 60) || undefined : existing?.label;
     const bots = data?.bots === undefined ? undefined : installBots(this.ws.state, data.bots);
-    const id = existing?.id ?? randomUUID();
+    // A new account may come with its id already chosen (its Himalaya config is named after it).
+    const id = existing?.id ?? (typeof options.id === "string" && /^[0-9a-f-]{36}$/.test(options.id) && !this.servers.some((s) => s.id === options.id) ? options.id : randomUUID());
     let next;
     try {
       next = serverField(data, existing, this.sealFor(id, typeof data?.name === "string" ? data.name.trim().slice(0, 48) : "MCP server"));
@@ -532,11 +556,14 @@ export class Integrations {
       this.oauth.cancel(existing.id);
       this.vault.remove(this.oauth.entry(existing));
     }
+    const owned = { ...(person && { person }), ...(app && { app }), ...(label && { label }) };
     if (existing) {
       for (const key of Object.keys(existing)) delete existing[key];
-      Object.assign(existing, { id, ...next });
+      Object.assign(existing, { id, ...next, ...owned });
+      // The TOML can change while the command and its arguments stay the same. Retire the old account and its approvals.
+      if (isHimalayaServer(existing)) this.ws.mcpApps?.forget(existing);
     } else {
-      this.servers.push({ id, ...next });
+      this.servers.push({ id, ...next, ...owned });
       if (bots) assignInstall(this.ws.state, "mcpOff", [id], bots);
     }
     this.sweep();
@@ -614,9 +641,9 @@ export class Integrations {
    * contract). Answers from the vault, renewing the token when needed; null means the person
    * has to sign in, which Settings › MCP servers then shows.
    */
-  async mcpAuth(request) {
+  async mcpAuth(request, { person = "owner" } = {}) {
     const server = this.servers.find((s) => s.enabled && s.type !== "stdio" && s.name === request?.server);
-    if (!server?.oauth) return null;
+    if (!server?.oauth || !this.usableBy(server, person)) return null;
     if (request.serverId && (server.id !== request.serverId || server.url !== request.url)) return null;
     // The token goes only to the address the person signed in to.
     try {
@@ -626,8 +653,22 @@ export class Integrations {
     }
     return this.oauth.token(server, { reason: request.reason, client: this.client(server), ...(request.serverId && { rejectedAccessToken: request.rejectedAccessToken }) });
   }
+  /**
+   * Changes only the arguments of a stdio server whose command stays the same, keeping its stored
+   * values. For a catalog account's own switches (Himalaya Mail's Organize and Send), where the
+   * value goes to the same program either way.
+   */
+  setServerArgs(id, args) {
+    const server = this.server(id);
+    if (server.type !== "stdio" || !Array.isArray(args) || args.some((a) => typeof a !== "string")) throw new Error("Invalid arguments for " + server.name);
+    server.args = [...args];
+    this.changed();
+    this.ws.releaseServerSessions?.();
+  }
   setServerEnabled(id, enabled) {
-    this.server(id).enabled = enabled === true;
+    const server = this.server(id);
+    if (isHimalayaServer(server) && server.enabled !== (enabled === true)) this.ws.mcpApps?.forget(server);
+    server.enabled = enabled === true;
     this.changed();
   }
   setServerBackgroundSync(id, setting) {
@@ -702,13 +743,39 @@ export class Integrations {
     }
     return this.importServers(source, dirname(path), bots);
   }
-  /** The servers a bot's sessions connect to, in the shape of the provider contract. */
-  serversFor(bot, { liveOAuth = false } = {}) {
+  /**
+   * The servers one person's turns may use (app accounts). A server with no `person` is shared:
+   * the owner's, for everyone. A server with `person` is that person's own account and reaches
+   * only their turns. When a person has their own account of an app (`app`, the catalog id), it
+   * replaces the shared one of the same app in their turns, so a bot never sees two Cloudflares.
+   * A shared server from before accounts has no `app`: its catalog address or package says which
+   * app it is (appOf, the rule Apps lists it by).
+   */
+  serversOf(person = "owner") {
+    const own = this.servers.filter((s) => s.person === person);
+    const ownApps = new Set(own.map((s) => s.app).filter(Boolean));
+    return this.servers.filter((s) => (s.person ? s.person === person : !(ownApps.size && ownApps.has(appOf(s)))));
+  }
+  /** Whether a stored server is one this person's turns may use now (serversOf). */
+  usableBy(server, person = "owner") {
+    return !!server && this.serversOf(person).includes(server);
+  }
+  /** Removes every account that belongs to a member who left the team, with its vault entries. */
+  forgetPerson(person) {
+    if (!person || person === "owner") return 0;
+    const gone = this.servers.filter((s) => s.person === person);
+    for (const server of gone) this.removeServer(server.id);
+    return gone.length;
+  }
+  /** The servers a bot's sessions connect to, in the shape of the provider contract. `person` is whose turn it is. */
+  serversFor(bot, { liveOAuth = false, person = "owner" } = {}) {
     const off = new Set(bot?.mcpOff ?? []);
     const overrides = bot?.mcpExposure ?? {};
-    return Object.fromEntries(this.servers.filter((s) => s.enabled && !off.has(s.id)).map((s) => {
+    // Managed mail may never fall back to the harness, even while its host-side tool list is cold or unavailable.
+    return Object.fromEntries(this.serversOf(person).filter((s) => s.enabled && !off.has(s.id) && !isHimalayaServer(s)).map((s) => {
       const botExposure = MCP_EXPOSURES.includes(overrides[s.id]) ? overrides[s.id] : undefined;
-      const config = serverConfig(s, this.open, botExposure);
+      // A member's own program runs in their home (desktop/person-home.mjs), so its files and sign-ins stay theirs.
+      const config = serverConfig(s, this.open, botExposure, s.person ? personHome(this.ws.dir, s.person) : null);
       if (liveOAuth && s.type === "http" && s.oauth && !Object.keys(config.headers).some((h) => h.toLowerCase() === "authorization"))
         config.oauthId = s.id;
       return [s.name, config];

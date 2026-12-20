@@ -146,7 +146,7 @@ async function secrets(context, { env = [], headers = [], clientSecret = false }
 const programLines = ({ name, runs: line, cwd, env = [] }) => ["  " + safe(name) + ": " + shown(line), ...(cwd ? ["      in the folder " + JSON.stringify(safe(cwd))] : []), ...(env.length ? ["      with the environment values " + env.map(safe).join(", ")] : [])];
 const WHERE = "The program is found on the PATH of the service, which may not be this terminal's. A folder that does not exist is left out.";
 /** How an entry of the apps catalog signs in, in a word. */
-const CATALOG_AUTH = { none: "none", oauth: "browser", key: "key" };
+const CATALOG_AUTH = { none: "none", oauth: "browser", key: "key", mail: "password" };
 /** Where an entry of the apps catalog stands on this computer. */
 const catalogState = (entry) => (!entry.added ? "-" : !entry.enabled ? "off" : entry.signedIn === false ? "needs sign-in" : entry.keysSet === false ? "needs a key" : "on");
 /**
@@ -368,7 +368,7 @@ export const tools = {
           if (context.args.length) throw usage("This command takes no words, only --category <id>.");
           const { entries } = await context.client.call("mcpCatalog.list");
           const rows = context.options.category ? entries.filter((entry) => entry.category === context.options.category) : entries;
-          context.print(rows, (list) => table(["ID", "NAME", "SIGN-IN", "RUNS", "STATE"], list.map((entry) => [entry.id, safe(entry.name), CATALOG_AUTH[entry.auth], entry.transport === "stdio" ? entry.command : entry.local ? "on this computer" : "web", catalogState(entry)])) + "\nAdd one with `botkins tools connect <id>`.");
+          context.print(rows, (list) => table(["ID", "NAME", "SIGN-IN", "RUNS", "STATE"], list.map((entry) => [entry.id, safe(entry.name), CATALOG_AUTH[entry.auth] ?? entry.auth, entry.transport === "stdio" ? entry.command : entry.transport === "program" ? "himalaya " + entry.version : entry.local ? "on this computer" : "web", catalogState(entry)])) + "\nAdd one with `botkins tools connect <id>`.");
         },
       },
       connect: {
@@ -395,6 +395,39 @@ export const tools = {
           if (entry.keys.length && (!entry.added || entry.keysSet === false || entry.commandChanged || context.options.secrets !== undefined)) options.keys = await catalogKeys(context, entry);
           const result = await context.client.call("mcpCatalog.add", id, options);
           context.print(result, (done) => (done.next === "sign-in" ? safe(entry.name) + " is added. Sign it in next: botkins tools sign-in " + shellWord(done.serverId, "<its id>") : safe(entry.name) + " is added and on."));
+        },
+      },
+      mail: {
+        summary: "Add or change a Himalaya Mail account (IMAP and SMTP)",
+        usage: "botkins tools mail <provider> <email> [--imap <host:port>] [--smtp <host:port>] [--label <name>] [--organize] [--send] [--shared] [--account <id>]",
+        options: {
+          imap: { type: "string", value: "host:port", about: "IMAP server, for the provider other" },
+          smtp: { type: "string", value: "host:port", about: "SMTP server, for the provider other" },
+          label: { type: "string", value: "name", about: "A name for the account, such as Work" },
+          organize: { type: "boolean", about: "Let bots flag, move, file and delete mail" },
+          send: { type: "boolean", about: "Let bots send mail as you, subject to your approval settings" },
+          shared: { type: "boolean", about: "The owner's account for everyone, not only you" },
+          account: { type: "string", value: "id", about: "Change this account instead of adding one" },
+        },
+        details: "Providers: gmail, icloud, fastmail, yahoo, posteo, proton (Proton Bridge) and other. Bots only read mail unless you pass --organize or --send. The password is asked for without showing it and goes to the vault; when changing an account, press Enter to keep the saved one. Botkins downloads Himalaya 3.0.0 the first time and checks its checksum.",
+        async run(context) {
+          const [provider, email] = context.args;
+          if (!provider || !email || context.args.length > 2) throw usage("Give the provider and the email address: botkins tools mail fastmail me@example.com");
+          const o = context.options;
+          const typed = await secret(context, "Password or app password for " + safe(email) + (o.account ? " (Enter keeps the saved one)" : "") + ": ");
+          const mail = { provider, email, ...(o.imap && { imap: o.imap }), ...(o.smtp && { smtp: o.smtp }), ...(o.label && { label: o.label }), organize: o.organize === true, send: o.send === true, ...(o.account && { serverId: o.account }) };
+          const result = await context.client.call("mcpCatalog.addMail", mail, typed || null, { shared: o.shared === true });
+          context.print(result, () => safe(email) + " is added. Bots may read" + (o.organize ? ", organize" : "") + (o.send ? " and send" : "") + " its mail.");
+        },
+      },
+      forget: {
+        summary: "Remove one app account",
+        usage: "botkins tools forget <account id> [--yes]",
+        options: { ...YES },
+        async run(context) {
+          const id = one(context, "Name the account by its id from `botkins tools catalog --json`.");
+          if (!(await confirm(context, "Remove this account and its saved keys and sign-in?"))) return EXIT.failed;
+          context.print(await context.client.call("mcpCatalog.removeAccount", id), () => "Removed.");
         },
       },
       show: {

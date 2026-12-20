@@ -59,8 +59,11 @@ export type Chapter<S extends StoryStep = StoryStep> = {
   at: number;
   /** The thought's heading ("Finding where coupons apply"), or what the steps did when no thought led them. */
   heading: string;
-  /** The thought(s) that opened it: their whole text and the words after the heading. */
-  thought?: { ids: string[]; text: string; snippet: string };
+  /**
+   * The thought(s) that opened it: their whole text, the words after the heading, and `body`, the
+   * text as written without a leading title, which the heading already says.
+   */
+  thought?: { ids: string[]; text: string; body: string; snippet: string };
   /** Its steps and updates in the order they happened. */
   items: ChapterItem<S>[];
   steps: S[];
@@ -71,21 +74,63 @@ export type Chapter<S extends StoryStep = StoryStep> = {
 };
 
 const flat = (text: string) => text.replace(/\*\*|__|`/g, "").replace(/^#{1,6}\s+/gm, "").replace(/\s+/g, " ").trim();
+/** A bold or Markdown title that text starts with: all of it, then its words. */
+const leadingTitle = (text: string) => /^\*\*(.+?)\*\*[ \t]*\n?/.exec(text) ?? /^#{1,6}\s+(.+)\n?/.exec(text);
+
+/** How much of an untitled thought stands in for a title: its first sentence when it ends by then, the line when it fits, else a cut at a word. */
+type Fit = { sentence: RegExp; line: number; cut: number };
+/** A heading in Activity: short, since the thought is right under it. */
+const HEADING: Fit = { sentence: /^(.{8,80}?)[.!?:](\s|$)/, line: 60, cut: 56 };
+/** The chat's one line: 256 characters, so a first sentence nearly always reads whole. */
+const HEADLINE: Fit = { sentence: /^(.{8,256}?)[.!?:](\s|$)/, line: 256, cut: 255 };
 
 /**
  * A thought's heading and what follows. Models that summarize their reasoning start a part with a
  * bold or Markdown heading; otherwise the first sentence stands in.
  */
-export function thoughtHeading(text: string): { heading: string; snippet: string } {
+export function thoughtHeading(text: string, fit: Fit = HEADING): { heading: string; snippet: string } {
   const body = text.trim();
-  const marked = /^\*\*(.+?)\*\*[ \t]*\n?/.exec(body) ?? /^#{1,6}\s+(.+)\n?/.exec(body);
+  const marked = leadingTitle(body);
   if (marked) return { heading: flat(marked[1]), snippet: flat(body.slice(marked[0].length)) };
   const line = flat(body);
-  const end = /^(.{8,80}?)[.!?:](\s|$)/.exec(line);
+  const end = fit.sentence.exec(line);
   if (end) return { heading: end[1], snippet: line.slice(end[0].length).trim() };
-  if (line.length <= 60) return { heading: line, snippet: "" };
-  const cut = line.lastIndexOf(" ", 56);
-  return { heading: line.slice(0, cut > 20 ? cut : 56) + "…", snippet: line.slice(cut > 20 ? cut + 1 : 56) };
+  if (line.length <= fit.line) return { heading: line, snippet: "" };
+  const cut = line.lastIndexOf(" ", fit.cut);
+  return { heading: line.slice(0, cut > 20 ? cut : fit.cut) + "…", snippet: line.slice(cut > 20 ? cut + 1 : fit.cut) };
+}
+
+/** A thought as written, without a leading title: for under a heading that already says it. */
+export function thoughtBody(text: string): string {
+  const body = text.trim();
+  const title = leadingTitle(body);
+  return title && flat(title[1]) ? body.slice(title[0].length).trim() : body;
+}
+
+/**
+ * The one line the chat shows of a thought as it streams: the heading over its newest paragraph.
+ * A title names the paragraphs after it up to the next title, so it stays while its body streams
+ * and never reads twice. With no title, the newest paragraph's first sentence stands in, up to 256
+ * characters. The whole thought is in Activity. Call it once: a headline is not text to take a
+ * headline of.
+ */
+export function thoughtHeadline(text: string | undefined): string {
+  const paragraphs = (text ?? "").split(/\r?\n[ \t]*\r?\n+/).map((part) => part.trim()).filter(Boolean);
+  for (let i = paragraphs.length - 1; i >= 0; i--) {
+    const title = leadingTitle(paragraphs[i]);
+    if (title && flat(title[1])) return flat(title[1]);
+  }
+  return paragraphs.length ? thoughtHeading(paragraphs[paragraphs.length - 1], HEADLINE).heading : "";
+}
+
+/** The headline of the turn's newest thought with words in it, or of an older computer's live text. */
+export function activeThoughtHeadline(reasoning: readonly { text: string }[] | undefined, fallback?: string): string {
+  if (!reasoning?.length) return thoughtHeadline(fallback);
+  for (let i = reasoning.length - 1; i >= 0; i--) {
+    const headline = thoughtHeadline(reasoning[i].text);
+    if (headline) return headline;
+  }
+  return "";
 }
 
 const SHELL = /^(bash|powershell|shell|terminal|run_command)$/i;
@@ -170,7 +215,7 @@ export function storyChapters<S extends StoryStep>(run: StoryRun<S>, updates: St
         key: chapter.key,
         at: chapter.at,
         heading: parts?.heading || summarizeSteps(steps, { running }) || (lookupCount ? formatLookupLine(lookupCount, { running }) : chapter.items.length ? "Update" : "Working"),
-        ...(parts && { thought: { ids: chapter.thoughts.map((thought) => thought.id), text, snippet: [parts.snippet, ...rest].filter(Boolean).join(" ") } }),
+        ...(parts && { thought: { ids: chapter.thoughts.map((thought) => thought.id), text, body: parts.heading ? thoughtBody(text) : text, snippet: [parts.snippet, ...rest].filter(Boolean).join(" ") } }),
         items: chapter.items,
         steps,
         counts: countKinds(steps),

@@ -29,13 +29,13 @@ import { ProviderCommand, useProviderCli } from "./ProviderCommand";
 import { offersInstall } from "./providerCli";
 import { KeyedKey, KeyedSettings } from "./KeyedSettings";
 import { Limits } from "../settings/Limits";
-import { availableModels, cliStatus, modelCountLabel, providerCopyLabel } from "./providerSummary";
+import { availableModels, cliStatus, hasProviderUpdate, modelCountLabel, pendingUpdates, providerCopyLabel, runtimeChannel, runtimeSourceLabel, type RuntimeChannel } from "./providerSummary";
 import { Services } from "./Services";
 import { providerAction, SIGNIN_CAPABILITY } from "./signin";
 import { providerBadge } from "./status";
 
 export default function ProviderPage() {
-  const { id } = useLocalSearchParams<{ id: string }>();
+  const { id, hostId: wanted } = useLocalSearchParams<{ id: string; hostId?: string }>();
   const providersState = useProvidersFor(undefined);
   const hostMeta = useListHostMeta(null);
   const providers = providersState.value;
@@ -43,6 +43,13 @@ export default function ProviderPage() {
   const member = useHostMember(providersHostId);
   const online = useOnline();
   const synced = useApp((s) => s.synced);
+  // Opened for a named computer (guided setup's bot target): a different Settings computer never gets changed.
+  if (wanted && wanted !== providersHostId)
+    return (
+      <Page>
+        <EmptyState title="This provider is set up on another computer" text="Go back and choose the provider again." />
+      </Page>
+    );
   const provider = providers?.find((entry) => entry.id === id);
   if (member)
     return (
@@ -113,6 +120,9 @@ function Detail({ provider, sourceHostId, stale }: { provider: ProviderStatus; s
   const keyed = provider.signIn === "key" ? provider.keyed : undefined;
   const cli = provider.cliUpdate;
   const sdk = provider.id === "copilot";
+  // A computer with runtime updates reports the Copilot runtime beside the SDK; an older one never does.
+  const runtime = sdk ? cli?.runtime : undefined;
+  const canInstall = !!cli && hasProviderUpdate(cli) && (cli.canUpdate || !!runtime?.updateAvailable);
   const cliBusy = cli?.state === "waiting-for-idle" || cli?.state === "updating" || cli?.state === "restarting";
   const openSheet = (mode: "signin" | "install" | "token") => router.push({ pathname: "/models/signin", params: { id: provider.id, mode, hostId: sourceHostId ?? settingsHost } });
 
@@ -175,23 +185,33 @@ function Detail({ provider, sourceHostId, stale }: { provider: ProviderStatus; s
       setRefreshingModels(false);
     }
   };
-  const handleUpdateCli = async () => {
+  const handleUpdateCli = async (channel?: RuntimeChannel) => {
     if (startingUpdate || cliBusy || !canUpdateCli) return;
     setStartingUpdate(true);
     try {
-      const res = await updateProviderCli(provider.id, sourceHostId);
+      const res = await updateProviderCli(provider.id, sourceHostId, channel && runtime ? { channel } : undefined);
       if (res.state === "error") {
-        showToast("Couldn't install the update. Check again.", "error");
+        showToast(res.message || "Couldn't install the update. Check again.", "error");
       } else if (res.state === "waiting-for-idle") {
         showToast("Updating when idle…", "info");
+      } else if (res.state === "idle" && res.runtime?.installedVersion) {
+        showToast(`Copilot runtime ${res.runtime.installedVersion} is running`, "success");
       } else {
-        showToast(`Updating ${provider.name}${sdk ? " SDK" : ""}…`, "info");
+        showToast(`Updating ${provider.name}${sdk && !runtime ? " SDK" : ""}…`, "info");
       }
     } catch {
       showToast("Couldn't start the update. Check again.", "error");
     } finally {
       setStartingUpdate(false);
     }
+  };
+
+  const setPrerelease = (on: boolean) => {
+    if (!on) return void handleUpdateCli("stable");
+    Alert.alert("Use prerelease Copilot runtimes?", "Botkins installs preview runtimes when Copilot is idle. They can reach new models sooner and can be less stable.", [
+      { text: "Cancel", style: "cancel" },
+      { text: "Use prereleases", onPress: () => void handleUpdateCli("prerelease") },
+    ]);
   };
 
   const versionValue = cli?.installedVersion ?? provider.version;
@@ -201,6 +221,9 @@ function Detail({ provider, sourceHostId, stale }: { provider: ProviderStatus; s
     { title: "Plan", value: provider.plan },
     { title: sdk ? "SDK version" : "Version", value: versionValue },
     { title: "Copy in use", value: copyValue },
+    { title: "Runtime version", value: runtime && (runtime.installedVersion ?? "Unknown") },
+    { title: "Runtime source", value: runtime && runtimeSourceLabel(runtime.source) },
+    { title: "Runtime channel", value: runtime && (runtime.channel === "prerelease" ? "Prerelease" : "Stable") },
   ].filter((fact): fact is { title: string; value: string } => !!fact.value);
 
   return (
@@ -244,24 +267,41 @@ function Detail({ provider, sourceHostId, stale }: { provider: ProviderStatus; s
 
       {cli && provider.installed && (
         <View>
-          <Label>{sdk ? "SDK update" : "CLI update"}</Label>
+          <Label>{runtime ? "Copilot updates" : sdk ? "SDK update" : "CLI update"}</Label>
           <Group>
             <Row
               leading={<IconTile icon={ArrowDownCircle} color={colors.accent} />}
               title={cliStatus(cli, provider.id)}
               titleLines={0}
-              subtitle={[cli.updateAvailable && cli.latestVersion, cli.checkedAt && `Checked ${new Date(cli.checkedAt).toLocaleString()}`].filter(Boolean).join(" · ")}
+              subtitle={[
+                cliBusy && cli.message,
+                runtime ? !cliBusy && pendingUpdates(cli) : cli.updateAvailable && cli.latestVersion,
+                !cliBusy && runtime?.fallbackReason,
+                runtime?.updateAvailable && !cliBusy && "Newer Copilot models can need a newer runtime",
+                cli.checkedAt && `Checked ${new Date(cli.checkedAt).toLocaleString()}`,
+              ].filter(Boolean).join(" · ")}
               subtitleLines={0}
               trailing={cliBusy || startingUpdate ? <ActivityIndicator size="small" color={colors.muted} /> : undefined}
             />
             {cli.updateAvailable &&
               canUpdateCli &&
               !cliBusy &&
-              (cli.canUpdate ? (
+              (canInstall ? (
                 <Row title="Install when idle" titleLines={0} tone="accent" disabled={startingUpdate || !online} onPress={() => void handleUpdateCli()} />
               ) : (
                 <Row title={cli.binarySource === "bundled" ? "Updates with Botkins" : "Use the tool's installer to update it"} titleLines={0} />
               ))}
+            {runtime && canUpdateCli && (
+              <Row
+                title="Prerelease runtimes"
+                subtitle="Get new Copilot runtimes before they're stable"
+                titleLines={0}
+                subtitleLines={0}
+                toggled={runtimeChannel(cli) === "prerelease"}
+                onToggle={setPrerelease}
+                disabled={startingUpdate || cliBusy || !online}
+              />
+            )}
           </Group>
           {!canUpdateCli && cli.updateAvailable && (
             <T variant="footnote" color="muted" style={{ marginTop: space.xs, paddingHorizontal: space.lg }}>

@@ -2,7 +2,7 @@
 // Copilot, the ones in ~/.copilot/agents), each offered as a bot with the same instructions. It is
 // the first step on a computer with no bots, as in the app on the computer, and stays reachable from
 // New bot. The computer copies each agent; its files stay as they are.
-import { router } from "expo-router";
+import { type Href, router, useLocalSearchParams } from "expo-router";
 import { Bot as BotIcon } from "lucide-react-native";
 import { useEffect, useState } from "react";
 import { View } from "react-native";
@@ -36,6 +36,8 @@ export default function BringAgents() {
     };
   }, [online]);
 
+  // Opened from guided setup: a successful import ends setup in the first new bot's chat, once.
+  const { firstRun } = useLocalSearchParams<{ firstRun?: string }>();
   const keys = agents ? pickedKeys(agents, picked) : [];
   const add = async () => {
     if (!keys.length || busy) return;
@@ -44,9 +46,13 @@ export default function BringAgents() {
     setBusy(false);
     if (!made) return;
     showToast(made.length === 1 ? "1 bot added" : made.length + " bots added", "success");
+    if (firstRun === "1" && made[0]) {
+      void import("@/features/firstRun/finish").then(({ openFirstChat }) => openFirstChat(made[0]));
+      return;
+    }
     router.back();
   };
-  const fresh = () => router.replace("/bot/new");
+  const fresh = () => router.replace((firstRun === "1" ? { pathname: "/bot/new", params: { firstRun: "1" } } : "/bot/new") as Href);
 
   return (
     <Sheet title="Bring in your agents" action={agents?.length ? addLabel(keys.length) : undefined} onAction={() => void add()} actionDisabled={!keys.length || busy || !online} actionLoading={busy}>

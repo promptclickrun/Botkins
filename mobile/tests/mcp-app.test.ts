@@ -67,6 +67,16 @@ test("the handshake answers as a host, then sends the tool's input and its resul
   assert.equal(sent.at(-1)?.method, "ui/resource-teardown");
 });
 
+test("the phone offers inline only and declines a request for the desktop side pane", async () => {
+  const { sent, send, asked } = setup();
+  await send({ id: 1, method: "ui/initialize", params: { protocolVersion: MCP_APPS_PROTOCOL, appCapabilities: { availableDisplayModes: ["inline", "pip"] } } });
+  const { hostContext } = sent[0].result as { hostContext: typeof CONTEXT };
+  assert.deepEqual(hostContext.availableDisplayModes, ["inline"]);
+  await send({ id: 2, method: "ui/request-display-mode", params: { mode: "pip" } });
+  assert.deepEqual(sent.at(-1), { jsonrpc: "2.0", id: 2, result: { mode: "inline" } });
+  assert.deepEqual(asked, []);
+});
+
 test("the view's calls go through the screen's calls, and a failure is an error answer", async () => {
   const { sent, asked, state, send } = setup();
   await send({ id: 2, method: "tools/call", params: { name: "refresh_time", arguments: { a: 1 } } });

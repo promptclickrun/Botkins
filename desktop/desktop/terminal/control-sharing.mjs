@@ -78,6 +78,7 @@ export function sharingApi({ handlers }) {
     by: { id: s.by?.id ?? "owner", name: s.by?.name ?? "" },
     mine: s.mine === true,
     access: s.access,
+    ...(s.standalone && { standalone: true, external: !!s.external }),
     ...(s.access === "members" && { people: (s.people ?? []).map((one) => ({ id: one.id, name: one.name, can: one.can })) }),
     ...((s.access === "team" || s.access === "link") && { teamCan: s.teamCan ?? "view" }),
     ...(s.linkState && { linkState: s.linkState }),
@@ -161,11 +162,17 @@ export function sharingApi({ handlers }) {
     async "sharing.link"([ref, options]) {
       const found = space(ref);
       const o = plain(options);
-      const make = found.access !== "link";
+      const make = found.access !== "link" && !found.external;
+      const appAccess = { access: found.access, grants: found.people?.map(({ id, can }) => ({ id, can })), teamCan: found.teamCan };
+      if (o.off && found.standalone) {
+        if (o.agreed !== true) throw NEEDS_YES("Revoking a link");
+        await handlers["link.spaces.share"](found.id, { ...appAccess, external: false });
+        return { ...named(found), revoked: true };
+      }
       const another = !make && o.new === true;
       if (!make && !another) return { ...named(found), link: null, made: false, new: false };
       if (o.agreed !== true) throw NEEDS_YES(make ? "A link" : "A new link");
-      const link = (await (make ? handlers["link.spaces.share"](found.id, { access: "link" }) : handlers["link.spaces.newLink"](found.id)))?.link;
+      const link = (await (make ? handlers["link.spaces.share"](found.id, found.standalone ? { ...appAccess, external: true } : { access: "link" }) : handlers["link.spaces.newLink"](found.id)))?.link;
       if (typeof link !== "string" || !link) throw new ControlError("This space has no link now: links are off while the relay is off. Turn it on with `botkins relay on`.", "LINK_OFF");
       return { ...named(found), link, made: make, new: another };
     },

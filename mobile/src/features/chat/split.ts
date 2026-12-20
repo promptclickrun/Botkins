@@ -1,15 +1,14 @@
-// The Chats tab with room for two panes (iPhone Duo opened, an iPad): the list on one side and the
-// chosen chat beside it, the Mail pattern. Closed again, the chosen chat is pushed on its own, so
-// folding never drops a person back on the list; and its draft goes with it (`drafts`).
+// Duo keeps the chosen chat in Threads, even when the list no longer fits beside it.
+// A non-Duo split may still hand its chat off to the stack on a narrow window.
 import { primeChat } from "@/state/link";
-import { openChat } from "./navigate";
 import { create } from "zustand";
+import type { ChatParams } from "./chatNavigation";
 import type { DraftMention } from "./compose";
 import type { RailRef } from "./rail";
 import type { Attachment } from "./uploads";
 
 type Split = {
-  /** Whether the Chats tab is showing two panes now. */
+  /** Whether Threads owns selection now, including its compact Duo layout. */
   active: boolean;
   /** The chat shown beside the list. */
   id: string | null;
@@ -19,6 +18,8 @@ type Split = {
   taps?: number;
   /** A pinned message to reveal in the selected pane. Cleared once shown. */
   pin?: string;
+  /** Context from a link or a prefilled conversation, scoped to this selection. */
+  target?: Pick<ChatParams, "id" | "draft" | "board" | "at">;
   /** Whether the collapsible Threads side menu is currently open (iPad / book pose). */
   listShown: boolean;
 };
@@ -35,15 +36,18 @@ export function toggleChatListShown() {
   useChatSplit.setState((split) => ({ listShown: !split.listShown }));
 }
 
-/** A chat chosen in the Chats list: beside it when there is room, otherwise on its own page. */
-export function openFromList(id: string, pin?: string) {
-  if (useChatSplit.getState().active) {
-    primeChat(id, { withReply: true });
-    useChatSplit.setState((split) => ({ id, pin, taps: (split.taps ?? 0) + 1 }));
-  } else {
-    useChatSplit.setState({ pushed: id });
-    openChat(id, pin ? { pin } : undefined);
-  }
+/** The focused Threads screen decides whether the selection needs its own page. */
+export function openFromList(id: string, pin?: string, target?: Split["target"]) {
+  primeChat(id, { withReply: true });
+  useChatSplit.setState((split) => ({ id, pin, target, pushed: null, taps: (split.taps ?? 0) + 1 }));
+}
+
+/** A late jump or composer effect must not consume the next thread's destination. */
+export function clearThreadTarget(id: string, key: "at" | "board" | "draft") {
+  useChatSplit.setState(state => {
+    if (state.id !== id) return state;
+    return { pin: key === "at" ? undefined : state.pin, target: state.target && { ...state.target, [key]: undefined } };
+  });
 }
 
 /**
@@ -64,6 +68,12 @@ export function acceptDraftAttachment(chatId: string, add: (file: PickedFile) =>
 }
 export function draftAttachmentTarget(chatId?: string) {
   return chatId ? receivers.get(chatId) : undefined;
+}
+
+export function resetThreads() {
+  drafts.clear();
+  receivers.clear();
+  useChatSplit.setState({ id: null, pin: undefined, target: undefined, pushed: null, listShown: false, taps: 0 });
 }
 
 /** Changes one chat's kept draft; an empty one is dropped. */

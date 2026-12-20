@@ -6,7 +6,7 @@ import { mount, phoneModule } from "./render-phone";
 
 const PNG = "data:image/png;base64,iVBORw0KGgo=";
 type Try = { id: string; name: string; preview: string; token: string };
-type Pending = { description: string; signal: AbortSignal; progress?: (step: number) => void; resolve: (made: Try) => void; reject: (error: Error) => void };
+type Pending = { description: string | { refine: string }; signal: AbortSignal; progress?: (step: number) => void; resolve: (made: Try) => void; reject: (error: Error) => void };
 
 const icons = new Proxy({}, { get: (_, key) => String(key) });
 const chain: unknown = new Proxy(() => chain, { get: () => chain, apply: () => chain });
@@ -21,13 +21,14 @@ function studio(t: TestContext, available = true) {
   const pending: Pending[] = [];
   const saves: string[] = [];
   const discarded: string[] = [];
-  const state = { available, saveReply: undefined as undefined | Promise<string> };
+  const state = { available, canRefine: true, saveReply: undefined as undefined | Promise<string> };
   const hook = {
     useAvatarGenerator: (hostId: string) => ({
       hostId,
       available: state.available,
+      canRefine: state.canRefine,
       yours: [],
-      generate: (description: string, signal: AbortSignal, progress?: (step: number) => void) =>
+      generate: (description: Pending["description"], signal: AbortSignal, progress?: (step: number) => void) =>
         new Promise<Try>((resolve, reject) => pending.push({ description, signal, progress, resolve, reject }))
           .then(made => ({ ...made, discard: () => discarded.push(made.token) })),
       save: (token: string) => { saves.push(token); return state.saveReply ?? Promise.resolve("face-" + token); },
@@ -115,6 +116,53 @@ test("a description is required, ideas fill it, and the steps follow the real re
   assert.match(texts(root), /Mitten/);
   assert.equal(root.root.findByType("Badge" as never).props.label, "New");
   assert.equal(root.root.findByType("Sheet" as never).props.actionDisabled, true, "the Studio can't save under the panel");
+});
+
+test("Refine uses the chosen token, keeps the original through Stop and errors, and lets you compare before saving", async t => {
+  const s = studio(t);
+  const { root } = await s.mountIt();
+  const button = (title: string) => root.root.findByProps({ title });
+  await press(button("Generate avatar"));
+  await act(async () => root.root.findByType("TextInput" as never).props.onChangeText("Bee"));
+  await press(button("Generate"));
+  const first = { id: "face-a", name: "Buzz", preview: PNG, token: "t1" };
+  await act(async () => s.pending[0].resolve(first));
+  await act(async () => root.root.findByType("TextInput" as never).props.onChangeText("Completely different"));
+  const refine = button("Refine");
+  await act(async () => { refine.props.onPress(); refine.props.onPress(); });
+  assert.equal(s.pending.length, 2);
+  assert.deepEqual(s.pending[1].description, { refine: "t1" });
+  assert.equal(root.root.findByType("Image" as never).props.source.uri, PNG);
+  await press(button("Stop"));
+  assert.equal(s.pending[1].signal.aborted, true);
+  await press(button("Refine"));
+  await act(async () => s.pending[1].resolve({ ...first, token: "late" }));
+  await act(async () => s.pending[2].reject(new Error("Connection lost")));
+  assert.match(texts(root), /Couldn't refine this avatar/);
+  assert.equal(button("Save").props.disabled, false);
+  await press(button("Refine"));
+  await act(async () => s.pending[3].resolve({ ...first, token: "same" }));
+  assert.match(texts(root), /kept this drawing/);
+  assert.deepEqual(s.discarded, ["late", "same"]);
+  await press(button("Refine"));
+  await act(async () => s.pending[4].resolve({ ...first, id: "face-b", name: "Bee", token: "t2" }));
+  assert.match(texts(root), /2 of 2/);
+  await press(root.root.findByProps({ label: "Previous try" }));
+  await press(button("Save"));
+  assert.deepEqual(s.saves, ["t1"]);
+  assert.deepEqual(s.discarded, ["late", "same", "t1", "t2"]);
+});
+
+test("a generation-only computer keeps Save and Try again without Refine", async t => {
+  const s = studio(t);
+  s.state.canRefine = false;
+  const { root } = await s.mountIt();
+  await press(root.root.findByProps({ title: "Generate avatar" }));
+  await press(root.root.findAllByType("Chip" as never)[0]);
+  await press(root.root.findByProps({ title: "Generate" }));
+  await act(async () => s.pending[0].resolve({ id: "face-a", name: "Kitten", preview: PNG, token: "t1" }));
+  assert.equal(root.root.findAllByProps({ title: "Refine" }).length, 0);
+  for (const title of ["Save", "Try again"]) assert.equal(root.root.findByProps({ title }).props.disabled, false);
 });
 
 test("a failed drawing says why and can be tried again", async t => {

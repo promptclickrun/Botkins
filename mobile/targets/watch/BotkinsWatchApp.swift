@@ -12,27 +12,42 @@ struct BotkinsWatchApp: App {
   }
 }
 
-/// Three places, one primary action each, and nothing drawn under the clock: Home (Start session with
-/// the primary Botkin), Sessions (recent chats of every Botkin, a swipe or Crown turn away) and, while
-/// a call is open, the call with its transcript one page below.
 struct WatchHome: View {
   @EnvironmentObject private var session: WatchSession
   @Environment(\.scenePhase) private var scenePhase
   @State private var showingProblem = false
+  @State private var page = 0
+  @State private var selected: WatchSessionRow?
+  @State private var pendingShortcut: String?
 
   private var problem: String? { session.issue ?? session.voice.problem }
+  private var snapshot: WatchSnapshot { session.snapshot }
 
   var body: some View {
     NavigationStack {
-      if let bot = session.snapshot.bot {
+      if let primary = snapshot.bot {
+        let bot = snapshot.botFor(selected?.botId) ?? primary
         if session.voice.active {
           CallPages(fallback: bot)
+        } else if let thread = session.thread {
+          ChatPage(thread: thread)
+            .navigationTitle(snapshot.botFor(thread.bot.id)?.name ?? thread.bot.name)
         } else {
-          TabView {
-            HomePage(bot: bot)
-              .navigationTitle("Botkins")
-            SessionsPage()
-              .navigationTitle("Sessions")
+          TabView(selection: $page) {
+            HomePage(bot: bot, selected: selected, visible: page == 0)
+              .navigationTitle(bot.name)
+              .tag(0)
+            SessionsPage(primary: primary, selected: selected) { row, call in
+              selected = row
+              page = 0
+              if call, let row {
+                session.startVoice(chatId: row.id)
+              } else if let row, let recipient = snapshot.botFor(row.botId) {
+                session.openChat(bot: recipient, chatId: row.id)
+              }
+            }
+            .navigationTitle("Chats")
+            .tag(1)
           }
           .tabViewStyle(.verticalPage)
         }
@@ -44,13 +59,37 @@ struct WatchHome: View {
     .onChange(of: scenePhase) { _, phase in
       if phase == .active { session.handleSceneActive() }
     }
-    .onChange(of: problem, initial: true) { _, value in
-      showingProblem = value != nil
+    .onChange(of: snapshot.computer?.id) {
+      selected = nil
+      page = 0
     }
-    .alert("Watch voice", isPresented: $showingProblem) {
+    .onChange(of: snapshot.revision) {
+      if let selected, snapshot.botFor(selected.botId) == nil { self.selected = nil }
+      openShortcut()
+    }
+    .onOpenURL { url in
+      guard url.scheme == "botkins-watch", let route = url.host, ["home", "chat"].contains(route) else { return }
+      pendingShortcut = route
+      openShortcut()
+    }
+    .onChange(of: problem, initial: true) { _, value in showingProblem = value != nil }
+    .alert("Botkins", isPresented: $showingProblem) {
       Button("OK") {}
     } message: {
       Text(problem ?? "")
+    }
+  }
+
+  private func openShortcut() {
+    guard let route = pendingShortcut, let primary = snapshot.bot else { return }
+    pendingShortcut = nil
+    guard !session.voice.active, session.thread?.sending != true, session.thread?.draft.isEmpty != false else { return }
+    selected = nil
+    page = 0
+    if route == "chat" {
+      session.openChat(bot: primary, chatId: snapshot.primaryChatId)
+    } else {
+      session.closeChat()
     }
   }
 }
@@ -59,7 +98,7 @@ private struct SetupPage: View {
   @EnvironmentObject private var session: WatchSession
 
   private var syncing: Bool {
-    session.connecting || session.snapshot.computer != nil
+    session.connecting || session.snapshot.hydrating == true
   }
 
   var body: some View {
@@ -71,6 +110,12 @@ private struct SetupPage: View {
           Text(session.snapshot.computer == nil ? "Connecting..." : "Syncing Botkins...")
             .font(.headline)
           Text(session.snapshot.computer?.name ?? "Waking your iPhone...")
+            .font(.footnote)
+            .foregroundStyle(.secondary)
+            .multilineTextAlignment(.center)
+        } else if session.snapshot.computer != nil {
+          Text("No Botkins yet").font(.headline)
+          Text("Add a Botkin on your computer.")
             .font(.footnote)
             .foregroundStyle(.secondary)
             .multilineTextAlignment(.center)
@@ -97,88 +142,94 @@ private struct SetupPage: View {
 private struct HomePage: View {
   @EnvironmentObject private var session: WatchSession
   let bot: WatchBot
+  let selected: WatchSessionRow?
+  let visible: Bool
 
-  private var online: Bool { session.reachable && session.snapshot.computer?.online == true }
-  private var canStart: Bool { session.reachable || session.connecting }
-  private var statusText: String {
-    if session.reachable {
-      return session.snapshot.computer?.name ?? "Connected"
-    }
-    if session.connecting {
-      return session.snapshot.computer?.name ?? "Connecting..."
-    }
-    return "Phone unavailable"
+  private var chatId: String? { selected?.id ?? session.snapshot.primaryChatId }
+  private var status: String? {
+    if !session.reachable { return session.connecting ? "Connecting…" : "Phone unavailable" }
+    if session.snapshot.computer?.online == false { return "Computer offline" }
+    return selected?.title
   }
 
   var body: some View {
     VStack(spacing: 0) {
-      Spacer(minLength: 0)
-      Button { session.refresh() } label: {
-        BotkinFace(look: bot.look, size: 72)
+      GeometryReader { proxy in
+        let size = min(proxy.size.width, proxy.size.height * 1.09)
+        Button { session.refresh() } label: {
+          AnimatedFace(look: bot.look, size: size, state: activity, visible: visible)
+            .frame(width: proxy.size.width, height: proxy.size.height)
+            .offset(y: -size * 0.04)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Refresh \(bot.name)")
+        .accessibilityHint("Swipe up for recent chats.")
       }
-      .buttonStyle(.plain)
-      .accessibilityLabel("Refresh \(bot.name)")
-      Text(bot.name)
-        .font(.headline)
-        .lineLimit(1)
-        .padding(.top, 4)
-      HStack(spacing: 4) {
-        Circle()
-          .fill(online ? Color.green : Color.secondary)
-          .frame(width: 6, height: 6)
-        Text(statusText)
-          .lineLimit(1)
+      .overlay(alignment: .bottom) {
+        if let status {
+          Text(status)
+            .font(.caption2.weight(.semibold))
+            .lineLimit(1)
+            .padding(.horizontal, 7).padding(.vertical, 2)
+            .background(.black.opacity(0.8), in: Capsule())
+        }
       }
-      .font(.caption2)
-      .foregroundStyle(.secondary)
-      Spacer(minLength: 6)
-      Button {
-        session.startVoice()
-      } label: {
-        Label("Start session", systemImage: "mic.fill")
-          .font(.body.weight(.semibold))
-          .frame(maxWidth: .infinity)
+      HStack(spacing: 0) {
+        WatchAction(icon: "phone.fill", label: "Call \(bot.name)") {
+          session.startVoice(chatId: selected?.id)
+        }
+        Spacer(minLength: 2)
+        WatchAction(icon: "bubble.left.fill", label: "Chat with \(bot.name)") {
+          session.openChat(bot: bot, chatId: chatId)
+        }
+        Spacer(minLength: 2)
+        WatchAction(icon: "mic.fill", label: "Dictate a message to \(bot.name)") {
+          session.openChat(bot: bot, chatId: chatId, dictate: true)
+        }
       }
-      .buttonStyle(.borderedProminent)
-      .tint(.orange)
-      .foregroundStyle(.black)
-      .disabled(!canStart)
-      .accessibilityHint("Starts voice in a new chat with \(bot.name)")
+      .frame(maxWidth: 168)
     }
-    .padding(.horizontal, 4)
-    .frame(maxWidth: .infinity, maxHeight: .infinity)
+    .task(id: bot.look.head) { session.fetchArt(for: bot) }
+  }
+
+  private var activity: String {
+    guard let chat = session.snapshot.chat, chat.id == chatId, !chat.activity.isEmpty else { return "idle" }
+    return "thinking"
   }
 }
 
 private struct SessionsPage: View {
   @EnvironmentObject private var session: WatchSession
+  let primary: WatchBot
+  let selected: WatchSessionRow?
+  let choose: (WatchSessionRow?, Bool) -> Void
 
   var body: some View {
-    Group {
-      if let rows = session.snapshot.sessions {
-        if rows.isEmpty {
-          Text("No recent chats yet.")
-            .font(.footnote)
-            .foregroundStyle(.secondary)
-            .multilineTextAlignment(.center)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else {
-          List(rows) { row in
-            Button {
-              session.startVoice(chatId: row.id)
-            } label: {
-              SessionRow(row: row, bot: session.snapshot.botFor(row.botId))
-            }
-            .disabled(!(session.reachable || session.connecting))
-            .accessibilityHint("Starts voice in this chat")
-          }
+    List {
+      if selected != nil {
+        Button { choose(nil, false) } label: {
+          Label(primary.name, systemImage: "house.fill")
         }
-      } else {
-        Text("Update Botkins on your iPhone to pick a session here.")
-          .font(.footnote)
-          .foregroundStyle(.secondary)
-          .multilineTextAlignment(.center)
-          .frame(maxWidth: .infinity, maxHeight: .infinity)
+      }
+      let rows = session.snapshot.sessions ?? []
+      if rows.isEmpty {
+        Text("No recent chats yet.").font(.footnote).foregroundStyle(.secondary)
+      }
+      ForEach(rows) { row in
+        let bot = session.snapshot.botFor(row.botId)
+        Button { choose(row, false) } label: {
+          SessionRow(row: row, bot: bot)
+        }
+        .disabled(bot == nil)
+        .accessibilityHint("Open this chat")
+        .task(id: bot?.look.head) { session.fetchArt(for: bot) }
+        .swipeActions {
+          Button { choose(row, true) } label: {
+            Label("Call", systemImage: "phone.fill")
+          }
+          .tint(.green)
+        }
       }
     }
   }
@@ -220,30 +271,25 @@ private func shortAge(_ millis: Double) -> String {
 private struct CallPages: View {
   @EnvironmentObject private var session: WatchSession
   let fallback: WatchBot
+  @State private var page = 0
 
   private var chat: WatchChat? {
     guard let chat = session.snapshot.chat, chat.id == session.voice.chatId else { return nil }
     return chat
   }
 
-  private var bot: WatchBot { session.snapshot.botFor(chat?.botId) ?? fallback }
-
   var body: some View {
-    TabView {
-      CallPage(bot: bot)
+    let bot = session.snapshot.botFor(chat?.botId) ?? fallback
+    TabView(selection: $page) {
+      CallPage(bot: bot, visible: page == 0) { page = 1 }
         .navigationTitle(bot.name)
-      Group {
-        if let chat {
-          Conversation(chat: chat)
-        } else {
-          Text("The transcript shows here once the chat starts.")
-            .font(.footnote)
-            .foregroundStyle(.secondary)
-            .multilineTextAlignment(.center)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-        }
+        .tag(0)
+      VStack(spacing: 4) {
+        Conversation(chat: chat, loading: chat == nil)
+        WatchAction(icon: "waveform", label: "Back to call") { page = 0 }
       }
       .navigationTitle("Transcript")
+      .tag(1)
     }
     .tabViewStyle(.verticalPage)
   }
@@ -252,136 +298,69 @@ private struct CallPages: View {
 private struct CallPage: View {
   @EnvironmentObject private var session: WatchSession
   let bot: WatchBot
+  let visible: Bool
+  let transcript: () -> Void
   @State private var holding = false
 
   private var voice: WatchVoice { session.voice }
-
-  var body: some View {
-    VStack(spacing: 4) {
-      Spacer(minLength: 0)
-      Button {
-        if voice.status == "talking" { session.interrupt() }
-      } label: {
-        BotkinFace(look: bot.look, size: 56, talking: voice.status == "talking")
-      }
-      .buttonStyle(.plain)
-      .accessibilityLabel(voice.status == "talking" ? "Interrupt \(bot.name)" : bot.name)
-      if voice.push {
-        PressToTalk(holding: $holding)
-          .padding(.horizontal, 12)
-      } else {
-        Wave(level: voice.level, active: voice.status == "talking")
-      }
-      Text(session.audioPaused ? "Call paused" : voice.label)
-        .font(.caption2.weight(.semibold))
-        .foregroundStyle(voice.status == "talking" ? .orange : .secondary)
-        .lineLimit(1)
-      Spacer(minLength: 4)
-      HStack(spacing: 12) {
-        Button {
-          session.mute(!voice.muted)
-        } label: {
-          Image(systemName: voice.muted ? "mic.slash.fill" : "mic.fill")
-            .font(.title3)
-            .frame(width: 44, height: 44)
-        }
-        .buttonStyle(.plain)
-        .background(Circle().fill(voice.muted ? Color.white.opacity(0.35) : Color.white.opacity(0.14)))
-        .accessibilityLabel(voice.muted ? "Unmute" : "Mute")
-
-        Button {
-          session.endVoice()
-        } label: {
-          Image(systemName: "phone.down.fill")
-            .font(.title3)
-            .frame(width: 44, height: 44)
-        }
-        .buttonStyle(.plain)
-        .background(Circle().fill(Color.red))
-        .accessibilityLabel("End session")
-      }
-    }
-    .frame(maxWidth: .infinity, maxHeight: .infinity)
+  private var status: String {
+    if session.audioPaused { return "Call paused" }
+    if voice.status == "connecting" { return "Calling…" }
+    if voice.push { return holding ? "Listening" : "Hold to talk" }
+    if voice.muted && voice.status == "listening" { return "Muted" }
+    return voice.label
   }
-}
-
-private struct Conversation: View {
-  let chat: WatchChat
 
   var body: some View {
-    ScrollView {
-      LazyVStack(spacing: 6) {
-        if chat.messages.isEmpty {
-          Text("No messages yet")
-            .foregroundStyle(.secondary)
-        }
-        ForEach(chat.messages) { message in
-          MessageBubble(message: message)
-        }
-        if !chat.activity.isEmpty {
-          Text(chat.activity)
-            .font(.caption2)
-            .foregroundStyle(.orange)
-        }
+    VStack(spacing: 3) {
+      GeometryReader { proxy in
+        let size = min(proxy.size.width, proxy.size.height * 1.08)
+        AnimatedFace(look: bot.look, size: size, state: voice.status, level: voice.level, visible: visible)
+          .frame(width: proxy.size.width, height: proxy.size.height)
+          .offset(y: -size * 0.03)
+          .overlay(alignment: .bottom) {
+            Label(status, systemImage: voice.status == "talking" ? "waveform" : "mic.fill")
+              .font(.caption2.weight(.semibold))
+              .lineLimit(1)
+              .minimumScaleFactor(0.75)
+              .padding(.horizontal, 8).padding(.vertical, 3)
+              .background(.black.opacity(0.8), in: Capsule())
+          }
+          .contentShape(Rectangle())
+          .onLongPressGesture(minimumDuration: 0, maximumDistance: 80, pressing: { down in
+            guard voice.push, down != holding else { return }
+            setHolding(down)
+          }, perform: {})
+          .simultaneousGesture(TapGesture().onEnded {
+            if !voice.push && voice.status == "talking" { session.interrupt() }
+          })
+          .accessibilityElement(children: .ignore)
+          .accessibilityLabel(status)
+          .accessibilityAddTraits(.isButton)
+          .accessibilityAction {
+            if voice.push { setHolding(!holding) }
+            else if voice.status == "talking" { session.interrupt() }
+          }
       }
-      .padding(.horizontal, 3)
+      HStack(spacing: 0) {
+        WatchAction(icon: voice.muted ? "mic.slash.fill" : "mic.fill",
+                    label: voice.muted ? "Unmute" : "Mute",
+                    fill: voice.muted ? .white : .white.opacity(0.15),
+                    ink: voice.muted ? .black : .white) { session.mute(!voice.muted) }
+        Spacer(minLength: 2)
+        WatchAction(icon: "phone.down.fill", label: "End call", fill: .red) { session.endVoice() }
+        Spacer(minLength: 2)
+        WatchAction(icon: "text.bubble.fill", label: "Show transcript", action: transcript)
+      }
+      .frame(maxWidth: 168)
     }
-    .defaultScrollAnchor(.bottom, for: .initialOffset)
-  }
-}
-
-private struct MessageBubble: View {
-  let message: WatchMessage
-
-  var body: some View {
-    HStack {
-      if message.who == "you" { Spacer(minLength: 22) }
-      Text(message.text)
-        .font(.footnote)
-        .foregroundStyle(message.final ? .primary : .secondary)
-        .fixedSize(horizontal: false, vertical: true)
-        .padding(.horizontal, 9)
-        .padding(.vertical, 7)
-        .background(message.who == "you" ? Color.orange.opacity(0.22) : Color.white.opacity(0.075))
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-      if message.who != "you" { Spacer(minLength: 18) }
+    .onChange(of: visible) {
+      if !visible && holding { setHolding(false) }
     }
   }
-}
 
-private struct Wave: View {
-  let level: Double
-  let active: Bool
-  private let heights: [CGFloat] = [5, 12, 20, 10, 17, 7]
-
-  var body: some View {
-    HStack(spacing: 2) {
-      ForEach(heights.indices, id: \.self) { index in
-        RoundedRectangle(cornerRadius: 2)
-          .fill(active ? Color.orange : Color.gray)
-          .frame(width: 3, height: max(3, heights[index] * CGFloat(0.3 + level)))
-      }
-    }
-    .frame(height: 22)
-  }
-}
-
-private struct PressToTalk: View {
-  @EnvironmentObject private var session: WatchSession
-  @Binding var holding: Bool
-
-  var body: some View {
-    Text(holding ? "Speaking..." : "Hold to talk")
-      .font(.caption2.weight(.semibold))
-      .padding(.vertical, 8)
-      .frame(maxWidth: .infinity)
-      .background(holding ? Color.orange : Color.white.opacity(0.09))
-      .foregroundStyle(holding ? .black : .primary)
-      .clipShape(Capsule())
-      .onLongPressGesture(minimumDuration: 0, maximumDistance: 80, pressing: { pressing in
-        guard pressing != holding else { return }
-        holding = pressing
-        if pressing { session.talkDown() } else { session.talkUp() }
-      }, perform: {})
+  private func setHolding(_ down: Bool) {
+    holding = down
+    if down { session.talkDown() } else { session.talkUp() }
   }
 }

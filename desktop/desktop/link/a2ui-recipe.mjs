@@ -9,12 +9,15 @@ import {
   A2UI_BOTKINS_CATALOG_VERSION,
   A2UI_VERSION,
   getDataAtPointer,
+  redactA2uiUrl,
   resolveDynamicString,
   resolveDynamicValue,
   validateA2uiComponent,
   validateA2uiMessages,
   validateSurfaceTree,
 } from "./a2ui.mjs";
+import { isSafePublicHttpsUrl } from "./a2ui-url.mjs";
+export { isSafePublicHttpsUrl };
 
 export const A2UI_RECIPE_FORMAT = "botkins.a2ui-recipe";
 export const A2UI_RECIPE_SCHEMA_VERSION = 1;
@@ -460,113 +463,6 @@ export function parseRecipeJsonStrict(text) {
   return errors.length ? { ok: false, value: null, errors } : { ok: true, value, errors: [] };
 }
 
-function isPrivateOrLocalIpv4(host) {
-  const parts = host.split(".");
-  if (parts.length !== 4) return false;
-  const nums = [];
-  for (const p of parts) {
-    if (!/^\d{1,3}$/.test(p)) return false;
-    const n = Number(p);
-    if (n < 0 || n > 255) return false;
-    nums.push(n);
-  }
-  const [a, b] = nums;
-  if (a === 0 || a === 10 || a === 127) return true;
-  if (a === 169 && b === 254) return true;
-  if (a === 172 && b >= 16 && b <= 31) return true;
-  if (a === 192 && b === 168) return true;
-  if (a === 100 && b >= 64 && b <= 127) return true;
-  if (a === 198 && (b === 18 || b === 19)) return true;
-  if (a >= 224) return true;
-  return false;
-}
-
-function isPrivateOrLocalHost(hostname) {
-  if (!hostname || typeof hostname !== "string") return true;
-  const lower = hostname.toLowerCase().replace(/\.$/, "");
-  if (!lower) return true;
-
-  // Reject IPv6 literals for private/loopback/link-local/ULA/mapped ranges (and raw IPv6 in general when private).
-  if (lower.startsWith("[") || lower.includes(":")) {
-    const inner = lower.replace(/^\[|\]$/g, "");
-    if (
-      inner === "::" ||
-      inner === "::1" ||
-      inner.startsWith("fc") ||
-      inner.startsWith("fd") ||
-      inner.startsWith("fe8") ||
-      inner.startsWith("fe9") ||
-      inner.startsWith("fea") ||
-      inner.startsWith("feb") ||
-      inner.startsWith("::ffff:") ||
-      inner.startsWith("0:0:0:0:0:ffff:")
-    ) {
-      return true;
-    }
-    // Check embedded IPv4 suffix if present.
-    const lastColon = inner.lastIndexOf(":");
-    const tail = lastColon >= 0 ? inner.slice(lastColon + 1) : inner;
-    if (tail.includes(".") && isPrivateOrLocalIpv4(tail)) return true;
-    // Reject all raw IPv6 addresses in v1 public links for safety unless public routable 2000::/3
-    if (!/^[23][0-9a-f]{3}:/i.test(inner)) return true;
-    return false;
-  }
-
-  // Reject localhost and private/internal TLDs.
-  if (
-    lower === "localhost" ||
-    lower.endsWith(".localhost") ||
-    lower.endsWith(".local") ||
-    lower.endsWith(".localdomain") ||
-    lower.endsWith(".internal") ||
-    lower.endsWith(".lan") ||
-    lower.endsWith(".home") ||
-    lower.endsWith(".home.arpa") ||
-    lower.endsWith(".corp") ||
-    lower.endsWith(".intranet")
-  ) {
-    return true;
-  }
-
-  // Reject integer/hex/octal single-token IP obfuscations and single-label internal hostnames.
-  if (!lower.includes(".")) return true;
-  if (/^(0x[0-9a-f]+|0[0-7]+|\d+)$/i.test(lower)) return true;
-
-  // Reject dotted octal/hex IP forms (e.g. 0177.0.0.1 or 0x7f.0.0.1).
-  if (lower.split(".").every((seg) => /^(0x[0-9a-f]+|\d+)$/i.test(seg))) {
-    if (lower.split(".").some((seg) => seg.startsWith("0x") || (seg.length > 1 && seg.startsWith("0")))) {
-      return true;
-    }
-    return isPrivateOrLocalIpv4(lower);
-  }
-
-  return false;
-}
-
-/**
- * Validates that a URL is an explicit public HTTPS link with no credentials and no private/local host.
- */
-export function isSafePublicHttpsUrl(raw) {
-  if (typeof raw !== "string") return false;
-  const trimmed = raw.trim();
-  if (!trimmed || trimmed.length > 2048) return false;
-  if (!/^https:\/\/[^/?#]/i.test(trimmed) || /[\\\u0000-\u001f\u007f]/.test(trimmed)) return false;
-  let url;
-  try {
-    url = new URL(trimmed);
-  } catch {
-    return false;
-  }
-  if (url.protocol !== "https:") return false;
-  if (url.username !== "" || url.password !== "") return false;
-  // Also reject raw `@` in the authority portion even if empty userinfo (e.g. https://@example.com).
-  const afterScheme = trimmed.slice("https://".length);
-  const authority = afterScheme.split(/[/?#]/, 1)[0];
-  if (authority.includes("@")) return false;
-  if (url.hostname.includes("..") || url.hostname.startsWith(".") || isPrivateOrLocalHost(url.hostname)) return false;
-  return true;
-}
-
 /**
  * Validates a recipe `dataSchema` definition against the safe JSON Schema subset.
  * Rejects `$ref`, arbitrary regex (`pattern`/`patternProperties`), combinators (`oneOf`/`anyOf`/`allOf`/`not`),
@@ -783,7 +679,7 @@ export function validateRecipeData(dataSchema, data, opts = {}) {
         errors.push({ path: path || "/", message: `String length exceeds maxLength (${schema.maxLength}).` });
       }
       if (schema.enum !== undefined && !schema.enum.includes(val)) {
-        errors.push({ path: path || "/", message: `Value "${val}" must be one of: ${schema.enum.join(", ")}.` });
+        errors.push({ path: path || "/", message: schema.format === "uri" ? "URI is not an allowed value." : `Value "${val}" must be one of: ${schema.enum.join(", ")}.` });
       }
       if (DANGEROUS_MARKUP_RE.test(val)) {
         errors.push({ path: path || "/", message: "HTML, script, or unsafe URI markup is not allowed." });
@@ -1128,7 +1024,7 @@ export function validateRecipePostResolution(components, dataModel, opts = {}) {
       if (!isSafePublicHttpsUrl(resolvedUrl)) {
         errors.push({
           path: errPath,
-          message: `Resolved openUrl value "${resolvedUrl}" must be a public HTTPS URL without credentials or private/local hosts.`,
+          message: `Resolved openUrl value "${redactA2uiUrl(resolvedUrl)}" must be a public HTTPS URL without credentials or private/local hosts.`,
         });
       }
     }
@@ -1305,7 +1201,7 @@ export function validateRecipePostResolution(components, dataModel, opts = {}) {
                 if (!isSafePublicHttpsUrl(v)) {
                   errors.push({
                     path: joinPointer(itemPath, k),
-                    message: `Nested list item URL "${v}" must be a public HTTPS URL without credentials or private/local hosts.`,
+                    message: `Nested list item URL "${redactA2uiUrl(v)}" must be a public HTTPS URL without credentials or private/local hosts.`,
                   });
                 }
               }
@@ -1354,7 +1250,7 @@ const STUDIO_DISPLAY = new Set([
 ]);
 const STUDIO_EVENT = /^[a-z][a-z0-9_.:-]{0,127}$/;
 
-function validateStudio(studio, components, errors) {
+function validateStudio(studio, components, errors, legacyComponentIds) {
   const fail = (path, message) => errors.push({ path, message });
   function record(value, path, allowed) {
     if (!isPlainObject(value)) {
@@ -1422,7 +1318,7 @@ function validateStudio(studio, components, errors) {
         }
       }
       try {
-        validateA2uiComponent({ ...target, ...patch }, index, { surfaceCatalogId: A2UI_BOTKINS_CATALOG_ID });
+        validateA2uiComponent({ ...target, ...patch }, index, { surfaceCatalogId: A2UI_BOTKINS_CATALOG_ID, legacyComponentIds });
       } catch (err) {
         fail(pp, err.message);
       }
@@ -1505,8 +1401,8 @@ function resolveValidatedStudio(recipe, data, stateId) {
 }
 
 /** Resolve one view from the original envelope. Omit stateId for the base view. */
-export function resolveRecipeStudio(recipe, data, stateId) {
-  const checked = validateRecipe(recipe);
+export function resolveRecipeStudio(recipe, data, stateId, options = {}) {
+  const checked = validateRecipe(recipe, options);
   if (!checked.valid) throw new Error(`Invalid recipe: ${formatRecipeErrors(checked.errors)}`);
   const live = validateRecipeLiveData(checked.recipe, data);
   if (!live.valid) throw new Error(`Invalid data: ${formatRecipeErrors(live.errors)}`);
@@ -1647,6 +1543,10 @@ export function validateRecipe(input, opts = {}) {
   }
 
   // Components validation: A2UI v1.0 schema, Basic+Botkins only, unique IDs, reachable root, no cycles/orphans, safety gates.
+  // Installed bytes pin Studio patches, receipts and workflow grants to the original keys.
+  // Only the storage reader opts in. Never take this option from the recipe envelope.
+  const legacyComponentIds = opts.stored === true && Array.isArray(raw.components)
+    ? new Set(raw.components.map(c => c?.id)) : undefined;
   const validatedComponents = [];
   if (!Array.isArray(raw.components) || raw.components.length === 0) {
     errors.push({ path: "/components", message: "components must be a non-empty array." });
@@ -1675,6 +1575,7 @@ export function validateRecipe(input, opts = {}) {
       try {
         const clean = validateA2uiComponent(comp, idx, {
           allowUnknownComponents: false,
+          legacyComponentIds,
           surfaceCatalogId: A2UI_BOTKINS_CATALOG_ID,
         });
         validatedComponents.push(clean);
@@ -1687,7 +1588,7 @@ export function validateRecipe(input, opts = {}) {
       const treeCheck = validateSurfaceTree({
         catalogId: A2UI_BOTKINS_CATALOG_ID,
         components: validatedComponents,
-      });
+      }, null, legacyComponentIds);
       if (!treeCheck.valid) {
         for (const msg of treeCheck.errors) {
           errors.push({ path: "/components", message: msg });
@@ -1727,7 +1628,7 @@ export function validateRecipe(input, opts = {}) {
     }
   }
 
-  if (!errors.length && raw.studio !== undefined) validateStudio(raw.studio, validatedComponents, errors);
+  if (!errors.length && raw.studio !== undefined) validateStudio(raw.studio, validatedComponents, errors, legacyComponentIds);
   if (errors.length > 0) {
     return { valid: false, errors, recipe: null };
   }
@@ -1784,7 +1685,7 @@ export function expandRecipeToA2uiMessages(recipeInput, dataModel, opts = {}) {
     ? opts.catalogVersion
     : A2UI_BOTKINS_CATALOG_VERSION;
 
-  const validated = validateRecipe(recipeInput);
+  const validated = validateRecipe(recipeInput, { stored: opts.stored });
   if (!validated.valid || !validated.recipe) {
     throw new Error(`Invalid recipe: ${formatRecipeErrors(validated.errors)}`);
   }
@@ -1834,7 +1735,8 @@ export function expandRecipeToA2uiMessages(recipeInput, dataModel, opts = {}) {
   }
 
   // Final strict A2UI v1.0 wire validation.
-  const cleanMessages = validateA2uiMessages(messages);
+  const legacyComponentIds = opts.stored === true ? new Set(recipe.components.map(c => c.id)) : undefined;
+  const cleanMessages = validateA2uiMessages(messages, { legacyComponentIds });
 
   return {
     surfaceId,

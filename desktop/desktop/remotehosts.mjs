@@ -24,7 +24,7 @@ import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { open } from "node:fs/promises";
 import { basename, dirname, isAbsolute } from "node:path";
 import { MAX_MARK_CHATS_READ, REMOTE_METHODS } from "./link/methods.mjs";
-import { COMPUTER_USE_MODEL_CAP, isComputerUseSettingsCall, requiresComputerUseModelCapability } from "./link/settings-sync.mjs";
+import { AVATAR_MODEL_CAP, COMPUTER_USE_MODEL_CAP, isComputerUseSettingsCall, requiresAvatarCapability, requiresComputerUseModelCapability } from "./link/settings-sync.mjs";
 import { safeName } from "./link/uploads.mjs";
 import { cleanBotVoice, effectiveTts } from "./link/voice.mjs";
 import { DIALOG_CALLS, LOCAL_ONLY, OWNER_ONLY, ownerAnswer, ownerArgs, ownerRoute, updateHost } from "./owner-calls.mjs";
@@ -301,6 +301,7 @@ export function snapshotOf(parts, own = {}) {
     ...(Array.isArray(parts.childWork) && { childWork: parts.childWork }),
     panels: parts.panels ?? [],
     board: parts.board ?? [],
+    ...(parts.improvement && parts.meta?.you?.kind === "owner" && parts.meta.capabilities?.includes("continuous-improvement-v1") && { improvement: parts.improvement }),
     // The spaces the paired person can open, in their order ("spaces-v1"). A host without Spaces
     // sends none, and the window then shows the Today page from `panels` and `board`.
     ...(Array.isArray(parts.spaces) && { spaces: parts.spaces }),
@@ -319,6 +320,8 @@ export function snapshotOf(parts, own = {}) {
     templates: parts.templates ?? [],
     wiki: { revision: parts.revs?.wiki ?? 0 },
     artifacts: { revision: parts.revs?.artifacts ?? 0 },
+    // Standalone hooks ("hooks-v1"): the owner's only, so a member's view has none.
+    ...(Number.isFinite(parts.revs?.hooks) && { hooks: { revision: parts.revs.hooks } }),
     providers: { revision: parts.revs?.providers ?? 0 },
     ...(Number.isFinite(parts.revs?.feedBrief) && { feedBriefRevision: parts.revs.feedBrief }),
     // Things of the host's own computer that a client has no part in.
@@ -634,6 +637,7 @@ export class RemoteHosts {
         requests: Array.isArray(slot?.parts.live?.requests) ? slot.parts.live.requests.length : 0,
         // Its own model lists' revision: a window keeps each computer's models apart (src/providers.ts).
         providersRevision: slot?.parts.revs?.providers ?? 0,
+        ...(!host.member && slot?.parts.settings?.learningRevision !== undefined && { learningRevision: slot.parts.settings.learningRevision }),
         ...(host.member && { member: true }),
         ...(team && { team }),
       };
@@ -1342,7 +1346,14 @@ export class RemoteHosts {
     const parts = slot ? slot.parts : this.current === hostId ? this.parts : null;
     const state = slot ? slot.state : this.current === hostId ? this.state : "offline";
     if (!client || !parts) throw new Error(host.name + " is not connected right now.");
-    if (["saveSkill", "addSkillFolderAt", "skills.upload", "skillsCatalog.install", "market.skillInstall", "market.packInstall", "saveMcpServer", "importMcpServers", "mcpCatalog.add"].includes(name) &&
+    if (name === "improvementRead" || name === "improvementMutate") {
+      if (host.member || parts.meta?.you?.kind !== "owner") throw new Error(OWNER_ONLY);
+      if (!parts.meta.capabilities?.includes("continuous-improvement-v1")) throw new Error(updateHost(host.name));
+      if (state !== "online" || !parts.improvement?.hostId || parts.improvement.hostId !== args[0]?.hostId) {
+        throw new Error("Reconnect to the original computer to use Following up.");
+      }
+    }
+    if (["saveSkill", "addSkillFolderAt", "skills.upload", "skillsCatalog.install", "market.skillInstall", "market.packInstall", "saveMcpServer", "importMcpServers", "mcpCatalog.add", "mcpCatalog.addMail"].includes(name) &&
         args.some(arg => arg?.bots !== undefined) && !parts.meta?.capabilities?.includes("install-bots-v1")) throw new Error(updateHost(host.name));
     const stillActive = () => (slot ? this.pool.get(hostId)?.client === client : this.client === client && this.current === hostId);
     // The people in a chat: the other computer's link keeps them, and each chat it sends says who was invited.
@@ -1411,9 +1422,10 @@ export class RemoteHosts {
     name = LINK_NAMES[name] ?? name;
     if (!name.startsWith("link.") && !REMOTE_METHODS.has(name)) throw new Error(blockedSentence(name, host));
     if (state === "revoked") throw new Error(host.name + " no longer knows this computer. Pair again to use it.");
-    if (isComputerUseSettingsCall(name, args)) {
+    if (isComputerUseSettingsCall(name, args) || requiresAvatarCapability(name, args)) {
       if (host.member || parts.meta?.you?.kind === "member") throw new Error(OWNER_ONLY);
       if (state !== "online") throw new Error(host.name + " is not connected right now.");
+      if (requiresAvatarCapability(name, args) && !parts.meta?.capabilities?.includes(AVATAR_MODEL_CAP)) throw new Error(updateHost(host.name));
       if (requiresComputerUseModelCapability(name, args) && !parts.meta?.capabilities?.includes(COMPUTER_USE_MODEL_CAP)) throw new Error(updateHost(host.name));
     }
     if (name === "models" && args.length > 0) {

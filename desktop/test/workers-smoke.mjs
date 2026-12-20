@@ -1,7 +1,7 @@
 // Subagents and teammate workers ("child-work-v1") in the window, against the real main process,
 // in an isolated data folder. Seeded runs hold one subagent and one teammate that work, one on
 // another computer, and two that ended. Threads shows a chat's workers under it, with the finished
-// ones folded; a worker opens as a read-only thread with a way back; Activity's Workers view is a
+// ones folded; a worker opens as a chat of its own with a way back; Activity's Workers view is a
 // table by bot; and the rail over the message box (ContextRail.tsx, drawn by WorkerLedger) shows
 // "running/total" while a chat has working agents, stays clear of the message box in light and
 // dark, and its Agents segment opens the side pane's Agents tab: the rows (one nested under its
@@ -101,21 +101,18 @@ try {
   await page.getByRole("navigation", { name: "Workspace" }).getByRole("button", { name: "Threads", exact: true }).click();
   await page.locator(".chatrow strong", { hasText: "Release checklist" }).first().click();
 
-  // The rail over the message box: one capsule with a segment for what is attached to the chat.
-  // This chat has working agents, so it shows, with the Agents segment reading running of total.
-  const rail = page.getByRole("toolbar", { name: "Attached to this chat" });
-  const agentsSegment = rail.getByRole("button", { name: /^Agents, 4 of 5 working/ });
-  await agentsSegment.waitFor();
-  assert.equal((await agentsSegment.textContent()).trim(), "4/5", "the Agents segment reads running of total");
+  const fold = page.locator('.work-story-line').filter({hasText: '3 still running'});
+  await fold.waitFor();
+  assert.equal(await page.locator('.cw-rail-seg[data-key="agents"], .live-work').count(), 0, 'the main turn ended');
   assert.equal(await page.locator(".cw-dock, .cw-dock-trigger, .cw-strip, .cw-ledger").count(), 0, "the Workers notch and the old ledger bars are gone");
   // Stays clear of the message box and inside the chat column, wherever the window is.
   const railFits = () => page.evaluate(() => {
-    const capsule = document.querySelector(".cw-rail-capsule")?.getBoundingClientRect();
+    const capsule = document.querySelector(".work-story-line")?.getBoundingClientRect();
     const composer = document.querySelector(".composer-glass")?.getBoundingClientRect();
     const column = document.querySelector(".chat-main")?.getBoundingClientRect();
     const messages = document.querySelector(".messages-wrap")?.getBoundingClientRect();
     if (!capsule || !composer || !column || !messages) return { ok: false, why: "something is missing", capsule, composer, column };
-    const ok = capsule.height > 0 && capsule.width > 0 && capsule.bottom <= composer.top + 1 && capsule.top > messages.top + messages.height / 2 &&
+    const ok = capsule.height > 0 && capsule.width > 0 && capsule.bottom <= composer.top + 1 && capsule.top >= messages.top &&
       capsule.left >= column.left - 1 && capsule.right <= column.right + 1 && capsule.right <= innerWidth && capsule.left >= 0;
     return { ok, capsule: [capsule.left, capsule.top, capsule.right, capsule.bottom], composer: [composer.left, composer.top, composer.right, composer.bottom], column: [column.left, column.right] };
   });
@@ -143,8 +140,9 @@ try {
   await kids.waitFor();
   assert.equal(await page.locator(".cw-kid", { hasText: "Version bump" }).count(), 0, "a finished worker is folded");
 
-  // The Agents segment opens the side pane's Agents tab: every worker of the chat, one nested under its parent.
-  await agentsSegment.click();
+  // The menu still opens all agents, including the fourth worker from a different run.
+  await page.locator('.chathead-tools').getByRole('button', {name: 'Chat options'}).click();
+  await page.getByRole('menuitem', {name: 'Agents', exact:true}).click();
   const pane = page.getByRole("complementary", { name: "Studio" });
   await pane.getByRole("tab", { name: "Agents", exact: true }).waitFor();
   assert.equal(await pane.getByRole("tab", { name: "Agents", exact: true }).getAttribute("aria-selected"), "true", "the Agents tab is in front");
@@ -226,35 +224,42 @@ try {
   if (await unfold.isVisible().catch(() => false)) await unfold.click();
   await kids.waitFor();
 
-  // A worker opens as a read-only thread, and goes back to its parent.
+  // A worker opens as a chat of its own in the chat pane, and its header leads back to its parent.
   await page.locator(".cw-kid", { hasText: "Changelog draft" }).click();
-  await page.locator(".cw-thread:not(.compact) h2", { hasText: "Changelog draft" }).waitFor();
-  await page.locator(".cw-thread:not(.compact) .cw-ev", { hasText: "Draft the changelog" }).waitFor();
-  await page.locator(".cw-thread:not(.compact) .cw-step-title", { hasText: "Read CHANGELOG.md" }).waitFor();
-  // The breadcrumb, title and specs sit inside the head at any text size and width.
+  const workerChat = page.locator(".worker-chat");
+  await workerChat.locator(".chathead h2", { hasText: "Changelog draft" }).waitFor();
+  await workerChat.locator("article.worker-task", { hasText: "Draft the changelog" }).waitFor();
+  // Its work is the chat's own live row, and its tool calls are a click away.
+  await workerChat.locator(".live-work", { hasText: "Draft notes for 0.17.47" }).waitFor();
+  await workerChat.getByRole("button", { name: /^Tool calls/ }).click();
+  await workerChat.getByRole("region", { name: "Tool calls" }).getByText("Read CHANGELOG.md").waitFor();
+  await workerChat.getByRole("button", { name: "Conversation" }).click();
+  // The way back, the title and the specs sit inside the head at any text size and width.
   const inside = () => page.evaluate(() => {
-    const root = document.querySelector(".cw-thread:not(.compact)");
-    const head = root?.querySelector(".cw-thread-head")?.getBoundingClientRect();
+    const root = document.querySelector(".worker-chat");
+    const head = root?.querySelector(".chathead")?.getBoundingClientRect();
     if (!root || !head) return false;
-    return [".cw-crumb", ".cw-thread-title h2", ".cw-specs"].every((sel) => {
+    return [".chathead-back", ".chathead-title h2", ".chathead-title .cw-crumb", ".cw-specs"].every((sel) => {
       const r = root.querySelector(sel)?.getBoundingClientRect();
-      return !!r && r.height > 0 && r.top >= head.top && r.bottom <= head.bottom;
+      return !!r && r.height > 0 && r.top >= head.top - 1 && r.bottom <= head.bottom + 1 && r.left >= head.left - 1 && r.right <= head.right + 1;
     });
   });
-  assert.ok(await inside(), "the worker's head holds its breadcrumb at text scale 1");
-  await shot("2-worker-thread");
+  assert.ok(await inside(), "the worker's head holds its way back at text scale 1");
+  await shot("2-worker-chat");
   await page.evaluate(() => document.documentElement.style.setProperty("--text-scale", "1.3"));
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(900, 820));
   await page.waitForTimeout(300);
-  assert.ok(await inside(), "the worker's head holds its breadcrumb at text scale 1.3 and 900px");
-  await shot("2b-worker-thread-text-1.3");
+  assert.ok(await inside(), "the worker's head holds its way back at text scale 1.3 and 900px");
+  await shot("2b-worker-chat-text-1.3");
   await page.evaluate(() => document.documentElement.style.removeProperty("--text-scale"));
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1280, 820));
+  // A teammate on another computer takes no messages here: its chat says so.
   await page.locator(".cw-kid", { hasText: "Ledger" }).click();
-  await page.locator(".cw-thread:not(.compact) .cw-model-chip", { hasText: "Runs on Mac Studio" }).waitFor();
+  await workerChat.locator(".cw-model-chip", { hasText: "Runs on Mac Studio" }).waitFor();
+  await workerChat.getByRole("status").filter({ hasText: "read-only" }).waitFor();
   await shot("3-remote-teammate");
-  await page.locator(".cw-thread:not(.compact) .cw-crumb").click();
-  await page.locator(".cw-thread:not(.compact)").waitFor({ state: "detached" });
+  await workerChat.locator(".chathead-back").click();
+  await workerChat.waitFor({ state: "detached" });
 
   // A chat without active workers has no composer dock.
   if (await unfold.isVisible().catch(() => false)) await unfold.click();

@@ -9,6 +9,8 @@ struct WatchSnapshot: Codable {
   let at: Double
   let computer: WatchComputer?
   let bot: WatchBot?
+  let primaryChatId: String?
+  let hydrating: Bool?
   /// Every Botkin a session row names, primary first. Missing from older iPhones.
   let bots: [WatchBot]?
   /// Recent one-to-one chats across visible Botkins, newest first. Missing from older iPhones.
@@ -18,7 +20,7 @@ struct WatchSnapshot: Codable {
 
   enum CodingKeys: String, CodingKey {
     case version = "protocol"
-    case revision, at, computer, bot, bots, sessions, chat, voice
+    case revision, at, computer, bot, primaryChatId, hydrating, bots, sessions, chat, voice
   }
 
   func botFor(_ id: String?) -> WatchBot? {
@@ -34,6 +36,8 @@ struct WatchSnapshot: Codable {
       at: at,
       computer: computer,
       bot: bot,
+      primaryChatId: primaryChatId,
+      hydrating: hydrating,
       bots: bots,
       sessions: sessions,
       chat: chat,
@@ -44,7 +48,7 @@ struct WatchSnapshot: Codable {
   /// Preserves cached Botkin/session state when an incoming snapshot from a cold background iPhone
   /// wake carries the same paired computer before the computer's bots have finished syncing.
   func mergingHydrated(from previous: WatchSnapshot) -> WatchSnapshot {
-    guard bot == nil,
+    guard bot == nil, hydrating != false,
           let currentComputer = computer,
           let previousBot = previous.bot,
           previous.computer?.id == currentComputer.id else {
@@ -56,6 +60,8 @@ struct WatchSnapshot: Codable {
       at: at,
       computer: currentComputer,
       bot: previousBot,
+      primaryChatId: previous.primaryChatId,
+      hydrating: true,
       bots: bots ?? previous.bots,
       sessions: sessions ?? previous.sessions,
       chat: chat ?? previous.chat,
@@ -76,13 +82,6 @@ struct WatchComputer: Codable {
   let id: String
   let name: String
   let online: Bool
-}
-
-struct WatchLook: Codable {
-  let head: String
-  let palette: String
-  let eyes: String?
-  let colors: [String]?
 }
 
 struct WatchBot: Codable {
@@ -195,6 +194,8 @@ extension WatchSnapshot {
     at: 0,
     computer: nil,
     bot: nil,
+    primaryChatId: nil,
+    hydrating: nil,
     bots: nil,
     sessions: nil,
     chat: nil,

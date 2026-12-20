@@ -54,10 +54,10 @@ function rove(e: KeyboardEvent<HTMLElement>) {
  * Chooses a bot's look: a character, a palette or template, its eyes and its own
  * colors, with a live preview.
  */
-export default function LookPicker({ value, onChange, previewSize = 132, characters: bundled = HEADS, downloads = true, generator }: { value: BotLook; onChange: (look: BotLook) => void; previewSize?: number; downloads?: boolean; characters?: Head[]; generator?: string }) {
+export default function LookPicker({ value, onChange, previewSize = 132, characters: bundled = HEADS, downloads = true, generator }: { value: BotLook; onChange: (look: BotLook) => void; previewSize?: number; downloads?: boolean; characters?: Head[]; generator?: import("./GenerateAvatar").AvatarHost }) {
   const installed = useFaces();
   const characters = downloads ? [...bundled, ...[...installed.values()].filter(face => !face.generated)] : bundled;
-  const library = useSavedAvatars(generator);
+  const library = useSavedAvatars(generator?.id);
   const [generating, setGenerating] = useState(false);
   const id = useId();
   // The preview follows every move of the color picker; the grids of small avatars catch up after.
@@ -107,7 +107,7 @@ export default function LookPicker({ value, onChange, previewSize = 132, charact
         </div>
       </div>
 
-      {generating && generator && <GenerateAvatar hostId={generator} look={value} cancel={() => setGenerating(false)} saved={entry => {
+      {generating && generator && <GenerateAvatar key={generator.id} host={generator} look={value} cancel={() => setGenerating(false)} saved={entry => {
         library.add(entry);
         onChange({ head: entry.id, palette: "original" });
         setGenerating(false);
@@ -278,7 +278,7 @@ function ColorSlots({ colors, onChange, labelledBy }: { colors: FourColors; onCh
  * Bot Studio: the look picker in its own sheet over whatever opened it.
  * Edits a draft; Save hands the look back and Cancel (or Escape) discards it.
  */
-export function BotStudio({ value, save, cancel, saving, characters, downloads, generator }: { value: BotLook; save: (look: BotLook) => void; cancel: () => void; /** Disables Save while the caller stores the look. */ saving?: boolean; downloads?: boolean; characters?: Head[]; generator?: string }) {
+export function BotStudio({ value, save, cancel, saving, characters, downloads, generator }: { value: BotLook; save: (look: BotLook) => void; cancel: () => void; /** Disables Save while the caller stores the look. */ saving?: boolean; downloads?: boolean; characters?: Head[]; generator?: import("./GenerateAvatar").AvatarHost }) {
   const [draft, setDraft] = useState(value);
   const ref = useRef<HTMLDialogElement>(null);
   const id = useId();
@@ -305,7 +305,7 @@ export function BotStudio({ value, save, cancel, saving, characters, downloads, 
           <X size={17} />
         </button>
       </div>
-      <LookPicker key={generator} value={draft} onChange={setDraft} characters={characters} downloads={downloads} generator={generator} />
+      <LookPicker key={generator?.id} value={draft} onChange={setDraft} characters={characters} downloads={downloads} generator={generator} />
       <footer className="studio-foot">
         <button type="button" className="set-button" onClick={cancel}>
           Cancel

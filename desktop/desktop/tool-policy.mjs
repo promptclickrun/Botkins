@@ -17,7 +17,7 @@
 
 import { createHash } from "node:crypto";
 import { RESTRICTED_READ_ONLY_TOOLS } from "./channels/security.mjs";
-import { canReadPersonalContext, isOwnerOnlyChat } from "./continuity-guard.mjs";
+import { canReadPersonalContext, isPrivateChatOf, turnPerson } from "./continuity-guard.mjs";
 import { turnAccess, teamToolAllowed } from "./team-turn.mjs";
 import { agentOriginOf } from "./child-work.mjs";
 import { isRoutineChat } from "./link/routine-chat.mjs";
@@ -47,6 +47,8 @@ export const CONNECTOR_SCOPE_TARGETS = [
   { id: "mac_mail", family: "mac", label: "Mail (Mac)" },
   { id: "phone_alarms", family: "phone", label: "Alarms (Phone)" },
   { id: "phone_calendar", family: "phone", label: "Calendar (Phone)" },
+  { id: "phone_homekit", family: "phone", label: "Apple Home (iPhone)" },
+  { id: "phone_reminders", family: "phone", label: "Reminders (iPhone)" },
   { id: "phone_contacts", family: "phone", label: "Contacts (Phone)" },
   { id: "phone_health", family: "phone", label: "Health (Phone)" },
   { id: "phone_location", family: "phone", label: "Location (Phone)" },
@@ -184,6 +186,7 @@ export const TOOL_FAMILIES = [
   { id: "payments", label: "Agent payments", description: "One-order Wallet purchases and Stripe Link checkout.", aliases: ["link_payments", "linkWallet"] },
   { id: "plugins", label: "Plugins", description: "Search and propose Botkins plugins." },
   { id: "mcp", label: "MCP servers", description: "Default policy for tools from connected MCP servers." },
+  { id: "hooks", label: "Hooks", description: "List and propose lifecycle hooks that run a command at chat events.", aliases: ["lifecycle_hooks"] },
   { id: "scriptCommands", label: "Script commands", description: "List and propose approved shell script commands.", aliases: ["script_commands"] },
   { id: "updates", label: "App updates", description: "Check for and install Botkins app updates." },
 ];
@@ -251,6 +254,8 @@ export const KNOWN_TOOL_FAMILIES = new Map([
   // profile
   ["profile_read", "profile"],
   ["profile_write", "profile"],
+  ['orchestration_rules', 'profile'],
+  ['orchestration_rule_set', 'profile'],
   ["proactive_rule", "profile"],
   ["proactive_trace", "profile"],
   ["resolve_location", "profile"],
@@ -356,6 +361,7 @@ export const KNOWN_TOOL_FAMILIES = new Map([
   ["board_update", "board"],
   ["feed_brief_get", "board"],
   ["feed_brief_update", "board"],
+  ["follow_up_commit", "board"],
   // apps
   ["show_app", "apps"],
   ["update_app", "apps"],
@@ -413,6 +419,14 @@ export const KNOWN_TOOL_FAMILIES = new Map([
   // plugins
   ["search_plugins", "plugins"],
   ["propose_plugin", "plugins"],
+  // hooks (desktop/hook-tools.mjs)
+  ["hook_list", "hooks"],
+  ["hook_runs", "hooks"],
+  ["hook_add", "hooks"],
+  ["hook_update", "hooks"],
+  ["hook_test", "hooks"],
+  ["hook_disable", "hooks"],
+  ["hook_delete", "hooks"],
   // scriptCommands
   ["script_command_list", "scriptCommands"],
   ["script_command_create", "scriptCommands"],
@@ -431,6 +445,7 @@ const UNATTENDED_DENIED_TOOLS = new Set([
   "memory_save",
   "memory_forget",
   "profile_write",
+  'orchestration_rule_set',
   "proactive_rule",
   "proactive_trace",
   "wiki_write",
@@ -448,6 +463,9 @@ const UNATTENDED_DENIED_TOOLS = new Set([
   "mail_send",
   "mail_mark_read",
   // phone interact tools
+  "phone_reminder_create",
+  "phone_reminder_update",
+  "phone_reminder_delete",
   "phone_calendar_create_event",
   "phone_calendar_update_event",
   "phone_calendar_delete_event",
@@ -467,7 +485,7 @@ const UNATTENDED_DENIED_TOOLS = new Set([
 ]);
 
 /** Families omitted completely in unattended runs (helper, panel refresh, routine, task, workflow). */
-const UNATTENDED_DENIED_FAMILIES = new Set(["plugins", "scriptCommands", "secureInputs", "payments", "merchant"]);
+const UNATTENDED_DENIED_FAMILIES = new Set(["plugins", "hooks", "scriptCommands", "secureInputs", "payments", "merchant"]);
 
 /** Families omitted in helper, panel refresh, routine, or task runs (allowed in interactive workflow agent turns only if module allows). */
 const NON_INTERACTIVE_DENIED_FAMILIES = new Set(["updates", "sidepane", "reactions", "payments", "merchant"]);
@@ -489,6 +507,7 @@ const PANEL_REFRESH_DENIED_FAMILIES = new Set([
   "secureInputs",
   "payments",
   "scriptCommands",
+  "hooks",
   "plugins",
   "notes",
   "browser",
@@ -497,7 +516,7 @@ const PANEL_REFRESH_DENIED_FAMILIES = new Set([
 const PANEL_REFRESH_DENIED_TOOLS = new Set(["render_card", "today_routine", "today_remove", "ask_user", "ask_person"]);
 
 /** Tools restricted to the host owner (denied in member turns). */
-const OWNER_ONLY_FAMILIES = new Set(["memory", "profile", "people", "notes", "scriptCommands", "browser", "computerUse", "claudeArtifacts", "payments", "merchant"]);
+const OWNER_ONLY_FAMILIES = new Set(["memory", "profile", "people", "notes", "scriptCommands", "hooks", "browser", "computerUse", "claudeArtifacts", "payments", "merchant"]);
 const OWNER_ONLY_TOOLS = new Set([
   "task_inbox",
   "workflow_inbox",
@@ -526,8 +545,6 @@ const OWNER_ONLY_TOOLS = new Set([
   "node_screen_capture",
   "node_screen_input",
   "node_notify",
-  "phone_location",
-  "resolve_location",
 ]);
 
 // Only named tools may run on another agent's behalf. In particular, board jobs, edits,
@@ -816,11 +833,17 @@ export function isDeniedByTurn(context, bot, chat, run, task, toolName, family =
   if (chat?.hostDispatch && (family === "sidepane" || toolName === "show_app" || toolName === "render_ui" || toolName === "render_card")) return true;
   const unattended = isHelper || isPanelRefresh || isRoutine || isTask || isWorkflow || !!run?.inbox?.unattended;
 
+  // This includes discovery. A read-only classification never authorizes a background Home request.
+  if (PHONE_SOURCE_BY_TOOL.get(toolName) === "homekit" && (unattended || isSubagent || task?.subagent || task?.recovering ||
+      task?.unattended || task?.readOnlyWorker || run?.upkeep || run?.reaction || run?.widgetId || run?.routineId || run?.workflowId ||
+      isRoutineChat(chat) || !isPrivateChatOf(context, chat, turnPerson(chat, task)))) return true;
+
   if (PHONE_SOURCE_BY_TOOL.get(toolName) === "alarms" &&
-      (unattended || access?.member || run?.upkeep || run?.reaction || task?.subagent || isRoutineChat(chat) || !isOwnerOnlyChat(context, chat))) return true;
+      (unattended || run?.upkeep || run?.reaction || task?.subagent || isRoutineChat(chat) || !isPrivateChatOf(context, chat, turnPerson(chat, task)))) return true;
 
   // A verified same-owner dispatch may read the destination bot's personal context.
-  if (family === "memory" || family === "profile" || family === "people") {
+  // `resolve_location` sits under Profile for settings, but reads the turn person's own device (checked below).
+  if ((family === "memory" || family === "profile" || family === "people") && toolName !== "resolve_location") {
     if (context?.chatPeople && chat) {
       if (!canReadPersonalContext(context, chat, task)) return true;
       if (chat.hostDispatch && !DISPATCH_CONTEXT_READS.has(toolName)) return true;
@@ -840,7 +863,7 @@ export function isDeniedByTurn(context, bot, chat, run, task, toolName, family =
   const isMcpFamily = family === "composio" || family === "mcp" || isMcpServerFamily(family);
   if (access?.member) {
     if (!teamToolAllowed(context, chat, task, toolName, family)) return true;
-    if (OWNER_ONLY_FAMILIES.has(family) || OWNER_ONLY_TOOLS.has(toolName)) return true;
+    if ((OWNER_ONLY_FAMILIES.has(family) && toolName !== "resolve_location") || OWNER_ONLY_TOOLS.has(toolName)) return true;
     if (family === "plugins" && !access.plugins) return true;
     if (isMcpFamily && !access.mcp) return true;
   } else {
@@ -904,8 +927,8 @@ export function isDeniedByTurn(context, bot, chat, run, task, toolName, family =
   // A reaction is not a request to run a script.
   if (run?.reaction && family === "scriptCommands") return true;
 
-  // Owner location resolution and phone location reads are strictly owner-only (never accessible in member/shared/channel chats).
-  if ((toolName === "resolve_location" || toolName === "phone_location") && !isOwnerOnlyChat(context, chat)) return true;
+  // Location resolves for the turn's person from their own device, only in a chat they alone are in.
+  if ((toolName === "resolve_location" || toolName === "phone_location") && !isPrivateChatOf(context, chat, turnPerson(chat, task))) return true;
   // Fresh phone location reads never run in unattended, routine, proactive, task, panel, helper, or workflow turns.
   if (
     toolName === "phone_location" &&

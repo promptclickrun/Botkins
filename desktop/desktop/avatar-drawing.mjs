@@ -239,6 +239,89 @@ function checkFace(drawing, ink) {
   }
 }
 
+// Quality checks for new drawings only. Generous on purpose: organic and lopsided heads pass, and
+// only a head that is clearly too small, cut off, off-center, without a shell, with a faceplate
+// that melts into the shell, or with eyes crammed or pushed to one side is sent back.
+const QUALITY = Object.freeze({
+  size: 256,
+  minSpan: 140, // the head's longer side, in units (the kit's heads span about 210 to 230)
+  minArea: 0.12, // of the canvas (the kit's heads cover 31 to 45%)
+  maxEdge: 8, // units of the outline allowed on the canvas's outermost line, per side
+  maxOffset: { x: 32, y: 36 }, // of the head's box center from the canvas center
+  minShell: 0.1, // of the head's visible area
+  minShellContrast: 1.2, // shell against faceplate, unless their colors differ enough anyway
+  minShellDistance: 48, // RGB distance that counts as different enough
+  minGap: 0.2, // eye gap, as a share of the faceplate's width at eye level
+  maxGap: 0.75,
+  minBalance: 0.35, // the narrower side margin as a share of the wider one
+  maxImbalance: 24, // units of difference always allowed between the side margins
+  eyeBand: [0.2, 0.88], // eye height within the head's box, top to bottom
+});
+const ROLE_CODES = { shell: "#ff0000", accent: "#00ff00", paper: "#0000ff" };
+
+/** Measures the drawn head on one role-coded and one colored raster. */
+function measureQuality(drawing) {
+  const S = QUALITY.size;
+  const roles = rasterize(body(drawing, S, (part) => ROLE_CODES[part.role])).pixels;
+  const colors = rasterize(body(drawing, S)).pixels;
+  let x0 = S, x1 = -1, y0 = S, y1 = -1, area = 0;
+  const edge = { left: 0, right: 0, top: 0, bottom: 0 };
+  const sum = { shell: [0, 0, 0, 0], paper: [0, 0, 0, 0] };
+  for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+    const k = (y * S + x) * 4;
+    if (roles[k + 3] < 128) continue;
+    area++;
+    x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y);
+    if (x === 0) edge.left++;
+    if (x === S - 1) edge.right++;
+    if (y === 0) edge.top++;
+    if (y === S - 1) edge.bottom++;
+    if (roles[k + 3] < 250) continue;
+    const role = roles[k] > 200 ? "shell" : roles[k + 2] > 200 ? "paper" : null;
+    if (!role) continue;
+    for (let c = 0; c < 3; c++) sum[role][c] += colors[k + c];
+    sum[role][3]++;
+  }
+  const mean = (s) => (s[3] ? s.slice(0, 3).map((v) => v / s[3]) : null);
+  // The faceplate on the eyes' row: from the left eye leftward and the right eye rightward, as far
+  // as visible paper runs, so a separate paper patch elsewhere on the row does not count.
+  const row = Math.min(S - 1, Math.round(drawing.eyes.y));
+  const paperAt = (x) => x >= 0 && x < S && roles[(row * S + x) * 4 + 2] > 200 && roles[(row * S + x) * 4 + 3] > 250;
+  let pl = Math.round(drawing.eyes.left), pr = Math.round(drawing.eyes.right);
+  const plate = paperAt(pl) && paperAt(pr);
+  while (paperAt(pl - 1)) pl--;
+  while (paperAt(pr + 1)) pr++;
+  return { box: area ? [x0, y0, x1 + 1, y1 + 1] : null, area: area / (S * S), edge, shell: sum.shell[3] / Math.max(area, 1), shellColor: mean(sum.shell), paperColor: mean(sum.paper), plate: plate ? [pl, pr + 1] : null };
+}
+
+/** Throws a fixable AvatarDrawingError when a new head is badly framed, has no clear shell, or misplaced eyes. */
+function checkQuality(drawing) {
+  const q = QUALITY, m = measureQuality(drawing);
+  if (!m.box) fail("The drawing is empty. Draw a head that fills most of the 256-unit box.");
+  const [x0, y0, x1, y1] = m.box;
+  const side = Object.entries(m.edge).find(([, n]) => n > q.maxEdge)?.[0];
+  if (side) fail(`The head is cut off at the ${side} edge. Keep the whole outline inside the box, a few units from each edge.`);
+  if (Math.max(x1 - x0, y1 - y0) < q.minSpan || m.area < q.minArea) fail(`The head is too small (${x1 - x0} by ${y1 - y0} units). Make it span about 200 of the 256 units.`);
+  const dx = (x0 + x1) / 2 - 128, dy = (y0 + y1) / 2 - 128;
+  if (Math.abs(dx) > q.maxOffset.x || Math.abs(dy) > q.maxOffset.y) fail(`The head is off-center (its middle is ${Math.round(Math.abs(dx) > q.maxOffset.x ? Math.abs(dx) : Math.abs(dy))} units ${Math.abs(dx) > q.maxOffset.x ? (dx < 0 ? "left" : "right") : dy < 0 ? "up" : "down"}). Center it near 128, 128.`);
+  if (m.shell < q.minShell || !m.shellColor) fail(`Too little shell shows (${Math.round(m.shell * 100)}% of the head). Leave a visible "shell" around the faceplate.`);
+  if (m.paperColor) {
+    const ratio = contrast(m.shellColor, m.paperColor);
+    const distance = Math.hypot(...m.shellColor.map((c, i) => c - m.paperColor[i]));
+    if (ratio < q.minShellContrast && distance < q.minShellDistance) fail(`The faceplate blends into the shell (contrast ${ratio.toFixed(2)}:1). Make the "shell" clearly darker or a different color than the "paper".`);
+  }
+  const { left, right, y } = drawing.eyes;
+  const height = (y - y0) / Math.max(1, y1 - y0);
+  if (height < q.eyeBand[0] || height > q.eyeBand[1]) fail(`The eyes sit too ${height < q.eyeBand[0] ? "high" : "low"} on the head. Put eyes.y in the middle of the faceplate, around the middle of the head.`);
+  if (m.plate) {
+    const [pl, pr] = m.plate, width = pr - pl, gap = (right - left) / width;
+    if (gap < q.minGap) fail(`The eyes are too close together for the faceplate (${Math.round(right - left)} of ${width} units). Spread them to about 40% of its width.`);
+    if (gap > q.maxGap) fail(`The eyes are too far apart for the faceplate (${Math.round(right - left)} of ${width} units). Bring them to about 40% of its width.`);
+    const ml = left - pl, mr = pr - right;
+    if (Math.min(ml, mr) < q.minBalance * Math.max(ml, mr) && Math.abs(ml - mr) > q.maxImbalance) fail(`The eyes are off to the ${ml < mr ? "left" : "right"} of the faceplate (${Math.round(ml)} units of faceplate to the left, ${Math.round(mr)} to the right). Center them on the faceplate.`);
+  }
+}
+
 const premul = (pixels, n, c) => pixels[n * 4 + c] / 255;
 const safe = (num, den) => (den > 1e-4 ? num / den : 0);
 const clip = (x, lo = 0, hi = 1) => Math.min(hi, Math.max(lo, x));
@@ -318,12 +401,15 @@ function bounded(images) {
 /**
  * Validates and compiles a drawing. `preview` is a PNG with the kit's eyes; `original` and `layers`
  * are lossless WebP without eyes, the way downloaded faces carry them. All images are plain base64.
+ * Set `checkQuality` for a newly generated drawing to also refuse poor framing, a hidden or
+ * indistinct shell and misplaced eyes. Saved drawings compile without it, exactly as before.
  */
-export async function compileAvatarDrawing(value) {
+export async function compileAvatarDrawing(value, { checkQuality: quality = false } = {}) {
   const drawing = validateAvatarDrawing(value);
   await rasterReady();
   const ink = KIT_INK;
   checkFace(drawing, ink);
+  if (quality) checkQuality(drawing);
   const source = headSvg(drawing, ink);
   const preview = rasterize(source.replace('width="256" height="256"', `width="${PREVIEW_SIZE}" height="${PREVIEW_SIZE}"`), true).toString("base64");
   const originalPixels = rasterize(body(drawing, ORIGINAL_SIZE)).pixels;

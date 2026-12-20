@@ -1,5 +1,7 @@
 import type { ExpoConfig } from "expo/config";
 
+const remindersPermission = "Let Botkins find and manage reminders for the bots you allow in Device access. You confirm each deletion on this iPhone.";
+
 const config: ExpoConfig = {
   name: "Botkins",
   slug: "botkins",
@@ -20,6 +22,8 @@ const config: ExpoConfig = {
     buildNumber: process.env.BOTKINS_BUILD ?? "1",
     supportsTablet: true,
     infoPlist: {
+      NSRemindersFullAccessUsageDescription: remindersPermission,
+      NSHomeKitUsageDescription: "Let your chosen bots read Apple Home rooms, accessories, scenes and live values. With Interact, bots can also run scenes and control supported accessories.",
       // The native stack sets the icon color for the visible screen, including on iOS 27.
       UIViewControllerBasedStatusBarAppearance: true,
       // The desktop link is plain HTTP on the local network (or a tailnet); every message on it
@@ -50,6 +54,8 @@ const config: ExpoConfig = {
       BotkinsAppGroup: "group.app.botkins.mobile",
     },
     entitlements: {
+      // The capability belongs to the app. Access stays off until enabled on this iPhone.
+      "com.apple.developer.homekit": true,
       // To let a bot's request break through a Focus, turn on "Time Sensitive Notifications" for the
       // app's identifier in the Apple developer account (it can't be done through the API), remake the
       // profile, and add `"com.apple.developer.usernotifications.time-sensitive": true` here. The
@@ -156,12 +162,12 @@ const config: ExpoConfig = {
     // Notifications. A build for TestFlight (scripts/testflight.sh sets BOTKINS_BUILD) uses Apple's production service.
     ["expo-notifications", { mode: process.env.BOTKINS_BUILD ? "production" : "development", enableBackgroundRemoteNotifications: true }],
     // Device access (Tools › Device access): what bots may use on this phone, each switched on by the person.
-    ["expo-calendar", { calendarPermission: "Botkins reads and changes your calendar for your bots, when you turn on Calendar under Device access.", remindersPermission: "Botkins reads and changes your reminders for your bots, when you turn on Calendar under Device access." }],
+    ["expo-calendar", { calendarPermission: "Botkins reads and changes your calendar for your bots, when you turn on Calendar under Device access.", remindersPermission }],
     ["expo-contacts", { contactsPermission: "Botkins looks up and changes your contacts for your bots, when you turn on Contacts under Device access." }],
     ["expo-location", {
       locationWhenInUsePermission: "Botkins uses your approximate location for local weather when you enable it in Inbox. You can also pick a place or share your location with bots through Device access.",
-      locationAlwaysPermission: "Botkins uses low-power region monitoring only if you turn on Places in Settings to detect when you arrive at or leave named places.",
-      locationAlwaysAndWhenInUsePermission: "Botkins uses low-power region monitoring only if you turn on Places in Settings to detect when you arrive at or leave named places.",
+      locationAlwaysPermission: "Botkins uses your location in the background only if you turn it on: Places in Settings detects when you arrive at or leave named places, and Location set to Always under Device access lets your bots check where your phone is.",
+      locationAlwaysAndWhenInUsePermission: "Botkins uses your location in the background only if you turn it on: Places in Settings detects when you arrive at or leave named places, and Location set to Always under Device access lets your bots check where your phone is.",
       isIosBackgroundLocationEnabled: true,
       isAndroidBackgroundLocationEnabled: true,
     }],
@@ -181,6 +187,8 @@ const config: ExpoConfig = {
     "./plugins/withShortcuts.js",
     // Background live voice foreground service and Picture-in-Picture config on Android.
     "./plugins/withBackgroundVoice.js",
+    // Sharing the whole screen keeps running in other apps (modules/botkins-screen, iOS 27).
+    "./plugins/withScreenCapture.js",
     // Android release signing with the Play upload key (plugins/withAndroidRelease.js).
     "./plugins/withAndroidRelease.js",
   ],

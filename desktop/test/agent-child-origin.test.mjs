@@ -66,7 +66,10 @@ test("a routed worker keeps the external restriction but only shares the role wi
   const run = { id: "parent", chatId: chat.id, agentOrigin: origin };
   const task = { run, from: sender };
   ws.active.set(chat.id, task);
-  await ws.subagents.runWorker(chat, ws.bot("pip"), run, task, { body: "Draft", routerWorker: true, readonly: true });
+  const result = await ws.subagents.runWorker(chat, ws.bot("pip"), run, task, {
+    body: "Draft", routerWorker: true, readonly: true, policy: ws.state.settings.orchestrationRules,
+  });
+  assert.equal(result.status, "Done", result.error);
   await tick();
   const [[, prompt]] = log.sent;
   assert.match(prompt, /external agent/i);

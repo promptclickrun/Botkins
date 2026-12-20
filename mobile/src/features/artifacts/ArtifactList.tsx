@@ -7,8 +7,11 @@ import { useState } from "react";
 import { ActivityIndicator, FlatList, RefreshControl, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { Artifact } from "@/link/types";
+import { DuoBrowser } from "@/features/files/DuoBrowser";
+import { FileDetail } from "./ArtifactView";
 import { useBot, useBots, useCapability, useOnline } from "@/state/hooks";
 import { usePrefs } from "@/state/prefs";
+import { useApp } from "@/state/store";
 import { fixedStart, useHomeId } from "@/state/homeTarget";
 import { BackdropLayer, BotAvatar, Chip, CompactHeader, EmptyState, Group, LinkBanner, Loading, space, T, useShape, useTheme } from "@/ui";
 import { ArtifactRow } from "./ArtifactBits";
@@ -19,11 +22,17 @@ import { artifactsBot, type Filter, FILTERS } from "./logic";
 const LINE_INSET = 40 + space.md;
 
 export default function ArtifactList({ dock = false }: { dock?: boolean } = {}) {
+  const server = useApp(state => state.pairing?.serverId);
+  return <Library key={server} dock={dock} />;
+}
+
+function Library({ dock }: { dock: boolean }) {
   const route = useLocalSearchParams<{ botId?: string; folder?: string; title?: string }>();
   const params = dock ? {} : route;
   const shape = useShape();
-  const left = space.xl + (dock ? shape.left : 0);
-  const right = space.xl + (dock ? shape.right : 0);
+  const [selected, select] = useState<string>();
+  const left = space.xl + (dock && !shape.duo ? shape.left : 0);
+  const right = space.xl + (dock && !shape.duo ? shape.right : 0);
   // All › Files opens without a bot: it shows the first tab's bot, and a row of bots to pick another.
   const bots = useBots();
   const homeBot = useHomeId(usePrefs(fixedStart), usePrefs(prefs => prefs.homeBot));
@@ -46,7 +55,7 @@ export default function ArtifactList({ dock = false }: { dock?: boolean } = {}) 
   const header = (
     <View style={{ gap: space.lg, paddingBottom: space.md }}>
       <View style={{ gap: 2 }}>
-        {!dock && <T variant="display" accessibilityRole="header" numberOfLines={2}>
+        {!dock && !shape.duo && <T variant="display" accessibilityRole="header" numberOfLines={2}>
           {title}
         </T>}
         {!folder && !!bot && (
@@ -59,14 +68,14 @@ export default function ArtifactList({ dock = false }: { dock?: boolean } = {}) 
       {choosing && (
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.sm }} accessibilityRole="tablist" accessibilityLabel="Bots">
           {bots.filter((each) => !each.hidden).map((each) => (
-            <Chip key={each.id} label={each.name} leading={<BotAvatar bot={each} size={18} badge={false} />} selected={each.id === botId} onPress={() => setPicked(each.id)} />
+            <Chip key={each.id} label={each.name} leading={<BotAvatar bot={each} size={18} badge={false} />} selected={each.id === botId} onPress={() => { select(undefined); setPicked(each.id); }} />
           ))}
         </View>
       )}
       {can && !folder && (
-        <View style={{ flexDirection: "row", gap: space.sm }} accessibilityRole="tablist">
+        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.sm }} accessibilityRole="tablist">
           {FILTERS.map((each) => (
-            <Chip key={each.id} label={each.label} selected={filter === each.id} onPress={() => setFilter(each.id)} />
+            <Chip key={each.id} label={each.label} selected={filter === each.id} onPress={() => { select(undefined); setFilter(each.id); }} />
           ))}
         </View>
       )}
@@ -85,17 +94,17 @@ export default function ArtifactList({ dock = false }: { dock?: boolean } = {}) 
     <EmptyState icon={folder ? FolderOpen : Package} title={folder ? "Nothing in this folder" : filter === "media" ? "No media yet" : filter === "files" ? "No files yet" : "No artifacts yet"} />
   );
 
-  return (
+  const content = (
     <View style={{ flex: 1, backgroundColor: hasBackdrop ? "transparent" : colors.canvas }}>
       {hasBackdrop && <BackdropLayer backdrop={backdrop} />}
-      {dock && <CompactHeader title="Files" top={insets.top} left={left} right={right} />}
+      {dock && !shape.duo && <CompactHeader title="Files" top={insets.top} left={left} right={right} />}
       <FlatList<Artifact>
         style={{ backgroundColor: "transparent" }}
         data={can ? list.items : []}
         keyExtractor={(item) => item.id}
         renderItem={({ item }) => (
           <Group flat>
-            <ArtifactRow artifact={item} />
+            <ArtifactRow artifact={item} selected={selected === item.id} onPress={shape.duo && item.kind !== "folder" ? () => select(item.id) : undefined} />
           </Group>
         )}
         ItemSeparatorComponent={Separator}
@@ -105,13 +114,20 @@ export default function ArtifactList({ dock = false }: { dock?: boolean } = {}) 
         onEndReached={() => !list.end && list.more()}
         onEndReachedThreshold={0.5}
         refreshControl={can ? <RefreshControl refreshing={list.refreshing} onRefresh={() => void list.refresh()} tintColor={colors.muted} /> : undefined}
-        contentInsetAdjustmentBehavior={dock ? "never" : "automatic"}
-        contentContainerStyle={{ paddingLeft: left, paddingRight: right, paddingTop: space.sm, paddingBottom: insets.bottom + space.xxl + (dock ? shape.tabRoom : 0) }}
+        contentInsetAdjustmentBehavior={dock || shape.duo ? "never" : "automatic"}
+        contentContainerStyle={{ paddingLeft: left, paddingRight: right, paddingTop: space.sm, paddingBottom: shape.duo ? space.xxl : insets.bottom + space.xxl + (dock ? shape.tabRoom : 0) }}
         showsVerticalScrollIndicator={false}
         initialNumToRender={14}
         windowSize={9}
       />
     </View>
+  );
+  if (!shape.duo) return content;
+  const file = can && selected && list.items.some(item => item.id === selected && item.kind !== "folder");
+  return (
+    <DuoBrowser file title={folder ? title : "Files"} tab={dock} close={() => select(undefined)} detail={file ? <FileDetail id={selected} /> : null}>
+      {content}
+    </DuoBrowser>
   );
 }
 

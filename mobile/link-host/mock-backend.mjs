@@ -1,4 +1,5 @@
 import { DemoImages, IMAGE_TURN } from "./mock-images.mjs";
+import { decide as decideLearning, hostAllows, ownerBot } from "./learning-rules.mjs";
 import { setReaction } from "./message-reactions.mjs";
 import { changedFolders, repositoryName } from "./project-folders.mjs";
 // A stand-in for the desktop app, for developing and testing the phone app without it.
@@ -11,10 +12,12 @@ import { createHash, randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { basename, join, posix } from "node:path";
 import { fileURLToPath } from "node:url";
+import { isDeepStrictEqual } from "node:util";
 import { demoGitHub } from "./mock-prs.mjs";
 import { STARTERS, starterById } from "./starters.mjs";
 import { DemoSignIns } from "./mock-signin.mjs";
 import { DemoUpdates } from "./mock-update.mjs";
+import { MockHooks } from "./mock-hooks.mjs";
 import { DEMO_FEATURED, demoCatalogAdd, demoCatalogList } from "./mock-catalog.mjs";
 import { uploadSkill } from "./skill-import.mjs";
 import { applyInstallDefaults, assignInstall, changePrivateSkill, forgetBotSwitches, forgetInstall, installBots, renameSharedSkill } from "./install-bots.mjs";
@@ -614,6 +617,25 @@ function wikiPath(value) {
   return path;
 }
 const pagePath = (value) => (/\.md$/i.test(wikiPath(value)) ? wikiPath(value) : wikiPath(value) + ".md");
+
+/** The demo's project notes ("project-notebook-v1"), made the first time a phone reads them: bots' notes on the Website project. */
+function demoNotebook(backend) {
+  if (backend.notebookNotes) return backend.notebookNotes;
+  const at = (hours) => new Date(now() - hours * HOUR).toISOString();
+  const bot = (botId, by) => ({ botId, by, author: "bot" });
+  backend.notebookNotes = [
+    { id: "n_demo00001", projectId: "p1", kind: "blocker", text: "The pricing table needs the final annual prices before it can ship.", topic: "Pricing", ...bot("bot-mira", "Mira"), at: at(3) },
+    { id: "n_demo00002", projectId: "p1", kind: "decision", text: "Keep the hero to one line; the long version tested worse on small phones.", topic: "Hero", ...bot("bot-patch", "Patch"), at: at(20), branch: "site/hero-copy", suggestWiki: true },
+    { id: "n_demo00003", projectId: "p1", kind: "handoff", text: "Changelog page is drafted. Next: link it from the footer and the release email.", ...bot("bot-patch", "Patch"), at: at(26), unattended: true, task: { id: "t3", title: "Benchmark the new parser" } },
+    { id: "n_demo00004", projectId: "p1", kind: "finding", text: "Lighthouse drops to 71 on mobile when the walkthrough video autoplays.", topic: "Performance", ...bot("bot-patch", "Patch"), at: at(40), pr: "#42" },
+    { id: "n_demo00005", projectId: "p1", kind: "finding", text: "The old pricing FAQ linked to a page that no longer exists.", ...bot("bot-mira", "Mira"), at: at(70), resolved: { at: at(60), by: "You", reason: "Fixed in the FAQ rewrite." } },
+  ];
+  return backend.notebookNotes;
+}
+/** A demo note as the phone reads it: its project by name, and no field the app keeps for itself. */
+function notebookNote({ projectId, ...note }, project) {
+  return { ...note, project: project.name, ...(note.resolved && { historical: true }) };
+}
 
 class MockWiki {
   constructor(state) {
@@ -1665,7 +1687,7 @@ export class MockBackend {
     // What this stand-in app supports itself, beyond the link's own list.
     // "files-v1": a file out and in as text, without a dialog. "folders-v1": the folder browser.
     // "artifacts-v1": what the bots made or were given, from an index the app keeps (here: made up).
-    this.capabilities = ["main-chat-v1", SYNC_SETTINGS_CAP, WORK_IN_CHAT_CAP, CHAT_DISPLAY_SWITCHES_CAP, "message-reactions-v1", "client-message-id-v1", "voice-turns-v1", "voice-history-v1", "quiet-replies-v1", "routine-delivery-v1", "routine-owner-v1", ...(process.env.BOTKINS_DEV_NO_OUTPUT === "off" ? [] : ["routine-no-output-v1"]), "routine-scripts-v1", "routine-models-v1", "subagent-models-v1", "model-failover-v1", "routine-silent-v1", "routine-notify-targets-v1", "routine-self-destruct-v1", "routine-light-context-v1", "proactive-agent-v2", "proactive-learning-v1", "proactive-team-v1", "background-sync-v1", "proactive-traces-v1", "self-improvement-v1", "upkeep-v1", "continuity-v1", ...(process.env.BOTKINS_DEV_MEMORY_IMPORT === "off" ? [] : ["memory-import-v1"]), ...(process.env.BOTKINS_DEV_TIMEZONES === "off" ? [] : ["timezones-v1"]), "people-graph-v1", "bot-profile-files-v1", "bot-voice-context-v1", "feed-brief-v1", "goal-workspaces-v1", "models-v2", ...(process.env.BOTKINS_DEV_MODELS_REFRESH === "off" ? [] : ["models-refresh-v1"]), ...(process.env.BOTKINS_DEV_PROVIDER_CLI_UPDATE === "off" ? [] : ["provider-cli-update-v1"]), "fast-mode-v1", "side-pane-v1", "files-v1", "folders-v1", "project-artifacts-v1", "artifacts-v1", "secure-input-v1", "chat-title-regeneration-v1", ...(process.env.BOTKINS_DEV_EXPORT === "off" ? [] : ["chat-export-v1"]), ...(process.env.BOTKINS_DEV_USAGE === "off" ? [] : ["provider-usage-v1", "chatgpt-banked-resets-v1"])];
+    this.capabilities = ["main-chat-v1", SYNC_SETTINGS_CAP, WORK_IN_CHAT_CAP, CHAT_DISPLAY_SWITCHES_CAP, "message-reactions-v1", "client-message-id-v1", "voice-turns-v1", "voice-history-v1", "quiet-replies-v1", "routine-delivery-v1", "routine-owner-v1", ...(process.env.BOTKINS_DEV_NO_OUTPUT === "off" ? [] : ["routine-no-output-v1"]), "routine-scripts-v1", "routine-models-v1", "subagent-models-v1", "model-failover-v1", "orchestration-rules-v1", "routine-silent-v1", "routine-notify-targets-v1", "routine-self-destruct-v1", "routine-light-context-v1", "proactive-agent-v2", "proactive-learning-v1", "proactive-team-v1", "background-sync-v1", "proactive-traces-v1", "self-improvement-v1", "upkeep-v1", "continuity-v1", ...(process.env.BOTKINS_DEV_MEMORY_IMPORT === "off" ? [] : ["memory-import-v1"]), ...(process.env.BOTKINS_DEV_TIMEZONES === "off" ? [] : ["timezones-v1"]), "people-graph-v1", "bot-profile-files-v1", "bot-voice-context-v1", "feed-brief-v1", "goal-workspaces-v1", "models-v2", ...(process.env.BOTKINS_DEV_MODELS_REFRESH === "off" ? [] : ["models-refresh-v1"]), ...(process.env.BOTKINS_DEV_PROVIDER_CLI_UPDATE === "off" ? [] : ["provider-cli-update-v1"]), "fast-mode-v1", "side-pane-v1", "files-v1", "folders-v1", "project-artifacts-v1", "project-notebook-v1", "artifacts-v1", "secure-input-v1", "chat-title-regeneration-v1", ...(process.env.BOTKINS_DEV_EXPORT === "off" ? [] : ["chat-export-v1"]), ...(process.env.BOTKINS_DEV_USAGE === "off" ? [] : ["provider-usage-v1", "chatgpt-banked-resets-v1"])];
     this.capabilities.push("chat-goal-v1", "markdown-files-v1");
     if (process.env.BOTKINS_DEV_GEOFENCES !== "off") {
       this.geofenceEvents = [];
@@ -1674,10 +1696,10 @@ export class MockBackend {
         return { ok: true, deduped: false, event: payload, routines: [], workflows: [], proactive: { delivered: false, reason: "demo" } };
       };
     }
-    this.capabilities.push("project-folders-v1", "project-mode-v1", "project-clone-v1", "mark-chats-read-v1", "stop-helper-v1", "child-work-v1", "compaction-models-v1", ROUTINE_RUNS, "usage-export-v1", "usage-range-v1", ...(process.env.BOTKINS_DEV_COST === "off" ? [] : ["usage-cost-v2"]));
+    this.capabilities.push("project-folders-v1", "project-mode-v1", "project-clone-v1", "mark-chats-read-v1", "stop-helper-v1", "child-work-v1", "worker-message-v1", "compaction-models-v1", ROUTINE_RUNS, "usage-export-v1", "usage-range-v1", ...(process.env.BOTKINS_DEV_COST === "off" ? [] : ["usage-cost-v2"]));
     // "project-jobs-v1": BOTKINS_DEV_JOBS=off is a computer from before jobs.
     if (process.env.BOTKINS_DEV_JOBS !== "off") this.capabilities.push("project-jobs-v1");
-    this.capabilities.push("telemetry-v1", PROACTIVE_HOURS);
+    this.capabilities.push("host-resources-v1", "telemetry-v1", PROACTIVE_HOURS);
     // "project-chat-v1": a project's own chat, the agent and model picked per message. BOTKINS_DEV_PROJECT_CHAT=off is an older computer.
     if (process.env.BOTKINS_DEV_PROJECT_CHAT !== "off") this.capabilities.push("project-chat-v1");
     // "project-coordinator-v1": a project's Coordinator, Brief, threads and result cards. BOTKINS_DEV_COORDINATOR=off is an older computer.
@@ -1720,6 +1742,10 @@ export class MockBackend {
     // "app-update-v1": made-up updates of this computer's own Botkins (mock-update.mjs, BOTKINS_DEV_UPDATE).
     this.updates = new DemoUpdates(this, process.env.BOTKINS_DEV_UPDATE);
     if (this.updates.capable) this.capabilities.push("app-update-v1");
+    // Standalone hooks ("hooks-v1", "hooks-market-v1"; mock-hooks.mjs): in memory, and no command ever runs. BOTKINS_DEV_HOOKS=off or =nomarket.
+    this.demoHooks = new MockHooks(this);
+    this.capabilities.push(...this.demoHooks.capabilities);
+    Object.assign(this.handlers, this.demoHooks.handlers());
     // "agent-templates-v1" (docs/agent-templates.md): made-up templates. Left out with BOTKINS_DEV_AGENTS=off.
     if (process.env.BOTKINS_DEV_AGENTS !== "off") this.capabilities.push("agent-templates-v1", "agent-template-bundles-v1");
     // A chat's workspace files ("workspace-files-v1"): BOTKINS_DEV_FILES=off is a computer from before them.
@@ -2151,6 +2177,7 @@ export class MockBackend {
     if (this.spacesOn) {
       this.state.spaces = this.spaceRecords.map((space) => ({
         ...space,
+        apps: this.state.panels.filter(p => p.spaceId === space.id).map(({ id, title, key, blocks, botId, hidden, updatedAt }) => ({ id, title, key, kind: blocks[0]?.type ?? "app", botId, hidden, updatedAt })),
         items: [
           ...this.state.panels.filter((panel) => panel.spaceId === space.id && !panel.hidden).map((panel) => ({ id: panel.id, botId: panel.botId, updatedAt: panel.updatedAt, ...(panel.last && panel.last.at >= panel.updatedAt && { by: panel.last.by }) })),
           ...this.state.board.filter((item) => item.spaceId === space.id && item.status === "open").map((item) => ({ id: item.id, botId: item.botId, updatedAt: item.updatedAt })),
@@ -2192,6 +2219,8 @@ export class MockBackend {
           ...(agent.stoppable && { stoppable: true }),
           ...(agent.parentAgentId && { parentAgentId: agent.parentAgentId }),
           ...(agent.status === "Done" && agent.result && { resultPreview: String(agent.result).slice(0, 200) }),
+          // The demo's subagents take messages ("worker-message-v1").
+          messageable: true,
         };
       });
     }).filter((row) => row.status === "running" || (row.finished ?? row.started) > now() - 86_400_000);
@@ -2207,6 +2236,7 @@ export class MockBackend {
       ...(agent.prompt && { prompt: agent.prompt }),
       ...(agent.result && { result: agent.result }),
       ...(agent.reasoning?.length && { reasoning: agent.reasoning }),
+      ...(agent.messages?.length && { messages: agent.messages }),
       log: (run.steps ?? []).filter((step) => step.agentId === id).map((step) => ({
         id: step.id,
         ...(step.name && { name: step.name }),
@@ -2594,6 +2624,17 @@ export class MockBackend {
     if (!placeProjectCard(chat, card, { now: now(), text })) return;
     chat.time = now();
     this.changed();
+  }
+  /** A bot's synthetic learning history, kept per bot so Undo sticks (botLearning, setBotLearning). */
+  learningHistoryOf(id, fresh, day) {
+    this.learningHistory ??= new Map();
+    if (!this.learningHistory.has(id)) {
+      this.learningHistory.set(id, fresh ? [
+        { id: "demo-change-2", at: day(1), target: "USER.md", change: "- Give times in Central.", why: "You corrected the time zone twice", scope: "own", status: "watching", evidence: "2 corrections in 2 chats", watch: "central|time zone", before: { turns: 30, friction: 4, rate: 13.3 }, after: { turns: 12, friction: 0, rate: 0 }, verdict: "wait", reason: "too few turns since the change", usage: { input: 3400, output: 210, cacheRead: 900, cost: 0.0042, model: "cheap-model" }, canUndo: true },
+        { id: "demo-change-1", at: day(6), target: "memory", change: "Prefers metric units", why: "You said so", scope: "own", status: "kept", note: "the watched problem has not come back", canUndo: false, undoNote: "This was changed again since, so Botkins left it as it is. Edit it by hand if you still want it gone." },
+      ] : []);
+    }
+    return this.learningHistory.get(id);
   }
   bot(id) {
     const bot = this.state.bots.find((b) => b.id === id);
@@ -3151,6 +3192,7 @@ export class MockBackend {
     },
     appInfo: () => ({ version: this.updates?.current ?? "0.8.0-demo", electron: "42", chrome: "148", platform: process.platform }),
     // Usage and diagnostics ("telemetry-v1"): the demo's own fixed ids, and a switch that sends nothing anywhere.
+    hostResources: () => ({ metrics: { cores: 4, pressure: null, runnable: null }, capacity: 3, isolation: "Demo", jobs: [] }),
     telemetryStatus: () => ({ enabled: this.telemetryOn !== false, chosen: this.telemetryOn !== false, locked: null, objectId: "00000000-0000-4000-8000-000000000001", deviceId: "00000000-0000-4000-8000-000000000002", source: "desktop" }),
     setTelemetry: (on) => {
       this.telemetryOn = on === true;
@@ -3160,6 +3202,22 @@ export class MockBackend {
       const { appearance, ...rest } = patch ?? {};
       const settings = this.state.settings;
       if ("computerUseModel" in rest) throw new Error("Choose a computer-use model with setModel.");
+      // The owner's orchestration rules ("orchestration-rules-v1"): a whole list. As on the computer, only a bot's
+      // rules carry `by`/`updatedAt`: an unchanged one keeps them, and a rule the owner edits or adds has none.
+      if ("orchestrationRules" in rest) {
+        if (!Array.isArray(rest.orchestrationRules) || rest.orchestrationRules.length > 64) throw new Error("Keep at most 64 rules.");
+        const before = new Map((settings.orchestrationRules ?? []).map((rule) => [rule.id, rule]));
+        rest.orchestrationRules = rest.orchestrationRules.map((rule) => {
+          if (!rule || typeof rule.id !== "string" || !(rule.preferredModel || rule.defaultEffort || rule.allowedEfforts?.length)) throw new Error("Give each rule a preferred model, a default thinking level or allowed levels.");
+          const { by, updatedAt, ...fields } = rule;
+          const old = before.get(rule.id);
+          if (old) {
+            const { by: oldBy, updatedAt: oldAt, ...oldFields } = old;
+            if (isDeepStrictEqual(oldFields, fields)) return old;
+          }
+          return fields;
+        });
+      }
       for (const key of ["computerUse", "realtimeComputerUse"]) {
         if (key in rest && typeof rest[key] !== "boolean") throw new Error("Choose on or off");
       }
@@ -3786,7 +3844,7 @@ export class MockBackend {
           people[who] = { on: true, notify: true, ...people[who], ...own };
         }
       }
-      const next = (bots[id] = { ...start, ...shared, people });
+      const next = (bots[id] = { ...start, ...shared, people, alertPolicy: "agent" });
       if (next.enabled) delete next.pausedBy;
       // So that the demo has something to show: a person the bot now looks out for gets one made-up alert, with an offer.
       if (this.state.proactive.enabled && next.enabled && next.setUp && next.people[person]?.on && ![...this.proactiveAlerts.values()].some((alert) => alert.botId === id && alert.person === person)) this.demoAlert(bot, person);
@@ -4232,6 +4290,9 @@ export class MockBackend {
         upkeepPasses: [],
         upkeepRuns: runs,
         openRepairs: [],
+        // The on-demand learning history with Undo (desktop/hill-climber.mjs history), synthetic.
+        history: this.learningHistoryOf(id, fresh, day).map((h) => ({ ...h })),
+        proposals: [],
         learnedSkills: (
           bot.learnedSkills ??
           (fresh && id === "bot-mira"
@@ -4300,6 +4361,17 @@ export class MockBackend {
     },
     setBotLearning(id, patch) {
       const bot = this.bot(id);
+      // Undo goes alone and takes back one learned change; a second Undo of it changes nothing.
+      if (patch?.undo !== undefined) {
+        if (Object.keys(patch).length > 1) throw new Error("Undo is sent on its own.");
+        const entry = this.learningHistoryOf(id, !this.learningReset?.has(id), (n) => new Date(Date.now() - n * 86_400_000).toISOString()).find((h) => h.id === patch.undo);
+        if (!entry) throw new Error("That change isn't in the history.");
+        if (entry.status !== "reverted") {
+          if (!entry.canUndo) throw new Error(entry.undoNote ?? "This was changed again since, so Botkins left it as it is. Edit it by hand if you still want it gone.");
+          Object.assign(entry, { status: "reverted", byYou: true, canUndo: false, note: "Undone by you" });
+        }
+        return this.handlers.botLearning.call(this, id);
+      }
       const next = { ...bot.learning };
       for (const key of ["on", "report", "upkeep"]) if (typeof patch?.[key] === "boolean") next[key] = patch[key];
       if (patch?.maxChanges !== undefined && patch.maxChanges !== null && !(Number.isInteger(patch.maxChanges) && patch.maxChanges >= 1 && patch.maxChanges <= 10)) throw new Error("Changes per review is a whole number from 1 to 10.");
@@ -4353,6 +4425,31 @@ export class MockBackend {
       bot.learning = Object.keys(next).length ? next : undefined;
       if (patch?.reset === true) (this.learningReset ??= new Set()).add(id);
       return this.handlers.botLearning.call(this, id);
+    },
+    // The computer's learning policy ("learning-policy-v1"): every write is decided by the host's own rules
+    // (learning-rules.mjs decide), held in memory, and runs the same cases (desktop/test/fixtures/learning-policy-cases.mjs).
+    learningPolicy() {
+      const p = (this.learningPolicyState ??= { revision: 0, consent: { state: "unset" }, showUpdates: false, optedOut: [], fields: {}, requests: [], receipts: [] });
+      const on = hostAllows(p);
+      const owned = this.state.bots.filter(ownerBot);
+      return { v: 1, available: true, revision: p.revision, consent: { ...p.consent }, needsAnswer: p.consent.state === "unset", on, showUpdates: p.showUpdates,
+        agents: owned.map((b) => ({ id: b.id, on: !p.optedOut.includes(b.id), learning: on && !p.optedOut.includes(b.id) })), receipts: p.receipts.slice(-50).reverse() };
+    },
+    setLearningPolicy(change) {
+      this.handlers.learningPolicy.call(this);
+      const p = this.learningPolicyState;
+      const view = () => this.handlers.learningPolicy.call(this);
+      const decision = decideLearning(p, change, this.state.bots);
+      if (decision.kind === "retry") return { applied: false, reason: "retry", revision: decision.revision, view: view() };
+      if (decision.kind === "answered" || decision.kind === "conflict") return { applied: false, reason: decision.kind, revision: p.revision, view: view() };
+      if (decision.kind === "noop") return { applied: true, revision: p.revision, view: view() };
+      const at = new Date().toISOString();
+      Object.assign(p, decision.next, { consent: { ...decision.next.consent, at } });
+      p.receipts.push(...decision.changes.filter((c) => !c.silent).map((c, i) => ({ id: "lrc_mock_" + p.revision + "_" + i, at, revision: p.revision, ...c })));
+      // The one owner-only marker other open devices watch, as the host projects it.
+      this.state.settings.learningRevision = p.revision;
+      this.changed();
+      return { applied: true, revision: p.revision, view: view() };
     },
     upkeepRuns(botId, limit) {
       const n = typeof limit === "number" && limit > 0 ? limit : 50;
@@ -4805,6 +4902,7 @@ export class MockBackend {
       if (asked) {
         const what = asked[1].trim();
         const spaceId = this.spacesOn ? (chat.spaceId ?? this.builtin(chat.createdBy || "owner", "today")?.id) : undefined;
+        if (spaceId && this.spaceOf(spaceId).standalone && this.state.panels.some(p => p.spaceId === spaceId)) throw new Error("A Space holds one app.");
         if (spaceId) this.touch(spaceId);
         this.state.panels.push({ ...(spaceId && { spaceId }), ...(chat.createdBy && { createdBy: chat.createdBy }), id: "panel-" + randomUUID().slice(0, 8), key: randomUUID().slice(0, 8), botId: chat.botId, chatId: id, title: clip(what.split("\n")[0], 40), hidden: false, size: "small", revision: 1, updatedAt: now(), routine: null, blocks: [{ type: "markdown", text: "A made-up panel for: " + what }], asks: ["Add last week's numbers", "Make it a chart"] });
       }
@@ -4820,6 +4918,18 @@ export class MockBackend {
     // One subagent or teammate worker in full ("child-work-v1").
     childWorkDetail(chatId, id) {
       return this.childWorkDetail(chatId, id);
+    },
+    // A person's message to a subagent ("worker-message-v1"). The demo steers one that works and answers one that finished at once.
+    messageWorker(chatId, id, text) {
+      const agent = this.state.runs.find((run) => run.chatId === chatId && run.agents?.some((one) => one.id === id))?.agents.find((one) => one.id === id);
+      if (!agent) throw new Error("That subagent is no longer listed.");
+      const working = agent.status === "Running";
+      agent.messages ??= [];
+      if (!working && agent.result) agent.messages.push({ role: "assistant", text: agent.result, time: now() - 1 });
+      agent.messages.push({ role: "user", text, time: now(), ...(working && { steered: true }) });
+      if (!working) agent.result = "This is the demo computer, so nothing ran. On your own computer the subagent picks the task up again from here.";
+      this.changed();
+      return { delivery: working ? "steer" : "follow-up" };
     },
     // Image generation ("image-gen-v1"; link-host/mock-images.mjs): made-up settings and Try again.
     "images.settings"() {
@@ -5093,8 +5203,9 @@ export class MockBackend {
       }
       return [...MODELS.filter((m) => on[m.provider]?.enabled), ...keyed].map((m) => ({ ...m, ...details[m.provider + "/" + m.id] }));
     },
-    updateProviderCli(id) {
+    updateProviderCli(id, options) {
       const target = PROVIDERS.find((p) => p.id === id);
+      if (options !== undefined && options?.channel !== "stable" && options?.channel !== "prerelease") throw new Error("Choose stable or prerelease updates.");
       if (!target) throw new Error("Unknown model provider");
       if (KEYED[id]) throw new Error(target.name + " doesn't use a separate CLI tool.");
       this.cliUpdated ??= new Set();
@@ -5157,17 +5268,19 @@ export class MockBackend {
       return PROVIDERS.filter((p) => keyed || !KEYED[p.id]).map((p) => keyedStatus(this, p, { ...this.signIns.status(p, capable), enabled: !!this.state.settings.providers[p.id]?.enabled, ...(capable && KEYED[p.id] && { signInWays: { guided: false, token: true } }) }));
     },
     setModel(scope, id, value, fastMode) {
-      if (scope === "computerUse") {
-        if (id !== null || value === undefined) throw new Error("Choose a computer-use model or clear it with null.");
+      if (scope === "computerUse" || scope === "avatar") {
+        const key = scope === "avatar" ? "avatarModel" : "computerUseModel";
+        const label = scope === "avatar" ? "avatar" : "computer-use";
+        if (id !== null || value === undefined) throw new Error(`Choose a ${label} model or clear it with null.`);
         if (fastMode !== undefined) throw new Error("Unknown fast mode or scope");
-        if (value === null) delete this.state.settings.computerUseModel;
+        if (value === null) delete this.state.settings[key];
         else {
-          if (value.provider === "botkins-router" || (value.model === "router" && !value.provider)) throw new Error("Botkins Router can't be the computer-use model.");
-          const model = this.handlers.models.call(this, { computerUse: true }).find((entry) => entry.id === value.model && (!value.provider || entry.provider === value.provider) && (!value.source || entry.source === value.source));
+          if (value.provider === "botkins-router" || (value.model === "router" && !value.provider)) throw new Error(`Botkins Router can't be the ${label} model.`);
+          const model = this.handlers.models.call(this, { computerUse: scope === "computerUse" }).find((entry) => entry.id === value.model && (!value.provider || entry.provider === value.provider) && (!value.source || entry.source === value.source));
           if (!model?.available) throw new Error("That model is unavailable in your account.");
           const effort = value.reasoningEffort;
           if (effort != null && !model.efforts.includes(effort)) throw new Error("That thinking level is unavailable for " + model.name + ".");
-          this.state.settings.computerUseModel = { model: model.id, provider: model.provider, ...(model.source && { source: model.source }), ...(effort && { reasoningEffort: effort }) };
+          this.state.settings[key] = { model: model.id, provider: model.provider, ...(model.source && { source: model.source }), ...(effort && { reasoningEffort: effort }) };
         }
         return;
       }
@@ -5211,6 +5324,19 @@ export class MockBackend {
     modelHolds() {
       this.state.modelHolds ??= [{ kind: "quota", key: "model:copilot/gpt-5", provider: "copilot", model: "gpt-5", since: Date.now(), until: Date.now() + 6 * 60 * 60 * 1000, strikes: 1, reason: "429 Too Many Requests" }];
       return this.state.modelHolds;
+    },
+    /** The demo's preview of a dispatch under the rules ("orchestration-rules-v1"): each field that a rule names must match; later rules win. */
+    previewOrchestration(input = {}) {
+      const rules = (input.rules ?? this.state.settings.orchestrationRules ?? []).filter((rule) => rule.enabled !== false);
+      const family = (id, prefix) => !!id && id.toLowerCase().startsWith(prefix.toLowerCase()) && (id.length === prefix.length || /[-._/:@ ]/.test(id[prefix.length]));
+      const hit = rules.filter((r) => (!r.provider || r.provider === input.provider) && (!r.model || r.model === input.model) && (!r.family || family(input.model, r.family)) && (!r.role || r.role === input.role) && (!r.workType || r.workType === input.workType) && (!r.botId || r.botId === input.botId));
+      let provider = input.provider, model = input.model, effort = input.effort, fallback;
+      for (const rule of hit) if (rule.preferredModel) { const at = rule.preferredModel.indexOf("/"); provider = rule.preferredModel.slice(0, at); model = rule.preferredModel.slice(at + 1); }
+      const allowed = hit.findLast((rule) => rule.allowedEfforts)?.allowedEfforts;
+      const preferred = hit.findLast((rule) => rule.defaultEffort)?.defaultEffort;
+      if (effort && allowed && !allowed.includes(effort)) { fallback = effort + " isn't allowed here"; effort = undefined; }
+      effort ??= preferred;
+      return { ...(provider && { provider }), ...(model && { model }), ...(effort && { effort }), matched: hit.map((rule) => rule.id), ...(fallback && { fallback }) };
     },
     clearModelHold(key) {
       const before = this.handlers.modelHolds.call(this);
@@ -5668,9 +5794,10 @@ export class MockBackend {
       this.touch(panel.spaceId);
     },
     // A new panel: a chat with the bot, in that space, and the person's sentence as "/today-panel" sends it.
-    "spaces.newPanel"({ spaceId, botId, prompt, start, refresh, projectId }) {
+    "spaces.newPanel"({ spaceId, botId, prompt, start, refresh, projectId, standalone }) {
       this.spaceOf(spaceId);
       if (projectId && !this.state.projects.some((project) => project.id === projectId)) throw new Error("This project no longer exists.");
+      if (standalone) spaceId = this.newSpace(clip(prompt, 40), { standalone: true, ...(this.caller.id !== "owner" && { createdBy: this.caller.id }) }).id;
       if (this.state.panels.filter((panel) => panel.spaceId === spaceId).length >= SPACE_LIMIT.panels) throw new Error("A space holds up to " + SPACE_LIMIT.panels + " panels. Remove one first.");
       const chatId = this.handlers.createChat.call(this, botId);
       const chat = this.chat(chatId);
@@ -5694,10 +5821,19 @@ export class MockBackend {
       this.handlers.send.call(this, chatId, asked);
       return { chatId };
     },
-    "spaces.movePanel"(panelId, { spaceId, before }) {
+    "spaces.movePanel"(panelId, { spaceId, before, standalone }) {
       const panel = this.panelOf(panelId);
-      this.spaceOf(spaceId);
+      const page = this.spaceOf(spaceId);
       const from = panel.spaceId;
+      if (standalone) {
+        if (from !== spaceId) throw new Error("This app moved. Open it again from Spaces.");
+        if (page.standalone) return { id: page.id };
+        const app = this.newSpace(panel.title, { standalone: true, createdBy: page.createdBy });
+        panel.spaceId = app.id;
+        this.touch(from);
+        return { id: app.id };
+      }
+      if (from !== spaceId && (page.standalone || this.spaceOf(from).standalone)) throw new Error("A Space holds one app.");
       const rest = this.state.panels.filter((item) => item.id !== panelId);
       const at = before ? rest.findIndex((item) => item.id === before && item.spaceId === spaceId) : -1;
       panel.spaceId = spaceId;
@@ -6559,6 +6695,78 @@ export class MockBackend {
       if (items.length) project.artifacts = items.map((item) => item.id);
       else delete project.artifacts;
       return { items };
+    },
+    // "project-notebook-v1": a project's working notes in one view. Made up for the Website project; the owner writes and resolves as "You".
+    projectNotebook(id, query = {}) {
+      const project = this.state.projects.find((p) => p.id === id);
+      if (!project) throw new Error("Unknown project");
+      const { view = "overview", limit = 24 } = query;
+      const words = query.query?.trim().toLowerCase();
+      const all = demoNotebook(this)
+        .filter((note) => note.projectId === id)
+        .filter((note) => (!query.kind || note.kind === query.kind) && (!query.author || note.by === query.author) && (!query.topic || note.topic === query.topic))
+        .filter((note) => (!query.task || note.task?.id === query.task || note.task?.title === query.task) && (!query.since || note.at >= query.since) && (!query.until || note.at <= query.until))
+        .filter((note) => {
+          if (!words) return true;
+          const number = note.pr?.match(/(?:^#?|\/pull\/)(\d+)/)?.[1];
+          if (number && words === `pr ${number}`) return true;
+          return [note.text, note.topic, note.by, note.pr, number && "#" + number].some(value => value?.toLowerCase().includes(words));
+        })
+        .toSorted((a, b) => b.at.localeCompare(a.at));
+      const shown = (note) => notebookNote(note, project);
+      // A note's revisions, newest first: from the note that replaced it last, back through what each replaced.
+      if (query.history !== undefined) {
+        const mine = demoNotebook(this).filter((note) => note.projectId === id);
+        const byId = (key) => mine.find((note) => note.id === key);
+        const seen = new Set();
+        let note = byId(query.history);
+        if (!note) throw new Error("There is no note with that id in this project.");
+        while (note.resolved?.replacedBy && byId(note.resolved.replacedBy) && !seen.has(note.id)) seen.add(note.id), (note = byId(note.resolved.replacedBy));
+        const chain = [];
+        for (seen.clear(); note && !seen.has(note.id); note = note.replaces ? byId(note.replaces) : null) seen.add(note.id), chain.push(shown(note));
+        return { notes: chain };
+      }
+      if (view === "wiki") {
+        const pages = [...this.wiki.scan().values()].filter((page) => page.path.startsWith("projects/") && !page.template && page.title.toLowerCase() === project.name.toLowerCase());
+        const titles = new Set(pages.map(page => page.title.toLowerCase()));
+        const related = all.filter(note => !note.suggestWiki && !note.resolved && !note.historical && titles.has(note.topic?.toLowerCase()));
+        return {
+          notes: all.filter(note => note.suggestWiki && !note.resolved).map(shown),
+          pages: pages.map(page => ({ path: page.path, title: page.title, summary: page.summary, updatedAt: this.wiki.pages.get(page.path).updatedAt })),
+          related: related.slice(0, 12).map(shown),
+        };
+      }
+      if (view === "journal") {
+        const from = Number(query.cursor ?? 0) || 0;
+        const page = all.slice(from, from + limit);
+        return { notes: page.map(shown), ...(from + limit < all.length && { next: String(from + limit) }) };
+      }
+      // The overview: what holds now, a few of each kind, the ones that need attention first.
+      const current = all.filter((note) => !note.resolved);
+      return { notes: ["blocker", "decision", "handoff", "finding"].flatMap((kind) => current.filter((note) => note.kind === kind).slice(0, 5)).map(shown) };
+    },
+    saveProjectNote(id, input) {
+      const project = this.state.projects.find((p) => p.id === id);
+      if (!project) throw new Error("Unknown project");
+      const text = String(input?.text ?? "").trim().replace(/\s*\n+\s*/g, " ");
+      if (!text) throw new Error("Give the note.");
+      if (text.length > 600) throw new Error("Keep the note under 600 characters.");
+      const notes = demoNotebook(this);
+      const old = input.replaces ? notes.find((note) => note.id === input.replaces && note.projectId === id) : null;
+      if (input.replaces && !old) throw new Error("There is no note with that id.");
+      const { kind, topic, branch, pr, commit, artifact, suggestWiki } = input;
+      const note = { id: "n_" + randomUUID().replaceAll("-", "").slice(0, 10), projectId: id, kind, text, by: "You", author: "person", at: new Date().toISOString(), ...(topic && { topic }), ...(branch && { branch }), ...(pr && { pr }), ...(commit && { commit }), ...(artifact && { artifact }), ...(suggestWiki && { suggestWiki }), ...(old && { replaces: old.id }) };
+      notes.push(note);
+      if (old && !old.resolved) old.resolved = { at: note.at, by: "You", replacedBy: note.id };
+      return notebookNote(note, project);
+    },
+    resolveProjectNote(id, noteId, reason) {
+      const project = this.state.projects.find((p) => p.id === id);
+      if (!project) throw new Error("Unknown project");
+      const note = demoNotebook(this).find((each) => each.id === noteId && each.projectId === id);
+      if (!note) throw new Error("There is no note with that id.");
+      note.resolved ??= { at: new Date().toISOString(), by: "You", ...(reason && { reason }) };
+      return notebookNote(note, project);
     },
     // A project's changes are made up (the folder itself is never read or touched). Committing clears them.
     projectChanges(id, folder) {

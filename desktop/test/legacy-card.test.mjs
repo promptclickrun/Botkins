@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { hasUnsupportedA2uiComponent, validateA2uiComponent } from "../desktop/link/a2ui.mjs";
+import { hasUnsupportedA2uiComponent, validateA2uiComponent, validateSurfaceTree } from "../desktop/link/a2ui.mjs";
 import { legacyCard, panelSurface, quickReplies } from "../src/shared/legacyCard.ts";
 
 test("informational panel blocks render without a nested card, chat event or old chart renderer", () => {
@@ -115,5 +115,19 @@ test("both chat clients route history and suggestions through A2UI without a leg
     assert.match(route, /<HistoryCard /);
     assert.doesNotMatch(route, /<Blocks?\b|ReviewSheet|"Review"/);
     assert.doesNotMatch(source, /import \{ Block \} from "\.\/Today"|import \{ [^}]*\bBlocks\b[^}]*\} from "@\/ui"/);
+  }
+});
+
+test("local history projections pass v1.0 ComponentId and tree validation with odd card IDs", () => {
+  const odd = "a b-c:d/é";
+  const surfaces = [
+    legacyCard({ id: odd, title: "T", replies: ["Go"], blocks: [{ type: "markdown", text: "[x](https://example.org)" }, { type: "html", frame: "f", height: 1 }] }, () => {}, () => {}).surface,
+    quickReplies(odd, [{ label: "Yes", prompt: "A", description: "first" }], () => {}).surface,
+    panelSurface({ type: "list", items: ["a", "b"] }),
+  ];
+  assert.deepEqual(surfaces.map(s => s.surfaceId.slice(0, 8)), ["card-a b", "options-", "card-pan"]);
+  for (const surface of surfaces) {
+    surface.components.forEach((component, i) => validateA2uiComponent(component, i, { surfaceCatalogId: surface.catalogId }));
+    assert.deepEqual(validateSurfaceTree(surface).errors, [], surface.surfaceId);
   }
 });

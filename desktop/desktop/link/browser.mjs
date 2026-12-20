@@ -13,7 +13,7 @@
 // - Every tool call waits in a lean per-browser ask stream (`meta` + `asks` only: the extension
 //   never receives chats, runs, spaces, or text streams, keeping relay traffic minimal).
 import { randomBytes } from "node:crypto";
-import { COMPUTER_USE_MODEL_CAP } from "./settings-sync.mjs";
+import { AVATAR_MODEL_CAP, COMPUTER_USE_MODEL_CAP } from "./settings-sync.mjs";
 import { Failure } from "./tools.mjs";
 
 export const BROWSER_CAPABILITY = "browser-v1";
@@ -508,7 +508,7 @@ export class BrowserTools {
       name: meta.name,
       serverId: meta.serverId,
       protocol: meta.protocol,
-      capabilities: (meta.capabilities ?? []).filter((name) => name !== COMPUTER_USE_MODEL_CAP),
+      capabilities: (meta.capabilities ?? []).filter((name) => name !== COMPUTER_USE_MODEL_CAP && name !== AVATAR_MODEL_CAP && name !== "generated-avatars-v1"),
       you: { kind: "browser", deviceId: device.id },
     });
     view.names = ["meta", "asks"];

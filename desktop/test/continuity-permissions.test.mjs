@@ -1668,7 +1668,7 @@ describe("Continuity 14 — Sentinel Round 2 regressions", () => {
     const cardId = randomUUID();
     mkdirSync(apps.folder(cardId), { recursive: true });
     writeFileSync(join(apps.folder(cardId), "view.html"), "<div>v</div>");
-    writeFileSync(join(apps.folder(cardId), "payload.json"), JSON.stringify({ server: server.id, tool: { name: "GMAIL_LIST_MESSAGES" }, input: {}, result: {}, csp: { resourceDomains: [], connectDomains: [] } }));
+    writeFileSync(join(apps.folder(cardId), "payload.json"), JSON.stringify({ server: server.id, accountScope: { person: null, audience: ["owner"] }, tool: { name: "GMAIL_LIST_MESSAGES" }, input: {}, result: {}, csp: { resourceDomains: [], connectDomains: [] } }));
     ws.state.runs.push({ id: "r-card2", chatId: chat.id, mcpApps: [{ id: cardId, server: server.name }] });
     let calls = 0;
     const up = { closed: false, call: async () => (calls++, { content: [{ type: "text", text: "sent" }] }), read: async () => ({ contents: [] }) };
@@ -1732,7 +1732,7 @@ describe("Continuity 14 — Sentinel Round 2 regressions", () => {
       const id = randomUUID();
       mkdirSync(apps.folder(id), { recursive: true });
       writeFileSync(join(apps.folder(id), "view.html"), "<div>cached</div>");
-      writeFileSync(join(apps.folder(id), "payload.json"), JSON.stringify({ server: server.id, input: {}, result: {}, csp: { resourceDomains: [], connectDomains: [] }, ...payload }));
+      writeFileSync(join(apps.folder(id), "payload.json"), JSON.stringify({ server: server.id, accountScope: { person: null, audience: ["owner"] }, input: {}, result: {}, csp: { resourceDomains: [], connectDomains: [] }, ...payload }));
       ws.state.runs.push({ id: "run-" + id, chatId: chat.id, mcpApps: [{ id, server: server.name }] });
       return id;
     };
@@ -1897,7 +1897,7 @@ describe("Continuity 14 — Sentinel Round 3 regressions", () => {
     const cardId = randomUUID();
     mkdirSync(apps.folder(cardId), { recursive: true });
     writeFileSync(join(apps.folder(cardId), "view.html"), "<div>v</div>");
-    writeFileSync(join(apps.folder(cardId), "payload.json"), JSON.stringify({ server: server.id, tool: { name: "GMAIL_LIST_MESSAGES" }, input: {}, result: {}, csp: { resourceDomains: [], connectDomains: [] } }));
+    writeFileSync(join(apps.folder(cardId), "payload.json"), JSON.stringify({ server: server.id, accountScope: { person: null, audience: ["owner"] }, tool: { name: "GMAIL_LIST_MESSAGES" }, input: {}, result: {}, csp: { resourceDomains: [], connectDomains: [] } }));
     ws.state.runs.push({ id: "r-" + cardId, chatId: chat.id, mcpApps: [{ id: cardId, server: server.name }] });
     const state = { calls: 0, beforeOrigin: null };
     const up = { closed: false, read: async () => ({ contents: [] }) };
@@ -1974,7 +1974,7 @@ describe("Continuity 14 — Sentinel Round 3 regressions", () => {
       const id = randomUUID();
       mkdirSync(apps.folder(id), { recursive: true });
       writeFileSync(join(apps.folder(id), "view.html"), "<div>cached</div>");
-      writeFileSync(join(apps.folder(id), "payload.json"), JSON.stringify({ server: server.id, input: {}, result: {}, csp: { resourceDomains: [], connectDomains: [] }, ...payload }));
+      writeFileSync(join(apps.folder(id), "payload.json"), JSON.stringify({ server: server.id, accountScope: { person: null, audience: ["owner"] }, input: {}, result: {}, csp: { resourceDomains: [], connectDomains: [] }, ...payload }));
       ws.state.runs.push({ id: "run-" + id, chatId: chat.id, mcpApps: [{ id, server: server.name }] });
       return id;
     };
@@ -2196,7 +2196,7 @@ describe("Continuity 14 — Sentinel Round 5 regressions", () => {
     const cardId = randomUUID();
     mkdirSync(apps.folder(cardId), { recursive: true });
     writeFileSync(join(apps.folder(cardId), "view.html"), "<div>v</div>");
-    writeFileSync(join(apps.folder(cardId), "payload.json"), JSON.stringify({ server: server.id, tool: { name: "GMAIL_LIST_MESSAGES" }, input: {}, result: {}, csp: { resourceDomains: [], connectDomains: [] } }));
+    writeFileSync(join(apps.folder(cardId), "payload.json"), JSON.stringify({ server: server.id, accountScope: { person: null, audience: ["owner"] }, tool: { name: "GMAIL_LIST_MESSAGES" }, input: {}, result: {}, csp: { resourceDomains: [], connectDomains: [] } }));
     ws.state.runs.push({ id: "r-" + cardId, chatId: chat.id, mcpApps: [{ id: cardId, server: server.name }] });
     const up = { closed: false, read: async () => ({ contents: [] }) };
     apps.upstreams.set(server.id, up);

@@ -4,9 +4,11 @@ import { useEffect, useState } from "react";
 import { ActivityIndicator, Linking, View } from "react-native";
 import { formatCode, normalizeHost } from "@/link/pairing";
 import { isRelayHost } from "@/link/relay";
-import { canLookNearby, useNearby } from "@/state/nearby";
+import { canLookNearby, type NearbyComputer, useNearby } from "@/state/nearby";
 import { Button, Field, Group, IconTile, Label, Row, Sheet, space, T, useTheme } from "@/ui";
 import { usePairing } from "./usePairing";
+
+const computerKey = (computer: NearbyComputer) => computer.id ? `id:${computer.id}` : `name:${computer.name}`;
 
 /**
  * Pairing with the code alone. The phone finds the computers on this network by itself; the
@@ -21,7 +23,7 @@ export default function Manual() {
   // A pairing code typed in Join's invite field arrives here (joinLogic.ts).
   const given = useLocalSearchParams<{ code?: string }>().code;
   const [code, setCode] = useState(typeof given === "string" ? given : "");
-  const { busy, error, errorCode, start, clear } = usePairing();
+  const { busy, error, errorCode, start, clear, close } = usePairing();
   const { computers, looking, blocked } = useNearby(!typing);
 
   // After a few seconds with nothing found, say what to check.
@@ -33,8 +35,8 @@ export default function Manual() {
     return () => clearTimeout(timer);
   }, [typing]);
 
-  // One computer nearby is the one; with several, the person says which.
-  const chosen = computers.find((computer) => computer.name === picked) ?? (computers.length === 1 ? computers[0] : undefined);
+  // Once chosen, do not silently redirect the draft if discovery replaces that computer.
+  const chosen = picked ? computers.find((computer) => computerKey(computer) === picked) : computers.length === 1 ? computers[0] : undefined;
   // A typed address is direct only: a relay address comes from the QR code.
   const typed = normalizeHost(address);
   const host = typing ? (typed && !isRelayHost(typed) ? typed : null) : (chosen?.host ?? null);
@@ -49,13 +51,14 @@ export default function Manual() {
   const problem = error && errorCode === "not-found" && portless ? "Your computer didn't answer. Add the port it shows after the address." : error;
 
   return (
-    <Sheet title="Enter code">
+    <Sheet title="Enter code" onClose={close}>
       {typing ? (
         <View style={{ gap: space.sm }}>
           <Field
             label="Address"
             placeholder="192.168.1.20:47610"
             value={address}
+            editable={!busy}
             onChangeText={(text) => {
               setAddress(text);
               clear();
@@ -76,13 +79,14 @@ export default function Manual() {
           <Group>
             {computers.map((computer) => (
               <Row
-                key={computer.name}
+                key={computerKey(computer)}
                 leading={<IconTile icon={Monitor} />}
                 title={computer.name}
+                disabled={busy}
                 subtitle={computer.host ? undefined : "Finding its address…"}
-                trailing={chosen?.name === computer.name ? <Check size={20} color={colors.accentText} strokeWidth={2.6} accessibilityLabel="Chosen" /> : undefined}
+                trailing={chosen === computer ? <Check size={20} color={colors.accentText} strokeWidth={2.6} accessibilityLabel="Chosen" /> : undefined}
                 onPress={() => {
-                  setPicked(computer.name);
+                  setPicked(computerKey(computer));
                   clear();
                 }}
               />
@@ -106,7 +110,9 @@ export default function Manual() {
         label="Code"
         placeholder="XXXX-XXXX-XXXX"
         value={formatCode(code)}
+        editable={!busy}
         onChangeText={(text) => {
+          if (!typing && chosen && !picked && text) setPicked(computerKey(chosen));
           setCode(text);
           clear();
         }}

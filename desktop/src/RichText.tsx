@@ -126,6 +126,9 @@ const open = (href: string) => (e: { preventDefault(): void; stopPropagation(): 
 };
 /** True inside a link. An image there is part of that link, not a second link of its own. */
 const InLink = createContext(false);
+// A card owns navigation. Never put its unchecked target into an href,
+// where a middle click or the browser context menu could bypass it.
+const Navigate = createContext<((href: string) => void) | undefined>(undefined);
 
 type PromptTags = { promptTags?: string[]; tagAction?: (label: string) => (() => void) | undefined };
 const TagAction = createContext<PromptTags["tagAction"]>(undefined);
@@ -140,7 +143,9 @@ function PromptTag({ text }: { text: string }) {
 
 /** A link in the text: web addresses open in the browser; a footnote link moves within the text. */
 function Anchor({ href, children }: { href?: string; children?: ReactNode }) {
+  const navigate = useContext(Navigate);
   const url = web(href);
+  if (url && navigate) return <button type="button" role="link" className="prompt-link" onClick={() => navigate(url)}><InLink.Provider value>{children}</InLink.Provider></button>;
   if (url)
     return (
       <a href={url} title={url} onClick={open(url)}>
@@ -167,7 +172,9 @@ function Anchor({ href, children }: { href?: string; children?: ReactNode }) {
 /** An image is never loaded. It shows as a link to the picture, or as a label when it sits inside a link. */
 function Picture({ src, alt }: { src?: unknown; alt?: string }) {
   const inLink = useContext(InLink);
+  const navigate = useContext(Navigate);
   const url = web(src);
+  if (url && !inLink && navigate) return <button type="button" role="link" className="md-image prompt-link" onClick={() => navigate(url)}><ImageIcon size={13} aria-hidden="true" />{alt || "Image"}</button>;
   if (url && !inLink)
     return (
       <a className="md-image" href={url} title={url} onClick={open(url)}>
@@ -289,7 +296,8 @@ export const RichBody = memo(function RichBody({ text, link, files, mentions, fr
  * `link` draws links to other places in the app (the Wiki uses it for its pages); without it, as in
  * chats, such a link is plain text.
  */
-export const RichText = memo(function RichText({ tagAction, ...props }: PromptTags & { text: string; link?: LinkRenderer; files?: ChatFiles; mentions?: MentionDirectory }) {
-  const body = <div className="md"><RichBody {...props} /></div>;
+export const RichText = memo(function RichText({ tagAction, onNavigate, ...props }: PromptTags & { text: string; link?: LinkRenderer; files?: ChatFiles; mentions?: MentionDirectory; onNavigate?: (href: string) => void }) {
+  const content = <div className="md"><RichBody {...props} /></div>;
+  const body = onNavigate ? <Navigate.Provider value={onNavigate}>{content}</Navigate.Provider> : content;
   return tagAction ? <TagAction.Provider value={tagAction}>{body}</TagAction.Provider> : body;
 });

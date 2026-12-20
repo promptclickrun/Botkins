@@ -288,7 +288,8 @@ function Detail({ row, run, files, onCrew }: { row: Row; run: Run; files?: ChatF
           {!!chapter.steps.length && <span>{summarizeSteps(chapter.steps)}</span>}
           {!!chapter.failed && <span className="bad">{chapter.failed} failed</span>}
         </div>
-        {chapter.thought ? <div className="insp-thought"><RichText text={chapter.thought.text} /></div> : <p className="insp-muted">No thinking was shared for this part.</p>}
+        {/* The heading above already says a thought's title: the text under it starts after that title. */}
+        {chapter.thought ? !!chapter.thought.body && <div className="insp-thought"><RichText text={chapter.thought.body} /></div> : <p className="insp-muted">No thinking was shared for this part.</p>}
       </div>
     );
   }

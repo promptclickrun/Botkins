@@ -9,7 +9,7 @@ export const FEATURED_CAPABILITY = "skills-featured-v1";
 // ---- Top-level categories ----
 
 /** Internal ids of Marketplace top-level destinations (kept stable for deep links). */
-export type MarketCategoryId = "agents" | "personalities" | "apps" | "skills" | "plugins" | "recipes" | "pi";
+export type MarketCategoryId = "agents" | "personalities" | "apps" | "skills" | "plugins" | "hooks" | "recipes" | "pi";
 
 export type MarketCategoryItem = {
   id: MarketCategoryId;
@@ -21,13 +21,14 @@ export type MarketCategoryItem = {
 export type MarketCategories = {
   /** Primary top-level categories: Bots, Personalities, Apps, Skills. */
   primary: MarketCategoryItem[];
-  /** Secondary developer-focused categories grouped under "More": Plugins, Recipes, Pi packages. */
+  /** Secondary developer-focused categories grouped under "More": Plugins, Hooks, Recipes, Pi packages. */
   more: MarketCategoryItem[];
 };
 
 /**
  * Top-level Marketplace categories for the phone: leads with Bots, Personalities, Apps, Skills, and groups
- * developer shelves (Plugins, Recipes, Pi packages) under a secondary "More" chip/disclosure.
+ * developer shelves (Plugins, Hooks, Recipes, Pi packages) under a secondary "More" chip/disclosure.
+ * Hooks is the owner's, on a computer that lists Market hooks ("hooks-market-v1"), as on the computer.
  */
 export function marketCategories({
   showBots,
@@ -35,12 +36,14 @@ export function marketCategories({
   showSkills,
   canPlugins,
   showRecipes,
+  showHooks = false,
 }: {
   showBots: boolean;
   showPersonalities?: boolean;
   showSkills: boolean;
   canPlugins: boolean;
   showRecipes: boolean;
+  showHooks?: boolean;
 }): MarketCategories {
   const primary: MarketCategoryItem[] = [
     ...(showBots ? [{ id: "agents" as const, label: "Bots", route: "/market/agents" }] : []),
@@ -50,6 +53,7 @@ export function marketCategories({
   ];
   const more: MarketCategoryItem[] = [
     ...(canPlugins ? [{ id: "plugins" as const, label: "Plugins", route: "/market/plugins", subtitle: "Skills, tools, hooks and commands" }] : []),
+    ...(showHooks ? [{ id: "hooks" as const, label: "Hooks", route: "/market/hooks", subtitle: "Commands that run at chat events" }] : []),
     ...(showRecipes ? [{ id: "recipes" as const, label: "Recipes", route: "/market/recipes", subtitle: "Card layouts your bots can send" }] : []),
     ...(canPlugins ? [{ id: "pi" as const, label: "Pi packages", route: "/market/pi", subtitle: "Extensions for the Pi harness" }] : []),
   ];
@@ -58,7 +62,7 @@ export function marketCategories({
 
 /** Whether a category id belongs inside the secondary "More" group. */
 export function isMoreMarketCategory(id: MarketCategoryId): boolean {
-  return id === "plugins" || id === "recipes" || id === "pi";
+  return id === "plugins" || id === "hooks" || id === "recipes" || id === "pi";
 }
 
 // ---- An app of the direct catalog ----
@@ -113,6 +117,7 @@ export const entryLine = (entry: McpCatalogEntry) => [entryState(entry)?.line, e
 
 /** How an app connects, in two short lines: where it runs, and how it signs in. */
 export function connectsLines(entry: McpCatalogEntry): { how: string; auth: string } {
+  if (entry.auth === "mail") return { how: `Himalaya ${entry.version} on your computer`, auth: "Password or app password" };
   return {
     how: entry.transport === "stdio" ? "A program on your computer" : entry.local ? "An app on your computer" : "Over the internet",
     auth: entry.auth === "oauth" ? "In your browser" : entry.auth === "key" ? "Needs an API key" : "No sign-in",

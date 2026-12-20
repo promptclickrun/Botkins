@@ -651,6 +651,56 @@ test("CLI models --refresh [--provider <id>], providers list version/update colu
   assert.equal(parsed.results[0].modelsRefreshed, true);
 });
 
+test("terminal list and confirmation show runtime-only updates without a fictitious SDK upgrade", async t => {
+  const sdk = "2.10.0";
+  let prerelease = "1.4.0-1";
+  let runtime = { installedVersion: "1.2.0", source: "system", channel: "stable" };
+  const changes = [];
+  const provider = new FakeProvider("copilot", { name: "GitHub Copilot", cli: () => ({
+    bundled: true, version: async () => sdk, runtime: async () => runtime,
+    install: {
+      channel: { kind: "npm", package: "@microsoft/copilot-sdk" },
+      runtimeChannel: { kind: "npm", package: "@github/copilot" },
+      update: async (version, _wait, target) => {
+        changes.push({ ...target, sdk: version });
+        runtime = { installedVersion: target.version, source: "managed", channel: target.channel };
+        provider.versionNow = target.version;
+      },
+    },
+  }) });
+  const providers = new Providers([provider]);
+  const workspace = new Workspace(tempDir(t), providers, () => {}, {
+    cliUpdateAutoCheck: false,
+    cliUpdateFetch: async url => Response.json(url.includes("@github") ? { latest: "1.3.0", prerelease } : { latest: sdk }),
+  });
+  t.after(() => workspace.close());
+  const handlers = controlApi({ runtime: { workspace, handlers: {}, link: null, phone: null, providers }, log: null, signIns: { token: () => false } });
+  const run = async (...args) => {
+    let output = "";
+    const stream = { write: s => { output += s; }, isTTY: false };
+    const code = await cliMain(["providers", ...args], { client: { call: (method, ...args) => handlers[method](args) },
+      stdout: stream, stderr: stream, stdin: { isTTY: false } });
+    assert.equal(code, 0, output);
+    assert.doesNotMatch(output, /2\.10\.0 -> 2\.10\.0/);
+    return output;
+  };
+  assert.match(await run("list", "--refresh"), /runtime 1\.2\.0 -> 1\.3\.0/i);
+  assert.match(await run("update", "copilot", "--channel", "prerelease", "--yes"), /runtime 1\.4\.0-1/i);
+  assert.deepEqual(changes, [{ sdk: null, version: "1.4.0-1", channel: "prerelease" }]);
+  assert.match(await run("list"), /runtime 1\.4\.0-1/i);
+  runtime = { installedVersion: "1.3.0", source: "bundled", channel: "prerelease" };
+  provider.versionNow = runtime.installedVersion;
+  prerelease = undefined;
+  const fallback = await run("list", "--refresh");
+  assert.match(fallback, /runtime 1\.3\.0 \(bundled, prerelease\)/i);
+  assert.match(fallback, /No compatible prerelease/i);
+  assert.doesNotMatch(fallback, /up to date/i);
+  const kept = await run("update", "copilot", "--yes");
+  assert.match(kept, /No compatible prerelease/i);
+  assert.doesNotMatch(kept, /command: Update/i);
+  assert.equal(changes.length, 1, "no replacement while the preview is unavailable");
+});
+
 test("CLI update reports EACCES permission failures and shadowed duplicate binaries plainly", async (t) => {
   const root = tempDir(t);
   const p = new FakeProvider("codex", {

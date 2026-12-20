@@ -636,6 +636,8 @@ function InlineOnly({ text, base, paths, plain, promptTags, tagAction }: PromptT
 
 export type MarkdownProps = PromptTags & {
   text: string;
+  /** A card owns its URL handling, including links that represent images. */
+  onNavigate?: (href: string) => void;
   /** The text color. Defaults to the theme's ink. */
   color?: string;
   /** Italicize prose runs (used for older interim updates on the chat canvas). Inline code stays upright. */
@@ -667,6 +669,11 @@ export type MarkdownProps = PromptTags & {
 
 /** Renders Markdown. Safe to re-render while a reply streams in. */
 export const Markdown = memo(function Markdown(props: MarkdownProps) {
+  if (props.onNavigate) {
+    const { onNavigate, ...rest } = props;
+    // Do not send raw destinations to the surrounding message's hold menu.
+    return <LinkHold.Provider value={null}><MessageLink.Provider value={onNavigate}><Markdown {...rest} /></MessageLink.Provider></LinkHold.Provider>;
+  }
   // A chat hands its rows both code settings (it reads them once for the whole list); anything else reads the chat settings here.
   if (props.highlight !== undefined && props.wrapCode !== undefined) return <MarkdownBody {...props} highlight={props.highlight} wrapCode={props.wrapCode} />;
   return <MarkdownWithPrefs {...props} />;

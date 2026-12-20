@@ -33,7 +33,27 @@ The first action in each row is required for every other action in that row. Sav
 | Plugins | `view use install manage uninstall` | Installation can run code on the host. Grant it only to trusted operators. |
 | Settings | `view manage` | Only supported display preferences are editable. Personal choices such as pinned items and read state remain individual. |
 
-The owner alone manages membership, groups, roles, pairing, machine access, accounts, sign-in, credentials, payment controls, channel connections, devices, screen control, browser and simulator administration, app updates and host maintenance. A member can manage their own profile picture, notifications and connection. The built-in Admin role is still a member role.
+The owner alone manages membership, groups, roles, pairing, machine access, shared app accounts, credentials, payment controls, channel connections, devices, screen control, browser and simulator administration, app updates and host maintenance. A member can manage their own profile picture, notifications and connection. The built-in Admin role is still a member role.
+
+## Your own app accounts
+
+In **Apps**, each app lists its accounts together. Members with **Tools → Use** can add their own accounts. The owner can choose **Just me** or **For everyone**.
+
+In your private chat, your own account takes precedence over the shared one. Remove your account to use the shared one again. In a shared chat, bots can use only shared accounts that their permissions allow. Inviting someone gives them access to earlier messages, so check the chat history before you invite them.
+
+Other members can't see your personal accounts in the list. The owner can see account names and status and remove accounts, but can't see saved keys. When a member leaves, Botkins removes their app accounts and saved credentials.
+
+In a member's private chat, supported commands and app programs use a separate home folder (`<data>/people/<hash>/home`). The model's sign-in and chat history stay on the host. A separate home folder keeps settings apart, but it doesn't restrict file access. Bots still run as the same operating system user. Coverage differs by harness:
+
+- **Claude:** only Bash commands run with the member's home.
+- **ACP agents (Grok, Kiro, Antigravity and others):** only the XDG folders are the member's. `HOME` and `USERPROFILE` stay the computer's so the agent finds its sign-in. On Linux, Kiro also keeps the computer's `XDG_DATA_HOME`, where its sign-in lives. A command that writes to `~` directly still writes to the computer's home.
+- **Copilot:** Botkins refuses a member's shell command if a plugin hook asks for approval because the command would lose the member's home folder.
+
+**Himalaya Mail** uses IMAP to read mail and SMTP to send it. Botkins downloads a pinned [Himalaya](https://github.com/pimalaya/himalaya) release on first use, checks its checksum and stores the password in the vault. The account starts read-only. Enable **Organize** to let bots flag, move, file or delete messages. To enable organizing without sending from the terminal, use `botkins tools mail fastmail me@example.com --organize`.
+
+**Send** is separate. With Send off, even **Approve all** cannot send mail. With Send on, bots follow your approval settings and instructions about when to ask. In an eligible private chat, a saved approval for one recipient applies only to that bot and sending account. Adding someone to Cc or Bcc who isn’t covered requires a new decision unless your settings already allow the send.
+
+When approval is needed, the owner reviews the sending account, To, Cc and Bcc recipients, and the full message in the app. Members cannot use the owner's **Approve all** setting or saved approvals. Bots can prepare drafts without sending. Automatic vacation replies are not supported.
 
 ## Working together
 

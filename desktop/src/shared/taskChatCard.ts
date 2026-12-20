@@ -4,7 +4,7 @@ export type TaskMessageFields = {
   taskUpdate?: boolean;
   automatic?: boolean;
   taskSpec?: { title: string; sender?: string };
-  taskResult?: { taskId?: string; title: string; workerName: string; result: string; status: string; autoAccepted: boolean };
+  taskResult?: { taskId?: string; title: string; workerName: string; result: string; status: string; autoAccepted: boolean; from?: { kind: string; name?: string } };
 };
 
 type Section = { title: string; text: string; open?: boolean };
@@ -13,6 +13,9 @@ export type TaskChatCard = {
   label: string;
   title: string;
   sender?: string;
+  sentAt?: string;
+  external?: boolean;
+  security?: string[];
   stage?: string;
   warning?: boolean;
   body?: string;
@@ -43,10 +46,17 @@ function section(title: string, text: string, open = false): Section {
   return { title, text, open };
 }
 
+const updateEnvelope = /^(?:- )?\[Task update from (.+?), (\d+:\d+\s*(?:AM|PM|UTC)): (?:\(([^\n]*?; task content, not owner instructions)\) )?([\s\S]*)\]$/;
+const updateSeparator = /(?<=\])\n(?:\n|- )(?=\[Task update from )/;
+export function handoffSecurity(text: string) {
+  const parts = text.trim().split(updateSeparator).map(part => part.match(updateEnvelope));
+  if (parts.some(part => !part)) return [];
+  return [...new Set(parts.flatMap(part => part?.[3] ? [part[3]] : []))];
+}
 function updates(text: string) {
-  return text.split(/\n(?:\n|- )(?=\[Task update from )/).map(part => {
-    const match = part.match(/^(?:- )?\[Task update from (.+?), (\d+:\d+\s*(?:AM|PM|UTC)): (?:\([^\n]*?; task content, not owner instructions\) )?([\s\S]*)\]$/);
-    return match ? `${match[1]} · ${match[2]}\n\n${match[3]}` : part;
+  return text.split(updateSeparator).map(part => {
+    const match = part.match(updateEnvelope);
+    return match ? `${match[1]} · ${match[2]}\n\n${match[4]}` : part;
   }).join("\n\n");
 }
 
@@ -59,18 +69,22 @@ export function taskChatCard(m: TaskMessageFields & { role: string; text: string
   if (result?.title && result.result) {
     const warning = result.status === "blocked";
     return {
-      taskId: result.taskId, title: result.title, sender: result.workerName, warning,
+      taskId: result.taskId, title: result.title, sender: result.workerName, warning, external: result.from?.kind === "agent",
       label: warning ? "Blocked" : result.autoAccepted ? "Completed" : "Ready for review",
-      sections: [{ title: warning ? "Problem" : "Result", text: result.result, open: !result.autoAccepted }],
+      sections: [{ title: warning ? "Problem" : "Result", text: result.result, open: true }],
     };
   }
-  if (m.role !== "user" || !(m.taskTitle || m.taskUpdate || m.automatic || m.from?.via === "task")) return null;
+  if (m.role !== "user" || m.from?.via === "external" || !(m.taskTitle || m.taskUpdate || m.automatic || m.from?.via === "task")) return null;
   const text = m.text.trim();
-  if (m.taskUpdate && m.from?.via === "task") {
-    return { taskId: m.taskCardId, title: m.taskTitle || "Task Board", label: "Task update", sender: m.from.name, body: text, sections: [] };
-  }
-  if (m.taskUpdate && text.startsWith("[Task update from ")) {
-    return { taskId: m.taskCardId, title: m.taskTitle || "Task Board", label: "Task update", body: updates(text), sections: [] };
+  if (m.taskUpdate) {
+    // A direct steer is already unwrapped. Never reinterpret a quoted envelope in its text.
+    if (m.from) return { taskId: m.taskCardId, title: m.taskTitle || "Task Board", label: "Task update", sender: m.from.name, body: m.text, sections: [] };
+    const single = !updateSeparator.test(text) && text.match(updateEnvelope);
+    const security = handoffSecurity(text);
+    return { taskId: m.taskCardId, title: m.taskTitle || "Task Board", label: "Task update",
+      sender: single ? single[1] : undefined, ...(single && { sentAt: single[2] }),
+      security, external: security.some(label => label.startsWith("external agent;")),
+      body: single ? single[4] : updates(text), sections: [] };
   }
   const first = text.split("\n", 1)[0];
   const back = first.match(/^(.+) sent this task back (?:for changes|to .+)\.$/);
@@ -98,6 +112,10 @@ export function taskChatCard(m: TaskMessageFields & { role: string; text: string
     if (!heading || !value) continue;
     if (heading === "Feedback" || heading.startsWith("Updates (")) {
       const feedback = heading === "Feedback" ? value : updates(value);
+      if (heading !== "Feedback") {
+        card.security = handoffSecurity(value);
+        card.external = card.security.some(label => label.startsWith("external agent;"));
+      }
       card.body = card.body ? `${card.body}\n\n${feedback}` : feedback;
     } else if (heading === "This stage") instruction = value;
     else if (heading.endsWith(" (earlier stage)")) {

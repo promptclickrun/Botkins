@@ -2,6 +2,9 @@
 // (`wrangler secret put`, never in a file) and a test-only host. All are optional: with the first
 // key, its id or the team missing, the push route answers 503 push_off.
 interface Env {
+  /** Private bucket. Enforce a 7-day lifecycle for feedback/; no public bucket URL. */
+  FEEDBACK_CLIPS?: R2Bucket;
+  FEEDBACK_CLIP_ORIGIN?: string;
   /** The APNs auth key: PEM text of the PKCS#8 .p8 file. For production, and for the test service too unless that has its own key below. */
   APNS_KEY_P8?: string;
   /** The key's 10-character id. */

@@ -51,6 +51,11 @@ import {
 const IDLE_REAP_MS = 30 * 60_000;
 const MAX_WAIT_MS = 15_000;
 
+// These exact metadata reads cannot run page code or install hooks. Never
+// infer purity from a method prefix, expression text or a caller's intent.
+const PASSIVE_CDP = new Set(['Page.getFrameTree', 'Page.getLayoutMetrics', 'DOM.getDocument',
+  'DOM.describeNode', 'DOM.getAttributes', 'DOM.querySelector', 'DOM.querySelectorAll']);
+
 const BLOCKED_CDP_PREFIXES = ["Browser.", "Storage.", "SystemInfo.", "IO.", "ServiceWorker.", "FileSystem."];
 const BLOCKED_CDP_METHODS = new Set([
   "Fetch.disable",
@@ -464,8 +469,14 @@ export class NativeBrowserEngine {
             tab.secretLock = null;
             tab.navGuard?.notifyNavigationComplete?.();
           } else if (method === "Page.navigatedWithinDocument") {
-            if (params?.url) tab.url = params.url;
             tab.refMap.clear();
+            // A child can update its own history. Never replace the merchant
+            // URL or invalidate the top document's binding with the child's.
+            if (params.frameId && params.frameId !== tab.targetId) {
+              this.payments.noteFrameHistory(tab, params.frameId);
+              return;
+            }
+            if (params?.url) tab.url = params.url;
             tab.navigationVersion++;
           } else if (method === "Page.javascriptDialogOpening") {
             tab.pendingDialog = {
@@ -1630,13 +1641,13 @@ export class NativeBrowserEngine {
     if (method === "Page.navigate" && params.url) {
       await assertSafeNavigationUrl(params.url, { lookup: this.lookup, allowPrivate: this.allowPrivate });
     }
-    const hooks = this.payments.markScripted(tab);
+    const hooks = PASSIVE_CDP.has(method) ? null : this.payments.markScripted(tab);
     let result;
     try {
       result = await this.cdp.send(method, params, { sessionId: tab.sessionId, signal });
     } catch (error) {
       // A lost response can leave a registration without a removal handle.
-      if (error.code !== -32601) hooks.unknown = true;
+      if (hooks && error.code !== -32601) hooks.unknown = true;
       throw error;
     }
     switch (method) {

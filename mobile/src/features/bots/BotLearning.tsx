@@ -4,13 +4,16 @@
 import { router, useLocalSearchParams } from "expo-router";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Alert, View } from "react-native";
+import { openChat } from "@/features/chat/navigate";
 import type { BotLearning as Learning, LearningChange, LearningPatch, LearningPattern, LearnedSkill, RepairThread, SkillEvidenceLink, UpkeepRun, UpkeepStopResult, UpkeepUndoResult } from "@/link/types";
 import { useBot, useHostCapability, useHostMember, usePart } from "@/state/hooks";
+import { changeAgentLearning, learningReady, loadLearning, retryLearning, useLearning } from "@/state/learning";
 import { api, attempt, callHost } from "@/state/link";
 import { useApp } from "@/state/store";
 import { parseScopedId, scopeId } from "@/state/unified";
 import { EmptyState, Group, Label, Loading, Page, Row, space, T } from "@/ui";
 import { fmtUsd, learningHost, SELF_IMPROVEMENT, UPKEEP, UPKEEP_SPEND_NOTE, UPKEEP_SPEND_TITLE, upkeepSpendToday } from "./upkeep";
+import { LEARNING_COPY, LEARNING_POLICY_CAP, policyAvailable, recoveryMessage } from "../../../../desktop/src/shared/learningConsent";
 
 export { SELF_IMPROVEMENT, UPKEEP };
 type Detail = "pending" | "open" | "recent" | "skills" | "repairs" | "passes" | "upkeep";
@@ -67,6 +70,7 @@ export default function BotLearning() {
   const botHostId = learningHost(bot, primaryHostId);
   const member = useHostMember(botHostId);
   const supported = useHostCapability(SELF_IMPROVEMENT, botHostId);
+  const policy = useHostCapability(LEARNING_POLICY_CAP, botHostId);
   const upkeepSupported = useHostCapability(UPKEEP, botHostId);
   const needsUpkeep = show === "upkeep" || show === "passes";
   const canLoad = !!bot && !member && supported && (!needsUpkeep || upkeepSupported);
@@ -88,6 +92,15 @@ export default function BotLearning() {
   }, [bot?.id]);
   const botId = bot?.id;
   const rpcTarget = botId ? { hostId: botHostId, rawBotId: parseScopedId(botId)?.rawId ?? botId } : null;
+  const ownerHost = policy && canLoad ? botHostId : null;
+  const learning = useLearning((s) => ownerHost ? s.hosts[ownerHost] : undefined);
+  const ready = useApp(() => !!ownerHost && learningReady(ownerHost));
+  useEffect(() => {
+    if (ownerHost && ready) void loadLearning(ownerHost);
+  }, [ownerHost, ready, botId]);
+  const policyView = learning?.view;
+  const agent = policyAvailable(policyView) ? policyView.agents.find((a) => a.id === rpcTarget?.rawBotId) : undefined;
+  const waiting = learning?.queue.findLast((i) => i.change.agent?.botId === rpcTarget?.rawBotId)?.change.agent;
   const readLearning = useCallback(() => {
     if (!rpcTarget) return Promise.reject(new Error("This bot is gone."));
     return rpcTarget.hostId
@@ -117,8 +130,9 @@ export default function BotLearning() {
       live = false;
     };
   }, [botId, canLoad, readLearning]);
-  useEffect(() => reload(), [reload, turns]);
-  const view = loaded?.id === botId ? loaded?.view : undefined;
+  useEffect(() => reload(), [reload, turns, policy]);
+  const current = loaded?.id === botId ? loaded?.view : undefined;
+  const view = current && policy ? { ...current, on: waiting?.on ?? agent?.on ?? false, hostOn: policyAvailable(policyView) && policyView.on } : current;
   const set = (patch: LearningPatch) => {
     if (!canLoad || !botId) return;
     const seq = ++saveSeqRef.current;
@@ -158,10 +172,7 @@ export default function BotLearning() {
   const openEvidenceChat = (link: Extract<SkillEvidenceLink, { type: "chat" }>) => {
     const scoped = parseScopedId(botId ?? id ?? "");
     const chatId = scoped ? scopeId(scoped.hostId, link.chatId) : link.chatId;
-    router.push({
-      pathname: "/chat/[id]",
-      params: { id: chatId, ...(typeof link.message === "number" ? { at: String(link.message) } : {}) },
-    });
+    openChat(chatId, typeof link.message === "number" ? { at: String(link.message) } : undefined);
   };
   const stopUpkeep = () => {
     if (!canLoad || !botId || !rpcTarget) return;
@@ -294,14 +305,19 @@ export default function BotLearning() {
         {bot.name} notes when you correct it, state a rule, or a tool fails, then quietly improves its own memory and instructions. Each change is measured and taken back if it didn't help.
       </T>
       <Group>
-        <Row
+        {policy && !agent ? (
+          <Row title="Learn from chats" disabled subtitle={recoveryMessage(policyView) ?? (policyView ? LEARNING_COPY.agentUnavailable : "Loading…")} />
+        ) : <Row
           title="Learn from chats"
           subtitle={!view.hostOn ? "Off on this computer: Settings › Chat" : view.running ? "Reviewing now" : view.lastRetro ? "Last review " + new Date(view.lastRetro.at).toLocaleString() : "No review yet"}
           toggled={view.on}
-          disabled={!view.hostOn}
-          onToggle={(on) => set({ on })}
-        />
-        <Row title="Tell me in Feed" subtitle="One post when a review changes something" toggled={view.report} disabled={!view.on || !view.hostOn} onToggle={(report) => set({ report })} />
+          disabled={!view.hostOn || !synced || (policy && !ready)}
+          onToggle={(on) => {
+            if (!policy) set({ on });
+            else if (ownerHost && rpcTarget && ready && policyAvailable(policyView)) void changeAgentLearning(ownerHost, rpcTarget.rawBotId, on, policyView.revision);
+          }}
+        />}
+        {!policy && <Row title="Tell me in Feed" subtitle="One post when a review changes something" toggled={view.report} disabled={!view.on || !view.hostOn} onToggle={(report) => set({ report })} />}
         {upkeepSupported && view.upkeep !== undefined && (
           <Row
             title="Background upkeep"
@@ -313,6 +329,14 @@ export default function BotLearning() {
           />
         )}
       </Group>
+      {ownerHost && learning && !recoveryMessage(policyView) && (waiting || learning.message) && (
+        <T variant="footnote" color={learning.message ? "danger" : "muted"} accessibilityLiveRegion="polite">
+          {learning.message || (ready ? "Saving…" : LEARNING_COPY.notSavedYet)}
+        </T>
+      )}
+      {ownerHost && ready && (learning?.held || (!policyView && learning?.message)) && !recoveryMessage(policyView) && (
+        <Row title="Try again" tone="accent" onPress={() => void retryLearning(ownerHost)} />
+      )}
       {upkeepSupported && view.upkeepRunning && (
         <Group>
           <Row

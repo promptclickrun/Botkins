@@ -253,15 +253,15 @@ test("incomingCallLine names who called this chat's bot", () => {
   assert.equal(incomingCallLine({ kind: "bot", botId: "alfie" }, "glory", bots, "run-1"), "Live update from Alfie");
 });
 
-test("the desktop chat history draws no worker or agent rail: ChatView uses dividers and the notch only", async () => {
+test("desktop keeps call dividers, work in the transcript, and only unrelated context in the rail", async () => {
   const { readFileSync } = await import("node:fs");
   const view = readFileSync(new URL("../src/ChatView.tsx", import.meta.url), "utf8");
   assert.equal(/AgentMessageRail|IncomingAgentRail|buildTurnDispatches/.test(view), false, "no agent rail in ChatView");
   assert.match(view, /callDividers\(run, state\.bots\)/, "agent calls are dividers");
   assert.match(view, /<ChatDivider key=\{"call-"/, "drawn with the shared ChatDivider");
-  // The WorkerLedger lives in the composer's notch (ComposerDockContext), never pinned above the history.
-  assert.equal((view.match(/<WorkerLedger\b/g) ?? []).length, 1);
-  assert.match(view, /<ComposerDockContext\.Provider value=\{[^]*?<WorkerLedger/);
+  assert.doesNotMatch(view, /<WorkerLedger\b/);
+  assert.match(view, /<ComposerDockContext\.Provider value=\{[^]*?<ContextRail[^]*?own=\{\[\]\}/);
+  assert.match(view, /<LiveSegment[^]*?<Ripple /);
   const route = readFileSync(new URL("../src/TurnRoute.tsx", import.meta.url), "utf8");
   assert.match(route, /export function HandoffDivider[^]*<ChatDivider /, "model handoffs share the same divider");
 });

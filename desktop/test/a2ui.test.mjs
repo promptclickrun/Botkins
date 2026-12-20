@@ -186,7 +186,7 @@ test("rejects invalid A2UI payloads (wrong version, v0.9 theme, unknown componen
           version: "1.0",
           createSurface: {
             surfaceId: "s-no-root",
-            components: [{ id: "not-root", component: "Text", text: "orphan" }],
+            components: [{ id: "not_root", component: "Text", text: "orphan" }],
           },
         },
       ]),
@@ -200,11 +200,11 @@ test("rejects invalid A2UI payloads (wrong version, v0.9 theme, unknown componen
           version: "1.0",
           createSurface: {
             surfaceId: "s-missing-child",
-            components: [{ id: "root", component: "Card", child: "does-not-exist" }],
+            components: [{ id: "root", component: "Card", child: "does_not_exist" }],
           },
         },
       ]),
-    /missing child "does-not-exist"/,
+    /missing child "does_not_exist"/,
   );
   // Cycle detection
   assert.throws(
@@ -1959,7 +1959,7 @@ test("catalogs beyond Basic: @catalogId mixing, Botkins catalog schema, inline c
             createSurface: {
               surfaceId: "strict-missing",
               catalogId: "https://example.com/a2ui/strict.json",
-              components: [{ id: "root", component: "Board", tiles: ["missing-tile"] }],
+              components: [{ id: "root", component: "Board", tiles: ["missing_tile"] }],
             },
           },
         ],

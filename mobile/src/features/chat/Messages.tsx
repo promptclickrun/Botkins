@@ -75,6 +75,8 @@ export type MessageActions = {
   /** Create a one-shot self-destructing reminder routine for this message. */
   onRemind?: (message: Message, when: ReminderWhen) => Promise<void>;
   remindAutoDelete?: boolean;
+  /** Track this in Goals > Following up ("continuous-improvement-v1"). Missing for a member or an older computer. */
+  onTrack?: (message: Message, index: number) => void;
   /** Missing in a group chat, which can't be forked. */
   onFork?: (index: number) => void;
   /** A turn is under way, so forking waits. */
@@ -87,7 +89,7 @@ export type MessageActions = {
 };
 
 /** What every message's drawer has from the chat. `own` adds what this message's words allow. */
-function holdMenu(message: Message, index: number, actions: MessageActions | undefined, own: Omit<MessageMenuActions, "react" | "reply" | "remind" | "fork" | "busy" | "markUnread" | "pin">, reading = false) {
+function holdMenu(message: Message, index: number, actions: MessageActions | undefined, own: Omit<MessageMenuActions, "react" | "reply" | "remind" | "track" | "fork" | "busy" | "markUnread" | "pin">, reading = false) {
   const mine = actions?.actor ? message.reactions?.find((r) => r.actor === actions.actor)?.emoji : undefined;
   openMessageMenu({
     mine,
@@ -106,6 +108,7 @@ function holdMenu(message: Message, index: number, actions: MessageActions | und
               schedule: (when) => actions.onRemind!(message, when),
             }
           : undefined,
+      track: index >= 0 && message.text && actions?.onTrack ? () => actions.onTrack!(message, index) : undefined,
       fork: actions?.onFork ? () => actions.onFork!(index) : undefined,
       busy: actions?.busy,
       markUnread: actions?.onMarkUnread,
@@ -405,11 +408,12 @@ export function UserBubble({ message, index, timestamps, id, chatId = "", action
   const corner = left ? { borderTopLeftRadius: first ? 6 : 20 } : { borderBottomRightRadius: 6 };
   const selecting = useSelecting((state) => state.id === id);
   const open = useMessageLink();
-  const resolvedAttachments = useMessageAttachments(chatId, message.attachments, !!chatId);
-  const visualAttachments = (message.attachments ?? [])
+  const attachments = taskCard ? [] : message.attachments ?? [];
+  const resolvedAttachments = useMessageAttachments(chatId, attachments, !!chatId);
+  const visualAttachments = attachments
     .map((file) => resolvedAttachments[file.path])
     .filter((item): item is Artifact => !!item && isVisualMedia(item));
-  const otherAttachments = (message.attachments ?? []).filter((file) => {
+  const otherAttachments = attachments.filter((file) => {
     const item = resolvedAttachments[file.path];
     return !item || !isVisualMedia(item);
   });
@@ -692,7 +696,7 @@ function Reply({ message, index, id, botId, bot, title, markdown, actions, activ
   );
 }
 
-/** Reply footer: Read aloud and the time, and under them the turn's quiet line (FoldRow.tsx), which opens in place. */
+/** Reply footer: Read aloud and the time. The turn's work line is above the reply (FoldRow.tsx). */
 function ReplyFooter({
   canVoice = true,
   chatId,
@@ -700,8 +704,6 @@ function ReplyFooter({
   message,
   speaker,
   timestamps,
-  fold,
-  holdFold,
 }: {
   chatId: string;
   itemKey: string;
@@ -709,26 +711,15 @@ function ReplyFooter({
   message: Message;
   speaker?: string;
   timestamps: boolean;
-  fold?: Extract<Item, { kind: "fold" }>;
-  holdFold?: FoldHold;
 }) {
   const spoken = message.actionCard ? "" : readAloudText(message);
   const showReadAloud = canVoice && !!spoken;
   const showStamp = timestamps && !!message.time;
-  if (!showReadAloud && !showStamp && !fold) return null;
+  if (!showReadAloud && !showStamp) return null;
   return (
-    <View>
-      {(showReadAloud || showStamp) && (
-        <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm, minHeight: 28 }}>
-          {showReadAloud && <ReadAloud id={chatId + ":" + itemKey} text={spoken} botId={speaker} />}
-          {showStamp && <Stamp time={message.time} align="flex-start" />}
-        </View>
-      )}
-      {fold && (
-        <View style={workWidth}>
-          <WorkStory chatId={chatId} item={fold} hold={holdFold} />
-        </View>
-      )}
+    <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm, minHeight: 28 }}>
+      {showReadAloud && <ReadAloud id={chatId + ":" + itemKey} text={spoken} botId={speaker} />}
+      {showStamp && <Stamp time={message.time} align="flex-start" />}
     </View>
   );
 }
@@ -744,10 +735,12 @@ export const MessageRow = memo(function MessageRow({ item, chatId, group, bots, 
   // Paths the computer knows become links, and a reply's MEDIA: attachments are drawn where they were
   // written (under the text in the person's own message). A reply still
   // being written is left alone until it ends, so half a path is never asked about.
-  const links = useMessageLinks(chatId, message.text ?? "", message.role !== "command" && !(latest && run?.status === "Working"));
-  // A project's result card ("project-coordinator-v1"): Botkins' notice about a thread or a task, never a bot's reply.
-  if (message.projectCard) return <ProjectResultCard card={message.projectCard} bots={bots} onOpenChat={onOpenChat} />;
   const task = taskChatCard(message);
+  const external = message.from?.kind === "agent" || !!task?.external;
+  const resolved = useMessageLinks(chatId, external ? "" : message.projectCard?.summary ?? message.text ?? "", !external && message.role !== "command" && !(latest && run?.status === "Working"));
+  const links: typeof resolved = external ? { media: [] } : resolved;
+  // A project's result card ("project-coordinator-v1"): Botkins' notice about a thread or a task, never a bot's reply.
+  if (message.projectCard) return <ProjectResultCard id={chatId + ":" + item.key} card={message.projectCard} bots={bots} onOpenChat={onOpenChat} hold={holdFold} links={links} />;
   const recipient = message.agent?.botId ?? (group ? undefined : chatBot);
   const taskCard = task && (
     <TaskMessageCard
@@ -757,11 +750,14 @@ export const MessageRow = memo(function MessageRow({ item, chatId, group, bots, 
       time={message.time}
       links={links}
       hold={holdFold}
+      chatId={chatId}
+      attachments={message.attachments}
+      security={task.security}
     />
   );
   if (message.role === "user") {
     if (!taskCard && isAgentMessage(message)) {
-      return <IncomingAgentMessage message={message} bots={bots} calledBotId={chatBot} />;
+      return <IncomingAgentMessage id={chatId + ":" + item.key} message={message} bots={bots} calledBotId={message.agent?.botId ?? chatBot} links={links} hold={holdFold} chatId={chatId} />;
     }
     if (!taskCard && (item.receipt || isAnswerReceipt(message))) {
       if (message.answer?.grouped) return <A2uiSurface rich={rich} chatId={chatId} surface={groupReceipt(message.answer.requestId, message.text)} />;
@@ -779,7 +775,7 @@ export const MessageRow = memo(function MessageRow({ item, chatId, group, bots, 
     const person = side === "left" ? (people.get(author) ?? { id: author, name: personTag(message, undefined, me, people) }) : undefined;
     return (
       <SwipeRow id={item.key} message={message} actions={actions} timestamps={timestamps || !!taskCard}>
-        <UserBubble message={message} index={item.index} timestamps={timestamps} id={chatId + ":" + item.key} chatId={chatId} actions={actions} paths={links.paths} media={links.media} taskCard={taskCard} side={side} speaker={personTag(message, run, me, people)} person={person} first={!continues} highlightSeq={highlightSeq} agentBots={projectChat ? bots : undefined} />
+        <UserBubble message={message} index={item.index} timestamps={timestamps} id={chatId + ":" + item.key} chatId={chatId} actions={actions} paths={links.paths} media={taskCard ? [] : links.media} taskCard={taskCard} side={side} speaker={personTag(message, run, me, people)} person={person} first={!continues} highlightSeq={highlightSeq} agentBots={projectChat ? bots : undefined} />
       </SwipeRow>
     );
   }
@@ -817,6 +813,12 @@ export const MessageRow = memo(function MessageRow({ item, chatId, group, bots, 
   return (
     <View ref={replyRef} collapsable={replyRef ? false : undefined} style={{ gap: space.sm }}>
       {!taskCard && (group || item.externalReply) && <Speaker bot={message.botId || item.externalReply ? speakerBot : undefined} />}
+      {/* The turn's work: one muted line directly above its final reply, which opens in place. */}
+      {item.fold && (
+        <View style={workWidth}>
+          <WorkStory chatId={chatId} item={item.fold} hold={holdFold} />
+        </View>
+      )}
       {message.alert?.runId && speaker ? (
         <CardHold message={message} index={item.index} actions={actions} activity={activityAction} copyContent={message.text} title={exportTitle} speech={{ id: chatId + ":" + item.key, botId: speaker }}>
           <AlertActions key={`${speaker}:${message.alert.runId}`} botId={speaker} alert={message.alert} {...alertText(message.text)} chatId={chatId} onOpenChat={onOpenChat} />
@@ -829,7 +831,7 @@ export const MessageRow = memo(function MessageRow({ item, chatId, group, bots, 
         <Reply message={{ ...message, text: message.voiceCaption }} index={item.index} id={chatId + ":" + item.key} botId={speaker} bot={speakerBot} title={exportTitle} markdown={markdown} actions={actions} activity={activityAction} />
       ) : message.textFromCards && (message.a2uiSurfaces?.length || run?.cards?.length) ? null : (
         <SwipeRow id={item.key} message={message} actions={actions} timestamps={timestamps || !!taskCard}>
-          <Reply message={message} index={item.index} id={chatId + ":" + item.key} botId={speaker} bot={speakerBot} title={exportTitle} markdown={markdown} actions={actions} activity={activityAction} paths={links.paths} parts={links.parts} taskCard={taskCard} />
+          <Reply message={message} index={item.index} id={chatId + ":" + item.key} botId={speaker} bot={speakerBot} title={exportTitle} markdown={markdown} actions={actions} activity={activityAction} paths={links.paths} parts={taskCard ? undefined : links.parts} taskCard={taskCard} />
         </SwipeRow>
       )}
       {!!message.a2uiSurfaces?.length &&
@@ -861,8 +863,6 @@ export const MessageRow = memo(function MessageRow({ item, chatId, group, bots, 
         message={message}
         speaker={speaker}
         timestamps={timestamps && !taskCard}
-        fold={item.fold}
-        holdFold={holdFold}
       />
       {end && run && <Cards run={run} latest={latest} rich={rich} onSend={onSend} onDraft={onDraft} message={message} index={item.index} actions={actions} activity={activityAction} title={exportTitle} />}
     </View>

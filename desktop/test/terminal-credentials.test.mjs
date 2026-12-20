@@ -548,19 +548,22 @@ test("a provider's tool is installed with the command it names: shown first, a y
   assert.match((await botkins(["providers", "install", "grok", "--yes"])).err, /is already installed\./);
   // --json: the command is still shown (on standard error), and the answer is one document.
   rmSync(marker);
+  // A single write can contain several progress lines and a final line without a newline.
+  install = { command: `ln -s ${JSON.stringify(source)} ${JSON.stringify(marker)}; printf '\\033[32mDownloading Fake CLI\\033[0m\\r\\nVerifying\\rInstalled'` };
   const asJson = await botkins(["providers", "install", "grok", "--yes", "--json"]);
   assert.equal(asJson.exit, 0, asJson.err);
   assert.match(asJson.err, /This runs a command in a shell on this computer/);
   const answer = asJson.json();
   assert.deepEqual([answer.done, answer.id, answer.installed, answer.version], [true, "grok", true, "2.0.0"]);
-  assert.ok(answer.output.includes("Downloading Fake CLI") && answer.output.includes("Installed"));
+  assert.deepEqual(answer.output, ["$ " + install.command, "Downloading Fake CLI", "Verifying", "Installed"]);
 
   // An install that fails says why, with exit code 1.
   rmSync(marker);
-  install = { command: "printf 'npm ERR! network\\n'; exit 7" };
+  install = { command: "printf 'npm ERR! network https://example.org/private' >&2; exit 7" };
   const failed = await botkins(["providers", "install", "grok", "--yes"]);
   assert.equal(failed.exit, 1);
   assert.match(failed.err, /The install didn't finish\. npm ERR! network/);
+  assert.doesNotMatch(failed.err.split("The install didn't finish.").at(-1), /example\.org/);
   // A provider with no command to run has a guide only; one that is not there is named.
   install = { url: "https://example.com/guide" };
   assert.match((await botkins(["providers", "install", "grok", "--yes"])).err, /can't be installed from Botkins\. Its guide: https:\/\/example\.com\/guide/);

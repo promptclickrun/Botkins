@@ -142,7 +142,7 @@ export function WorkersList({ list }: { list: ChildWorkRow[] }) {
                       </T>
                       <T variant="footnote" color="muted" numberOfLines={1}>{latestWords(row) + " · " + title(row.chatId)}</T>
                     </View>
-                    {row.stoppable && isWorking(row) && <Button title="Stop" size="sm" variant="secondary" onPress={() => confirmStop(row.chatId, row.id, row.label, "helper")} />}
+                    {row.stoppable && isWorking(row) && <Button title="Stop" size="sm" variant="secondary" onPress={() => confirmStop(row.chatId, row.id, row.label, row.kind === "mcp" ? "mcp" : "helper")} />}
                   </Tap>
                 ))}
               </Group>

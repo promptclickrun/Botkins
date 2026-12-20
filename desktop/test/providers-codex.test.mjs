@@ -12,6 +12,7 @@ import { BRIDGE, CodexProvider, approvalSettings, threadConfig } from "../deskto
 import { ToolBridge } from "../desktop/providers/toolbridge.mjs";
 import { gatewayModel } from "../desktop/harness/index.mjs";
 import { meterLimit } from "../desktop/modeldetails.mjs";
+import { personHome } from "../desktop/person-home.mjs";
 import { fakeClient, tempDir, tick } from "./fake-copilot.mjs";
 import { pass, until as soon, watching } from "./quiet-turns.mjs";
 
@@ -566,6 +567,22 @@ test("a chat on a ChatGPT model runs through the workspace with Botkins' tools o
   assert.equal((await fetch(url, { method: "POST", headers: { "content-type": "application/json", ...http_headers }, body: "{}" })).status, 401);
   assert.equal(bridge.endpoints.size, 0);
   assert.ok(existsSync(join(dir, "codex", "sessions.json")));
+});
+
+test("Codex unloads a member's shell policy before resuming with the owner's defaults", async (t) => {
+  const { provider, dir, sent } = setup(t, turns(() => {}));
+  const member = personHome(dir, "member").env;
+  for (const shellHome of [member, null]) {
+    const session = await provider.openSession(spec({ shellHome, established: !shellHome }));
+    await session.send({ prompt: "Hi" });
+    await session.close();
+  }
+  for (const [key, value] of Object.entries(member)) {
+    const setting = "shell_environment_policy.set." + key;
+    assert.equal(sent("thread/start")[0].config[setting], value);
+    assert.equal(sent("thread/resume")[0].config[setting], undefined);
+  }
+  assert.deepEqual(sent("thread/unsubscribe"), [{ threadId: "thread-1" }]);
 });
 
 test("a thread stays loaded for the next message and is unloaded when it is let go", async (t) => {

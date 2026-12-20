@@ -10,6 +10,8 @@
 // and fallback semantics.
 
 import { AVATAR_EXPRESSIONS, normalizeAvatarState } from "./avatar-activity.mjs";
+import { applyA2uiUrlPolicy, a2uiUrlIssue, checkA2uiOpenUrl, reportA2uiUrlIssue, resolveCatalogUrls, validateUrlAnnotations } from "./a2ui-url.mjs";
+export { applyA2uiUrlPolicy, checkA2uiOpenUrl, createA2uiUrlPolicy, isSafeA2uiMediaUrl, isSafeA2uiUrl, parseSpaceDeepLink, recipeUrlPolicy, redactA2uiUrl } from "./a2ui-url.mjs";
 
 export const A2UI_VERSION = "1.0";
 export const A2UI_BOTKINS_CATALOG_VERSION = 3;
@@ -234,6 +236,29 @@ export function getA2uiRendererCapabilities(extraCatalogIds = [], inlineCatalogs
 const BUILTIN_ACTION_NAMES = new Set(["dispatch", "dismiss"]);
 const UAX31_IDENT_RE = /^[\p{XID_Start}_][\p{XID_Continue}]*$/u;
 const FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
+// v1.0 common_types.json#/$defs/ComponentId. IDs are exact keys, not display text.
+// Never trim or normalize: two distinct keys could otherwise select the same action.
+function componentIdError(id, where, legacyIds) {
+  if (typeof id !== "string" || !id.trim() || id.length > A2UI_LIMITS.maxComponentIdLength) {
+    return `${where} must be a non-empty string (max ${A2UI_LIMITS.maxComponentIdLength} chars).`;
+  }
+  if (!UAX31_IDENT_RE.test(id) && !legacyIds?.has(id)) {
+    return `${where} must be a UAX #31 component ID (XID_Start or _, then XID_Continue). Use names like item_1, without spaces or hyphens.`;
+  }
+}
+
+// Future catalog layouts still share the v1.0 ID contract, even before we can render them.
+export function validateComponentIds(comp, index, options = {}) {
+  const where = `components[${index}]`;
+  const idError = componentIdError(comp.id, `${where}.id`, options.legacyComponentIds);
+  if (idError) throw new Error(idError);
+  for (const { field, id } of childRefsOfComponent(comp, options.registry, options.surfaceCatalogId)) {
+    const error = componentIdError(id, `${where}.${field}`, options.legacyComponentIds);
+    if (error) throw new Error(error);
+  }
+}
+
 const RETURN_TYPES = new Set(["string", "number", "boolean", "array", "object", "validationResult", "any", "void"]);
 const ALLOWED_CALLERS = new Set(["rendererOnly", "agentOnly", "rendererOrAgent"]);
 const TONE_VALUES = new Set(["neutral", "positive", "warning", "negative", "accent"]);
@@ -248,36 +273,6 @@ function byteSize(value) {
   } catch {
     return JSON.stringify(value).length;
   }
-}
-
-/**
- * Parses a Botkins space deep link (`botkins://space/<id>?panel=<key>`).
- * Returns `{ space, panel? }` when valid, or `null` otherwise.
- */
-export function parseSpaceDeepLink(raw) {
-  if (typeof raw !== "string") return null;
-  const s = raw.trim();
-  if (!s || s.length > 2048 || /[\u0000-\u001f]/.test(s)) return null;
-  let parsed;
-  try {
-    parsed = new URL(s);
-  } catch {
-    return null;
-  }
-  if (parsed.protocol !== "botkins:") return null;
-  if (parsed.hostname.toLowerCase() !== "space") return null;
-  const trimmedPath = parsed.pathname.replace(/^\/+|\/+$/g, "");
-  if (!trimmedPath || trimmedPath.includes("/")) return null;
-  let space;
-  try {
-    space = decodeURIComponent(trimmedPath).trim();
-  } catch {
-    return null;
-  }
-  if (!space) return null;
-  const panelRaw = parsed.searchParams.get("panel");
-  const panel = typeof panelRaw === "string" && panelRaw.trim() ? panelRaw.trim() : undefined;
-  return panel ? { space, panel } : { space };
 }
 
 /**
@@ -298,39 +293,6 @@ export function resolveAccessibleSpace(spaces, reference) {
     open.find((item) => typeof item.name === "string" && item.name.toLowerCase() === lower) ??
     null
   );
-}
-
-/**
- * Checks that a URL is safe for external openLink or image display.
- * When `allowDeepLink` is true (e.g. `openUrl`), valid `botkins://space/<id>?panel=<key>` deep links are allowed.
- * For Video/AudioPlayer inline playback, use `isSafeA2uiMediaUrl`.
- */
-export function isSafeA2uiUrl(raw, { allowDataImage = false, allowDeepLink = false } = {}) {
-  if (typeof raw !== "string") return false;
-  const s = raw.trim();
-  if (!s || s.length > 4096 || /[\u0000-\u001f]/.test(s)) return false;
-  if (/^https?:\/\//i.test(s)) return true;
-  if (allowDeepLink && parseSpaceDeepLink(s) !== null) return true;
-  if (allowDataImage && /^data:image\/(?:png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/i.test(s)) return true;
-  return false;
-}
-
-/**
- * Checks whether a Video/AudioPlayer URL is safe for inline playback:
- * only `https://` or a Botkins-served media URL (`botkins-media://`, `/media/`, `/artifacts/`, or
- * localhost loopback served by Botkins). Explicitly rejects `data:` (including `data:video/*` and `data:audio/*`),
- * `file:`, `javascript:`, and arbitrary unencrypted `http:` URLs.
- */
-export function isSafeA2uiMediaUrl(raw) {
-  if (typeof raw !== "string") return false;
-  const s = raw.trim();
-  if (!s || s.length > 4096 || /[\u0000-\u001f]/.test(s)) return false;
-  if (/^data:/i.test(s) || /^javascript:/i.test(s) || /^file:/i.test(s)) return false;
-  if (/^https:\/\//i.test(s)) return true;
-  if (/^botkins-media:\/\//i.test(s)) return true;
-  if (/^\/(?:media|artifacts|api\/media)\//i.test(s) && !s.includes("..")) return true;
-  if (/^http:\/\/(?:127\.0\.0\.1|localhost)(?::\d{1,5})?\/(?:media|artifacts|api\/media|files)\//i.test(s) && !s.includes("..")) return true;
-  return false;
 }
 
 /** Sanitizes a JSON value recursively, rejecting prototype-pollution keys and excessive depth. */
@@ -593,6 +555,7 @@ export function validateCatalogDefinition(raw) {
     throw new Error(`Catalog definition exceeds ${A2UI_LIMITS.maxInlineCatalogBytes} bytes.`);
   }
   const cat = sanitizeJsonValue(raw);
+  validateUrlAnnotations(cat);
   for (const key of Object.keys(cat)) {
     if (!CATALOG_TOP_KEYS.has(key)) throw new Error(`Catalog definition has unknown top-level property "${key}".`);
   }
@@ -683,6 +646,7 @@ export function validateCatalogDefinition(raw) {
     catalogId: cat.catalogId.trim(),
     ...(cat.$schema ? { $schema: cat.$schema } : {}),
     ...(cat.$id ? { $id: cat.$id } : {}),
+    ...(cat.$defs ? { $defs: cat.$defs } : {}),
     protocolVersion: cat.protocolVersion || "1.0",
     ...(cat.title ? { title: cat.title } : {}),
     ...(cat.description ? { description: cat.description } : {}),
@@ -1777,9 +1741,7 @@ export function validateA2uiComponent(raw, index, options = {}) {
   const where = `components[${index}]`;
   if (!isPlainObject(raw)) throw new Error(`${where} must be an object.`);
   const comp = sanitizeJsonValue(raw);
-  if (typeof comp.id !== "string" || !comp.id.trim() || comp.id.length > A2UI_LIMITS.maxComponentIdLength) {
-    throw new Error(`${where}.id must be a non-empty string (max ${A2UI_LIMITS.maxComponentIdLength} chars).`);
-  }
+  validateComponentIds(comp, index, { registry, surfaceCatalogId, legacyComponentIds: options.legacyComponentIds });
   if (typeof comp.component !== "string" || !comp.component.trim()) {
     const hint = typeof comp.type === "string" && comp.type.trim()
       ? ` Rename "type" to "component": {"id": "${comp.id}", "component": "${comp.type}", ...}.`
@@ -1930,7 +1892,18 @@ function throwProblems(problems) {
 /** Validates each component, adding every failure to `problems`; returns the components that passed. */
 function validateComponentList(list, options, problems) {
   const out = [];
+  // Report malformed definitions before references to them, even for parent-first lists.
+  const invalid = new Set();
   list.forEach((c, i) => {
+    if (!isPlainObject(c)) return;
+    const error = componentIdError(c.id, `components[${i}].id`, options.legacyComponentIds);
+    if (error) {
+      invalid.add(i);
+      problems.push(error);
+    }
+  });
+  list.forEach((c, i) => {
+    if (invalid.has(i)) return;
     try {
       out.push(validateA2uiComponent(c, i, options));
     } catch (err) {
@@ -2135,14 +2108,19 @@ export function validateA2uiMessages(messages, options = {}) {
   }
   const registry = options.registry || buildCatalogRegistry(options.inlineCatalogs || options.extraCatalogs || []);
   const surfaceCatalogById = new Map(options.surfaceCatalogById || []);
+  const previous = new Map(options.previousComponentIds);
   const out = [];
   const problems = [];
   messages.forEach((m, i) => {
     if (isPlainObject(m?.createSurface) && typeof m.createSurface.surfaceId === "string" && m.createSurface.surfaceId.trim()) {
       surfaceCatalogById.set(m.createSurface.surfaceId.trim(), m.createSurface.catalogId || A2UI_BASIC_CATALOG_ID);
+      previous.delete(m.createSurface.surfaceId.trim());
     }
     try {
-      out.push(validateA2uiMessage(m, { ...options, registry, surfaceCatalogById }));
+      // Only updates to a still-live pre-migration surface may reuse its original keys.
+      const id = m?.updateComponents?.surfaceId;
+      const legacyComponentIds = (typeof id === "string" && previous.get(id.trim())) || options.legacyComponentIds;
+      out.push(validateA2uiMessage(m, { ...options, registry, surfaceCatalogById, legacyComponentIds }));
     } catch (err) {
       const where = messages.length > 1 ? `messages[${i}] ` : "";
       const list = err instanceof A2uiValidationError ? err.problems : [String(err?.message ?? err)];
@@ -2425,6 +2403,37 @@ export function resolveDynamicString(value, dataModel, ctx = {}) {
   if (typeof v === "string") return v;
   if (typeof v === "number" || typeof v === "boolean") return String(v);
   return "";
+}
+
+// One scope per render. Resolve in the current list item, never when the
+// message is stored. Only committed renders deliver local warnings.
+export function createA2uiSurfaceUrls({ surfaceId, urlPolicy, onUrlBlocked }) {
+  const warnings = new Map();
+  function check(raw, context, comp, ctx, path, allowDataImage = false) {
+    const url = applyA2uiUrlPolicy(raw, context, { policy: urlPolicy, allowDataImage });
+    if (!url) {
+      const key = JSON.stringify([surfaceId, comp.id, ctx.scopePath, path]);
+      warnings.set(key, a2uiUrlIssue(raw, context, "warning", surfaceId));
+    }
+    return url;
+  }
+  return {
+    media(comp, field, model, ctx) {
+      const raw = resolveDynamicValue(comp[field], model, ctx);
+      if (raw != null) return check(raw, "media", comp, ctx, field, comp.component === "Image" || field === "posterUrl");
+    },
+    properties(comp, catalog, model, ctx) {
+      return resolveCatalogUrls(comp, catalog, value => resolveDynamicValue(value, model, ctx),
+        (raw, context, path) => check(raw, context, comp, ctx, path));
+    },
+    navigation: (raw, allowDeepLink = false) => checkA2uiOpenUrl(raw, { surfaceId, urlPolicy, onUrlBlocked, allowDeepLink }),
+    flush(previous) {
+      for (const [key, warning] of warnings) {
+        if (previous?.get(key)?.message !== warning.message) reportA2uiUrlIssue(warning, onUrlBlocked);
+      }
+      return warnings;
+    },
+  };
 }
 
 export function resolveDynamicNumber(value, dataModel, ctx = {}) {
@@ -2847,6 +2856,9 @@ export async function executeRendererFunctionCall(callMessage, {
   inlineCatalogs = [],
   themeMode = "light",
   userActivated = false,
+  urlPolicy,
+  onUrlBlocked,
+  surfaceId,
   handlers = {},
 } = {}) {
   const req = callMessage?.callRendererFunction || callMessage;
@@ -2890,31 +2902,25 @@ export async function executeRendererFunctionCall(callMessage, {
 
   // Side-effecting functions require confirmation / user activation.
   if (fnName === "openUrl") {
-    const url = typeof resolvedArgs.url === "string" ? resolvedArgs.url.trim() : "";
-    if (!isSafeA2uiUrl(url, { allowDeepLink: true })) {
-      return buildRendererFunctionResponseEnvelope({
-        functionCallId,
-        error: { code: "UNSAFE_URL", message: "Refused unsafe URL." },
-      });
-    }
-    if (typeof handlers.confirmSideEffect === "function") {
-      const ok = await handlers.confirmSideEffect({ name: fnName, catalogId, args: resolvedArgs });
-      if (!ok) {
-        return buildRendererFunctionResponseEnvelope({
-          functionCallId,
-          error: { code: "USER_DECLINED", message: "User declined opening URL." },
-        });
-      }
-    } else if (!userActivated && !handlers.openUrl) {
+    const confirm = handlers.confirmSideEffect;
+    if (!userActivated && typeof confirm !== "function") {
       return buildRendererFunctionResponseEnvelope({
         functionCallId,
         error: { code: "USER_ACTIVATION_REQUIRED", message: "openUrl requires explicit user confirmation." },
       });
     }
-    if (typeof handlers.openUrl === "function") {
-      await handlers.openUrl(url);
+    const result = checkA2uiOpenUrl(resolvedArgs.url, { urlPolicy, onUrlBlocked, surfaceId: surfaceId ?? req.surfaceId });
+    if (result.error) return buildRendererFunctionResponseEnvelope({ functionCallId, error: result.error });
+    try {
+      // Only ask for confirmation of the destination we will actually open.
+      if (confirm && !await confirm({ name: fnName, catalogId, args: { url: result.url } })) {
+        return buildRendererFunctionResponseEnvelope({ functionCallId, error: { code: "USER_DECLINED", message: "User declined opening URL." } });
+      }
+      await handlers.openUrl(result.url);
+      return buildRendererFunctionResponseEnvelope({ functionCallId, value: null });
+    } catch {
+      return buildRendererFunctionResponseEnvelope({ functionCallId, error: { code: "EXECUTION_ERROR", message: "Could not open the link." } });
     }
-    return buildRendererFunctionResponseEnvelope({ functionCallId, value: null });
   }
 
   if (fnName === "openSpace") {
@@ -3261,6 +3267,22 @@ export function pendingA2uiDecisions(surface, data = surface.dataModel) {
 
 function childRefsOfComponent(c, registry, surfaceCatalogId) {
   const refs = [];
+  // Only declared slots are references in custom catalogs. A field named content
+  // can just as easily be prose, and a field named children can be a single ID.
+  const cat = registry?.get(c["@catalogId"] || surfaceCatalogId);
+  const def = cat && !cat.builtin ? cat.components?.[c.component] : null;
+  if (def?.childSlots) {
+    for (const [field, kind] of Object.entries(def.childSlots)) {
+      const value = c[field];
+      if (kind === "single" && typeof value === "string") refs.push({ field, id: value });
+      else if (kind === "list" && Array.isArray(value)) {
+        for (const id of value) refs.push({ field, id });
+      } else if (kind === "list" && typeof value?.componentId === "string") {
+        refs.push({ field: `${field}.componentId`, id: value.componentId });
+      }
+    }
+    return refs;
+  }
   if (typeof c.child === "string") refs.push({ field: "child", id: c.child });
   if (Array.isArray(c.children)) {
     for (const cid of c.children) refs.push({ field: "children", id: cid });
@@ -3269,7 +3291,7 @@ function childRefsOfComponent(c, registry, surfaceCatalogId) {
   }
   if (Array.isArray(c.tabs)) {
     for (const tab of c.tabs) {
-      if (typeof tab.child === "string") refs.push({ field: "tabs.child", id: tab.child });
+      if (typeof tab?.child === "string") refs.push({ field: "tabs.child", id: tab.child });
     }
   }
   if (c.component === "CardDeck" && Array.isArray(c.steps)) {
@@ -3282,21 +3304,6 @@ function childRefsOfComponent(c, registry, surfaceCatalogId) {
   if (typeof c.trigger === "string") refs.push({ field: "trigger", id: c.trigger });
   if (typeof c.content === "string") refs.push({ field: "content", id: c.content });
 
-  // Custom catalog ComponentId / ChildList slots
-  const cat = registry?.get(c["@catalogId"] || surfaceCatalogId);
-  const compDef = cat && !cat.builtin ? cat.components?.[c.component] : null;
-  if (compDef?.childSlots) {
-    for (const [propName, kind] of Object.entries(compDef.childSlots)) {
-      if (["child", "children", "trigger", "content"].includes(propName)) continue;
-      const val = c[propName];
-      if (kind === "single" && typeof val === "string") refs.push({ field: propName, id: val });
-      else if (kind === "list" && Array.isArray(val)) {
-        for (const cid of val) if (typeof cid === "string") refs.push({ field: propName, id: cid });
-      } else if (kind === "list" && isPlainObject(val) && typeof val.componentId === "string") {
-        refs.push({ field: `${propName}.componentId`, id: val.componentId });
-      }
-    }
-  }
   return refs;
 }
 
@@ -3305,13 +3312,15 @@ function childRefsOfComponent(c, registry, surfaceCatalogId) {
  * no cycles, and catalog composition constraints (`allowedParents` / `allowedChildren`).
  * Returns `{ valid, errors }`.
  */
-export function validateSurfaceTree(surface, registry = null) {
+export function validateSurfaceTree(surface, registry = null, legacyComponentIds) {
   const errors = [];
   const components = Array.isArray(surface?.components) ? surface.components : [];
   const surfaceCatalogId = surface?.catalogId || A2UI_BASIC_CATALOG_ID;
   const reg = registry || buildCatalogRegistry(surface?.inlineCatalogs || []);
   const byId = new Map();
-  for (const c of components) {
+  for (const [index, c] of components.entries()) {
+    const error = componentIdError(c.id, `components[${index}].id`, legacyComponentIds);
+    if (error) errors.push(error);
     if (byId.has(c.id)) errors.push(`Duplicate component id "${c.id}".`);
     byId.set(c.id, c);
   }
@@ -3385,13 +3394,18 @@ export function applyA2uiMessages(existingSurfaces, rawMessages, meta = {}, opti
   const allCatalogs = [...(options.extraCatalogs || []), ...inlineCatalogs];
   const map = new Map();
   const surfaceCatalogById = new Map();
+  const previousComponentIds = new Map();
   for (const s of existingSurfaces ?? []) {
     map.set(s.surfaceId, structuredClone(s));
+    if (!s.deleted) {
+      const legacy = (s.components ?? []).filter(c => !UAX31_IDENT_RE.test(c.id)).map(c => c.id);
+      if (legacy.length) previousComponentIds.set(s.surfaceId, new Set(legacy));
+    }
     surfaceCatalogById.set(s.surfaceId, s.catalogId || A2UI_BASIC_CATALOG_ID);
     if (Array.isArray(s.inlineCatalogs)) allCatalogs.push(...s.inlineCatalogs);
   }
   const registry = buildCatalogRegistry(allCatalogs);
-  const messages = validateA2uiMessages(rawMessages, { ...options, registry, surfaceCatalogById });
+  const messages = validateA2uiMessages(rawMessages, { ...options, registry, surfaceCatalogById, previousComponentIds });
   const touchedIds = new Set();
   const createdIds = new Set();
   const deletedIds = new Set();
@@ -3500,7 +3514,8 @@ export function applyA2uiMessages(existingSurfaces, rawMessages, meta = {}, opti
       treeProblems.push(`Surface "${id}" has no components. Include components with a "root" component.`);
       continue;
     }
-    const treeCheck = validateSurfaceTree(surface, registry);
+    const legacyIds = createdIds.has(id) ? options.legacyComponentIds : previousComponentIds.get(id);
+    const treeCheck = validateSurfaceTree(surface, registry, legacyIds);
     if (!treeCheck.valid) treeProblems.push(...treeCheck.errors.map((e) => `Surface "${id}" tree error: ${e}`));
     if (byteSize(surface) > A2UI_LIMITS.maxPayloadBytes) {
       treeProblems.push(`Surface "${id}" exceeds maximum stored size of ${A2UI_LIMITS.maxPayloadBytes} bytes.`);
@@ -3538,7 +3553,7 @@ export function hasUnsupportedA2uiComponent(surface) {
  * Extracts a concise plain-text summary and clickable action descriptors from a surface.
  * Used for `message.text` fallbacks, rich-cards-off rendering, and unknown-catalog fallback.
  */
-export function summarizeA2uiSurface(surface) {
+export function summarizeA2uiSurface(surface, urls) {
   if (!surface || surface.deleted || !Array.isArray(surface.components)) {
     return { lines: [], actions: [], text: "" };
   }
@@ -3566,8 +3581,11 @@ export function summarizeA2uiSurface(surface) {
     const visitKey = `${id}@${ctx.scopePath || ""}`;
     if (seen.has(visitKey)) return;
     seen.add(visitKey);
-    const c = byId.get(id);
-    if (!c) return;
+    const original = byId.get(id);
+    if (!original) return;
+    const catalogId = original["@catalogId"] || surface.catalogId;
+    const catalog = surface.inlineCatalogs?.find(cat => cat.catalogId === catalogId);
+    const c = catalog ? (urls ??= createA2uiSurfaceUrls({ surfaceId: surface.surfaceId })).properties(original, catalog, data, ctx) : original;
     switch (c.component) {
       case "Text": {
         const s = resolveDynamicString(c.text, data, ctx).trim();
@@ -3580,13 +3598,12 @@ export function summarizeA2uiSurface(surface) {
         break;
       }
       case "Video": {
-        const u = resolveDynamicString(c.url, data, ctx).trim();
-        if (u) lines.push(`[Video: ${u}]`);
+        lines.push("[Video]");
         break;
       }
       case "AudioPlayer": {
-        const desc = c.description ? resolveDynamicString(c.description, data, ctx).trim() : resolveDynamicString(c.url, data, ctx).trim();
-        if (desc) lines.push(`[Audio: ${desc}]`);
+        const desc = c.description ? resolveDynamicString(c.description, data, ctx).trim() : "";
+        lines.push(desc ? `[Audio: ${desc}]` : "[Audio]");
         break;
       }
       case "Button": {

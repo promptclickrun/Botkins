@@ -3,6 +3,7 @@
 // and only the missing reply and thinking text for its watched chats.
 
 import { interned } from "./json-cache.mjs";
+import { homeReceipt, isHomeTool } from "./apple-home.mjs";
 import { isBackgroundStep } from "./activity-steps.mjs";
 import { formatFeedWork } from "./activityModel.mjs";
 import { isRoutineChat } from "./routine-chat.mjs";
@@ -78,6 +79,7 @@ function chatSummary(chat) {
       role: last.role, text: clip(String(last.text ?? "").trim(), PREVIEW),
       ...(last.time && { time: last.time }), ...(last.botId && { botId: last.botId }),
       ...(last.from && { from: last.from }), ...(last.author && { author: last.author }),
+      ...(last.handoffFrom?.via === "thread" && { handoffFrom: { kind: "bot", via: "thread", name: last.handoffFrom.name, botId: last.handoffFrom.botId } }),
       ...(last.interim && { interim: true, runId: last.runId }),
     } }),
   };
@@ -231,6 +233,7 @@ export function redactLocationStepOutput(name, rawOutput, statusHint = "ok") {
  */
 const clippedStep = (s) =>
   interned(s, (s) => {
+    if (isHomeTool(s?.name)) return homeReceipt(s);
     if (isLocationToolName(s?.name)) {
       const input = redactLocationStepInput(s.name, s.input);
       const output = redactLocationStepOutput(s.name, s.output, s.status === "Failed" ? "error" : "ok");
@@ -245,9 +248,20 @@ const clippedStep = (s) =>
   });
 
 /** A run as a chat shows it. Long tool text is cut: a phone shows the start of it. */
+/**
+ * A run's helpers without a subagent's own conversation ("worker-message-v1"): what people wrote
+ * to it, what it said between steps, and what the computer keeps to continue it. A client reads
+ * the conversation with `childWorkDetail` when it opens the worker; a run never carries it.
+ */
+function leanAgents(run) {
+  if (!run.agents?.some((agent) => agent.spec || agent.messages || agent.queued)) return undefined;
+  return { agents: run.agents.map(({ spec: _spec, messages: _messages, queued: _queued, held: _held, ...agent }) => agent) };
+}
+
 function runDetail(run) {
   return {
     ...run,
+    ...leanAgents(run),
     ...(run.usage && { usage: cleanUsage(run) }),
     ...(run.steps && { steps: run.steps.map(clippedStep) }),
     ...(run.teamwork && { teamwork: run.teamwork.map((ask) => ({ ...ask, ...(ask.steps && { steps: ask.steps.map(clippedStep) }) })) }),
@@ -305,6 +319,8 @@ export function baseParts(state, info, looks = {}, link = {}) {
     panels: state.panels ?? [],
     ...(Array.isArray(state.homeWidgets) && { homeWidgets: state.homeWidgets }),
     board: state.board ?? [],
+    // The owner's private Following up rows (desktop/improvement/following.mjs). filterParts gives a member none.
+    ...(state.improvement && { improvement: state.improvement }),
     tasks: state.tasks ?? [],
     workflows: state.workflows ?? [],
     // The recent-history limit doesn't apply to work that still needs an answer.
@@ -320,6 +336,8 @@ export function baseParts(state, info, looks = {}, link = {}) {
       providers: state.providers?.revision ?? 0,
       ...(Number.isFinite(state.artifacts?.revision) && { artifacts: state.artifacts.revision }),
       ...(Number.isFinite(state.feedBriefRevision) && { feedBrief: state.feedBriefRevision }),
+      // Standalone hooks ("hooks-v1"): an open Hooks page reads its list and history again. The owner's only (team.mjs sends a member none).
+      ...(Number.isFinite(state.hooks?.revision) && { hooks: state.hooks.revision }),
     },
     credentials: link.credentials ?? [],
     // A host with no window of its own says so, with whether it has a display now; and a level that was
@@ -506,7 +524,8 @@ const KEEPS_TEXT = /^(ask_user|ask_person|ask)$/i;
  * Most of a long turn's bytes are these two fields, and a chat only shows them when a step is opened.
  */
 export function lightRun(run) {
-  if (!run || !Array.isArray(run.steps)) return run;
+  if (run && !Array.isArray(run.steps)) return leanAgents(run) ? { ...run, ...leanAgents(run) } : run;
+  if (!run) return run;
   const helpers = new Set((run.agents ?? []).map((agent) => agent.id));
   const light = (step) => {
     const long = (text) => typeof text === "string" && text.length > LIGHT_STEP_TEXT;
@@ -516,6 +535,7 @@ export function lightRun(run) {
   };
   return {
     ...run,
+    ...leanAgents(run),
     steps: run.steps.map(light),
     ...(run.teamwork && { teamwork: run.teamwork.map((ask) => ({ ...ask, ...(ask.steps && { steps: ask.steps.map(light) }) })) }),
   };
@@ -537,6 +557,7 @@ export function stepDetail(state, chatId, runId, stepId) {
   const all = [...(run.steps ?? []), ...(run.teamwork ?? []).flatMap((ask) => ask.steps ?? [])];
   const step = all.find((s) => s.id === stepId);
   if (!step) return null;
+  if (isHomeTool(step.name)) return {};
   if (isLocationToolName(step.name)) {
     const input = redactLocationStepInput(step.name, step.input);
     const output = redactLocationStepOutput(step.name, step.output, step.status === "Failed" ? "error" : "ok");

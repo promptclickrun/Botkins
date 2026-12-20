@@ -289,7 +289,9 @@ public final class BotkinsActivityModule: Module {
     }
 
     AsyncFunction("syncWidgetFaces") {
-      syncDownloadedFaces()
+      guard let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first,
+            let group = appGroupFolder() else { return }
+      if WidgetFaces.sync(documents: docs, group: group) { WidgetCenter.shared.reloadAllTimelines() }
     }
 
     AsyncFunction("getWidgetData") { () -> String? in
@@ -876,84 +878,6 @@ private func writeWidgetSnapshot(_ json: String) throws {
     throw Exception(name: "E_APP_GROUP", description: "The widget folder is unavailable.")
   }
   try Data(json.utf8).write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
-}
-
-/// Whether `id` is a content-addressed downloaded face directory name (`face-<64 lowercase hex>`).
-private func isValidFaceId(_ id: String) -> Bool {
-  guard id.hasPrefix("face-"), id.count == 69 else { return false }
-  return id.dropFirst(5).allSatisfy { ($0 >= "0" && $0 <= "9") || ($0 >= "a" && $0 <= "f") }
-}
-
-/// Mirrors `Documents/downloaded-faces/<faceId>/` into `<AppGroup>/faces/<faceId>/` so Home Screen
-/// widgets, Lock Screen widgets, and Live Activities can draw downloaded marketplace faces (including
-/// while locked after first unlock). Reloads widget timelines whenever a face is added or removed.
-private func syncDownloadedFaces() {
-  let fm = FileManager.default
-  guard let docs = fm.urls(for: .documentDirectory, in: .userDomainMask).first,
-        let group = appGroupFolder() else { return }
-  let sourceRoot = docs.appendingPathComponent("downloaded-faces", isDirectory: true)
-  let destRoot = group.appendingPathComponent("faces", isDirectory: true)
-
-  var validIds = Set<String>()
-  var changed = false
-
-  if let entries = try? fm.contentsOfDirectory(at: sourceRoot, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles]) {
-    for srcDir in entries {
-      let id = srcDir.lastPathComponent
-      let manifestUrl = srcDir.appendingPathComponent("manifest.json")
-      guard isValidFaceId(id),
-            (try? srcDir.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true,
-            let manifestData = try? Data(contentsOf: manifestUrl),
-            let manifestObj = (try? JSONSerialization.jsonObject(with: manifestData)) as? [String: Any],
-            let originalRel = manifestObj["original"] as? String, !originalRel.isEmpty else { continue }
-      let originalFile = URL(fileURLWithPath: originalRel).lastPathComponent
-      guard fm.fileExists(atPath: srcDir.appendingPathComponent(originalFile).path) else { continue }
-      validIds.insert(id)
-
-      let destDir = destRoot.appendingPathComponent(id, isDirectory: true)
-      if fm.fileExists(atPath: destDir.appendingPathComponent("manifest.json").path),
-         fm.fileExists(atPath: destDir.appendingPathComponent(originalFile).path) {
-        continue
-      }
-
-      try? fm.createDirectory(at: destRoot, withIntermediateDirectories: true)
-      let staging = destRoot.appendingPathComponent(".staging-" + id, isDirectory: true)
-      try? fm.removeItem(at: staging)
-      do {
-        try fm.createDirectory(at: staging, withIntermediateDirectories: true)
-        let files = try fm.contentsOfDirectory(at: srcDir, includingPropertiesForKeys: [.isRegularFileKey], options: [.skipsHiddenFiles])
-        for file in files {
-          guard (try? file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else { continue }
-          let target = staging.appendingPathComponent(file.lastPathComponent)
-          let data = try Data(contentsOf: file)
-          try data.write(to: target, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
-        }
-        try? fm.removeItem(at: destDir)
-        try fm.moveItem(at: staging, to: destDir)
-        changed = true
-      } catch {
-        try? fm.removeItem(at: staging)
-      }
-    }
-  }
-
-  if let existing = try? fm.contentsOfDirectory(at: destRoot, includingPropertiesForKeys: nil, options: []) {
-    for item in existing {
-      let name = item.lastPathComponent
-      if name.hasPrefix(".staging-") {
-        try? fm.removeItem(at: item)
-        continue
-      }
-      if !validIds.contains(name) {
-        try? fm.removeItem(at: item)
-        changed = true
-      }
-    }
-  }
-
-  if changed {
-    WidgetCenter.shared.reloadAllTimelines()
-  }
 }
 
 /// Staged directory for one iOS Share Extension handoff (`shares/<id>` inside the shared App Group).

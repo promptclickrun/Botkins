@@ -1,4 +1,5 @@
 export const AVATAR_CAP = "generated-avatars-v1";
+export const REFINE_CAP = "avatar-generation-v2";
 export const DESCRIPTION_MAX = 200;
 export const IDEAS = [
   { name: "Ginger kitten", text: "A sleepy ginger kitten with a curled tail" },
@@ -9,6 +10,7 @@ export const IDEAS = [
 export const STEPS = ["Drawing the shapes", "Checking the drawing", "Placing the eyes"] as const;
 export type AvatarTarget = { hostId?: string };
 export type AvatarJob = { token: string };
+export type AvatarInput = string | { refine: string };
 export type AvatarEntry = { id: string; name: string };
 export type AvatarResult = { pending: true; stage: 0 | 1 } | (AvatarEntry & { pending: false; preview: string });
 export type AvatarLayers = AvatarEntry & {
@@ -19,7 +21,7 @@ export type AvatarLayers = AvatarEntry & {
 };
 
 export type AvatarAPI = {
-  "avatars.generate": (input: AvatarTarget & { description: string }) => Promise<AvatarJob>;
+  "avatars.generate": (input: AvatarTarget & ({ description: string } | { refine: string })) => Promise<AvatarJob>;
   "avatars.result": (input: AvatarTarget & AvatarJob & { stage: number }) => Promise<AvatarResult>;
   "avatars.cancel": (input: AvatarTarget & AvatarJob) => Promise<void>;
   "avatars.save": (input: AvatarTarget & AvatarJob) => Promise<AvatarEntry>;
@@ -43,11 +45,10 @@ export async function loadAvatarBatch<T>(items: readonly T[], active: (item: T) 
 }
 
 // Result waits on the host, not on a client timer. Only unfinished requests repeat.
-export async function generateAvatar(api: Pick<AvatarAPI, "avatars.generate" | "avatars.cancel" | "avatars.result">, target: AvatarTarget, description: string, signal: AbortSignal, progress?: (step: number) => void) {
-  const text = description.trim();
-  if (!text || description.length > DESCRIPTION_MAX) throw new Error("Describe the avatar in up to 200 characters.");
+export async function generateAvatar(api: Pick<AvatarAPI, "avatars.generate" | "avatars.cancel" | "avatars.result">, target: AvatarTarget, input: AvatarInput, signal: AbortSignal, progress?: (step: number) => void) {
+  if (typeof input === "string" && (!input.trim() || input.length > DESCRIPTION_MAX)) throw new Error("Describe the avatar in up to 200 characters.");
   if (signal.aborted) throw new Error("Drawing canceled.");
-  const { token } = await api["avatars.generate"]({ ...target, description: text });
+  const { token } = await api["avatars.generate"](typeof input === "string" ? { ...target, description: input.trim() } : { ...target, refine: input.refine });
   const job = { ...target, token };
   let released = false;
   const cancel = () => {

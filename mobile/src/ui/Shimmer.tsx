@@ -3,16 +3,18 @@
 //
 // The line is drawn twice: `children` (muted) and `lit` (in ink) inside a window with soft edges
 // (a gradient mask) that slides across with a native transform, while the copy inside slides back
-// the same distance so it stays over the first. The value is native from creation and stepped on
-// timers (shimmerSteps.ts): about four updates a second during a sweep, none in the rest between, and
-// no React render for any of them. React Native's Animated with the native driver, not Reanimated
+// the same distance so it stays over the first. Live chat uses a finite native pass and an idle
+// pause; other surfaces keep their low-frequency steps on timers (shimmerSteps.ts).
+// Neither schedules React renders per frame. React Native's Animated with the native driver, not Reanimated
 // (Design rule 9). It runs only while useMotion says so (Animations on, Reduce Motion off, the screen
 // in view, the app in front); otherwise `lit` is drawn still, as the line was before.
 import MaskedViewClass from "@react-native-masked-view/masked-view";
-import { type ComponentType, type ReactElement, type ReactNode, useEffect, useId, useState } from "react";
-import { Animated, StyleSheet, useAnimatedValue, View, type ViewProps, type ViewStyle } from "react-native";
+import { type ComponentType, type ReactElement, type ReactNode, useContext, useEffect, useId, useState } from "react";
+import { Animated, Easing, StyleSheet, useAnimatedValue, View, type ViewProps, type ViewStyle } from "react-native";
+import { useStore } from "zustand";
+import { still, SweepVisibility } from "./sweepVisibility";
 import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
-import { startShimmerSteps } from "./shimmerSteps";
+import { SHIMMER_PAUSE_MS, SHIMMER_SWEEP_MS, startShimmerSteps } from "./shimmerSteps";
 import { useLoopLedger, useMotion } from "./useMotion";
 
 // The package's types build its class from React Native's old `NativeMethods` mixin, which React
@@ -27,22 +29,41 @@ const BAND = 72;
  * `on`: the bot is on this line now. `children`: the line, drawn muted. `lit`: the same line in
  * ink, laid out exactly as `children`. Off, only `children` is drawn.
  */
-export function Shimmer({ on, children, lit, style }: { on: boolean; children: ReactNode; lit: ReactNode; style?: ViewStyle }) {
+export function Shimmer({ on, children, lit, style, smooth = false }: { on: boolean; children: ReactNode; lit: ReactNode; style?: ViewStyle; smooth?: boolean }) {
   // Settings › Appearance › Animations, Reduce Motion, on show and the app in front (useMotion.ts).
-  const moving = useMotion(on);
+  const visibility = useContext(SweepVisibility);
+  const visible = useStore(smooth ? visibility : still);
+  const moving = useMotion(on && (!smooth || visible));
   const reduced = on && !moving;
   const [room, setRoom] = useState(0);
   const [width, setWidth] = useState(0);
   const progress = useAnimatedValue(0, { useNativeDriver: true });
   const mask = "shimmer-" + useId().replace(/[^a-zA-Z0-9_-]/g, "");
-  const running = moving && width > 0;
-  useLoopLedger("Shimmer", running, "steps");
+  const running = moving && width > 0 && room > 0;
+  useLoopLedger("Shimmer", running, smooth ? "sweep" : "steps");
 
   useEffect(() => {
-    progress.setValue(0);
     if (!running) return;
-    return startShimmerSteps(progress);
-  }, [running, progress]);
+    if (!smooth) {
+      progress.setValue(0);
+      return startShimmerSteps(progress);
+    }
+    // No JS frame callbacks. Text and width updates reuse the current phase.
+    let stopped = false;
+    let rest: ReturnType<typeof setTimeout> | undefined;
+    const pass = Animated.timing(progress, {
+      toValue: 1, duration: SHIMMER_SWEEP_MS, easing: Easing.linear, useNativeDriver: true, isInteraction: false,
+    });
+    function play() {
+      if (stopped) return;
+      progress.setValue(0);
+      pass.start(({ finished }) => {
+        if (finished && !stopped) rest = setTimeout(play, SHIMMER_PAUSE_MS);
+      });
+    }
+    play();
+    return () => { stopped = true; clearTimeout(rest); pass.stop(); };
+  }, [running, progress, smooth]);
 
   if (!on) return <View style={style}>{children}</View>;
   // No motion: the line in ink, still, as it was drawn before the shimmer.

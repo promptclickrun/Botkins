@@ -30,6 +30,18 @@ Only the owner's phone or computer receives this capability and settings. Ask `m
 
 `setPreferences({ realtimeComputerUse: boolean })` defaults to off. Turning it on requires Computer use and a Decision model from a provider that is enabled and set up, with an HTTPS or loopback endpoint. Turning Computer use off or clearing the Decision model turns live mode off without clearing the computer-use model. Read and write these settings on the selected computer; do not fall back to another computer or fan out the write. The existing Computer use switch does not need the new capability.
 
+## Goals > Following up (`continuous-improvement-v1`)
+
+The owner's private follow-ups. Told to devices only while the computer has Following up on and carries both calls. A member, a gadget and a browser get neither the calls nor the part.
+
+Open one computer to manage follow-ups. The part's `hostId` identifies its private store, not a Link address. Never merge it into a pooled board or forward a pending change to a different computer. A retry waits for the same store on a synced owner connection. Drop the cached part when the computer stops advertising the capability or the device loses owner access. While disabled, `improvementRead` returns `unsupported` without any data, including in the local window.
+
+- Part `improvement`: `{ version: 1, hostId, following: FollowingRow[] }` (`desktop/src/shared/improvement.ts`). Only active rows: a handled or stopped row leaves it. No evidence, journal or history rides in the part, in settings or in a shared goal. `policy` joins the part at integration.
+- `improvementMutate(command)`: one versioned command (`track`, `snooze`, `handle`, `stop`, `reassign`, `linkGoal`) with the part's `hostId`, a fresh `idempotencyKey` per intent and the row's `revision` as `expectedRevision` (`0` for `track`). Retry the exact command after an interruption: the computer returns the original receipt. On `conflict`, refresh before a new intent. A second `track` of the same event returns the existing row.
+- `improvementRead({ version: 1, hostId, type: "matter", matterId })`: the row's `sourceId` (`chat:<chatId>[:<messageId>]`), resolution `history` and lifecycle `events`.
+- Promotion is two calls: the existing `goalCreate`, then `linkGoal` on the same row. The goal gets no back-reference; the row keeps its one scheduled check.
+- Discard removes the selected change from this device's queue, even during its first save. It prevents dispatch and retries but cannot recall an RPC already sent. Discarding a pending link keeps the goal.
+
 ## Words
 
 - **Host**: the computer whose Botkins app holds the bots, chats and settings. It runs `LinkHost`.
@@ -483,6 +495,21 @@ A project keeps a list of artifacts: `Project.artifacts?: string[]`, artifact id
 
 The link cuts each call to a project id (200 characters) and an artifact id or path (4,096). All three are the owner's, like every project call. The computer's sentences: "This artifact no longer exists.", "A project holds up to 200 artifacts. Remove one first.", "Unknown project". An artifact that is gone drops out of the list by itself.
 
+## A project's notebook (`project-notebook-v1`)
+
+A project's working notes in one view: what bots left each other on its tasks and in it (a finding, a decision, a blocker or a handoff), and the owner's own. The computer's app names the capability. The shapes are shared: `desktop/src/shared/projectNotebook.ts` (`NotebookQuery`, `NotebookPage`, `NotebookNote`, `NotebookInput`).
+
+| Call | Answer |
+| --- | --- |
+| `projectNotebook(projectId, query?)` | `NotebookPage`: `{ notes, next?, pages?, related? }`. The first wiki result also includes up to 12 current notes whose topics match its pages. |
+| `saveProjectNote(projectId, input)` | the `NotebookNote` written |
+| `resolveProjectNote(projectId, noteId, reason?)` | the `NotebookNote`, resolved |
+
+- `query.view` is `"overview"` (the default: the current notes, balanced across the kinds), `"journal"` (every note, newest first, resolved ones too; pass `next` back as `cursor` for the next page) or `"wiki"` (the project's wiki pages in `pages`, and the notes suggested for the wiki). `query.history`, a note's id, answers that note's revisions instead, newest first. `query`, `kind`, `author`, `topic`, `task`, `since`, `until` and `limit` (1 to 100) narrow it.
+- `input` is `{ kind, text, topic?, branch?, pr?, commit?, artifact?, suggestWiki?, replaces? }`. `text` is up to 600 characters and `topic` up to 120. A note never says who wrote it: the computer marks the owner's note `author: "person"`. The link drops any other key. Wiki pages are written with the wiki's own calls (`createWikiPageFor`, `saveWikiPage`).
+- A note's `id` is its own on its computer, named with its project. With several computers, a note's `botId` and `task.id` come scoped like any other id; the project id picks the computer, never a note's words.
+- **Only the owner** reads and writes the notebook: notes can come from work nobody watched. A member's call is refused with "Only the owner can do that." The link cuts each call to a project id (200 characters), a note id (80) and a reason (200). The computer's sentences include "Unknown project" and "There is no note with that id.".
+
 ## A chat's workspace files (`workspace-files-v1`)
 
 A read-only file browser beside a chat. It opens at the agent's workspace (the folder the chat works in) and can go up from there to the top of the disk, and into any folder the computer lets the app read. The computer's app names the capability. All three calls are the owner's (a member is refused as for every owner call): it is the same reach the owner already has through `artifacts.read` with a whole path. None of them writes, renames or deletes anything.
@@ -537,6 +564,51 @@ type AppUpdate = {
 
 `setModel(scope, id, model, fastMode?)` saves the model and speed together for a chat, bot, or the global default. Omit the fourth argument to preserve the saved speed. Pass `null` to inherit, or `"off"`, `"fast"`, or `"ultrafast"` for an explicit choice. Settings, bots and chat summaries carry the optional `fastMode` independently of their model. A catalog model’s optional `fastModes` maps supported choices to provider tier ids. Clients offer the speed control when the host advertises this capability.
 
+## Learning policy (`learning-policy-v1`)
+
+Owner-only (`desktop/learning-policy.mjs`). Advertised only when the host runs with `BOTKINS_ENABLE_LEARNING_POLICY=1`; without the capability, keep the earlier `selfImprovement` preference and `botLearning` screens.
+
+The **Learn from chats** switch on a bot's page targets the bot's own computer, even when Settings targets another one. In a unified desktop window, the read takes a scoped bot ID for routing only. The write guard checks the computer that owns the scoped `agent.botId`. Link receives the usual zero-argument read and the write with the native bot ID. Only a computer without the capability uses `setBotLearning(botId, { on })` and the per-bot Feed switch.
+
+`learningPolicy()` answers `{ v: 1, available, revision, consent: { state, at?, source? }, needsAnswer, on, showUpdates, agents: [{ id, on, learning }], receipts }`. `consent.state` is `unset`, `skipped`, `yes`, `no` or `legacy` (an install from before this record that keeps its effective switch). Never show `legacy` as Yes. Show the setup question only while `needsAnswer` is true.
+
+`setLearningPolicy({ requestId, expectedRevision, setup? | learn? | showUpdates? | agent? })` makes one change. `expectedRevision` is required: the `revision` of the view the person saw when they made the change. For a setup answer, that is the view the question was shown with, including Skip and answers made offline. The host records, for each field (consent, `showUpdates`, each agent), the revision that last changed it, and applies a write when nothing it touches changed after its `expectedRevision`. An edit made offline therefore lands when nothing it touches moved since. When something did move, the host answers `reason: "conflict"` with the current view and changes nothing. That answer is final: the newer choice stands, and a client never resends the old change against the newer revision, because that would turn an old tap into a new decision. Every applied change records its field's new revision, so a retry of an applied change never applies again. While the host retains the request ID (the last 200), the retry answers `{ applied: false, reason: "retry" }`; after that, it answers `conflict`. A reused ID with a different change is refused while retained. `setup` (`yes`, `no`, `skip` or `skipped`, optional first-agent `botId`) is sent on its own. Once any device has answered, it answers `reason: "answered"`. A no-op answers `applied: true` at the same revision. `learn` is Settings › Learn as you go. `showUpdates` only shows or hides learning updates and never enables learning. `agent: { botId, on }` is the per-agent switch. The host switch still wins. Bad input, an unknown agent or a member's agent is refused before anything changes. A record written before per-field history keeps its revision then as `floor`: a field with no recorded change reads as changed at `floor`, so a change made against an older revision conflicts rather than reversing a choice whose history is unknown. A new record's floor is 0.
+
+A device's own consecutive taps on one switch are tied together. A change made while this device's earlier write to the same field may already have reached the host waits for that write's answer (`after`, `src/shared/learningConsent.ts`). When the host applied that write or answers `retry`, the later change is sent against the `revision` the host reported for it. A change from another device to that field after it still conflicts. When the earlier write was refused, answered or conflicted, the later change keeps its own revision. While the marker reads `-1`, clients send nothing, keep what waits, and show `recovery.message` instead of any learning switch, old or new. The rules are one module shared by the host and the dev mock (`link/learning-rules.mjs`).
+
+Both calls are owner phone or computer only (`OWNER_DEVICE_ONLY`); a gadget, browser extension or member is refused. The one change marker is `settings.learningRevision` (below), on the local window, remote and Unified desktops, and phones.
+
+If the host's record exists but can't be read, doesn't parse or is a newer version, the host keeps its bytes, holds automatic learning and policy writes, and answers `{ available: false, recovery: { reason, at, message } }`. Show the message. Only an absent record is migrated.
+
+Only owner-created agents (no `createdBy`) are listed, learn or accept a switch. The host projects the record into `selfImprovement` and each agent's `learning.on`/`learning.report` for older clients and rollback. The projection is rewritten from the record at every start and is never treated as consent. An older client's `setPreferences({ selfImprovement })` or `setBotLearning({ on | report })` is dropped from a form that changes other fields. If that field is the whole edit and differs, the host answers "Update Botkins on this device to change learning." Receipts do not contain message text or request hashes.
+
+Canonical mapping to the v1 reference (`desktop/desktop/improvement/contract.mjs`, `policy.mjs`):
+
+| Reference | Runtime |
+| --- | --- |
+| consent `new` | consent `unset` (`needsAnswer: true`) |
+| `hostOn` | `on` |
+| `optedOut: [botId]` | `optedOut` in the record; `agents[].on: false` in the view |
+| `idempotencyKey` | `requestId` (same 1–200 character id rule) |
+| `expectedRevision` (required) | `expectedRevision` (required; checked per field it touches) |
+| `setup { botId, answer: yes/no/skipped }` | `setup: yes/no/skip/skipped`, `botId` |
+| `consent { answer }` | `learn: true/false` |
+| `updates { showUpdates }` | `showUpdates` |
+| `agent { botId, optedOut }` | `agent: { botId, on: !optedOut }` |
+| conflict `key-reuse` / `revision` / `setup-complete` | thrown "different change" / `reason: "conflict"` / `reason: "answered"` |
+| `privateOwner` (phone or desktop) | `OWNER_DEVICE_ONLY` + owner in `team.mjs` |
+| `legacyEdit` → `upgrade-required` | `legacyPatch` throws `UPGRADE_REQUIRED` for a lone differing edit |
+| `reviewTicket.policyRevision` / `canCommit` | job `epoch` / `HillClimber.current` (moves on any off or opt-out) |
+| initial revision 0 | migration receipt at revision 0 |
+
+For host-wide settings, both apps send `learningPolicy` and `setLearningPolicy` to the Settings computer. Setup targets the computer where the first bot is created. A per-agent switch targets the bot's computer. Drop replies after a target change or loss of owner access.
+
+Retry a failed desktop switch change with its original request ID and revision, even after another device updates the policy. A conflict ends that attempt and shows the current choice. The next tap starts a new change. On the phone, a fresh owner policy that no longer lists the bot lets the queue retire that bot's refused edits without blocking other changes.
+
+Learning history and Undo (no new call or capability). With the policy in force, `botLearning(botId)` adds `history`: each learned change newest first with `id`, `at`, `target`, `change`, `why`, `status` (`watching`, `kept` or `reverted`), optional `evidence`, `watch`, `before`/`after` measurements, `usage` (token counts and cost of the review that made it), `byYou` when the owner undid it, `canUndo`, and `undoNote` when Undo can't take it back. It also adds `proposals` (each with `kind` `idea` or `share`): suggestions kept in the history instead of an Idea while learning updates are quiet, including a learned skill eligible to share (never shared without the owner). Repair threads (`repairs`) belong to the same history. Without the policy, `history` and `proposals` are absent and `setBotLearning(botId, { undo })` is refused. With it, Undo works whether or not Learn as you go is on. `{ undo: changeId }`, sent on its own, takes back only an addition the computer observed when the review committed it, as its only copy: a profile line, a memory entry or a learned skill. A change already undone answers without error. An entry with no observed addition (an older entry, an "Already remembered" save, a line that duplicated the person's own), one edited or copied since, one whose review is running, or a target Botkins can't undo is refused in plain words, and nothing changes. While learning updates are quiet, a review's Feed report, its Ideas, sharing suggestions and repair threads go to the history with a content-free `quiet-update` receipt; decisions, reminders and failed work still show.
+
+`settings.learningRevision` (owner-only; a member's settings never carry it, and no device can set it) is the policy's revision, written by the host with every applied change and `-1` while the record is held for recovery. It is absent when the policy is off. It moves when any device answers setup (Yes, No or Skip) or changes a learning switch. Open setup, Settings and bot learning screens read `learningPolicy` again when it moves, keep pending changes, and never apply an older view over a newer one. Clients: a conflict is final, never resent or re-minted, so an old tap never becomes a new decision. The one exception is the predecessor rule: an intent is marked `sent` (and saved) before it can reach the computer, and a later change to its field waits for its answer (`after`), then takes the revision the computer reported for it. Both survive the keychain, a restart, a computer switch and Try again, which resends the same request id. A record held for recovery shows its message instead of any switch, and what waits is held with it. A desktop learning write names its computer (`setLearningPolicy(change, host)`); if the target changes, the host refuses the write instead of redirecting it. The phone keeps unsent changes per computer in the keychain with an index of computers with work, and at launch and on every reconnect sends them once that computer is synced and owned, with no screen open. What a computer couldn't save yet is held with Try again and resent with the same request id. An older kept edit never wins over a newer one. Owner Undo needs a line that is new from the review's starting text to what it committed: a line forgotten and saved again, moved or restored is refused.
+
 ## A bot's Proactive agent (`proactive-agent-v2`)
 
 Trace candidates can include a host-defined `detailCode` even when selected. Citation audits are informational. Read `outcome` for delivery and never show raw provider text. `botLearning` reports `upkeepSpendToday` at API rates. Older hosts may also send legacy spending limits and held entries.
@@ -583,7 +655,7 @@ A bot looks out for several people. What they share is the bot's: `enabled`, `ev
 ## What differs for a desktop client
 
 - **Notifications.** A desktop client does not register for push (`link.push.register` is for phones). It should call `link.push.presence(active, chatId?)` when its window comes to the front, goes away, or shows another chat. While a desktop client is in front, the host treats it like its own window: a reply in the chat on that screen sends no notification to a phone.
-- **Tools on the device.** `link.device.*` (alarms, calendar, contacts, Health, location, photos, Apple Music, mail) are for phones. A desktop client sets no sources and answers no asks. With `phone-alarms-v1`, only the selected connected owner phone gets the alarm ask. See `mobile/docs/link-contract.md` for the tool arguments and results.
+- **Tools on the device.** `link.device.*` (alarms, calendar, contacts, Health, location, photos, Apple Music, mail) are for phones. A desktop client sets no sources and answers no asks. With `phone-alarms-v1`, only the selected connected phone gets the alarm ask. With `member-device-v1`, a member's own phone sets sources and answers asks too, and a bot's tools reach only the phones of the person whose turn it is (see `TEAMS.md`). See `mobile/docs/link-contract.md` for the tool arguments and results.
 - **The screen.** `link.screen.*` shows the host's screen. A desktop client may use it under the same rule as a phone (the host's person allows view or control).
 - **Secrets.** As for a phone: a client saves a credential or links a field, then sends `{ $credential: id }`. No call returns a secret.
 - **Which host is in use.** Show `meta.name` (the host's name) wherever the client shows data from a host, and let the person switch between "This Mac" and each paired host. Keep one `Pairing` and one `LinkClient` for each host.
@@ -678,7 +750,18 @@ With `mcp-catalog-v1`, the direct apps catalog (`desktop/mcp-catalog.mjs`):
 - `mcpCatalog.list()` returns `{entries, categories}`. An entry has `id, name, category, categoryName, description, transport ("http" | "stdio"), auth ("none" | "oauth" | "key"), keys: [{id, label, hint?}], docs, icon: {letter}`, then `url` for http, or `package, version, license, command, env` for stdio (`command` is the exact line, `env` the names of the values it gets), and `local` for a server another app runs on the computer. Its state: `added`, and when added `serverId, serverName, enabled`, `signedIn, signingIn` (oauth) and `keysSet` (key), and `commandChanged: true` when a program that holds keys runs an older command than the catalog's. Adding it then needs every key typed again (the answer says "Enter the … again" and nothing changes), because a saved key only goes to the command it was saved for. An entry never holds a key's value, or where a key goes beyond the names in `env`.
 - `mcpCatalog.add(id, {keys?, confirm?})` adds the entry as a tool server, or, when it is already added, sets the keys given again (a key left out is kept). `keys` maps each key's `id` to the value typed; values go to the vault through `saveMcpServer`'s path and are never sent back. A stdio entry needs `confirm` equal to its `command`, which the client has shown and the person said yes to. It returns `{serverId, next}`: `"sign-in"` when the browser sign-in is next (`signInMcpServer(serverId)`), else `"done"`. The link refuses a saved credential's reference in `keys`. A server the person added by hand at the same address, or with the same npm package, counts as the entry.
 
-The list needs the team's Tools view permission. Adding is the owner's.
+The list needs the team's Tools view permission.
+
+With `app-accounts-v1`, an app holds accounts, one per person ("one app, an account per person"):
+
+- Each `mcpCatalog.list()` entry adds `accounts: [{serverId, serverName, label, person?, shared, mine, enabled, added, signedIn?, signingIn?, keysSet?, allows?, email?, mail?}]`. On a Himalaya account, `email` is shown to the owner and to the account's person, and `mail` (`{provider, email, username, imap, smtp, starttls}`, servers as host:port, or null when its config is missing) only when `mine`, to prefill the edit form. `person` is set on a personal account (a member id, or `"owner"` for the owner's private one) and absent on the shared one. A member sees the shared accounts and their own. The top-level state stays the account the caller's turns use: their own when they have one, else the shared one.
+- `mcpCatalog.add(id, {..., shared?, label?})` adds the caller's own account when they are a member. For the owner, `shared` defaults to true, and `shared: false` adds or configures the owner's private account, never the shared one. A member's own account replaces the shared one of the same app in that member's turns only.
+- `mcpCatalog.addMail({provider, email, username?, imap?, smtp?, starttls?, label?, organize?, send?, serverId?, bots?}, password, {shared?})` adds or changes a Himalaya Mail account. Providers are listed in the entry's `providers` (`custom: true` takes `imap` and `smtp` as host:port). `password` is typed once and goes to the vault. Leave it out on an edit to keep the saved one: that works only while the servers, STARTTLS and username stay the same, and otherwise the call fails asking for the password again. An edit keeps the account's owner and ignores `shared`. Bots only read until `organize` (`--allow-write`) or `send` (`--allow-send`) is on. It returns `{serverId, next: "done"}` after downloading the pinned program on first use.
+- `mcpCatalog.removeAccount(serverId)` removes the caller's own account, or any account for the owner.
+
+A member with Tools → Use may add, change or remove their own accounts and manage their sign-ins. The Link rejects these operations unless the workspace advertises `app-accounts-v1`. Devices still send `mcpCatalog.add`. For a member, the Link forwards it as `mcpCatalog.addForMember` with the authenticated principal. This internal call is not in `REMOTE_METHODS`. An older workspace rejects it even if the Link has stale capabilities. A current workspace rejects the legacy add from a member and the internal call from an owner.
+
+Personal accounts take precedence in private chats. Shared chats use only permitted shared accounts. Himalaya Mail requires Send permission and follows the chat’s approval policy. When review is required, the owner sees the sending account, recipients and message. A saved recipient approval is scoped to the bot and account and must cover every recipient, including Cc and Bcc.
 
 Search and preview need the team's Skills read permission. Upload and install need create permission, and confirming replacement also needs manage permission. Phones use the link for every file and catalog operation.
 

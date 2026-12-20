@@ -4,7 +4,7 @@
 // choices (Steps and Thinking). The phone runs these same cases (mobile/tests/desktop-shared.test.ts).
 import test from "node:test";
 import assert from "node:assert/strict";
-import { activeThoughtParagraph, errorExcerpt, latestThoughtParagraph, pairOfWork, plainNote, settleWorkSwitches, spokenTime, storyLines, syncedSwitches, syncedWork, workFromPair, workLine, workTime } from "../src/shared/workStory.ts";
+import { errorExcerpt, pairOfWork, plainNote, settleWorkSwitches, spokenTime, storyLines, syncedSwitches, syncedWork, workFromPair, workLine, workTime } from "../src/shared/workStory.ts";
 import { CHAT_DISPLAY_SWITCHES_CAP, CHAT_WORK, WORK_PAIRS, chatDisplayField, cleanChatDisplay } from "../desktop/link/settings-sync.mjs";
 
 const T0 = 1_700_000_000_000;
@@ -205,23 +205,6 @@ test("a thought's line is plain words: its Markdown marks go, its words and line
   assert.equal(plainNote("2 * 3 * 4 is 24, and snake_case_names stay"), "2 * 3 * 4 is 24, and snake_case_names stay", "a lone star or an underscore inside a word is not a mark");
   assert.equal(plainNote("```ts\nconst a = 1;\n```\n\n\n\nthen ~~this~~ that  "), "const a = 1;\n\nthen this that");
   assert.equal(plainNote(""), "");
-});
-
-test("latestThoughtParagraph and activeThoughtParagraph return the full newest non-empty paragraph", () => {
-  const longPara = "First sentence of a long thought paragraph. Second sentence checking several files in detail.\nThird line inside the same paragraph without a blank line.\nFourth line continuing the exact same thought.\nFifth line finishing the paragraph in full.";
-  assert.equal(latestThoughtParagraph(longPara), longPara, "a single multi-line paragraph is returned whole");
-  assert.equal(latestThoughtParagraph("First paragraph.\n\n" + longPara), longPara, "a new paragraph replaces the previous one in full");
-  assert.equal(latestThoughtParagraph("First paragraph.\r\n \t \r\nSecond paragraph.\n\n   \n"), "Second paragraph.", "trailing blank lines keep the newest non-empty paragraph");
-  assert.equal(latestThoughtParagraph("   \n\n  "), "");
-  assert.equal(
-    activeThoughtParagraph([
-      { text: "Older thought paragraph one.\n\nOlder thought paragraph two." },
-      { text: "Newest thought para A.\n\nNewest thought para B still streaming" },
-      { text: "   " },
-    ]),
-    "Newest thought para B still streaming",
-  );
-  assert.equal(activeThoughtParagraph(undefined, "Legacy para one.\n\nLegacy para two"), "Legacy para two");
 });
 
 test("settleWorkSwitches defaults new users to all three on and migrates from each Work in chat choice", () => {

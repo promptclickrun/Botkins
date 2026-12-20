@@ -87,9 +87,11 @@ function watchOffScreen() {
 }
 
 /**
- * Calls `react(close)` when a bot asks something of the pane of the chat on screen: `close` false
- * to open it, true to close it. Only a rise of `seq` counts. A chat seen for the first time takes
- * the `seq` it has as dealt with, unless the turn that asked is still running.
+ * Calls `react(close)` for an ask of the pane of the chat on screen: true when a bot closes it,
+ * false when the person pressed a button that opens it (`byPerson`) or the rail opens it. A bot
+ * never opens the pane: its new tab waits with a dot on the header's Studio button. Only a rise of
+ * `seq` counts. A chat seen for the first time takes the `seq` it has as dealt with, unless the
+ * turn that asked is still running.
  */
 export function usePaneAsk(state: State, chat: Chat, react: (close: boolean) => void, visible: boolean) {
   const seq = chat.pane?.ask?.seq ?? 0;
@@ -114,8 +116,9 @@ export function usePaneAsk(state: State, chat: Chat, react: (close: boolean) => 
     const ask = chat.pane?.ask;
     const last = handled.get(chat.id);
     handled.set(chat.id, Math.max(last ?? 0, seq));
-    if (!ask) return;
-    const fresh = last === undefined ? state.runs.some((r) => r.id === ask.runId && r.status === "Working") : seq > last;
+    if (!ask || (!ask.close && !ask.byPerson)) return;
+    // Opening a chat never opens its pane: only a close is honored from before it was on screen.
+    const fresh = last === undefined ? !!ask.close && state.runs.some((r) => r.id === ask.runId && r.status === "Working") : seq > last;
     // A show and a removal can arrive in the same snapshot. Ignore a stale target.
     if (fresh && (ask.close || !ask.panelId || chat.pane?.panels.some(p => p.id === ask.panelId))) latest.current(!!ask.close);
   }, [chat.id, seq, visible]);
@@ -144,6 +147,7 @@ const DETAILS = "details";
 const PLAN = "plan";
 const ARTIFACTS = "artifacts";
 const PDF = "pdf";
+const MCP_APP = "mcp-app";
 // A chat's workspace files (FilesPanel.tsx): a tab of the pane's own, there when the computer has them.
 const FILES = "files";
 // The turn's work (ActivityInspector.tsx): local tabs, like Artifacts, for the chat's latest turn or the one clicked in the chat.
@@ -178,6 +182,7 @@ export default function Studio({
   openChat,
   preview,
   pull,
+  app,
   inspect,
   inspectWorker,
   latestRunId,
@@ -208,6 +213,7 @@ export default function Studio({
   openChat?: (id: string, messageIndex?: number) => void;
   preview?: { item: Artifact; local: boolean };
   pull?: { url: string };
+  app?: { title: string; cardId: string; view: ReactNode };
   /** A click in the chat on a turn's work: the Activity or Crew tab, on that turn. */
   inspect?: Inspect;
   /** A click on a worker in the top Workers ledger: opens its Worker inspector tab. */
@@ -241,6 +247,7 @@ export default function Studio({
   useLayoutEffect(() => setPicked(undefined), [askSeq]);
   useMarkPaneShown(chat.id);
   useEffect(() => { if (pull) setPicked("pull"); }, [pull]);
+  useLayoutEffect(() => { if (app) setPicked(MCP_APP); }, [app?.cardId]);
   // Which turn each of Activity and Crew shows, and what was clicked to open it.
   const [targets, setTargets] = useState<{ activity?: InspectTarget; crew?: InspectTarget; route?: InspectTarget }>(() => (inspect ? { [inspect.tab]: inspect } : {}));
   const [selectedWorkerId, setSelectedWorkerId] = useState<string | undefined>(() => inspectWorker?.workerId);
@@ -321,6 +328,7 @@ export default function Studio({
     ...(routeRun ? [{ id: ROUTE, title: "Route", icon: GitFork }] : []),
     ...(computerTab ? [{ id: COMPUTER, title: "Computer", icon: Monitor }] : []),
     ...(pull ? [{ id: "pull", title: "Pull request", icon: Info }] : []),
+    ...(app ? [{ id: MCP_APP, title: app.title, icon: AppWindow }] : []),
     ...panels.map((panel) => ({ id: panel.id, title: panel.title, icon: KIND_ICONS[panel.kind], panel })),
   ];
   const selectedTab = tabs.find((t) => t.id === wanted) ?? (group ? tabs.filter((t) => t.panel && t.panel.kind !== "screen" && t.panel.kind !== "device").at(-1) : undefined);
@@ -329,6 +337,10 @@ export default function Studio({
     if (pdf) return registerPdfSlot(chat.id, front === PDF);
   }, [chat.id, !!pdf, front === PDF]);
   const shownPanel = selectedTab?.panel;
+  // A new tab that comes to the front of the open pane is seen: the header's dot goes.
+  useEffect(() => {
+    if (shownPanel?.unseen) paneAction(chat.id, "select", shownPanel.id);
+  }, [chat.id, shownPanel?.id, shownPanel?.unseen]);
   const inspecting = front === ACTIVITY || front === CREW || front === ROUTE || front === WORKER;
   const project = front === PLAN && chat.projectId && !memberTeam(state) && !state.remote?.using?.member
     ? state.projects?.find((p) => p.id === chat.projectId)
@@ -437,7 +449,7 @@ export default function Studio({
   const deviceFull = shownPanel?.kind === "device" && front === shownPanel.id;
   return (
     <aside
-      className={"side-pane" + (shownPanel || inspecting || front === COMPUTER || front === PDF ? " wide" : "") + (deviceFull ? " device-full" : "") + (inspecting ? " inspector" : "") + (drawer ? " drawer" : "")}
+      className={"side-pane" + (shownPanel || inspecting || front === COMPUTER || front === PDF || front === MCP_APP ? " wide" : "") + (deviceFull ? " device-full" : "") + (inspecting ? " inspector" : "") + (drawer ? " drawer" : "")}
       aria-label="Studio"
       data-compact={compact}
       data-view={shownPanel?.kind ?? front}
@@ -553,6 +565,7 @@ export default function Studio({
         </div>
       )}
       <div className="pane-bodies">
+        {front === MCP_APP && app && <Body chatId={chat.id} id={MCP_APP} className="pane-mcp">{app.view}</Body>}
         {front === PDF && <Body chatId={chat.id} id={PDF} className="pdf-slot">{null}</Body>}
         {front === PLAN && (
           <Body chatId={chat.id} id={PLAN} className="plan chat-side-todos">

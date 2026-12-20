@@ -23,6 +23,7 @@
 // nothing is merged: "Catch up" asks the job's bot to merge the branch in its own worktree.
 //
 // Git runs here with the repository's hooks, filters and programs off (SAFE in projects.mjs).
+import { supervisedRun } from "./compute/supervise.mjs";
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
@@ -472,7 +473,7 @@ export class Jobs {
       const chatId = this.ws.projects.startChat([botId], projectId, options.mode, options.folder);
       const chat = this.ws.chat(chatId);
       chat.title = titleOf(prompt);
-      chat.job = { prompt, where, state: "open", createdAt: Date.now(), ...(folder && { folder }), ...(typeof options.topic === "string" && options.topic.trim() && { topic: options.topic.trim().slice(0, 200) }), ...identity };
+      chat.job = { prompt, where, state: "open", createdAt: Date.now(), ...(folder && { folder }), ...(typeof options.topic === "string" && options.topic.trim() && { topic: options.topic.trim().slice(0, 200) }), ...identity, ...(options.handoffFrom && { handoffFrom: options.handoffFrom }) };
       if (where === "worktree") {
         try {
           await this.makeWorktree(chat, info, carry);
@@ -509,7 +510,7 @@ export class Jobs {
       this.busy.add(chat.id);
       this.ws.save();
       try {
-        if (!(await this.runSetup(job))) return;
+        if (!(await this.runSetup(job, chat))) return;
       } finally {
         this.busy.delete(chat.id);
       }
@@ -521,12 +522,18 @@ export class Jobs {
     this.send(chat, author, turn);
   }
   /** Runs a job's setup commands in its worktree. False when one failed (the page offers "Start anyway"). */
-  async runSetup(job) {
+  async runSetup(job, chat) {
     {
       for (const command of job.commands ?? []) {
         try {
           const shell = process.platform === "win32" ? ["cmd.exe", ["/d", "/s", "/c", command]] : ["/bin/sh", ["-c", command]];
-          await run(shell[0], shell[1], { cwd: job.path, timeout: SETUP_LIMIT_MS, maxBuffer: 8 * 1024 * 1024, windowsHide: true, env: { ...process.env, BOTKINS_CHECKOUT: job.root, ROOT_WORKTREE_PATH: job.root, BOTKINS_WORKTREE: job.path } });
+          const env = { ...process.env, BOTKINS_CHECKOUT: job.root, ROOT_WORKTREE_PATH: job.root, BOTKINS_WORKTREE: job.path };
+          if (this.ws.compute) {
+            const result = await supervisedRun(this.ws.compute, shell[0], shell[1], {
+              command, cwd: job.path, timeoutMs: SETUP_LIMIT_MS, env, project: chat?.projectId, bot: chat?.botId, chat: chat?.id, tool: "setup",
+            });
+            if (result.code !== 0) throw Object.assign(new Error("Setup failed."), result);
+          } else await run(shell[0], shell[1], { cwd: job.path, timeout: SETUP_LIMIT_MS, maxBuffer: 8 * 1024 * 1024, windowsHide: true, env });
         } catch (error) {
           job.setup = "failed";
           const said = String(error?.stderr || error?.stdout || error?.message || "").trim().split("\n").slice(-3).join("\n");
@@ -549,7 +556,7 @@ export class Jobs {
   send(chat, author, context) {
     try {
       const identity = projectPromptIdentity(chat.job, this.ws.state);
-      const turn = this.ws.submit(chat.id, chat.job.prompt, { delivery: "queue", ...(context && typeof context === "object" && context), ...(author && { author }), ...identity });
+      const turn = this.ws.submit(chat.id, chat.job.prompt, { delivery: "queue", ...(context && typeof context === "object" && context), ...(author && { author }), ...identity, ...(chat.job.handoffFrom && { handoffFrom: chat.job.handoffFrom }) });
       turn?.catch?.((error) => console.error("Job turn:", error?.message ?? error));
     } catch (error) {
       console.error("Job turn:", error?.message ?? error);

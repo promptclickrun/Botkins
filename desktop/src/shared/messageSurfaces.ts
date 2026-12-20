@@ -1,16 +1,30 @@
 import { legacyCard, type LegacyFrame } from "./legacyCard";
 import type { TaskChatCard } from "./taskChatCard";
+import { handoffContent } from "./handoff";
+export { handoffPreview } from "./handoff";
 
 // The native message row owns file links, media and scroll-anchored section folds.
 export function taskSurface(id: string, card: TaskChatCard, recipient?: string, time?: string) {
   const people = recipient && recipient !== card.sender ? (card.sender ? `${card.sender} → ${recipient}` : `To ${recipient}`) : card.sender;
-  const caption = [people, time].filter(Boolean).join(" · ");
+  const caption = [card.external && "External agent", people, card.sentAt || time].filter(Boolean).join(" · ");
+  return messageSurface(`task-${card.taskId || id}`, card.title, card.label, caption, card.body ?? "", card);
+}
+
+export function incomingSurface(id: string, title: string, label: string, caption: string, text: string) {
+  return messageSurface(`incoming-${id}`, title, label, caption, text);
+}
+
+function messageSurface(surfaceId: string, title: string, label: string, caption: string, text: string, card?: TaskChatCard) {
+  const body = text || card?.sections.length ? handoffContent(text, card?.sections) : [];
+  const children = [...(caption ? ["meta"] : []), ...(body.length ? ["handoffBody"] : [])];
   return {
-    surfaceId: `task-${card.taskId || id}`, version: "1.0" as const,
+    surfaceId, version: "1.0" as const,
     catalogId: "https://botkins.app/a2ui/catalog/v1.json", dataModel: {},
     components: [
-      { id: "root", component: "TaskCard", title: card.title, status: card.label, summary: card.stage, child: caption ? "meta" : undefined },
+      { id: "root", component: "TaskCard", title, status: label, summary: card?.stage, child: children.length ? "content" : undefined },
+      ...(children.length ? [{ id: "content", component: "Column", children }] : []),
       ...(caption ? [{ id: "meta", component: "Text", variant: "caption", text: caption }] : []),
+      ...body,
     ],
   };
 }
@@ -54,7 +68,7 @@ export function workflowSurface(card: WorkflowCard, options: WorkflowOptions) {
   const children = column.children;
   if (!Array.isArray(children)) throw new Error("Missing workflow card content.");
   const button = (id: string, text: string, variant = "default", action: object = { event: { name: id } }) => {
-    surface.components.push({ id, component: "Button", child: `${id}-label`, variant, action }, { id: `${id}-label`, component: "Text", text });
+    surface.components.push({ id, component: "Button", child: `${id}_label`, variant, action }, { id: `${id}_label`, component: "Text", text });
     children.push(id);
   };
   if (card.link?.url) button("link", card.link.label || "View comment", "borderless", { functionCall: { "@call": "openUrl", args: { url: card.link.url } } });

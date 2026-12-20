@@ -4,10 +4,20 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
-import { withRuntime } from "./fixtures/parity-runtime.mjs";
+import { join } from "node:path";
+import { withRuntime as runFixture } from "./fixtures/parity-runtime.mjs";
+import { BotkinsEngine } from "../desktop/providers/botkins/default/index.mjs";
+import { EngineInstall } from "../desktop/providers/botkins/default/install.mjs";
 import { Workspace } from "./starter.mjs";
 
 const harness = process.argv[2] ?? process.env.HARNESS ?? "pi";
+
+// Supply the pinned binary to exercise the default engine against the same local model.
+const binary = process.env.BOTKINS_ENGINE_BINARY;
+const withRuntime = (id, callback) => runFixture(id, callback, id === "botkins" && binary ? {
+  mainEngine: ({ dataDir, env, bridge }) => new BotkinsEngine({ dataDir, baseEnv: env, bridge,
+    install: new EngineInstall({ dir: join(dataDir, "default", "bin"), onPath: async () => binary }) }),
+} : {});
 
 const name = (tools, short) => {
   const found = tools.filter((t) => t.name === short || t.name.endsWith("_" + short));
@@ -46,10 +56,10 @@ test(`${harness}: sync subagent past its wait, async subagent, teammate ask: res
     let step = 0;
     const out = await turn("Start three helpers.", ({ tools, messages }) => {
       switch (++step) {
-        case 1: return { name: name(tools, "subagent_run"), arguments: { task: "child-sync", label: "Sync" } };
+        case 1: return { name: name(tools, "subagent_run"), arguments: { task: "child-sync", label: "Sync", async: false } };
         case 2:
           assert.match(lastTool(messages), /Still running/, "sync wait should return pending, not fail");
-          return { name: name(tools, "subagent_run"), arguments: { task: "child-async", label: "Async", async: true } };
+          return { name: name(tools, "subagent_run"), arguments: { task: "child-async", label: "Async" } };
         case 3:
           assert.match(lastTool(messages), /"async":true/);
           return { name: name(tools, "ask_teammate"), arguments: { teammate: "Scout", message: "ask-scout" } };
@@ -87,10 +97,13 @@ test(`${harness}: subagent_stop and Activity Stop end a child after its turn, wi
     let step = 0, ids = [];
     await turn("Start two, stop one.", ({ tools, messages }) => {
       switch (++step) {
-        case 1: return { name: name(tools, "subagent_run"), arguments: { tasks: [{ task: "child-a", label: "A" }, { task: "child-b", label: "B" }], async: true } };
+        case 1: return { name: name(tools, "subagent_run"), arguments: { tasks: [{ task: "child-a", label: "A" }, { task: "child-b", label: "B" }] } };
         case 2:
           ids = JSON.parse(lastTool(messages)).subagents.map((s) => s.id);
-          return { name: name(tools, "subagent_stop"), arguments: { id: ids[0] } };
+          // Deferred tool loading exposes stop through the dispatcher.
+          return tools.some(t => t.name.endsWith("subagent_stop"))
+            ? { name: name(tools, "subagent_stop"), arguments: { id: ids[0] } }
+            : { name: name(tools, "tool_call"), arguments: { name: "subagent_stop", args: { id: ids[0] } } };
         case 3:
           assert.match(lastTool(messages), /Stopped/);
           return { text: "ok" };
@@ -170,7 +183,7 @@ test(`${harness}: a subagent can run on another configured provider and model`, 
     ctx.background = async (req) => { seenModels.push(req.model + ":" + userText(req.messages).slice(0, 80)); return userText(req.messages).includes("child-cheap") ? { text: "other-provider child" } : undefined; };
     let step = 0;
     await turn("Use the cheap model.", ({ tools, messages, model }) => {
-      if (++step === 1) return { name: name(tools, "subagent_run"), arguments: { task: "child-cheap", model: ctx.altModel } };
+      if (++step === 1) return { name: name(tools, "subagent_run"), arguments: { task: "child-cheap", model: ctx.altModel, async: false } };
       const res = JSON.parse(lastTool(messages));
       assert.equal(res.status, "Done", JSON.stringify(res));
       assert.equal(res.model, ctx.altModel);

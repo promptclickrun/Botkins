@@ -350,7 +350,7 @@ export function spacesApi({ workspace, handlers, bot }) {
       const found = panel(ref);
       const to = space(spaceRef);
       const before = options?.before === undefined ? null : panel(options.before, to);
-      await handlers["spaces.movePanel"](found.id, { spaceId: to.id, before: before?.id ?? null });
+      await handlers["spaces.movePanel"](found.id, { spaceId: to.id, before: before?.id ?? null, ...(options?.standalone === true && { standalone: true }) });
       return panelSummary(panel(found.id));
     },
     /** Attaches the panel to a project, or (a null project) takes it off. */
@@ -385,8 +385,9 @@ export function spacesApi({ workspace, handlers, bot }) {
         if (review.fastMinutes && !markOf(mark).fastSchedule) throw needsFastAgreement(review.fastMinutes);
         refresh = { cron: review.cron, timezone: review.timezone };
       }
-      const made = await handlers["spaces.newPanel"]({ spaceId: into.id, botId: owner.id, prompt: sentence, ...(start && { start }), ...(refresh && { refresh }), ...(chosen && { projectId: chosen.id }) });
-      return { chatId: made.chatId, space: spaceNamed(into), bot: { id: owner.id, name: owner.name }, ...(start && { start }), ...(chosen && { project: { id: chosen.id, name: chosen.name } }), ...(review && { routine: review }) };
+      const made = await handlers["spaces.newPanel"]({ spaceId: into.id, botId: owner.id, prompt: sentence, ...(data.standalone === true && { standalone: true }), ...(start && { start }), ...(refresh && { refresh }), ...(chosen && { projectId: chosen.id }) });
+      const destination = data.standalone === true ? space(workspace.chat(made.chatId).spaceId) : into;
+      return { chatId: made.chatId, space: spaceNamed(destination), bot: { id: owner.id, name: owner.name }, ...(start && { start }), ...(chosen && { project: { id: chosen.id, name: chosen.name } }), ...(review && { routine: review }) };
     },
     /** Starts a chat with a bot about one panel: a turn of the bot's model. `options`: { bot, text }. */
     async "panel.ask"([ref, options = {}]) {

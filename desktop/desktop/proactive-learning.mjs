@@ -213,10 +213,14 @@ export async function evaluateSuggestions(proposals, evidence, learning, recent 
   const list = Array.isArray(proposals) ? proposals : [];
   for (let i = 0; i < list.length; i++) {
     const proposal = list[i];
-    const steps = Array.isArray(proposal?.steps) ? proposal.steps.map(s => shortText(s, 300)).filter(Boolean) : [];
+    const descriptions = Array.isArray(proposal?.steps) ? proposal.steps.map(s => shortText(s, 300)).filter(Boolean) : [];
     const cited = proposalRefs(proposal);
     const validRefs = [...new Set(cited.filter(id => typeof id === "string" && byId.has(id)))];
-    const method = shortText(proposal?.method, 120);
+    // The audit sees the candidate. Training only needs stable identity, not
+    // arbitrary free text supplied as a method or a step.
+    const label = shortText(proposal?.method, 120);
+    const method = options.privateTraining && label ? 'method-' + digest(label) : label;
+    const steps = options.privateTraining ? descriptions.map(s => 'step-' + digest(s)) : descriptions;
     const candidateId = "cand_" + digest(JSON.stringify([i, method, validRefs]));
     const verification = normalizeVerification(proposal);
     // The proposer can suggest which of its refs to inspect first. It can't add
@@ -274,7 +278,10 @@ export async function evaluateSuggestions(proposals, evidence, learning, recent 
     const revision = typeof proposal.revision === "string" ? proposal.revision.trim() : "";
     const identity = { ...(factKey && { factKey }), ...(revision && { revision }) };
     // Delivery compares both fingerprints again after concurrent checks finish.
-    const factId = factKey && "fact-" + digest(JSON.stringify([factKey, revision]));
+    // Only a due, host-confirmed reminder can have another occurrence of the
+    // same revision. A proposal cannot certify its own repeat permission.
+    const occurrence = factKey && options.occurrence?.(factKey, revision);
+    const factId = factKey && "fact-" + digest(JSON.stringify(occurrence ? [factKey, revision, occurrence] : [factKey, revision]));
     const words = normalized(title + " " + why + " " + next);
     const plainWording = digest(words);
     let localKey = factId;
@@ -285,11 +292,14 @@ export async function evaluateSuggestions(proposals, evidence, learning, recent 
       dedupe(traceEntry);
       continue;
     }
-    const features = [...new Set([method, ...steps].filter(Boolean))];
-    if (sources.some((s) => ["memory", "chat", "goal"].includes(s))) features.push("personal");
-    for (const e of facts) if (e.kind === "memory" || e.kind === "goal") features.push(e.id);
-    if (sources.length > 1) features.push("combined");
-    if (sources.includes("signal") || (sources.includes("live") && proposal.timeSensitive === true)) features.push("timely");
+    const features = [];
+    if (!options.operationalOnly) {
+      features.push(...new Set([method, ...steps].filter(Boolean)));
+      if (sources.some((s) => ["memory", "chat", "goal"].includes(s))) features.push("personal");
+      for (const e of facts) if (e.kind === "memory" || e.kind === "goal") features.push(e.id);
+      if (sources.length > 1) features.push("combined");
+      if (sources.includes("signal") || (sources.includes("live") && proposal.timeSensitive === true)) features.push("timely");
+    }
     const rationale = shortText(proposal.rationale, 400);
     const rawDeadline = typeof proposal.deadlineAt === "string" ? Date.parse(proposal.deadlineAt) : proposal.deadlineAt;
     const deadlineAt = Number.isFinite(rawDeadline) && rawDeadline > 0 && rawDeadline <= 8.64e15 ? Math.trunc(rawDeadline) : undefined;
@@ -297,10 +307,10 @@ export async function evaluateSuggestions(proposals, evidence, learning, recent 
       ...(alternative && { alternative: alternative.label, alternativeRequest: alternative.prompt }),
       ...(deadlineAt && { deadline: new Date(deadlineAt).toISOString() }) };
     const feedback = features.map((name) => [name, learning?.weights?.[name]]).filter(([, weight]) => Number.isFinite(weight));
-    const input = { id: candidateId, method, steps, refs: validRefs, fields, ...identity, ...(pendingCheck && { pending: true }),
+    const input = { id: candidateId, method: label, steps: descriptions, refs: validRefs, fields, ...identity, ...(pendingCheck && { pending: true }),
       evidenceId: validEvidenceId || undefined,
       recipe: recipe && { up: recipe.up, down: recipe.down }, feedback: Object.fromEntries(feedback) };
-    pending.set(candidateId, { input, identity, traceEntry, offer, alternative, deadlineAt, steps, features, example });
+    pending.set(candidateId, { input, identity, traceEntry, offer, alternative, deadlineAt, method, steps, features, example, index: i, occurrence });
   }
 
   const cited = [...pending.values()].map(entry => entry.input).filter(input => input.refs.length);
@@ -308,8 +318,8 @@ export async function evaluateSuggestions(proposals, evidence, learning, recent 
   const cancelled = options.signal?.aborted || (options.current && !options.current());
   // Iterate in the proposing agent's order, even when the audit omits or reorders rows.
   for (const [id, entry] of pending) {
-    const { input, identity, traceEntry, offer, alternative, deadlineAt, steps, features, example } = entry;
-    const { id: candidateId, method, refs, fields: { title, why, next, rationale } } = input;
+    const { input, identity, traceEntry, offer, alternative, deadlineAt, method, steps, features, example } = entry;
+    const { id: candidateId, refs, fields: { title, why, next, rationale } } = input;
     const { sources } = traceEntry;
     const decision = !refs.length ? { auditDropped: true, detailCode: "uncited_claim" }
       : audits.get(id) ?? { error: "verifier_unavailable", detailCode: "invalid_verdict" };
@@ -344,8 +354,12 @@ export async function evaluateSuggestions(proposals, evidence, learning, recent 
     }
     traceEntry.status = ordered.length ? "outranked" : "selected";
     if (ordered.length) traceEntry.filter = "ranking";
+    // Only the selected alert needs protection on later replies. The existing
+    // audit may have narrowed a batch to one record. Never serialize bindings.
+    else if (decision.bindings?.length) options.bindCitations?.(refs.filter(ref => byId.get(ref).kind === "live"), decision.bindings);
     ordered.push({
       candidateId, ...identity, text: [title, why, next].filter(Boolean).join("\n\n"), refs, offer,
+      ...(options.occurrence && { proposalIndex: entry.index, occurrence: entry.occurrence }),
       ...(alternative && { alternative }),
       ...(traceEntry.auditDropped && { auditDropped: true }),
       ...(traceEntry.verification && { verification: traceEntry.verification }),
@@ -353,7 +367,7 @@ export async function evaluateSuggestions(proposals, evidence, learning, recent 
       ...(deadlineAt !== undefined && { deadlineAt }),
       // What the hard silence reads (desktop/proactive-preferences.mjs): the words the person would see.
       candidate: { title, why, next, ...(offer && { offer: { label: offer.label } }), ...(alternative && { alternative: { label: alternative.label } }) },
-      example: { method, sources, steps, features, ...example },
+      example: options.operationalOnly ? example : { method, sources, steps, features, ...example },
     });
   }
 
@@ -372,27 +386,50 @@ export async function evaluateSuggestions(proposals, evidence, learning, recent 
   return { winner: ordered[0] ?? null, ordered, candidates, filters };
 }
 
-export function rememberSuggestion(gate, runId, example) {
+// A persisted incumbent may have learned from a delivery that is no longer
+// private. Rebuild from eligible votes only. Views are read often, so reuse a
+// fit only for the same ordered inputs, never as authority for eligibility.
+const privateFits = new WeakMap();
+export function privateLearning(learning, eligible) {
+  const history = learning.history.filter(eligible);
+  const key = JSON.stringify(history.filter(r => r.vote).map(r => [r.runId, r.epoch, r.vote, r.features]));
+  let fit = privateFits.get(learning);
+  if (fit?.key !== key) {
+    fit = { key, ...fitPolicy(history) };
+    privateFits.set(learning, fit);
+  }
+  return { history, weights: { ...fit.weights }, evaluation: fit.evaluation && { ...fit.evaluation } };
+}
+
+function refreshPrivateFit(learning, eligible) {
+  const { weights, evaluation } = privateLearning(learning, eligible);
+  Object.assign(learning, { weights, evaluation });
+}
+
+export function rememberSuggestion(gate, runId, example, eligible) {
   const learning = gate.learning ??= { history: [], weights: {} };
   if (learning.history.some((r) => r.runId === runId)) return;
   learning.history.push({ runId, ...example });
   if (learning.history.length > WINDOW) {
     const evicted = learning.history.shift();
-    if (evicted.vote) Object.assign(learning, fitPolicy(learning.history));
+    if (!eligible && evicted.vote) Object.assign(learning, fitPolicy(learning.history));
   }
+  // Delivery receipts can age out before the longer training history does.
+  if (eligible) refreshPrivateFit(learning, eligible);
 }
 
-export function rateSuggestion(learning, runId, vote) {
+export function rateSuggestion(learning, runId, vote, eligible) {
   if (!learning) return;
   const index = learning.history.findIndex((r) => r.runId === runId);
   const row = learning.history[index];
-  if (!row || row.vote === vote) return;
+  if (!row || row.vote === vote || (eligible && !eligible(row))) return;
   // Only a newly appended label leaves the incumbent's training split intact.
   // A correction, retraction or late vote gets a clean replay in delivery order.
-  const append = !row.vote && !learning.history.slice(index + 1).some((r) => r.vote);
+  const append = !eligible && !row.vote && !learning.history.slice(index + 1).some((r) => r.vote);
   if (vote) row.vote = vote;
   else delete row.vote;
-  Object.assign(learning, fitPolicy(learning.history, append ? learning.weights : {}));
+  if (eligible) refreshPrivateFit(learning, eligible);
+  else Object.assign(learning, fitPolicy(learning.history, append ? learning.weights : {}));
 }
 
 /** Only the summary goes to clients. Examples and evidence fingerprints stay on the host. */

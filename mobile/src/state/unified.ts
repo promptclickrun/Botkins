@@ -7,7 +7,7 @@
 // task, run, project, panel, and space carries `hostId` and `hostName` metadata so the UI can
 // badge them cleanly and `api` calls route directly to the right computer without switching hosts.
 import type { LinkState, Pairing } from "@/link/client";
-import { COMPUTER_USE_MODEL_CAP, isComputerUseSettingsCall } from "../../link-host/settings-sync.mjs";
+import { AVATAR_MODEL_CAP, COMPUTER_USE_MODEL_CAP, isComputerUseSettingsCall } from "../../link-host/settings-sync.mjs";
 import type {
   AgentRequest,
   BoardItem,
@@ -313,6 +313,8 @@ export function scopePartsForHost(
   const tag = { hostId, hostName };
   const out: Record<string, unknown> = {};
   for (const [name, value] of Object.entries(incoming)) {
+    // This private store is available only when following a single computer.
+    if (name === "improvement") continue;
     if (name === "bots" && Array.isArray(value)) {
       out.bots = (value as Bot[]).map((b) => ({
         ...b,
@@ -465,6 +467,7 @@ export function scopePartsForHost(
       out.spaces = (value as SpaceSummary[]).map((sp) => ({
         ...sp,
         id: s(sp.id),
+        ...(sp.apps && { apps: sp.apps.map(app => ({ ...app, id: s(app.id) })) }),
         ...(sp.projectId ? { projectId: s(sp.projectId) } : {}),
         ...tag,
       }));
@@ -556,13 +559,15 @@ export function mergeUnifiedParts(
     hosts[0]!;
 
   const merged: Partial<Parts> = { ...target.parts };
+  // The Settings computer's private store is not a projection of the pooled board.
+  delete merged.improvement;
   if (settingsHostId && settingsHostId !== target.pairing.serverId) {
-    // A fallback host can supply general display settings, but not another computer's computer-use controls.
+    // A fallback host can supply general display settings, but not another computer's computer-use or avatar model controls.
     if (merged.settings) {
-      const { computerUseModel: _model, realtimeComputerUse: _live, ...settings } = merged.settings;
+      const { computerUseModel: _model, realtimeComputerUse: _live, avatarModel: _avatar, ...settings } = merged.settings;
       merged.settings = settings;
     }
-    if (merged.meta?.capabilities) merged.meta = { ...merged.meta, capabilities: merged.meta.capabilities.filter(name => name !== COMPUTER_USE_MODEL_CAP) };
+    if (merged.meta?.capabilities) merged.meta = { ...merged.meta, capabilities: merged.meta.capabilities.filter(name => name !== COMPUTER_USE_MODEL_CAP && name !== AVATAR_MODEL_CAP) };
   }
   const bots: Bot[] = [];
   const sections: Section[] = [];
@@ -770,6 +775,7 @@ export function mergeUnifiedSpaces(
       const mergedSummary: SpaceSummary = {
         ...base,
         id: mergedBuiltinSpaceId(item.builtin),
+        apps: group.every(g => g.entry.apps) ? group.flatMap(g => g.entry.apps ?? []) : undefined,
         builtin: item.builtin,
         mine: true,
         count: totalCount,
@@ -951,21 +957,29 @@ const PLUGIN_METHODS = new Set([
 ]);
 export const INSTALL_METHODS = new Set([
   "saveSkill", "skills.upload", "addSkillFolderAt", "skillsCatalog.install", "market.skillInstall", "market.packInstall",
-  "saveMcpServer", "importMcpServers", "mcpCatalog.add",
+  "saveMcpServer", "importMcpServers", "mcpCatalog.add", "mcpCatalog.addMail",
 ]);
+/** Standalone hooks ("hooks-v1") and Market hooks ("hooks-market-v1"): the owner's, on the computer Settings is for. A command's text is never a route. */
+export const HOOK_METHODS = new Set(["hooks.list", "hooks.create", "hooks.update", "hooks.setEnabled", "hooks.remove", "hooks.test", "hooks.runs"]);
+export const HOOK_MARKET_METHODS = new Set(["market.catalog", "market.hookPreview", "market.hookInstall"]);
 export const WALLET_PROFILE_METHODS = new Set(["walletProfile", "walletSaveProfile"]);
 export const SHOP_WALLET_METHODS = new Set(["shopWalletStatus", "shopWalletAction"]);
 /** Image generation's provider, key, model, address and test picture ("image-gen-v1") are the Settings computer's own. "Try again" follows its chat. */
 export const IMAGE_SETTINGS_METHODS = new Set(["images.settings", "images.set", "images.setKey", "images.test"]);
+/** Learn as you go ("learning-policy-v1") is the selected Settings computer's own; a missing computer is unavailable, never the primary. */
+export const LEARNING_POLICY_METHODS = new Set(["learningPolicy", "setLearningPolicy"]);
 export const SETTINGS_HOST_METHODS = new Set([
   ...INSTALL_METHODS,
   ...PLUGIN_METHODS,
   "readSkill", "removeSkill", "setSkillEnabled", "listFolders", "removeSkillFolder", "skillsCatalog.preview", "skillsCatalog.search", "skillsCatalog.featured",
-  "mcpCatalog.list", "setMcpServerEnabled", "removeMcpServer", "testMcpServer", "signInMcpServer", "cancelMcpSignIn", "link.adoptMcpSignIn",
+  "mcpCatalog.list", "mcpCatalog.removeAccount", "setMcpServerEnabled", "removeMcpServer", "testMcpServer", "signInMcpServer", "cancelMcpSignIn", "link.adoptMcpSignIn",
   ...RECIPE_DRAFT_METHODS,
+  ...HOOK_METHODS,
+  ...HOOK_MARKET_METHODS,
   ...WALLET_PROFILE_METHODS,
   ...SHOP_WALLET_METHODS,
   ...IMAGE_SETTINGS_METHODS,
+  ...LEARNING_POLICY_METHODS,
   // The computer's own app: what it runs and its updates. Settings shows the chosen computer's
   // name and version (its `meta`), so "Update" must update that computer and no other.
   "appInfo",
@@ -973,6 +987,7 @@ export const SETTINGS_HOST_METHODS = new Set([
   "checkAppUpdate",
   "installAppUpdate",
   "setAppUpdateAuto",
+  "hostResources",
   "telemetryStatus",
   "setTelemetry",
   "setPreferences",
@@ -1150,6 +1165,8 @@ const FIRST_ID_ONLY_ROUTED_METHODS = new Set([
   "spaces.patchState",
   "spaces.note",
   "spaces.removeNote",
+  // A project's notebook ("project-notebook-v1"): the project picks the computer, never a note's words.
+  "projectNotebook", "saveProjectNote", "resolveProjectNote",
 ]);
 
 const SYNCED_PREFERENCE_KEYS = new Set(["appearance", "sidebar", "chatDisplay", "carouselOrder", "chatChipOrder", "taskFilters", "usageViews"]);
@@ -1287,11 +1304,14 @@ export function routeMobileCall(
 ): MobileRouteResult {
   // Only callHost with the original computer may carry personal titles.
   if (method === "inboxTodos") return { kind: "unavailable", hostId: ctx.settingsHostId ?? ctx.primaryId, error: "Reopen My to-dos on that computer." };
+  if (method === "improvementRead" || method === "improvementMutate") {
+    return { kind: "unavailable", hostId: ctx.settingsHostId ?? ctx.primaryId, error: "Open one computer to use Following up." };
+  }
   // Private forms stay on the selected computer. Form text is never a route.
   const liveSettings = (method === "link.voice.options" && args[0] === "live") ||
     (method === "link.voice.set" && !!(args[0] as { live?: unknown } | null)?.live);
   const libraryOnly = PERSONALITY_CALLS.has(method) && args[0] === null;
-  if (libraryOnly || liveSettings || INSTALL_METHODS.has(method) || PLUGIN_METHODS.has(method) || RECIPE_DRAFT_METHODS.has(method) || WALLET_PROFILE_METHODS.has(method) || SHOP_WALLET_METHODS.has(method) || IMAGE_SETTINGS_METHODS.has(method) || isComputerUseSettingsCall(method, args)) {
+  if (libraryOnly || liveSettings || method === "mcpCatalog.list" || method === "mcpCatalog.removeAccount" || INSTALL_METHODS.has(method) || PLUGIN_METHODS.has(method) || RECIPE_DRAFT_METHODS.has(method) || HOOK_METHODS.has(method) || HOOK_MARKET_METHODS.has(method) || WALLET_PROFILE_METHODS.has(method) || SHOP_WALLET_METHODS.has(method) || IMAGE_SETTINGS_METHODS.has(method) || LEARNING_POLICY_METHODS.has(method) || isComputerUseSettingsCall(method, args) || (method === "setModel" && args[0] === "avatar")) {
     const hostId = ctx.settingsHostId ?? ctx.primaryId;
     if (!ctx.poolIds.includes(hostId)) return { kind: "unavailable", hostId, error: "That computer is not connected." };
     const options = args[1] as { botIds?: string[] } | undefined;
@@ -1529,6 +1549,11 @@ export function routeMobileCall(
       if (method === "changeChatGoal" && change && typeof change === "object" && "agent" in change) {
         args = [args[0], { ...change, agent: unscopeValueForHost(change.agent, parsed.hostId) }];
       }
+      // A notebook's task filter is a task of the same computer.
+      const task = method === "projectNotebook" && change && typeof change === "object" ? (change as { task?: unknown }).task : undefined;
+      if (typeof task === "string" && parseScopedId(task)?.hostId === parsed.hostId) {
+        args = [args[0], { ...(change as object), task: unscopeId(task) }];
+      }
       return {
         kind: "single",
         hostId: parsed.hostId,
@@ -1638,6 +1663,22 @@ export function rescopeMobileResult<T>(method: string, result: T, hostId: string
             : {}),
         }
       : item;
+  // A notebook's notes keep their own ids (a note is named with its project); their bot and task are scoped.
+  const scopeNote = (note: unknown) => {
+    if (!note || typeof note !== "object") return note;
+    const n = note as { botId?: unknown; task?: { id?: unknown } };
+    return {
+      ...(note as Record<string, unknown>),
+      ...(typeof n.botId === "string" && n.botId ? { botId: s(n.botId) } : {}),
+      ...(n.task && typeof n.task === "object" && typeof n.task.id === "string" && n.task.id ? { task: { ...n.task, id: s(n.task.id) } } : {}),
+    };
+  };
+  if (method === "projectNotebook") {
+    const res = result as Record<string, unknown>;
+    if (Array.isArray(res.notes)) return Object.assign({}, result, { notes: res.notes.map(scopeNote) },
+      Array.isArray(res.related) ? { related: res.related.map(scopeNote) } : {});
+  }
+  if (method === "saveProjectNote" || method === "resolveProjectNote") return scopeNote(result) as T;
   if (method === "artifacts.list" || method === "artifacts.resolve" || method === "projectArtifacts") {
     const res = result as Record<string, unknown>;
     if (Array.isArray(res.items)) {
@@ -1855,6 +1896,7 @@ export function rescopeMobileResult<T>(method: string, result: T, hostId: string
   }
   const obj = result as Record<string, unknown>;
   const out: Record<string, unknown> = { ...obj };
+  if (method === "spaces.movePanel" && typeof obj.id === "string") out.id = s(obj.id);
   if (typeof obj.id === "string" && (method === "addBot" || method === "newChat" || method === "forkChat" || method === "addProject" || method === "saveTask" || method === "interjectTask" || method === "spaces.create" || method === "saveSection" || method === "saveChatSection")) {
     out.id = s(obj.id);
   }

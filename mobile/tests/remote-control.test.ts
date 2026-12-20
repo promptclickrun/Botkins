@@ -5,9 +5,54 @@ import { create } from "zustand";
 import { cleanEvents } from "../link-host/input.mjs";
 import { fitPicture, ScreenGestures } from "../src/features/remote/gestures";
 import { InputSender } from "../src/features/remote/input";
+import { viewerLayout } from "../src/features/remote/viewerLayout";
+import { shapeOf } from "../src/ui/shape";
 import { mount, phoneModule } from "./render-phone";
 
 const gestureModule = { fitPicture, ScreenGestures };
+
+test("resizing with a left rail and a tall keyboard keeps controls off the hinge", () => {
+  const width = 669, height = 951, insets = { top: 24, left: 84, right: 0, bottom: 21 };
+  const fold = { x: 0, y: 465, width, height: 21 };
+  const shape = shapeOf({ width, height, insets, tabBar: 0, native: { hinge: "partial", fold, edge: "leading" } });
+  for (const keyboard of [0, 21, 300, 350, 413, 414, 440, 510]) {
+    const { picture, header, bar } = viewerLayout({ width, height, insets, shape, rtl: false }, keyboard, 100, 52);
+    for (const frame of [picture, { ...header, height: 100 }, bar]) {
+      assert.equal(frame.start, 84);
+      assert.equal(frame.width, width - 84);
+      const end = frame.top + frame.height;
+      assert.ok(end <= fold.y || frame.top >= fold.y + fold.height);
+      assert.ok(frame.top >= insets.top && end <= height - Math.max(keyboard, insets.bottom));
+    }
+    assert.ok(header.top + 100 <= bar.top);
+    assert.ok(picture.top + picture.height <= bar.top);
+  }
+});
+
+test("Remote keeps each physical page clear of either rail when Yoga lays out RTL frames", async () => {
+  const { default: yoga } = await import("yoga-layout");
+  const width = 951, height = 669;
+  const fold = { x: 465, y: 0, width: 21, height };
+  for (const rtl of [false, true]) for (const left of [0, 84]) {
+    const insets = { top: 24, left, right: 84 - left, bottom: 21 };
+    const shape = shapeOf({ width, height, insets, rtl, tabBar: 0, native: { hinge: "partial", fold, edge: null } });
+    const box = { width, height, insets, shape, rtl };
+    const { picture, header, bar } = viewerLayout(box, 300, 88, 52);
+    for (const frame of [picture, viewerLayout(box, 0, 0, 0).picture, header, bar]) {
+      assert.ok(!("left" in frame) && !("right" in frame));
+      const root = yoga.Node.create(), node = yoga.Node.create();
+      node.setPositionType(yoga.POSITION_TYPE_ABSOLUTE);
+      node.setPosition(yoga.EDGE_START, frame.start);
+      node.setWidth(frame.width);
+      root.insertChild(node, 0);
+      root.calculateLayout(width, height, rtl ? yoga.DIRECTION_RTL : yoga.DIRECTION_LTR);
+      const x = node.getComputedLeft();
+      root.freeRecursive();
+      const controls = frame === header || frame === bar;
+      assert.deepEqual([x, x + frame.width], controls ? [486, width - insets.right] : [left, 465]);
+    }
+  }
+});
 
 function finger(id: number, x: number, y: number) { return { id, x, y }; }
 function touches(...points: ReturnType<typeof finger>[]) { return { allTouches: points, changedTouches: points }; }
@@ -142,6 +187,20 @@ test("direct touch ignores the black margins and trackpad resumes from the direc
   pad.dispose();
 });
 
+test("Hide keyboard stays pinned when a narrow page scrolls to the arrow keys", async t => {
+  const keyboard = phoneModule("../src/features/remote/KeyBar", {
+    "lucide-react-native": {}, "react-native": { View: "View", ScrollView: "Scroll", StyleSheet: { create: styles => styles } },
+    "@/ui": { space: {}, T: "Text", Tap: "Tap" },
+  });
+  let hidden = 0;
+  const screen = await mount(el(keyboard.KeyBar, { modifiers: [], hide: () => hidden++ }));
+  t.after(screen.unmount);
+  const root = screen.root.root;
+  assert.equal(root.findByType("Scroll").findAllByProps({ accessibilityLabel: "Hide keyboard" }).length, 0);
+  root.findByProps({ accessibilityLabel: "Hide keyboard" }).props.onPress();
+  assert.equal(hidden, 1);
+});
+
 test("the keyboard reproduces emoji deletion and edits inside composed text at the remote caret", async t => {
   const keyboard = phoneModule("../src/features/remote/KeyBar", {
     "lucide-react-native": {}, "react-native": { TextInput: "Field", StyleSheet: { create: styles => styles } },
@@ -177,9 +236,12 @@ test("the viewer uses the video surface at the display aspect ratio and starts J
   let unlocks = 0;
   const unlock = Promise.withResolvers<{ success: boolean }>();
   const infoRequests = [];
+  const useWindow = create(() => ({ width: 390, height: 844, keyboard: 0, fold: null, pose: "flat", right: 0 }));
   const native = {
+    I18nManager: { isRTL: true },
+    ScrollView: "ScrollView",
     View: "View", ActivityIndicator: "Spinner", AppState: { currentState: "active", addEventListener: (_, callback) => { appChange = callback; return { remove() {} }; } },
-    useWindowDimensions: () => ({ width: 390, height: 844 }), Platform: { OS: "ios" }, StyleSheet: { create: styles => styles },
+    useWindowDimensions: useWindow, Platform: { OS: "ios" }, StyleSheet: { create: styles => styles },
   };
   const screen = phoneModule("../src/features/remote/Remote", {
     "expo-router": { useIsFocused: () => true, useLocalSearchParams: () => ({ computer: "host", display: "wide" }), Stack: { Screen: "Screen" } },
@@ -190,15 +252,15 @@ test("the viewer uses the video surface at the display aspect ratio and starts J
     "expo-keep-awake": { useKeepAwake() {} },
     "expo-screen-orientation": { getOrientationLockAsync: async () => 1, unlockAsync: async () => {}, lockAsync: async () => {}, OrientationLock: { PORTRAIT_UP: 1 } },
     "lucide-react-native": { MonitorOff: "MonitorOff", RefreshCw: "Refresh" }, "react-native": native,
-    "react-native-keyboard-controller": { useKeyboardState: select => select({ isVisible: false, height: 0 }) },
+    "react-native-keyboard-controller": { useKeyboardState: select => useWindow(({ keyboard }) => select({ isVisible: keyboard > 0, height: keyboard })) },
     "react-native-reanimated": { useSharedValue: value => ({ value }) },
-    "react-native-safe-area-context": { useSafeAreaInsets: () => ({ left: 0, right: 0, top: 0, bottom: 0 }) },
+    "react-native-safe-area-context": { useSafeAreaInsets: () => ({ left: 0, right: useWindow(s => s.right), top: 0, bottom: 21 }) },
     "@/state/useAppActive": { useAppActive: enabled => enabled }, "@/state/ledger": { trackResource: () => ({ release() {} }) },
     "@/state/hooks": { useOnline: () => true, usePart: key => useState(state => state.parts[key]) },
     "@/state/link": { api: { "link.screen.info": async opts => { infoRequests.push(opts); return info; } }, screenInputSender: () => async () => {} },
     "@/state/store": { useApp: useState }, "@/features/pane/watching": { useScreenKey: () => "host" },
-    "@/ui": { T: "T", Button: "Button", EmptyState: "Empty", IconButton: "IconButton", haptic: {}, space: {}, useShape: () => ({}), useTheme: () => ({ colors: {} }) },
-    "./gestures": gestureModule, "./KeyBar": { HiddenInput: "Input", KeyBar: "Keys" }, "./Stage": { Stage: "Stage" },
+    "@/ui": { T: "T", Button: "Button", EmptyState: "Empty", IconButton: "IconButton", haptic: {}, space: {xs: 4}, useShape: useWindow, useTheme: () => ({ colors: {} }) },
+    "./gestures": gestureModule, "./KeyBar": { HiddenInput: "Input", KeyBar: "Keys", KEY_BAR_HEIGHT: 52 }, "./Stage": { Stage: "Stage" },
     "./Controls": { ControlBar: "ControlBar", ProblemLine: "Problem", StatusLine: "Status", ViewerHeader: "Header", ViewerPanel: "Panel" },
     "./useDesktopVideo": { useDesktopVideo: () => {
       const status = useState(state => state.video);
@@ -222,6 +284,31 @@ test("the viewer uses the video surface at the display aspect ratio and starts J
   assert.equal(viewer.root.root.findAllByType("Input").length, 0);
   await act(async () => useState.setState({ video: "live" }));
   assert.equal(viewer.root.root.findAllByType("Input").length, 1);
+  const view = type => viewer.root.root.findByType(type);
+  const frame = type => Object.assign({}, ...[view(type).parent.props.style].flat());
+  const original = view("Stage");
+  assert.equal(frame("ControlBar").width, 390);
+  await act(() => useWindow.setState({ width: 951, height: 669, pose: "book", right: 84, fold: { x: 465, y: 0, width: 21, height: 669 } }));
+  assert.equal(frame("Stage").width, 465);
+  assert.equal(frame("Header").start, 84);
+  assert.equal(frame("Stage").start, 486);
+  assert.equal(frame("ControlBar").width, 381, "reserve rail only once");
+  await act(() => view("Input").props.onFocus());
+  await act(() => useWindow.setState({ keyboard: 300 }));
+  assert.equal(frame("Keys").start, 84);
+  assert.equal(frame("Keys").top, 669 - 300 - 52);
+  assert.equal(frame("Stage").height, 369);
+  await act(() => useWindow.setState({ width: 669, height: 951, pose: "laptop", right: 0, fold: { x: 0, y: 465, width: 669, height: 21 } }));
+  assert.equal(frame("Stage").height, 465);
+  assert.equal(frame("Keys").top, 951 - 300 - 52);
+  assert.equal(frame("Header").top, 486);
+  await act(() => useWindow.setState({ keyboard: 450 }));
+  assert.equal(frame("Keys").top, 465 - 52, "keyboard covering the lower page must not bury Hide");
+  assert.equal(frame("Header").top, 0);
+  assert.equal(view("Stage"), original, "resizing must not restart the video surface");
+  await act(() => useWindow.setState({ keyboard: 0 }));
+  assert.ok(frame("ControlBar").top >= 486);
+  assert.equal(unlocks, 1);
   await act(async () => useState.setState({ video: "fallback" }));
   assert.equal(readingJpeg, true);
   assert.equal(stage().size.width, 640);
@@ -229,6 +316,8 @@ test("the viewer uses the video surface at the display aspect ratio and starts J
   await act(async () => useState.setState({ parts: { meta, host: { screen: "view" } } }));
   assert.equal(viewer.root.root.findAllByType("Input").length, 0);
   assert.equal(viewer.root.root.findByType("Header").props.viewOnly, true);
+  assert.equal(viewer.root.root.findAllByType("ControlBar").length, 0);
+  assert.equal(stage().control, false);
   await act(async () => appChange("background"));
   assert.equal(viewer.root.root.findAllByType("Stage").length, 0);
   const reconnect = viewer.root.root.findByProps({ title: "Reconnect" });
@@ -280,8 +369,11 @@ test("the connection sheet copies measurements from the playing video and its re
     route: "relay", state: "Connected", source: "video", display: { label: "Desk" }, quality: "balanced",
     frame: null, video: { width: 1152, height: 720, fps: 23.4 }, live: true,
   };
-  const panel = await mount(el(controls.ViewerPanel, { panel: "stats", close() {}, details }));
+  const bounds = { paddingLeft: 8, paddingRight: 494, paddingTop: 44, paddingBottom: 21 };
+  const panel = await mount(el(controls.ViewerPanel, { panel: "stats", close() {}, details, bounds }));
   t.after(panel.unmount);
+  assert.equal(panel.root.root.findByType("Modal").props.transparent, true);
+  assert.equal(panel.root.root.findByProps({ accessibilityViewIsModal: true }).props.style.paddingRight, 494);
   assert.equal(panel.root.root.findByProps({ title: "Resolution" }).props.value, "1152 × 720");
   assert.equal(panel.root.root.findByProps({ title: "Frame rate" }).props.value, "23.4 fps");
   await act(async () => panel.root.root.findByType("Sheet").props.onAction());

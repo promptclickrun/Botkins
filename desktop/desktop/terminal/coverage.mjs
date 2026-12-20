@@ -66,6 +66,8 @@ export const WORKSPACE = {
   ...each("personalities setPersonality market.personalityList market.personalityPreview", no("person")),
   ...each("botVoiceContext rebuildBotVoiceContext", cmd("bots voice-context")),
   ...each("botLearning setBotLearning", cmd("bots learning")),
+  learningPolicy: cmd("learning status"),
+  setLearningPolicy: cmd("learning on"),
   ...each("upkeepRuns upkeepUndo upkeepStop", cmd("bots learning")),
   ...each("addSection", cmd("bots sections add")),
   renameSection: cmd("bots sections rename"),
@@ -96,6 +98,7 @@ export const WORKSPACE = {
   models: cmd("models"),
   setModel: cmd("models"),
   ...each("modelHolds clearModelHold", cmd("models")),
+  previewOrchestration: cmd("orchestration preview"),
   // `auth` says whether a provider is signed in and as whom: `providers list` shows that for each provider.
   auth: cmd("providers list"),
   // `providers login` is the sign-in of a provider from a terminal: its own sign-in, a pasted token (`--token`, from a hidden question or standard input),
@@ -114,6 +117,7 @@ export const WORKSPACE = {
   stopHelper: cmd("chats stop-helper"),
   // A subagent or teammate worker in full ("child-work-v1"). `workers stop` stops one through stopHelper.
   childWorkDetail: cmd("workers show"),
+  messageWorker: cmd("workers message"),
   // (A side question is a person's act in a chat, which the phone has as /btw: it gets a command with the chat commands.)
   mainChat: cmd("chat"),
   changeMainFork: cmd("chats switch-fork"),
@@ -233,10 +237,23 @@ export const WORKSPACE = {
   "market.recipeDraftPreview": no("person"),
   "market.recipeDraftInstall": no("person"),
   "market.recipeDraftExport": no("person"),
+  // Standalone hooks (desktop/hooks.mjs, control-hooks.mjs): a command that saves, widens, switches on, tests or installs one shows the whole command and needs a yes.
+  "hooks.list": cmd("hooks list"),
+  "hooks.create": cmd("hooks add"),
+  "hooks.update": cmd("hooks edit"),
+  "hooks.setEnabled": cmd("hooks enable"),
+  "hooks.remove": cmd("hooks remove"),
+  "hooks.test": cmd("hooks test"),
+  "hooks.runs": cmd("hooks runs"),
+  "market.hookPreview": cmd("hooks market show"),
+  "market.hookInstall": cmd("hooks market install"),
   // ── The direct apps catalog (desktop/mcp-catalog.mjs) ──
   "mcpCatalog.list": cmd("tools catalog"),
   // A key comes from a hidden question or --secrets; a program's line is shown and needs a yes.
   "mcpCatalog.add": cmd("tools connect"),
+  // The password is asked for without showing it; it goes to the vault and is never a word on the line.
+  "mcpCatalog.addMail": cmd("tools mail"),
+  "mcpCatalog.removeAccount": cmd("tools forget"),
   "piPackages.browse": cmd("pi browse"),
   "piPackages.preview": cmd("pi show"),
   "piPackages.list": cmd("pi list"),
@@ -348,6 +365,9 @@ export const WORKSPACE = {
   startTask: cmd("tasks start"),
   deleteTask: cmd("tasks remove"),
   deleteNote: cmd("notes remove"),
+  projectNotebook: cmd("notes notebook"),
+  saveProjectNote: cmd("notes add"),
+  resolveProjectNote: cmd("notes resolve"),
   wikiTree: cmd("wiki tree"),
   wikiPage: cmd("wiki show"),
   searchWiki: cmd("wiki search"),
@@ -474,6 +494,8 @@ export const WORKSPACE = {
   feedBrief: cmd("cards brief"),
   inboxTodos: no("person"), // The shared bot socket cannot authenticate a person or grant a bot access to private titles.
   setFeedBrief: cmd("cards set-brief"),
+  improvementRead: no("person"), // Like private to-dos, these require an authenticated owner device.
+  improvementMutate: no("person"),
   goalCreate: cmd("goals add"),
   goalRead: cmd("goals show"),
   goalProgressAdd: cmd("goals progress"),
@@ -531,6 +553,7 @@ export const WORKSPACE = {
   setAppUpdateAuto: cmd("config set"),
   ...each("snapshot appInfo phoneLink", cmd("status")),
   sendFeedback: cmd("feedback"),
+  hostResources: cmd("resources"),
   telemetryStatus: cmd("telemetry status"),
   setTelemetry: cmd("telemetry on"),
   ...each("startPhonePairing cancelPhonePairing", cmd("pair")),
@@ -588,6 +611,7 @@ export const WORKSPACE = {
 /** The phone link's own calls: every `link.*` name of `LinkHost` (desktop/link/server.mjs). */
 export const LINK = {
   "link.feedback.send": cmd("feedback"),
+  "link.screenAssist": no("phone's own"), // Only a paired iPhone with its picker and session can share a frame.
   "link.devices.list": cmd("devices list"),
   "link.devices.rename": cmd("devices rename"),
   "link.devices.setPerson": cmd("devices set-person"),
@@ -713,6 +737,7 @@ export const CHANGES = {
   "models.routines": null,
   "models.subagents": null,
   "models.computerUse": null,
+  "models.avatar": null,
   "models.decision": null,
   "models.router": null,
   "models.compaction": null,
@@ -733,8 +758,17 @@ export const CHANGES = {
   "market.templateInstall": (_, result) => result?.botId,
   "market.recipeInstall": (_, result) => result?.id,
   "market.recipeUninstall": 0,
+  // A hook by its id or name as the caller gave it, or the new hook's name. Never its command.
+  "hooks.create": (args, value) => value?.name ?? args?.[0]?.name,
+  "hooks.update": (args, value) => value?.name ?? args?.[0],
+  "hooks.setEnabled": (args, value) => (value?.name ?? args?.[0]) && (value?.name ?? args?.[0]) + " " + (args?.[1] === true ? "on" : "off"),
+  "hooks.remove": (args, value) => value?.name ?? args?.[0],
+  "hooks.test": (args, value) => value?.name ?? args?.[0],
+  "market.hookInstall": (_, value) => value?.source?.listing ?? value?.name,
   // By the catalog entry's id, never a key.
   "mcpCatalog.add": 0,
+  "mcpCatalog.addMail": (_, result) => result?.serverId,
+  "mcpCatalog.removeAccount": 0,
   "piPackages.install": 0,
   "piPackages.setEnabled": 0,
   "piPackages.remove": 0,
@@ -795,6 +829,8 @@ export const CHANGES = {
   "bots.profile.set": (args, value) => (value?.name && value?.file ? value.name + " " + value.file : (args?.[0] ?? null)),
   "bots.voiceContext.rebuild": (args, value) => value?.name ?? args?.[0],
   "bots.learning.set": (args, value) => value?.name ?? args?.[0],
+  // Learn as you go, updates or one agent's switch: which setting, never a value.
+  "learning.set": (args) => (args?.[0]?.agent ? "agent" : args?.[0]?.showUpdates !== undefined ? "updates" : "learn"),
   "bots.upkeep.undo": (args) => args?.[0] ?? null,
   "bots.upkeep.stop": (args, value) => value?.name ?? args?.[0] ?? "all",
   "bots.sections.add": (args, value) => value?.name ?? args?.[0],
@@ -834,6 +870,7 @@ export const CHANGES = {
   "chats.stop": (args, value) => value?.id,
   "chats.stopHelper": (args, value) => value?.id,
   "workers.stop": (args, value) => value?.id,
+  "workers.message": (args, value) => value?.id,
   "chats.sections.add": (args, value) => value?.name,
   "chats.sections.rename": (args, value) => value?.id,
   "chats.sections.delete": (args, value) => value?.id,
@@ -922,6 +959,8 @@ export const CHANGES = {
   "tasks.remove": (args, value) => value?.title ?? args?.[0],
   // A working note is named by its id: never its words, which a bot wrote.
   "notes.remove": (args, value) => value?.removed ?? args?.[0],
+  "notes.add": (args, value) => value?.id ?? null,
+  "notes.resolve": (args, value) => value?.id ?? args?.[0],
   // ── The wiki (control-wiki.mjs) ──
   // (By the page's or section's path: the name that the wiki gives it, not its text.)
   "wiki.add": (args, value) => value?.path ?? args?.[0]?.title,
@@ -1133,7 +1172,7 @@ export const CHANGES = {
   "permissions.codes.revoke": (args) => args?.[0] ?? null,
 };
 /** The service's own calls that only read, wait or talk in a chat: no line. Every call is in this list, in CHANGES or in LOGS_ITSELF. */
-export const READS = ["interactions.list", "skills.review", "chat.scriptCommand", "skillsCatalog.search", "skillsCatalog.preview", "skillsCatalog.featured", "market.catalog", "market.skillImage", "market.skillPreview", "market.packPreview", "market.templatePreview", "market.recipeList", "market.recipePreview", "mcpCatalog.list", "piPackages.browse", "piPackages.preview", "piPackages.list", "status", "logs.read", "doctor", "events.wait", "pair.status", "devices.list", "bots.list", "bots.get", "providers.list", "providers.services", "providers.login.read", "providers.login.input", "providers.login.cancel", "models", "models.holds", "models.decisions", "chat.open", "chat.list", "chat.send", "chat.read", "chat.stop", "runs.list", "routines.list", "plugins.list", "plugins.marketplaces", "plugins.refresh", "plugins.browse", "plugins.preview", "config.get", "config.describe", "relay.status", "update.status", "update.check", "methods", "telemetry.status", "identity.get", "plugins.get", "tools.list", "tools.get", "tools.import.preview", "tools.signIn.read", "tools.signIn.input", "tools.signIn.cancel", "skills.list", "skills.get", "bots.tools", "bots.toolPolicy.list", "bots.access", "bots.menu", "folders.list", "gadgets.get", "profile.status", "profile.home"];
+export const READS = ["interactions.list", "skills.review", "chat.scriptCommand", "skillsCatalog.search", "skillsCatalog.preview", "skillsCatalog.featured", "market.catalog", "market.skillImage", "market.skillPreview", "market.packPreview", "market.templatePreview", "market.recipeList", "market.recipePreview", "mcpCatalog.list", "piPackages.browse", "piPackages.preview", "piPackages.list", "status", "logs.read", "doctor", "events.wait", "pair.status", "devices.list", "bots.list", "bots.get", "providers.list", "providers.services", "providers.login.read", "providers.login.input", "providers.login.cancel", "models", "models.holds", "models.decisions", "orchestration.list", "orchestration.preview", "chat.open", "chat.list", "chat.send", "chat.read", "chat.stop", "runs.list", "routines.list", "plugins.list", "plugins.marketplaces", "plugins.refresh", "plugins.browse", "plugins.preview", "config.get", "config.describe", "relay.status", "update.status", "update.check", "methods", "resources", "telemetry.status", "learning.status", "identity.get", "plugins.get", "tools.list", "tools.get", "tools.import.preview", "tools.signIn.read", "tools.signIn.input", "tools.signIn.cancel", "skills.list", "skills.get", "bots.tools", "bots.toolPolicy.list", "bots.access", "bots.menu", "folders.list", "gadgets.get", "profile.status", "profile.home"];
 // The reads of the rest of the workspace, one line for each area (each area's builder writes only its own line).
 export const MORE_READS = {
   installs: ["install.targets"],
@@ -1141,8 +1180,9 @@ export const MORE_READS = {
   people: ["people.list", "people.show", "people.search", "people.explain"],
   bots: ["bots.flags", "bots.proactive", "bots.traces", "bots.trace", "bots.memory", "bots.memory.history", "bots.memory.search", "bots.memory.explain", "bots.memory.import.connectors", "bots.memory.import.parse", "bots.memory.import.status", "bots.profile", "bots.voiceContext", "bots.learning", "bots.upkeep", "bots.sections", "bots.sections.get", "bots.importable", "bots.import.preview", "bots.export", "bots.importFile.preview", "templates.list", "templates.get", "templates.import.preview", "templates.browse", "templates.market"],
   chats: ["chats.list", "chats.get", "chats.goalLook", "chats.search", "chats.queue", "chats.helpers", "chats.mentions", "chats.aside", "chats.sections", "chats.projectLook", "chats.messages", "chats.export", "workers.list", "workers.show"], // (`chats.aside` asks the chat's model a question that the chat does not keep.)
+  hooks: ["hooks.list", "hooks.get", "hooks.review", "hooks.runs", "market.hookPreview"], // (`market.hookPreview` reads the listing and keeps a review token for 10 minutes; it runs nothing.)
   routines: ["routines.get", "routines.runs", "routines.runDetail", "routines.review", "routines.when", "routines.schedules", "workflows.list", "workflows.export", "workflows.deliveries", "workflows.pipelines", "github.status", "github.installUrl"],
-  projects: ["projects.list", "projects.get", "projects.threadStatus", "projects.route", "projects.artifacts", "projects.changes", "projects.diff", "jobs.list", "jobs.setup", "jobs.status", "todos.list", "todos.get", "tasks.list", "tasks.inbox", "tasks.stats", "tasks.filters", "tasks.filterApply", "tasks.get", "tasks.notes", "notes.list", "notes.get", "artifacts.list", "artifacts.read", "artifacts.resolve"],
+  projects: ["projects.list", "projects.get", "projects.threadStatus", "projects.route", "projects.artifacts", "projects.changes", "projects.diff", "jobs.list", "jobs.setup", "jobs.status", "todos.list", "todos.get", "tasks.list", "tasks.inbox", "tasks.stats", "tasks.filters", "tasks.filterApply", "tasks.get", "tasks.notes", "notes.list", "notes.get", "notes.notebook", "artifacts.list", "artifacts.read", "artifacts.resolve"],
   wiki: ["wiki.tree", "wiki.find", "wiki.page", "wiki.search", "wiki.history", "wiki.version", "wiki.exportPlan"],
   prefs: ["preferences.get", "preferences.harnesses", "usage.report", "usage.export", "usage.turns", "usage.chat", "usage.cache", "usage.job", "usage.prices", "cache.info", "workspace.stats", "macTools.status"],
   credentials: ["credentials.list", "credentials.grants", "credentials.audit", "credentials.vault", "credentials.managers", "protonPass.installPlan", "protonPass.signInRead", "providers.usage", "providers.scan", "providers.installPlan", "providers.install.read", "providers.install.input", "providers.install.cancel", "providers.updatePlan", "permissions.overview", "permissions.routines", "permissions.spaces", "permissions.recipients.list", "permissions.recipients.audit", "permissions.codes.list"],

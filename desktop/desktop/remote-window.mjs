@@ -4,6 +4,7 @@
 // which then goes on as before (desktop/main.mjs).
 import { DIALOG_CALLS, ownerArgs, updateHost } from "./owner-calls.mjs";
 import { AVATAR_METHODS } from "./link/methods.mjs";
+import { AVATAR_MODEL_CAP, requiresAvatarCapability } from "./link/settings-sync.mjs";
 import { remoteDialogs } from "./remote-dialogs.mjs";
 import { PENDING_GONE, SWITCHED, remoteLive } from "./remote-live.mjs";
 import { parseScopedId, routeUnifiedCall } from "./unified-hosts.mjs";
@@ -226,6 +227,7 @@ export function remoteWindow({ remote, host, local }) {
         if (!hostId || (!unified && hostId !== (remote.inUse()?.id ?? "local"))) throw new Error("The computer changed. Reopen Bot Studio.");
         const bound = hostId === "local" ? null : unified ? remote.bindHost(hostId) : remote.bind();
         if (bound && !bound.capabilities.includes("generated-avatars-v1")) throw new Error(updateHost(bound.name));
+        if (bound && requiresAvatarCapability(name, args) && !bound.capabilities.includes(AVATAR_MODEL_CAP)) throw new Error(updateHost(bound.name));
         return { handled: true, value: await (bound ? bound.call(name, [request]) : local(name, [request])) };
       }
       const plan = name === "chat.a2uiAction" && /^plan_(read|save|change|accept)$/.test(args[1]?.name);
@@ -246,19 +248,23 @@ export function remoteWindow({ remote, host, local }) {
         if (!sameView(guard.selection) || (bound && !bound.still())) throw changed();
         return { handled: true, value };
       }
-      if (name === "inboxTodos") {
+      const promotion = name === "goalCreate" && args.length === 2;
+      if (name === "inboxTodos" || promotion) {
         // Consume the renderer's guard here. Neither the guard nor a caller-
         // supplied person travels to the handler. No ID scanning of free text.
         const [request, guard] = args;
         const using = remote.inUse();
         const target = using?.id ?? (remote.isUnified() ? settingsHost : "local");
-        if (args.length !== 2 || !sameView(guard?.selection) || guard.hostId !== target || (using && using.state !== "online")) {
-          throw new Error("The computer changed. Reopen My to-dos.");
+        if (args.length !== 2 || !sameView(guard?.selection) || guard.hostId !== target || (using && using.state !== "online") ||
+            (promotion && (remote.isUnified() || using?.member))) {
+          throw new Error(promotion ? "The computer changed. Reopen Following up." : "The computer changed. Reopen My to-dos.");
         }
         const bound = using ? remote.bind() : target === "local" ? null : remote.bindHost(target);
-        if (bound && !bound.capabilities.includes("inbox-todos-v1")) throw new Error(updateHost(bound.name));
+        if (bound && !bound.capabilities.includes(promotion ? "continuous-improvement-v1" : "inbox-todos-v1")) throw new Error(updateHost(bound.name));
         const value = await (bound ? bound.call(name, [request]) : local(name, [request]));
-        if (!sameView(guard.selection) || (bound && !bound.still())) throw new Error("Reopen My to-dos on that computer.");
+        if (!sameView(guard.selection) || (bound && !bound.still())) {
+          throw new Error(promotion ? "Check Goals on the original computer." : "Reopen My to-dos on that computer.");
+        }
         return { handled: true, value };
       }
       if (name === "speak" && args[1]?.hostId && !remote.isUnified()) {

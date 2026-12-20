@@ -102,6 +102,9 @@ async function chatSettings(t, projects = []) {
       useOnline: () => false, useCan: () => false, useThreadProjects: () => projects },
     "@/state/chatPrefs": chat, "@/state/prefs": prefs, "./changes": changes, "./Settings": {}, "@/state/link": {},
     "@/ui": { Group: "Group", Label: "Label", Row: "Row", Page: "Page", useTheme: () => ({ colors: {} }) },
+    // A member sees no Learning group (src/features/settings/Learning.tsx is the owner's).
+    "./Learning": { LearningSwitches: "LearningSwitches", useLearningPolicy: () => ({ available: false, on: false }) },
+    "../../../../desktop/src/shared/learningConsent": { LEARNING_COPY: { settingsTitle: "Learning" } },
   });
   const screen = await mount(createElement(Chat));
   t.after(() => screen.unmount());

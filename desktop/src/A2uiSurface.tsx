@@ -88,11 +88,14 @@ import {
   interpolateA2uiTemplate,
   isA2uiAcknowledgement,
   isCardDeckStepResolved,
-  isSafeA2uiMediaUrl,
+  createA2uiSurfaceUrls,
+  type A2uiUrlOptions,
+  type A2uiUrlIssue,
   isSafeA2uiUrl,
   lookupCatalogFunction,
   normalizeA2uiTable,
   parseSpaceDeepLink,
+  recipeUrlPolicy,
   pendingA2uiDecisions,
   resolveAccessibleSpace,
   resolveActionConfirmConfig,
@@ -314,7 +317,9 @@ type AccessibleSpace = {
   can?: string | null;
 };
 
-type Props = {
+type Props = A2uiUrlOptions & {
+  /** App-supplied rich content, never instantiated from the wire. */
+  localContent?: { id: string; children: ReactNode };
   /** Locally projected cards can place their controls outside the scrolling content. Never read from the wire. */
   localCard?: (node: (id: string) => ReactNode, error: string, setError: (message: string) => void) => ReactNode;
   localActionPending?: () => boolean;
@@ -376,11 +381,11 @@ function InlineMediaPlayer({
   onOpenLink,
 }: {
   kind: "Video" | "AudioPlayer";
-  url: string;
+  url?: string;
   posterUrl?: string;
   description?: string;
   style?: CSSProperties;
-  onOpenLink: (url: string) => void;
+  onOpenLink: () => void;
 }) {
   const [failed, setFailed] = useState(false);
   const mediaRef = useRef<HTMLVideoElement | HTMLAudioElement | null>(null);
@@ -395,16 +400,12 @@ function InlineMediaPlayer({
     };
   }, []);
 
-  const canPlayInline = isSafeA2uiMediaUrl(url) && !failed;
-  const safeExternal = isSafeA2uiUrl(url);
-  const safePoster = posterUrl && isSafeA2uiUrl(posterUrl, { allowDataImage: true }) ? posterUrl : undefined;
-
-  if (!canPlayInline) {
+  if (!url || failed) {
     return (
       <div className="a2ui-media-fallback" style={style}>
         <span className="a2ui-text caption">{description || (kind === "Video" ? "Video clip" : "Audio track")}</span>
-        {safeExternal ? (
-          <button type="button" className="a2ui-btn borderless" onClick={() => onOpenLink(url)}>
+        {url && isSafeA2uiUrl(url) ? (
+          <button type="button" className="a2ui-btn borderless" onClick={onOpenLink}>
             <ExternalLink size={13} aria-hidden="true" /> Open link
           </button>
         ) : (
@@ -423,7 +424,7 @@ function InlineMediaPlayer({
           }}
           className="a2ui-video"
           src={url}
-          poster={safePoster}
+          poster={posterUrl}
           controls
           playsInline
           preload="metadata"
@@ -468,6 +469,7 @@ export default function A2uiSurface(props: Props) {
 }
 
 function SurfaceBody({
+  localContent,
   localCard,
   localActionPending,
   panel,
@@ -487,7 +489,13 @@ function SurfaceBody({
   onFunctionRpc,
   onPatchData,
   onOpenLink,
+  urlPolicy,
+  onUrlBlocked,
 }: Props) {
+  const policy = surface.recipe ? recipeUrlPolicy(urlPolicy) : urlPolicy;
+  const urls = createA2uiSurfaceUrls({ surfaceId: surface.surfaceId, urlPolicy: policy, onUrlBlocked });
+  const warnings = useRef<Map<string, A2uiUrlIssue> | undefined>(undefined);
+  useEffect(() => { warnings.current = urls.flush(warnings.current); });
   const [dataModel, setDataModel] = useState<Record<string, unknown>>(() => structuredClone(surface.dataModel ?? {}));
   const dataModelRef = useRef<Record<string, unknown>>(dataModel);
   dataModelRef.current = dataModel;
@@ -640,8 +648,10 @@ function SurfaceBody({
             inlineCatalogs: surface.inlineCatalogs || [],
             themeMode: activeThemeMode(),
             userActivated: false,
+            surfaceId: surface.surfaceId,
+            urlPolicy: policy,
+            onUrlBlocked,
             handlers: {
-              openUrl: (u) => openExternal(u),
               openSpace: ({ space, panel }) => handleOpenSpace(space, panel),
               copyToClipboard: async (txt) => copyTextValue(txt),
             },
@@ -682,19 +692,35 @@ function SurfaceBody({
     openSpace?.(resolved.id, panel);
   };
 
-  const openExternal = (url: string) => {
+  const openExternal = async (raw: unknown, allowDeepLink = false) => {
     if (preview) {
       setPreviewNotice("Preview mode: external links are disabled.");
-      return;
+      return false;
     }
+    const { url, error } = urls.navigation(raw, allowDeepLink);
+    if (error) {
+      setError("This card can't open that link.");
+      return false;
+    }
+    setError("");
     const spaceLink = parseSpaceDeepLink(url);
     if (spaceLink) {
-      handleOpenSpace(spaceLink.space, spaceLink.panel);
-      return;
+      const target = resolveAccessibleSpace(spaces ?? [], spaceLink.space);
+      if (!target || !openSpace) {
+        setError("This space isn't available.");
+        return false;
+      }
+      openSpace(target.id, spaceLink.panel);
+      return true;
     }
-    if (!isSafeA2uiUrl(url)) return;
-    if (onOpenLink) onOpenLink(url);
-    else void window.botkins.openLink(url);
+    try {
+      if (onOpenLink) await onOpenLink(url);
+      else await window.botkins.openLink(url);
+      return true;
+    } catch {
+      setError("Could not open the link.");
+      return false;
+    }
   };
 
   const resolveDeckStepStatus = (
@@ -900,9 +926,7 @@ function SurfaceBody({
       const fnName = fn["@call"];
       const catalogId = fn.catalogId || comp["@catalogId"] || surface.catalogId || A2UI_BASIC_CATALOG_ID;
       if (fnName === "openUrl") {
-        const url = resolveDynamicString(fn.args?.url, activeModel, ctx);
-        openExternal(url);
-        return true;
+        return openExternal(resolveDynamicValue(fn.args?.url, activeModel, ctx), true);
       }
       if (fnName === "openSpace") {
         const rawSpace = resolveDynamicValue(fn.args?.space, activeModel, ctx);
@@ -998,7 +1022,11 @@ function SurfaceBody({
       } else if (isLinkReview(surface.surfaceId, comp.id, resolved.name)) {
         const result = await window.botkins["chat.a2uiAction"](chatId, { ...payload, context: { openOnDevice: true } });
         const url = linkReviewDestination(result);
-        if (url) await window.botkins.openLink(url);
+        if (url) {
+          // The payment provider pins this destination. Never rewrite it.
+          if (urls.navigation(url).url !== url) throw new Error("Could not verify the Link review page.");
+          try { await window.botkins.openLink(url); } catch { throw new Error("Could not open the Link review page."); }
+        }
         clearOptimisticButton(comp.id);
         return true;
       } else {
@@ -1031,7 +1059,7 @@ function SurfaceBody({
   });
   let historyFallback: ReactNode = null;
   if (hasUnsupportedA2uiComponent(surface)) {
-    const summary = summarizeA2uiSurface({ ...surface, dataModel });
+    const summary = summarizeA2uiSurface({ ...surface, dataModel }, urls);
     const fallback = (
       <section className="a2ui-fallback" aria-label={`Interactive UI ${surface.surfaceId}`}>
         <A2uiSurface chatId={chatId} readOnly surface={statusSurface({ id: `summary-${surface.surfaceId}`,
@@ -4071,6 +4099,7 @@ function SurfaceBody({
     if (depth > 24) return null;
     const comp = byId.get(id);
     if (!comp) return null;
+    if (localContent?.id === id) return localContent.children;
 
     const a11y = comp["@accessibility"];
     const a11yLabel = a11y?.label !== undefined ? resolveDynamicString(a11y.label, dataModel, ctx) : undefined;
@@ -4089,7 +4118,7 @@ function SurfaceBody({
         const text = resolveDynamicString(comp.text, dataModel, ctx);
         const variant = typeof comp.variant === "string" ? comp.variant : "body";
         const Tag = inline ? "span" : "p";
-        if (panel === "markdown" && depth === 0) return <div className="panel-prose"><RichText text={text} /></div>;
+        if (panel === "markdown" && depth === 0) return <div className="panel-prose"><RichText text={text} onNavigate={href => void openExternal(href)} /></div>;
         if (panel === "label" && depth === 0) return variant === "h3" ? <strong>{text}</strong> : <span>{text}</span>;
         return (
           <Tag
@@ -4109,12 +4138,12 @@ function SurfaceBody({
         return <IconComp size={16} aria-label={a11yLabel || name} aria-hidden={a11yHidden ?? !a11yLabel} />;
       }
       case "Image": {
-        const url = resolveDynamicString(comp.url, dataModel, ctx);
         const desc = comp.description !== undefined ? resolveDynamicString(comp.description, dataModel, ctx) : "";
         if (preview) {
           return <div className="a2ui-placeholder">{desc || "Media preview disabled"}</div>;
         }
-        if (!isSafeA2uiUrl(url, { allowDataImage: true })) {
+        const url = urls.media(comp, "url", dataModel, ctx);
+        if (!url) {
           return <div className="a2ui-placeholder">{desc || "Image unavailable"}</div>;
         }
         const variant = typeof comp.variant === "string" ? comp.variant : "mediumFeature";
@@ -4131,8 +4160,6 @@ function SurfaceBody({
       }
       case "Video":
       case "AudioPlayer": {
-        const url = resolveDynamicString(comp.url, dataModel, ctx);
-        const posterUrl = comp.posterUrl !== undefined ? resolveDynamicString(comp.posterUrl, dataModel, ctx) : undefined;
         const desc = comp.description !== undefined ? resolveDynamicString(comp.description, dataModel, ctx) : undefined;
         if (preview) {
           return <div className="a2ui-placeholder">{desc || `${comp.component} disabled in preview`}</div>;
@@ -4140,11 +4167,11 @@ function SurfaceBody({
         return (
           <InlineMediaPlayer
             kind={comp.component}
-            url={url}
-            posterUrl={posterUrl}
+            url={urls.media(comp, "url", dataModel, ctx)}
+            posterUrl={comp.component === "Video" ? urls.media(comp, "posterUrl", dataModel, ctx) : undefined}
             description={desc}
             style={weightStyle}
-            onOpenLink={openExternal}
+            onOpenLink={() => void openExternal(resolveDynamicValue(comp.url, dataModel, ctx))}
           />
         );
       }

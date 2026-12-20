@@ -1,3 +1,4 @@
+import { providerEnvironment } from "../../compute/launch.mjs";
 // Pi (pi.dev, the `pi` command, MIT) as a harness: Settings › Harness › Pi.
 //
 // Pi is a coding agent: the loop, the tools (read, bash, edit, write, grep, find, ls) and the
@@ -1469,6 +1470,7 @@ export class PiProvider extends ModelProvider {
     const key = hash([
       spec.folder,
       spec.botId,
+      spec.shellHome,
       described.providers,
       spec.temporary,
       !!spec.sourcesOnly,
@@ -1530,6 +1532,7 @@ export class PiProvider extends ModelProvider {
     const env = await this.cliResolver.environment({
       ...this.tmpEnv(),
       BOTKINS_BOT_ID: spec.botId,
+      ...spec.shellHome,
       PI_CODING_AGENT_DIR: live.agentDir,
       PI_SKIP_VERSION_CHECK: "1",
       PI_TELEMETRY: "0",
@@ -1541,7 +1544,7 @@ export class PiProvider extends ModelProvider {
     const start = launcher(file, args);
     try {
       await this.write(live, described);
-      live.rpc = new PiRpc(start.file, start.args, { env: { ...env, ...start.env }, cwd: spec.folder, name: this.name });
+      live.rpc = new PiRpc(start.file, start.args, { env: providerEnvironment(this.compute, { ...env, ...start.env }), cwd: spec.folder, name: this.name });
     } catch (error) {
       live.oauth?.close();
       await live.sse?.stop();

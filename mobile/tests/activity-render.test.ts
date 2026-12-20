@@ -57,8 +57,33 @@ test("one run changing draws one Activity row and hidden working rows stop pulsi
   assert.equal(screen.root.root.findAllByType("Pulse").filter((node) => node.props.text === "102 steps").length, 3);
 });
 
+test("an individual work call expands its details in the chat, fetches only while open and keeps the full Activity route", async t => {
+  const pushed: unknown[] = [];
+  const { StepLine } = phoneModule("../src/features/chat/WorkRows", {
+    "expo-router": { router: { push: (to: unknown) => pushed.push(to) } },
+    "lucide-react-native": new Proxy({}, { get: (_, key) => String(key) }),
+    "react-native": { View: "View" }, "@/ui": { T: "T", Tap: "Tap", useTheme: () => ({ colors: {} }) },
+    "@/ui/Shimmer": { Shimmer: "Shimmer" }, "./RunActivity": { StepDetailBody: "StepDetailBody" },
+  });
+  const step = { id: "test1", name: "bash", label: "Run tests", input: "npm test", status: "Done", started: 3 };
+  const screen = await mount(el(StepLine, { chatId: "chat", runId: "run", step, height: 44 }));
+  t.after(screen.unmount);
+  const tree = screen.root.root;
+  const toggle = () => tree.findByProps({testID: "work-call-toggle"}).props.onPress();
+  const opened = () => tree.findAllByType("StepDetailBody");
+  assert.equal(opened().length, 0);
+  await act(async () => toggle());
+  assert.deepEqual(pushed, []);
+  assert.equal(opened()[0].props.step.id, step.id);
+  assert.equal(opened()[0].props.runId, "run");
+  await act(async () => tree.findByProps({testID: "work-call-activity"}).props.onPress());
+  assert.deepEqual(pushed, [{ pathname: "/chat/activity", params: { chatId: "chat", runId: "run", stepId: "test1" } }]);
+  await act(async () => toggle());
+  assert.equal(opened().length, 0);
+});
+
 /** FoldRow.tsx (a finished turn's quiet line and its story) with its native pieces stubbed. */
-function storyModule(pushed: unknown[] = []) {
+function storyModule(pushed: unknown[] = [], workers: unknown[] = []) {
   const motion = { duration() { return this; }, reduceMotion() { return this; } };
   return phoneModule("../src/features/chat/FoldRow", {
     "expo-router": { router: { push: (to: unknown) => pushed.push(to) } },
@@ -67,7 +92,9 @@ function storyModule(pushed: unknown[] = []) {
     "react-native-reanimated": { __esModule: true, default: { View: "AnimatedView" }, FadeIn: motion, ReduceMotion: { System: "system" } },
     "@/ui": { ...ui, space: { md: 12 }, useTheme: () => ({ colors: { muted: "muted", danger: "danger", line: "line", ink2: "ink2" } }) },
     "./bits": { workWidth: {} },
-    "./WorkRows": { mostIcon: () => "StepIcon" },
+    "./WorkRows": { mostIcon: () => "StepIcon", StepLine: "StepLine" },
+    "./HelperRail": { helperSheet: (chatId: string, runId: string, helperId: string) => ({ helper: helperId, chatId, runId }), commandSheet: (chatId: string, runId: string, stepId: string) => ({ command: stepId, chatId, runId }) },
+    "./workers": { useChatWorkers: () => workers, openWorker: (row: { id: string }) => pushed.push({ worker: row.id }) },
   });
 }
 const step = (id: string, seconds: number, more: Record<string, unknown> = {}) => ({ id, name: "bash", label: "Ran " + id, status: "Done", started: seconds * 1000, finished: seconds * 1000 + 1000, ...more });
@@ -84,16 +111,17 @@ const fold = (more: Record<string, unknown> = {}) => ({
   ...more,
 });
 
-test("a finished turn is one quiet line: one element a screen reader hears whole; a tap opens its story on a hairline; Log opens the activity", async (t) => {
+test("a finished turn is one quiet line: one element a screen reader hears whole; a tap opens its story on a hairline, a group opens to its calls; Log opens the activity", async (t) => {
   const pushed: unknown[] = [];
   const { FoldRow, useOpenFolds } = storyModule(pushed);
   useOpenFolds.setState({}, true);
   const screen = await mount(el(FoldRow, { chatId: "c", item: fold() }));
   t.after(screen.unmount);
   const line = () => screen.root.root.findAllByType("Tap" as never).find((node) => node.props.accessibilityState?.expanded !== undefined && node.props.accessibilityRole === "button")!;
-  assert.equal(line().props.accessibilityLabel, "Worked 2 minutes 14 seconds, 3 steps");
+  assert.equal(line().props.accessibilityLabel, "Worked for 2 minutes 14 seconds, 3 steps");
   assert.deepEqual(line().props.accessibilityState, { expanded: false });
-  assert.equal(line().props.accessibilityHint, "Shows the steps");
+  assert.equal(line().props.accessibilityHint, "Shows the work");
+  assert.equal(screen.root.root.findAll((node) => node.type === ("T" as never) && node.props.color === "muted")[0].props.children[0], "Worked for 2m 14s", "one muted line, no step count");
   assert.ok(line().props.style.minHeight >= 44, "a whole touch target");
   assert.equal(screen.root.root.findAllByType("AnimatedView" as never).length, 0, "folded: no list");
   await act(async () => line().props.onPress());
@@ -110,14 +138,16 @@ test("a finished turn is one quiet line: one element a screen reader hears whole
   ]);
   assert.ok(rows.every((row) => row.props.style.minHeight >= 44), "every row is a whole touch target");
   assert.equal(list.props.style.borderLeftColor, "line", "the list sits on a hairline");
-  // A stretch's line opens the activity at its steps; the failed one at itself.
+  // A group opens in place to its calls (each opens Activity at itself); the failed call opens Activity directly.
+  assert.equal(screen.root.root.findAllByType("StepLine" as never).length, 0);
   await act(async () => rows[1].props.onPress());
+  assert.deepEqual(rows[1].props.accessibilityState, { expanded: true });
+  assert.deepEqual(screen.root.root.findAllByType("StepLine" as never).map((call) => [call.props.step.id, call.props.runId]), [["a", "r"], ["b", "r"]]);
   await act(async () => rows[3].props.onPress());
   const log = screen.root.root.findAllByType("Tap" as never).find((node) => node.props.accessibilityLabel === "Log");
   assert.ok(log, "Log at the right of the opened line");
   await act(async () => log.props.onPress());
   assert.deepEqual(pushed, [
-    { pathname: "/chat/activity", params: { chatId: "c", runId: "r", stepId: "a" } },
     { pathname: "/chat/activity", params: { chatId: "c", runId: "r", stepId: "c" } },
     { pathname: "/chat/activity", params: { chatId: "c", runId: "r" } },
   ]);
@@ -162,6 +192,37 @@ test("a turn whose only activity was an update keeps its line, which opens to th
   await act(async () => line.props.onPress());
   const rows = screen.root.root.findByType("AnimatedView" as never).findAll((node) => node.type === ("Tap" as never));
   assert.deepEqual(rows.map((row) => row.props.accessibilityLabel), ["Said: Halfway there"]);
+});
+
+test("after the reply, the work the turn started is counted per turn and is a row each: still running, needs you, failed", async (t) => {
+  const pushed: unknown[] = [];
+  const workers = [
+    { id: "glory", kind: "teammate", label: "Glory", chatId: "c6", runId: "r", status: "waiting", started: 2_000, steps: 1, gateReason: "person_approval" },
+    { id: "pip", kind: "subagent", label: "Pip", chatId: "c6", runId: "r", status: "running", started: 3_000, steps: 1, parentAgentId: "glory" },
+    { id: "late", kind: "subagent", label: "Another turn", chatId: "c6", runId: "r0", status: "running", started: 1_000, steps: 1 },
+  ];
+  const { FoldRow, useOpenFolds } = storyModule(pushed, workers);
+  useOpenFolds.setState({}, true);
+  const build = step("build", 4, { status: "Running", finished: undefined, background: true, input: JSON.stringify({ command: "npm run build:mobile" }) });
+  const lint = step("lint", 5, { status: "Failed", background: true, input: JSON.stringify({ command: "npm run lint" }) });
+  const item = fold({ run: { id: "r", time: 0, finished: 42_000, status: "Completed", steps: [build, lint], agents: [{ id: "glory", name: "Glory", status: "Running", started: 2_000 }] } });
+  const screen = await mount(el(FoldRow, { chatId: "c6", item }));
+  t.after(screen.unmount);
+  const line = () => screen.root.root.findAllByType("Tap" as never).find((node) => node.props.accessibilityState?.expanded !== undefined && node.props.accessibilityRole === "button")!;
+  assert.equal(line().props.accessibilityLabel, "Worked for 2 minutes 14 seconds, 3 steps, 1 failed, 2 still running, 1 needs you", "the helper that is also a worker counts once; another turn's worker not at all");
+  const said = (color: string) => line().findAll((node) => node.type === ("T" as never) && node.props.color === color).map((node) => [node.props.children].flat().join(""));
+  assert.ok(said("info").includes(" · 2 still running"));
+  assert.ok(said("danger").includes(" · 1 failed"));
+  assert.ok(said("warning").includes("1 needs you"), "a worker waiting on the person, in the warning colour");
+  assert.equal(line().findAllByType("TriangleAlert" as never).length, 1, "with its mark");
+  await act(async () => line().props.onPress());
+  const rows = screen.root.root.findAll((node) => typeof node.props.testID === "string" && node.props.testID.startsWith("work-row-") && node.type === ("Tap" as never));
+  assert.deepEqual(rows.map((row) => row.props.testID), ["work-row-glory", "work-row-pip", "work-row-build", "work-row-lint"]);
+  assert.equal(rows[1].props.style.marginLeft, 14, "a worker started by a worker sits under it");
+  assert.match(rows[0].props.accessibilityLabel, /Glory, Helper, needs you, Waiting for your approval/);
+  assert.match(rows[3].props.accessibilityLabel, /npm run lint, Background command, failed/);
+  for (const row of [rows[0], rows[2]]) await act(async () => row.props.onPress());
+  assert.deepEqual(pushed, [{ worker: "glory" }, { command: "build", chatId: "c6", runId: "r" }], "a worker opens its history; a command its output and Stop");
 });
 
 test("the helper sheet follows the picked teammate ask, not the parent's work or another ask to that bot", async t => {
@@ -252,6 +313,11 @@ test("the phone pins current work separately from newest-first history until the
   const idle = { ...run, steps: [], agents: [] };
   await act(async () => state.setState({ running: { c: { ...idle, reasoning: [{ id: "t", text: "**Reading results**\nDetails", started: 10_000 }] } } }));
   assert.equal(pin.findAllByType("T").some((node) => node.props.children === "Reading results"), true);
+  // Opened, a thought reads from after its title: the row above it already says the title.
+  await act(async () => pin.findByType("Tap").props.onPress());
+  assert.deepEqual(pin.findAllByType("Markdown").map((node) => node.props.text), ["Details"]);
+  await act(async () => log.findByProps({ accessibilityLabel: "Thought: Details. Show the whole thought" }).props.onPress());
+  assert.deepEqual(log.findAllByType("Markdown").map((node) => node.props.text), ["Details"], "the same in the history under it");
   await act(async () => state.setState({ running: { c: idle } }));
   assert.equal(pin.findAllByType("T").some((node) => node.props.children === "Replying…"), true);
   await act(async () => state.setState({ running: { c: { ...run, finished: 12_000 } } }));

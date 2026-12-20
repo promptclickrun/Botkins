@@ -12,6 +12,12 @@ export const TABS = [
   { id: "all", label: "All" },
 ] as const;
 export type TabId = (typeof TABS)[number]["id"];
+export type AppTab = `app:${string}`;
+export type SavedTab = TabId | AppTab;
+export type SavedPin = PinId | AppTab;
+export const appTab = (id: string): AppTab => `app:${id}`;
+export const isAppTab = (id: unknown): id is AppTab => typeof id === "string" && /^app:[^\r\n\0]{1,400}$/.test(id);
+export const isRouteTab = (id: SavedTab): id is TabId => !isAppTab(id);
 /** The tabs that never leave the bar: Chat, Inbox and More (All). */
 export const PERMANENT: readonly TabId[] = ["index", "inbox", "all"];
 /** A tab a person can put on the bar or take off it. */
@@ -24,19 +30,19 @@ export const USUAL_BAR: PinId[] = ["chats"];
 /** Saved bars before this version had the start screen as their only first tab. */
 export const BAR_VERSION = 2;
 
-export const isPin = (id: unknown): id is PinId => PINNABLE.includes(id as PinId);
+export const isPin = (id: unknown): id is SavedPin => isAppTab(id) || PINNABLE.includes(id as PinId);
 const isPermanent = (id: unknown): id is TabId => PERMANENT.includes(id as TabId);
 
 /** A saved bar made whole: names it doesn't know dropped, each tab once, two at most. */
-export function barOf(saved: unknown): PinId[] {
+export function barOf(saved: unknown): SavedPin[] {
   if (!Array.isArray(saved)) return [...USUAL_BAR];
   return saved.filter(isPin).filter((id, at, all) => all.indexOf(id) === at).slice(0, BAR_MAX);
 }
 
 /** A saved layout made whole. It keeps the place of each permanent tab and each pin. */
-export function barLayoutOf(saved: unknown): TabId[] {
+export function barLayoutOf(saved: unknown): SavedTab[] {
   if (!Array.isArray(saved)) return [];
-  const layout = [...new Set(saved.filter((id): id is TabId => isPermanent(id) || isPin(id)))];
+  const layout = [...new Set(saved.filter((id): id is SavedTab => isPermanent(id) || isPin(id)))];
   return PERMANENT.every(id => layout.includes(id)) ? layout : [];
 }
 
@@ -50,7 +56,7 @@ const OLD_USUAL = ["index", "chats", "spaces", "work", "market"];
  * The bar for a phone that saved the old order of five tabs. A person who had put them in their own
  * order keeps the first pins of it; one who never did gets the usual bar.
  */
-export function barFromOrder(saved: unknown): PinId[] {
+export function barFromOrder(saved: unknown): SavedPin[] {
   if (!Array.isArray(saved)) return [...USUAL_BAR];
   const kept = saved.filter((id): id is string => typeof id === "string" && OLD_USUAL.includes(id)).filter((id, at, all) => all.indexOf(id) === at);
   const order = [...kept, ...OLD_USUAL.filter((id) => !kept.includes(id))];
@@ -60,10 +66,10 @@ export function barFromOrder(saved: unknown): PinId[] {
 }
 
 /**
- * The saved bar and layout, upgraded once. An untouched old default becomes Chat, Inbox, Threads,
+ * The saved bar and layout, upgraded once. An untouched old default becomes Chat, Threads, Inbox,
  * More. Keep a chosen order and put Inbox beside Chat in the old start screen's slot.
  */
-export function readBar(saved: { bar?: unknown; barLayout?: unknown; tabOrder?: unknown; barVersion?: unknown }): { bar: PinId[]; barLayout: TabId[] } {
+export function readBar(saved: { bar?: unknown; barLayout?: unknown; tabOrder?: unknown; barVersion?: unknown }): { bar: SavedPin[]; barLayout: SavedTab[] } {
   if (saved.barVersion === BAR_VERSION) return { bar: barOf(saved.bar), barLayout: barLayoutOf(saved.barLayout) };
   const layout = Array.isArray(saved.barLayout) ? saved.barLayout.filter((id): id is TabId => id === "index" || id === "all" || isPin(id)) : [];
   const oldLayout = layout.includes("index") && layout.includes("all") ? [...new Set(layout)] : [];
@@ -81,8 +87,12 @@ export function readBar(saved: { bar?: unknown; barLayout?: unknown; tabOrder?: 
 }
 
 /** The tabs on the bar, in order. Pins fill the pin places of a saved layout. */
-export function barTabs(bar: readonly PinId[], layout?: readonly TabId[]): TabId[] {
-  if (!layout?.length) return ["index", "inbox", ...bar, "all"];
+export function barTabs(bar: readonly SavedPin[], layout?: readonly SavedTab[]): SavedTab[] {
+  if (!layout?.length) {
+    // Only the usual bar changes. Older custom pin sets may have no explicit layout.
+    if (bar.length === 1 && bar[0] === "chats") return ["index", "chats", "inbox", "all"];
+    return ["index", "inbox", ...bar, "all"];
+  }
   let next = 0;
   const tabs = layout.filter(id => !isPin(id) || bar.includes(id)).map(id => isPin(id) ? bar[next++] : id);
   // Extra pins go after the last pin, or before a trailing All when the bar has no pin yet.
@@ -92,7 +102,7 @@ export function barTabs(bar: readonly PinId[], layout?: readonly TabId[]): TabId
 }
 
 /** A drag or accessibility move in Settings. Only optional tabs can leave the bar. */
-export function moveTab(tabs: readonly TabId[], id: TabId, to: number | null): TabId[] {
+export function moveTab(tabs: readonly SavedTab[], id: SavedTab, to: number | null): SavedTab[] {
   if (to === null && !isPin(id)) return [...tabs];
   const next = tabs.filter(tab => tab !== id);
   if (to === null) return next;
@@ -102,6 +112,11 @@ export function moveTab(tabs: readonly TabId[], id: TabId, to: number | null): T
     next.splice(bumped, 1);
   }
   return next;
+}
+
+/** Apply availability after restoring the order. A missing host must never shift a different app into its slot. */
+export function visibleTabs(bar: readonly SavedPin[], layout: readonly SavedTab[], places: readonly string[], apps: readonly AppTab[]) {
+  return barTabs(bar, layout).filter(id => isAppTab(id) ? places.includes("spaces") && apps.includes(id) : !isPin(id) || places.includes(id));
 }
 
 /**

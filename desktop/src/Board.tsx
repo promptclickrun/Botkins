@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Check, ChevronDown, ChevronRight, Clock, ExternalLink, HelpCircle, Mail, MessageCircle, Moon, Plus, RotateCcw, Sparkles, Target, ThumbsDown, ThumbsUp, X } from "lucide-react";
 import { BotAvatar } from "./Avatar";
 import GoalWorkspace, { hasGoalWorkspaces } from "./GoalWorkspace";
+import FollowingUp from "./FollowingUp";
 import { HostChip } from "./RemoteHosts";
 import A2uiSurface from "./A2uiSurface";
 import { panelSurface, panelText } from "./shared/legacyCard";
@@ -190,7 +191,7 @@ function FeedBriefBar({ state, fail }: { state: State; fail: (e: unknown) => voi
 export default function BoardPanel({
   state,
   startChat,
-  openNew,
+  openChat,
   fail,
   cards,
   only,
@@ -198,6 +199,8 @@ export default function BoardPanel({
   targetSpace,
 }: {
   state: State;
+  /** Opens a chat: a Following up row's source. */
+  openChat?: (id: string) => void;
   /** A space's cards (spaces.read). Left out, the cards of Today's board. */
   cards?: BoardItem[];
   /** A Feed, Ideas or Goals space shows its one kind, without the tabs. */
@@ -208,7 +211,6 @@ export default function BoardPanel({
   targetSpace?: SpaceSummary;
   /** Starts a chat with a bot. With `item`, the message carries that Today item, and the chat shows a card for it. */
   startChat: (botId: string, text: string, send: boolean, item?: BoardItem) => Promise<void>;
-  openNew: (chatId: string) => void | Promise<void>;
   fail: (e: unknown) => void;
 }) {
   const [picked, setKind] = useState<Kind>("feed");
@@ -414,6 +416,9 @@ export default function BoardPanel({
           </button>
         </form>
       )}
+      {kind === "goal" && !finished && !selectedGoal && !showHost && state.improvement && (
+        <FollowingUp state={state} goals={board} openGoal={(id) => setSelectedGoalId(id)} openChat={openChat} fail={fail} />
+      )}
       {selectedGoal ? (
         <GoalWorkspace
           state={state}
@@ -586,7 +591,7 @@ export default function BoardPanel({
                   <div className="board-detail">
                     {alert ? (
                       <AlertActions key={alert.runId} state={state} botId={bot.id} alert={alert} title={item.title} body={item.body}
-                        deadlineAt={item.deadlineAt} showActions={item.status === "open"} open={openNew} provenance={sources}
+                        deadlineAt={item.deadlineAt} showActions={item.status === "open"} provenance={sources}
                         discuss={() => startChat(bot.id, "Let's talk about this.", false, item)}>{links}</AlertActions>
                     ) : <>
                       {item.body && <A2uiSurface readOnly panel="markdown" chatId="" surface={panelSurface({ type: "markdown", text: item.body })} />}

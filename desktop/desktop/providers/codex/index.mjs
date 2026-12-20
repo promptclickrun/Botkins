@@ -1,3 +1,4 @@
+import { providerEnvironment } from "../../compute/launch.mjs";
 // ChatGPT as a Botkins model provider, through the Codex CLI's app-server.
 //
 // Botkins starts `codex app-server` once and talks to it in JSON-RPC over its standard input
@@ -226,6 +227,7 @@ class CodexSession extends ProviderSession {
       config: {
         ...threadConfig(await serversWithTokens(spec), this.bridge),
         ...(spec.botId && !spec.sourcesOnly && { "shell_environment_policy.set.BOTKINS_BOT_ID": spec.botId }),
+        ...(spec.shellHome && !spec.sourcesOnly && Object.fromEntries(Object.entries(spec.shellHome).map(([key, value]) => ["shell_environment_policy.set." + key, value]))),
         ...(spec.sourcesOnly && { "features.shell_tool": false, "features.unified_exec": false, "features.multi_agent": false,
           "features.apps": false, "features.plugins": false, "features.computer_use": false, web_search: "disabled" }),
       },
@@ -831,7 +833,8 @@ export class CodexProvider extends ModelProvider {
       if (!file) throw new Error("The Codex CLI isn't installed. Install it from https://developers.openai.com/codex/cli and try again.");
       this.spawnedBinary = file;
       // Botkins decides when a thread is unloaded (by unsubscribing); Codex's own delay would only add to that.
-      rpc = new StdioRpc(file, ["app-server", "-c", "thread_unload_delay_secs=0"], { env: await this.cliResolver.environment({ CODEX_INTERNAL_ORIGINATOR_OVERRIDE: "Botkins" }) });
+      const env = await this.cliResolver.environment({ CODEX_INTERNAL_ORIGINATOR_OVERRIDE: "Botkins" });
+      rpc = new StdioRpc(file, ["app-server", "-c", "thread_unload_delay_secs=0"], { env: providerEnvironment(this.compute, env) });
     }
     rpc.exited?.then(() => {
       if (this.rpcNow !== rpc) return;

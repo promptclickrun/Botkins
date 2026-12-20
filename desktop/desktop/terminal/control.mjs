@@ -23,6 +23,7 @@ import { pluginsApi } from "./control-plugins.mjs";
 import { botsApi } from "./control-bots.mjs";
 import { chatsApi } from "./control-chats.mjs";
 import { routinesApi } from "./control-routines.mjs";
+import { hooksApi } from "./control-hooks.mjs";
 import { projectsApi } from "./control-projects.mjs";
 import { wikiApi } from "./control-wiki.mjs";
 import { peopleApi } from "./control-people.mjs";
@@ -716,6 +717,12 @@ export function controlApi(service) {
       else if (ref !== undefined) await workspace.setModel("computerUse", null, { ...(await selection(ref, { computerUse: true })), ...(effort && { reasoningEffort: String(effort) }) });
       return state().settings.computerUseModel ?? null;
     },
+    /** The Avatar generation model ("avatar-generation-v2"): `ref` sets it (with a thinking level, `effort`), null is Automatic, nothing reads it. */
+    "models.avatar": async ([ref, effort]) => {
+      if (ref === null || ref === "") await workspace.setModel("avatar", null, null);
+      else if (ref !== undefined) await workspace.setModel("avatar", null, { ...(await selection(ref)), ...(effort && { reasoningEffort: String(effort) }) });
+      return state().settings.avatarModel ?? null;
+    },
     /**
      * The Decision model ("decision-routing-v1", desktop/decisions.mjs): `ref` "provider/model" sets it, null clears it,
      * nothing reads it. `sensitivity` "conservative" or "balanced" sets how sure it must be. Off unless set.
@@ -1006,7 +1013,8 @@ export function controlApi(service) {
       const agreed = mark !== null && typeof mark === "object" && !Array.isArray(mark) && mark.agreed === true;
       if (script && !agreed)
         throw new ControlError("/" + script.name + " is a script command" + (script.via ? ", and /" + script.via + " would run it again and again" : "") + ": it runs a script on this computer with the words after its name. Show the person the command and its words, and give `{ \"agreed\": true }` as the last argument (on the command line, `botkins chat` asks at a terminal, or takes --yes).", "NEEDS_YES");
-      await handlers.send(chat.id, text(message, 200_000, "a message"), { delivery: "queue", ...(script && { allowScript: true }), ...(from && { from }) });
+      const hookChain = mark !== null && typeof mark === "object" && typeof mark.hookChain === "string" && mark.hookChain.length <= 64 ? mark.hookChain : undefined;
+      await handlers.send(chat.id, text(message, 200_000, "a message"), { delivery: "queue", ...(script && { allowScript: true }), ...(from && { from }), ...(hookChain && { hookChain }) });
       return { chatId: chat.id, after: before, ...(from && { from }) };
     },
     /** A chat as it stands. With `wait`, answers when it differs from what the caller has (`seen`: stream length, message count, working), or after a while. */
@@ -1159,21 +1167,27 @@ export function controlApi(service) {
         if (parsed && parsed.hostId !== host.id) remoteControl.refuseInactiveScopedId(requestId, "request");
         const rawReqId = parsed ? parsed.rawId : String(requestId);
         const asked = (snapshot.requests ?? []).find((r) => r.id === rawReqId);
+        if (asked?.himalayaSend && yes) throw new ControlError("Review this Himalaya Mail send in the app.", "NEEDS_YES");
+        if (asked?.orchestration && yes) throw new ControlError('Review this delegation change in the app.', 'NEEDS_YES');
         if (asked?.review && yes && mark.reviewed !== true)
           throw new ControlError("This request holds a script. Show all of it to the person, and give `{ \"agreed\": true, \"reviewed\": true }` as the last argument (`botkins chats approve` shows it and asks at a terminal).", "NEEDS_YES");
-        await remote().callHost(host.id, "respond", [rawReqId, asked?.review && yes ? { ...answer, reviewed: true } : answer]);
+        await remote().callHost(host.id, "respond", [rawReqId, yes ? { ...answer, reviewed: asked?.review === true } : answer]);
         return { chatId: asked?.chatId ?? null, kind: asked?.kind ?? null, answered: answer?.action === "deny" || answer?.action === "cancel" ? "no" : "yes" };
       }
       if (parsed && isUnified()) {
         const entry = remoteEntries().find((item) => item.host.id === parsed.hostId);
         const asked = (entry?.snapshot.requests ?? []).find((r) => r.id === parsed.rawId);
+        if (asked?.himalayaSend && yes) throw new ControlError("Review this Himalaya Mail send in the app.", "NEEDS_YES");
+        if (asked?.orchestration && yes) throw new ControlError('Review this delegation change in the app.', 'NEEDS_YES');
         if (asked?.review && yes && mark.reviewed !== true)
           throw new ControlError("This request holds a script. Show all of it to the person, and give `{ \"agreed\": true, \"reviewed\": true }` as the last argument (`botkins chats approve` shows it and asks at a terminal).", "NEEDS_YES");
-        await remote().callHost(parsed.hostId, "respond", [parsed.rawId, asked?.review && yes ? { ...answer, reviewed: true } : answer]);
+        await remote().callHost(parsed.hostId, "respond", [parsed.rawId, yes ? { ...answer, reviewed: asked?.review === true } : answer]);
         return { chatId: asked?.chatId ? scopeId(parsed.hostId, asked.chatId) : null, kind: asked?.kind ?? null, answered: answer?.action === "deny" || answer?.action === "cancel" ? "no" : "yes" };
       }
       if (parsed) remoteControl.refuseInactiveScopedId(requestId, "request");
       const asked = workspace.interactions.snapshot().find((entry) => entry.id === String(requestId));
+      if (asked?.himalayaSend && yes) throw new ControlError("Review this Himalaya Mail send in the app.", "NEEDS_YES");
+      if (asked?.orchestration && yes) throw new ControlError('Review this delegation change in the app.', 'NEEDS_YES');
       // A request that holds a script (`review`) is answered with a yes only by a caller that showed all of it: `{ agreed: true, reviewed: true }`
       // (the command line's `chats approve` and `chat` print the whole script before they ask at a terminal).
       if (asked?.review && yes && mark.reviewed !== true)
@@ -1250,6 +1264,7 @@ export function controlApi(service) {
 
     // ── Usage and diagnostics ────────────────────────────────────────────────────────────────
     // The switch, and this computer's Object and Device IDs (desktop/telemetry.mjs). Never sends a value anywhere.
+    "resources": () => handlers.hostResources(),
     "telemetry.status": () => handlers.telemetryStatus(),
     "telemetry.set": ([on]) => handlers.setTelemetry(on === true),
 
@@ -1268,7 +1283,7 @@ export function controlApi(service) {
   // A plugin by its name, bots by their names, and what of a plugin runs here (desktop/terminal/control-plugins.mjs).
   Object.assign(api, pluginsApi({ workspace, handlers, bot, signIns, log: (line) => log?.info?.(line) }));
   // The rest of the workspace, one file for each area (desktop/terminal/control-<area>.mjs). A name that is there already is not replaced.
-  for (const area of [botsApi, chatsApi, routinesApi, projectsApi, wikiApi, peopleApi, prefsApi, credentialsApi, voiceApi, imagesApi, spacesApi, sharingApi, teamApi, externalAgentsApi, appsApi, nodeApi, channelsApi, paymentsApi, simulatorsApi, permissionsApi]) {
+  for (const area of [botsApi, chatsApi, routinesApi, hooksApi, projectsApi, wikiApi, peopleApi, prefsApi, credentialsApi, voiceApi, imagesApi, spacesApi, sharingApi, teamApi, externalAgentsApi, appsApi, nodeApi, channelsApi, paymentsApi, simulatorsApi, permissionsApi]) {
     for (const [name, call] of Object.entries(area({ workspace, handlers, bot, signIns, selection, remote: remoteControl, sentFrom }))) {
       if (Object.hasOwn(api, name)) throw new Error("Two control calls have the name " + name + ".");
       api[name] = call;
@@ -1293,7 +1308,8 @@ export function controlApi(service) {
   };
   // The other plugin calls go by their own names ("plugins.browse", …), as a phone makes them.
   for (const name of Object.keys(handlers)) {
-    if (Object.hasOwn(api, name) || RECIPE_DRAFT_METHODS.includes(name) || PERSONALITY_METHODS.includes(name)) continue;
+    // market.hookInstall goes through control-hooks.mjs, which asks for the person's yes; never around it.
+    if (Object.hasOwn(api, name) || RECIPE_DRAFT_METHODS.includes(name) || PERSONALITY_METHODS.includes(name) || name === "market.hookInstall") continue;
     if (name.startsWith("plugins.") || name.startsWith("piPackages.") || name.startsWith("skillsCatalog.") || name.startsWith("market.") || name.startsWith("mcpCatalog.") || name === "skills.upload") api[name] = (args) => handlers[name](...args);
   }
   // A reference to a saved credential is refused by the named call too, before its own work starts.

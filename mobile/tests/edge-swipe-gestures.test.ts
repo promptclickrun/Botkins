@@ -84,6 +84,7 @@ function makeGestureHarness() {
     },
     useReducedMotion: () => false,
     useSharedValue: (v: unknown) => ({ value: v }),
+    withDelay: (_ms: number, v: unknown) => v,
     withRepeat: (v: unknown) => v,
     withSpring: (v: unknown) => v,
     withTiming: (v: unknown, _cfg?: unknown, cb?: (done: boolean) => void) => {
@@ -255,6 +256,8 @@ test("IPadThreadsDrawer: AutoClose opens via leading edge, closes via swipe towa
   const rn = makeRN({ width: 1024, height: 768, os: "ios", rtl: false });
   const splitCalls: boolean[] = [];
   let isOpen = false;
+  let mode = "auto-close";
+  let picked = { id: "existing", taps: 0 };
   const registeredBack: { kind: string; active: boolean }[] = [];
 
   const mod = phoneModule("../src/features/chat/IPadThreadsDrawer", {
@@ -265,7 +268,7 @@ test("IPadThreadsDrawer: AutoClose opens via leading edge, closes via swipe towa
     "@/state/prefs": {
       setPrefs: () => {},
       usePrefs: (sel: (p: { threadsMenuMode: string; threadsMenuWidth: number | null }) => unknown) =>
-        sel({ threadsMenuMode: "auto-close", threadsMenuWidth: null }),
+        sel({ threadsMenuMode: mode, threadsMenuWidth: null }),
     },
     "@/ui": {
       androidInnerBandHitSlop,
@@ -288,7 +291,7 @@ test("IPadThreadsDrawer: AutoClose opens via leading edge, closes via swipe towa
     },
     "./split": {
       setChatListShown: (next: boolean) => splitCalls.push(next),
-      useChatSplit: (sel: (s: { listShown: boolean }) => unknown) => sel({ listShown: isOpen }),
+      useChatSplit: (sel: (s: { listShown: boolean }) => unknown) => sel({ ...picked, listShown: isOpen }),
     },
   }) as { IPadThreadsSplit: React.ComponentType<Record<string, unknown>> };
 
@@ -339,6 +342,23 @@ test("IPadThreadsDrawer: AutoClose opens via leading edge, closes via swipe towa
   dismissPan2!.onDeactivate?.({ canceled: false, translationX: -24, translationY: 0, velocityX: -650, velocityY: 0 });
   assert.deepEqual(splitCalls, [false]);
   await openMount.unmount();
+
+  mode = "sticky";
+  const sticky = () => el(mod.IPadThreadsSplit, {
+    shape: { left: 0, right: 0, wide: true, pose: "flat", fold: null, tabRoom: 0 },
+    chatPane: el("Chat", { id: picked.id }), renderSidebar: props => el("Sidebar", props),
+  });
+  const held = await mount(sticky());
+  const sidebar = () => held.root.root.findByType("Sidebar" as never).props;
+  await act(async () => sidebar().onCollapse());
+  isOpen = splitCalls.at(-1)!;
+  splitCalls.length = 0;
+  picked = { id: "new", taps: 1 };
+  await act(async () => held.root.update(sticky()));
+  assert.equal(held.root.root.findByType("Chat" as never).props.id, "new");
+  assert.equal(sidebar().active, false);
+  assert.deepEqual(splitCalls, [], "a new selection does not reopen a collapsed sticky sidebar");
+  await held.unmount();
 });
 
 test("EdgeSwipeHost: iOS leading/trailing edge swipes, RTL mirroring, forward fallback, and Android system-edge freedom", async () => {
@@ -350,6 +370,7 @@ test("EdgeSwipeHost: iOS leading/trailing edge swipes, RTL mirroring, forward fa
     hasTrailing: boolean;
     canGoForward: boolean;
     sheet?: boolean;
+    shape?: { rail: "left" | "right" | null; left: number; right: number };
   }) => {
     const h = makeGestureHarness();
     const rn = makeRN({ width: 390, height: 844, os: opts.os, rtl: opts.rtl });
@@ -383,6 +404,7 @@ test("EdgeSwipeHost: iOS leading/trailing edge swipes, RTL mirroring, forward fa
       },
       "./haptics": { haptic: { select() {} } },
       "./theme": { lift: () => ({}), useTheme: () => ({ colors: COLORS, dark: false }) },
+      "./useShape": { useShape: () => opts.shape ?? { rail: null, left: 0, right: 0 } },
     }) as {
       EdgeSwipeHost: React.ComponentType<{ children?: unknown }>;
       useEdgePaneRegistration: (arg: Record<string, unknown>) => void;
@@ -456,6 +478,12 @@ test("EdgeSwipeHost: iOS leading/trailing edge swipes, RTL mirroring, forward fa
   assert.deepEqual(rtlIos.actions, ["open-leading", "forward"]);
   await rtlIos.unmount();
 
+  // iPhone Duo: the rail covers the window's first points, so the strip reaches past it; the other side stays 20 wide.
+  const duo = await runScenario({ os: "ios", canGoBack: false, hasLeading: true, hasTrailing: true, canGoForward: false, shape: { rail: "left", left: 84, right: 0 } });
+  assert.deepEqual(duo.leadingPan.hitSlop, { left: 0, width: 84 + EDGE_SWIPE_ZONE });
+  assert.deepEqual(duo.trailingPan.hitSlop, { right: 0, width: EDGE_SWIPE_ZONE });
+  await duo.unmount();
+
   // 4. Android disables both OS edge pans and uses directional 40pt inner-edge bands leaving both OS edges and middle free.
   const androidRoot = await runScenario({ os: "android", canGoBack: false, hasLeading: true, hasTrailing: true, canGoForward: true });
   assert.equal(androidRoot.leadingPan.enabled, false);
@@ -494,11 +522,15 @@ test("Drawer closes via swipe toward its leading edge, cancels midway, and mirro
     const mod = phoneModule("../src/features/home/Drawer", {
       "react-native": rn,
       "react-native-gesture-handler": h.gestureHandler,
-      "react-native-reanimated": h.reanimated,
+      "react-native-reanimated": { ...h.reanimated, useAnimatedReaction: () => {} },
+      "@/ui/drawerOffset": { useDrawerOffset: () => null },
       "react-native-worklets": h.worklets,
       "react-native-safe-area-context": { useSafeAreaInsets: () => ({ top: 47, bottom: 34, left: 0, right: 0 }) },
-      "expo-router": { router: { canGoBack: () => true, back: () => closed++, push: () => {} } },
+      "expo-router": { useLocalSearchParams: () => ({ app: "p1" }), router: { canGoBack: () => true, back: () => closed++, push: () => {} } },
       "lucide-react-native": {
+        MessageCircle: () => el("MessageCircle"),
+        Inbox: () => el("Inbox"),
+        Ellipsis: () => el("Ellipsis"),
         House: () => el("House"),
         LayoutGrid: () => el("LayoutGrid"),
         Search: () => el("Search"),
@@ -507,12 +539,21 @@ test("Drawer closes via swipe toward its leading edge, cancels midway, and mirro
         X: () => el("X"),
       },
       "@/features/all/open": { openOtherMain: () => {} },
+      "@/features/all/placeIcons": { PLACE_ICONS: { spaces: () => el("LayoutGrid") } },
+      "@/features/all/usePlaces": { usePlaces: () => ["spaces"] },
+      "@/features/settings/Tabs": { TabEditor: () => el("TabEditor") },
+      "@/features/settings/channels/ui": { useIsChannelsOwner: () => true },
+      "@/features/spaces/icons": { coverIcon: () => () => el("AppIcon") },
+      "@/features/spaces/data": {
+        useSpaces: () => [],
+        useAppShortcuts: () => new Map([["app:p1", { space: { id: "s" }, app: { id: "p1", title: "Ledger" } }]]),
+      },
       "@/features/chat/navigate": { openChat: () => {} },
       "@/features/chat/unread": { isUnreadChat: () => false },
       "@/state/computers": { computerActions: () => [] },
-      "@/state/hooks": { useBots: () => [], useCan: () => true, useChats: () => [] },
+      "@/state/hooks": { useBots: () => [], useCan: () => true, useChats: () => [], usePart: () => [] },
       "@/state/link": { api: {}, attempt: async () => {} },
-      "@/state/prefs": { usePrefs: () => undefined },
+      "@/state/prefs": { usePrefs: (select: (prefs: Record<string, unknown>) => unknown) => select({ bar: rtl ? ["app:p1"] : [], barLayout: [], allOrder: [], allHidden: [] }) },
       "@/state/profile": { useProfileHosts: () => [] },
       "@/state/store": {
         useApp: (sel: (s: Record<string, unknown>) => unknown) =>
@@ -543,6 +584,7 @@ test("Drawer closes via swipe toward its leading edge, cancels midway, and mirro
         Tap: (p: Record<string, unknown>) => el("Tap", p, p.children as never),
         tint: (c: string) => c,
         useBackLayer: () => {},
+        useShape: () => ({ duo: false }),
         useTheme: () => ({ colors: COLORS, dark: false }),
       },
       "../../../link-host/routine-chat.mjs": { isRoutineChat: () => false },
@@ -557,6 +599,11 @@ test("Drawer closes via swipe toward its leading edge, cancels midway, and mirro
     }) as { default: React.ComponentType };
 
     const mounted = await mount(el(mod.default));
+    const panel = mounted.root.root.findByType("Glass").props.style;
+    const ledger = mounted.root.root.findAllByType("Tap").filter(tap => tap.props.accessibilityLabel === "Ledger");
+    assert.equal(ledger.length, 1, "a pinned app has exactly one shortcut, in More or in Tabs");
+    assert.equal(ledger[0].props.accessibilityState.selected, true);
+    assert.equal(panel.backgroundColor, COLORS.canvas, "the dock must stay covered even before the native glass renders");
     const dismissPan = h.pans[h.pans.length - 1]!;
     assert.equal(dismissPan.activeOffsetX, rtl ? 14 : -14);
     assert.equal(dismissPan.failOffsetX, rtl ? -EDGE_SWIPE.FAIL_OPPOSITE_X : EDGE_SWIPE.FAIL_OPPOSITE_X);
@@ -573,4 +620,48 @@ test("Drawer closes via swipe toward its leading edge, cancels midway, and mirro
 
     await mounted.unmount();
   }
+});
+
+test("SwipeAway: a sheet with no swipe of its own is dragged away by its header or its leading edge", async () => {
+  const run = async (props: { leaves?: boolean } = {}) => {
+    const h = makeGestureHarness();
+    let closed = 0;
+    const { SwipeAway } = phoneModuleForPlatform("../src/ui/SwipeAway", "ios", {
+      "react-native": makeRN({ width: 951, height: 669 }),
+      "react-native-gesture-handler": h.gestureHandler,
+      "react-native-reanimated": h.reanimated,
+      "react-native-worklets": h.worklets,
+    }) as { SwipeAway: React.ComponentType<{ close: () => void; leaves?: boolean; children?: unknown }> };
+    const mounted = await mount(el(SwipeAway, { close: () => closed++, ...props }, el("View")));
+    const [side, down] = h.pans.slice(-2);
+    return { side: side!, down: down!, closed: () => closed, unmount: mounted.unmount };
+  };
+  const end = (translationX: number, translationY: number, velocityX = 0, velocityY = 0, canceled = false) => ({ canceled, translationX, translationY, velocityX, velocityY });
+
+  const sheet = await run();
+  // Only the header strip drags down, and only downward, so the list under it keeps its scroll.
+  assert.deepEqual(sheet.down.hitSlop, { top: 0, height: EDGE_SWIPE.SHEET_GRAB_HEIGHT });
+  assert.equal(sheet.down.activeOffsetY, 10);
+  assert.equal(sheet.down.failOffsetY, -10);
+  assert.deepEqual(sheet.side.hitSlop, { left: 0, width: EDGE_SWIPE_ZONE });
+  await act(async () => sheet.down.onDeactivate?.(end(0, 40)));
+  await act(async () => sheet.side.onDeactivate?.(end(30, 0)));
+  await act(async () => sheet.down.onDeactivate?.(end(0, 200, 0, 0, true)));
+  assert.equal(sheet.closed(), 0, "a short or interrupted drag comes back");
+  await act(async () => sheet.down.onDeactivate?.(end(0, EDGE_SWIPE.SHEET_DISMISS_DISTANCE)));
+  assert.equal(sheet.closed(), 1, "pulled down by its header");
+  await act(async () => sheet.down.onDeactivate?.(end(0, 24, 0, EDGE_SWIPE.SHEET_DISMISS_VELOCITY)));
+  assert.equal(sheet.closed(), 2, "flicked down");
+  await act(async () => sheet.side.onDeactivate?.(end(EDGE_SWIPE.COMMIT_DISTANCE, 0)));
+  assert.equal(sheet.closed(), 3, "swiped in from its leading edge");
+  await act(async () => sheet.side.onDeactivate?.(end(-200, 0)));
+  assert.equal(sheet.closed(), 3, "the other way does nothing");
+  await sheet.unmount();
+
+  // A work page closes once it has slid off.
+  const page = await run({ leaves: true });
+  await act(async () => page.down.onDeactivate?.(end(0, 120)));
+  await act(async () => page.side.onDeactivate?.(end(90, 0)));
+  assert.equal(page.closed(), 2);
+  await page.unmount();
 });

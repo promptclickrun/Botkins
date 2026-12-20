@@ -12,6 +12,10 @@ import { isFaceId } from "./face-market.mjs";
 
 export const SYNC_SETTINGS_CAP = "sync-settings-v1";
 export const COMPUTER_USE_MODEL_CAP = "computer-use-model-v1";
+export const AVATAR_MODEL_CAP = "avatar-generation-v2";
+export function requiresAvatarCapability(method, args) {
+  return (method === "setModel" && args[0] === "avatar") || (method === "avatars.generate" && Object.hasOwn(args[0] ?? {}, "refine"));
+}
 export const THINKING_STYLES = ["coast", "current", "orbit"];
 
 function patchesComputerUse(method, args, key) {

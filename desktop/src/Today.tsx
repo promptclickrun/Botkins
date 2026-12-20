@@ -195,6 +195,7 @@ export function usePanelManager(
   where = "Today",
   /** More rows for a space's panel (Space, Notes), with a way to close the dialog. */
   extra?: (panel: ShownPanel, close: () => void) => ReactNode,
+  app?: { remove?: (id: string) => Promise<void> },
 ) {
   const [view, setView] = useState<"manage" | "schedule" | "remove" | null>(null);
   const [selected, select] = useState("");
@@ -208,7 +209,8 @@ export function usePanelManager(
   }, [view]);
   async function change(action: string) {
     try {
-      await api.changePanel(selected, action);
+      if (action === "delete" && app?.remove) await app.remove(selected);
+      else await api.changePanel(selected, action);
       setView(null);
     } catch (e) {
       setErr(String(e));
@@ -217,7 +219,7 @@ export function usePanelManager(
   const node = (
     <dialog ref={dialog} onCancel={() => setView(null)}>
       <div className="sectionhead">
-        <h2>{view === "schedule" ? "Panel routine" : view === "remove" ? "Remove panel?" : panel?.title || "Panel"}</h2>
+        <h2>{view === "schedule" ? (app ? "Space routine" : "Panel routine") : view === "remove" ? (app ? "Remove space?" : "Remove panel?") : panel?.title || "Panel"}</h2>
         <button aria-label="Close dialog" onClick={() => setView(null)}>
           <X size={18} />
         </button>
@@ -244,7 +246,7 @@ export function usePanelManager(
               Open refresh history <ArrowRight size={15} />
             </button>
           )}
-          <label>
+          {!app && <><label>
             Panel size
             <select value={panel.size} onChange={(e) => api.changePanel(panel.id, e.target.value).catch((e) => setErr(String(e)))}>
               <option value="small">Small</option>
@@ -261,7 +263,7 @@ export function usePanelManager(
               Later
               <ChevronRight size={15} />
             </button>
-          </div>
+          </div></>}
           {extra?.(panel, () => setView(null))}
           <button onClick={() => setView("schedule")}>
             <CalendarClock size={16} />
@@ -288,9 +290,9 @@ export function usePanelManager(
             <EyeOff size={16} />
             {panel.hidden ? "Show on " + where : "Hide from " + where}
           </button>
-          <button className="danger" onClick={() => setView("remove")}>
-            Remove panel
-          </button>
+          {(!app || app.remove) && <button className="danger" onClick={() => setView("remove")}>
+            {app ? "Remove space" : "Remove panel"}
+          </button>}
         </div>
       )}
       {view === "schedule" && panel && <RoutineForm panel={panel} done={() => setView(null)} />}
@@ -298,7 +300,7 @@ export function usePanelManager(
         <>
           <p>Remove {panel.title} and its refresh routine?</p>
           <button className="primary" onClick={() => change("delete")}>
-            Remove panel and routine
+            {app ? "Remove space and routine" : "Remove panel and routine"}
           </button>
         </>
       )}

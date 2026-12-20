@@ -49,7 +49,7 @@ export function Studio({ saved, options, busy, save, close, hostId }: {
   const [stageEnd, setStageEnd] = useState(0);
   const avatars = useAvatarGenerator(hostId);
   // A saved face is chosen here and reaches the bot only with the Studio's own Save.
-  const flow = useGenerateAvatar({ available: avatars.available, scope: avatars.hostId, generate: avatars.generate, save: avatars.save, onSaved: (head) => setLook({ head, palette: "original" }) });
+  const flow = useGenerateAvatar({ available: avatars.available, canRefine: avatars.canRefine, scope: avatars.hostId, generate: avatars.generate, save: avatars.save, onSaved: (head) => setLook({ head, palette: "original" }) });
   const changed = !sameLook(look, saved);
   useBackLayer("sheet", () => {
     flow.close();

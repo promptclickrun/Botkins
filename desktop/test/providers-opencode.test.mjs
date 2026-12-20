@@ -3,12 +3,15 @@
 // approvals, the per-session tool bridge and its rules, forking, and a chat through the workspace.
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Workspace } from "./starter.mjs";
+import { personHome } from "../desktop/person-home.mjs";
 import { Providers, defineTool } from "../desktop/providers/index.mjs";
 import { CopilotProvider } from "../desktop/providers/copilot/index.mjs";
+import { BotkinsEngine } from "../desktop/providers/botkins/default/index.mjs";
 import { BRIDGE_PREFIX, OpenCodeProvider, OpenCodeSession, sessionRules } from "../desktop/providers/opencode/index.mjs";
 import { ToolBridge } from "../desktop/providers/toolbridge.mjs";
 import { fakeClient, tempDir, tick } from "./fake-copilot.mjs";
@@ -61,6 +64,8 @@ async function fakeOpenCode(t, play = async (turn) => turn.say("ok")) {
     const path = url.pathname;
     const location = url.searchParams.get("location[directory]");
     log.requests.push([request.method, path, body, location]);
+    // A request held until the test lets it go, for what happens while one is in flight.
+    if (state.hold?.path === path) await state.hold.released;
     const match = (pattern) => new RegExp("^" + pattern + "$").exec(path);
     let m;
     if (path === "/api/event") {
@@ -219,6 +224,83 @@ test("OpenCode lists the chat models of every connected service, and says what i
   const empty = await provider.status();
   assert.deepEqual([empty.connected, empty.message], [false, "Connect a model service to use OpenCode."]);
   assert.equal(await provider.version(), "OpenCode 9.9.9");
+});
+
+/** A provider on the stand-in server that counts how often it starts its server, with a short idle stop. */
+async function idleSetup(t, { dir = tempDir(t), serverIdleMs = 40, listingFreshMs, fake } = {}) {
+  fake ??= await fakeOpenCode(t);
+  const starts = { count: 0 };
+  const provider = new OpenCodeProvider({
+    dataDir: join(dir, "opencode"),
+    connect: async () => (starts.count++, { url: fake.url, password: PASSWORD }),
+    serverIdleMs,
+    ...(listingFreshMs !== undefined && { listingFreshMs }),
+  });
+  t.after(() => provider.stop());
+  return { dir, provider, starts, ...fake };
+}
+
+test("an idle OpenCode server stops, and the catalog answers from its last listing without starting it again", async (t) => {
+  const { dir, provider, starts, sent, ...fake } = await idleSetup(t);
+  const models = await provider.models();
+  const status = await provider.status();
+  assert.equal(starts.count, 1);
+  assert.equal(status.plan, "Google");
+  await until(() => !provider.running, "the idle server to stop");
+  const listed = sent("GET", /^\/api\/model$/).length;
+  assert.deepEqual(await provider.models(), models, "the catalog's refresh gets the last model list");
+  assert.deepEqual(await provider.status(), status, "and the last status");
+  assert.equal(provider.running, null, "neither starts the server again");
+  assert.equal(starts.count, 1);
+  assert.equal(sent("GET", /^\/api\/model$/).length, listed);
+
+  // After a restart the listing is read from the provider's folder.
+  const again = await idleSetup(t, { dir, fake: { ...fake, sent } });
+  assert.deepEqual(await again.provider.models(), models);
+  assert.equal(again.starts.count, 0, "a restarted app doesn't start OpenCode to list it");
+
+  // An explicit refresh asks OpenCode again.
+  fake.state.models = fake.state.models.slice(0, 1);
+  await again.provider.refreshModels();
+  assert.deepEqual((await again.provider.models()).map((m) => m.id), ["opencode/big-pickle"]);
+  assert.equal(again.starts.count, 1);
+});
+
+test("an old listing, or one from another OpenCode, is listed again", async (t) => {
+  const { provider, starts } = await idleSetup(t, { listingFreshMs: 1 });
+  await provider.models();
+  await until(() => !provider.running, "the idle server to stop");
+  await tick(5);
+  await provider.models();
+  assert.equal(starts.count, 2, "a stale listing starts the server to list again");
+  await until(() => !provider.running, "the idle server to stop");
+  const kept = JSON.parse(readFileSync(provider.listingFile(), "utf8"));
+  writeFileSync(provider.listingFile(), JSON.stringify({ ...kept, binary: "/old/opencode:1:1" }));
+  provider.listingCache = undefined;
+  provider.listingFreshMs = 60_000;
+  await provider.models();
+  assert.equal(starts.count, 3, "a listing from another program is not used");
+});
+
+test("the idle stop waits for open sessions and requests in flight, and never applies to the Botkins harness", async (t) => {
+  const { provider, state } = await idleSetup(t);
+  const api = await provider.server();
+  const watcher = { sessionId: "ses_open", children: new Set(), received() {}, resync: async () => {} };
+  provider.attach(watcher);
+  await tick(120);
+  assert.ok(provider.running, "an open session keeps the server");
+  let release;
+  state.hold = { path: "/api/agent", released: new Promise((resolve) => (release = resolve)) };
+  const asked = api.get("/api/agent");
+  provider.detach(watcher);
+  await tick(120);
+  assert.ok(provider.running, "a request in flight keeps the server");
+  release();
+  await asked;
+  await until(() => !provider.running, "the idle server to stop once nothing uses it");
+
+  const engine = new BotkinsEngine({ dataDir: join(tempDir(t), "engine"), baseEnv: { PATH: process.env.PATH } });
+  assert.equal(engine.serverIdleMs, 0, "the Botkins harness keeps its own server lifecycle");
 });
 
 test("model services are looked up, connected with a key or a sign-in, and removed", async (t) => {
@@ -409,6 +491,36 @@ test("a turn creates a session in the bot's folder, streams the reply and its wo
   // When the session closes, its bridge leaves the folder.
   await session.close();
   assert.deepEqual(log.removed, [bridgeName]);
+});
+
+test("OpenCode applies the member home without a bot id and clears it on owner resume", async (t) => {
+  const { provider, dir, log, sent } = await setup(t);
+  const member = personHome(dir, "member").env;
+  for (const shellHome of [null, member, null]) {
+    const session = await provider.openSession(spec({ shellHome, established: log.sessions.size > 0 }));
+    await session.send({ prompt: "Hi" });
+    await session.close();
+  }
+  assert.equal(log.sessions.size, 1);
+  assert.deepEqual(sent("PUT", /\/environment$/).map(([, , body]) => body.variables), [member, {}]);
+});
+
+test("an engine without per-session environments cannot start a member shell", async (t) => {
+  const { provider, dir, sent } = await setup(t);
+  const api = await provider.server();
+  const put = api.put.bind(api);
+  t.mock.method(api, "put", async (path, ...args) => {
+    if (path.endsWith("/environment")) throw Object.assign(new Error("unsupported"), { status: 405 });
+    return put(path, ...args);
+  });
+  const session = await provider.openSession(spec({ shellHome: personHome(dir, "member").env }));
+  await assert.rejects(session.send({ prompt: "Hi" }), /home/i);
+  assert.equal(sent("POST", /\/prompt$/).length, 0);
+  await session.close();
+  const owner = await provider.openSession(spec({ shellHome: null, established: true }));
+  await owner.send({ prompt: "Hi" });
+  assert.equal(sent("POST", /\/prompt$/).length, 1);
+  await owner.close();
 });
 
 test("a conversation finds its session again, follows a model change, and one OpenCode has lost continues from the transcript", async (t) => {

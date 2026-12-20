@@ -24,7 +24,7 @@ import { bootGeofences } from "@/device/geofences";
 import { newPresenceKey, removePresenceKey } from "./presence";
 import { allocateDemo, DEMO_IDLE_MS, DEMO_KEY, type DemoLease, demoTransport, type HostedDemo, readDemo, releaseDemo } from "./hostedDemo";
 import { currentOf, hasRoom, indexOf, type Kept, NO_COMPUTERS, pairingKey, readKeptComputers, savedIds, startupComputers, tidy, TOO_MANY, using, withDetails, withPairing, without } from "./computers";
-import { COMPUTER_USE_MODEL_CAP, requiresComputerUseModelCapability } from "../../link-host/settings-sync.mjs";
+import { AVATAR_MODEL_CAP, COMPUTER_USE_MODEL_CAP, requiresAvatarCapability, requiresComputerUseModelCapability } from "../../link-host/settings-sync.mjs";
 import { applyParts, forgetComputer, mergeChat, onComputerChange, showToast, useApp } from "./store";
 import {
   buildUnifiedHostsStatus,
@@ -37,6 +37,8 @@ import {
   rescopeMobileResult,
   resolveMergedSpaceTarget,
   resolvePrimaryHostChange,
+  HOOK_MARKET_METHODS,
+  HOOK_METHODS,
   INSTALL_METHODS,
   PERSONALITY_CALLS,
   routeMobileCall,
@@ -189,8 +191,14 @@ function guardHostCall(method: string, args: unknown[], caps: string[] | undefin
   if (PERSONALITY_CALLS.has(method) && !caps?.includes("personalities-v1")) {
     return { args, reject: new LinkError("remote", "Update the app on that computer to use personalities.") };
   }
+  if (HOOK_METHODS.has(method) && !caps?.includes("hooks-v1")) return { args, reject: new LinkError("remote", "Update the app on that computer to set up hooks from here.") };
+  if (method !== "market.catalog" && HOOK_MARKET_METHODS.has(method) && !caps?.includes("hooks-market-v1"))
+    return { args, reject: new LinkError("remote", "Update the app on that computer to install hooks from Market.") };
   if (INSTALL_METHODS.has(method) && args.some(arg => arg && typeof arg === "object" && "bots" in arg) && !caps?.includes("install-bots-v1"))
     return { args, reject: new LinkError("remote", "Update the app on your computer to choose bots.") };
+  if (requiresAvatarCapability(method, args) && !caps?.includes(AVATAR_MODEL_CAP)) {
+    return { args, reject: new LinkError("remote", "Update the app on that computer to use this avatar option.") };
+  }
   if (requiresComputerUseModelCapability(method, args) && !caps?.includes(COMPUTER_USE_MODEL_CAP)) {
     return { args, reject: new LinkError("remote", "Update the app on that computer to change computer-use settings.") };
   }
@@ -1893,7 +1901,7 @@ async function handleMergedSpaceCall(method: string, args: unknown[], primaryId:
 
   // spaces.movePanel(panelId, { spaceId, before }): resolve merged destination spaceId to panel's own host.
   if (method === "spaces.movePanel" && typeof args[0] === "string" && args[1] && typeof args[1] === "object") {
-    const to = args[1] as { spaceId?: string; before?: string | null };
+    const to = args[1] as { spaceId?: string; before?: string | null; standalone?: boolean };
     const space = findMerged(to.spaceId);
     if (space?.merged) {
       const panelHost = hostOfId(args[0], primaryId);
@@ -1903,13 +1911,28 @@ async function handleMergedSpaceCall(method: string, args: unknown[], primaryId:
       if (!entry || entry.link !== "online") throw new LinkError("offline", "That computer is not connected.");
       const nextTo = {
         spaceId: src.rawSpaceId,
+        ...(to.standalone && { standalone: true }),
         before: to.before && hostOfId(to.before, primaryId) === src.hostId ? unscopeId(to.before) : null,
       };
-      return entry.client.call("spaces.movePanel", unscopeId(args[0]), nextTo);
+      const result = await entry.client.call("spaces.movePanel", unscopeId(args[0]), nextTo);
+      return rescopeMobileResult(method, result, src.hostId, primaryId);
     }
   }
 
   return undefined;
+}
+
+function followingHostMatches(hostId: unknown) {
+  const { pairing, parts, synced, link } = useApp.getState();
+  return !pool.size && synced && link === "online" && !!pairing && !pairing.member && parts.meta?.you?.kind === "owner" &&
+    parts.meta.serverId === pairing.serverId && parts.meta.capabilities.includes("continuous-improvement-v1") &&
+    !!parts.improvement?.hostId && hostId === parts.improvement.hostId;
+}
+
+/** A promotion can resume after the keychain unlocks. Recheck before sending even the goal title. */
+export function createFollowingGoal(hostId: string, title: string) {
+  if (!followingHostMatches(hostId)) throw new LinkError("offline", "The computer changed. Reopen Following up.");
+  return api.goalCreate({ title, category: "other" });
 }
 
 /** The computer's calls, by name: `await api.addBot({...})`. Each rejects with a LinkError. */
@@ -1953,6 +1976,12 @@ export const api = new Proxy({} as Api, {
       return entry.client.call(method, ...checked.args).then((result) => rescopeMobileResult(method, result, route.hostId, primaryId));
     }
     if (!client) return Promise.reject(new LinkError("offline", "Pair with your computer first."));
+    if (method === "improvementRead" || method === "improvementMutate") {
+      const request = args[0];
+      if (!request || typeof request !== "object" || !("hostId" in request) || !followingHostMatches(request.hostId)) {
+        return Promise.reject(new LinkError("offline", "Reconnect to the original computer to use Following up."));
+      }
+    }
     const checked = guardHostCall(method, args, useApp.getState().parts.meta?.capabilities);
     if (checked.reject) return Promise.reject(checked.reject);
     return client.call(method, ...checked.args);

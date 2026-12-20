@@ -49,6 +49,25 @@ export const PI_PACKAGE_METHODS = ["piPackages.browse", "piPackages.preview", "p
  * adding an entry as a tool server with its keys. A stdio entry needs `confirm`, its exact command line.
  */
 export const MCP_CATALOG_METHODS = ["mcpCatalog.list", "mcpCatalog.add"];
+/** App accounts ("app-accounts-v1"): a person's own account of a catalog app, and Himalaya Mail (desktop/mcp-catalog.mjs). */
+export const APP_ACCOUNT_METHODS = ["mcpCatalog.addMail", "mcpCatalog.removeAccount"];
+export const APP_ACCOUNTS_CAPABILITY = "app-accounts-v1";
+/**
+ * What a member does to their own app accounts. An app without "app-accounts-v1" ignores who called
+ * and would change a shared account, so the link refuses these to a member until the app names it.
+ */
+export const MEMBER_ACCOUNT_CALLS = new Set([
+  "mcpCatalog.add", ...APP_ACCOUNT_METHODS,
+  "signInMcpServer", "cancelMcpSignIn", "signOutMcpServer", "link.startMcpSignIn", "link.finishMcpSignIn",
+]);
+/**
+ * A member's `mcpCatalog.add` as the link passes it to the app: a name no device sends and an older
+ * app does not know, so a link that took a stale list of capabilities still never has a member's
+ * add applied to the shared account. The app takes this name from a member only, and the plain one from the owner only.
+ */
+export const MEMBER_CATALOG_ADD = "mcpCatalog.addForMember";
+/** Calls only the link makes to the app, on a person's behalf. None is in REMOTE_METHODS. */
+export const WORKSPACE_CALLS = new Set([MEMBER_CATALOG_ADD]);
 /**
  * Marketplace format version 2 ("marketplace-v2-v1", desktop/catalog-v2.mjs): the catalog's skills,
  * packs and version 3 templates, each review, and its install. Installs are the owner's (team.mjs).
@@ -57,6 +76,10 @@ export const MARKET_V2_METHODS = [
   "market.catalog", "market.skillImage", "market.skillPreview", "market.skillInstall",
   "market.packPreview", "market.packInstall", "market.templatePreview", "market.templateInstall",
 ];
+/** Standalone hooks ("hooks-v1", desktop/hooks.mjs): a person's own lifecycle hooks, with no plugin. */
+export const HOOK_METHODS = ["hooks.list", "hooks.create", "hooks.update", "hooks.setEnabled", "hooks.remove", "hooks.test", "hooks.runs"];
+/** Standalone hooks from a Marketplace ("hooks-market-v1"): listed, reviewed and installed like a skill. */
+export const HOOK_MARKET_METHODS = ["market.hookPreview", "market.hookInstall"];
 export const PERSONALITY_METHODS = ["personalities", "setPersonality", "market.personalityList", "market.personalityPreview"];
 /** Signed Marketplace A2UI recipes ("a2ui-recipes-market-v1", desktop/recipe-market-host.mjs). */
 export const RECIPE_MARKET_METHODS = [
@@ -95,6 +118,12 @@ export const DECISION_METHODS = ["decisionModels", "testProjectRouting"];
 export const ROUTER_METHODS = ["routerStatus", "setRouter"];
 /** Task pipelines ("task-pipelines-v1"; desktop/pipelines.mjs). Reading, moving a task's stage and deciding a gate are a person's on a task they may act on (team.mjs); the rest the owner's. `pipelineArgs` cuts each to its shape. */
 export const PIPELINE_METHODS = ["taskPipelines", "saveTaskPipeline", "deleteTaskPipeline", "setProjectPipeline", "setProjectShipBypassRules", "setTaskPipeline", "moveTaskStage", "taskStageGate"];
+/**
+ * A project's notebook ("project-notebook-v1"; desktop/notes.mjs), the owner's alone (team.mjs): its working notes in
+ * one view, and the owner's own note and resolve. `notebookArgs` cuts each to its shape; the computer checks each again.
+ */
+export const PROJECT_NOTEBOOK = "project-notebook-v1";
+export const NOTEBOOK_METHODS = ["projectNotebook", "saveProjectNote", "resolveProjectNote"];
 export const JOB_METHODS = new Set(["projectJobSetup", "approveJobSetup", "startProjectJob", "projectJobStatus", "bringInJob", "catchUpJob", "removeJobWorktree", "startJobTurn"]);
 export const CLAUDE_ARTIFACT_METHODS = ["claudeArtifacts.status", "claudeArtifacts.setModel", "claudeArtifacts.setBotApproval", "claudeArtifacts.revokeBotApproval"];
 /**
@@ -247,7 +276,7 @@ export const EXTERNAL_AGENT_METHODS = [
  * computer's behalf, that a team member never may: the node host, permissions scopes, and the tool servers' vault reset.
  * Each is "owner" in team.mjs, and test/owner-parity.test.mjs checks a member is refused every one.
  */
-export const OWNER_REMOTE_METHODS = [...NODE_METHODS, ...PERMISSIONS_METHODS, "resetVault"];
+export const OWNER_REMOTE_METHODS = [...NODE_METHODS, ...PERMISSIONS_METHODS, "resetVault", "hostResources"];
 /** How a new panel may start, and the limits of what people write into a space. */
 export const PANEL_STARTS = ["checklist", "tracker", "chart", "table", "notes", "app"];
 export const SPACE_SIZES = { name: 40, prompt: 4000, note: 2000, label: 80, state: 64 * 1024, stateKeys: 200 };
@@ -263,15 +292,19 @@ export const REMOTE_METHODS = new Set([
   // Bots
   "addBot", "updateBot", "setBotProactive", "proactiveAct", "proactiveTraces", "proactiveTrace", "setBotFlags", "makePrimary", "reorderBots", "deleteBot", "duplicateBot",
   "importableAgents", "importAgents", "setBotAccess", "setBotIntegrations", "botTools", "setBotToolPolicy", "hostToolPolicy", "setHostToolPolicy", "botMemory", "setBotMemory", ...CONTINUITY_MEMORY_METHODS, ...MEMORY_IMPORT_METHODS, ...PEOPLE_GRAPH_METHODS, "botProfile", "setBotProfile", "botVoiceContext", "rebuildBotVoiceContext", "botLearning", "setBotLearning", ...UPKEEP_METHODS,
+  // Goals > Following up ("continuous-improvement-v1"): the owner's private rows. Versioned, self-describing commands.
+  "improvementRead", "improvementMutate",
+  // The computer's learning consent, update visibility and per-agent opt-outs ("learning-policy-v1"). The owner's only.
+  "learningPolicy", "setLearningPolicy",
   "addSection", "renameSection", "deleteSection", "orderSections",
   "saveTemplate", "renameTemplate", "deleteTemplate", "exportTemplateText", "importTemplateText",
   // Chats
   "mainChat", "changeMainFork", "setProactiveChatMode", "createChat", "createGroupChat", "setChatFlags", "markChatsRead", "renameChat", "regenerateChatTitle", "exportChatText", "deleteChat", "forkChat", "reactToMessage", "chat.cardAction", "chat.a2uiAction", "chat.a2uiFunction", "chat.a2uiPatchData", "warmChat",
   "setChatProject", "startProjectChat", "projectChat", "recordVoiceLine",
-  "send", "stop", "stopHelper", "changeChatGoal", "childWorkDetail", "unqueue", "sendNow", "retry", "compact", "sideQuestion", "respond", "clearApprovals",
+  "send", "stop", "stopHelper", "changeChatGoal", "childWorkDetail", "messageWorker", "unqueue", "sendNow", "retry", "compact", "sideQuestion", "respond", "clearApprovals",
   "mentionables", "catalog", "linkPreview",
   // Models and providers
-  "models", "setModel", "modelHolds", "clearModelHold", "providers", "harnesses", "setProviderEnabled", "providerConfigure", "auth", "signIn", "cancelSignIn", "signOut",
+  "models", "setModel", "modelHolds", "clearModelHold", "previewOrchestration", "providers", "harnesses", "setProviderEnabled", "providerConfigure", "auth", "signIn", "cancelSignIn", "signOut",
   "providerServices", "connectProviderService", "finishProviderService", "cancelProviderService", "disconnectProviderService",
   // Signing in and installing from a phone ("provider-signin-v1"): the computer runs the provider's
   // own sign-in or install command; the phone only names the provider.
@@ -304,6 +337,8 @@ export const REMOTE_METHODS = new Set([
   "addTodo", "updateTodo", "deleteTodo", "moveTodo",
   // What a project keeps of the artifacts ("project-artifacts-v1"): a list of ids on the project.
   "addProjectArtifact", "removeProjectArtifact", "projectArtifacts",
+  // A project's notebook ("project-notebook-v1"): its working notes, and the owner's own.
+  ...NOTEBOOK_METHODS,
   // Jobs from a project's page ("project-jobs-v1"): a prompt per bot, each in a chat and a git worktree of its own.
   ...JOB_METHODS,
   // A project's Coordinator, Brief and threads ("project-coordinator-v1").
@@ -336,12 +371,16 @@ export const REMOTE_METHODS = new Set([
   // Marketplace format version 2 ("marketplace-v2-v1"): catalog skills, packs and version 3 templates
   ...MARKET_V2_METHODS,
   ...PERSONALITY_METHODS,
+  // Standalone hooks ("hooks-v1") and the ones a Marketplace lists ("hooks-market-v1")
+  ...HOOK_METHODS,
+  ...HOOK_MARKET_METHODS,
   // Signed Marketplace A2UI recipes ("a2ui-recipes-market-v1")
   ...RECIPE_MARKET_METHODS,
   ...RECIPE_DRAFT_METHODS,
   "chat.confirmRecipeWorkflow",
   "chat.saveWidget",
   ...MCP_CATALOG_METHODS,
+  ...APP_ACCOUNT_METHODS,
   ...PI_PACKAGE_METHODS,
   ...COMPOSIO_METHODS,
   // The views of MCP Apps in chats ("mcp-apps-v1")
@@ -479,7 +518,7 @@ export function checkedAgentFrom(raw, state) {
 
 /** Both the Link and the receiving app check the caller. Author, script and routing grants are the app's alone. */
 export function deviceSendOptions(options, state, { principal, deviceKind, gadget, browser }) {
-  const { from, agentOrigin: _origin, author: _author, allowScript: _script, routerPolicy: _policy, dispatchModel: _model, ...rest } = options;
+  const { from, agentOrigin: _origin, author: _author, allowScript: _script, routerPolicy: _policy, dispatchModel: _model, hookChain: _hookChain, handoffFrom: _handoff, ...rest } = options;
   if (from?.kind !== "agent") return rest;
   if (principal?.kind !== "owner" || gadget || browser || ![undefined, "phone", "desktop"].includes(deviceKind))
     throw new Error("Only the owner's phone or computer can send a message from an outside agent.");
@@ -489,7 +528,7 @@ export function deviceSendOptions(options, state, { principal, deviceKind, gadge
 /** Project launches have no wire sender. Only the host can supply a sender or a pipeline's turn and topic. */
 export function projectPromptOptions(options) {
   if (!options || typeof options !== "object" || Array.isArray(options)) return {};
-  const { from, agentOrigin: _origin, author: _author, turn: _turn, topic: _topic, ...prompt } = options;
+  const { from, agentOrigin: _origin, author: _author, turn: _turn, topic: _topic, handoffFrom: _handoff, ...prompt } = options;
   if (from?.kind === "agent") throw new Error("A project prompt cannot take an agent identity from its caller.");
   return prompt;
 }
@@ -686,6 +725,94 @@ function fileArgs(method, args) {
     default:
       return null;
   }
+}
+
+// Standalone hooks (desktop/hooks.mjs checks each field again: these are the shapes).
+const HOOK_FIELDS = ["name", "description", "event", "command", "conditions", "bots", "timeoutSec", "enabled"];
+function hookFields(value, { partial }) {
+  if (!plain(value) || !within(value, HOOK_FIELDS)) refuse("Check the hook.");
+  const out = {};
+  for (const key of ["name", "description", "event"]) {
+    if (value[key] === undefined) continue;
+    if (key === "description" && (value[key] === null || value[key] === "")) { out[key] = null; continue; }
+    if (typeof value[key] !== "string" || value[key].length > 300 || /[\0\r\n]/.test(value[key])) refuse("Check the hook's " + key + ".");
+    out[key] = value[key];
+  }
+  if (value.command !== undefined) {
+    if (typeof value.command !== "string" || !value.command.trim() || value.command.length > 4000 || value.command.includes("\0")) refuse("Give the hook a command of up to 4,000 characters.");
+    out.command = value.command;
+  }
+  if (value.conditions !== undefined) {
+    if (value.conditions === null) out.conditions = null;
+    else {
+      if (!plain(value.conditions) || !within(value.conditions, ["tools", "files"])) refuse("Conditions are tools and files.");
+      const list = (items) => {
+        if (items === undefined) return undefined;
+        if (!Array.isArray(items) || items.length > 20 || !items.every((item) => typeof item === "string" && item.length > 0 && item.length <= 200 && !/[\0\r\n]/.test(item))) refuse("Give up to 20 patterns of one line each.");
+        return [...items];
+      };
+      const tools = list(value.conditions.tools);
+      const files = list(value.conditions.files);
+      out.conditions = { ...(tools && { tools }), ...(files && { files }) };
+    }
+  }
+  if (value.bots !== undefined) {
+    if (value.bots !== "all" && (!Array.isArray(value.bots) || !value.bots.length || value.bots.length > 200 || !value.bots.every((id) => clean(id) && id.length <= 200))) refuse("Choose which bot runs the hook, or all bots.");
+    out.bots = value.bots === "all" ? "all" : [...value.bots];
+  }
+  if (value.timeoutSec !== undefined) {
+    if (typeof value.timeoutSec !== "number" || !Number.isFinite(value.timeoutSec) || value.timeoutSec < 0.25 || value.timeoutSec > 30) refuse("A hook's time limit is 0.25 to 30 seconds.");
+    out.timeoutSec = value.timeoutSec;
+  }
+  if (value.enabled !== undefined) {
+    if (typeof value.enabled !== "boolean") refuse("Check the hook.");
+    out.enabled = value.enabled;
+  }
+  if (!partial && (out.name === undefined || out.event === undefined || out.command === undefined)) refuse("A hook needs a name, an event and a command.");
+  return out;
+}
+const hookId = (value) => {
+  if (!clean(value) || value.length > 100) refuse("That hook can't be found.");
+  return value;
+};
+/** The arguments of a `hooks.*` or `market.hook*` call, cut to its shape. */
+export function hookArgs(method, args) {
+  switch (method) {
+    case "hooks.list":
+      return [];
+    case "hooks.create":
+      if (args.length !== 1) refuse("Check the hook.");
+      return [hookFields(args[0], { partial: false })];
+    case "hooks.update":
+      if (args.length !== 2) refuse("Check the hook.");
+      return [hookId(args[0]), hookFields(args[1], { partial: true })];
+    case "hooks.setEnabled":
+      if (args.length !== 2 || typeof args[1] !== "boolean") refuse("Turn the hook on or off.");
+      return [hookId(args[0]), args[1]];
+    case "hooks.remove":
+    case "hooks.test":
+      if (args.length !== 1) refuse("Choose a hook.");
+      return [hookId(args[0])];
+    case "hooks.runs": {
+      if (args.length < 1 || args.length > 2) refuse("Choose a hook.");
+      return args[1] === undefined ? [hookId(args[0])] : [hookId(args[0]), Math.max(1, Math.min(50, Math.floor(Number(args[1])) || 50))];
+    }
+    case "market.hookPreview":
+      if (args.length !== 1 || !clean(args[0]) || args[0].length > 300) refuse("Choose a hook from Market.");
+      return [args[0]];
+    case "market.hookInstall": {
+      const [token, options = {}] = args;
+      if (args.length < 1 || args.length > 2 || typeof token !== "string" || !/^[0-9a-f-]{36}$/.test(token) || !plain(options) || !within(options, ["bots", "enabled"])) refuse("Open the hook's review again before installing.");
+      const out = {};
+      if (options.bots !== undefined) out.bots = hookFields({ bots: options.bots }, { partial: true }).bots;
+      if (options.enabled !== undefined) {
+        if (typeof options.enabled !== "boolean") refuse("Check the hook.");
+        out.enabled = options.enabled;
+      }
+      return [token, out];
+    }
+  }
+  return args;
 }
 
 // Plugins (docs/plugins.md). Ids are opaque: only their length and shape are checked here.
@@ -916,6 +1043,24 @@ function pluginArgs(method, args) {
  */
 function catalogArgs(method, args) {
   if (method === "skillsCatalog.featured" || method === "mcpCatalog.list") return [];
+  if (method === "mcpCatalog.removeAccount") {
+    if (typeof args[0] !== "string" || !/^[0-9a-f-]{36}$/.test(args[0])) refuse("Choose an account.");
+    return [args[0]];
+  }
+  if (method === "mcpCatalog.addMail") {
+    const [mail, password, options] = args;
+    if (!plain(mail)) refuse("Enter the mail account's settings.");
+    const out = {};
+    for (const key of ["provider", "email", "username", "imap", "smtp", "label", "serverId"]) {
+      if (mail[key] === undefined || mail[key] === null) continue;
+      if (typeof mail[key] !== "string" || mail[key].length > 300) refuse("Check the mail account's settings.");
+      out[key] = mail[key];
+    }
+    for (const key of ["starttls", "organize", "send"]) if (mail[key] !== undefined) out[key] = mail[key] === true;
+    if (mail.bots !== undefined) out.bots = pluginBots(mail.bots);
+    if (password != null && (typeof password !== "string" || password.length > 4000)) refuse("Type the password itself: a saved credential can't be used there.");
+    return [out, password ?? null, { shared: plain(options) && options.shared === true }];
+  }
   if (method !== "mcpCatalog.add") return null;
   const [id, options] = args;
   if (typeof id !== "string" || !/^[a-z0-9][a-z0-9-]{0,47}$/.test(id)) refuse("Choose an app from the catalog.");
@@ -933,6 +1078,11 @@ function catalogArgs(method, args) {
   if (given.confirm !== undefined) {
     if (typeof given.confirm !== "string" || given.confirm.length > 400) refuse("Confirm the command again.");
     out.confirm = given.confirm;
+  }
+  if (given.shared !== undefined) out.shared = given.shared === true;
+  if (given.label !== undefined) {
+    if (typeof given.label !== "string" || given.label.length > 60) refuse("Name the account in up to 60 characters.");
+    out.label = given.label;
   }
   return [id, out];
 }
@@ -952,6 +1102,10 @@ export function remoteArgs(method, args, context = {}) {
     if (!plain(input) || args.length !== 1) refuse("Choose an avatar action.");
     if (method === "avatars.list") return [{}];
     if (method === "avatars.generate") {
+      if (Object.hasOwn(input, "refine")) {
+        if (!within(input, ["refine"]) || typeof input.refine !== "string" || !/^[0-9a-f]{48}$/.test(input.refine)) refuse("Choose an avatar preview to refine.");
+        return [{ refine: input.refine }];
+      }
       if (typeof input.description !== "string" || !input.description.trim() || input.description.length > 200 || input.description.includes("\0")) refuse("Describe the avatar in up to 200 characters.");
       return [{ description: input.description.trim() }];
     }
@@ -979,6 +1133,7 @@ export function remoteArgs(method, args, context = {}) {
     }
     return [bot];
   }
+  if (HOOK_METHODS.includes(method) || HOOK_MARKET_METHODS.includes(method)) return hookArgs(method, args);
   if (method === "inboxTodos") {
     if (args.length !== 1) throw new Error("Use one to-do request.");
     return [inboxTodoRequest(args[0])];
@@ -989,6 +1144,10 @@ export function remoteArgs(method, args, context = {}) {
   // Usage and diagnostics from a paired device always counts as the phone's choice, whatever it sends: a phone
   // may turn it off, and back on only what a phone turned off (desktop/telemetry.mjs). Never "here".
   if (method === "setTelemetry") return [args[0] === true, { by: "phone" }];
+  if (method === "hostResources") {
+    if (args.length) refuse("Computer resources takes no arguments.");
+    return [];
+  }
   if (method === "telemetryStatus") return [];
   if (method === "botVoiceContext" || method === "rebuildBotVoiceContext") {
     if (args.length !== 1 || !clean(args[0])) throw new Error("Choose a bot.");
@@ -1010,6 +1169,11 @@ export function remoteArgs(method, args, context = {}) {
   if (method === "setMyAvatar") {
     if (args.length > 1) throw new Error("Choose one picture.");
     return [cleanAvatar(args[0])];
+  }
+  // One versioned object (desktop/improvement/contract.mjs checks every field on the computer).
+  if (method === "improvementRead" || method === "improvementMutate") {
+    if (args.length !== 1 || !plain(args[0]) || args[0].version !== 1 || JSON.stringify(args[0]).length > 4000) refuse("Update Botkins on this device to change Following up.");
+    return [args[0]];
   }
   if (method === "feedBrief") {
     if (args.length > 0) throw new Error("Feed Brief takes no arguments.");
@@ -1090,6 +1254,12 @@ export function remoteArgs(method, args, context = {}) {
   }
   if (method === "routineRunDetail" && (args.length !== 2 || !clean(args[0]) || !clean(args[1]))) throw new Error("Choose the run to open.");
   if (method === "childWorkDetail" && (args.length !== 2 || !clean(args[0]) || !clean(args[1]))) throw new Error("Choose the subagent or teammate to open.");
+  if (method === "messageWorker") {
+    if (args.length !== 3 || !clean(args[0]) || !clean(args[1])) throw new Error("Choose the subagent to write to.");
+    if (typeof args[2] !== "string" || !args[2].trim()) throw new Error("Write a message first.");
+    if (args[2].length > 16000) throw new Error("Keep a message under 16,000 characters.");
+    return [args[0], args[1], args[2].trim()];
+  }
   if (method === "mainChat" && (args.length !== 1 || !clean(args[0]))) throw new Error("Choose a bot.");
   if (method === "botTools") {
     if (args.length !== 1 || !clean(args[0])) throw new Error("Choose a bot.");
@@ -1549,7 +1719,7 @@ export function remoteArgs(method, args, context = {}) {
     if (!botId || !runId) throw new Error("Choose a bot and proactive run.");
     return [botId, runId];
   }
-  return nodeArgs(method, args) ?? fileArgs(method, args) ?? pluginArgs(method, args) ?? marketArgs(method, args) ?? marketV2Args(method, args) ?? recipeMarketArgs(method, args) ?? catalogArgs(method, args) ?? mcpAppArgs(method, args) ?? claudeArtifactArgs(method, args) ?? imageArgs(method, args) ?? upkeepArgs(method, args) ?? goalArgs(method, args) ?? continuityMemoryArgs(method, args) ?? memoryImportArgs(method, args) ?? peopleArgs(method, args) ?? simulatorArgs(method, args) ?? providerArgs(method, args) ?? appUpdateArgs(method, args) ?? projectArtifactArgs(method, args) ?? jobArgs(method, args) ?? coordinatorArgs(method, args) ?? decisionArgs(method, args) ?? routerArgs(method, args) ?? pipelineArgs(method, args) ?? spaceArgs(method, args) ?? args;
+  return nodeArgs(method, args) ?? fileArgs(method, args) ?? pluginArgs(method, args) ?? marketArgs(method, args) ?? marketV2Args(method, args) ?? recipeMarketArgs(method, args) ?? catalogArgs(method, args) ?? mcpAppArgs(method, args) ?? claudeArtifactArgs(method, args) ?? imageArgs(method, args) ?? upkeepArgs(method, args) ?? goalArgs(method, args) ?? continuityMemoryArgs(method, args) ?? memoryImportArgs(method, args) ?? peopleArgs(method, args) ?? simulatorArgs(method, args) ?? providerArgs(method, args) ?? appUpdateArgs(method, args) ?? projectArtifactArgs(method, args) ?? notebookArgs(method, args) ?? jobArgs(method, args) ?? coordinatorArgs(method, args) ?? decisionArgs(method, args) ?? routerArgs(method, args) ?? pipelineArgs(method, args) ?? spaceArgs(method, args) ?? args;
 }
 
 /**
@@ -2587,6 +2757,7 @@ function spaceArgs(method, args) {
       if (refresh !== undefined && !(refresh && typeof refresh === "object" && typeof refresh.cron === "string" && refresh.cron.trim().split(/\s+/).length === 5 && refresh.cron.length <= 160 && typeof refresh.timezone === "string" && refresh.timezone.length <= 80)) refuse("That refresh schedule can't be used.");
       return [{
         spaceId: id(object.spaceId, "space"),
+        ...(object.standalone === true && { standalone: true }),
         botId: id(object.botId, "bot"),
         prompt: words(object.prompt, SPACE_SIZES.prompt, "Say what the panel should show."),
         ...(object.start !== undefined && { start: object.start }),
@@ -2599,7 +2770,7 @@ function spaceArgs(method, args) {
       return [{ spaceId: id(object.spaceId, "space"), botId: id(object.botId, "bot"), text: words(object.text, SPACE_SIZES.prompt, "Write what you want to ask."), ...(object.panelId !== undefined && { panelId: id(object.panelId, "panel") }) }];
     case "spaces.movePanel": {
       const to = args[1] !== null && typeof args[1] === "object" && !Array.isArray(args[1]) ? args[1] : {};
-      return [id(args[0], "panel"), { spaceId: id(to.spaceId, "space"), before: optional(to.before, "panel") }];
+      return [id(args[0], "panel"), { spaceId: id(to.spaceId, "space"), before: optional(to.before, "panel"), ...(to.standalone === true && { standalone: true }) }];
     }
     case "spaces.patchState": {
       const patch = args[1];
@@ -2664,6 +2835,75 @@ function projectArtifactArgs(method, args) {
   const artifact = args[1];
   if (typeof artifact !== "string" || !artifact || artifact.length > 4096 || artifact.includes("\0")) throw new Error("This artifact no longer exists.");
   return [project, artifact];
+}
+
+const NOTEBOOK_KINDS = ["blocker", "decision", "handoff", "finding"];
+const NOTEBOOK_VIEWS = ["overview", "journal", "wiki"];
+// A query's words and filters, and their longest. The computer reads each again.
+// `history` is a note's id: the notebook answers that note's revisions, newest first.
+const NOTEBOOK_FILTERS = { history: 80, query: 200, author: 200, topic: 120, task: 200, since: 64, until: 64, cursor: 200 };
+// A note's optional facts, and their longest. `author` and `by` are never among them: the computer says who wrote it.
+const NOTEBOOK_FACTS = { topic: 120, branch: 200, pr: 200, commit: 200, artifact: 4096, replaces: 80 };
+
+/**
+ * A project's notebook ("project-notebook-v1"), cut to its shape: a project id first, then a query
+ * (`projectNotebook`), a note of the owner's own (`saveProjectNote`: kind, text up to 600 characters and
+ * the optional facts above, any other key dropped) or a note's id and a reason (`resolveProjectNote`).
+ * Null for any other call.
+ */
+export function notebookArgs(method, args) {
+  if (!NOTEBOOK_METHODS.includes(method)) return null;
+  const project = args[0];
+  if (typeof project !== "string" || !project || project.length > 200 || project.includes("\0")) refuse("Unknown project");
+  const fits = (value, max) => typeof value === "string" && value.length <= max && !value.includes("\0");
+  if (method === "projectNotebook") {
+    const query = args[1];
+    if (query === undefined || query === null) return [project];
+    if (!plain(query)) refuse("Choose what the notebook shows.");
+    const out = {};
+    if (query.view !== undefined) {
+      if (!NOTEBOOK_VIEWS.includes(query.view)) refuse("Choose overview, journal or wiki.");
+      out.view = query.view;
+    }
+    if (query.kind !== undefined) {
+      if (!NOTEBOOK_KINDS.includes(query.kind)) refuse("A note's kind is one of " + NOTEBOOK_KINDS.join(", ") + ".");
+      out.kind = query.kind;
+    }
+    for (const [key, max] of Object.entries(NOTEBOOK_FILTERS)) {
+      if (query[key] === undefined) continue;
+      if (!fits(query[key], max)) refuse("Use up to " + max + " characters for the notebook's " + key + ".");
+      out[key] = query[key];
+    }
+    if (query.limit !== undefined) {
+      if (!Number.isInteger(query.limit) || query.limit < 1 || query.limit > 100) refuse("Choose a limit from 1 to 100.");
+      out.limit = query.limit;
+    }
+    return [project, out];
+  }
+  if (method === "saveProjectNote") {
+    const input = args[1];
+    if (!plain(input)) refuse("Write a note: its kind and its text.");
+    if (!NOTEBOOK_KINDS.includes(input.kind)) refuse("A note's kind is one of " + NOTEBOOK_KINDS.join(", ") + ".");
+    if (typeof input.text !== "string" || !input.text.trim() || input.text.includes("\0")) refuse("Write the note first.");
+    if (input.text.trim().length > 600) refuse("Keep a note under 600 characters.");
+    const out = { kind: input.kind, text: input.text };
+    for (const [key, max] of Object.entries(NOTEBOOK_FACTS)) {
+      if (input[key] === undefined || input[key] === null || input[key] === "") continue;
+      if (!fits(input[key], max)) refuse("Use up to " + max + " characters for the note's " + key + ".");
+      out[key] = input[key];
+    }
+    if (input.suggestWiki !== undefined) {
+      if (typeof input.suggestWiki !== "boolean") refuse("Use true or false for suggestWiki.");
+      out.suggestWiki = input.suggestWiki;
+    }
+    return [project, out];
+  }
+  const note = args[1];
+  if (typeof note !== "string" || !note || note.length > 80 || note.includes("\0")) refuse("There is no note with that id.");
+  const reason = args[2];
+  if (reason === undefined || reason === null || reason === "") return [project, note];
+  if (!fits(reason, 200)) refuse("Keep the reason under 200 characters.");
+  return [project, note, reason];
 }
 
 /**
@@ -2878,12 +3118,20 @@ function providerArgs(method, args) {
       throw new Error("Choose a command path or confirm which accounts can use it.");
     }
     case "updateProviderCli": {
-      if (args.length !== 1 || typeof args[0] !== "string") throw new Error("Choose a valid model provider.");
+      if (args.length < 1 || args.length > 2 || typeof args[0] !== "string") throw new Error("Choose a valid model provider.");
       const provider = args[0].trim();
       if (!provider || provider.length > PROVIDER_LIMITS.id || /[\u0000-\u001f\u007f]/.test(provider)) {
         throw new Error("Choose a valid model provider.");
       }
-      return [provider];
+      // The Copilot runtime's release channel; nothing else passes. Omitted keeps the saved channel.
+      if (args.length === 1 || args[1] === undefined || args[1] === null) return [provider];
+      const options = args[1];
+      if (!plain(options)) throw new Error("Choose a valid model provider.");
+      if (Object.keys(options).some((key) => key !== "channel") ||
+          (options.channel !== undefined && (provider !== "copilot" || !["stable", "prerelease"].includes(options.channel)))) {
+        throw new Error("Choose stable or prerelease updates.");
+      }
+      return options.channel ? [provider, { channel: options.channel }] : [provider];
     }
     case "providerConfigure":
       // The settings of a key provider ("keyed-providers-v1"), cut to their shape. The computer checks every value.

@@ -10,7 +10,11 @@ import {
   WORKER_TREE_DEPTH_CAP,
   agoWords,
   endedWords,
+  kindWords,
+  modelWords,
+  workerSpecWords,
   previewWords,
+  workerChat,
   workerHistory,
   workerStatusWords,
   workerTree,
@@ -21,6 +25,15 @@ const S = 1000;
 const MIN = 60 * S;
 const row = (over) => ({ kind: "subagent", label: over.id, chatId: "c1", runId: "r1", botId: "alfie", status: "running", started: T0, steps: 0, ...over });
 const ids = (tree) => tree.map((node) => node.row.id);
+
+test('MCP work shows server progress instead of inventing an agent model or a step count', () => {
+  const job = row({ id: 'j', kind: 'mcp', intent: 'Stopping' });
+  assert.equal(kindWords(job), 'MCP task');
+  assert.equal(modelWords(job), 'MCP server');
+  assert.equal(workerSpecWords(job), 'MCP server');
+  assert.equal(previewWords(job), 'Stopping');
+  assert.equal(previewWords({ ...job, status: 'done' }), 'Done');
+});
 
 test("a flat list: working ones first, each part newest first; no indent, no children", () => {
   const rows = [
@@ -231,4 +244,40 @@ test("history: no prompt makes the first person's message the task; a failed or 
   assert.deepEqual(stopped.map((item) => item.kind), ["task", "reply", "ended"]);
   assert.equal(stopped.at(-1).text, "Stopped");
   assert.deepEqual(workerHistory({ ...row({ id: "e" }), log: [] }), [], "a worker with nothing yet has no history");
+});
+
+test("a worker's chat: work between messages is one piece, the live turn is last, waiting messages after it", () => {
+  const detail = {
+    ...row({ id: "c", status: "running", started: T0 }),
+    prompt: "Run the relay tests.",
+    reasoning: [{ id: "t1", text: "Relay first.", started: T0 + S }],
+    log: [
+      { id: "s1", name: "bash", label: "npm test", status: "Done", started: T0 + 2 * S, finished: T0 + 9 * S },
+      { id: "s2", name: "bash", label: "npm run docs", status: "Running", started: T0 + 30 * S },
+    ],
+    messages: [
+      { role: "assistant", text: "17 of 18 pass.", time: T0 + 10 * S },
+      { role: "user", text: "And the docs?", time: T0 + 20 * S, by: "Sam" },
+    ],
+    queued: [{ id: "q1", role: "user", text: "Skip the changelog." }],
+  };
+  const items = workerChat(detail);
+  assert.deepEqual(
+    items.map((item) => item.kind + ":" + (item.kind === "work" ? item.steps.map((step) => step.id).join("+") + (item.live ? ":live" : "") : item.text)),
+    ["task:Run the relay tests.", "work:s1", "said:17 of 18 pass.", "said:And the docs?", "work:s2:live", "queued:Skip the changelog."],
+  );
+  assert.deepEqual(items[1].thoughts.map((thought) => thought.id), ["t1"]);
+  assert.equal(items[3].by, "Sam");
+  // Just started: it works with nothing done yet, so its live turn is there, empty.
+  const fresh = workerChat({ ...detail, reasoning: [], log: [], messages: [], queued: undefined });
+  assert.deepEqual(fresh.map((item) => item.kind), ["task", "work"]);
+  assert.deepEqual({ live: fresh[1].live, steps: fresh[1].steps.length }, { live: true, steps: 0 });
+  // A steer in the middle of a stretch stands before it, as in the parent chat, and the fold says where it came.
+  const mid = workerChat({ ...detail, status: "done", result: "Done.", messages: [{ role: "user", text: "Relay only.", time: T0 + 5 * S, steered: true }], queued: undefined });
+  assert.deepEqual(mid.map((item) => item.kind + ":" + (item.kind === "work" ? item.steps.length : item.text)), ["task:Run the relay tests.", "said:Relay only.", "work:2", "said:Done."]);
+  assert.deepEqual({ steered: mid[1].steered, steers: mid[2].steers.map((steer) => steer.text) }, { steered: true, steers: ["Relay only."] });
+  // Finished: nothing is live, and the answer is its last message.
+  const done = workerChat({ ...detail, status: "done", finished: T0 + 40 * S, result: "Docs are current.", queued: undefined });
+  assert.equal(done.some((item) => item.kind === "work" && item.live), false);
+  assert.deepEqual({ kind: done.at(-1).kind, text: done.at(-1).text }, { kind: "said", text: "Docs are current." });
 });

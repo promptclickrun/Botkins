@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -58,6 +58,41 @@ test("computer-use model validates as a catalog choice, persists while off, and 
   assert.equal(canceled.mock.callCount(), 2);
 });
 
+test("avatar model is a regular catalog choice, persists, clears to Automatic and never goes through preferences", async (t) => {
+  const { ws, canceled } = fixture(t, "json");
+  const fast = { model: "fast-model", provider: "copilot", source: "fast", reasoningEffort: "low" };
+  const entry = { id: fast.model, name: "Fast", provider: fast.provider, source: fast.source, available: true, efforts: ["low", "high"] };
+  const visionOnly = { id: "vision-only", name: "Vision", provider: "copilot", available: true, efforts: [] };
+  ws.models = async (options) => options?.computerUse ? [entry, visionOnly] : [entry];
+
+  await assert.rejects(ws.setModel("avatar", null, { model: "router", provider: "botkins-router" }), /Router/);
+  await assert.rejects(ws.setModel("avatar", null, { model: "router" }), /Router/);
+  await assert.rejects(ws.setModel("avatar", null, { model: "vision-only", provider: "copilot" }), /unavailable/);
+  await assert.rejects(ws.setModel("avatar", null, { ...fast, reasoningEffort: "medium" }), /thinking level/);
+  await assert.rejects(ws.setModel("avatar", null, undefined), /clear it with null/);
+  await assert.rejects(ws.setModel("avatar", "bot", fast), /clear it with null/);
+  await assert.rejects(ws.setModel("avatar", null, fast, "fast"), /fast mode/);
+  assert.throws(() => ws.setPreferences({ avatarModel: fast }), /Unknown setting/);
+
+  await ws.setModel("avatar", null, { ...fast, extra: "dropped" });
+  assert.deepEqual(ws.snapshot().settings.avatarModel, fast);
+  assert.deepEqual(readWorkspace(ws.file).settings.avatarModel, fast);
+  assert.equal(ws.state.settings.model?.model === fast.model, false, "the chat default is untouched");
+  assert.equal(canceled.mock.callCount(), 0);
+
+  await ws.setModel("avatar", null, null);
+  assert.ok(!Object.hasOwn(ws.snapshot().settings, "avatarModel"));
+  assert.ok(!Object.hasOwn(readWorkspace(ws.file).settings, "avatarModel"));
+});
+
+test("a saved avatar model keeps only a choice's fields when read", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "botkins-avatar-model-file-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = join(dir, "workspace.json");
+  writeFileSync(file, JSON.stringify({ settings: { avatarModel: { model: "m", provider: "p", source: "s", reasoningEffort: "low", fastMode: "fast", prompt: "x" } }, bots: [], chats: [] }));
+  assert.deepEqual(readWorkspace(file, { dryRun: true }).settings.avatarModel, { model: "m", provider: "p", source: "s", reasoningEffort: "low" });
+});
+
 test("live settings check both prerequisites atomically and cancel only on effective changes", async (t) => {
   const { ws, canceled } = fixture(t, "sqlite");
   let connected = true;
@@ -111,4 +146,14 @@ test("desktop keeps computer-use settings on the selected host and the terminal 
   assert.deepEqual(calls, [["models.computerUse", null, undefined]]);
   await commands.models.run({ args: [], options: { "computer-use": "list" }, client: { call: async (...args) => { calls.push(args); return []; } }, print() {} });
   assert.deepEqual(calls.at(-1), ["models", { computerUse: true }]);
+
+  // The Avatar generation model: "automatic" (or "none") maps to null, a model passes with its thinking level.
+  for (const word of ["automatic", "none"]) {
+    await commands.models.run({ args: [], options: { avatar: word, json: true }, client: { call: async (...args) => { calls.push(args); return null; } }, print() {} });
+    assert.deepEqual(calls.at(-1), ["models.avatar", null, undefined]);
+  }
+  await commands.models.run({ args: [], options: { avatar: "copilot/fast-model", effort: "low", json: true }, client: { call: async (...args) => { calls.push(args); return null; } }, print() {} });
+  assert.deepEqual(calls.at(-1), ["models.avatar", "copilot/fast-model", "low"]);
+  await assert.rejects(commands.models.run({ args: [], options: { avatar: "automatic", effort: "low" }, client: {}, print() {} }), /not with automatic/);
+  await assert.rejects(commands.models.run({ args: [], options: { avatar: "copilot/fast-model", subagents: "none" }, client: {}, print() {} }), /on its own/);
 });

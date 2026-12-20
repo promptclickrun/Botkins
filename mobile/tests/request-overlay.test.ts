@@ -3,6 +3,26 @@ import test from "node:test";
 import { act, createElement as el, useState } from "react";
 import { mount, phoneModule } from "./render-phone";
 import { decisionKit } from "./decision-kit";
+import { contrast, THEMES } from "../src/ui/themes";
+
+test("pending chat responses use an amber icon and text; unblocking takes one accessible tap", async t => {
+  const { PendingResponse } = decisionKit();
+  let count = 0;
+  const screen = await mount(el(PendingResponse, { title: "Glory needs your approval", onPress: () => count++ }));
+  t.after(screen.unmount);
+  const line = screen.root.root.findByProps({ accessibilityRole: "button" });
+  assert.equal(line.props.accessibilityLabel, "Respond: Glory needs your approval");
+  assert.ok(line.props.style.minHeight >= 44);
+  assert.equal(line.findByType("CircleAlert").props.color, "#7a5200");
+  assert.equal(line.findByType("T").props.color, "warning");
+  await act(async () => line.props.onPress());
+  assert.equal(count, 1);
+  for (const theme of THEMES) for (const palette of [theme.light, theme.dark]) {
+    assert.ok(contrast(palette.warning, palette.canvas) >= 4.5, theme.id);
+    assert.ok(contrast(palette.warning, palette.raised) >= 4.5, theme.id);
+    assert.notEqual(palette.warning, palette.ink);
+  }
+});
 
 for (const android of [false, true]) test(`decision keyboard, insets and escape on ${android ? "Android" : "iOS"}`, async t => {
   const safe = { top: 51, bottom: android ? 0 : 34, left: 44, right: 12 };
@@ -37,8 +57,8 @@ test("only fresh foreground requests open; a sheet holds the queue and stale req
   const { useLiveDecisions, ChatDecisionDepth, DecisionModal } = decisionKit();
   function Chat({ ids, visible, busy, focused }) {
     const pending = ids.map(id => ({ id, expiresAt: id === "expired" ? 1 : undefined }));
-    const { active, show, setDepth } = useLiveDecisions("chat", visible, pending, focused);
-    return el(ChatDecisionDepth.Provider, { value: setDepth }, el("Queue", { active, show }),
+    const { active, show, setDepth, covered } = useLiveDecisions("chat", visible, pending, focused);
+    return el(ChatDecisionDepth.Provider, { value: setDepth }, el("Queue", { active, show, covered }),
       busy && el(DecisionModal, { title: "Already responding", close() {} }));
   }
   const draw = (ids: string[], visible = true, busy = false, focused = true) => el(Chat, { ids, visible, busy, focused });
@@ -51,8 +71,10 @@ test("only fresh foreground requests open; a sheet holds the queue and stale req
   await update(["background", "reconnect"]);
   assert.equal(queue().active, undefined);
   await update([], true, true);
+  assert.equal(queue().covered, true, "a manually opened sheet also covers the working bubble");
   await update(["one", "cancelled", "expired", "two"], true, true, false);
   await update(["two", "expired", "one"], true, false, false);
+  assert.equal(queue().covered, false);
   assert.equal(queue().active, undefined);
   await update(["two", "expired", "one"]);
   assert.equal(queue().active, "one");

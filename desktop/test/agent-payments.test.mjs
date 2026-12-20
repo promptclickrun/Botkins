@@ -2716,6 +2716,18 @@ function supersedeFixture(t, { status = "pending_approval" } = {}) {
 
 const surfaceText = (run, i) => JSON.stringify(run.a2uiSurfaces[i]);
 
+test('native card review passes merchant and currency even when the browser must read every item', async t => {
+  const f = supersedeFixture(t);
+  const inspect = f.bridge.paymentInspect;
+  let claim;
+  f.bridge.paymentInspect = async (_, args) => {
+    claim = args.claimedOrder;
+    return inspect();
+  };
+  await f.tools.payment_request(f.args(3500, { currency: 'USD' }));
+  assert.deepEqual(claim, { merchantName: 'Bookshop', currency: 'usd' });
+});
+
 test('payment_request recovers once before review and pins the replacement tab', async t => {
   const f = supersedeFixture(t, { status: 'approved' });
   const inspect = f.bridge.paymentInspect;

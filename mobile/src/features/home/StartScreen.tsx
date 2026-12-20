@@ -2,10 +2,12 @@ import { MenuView } from "@react-native-menu/menu";
 import { Bell, ChevronsUpDown, CircleCheck, Inbox, MessageCircle, SquarePen, Users } from "lucide-react-native";
 import { PLACE_ICONS } from "@/features/all/placeIcons";
 import { usePlaces } from "@/features/all/usePlaces";
-import { barTabs, isPin } from "@/state/tabs";
+import { isAppTab, visibleTabs } from "@/state/tabs";
+import { useAppShortcuts } from "@/features/spaces/data";
 import { useMemo, useState } from "react";
 import { Modal, ScrollView, View, useWindowDimensions } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { usePageInsets } from "@/ui/windowRegion";
 import { changeAppearance } from "@/features/settings/changes";
 import type { Bot } from "@/link/types";
 import { startBotId } from "@/state/homeTarget";
@@ -37,7 +39,7 @@ function Preview({ screen, bots, bot }: { screen: Screen; bots: Bot[]; bot?: Bot
   const bar = usePrefs(p => p.bar);
   const layout = usePrefs(p => p.barLayout);
   const available = usePlaces();
-  const dock = barTabs(bar, layout).filter(id => !isPin(id) || available.includes(id));
+  const dock = visibleTabs(bar, layout, available, [...useAppShortcuts().keys()]);
   const active = screen === "brief" ? "inbox" : "index";
   return <View accessible accessibilityLabel={screen === "carousel" ? `Preview of ${name}'s chat` : `${first} preview`}
     style={{ backgroundColor: colors.canvas, borderRadius: 22, overflow: "hidden", gap: space.sm, paddingBottom: space.md }}>
@@ -66,7 +68,7 @@ function Preview({ screen, bots, bot }: { screen: Screen; bots: Bot[]; bot?: Bot
     <View style={{ ...line, paddingHorizontal: space.md }}>
       <View style={{ ...line, flex: 1, padding: 4, backgroundColor: colors.surface, borderRadius: 28 }}>
         {dock.map(id => {
-          const Icon = dockIcons[id];
+          const Icon = dockIcons[isAppTab(id) ? "spaces" : id];
           return <View key={id} style={{ flex: 1, alignItems: "center", paddingVertical: 6, borderRadius: 20, backgroundColor: id === active ? tint(colors.ink, 0.1) : undefined }}>
             <Icon size={18} color={colors.ink} />
           </View>;
@@ -81,7 +83,7 @@ function StartPicker({ first, close, onShow }: { first?: boolean; close: () => v
   const { colors } = useTheme();
   const { height, width, fontScale } = useWindowDimensions();
   const motion = useMotion();
-  const insets = useSafeAreaInsets();
+  const insets = usePageInsets(useSafeAreaInsets());
   const primary = useApp(state => state.pairing?.serverId ?? null);
   const bots = useBots();
   const access = useWorkAccess();
@@ -108,10 +110,10 @@ function StartPicker({ first, close, onShow }: { first?: boolean; close: () => v
     else changeAppearance(patch);
     close();
   };
-  const stack = width < (first ? 290 : 370) * fontScale;
+  const stack = width - (insets.left ?? 0) - insets.right < (first ? 290 : 370) * fontScale;
   const title = target ? selected?.title ?? "Unavailable" : "Last used";
-  return <Modal transparent visible animationType={motion ? "fade" : "none"} onShow={onShow} onRequestClose={close}>
-    <View accessibilityViewIsModal onAccessibilityEscape={close} style={{ flex: 1, alignItems: "center", justifyContent: "center", paddingHorizontal: space.lg, paddingTop: insets.top, paddingBottom: insets.bottom, backgroundColor: "rgba(0,0,0,0.48)" }}>
+  return <Modal transparent visible supportedOrientations={["portrait", "landscape", "landscape-left", "landscape-right"]} animationType={motion ? "fade" : "none"} onShow={onShow} onRequestClose={close}>
+    <View accessibilityViewIsModal onAccessibilityEscape={close} style={{ flex: 1, alignItems: "center", justifyContent: "center", paddingLeft: space.lg + (insets.left ?? 0), paddingRight: space.lg + insets.right, paddingTop: insets.top, paddingBottom: insets.bottom, backgroundColor: "rgba(0,0,0,0.48)" }}>
       <Glass style={{ maxHeight: height - insets.top - insets.bottom - 24, maxWidth: 412, width: "100%", borderRadius: 32, overflow: "hidden", backgroundColor: tint(colors.surface, 0.95) }}>
         <ScrollView bounces={false} contentContainerStyle={{ padding: space.lg, gap: space.md }}>
           <T center variant="title1" accessibilityRole="header">{first ? "Where should Botkins open?" : "Start screen"}</T>

@@ -312,6 +312,7 @@ function createShellHarness(options: {
   Object.assign(panelControls, requestPanelMod);
 
   const RequestSheet = phoneModule("../src/features/chat/RequestSheet", {
+    "./navigate": navigateMock,
     "expo-router": expoRouter,
     "react-native": native,
     "@/state/hooks": hooks,
@@ -322,6 +323,7 @@ function createShellHarness(options: {
   }).default;
 
   const inboxUpdatesMod = phoneModule("../src/features/home/InboxUpdates", {
+    "@/features/chat/open": { openInboxChat: navigateMock.openChat },
     "expo-router": expoRouter,
     "lucide-react-native": icons,
     "react-native": native,
@@ -492,7 +494,8 @@ test("RequestSheet targets the exact chat, survives rerenders and failed busy se
   assert.ok(allText(tree).includes("Alpha thread"));
   assert.equal(allText(tree).includes("Ship tonight?"), false);
   sheet.props.onAction();
-  assert.deepEqual(shell.calls.routerReplace, [{ pathname: "/chat/[id]", params: { id: "chat-alpha" } }]);
+  assert.deepEqual(shell.calls.openChat, [{ id: "chat-alpha", params: undefined }]);
+  assert.deepEqual(shell.calls.routerReplace, []);
 
   // Closing the modal via Close review calls router.back without sending any host response.
   const closeBtn = tree.findByProps({ accessibilityRole: "button", accessibilityLabel: "Close review" });
@@ -1492,7 +1495,8 @@ test("InboxUpdates routes optional cards, tasks, and unread chats accurately, fi
   // Verify default Work-tab openChat behavior when openThread prop is omitted.
   await act(async () => screen.root.update(el(UpdatesShell, { useCustomOpen: false })));
   taps().find((n) => n.props.accessibilityLabel?.includes("Idle unread thread"))!.props.onPress();
-  assert.deepEqual(shell.calls.openChat, [{ id: "chat-unread", params: { sheet: "1" } }]);
+  assert.deepEqual(shell.calls.openChat, [{ id: "chat-unread", params: undefined }]);
+  assert.equal(shell.calls.respond.length, 0, "opening the thread does not answer a request");
 
   // Rerender busy + expiry flips while staying drilled into While you were away.
   t.mock.timers.tick(6000);
@@ -1513,6 +1517,8 @@ test("InboxUpdates routes optional cards, tasks, and unread chats accurately, fi
   // Canceled swipe does not clear; committed swipe clears; Undo restores; host switch resets local group + undo.
   await act(async () => tree.findByProps({ accessibilityLabel: "Back" }).props.onPress());
   await act(async () => row("Chat cards")!.props.onPress());
+  taps().find((n) => n.props.accessibilityLabel?.includes("Optional card thread"))!.props.onPress();
+  assert.deepEqual(shell.calls.openChat.at(-1), { id: "chat-opt", params: { at: "4" } });
   const gesture = tree.findByType("GestureDetector" as never).props.gesture;
   await act(async () => gesture.onDeactivate({ translationX: -100, velocityX: 0, canceled: true }));
   assert.equal(shell.usePrefs.getState().inboxCleared.length, 0);

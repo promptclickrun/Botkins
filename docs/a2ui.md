@@ -32,6 +32,12 @@ Both catalogs are advertised in `render_ui` and in Link `Meta.a2uiRendererCapabi
    - Attach inline catalog definitions (`$schema`, `$id`, `catalogId`, `components`, `functions`) via `render_ui({ messages, inlineCatalogs })`.
    - Unknown catalogs or components automatically fall back to a safe plain-text summary + clickable action buttons and never crash.
 
+## Component IDs
+
+Use `root` for the top component. A2UI v1.0 [ComponentId](https://github.com/a2ui-project/a2ui/blob/main/specification/v1_0/json/common_types.json) follows Unicode UAX #31: start with `XID_Start` or `_`, then use `XID_Continue`. Botkins limits each ID to 128 UTF-16 code units. Use `next_step` or `予定2`, not `next-step` or `2step`. References, including list templates, must match the exact ID. Botkins does not normalize Unicode or replace punctuation.
+
+This rule does not change surface IDs, recipe slugs, action names, item keys or data paths. An existing card can still update its original components. New components must use valid IDs. When revising an old recipe, update references and Studio targets together, check for collisions and save a new version. Do not edit a stored blob or signed asset in place.
+
 ## When a card needs a response
 
 Botkins creates the plan review card when a private chat finishes `/plan`. It shows the title and section links. The card body scrolls independently of **Read Plan**, **Accept** and **Change**. Change keeps **Read Plan**, **Cancel** and **Submit** visible while you enter feedback. It sends one request for a revision. Reading, saving and downloading the Markdown file do not start a turn.
@@ -159,6 +165,18 @@ Botkins supports bidirectional A2UI v1.0 function RPC over Link (`chat.a2uiFunct
 - **Renderer → Agent (`callAgentFunction` → `agentFunctionResponse`):**
   - Routes to a workflow resume/trigger (for workflow-backed surfaces) or a follow-up bot turn with arguments framed as untrusted user data.
   - Bot replies via `a2ui_respond` (or `render_ui` with `agentFunctionResponse`) are schema-checked against `returnType` and deduplicated per `functionCallId`.
+
+## URL policy (v1, F-CORE-47)
+
+Desktop and phone apply the [A2UI URL policy](https://github.com/a2ui-project/a2ui/blob/1ff5fdafe9b0d2d8ea310ef5e7ebc7742e12bd9d/specification/proposals/url_security_policy.md) after resolving bindings, list scopes and functions. Botkins keeps a narrower baseline:
+
+- `media`: Images and video posters accept HTTPS and bounded base64 raster images. Inline audio and video accept HTTPS and Botkins media routes. A rejected property resolves to no value. A blocked clip has no external fallback. If playback fails for an allowed clip, opening it externally requires a separate navigation check.
+- `navigation`: `openUrl` requires activation or explicit confirmation. Only HTTPS and internal `botkins://space/<id>?panel=<key>` links are supported. Space access is checked against the viewer's spaces. Recipe links must remain public HTTPS, including after edits or rewrites.
+- `embed`: HTTPS only. A catalog annotation never adds an executable widget to an unknown card.
+
+Pass `urlPolicy` as a trusted renderer prop, never in a surface or its data model. For example, `createA2uiUrlPolicy({ media: ["cdn.example.org"], navigation: ["*.example.org:443"] })` permits that exact media host and navigation to subdomains on port 443. Wildcards exclude the apex. Omitted lists deny network hosts. Without a host policy, the Botkins baseline still runs. A synchronous `sanitize(url, context)` may deny or rewrite once. A rewrite must pass the baseline again. Delivery redirects remain the responsibility of the browser, media loader or trusted proxy.
+
+Mark custom URL properties in the catalog with `x-a2ui-url-context`. Supported values are `media`, `navigation`, `embed` and `none`. Invalid or unsupported marks fail catalog loading. `onUrlBlocked` receives a local `URL_BLOCKED` warning for a blocked property or an error for a blocked navigation. Reports omit credentials, paths, queries, fragments and data payloads. Blocked renderer RPCs return `EXECUTION_ERROR` with the original correlation ID. A missing gesture returns `USER_ACTIVATION_REQUIRED` before URL policy runs.
 
 ## Inline Video & Audio Players
 

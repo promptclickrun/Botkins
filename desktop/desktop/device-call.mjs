@@ -2,7 +2,7 @@ import { memberCanAccessTask } from "./link/task-roles.mjs";
 // A call from a paired device, on its way to the app's handlers: the link backend's `call`.
 // LinkHost passes only names in REMOTE_METHODS, and has already checked what the caller may do.
 import { deviceArgs } from "./folders.mjs";
-import { AVATAR_METHODS, checkedAgentFrom, deviceSendOptions, EXTERNAL_AGENT_METHODS, PERSONALITY_METHODS, projectPromptOptions, RECIPE_DRAFT_METHODS, SHOP_WALLET_METHODS, WALLET_PROFILE_METHODS } from "./link/methods.mjs";
+import { AVATAR_METHODS, checkedAgentFrom, deviceSendOptions, EXTERNAL_AGENT_METHODS, MEMBER_CATALOG_ADD, PERSONALITY_METHODS, projectPromptOptions, RECIPE_DRAFT_METHODS, SHOP_WALLET_METHODS, WALLET_PROFILE_METHODS } from "./link/methods.mjs";
 import { authorize, bundleCreateRefusal, roleOfMember } from "./link/team.mjs";
 
 /**
@@ -23,7 +23,7 @@ const FOR_A_PERSON = {
   "spaces.read": 1, "spaces.create": 1, "spaces.rename": 2, "spaces.remove": 1, "spaces.setProject": 2, "spaces.setPanelProject": 2,
   "spaces.newPanel": 1, "spaces.ask": 1, "spaces.movePanel": 2, "spaces.patchState": 3, "spaces.note": 2, "spaces.removeNote": 2,
   "spaces.dbQuery": 3, "spaces.dbExec": 3, "spaces.versions": 1, "spaces.rollback": 2, "spaces.exportSnapshot": 1,
-  changePanel: 2, routine: 2, refreshPanel: 1, boardAct: 3, feedBrief: 0, setFeedBrief: 1,
+  changePanel: 2, routine: 2, refreshPanel: 1, boardAct: 3, feedBrief: 0, setFeedBrief: 1, improvementRead: 1, improvementMutate: 1,
   inboxTodos: 1,
   goalCreate: 1, goalRead: 2, goalProgressAdd: 2, goalDocSave: 2, goalNoteSave: 3, goalLetterRead: 3, goalLeads: 2, goalLeadRespond: 4,
   // A bot's Proactive agent is changed, and its alerts are acted on, as the person who calls.
@@ -39,13 +39,25 @@ const FOR_A_PERSON = {
   moveTask: 3,
   reviewTask: 3,
   interjectTask: 3,
+  // A message to a subagent is the calling person's ("worker-message-v1").
+  messageWorker: 3,
   // A pipeline stage move or gate decision stamps the calling person too ("task-pipelines-v1").
   moveTaskStage: 3,
   taskStageGate: 3,
   // MCP App card callbacks carry the authenticated calling person ("owner" or member id) for private-owner checks.
+  "mcpApps.view": 3,
   "mcpApps.callTool": 5,
   "mcpApps.readResource": 3,
+  // App accounts ("app-accounts-v1"): a member's list shows only their accounts, and what they add is theirs.
+  "mcpCatalog.list": 0,
+  "mcpCatalog.add": 2,
+  "mcpCatalog.addMail": 3,
+  "mcpCatalog.removeAccount": 1,
+  saveMcpServer: 1,
 };
+
+/** The generic MCP server calls that name one server: a member may make them only on an account of their own. */
+const SERVER_CALLS = new Set(["setMcpServerEnabled", "removeMcpServer", "testMcpServer", "signInMcpServer", "cancelMcpSignIn", "signOutMcpServer"]);
 
 /**
  * The arguments of a call as a person's: a message the person sends, or a turn they send again, may be a script command
@@ -71,6 +83,14 @@ export function asPerson(name, args) {
 
 export function deviceCall({ workspace, handlers, folders }) {
   return async (name, args, context = {}) => {
+    // A member's catalog add comes by its own name (link/methods.mjs MEMBER_CATALOG_ADD), so a link and an app of two versions never take it for the owner's.
+    const memberAdd = context.principal?.kind === "member";
+    if (name === MEMBER_CATALOG_ADD) {
+      if (!memberAdd) throw new Error("Unknown workspace call.");
+      name = "mcpCatalog.add";
+    } else if (name === "mcpCatalog.add" && memberAdd) {
+      throw new Error("Update Botkins on this computer to add your own accounts.");
+    }
     // A separate Link may have older checks or a stale team. Decide before any person handling.
     if (name === "startProjectThread" || name === "startProjectJob") args = [args[0], projectPromptOptions(args[1])];
     if (name === "send" && args[2] && typeof args[2] === "object") {
@@ -82,8 +102,12 @@ export function deviceCall({ workspace, handlers, folders }) {
     // A gadget's send is a person's words too, but spoken and transcribed: it never runs a script command.
     const checked = context.gadget || name === 'respond' ? await deviceArgs(folders, name, args) : asPerson(name, await deviceArgs(folders, name, args));
     const principal = context.principal;
-    if (AVATAR_METHODS.includes(name) && (principal?.kind !== "owner" || context.gadget || context.browser)) {
-      throw new Error("Only the owner can generate or load avatars from a phone or computer.");
+    if ((name === 'previewOrchestration' || (name === 'setPreferences' && Object.hasOwn(checked[0] ?? {}, 'orchestrationRules'))) &&
+        (principal?.kind !== 'owner' || context.browser || context.gadget)) {
+      throw new Error('Only the owner can manage delegation rules from a phone or computer.');
+    }
+    if ((AVATAR_METHODS.includes(name) || (name === "setModel" && args[0] === "avatar")) && (principal?.kind !== "owner" || context.gadget || context.browser)) {
+      throw new Error("Only the owner can manage avatar generation from a phone or computer.");
     }
     if (PERSONALITY_METHODS.includes(name) && (principal?.kind !== "owner" || context.gadget || context.browser)) {
       throw new Error("Only the owner can manage personalities from a phone or computer.");
@@ -100,6 +124,9 @@ export function deviceCall({ workspace, handlers, folders }) {
     if (name === "chat.a2uiAction" && checked[1]?.name?.trim() === "payment_wallet" &&
         (principal?.kind !== "owner" || context.gadget || context.browser)) {
       throw new Error("Only the owner can review Wallet purchases from a phone or computer.");
+    }
+    if ((name === "improvementRead" || name === "improvementMutate") && (principal?.kind !== "owner" || context.gadget || context.browser)) {
+      throw new Error("Following up is private to the owner's phone or computer.");
     }
     if (EXTERNAL_AGENT_METHODS.includes(name) && (principal?.kind !== "owner" || context.gadget || context.browser)) {
       throw new Error("Only the owner can manage external agents from a phone or computer.");
@@ -170,6 +197,11 @@ export function deviceCall({ workspace, handlers, folders }) {
           throw new Error("Only the owner can run a workflow with attached credentials.");
         }
       }
+      // A member reaches only the servers that are theirs (Integrations.saveServer checks the same on an edit).
+      if (SERVER_CALLS.has(name)) {
+        const server = workspace.integrations.servers.find((item) => item.id === checked[0]);
+        if (!server || server.person !== member.memberId) throw new Error("Only its owner can change that tool.");
+      }
       const names = name === "removeSkill" || name === "setSkillEnabled" ? [checked[0]] : name === "skills.upload" ? checked[0]?.replace : name === "skillsCatalog.install" ? checked[1] : [];
       const scripts = workspace.state.skills?.scripts ?? {};
       if (Array.isArray(names) && names.some((skill) => typeof skill === "string" && Object.hasOwn(scripts, skill))) throw new Error("Only the owner can remove, turn off or replace a script command.");
@@ -206,7 +238,7 @@ export function deviceCall({ workspace, handlers, folders }) {
       if (name === "forkChat") return workspace.forkChat(checked[0], checked[1], member.memberId);
       if (name === "createChat") return workspace.createChat(checked[0], undefined, undefined, member.memberId);
       if (name === "mentionables") return workspace.mentions.candidates(checked[0], checked[1], member.memberId);
-      // A member opens only the artifacts of chats they are in (desktop/artifacts.mjs memberRows).
+      // Pass the member through for current chat and project checks in Artifacts.
       if (name === "artifacts.resolve") return handlers[name](checked[0], member.memberId);
       if (name === "artifacts.read" || name === "artifacts.thumbnail") return handlers[name](checked[0], checked[1], member.memberId);
       if (name === "createRoutine") return workspace.panels.routines.createWithModel(checked[0] ?? {}, undefined, member.memberId);

@@ -2,6 +2,7 @@ import { CalendarCheck, CalendarClock, CheckCircle2, ChevronRight, Download, X }
 import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode } from "react";
 import { Alert, Modal, ScrollView, type ScrollViewInstance, StyleSheet, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { usePageInsets } from "@/ui/windowRegion";
 import { downloadMarkdown } from "@/state/files";
 import { chatPlanAction } from "@/state/link";
 import { planDraft } from "@/state/planDrafts";
@@ -197,7 +198,7 @@ export function MarkdownReader({ origin: sourceAtOpen, online, writable = true, 
   const [origin] = useState(sourceAtOpen);
   const { serverId, scope, noun } = origin;
   const { colors, dark, type } = useTheme();
-  const safe = useSafeAreaInsets();
+  const safe = usePageInsets(useSafeAreaInsets());
   const [doc, setDoc] = useState<ReaderDoc & { recovery?: string }>();
   const canEdit = writable && doc?.editable !== false;
   const [error, fail] = useState("");
@@ -325,8 +326,8 @@ export function MarkdownReader({ origin: sourceAtOpen, online, writable = true, 
   }
   const leave = () => { if (!pending.current) { if (editing && ready && handle.current) handle.current.close(); else close(); } };
   const raw = view === "raw" && doc ? doc.recovery ?? doc.markdown : undefined;
-  return <Modal visible animationType="none" onRequestClose={leave} presentationStyle="fullScreen">
-    <View accessibilityViewIsModal onAccessibilityEscape={leave} style={[styles.fill, { backgroundColor: colors.canvas, paddingTop: safe.top, paddingBottom: safe.bottom, paddingHorizontal: Math.max(safe.left, safe.right) }]}>
+  return <Modal visible animationType="none" supportedOrientations={["portrait", "landscape", "landscape-left", "landscape-right"]} onRequestClose={leave} presentationStyle="fullScreen">
+    <View accessibilityViewIsModal onAccessibilityEscape={leave} style={[styles.fill, { backgroundColor: colors.canvas, paddingTop: safe.top, paddingBottom: safe.bottom, paddingLeft: safe.left, paddingRight: safe.right }]}>
       <View style={[styles.row, { paddingHorizontal: space.md, paddingVertical: space.xs }]}>
         <IconButton icon={X} variant="soft" label={`Close ${noun}`} onPress={leave} disabled={saving} />
         <View style={styles.fill}><T variant="headline" numberOfLines={1}>{origin.title}</T>{doc && <T color="muted" variant="caption" numberOfLines={1}>{writable ? origin.subtitle(doc, editing) : "Read only"}</T>}</View>

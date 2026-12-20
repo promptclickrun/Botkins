@@ -87,11 +87,20 @@ async function back() {
   await expect.poll(atEnd, long).toBe(true);
   await expect(button()).toBeHidden(long);
 }
-// What the main process would send while a reply streams: the snapshot with the reply so far.
+// Keep the same synthetic reply on unrelated host refreshes. Dropping it between chunks
+// clamps the scroll position to a shorter document, which isn't a growing reply.
 async function streaming(text) {
   const snapshot = await page.evaluate(() => window.botkins.snapshot());
-  snapshot.streams = { ...snapshot.streams, [chatId]: text };
-  await app.evaluate(({ BrowserWindow }, s) => BrowserWindow.getAllWindows()[0].webContents.send("changed", s), snapshot);
+  await app.evaluate(({ BrowserWindow }, { snapshot, chatId, text }) => {
+    const contents = BrowserWindow.getAllWindows()[0].webContents;
+    const send = globalThis.scrollSend ??= contents.send.bind(contents);
+    contents.send = text === null ? send : (channel, ...args) => {
+      if (channel !== "changed") return send(channel, ...args);
+      const state = args[0];
+      return send(channel, { ...state, streams: { ...state.streams, [chatId]: text } });
+    };
+    contents.send("changed", snapshot);
+  }, { snapshot, chatId, text });
 }
 
 app = await launch();
@@ -185,10 +194,7 @@ try {
   await expect.poll(atEnd, long).toBe(true);
   await expect(button()).toBeHidden();
   // The reply ends: the snapshot without the stream.
-  {
-    const snapshot = await page.evaluate(() => window.botkins.snapshot());
-    await app.evaluate(({ BrowserWindow }, s) => BrowserWindow.getAllWindows()[0].webContents.send("changed", s), snapshot);
-  }
+  await streaming(null);
   await expect(page.locator("article.live")).toHaveCount(0, long);
   console.log("Scroll to latest message: hidden at the bottom, shown scrolled up, back on a click, and no jump while a reply streams.");
 

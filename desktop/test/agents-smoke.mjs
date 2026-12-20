@@ -286,11 +286,16 @@ try {
   await item("Archive").click();
   await expect.poll(async () => (await snapshot()).chats.find((c) => c.id === c1).archived).toBe(true);
   await expect(row("Source review")).toHaveCount(0);
-  await main.getByRole("button", { name: /^Archived\b/ }).click();
+  // The view picker over the list opens a menu of views.
+  const showView = async (name) => {
+    await main.getByRole("button", { name: /^Show chats:/ }).click();
+    await page.getByRole("menu", { name: "Show chats" }).getByRole("menuitemradio", { name: new RegExp("^" + name + "\\b") }).click();
+  };
+  await showView("Archived");
   await row("Source review").getByRole("button", { name: "Chat options" }).click();
   await item("Restore").click();
   await expect.poll(async () => (await snapshot()).chats.find((c) => c.id === c1).archived).toBe(false);
-  await main.getByRole("group", { name: "Show chats" }).getByRole("button", { name: /^All\b/ }).click();
+  await showView("All");
   await row("Source review").waitFor();
   await shoot("chats");
 

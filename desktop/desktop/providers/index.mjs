@@ -225,6 +225,14 @@ export class Providers {
     if (refresh) this.changed();
     return catalog;
   }
+  /** Use the same cache as the picker without starting unrelated providers for a single job. */
+  async modelsForProvider(id) {
+    const provider = this.require(id);
+    if (provider.harness || !this.isEnabled(provider)) throw new Error("Model provider is unavailable.");
+    const entry = this.cached(this.modelCache, id, MODELS_FRESH, () => provider.models());
+    if (entry.loading) await within(entry.loading, this.modelsWait, WAITING);
+    return (entry.value ?? []).map(model => ({ ...model, provider: id }));
+  }
   /**
    * What the catalog last said about a selection's model, without asking again: its entry, or
    * null when its provider hasn't listed it yet. For code that can't wait (a turn's events).

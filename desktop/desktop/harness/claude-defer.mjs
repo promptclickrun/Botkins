@@ -386,6 +386,8 @@ export class ClaudeDeferralRegistry {
     entry = {
       key,
       policy: null,
+      // Same lifetime and eviction as the session's Claude tool state.
+      thinkingModels: new Map(),
       superset: new Map(),
       // The order the session's tools were first sent in. The first request sorts them; a tool that
       // joins later goes after them, so the tools already sent (the cached prefix) never move.

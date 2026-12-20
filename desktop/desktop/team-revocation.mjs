@@ -21,6 +21,12 @@ function scheduleAllowed(team, chat, maker) {
     (hasAction(role.perms, "routines", "create") || hasAction(role.perms, "routines", "manage"));
 }
 
+function audienceChanged(before, current, chatId) {
+  if (!before) return false;
+  const list = (team) => [...new Set(Array.isArray(team?.chats?.[chatId]) ? team.chats[chatId] : [])].sort();
+  return JSON.stringify(list(before)) !== JSON.stringify(list(current));
+}
+
 export function reconcileTeamWork(ws, before, team) {
   const counts = { stopped: 0, discarded: 0, paused: 0, cancelled: 0 };
   const chats = new Map(ws.state.chats.map(c => [c.id, c]));
@@ -63,11 +69,16 @@ export function reconcileTeamWork(ws, before, team) {
       counts.paused++;
     }
     const task = ws.active.get(chat.id);
-    if (!task || task.stopped || task.ended) continue;
+    if (!task || task.ended) continue;
     const lostRun = task.run.scheduleId != null && chat.schedules?.some(e => e.id === task.run.scheduleId && e.enabled === false);
-    if (invalid(chat, task) || aborted.has(task.run.workflowRunId) || lostRun) {
+    const audienceMoved = audienceChanged(before, team, chat.id);
+    // A Stop already in flight keeps its active task until the provider finishes. It must not
+    // publish that task's buffered private output into an audience added during the shutdown.
+    if (audienceMoved) task.discardPrivateOutput = true;
+    if (task.stopped) continue;
+    if (invalid(chat, task) || aborted.has(task.run.workflowRunId) || lostRun || audienceMoved) {
       counts.stopped++;
-      void ws.stop(chat.id).catch(() => ws.forceEndRun(chat.id, task.run));
+      void ws.stop(chat.id, audienceMoved ? { discardPrivateOutput: true } : undefined).catch(() => ws.forceEndRun(chat.id, task.run));
     }
   }
   if (counts.discarded || counts.paused) ws.save();

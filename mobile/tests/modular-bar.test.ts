@@ -19,7 +19,8 @@ import { mount, phoneModule } from "./render-phone";
 const START = { barLayout: [] as string[], carouselOrders: {} as Record<string, string[]>, bar: ["chats", "work"] as typeof USUAL_BAR, allOrder: [] as string[], allHidden: [] as string[], homeBot: null as string | null, nameTag: true, backdrop: "clean", mainChat: "carousel" };
 const usePrefs = create(() => ({ ...START }));
 const prefs = { usePrefs, setPrefs: (patch: object) => usePrefs.setState(patch) };
-const workAccess = phoneModule("../src/features/home/useWorkAccess", { "@/state/link": {} });
+const workAccess = phoneModule("../src/features/home/useWorkAccess", { "@/state/link": { pooledEntries: () => [] } });
+const spaces = { useSpacesOn: () => true, useAppShortcuts: () => new Map() };
 const hooks = phoneModule("../src/state/hooks", { "@/ui/useOnShow": {}, "./useAppActive": {}, "./link": {}, "./sessionActivity": activity });
 const places = phoneModule("../src/features/all/usePlaces", {
   "@/state/hooks": hooks, "@/features/spaces/data": { useSpacesOn: () => true },
@@ -58,6 +59,7 @@ for (const platform of ["ios", "android"] as const) test(`${platform}: launch, s
   const { startPath } = phoneModule("../src/state/prefs", { "@/state/keep": {} }, platform);
   const Start = phoneModule("../src/app/index", { "expo-router": expo, "@/state/prefs": { ...prefs, startPath } }, platform).default;
   const Layout = phoneModule("../src/app/(tabs)/_layout", {
+    "@/features/spaces/data": spaces,
     "expo-router": expo, "expo-router/native-tabs": {}, "expo-symbols": { SymbolView: "Symbol" },
     "react-native": { ...native, Platform: { OS: platform, isPad: false }, StyleSheet: { absoluteFill: {} } },
     "react-native-safe-area-context": safeArea, "@/state/prefs": prefs,
@@ -74,7 +76,7 @@ for (const platform of ["ios", "android"] as const) test(`${platform}: launch, s
     assert.equal(initial, mainChat === "brief" ? "brief" : "conversation");
     const layout = await mount(el(Layout));
     const visible = layout.root.root.findAllByType("Screen").filter(node => !node.props.options.hidden);
-    assert.deepEqual(visible.map(node => node.props.options.title), custom ? ["More", "Projects", "Inbox", "Threads", "Chat"] : ["Chat", "Inbox", "Threads", "More"]);
+    assert.deepEqual(visible.map(node => node.props.options.title), custom ? ["More", "Projects", "Inbox", "Threads", "Chat"] : ["Chat", "Threads", "Inbox", "More"]);
     assert.equal(visible.find(node => node.props.name === "brief")!.props.options.tabBarBadge, 3);
     const router = TabRouter({ backBehavior: layout.root.root.findByType("Tabs").props.backBehavior });
     const routeNames = visible.map(node => node.props.name);
@@ -116,7 +118,7 @@ test("the native side rail keeps the person's tabs and counts what waits off the
     "expo-symbols": { SymbolView: "Symbol" },
     "expo-router/native-tabs": { NativeTabs: tabs }, "@/state/hooks": hooks, "@/ui": { ...ui, useShape: () => ({ rail: "right" }) }, "@/state/prefs": prefs,
     "@/features/all/PhoneDock": {},
-    "@/features/spaces/data": { useSpacesOn: () => true },
+    "@/features/spaces/data": spaces,
     "@/features/chat/unread": { isChatsPageUnread: (chat: { unread?: boolean }) => !!chat.unread },
   });
   usePrefs.setState({ ...START });
@@ -161,9 +163,9 @@ test("the native side rail keeps the person's tabs and counts what waits off the
   await act(async () => usePrefs.setState({ bar: [] }));
   assert.deepEqual(left, ["/conversation"], "removing the active pin returns to Chat");
   await act(async () => usePrefs.setState({ mainChat: "brief", bar: USUAL_BAR }));
-  assert.deepEqual(triggers().filter((tab) => !tab.hidden).map((tab) => tab.name), ["conversation", "brief", "chats", "all"]);
-  assert.equal(triggers()[1].label, "Inbox");
-  assert.equal(triggers()[1].badge, "1");
+  assert.deepEqual(triggers().filter((tab) => !tab.hidden).map((tab) => tab.name), ["conversation", "chats", "brief", "all"]);
+  assert.equal(triggers()[2].label, "Inbox");
+  assert.equal(triggers()[2].badge, "1");
   await act(async () => usePrefs.setState({ bar: ["chats", "projects"], barLayout: ["all", "chats", "projects", "inbox", "index"] }));
   const visible = triggers().filter(tab => !tab.hidden);
   assert.deepEqual(visible.map(tab => tab.name), ["all", "chats", "studio", "brief", "conversation"]);
@@ -189,7 +191,7 @@ test("iPad presents the same ordered tabs and badges at the bottom of the window
     "expo-symbols": { SymbolView: "Symbol" },
     "react-native": { ...native, Platform: { OS: "ios", isPad: true }, StyleSheet: { absoluteFill: {} } },
     "react-native-safe-area-context": safeArea, "@/state/hooks": hooks, "@/ui": ui, "@/state/prefs": prefs,
-    "@/features/spaces/data": { useSpacesOn: () => true },
+    "@/features/spaces/data": spaces,
     "@/features/chat/unread": { isChatsPageUnread: (chat: { unread?: boolean }) => !!chat.unread },
   });
   usePrefs.setState({ ...START, bar: ["work", "chats"] });
@@ -219,7 +221,7 @@ test("a wide iPhone window (the Duo opened) keeps the native tabs; the tablet ba
     // The test build inlines Platform.OS as "ios", so Android tablets are covered by isTablet in shape.test.ts.
     "react-native": { ...native, useWindowDimensions: () => ({ width: 951, height: 900 }), Platform: { OS: "ios", isPad: false }, StyleSheet: { absoluteFill: {} } },
     "react-native-safe-area-context": safeArea, "@/state/hooks": hooks, "@/ui": { ...ui, useShape: () => ({ wide: true }) }, "@/state/prefs": prefs,
-    "@/features/spaces/data": { useSpacesOn: () => true },
+    "@/features/spaces/data": spaces,
     "@/features/chat/unread": { isChatsPageUnread: (chat: { unread?: boolean }) => !!chat.unread },
   });
   usePrefs.setState({ ...START, bar: ["work", "chats"] });
@@ -230,13 +232,26 @@ test("a wide iPhone window (the Duo opened) keeps the native tabs; the tablet ba
   assert.equal(screen.root.root.findAllByType("NativeTabs").length, 1);
 });
 
-test("More expands in place, follows saved choices and grants, and keeps the editor reachable", async t => {
+async function mountPhoneDock(withApp = false) {
   const visited: string[] = [];
+  const listeners = new Map<string, () => void>();
+  const keyboard = (event: string) => act(async () => { listeners.get(event)?.(); });
   const router = { push: (path: string) => visited.push(path), navigate: (to: string | { pathname: string; params: { destination: string } }) => visited.push(typeof to === "string" ? to : `${to.pathname}:${to.params.destination}`) };
   const { PhoneDock } = phoneModule("../src/features/all/PhoneDock", {
+    "@/features/spaces/data": {
+      useAppShortcuts: () => withApp ? new Map([["app:p1", { app: { id: "p1", title: "Ledger" }, space: { id: "s" } }]]) : new Map(),
+      openPanel: (spaceId: string, id: string) => visited.push(`app:${spaceId}/${id}`),
+    },
+    "@/features/spaces/icons": { coverIcon: () => "LedgerIcon" },
     "expo-router": { router, useIsFocused: () => true },
     "react-native": { ...native, Pressable: "Pressable", StyleSheet: { absoluteFill: {} }, BackHandler: { addEventListener: () => ({ remove() {} }) } },
-    "react-native-keyboard-controller": { useKeyboardState: () => false },
+    "react-native-keyboard-controller": {
+      KeyboardController: { isVisible: () => false },
+      KeyboardEvents: { addListener(event: string, listener: () => void) {
+        listeners.set(event, listener);
+        return { remove: () => listeners.delete(event) };
+      } },
+    },
     "@/features/home/useWorkAccess": phoneModule("../src/features/home/useWorkAccess", {
       "@/state/link": { pooledEntries: () => [{ pairing: { serverId: "other" }, synced: true, link: "online", parts: { meta: { serverId: "other" } } }] },
     }),
@@ -247,23 +262,71 @@ test("More expands in place, follows saved choices and grants, and keeps the edi
     "lucide-react-native": new Proxy({}, { get: (_, key) => String(key) }),
   });
   usePrefs.setState({ ...START, bar: USUAL_BAR, allOrder: ["wiki", "files", "tasks"], allHidden: ["files"] });
+  if (withApp) prefs.setPrefs({ bar: ["app:p1", "chats"], barLayout: ["all", "app:p1", "chats", "inbox", "index"] });
   const before = usePrefs.getState();
   useApp.setState({ parts: {}, link: "online", synced: true });
   const routes = ["all", "chats", "brief", "conversation"].map(name => ({ name, key: name }));
   const descriptors = Object.fromEntries(routes.map(({ name }) => [name, { options: { title: name === "all" ? "More" : name } }]));
   const screen = await mount(el(PhoneDock, { state: { routes, index: 3 }, descriptors, insets,
     emitter: { emit: ({target}: {target: string}) => { visited.push("press:" + target); return {}; } }, navigateToTab: (key: string) => visited.push(key) }));
-  t.after(screen.unmount);
   const buttons = () => screen.root.root.findAllByType("Tap");
   const labels = () => buttons().map(node => node.props.accessibilityLabel);
   const tap = (label: string) => act(async () => { buttons().find(node => node.props.accessibilityLabel === label)!.props.onPress(); });
+  return { screen, visited, keyboard, listeners, labels, tap, before };
+}
+
+test("a Space in a custom tab slot opens the selected app directly and is not repeated in More", async t => {
+  const { screen, labels, tap, visited } = await mountPhoneDock(true);
+  t.after(screen.unmount);
+  assert.equal(labels()[1], "Ledger");
+  await tap("Ledger");
+  assert.deepEqual(visited, ["app:s/p1"]);
   await tap("More");
-  assert.deepEqual(labels(), ["Search", "Wiki", "Tasks", "Work", "Spaces", "All destinations", "New thread"]);
+  assert.equal(labels().includes("Ledger"), false, "the expanded More menu must not repeat a bottom tab");
+});
+
+test("the Chat dock returns at keyboard dismissal without remounting, even after a quick refocus", async () => {
+  const { screen, keyboard, listeners, tap } = await mountPhoneDock();
+  const dock = () => screen.root.root.findByType("View").props;
+  const tabList = () => screen.root.root.findByProps({ role: "tablist" });
+  const tabs = tabList();
+  await keyboard("keyboardWillShow");
+  assert.ok(dock().style[1].transform[0].translateY >= native.useWindowDimensions().height);
+  assert.equal(dock().pointerEvents, "none");
+  assert.equal(dock()["aria-hidden"], true);
+  assert.equal(tabList(), tabs);
+  await keyboard("keyboardWillHide");
+  assert.ok(!dock().style[1]);
+  assert.equal(dock().pointerEvents, "box-none");
+  assert.equal(dock()["aria-hidden"], false);
+  assert.equal(tabList(), tabs);
+  await keyboard("keyboardWillShow");
+  assert.equal(dock().pointerEvents, "none");
+  await keyboard("keyboardDidHide");
+  assert.equal(dock().pointerEvents, "box-none");
+  assert.equal(tabList(), tabs);
+  await tap("More");
+  await keyboard("keyboardWillShow");
+  await keyboard("keyboardWillHide");
+  assert.equal(dock().accessibilityViewIsModal, false);
+  assert.ok(tabList());
+  await screen.unmount();
+  assert.equal(listeners.size, 0);
+});
+
+test("More expands in place, follows saved choices and grants, and keeps the editor reachable", async t => {
+  const { screen, visited, labels, tap, before } = await mountPhoneDock();
+  t.after(screen.unmount);
+  await tap("More");
+  assert.deepEqual(labels(), ["Search", "Wiki", "Tasks", "Work", "Spaces", "Settings", "All destinations", "New thread"]);
+  await tap("Settings");
+  assert.deepEqual(visited, ["/settings"]);
+  await tap("More");
   await tap("All destinations");
   assert.ok(labels().includes("Projects") && !labels().includes("Files"));
   await tap("Back");
   await tap("Tasks");
-  assert.deepEqual(visited, ["/all:tasks"]);
+  assert.deepEqual(visited, ["/settings", "/all:tasks"]);
   for (const [label, route] of [["Usage", "/all:usage"], ["Projects", "/all:projects"], ["Threads", "/chats"]]) {
     await tap("More");
     await tap("All destinations");
@@ -711,7 +774,7 @@ test("Settings arranges every tab including Inbox and All and restores the usual
     "@/features/spaces/useSortScroll": { useSortScroll: () => ({}) },
     "@/features/spaces/sortable": { useSorter: ({ build, onDrop }) => ({ items: build(), sorter: { onDrop } }),
       SortArea: "Area", SortCell: "Cell", SortHandle: "Handle" },
-    "@/features/spaces/data": { useSpacesOn: () => true }, "@/state/hooks": hooks, "@/state/prefs": prefs,
+    "@/features/spaces/data": spaces, "@/features/spaces/icons": { coverIcon: () => "Icon" }, "@/state/hooks": hooks, "@/state/prefs": prefs,
     "@/ui": { ...ui, Page: "Page", Button: "Button", useTheme: () => ({ control: { row: 44 }, colors: {} }) },
   }).default;
   usePrefs.setState({ ...START, mainChat: "brief", bar: USUAL_BAR });
@@ -721,15 +784,15 @@ test("Settings arranges every tab including Inbox and All and restores the usual
   const tree = screen.root.root;
   const drop = (id, zone, to) => act(async () => tree.findByType("Area").props.sorter.onDrop(id, zone, to));
   await drop("all", "bar", 0);
-  assert.deepEqual(usePrefs.getState().barLayout, ["all", "index", "inbox", "chats"]);
-  const inbox = tree.findAllByType("View").find(row => row.props.accessibilityLabel?.startsWith("Inbox"));
-  assert.deepEqual(inbox.props.accessibilityActions.map(a => a.name), ["up", "down"]);
-  await act(async () => inbox.props.onAccessibilityAction({ nativeEvent: { actionName: "down" } }));
   assert.deepEqual(usePrefs.getState().barLayout, ["all", "index", "chats", "inbox"]);
+  const inbox = tree.findAllByType("View").find(row => row.props.accessibilityLabel?.startsWith("Inbox"));
+  assert.deepEqual(inbox.props.accessibilityActions.map(a => a.name), ["up"]);
+  await act(async () => inbox.props.onAccessibilityAction({ nativeEvent: { actionName: "up" } }));
+  assert.deepEqual(usePrefs.getState().barLayout, ["all", "index", "inbox", "chats"]);
   await drop("index", "bar", 3);
   await drop("index", "more", 0);
   await drop("inbox", "more", 0);
-  assert.deepEqual(usePrefs.getState().barLayout, ["all", "chats", "inbox", "index"]);
+  assert.deepEqual(usePrefs.getState().barLayout, ["all", "inbox", "chats", "index"]);
   await drop("projects", "bar", 1);
   assert.deepEqual(usePrefs.getState().bar, ["projects", "chats"]);
   await act(async () => tree.findByType("Button").props.onPress());

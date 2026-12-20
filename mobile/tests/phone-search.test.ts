@@ -43,7 +43,7 @@ for (const inbox of [undefined, "1"]) test(`Search opens the selected chat from 
       api: { send: (id, prompt) => opened.push([id, prompt]) },
     },
     "@/state/prefs": { usePrefs: pick => pick({ mainChat }), setPrefs: patch => opened.push(patch) },
-    "@/ui": new Proxy({ useTheme: () => ({ colors: {}, control: { field: 44 }, type: {} }), radius: {}, space: {} },
+    "@/ui": new Proxy({ useShape: () => ({ duo: true }), useTheme: () => ({ colors: {}, control: { field: 44 }, type: {} }), radius: {}, space: {} },
       { get: (kit, key) => key in kit ? kit[key] : key }),
   }).default;
   const screen = await mount(el(Search));
@@ -59,10 +59,12 @@ for (const inbox of [undefined, "1"]) test(`Search opens the selected chat from 
   const type = text => act(async () => input.props.onChangeText(text));
   await type("relay");
   assert.deepEqual(labels(), ["Threads", "Projects"]);
+  list.findAllByType("Row")[0].props.onPress();
+  assert.deepEqual(opened.splice(0), ["back", inbox ? "inbox:c" : "c"]);
   await type("@glory hi");
   assert.equal(list.findByType("Row").props.title, "Ask Glory");
   await act(async () => list.findByType("Row").props.onPress());
-  assert.deepEqual(opened.splice(0), [["thread:g", "hi"], "back", inbox ? "inbox:thread:g" : "thread:g"]);
+  assert.deepEqual(opened.splice(0), [["thread:g", "hi"], "back", "thread:g"]);
   await act(async () => tree.findByType("IconButton").props.onPress());
   assert.equal(input.props.value, "");
   assert.deepEqual(labels(), ["Recent threads", "Go to"]);

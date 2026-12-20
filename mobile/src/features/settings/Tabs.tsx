@@ -1,41 +1,67 @@
 // Hold and move any tab. Chat, Inbox and the menu stay reachable.
-import { ChevronsUpDown, GripHorizontal, Inbox, LayoutGrid, MessageCircle } from "lucide-react-native";
-import { StyleSheet, View } from "react-native";
+import { ChevronsUpDown, CircleMinus, CirclePlus, GripHorizontal, Inbox, LayoutGrid, MessageCircle } from "lucide-react-native";
+import { Alert, StyleSheet, View } from "react-native";
+import { useAppShortcuts } from "@/features/spaces/data";
+import { coverIcon } from "@/features/spaces/icons";
 import Animated from "react-native-reanimated";
 import { useSortScroll } from "@/features/spaces/useSortScroll";
 import { SortArea, SortCell, SortHandle, type SortItem, useSorter } from "@/features/spaces/sortable";
 import { setPrefs, usePrefs } from "@/state/prefs";
 import { usePlaces } from "@/features/all/usePlaces";
-import { ZONE_TITLES } from "@/features/all/places";
 import { PLACE_ICONS } from "@/features/all/placeIcons";
-import { BAR_MAX, barTabs, isPin, moveTab, PERMANENT, PINNABLE, type TabId, TABS, USUAL_BAR } from "@/state/tabs";
-import { Button, Label, Page, radius, space, T, useShape, useTheme } from "@/ui";
+import { appTab, BAR_MAX, barTabs, isAppTab, isPin, moveTab, PERMANENT, PINNABLE, type SavedTab, type TabId, TABS, USUAL_BAR } from "@/state/tabs";
+import { Button, IconButton, Label, Page, radius, space, T, useShape, useTheme } from "@/ui";
 
 const ICONS = { ...PLACE_ICONS, index: MessageCircle, inbox: Inbox, all: LayoutGrid };
 const capacity = BAR_MAX + PERMANENT.length;
 const LABELS = Object.fromEntries(TABS.map((tab) => [tab.id, tab.label])) as Record<TabId, string>;
 
 export default function Tabs() {
+  return <Page title="Tabs" caption="Hold a tab and drag it into place." scroll={false} quietLink contentStyle={{ gap: space.md }}><TabEditor /></Page>;
+}
+
+export function TabEditor({ inDrawer = false }: { inDrawer?: boolean }) {
   const { colors, control } = useTheme();
   const available = usePlaces();
   const saved = usePrefs((prefs) => prefs.bar);
   const layout = usePrefs((prefs) => prefs.barLayout);
   const { phoneDock } = useShape();
   const menu = phoneDock ? "More" : "All";
-  const visible = (id: TabId) => !isPin(id) || available.includes(id);
+  const shortcuts = useAppShortcuts();
+  const visible = (id: SavedTab) => isAppTab(id) ? available.includes("spaces") && shortcuts.has(id) : !isPin(id) || available.includes(id);
+  const title = (id: SavedTab) => isAppTab(id) ? shortcuts.get(id)?.app.title ?? "Space" : id === "all" ? menu : LABELS[id];
   const full = barTabs(saved, layout);
   const bar = full.filter(visible);
-  const rest = PINNABLE.filter((id) => visible(id) && !bar.includes(id));
+  const rest = [...shortcuts.keys(), ...PINNABLE].filter((id) => visible(id) && !bar.includes(id));
   const { scroll, scrollProps, onDragging } = useSortScroll();
-  const move = (id: TabId, to: number | null) => {
-    const next = moveTab(bar, id, to);
-    if (next.join() === bar.join()) return;
+  const save = (next: SavedTab[]) => {
     // Keep unavailable pins in their slots while there is room.
     for (const tab of full) {
       if (!visible(tab) && next.length < capacity) next.splice(full.indexOf(tab), 0, tab);
     }
     const pins = next.filter(isPin);
     setPrefs({ barLayout: next, ...(pins.join() !== saved.join() && { bar: pins }) });
+  };
+  const move = (id: SavedTab, to: number | null, at?: number) => {
+    if (to === null && isAppTab(id) && at !== undefined) {
+      const pins = [...usePrefs.getState().homePanels];
+      const from = pins.findIndex(pin => appTab(pin.panelId) === id);
+      if (from < 0) return;
+      const [pin] = pins.splice(from, 1);
+      const before = rest.filter(k => k !== id)[at];
+      const index = pins.findIndex(p => appTab(p.panelId) === before);
+      pins.splice(index < 0 ? pins.length : index, 0, pin!);
+      setPrefs({ homePanels: pins });
+    }
+    if (to !== null && !bar.includes(id) && bar.length === capacity) {
+      Alert.alert("Replace a tab", `Which tab should move to More to make room for ${title(id)}?`, [
+        ...bar.filter(isPin).map(old => ({ text: title(old), onPress: () => save(bar.map(k => k === old ? id : k)) })),
+        { text: "Cancel", style: "cancel" },
+      ]);
+      return;
+    }
+    const next = moveTab(bar, id, to);
+    if (next.join() !== bar.join()) save(next);
   };
   const { sorter, items } = useSorter({
     build: () => [
@@ -46,27 +72,27 @@ export default function Tabs() {
     ],
     scroll,
     onDragging,
-    onDrop: (key, zone, index) => move(key as TabId, zone === "bar" ? index : null),
+    onDrop: (key, zone, index) => move(key as SavedTab, zone === "bar" ? index : null, index),
   });
   const usual = full.join() === barTabs(USUAL_BAR).join() && !layout?.length;
   return (
-    <Page title="Tabs" caption="Hold a tab and drag it into place." scroll={false} quietLink contentStyle={{ gap: space.md }}>
-      <Animated.ScrollView {...scrollProps} contentContainerStyle={{ gap: space.lg }}>
+      <Animated.ScrollView {...scrollProps} contentContainerStyle={{ gap: space.lg, paddingHorizontal: inDrawer ? space.sm : 0 }}>
         <SortArea sorter={sorter}>
           <View>
             {items.map((item, at) => {
               if (item.kind === "head")
                 return (
                   <SortCell key={item.key} item={item} style={{ paddingTop: item.zone === "more" ? space.lg : 0 }}>
-                    <Label>{item.zone === "bar" ? ZONE_TITLES.bar + " · " + bar.length + " of " + capacity : ZONE_TITLES.more}</Label>
+                    <Label>{item.zone === "bar" ? "Tabs · " + bar.length + " of " + capacity : "More"}</Label>
                   </SortCell>
                 );
               if (item.kind !== "row") return null;
-              const id = item.key as TabId;
+              const id = item.key as SavedTab;
               const pinned = item.zone === "bar";
               const permanent = !isPin(id);
-              const Icon = id === "all" && phoneDock ? ChevronsUpDown : ICONS[id];
-              const label = id === "all" ? menu : LABELS[id];
+              const pin = isAppTab(id) ? shortcuts.get(id) : undefined;
+              const Icon = isAppTab(id) ? pin ? coverIcon(pin.app) : LayoutGrid : id === "all" && phoneDock ? ChevronsUpDown : ICONS[id];
+              const label = title(id);
               const index = bar.indexOf(id);
               const previous = items[at - 1];
               const actions = [
@@ -77,7 +103,9 @@ export default function Tabs() {
               return (
                 <SortCell key={item.key} item={item}>
                   {previous?.kind === "row" && <View style={{ height: StyleSheet.hairlineWidth, backgroundColor: colors.line, marginLeft: space.lg + 22 + space.md }} />}
-                  <SortHandle itemKey={item.key}>
+                  <View style={{ flexDirection: "row", alignItems: "center" }}>
+                  {!permanent && <IconButton icon={pinned ? CircleMinus : CirclePlus} label={`${pinned ? "Move to More" : "Add to tabs"}: ${label}`} size={44} onPress={() => move(id, pinned ? null : bar.at(-1) === "all" ? bar.length - 1 : bar.length)} />}
+                  <View style={{ flex: 1 }}><SortHandle itemKey={item.key}>
                     <View
                       accessible
                       accessibilityLabel={label + (pinned ? ", on your bar, place " + (bar.indexOf(id) + 1) + " of " + bar.length : ", not on your bar")}
@@ -98,17 +126,16 @@ export default function Tabs() {
                       </T>
                       <GripHorizontal size={20} color={colors.muted} strokeWidth={2} />
                     </View>
-                  </SortHandle>
+                  </SortHandle></View></View>
                 </SortCell>
               );
             })}
           </View>
         </SortArea>
         <T variant="footnote" color="muted" style={{ paddingHorizontal: space.xs }}>
-          {`Chat, Inbox and ${menu} stay on the bar. Drag other tabs to “${ZONE_TITLES.more}” to unpin them.`}
+          {`Drag to reorder. Chat, Inbox and ${menu} stay on the bar.`}
         </T>
         <Button title="Usual tabs" variant="secondary" wide disabled={usual} onPress={() => setPrefs({ bar: USUAL_BAR, barLayout: [] })} />
       </Animated.ScrollView>
-    </Page>
   );
 }

@@ -11,7 +11,8 @@ export { INBOX_WEATHER_CREDIT, type InboxWeather } from "../../../../desktop/src
 // A legacy weather-only grant must never authorize bots. All foreground consumers
 // share Device access; OS permission alone is not an app-level grant.
 let revision = 0;
-const enabled = () => useDevicePrefs.getState().sources.location === 'read';
+// While open (read) and Always (interact) both include weather.
+const enabled = () => !!useDevicePrefs.getState().sources.location;
 
 const source = createInboxWeather({
   visible: () => AppState.currentState === "active",

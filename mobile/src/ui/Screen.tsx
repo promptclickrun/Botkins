@@ -2,7 +2,7 @@
 import { router, Stack, useScrollToTop } from "expo-router";
 import { HeaderHeightContext } from "expo-router/react-navigation";
 import { CloudOff, RefreshCw, X } from "lucide-react-native";
-import { type ComponentRef, type ReactNode, type RefObject, useContext, useLayoutEffect, useRef } from "react";
+import { type ComponentRef, type ReactNode, type RefObject, createContext, useContext, useLayoutEffect, useRef, useState } from "react";
 import { ActivityIndicator, Platform, RefreshControl, ScrollView, type StyleProp, useWindowDimensions, View, type ViewStyle } from "react-native";
 import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -217,7 +217,7 @@ export function Page({ title, caption, actions, pinned, viewKey, children, tab, 
   };
   if (!scroll)
     return (
-      <View onAccessibilityEscape={onEscape} style={{ flex: 1, backgroundColor: hasBackdrop ? "transparent" : colors.canvas }}>
+      <View onAccessibilityEscape={onEscape} style={{ flex: 1, ...(tab && !pushedTab ? shape.margins : {}), backgroundColor: hasBackdrop ? "transparent" : colors.canvas }}>
         {hasBackdrop && <BackdropLayer backdrop={backdrop} />}
         {fixed}
         <View style={[{ flex: 1 }, padding, contentStyle]}>{body}</View>
@@ -226,7 +226,7 @@ export function Page({ title, caption, actions, pinned, viewKey, children, tab, 
     );
   const Scroller = keyboard ? KeyboardAwareScrollView : ScrollView;
   return (
-    <View onAccessibilityEscape={onEscape} style={{ flex: 1, backgroundColor: hasBackdrop ? "transparent" : colors.canvas }}>
+    <View onAccessibilityEscape={onEscape} style={{ flex: 1, ...(tab && !pushedTab ? shape.margins : {}), backgroundColor: hasBackdrop ? "transparent" : colors.canvas }}>
       {hasBackdrop && <BackdropLayer backdrop={backdrop} />}
       {fixed}
       <Scroller
@@ -275,20 +275,26 @@ export type SheetProps = {
   footer?: ReactNode;
 };
 
+/** In a Duo work page the same body closes its page, not the enclosing navigation stack. */
+export const WorkPage = createContext<(() => void) | undefined>(undefined);
+
 /** A screen shown as a sheet: a title, a way out, and one action. */
 export function Sheet({ title, children, action, onAction, actionDisabled, actionLoading, onClose, scroll = true, contentStyle, footer }: SheetProps) {
   const { colors, control, type } = useTheme();
-  const { fontScale, width } = useWindowDimensions();
+  const { fontScale, width: windowWidth } = useWindowDimensions();
+  const page = useContext(WorkPage);
+  const [measured, setMeasured] = useState(0);
+  const width = measured || windowWidth;
   const stacked = !!action && width < type.headline.fontSize * fontScale * 18;
   const backdrop = usePrefs((prefs) => prefs.backdrop);
   const hasBackdrop = backdrop !== "clean";
   const button = control.sheetButton;
   const insets = useSafeAreaInsets();
-  const close = onClose ?? (() => router.canGoBack() ? router.back() : router.replace("/"));
+  const close = onClose ?? page ?? (() => router.canGoBack() ? router.back() : router.replace("/"));
   // The native sheet lays out its direct children itself, so these views must not be flattened away.
   const closeIcon = <X size={18} color={colors.ink2} strokeWidth={2.4} />;
   const header = (
-    <View collapsable={false} style={{ minHeight: 60, flexDirection: "row", alignItems: "center", paddingHorizontal: space.lg, gap: space.sm }}>
+    <View collapsable={false} style={{ minHeight: 60, flexShrink: 0, flexDirection: "row", alignItems: "center", paddingHorizontal: space.lg, gap: space.sm }}>
       {hasBackdrop ? (
         <Tap onPress={close} accessibilityLabel="Close" sink={0.9} hitSlop={slopFor(button)}>
           <Glass interactive style={{ width: button, height: button, borderRadius: button / 2, alignItems: "center", justifyContent: "center", overflow: "hidden" }}>
@@ -300,16 +306,16 @@ export function Sheet({ title, children, action, onAction, actionDisabled, actio
           {closeIcon}
         </Tap>
       )}
-      {stacked ? <View style={{ flex: 1 }} /> : <T variant="headline" center style={{ flex: 1, paddingVertical: space.sm }} accessibilityRole="header">
+      {stacked ? <View style={{ flex: 1 }} /> : <T variant="headline" numberOfLines={2} center style={{ flex: 1, paddingVertical: space.sm }} accessibilityRole="header">
         {title}
       </T>}
-      <View style={{ minWidth: button, maxWidth: stacked ? "80%" : "45%", alignItems: "flex-end" }}>
+      <View style={{ minWidth: button, flexShrink: 1, maxWidth: stacked ? "80%" : "45%", alignItems: "flex-end" }}>
         {!!action &&
           (actionLoading ? (
             <ActivityIndicator color={colors.accent} />
           ) : (
             <Tap onPress={onAction} disabled={actionDisabled} accessibilityLabel={action} hitSlop={slopFor(button)} style={{ minHeight: button, paddingHorizontal: 14, borderRadius: button / 2, backgroundColor: actionDisabled ? colors.sunken : colors.primary, alignItems: "center", justifyContent: "center" }}>
-              <T variant="subhead" weight="700" color={actionDisabled ? "muted" : "onPrimary"}>
+              <T variant="subhead" numberOfLines={1} weight="700" color={actionDisabled ? "muted" : "onPrimary"}>
                 {action}
               </T>
             </Tap>
@@ -317,10 +323,11 @@ export function Sheet({ title, children, action, onAction, actionDisabled, actio
       </View>
     </View>
   );
-  const padding = { paddingHorizontal: space.xl, paddingTop: space.sm, paddingBottom: insets.bottom + space.xxl, gap: space.xl };
+  const padding = { paddingHorizontal: space.xl, paddingTop: space.sm, paddingBottom: page ? space.md : insets.bottom + space.xxl, gap: space.xl };
   return (
     <View
       collapsable={false}
+      onLayout={event => setMeasured(Math.round(event.nativeEvent.layout.width))}
       onAccessibilityEscape={() => {
         close();
         return true;
@@ -329,9 +336,10 @@ export function Sheet({ title, children, action, onAction, actionDisabled, actio
     >
       {hasBackdrop && <BackdropLayer backdrop={backdrop} />}
       {header}
-      {stacked && <T variant="headline" style={{ paddingHorizontal: space.xl, paddingBottom: space.sm }} accessibilityRole="header">{title}</T>}
+      {stacked && !scroll && <T variant="headline" numberOfLines={1} style={{ paddingHorizontal: space.xl, paddingBottom: space.sm }} accessibilityRole="header">{title}</T>}
       {scroll ? (
-        <KeyboardAwareScrollView style={{ flex: 1, backgroundColor: "transparent" }} contentContainerStyle={[padding, contentStyle]} keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive" showsVerticalScrollIndicator={false} bottomOffset={24}>
+        <KeyboardAwareScrollView style={{ flex: 1, minHeight: 0, backgroundColor: "transparent" }} contentContainerStyle={[padding, contentStyle]} keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive" showsVerticalScrollIndicator={false} bottomOffset={24}>
+          {stacked && <T variant="headline" accessibilityRole="header">{title}</T>}
           {children}
         </KeyboardAwareScrollView>
       ) : (

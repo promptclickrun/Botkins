@@ -2,13 +2,14 @@ import { router, Stack } from "expo-router";
 import {
   AudioLines, Bell, BookOpen, Boxes, BrainCircuit, Bug, ChartColumn, Clock3, Cpu, FlaskConical, GitBranch, HardDrive,
   Info, KeyRound, Layers, LibraryBig, MapPin, MessageCircle, MonitorSmartphone, MoonStar, Palette, PanelBottom, Puzzle,
-  Radio, Route, Search, ShieldCheck, SlidersHorizontal, Smartphone, UserRound, Users, UsersRound, Watch, Wrench, X,
+  Radio, Route, Search, ShieldCheck, SlidersHorizontal, Smartphone, UserRound, Users, UsersRound, Watch, Webhook, Wrench, X,
   type LucideIcon,
 } from "lucide-react-native";
 import { useRef, useState } from "react";
 import { ScrollView, TextInput, useWindowDimensions, View } from "react-native";
 import type { Preferences } from "@/link/types";
 import { locationSettingSummary } from "@/device/geofencesLogic";
+import { useHooksStore } from "@/features/hooks/data";
 import { defaultProviderOf, describeChoice } from "@/features/models/shared";
 import { hasProviderUpdate } from "@/features/models/providerSummary";
 import { dictationSummary } from "@/features/voice/settings/summary";
@@ -20,7 +21,7 @@ import { usePrefs } from "@/state/prefs";
 import { useProfile } from "@/state/profile";
 import { usePush } from "@/state/push";
 import { useApp } from "@/state/store";
-import { brand, Button, Chip, Dot, Group, IconButton, IconTile, Label, Page, radius, Row, space, T, themeById, useTheme } from "@/ui";
+import { brand, Button, Chip, Dot, Group, IconButton, IconTile, Label, Page, radius, Row, space, T, themeById, useShape, useTheme } from "@/ui";
 import { type Destination, destinations, directory, settingsResults } from "./directory";
 import { fleetSummary } from "./fleet";
 import { HARNESS_MIGRATION_NOTICE_TEXT, hasHarnessMigrationNotice, OMP_MIGRATED_NOTICE } from "./harnessChoices";
@@ -33,7 +34,7 @@ const icons: Record<string, LucideIcon> = {
   models: BrainCircuit, providers: Boxes, router: Route, usage: ChartColumn, appearance: Palette, chat: MessageCircle,
   voice: AudioLines, notifications: Bell, peopleHub: UsersRound, connections: Puzzle, security: ShieldCheck,
   devices: MonitorSmartphone, advanced: SlidersHorizontal, profile: UserRound, team: UsersRound, people: Users, personalities: UserRound,
-  computers: Layers, tools: Wrench, skills: LibraryBig, github: GitBranch, channels: Radio, wiki: BookOpen, runtime: Cpu,
+  computers: Layers, tools: Wrench, skills: LibraryBig, hooks: Webhook, github: GitBranch, channels: Radio, wiki: BookOpen, runtime: Cpu,
   location: MapPin, watch: Watch, device: Smartphone, tabs: PanelBottom, quiet: MoonStar, style: Palette, storage: HardDrive,
   about: Info, experimental: FlaskConical, feedback: Bug, history: Clock3, credentials: KeyRound, approvals: ShieldCheck,
 };
@@ -41,7 +42,9 @@ const icons: Record<string, LucideIcon> = {
 type Summaries = Record<string, string | undefined>;
 
 export function DirectoryRows({ rows, summaries = {} }: { rows: Destination[]; summaries?: Summaries }) {
-  const { width, fontScale } = useWindowDimensions();
+  const { width: windowWidth, fontScale } = useWindowDimensions();
+  const shape = useShape();
+  const width = windowWidth - shape.left - shape.right - (shape.margins.marginRight ?? 0);
   const { type } = useTheme();
   if (!rows.length) return null;
   return (
@@ -173,12 +176,15 @@ export function Connections() {
   const skills = useSkills(access.skills);
   const disabled = usePart("skills")?.disabled;
   const serverId = usePart("meta")?.serverId;
+  // Known once Hooks was opened on this computer; the count is not part of the phone's state.
+  const hooks = useHooksStore(state => (state.host === serverId ? state.hooks : undefined));
   const pending = usePart("channels")?.filter(channel => !channel.hostId || channel.hostId === serverId)
     .reduce((count, channel) => count + (channel.pendingPairings?.length ?? 0), 0);
   return <Hub id="connections" summaries={{
     tools: tools && tools.filter(tool => tool.enabled).length + " on",
     skills: skills && skills.filter(skill => skill.enabled && !disabled?.includes(skill.name)).length + " on",
     channels: pending ? pending + " pending" : undefined,
+    hooks: hooks ? hooks.filter(hook => hook.enabled).length + " on" : undefined,
   }} />;
 }
 

@@ -15,6 +15,17 @@ export type PhoneTool = {
 };
 
 export const PHONE_TOOLS = {
+  phone_home_control: { source: "homekit", level: "interact", args: ["deviceId", "accessory", "room", "home", "power", "brightness"], label: "Controlled an Apple Home accessory" },
+  phone_home_list: { source: "homekit", level: "read", args: ["deviceId", "homeId", "roomId", "accessoryId", "offset", "limit"], label: "Listed your Apple Home accessories" },
+  phone_home_status: { source: "homekit", level: "read", args: ["deviceId", "homeId", "roomId", "accessoryId", "offset", "limit"], label: "Read your Apple Home accessories" },
+  phone_home_run_scene: { source: "homekit", level: "interact", args: ["deviceId", "homeId", "sceneId"], label: "Ran an Apple Home scene" },
+  phone_home_set: { source: "homekit", level: "interact", args: ["deviceId", "homeId", "accessoryId", "serviceId", "characteristicId", "action", "value"], label: "Changed an Apple Home accessory" },
+  phone_reminder_lists: { source: "reminders", level: "read", args: ["deviceId"], label: "Listed your reminder lists" },
+  phone_reminders: { source: "reminders", level: "read", args: ["deviceId", "listId", "query", "status", "from", "to", "limit"], label: "Found reminders" },
+  phone_reminder_get: { source: "reminders", level: "read", args: ["deviceId", "id"], label: "Read a reminder" },
+  phone_reminder_create: { source: "reminders", level: "interact", args: ["deviceId", "title", "listId", "notes", "due", "alertMinutes", "priority"], label: "Created a reminder" },
+  phone_reminder_update: { source: "reminders", level: "interact", args: ["deviceId", "id", "title", "listId", "notes", "due", "alertMinutes", "priority", "completed", "clearDue", "clearAlert"], label: "Updated a reminder" },
+  phone_reminder_delete: { source: "reminders", level: "interact", hands: true, args: ["deviceId", "id"], label: "Deleted a reminder" },
   phone_alarm_list: { source: "alarms", level: "read", args: ["deviceId"], label: "Listed your Botkins alarms" },
   phone_alarm_create: { source: "alarms", level: "interact", args: ["deviceId", "title", "at"], label: "Set an alarm" },
   phone_alarm_cancel: { source: "alarms", level: "interact", args: ["deviceId", "id"], label: "Cancelled an alarm" },
@@ -43,12 +54,18 @@ export const PHONE_TOOLS = {
   phone_music_add_playlist: { source: "music", level: "interact", args: ["playlistId", "songIds"], label: "Added songs to an Apple Music playlist" },
   phone_music_add_library: { source: "music", level: "interact", args: ["id", "type"], label: "Added music to your library" },
   phone_mail_compose: { source: "mail", level: "interact", args: ["to", "cc", "bcc", "subject", "body", "html"], hands: true, label: "Opened an email for you" },
+  phone_messages_compose: { source: "messages", level: "interact", args: ["to", "contact", "body", "picture"], hands: true, label: "Opened a text for you" },
 } satisfies Record<string, PhoneTool>;
 
 export type PhoneToolName = keyof typeof PHONE_TOOLS;
 
-export const SOURCES: DeviceSource[] = ["alarms", "calendar", "contacts", "health", "location", "photos", "music", "mail"];
-export const SOURCE_NAMES: Record<DeviceSource, string> = { alarms: "Alarms", calendar: "Calendar", contacts: "Contacts", health: "Health", location: "Location", photos: "Photos", music: "Apple Music", mail: "Mail" };
+export const SOURCES: DeviceSource[] = ["alarms", "homekit", "calendar", "reminders", "contacts", "health", "location", "photos", "music", "mail", "messages"];
+export const SOURCE_NAMES: Record<DeviceSource, string> = { alarms: "Alarms", calendar: "Calendar", reminders: "Reminders", homekit: "Apple Home", contacts: "Contacts", health: "Health", location: "Location", photos: "Photos", music: "Apple Music", mail: "Mail", messages: "Messages" };
+export const APPLE_ACCESS = { homekit: "device-homekit-v1", reminders: "device-reminders-v1" } as const;
+/** Discovery, readings, scenes and typed controls. Needs its own explicit grant; v1 stays control only. */
+export const HOME_V2 = "device-homekit-v2";
+export const HOME_V2_TOOLS: readonly string[] = ["phone_home_list", "phone_home_status", "phone_home_run_scene", "phone_home_set"];
+export const isAppleSource = (source?: DeviceSource): source is keyof typeof APPLE_ACCESS => source === "reminders" || source === "homekit";
 
 const RANK: Record<DeviceLevel, number> = { off: 0, read: 1, interact: 2 };
 
@@ -56,9 +73,13 @@ export function toolOf(name: string): PhoneTool | undefined {
   return Object.prototype.hasOwnProperty.call(PHONE_TOOLS, name) ? (PHONE_TOOLS as Record<string, PhoneTool>)[name] : undefined;
 }
 
-/** The levels a source offers: off, and each level some tool needs. Location has nothing to change; Mail has nothing to read. */
+/**
+ * The levels a source offers: off, and each level some tool needs. Mail has nothing to read. Location's
+ * interact is "Always": phone_location also takes a fresh, precise fix with Botkins in the background.
+ */
 export function levelsOf(source: DeviceSource): DeviceLevel[] {
-  const needed = new Set(Object.values(PHONE_TOOLS as Record<string, PhoneTool>).filter((tool) => tool.source === source).map((tool) => tool.level));
+  const needed = new Set<DeviceLevel>(Object.values(PHONE_TOOLS as Record<string, PhoneTool>).filter((tool) => tool.source === source).map((tool) => tool.level));
+  if (source === "location") needed.add("interact");
   return ["off", ...(["read", "interact"] as const).filter((level) => needed.has(level))];
 }
 

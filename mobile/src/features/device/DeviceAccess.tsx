@@ -3,7 +3,10 @@ import { ExternalLink, Laptop, Mail, MessageCircle } from "lucide-react-native";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Alert, AppState, Linking, Platform, View } from "react-native";
 import type { Access } from "@/device/access";
-import { levelsOf, SOURCE_NAMES, SOURCES, toolLabel, toolOf } from "@/device/tools";
+import { AgentLimits } from "./AgentLimits";
+import { APPLE_ACCESS, HOME_V2, isAppleSource, levelsOf, SOURCE_NAMES, SOURCES, toolLabel, toolOf } from "@/device/tools";
+import { homeAccess, homeV2Available } from "@/device/home";
+import { remindersAvailable } from "@/device/reminders";
 import type { DeviceLevel, DeviceSource } from "@/link/types";
 import { BACKGROUND_SYNC } from "@/features/bots/proactive";
 import { connectionTrust, sourceTrust, TRUST_OPTIONS, trustSummary } from "@/features/tools/shared";
@@ -20,7 +23,7 @@ type Held = { access?: Access; refused?: boolean };
 
 const LEVEL_WORDS: Record<DeviceLevel, string> = { off: "Off", read: "Read", interact: "Interact" };
 const MAC_WORDS: Record<DeviceLevel, string> = { off: "Off. Turn it on in Botkins on your Mac", read: "Read", interact: "Read and interact" };
-const PHONE_SOURCES = Platform.OS === "ios" ? SOURCES : SOURCES.filter((source) => source !== "music");
+const PHONE_SOURCES = Platform.OS === "ios" ? SOURCES : SOURCES.filter((source) => source !== "music" && source !== "messages" && !isAppleSource(source));
 
 const usable = (access: Access | undefined) => access?.state === "granted" || access?.state === "limited" || access?.state === "asked";
 const openSettings = () => void Linking.openSettings().catch(() => {});
@@ -40,14 +43,20 @@ function statusOf(source: DeviceSource, level: DeviceLevel, held: Held): string 
   return undefined;
 }
 
-function SourceCard({ source, held, onHeld }: { source: DeviceSource; held: Held; onHeld: (source: DeviceSource, held: Held) => void }) {
+function SourceCard({ source, held, onHeld, homeV2 }: { source: DeviceSource; held: Held; onHeld: (source: DeviceSource, held: Held) => void; homeV2: boolean }) {
   const ui = SOURCE_UI[source];
   const level = useDevicePrefs((state) => state.sources[source] ?? "off");
+  const legacy = useDevicePrefs(state => source === "homekit" && level === "interact" && !state.homekitV2);
   const [busy, setBusy] = useState(false);
-  const levels = levelsOf(source);
+  const oldHome = source === "homekit" && !homeV2;
+  const selected = legacy && homeV2 ? "legacy" : oldHome && level === "read" ? "off" : level;
+  const options: { value: DeviceLevel | "legacy"; label: string }[] = levelsOf(source)
+    .filter(value => !oldHome || value !== "read")
+    .map(value => ({ value, label: oldHome && value === "interact" ? "Allow control" : ui.labels?.[value] ?? LEVEL_WORDS[value] }));
+  if (selected === "legacy") options.splice(1, 0, { value: "legacy", label: "By name" });
 
-  const change = async (next: DeviceLevel) => {
-    if (next === level || busy) return;
+  const change = async (next: DeviceLevel | "legacy") => {
+    if (next === "legacy" || (next === level && selected !== "legacy") || busy) return;
     if (next === "off") {
       await setSourceLevel(source, "off").catch(() => Alert.alert('Could not save this change. Try again before closing Botkins.'));
       onHeld(source, { access: held.access });
@@ -63,7 +72,7 @@ function SourceCard({ source, held, onHeld }: { source: DeviceSource; held: Held
     setBusy(false);
     // If the phone said no, keep the previous level and offer Settings.
     if (!usable(access)) return onHeld(source, { access, refused: access.state === "denied" || access.state === "undetermined" });
-    await setSourceLevel(source, next).catch(() => Alert.alert('Could not save this change. Try again before closing Botkins.'));
+    await setSourceLevel(source, next, source === "homekit" ? { homekitV2: homeV2 } : undefined).catch(() => Alert.alert('Could not save this change. Try again before closing Botkins.'));
     onHeld(source, { access });
   };
 
@@ -73,6 +82,10 @@ function SourceCard({ source, held, onHeld }: { source: DeviceSource; held: Held
   const unavailable = held.access?.state === "unavailable";
   const name = SOURCE_NAMES[source];
 
+  const summary = oldHome ? (level === "interact" ? "Bots can control accessories by name only." : "Apple Home is off for this computer.")
+    : selected === "legacy" ? "You allow control by name only. Read shares rooms, accessories and live values. Interact also lets bots run scenes and change devices."
+    : source === "alarms" && unavailable ? held.access?.reason : ui.says[source === "alarms" && !usable(held.access) ? "off" : level];
+  const note = oldHome ? "Update Botkins on both devices for readings and scenes." : ui.note;
   return (
     <Group>
       <View style={{ paddingHorizontal: space.lg, paddingVertical: space.md, gap: space.md }}>
@@ -88,17 +101,17 @@ function SourceCard({ source, held, onHeld }: { source: DeviceSource; held: Held
           )}
         </View>
         <Segmented
-          options={levels.map((value) => ({ value, label: ui.labels?.[value] ?? LEVEL_WORDS[value] }))}
-          value={level}
+          options={options}
+          value={selected}
           onChange={(next) => void change(next)}
         />
         <View style={{ gap: 2 }}>
           <T variant="footnote" color="muted">
-            {source === "alarms" && unavailable ? held.access?.reason : ui.says[source === "alarms" && !usable(held.access) ? "off" : level]}
+            {summary}
           </T>
-          {!!ui.note && (
+          {!!note && (
             <T variant="footnote" color="muted">
-              {ui.note}
+              {note}
             </T>
           )}
         </View>
@@ -106,6 +119,7 @@ function SourceCard({ source, held, onHeld }: { source: DeviceSource; held: Held
       {denied && <Row title="Open Settings" tone="accent" leading={<IconTile icon={ExternalLink} size={28} />} onPress={openSettings} />}
       {!denied && limited && <Row title={ui.more!.label} tone="accent" onPress={() => void ui.more!.run().then(() => ui.check(level as On).then((access) => onHeld(source, { access })), () => {})} />}
       {!denied && source === "health" && level !== "off" && held.access?.state === "asked" && <Row title="Health settings" subtitle="Choose what Botkins may read" tone="accent" onPress={openSettings} />}
+      {!denied && source === "location" && level === "interact" && held.access?.approximate && <Row title="Turn on Precise Location" subtitle="Bots get only an approximate area until you do" tone="accent" onPress={openSettings} />}
     </Group>
   );
 }
@@ -210,6 +224,7 @@ export default function DeviceAccess() {
   const meta = usePart("meta");
   const sources = useDevicePrefs((state) => state.sources);
   const [held, setHeld] = useState<Partial<Record<DeviceSource, Held>>>({});
+  const [homeAvailable, setHomeAvailable] = useState(false);
   const onHeld = useCallback((source: DeviceSource, next: Held) => setHeld((all) => ({ ...all, [source]: next })), []);
 
   const heldNow = useRef(held);
@@ -220,6 +235,7 @@ export default function DeviceAccess() {
   // Recheck when the person returns from Settings. Check alarm support even while off.
   const look = useCallback(async () => {
     const levels = useDevicePrefs.getState().sources;
+    if (Platform.OS === "ios") setHomeAvailable((await homeAccess()).state !== "unavailable");
     const found = await Promise.all(
       PHONE_SOURCES.map(async (source) => {
         const level = levels[source] ?? "off";
@@ -252,7 +268,14 @@ export default function DeviceAccess() {
 
   const old = meta && !meta.capabilities?.includes("device-v1");
   const alarms = useHostCapability(ALARM_CAPABILITY);
-  const member = useHostMember();
+  const messages = useHostCapability("device-messages-v1");
+  const policy = useHostCapability("device-policy-v1");
+  const home = useHostCapability(APPLE_ACCESS.homekit);
+  const homeV2 = useHostCapability(HOME_V2) && homeV2Available();
+  const reminders = useHostCapability(APPLE_ACCESS.reminders);
+  // A member's own phone serves their bots on a computer with "member-device-v1".
+  const ownPhone = useHostCapability("member-device-v1");
+  const member = useHostMember() && !ownPhone;
 
   return (
     <Page title="Device access" caption="Bots can use what you turn on here.">
@@ -262,9 +285,14 @@ export default function DeviceAccess() {
         </T>
       )}
       {!member && meta && !old && !alarms && <T variant="footnote" color="muted">Update Botkins on your computer to use alarms.</T>}
-      {PHONE_SOURCES.filter((source) => source !== "alarms" || (alarms && !member)).map((source) => (
-        <SourceCard key={source} source={source} held={held[source] ?? {}} onHeld={onHeld} />
+      {PHONE_SOURCES.filter(source => {
+        if (source === "homekit") return !member && policy && home && homeAvailable;
+        if (source === "reminders") return !member && policy && reminders && remindersAvailable();
+        return source === "messages" ? messages && !member : source !== "alarms" || (alarms && !member);
+      }).map((source) => (
+        <SourceCard key={source} source={source} held={held[source] ?? {}} onHeld={onHeld} homeV2={homeV2} />
       ))}
+      {!member && <AgentLimits appleHome={homeAvailable && home} homeV2={homeV2} reminders={Platform.OS === "ios" && reminders && remindersAvailable()} />}
       <MacTools />
       <Activity />
     </Page>

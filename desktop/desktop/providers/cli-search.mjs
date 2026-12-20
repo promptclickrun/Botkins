@@ -38,8 +38,13 @@ function appFolders(command, platform, home, env, systemDirs) {
   if (!app) return [];
   if (platform === "darwin") {
     const roots = [join(home, "Applications"), ...(systemDirs === undefined ? ["/Applications"] : [])];
-    // Never launch the GUI executable (often the same name on a case-insensitive volume).
-    return roots.flatMap(dir => ["Resources", "Resources/bin", "Resources/app/bin"].map(sub => join(dir, app + ".app", "Contents", sub)));
+    // The nested CodexCLI helper has its own executable. Never search the outer GUI's MacOS folder.
+    return roots.flatMap(dir => {
+      const resources = join(dir, app + ".app", "Contents/Resources");
+      const folders = [resources, join(resources, "bin"), join(resources, "app/bin")];
+      if (command === "codex") folders.push(join(dir, "ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS"));
+      return folders;
+    });
   }
   if (platform === "win32") {
     const roots = [join(env.LOCALAPPDATA || join(home, "AppData", "Local"), "Programs"), env.ProgramFiles].filter(safePath);

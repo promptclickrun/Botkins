@@ -26,7 +26,7 @@ import { EmptyState, Group, IconTile, Label, Loading, Page, ProviderIcon, Row, s
 import { defaultProviderOf, describeChoice } from "./shared";
 import { COMPUTER_USE_MODEL_CAP, MODEL_INHERIT, MODEL_TITLE } from "../../../../desktop/src/shared/computerUseMode";
 import { providerBadge } from "./status";
-import { availableModels, cliStatus, hasProviderUpdate, modelCountLabel } from "./providerSummary";
+import { availableModels, cliStatus, hasProviderUpdate, modelCountLabel, pendingUpdates } from "./providerSummary";
 
 // Tracks one-time update notices per provider@version so the toast never nags repeatedly.
 const seenCliUpdateNotices = new Set<string>();
@@ -72,15 +72,17 @@ export default function Providers() {
   useEffect(() => {
     if (!canCheck || !live || !providers) return;
     const hostKey = providersHostId ?? "primary";
-    const outdated = providers.filter((p) => p.enabled && p.cliUpdate?.latestVersion && hasProviderUpdate(p.cliUpdate));
-    const fresh = outdated.filter((p) => !seenCliUpdateNotices.has(`${hostKey}:${p.id}@${p.cliUpdate!.latestVersion}`));
+    const outdated = providers.filter(p => p.enabled && hasProviderUpdate(p.cliUpdate) && (p.cliUpdate?.latestVersion || p.cliUpdate?.runtime?.latestVersion));
+    const key = (p: (typeof outdated)[number]) => `${hostKey}:${p.id}@${p.cliUpdate?.runtime ? pendingUpdates(p.cliUpdate) : p.cliUpdate?.latestVersion}`;
+    const fresh = outdated.filter(p => !seenCliUpdateNotices.has(key(p)));
     if (!fresh.length) return;
-    for (const p of fresh) seenCliUpdateNotices.add(`${hostKey}:${p.id}@${p.cliUpdate!.latestVersion}`);
+    for (const p of fresh) seenCliUpdateNotices.add(key(p));
     const first = fresh[0];
-    const name = first.id === "copilot" ? `${first.name} SDK` : first.name;
+    const name = first.id === "copilot" && !first.cliUpdate?.runtime ? `${first.name} SDK` : first.name;
+    const changes = first.cliUpdate?.runtime ? pendingUpdates(first.cliUpdate) : `${first.cliUpdate!.installedVersion ?? ""} -> ${first.cliUpdate!.latestVersion}`.trim();
     const message =
       fresh.length === 1
-        ? `${name} update available: ${first.cliUpdate!.installedVersion ?? ""} -> ${first.cliUpdate!.latestVersion}`.replace("  ->", " ->")
+        ? `${name} update available: ${changes}`
         : `${fresh.length} provider updates available`;
     showToast(message, "info");
   }, [canCheck, live, providers, providersHostId]);
@@ -230,6 +232,11 @@ export function ModelDefaults() {
   // The Default computer-use model ("computer-use-model-v1"), the owner's. Without it computer use runs on the current chat's model.
   const computerUseModels = useHostCapability(COMPUTER_USE_MODEL_CAP) && !member;
   const computerUse = describeChoice(settings?.computerUseModel, models, defaultProviderOf(providers));
+  // The owner's Avatar generation model ("avatar-generation-v2", with Bot Studio's "generated-avatars-v1"). Unset is Automatic.
+  const avatarSetting = useHostCapability("avatar-generation-v2");
+  const generatedAvatars = useHostCapability("generated-avatars-v1");
+  const avatarModels = avatarSetting && generatedAvatars && !member;
+  const avatar = describeChoice(settings?.avatarModel, models, defaultProviderOf(providers));
   // The Default compaction model & compact-on-resume window ("compaction-models-v1").
   const compactionModels = useHostCapability("compaction-models-v1");
   const compaction = describeChoice(settings?.compactionModel, models, defaultProviderOf(providers));
@@ -251,6 +258,9 @@ export function ModelDefaults() {
   // The Backup model and what is on hold, on a computer that has them ("model-failover-v1").
   const failover = useHostCapability("model-failover-v1");
   const backup = describeChoice(settings?.backupModel, models, defaultProviderOf(providers));
+  // The owner's rules for delegated work ("orchestration-rules-v1"), on their own page.
+  const orchestration = useHostCapability("orchestration-rules-v1") && !member && canManageSettings;
+  const orchestrationCount = settings?.orchestrationRules?.length ?? 0;
 
   return (
     <Page title="Model defaults">
@@ -295,6 +305,17 @@ export function ModelDefaults() {
             subtitleLines={0}
             chevron={canManage}
             onPress={canManage ? () => router.push({ pathname: "/chat/model", params: { scope: "computerUse" } }) : undefined}
+          />
+        )}
+        {avatarModels && (
+          <Row
+            leading={<ProviderIcon provider={avatar.provider} name={avatar.providerLabel} size={36} tile />}
+            title="Avatar generation"
+            subtitle={models ? (settings?.avatarModel ? avatar.label : "Automatic") : undefined}
+            titleLines={0}
+            subtitleLines={0}
+            chevron={canManage}
+            onPress={canManage ? () => router.push({ pathname: "/chat/model", params: { scope: "avatar" } }) : undefined}
           />
         )}
         {compactionModels && (
@@ -378,13 +399,17 @@ export function ModelDefaults() {
           />
         )}
         {failover && <Row title="On hold" chevron onPress={() => router.push("/models/holds")} />}
+        {orchestration && (
+          <Row title="Orchestration rules" subtitle={orchestrationCount ? orchestrationCount + (orchestrationCount === 1 ? " rule" : " rules") : "None"} chevron onPress={() => router.push("/models/orchestration")} />
+        )}
       </Group>
-      {(routineModels || subagentModels || computerUseModels || compactionModels || upkeepModels || failover) && (
+      {(routineModels || subagentModels || computerUseModels || avatarModels || compactionModels || upkeepModels || failover) && (
         <T variant="footnote" color="muted" style={{ marginTop: -space.md, paddingHorizontal: space.lg }}>
           {[
             routineModels && "Routines use their own default unless they choose a model. With none set, they use the bot's model, then the default model.",
             subagentModels && "Subagents use their default unless the bot that starts one names a model. With none set, they use their parent chat's model.",
             computerUseModels && "Standard and real-time computer use run on the computer-use model. With none set, they use the current chat's model.",
+            avatarModels && "Bot Studio draws avatars with the avatar generation model. Automatic uses a faster model with Low thinking on your default model's plan when it can.",
             compactionModels && "Compact on resume summarizes large idle chats on the compaction model before your next turn. With none set, it uses the chat's model.",
             upkeepModels && !member && "Upkeep and proactive alerts use the bot's low-cost model if you leave this unset.",
             failover && "When a model reaches its usage limit or its provider signs out, the turn goes on with the Backup model, if it can do what the turn needs.",

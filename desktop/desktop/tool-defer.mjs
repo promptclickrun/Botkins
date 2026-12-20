@@ -478,10 +478,10 @@ export function recentToolsForRun(state, { chat = null, run = null, task = null,
 }
 
 /** The bot's configured MCP servers with why each would have no tools, asked only when a search names a family. */
-function mcpStatus(ws, bot, family) {
+function mcpStatus(ws, bot, family, chat, task) {
   if (typeof family !== "string" || !family.trim()) return [];
   try {
-    return ws?.mcpApps?.searchStatus?.(bot) ?? [];
+    return ws?.mcpApps?.searchStatus?.(bot, chat, task) ?? [];
   } catch {
     return [];
   }
@@ -492,10 +492,10 @@ function mcpStatus(ws, bot, family) {
  * filter, `family_total` those the filter keeps, and `unavailable` the configured MCP servers the filter names
  * that have no tools in the turn, each with why.
  */
-function searchCounts(result, { ws, bot, family, deferredTools }) {
+function searchCounts(result, { ws, bot, chat = null, task = null, family, deferredTools }) {
   const fam = typeof family === "string" && family.trim() ? family.trim().toLowerCase() : null;
   const all = deferredTools.filter((t) => t?.name);
-  const unavailable = fam ? mcpUnavailable(fam, mcpStatus(ws, bot, fam), all) : [];
+  const unavailable = fam ? mcpUnavailable(fam, mcpStatus(ws, bot, fam, chat, task), all) : [];
   return {
     ...result,
     total_deferred: all.length,
@@ -631,7 +631,7 @@ export function createDeferralBridge({
         family: family ?? null,
         limit: MAX_SEARCH_RESULTS,
       });
-      return searchCounts({ results }, { ws, bot, family, deferredTools: deferredList });
+      return searchCounts({ results }, { ws, bot, chat, task, family, deferredTools: deferredList });
     },
   });
 
@@ -784,6 +784,8 @@ export function createDeferralBridge({
 export function createClaudeGatewaySearchTool({
   ws = null,
   bot = null,
+  chat = null,
+  task = null,
   sessionKey = null,
   gateway = null,
   deferredTools = [],
@@ -824,7 +826,7 @@ export function createClaudeGatewaySearchTool({
           limit,
           extraTools: deferredTools,
           usageCounts,
-          mcpServers: mcpStatus(ws, bot, family),
+          mcpServers: mcpStatus(ws, bot, family, chat, task),
         });
       }
       const results = searchDeferredTools({
@@ -841,7 +843,7 @@ export function createClaudeGatewaySearchTool({
           matches: results,
           tool_references: results.map((r) => r.name),
         },
-        { ws, bot, family, deferredTools },
+        { ws, bot, chat, task, family, deferredTools },
       );
     },
   });

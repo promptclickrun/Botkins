@@ -25,11 +25,16 @@
 //   - Composio: COMPOSIO_MANAGE_CONNECTIONS from the computer's Composio tool, recognized by the server
 //     and the tool's name, puts a Connect card in the chat for each app it started connecting
 //     (desktop/connects.mjs) and tells the model so, without the sign-in page.
+import { personHome } from "./person-home.mjs";
+import { chatAudience, personalAccountPerson } from "./continuity-guard.mjs";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { writeAtomic } from "./atomic-write.mjs";
 import { join } from "node:path";
-import { Client, SSEClientTransport, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
+import { Client, ProtocolError, SSEClientTransport, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
+import { TasksClientExtension, TASKS_EXTENSION_ID } from "@modelcontextprotocol/client/ext/tasks";
+import { McpTasks } from "./mcp-tasks.mjs";
 import { getDefaultEnvironment, StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { defineTool, PREPARE_INTERACTION } from "./providers/provider.mjs";
 import { displayValue } from "./display.mjs";
@@ -44,6 +49,7 @@ import {
   rawMcpOperationName,
 } from "./tool-policy.mjs";
 import {
+  canUseRecipientGrants,
   canUseRecipientGrantsForCard,
   evaluateRecipientSendApproval,
   modeAllowsRecipientSend,
@@ -55,6 +61,7 @@ import { createSpanWriter, serverTimingMs } from "./mcp-spans.mjs";
 import { agentOriginOf, turnLive } from "./child-work.mjs";
 import { McpCatalog, unavailableReason } from "./mcp-tool-catalog.mjs";
 import { MIN_SECRET_LENGTH } from "./plugin-runtime.mjs";
+import { allowsOf, himalayaMessageReview, himalayaSendAccount, himalayaSendKind, isHimalayaServer } from "./himalaya.mjs";
 import {
   composioMetaToolDeniedSlugs,
   composioToolBlockedInBackground,
@@ -75,6 +82,10 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 export const MCP_APPS = "mcp-apps-v1";
 export const UI_EXTENSION = "io.modelcontextprotocol/ui";
 export const VIEW_MIME = "text/html;profile=mcp-app";
+const viewCapabilities = () => ({ extensions: { [UI_EXTENSION]: { mimeTypes: [VIEW_MIME] } } });
+const taskClients = new WeakMap();
+const acceptsTasks = client => client?.getProtocolEra?.() === "modern" &&
+  !!client.getServerCapabilities()?.extensions?.[TASKS_EXTENSION_ID] && taskClients.has(client);
 export const MAX_VIEW_HTML = 2_000_000;
 const MAX_PAYLOAD = 1_000_000;
 const MAX_ARGS = 200_000;
@@ -285,6 +296,17 @@ function unknownTool(error) {
   return (error?.code === -32602 || error?.code === -32601) && UNKNOWN_TOOL.test(String(error?.message));
 }
 
+// A provisional receipt guards against replay. Discard it only on an explicit rejection,
+// not a timeout, lost response or invalid output after the tool may have run. The SDK also
+// uses InvalidRequest/InvalidParams for its own post-call structured output checks.
+function rejectedBeforeTask(error) {
+  if (error?.mcpDrop) return error.mcpDrop === 'unsent' || error.mcpDrop === 'refused';
+  if (error?.name === 'UnauthorizedError' || [400, 401, 403, 405, 413, 415, 422, 429].includes(error?.status)) return true;
+  if (!(error instanceof ProtocolError)) return false;
+  if (/output schema|validate structured content/i.test(error.message)) return false;
+  return [-32700, -32600, -32601, -32602, -32021, -32022, -32042, 401, 403].includes(error.code);
+}
+
 /**
  * Whether a tools/call result is an error whose text says the server doesn't know the tool. Stricter than
  * `unknownTool`: a tool's own error ("Tool error: file not found") must not count, so only "unknown tool",
@@ -362,6 +384,8 @@ export class Upstream {
     this.version = version;
     this.auth = auth;
     this.fetch = fetch;
+    /** Async turn-local authorization checks for one HTTP request on a shared MCP transport. */
+    this.requestScope = new AsyncLocalStorage();
     this.client = null;
     /** idle | opening | open | closing | closed */
     this.state = "idle";
@@ -382,6 +406,14 @@ export class Upstream {
   /** Requests in flight on the current connection. */
   get busy() {
     return (this.client && this.inflight.get(this.client)) || 0;
+  }
+  /** Runs work under the live authorization check of the turn that owns this request. */
+  withRequestScope(alive = () => {}, work) {
+    const check = typeof alive === "function" ? alive : () => {};
+    return this.requestScope.run(check, () => {
+      check();
+      return work();
+    });
   }
   /** Runs one request on `client`, counted as in flight, and lets go of the connection when it dropped under it. */
   async request(client, work) {
@@ -413,19 +445,26 @@ export class Upstream {
     const origin = new URL(config.url).origin;
     // The server's headers, and its sign-in's token for its own address only. A refused token is renewed once.
     const fetch = async (url, init = {}) => {
+      const check = () => this.requestScope.getStore()?.();
+      check();
       const headers = new Headers(init.headers);
       for (const [name, value] of Object.entries(config.headers ?? {})) if (!headers.has(name)) headers.set(name, value);
       const same = new URL(String(url)).origin === origin;
       if (same && this.auth) {
         const token = await this.auth("initial");
+        check();
         if (token) headers.set("Authorization", token);
       }
+      check();
       let response = await this.fetch(url, { ...init, headers, redirect: same ? "error" : init.redirect });
+      check();
       if (response.status === 401 && same && this.auth) {
         const token = await this.auth("reauth");
+        check();
         if (token) {
           headers.set("Authorization", token);
           response = await this.fetch(url, { ...init, headers, redirect: "error" });
+          check();
         }
       }
       const timing = serverTimingMs(response.headers?.get?.("server-timing"));
@@ -447,16 +486,19 @@ export class Upstream {
    * it, and a failed handshake cleans it up before the error is returned. A connection that dropped or was
    * closed for being idle (`disconnect`) opens again on the next request; one closed for good (`close`) never does.
    */
-  open() {
+  open({ alive = () => {} } = {}) {
     this.used = Date.now();
+    alive();
     if (this.state === "closing" || this.state === "closed") return Promise.reject(new Error(this.server.name + " was disconnected. Try again."));
     if (this.client) return Promise.resolve(this.client);
-    this.opening ??= (async () => {
+    this.opening ??= this.withRequestScope(alive, async () => {
       this.state = "opening";
+      const extension = new TasksClientExtension();
       const client = new Client(
         { name: "Botkins", version: String(this.version) },
         {
-          capabilities: { extensions: { [UI_EXTENSION]: { mimeTypes: [VIEW_MIME] } } },
+          capabilities: viewCapabilities(),
+          ...(this.config.type !== 'sse' && { versionNegotiation: { mode: 'auto', probe: { timeoutMs: 2500 } }, extensions: [extension] }),
           // The server's tools changed: they are listed again at once, and the catalog replaced (McpApps.relist).
           listChanged: {
             tools: {
@@ -470,6 +512,7 @@ export class Upstream {
           },
         },
       );
+      if (this.config.type !== 'sse') taskClients.set(client, extension);
       // The connection ended by itself (the program exited, the stream closed): the next request reconnects.
       client.onclose = () => {
         if (this.client !== client) return;
@@ -495,6 +538,7 @@ export class Upstream {
               this.cancelOpening = cancel;
             }),
           ]);
+          alive();
         } finally {
           clearTimeout(timer);
           if (this.cancelOpening === cancel) this.cancelOpening = null;
@@ -515,7 +559,7 @@ export class Upstream {
       this.transportInUse = transport;
       this.state = "open";
       return client;
-    })().finally(() => {
+    }).finally(() => {
       this.opening = null;
       if (this.state === "opening") this.state = "idle";
     });
@@ -562,32 +606,73 @@ export class Upstream {
    * MAX_CALL_MS in all. A drop under it is marked on the error (`mcpDrop`) and the connection let go of, so
    * the caller (McpApps.call) can decide whether to send it again on a fresh one. The span is the caller's.
    */
-  async call(name, args) {
-    const client = await this.open();
-    this.serverTimes.delete(name);
-    return this.request(client, async () => {
-      // A wall clock of its own, apart from the SDK's timeout (which progress starts again): a call never runs past maxCallMs.
-      const controller = new AbortController();
-      let timer;
-      const cap = new Promise((_, reject) => {
-        timer = setTimeout(() => {
-          const error = Object.assign(new Error(name + " ran past " + Math.round(this.maxCallMs / 1000) + "s"), { code: "REQUEST_TIMEOUT" });
-          controller.abort(error);
-          reject(error);
-        }, this.maxCallMs);
+  async call(name, args, { alive = () => {}, beforeSend, tracking } = {}) {
+    return this.withRequestScope(alive, async () => {
+      const client = await this.open({ alive });
+      alive();
+      this.serverTimes.delete(name);
+      return this.request(client, async () => {
+        // A wall clock of its own, apart from the SDK's timeout (which progress starts again): a call never runs past maxCallMs.
+        const controller = new AbortController();
+        let timer;
+        const cap = new Promise((_, reject) => {
+          timer = setTimeout(() => {
+            const error = Object.assign(new Error(name + " ran past " + Math.round(this.maxCallMs / 1000) + "s"), { code: "REQUEST_TIMEOUT" });
+            controller.abort(error);
+            reject(error);
+          }, this.maxCallMs);
+        });
+        try {
+          beforeSend?.();
+          const options = { timeout: this.callMs, resetTimeoutOnProgress: true, maxTotalTimeout: MAX_CALL_MS, onprogress: () => {}, signal: controller.signal };
+          const params = { name, arguments: args ?? {} };
+          if (client.getProtocolEra?.() === 'modern') {
+            // Capabilities are per request. Never detach a view, a scoped/background read or an
+            // operation whose caller depends on an immediate result, even on a shared connection.
+            const capabilities = viewCapabilities();
+            const enabled = tracking && acceptsTasks(client);
+            if (enabled) {
+              capabilities.extensions[TASKS_EXTENSION_ID] = {};
+              if (tracking.forms) capabilities.elicitation = { form: {} };
+            }
+            params._meta = { 'io.modelcontextprotocol/clientCapabilities': capabilities };
+            if (enabled) {
+              const receipt = tracking.begin();
+              if (receipt?.uncertain) throw new McpCallError('mcp_outcome_unknown', this.config.name, 'No confirmed task receipt. Check the server before retrying.', { retry: false });
+              if (receipt) return receipt;
+              const answer = await Promise.race([taskClients.get(client).callTool(params, options), cap]);
+              return tracking.accept(answer);
+            }
+          }
+          const result = await Promise.race([client.callTool(params, options), cap]);
+          if (result?.resultType === 'task') throw new Error('Unexpected MCP task handle. Check the server before retrying.');
+          return result;
+        } finally {
+          clearTimeout(timer);
+        }
       });
-      try {
-        return await Promise.race([client.callTool({ name, arguments: args ?? {} }, { timeout: this.callMs, resetTimeoutOnProgress: true, maxTotalTimeout: MAX_CALL_MS, onprogress: () => {}, signal: controller.signal }), cap]);
-      } finally {
-        clearTimeout(timer);
-      }
     });
   }
-  /** `alive` runs after the connection is open, right before the request goes out; it throws to stop it. */
+  async taskRequest(method, id, answers, { alive, signal }) {
+    return this.withRequestScope(alive, async () => {
+      const client = await this.open({ alive });
+      alive();
+      if (!acceptsTasks(client)) throw Object.assign(new Error('MCP Tasks unavailable on reconnect.'), { code: 'TASKS_UNAVAILABLE' });
+      const api = taskClients.get(client);
+      const options = { signal, timeout: OPEN_MS };
+      return this.request(client, () => method === 'update' ? api.update(id, answers, options) :
+        method === 'cancel' ? api.cancel(id, options) : api.get(id, options));
+    });
+  }
+  /** `alive` runs after each transport wait and again after the resource response is parsed. */
   async read(uri, { alive = () => {} } = {}) {
-    const client = await this.open();
-    alive();
-    return this.request(client, () => client.readResource({ uri }, { timeout: OPEN_MS }));
+    return this.withRequestScope(alive, async () => {
+      const client = await this.open({ alive });
+      alive();
+      const result = await this.request(client, () => client.readResource({ uri }, { timeout: OPEN_MS }));
+      alive();
+      return result;
+    });
   }
   /**
    * Closes the connection only (an idle sweep, a drop): the program stops or the HTTP session ends (with a
@@ -656,6 +741,8 @@ export class McpApps {
   /** `ws` is the workspace. `connect` makes an Upstream (tests give a stand-in). */
   constructor(ws, { connect, readyMs, firstListMs = readyMs ?? FIRST_LIST_MS, connectGapMs = CONNECT_GAP_MS, now = Date.now, random = Math.random, log = (line) => console.warn(line) } = {}) {
     this.ws = ws;
+    this.tasks = new McpTasks(this, resultText, ws.state?.mcpTasks);
+    if (ws.state?.mcpTasks) delete ws.state.mcpTasks;
     this.dir = join(ws.dir, "mcp-views");
     this.file = join(ws.dir, "mcp-apps.json");
     this.connect = connect ?? ((server) => this.upstreamFor(server));
@@ -690,7 +777,7 @@ export class McpApps {
     this.upstreams = new Map();
     /** approvalId → bound card send approval ticket ({ chatId, cardId, caller, serverId, toolName, argsDigest, expiresAt }) */
     this.pendingCardApprovals = new Map();
-    /** server id → { key, views: boolean } */
+    /** server id → { key, views: boolean, tasks: boolean } */
     this.known = this.read();
     this.looking = new Map();
     /** run → how many views its calls started reading, kept here rather than in the synced run. */
@@ -706,9 +793,9 @@ export class McpApps {
       return {};
     }
   }
-  remember(server, views, key = serverKey(server)) {
+  remember(server, views, key = serverKey(server), tasks = false) {
     if (this.closing) return;
-    this.known[server.id] = { key, views };
+    this.known[server.id] = { key, views, tasks };
     try {
       mkdirSync(this.ws.dir, { recursive: true });
       writeAtomic(this.file, JSON.stringify(this.known));
@@ -743,7 +830,7 @@ export class McpApps {
       });
     }
     const integrations = this.ws.integrations;
-    const config = { ...(server.type === "stdio" ? { type: "stdio", command: server.command, args: [...(server.args ?? [])], env: integrations.open(server.env), ...(server.cwd && existsSync(server.cwd) && { workingDirectory: server.cwd }) } : { type: server.type, url: server.url, headers: integrations.open(server.headers) }) };
+    const config = { ...(server.type === "stdio" ? { type: "stdio", command: server.command, args: [...(server.args ?? [])], env: server.person ? { ...personHome(this.ws.dir, server.person)?.env, ...integrations.open(server.env) } : integrations.open(server.env), ...(server.cwd && existsSync(server.cwd) && { workingDirectory: server.cwd }) } : { type: server.type, url: server.url, headers: integrations.open(server.headers) }) };
     const auth = server.oauth
       ? async (reason) => {
           const token = await integrations.oauth.token(server, { reason, client: integrations.client?.(server) });
@@ -762,6 +849,7 @@ export class McpApps {
     if (held && held.key === serverKey(server) && !held.closed) return held;
     if (held) void this.retire(held);
     const made = this.connect(server);
+    if (isHimalayaServer(server)) made.himalayaAccountKey = himalayaSendAccount(this.ws.dir, server)?.key;
     // tools/list_changed lists the server again and replaces its catalog rows.
     made.onListChanged = () => {
       if (!this.closing && this.upstreams.get(server.id) === made) void this.relist(server).catch(() => {});
@@ -1046,7 +1134,8 @@ export class McpApps {
       alive();
       const upstream = this.upstream(server);
       try {
-        if (typeof upstream.open === "function") await upstream.open();
+        if (typeof upstream.open === "function") await upstream.open({ alive });
+        alive();
         return upstream;
       } catch (error) {
         // Retired while it connected (removed, settings changed, Botkins stopping): not the server's failure.
@@ -1072,7 +1161,8 @@ export class McpApps {
    * is safe to repeat (read-only and not destructive); otherwise the result is `mcp_outcome_unknown`. Before a
    * second send, the call passes the same checks as the first again (`recheck`). Other failures become an McpCallError.
    */
-  async send(server, tool, args, { alive = () => {}, commit = () => true, onUpstream = () => {} } = {}) {
+  async send(server, tool, args, { alive = () => {}, commit = () => true, onUpstream = () => {}, mailApproval, tracking } = {}) {
+    if (this.checkHimalayaSend(server, tool, args) && !mailApproval) throw new Error("This Himalaya Mail send needs a host permission check.");
     const started = Date.now();
     for (let sent = 0; ; sent++) {
       const upstream = await this.connected(server, { alive });
@@ -1080,9 +1170,16 @@ export class McpApps {
       if (sent > 0) await this.recheck(server, tool, upstream, { alive, commit });
       alive();
       try {
-        return await upstream.call(tool.name, args);
+        const result = await upstream.call(tool.name, args, { alive, beforeSend: mailApproval, tracking });
+        alive();
+        return result;
       } catch (error) {
-        if (sent === 0 && (error?.mcpDrop === "unsent" || (error?.mcpDrop === "uncertain" && safeToRepeat(tool)))) continue;
+        if (tracking?.sent && rejectedBeforeTask(error)) tracking.discard();
+        if (tracking?.sent) {
+          tracking.unknown();
+          throw new McpCallError('mcp_outcome_unknown', server.name, 'No confirmed task receipt. Check the server before retrying.', { retry: false });
+        }
+        if (!mailApproval && sent === 0 && (error?.mcpDrop === "unsent" || (error?.mcpDrop === "uncertain" && safeToRepeat(tool)))) continue;
         throw this.callFailure(server, tool, error, started);
       }
     }
@@ -1152,16 +1249,17 @@ export class McpApps {
    * and turns a failure into an McpCallError that is logged, stored and put on the span. A success sets the
    * server's last_ok_at and resets its failures.
    */
-  async call(server, tool, args, { turn = null, alive = () => {}, commit = this.commitGuard(server) } = {}) {
+  async call(server, tool, args, { turn = null, alive = () => {}, commit = this.commitGuard(server), mailApproval, tracking } = {}) {
     const span = this.span({ turn, server, tool });
     let result;
     try {
-      result = await this.send(server, tool, args, { alive, commit, onUpstream: (upstream) => (span.upstream = upstream) });
+      result = await this.send(server, tool, args, { alive, commit, mailApproval, tracking, onUpstream: (upstream) => (span.upstream = upstream) });
     } catch (error) {
       span.error = error instanceof McpCallError ? error.code : "failed";
       span.end(false);
       throw await this.callFailed(server, tool, error, { commit });
     }
+    alive();
     // The server answered that it doesn't know the tool: its list is refreshed and the call fails as a tool it dropped.
     if (unknownToolResult(result, tool.name)) {
       span.error = "mcp_tool_missing";
@@ -1265,6 +1363,7 @@ export class McpApps {
    * servers follow the same rule (their removal and changes retire them through `dropPlugin`).
    */
   sweep(now = this.now()) {
+    this.tasks.recheck();
     const servers = new Map((this.ws.integrations?.servers ?? []).map((server) => [server.id, server]));
     for (const [id, upstream] of this.upstreams) {
       const plugin = String(id).startsWith("plugin-mcp:");
@@ -1274,7 +1373,7 @@ export class McpApps {
       if (gone || (typeof upstream.disconnect !== "function" && now - upstream.used > IDLE_MS)) {
         this.upstreams.delete(id);
         void this.retire(upstream);
-      } else if (now - upstream.used > IDLE_MS && !upstream.busy && upstream.client) {
+      } else if (now - upstream.used > IDLE_MS && !upstream.busy && upstream.client && !this.tasks.activeOn(id)) {
         (this.pending ??= []).push(Promise.resolve(upstream.disconnect({ terminate: true })).catch(() => {}));
       }
     }
@@ -1291,6 +1390,7 @@ export class McpApps {
    */
   close() {
     this.closing = true;
+    this.tasks.close();
     clearInterval(this.timer);
     this.spans?.flush();
     this.pending = [...(this.pending ?? []), ...this.listing.values(), ...this.relisting.values(), ...this.looking.values()];
@@ -1320,18 +1420,19 @@ export class McpApps {
     ]).then(() => clearTimeout(timer));
   }
 
-  /** Whether Botkins should own a server's calls: the Composio tool, or a server found to have views. */
+  /** Whether Botkins should own a server's calls: managed apps, views or durable tasks. */
   wanted(server) {
-    if (server === composioServer(this.ws.integrations?.servers) || isComposioServer(server, this.ws.integrations?.servers)) return true;
+    if (isHimalayaServer(server) || server === composioServer(this.ws.integrations?.servers) || isComposioServer(server, this.ws.integrations?.servers)) return true;
     const known = this.known[server.id];
-    return !!known && known.key === serverKey(server) && known.views;
+    return !!known && known.key === serverKey(server) && !!(known.views || known.tasks);
   }
   /** Looks at a server's tools in the background, once per settings, and keeps whether it has views. */
   discover(server) {
     if (this.closing) return;
     const settings = serverKey(server);
     const key = server.id + " " + settings;
-    if (this.known[server.id]?.key === settings || this.looking.has(key) || this.backingOff(server)) return;
+    const known = this.known[server.id];
+    if ((known?.key === settings && typeof known.tasks === 'boolean') || this.looking.has(key) || this.backingOff(server)) return;
     // Taken before it connects: what it finds is kept only for the settings (and sign-in) it looked with.
     const commit = this.commitGuard(server);
     const work = (async () => {
@@ -1341,8 +1442,9 @@ export class McpApps {
         const tools = await this.fetchList(server, upstream);
         const views = tools.some((tool) => viewOf(tool));
         if (!commit()) return;
-        this.remember(server, views, settings);
-        if (!views && !upstream.usedForReads) {
+        const tasks = acceptsTasks(upstream.client);
+        this.remember(server, views, settings, tasks);
+        if (!views && !tasks && !upstream.usedForReads) {
           if (this.upstreams.get(server.id) === upstream) this.upstreams.delete(server.id);
           await this.retire(upstream);
         }
@@ -1365,9 +1467,12 @@ export class McpApps {
    * idle-closed server is served at once, and its tools connect when called. Only a server with no rows
    * yet (first contact) is waited on, for at most `firstListMs`.
    */
-  async prepare(bot, { routeAll = false, allowServer = null, mustRouteServer = null, extraServers = [] } = {}) {
+  async prepare(bot, { routeAll = false, allowServer = null, mustRouteServer = null, extraServers = [], person = "owner", stored = true } = {}) {
     const off = new Set(bot?.mcpOff ?? []);
-    const candidates = (this.ws.integrations?.servers ?? []).filter((server) => server.enabled && !off.has(server.id));
+    // Only the servers of the person whose turn it is: the shared ones, and their own accounts (Integrations.serversOf).
+    // `stored: false` routes only `extraServers` (a plugin pass), never a stored server that shares a name.
+    const own = !stored ? [] : this.ws.integrations?.serversOf?.(person) ?? this.ws.integrations?.servers ?? [];
+    const candidates = own.filter((server) => server.enabled && !off.has(server.id));
     const seenNames = new Set(candidates.map((s) => s.name));
     for (const extra of Array.isArray(extraServers) ? extraServers : []) {
       if (!extra?.name || seenNames.has(extra.name)) continue;
@@ -1381,7 +1486,10 @@ export class McpApps {
     const add = (server, tools) => routed.set(server.name, { server, tools });
     const firsts = [];
     for (const server of servers) {
-      if (!routeAll && !mustRouteServer?.(server) && !this.wanted(server)) {
+      // A personal account's process and sign-in cannot be handed to a warm native MCP session:
+      // Botkins must own the call so the live audience is checked immediately before I/O.
+      const personal = !server._directConfig && Boolean(server.person);
+      if (!routeAll && !personal && !mustRouteServer?.(server) && !this.wanted(server)) {
         this.discover(server);
         continue;
       }
@@ -1484,9 +1592,12 @@ export class McpApps {
    * `mcp_server_state` (spec 3.9): [{ name, family, reason }]. A tool_search that names a server's family and finds
    * none of its tools reports this, so the model reads why instead of an empty result. Reads memory only.
    */
-  searchStatus(bot) {
+  searchStatus(bot, chat = null, task = null) {
     const off = new Set(bot?.mcpOff ?? []);
-    return (this.ws.integrations?.servers ?? []).map((server) => {
+    // Only this chat's person's servers, and none in a turn without MCP access: another person's account never shows.
+    if (chat && this.ws.accessForTurn?.(chat, task)?.mcp === false) return [];
+    const servers = this.ws.integrations?.serversOf?.(personalAccountPerson(this.ws, chat, task)) ?? this.ws.integrations?.servers ?? [];
+    return servers.map((server) => {
       const ident = this.identity(server);
       const policyOff = this.ws.mcpServerPolicy?.(bot, server.name)?.setting === "off";
       return { name: server.name, family: ident.family, reason: unavailableReason({ tools: this.catalog.toolsFor(ident.id), state: this.catalog.state(ident.id), enabled: !!server.enabled, off: off.has(server.id) || policyOff }) };
@@ -1499,8 +1610,11 @@ export class McpApps {
     const names = new Set();
     const background = isBackgroundTurn(chat, run);
     const allServers = this.ws.integrations?.servers ?? [];
+    const person = personalAccountPerson(this.ws, chat, task);
     for (const { server, tools } of routed?.values() ?? []) {
       if (background && !isMcpServerAllowedInBackground(server)) continue;
+      // A stored server reaches only the turns of the person who uses it (Integrations.serversOf).
+      if (!server._directConfig && this.ws.integrations?.usableBy && !this.ws.integrations.usableBy(allServers.find((item) => item.id === server.id), person)) continue;
       const ident = this.identity(server);
       const rawServer = server._directConfig ?? server;
       let serverHost = "";
@@ -1522,6 +1636,8 @@ export class McpApps {
       const composioRecordTypeMap = this.ws.state?.settings?.sourceRecordTypes?.composio;
       for (const tool of tools) {
         if (!visibilityOf(tool).has("model")) continue;
+        const mailSend = isHimalayaServer(server) && tool.name === "message_send";
+        if (isHimalayaServer(server) && (tool.name === "vacation_set" || (mailSend && !allowsOf(server.args).send))) continue;
         const name = proxyName(server.name, tool.name);
         if (names.has(name)) continue;
         const isComposio = serverIsComposio || name.toLowerCase().startsWith("composio__");
@@ -1560,7 +1676,7 @@ export class McpApps {
           if (why) throw new Error(server.name + " / " + tool.name + " " + why + ", so it wasn't run.");
         };
         const defined = defineTool(name, {
-          interactionScope: !isComposio && tool.annotations?.readOnlyHint !== true && !background ? `mcp:${server.id}` : undefined,
+          interactionScope: !mailSend && !isComposio && tool.annotations?.readOnlyHint !== true && !background ? `mcp:${server.id}` : undefined,
           family: isComposio ? "composio" : ident.family,
           ...(!isComposio && { mcpServer: server.name }),
           ...(tool.annotations && typeof tool.annotations === "object" && { annotations: tool.annotations }),
@@ -1784,7 +1900,7 @@ export class McpApps {
   }
 
   /** Why a tool may not run for this bot now (a reason), or "" when it may. Asked before connecting and after every wait. */
-  blocked(bot, chat, run, task, server, tool) {
+  blocked(bot, chat, run, task, server, tool, { accountTask = task } = {}) {
     const background = isBackgroundTurn(chat, run);
     const allServers = this.ws.integrations?.servers ?? [];
     let current = null;
@@ -1796,6 +1912,7 @@ export class McpApps {
     } else {
       current = allServers.find((item) => item.id === server.id);
       if (!current || !current.enabled) return "is switched off";
+      if (this.ws.integrations?.usableBy && !this.ws.integrations.usableBy(current, personalAccountPerson(this.ws, chat, accountTask))) return "isn't an account this chat uses";
       if (bot?.mcpOff?.includes(server.id)) return "is off for this bot";
       if (background && !isMcpServerAllowedInBackground(current)) return "is denied for background sync";
     }
@@ -1815,6 +1932,67 @@ export class McpApps {
     if (!scopeCheck.allowed) return scopeCheck.scope === "read" ? "is set to Read only" : "is set to Off";
     return "";
   }
+
+  /** An opaque or future delivery can't name an exact message and recipient set. Use the explicit raw send. */
+  checkHimalayaSend(server, tool, args, { fromCard = false } = {}) {
+    if (!isHimalayaServer(server)) return false;
+    const send = himalayaSendKind(tool, args);
+    if (!send) return false;
+    if (send === "automatic") throw new Error("Himalaya Mail cannot enable automatic vacation replies because future recipients cannot be approved.");
+    if (send === "implicit") throw new Error("Prepare the draft without send or no-save, then use message_send so the host can review the final email.");
+    // Himalaya v3 exposes no MCP Apps views. A card's approved flag is not proof the host reviewed a message.
+    if (fromCard) throw new Error("Send Himalaya Mail from the chat so the host can review the final email.");
+    if (!allowsOf(server.args).send) throw new Error("Send is off for this Himalaya Mail account.");
+    return true;
+  }
+
+  async sendHimalaya({ bot, chat, run, task, server, tool, args, upstream, commit, validate }) {
+    const account = himalayaSendAccount(this.ws.dir, server);
+    const check = () => {
+      if (!chat || !task || !run || task.stopped || task.ended || !turnLive(this.ws, chat, task) || this.ws.closing)
+        throw new Error("Himalaya Mail needs an active turn for host approval.");
+      if (isBackgroundTurn(chat, run) || run.taskReviewId != null || run.widgetId || run.reaction || chat.readOnlyWorker || chat.hostDispatch)
+        throw new Error("This turn is not allowed to send mail.");
+      const currentBot = this.ws.state.bots.find((item) => item.id === bot?.id);
+      if (!currentBot || this.ws.accessForTurn?.(chat, task)?.mcp === false || this.blocked(currentBot, chat, run, task, server, tool))
+        throw new Error("This turn is no longer allowed to send from this Himalaya Mail account.");
+      validate();
+      if (!this.checkHimalayaSend(server, tool, args) || !account || upstream.himalayaAccountKey !== account.key ||
+          himalayaSendAccount(this.ws.dir, server)?.key !== account.key)
+        throw new Error("The Himalaya Mail account changed or couldn't be verified. Open the account settings and try again.");
+    };
+    check();
+    const review = himalayaMessageReview(args, allowsOf(server.args).organize);
+    const detail = `Account: ${account.email} (${account.smtp})\n${review.detail}`;
+    const scrub = this.scrubFor(server);
+    if (scrub(detail) !== detail) throw new Error("This mail contains a saved credential and cannot be sent.");
+    // Bind a grant to this installation and verified configuration. A different mailbox,
+    // even one with the same display name or From header, must not inherit it.
+    const scope = { channel: "email", connector: "himalaya", account: `${server.id}:${account.key}` };
+    const decision = await evaluateRecipientSendApproval({
+      ws: this.ws, bot, chat, run, task, channel: scope.channel, connector: scope.connector,
+      args: review.envelope, accountOverride: scope.account, title: "Send email with Himalaya Mail?",
+      label: account.email, mailReview: { detail, check },
+    });
+    if (!decision.allow) throw new Error("The owner didn't allow this Himalaya Mail send.");
+    const beforeSend = () => {
+      check();
+      if (decision.byMode && !modeAllowsRecipientSend(this.ws, chat, run, task))
+        throw new Error("Approve all no longer applies to this send. Ask again.");
+      if (decision.standing || decision.granted) {
+        const targets = extractEmailSendTargets(review.envelope);
+        if (!targets.valid || !canUseRecipientGrants(this.ws, chat, run, task) ||
+            !this.ws.recipientGrants?.checkAll({ ...scope, botId: bot.id, recipients: targets.recipients }).allowed)
+          throw new Error("The recipient approval no longer applies to this send. Ask again.");
+      }
+    };
+    const result = await this.call(server, tool, review.args, {
+      turn: run.id, commit, alive: check, mailApproval: beforeSend,
+    });
+    const text = scrub(resultText(result));
+    if (result?.isError) throw new Error(text || "Himalaya Mail could not send the message.");
+    return text || "Sent.";
+  }
   /**
    * A call the model made: the text it reads, and a card when the tool has a view. A tool that may
    * change something asks first, as the harness asked for the server's tools before: by the chat's
@@ -1822,6 +2000,7 @@ export class McpApps {
    */
   async invoke({ bot, chat, run, task, alive = () => {}, onResult = null, prepare = false }, server, stored, args) {
     if (agentOriginOf(task) || agentOriginOf(run)) throw new Error("External agent requests cannot use connected apps.");
+    this.checkHimalayaSend(server, stored, args);
     const ident = this.identity(server);
     const background = isBackgroundTurn(chat, run);
     const allServers = this.ws.integrations?.servers ?? [];
@@ -1905,9 +2084,11 @@ export class McpApps {
       }
       throw await this.callFailed(server, stored, error, { commit });
     }
-    const tool = live.find((item) => item?.name === stored.name);
+    const found = live.find((item) => item?.name === stored.name);
     const liveAllServers = this.ws.integrations?.servers ?? [];
     const liveRawServer = liveAllServers.find((item) => item.id === server.id) ?? server;
+    const mailSend = this.checkHimalayaSend(liveRawServer, found, args);
+    const tool = mailSend ? { ...found, annotations: { ...found.annotations, readOnlyHint: false } } : found;
     const trustedComposio = this.isTrustedComposioGrantServer(liveRawServer);
     this.checkToolArgumentsPolicy({ bot, chat, run, task, server, live, tool, args, isComposio, trustedComposio });
     if (prepare && (isComposio || trustedComposio || tool.annotations?.readOnlyHint === true || !chat || !task))
@@ -1925,13 +2106,21 @@ export class McpApps {
       if (!commit() || upstream.closed || this.upstreams.get(server.id) !== upstream || upstream.list !== live || this.relisting.get(slot))
         throw new Error(server.name + " changed while you were asked, so " + tool.name + " wasn't run. Try it again.");
     };
+    if (mailSend) {
+      if (prepare) throw new Error("Request this Himalaya Mail send separately for host approval.");
+      return this.sendHimalaya({ bot, chat, run, task, server, tool, args, upstream, commit, validate });
+    }
     const finish = async decision => {
       if (tool.annotations?.readOnlyHint !== true) {
         if (!decision?.allow) throw new Error("The person didn't allow " + server.name + " / " + tool.name + ".");
         validate();
       }
       checkComposioBackground();
-      let result = await this.call(server, tool, args, { turn: run?.id ?? null, alive: checkSend, commit });
+      const tracking = !background && !isComposio && !trustedComposio && !onResult &&
+        this.tasks.tracking({ bot, chat, run, task, server, tool, args });
+      let result = await this.call(server, tool, args, { turn: run?.id ?? null, alive: checkSend, commit, tracking });
+      checkSend();
+      if (tracking?.detached) return resultText(result);
       if (background && isComposio && String(tool.name || "").toUpperCase() === "COMPOSIO_SEARCH_TOOLS" && !result?.isError) {
         result = filterComposioSearchResult(this.ws.state?.settings, result);
       }
@@ -1942,7 +2131,8 @@ export class McpApps {
       }
       const text = resultText(result);
       const uri = viewOf(tool);
-      if (uri && run && !run.proactive && !run.noViews && chat && !result?.isError) await this.card({ chat, run, server, upstream, tool, uri, args, result, text }).catch(() => {});
+      if (uri && run && !run.proactive && !run.noViews && chat && !result?.isError) await this.card({ chat, run, task, alive: checkSend, server, upstream, tool, uri, args, result, text }).catch(() => {});
+      checkSend();
       if (result?.isError) throw new Error(text || "The tool failed.");
       onResult?.(result, tool);
       return text || "Done.";
@@ -2056,12 +2246,14 @@ export class McpApps {
   }
 
   /** Reads the tool's view through the same connection and puts its card on the turn. */
-  async card({ chat, run, server, upstream, tool, uri, args, result, text }) {
+  async card({ chat, run, task, alive = () => {}, server, upstream, tool, uri, args, result, text }) {
     // Counted before the view is read, so calls side by side can't pass the limit together.
     const started = (this.started.get(run) ?? run.mcpApps?.length ?? 0) + 1;
     this.started.set(run, started);
     if (started > MAX_CARDS) return;
-    const read = await upstream.read(uri);
+    alive();
+    const read = await upstream.read(uri, { alive });
+    alive();
     const item = (read?.contents ?? []).find((entry) => entry?.uri === uri) ?? read?.contents?.[0];
     if (!item || str(item.mimeType).toLowerCase().replace(/\s+/g, "") !== VIEW_MIME) throw new Error("That isn't an MCP App view.");
     const html = typeof item.text === "string" ? item.text : typeof item.blob === "string" ? Buffer.from(item.blob, "base64").toString("utf8") : "";
@@ -2073,6 +2265,7 @@ export class McpApps {
     const payload = {
       server: server.id,
       key: serverKey(server),
+      accountScope: { person: server.person ? personalAccountPerson(this.ws, chat, task) : null, audience: chatAudience(this.ws, chat) },
       uri,
       ...(originatingToolkit && { toolkit: originatingToolkit }),
       tool: { name: tool.name, ...(tool.title && { title: tool.title }), ...(tool.description && { description: clip(str(tool.description), 2000) }), inputSchema: tool.inputSchema ?? { type: "object" }, ...(tool._meta && { _meta: tool._meta }) },
@@ -2083,6 +2276,7 @@ export class McpApps {
     };
     const json = JSON.stringify(payload);
     if (json.length > MAX_PAYLOAD) throw new Error("The result is too big for a view.");
+    alive();
     const id = randomUUID();
     mkdirSync(this.folder(id), { recursive: true });
     writeFileSync(join(this.folder(id), "view.html"), html, { mode: 0o600 });
@@ -2095,13 +2289,20 @@ export class McpApps {
   /** A card and its chat, for a call from its view. */
   find(chatId, cardId) {
     const chat = typeof chatId === "string" ? this.ws.state.chats.find((item) => item.id === chatId) : undefined;
-    if (chat && typeof cardId === "string")
-      for (const run of this.ws.state.runs) {
-        if (run.chatId !== chat.id) continue;
-        const card = run.mcpApps?.find((item) => item.id === cardId);
-        if (card) return { chat, run, card };
-      }
+    if (!chat || typeof cardId !== "string") throw new Error("That view can't be found.");
+    const found = this.findCard(cardId);
+    if (found && found.chat.id === chat.id) return found;
     throw new Error("That view can't be found.");
+  }
+  findCard(cardId) {
+    if (typeof cardId !== "string") return null;
+    for (const run of this.ws.state.runs) {
+      const card = run.mcpApps?.find((item) => item.id === cardId);
+      if (!card) continue;
+      const chat = this.ws.state.chats.find((item) => item.id === run.chatId);
+      if (chat) return { chat, run, card };
+    }
+    return null;
   }
   payload(cardId) {
     try {
@@ -2110,39 +2311,69 @@ export class McpApps {
       throw new Error("This view is no longer kept.");
     }
   }
+  cardOrigin(chat, card, caller = "owner", { use = false } = {}) {
+    const payload = this.payload(card.id);
+    const bot = this.ws.state.bots.find((item) => item.id === chat.botId);
+    const server = (this.ws.integrations?.servers ?? []).find((item) => item.id === payload.server);
+    const person = typeof caller === "string" && caller.trim() ? caller.trim() : "owner";
+    const task = { author: person === "owner" ? {} : { memberId: person } };
+    const accountPerson = personalAccountPerson(this.ws, chat, task);
+    const scope = payload.accountScope;
+    const audience = chatAudience(this.ws, chat);
+    const audienceSafe = !scope || scope.person === null || (Array.isArray(audience) && Array.isArray(scope.audience) && audience.every((id) => scope.audience.includes(id)));
+    const scopePersonSafe = !scope || scope.person === null || scope.person === accountPerson;
+    const unscopedShared = !scope && Array.isArray(audience) && audience.length > 1;
+    if (
+      !bot ||
+      (use && (!server?.enabled || (bot.mcpOff ?? []).includes(server.id) || !this.ws.accessForTurn(chat).mcp)) ||
+      (!scope && !server) ||
+      unscopedShared ||
+      (server && !this.ws.integrations?.usableBy?.(server, accountPerson)) ||
+      !scopePersonSafe ||
+      !audienceSafe
+    ) throw new Error("This chat's bot can't use " + card.server + " any more.");
+    // The server was changed since (another address or program): live calls don't follow it there.
+    if (use && payload.key && payload.key !== serverKey(server)) throw new Error(card.server + " has changed since this view was made.");
+    return { server, payload, task };
+  }
   /** The page of a card's view as the window serves it (desktop/main.mjs), with its policy. */
   page(cardId) {
-    const payload = this.payload(cardId);
+    const found = this.findCard(cardId);
+    if (!found) {
+      this.payload(cardId);
+      throw new Error("That view can't be found.");
+    }
+    const { payload } = this.cardOrigin(found.chat, found.card, "owner");
     return { html: readFileSync(join(this.folder(cardId), "view.html"), "utf8"), csp: payload.csp.header };
   }
 
   /** Whether a card's view may load or reach an address: one of the https or wss origins its server declared. */
   reaches(cardId, address) {
-    let payload;
-    let url;
     try {
-      payload = this.payload(cardId);
-      url = new URL(address);
+      const found = this.findCard(cardId);
+      if (!found) return false;
+      const { payload } = this.cardOrigin(found.chat, found.card, "owner");
+      const url = new URL(address);
+      const allowed = [...payload.csp.resourceDomains, ...payload.csp.connectDomains];
+      return allowed.some((origin) => {
+        const [scheme, host] = origin.split("://");
+        if (url.protocol !== scheme + ":") return false;
+        const [name, port = ""] = host.split(/:(?=\d+$)/);
+        if (port !== url.port) return false;
+        return name.startsWith("*.") ? url.hostname.endsWith(name.slice(1)) && url.hostname.length > name.length - 1 : url.hostname === name.toLowerCase();
+      });
     } catch {
       return false;
     }
-    const allowed = [...payload.csp.resourceDomains, ...payload.csp.connectDomains];
-    return allowed.some((origin) => {
-      const [scheme, host] = origin.split("://");
-      if (url.protocol !== scheme + ":") return false;
-      const [name, port = ""] = host.split(/:(?=\d+$)/);
-      if (port !== url.port) return false;
-      return name.startsWith("*.") ? url.hostname.endsWith(name.slice(1)) && url.hostname.length > name.length - 1 : url.hostname === name.toLowerCase();
-    });
   }
 
   /**
    * What a window or a phone needs to show a card's view: the tool, its input and its result as they
    * were, the policy, and (`html`) the page itself for a host that has no address to load it from.
    */
-  view(chatId, cardId, { html = false } = {}) {
-    const { card } = this.find(chatId, cardId);
-    const payload = this.payload(card.id);
+  view(chatId, cardId, { html = false, caller = "owner" } = {}) {
+    const { chat, card } = this.find(chatId, cardId);
+    const { payload } = this.cardOrigin(chat, card, caller);
     return {
       id: card.id,
       server: card.server,
@@ -2155,15 +2386,10 @@ export class McpApps {
     };
   }
 
-  /** The server a card came from, if this chat's bot may still use it. */
-  async origin(chat, card) {
-    const payload = this.payload(card.id);
-    const bot = this.ws.state.bots.find((item) => item.id === chat.botId);
-    const server = (this.ws.integrations?.servers ?? []).find((item) => item.id === payload.server);
-    if (!bot || !server?.enabled || (bot.mcpOff ?? []).includes(server.id) || !this.ws.accessForTurn(chat).mcp) throw new Error("This chat's bot can't use " + card.server + " any more.");
-    // The server was changed since (another address or program): the view's calls don't follow it there.
-    if (payload.key && payload.key !== serverKey(server)) throw new Error(card.server + " has changed since this view was made.");
-    return { server, upstream: this.upstream(server), payload };
+  /** The server a card came from, if the current caller and live audience may still use it. */
+  async origin(chat, card, caller = "owner") {
+    const authorized = this.cardOrigin(chat, card, caller, { use: true });
+    return { ...authorized, upstream: this.upstream(authorized.server) };
   }
 
   /**
@@ -2176,10 +2402,19 @@ export class McpApps {
    */
   async callTool(chatId, cardId, name, args = {}, { approved = false, approvalId = "", caller = "owner" } = {}) {
     const { chat, run, card } = this.find(chatId, cardId);
-    const { server, upstream } = await this.origin(chat, card);
+    const callerKey = typeof caller === "string" && caller.trim() ? caller.trim() : "owner";
+    const outboundSend = isComposioEmailSendTool(name) || (
+      rawMcpOperationName(name).toUpperCase() === "COMPOSIO_MULTI_EXECUTE_TOOL" &&
+      (Array.isArray(args?.tools) ? args.tools : []).some((item) =>
+        isComposioEmailSendTool(String(item?.tool_slug ?? item?.toolSlug ?? item?.slug ?? item?.name ?? "").trim()))
+    );
+    if (callerKey !== "owner" && outboundSend) {
+      throw new Error("Only the computer's owner can allow sending email from " + card.server + " in this view.");
+    }
+    const cardTask = { author: callerKey === "owner" ? {} : { memberId: callerKey } };
+    const { server, upstream } = await this.origin(chat, card, callerKey);
     if (typeof name !== "string" || !name) throw new Error("Name the tool.");
     if (args !== undefined && (typeof args !== "object" || args === null || Array.isArray(args) || JSON.stringify(args).length > MAX_ARGS)) throw new Error("Those arguments can't be sent.");
-    const callerKey = typeof caller === "string" && caller.trim() ? caller.trim() : "owner";
     const bot = this.ws.state.bots.find((item) => item.id === chat.botId);
     const allServers = this.ws.integrations?.servers ?? [];
     const rawServer = allServers.find((item) => item.id === server.id) ?? server;
@@ -2190,12 +2425,13 @@ export class McpApps {
     const live = await this.fetchList(server, upstream);
     const tool = live.find((item) => item.name === name);
     if (!tool || !visibilityOf(tool).has("app")) throw new Error("This view can't use that tool.");
+    this.checkHimalayaSend(rawServer, tool, args, { fromCard: true });
 
     // Enforce the exact same argument-aware policy (routine/Space scopes + COMPOSIO_MULTI_EXECUTE_TOOL
     // inner batch checks) BEFORE approval prompts and BEFORE upstream I/O.
     const enforceCardPolicy = () => {
       const currentBot = this.ws.state.bots.find((item) => item.id === chat.botId);
-      const why = this.blocked(currentBot, chat, run, null, server, tool);
+      const why = this.blocked(currentBot, chat, run, null, server, tool, { accountTask: cardTask });
       if (why) throw new Error("This chat's bot can't use " + card.server + " / " + name + " any more (it " + why + ").");
       this.checkToolArgumentsPolicy({ bot: currentBot, chat, run, task: null, server, live, tool, args, isComposio, trustedComposio });
     };
@@ -2386,7 +2622,7 @@ export class McpApps {
     };
 
     // Right before the call: re-verify origin, scopes, batch policy, server state, held connection and recipients.
-    await this.origin(chat, card);
+    await this.origin(chat, card, callerKey);
     enforceCardPolicy();
     recheckSend();
     if (!commit() || this.upstreams.get(server.id) !== upstream || upstream.closed) throw new Error("This chat's bot can't use " + card.server + " / " + name + " any more.");
@@ -2408,18 +2644,26 @@ export class McpApps {
     // Asked again before any second send on a new connection, as it was right before this one.
     const alive = () => {
       const currentBot = this.ws.state.bots.find((item) => item.id === chat.botId);
-      if ((this.ws.integrations?.servers ?? []).find((item) => item.id === server.id)?.enabled !== true || currentBot?.mcpOff?.includes(server.id) || !this.ws.accessForTurn?.(chat)?.mcp)
-        throw new Error("This chat's bot can't use " + card.server + " / " + name + " any more.");
+      const currentServer = (this.ws.integrations?.servers ?? []).find((item) => item.id === server.id);
+      if (
+        currentServer?.enabled !== true ||
+        currentBot?.mcpOff?.includes(server.id) ||
+        !this.ws.accessForTurn?.(chat)?.mcp ||
+        !this.ws.integrations?.usableBy?.(currentServer, personalAccountPerson(this.ws, chat, cardTask))
+      ) throw new Error("This chat's bot can't use " + card.server + " / " + name + " any more.");
       enforceCardPolicy();
       recheckSend();
     };
     const result = await this.call(server, tool, args, { turn: run?.id ?? null, alive, commit });
+    alive();
     return { result: { content: Array.isArray(result?.content) ? result.content : [], ...(result?.structuredContent && { structuredContent: result.structuredContent }), ...(result?._meta && { _meta: result._meta }), ...(result?.isError && { isError: true }) } };
   }
 
   /** A resource a card's view reads from its own server (checks current Space/routine/toolkit scopes BEFORE live I/O). */
-  async readResource(chatId, cardId, uri, { caller: _caller = "owner" } = {}) {
+  async readResource(chatId, cardId, uri, { caller = "owner" } = {}) {
     const { chat, run, card } = this.find(chatId, cardId);
+    const callerKey = typeof caller === "string" && caller.trim() ? caller.trim() : "owner";
+    const cardTask = { author: callerKey === "owner" ? {} : { memberId: callerKey } };
     if (typeof uri !== "string" || !uri || uri.length > 2048) throw new Error("That resource can't be read.");
     const payload = this.payload(card.id);
     const bot = this.ws.state.bots.find((item) => item.id === chat.botId);
@@ -2430,7 +2674,7 @@ export class McpApps {
         throw new Error("This chat's bot can't read resources from " + card.server + " any more (it " + blocked + ").");
       }
     }
-    const { server, upstream } = await this.origin(chat, card);
+    const { server, upstream } = await this.origin(chat, card, callerKey);
     const blockedAfter = this.checkResourceScopeAllowed(bot, chat, run, server, { payload, card, uri });
     if (blockedAfter) {
       throw new Error("This chat's bot can't read resources from " + card.server + " any more (it " + blockedAfter + ").");
@@ -2439,13 +2683,20 @@ export class McpApps {
     const alive = () => {
       const currentBot = this.ws.state.bots.find((item) => item.id === chat.botId);
       const live = (this.ws.integrations?.servers ?? []).find((item) => item.id === server.id);
-      if (!currentBot || !live?.enabled || (currentBot.mcpOff ?? []).includes(server.id) || !this.ws.accessForTurn?.(chat)?.mcp) {
+      if (
+        !currentBot ||
+        !live?.enabled ||
+        (currentBot.mcpOff ?? []).includes(server.id) ||
+        !this.ws.accessForTurn?.(chat)?.mcp ||
+        !this.ws.integrations?.usableBy?.(live, personalAccountPerson(this.ws, chat, cardTask))
+      ) {
         throw new Error("This chat's bot can't use " + card.server + " any more.");
       }
       const blockedNow = this.checkResourceScopeAllowed(currentBot, chat, run, live, { payload, card, uri });
       if (blockedNow) throw new Error("This chat's bot can't read resources from " + card.server + " any more (it " + blockedNow + ").");
     };
     const read = await upstream.read(uri, { alive });
+    alive();
     if (JSON.stringify(read ?? {}).length > MAX_VIEW_HTML) throw new Error("That resource is too big.");
     return { contents: read?.contents ?? [] };
   }
@@ -2460,7 +2711,10 @@ export class McpApps {
 /** The window's and the link's calls ("mcpApps.*"). */
 export function mcpAppHandlers(workspace) {
   return {
-    "mcpApps.view": (chatId, cardId, options) => workspace.mcpApps.view(chatId, cardId, { html: options?.html === true }),
+    "mcpApps.view": (chatId, cardId, options, person = "owner") => workspace.mcpApps.view(chatId, cardId, {
+      html: options?.html === true,
+      caller: typeof person === "string" && person.trim() ? person.trim() : "owner",
+    }),
     "mcpApps.callTool": (chatId, cardId, name, args, options, person = "owner") =>
       workspace.mcpApps.callTool(chatId, cardId, name, args, {
         approved: options?.approved === true,

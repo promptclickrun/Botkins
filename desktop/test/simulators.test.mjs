@@ -508,7 +508,7 @@ test("multi-hop auto-resolution: Linux host routes omitted, friendly, or stale l
     ws.active.set("chat-1", task);
     const tools = Object.fromEntries(sims.tools({ id: "bot-1", name: "Glory" }, ws.chat("chat-1"), { id: "run-1" }, task).map((t) => [t.name, t]));
     const opened = JSON.parse(await tools.simulator_open.handler({}));
-    assert.equal(opened.opened, true);
+    assert.equal(opened.opened, false, "the panel waits as a tab; the pane never opens by itself");
     assert.equal(opened.hostId, "mac-studio");
     assert.equal(opened.hostName, "Mac Studio");
     assert.equal(opened.deviceId, udid);

@@ -4,6 +4,7 @@
 // kept, cut to its last SCRIPT_OUTPUT characters.
 // A script command (desktop/script-commands.mjs) runs the same way, with `timeoutMs: null` (the
 // person who typed it can press Stop) and its arguments on standard input (`input`).
+import { supervise } from "./compute/supervise.mjs";
 import { spawnAgent as spawn } from "./agent-work.mjs";
 
 export const SCRIPT_TIMEOUT_MS = 10 * 60 * 1000;
@@ -23,7 +24,7 @@ export function shellFor(script, platform = process.platform, env = process.env)
  * handle ends it early. `timeoutMs: null` sets no time limit. `input` is text for the script's
  * standard input (it is never part of the command). `routine: false` leaves out BOTKINS_ROUTINE.
  */
-export function runScript(script, { cwd, timeoutMs = SCRIPT_TIMEOUT_MS, env = process.env, platform = process.platform, input, routine = true } = {}) {
+export function runScript(script, { compute, owner, cwd, timeoutMs = SCRIPT_TIMEOUT_MS, env = process.env, platform = process.platform, input, routine = true } = {}) {
   const { file, args } = shellFor(script, platform, env);
   let output = "";
   let timedOut = false;
@@ -31,6 +32,15 @@ export function runScript(script, { cwd, timeoutMs = SCRIPT_TIMEOUT_MS, env = pr
   const add = (chunk) => {
     output = (output + chunk).slice(-SCRIPT_OUTPUT);
   };
+  if (compute) {
+    const controller = new AbortController();
+    const done = supervise(compute, { ...owner, command: script, file, args, cwd, timeoutMs, input,
+      env: routine ? { ...env, BOTKINS_ROUTINE: "1" } : env, onData: add, signal: controller.signal,
+      onTimeout: () => { timedOut = true; },
+    }).then(({ code, signal, failed }) => ({ exitCode: code, signal, output, timedOut, stopped, ...(failed && { error: "The shell could not start." }) }),
+      () => ({ exitCode: null, signal: null, output, timedOut, stopped, ...(!stopped && { error: "The script could not start." }) }));
+    return { done, stop() { stopped = true; controller.abort(); } };
+  }
   const child = spawn(file, args, {
     cwd,
     env: routine ? { ...env, BOTKINS_ROUTINE: "1" } : env,

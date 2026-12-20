@@ -1,6 +1,11 @@
+import type { HistoryEntry as LearningHistoryEntry, KeptProposal } from "./shared/learningConsent";
+import type { AppAccount, MailProvider, MailSettings } from "./shared/appAccounts";
 import type { WalletProfile } from "./shared/walletProfile";
 import type { ProviderCliRequest, ProviderCliScan } from "./shared/providerCli";
+import type { FollowingPart, ImprovementCommand, ImprovementMutationResult, ImprovementQuery, ImprovementReadResult } from "./shared/improvement";
+import type { OrchestrationPreview, OrchestrationPreviewInput, OrchestrationRule } from "./shared/orchestrationRules";
 import type { MarketPersonality, PersonalityAction, PersonalityLibrary } from "./shared/personalities";
+import type { Hook, HookEvent, HookInput, HookRun, HookTestResult, MarketHookListing, MarketHookPreview } from "./shared/hooks";
 export type { MarketPersonality, Personality, PersonalityAction, PersonalityLibrary } from "./shared/personalities";
 import type { ProactiveAction, ProactiveAlert } from "./shared/proactiveCard";
 export type { ProactiveAlert } from "./shared/proactiveCard";
@@ -28,6 +33,8 @@ export type {
   ExternalSetupPrefs,
 } from "./shared/externalAgents";
 import type { PipelineStage, StageHistoryEntry, TaskGate, TaskPipeline } from "./shared/taskPipelines";
+import type { NotebookInput, NotebookNote, NotebookPage, NotebookQuery } from "./shared/projectNotebook";
+export type { NotebookInput, NotebookKind, NotebookNote, NotebookPage, NotebookQuery } from "./shared/projectNotebook";
 import type { TaskMessageFields } from "./shared/taskChatCard";
 export type { PipelineStage, StageHistoryEntry, TaskGate, TaskPipeline } from "./shared/taskPipelines";
 import type { A2uiRecipeEnvelope, MarketRecipeDraftPreview, MarketRecipeDraftInstallOptions, MarketRecipeDraftInstallResult } from "./shared/recipeDrafts";
@@ -181,7 +188,7 @@ export type MarketRecipeUninstallResult = {
   removed: boolean;
 };
 
-export type MarketCatalog = { skills: MarketSkillListing[]; packs: MarketPackListing[]; templates: MarketTemplateListing[]; errors?: { marketplace: string; error: string }[] };
+export type MarketCatalog = { skills: MarketSkillListing[]; packs: MarketPackListing[]; templates: MarketTemplateListing[]; hooks?: MarketHookListing[]; errors?: { marketplace: string; error: string }[] };
 export type MarketSkillReview = CatalogPreview & {
   source: SkillSource & { catalog: string; version: string };
   files: string[]; executable: string[]; size: number; listing: MarketSkillListing;
@@ -198,8 +205,7 @@ export type MarketTemplateReview = {
 /** A skill on the featured shelf ("skills-featured-v1"). Its id is `owner/repo/skill@commit7`: preview and install it as a catalog skill. */
 export type FeaturedSkill = SkillSource & { id: string; name: string; summary: string; group: string; installed?: string };
 
-/** How an app of the direct apps catalog signs in ("mcp-catalog-v1"). */
-export type McpCatalogAuth = "none" | "oauth" | "key";
+export type McpCatalogAuth = "none" | "oauth" | "key" | "mail";
 /** An app of the direct apps catalog, with where it stands on the computer. No value of a key is ever in it. */
 export type McpCatalogEntry = {
   id: string;
@@ -208,8 +214,11 @@ export type McpCatalogEntry = {
   categoryName: string;
   /** One line, in Botkins' words. */
   description: string;
-  transport: "http" | "stdio";
+  transport: "http" | "stdio" | "program";
   auth: McpCatalogAuth;
+  providers?: MailProvider[];
+  /** The top-level state still describes the account used for this caller's turns. */
+  accounts?: AppAccount[];
   /** http: the server's address. */
   url?: string;
   /** stdio: the npm package, its exact version and license, the line that runs, and the names of the values it gets. */
@@ -449,6 +458,8 @@ export type Message = TaskMessageFields & {
   author?: { memberId: string; name: string };
   /** Structured sender metadata when another bot, or an agent outside Botkins, sent this message. */
   from?: MessageFrom;
+  /** Display only. A coordinator can start a thread on behalf of the original author. */
+  handoffFrom?: Omit<BotMessageFrom, "via"> & { via: "thread" };
   /** Metadata when this message was posted by a Workflow Output step. */
   fromWorkflow?: { workflowId: string; workflowName: string; runId: string };
   /** Interactive action card attached by a Workflow Output step (dispatch/dismiss + needs-you badge). */
@@ -695,7 +706,7 @@ export type Chat = {
     /** The id of the tab in front, or null for the chat's own Details. */
     active: string | null;
     /** The latest time a bot asked something of the pane. */
-    ask?: { seq: number; panelId?: string | null; close?: true; runId: string; botId: string; at: number };
+    ask?: { seq: number; panelId?: string | null; close?: true; byPerson?: true; runId: string; botId: string; at: number };
     /** The person closed the pane (runId: the turn that was running, if any). */
     closed?: { runId: string | null; at: number };
   };
@@ -1317,6 +1328,8 @@ export type UnifiedHostStatus = {
   capabilities?: string[];
   /** That computer's State.providers.revision: goes up when its providers or models may have changed. */
   providersRevision?: number;
+  /** The owner-only marker for an open bot's learning switch, independent of the Settings target. */
+  learningRevision?: number;
 };
 /** One computer on Settings › Computers (desktop/fleet.mjs). "local" is this computer. */
 export type FleetHost = {
@@ -1881,6 +1894,8 @@ export type State = {
   board?: BoardItem[];
   /** This person's plain-text Feed Brief ("feed-brief-v1"). */
   feedBrief?: FeedBriefState;
+  /** The owner's private Goals > Following up rows ("continuous-improvement-v1"). Absent while off or for a member. */
+  improvement?: FollowingPart;
   /** Bumped when this person's Feed Brief changes. */
   feedBriefRevision?: number;
   /** With "spaces-v1": the spaces this person can open, in their order (src/spaces.ts). Its content is asked for with spaces.read. */
@@ -1906,6 +1921,8 @@ export type State = {
   mcpServers?: McpServer[];
   /** Goes up whenever the wiki changes; read the wiki itself with wikiTree() and wikiPage(). */
   wiki?: { revision: number };
+  /** Standalone hooks: read them with `hooks.list` when the revision changes ("hooks-v1"). */
+  hooks?: { revision: number; count?: number };
   /** Goes up when a model provider's status or models may have changed (ask providers() and models() again). */
   providers?: {
     revision: number;
@@ -1915,6 +1932,8 @@ export type State = {
       installedVersion?: string;
       latestVersion?: string;
       updateAvailable: boolean;
+      sdkUpdateAvailable?: boolean;
+      runtime?: ProviderRuntimeUpdate;
       canUpdate: boolean;
       state: "idle" | "waiting-for-idle" | "updating" | "restarting" | "error";
       message?: string;
@@ -1953,7 +1972,7 @@ export type CompactionState = {
   finishedAt?: number;
   error?: string;
 };
-export type QueuedMessage = {
+export type QueuedMessage = Pick<Message, "from" | "handoffFrom" | "time"> & {
   clientMessageId?: string;
   id: string;
   text: string;
@@ -2247,9 +2266,12 @@ declare global {
        * view (a bot's or chat's own); without it, the computer Settings applies to.
        */
       models(options?: { refresh?: boolean; provider?: string; hostId?: string; computerUse?: boolean }): Promise<ModelInfo[]>;
-      /** "computerUse" is the Default computer-use model ("computer-use-model-v1", the owner's); null follows the current chat's model. */
+      /**
+       * "computerUse" is the Default computer-use model ("computer-use-model-v1", the owner's); null follows the current chat's model.
+       * "avatar" is the owner's Avatar generation model ("avatar-generation-v2"): a regular model, never Router; null is Automatic.
+       */
       setModel(
-        scope: "global" | "routines" | "subagents" | "computerUse" | "compaction" | "upkeep" | "backup" | "botBackup" | "bot" | "chat",
+        scope: "global" | "routines" | "subagents" | "computerUse" | "avatar" | "compaction" | "upkeep" | "backup" | "botBackup" | "bot" | "chat",
         id: string | null | { hostId: string },
         value: ModelChoice | null,
         fastMode?: FastMode | null,
@@ -2260,8 +2282,10 @@ declare global {
       modelHolds(): Promise<ModelHold[]>;
       /** Ends one hold early; answers the holds left. */
       clearModelHold(key: string): Promise<ModelHold[]>;
+      /** What delegated work would run on under the saved rules, or under `rules` when given ("orchestration-rules-v1", the owner's). */
+      previewOrchestration(input: OrchestrationPreviewInput): Promise<OrchestrationPreview>;
       setPreferences(
-        patch: Partial<Omit<Preferences, "model" | "computerUseModel" | "appearance" | "notifications" | "chatDisplay" | "proactive" | "workspacePrune" | "tasksMax" | "tasksPerBot" | "repliesMax" | "quickChat" | "holdDictate">> & {
+        patch: Partial<Omit<Preferences, "model" | "computerUseModel" | "avatarModel" | "appearance" | "notifications" | "chatDisplay" | "proactive" | "workspacePrune" | "tasksMax" | "tasksPerBot" | "repliesMax" | "quickChat" | "holdDictate">> & {
           notifications?: Partial<Omit<NotificationSettings, "quietHours">> & { quietHours?: Partial<NotificationSettings["quietHours"]> };
           appearance?: Partial<Appearance>;
           chatDisplay?: Partial<import("../desktop/link/settings-sync.mjs").SyncedChatDisplay>;
@@ -2319,9 +2343,9 @@ declare global {
       "spaces.remove": (id: string) => Promise<void>;
       "spaces.setProject": (id: string, projectId: string | null) => Promise<void>;
       "spaces.setPanelProject": (panelId: string, projectId: string | null) => Promise<void>;
-      "spaces.newPanel": (input: { spaceId: string; botId: string; prompt: string; start?: SpaceStart; refresh?: { cron: string; timezone: string }; projectId?: string; hostId?: string }) => Promise<{ chatId: string }>;
+      "spaces.newPanel": (input: { spaceId: string; standalone?: boolean; botId: string; prompt: string; start?: SpaceStart; refresh?: { cron: string; timezone: string }; projectId?: string; hostId?: string }) => Promise<{ chatId: string }>;
       "spaces.ask": (input: { spaceId: string; botId: string; text: string; panelId?: string; hostId?: string }) => Promise<{ chatId: string }>;
-      "spaces.movePanel": (panelId: string, to: { spaceId: string; before: string | null }) => Promise<void>;
+      "spaces.movePanel": (panelId: string, to: { spaceId: string; before: string | null; standalone?: boolean }) => Promise<{ id: string } | void>;
       "spaces.patchState": (panelId: string, patch: Record<string, unknown>, label?: string) => Promise<{ rev: number }>;
       "spaces.note": (panelId: string, text: string) => Promise<string>;
       "spaces.removeNote": (panelId: string, noteId: string) => Promise<void>;
@@ -2463,6 +2487,11 @@ declare global {
       removeProjectArtifact(projectId: string, artifactId: string): Promise<string[]>;
       /** A project's artifacts as they are now, newest attached first. One that is gone is not among them. */
       projectArtifacts(projectId: string): Promise<{ items: Artifact[] }>;
+      /** A project's notebook ("project-notebook-v1"): the overview (default), the journal (newest first) or its wiki pages and suggestions. */
+      projectNotebook(projectId: string, query?: NotebookQuery): Promise<NotebookPage>;
+      /** Writes a note as the owner. The computer says who wrote it; `input` has no author. */
+      saveProjectNote(projectId: string, input: NotebookInput): Promise<NotebookNote>;
+      resolveProjectNote(projectId: string, noteId: string, reason?: string): Promise<NotebookNote>;
       addTodo(projectId: string, text: string): Promise<string>;
       updateTodo(projectId: string, todoId: string, patch: { text?: string; done?: boolean }): Promise<void>;
       deleteTodo(projectId: string, todoId: string): Promise<void>;
@@ -2564,8 +2593,12 @@ declare global {
       inboxTodos(request: import("./shared/inboxTodos").InboxTodoRequest, guard: { hostId: string; selection: number }): Promise<import("./shared/inboxTodos").InboxTodoView>;
       /** Saves this person's steerable Feed Brief ("feed-brief-v1") and queues one fresh Feed post when text changed. */
       setFeedBrief(text: string): Promise<FeedBriefSaveResult>;
+      /** A Following up row's source and history ("continuous-improvement-v1"). */
+      improvementRead(input: ImprovementQuery): Promise<ImprovementReadResult>;
+      /** One versioned Following up change. Retry the exact command after an interruption. */
+      improvementMutate(input: ImprovementCommand): Promise<ImprovementMutationResult>;
       /** Creates a top-level goal or level-1 subgoal ("goal-workspaces-v1"). */
-      goalCreate?(input: GoalCreateInput): Promise<BoardItem>;
+      goalCreate?(input: GoalCreateInput, guard?: { hostId: string; selection: number }): Promise<BoardItem>;
       /** Reads a goal's board record, subgoals, study state, progress log, briefing letters, notes, and files ("goal-workspaces-v1"). */
       goalRead?(goalId: string, opts?: GoalReadOptions): Promise<GoalWorkspaceDetail>;
       /** Appends a dated §4 provenance progress entry to a goal's progress.jsonl ("goal-workspaces-v1"). */
@@ -2835,7 +2868,9 @@ declare global {
       "market.recipeDraftInstall"(reviewToken: string, options: MarketRecipeDraftInstallOptions): Promise<MarketRecipeDraftInstallResult>;
       "market.recipeDraftExport"(id: string): Promise<A2uiRecipeEnvelope>;
       "mcpCatalog.list"(): Promise<McpCatalog>;
-      "mcpCatalog.add"(id: string, options?: { keys?: Record<string, string>; confirm?: string; bots?: InstallBotsScope }): Promise<McpCatalogAdded>;
+      "mcpCatalog.add"(id: string, options?: { keys?: Record<string, string>; confirm?: string; bots?: InstallBotsScope; shared?: boolean; label?: string }): Promise<McpCatalogAdded>;
+      "mcpCatalog.addMail"(mail: MailSettings, password?: string, options?: { shared?: boolean }): Promise<{ serverId: string; next: "done" }>;
+      "mcpCatalog.removeAccount"(serverId: string): Promise<boolean>;
       "piPackages.browse"(query?: { query?: string; page?: number }): Promise<{ packages: PiPackageListing[]; nextPage?: number }>;
       "piPackages.preview"(name: string): Promise<PiPackageVersion>;
       "piPackages.list"(): Promise<InstalledPiPackage[]>;
@@ -2928,6 +2963,17 @@ declare global {
       setPersonality(botId: string | null, action: PersonalityAction): Promise<PersonalityLibrary>;
       "market.personalityList"(botId: string | null): Promise<{ items: MarketPersonality[]; errors: string[] }>;
       "market.personalityPreview"(botId: string | null, id: string): Promise<MarketPersonality & { text: string; token: string; current: string }>;
+      /** Standalone hooks ("hooks-v1", desktop/hooks.mjs). The owner's alone. */
+      "hooks.list"(): Promise<{ hooks: Hook[]; events: HookEvent[] }>;
+      "hooks.create"(input: HookInput): Promise<Hook>;
+      "hooks.update"(id: string, patch: Partial<HookInput>): Promise<Hook>;
+      "hooks.setEnabled"(id: string, enabled: boolean): Promise<Hook>;
+      "hooks.remove"(id: string): Promise<{ removed: string }>;
+      "hooks.test"(id: string): Promise<HookTestResult>;
+      "hooks.runs"(id: string, limit?: number): Promise<{ runs: HookRun[] }>;
+      /** A Marketplace hook's review and install ("hooks-market-v1"). The install never runs it. */
+      "market.hookPreview"(id: string): Promise<MarketHookPreview>;
+      "market.hookInstall"(token: string, options?: { bots?: "all" | string[]; enabled?: boolean }): Promise<Hook>;
       /** A bot's compiled voice context digest (desktop/voice-context.mjs). Owner-only; from another computer, needs "bot-voice-context-v1". */
       botVoiceContext(botId: string): Promise<BotVoiceContext>;
       /** Rebuilds a bot's compiled voice context digest now. Owner-only; needs "bot-voice-context-v1". */
@@ -2935,6 +2981,10 @@ declare global {
       /** What a bot learned (desktop/hill-climber.mjs), and its switch. */
       botLearning(botId: string): Promise<BotLearning>;
       setBotLearning(botId: string, patch: LearningPatch): Promise<BotLearning>;
+      /** The computer's learning consent, updates switch and per-agent opt-outs. Needs "learning-policy-v1". */
+      learningPolicy(scopedBotId?: string): Promise<LearningPolicyView>;
+      /** `host` must still be the target of this bot or Settings (checkLearningTarget). */
+      setLearningPolicy(change: LearningPolicyChange, host: string): Promise<LearningPolicyResult>;
       /** Background upkeep runs, stop, and undo (desktop/upkeep.mjs). Needs "upkeep-v1". */
       upkeepRuns(botId?: string, limit?: number): Promise<UpkeepRunsView>;
       upkeepUndo(promoteId: string): Promise<UpkeepUndoResult>;
@@ -3037,6 +3087,8 @@ declare global {
       changeChatGoal(chatId: string, change: ChatGoalChange): Promise<void>;
       /** One subagent or teammate worker in full, or null when it is gone ("child-work-v1"). */
       childWorkDetail?(chatId: string, id: string): Promise<ChildWorkDetail | null>;
+      /** Writes to a subagent ("worker-message-v1"): it steers one that works, when its harness takes a message mid-turn, and continues one that finished. */
+      messageWorker?(chatId: string, id: string, text: string): Promise<{ delivery: "steer" | "queue" | "follow-up" }>;
       /** On-demand step input/output when loaded lazily from the SQLite store. */
       stepDetail?(chatId: string, runId: string, stepId: string): Promise<{ input?: string; output?: string } | null>;
       /** The account behind one model provider. Without an id, the default provider (GitHub Copilot). */
@@ -3062,7 +3114,7 @@ declare global {
        * Null for a provider without a separate command. Every action answers the updated scan.
        */
       providerCliSetup(id: string, request: ProviderCliRequest, hostId: string): Promise<ProviderCliScan | null>;
-      updateProviderCli(id: string): Promise<ProviderCliUpdateResult>;
+      updateProviderCli(id: string, options?: ProviderCliUpdateOptions): Promise<ProviderCliUpdateResult>;
       providerSignInRead(session: string, after: number): Promise<ProviderSignInView>;
       providerSignInCancel(session: string): Promise<unknown>;
       providerSignInInput(session: string, text: string): Promise<void>;
@@ -3101,6 +3153,7 @@ declare global {
        */
       sendFeedback(report: { kind: "bug" | "feature"; title: string; body: string; diagnostics?: boolean }): Promise<{ number: number; url: string }>;
       /** Usage and diagnostics ("telemetry-v1", docs/telemetry.md): the switch and the random ids. */
+      hostResources(): Promise<import("./shared/hostResources").HostResources>;
       telemetryStatus(): Promise<TelemetryStatus>;
       setTelemetry(on: boolean): Promise<TelemetryStatus>;
       // Phone access (Settings › Phone). State.phones.revision goes up when phoneLink() may have changed.
@@ -4115,10 +4168,26 @@ export type KeyedProvider = {
   /** Where to get a key. */
   keyUrl?: string;
 };
+/** The Copilot runtime (the CLI the SDK drives), from a host with runtime updates. Its presence turns on the runtime controls. */
+export type ProviderRuntimeUpdate = {
+  installedVersion?: string;
+  latestVersion?: string;
+  /** system: a Copilot CLI found on this computer; managed: installed by Botkins; bundled: shipped in the SDK. */
+  source: "system" | "managed" | "bundled";
+  /** stable by default; prerelease only when the owner opts in. */
+  channel: "stable" | "prerelease";
+  fallbackReason?: string;
+  updateAvailable: boolean;
+};
+export type ProviderCliUpdateOptions = { channel?: "stable" | "prerelease" };
 export type ProviderCliUpdate = {
   installedVersion?: string;
   latestVersion?: string;
+  /** installedVersion and latestVersion are the SDK's; updateAvailable covers the SDK or the runtime. */
   updateAvailable: boolean;
+  /** The SDK alone, when `runtime` is present. */
+  sdkUpdateAvailable?: boolean;
+  runtime?: ProviderRuntimeUpdate;
   binaryPath?: string;
   realPath?: string;
   binarySource: "npm" | "homebrew" | "native" | "bundled" | "unknown";
@@ -4140,6 +4209,8 @@ export type ProviderCliUpdateResult = {
   binarySource?: string;
   modelsRefreshed?: boolean;
   modelCount?: number;
+  /** The runtime after the update, from a host with runtime updates. */
+  runtime?: ProviderRuntimeUpdate;
 };
 export type ProviderStatus = {
   signInWays?: { guided: boolean; token: boolean };
@@ -4241,7 +4312,7 @@ export type PhoneLink = {
   /** The phones that get notifications, and what each wants to hear of. Never where they are sent. */
   push?: { deviceId: string; name: string; prefs: { replies?: boolean; requests?: boolean; routines?: boolean; previews?: boolean; activities?: boolean; updates?: boolean; spaces?: boolean; goalLetters?: boolean; bots?: BotNotificationFilter; mutedBots?: string[] } }[];
   /** What each phone lets bots use on it, by phone id and source: "read", or "interact" for read and change. */
-  sources?: Record<string, Record<string, "off" | "read" | "interact">>;
+  sources?: Record<string, Record<string, "off" | "read" | "interact" | { homekitV2?: boolean }>>;
   /**
    * Whether the computer is announced on the local network, so a phone finds it by name: "on",
    * "starting", "off", "failed", or "blocked" when macOS has not allowed Botkins to use the local network.
@@ -4385,8 +4456,15 @@ export type Preferences = {
   routineModel?: ModelChoice;
   /** The Default subagents model ("subagent-models-v1"): a subagent uses it when its bot names no model, before the parent chat's. */
   subagentModel?: ModelChoice;
+  /** The owner's orchestration rules for delegated work ("orchestration-rules-v1", owner-only; src/shared/orchestrationRules.ts). Missing on an older computer. */
+  orchestrationRules?: OrchestrationRule[];
   /** The Default computer-use model ("computer-use-model-v1", the owner's): standard and real-time computer use run on it, else on the current chat's model. */
   computerUseModel?: ModelChoice;
+  /**
+   * The owner's Avatar generation model ("avatar-generation-v2"): Bot Studio draws avatars on it. Unset is Automatic: a
+   * faster model with Low thinking on the default model's provider and source when there is one, else the default model.
+   */
+  avatarModel?: ModelChoice;
   /** The Decision model ("decision-routing-v1"): routes project messages that name no bot. Off when unset. */
   decisionModel?: DecisionModel;
   decisionSensitivity?: DecisionSensitivity;
@@ -4510,6 +4588,8 @@ export type Preferences = {
   teamwork?: boolean;
   /** On (the default): bots learn from the owner's corrections and their own failures (desktop/hill-climber.mjs). Each bot has its own switch too. Missing on an older computer. */
   selfImprovement?: boolean;
+  /** The learning policy's revision ("learning-policy-v1"), -1 while held for recovery; the owner's only. Read learningPolicy() again when it moves. */
+  learningRevision?: number;
   /** On (the default): background upkeep passes run on this computer (desktop/upkeep.mjs). Each bot has its own switch too. Missing on an older computer. */
   upkeep?: boolean;
   /** Whether owner-scoped bank memories are shared across bots ("continuity-v1"): "off" (default), "people", or "all". */
@@ -4619,6 +4699,7 @@ export type ProactiveBotSettings = {
  */
 export type ProactiveBot = Partial<ProactiveBotSettings> & {
   enabled: boolean;
+  alertPolicy?: "agent";
   person?: string;
   mine?: boolean;
   taken?: boolean;
@@ -5523,6 +5604,10 @@ export type BotLearning = {
   pending: LearningPattern[];
   open: LearningChange[];
   recent: LearningChange[];
+  /** The on-demand learning history with Undo, newest first (src/shared/learningConsent.ts). Older computers leave it out. */
+  history?: LearningHistoryEntry[];
+  /** Suggestions kept in the history while learning updates are quiet. */
+  proposals?: KeptProposal[];
   lastRetro?: { at: string; mode: "quick" | "full"; reasons: string[]; status: string; changes?: number; error?: string };
   reviewedThrough?: string;
   /** Background upkeep fields ("upkeep-v1"). */
@@ -5602,6 +5687,49 @@ export type LearnedSkill = {
   verdict?: "watching" | "kept" | "reverted";
   changeId?: string;
 };
+/** The computer's learning policy ("learning-policy-v1", desktop/learning-policy.mjs), as `learningPolicy` answers it. */
+export type LearningConsent = "unset" | "skipped" | "yes" | "no" | "legacy";
+export type LearningReceipt = {
+  id: string;
+  at: string;
+  kind: "migrate" | "setup" | "learn" | "showUpdates" | "agent" | "quiet-update";
+  from?: LearningConsent;
+  to?: LearningConsent | boolean;
+  on?: boolean;
+  botId?: string;
+  revision?: number;
+  update?: string;
+  count?: number;
+  changeIds?: string[];
+};
+export type LearningPolicyView =
+  | { v: 1; available: false; recovery?: { reason: "unreadable" | "malformed" | "unsupported"; at: string; message: string } }
+  | {
+      v: 1;
+      available: true;
+      revision: number;
+      consent: { state: LearningConsent; at?: string; source?: "setup" | "settings" | "migration" };
+      /** Show the setup question only while this is true; another device's answer clears it everywhere. */
+      needsAnswer: boolean;
+      /** The computer's effective switch: consent yes, or a legacy install that was on. */
+      on: boolean;
+      /** Show learning updates (off by default): routine learning reports stay in history when off. */
+      showUpdates: boolean;
+      agents: { id: string; on: boolean; learning: boolean }[];
+      receipts: LearningReceipt[];
+    };
+/** One write to the learning policy. Send a new requestId per intent and reuse it for retries, always with the revision it was made against. A setup answer goes alone. */
+export type LearningPolicyChange = {
+  requestId: string;
+  expectedRevision: number;
+  setup?: "yes" | "no" | "skip" | "skipped";
+  /** The first agent of a setup answer. */
+  botId?: string;
+  learn?: boolean;
+  showUpdates?: boolean;
+  agent?: { botId: string; on: boolean };
+};
+export type LearningPolicyResult = { applied: boolean; reason?: "retry" | "answered" | "conflict"; revision?: number; view: LearningPolicyView };
 /** What setBotLearning changes: only what it names. maxChanges null goes back to the default. */
 export type LearningPatch = {
   on?: boolean;
@@ -5614,7 +5742,10 @@ export type LearningPatch = {
   retireSkill?: string;
   restoreSkill?: string;
   reset?: true;
+  /** Takes back one learned change (sent alone); refused when what it added was changed since. Needs `history` in the view. */
+  undo?: string;
 };
+export type { HistoryEntry as LearningHistoryEntry, KeptProposal } from "./shared/learningConsent";
 
 /** One side of a model-switch divider: the choice and its label as the model picker names it. */
 export type ModelSwitchSide = { model: string; provider?: string; reasoningEffort?: string; label: string };

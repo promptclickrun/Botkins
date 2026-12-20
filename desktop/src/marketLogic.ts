@@ -11,7 +11,7 @@ export function matches(query: string, fields: (string | undefined)[]) {
 }
 
 /** All Marketplace top-level views (internal ids preserved for deep links and saved state). */
-export type MarketCategoryView = "home" | "agents" | "apps" | "skills" | "personalities" | "plugins" | "recipes" | "pi";
+export type MarketCategoryView = "home" | "agents" | "apps" | "skills" | "personalities" | "plugins" | "hooks" | "recipes" | "pi";
 
 export type MarketCategoryTab = {
   value: MarketCategoryView;
@@ -35,11 +35,14 @@ export function marketCategories({
   canReadSkills = true,
   recipesAllowed = false,
   personalitiesAllowed = false,
+  hooksAllowed = false,
 }: {
   includeDiscover?: boolean;
   canReadSkills?: boolean;
   recipesAllowed?: boolean;
   personalitiesAllowed?: boolean;
+  /** The owner, on a computer that lists Market hooks ("hooks-market-v1"). */
+  hooksAllowed?: boolean;
 }): MarketCategoryLayout {
   const primary: MarketCategoryTab[] = [
     ...(includeDiscover ? [{ value: "home" as const, label: "Discover" }] : []),
@@ -50,6 +53,7 @@ export function marketCategories({
   ];
   const more: MarketCategoryTab[] = [
     { value: "plugins", label: "Plugins" },
+    ...(hooksAllowed ? [{ value: "hooks" as const, label: "Hooks" }] : []),
     ...(canReadSkills && recipesAllowed ? [{ value: "recipes" as const, label: "Recipes" }] : []),
     { value: "pi", label: "Pi packages" },
   ];
@@ -58,7 +62,7 @@ export function marketCategories({
 
 /** Whether a view lives inside the secondary "More" category group. */
 export function isMoreMarketView(view: MarketCategoryView): boolean {
-  return view === "plugins" || view === "recipes" || view === "pi";
+  return view === "plugins" || view === "hooks" || view === "recipes" || view === "pi";
 }
 
 /** Label for the "More" trigger when a secondary view is active (or plain "More" otherwise). */
@@ -69,7 +73,7 @@ export function moreMarketLabel(view: MarketCategoryView, more: readonly MarketC
 
 /** Resolves a saved/requested view id, keeping legacy ids working and falling back cleanly. */
 export function resolveMarketView(saved: string | null | undefined, includeDiscover: boolean): MarketCategoryView {
-  if (saved === "agents" || saved === "apps" || saved === "skills" || saved === "personalities" || saved === "plugins" || saved === "recipes" || saved === "pi") return saved;
+  if (saved === "agents" || saved === "apps" || saved === "skills" || saved === "personalities" || saved === "plugins" || saved === "hooks" || saved === "recipes" || saved === "pi") return saved;
   if (includeDiscover && saved === "home") return "home";
   return includeDiscover ? "home" : "agents";
 }
@@ -196,6 +200,7 @@ export function appBadge(entry: McpCatalogEntry): { label: string; tone: "ok" | 
 
 /** How an app connects, in two short lines: where it runs, and how it signs in. */
 export function connectsLines(entry: McpCatalogEntry): { how: string; auth: string } {
+  if (entry.auth === "mail") return { how: "Himalaya " + entry.version + " on your computer", auth: "Password or app password" };
   return {
     how: entry.transport === "stdio" ? "A program on your computer" : entry.local ? "An app on your computer" : "Over the internet",
     auth: entry.auth === "oauth" ? "In your browser" : entry.auth === "key" ? "Needs an API key" : "No sign-in",

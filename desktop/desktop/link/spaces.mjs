@@ -98,15 +98,26 @@ export class Spaces {
   retired(team, share, spaceId) {
     return share ? [...(team.spaceCopies ?? []), retiredCopy(spaceId, share, this.relay().base)].slice(-500) : (team.spaceCopies ?? []);
   }
+  /** Copy team permissions once, never the source page's public URL or its publication keys. */
+  inherit(source, id) {
+    if (!id || source === id) return;
+    const before = spaceShare(this.team(), source);
+    if (before.access === "private") return;
+    const access = before.access === "link" ? "team" : before.access;
+    this.saveEntry(id, { access, teamCan: before.teamCan, grants: before.grants });
+  }
   share(person, id, input) {
     const space = this.owned(person, id);
     const team = this.team();
     const maker = makerOf(space);
-    const access = input?.access;
-    if (!SPACE_ACCESS.includes(access)) throw new Failure("Choose who can open this space.");
+    if (input?.external !== undefined && (!space.standalone || typeof input.external !== "boolean")) throw new Failure("Open the app in Spaces to share it separately.");
     const before = spaceShare(team, id);
-    let grants = [];
-    if (access === "members") {
+    // A link toggle must not replay a stale list of Team grants from a different device.
+    const linkOnly = space.standalone && (input?.external !== undefined || input?.access === "link");
+    const access = linkOnly ? before.access : input?.access;
+    if (!SPACE_ACCESS.includes(access)) throw new Failure("Choose who can open this space.");
+    const grants = linkOnly ? before.grants : [];
+    if (!linkOnly && access === "members") {
       const people = this.names();
       const seen = new Set();
       for (const grant of Array.isArray(input.grants) ? input.grants : []) {
@@ -120,13 +131,13 @@ export class Spaces {
       if (grants.length > SPACE_LIMITS.grants) throw new Failure("A space can be shared with up to " + SPACE_LIMITS.grants + " people. Share it with all members instead.");
     }
     // A link shows a copy that nobody can change; members who open the space itself keep what they could do.
-    const teamCan = access === "team" || access === "link" ? (input.teamCan === "edit" ? "edit" : input.teamCan === "view" ? "view" : before.teamCan) : "view";
+    const teamCan = linkOnly ? before.teamCan : access === "team" || access === "link" ? (input.teamCan === "edit" ? "edit" : input.teamCan === "view" ? "view" : before.teamCan) : "view";
     let share;
-    if (access === "link") {
-      if (!this.relay().on && !this.demoLinks) throw new Failure("Turn on the relay on your computer to share by link.");
+    if (space.standalone ? (input.external ?? (input.access === "link" || !!before.share)) : access === "link") {
+      if (!before.share && !this.relay().on && !this.demoLinks) throw new Failure("Turn on the relay on your computer to share by link.");
       share = before.share ?? this.newShare();
     }
-    const entry = access === "private" ? null : { access, grants, teamCan, ...(share && { share }) };
+    const entry = access === "private" && !share ? null : { access, grants, teamCan, ...(share && { share, ...(space.standalone && { external: true }) }) };
     // Going back to a narrower level takes the link's copy off the relay.
     this.saveEntry(id, entry, { spaceCopies: share ? (team.spaceCopies ?? []) : this.retired(team, before.share, id) });
     this.onShare?.(id);
@@ -134,13 +145,13 @@ export class Spaces {
   }
   /** A fresh link for a space that is shared by link. The old copy leaves the relay. */
   newLink(person, id) {
-    this.owned(person, id);
+    const space = this.owned(person, id);
     const team = this.team();
     const before = spaceShare(team, id);
-    if (before.access !== "link") throw new Failure("This space isn't shared by link.");
+    if (!before.share) throw new Failure("This space isn't shared by link.");
     if (!this.relay().on && !this.demoLinks) throw new Failure("Turn on the relay on your computer to share by link.");
     const share = this.newShare();
-    this.saveEntry(id, { access: "link", grants: [], teamCan: before.teamCan, share }, { spaceCopies: this.retired(team, before.share, id) });
+    this.saveEntry(id, { ...before, share, ...(space.standalone && { external: true }) }, { spaceCopies: this.retired(team, before.share, id) });
     this.onShare?.(id);
     return { link: this.linkOf(share) };
   }

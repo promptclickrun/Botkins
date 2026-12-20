@@ -155,10 +155,14 @@ function setup(t, { answer, models, reply } = {}) {
   const make = (id, config) => {
     const handlers = new Set();
     let tools = config?.tools?.definitions ?? [];
-    log.opened.push({ id, model: config?.model, effort: config?.reasoningEffort, tools: tools.map((x) => x.name) });
+    let current = { model: config?.model, effort: config?.inference?.reasoningEffort };
+    log.opened.push({ id, ...current, tools: tools.map((x) => x.name) });
     const session = {
       sessionId: id,
-      rpc: { model: { switchTo: async (args) => ({ modelId: args.modelId }) }, permissions: { setMode: async ({ mode }) => ({ success: true, mode }) } },
+      rpc: { model: { switchTo: async (args) => {
+        current = { model: args.modelId, effort: args.reasoningEffort };
+        return { modelId: args.modelId };
+      } }, permissions: { setMode: async ({ mode }) => ({ success: true, mode }) } },
       on: (fn) => (handlers.add(fn), () => handlers.delete(fn)),
       emit: (event) => handlers.forEach((fn) => fn(event)),
       setTools: async (next) => void (tools = next),
@@ -173,7 +177,7 @@ function setup(t, { answer, models, reply } = {}) {
       abort: async () => {},
       disconnect: async () => {},
       async send({ prompt }) {
-        const entry = { id, model: config?.model, effort: config?.reasoningEffort, prompt };
+        const entry = { id, ...current, prompt };
         log.sent.push(entry);
         const messageId = id + ":" + log.sent.length;
         session.emit({ type: "user.message", id: messageId, data: { messageId } });
@@ -231,13 +235,137 @@ const byWords = (body) => {
 };
 const isWorker = (s) => /Subagent:/.test(s.prompt);
 
+test('an owner can review rule changes and an exact one-off; untrusted fields do not confer approval', async t => {
+  const { ws, log } = setup(t, { reply: async (entry, session) => {
+    if (entry.id.includes('-sub-')) return 'done';
+    const rule = { id: 'guard', model: 'big-1', defaultEffort: 'medium', allowedEfforts: ['medium', 'high'] };
+    await session.tool('orchestration_rule_set', { rule });
+    const stored = JSON.parse(await session.tool('orchestration_rules', { model: 'copilot/big-1', role: 'subagent' }));
+    assert.equal(stored.preview.effort, 'medium');
+    const args = { model: 'copilot/big-1', reasoning_effort: 'xhigh' };
+    await session.tool('subagent_run', { async: false, tasks: [{ ...args, task: 'untrusted', human: true }, { ...args, task: 'one', confirm_override: true }] });
+    await session.tool('subagent_run', { async: false, task: 'next', ...args });
+    return 'checked';
+  } });
+  const prompts = [];
+  ws.interactions.request = async (_chat, _task, view) => { prompts.push(view); return { action: 'approve' }; };
+  const chat = ws.createChat('pip');
+  await ws.send(chat, 'set and delegate');
+  await settle(ws);
+  const run = ws.state.runs.find(r => r.chatId === chat);
+  assert.equal(run.status, 'Completed', run.detail);
+  assert.equal(prompts.length, 2);
+  assert.ok(prompts.every(view => view.orchestration && !view.remember));
+  assert.match(prompts[1].detail, /copilot\/big-1.*xhigh/);
+  assert.deepEqual(log.opened.filter(x => x.id.includes('-sub-')).map(x => x.effort).sort(), ['medium', 'medium', 'xhigh']);
+  assert.equal(run.agents.filter(x => x.orchestration?.source === 'owner').length, 1);
+  const [saved] = ws.state.settings.orchestrationRules;
+  assert.equal(saved.by.kind, 'bot');
+  assert.equal(saved.by.id, 'pip');
+  ws.setPreferences({ orchestrationRules: [{ ...saved, by: { kind: 'bot', id: 'fake' } }] });
+  assert.deepEqual(ws.state.settings.orchestrationRules[0], saved);
+  ws.setPreferences({ orchestrationRules: [{ ...saved, defaultEffort: 'high' }] });
+  assert.equal(ws.state.settings.orchestrationRules[0].by, undefined);
+  assert.match(ws.instructionParts(ws.chat(chat), ws.bot('pip')).live.subagents, /guard/);
+  assert.equal(ws.effectiveModel(ws.chat(chat)).model, 'mid-1');
+});
+
+test('agent rules cannot be changed in unattended turns or when the owner refused or edited concurrently', async t => {
+  const { ws } = setup(t);
+  const chat = ws.chat(ws.createChat('pip'));
+  const bot = ws.bot('pip');
+  const run = { id: 'test', chatId: chat.id };
+  const task = { run };
+  ws.active.set(chat.id, task);
+  t.after(() => ws.active.delete(chat.id));
+  const offered = () => ws.sessionTools(bot, chat, run, task).find(tool => tool.name === 'orchestration_rule_set');
+  const write = offered();
+  assert.ok(write);
+  const rule = { id: 'guard', defaultEffort: 'medium' };
+  ws.interactions.request = async () => ({ action: 'deny' });
+  await assert.rejects(write.handler({ rule }), /declined/);
+  ws.interactions.request = async () => { ws.setPreferences({ orchestrationRules: [{ ...rule, id: 'new' }] }); return { action: 'approve' }; };
+  await assert.rejects(write.handler({ rule }), /changed/);
+  for (const flag of ['taskId', 'workflowRunId', 'scheduleId', 'panelId', 'reaction', 'proactive', 'taskReviewId']) {
+    run[flag] = 'job';
+    assert.equal(offered(), undefined, flag);
+    await assert.rejects(async () => write.handler({ rule }));
+    delete run[flag];
+  }
+  assert.equal(ws.state.settings.orchestrationRules[0].id, 'new');
+});
+
+test('only an owner response can commit a proposed rule, even when the turn auto-approves tools', async t => {
+  const { ws } = setup(t);
+  const chat = ws.chat(ws.createChat('pip'));
+  const bot = ws.bot('pip');
+  const run = { id: 'job', chatId: chat.id, status: 'Working' };
+  const task = { run };
+  ws.active.set(chat.id, task);
+  t.after(() => ws.active.delete(chat.id));
+  const write = ws.sessionTools(bot, chat, run, task).find(tool => tool.name === 'orchestration_rule_set');
+  const rule = { id: 'r', provider: 'copilot', model: 'big-1', defaultEffort: 'medium' };
+  const pending = write.handler({ rule });
+  await new Promise(resolve => setImmediate(resolve));
+  const entry = [...ws.interactions.entries.values()].find(item => item.view.orchestration);
+  assert.ok(entry?.view.ownerOnly);
+  assert.throws(() => ws.interactions.respond(entry.view.id, { action: 'approve' }, false), /Only the owner/);
+  assert.throws(() => ws.interactions.respond(entry.view.id, { action: 'approve' }, true, 'member'), /Only the owner/);
+  assert.deepEqual(ws.state.settings.orchestrationRules, []);
+  assert.throws(() => ws.interactions.respond(entry.view.id, { action: 'approve', reviewed: true }, true, 'owner'), /owner/);
+  assert.throws(() => ws.interactions.respond(entry.view.id, { action: 'approve' }, true, 'owner', { local: true }), /review/);
+  ws.interactions.respond(entry.view.id, { action: 'approve', reviewed: true }, true, 'owner', { local: true });
+  await pending;
+  assert.equal(ws.state.settings.orchestrationRules[0].id, 'r');
+  const remove = write.handler({ removeId: 'r' });
+  await new Promise(resolve => setImmediate(resolve));
+  const next = [...ws.interactions.entries.values()].find(item => item.view.orchestration);
+  ws.interactions.respond(next.view.id, { action: 'approve', reviewed: true }, true, 'owner', { device: 'owner-phone' });
+  await remove;
+  assert.deepEqual(ws.state.settings.orchestrationRules, []);
+});
+
+test('task model origin survives agent edits, pipeline stage and retry; fresh rules win at dispatch', async t => {
+  const { ws, log } = setup(t, { reply: async (entry, session) => {
+    if (!entry.prompt.includes('seed job')) return 'done';
+    await session.tool('task_create', { title: 'policy fixture', assignee: 'scout', status: 'later', model: 'copilot/big-1', reasoning_effort: 'xhigh', work_type: 'lint' });
+    return 'created';
+  } });
+  const chat = ws.createChat('pip');
+  await ws.send(chat, 'seed job');
+  await settle(ws);
+  const saved = ws.state.tasks.find(t => t.title === 'policy fixture');
+  assert.ok(saved);
+  const rule = { id: 'stage', role: 'pipeline', workType: 'build', allowedEfforts: ['medium'], defaultEffort: 'medium' };
+  ws.setPreferences({ orchestrationRules: [rule] });
+  const target = ws.createChat('scout');
+  const send = () => ws.send(target, 'run stage', { taskId: saved.id, pipelineStageId: 'build', ...ws.tasks.dispatchOptions(saved) });
+  await send();
+  await settle(ws);
+  const first = ws.state.runs.find(r => r.chatId === target);
+  assert.equal(first.orchestration.effort, 'medium');
+  assert.equal(log.sent.at(-1).effort, 'medium');
+  assert.equal(saved.model.reasoningEffort, 'xhigh');
+  ws.setPreferences({ orchestrationRules: [{ ...rule, allowedEfforts: ['high'], defaultEffort: 'high' }] });
+  await ws.retry(first.id);
+  await settle(ws);
+  assert.equal(log.sent.at(-1).effort, 'high');
+  assert.equal(ws.state.runs.find(r => r.chatId === target).pipelineStageId, 'build');
+  const owner = ws.tasks.save({ title: 'human', botId: 'scout', status: 'later', model: saved.model });
+  const pinned = ws.tasks.get(owner);
+  await ws.send(target, 'human stage', { taskId: owner, pipelineStageId: 'build', ...ws.tasks.dispatchOptions(pinned) });
+  await settle(ws);
+  assert.equal(log.sent.at(-1).effort, 'xhigh');
+  assert.equal(ws.state.runs.find(r => r.chatId === target).orchestration.source, 'owner');
+});
+
 test("router off: nothing inherits, no decision call, subagents and tasks run as before", async (t) => {
   const { ws, calls, log } = setup(t, {
     answer: byWords,
     reply: async (entry, session) => {
       if (/Subagent:|Task:/.test(entry.prompt) || entry.id.includes("-sub-")) return "child done";
       if (/please delegate/.test(entry.prompt)) {
-        await session.tool("subagent_run", { task: "a hard child job" });
+        await session.tool("subagent_run", { async: false, task: "a hard child job" });
         await session.tool("task_create", { title: "follow-up", assignee: "scout", status: "later" });
         return "delegated";
       }
@@ -259,7 +387,7 @@ test("routed parent → subagent: the child inherits the job, picks its own mode
     answer: byWords,
     reply: async (entry, session) => {
       if (/please delegate/.test(entry.prompt)) {
-        const out = JSON.parse(await session.tool("subagent_run", { tasks: [{ task: "rename one variable" }, { task: "a huge migration of the storage layer" }] }));
+        const out = JSON.parse(await session.tool("subagent_run", { async: false, tasks: [{ task: "rename one variable" }, { task: "a huge migration of the storage layer" }] }));
         return "delegated: " + out.results.map((r) => r.status).join(",");
       }
     },
@@ -299,13 +427,72 @@ test("routed parent → subagent: the child inherits the job, picks its own mode
   assert.equal(ws.bot("pip").model, undefined);
 });
 
+test('a task redirect is the root the Router plans against, without changing the chat pin', async t => {
+  const { ws, log } = setup(t, { answer: byWords });
+  await ws.setRouter({ enabled: true, pool });
+  const chat = ws.createChat('pip');
+  await ws.setModel('chat', chat, routerChoice('ultra'));
+  ws.setPreferences({ orchestrationRules: [{ id: 'redirect', role: 'task', preferredModel: 'copilot/rev-1', defaultEffort: 'medium' }] });
+  const planLegs = ws.router.planLegs.bind(ws.router);
+  let planned;
+  ws.router.planLegs = (...args) => {
+    planned = args.at(-1).h.router.choice;
+    return planLegs(...args);
+  };
+  await ws.send(chat, 'a huge migration of the storage layer', { taskId: 'a-task' });
+  await settle(ws);
+  const run = ws.state.runs.find(r => r.chatId === chat && r.router);
+  assert.equal(run.status, 'Completed', run.detail);
+  assert.equal(log.sent[0].model, 'rev-1');
+  assert.equal(planned?.model, 'rev-1');
+  assert.equal(planned.reasoningEffort, 'medium');
+  assert.equal(run.route.find(s => s.kind === 'decision').chose, 'rev-1');
+  assert.deepEqual(ws.chat(chat).model, routerChoice('ultra'));
+  assert.notEqual(ws.chat(chat).router.choice.model, 'rev-1');
+});
+
+test('Router workers, including tool-less legs, obey role constraints without moving the root', async t => {
+  const { ws, log } = setup(t, { answer: byWords, reply: async (entry, session) => {
+    if (/send a team/.test(entry.prompt)) {
+      await session.tool('subagent_run', { task: 'a huge migration of the storage layer', work_type: 'code', async: false });
+      return 'done';
+    }
+    if (/Review the draft/.test(entry.prompt)) return 'Fix the branch.';
+  } });
+  await ws.setRouter({ enabled: true, pool });
+  const chat = ws.createChat('pip');
+  await ws.setModel('chat', chat, routerChoice('ultra'));
+  ws.setPreferences({ orchestrationRules: [
+    { id: 'worker', allowedEfforts: ['medium'], defaultEffort: 'medium' },
+    { id: 'auditor', role: 'review', workType: 'code', allowedEfforts: ['high'], defaultEffort: 'high' },
+  ] });
+  await ws.send(chat, 'send a team');
+  await settle(ws);
+  const run = ws.state.runs.find(r => r.chatId === chat && r.router);
+  const nested = run.agents.filter(a => a.parentAgentId);
+  assert.ok(nested.length >= 3);
+  for (const worker of nested) {
+    const expected = worker.name.includes('Review') ? 'high' : 'medium';
+    assert.equal(worker.orchestration.effort, expected, worker.name);
+    assert.equal(log.sent.find(row => row.id.includes(worker.id)).effort, expected);
+  }
+  assert.equal(run.orchestration, undefined);
+  assert.deepEqual(ws.chat(chat).model, routerChoice('ultra'));
+  const record = { workers: [], parent: { model: 'mid-1', provider: 'copilot' } };
+  const choice = { model: 'rev-1', provider: 'copilot', reasoningEffort: 'high' };
+  await ws.router.leg(ws.chat(chat), run, {}, { selection: choice, role: 'judge', prompt: 'judge me', record, maxTokens: 50 });
+  assert.equal(record.workers[0].orchestration.effort, 'medium');
+  assert.equal(log.sent.at(-1).effort, 'medium');
+  assert.equal(choice.reasoningEffort, 'high');
+});
+
 test("explicit choices win: a dispatch's model and effort, then the owner's subagent default; a model can't fake an effort", async (t) => {
   const seen = [];
   const { ws } = setup(t, {
     answer: byWords,
     reply: async (entry, session) => {
       if (/please delegate/.test(entry.prompt)) {
-        seen.push(JSON.parse(await session.tool("subagent_run", { task: "a hard job", model: "copilot/small-1", reasoning_effort: "high" })));
+        seen.push(JSON.parse(await session.tool("subagent_run", { async: false, task: "a hard job", model: "copilot/small-1", reasoning_effort: "high" })));
         await assert.rejects(session.tool("subagent_run", { task: "x", model: "copilot/mid-1", reasoning_effort: "xhigh" }), /thinking level is unavailable/);
         await assert.rejects(session.tool("subagent_run", { task: "x", pattern: "sometimes" }), /single, cascade or critique/);
         return "ok";
@@ -530,7 +717,7 @@ test("workspace router default does not override an inherited Lite job or a pinn
     answer: byWords,
     reply: async (entry, session) => {
       if (/make pinned and sub/.test(entry.prompt)) {
-        await session.tool("subagent_run", { task: "a hard patch", model: "copilot/mid-1", pattern: "cascade" });
+        await session.tool("subagent_run", { async: false, task: "a hard patch", model: "copilot/mid-1", pattern: "cascade" });
         await session.tool("task_create", { title: "lite child task", details: "a simple check", assignee: "scout", status: "later" });
         await session.tool("task_create", { title: "pinned child task", details: "a hard fix", assignee: "scout", status: "later", model: "copilot/small-1" });
         return "done";
@@ -693,7 +880,7 @@ test("an attachment's needs filter a dispatched child's model: a picture never g
     ],
     reply: async (entry, session) => {
       if (/look at it/.test(entry.prompt) && !/Subagent:/.test(entry.prompt)) {
-        await session.tool("subagent_run", { task: "describe the picture briefly" });
+        await session.tool("subagent_run", { async: false, task: "describe the picture briefly" });
         return "ok";
       }
     },

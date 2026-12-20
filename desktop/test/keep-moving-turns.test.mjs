@@ -43,7 +43,8 @@ function setup(t, reply) {
   const dir = mkdtempSync(join(tmpdir(), "botkins-keep-moving-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const session = fakeSession(reply);
-  const client = async () => ({ createSession: async () => session, resumeSession: async () => session });
+  session.openings = [];
+  const client = async () => ({ createSession: async config => { session.openings.push(config); return session; }, resumeSession: async () => session });
   const ws = new Workspace(dir, client, () => {});
   return { ws, session, dir, chat: ws.createChat("pip") };
 }
@@ -89,6 +90,16 @@ test("a chain goes on at most 8 times, then the run says it stopped with open st
   assert.equal(run.continued.count, 8);
   assert.deepEqual(run.plan, { open: 1, total: 1 });
   assert.equal(run.stoppedOpen, true);
+});
+
+test("starting a pending step earns another pass, but renaming it does not", async (t) => {
+  const { ws, session, chat } = setup(t, (n, { session }) => {
+    plan(session, ["a", n < 3 ? "Verify" : "Still verifying " + n, n === 1 ? "pending" : "in_progress"]);
+    return "Work under way.";
+  });
+  await ws.send(chat, "Go");
+  assert.equal(session.sent.length, 3);
+  assert.equal(runOf(ws, chat).stoppedOpen, true);
 });
 
 test("the same open steps coming back stop the chain", async (t) => {
@@ -239,10 +250,11 @@ test("messages queued by one person are read in one turn; another person's get t
   assert.deepEqual(session.sent[1].attachments.map((a) => a.path), [one, two], "each message keeps its attachments");
   assert.match(prompts[2], /from Ann/);
   assert.doesNotMatch(prompts[2], /The person sent 2 messages/);
-  // Ann has no shared teammates. Returning to the owner restores their roster in the context update.
-  const [ownerText, restored] = prompts[3].split("\n\n[Botkins: context updated since this session began]");
-  assert.equal(ownerText, "and later", "the owner after Ann is not read with the owner before her");
-  assert.match(restored, /Your team, now also:[\s\S]*Scout/);
+  // Each identity switch must open a fresh session. The roster belongs in the new context.
+  assert.match(prompts[3], /<\/earlier-conversation>\n\nand later$/, "the owner sends a separate turn after Ann");
+  assert.equal(session.openings.length, 3);
+  assert.doesNotMatch(session.openings[1].systemMessage.content, /Scout/);
+  assert.match(session.openings[2].systemMessage.content, /Scout/);
   const runs = ws.state.runs.filter((run) => run.chatId === chat);
   assert.equal(runs.length, 4);
   const users = ws.chat(chat).messages.filter((m) => m.role === "user");
@@ -342,6 +354,26 @@ test("an approval keeps waiting with no limit", async (t) => {
 /** Opens the workspace in `dir` again, as after a restart, with a new session behind it. */
 const reopen = (dir, session) => new Workspace(dir, async () => ({ createSession: async () => session, resumeSession: async () => session }), () => {});
 const hangs = () => new Promise(() => {});
+
+test("a restart during a background wait recovers the obligation rather than replaying the launch", async t => {
+  const { ws, dir, chat } = setup(t, (_n, { emit, session }) => {
+    plan(session, ["verify", "Verify the build", "in_progress"]);
+    emit({ type: "session.background_wait", data: { count: 1 } });
+    return hangs();
+  });
+  void ws.send(chat, "Verify the build");
+  await until(() => runOf(ws, chat)?.recovery?.waitingShells, "the wait checkpoint");
+  const session = fakeSession((_n, { session }) => {
+    plan(session, ["verify", "Verify the build", "done"]);
+    return "Verified.";
+  });
+  const again = reopen(dir, session);
+  await Promise.all(again.resumeActive());
+  assert.equal(session.sent.length, 1);
+  assert.match(session.sent[0].prompt, /Verify the existing job/);
+  assert.equal(again.state.runs.length, 1);
+  assert.equal(runOf(again, chat).status, "Completed");
+});
 
 test("a restart during a continuation does not give the chain its limits back", async (t) => {
   const { ws, session, dir, chat } = setup(t, (n, { session }) => {

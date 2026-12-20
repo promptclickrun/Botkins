@@ -210,6 +210,28 @@ test("mobile link-host advertises catalogVersion >= 2 and renders editorial Text
   await mounted.unmount();
 });
 
+test("phone buttons send exact Unicode and restored legacy source IDs with their original surface and event", async () => {
+  const actions: unknown[][] = [];
+  const { A2uiSurface } = loadMobileSurface({ onAction: (...args) => actions.push(args) });
+  for (const id of ["送信_2", "send-now"]) {
+    const surfaceId = `test-card:${id}`;
+    const surface = { surfaceId, version: "1.0" as const, dataModel: {}, components: [
+      { id: "root", component: "Column", children: [id] },
+      { id, component: "Button", child: "cafe\u0301", action: { event: { name: "show-note" } } },
+      { id: "cafe\u0301", component: "Text", text: "Show note" },
+    ] };
+    const mounted = await mount(el(A2uiSurface as never, { surface, chatId: "c-test", rich: true }));
+    try {
+      const button = mounted.root.root.findByProps({ accessibilityLabel: "Show note" });
+      await act(async () => button.props.onPress());
+      assert.equal(actions.length, 1);
+      assert.partialDeepStrictEqual(actions.pop()?.[1], { surfaceId, sourceComponentId: id, name: "show-note" });
+    } finally {
+      await mounted.unmount();
+    }
+  }
+});
+
 test("mobile link-host validates, expands, and mounts all 6 built-in curated editorial recipes without warnings", async () => {
   const files = readdirSync(builtinRecipesDir).filter((f) => f.endsWith(".recipe.json")).sort();
   assert.equal(files.length, 6, "expected 6 curated built-in starter recipes");

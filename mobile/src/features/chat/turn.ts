@@ -11,20 +11,22 @@
 // steer or thought first showed (`RunMarks`), so the text can be cut where they came.
 //
 // Work in chat (Settings › Chat; workStory.ts, shared with the desktop app) decides how a turn's
-// work shows. A finished turn folds to one quiet line under its reply (none with Off), and opened
-// it reads as story lines. While a turn runs, its step and clock are the rail's live segment
-// (LiveSegment.tsx): the chat shows only the newest thought as it streams, then the reply. No step,
-// helper or crew is a row of its own in the chat; the turn's activity has every one.
+// work shows. A finished turn folds to one quiet line above its final reply (none with Off), and
+// opened it reads as story lines with a row for each helper, worker and command. While a turn runs,
+// its one action sits beside Ripple (LiveSegment.tsx): the chat shows only the newest thought as it
+// streams, then the reply. No step, helper or crew is a row of its own in the chat; the turn's
+// activity has every one.
 import { isSilentMessage } from "../../../link-host/silent-reply.mjs";
 import { a2uiPromptKind } from "../../../link-host/a2ui-prompt.mjs";
 import type { Message, PanePanel, Reasoning, Run, Step, Subagent } from "@/link/types";
 import type { RouteStep } from "@/features/models/modelRouter";
 import { isBridgeWrapperTool, isLookupStep, isStepCoveredByRail, stepHeadline } from "./activityModel";
-import { crewOf, finishedCrewLine } from "./activityStory";
-import { latestThoughtParagraph, workLine, type WorkInChat } from "../../../../desktop/src/shared/workStory";
+import { crewOf, finishedCrewLine, isBackground } from "./activityStory";
+import { workDuration, workLine, type WorkInChat } from "../../../../desktop/src/shared/workStory";
 import { isAnswerReceipt } from "./agentRailModel";
 import { callDividers, type CallDivider } from "./agentCalls";
-import { filterRunForWorkerLedger } from "./childWork";
+import { filterRunForWorkerLedger, type ChildWorkRow } from "./childWork";
+import { workAlerts, workRows, type WorkRow } from "./workTrail";
 import { type FoldEntry } from "./fold";
 import { collectReplyMediaAndSurfaces, interimCanvasPayload } from "./interimMedia";
 import { imageRows, type ImageItem } from "./imageRow"; // Image generation mount
@@ -63,7 +65,7 @@ export type Item =
       receipt?: boolean;
       /** A reply to an outside agent names its speaker even in a single-bot chat. */
       externalReply?: boolean;
-      /** Finished folded turn attached inline onto its final assistant reply footer. */
+      /** Finished folded turn attached to its final assistant reply, drawn directly above it. */
       fold?: Extract<Item, { kind: "fold" }>;
     }
   /** Text the bot wrote before it moved on: an interim message, or a piece this phone noted from an older computer. */
@@ -79,15 +81,16 @@ export type Item =
   | { kind: "handoff"; key: string; step: RouteStep }
   /** An agent call as a divider, the same as a model handoff's: "Alfie called Glory", "Glory responded" (agentCalls.ts). */
   | { kind: "call"; key: string; text: string; live: boolean }
+  | { kind: "work-alert"; key: string; runId: string; row: WorkRow }
   /** A turn that ended with plan steps open and nothing went on: "Stopped with 2 open steps", with Continue on the newest turn. */
   | { kind: "open"; key: string; run: Run; line: string; /** The newest turn, and nothing under way: Continue is offered. */ again: boolean }
   /**
    * The newest part of the turn under way: the newest thought as it streams (`thinking`, none with
-   * Work in chat Off), then the text being written. Its step and clock are the rail's (LiveSegment.tsx).
+   * Work in chat Off), then the text being written. Its action is beside Ripple (LiveSegment.tsx).
    */
   | { kind: "live"; key: "live"; run?: Run; thinking: string; text: string; externalReply?: boolean; /** IDs of reasoning bodies in this active segment, after its last structural boundary. */ reasoningIds?: string[]; /** The body offset already represented by legacy text rows. */ liveFrom?: number; /** A group/fallback body is raw; a single-turn body starts after its cut and trims its leading separator. */ bodyMode?: "raw" | "segment"; /** Room under the text for the turn's line, so the reply stays put when the line appears under it. */ reserve?: true }
   /**
-   * A finished turn's work as one quiet line under its reply (workStory.ts `workLine`); opened, its
+   * A turn's work as one quiet line above its reply (workStory.ts `workLine`); opened, its
    * story lines (FoldRow.tsx). Not made with Work in chat Off.
    */
   | {
@@ -95,8 +98,9 @@ export type Item =
       key: string;
       run: Run;
       entries: FoldEntry[];
-      /** Always false: a turn under way is the rail's live segment. Kept so a row's shape reads the same. */
-      live: false;
+      /** The answer is still streaming; Ripple remains in the footer. */
+      live: boolean;
+      hideJobs?: true;
       /** The whole line as shown: "Worked 2m 14s · 8 steps · 1 failed". */
       line: string;
       /** What VoiceOver says for it. */
@@ -141,6 +145,10 @@ export type TimelineInput = {
   livePlaceholder?: boolean;
   /** Worker ids already shown in the rail's Agents sheet: their steps are not the turn's own. */
   ledgerWorkerIds?: ReadonlySet<string>;
+  workerRuns?: ReadonlySet<string>;
+  alertWorkers?: readonly ChildWorkRow[];
+  visibleRequests?: ReadonlySet<string>;
+  writing?: boolean;
   /** The bots, by id and name, for the agent-call dividers' words. */
   bots?: ReadonlyArray<{ id: string; name: string }>;
   /**
@@ -538,8 +546,15 @@ export function chatTimeline(input: TimelineInput): Item[] {
     ];
     const kept = (): Item[] => (run && keptLine(run) ? [{ kind: "kept", key: "k" + run.id, run, line: keptLine(run) as string }] : []);
 
-    // A finished turn folds: what the person said and the reply stay, the work is one line under it.
-    if (run && !isLive) return foldTurn(run, replies, inside, early, kept, note);
+    // Without a disclosure, keep exceptional jobs next to the turn that owns them.
+    if (run && (!showTools || (!folds && (!isLive || input.writing)))) {
+      const jobs = workRows(run, input.alertWorkers ?? []);
+      for (const row of workAlerts(jobs, input.visibleRequests ?? new Set())) {
+        items.push({ kind: "work-alert", key: `alert:${run.id}:${row.key}`, runId: run.id, row });
+      }
+    }
+    // Move the trail above the first answer token without marking the run complete.
+    if (run && (!isLive || (folds && input.writing))) return foldTurn(run, replies, inside, early, kept, note);
 
     if (!run) {
       const seen = collectReplyMediaAndSurfaces(replies.map((i) => messages[i]));
@@ -634,8 +649,9 @@ export function chatTimeline(input: TimelineInput): Item[] {
     }
     const rest = text.slice(offset);
     // The newest part goes with the text being written, at the bottom: the newest thought, as it grows
-    // (an older computer sends it as live text before it lists any thought).
-    const thinking = !liveThinking ? "" : thought ? latestThoughtParagraph(thought.text) : !run.reasoning?.length ? latestThoughtParagraph(input.live?.thinking ?? "") : "";
+    // (an older computer sends it as live text before it lists any thought). It goes as written:
+    // the row takes its one headline from the whole of it (LiveTurn.tsx).
+    const thinking = !liveThinking ? "" : thought ? thought.text.trim() : !run.reasoning?.length ? (input.live?.thinking ?? "").trim() : "";
     const ids = liveThinking && thought ? [thought.id] : run.reasoning?.length ? [] : undefined;
     items.push(...kept(), ...live(run, thinking, group ? rest : rest.replace(/^\s+/, ""), offset, ids, group ? "raw" : "segment"));
   };
@@ -646,7 +662,8 @@ export function chatTimeline(input: TimelineInput): Item[] {
    * happened. A group chat keeps its members' replies in turn.
    */
   const foldTurn = (run: Run, replies: number[], inside: number[], early: number[], kept: () => Item[], note: (lined?: boolean) => Item[]) => {
-    const own = visibleRunSteps(run);
+    const writing = current?.id === run.id;
+    const own = visibleRunSteps(run).filter(step => !isBackground(step) && !(step.agentId && run.agents?.some(agent => agent.id === step.agentId)));
     // The line says how a turn ended when it didn't finish (stopped, failed…), never "Worked".
     const ending = run.id !== current?.id ? endingOf(run) : null;
     const entries: Entry[] = [];
@@ -720,7 +737,7 @@ export function chatTimeline(input: TimelineInput): Item[] {
         textUpTo(personKey(message));
         if (!group) shown.push(messageItem(entry.index));
         // Neither a command nor another bot's live update belongs under You.
-        if (message.role === "command" || message.from) continue;
+        if (message.role === "command" || message.from || message.handoffFrom || message.taskUpdate || message.taskResult) continue;
         // An earlier turn's reply is drawn where it came, and is no person's line in the fold.
         if (early.includes(entry.index)) continue;
         const title = message.answer?.title;
@@ -728,7 +745,7 @@ export function chatTimeline(input: TimelineInput): Item[] {
       }
     }
     const rest = text.slice(offset).replace(/^\s+/, "");
-    if (showUpdates && noted && !replies.length && clean(rest)) update({ kind: "text", key: "t" + run.id + ":" + offset, text: clean(rest) });
+    if (!writing && showUpdates && noted && !replies.length && clean(rest)) update({ kind: "text", key: "t" + run.id + ":" + offset, text: clean(rest) });
     if (group) {
       const said = [...inside, ...replies].filter((i) => !isProtocol(i) && (!messages[i].interim || groupSurfaced.has(i))).sort((a, b) => a - b);
       // Each member's reply goes after the divider that called it and before the one that says it answered.
@@ -746,14 +763,14 @@ export function chatTimeline(input: TimelineInput): Item[] {
     }
     if (group) items.push(...kept());
     const inlineRun = inlineRunOf(run);
-    // Helpers and background commands are the rail's Agents; a finished crew is said in the line.
+    // Helpers and background commands are rows in the opened line (FoldRow.tsx); a finished crew is said for a screen reader.
     const crew = showTools ? crewOf(inlineRun) : null;
     const extra = crew && crew.running === 0 ? finishedCrewLine(crew) : "";
     const shownOwn = showTools ? own : [];
-    const hasVisibleTools = showTools && (shownOwn.length > 0 || !!inlineRun.agents?.length || !!run.todos?.length || !!run.summary || !!crew);
+    const hasVisibleTools = showTools && (shownOwn.length > 0 || !!input.workerRuns?.has(run.id) || !!inlineRun.agents?.length || !!run.todos?.length || !!run.summary || !!crew);
     const lined = folds && (fold.some((entry) => entry.kind !== "person") || hasVisibleTools);
     if (lined) {
-      const took = run.finished ? run.finished - run.time : run.usage?.durationMs;
+      const took = workDuration(run, shownOwn);
       const onlyThinking = fold.length > 0 && fold.every((entry) => entry.kind === "thought") && !extra && !shownOwn.length;
       const said = workLine({ took, steps: shownOwn.length, failed: shownOwn.filter((step) => step.status === "Failed").length, ending: ending?.kind, onlyThinking, extra });
       items.push({
@@ -761,7 +778,8 @@ export function chatTimeline(input: TimelineInput): Item[] {
         key: "f:" + run.id,
         run: inlineRun,
         entries: fold,
-        live: false,
+        live: writing,
+        ...(!showTools && { hideJobs: true as const }),
         line: said.text,
         spoken: said.spoken,
         lead: said.lead,
@@ -773,6 +791,7 @@ export function chatTimeline(input: TimelineInput): Item[] {
       });
     }
     items.push(...note(lined && !!ending));
+    if (writing) items.push(...live(run, "", (input.live?.stream ?? "").slice(offset), offset, undefined, group ? "raw" : "segment"));
   };
 
   const lastIndexByRun = new Map<string, number>();
@@ -845,7 +864,7 @@ export function chatTimeline(input: TimelineInput): Item[] {
   // The turn under way: always after any standalone messages (such as live voice) that happened while it ran.
   if (!ends) return items;
   if (current && !done.has(current.id)) block(current.id);
-  else if (streaming && !current) items.push(...live(undefined, liveThinking ? latestThoughtParagraph(input.live?.thinking ?? "") : "", input.live?.stream ?? "", 0, undefined, "raw"));
+  else if (streaming && !current) items.push(...live(undefined, liveThinking ? (input.live?.thinking ?? "").trim() : "", input.live?.stream ?? "", 0, undefined, "raw"));
 
   // A screen shown outside any turn sits by its time.
   for (const panel of screens) {
@@ -893,7 +912,7 @@ const sameValue = (a: unknown, b: unknown): boolean => {
 };
 /**
  * Merge finished fold rows into the final assistant reply immediately preceding them so the
- * completion summary sits inline in the reply footer without adding a separate list item or gap.
+ * completion summary sits directly above that reply without adding a separate list item or gap.
  * Live folds and reply-less turns remain standalone rows.
  */
 export function inlineFinishedFolds(items: Item[]): Item[] {

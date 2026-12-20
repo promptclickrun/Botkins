@@ -215,10 +215,13 @@ export function createComposio(workspace, { now = Date.now, catalogUrl = CATALOG
   let opening = null;
   let nextId = 1;
 
-  /** The Composio tool, or the sentence that says to sign in. */
-  const server = () => {
-    const found = composioServer(workspace.integrations?.servers);
+  /** The requested Composio account, or the computer's default one for owner Settings calls. */
+  const server = (serverId = undefined) => {
+    const found = typeof serverId === "string"
+      ? workspace.integrations?.servers?.find((item) => item.id === serverId)
+      : composioServer(workspace.integrations?.servers);
     if (!found?.oauth) throw new ComposioError(SIGN_IN_FIRST);
+    if (composioServer([found]) !== found) throw new ComposioError("That Composio account can't be used.");
     return found;
   };
   const bearer = async (found, reason) => {
@@ -283,8 +286,8 @@ export function createComposio(workspace, { now = Date.now, catalogUrl = CATALOG
   }
 
   /** Calls a method and returns its result. Opens the session first, and again once if Composio forgot it. */
-  async function rpc(method, params) {
-    const found = server();
+  async function rpc(method, params, serverId) {
+    const found = server(serverId);
     if (session && session.key !== found.id + " " + found.url) reset();
     for (let attempt = 0; ; attempt++) {
       await open(found);
@@ -300,7 +303,7 @@ export function createComposio(workspace, { now = Date.now, catalogUrl = CATALOG
       return message.result;
     }
   }
-  const manage = (toolkits) => rpc("tools/call", { name: "COMPOSIO_MANAGE_CONNECTIONS", arguments: { toolkits } }).then(payloadOf);
+  const manage = (toolkits, serverId) => rpc("tools/call", { name: "COMPOSIO_MANAGE_CONNECTIONS", arguments: { toolkits } }, serverId).then(payloadOf);
 
   // ── The catalog, kept on disk with its ETag ──
   const bodyFile = workspace.dir ? join(workspace.dir, "composio-catalog.json") : null;
@@ -397,10 +400,10 @@ export function createComposio(workspace, { now = Date.now, catalogUrl = CATALOG
      * The apps the person connected, read from the description of Composio's search tool
      * ("User has manually connected the apps: gmail, github."). null when the sentence isn't there.
      */
-    async connected() {
+    async connected(serverId) {
       let cursor;
       for (let page = 0; page < 5; page++) {
-        const result = await rpc("tools/list", cursor ? { cursor } : undefined);
+        const result = await rpc("tools/list", cursor ? { cursor } : undefined, serverId);
         const tool = result?.tools?.find?.((entry) => entry?.name === "COMPOSIO_SEARCH_TOOLS");
         if (tool) {
           const found = /connected the apps:\s*([^.]*)\./i.exec(typeof tool.description === "string" ? tool.description : "");
@@ -414,13 +417,13 @@ export function createComposio(workspace, { now = Date.now, catalogUrl = CATALOG
     },
 
     /** The accounts of each app, by slug (at most 50). An app with none maps to []. */
-    async accounts(slugs) {
+    async accounts(slugs, serverId) {
       if (!Array.isArray(slugs)) throw new ComposioError("Those apps can't be found.");
       const valid = [...new Set(slugs.filter((slug) => typeof slug === "string" && SLUG.test(slug)))].slice(0, MAX_SLUGS);
       const out = {};
       for (let i = 0; i < valid.length; i += BATCH) {
         const batch = valid.slice(i, i + BATCH);
-        const results = connectionResults(await manage(batch.map((name) => ({ name, action: "list" }))));
+        const results = connectionResults(await manage(batch.map((name) => ({ name, action: "list" })), serverId));
         for (const slug of batch) out[slug] = results[slug]?.accounts ?? [];
       }
       return out;
@@ -430,9 +433,9 @@ export function createComposio(workspace, { now = Date.now, catalogUrl = CATALOG
      * Where one app stands: its own status as Composio states it (null when the reply only
      * listed accounts), and its accounts. A chat's Connect card decides with this (desktop/connects.mjs).
      */
-    async connection(slug) {
+    async connection(slug, serverId) {
       if (typeof slug !== "string" || !SLUG.test(slug)) throw new ComposioError("That app can't be found.");
-      const entry = connectionResults(await manage([{ name: slug, action: "list" }]))[slug];
+      const entry = connectionResults(await manage([{ name: slug, action: "list" }], serverId))[slug];
       return { status: entry?.status ?? null, accounts: entry?.accounts ?? [] };
     },
 
@@ -441,9 +444,9 @@ export function createComposio(workspace, { now = Date.now, catalogUrl = CATALOG
      * (the one Composio names for this attempt, else the pending one it listed), and the app's
      * status when Composio says it is already active or the attempt failed.
      */
-    async connect(slug) {
+    async connect(slug, serverId) {
       if (typeof slug !== "string" || !SLUG.test(slug)) throw new ComposioError("That app can't be found.");
-      const entry = connectionResults(await manage([{ name: slug, action: "add" }]))[slug];
+      const entry = connectionResults(await manage([{ name: slug, action: "add" }], serverId))[slug];
       const pendingId = entry?.accountId;
       return {
         redirectUrl: entry?.redirectUrl ?? null,
@@ -454,9 +457,9 @@ export function createComposio(workspace, { now = Date.now, catalogUrl = CATALOG
       };
     },
 
-    async removeAccount(slug, accountId) {
+    async removeAccount(slug, accountId, serverId) {
       if (typeof slug !== "string" || !SLUG.test(slug) || typeof accountId !== "string" || !accountId || accountId.length > 200) throw new ComposioError("That account can't be found.");
-      await manage([{ name: slug, action: "remove", account_id: accountId }]);
+      await manage([{ name: slug, action: "remove", account_id: accountId }], serverId);
     },
 
     /** Forgets the MCP session (after the tool signed out, or for tests). */

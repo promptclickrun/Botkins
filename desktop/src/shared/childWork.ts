@@ -15,11 +15,21 @@ export type ChildWorkStepView = {
   more?: boolean;
 };
 export type ChildWorkReasoning = { id: string; text: string; started: number; finished?: number };
-export type ChildWorkMessage = { role: "user" | "assistant"; text: string; time?: number };
+export type ChildWorkMessage = {
+  role: "user" | "assistant";
+  text: string;
+  time?: number;
+  /** A person's message that went into the worker's turn while it worked ("worker-message-v1"). */
+  steered?: boolean;
+  /** Who wrote it, when a team member did. */
+  by?: string;
+  /** A waiting message's id (`queued`). */
+  id?: string;
+};
 export type ChildWorkRow = {
   id: string;
   /** agent: a bot called to answer a group or project turn. task: a Task Board task handed to another bot. */
-  kind: "subagent" | "teammate" | "helper" | "agent" | "task";
+  kind: "subagent" | "teammate" | "helper" | "agent" | "task" | "mcp";
   label: string;
   chatId: string;
   runId: string;
@@ -46,16 +56,33 @@ export type ChildWorkRow = {
   parentAgentId?: string;
   /** The start of its answer, once it finished: one short line for the row's preview. */
   resultPreview?: string;
+  /** A person can write to it with `messageWorker` ("worker-message-v1"): it steers it while it works and continues it after. */
+  messageable?: boolean;
 };
 export type ChildWorkDetailView = ChildWorkRow & {
   prompt?: string;
   result?: string;
   reasoning?: ChildWorkReasoning[];
   messages?: ChildWorkMessage[];
+  /** What people wrote to it that waits for its turn to end ("worker-message-v1"). */
+  queued?: ChildWorkMessage[];
   log: ChildWorkStepView[];
 };
 
 export const CHILD_WORK_CAP = "child-work-v1";
+/** The computer takes a person's message to a subagent (`messageWorker`); a worker that takes one says `messageable`. */
+export const WORKER_MESSAGE_CAP = "worker-message-v1";
+
+/** A request from a helper (including one from an earlier turn) is not a pause of the
+ * foreground speaker. Its own launcher still opens the request. Pass only this chat's rows. */
+export function foregroundRequests<T extends { id: string; detached?: boolean }>(
+  requests: readonly T[],
+  workers: readonly Pick<ChildWorkRow, "kind" | "requests">[],
+): readonly T[] {
+  if (!requests.length || !workers.length) return requests;
+  return requests.map(request => !request.detached && workers.some(worker => worker.kind !== "agent" && worker.requests?.includes(request.id))
+    ? { ...request, detached: true } : request);
+}
 
 /** Whether a worker still works: it runs, or waits on the person. */
 export const isWorking = (row: Pick<ChildWorkRow, "status">) => row.status === "running" || row.status === "waiting";
@@ -82,13 +109,14 @@ export const statusTone: Record<ChildWorkStatus, "accent" | "warning" | "positiv
 export const kindWords = (row: Pick<ChildWorkRow, "kind" | "host">) =>
   row.kind === "teammate"
     ? row.host ? "Teammate on " + row.host : "Teammate"
-    : row.kind === "subagent" ? "Subagent" : row.kind === "agent" ? "Agent" : row.kind === "task" ? "Task" : "Helper";
+    : row.kind === "mcp" ? "MCP task" : row.kind === "subagent" ? "Subagent" : row.kind === "agent" ? "Agent" : row.kind === "task" ? "Task" : "Helper";
 
 /**
  * The model a worker runs on, short: "gpt-5.2" for "openai/gpt-5.2". A teammate on another
  * computer has no model here (that computer chose it), so it says where it runs instead.
  */
-export function modelWords(row: Pick<ChildWorkRow, "model" | "host">): string {
+export function modelWords(row: Pick<ChildWorkRow, "model" | "host"> & Partial<Pick<ChildWorkRow, "kind">>): string {
+  if (row.kind === "mcp") return "MCP server";
   if (row.model) return row.model.includes("/") ? row.model.slice(row.model.indexOf("/") + 1) : row.model;
   return row.host ? "Runs on " + row.host : "Model not reported";
 }
@@ -195,6 +223,7 @@ export function waitingReasonWords(row: Pick<ChildWorkRow, "status" | "detail" |
 
 /** The line under a worker's name: its latest step, what it is doing, or why it ended. */
 export function latestWords(row: ChildWorkRow): string {
+  if (row.kind === "mcp" && row.status === "done") return "Done";
   if (row.status === "failed" || row.status === "stopped") return row.detail ?? statusWords[row.status];
   if (row.status === "waiting") return waitingReasonWords(row) ?? row.latest?.label ?? row.intent ?? statusWords.waiting;
   return row.latest?.label ?? row.intent ?? (isWorking(row) ? "Starting" : row.steps + (row.steps === 1 ? " step" : " steps"));
@@ -396,6 +425,7 @@ export function plainLine(text: string, max = PREVIEW_MAX): string {
  * first line (or latest step, or step count) once done, and why it ended when it failed or stopped.
  */
 export function previewWords(row: ChildWorkRow): string {
+  if (row.kind === "mcp" && row.status === "done") return "Done";
   if (row.status === "failed" || row.status === "stopped") return plainLine(row.detail ?? statusWords[row.status]);
   if (row.status === "waiting") return plainLine(waitingReasonWords(row) ?? row.latest?.label ?? row.intent ?? statusWords.waiting);
   if (row.status === "running") return plainLine(row.latest?.label ?? row.intent ?? "Starting");
@@ -437,7 +467,7 @@ export type WorkerHistoryItem =
   | { kind: "task"; key: string; text: string }
   | { kind: "step"; key: string; at?: number; step: ChildWorkStepView }
   | { kind: "thought"; key: string; id: string; at?: number; text: string; finished?: number }
-  | { kind: "message"; key: string; at?: number; role: ChildWorkMessage["role"]; text: string }
+  | { kind: "message"; key: string; at?: number; role: ChildWorkMessage["role"]; text: string; steered?: boolean; by?: string }
   | { kind: "reply"; key: string; text: string }
   | { kind: "ended"; key: string; status: "failed" | "stopped"; text: string };
 
@@ -485,13 +515,72 @@ export function workerHistory(detail: ChildWorkDetailView): WorkerHistoryItem[] 
   };
   place(detail.reasoning?.filter((r) => r.text?.trim()) ?? [], 0, (r) => r.started, (r, at) => ({ kind: "thought", key: "thought-" + r.id, id: r.id, ...(at && { at }), text: r.text, ...(r.finished && { finished: r.finished }) }));
   place(detail.log ?? [], 1, (s) => s.started, (s, at) => ({ kind: "step", key: "step-" + s.id, ...(at && { at }), step: s }));
-  place(messages, 2, (m) => m.time, (m, at, index) => ({ kind: "message", key: "message-" + index, ...(at && { at }), role: m.role, text: m.text }));
+  place(messages, 2, (m) => m.time, (m, at, index) => ({ kind: "message", key: "message-" + index, ...(at && { at }), role: m.role, text: m.text, ...(m.steered && { steered: true }), ...(m.by && { by: m.by }) }));
   timed.sort((a, b) => a.at - b.at || a.rank - b.rank || a.index - b.index);
   out.push(...timed.map((entry) => entry.item));
   if (reply) out.push({ kind: "reply", key: "reply", text: reply });
   if (detail.status === "failed" || detail.status === "stopped") out.push({ kind: "ended", key: "ended", status: detail.status, text: detail.detail?.trim() || statusWords[detail.status] });
   return out;
 }
+
+/** The host folds a helper's pre-work and commands into its listed parent. Apply this
+ * only to fallback run records; never remove independently listed child workers. */
+export function workerCoverage(agents: readonly { id: string; parentAgentId?: string }[] | undefined, listed: ReadonlySet<string>): ReadonlySet<string> {
+  if (!listed.size || !agents?.length) return listed;
+  let covered: Set<string> | undefined;
+  for (const agent of agents) {
+    if (agent.parentAgentId && listed.has(agent.parentAgentId) && !listed.has(agent.id))
+      (covered ??= new Set(listed)).add(agent.id);
+  }
+  return covered ?? listed;
+}
+
+/** One entry of a worker's own chat: a message as a chat draws it, or the work between two messages as one fold. */
+export type WorkerChatItem =
+  | { kind: "task"; key: string; text: string }
+  | { kind: "said"; key: string; role: ChildWorkMessage["role"]; text: string; at?: number; steered?: boolean; by?: string }
+  | { kind: "work"; key: string; steps: ChildWorkStepView[]; thoughts: ChildWorkReasoning[]; /** Where a person steered it, for the fold's own lines. */ steers: { key: string; at: number; text: string }[]; /** The worker is on it now: the chat draws it as its live turn. */ live: boolean }
+  | { kind: "queued"; key: string; text: string; by?: string }
+  | { kind: "ended"; key: string; status: "failed" | "stopped"; text: string };
+
+/**
+ * A worker's history as a chat reads it ("worker-message-v1"): its task, then what was said, with
+ * each stretch of steps and thinking between two messages as one piece of work (a chat folds it
+ * into a line before the reply it led to). A message that steered it does not end the stretch: as
+ * in the parent chat, it stands before the work it went into. While the worker works, the last
+ * piece is its live turn, empty when it has done nothing since the last message. Waiting messages
+ * come last.
+ */
+export function workerChat(detail: ChildWorkDetailView): WorkerChatItem[] {
+  const out: WorkerChatItem[] = [];
+  let work: Extract<WorkerChatItem, { kind: "work" }> | undefined;
+  for (const item of workerHistory(detail)) {
+    if (item.kind === "step" || item.kind === "thought") {
+      if (!work) out.push((work = { kind: "work", key: "work-" + item.key, steps: [], thoughts: [], steers: [], live: false }));
+      if (item.kind === "step") work.steps.push(item.step);
+      else work.thoughts.push({ id: item.id, text: item.text, started: item.at ?? detail.started, ...(item.finished && { finished: item.finished }) });
+      continue;
+    }
+    if (item.kind === "message" && item.steered && work) {
+      work.steers.push({ key: item.key, at: item.at ?? 0, text: item.text });
+      out.splice(out.indexOf(work), 0, { kind: "said", key: item.key, role: item.role, text: item.text, ...(item.at && { at: item.at }), steered: true, ...(item.by && { by: item.by }) });
+      continue;
+    }
+    work = undefined;
+    if (item.kind === "message") out.push({ kind: "said", key: item.key, role: item.role, text: item.text, ...(item.at && { at: item.at }), ...(item.steered && { steered: true }), ...(item.by && { by: item.by }) });
+    else if (item.kind === "reply") out.push({ kind: "said", key: item.key, role: "assistant", text: item.text });
+    else out.push(item);
+  }
+  if (isWorking(detail)) {
+    if (work) work.live = true;
+    else out.push({ kind: "work", key: "work-live", steps: [], thoughts: [], steers: [], live: true });
+  }
+  (detail.queued ?? []).forEach((message, index) => out.push({ kind: "queued", key: "queued-" + (message.id ?? index), text: message.text, ...(message.by && { by: message.by }) }));
+  return out;
+}
+
+/** The message box's placeholder in a worker's chat: a message steers it while it works and continues it after. */
+export const workerComposerWords = (row: Pick<ChildWorkRow, "status" | "label">) => (isWorking(row) ? "Steer " : "Follow up with ") + row.label + "…";
 
 /**
  * Returns a view of `run` with any teammate asks, helper agents, and rail-covered steps already
@@ -511,7 +600,8 @@ export function filterRunForWorkerLedger<
   workerIds?: ReadonlySet<string>,
 ): R {
   if (!workerIds?.size) return run;
-  const agents = run.agents?.filter((a) => !workerIds.has(a.id));
+  const covered = workerCoverage(run.agents, workerIds);
+  const agents = run.agents?.filter((a) => !covered.has(a.id));
   const strippedAsks = run.teamwork?.filter((a) => workerIds.has(a.id)) ?? [];
   const teamwork = run.teamwork?.filter((a) => !workerIds.has(a.id));
   const sameAgents = (agents?.length ?? 0) === (run.agents?.length ?? 0);
@@ -521,7 +611,7 @@ export function filterRunForWorkerLedger<
     if (ask.toolCallId) strippedStepIds.add(ask.toolCallId);
   }
   const steps = run.steps?.filter((step) => {
-    if (step.agentId && workerIds.has(step.agentId)) return false;
+    if (step.agentId && covered.has(step.agentId)) return false;
     if (step.status === "Failed" || step.source) return true;
     if (strippedStepIds.has(step.id)) return false;
     // Legacy teammate asks without `toolCallId`: match unambiguously against the stripped ask,

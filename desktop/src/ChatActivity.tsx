@@ -27,7 +27,6 @@ import {
   Wrench,
   X,
 } from "lucide-react";
-import { todoLabel } from "../desktop/link/session-todos";
 import A2uiSurface from "./A2uiSurface";
 import { statusSurface } from "./shared/statusSurface";
 import { FrostCard, FrostSheet } from "./FrostSheet";
@@ -1075,25 +1074,6 @@ function TodoSummaryHeader({ todos }: { todos: Todo[] }) {
   );
 }
 
-/** The session’s tracked todos, including the closed count. */
-export function TaskChip({
-  todos,
-  open,
-  toggle,
-}: {
-  todos: Todo[];
-  open: boolean;
-  toggle: () => void;
-}) {
-  const active = todos.some((t) => t.status === "in_progress");
-  return (
-    <button className="canvas-chip" aria-expanded={open} aria-controls="task-drawer" onClick={toggle}>
-      {active ? <LoaderCircle size={14} className="spin" /> : <ListChecks size={14} />}
-      {todoLabel(todos)}
-    </button>
-  );
-}
-
 export function TodoItems({ todos }: { todos: Todo[] }) {
   const runningCount = todos.filter((t) => t.status === "in_progress").length;
   return (
@@ -1131,16 +1111,6 @@ export function TaskDrawer({ todos, transfer }: { todos: Todo[]; transfer?: () =
   );
 }
 
-/** "In the background · 2 running" for the latest turn's helpers and background commands. It opens the side pane's Crew tab. */
-export function HelperChip({ running, total, onOpen }: { running: number; total: number; onOpen: () => void }) {
-  return (
-    <button className="canvas-chip" onClick={onOpen}>
-      {running ? <LoaderCircle size={14} className="spin" /> : <Users size={14} />}
-      In the background · {running ? running + " running" : total + " finished"}
-    </button>
-  );
-}
-
 function HistoryCard({ card, chatId, prefill }: { card: Card; chatId: string; prefill: (text: string) => void }) {
   const [frame, setFrame] = useState<LegacyFrame>();
   return <>
@@ -1159,9 +1129,13 @@ export function RunCards({
   pickModel,
   spaces,
   openSpace,
+  openMcpApp,
+  inlineAppId,
   onContextMenu,
 }: {
   run: Run;
+  openMcpApp?: (runId: string, cardId: string) => void;
+  inlineAppId?: string;
   prefill: (s: string) => void;
   pickModel?: () => void;
   spaces?: Array<{ id: string; name?: string; builtin?: string; mine?: boolean; can?: string | null }>;
@@ -1206,7 +1180,13 @@ export function RunCards({
       {run.connects?.map((card) => (
         <ConnectCard key={card.id} chatId={run.chatId} card={card} />
       ))}
-      {run.mcpApps?.map((card) => (
+      {run.mcpApps?.map((card) => openMcpApp ? (
+        <div key={card.id} className="frost-launcher">
+          <span>{card.title || card.tool}</span>
+          <button type="button" className="frost-trigger primary" aria-haspopup="dialog" aria-expanded={inlineAppId === card.id}
+            onClick={() => openMcpApp(run.id, card.id)}>Open</button>
+        </div>
+      ) : (
         <FrostCard key={card.id} title={card.title || card.tool} action="Open">
           <McpAppCard chatId={run.chatId} card={card} />
         </FrostCard>

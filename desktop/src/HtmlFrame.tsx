@@ -73,6 +73,11 @@ export default function HtmlFrame({ frame, height, title, store }: { frame: stri
         heard.current = true;
         shown.current = true;
         setPhase("ready");
+        const stage = ref.current.closest(".space-app-stage.full-bleed");
+        if (stage) {
+          const controls = stage.closest(".space-opened")?.querySelector(".space-opened-actions");
+          if (controls) post({ botkins: 1, type: "inset", top: Math.ceil(controls.getBoundingClientRect().bottom) + 8 });
+        }
         post(theme());
       } else if (m.type === "size") setSize((s) => clamp(m.height, s));
       // botkins.state.get(): a view in a chat has no state.

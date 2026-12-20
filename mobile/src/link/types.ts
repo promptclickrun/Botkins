@@ -1,5 +1,6 @@
 // The desktop's data, as the phone sees it. These mirror the desktop app's own types
 // (desktop/src/types.ts); a chat arrives as a summary and its messages come separately.
+import type { HistoryEntry as LearningHistoryEntry, KeptProposal } from "../../../desktop/src/shared/learningConsent";
 import type {
   ExternalAgentDetail,
   ExternalAgentsOverview,
@@ -11,11 +12,15 @@ import type {
   ExternalSetupPrefs,
 } from "../../../desktop/src/shared/externalAgents";
 import type { AgentCall } from "../../../desktop/src/shared/agentCalls";
+import type { AppAccount, MailProvider, MailSettings } from "../../../desktop/src/shared/appAccounts";
 import type { ChatGoal, ChatGoalChange } from "../../../desktop/src/shared/chatGoal";
 import type { WalletProfile } from "../../../desktop/src/shared/walletProfile";
 import type { ProviderCliRequest, ProviderCliScan } from "../../../desktop/src/shared/providerCli";
 export type { ProviderCliAccess, ProviderCliCandidate, ProviderCliRequest, ProviderCliScan, ProviderCliState } from "../../../desktop/src/shared/providerCli";
+import type { FollowingPart, ImprovementCommand, ImprovementMutationResult, ImprovementQuery, ImprovementReadResult } from "../../../desktop/src/shared/improvement";
+import type { OrchestrationPreview, OrchestrationPreviewInput, OrchestrationRule } from "../../../desktop/src/shared/orchestrationRules";
 import type { MarketPersonality, PersonalityAction, PersonalityLibrary } from "../../../desktop/src/shared/personalities";
+import type { Hook, HookEvent, HookInput, HookRun, HookTestResult, MarketHookListing, MarketHookPreview } from "../../../desktop/src/shared/hooks";
 export type { MarketPersonality, Personality, PersonalityAction, PersonalityLibrary } from "../../../desktop/src/shared/personalities";
 import type { ProactiveAction, ProactiveAlert } from "../../../desktop/src/shared/proactiveCard";
 export type { ProactiveAlert } from "../../../desktop/src/shared/proactiveCard";
@@ -35,6 +40,8 @@ export type { CoordinatorSetting, DecisionModel, DecisionModelEntry, DecisionSen
 import type { PipelineStage, StageHistoryEntry, TaskGate, TaskPipeline } from "../../../desktop/src/shared/taskPipelines";
 import type { TaskMessageFields } from "../../../desktop/src/shared/taskChatCard";
 export type { PipelineStage, StageHistoryEntry, TaskGate, TaskPipeline } from "../../../desktop/src/shared/taskPipelines";
+import type { NotebookInput, NotebookNote, NotebookPage, NotebookQuery } from "../../../desktop/src/shared/projectNotebook";
+export type { NotebookInput, NotebookKind, NotebookNote, NotebookPage, NotebookQuery } from "../../../desktop/src/shared/projectNotebook";
 import type { ProtonCalls, ProtonStatusFields } from "./proton-pass";
 type LinkProtonCall<K extends keyof ProtonCalls> = (...args: Parameters<ProtonCalls[K]>) => Awaited<ReturnType<ProtonCalls[K]>>;
 import type { AskLink, AskOption, AskQuestion, AskSection, Risk } from "../../../desktop/src/shared/askCard";
@@ -51,8 +58,7 @@ export type CatalogPreview = { name: string; description: string; text: string; 
 /** A skill on the featured shelf ("skills-featured-v1"). Its id is `owner/repo/skill@commit7`: preview and install it as a catalog skill. */
 export type FeaturedSkill = SkillSource & { id: string; name: string; summary: string; group: string; installed?: string };
 
-/** How an app of the direct apps catalog signs in ("mcp-catalog-v1"). */
-export type McpCatalogAuth = "none" | "oauth" | "key";
+export type McpCatalogAuth = "none" | "oauth" | "key" | "mail";
 /** An app of the direct apps catalog, with where it stands on the computer. No value of a key is ever in it. */
 export type McpCatalogEntry = {
   id: string;
@@ -61,8 +67,11 @@ export type McpCatalogEntry = {
   categoryName: string;
   /** One line, in Botkins' words. */
   description: string;
-  transport: "http" | "stdio";
+  transport: "http" | "stdio" | "program";
   auth: McpCatalogAuth;
+  providers?: MailProvider[];
+  /** The top-level state still describes the account used for this caller's turns. */
+  accounts?: AppAccount[];
   /** http: the server's address. */
   url?: string;
   /** stdio: the npm package, its exact version and license, the line that runs, and the names of the values it gets. */
@@ -171,10 +180,26 @@ export type KeyedProvider = {
   /** Where to get a key. */
   keyUrl?: string;
 };
+/** The Copilot runtime (the CLI the SDK drives), from a host with runtime updates. Its presence turns on the runtime controls. */
+export type ProviderRuntimeUpdate = {
+  installedVersion?: string;
+  latestVersion?: string;
+  /** system: a Copilot CLI found on this computer; managed: installed by Botkins; bundled: shipped in the SDK. */
+  source: "system" | "managed" | "bundled";
+  /** stable by default; prerelease only when the owner opts in. */
+  channel: "stable" | "prerelease";
+  fallbackReason?: string;
+  updateAvailable: boolean;
+};
+export type ProviderCliUpdateOptions = { channel?: "stable" | "prerelease" };
 export type ProviderCliUpdate = {
   installedVersion?: string;
   latestVersion?: string;
+  /** installedVersion and latestVersion are the SDK's; updateAvailable covers the SDK or the runtime. */
   updateAvailable: boolean;
+  /** The SDK alone, when `runtime` is present. */
+  sdkUpdateAvailable?: boolean;
+  runtime?: ProviderRuntimeUpdate;
   binaryPath?: string;
   realPath?: string;
   binarySource: "npm" | "homebrew" | "native" | "bundled" | "unknown";
@@ -196,6 +221,8 @@ export type ProviderCliUpdateResult = {
   binarySource?: string;
   modelsRefreshed?: boolean;
   modelCount?: number;
+  /** The runtime after the update, from a host with runtime updates. */
+  runtime?: ProviderRuntimeUpdate;
 };
 export type ProviderStatus = {
   id: string;
@@ -485,6 +512,8 @@ export type Message = TaskMessageFields & {
   author?: { memberId: string; name: string };
   /** Structured sender metadata when another bot, or an agent outside Botkins, sent this message. */
   from?: MessageFrom;
+  /** Display only. A coordinator can start a thread on behalf of the original author. */
+  handoffFrom?: Omit<BotMessageFrom, "via"> & { via: "thread" };
   /** A person's message delivered into a turn that was under way (a steer): that turn's run. The desktop app records it today. */
   steeredRunId?: string;
   /** A proactive alert the bot sent on its own: the run that made it (a 👍 or 👎 on it teaches the bot). */
@@ -1006,7 +1035,7 @@ export type ChatSummary = {
   schedules?: ChatSchedule[];
   count: number;
   /** An interim preview identifies its turn so a Live Activity never reuses a previous turn's update. */
-  last?: Pick<Message, "role" | "text" | "time" | "botId" | "from" | "interim" | "runId">;
+  last?: Pick<Message, "role" | "text" | "time" | "botId" | "from" | "handoffFrom" | "interim" | "runId">;
   hostId?: string;
   hostName?: string;
 };
@@ -1335,7 +1364,7 @@ export type SimulatorInputAction =
 export type ChatPane = {
   panels: PanePanel[];
   active: string | null;
-  ask?: { seq: number; panelId?: string | null; close?: true; runId: string; botId: string; at: number };
+  ask?: { seq: number; panelId?: string | null; close?: true; byPerson?: true; runId: string; botId: string; at: number };
   closed?: { runId: string | null; at: number };
 };
 /** One page of a chat's messages. `from` is the index of the first one in the whole chat. */
@@ -1567,7 +1596,7 @@ export type CompactionState = {
   finishedAt?: number;
   error?: string;
 };
-export type QueuedMessage = { clientMessageId?: string; id: string; text: string; steerFailed?: boolean };
+export type QueuedMessage = Pick<Message, "from" | "handoffFrom" | "time" | "attachments"> & { clientMessageId?: string; id: string; text: string; steerFailed?: boolean };
 /** What is happening right now, per chat. */
 export type Live = {
   /**
@@ -1685,7 +1714,7 @@ export type SpaceAccess = "private" | "members" | "team" | "link";
 export type SpaceCan = "own" | "edit" | "view";
 export type SpaceNotify = "off" | "daily" | "all";
 /** A space as one person is sent it in the `spaces` part ("spaces-v1"; docs/spaces.md): the spaces they can open, pinned first. */
-export type SpaceSummary = {
+export type SpaceSummary = import("../../../desktop/src/shared/spaceApps").AppSource & {
   id: string;
   name: string;
   /** One of the four every person has. Another person's is shown with its maker: "Maya's Today". */
@@ -1745,7 +1774,7 @@ export type SpaceContent = {
   contributingHosts?: number;
 };
 export type PanelStart = "checklist" | "tracker" | "chart" | "table" | "notes" | "app";
-export type SpaceShareInput = { access: SpaceAccess; grants?: { id: string; can: "view" | "edit" }[]; teamCan?: "view" | "edit" };
+export type SpaceShareInput = { access: SpaceAccess; grants?: { id: string; can: "view" | "edit" }[]; teamCan?: "view" | "edit"; external?: boolean };
 export type ProvenanceSource =
   | { type: "chat"; chatId: string; message: number; messageTime: number; botId: string; runId?: string }
   | { type: "import"; importId: string; provider: "summary" | "chatgpt" | "claude" | "gemini" | "mail" | "calendar"; file?: string; line?: number }
@@ -2284,8 +2313,15 @@ export type Preferences = {
   routineModel?: ModelChoice;
   /** The Default subagents model ("subagent-models-v1"): a subagent uses it when its bot names no model, before the parent chat's. */
   subagentModel?: ModelChoice;
+  /** The owner's orchestration rules for delegated work ("orchestration-rules-v1", owner-only; desktop/src/shared/orchestrationRules.ts). Missing on an older computer. */
+  orchestrationRules?: OrchestrationRule[];
   /** Owner-only Default computer-use model ("computer-use-model-v1"); otherwise follows the current chat's model. */
   computerUseModel?: ModelChoice;
+  /**
+   * The owner's Avatar generation model ("avatar-generation-v2"): Bot Studio draws avatars on it. Unset is Automatic: a
+   * faster model with Low thinking on the default model's provider and source when there is one, else the default model.
+   */
+  avatarModel?: ModelChoice;
   /** The Decision model ("decision-routing-v1"): routes project messages that name no bot. Off when unset. */
   decisionModel?: DecisionModel;
   decisionSensitivity?: DecisionSensitivity;
@@ -2368,6 +2404,8 @@ export type Preferences = {
   teamwork?: boolean;
   /** On (the default): bots learn from the owner's corrections and their own failures. Each bot has its own switch too. Missing on an older computer. */
   selfImprovement?: boolean;
+  /** The learning policy's revision ("learning-policy-v1"), -1 while held for recovery; the owner's only. Read learningPolicy() again when it moves. */
+  learningRevision?: number;
   /** On (the default): background upkeep passes run on this computer. Each bot has its own switch too. Missing on an older computer. */
   upkeep?: boolean;
   /** Whether owner-scoped bank memories are shared across bots ("continuity-v1"): "off" (default), "people", or "all". */
@@ -2581,6 +2619,7 @@ export type UsageExportRequest = { days: number; harness?: string; botId?: strin
 /**
  * `capabilities` names what this computer's link can do beyond the basics: "credentials-v1",
  * "computer-use-model-v1" (owner-only computer-use model and live toggle on the selected computer),
+ * "avatar-generation-v2" (owner-only Avatar generation model, `setModel("avatar")`, and refining a finished preview; with "generated-avatars-v1"),
  * "wallet-profile-v1" (the owner's contact details and addresses, independent of Stripe Link),
  * "shop-wallet-v1" (owner-only native shop checkout: per-shop spending permissions and orders, in minor units),
  * "pr-panel-v1" (owner-only pull request details and per-file patches),
@@ -2727,6 +2766,7 @@ export type ProactivePatch = Partial<Omit<ProactiveBotSettings, "people" | "paus
  */
 export type ProactiveBot = Partial<ProactiveBotSettings> & {
   enabled: boolean;
+  alertPolicy?: "agent";
   person?: string;
   mine?: boolean;
   taken?: boolean;
@@ -3223,6 +3263,8 @@ export type Parts = {
   /** Owner devices, "spaces-v1": every panel that has a project, in whichever space it is. A project's "Spaces and panels" is drawn from it. */
   projectPanels?: PanelView[];
   board: BoardItem[];
+  /** The owner's private Goals > Following up rows ("continuous-improvement-v1"). Absent while off or for a member. */
+  improvement?: FollowingPart;
   /** The spaces this person can open ("spaces-v1"). An app that has it ignores `panels` and `board`. */
   spaces?: SpaceSummary[];
   tasks: BotTask[];
@@ -3238,7 +3280,7 @@ export type Parts = {
   skills: { folders: { id: string; path: string }[]; plugins: { id: string; path: string }[]; disabled: string[] };
   templates: BotTemplate[];
   /** Each number goes up when what it names changes. `artifacts` (what bots made, "artifacts-v1") is missing on a computer without that index. */
-  revs: { wiki: number; providers: number; artifacts?: number; feedBrief?: number };
+  revs: { wiki: number; providers: number; artifacts?: number; feedBrief?: number; /** Goes up with each hook saved or run ("hooks-v1"), the owner's only. */ hooks?: number; };
   /** The credentials saved or linked on the computer (never their values). */
   credentials?: Credential[];
   /** Choices made on the computer about what phones may do. */
@@ -3621,12 +3663,12 @@ export type ActivityState = { phase: "thinking" | "working" | "waiting" | "needs
 // ---------------------------------------------------------------------------------------------
 // Device access (capability "device-v1"): tools a bot can call that run on a paired phone.
 
-export type DeviceSource = "alarms" | "calendar" | "contacts" | "health" | "location" | "photos" | "music" | "mail";
+export type DeviceSource = "alarms" | "calendar" | "reminders" | "homekit" | "contacts" | "health" | "location" | "photos" | "music" | "mail" | "messages";
 /** off: bots can't use it. read: look only. interact: look, and add or change. */
 export type DeviceLevel = "off" | "read" | "interact";
 export type DeviceSources = Partial<Record<DeviceSource, DeviceLevel>>;
 /** One call of a phone tool, waiting for the phone named in `deviceId` to answer it. */
-export type DeviceAsk = { id: string; deviceId: string; tool: string; args: Record<string, unknown>; at: number; botId?: string; chatId?: string };
+export type DeviceAsk = { id: string; deviceId: string; tool: string; args: Record<string, unknown>; at: number; botId?: string; chatId?: string; attended?: boolean };
 /** A phone's answer: `result` is what the bot gets (it must be JSON, and small); `error` is one plain sentence. */
 export type DeviceAnswer = { ok: true; result: unknown } | { ok: false; error: string };
 
@@ -3859,9 +3901,10 @@ export type TelemetryStatus = { enabled: boolean; chosen: boolean; locked: "DO_N
 
 /** The desktop's calls a phone may make (link-host/methods.mjs), with their arguments and answers. */
 export type Calls = {
-  setPreferences(patch: Partial<Omit<Preferences, "model" | "computerUseModel" | "appearance" | "sidebar" | "providers" | "proactive" | "workspacePrune">> & { appearance?: Partial<Appearance>; sidebar?: Partial<NonNullable<Preferences["sidebar"]>>; proactive?: Partial<ProactiveSettings>; workspacePrune?: Partial<WorkspacePruneSettings> }): void;
+  setPreferences(patch: Partial<Omit<Preferences, "model" | "computerUseModel" | "avatarModel" | "appearance" | "sidebar" | "providers" | "proactive" | "workspacePrune">> & { appearance?: Partial<Appearance>; sidebar?: Partial<NonNullable<Preferences["sidebar"]>>; proactive?: Partial<ProactiveSettings>; workspacePrune?: Partial<WorkspacePruneSettings> }): void;
   appInfo(): { version: string; electron: string; chrome: string; platform: string };
   // ---- Usage and diagnostics ("telemetry-v1"; the owner's devices only).
+  hostResources(): import("../../../desktop/src/shared/hostResources").HostResources;
   telemetryStatus(): TelemetryStatus;
   /** `by: "phone"` may turn it off, and back on only if a phone turned it off. A computer locked off stays off. */
   setTelemetry(on: boolean, options?: { by?: "phone" }): TelemetryStatus;
@@ -3943,6 +3986,22 @@ export type Calls = {
   setPersonality(botId: string | null, action: PersonalityAction): PersonalityLibrary;
   "market.personalityList"(botId: string | null): { items: MarketPersonality[]; errors: string[] };
   "market.personalityPreview"(botId: string | null, id: string): MarketPersonality & { text: string; token: string; current: string };
+  /** Standalone hooks ("hooks-v1"). The owner's alone. */
+  "hooks.list"(): { hooks: Hook[]; events: HookEvent[] };
+  "hooks.create"(input: HookInput): Hook;
+  "hooks.update"(id: string, patch: Partial<HookInput>): Hook;
+  "hooks.setEnabled"(id: string, enabled: boolean): Hook;
+  "hooks.remove"(id: string): { removed: string };
+  "hooks.test"(id: string): HookTestResult;
+  "hooks.runs"(id: string, limit?: number): { runs: HookRun[] };
+  /** A Marketplace hook's review and install ("hooks-market-v1"). The install never runs it. */
+  /**
+   * The Marketplace catalog ("marketplace-v2-v1"). The phone reads only its hooks ("hooks-market-v1");
+   * an older computer lists none.
+   */
+  "market.catalog"(): { hooks?: MarketHookListing[]; errors?: { marketplace: string; error: string }[] };
+  "market.hookPreview"(id: string): MarketHookPreview;
+  "market.hookInstall"(token: string, options?: { bots?: "all" | string[]; enabled?: boolean }): Hook;
   /** A bot's compiled voice context digest, the owner's alone. Needs "bot-voice-context-v1". */
   botVoiceContext(botId: string): BotVoiceContext;
   /** Rebuilds a bot's compiled voice context digest now. Owner-only; needs "bot-voice-context-v1". */
@@ -3950,6 +4009,9 @@ export type Calls = {
   /** What a bot learned, and its switch. Needs "self-improvement-v1". */
   botLearning(botId: string): BotLearning;
   setBotLearning(botId: string, patch: LearningPatch): BotLearning;
+  /** The computer's learning consent, updates switch and per-agent opt-outs. Needs "learning-policy-v1". */
+  learningPolicy(): LearningPolicyView;
+  setLearningPolicy(change: LearningPolicyChange): LearningPolicyResult;
   /** Background upkeep runs, undo, and stop. Needs "upkeep-v1". */
   upkeepRuns(botId?: string, limit?: number): UpkeepRunsView;
   upkeepUndo(promoteId: string): UpkeepUndoResult;
@@ -4023,6 +4085,8 @@ export type Calls = {
   changeChatGoal(chatId: string, change: ChatGoalChange): void;
   /** One subagent or teammate worker in full, or null when it is gone ("child-work-v1"). */
   childWorkDetail(chatId: string, id: string): ChildWorkDetail | null;
+  /** Writes to a subagent ("worker-message-v1"): it steers one that works, when its harness takes a message mid-turn, and continues one that finished. */
+  messageWorker(chatId: string, id: string, text: string): { delivery: "steer" | "queue" | "follow-up" };
   unqueue(chatId: string, itemId: string): void;
   sendNow(chatId: string, itemId: string, options?: { mode?: "steer" | "interrupt" }): void;
   retry(runId: string): void;
@@ -4032,12 +4096,14 @@ export type Calls = {
   respond(requestId: string, answer: RequestAnswer): void;
   clearApprovals(chatId?: string): void;
   models(options?: { refresh?: boolean; provider?: string; computerUse?: boolean }): ModelInfo[];
-  /** "routines" is the Default routines model ("routine-models-v1"), "subagents" the Default subagents model ("subagent-models-v1"), "compaction" the Default compaction model ("compaction-models-v1"), "upkeep" the Default upkeep model ("upkeep-v1"), "backup" the Backup model and "botBackup" a bot's own ("model-failover-v1"); null clears them. */
-  setModel(scope: "global" | "routines" | "subagents" | "computerUse" | "compaction" | "upkeep" | "backup" | "botBackup" | "bot" | "chat" | "decision", id: string | null, value: ModelChoice | DecisionModel | null, fastMode?: FastMode | null): void;
+  /** "routines" is the Default routines model ("routine-models-v1"), "subagents" the Default subagents model ("subagent-models-v1"), "compaction" the Default compaction model ("compaction-models-v1"), "upkeep" the Default upkeep model ("upkeep-v1"), "avatar" the owner's Avatar generation model ("avatar-generation-v2", never Router; null is Automatic), "backup" the Backup model and "botBackup" a bot's own ("model-failover-v1"); null clears them. */
+  setModel(scope: "global" | "routines" | "subagents" | "computerUse" | "avatar" | "compaction" | "upkeep" | "backup" | "botBackup" | "bot" | "chat" | "decision", id: string | null, value: ModelChoice | DecisionModel | null, fastMode?: FastMode | null): void;
   /** Models and providers on hold for a quota or a sign-out ("model-failover-v1"), soonest to end first. */
   modelHolds(): ModelHold[];
   /** Ends one hold early, by its key (the owner's); answers the holds left. */
   clearModelHold(key: string): ModelHold[];
+  /** What delegated work would run on under the saved rules, or under `rules` when given ("orchestration-rules-v1", the owner's). */
+  previewOrchestration(input: OrchestrationPreviewInput): OrchestrationPreview;
   providers(refresh?: boolean): ProviderStatus[];
   /** The program harnesses (Pi): installed, version, and how to install. Unknown on an older computer. */
   harnesses(): HarnessStatus[];
@@ -4047,7 +4113,8 @@ export type Calls = {
   "claudeArtifacts.revokeBotApproval"(botId: string): { available: boolean; installed: boolean; signedIn: boolean; subscription: boolean; version?: string; account?: string; plan?: string; reason?: string; model: "haiku" | "sonnet" | "opus"; models: ("haiku" | "sonnet" | "opus")[]; grants: { botId: string; botName: string; grantedAt: number }[] };
   /** Image generation ("image-gen-v1"): its settings, a provider's key (in, never out), a test picture, and Try again on a chat's item. */
   "images.settings"(refresh?: boolean): ImageSettings;
-  "avatars.generate"(input: { description: string }): import("../../../desktop/src/shared/generatedAvatar").AvatarJob;
+  /** With "avatar-generation-v2", `{ refine: token }` starts a new job from a finished preview on that computer. Send one field, never both. */
+  "avatars.generate"(input: { description: string } | { refine: string }): import("../../../desktop/src/shared/generatedAvatar").AvatarJob;
   "avatars.result"(input: { token: string; stage: number }): import("../../../desktop/src/shared/generatedAvatar").AvatarResult;
   "avatars.save"(input: { token: string }): import("../../../desktop/src/shared/generatedAvatar").AvatarEntry;
   "avatars.cancel"(input: { token: string }): void;
@@ -4104,7 +4171,8 @@ export type Calls = {
    * computer picks every destination. Null for a provider without a separate command.
    */
   providerCliSetup(providerId: string, request: ProviderCliRequest): ProviderCliScan | null;
-  updateProviderCli(providerId: string): ProviderCliUpdateResult;
+  /** Send options.channel only when cliUpdate.runtime is present. Omit it to keep the host's choice. */
+  updateProviderCli(providerId: string, options?: ProviderCliUpdateOptions): ProviderCliUpdateResult;
   providerServices(id: string, query?: string): ProviderService[];
   connectProviderService(id: string, serviceId: string, how: { key: string } | { method: string }): { done?: boolean; instructions?: string; code?: { attempt: string; instructions: string } };
   disconnectProviderService(id: string, serviceId: string): void;
@@ -4188,6 +4256,10 @@ export type Calls = {
   inboxTodos(request: InboxTodoRequest): InboxTodoView;
   /** Saves this person's steerable Feed Brief ("feed-brief-v1") and queues one fresh Feed post when text changed. */
   setFeedBrief(text: string): FeedBriefSaveResult;
+  /** A Following up row's source and history ("continuous-improvement-v1"). */
+  improvementRead(input: ImprovementQuery): ImprovementReadResult;
+  /** One versioned Following up change. Retry the exact command after an interruption. */
+  improvementMutate(input: ImprovementCommand): ImprovementMutationResult;
   /** Creates a top-level goal or 1-level subgoal ("goal-workspaces-v1"). */
   goalCreate(input: GoalCreateInput): BoardItem;
   /** Reads a goal's board record, subgoals, study state, progress, letters, notes and files ("goal-workspaces-v1"). */
@@ -4239,6 +4311,14 @@ export type Calls = {
   removeProjectArtifact(projectId: string, artifactId: string): string[];
   /** The attached artifacts, described as `artifacts.list` describes them, newest attached first. One that is gone isn't among them. */
   projectArtifacts(projectId: string): { items: Artifact[] };
+  /**
+   * A project's notebook ("project-notebook-v1"), the owner's alone: the overview (the default), the
+   * journal (every note, newest first) or the project's wiki pages and the notes suggested for it.
+   */
+  projectNotebook(projectId: string, query?: NotebookQuery): NotebookPage;
+  /** Writes a note as the owner. The computer says who wrote it; `input` has no author. */
+  saveProjectNote(projectId: string, input: NotebookInput): NotebookNote;
+  resolveProjectNote(projectId: string, noteId: string, reason?: string): NotebookNote;
   addTodo(projectId: string, text: string): string;
   updateTodo(projectId: string, todoId: string, patch: { text?: string; done?: boolean }): void;
   deleteTodo(projectId: string, todoId: string): void;
@@ -4367,7 +4447,9 @@ export type Calls = {
   /** The direct apps catalog ("mcp-catalog-v1"). */
   "mcpCatalog.list"(): McpCatalog;
   /** Adds an app as a tool server, or sets its keys again. A stdio app needs `confirm`: its exact `command`. Owner only. */
-  "mcpCatalog.add"(id: string, options?: { keys?: Record<string, string>; confirm?: string; bots?: InstallBots }): McpCatalogAdded;
+  "mcpCatalog.add"(id: string, options?: { keys?: Record<string, string>; confirm?: string; bots?: InstallBots; shared?: boolean; label?: string }): McpCatalogAdded;
+  "mcpCatalog.addMail"(mail: MailSettings, password?: string, options?: { shared?: boolean }): { serverId: string; next: "done" };
+  "mcpCatalog.removeAccount"(serverId: string): boolean;
   "piPackages.browse"(query?: { query?: string; page?: number }): { packages: PiPackageListing[]; nextPage?: number };
   "piPackages.preview"(name: string): PiPackageVersion;
   "piPackages.list"(): InstalledPiPackage[];
@@ -4416,10 +4498,10 @@ export type Calls = {
   "spaces.setProject"(id: string, projectId: string | null): void;
   "spaces.setPanelProject"(panelId: string, projectId: string | null): void;
   /** Starts a chat with the bot in that space and sends the sentence; the app opens the chat. */
-  "spaces.newPanel"(input: { spaceId: string; botId: string; prompt: string; start?: PanelStart; refresh?: { cron: string; timezone: string }; /** The new panel's project. Owner only. */ projectId?: string }): { chatId: string };
+  "spaces.newPanel"(input: { spaceId: string; standalone?: boolean; botId: string; prompt: string; start?: PanelStart; refresh?: { cron: string; timezone: string }; /** The new panel's project. Owner only. */ projectId?: string }): { chatId: string };
   "spaces.ask"(input: { spaceId: string; botId: string; text: string; panelId?: string }): { chatId: string };
   /** `before`: a panel id, or null for the end. */
-  "spaces.movePanel"(panelId: string, to: { spaceId: string; before: string | null }): void;
+  "spaces.movePanel"(panelId: string, to: { spaceId: string; before: string | null; standalone?: boolean }): { id: string } | void;
   /** An app panel's state: a shallow merge of top-level keys; null removes a key. `label` says what the person did. */
   "spaces.patchState"(panelId: string, patch: Record<string, unknown>, label?: string): { rev: number };
   "spaces.note"(panelId: string, text: string): string;
@@ -4709,7 +4791,8 @@ export type Calls = {
   "link.feedback.send"(report: { kind: "bug" | "feature"; title: string; body: string; app?: string; version?: string; platform?: string; diagnostics?: boolean; objectId?: string; deviceId?: string }): { number: number; url: string };
   // ---- Device access ("device-v1")
   /** What bots may use on this phone. The phone holds the switches; the computer offers bots the matching tools. */
-  "link.device.sources"(sources: DeviceSources): void;
+  "link.device.sources"(sources: DeviceSources, policy?: unknown): void;
+  "link.screenAssist"(input: unknown): {route:string; answer?:string};
   /** This phone's answer to one of `Parts.asks`. */
   "link.device.answer"(id: string, answer: DeviceAnswer): void;
   /** The file an ask sends along (a picture to save), as base64. Only for the phone the ask is addressed to, while it is open. */
@@ -4931,6 +5014,10 @@ export type BotLearning = {
   pending: LearningPattern[];
   open: LearningChange[];
   recent: LearningChange[];
+  /** The on-demand learning history with Undo, newest first (src/shared/learningConsent.ts). Older computers leave it out. */
+  history?: LearningHistoryEntry[];
+  /** Suggestions kept in the history while learning updates are quiet. */
+  proposals?: KeptProposal[];
   lastRetro?: { at: string; mode: "quick" | "full"; reasons: string[]; status: string; changes?: number; error?: string };
   reviewedThrough?: string;
   /** Background upkeep fields ("upkeep-v1"). */
@@ -5010,6 +5097,49 @@ export type LearnedSkill = {
   verdict?: "watching" | "kept" | "reverted";
   changeId?: string;
 };
+/** The computer's learning policy ("learning-policy-v1", desktop/learning-policy.mjs), as `learningPolicy` answers it. */
+export type LearningConsent = "unset" | "skipped" | "yes" | "no" | "legacy";
+export type LearningReceipt = {
+  id: string;
+  at: string;
+  kind: "migrate" | "setup" | "learn" | "showUpdates" | "agent" | "quiet-update";
+  from?: LearningConsent;
+  to?: LearningConsent | boolean;
+  on?: boolean;
+  botId?: string;
+  revision?: number;
+  update?: string;
+  count?: number;
+  changeIds?: string[];
+};
+export type LearningPolicyView =
+  | { v: 1; available: false; recovery?: { reason: "unreadable" | "malformed" | "unsupported"; at: string; message: string } }
+  | {
+      v: 1;
+      available: true;
+      revision: number;
+      consent: { state: LearningConsent; at?: string; source?: "setup" | "settings" | "migration" };
+      /** Show the setup question only while this is true; another device's answer clears it everywhere. */
+      needsAnswer: boolean;
+      /** The computer's effective switch: consent yes, or a legacy install that was on. */
+      on: boolean;
+      /** Show learning updates (off by default): routine learning reports stay in history when off. */
+      showUpdates: boolean;
+      agents: { id: string; on: boolean; learning: boolean }[];
+      receipts: LearningReceipt[];
+    };
+/** One write to the learning policy. Send a new requestId per intent and reuse it for retries, always with the revision it was made against. A setup answer goes alone. */
+export type LearningPolicyChange = {
+  requestId: string;
+  expectedRevision: number;
+  setup?: "yes" | "no" | "skip" | "skipped";
+  /** The first agent of a setup answer. */
+  botId?: string;
+  learn?: boolean;
+  showUpdates?: boolean;
+  agent?: { botId: string; on: boolean };
+};
+export type LearningPolicyResult = { applied: boolean; reason?: "retry" | "answered" | "conflict"; revision?: number; view: LearningPolicyView };
 /** What setBotLearning changes: only what it names. maxChanges null goes back to the default. */
 export type LearningPatch = {
   on?: boolean;
@@ -5022,7 +5152,10 @@ export type LearningPatch = {
   retireSkill?: string;
   restoreSkill?: string;
   reset?: true;
+  /** Takes back one learned change (sent alone); refused when what it added was changed since. Needs `history` in the view. */
+  undo?: string;
 };
+export type { HistoryEntry as LearningHistoryEntry, KeptProposal } from "../../../desktop/src/shared/learningConsent";
 
 /** One side of a model-switch divider: the choice and its label as the model picker names it. */
 export type ModelSwitchSide = { model: string; provider?: string; reasoningEffort?: string; label: string };

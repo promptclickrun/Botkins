@@ -33,6 +33,7 @@ import { SHOP_WALLET_METHODS, WALLET_PROFILE_METHODS } from "./link/methods.mjs"
 import {
   activeSettingsHostId,
   checkSettingsTarget,
+  checkLearningTarget,
   settingsViewFor,
   combineMergedDesktopSpaceContent,
   composeUnifiedDesktopState,
@@ -1651,10 +1652,11 @@ else
           if (!src) throw new Error("A panel can only move to a space on the same computer.");
           const nextTo = {
             spaceId: src.rawSpaceId,
+            ...(to.standalone && { standalone: true }),
             before: typeof to.before === "string" && hostOfId(to.before) === src.hostId ? unscopeId(to.before) : null,
           };
           if (src.hostId === LOCAL_HOST_ID) return localFn(...asPerson("spaces.movePanel", [unscopeId(args[0]), nextTo]));
-          return remote.callHost(src.hostId, "spaces.movePanel", [unscopeId(args[0]), nextTo]);
+          return rescopeResult(name, src.hostId, await remote.callHost(src.hostId, "spaces.movePanel", [unscopeId(args[0]), nextTo]));
         }
       }
 
@@ -1740,6 +1742,11 @@ else
           const expected = args.pop();
           const target = remote.inUse()?.id ?? (remote.isUnified() ? settingsHost : LOCAL_HOST_ID);
           if (expected !== target) throw new Error("The selected computer changed. Reopen the recipe to review it there.");
+        }
+        if (name === "setLearningPolicy") {
+          const using = remote.inUse();
+          const unified = !using && remote.isUnified();
+          checkLearningTarget(args, using?.id ?? (unified ? settingsHost : LOCAL_HOST_ID), unified);
         }
         if (((name === "setPreferences" || name === "workspacePrune") && args.length === 2) || (name === "clearCache" && args.length === 1)) {
           const guard = args.pop();

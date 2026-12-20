@@ -26,7 +26,7 @@ const { StackRouter } = require("../node_modules/expo-router/build/react-navigat
 /** Minimal real expo-router StackRouter harness configured the same way `_layout.tsx` configures `chat/[id]`. */
 function createStackHarness(initialRoutes: { name: string; params?: Record<string, unknown> }[]) {
   const router = StackRouter({});
-  const routeNames = ["(tabs)", "chat/[id]", "chat/context", "bot/[id]/index", "open/chat/[id]", "artifacts/view"];
+  const routeNames = ["(tabs)", "place/[id]", "chat/[id]", "chat/context", "bot/[id]/index", "open/chat/[id]", "artifacts/view"];
   const options = {
     routeNames,
     routeParamList: {},
@@ -53,14 +53,14 @@ function createStackHarness(initialRoutes: { name: string; params?: Record<strin
   };
 
   const nav = {
-    push(href: ChatHref) {
+    push(href: ChatHref | { pathname: "/place/[id]"; params: { id: string } }) {
       calls.push({ op: "push", arg: href });
-      dispatch({ type: "PUSH", payload: { name: "chat/[id]", params: href.params } });
+      dispatch({ type: "PUSH", payload: { name: href.pathname.slice(1), params: href.params } });
     },
-    dismissTo(href: ChatHref | "/conversation" | "/brief") {
+    dismissTo(href: ChatHref | "/conversation" | "/brief" | { pathname: "/place/[id]"; params: { id: string } }) {
       calls.push({ op: "dismissTo", arg: href });
       if (typeof href === "string") dispatch({ type: "POP_TO", payload: { name: "(tabs)" } });
-      else dispatch({ type: "POP_TO", payload: { name: "chat/[id]", params: href.params } });
+      else dispatch({ type: "POP_TO", payload: { name: href.pathname.slice(1), params: href.params } });
     },
     setParams(params: Record<string, string | undefined>) {
       calls.push({ op: "setParams", arg: params });
@@ -94,6 +94,23 @@ function createStackHarness(initialRoutes: { name: string; params?: Record<strin
   };
 }
 
+test("a side thread reuses the unpinned Threads page instead of stacking another above the old chat", () => {
+  const stack = createStackHarness([
+    { name: "(tabs)" }, { name: "place/[id]", params: { id: "chats" } }, { name: "chat/[id]", params: { id: "old" } },
+  ]);
+  const held = stack.state.routes[1]!.key;
+  const { showThreads } = phoneModule("../src/features/all/open", {
+    "expo-router": { router: stack.nav }, "@/state/prefs": { usePrefs: { getState: () => ({ bar: [] }) } },
+  });
+  showThreads(false, stack.state);
+  assert.deepEqual(stack.routeIds(), ["(tabs)", "place/[id]"]);
+  assert.equal(stack.state.routes[1]!.key, held);
+  stack.nav.pushScreen("chat/[id]", { id: "new" });
+  stack.nav.goBack();
+  stack.nav.goBack();
+  assert.deepEqual(stack.routeIds(), ["(tabs)"]);
+});
+
 function response(identifier: string, actionIdentifier = "expo.modules.notifications.actions.DEFAULT"): NotificationResponseLike {
   return { actionIdentifier, notification: { request: { identifier } } };
 }
@@ -114,6 +131,7 @@ for (const child of [false, true]) {
     };
     const { openChat } = phoneModule("../src/features/chat/navigate", {
       "expo-router": { router: stack.nav }, "expo-router/build/global-state/navigationRef": { navigationRef },
+      "@/features/all/open": {}, "./split": {},
       "@/features/spaces/logic": {}, "@/state/link": { primeChat() {} },
     });
     if (child) stack.nav.pushScreen("chat/context");
@@ -135,6 +153,7 @@ test("a full Inbox pin opens one expanded sheet and keeps it on return from a ch
   const stack = createStackHarness([{ name: "(tabs)" }]);
   const { openChat } = phoneModule("../src/features/chat/navigate", {
     "expo-router": { router: stack.nav },
+    "@/features/all/open": {}, "./split": {},
     "expo-router/build/global-state/navigationRef": { navigationRef: { isReady: () => true, getRootState: () => stack.state } },
     "@/features/spaces/logic": {}, "@/state/link": { primeChat() {} },
   });
@@ -328,4 +347,21 @@ test("Threads keeps separate message previews sorted by pin time and searchable 
   const chats = [chat, { id: "other", title: "Other", pinned: true } as ChatSummary];
   assert.deepEqual(pinnedMessageRows(chats, new Map(), "").map(row => row.pin.index), [90, 4]);
   assert.deepEqual(pinnedMessageRows(chats, new Map(), "design").map(row => row.pin.index), [4]);
+});
+
+test("Take care of it on an alert's notification starts the work once and never moves the phone to the work chat", async () => {
+  const acted: string[][] = [], opened: string[] = [];
+  const state = { hostedDemo: false, link: "online", pairing: { serverId: "home" } };
+  const useApp = Object.assign(() => undefined, { getState: () => state, subscribe: () => () => {} });
+  const push = phoneModule("../src/state/push", {
+    "react-native": { Platform: { OS: "android" }, AppState: { currentState: "active", addEventListener: () => ({ remove() {} }) } },
+    "expo-router": { router: {} }, "@/state/keep": { readKept: async () => null, keep: async () => {} }, "./store": { useApp },
+    "expo-application": {}, "expo-task-manager": { defineTask() {} }, "expo-notifications": {}, "../../modules/botkins-activity": {},
+    "./answers": {}, "./device": {}, "@/data/botLook": {}, "@/features/chat/navigate": { openChat: (id: string) => opened.push(id) },
+    "./link": { api: { proactiveAct: async (...args: string[]) => { acted.push(args); return { chatId: "work" }; } }, attempt: (work: Promise<unknown>) => work },
+  });
+  push.takeAlert({ bot: "agent", run: "r1" }, "home");
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(acted, [["agent", "r1", "take"]]);
+  assert.deepEqual(opened, [], "the phone stays on the screen the person is on");
 });

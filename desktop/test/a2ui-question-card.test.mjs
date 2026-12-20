@@ -1,7 +1,7 @@
 // Tests for A2UI Catalog v3 QuestionCard primitive and the botkins/question-card Marketplace recipe:
 // - catalogVersion === 3 capability advertisement and validation (positive + negative cases)
 // - summarizeA2uiSurface plain-text fallback
-// - recipes/botkins/question-card/1.0.0.recipe.json strict parse, validation, expansion, and Desktop SSR preview
+// - recipes/botkins/question-card/1.0.1.recipe.json strict parse, validation, expansion, and Desktop SSR preview
 // - recipes/scripts/build.mjs signed Marketplace bundle verification including botkins/question-card
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -40,7 +40,7 @@ import { handleChatA2uiAction } from "../desktop/a2ui-host.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(__dirname, "../..");
-const recipePath = join(repoRoot, "recipes/botkins/question-card/1.0.0.recipe.json");
+const recipePath = join(repoRoot, "recipes/botkins/question-card/1.0.1.recipe.json");
 
 let cachedDesktopSurface = null;
 async function loadDesktopA2uiSurface() {
@@ -497,7 +497,7 @@ test("Marketplace build script signs catalog containing botkins/question-card wi
 
   const qcEntry = catalog.recipes.find((r) => r.id === "botkins/question-card");
   assert.ok(qcEntry, "catalog should include botkins/question-card");
-  assert.equal(qcEntry.version, "1.0.0");
+  assert.equal(qcEntry.version, "1.0.1");
   assert.equal(qcEntry.minCatalogVersion, 3);
   assert.equal(qcEntry.asset.sha256.length, 64);
 

@@ -367,14 +367,18 @@ export class Panels {
    * and its panel in one person's space is not its panel in another's.
    */
   owned(botId, key, space) {
-    return this.all.find((p) => p.botId === botId && p.spaceId === space.id && p.key === key);
+    const direct = this.all.find((p) => p.botId === botId && p.spaceId === space.id && p.key === key);
+    if (direct || space.standalone) return direct;
+    // Existing bot update calls still name the page an app was separated from.
+    return this.all.find(p => p.botId === botId && p.key === key && this.ws.spaces.of(p).sourceId === space.id);
   }
   write(botId, chatId, args, run, turn = this.ws.turnPeople(this.ws.state.chats.find((c) => c.id === chatId))) {
     const key = textField(args.key, 72, "panel key");
     if (!/^[a-z0-9][a-z0-9-]*$/.test(key))
       throw new Error("Use lowercase letters, numbers and hyphens for key");
-    const space = this.spaceFor(this.ws.state.chats.find((c) => c.id === chatId), run, turn, args.space);
-    const panel = this.owned(botId, key, space);
+    const requested = this.spaceFor(this.ws.state.chats.find((c) => c.id === chatId), run, turn, args.space);
+    const panel = this.owned(botId, key, requested);
+    const space = panel ? this.ws.spaces.of(panel) : requested;
     if (run?.panelId && panel?.id !== run.panelId)
       throw new Error("This refresh can only update its assigned panel");
     // A refresh that runs the text of someone who left the team has that person as one of its
@@ -382,6 +386,7 @@ export class Panels {
     if (run?.panelId && turn.people.some((person) => person !== "owner" && !this.ws.teamOf()?.members?.some((member) => member.id === person)))
       throw new Error("This panel's routine was written by someone who is no longer on the team, so it can't update the panel. Set the routine again and it runs for the person who sets it.");
     this.mayChange(space, turn, panel ? "use" : "create");
+    if (!panel && space.standalone && (space.appId || this.ws.spaces.panels(space.id).length)) throw new Error("A Space holds one app. Update the existing app or create another Space.");
     if (!panel && this.ws.spaces.panels(space.id).length >= LIMITS.panels) throw new Error(space.name + " has " + LIMITS.panels + " panels, which is the most a space holds. Remove one, or use another space.");
     // An app panel's saved state is kept unless the bot sends a new one.
     const state = args.state === undefined ? undefined : checkedState(args.state);
@@ -447,6 +452,10 @@ export class Panels {
       else delete result.asks;
     }
     if (!panel) this.all.push(result);
+    if (space.standalone) {
+      space.appId = result.id;
+      space.name = title;
+    }
     // The project that was asked for is used up by the first panel, also when it is gone by now.
     if (first) delete chat?.panelProject;
     // A panel asked for with a refresh (`spaces.newPanel`): the first panel published from that
@@ -500,6 +509,7 @@ export class Panels {
     const p = this.get(id),
       i = this.all.indexOf(p);
     if (action === "delete") {
+      if (this.ws.spaces.of(p).standalone) throw new Error("Remove the Space to delete its app and revoke its link.");
       this.all.splice(i, 1);
       this.ws.frames.removeOwner("panel:" + id);
     }
@@ -529,6 +539,7 @@ export class Panels {
     if (target && (target.spaceId !== space.id || target === p)) throw new Error("That panel is not in " + space.name + ".");
     const from = p.spaceId;
     if (from !== space.id) {
+      if (space.standalone || this.ws.spaces.get(from).standalone) throw new Error("A Space holds one app. It can't be combined with another Space.");
       if (this.ws.spaces.panels(space.id).length >= LIMITS.panels) throw new Error(space.name + " has " + LIMITS.panels + " panels, which is the most a space holds.");
       // A bot has one panel by a key in a space.
       if (this.owned(p.botId, p.key, space)) throw new Error("Its bot already has a panel like this one in " + space.name + ".");

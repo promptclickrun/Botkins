@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { ProviderCli, providerCliSetup } from "../desktop/providers/cli-resolver.mjs";
 import { launcher } from "../desktop/providers/pi/index.mjs";
-import { buildUpdatePlan, detectBinaryCopy } from "../desktop/providers/cli-updates.mjs";
+import { buildUpdatePlan, detectBinaryCopy, ProviderCliUpdates } from "../desktop/providers/cli-updates.mjs";
 import { SignIns } from "../desktop/terminal/signin.mjs";
 
 const posix = { skip: process.platform === "win32" };
@@ -151,6 +151,43 @@ test("an app bundle stays read-only through a PATH link and cannot be updated by
   assert.equal(buildUpdatePlan(detectBinaryCopy(link), { install: { command: "npm install -g claude", selfUpdateArgs: ["update"] } }).canUpdate, false);
 });
 
+test("the nested ChatGPT app copy must run independently and stays read-only even through a symlink", posix, async t => {
+  const { home, bin, options, file } = fixture(t);
+  const nested = join(home, "Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex");
+  const guiMarker = join(home, "gui-ran");
+  file(join(home, "Applications/ChatGPT.app/Contents/MacOS/ChatGPT"), `#!/bin/sh\n: > '${guiMarker}'`);
+  const resolver = new ProviderCli({ ...options, command: "codex", platform: "darwin" });
+  file(nested, `#!/bin/sh\nif [ "$1" = --version ]; then echo codex-cli 1.2.3; else exit 1; fi`);
+  const unsupported = await resolver.scan();
+  assert.equal(unsupported.state, "incompatible");
+  assert.match(unsupported.candidates[0].message, /standalone|outside ChatGPT/i);
+  assert.equal(unsupported.selected, null);
+  const helper = loginHelp => file(nested, `#!/bin/sh
+if [ "$1 $2" = 'login --help' ]; then echo '${loginHelp}'; exit 0; fi
+[ "$1" = app-server ] || exit 1
+read -r request
+case "$request" in *initialize*) echo '{"id":1,"result":{"userAgent":"codex-cli/1.2.3"}}';; esac
+read -r done
+`);
+  helper("login via desktop app only");
+  const needsApp = await resolver.scan();
+  assert.equal(needsApp.state, "incompatible");
+  assert.equal(needsApp.candidates[0].version, "1.2.3");
+  helper("login --device-auth --with-api-key");
+  const found = await resolver.scan();
+  assert.equal(found.selected?.path, nested);
+  assert.equal(found.selected.version, "1.2.3");
+  assert.equal(found.selected.bundled, true);
+  mkdirSync(bin);
+  const alias = join(bin, "codex");
+  symlinkSync(nested, alias);
+  const linked = await resolver.scan();
+  assert.equal(linked.candidates.length, 1);
+  assert.equal(linked.selected.bundled, true);
+  assert.equal(buildUpdatePlan(detectBinaryCopy(alias), { install: { npmPackage: "@openai/codex", selfUpdateArgs: ["update"] } }).canUpdate, false);
+  assert.equal(existsSync(guiMarker), false);
+});
+
 test("an install retry checks the filesystem even with a cached missing status", posix, async t => {
   const { bin, options, cli } = fixture(t);
   const cliResolver = new ProviderCli(options);
@@ -223,4 +260,60 @@ test("an install is cancelled if a compatible command appears between plan and l
   const { session } = await signIns.install(provider.id);
   await signIns.sessions.get(session).over;
   assert.match(signIns.sessions.get(session).error, /already installed/);
+});
+
+test("a queued install checks again after compute admission and releases the unused lease", posix, async t => {
+  const { bin, options, cli, home } = fixture(t);
+  const cliResolver = new ProviderCli(options);
+  const provider = { id: "claude", name: "Claude", cliResolver };
+  const marker = join(home, "started");
+  const registry = { require: () => provider, status: async () => ({ installed: false, install: { command: `: > '${marker}'` } }) };
+  const steps = [];
+  const compute = {
+    retain() { steps.push("retain"); }, release() { steps.push("release"); },
+    async acquire(request) {
+      steps.push(request.kind);
+      assert.equal("beforeLaunch" in request, false);
+      cli(join(bin, "claude"));
+      return { finish() { steps.push("finish"); } };
+    },
+  };
+  const signIns = new SignIns({ providers: () => registry, env: options.env, home, compute });
+  t.after(() => signIns.close());
+  const { session } = await signIns.install(provider.id);
+  await signIns.sessions.get(session).over;
+  assert.match(signIns.sessions.get(session).error, /already installed/);
+  assert.deepEqual(steps, ["retain", "install", "finish", "release"]);
+  assert.equal(existsSync(marker), false);
+});
+
+test("an update waiting for a compute lease cannot follow a retargeted link into an app", posix, async t => {
+  const { home, options, bin, cli, file } = fixture(t);
+  const original = cli(join(home, "standalone/claude"));
+  const marker = join(home, "updated");
+  const bundled = file(join(home, "Applications/Claude.app/Contents/Resources/claude"), `#!/bin/sh
+case "$1" in
+  --version) echo '1.2.3' ;;
+  --help) echo '--print --output-format' ;;
+  update) : > '${marker}' ;;
+esac`);
+  const alias = join(bin, "claude");
+  mkdirSync(bin);
+  symlinkSync(original, alias);
+  const cliResolver = new ProviderCli({ ...options, platform: "darwin" });
+  const provider = { id: "claude", name: "Claude", cliResolver, cliInfo: () => ({ binary: () => cliResolver.locate(), install: { selfUpdateArgs: ["update"] } }) };
+  let finished = false;
+  const compute = {
+    dir: home, retain() {}, release() {},
+    async acquire() {
+      rmSync(alias);
+      symlinkSync(bundled, alias);
+      return { finish() { finished = true; }, update() {}, cancelled: () => false };
+    },
+  };
+  const updates = new ProviderCliUpdates({ compute, providers: { require: () => provider }, env: options.env });
+  t.after(() => updates.stop());
+  await assert.rejects(updates.update("claude", { wait: true }), /selected command changed/i);
+  assert.equal(finished, true);
+  assert.equal(existsSync(marker), false);
 });

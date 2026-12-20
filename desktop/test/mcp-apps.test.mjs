@@ -10,6 +10,8 @@ import { Workspace } from "./starter.mjs";
 import { FIRST_LIST_MS, McpApps, proxyName, resultText, serverKey, Upstream, viewCsp } from "../desktop/mcp-apps.mjs";
 import { linkCapabilities } from "../desktop/runtime.mjs";
 import { MCP_URL } from "../desktop/composio.mjs";
+import { prepareBackgroundTools } from "../desktop/background-sync.mjs";
+import { createClaudeGatewaySearchTool, createDeferralBridge } from "../desktop/tool-defer.mjs";
 import { once } from "node:events";
 
 const SERVER = fileURLToPath(new URL("./fixtures/mcp-app-server.mjs", import.meta.url));
@@ -189,8 +191,8 @@ test("a server is looked at once, then run by Botkins: the harness doesn't get i
   assert.ok(Object.keys(configs.at(-1).mcp.servers).includes("clock"), "the harness has the server on the first turn");
   assert.ok(!configs.at(-1).tools.definitions.some((tool) => tool.name.startsWith("clock__")));
   await discovered();
-  assert.equal(requests()[0].method, "initialize");
-  assert.deepEqual(requests()[0].ui, { mimeTypes: ["text/html;profile=mcp-app"] }, "Botkins says it shows views");
+  assert.deepEqual(requests().slice(0, 2).map(r => r.method), ["server/discover", "initialize"], "legacy server falls back after discovery");
+  assert.deepEqual(requests()[1].ui, { mimeTypes: ["text/html;profile=mcp-app"] }, "Botkins says it shows views");
   assert.equal(requests().filter((entry) => entry.method === "tools/list").length, 2, "every page of tools is read");
   assert.deepEqual(JSON.parse(readFileSync(join(ws.dir, "mcp-apps.json"), "utf8"))["clock-id"].views, true);
 
@@ -933,7 +935,7 @@ test("401 twice gives mcp_auth", async (t) => {
   assert.equal(error.retry, false);
   assert.match(error.message, /^MCP server "fake" needs sign-in again: .+\. Tell the person to open Settings > MCP servers > fake and sign in\.$/);
   assert.deepEqual(asked, ["initial", "reauth"], "one reauth, then it gives up");
-  assert.equal(fake.seen.filter((e) => e.method === "initialize").length, 2, "one connect attempt, renewed once: a refused sign-in is not retried");
+  assert.deepEqual(fake.seen.map(e => e.method), ["server/discover", "server/discover"], "one connect attempt, renewed once: a refused sign-in is not retried");
   assert.doesNotMatch(error.message, /tok-/, "no token in the message");
   // Composio's and a plugin's say where to sign in.
   const { callErrorMessage } = await import("../desktop/mcp-apps.mjs");
@@ -1328,4 +1330,100 @@ test("a result saying the tool is unknown refreshes the catalog and gives mcp_to
   // A tool's own error that only mentions "not found" stays a normal result.
   assert.equal(unknownToolResult({ isError: true, content: [{ type: "text", text: "Tool error: file not found" }] }, "read_it"), false);
   assert.equal(unknownToolResult({ content: [{ type: "text", text: "Unknown tool" }] }, "x"), false, "not an error result");
+});
+
+// ── App accounts: a turn uses only its chat's person's stored servers (Integrations.serversOf) ──
+
+const MEMBER = "m_jordan";
+const MEMBER_TEAM = { members: [{ id: MEMBER, groupId: "g" }, { id: "m_other", groupId: "g" }], groups: [{ id: "g", roleId: "r" }], roles: [{ id: "r", bots: "all", perms: { mcp: ["view", "use"] } }] };
+const ROW = [{ name: "ping", inputSchema: { type: "object" }, annotations: { readOnlyHint: true } }];
+
+/** A shared "notes" server, a member's own "notes" account and another member's private "vault" account, each with catalog rows. */
+function accountsSetup(t) {
+  const { ws, bot } = setup(t);
+  ws.teamOf = () => MEMBER_TEAM;
+  const shared = { id: "shared-notes", name: "notes", type: "http", url: "https://notes.example/mcp", enabled: true, app: "notes" };
+  const mine = { id: "mine-notes", name: "notes-a1b2", type: "http", url: "https://notes.example/mcp", enabled: true, app: "notes", person: MEMBER };
+  const private_ = { id: "other-vault", name: "vault", type: "http", url: "https://vault.example/mcp", enabled: true, app: "vault", person: "m_other" };
+  ws.state.mcpServers.push(shared, mine, private_);
+  for (const server of ws.state.mcpServers) ws.mcpApps.catalog.replace(ws.mcpApps.identity(server), ROW);
+  ws.mcpApps.connect = () => ({ key: "k", list: null, used: Date.now(), tools: () => new Promise(() => {}), call: () => new Promise(() => {}), read: async () => ({ contents: [] }), close: async () => {} });
+  const chatOf = (createdBy) => {
+    const chat = ws.chat(ws.createChat(bot.id));
+    if (createdBy) chat.createdBy = createdBy;
+    return chat;
+  };
+  return { ws, bot, shared, mine, private_, chatOf };
+}
+
+test("a plugin-only pass routes just the plugin's servers, never a stored account with the same name", async (t) => {
+  const { ws, bot } = accountsSetup(t);
+  // The plugin's server is named like the shared "notes" account, which the owner's turns can see.
+  const plugin = { id: "plugin-mcp:p1:notes", name: "notes", type: "http", url: "https://plugin.example/mcp", enabled: true, _directConfig: { url: "https://plugin.example/mcp" } };
+  ws.mcpApps.catalog.replace(ws.mcpApps.identity(plugin), ROW);
+  for (const person of ["owner", MEMBER]) {
+    const routed = await ws.mcpApps.prepare(bot, { routeAll: true, stored: false, allowServer: (s) => s.name === "notes", extraServers: [plugin], person });
+    assert.deepEqual([...routed.values()].map(({ server }) => server.id), ["plugin-mcp:p1:notes"], person + ": the plugin, not the stored account");
+  }
+});
+
+test("a stored server another person's account replaces is left out of the turn's tools and refused at use", async (t) => {
+  const { ws, bot, shared, mine, private_, chatOf } = accountsSetup(t);
+  // A routed map that wrongly holds every stored server (a stale map, or a caller that forgot the person).
+  const every = new Map([shared, mine, private_].map((server) => [server.name, { server, tools: ROW }]));
+  const exposed = (chat) => ws.mcpApps.tools(bot, chat, null, null, every).map((tool) => tool.name).sort();
+  assert.deepEqual(exposed(chatOf(MEMBER)), ["notes-a1b2__ping"], "the member's own only");
+  assert.deepEqual(exposed(chatOf(null)), ["notes__ping"], "the owner keeps the shared one");
+  assert.deepEqual(exposed(chatOf("m_other")), ["notes__ping", "vault__ping"], "another member: shared, and their own");
+  // At use (and again after each wait): blocked() refuses an account the chat doesn't use.
+  const member = chatOf(MEMBER);
+  assert.match(ws.mcpApps.blocked(bot, member, null, null, shared, ROW[0]), /isn't an account this chat uses/);
+  assert.match(ws.mcpApps.blocked(bot, member, null, null, private_, ROW[0]), /isn't an account this chat uses/);
+  assert.equal(ws.mcpApps.blocked(bot, member, null, null, mine, ROW[0]), "");
+  assert.equal(ws.mcpApps.blocked(bot, chatOf(null), null, null, shared, ROW[0]), "");
+  // A plugin server keeps its own checks (origin and bot), not the account rule: an uninstalled plugin is still refused as before.
+  const plugin = { id: "plugin-mcp:p1:vault", name: "vault", enabled: true, _directConfig: {} };
+  assert.equal(ws.mcpApps.blocked(bot, member, null, null, plugin, ROW[0]), "is no longer on for this bot");
+});
+
+test("background and warm preparation select the chat's person's accounts", async (t) => {
+  const { ws, bot, chatOf } = accountsSetup(t);
+  const calls = [];
+  const prepare = ws.mcpApps.prepare.bind(ws.mcpApps);
+  ws.mcpApps.prepare = (b, options) => (calls.push(options), prepare(b, options));
+  const member = chatOf(MEMBER);
+  const tools = await prepareBackgroundTools(ws, bot, member, { id: "r-bg", chatId: member.id, background: true }, null, { localTools: [] });
+  assert.equal(calls.at(-1).person, MEMBER);
+  assert.ok(!tools.some((tool) => /^(notes|vault)__/.test(tool.name)), "no shared notes or other member's vault in a member's background run");
+  await ws.warmRoute(member, bot);
+  assert.equal(calls.at(-1).person, MEMBER, "warming a member's chat warms their accounts");
+  // A member whose role has no MCP use: the background pass routes no stored server.
+  ws.teamOf = () => ({ ...MEMBER_TEAM, roles: [{ id: "r", bots: "all", perms: {} }] });
+  await prepareBackgroundTools(ws, bot, member, { id: "r-bg2", chatId: member.id, background: true }, null, { localTools: [] });
+  assert.equal(calls.at(-1).stored, false);
+});
+
+test("tool_search's unavailable servers name only the chat's person's servers, on the bridge and the Claude gateway", async (t) => {
+  const { ws, bot, shared, private_, chatOf } = accountsSetup(t);
+  // No rows: each would be reported as unavailable when a search names its family.
+  for (const server of [shared, private_]) ws.mcpApps.catalog.failed(ws.mcpApps.identity(server), "mcp_unreachable", "down");
+  const familyOf = (server) => ws.mcpApps.identity(server).family;
+  const member = chatOf(MEMBER);
+  const statuses = (chat) => ws.mcpApps.searchStatus(bot, chat).map((s) => s.name).sort();
+  assert.deepEqual(statuses(member), ["clock", "notes-a1b2"]);
+  assert.deepEqual(statuses(chatOf(null)), ["clock", "notes"]);
+  const bridge = createDeferralBridge({ ws, bot, chat: member, run: { id: "r-s", chatId: member.id }, turnTools: [], deferredTools: [] }).find((x) => x.name === "tool_search");
+  const gateway = createClaudeGatewaySearchTool({ ws, bot, chat: member, deferredTools: [] });
+  for (const search of [bridge, gateway]) {
+    for (const server of [private_, shared]) {
+      const res = await search.handler({ query: "*", family: familyOf(server) });
+      assert.ok(!(res.unavailable ?? []).some((u) => u.server === server.name), search.name + " hides " + server.name);
+    }
+  }
+  // The owner's search still reports the shared one.
+  const owner = createDeferralBridge({ ws, bot, chat: chatOf(null), run: { id: "r-o" }, turnTools: [], deferredTools: [] }).find((x) => x.name === "tool_search");
+  assert.equal((await owner.handler({ query: "*", family: familyOf(shared) })).unavailable?.[0]?.server, "notes");
+  // A turn without MCP access reports none.
+  ws.teamOf = () => ({ ...MEMBER_TEAM, roles: [{ id: "r", bots: "all", perms: {} }] });
+  assert.deepEqual(ws.mcpApps.searchStatus(bot, member), []);
 });

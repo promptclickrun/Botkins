@@ -135,7 +135,7 @@ export class SpaceLinks {
     for (const [id, entry] of Object.entries(spaces)) {
       const share = entry?.share;
       if (!share) continue;
-      const stays = relay.on && entry.access === "link" && (!share.relay || share.relay === relay.base);
+      const stays = relay.on && (entry.access === "link" || entry.external === true) && (!share.relay || share.relay === relay.base);
       if (stays) wanted.add(share.id);
       else if (share.putAt || share.tried) {
         // `tried`: a put was sent and its answer never came. The copy may be out, so it is taken back too.
@@ -174,7 +174,7 @@ export class SpaceLinks {
     if (relay.on && validRelayKey(relay.key) && Array.isArray(records)) {
       const revs = new Map(records.map((space) => [space?.id, Number(space?.rev) || 0]));
       for (const [id, entry] of Object.entries(team.spaces ?? {})) {
-        const share = entry?.access === "link" ? entry.share : null;
+        const share = entry?.access === "link" || entry?.external === true ? entry.share : null;
         if (!share || !revs.has(id)) continue;
         const at = !share.putAt ? now : share.rev !== revs.get(id) ? share.putAt + this.timing.gap : share.putAt + this.timing.again;
         list.push({ kind: "put", id, at: Math.max(at, this.retryAt("put:" + id)) });
@@ -225,7 +225,7 @@ export class SpaceLinks {
   async put(id) {
     const relay = this.relay();
     const entry = this.team().spaces?.[id];
-    const share = entry?.access === "link" ? entry.share : null;
+    const share = entry?.access === "link" || entry?.external === true ? entry.share : null;
     if (!share || !relay.on || !validRelayKey(relay.key)) return;
     const rev = Number((this.records() ?? []).find((space) => space?.id === id)?.rev) || 0;
     // Noted before the first put leaves: if its answer is lost, or the host stops meanwhile, the copy
@@ -273,7 +273,7 @@ export class SpaceLinks {
     // and its take-back, which waited for this, is signed later than it.
     const team = this.team();
     const current = team.spaces?.[id];
-    if (current?.access !== "link" || current.share?.id !== share.id) return;
+    if (current?.share?.id !== share.id) return;
     this.setTeam({ ...team, spaces: { ...team.spaces, [id]: { ...current, share: { ...without(current.share, "tried"), putAt: done.at, rev, until: done.expiresAt, relay: relay.base } } } });
   }
 

@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { Bot, Preferences, ProactiveSettings, State } from "./types";
 import { openBotPage } from "./access";
 import { proactiveOf } from "./BotProactive";
+import { alertsTodayWords } from "./shared/proactiveHours";
 import { verificationWarning } from "./shared/proactiveLog";
 import { useAsk } from "./Pages";
 import { Group, Row, SwitchRow, ValueRow, errorText } from "./SettingsRows";
@@ -31,7 +32,7 @@ export default function ExperimentalSettings({ state, bots, settings, change }: 
     const p = proactiveOf(entry);
     const people = Object.keys(p.people ?? {}).length;
     const summary = p.setUp
-      ? "Checks every " + minutes(p.every) + (p.sweepHours ? ", looks around every " + minutes(p.sweepHours * 60) : "") + ". Alerts today: " + (p.pings ?? 0) + " of " + p.maxPerDay + "." + (people > 1 ? " Looks out for " + people + " people." : "")
+      ? "Checks every " + minutes(p.every) + (p.sweepHours ? ", looks around every " + minutes(p.sweepHours * 60) : "") + ". " + alertsTodayWords(p.pings, p.maxPerDay, p.alertPolicy).line + "." + (people > 1 ? " Looks out for " + people + " people." : "")
       : "Not set up yet.";
     const latest = p.log?.[0];
     return [{ bot, help: [verificationWarning(latest), summary].filter(Boolean).join(" ") }];

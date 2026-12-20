@@ -6,6 +6,7 @@
 import type { ProactiveBot, ProactiveBotSettings, ProactiveLog, ProactivePart, ProactivePerson, ProactiveWatch } from "@/link/types";
 import type { ProactiveViewer } from "../../../link-host/proactive-words.mjs";
 import { OUTCOME, REASON } from "../../../../desktop/src/shared/proactiveLog";
+import { alertsTodayWords } from "../../../../desktop/src/shared/proactiveHours";
 
 export { logWords, OUTCOME, REASON, verificationWarning } from "../../../../desktop/src/shared/proactiveLog";
 export { ACTIVE_HOURS_CAPABILITY, ACTIVE_HOURS_DEFAULT, ACTIVE_HOURS_HELP, activeHoursOf, activeHoursPatch, activeHoursWords, ALERT_CAP_NOTE, alertsTodayWords, CHECK_NOW_OUTSIDE, checkNowState, checkStatusOf, checkStatusWords, DAY_LABELS, daysWords, inActiveHours, toggleDay } from "../../../../desktop/src/shared/proactiveHours";
@@ -92,7 +93,7 @@ export function proactiveBots<B extends { id: string }>(part: ProactivePart | un
 
 /** One line for a bot's row: how often it checks, and alerts so far today. */
 export function proactiveSummary(p: ProactiveBotSettings & ProactiveBot): string {
-  return "Every " + minutes(p.every) + (p.sweepHours ? ", looks around every " + minutes(p.sweepHours * 60) : "") + " · " + (p.pings ?? 0) + " of " + p.maxPerDay + " alerts today";
+  return "Every " + minutes(p.every) + (p.sweepHours ? ", looks around every " + minutes(p.sweepHours * 60) : "") + " · " + alertsTodayWords(p.pings, p.maxPerDay, p.alertPolicy).value + " alerts today";
 }
 
 /** The log as the recent rows show it: newest first, at most `limit`, whatever shape the computer sent. */

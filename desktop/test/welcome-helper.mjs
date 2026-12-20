@@ -57,6 +57,15 @@ export async function signedInAs(app, login = "octocat") {
   await stubProviders(app, [copilotStatus(true, login)]);
 }
 
+/** Replaces models() with a made-up list; `globalThis.__models` can be changed later. Sends nothing to a provider. */
+export async function stubModels(app, list) {
+  await app.evaluate(({ ipcMain }, list) => {
+    globalThis.__models = list;
+    ipcMain.removeHandler("models");
+    ipcMain.handle("models", () => globalThis.__models);
+  }, list);
+}
+
 /**
  * The app's first window on Home, with GitHub Copilot signed in as a made-up account. A smoke that
  * starts on Home uses this, so it does not depend on what this computer is signed in to: a

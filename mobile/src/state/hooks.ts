@@ -7,7 +7,7 @@ import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 
 import { botActivity, chatActivity, type AvatarState } from "./sessionActivity";
 import { isWorkingState, STATE_META } from "@/ui/avatarEngine";
 import { IDLE_SLEEP_MS } from "../../link-host/avatar-activity.mjs";
-import type { Bot, ChatSchedule, ChatSummary, ModelInfo, ProviderCliUpdateResult, ProviderStatus, Scope, SkillInfo, Workflow, WorkflowRun } from "@/link/types";
+import type { Bot, ChatSchedule, ChatSummary, ModelInfo, ProviderCliUpdateOptions, ProviderCliUpdateResult, ProviderStatus, Scope, SkillInfo, Workflow, WorkflowRun } from "@/link/types";
 import { byId } from "./byId";
 import { api, callHost, hostView, pooledEntries, watchChat } from "./link";
 import { threadProjects } from "./threadProjects";
@@ -411,11 +411,17 @@ export async function refreshModels(options?: { provider?: string; hostId?: stri
  * Starts a wait-for-idle CLI update for a CLI-backed model provider on the Settings computer
  * (or bound to `hostId`), then refreshes provider statuses so live progress appears immediately.
  */
-export async function updateProviderCli(providerId: string, hostId?: string | null): Promise<ProviderCliUpdateResult> {
-  const { unified } = useApp.getState();
-  const targetHostId = hostId !== undefined ? hostId : currentAskedHostId();
-  const result = unified && targetHostId ? await callHost<ProviderCliUpdateResult>(targetHostId, "updateProviderCli", providerId) : await api.updateProviderCli(providerId);
-  void refresh("providers", targetHostId).catch(() => undefined);
+export async function updateProviderCli(providerId: string, hostId?: string | null, options?: ProviderCliUpdateOptions): Promise<ProviderCliUpdateResult> {
+  // Native alerts outlive the page that opened them. Never apply an old approval
+  // to the new Settings computer, even if the pool is down to a single pairing.
+  const targetHostId = currentAskedHostId();
+  if (!targetHostId || (hostId !== undefined && hostId !== targetHostId)) {
+    throw new Error("The Settings computer changed. Open the provider again.");
+  }
+  // Older computers take the provider alone, so options go only with a channel (shown only when the computer reports the runtime).
+  const args = options?.channel ? [providerId, { channel: options.channel }] : [providerId];
+  const result = await callHost<ProviderCliUpdateResult>(targetHostId, "updateProviderCli", ...args);
+  if (targetHostId === currentAskedHostId()) void refresh("providers", targetHostId).catch(() => undefined);
   return result;
 }
 // The models and providers of one computer of the unified view, kept apart for each computer. A picker

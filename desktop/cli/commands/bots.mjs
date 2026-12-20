@@ -148,16 +148,15 @@ const proactiveText = (view) =>
   [
     named(view.name) + ": the Proactive agent is " + (view.enabled ? "on" : "off") + (view.enabled && !view.computerOn ? " but paused (the computer's switch is off: `botkins preferences set proactive.enabled on`)" : view.enabled && !view.setUp ? " but not set up yet (`botkins bots proactive " + shellWord(view.name) + " on` finishes its setup)" : "") + ".",
     "Looks out for: " + (view.people?.length ? view.people.map((person) => named(person.name) + (person.on ? "" : " (off)") + (person.notify ? "" : " (not notified)")).join(", ") : "nobody yet") + ".",
-    "Checks for changes every " + view.every + " minutes. " + (view.sweepHours ? "Looks around its own sources every " + view.sweepHours + " hours." : "Never looks around its own sources.") + " At most " + view.maxPerDay + " alerts a day.",
+    "Checks for changes every " + view.every + " minutes. " + (view.sweepHours ? "Looks around its own sources every " + view.sweepHours + " hours." : "Never looks around its own sources.") + " Preferred alerts per day: " + view.maxPerDay + ".",
     ...(view.activeHours ? ["Active hours: " + (view.activeHours.enabled ? `${safe(view.activeHours.from)}-${safe(view.activeHours.to)} (${view.activeHours.days?.map(day => weekdays[day]).join(",") ?? "every day"})` : "off") + "."] : []),
     "Alerts go to " + (view.deliver === "feed" ? "each person's Feed" : "its chat with each person") + ". Watches: " + (view.watch.length ? view.watch.join(", ") : "nothing") + ".",
     ...(view.nextReviewAt ? ["Planned follow-up: " + new Date(view.nextReviewAt).toLocaleString()] : []),
     ...(view.learning?.rated ? ["Rated suggestions: " + view.learning.rated,
       ...view.learning.preferred.map((r) => "Preferred approach: " + safe(r)), ...view.learning.retired.map((r) => "Less helpful: " + safe(r))] : []),
     ...(view.instructions ? ["Rules: " + safe(view.instructions).replace(/\s+/g, " ").slice(0, 200)] : []),
-    ...(view.pings !== undefined && view.enabled ? ["Alerts today: " + view.pings + " of " + view.maxPerDay + "."] : []),
+    ...(view.pings !== undefined && view.enabled ? ["Alerts today: " + view.pings + "."] : []),
     ...(view.checkStatus ? [checkTime(view.checkStatus)] : []),
-    ...(view.activeHours && view.running && view.pings >= view.maxPerDay ? ["Further findings go quietly to your private Feed or wait for a fresh check."] : []),
   ].join("\n");
 
 const agentLine = (agent) => agent.added ? "a bot already" : agent.problem ? "can't be added" : "new";
@@ -334,7 +333,7 @@ export const botsCommands = {
           notify: { type: "string", value: "on|off", about: "Whether that person is notified of an alert. Off still delivers it, quietly" },
           every: { type: "string", value: "minutes", about: "Minutes between its checks for changes: 15, 30, 60 or 120 (a check with nothing new uses no model)" },
           "look-around": { type: "string", value: "hours", about: "Hours between its looks around its own sources: 0 (never), 1, 2, 3, 6 or 12 (each look uses the model)" },
-          "max-alerts": { type: "string", value: "n", about: "Daily alert limit per person: 3, 6, 10 or 20. Checks continue quietly after the limit" },
+          "max-alerts": { type: "string", value: "n", about: "Preferred alerts per day per person: 3, 6, 10 or 20. The bot can send more when needed" },
           "active-hours": { type: "string", value: "HH:MM-HH:MM|off", about: "Only check in this window, e.g. 07:00-22:00, in the computer's Proactive time zone. Overnight windows are allowed" },
           "active-days": { type: "string", value: "list|all", about: "Opening days for active hours, e.g. mon,wed,fri or all" },
           deliver: { type: "string", value: "chat|feed", about: "Where alerts go: the bot's chat with the person, or their Feed" },
@@ -710,7 +709,7 @@ export const botsCommands = {
       },
       learning: {
         summary: "Show what a bot learned from your corrections and its failures, or turn it on or off",
-        usage: "botkins bots learning <bot> [--on | --off] [--feed <on|off>] [--max-changes <1-10|default>] [--upkeep <on|off>] [--pass <id=on|off>]... [--runs] [--undo <promoteId>] [--stop] [--keep-skill <name>] [--retire-skill <name>] [--restore-skill <name>] [--forget-skill <name>] [--reset] [--yes]",
+        usage: "botkins bots learning <bot> [--on | --off] [--feed <on|off>] [--max-changes <1-10|default>] [--upkeep <on|off>] [--pass <id=on|off>]... [--runs] [--undo <promoteId>] [--history] [--undo-change <changeId>] [--stop] [--keep-skill <name>] [--retire-skill <name>] [--restore-skill <name>] [--forget-skill <name>] [--reset] [--yes]",
         options: {
           on: { type: "boolean", about: "Turn the bot's self-improvement on" },
           off: { type: "boolean", about: "Turn it off: nothing is recorded and no review runs" },
@@ -720,6 +719,8 @@ export const botsCommands = {
           pass: { type: "string", multiple: true, value: "id=on|off", about: "Turn one background upkeep pass on or off for this bot (repeat for more)" },
           runs: { type: "boolean", about: "List recent background upkeep runs for this bot" },
           undo: { type: "string", value: "promoteId", about: "Undo one promoted background upkeep run" },
+          history: { type: "boolean", about: "List what the bot learned, why, and whether Undo can take it back" },
+          "undo-change": { type: "string", value: "changeId", about: "Take back one learned change; later edits stay, and a change edited since is left as it is" },
           stop: { type: "boolean", about: "Stop the background upkeep pass currently running for this bot" },
           "keep-skill": { type: "string", value: "name", about: "Mark one learned skill as kept" },
           "retire-skill": { type: "string", value: "name", about: "Retire one learned skill (moved aside, restorable)" },
@@ -728,7 +729,7 @@ export const botsCommands = {
           reset: { type: "boolean", about: "Forget every signal, change and count it kept" },
           ...YES,
         },
-        details: "Each bot notes the times you correct it, state a rule, or one of its tools fails, with no model. When a pattern comes back (3 times in 2 chats within 30 days), when you state a rule outright, or when an earlier change can be judged, it reviews itself quietly and changes only its own memory, USER.md, AGENTS.md and its own learned skills (a shared skill's name makes a private version for this bot only), at most --max-changes changes at a time (3 unless the bot or the preference `selfImprovementMaxChanges` says otherwise), each with how to undo it. Background upkeep runs registered passes during quiet moments and overnight (`botkins preferences set upkeep on|off` is the computer switch), including the daily `skills-review` pass that evaluates trial skills when their review window closes. Anything other bots read comes to you as an Idea. --undo, --retire-skill, --forget-skill and --reset ask first (--yes with no terminal).",
+        details: "Each bot notes the times you correct it, state a rule, or one of its tools fails, with no model. When a pattern comes back (3 times in 2 chats within 30 days), when you state a rule outright, or when an earlier change can be judged, it reviews itself quietly and changes only its own memory, USER.md, AGENTS.md and its own learned skills (a shared skill's name makes a private version for this bot only), at most --max-changes changes at a time (3 unless the bot or the preference `selfImprovementMaxChanges` says otherwise), each with how to undo it. Background upkeep runs registered passes during quiet moments and overnight (`botkins preferences set upkeep on|off` is the computer switch), including the daily `skills-review` pass that evaluates trial skills when their review window closes. Anything other bots read comes to you as an Idea. --history lists each learned change with its reason; --undo-change takes one back without touching later edits. --undo, --undo-change, --retire-skill, --forget-skill and --reset ask first (--yes with no terminal).",
         async run(context) {
           const ref = one(context, "Name the bot (its name or id).");
           const o = context.options;
@@ -747,6 +748,25 @@ export const botsCommands = {
             if (!(await confirm(context, "Undo upkeep run " + safe(id) + "?"))) return EXIT.failed;
             const res = await call(context, "bots.upkeep.undo", id);
             return void context.print(res, (r) => (r.ok ? "Undid upkeep run " + safe(r.promoteId ?? id) + "." : "Could not undo " + safe(id) + ": " + safe(r.reason ?? "unknown error") + "."));
+          }
+          if (o["undo-change"] !== undefined) {
+            const id = String(o["undo-change"]).trim();
+            const before = await call(context, "bots.learning", ref);
+            const entry = (before.history ?? []).find((h) => h.id === id);
+            if (!before.history) throw usage("Learning history isn't available on this computer yet.");
+            if (!entry) throw usage("No learned change " + safe(id) + " was found for " + named(before.name ?? ref) + ". See --history.");
+            if (!(await confirm(context, "Undo “" + safe(entry.change).slice(0, 80) + "” for " + named(before.name) + "? Only what was learned is taken back."))) return EXIT.failed;
+            const view = await call(context, "bots.learning.set", ref, { undo: id });
+            return void context.print(view, (v) => ((v.history ?? []).find((h) => h.id === id)?.status === "reverted" ? "Undid " + safe(id) + "." : learningText(v)));
+          }
+          if (o.history) {
+            const view = await call(context, "bots.learning", ref);
+            if (!view.history) throw usage("Learning history isn't available on this computer yet.");
+            return void context.print(view, (v) =>
+              v.history?.length
+                ? table(["CHANGE ID", "WHEN", "STATUS", "UNDO", "CHANGE", "WHY"], v.history.map((h) => [safe(h.id), String(h.at ?? "").slice(0, 16).replace("T", " "), safe(h.status), h.canUndo ? "yes" : "-", safe(h.change).slice(0, 50), safe(h.why ?? "").slice(0, 50)]))
+                : "Nothing learned yet.",
+            );
           }
           if (o.stop) {
             const res = await call(context, "bots.upkeep.stop", ref);

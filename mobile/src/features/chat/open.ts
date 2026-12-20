@@ -2,6 +2,7 @@ import { router } from "expo-router";
 import { openChat } from "./navigate";
 import type { BoardItem } from "@/link/types";
 import { workAccess } from "@/features/home/briefActivity";
+import { byId } from "@/state/byId";
 import { api, attempt, boundApi, defaultThreadProject, hostView, startBotThread } from "@/state/link";
 import { hostOfId, parseScopedId } from "@/state/unified";
 import { detectClientTimeZone } from "@/state/timezones";
@@ -67,23 +68,31 @@ export async function openBotChat(botId: string, tap = useChatPrefs.getState().b
   // An empty chat that was archived when it was left is used again.
   if (held?.archived) api.setChatFlags(held.id, { archived: false }).catch(() => {});
   void markBotRead(botId, { quiet: true });
-  const id = held?.id ?? (await attempt(tap === "main" && main ? api.mainChat(botId) : startBotThread(botId)));
-  if (id) openThread(id);
+  const wantsMain = tap === "main" && main;
+  const id = held?.id ?? (await attempt(wantsMain ? api.mainChat(botId) : startBotThread(botId)));
+  if (!id) return;
+  if (wantsMain) openThread(id, undefined, { main: true });
+  else openThread(id);
 }
 
-/** Inbox changes the initial frame, not which chat or message was selected. */
-export function inboxChatParams() {
+/** Only Main uses the preferred Inbox sheet, including a Main created before the next sync. */
+function inboxChatParams() {
   return useChatPrefs.getState().inboxPinView === "full"
     ? { sheet: "1", expanded: "1" } as const : { sheet: "1" } as const;
 }
 
-export function openInboxChat(id: string, extra?: { at?: string }) {
+function openMainSheet(id: string, extra?: { at?: string }) {
   openChat(id, { ...extra, ...inboxChatParams() });
+}
+
+export function openInboxChat(id: string, extra?: { at?: string }, options?: { main?: boolean }) {
+  if (options?.main || byId(useApp.getState().parts.chats, id)?.main) return openMainSheet(id, extra);
+  openChat(id, extra);
 }
 
 /** Unlike a bot tap elsewhere, an Inbox pin always opens this person's Main. It never marks
  * the bot's other chats read or falls back to an ordinary chat on older computers. */
-export async function openInboxMain(botId: string, viewer: ReturnType<typeof workAccess>, host: string, visible: () => boolean, open: (id: string) => void = openInboxChat) {
+export async function openInboxMain(botId: string, viewer: ReturnType<typeof workAccess>, host: string, visible: () => boolean, open: (id: string) => void = openMainSheet) {
   const currentHost = (id: string) => hostOfId(id, useApp.getState().pairing?.serverId ?? null) === host;
   if (!viewer.view || !viewer.chat || !viewer.viewChats || !visible() || !currentHost(botId)) return;
   const { chats = [] } = useApp.getState().parts;

@@ -21,6 +21,7 @@ import { haptic, T, useTheme } from "@/ui";
 import { edgeSafeHitSlop, leadingDirection } from "@/ui/edgeSwipe";
 import { HOLD_MS } from "@/ui/Tap";
 import { type TouchClaim, TouchTargets, type TouchTargetsApi } from "@/ui/touchTargets";
+import { EdgeRail } from "@/ui/windowRegion";
 import { MESSAGE_SWIPE, peekOpacity, swipeDrawn, swipeRelease, swipeStartsAt } from "./messageSwipe";
 import { DOUBLE_TAP_MS } from "./selecting";
 
@@ -46,6 +47,7 @@ const FeedSwipe = createContext<SwipeLook | null>(null);
 export function FeedTouch({ children }: { children: ReactNode }) {
   const { width } = useWindowDimensions();
   const rtl = Boolean(I18nManager?.isRTL);
+  const rail = useContext(EdgeRail);
   const replyDir = leadingDirection(rtl);
   // What the touch under way would do, said by the row's parts as it began.
   const [touch] = useState(() => ({ event: null as unknown, hold: undefined as TouchClaim["hold"], twice: undefined as TouchClaim["twice"], swipe: undefined as TouchClaim["swipe"], lastTwice: undefined as string | undefined }));
@@ -103,7 +105,7 @@ export function FeedTouch({ children }: { children: ReactNode }) {
       may.value = -1;
       // A bubble still springing back from the last swipe is put back at once: the one sliding style is about to move to this touch's row.
       if (x.value !== 0) x.value = 0;
-      if (first && !swipeStartsAt(first.absoluteX, width, rtl)) {
+      if (first && !swipeStartsAt(first.absoluteX, width, rtl, rail)) {
         GestureStateManager.fail(event.handlerTag);
       }
     },
@@ -115,7 +117,7 @@ export function FeedTouch({ children }: { children: ReactNode }) {
       const dy = first.absoluteY - down.value.y;
       if (Math.abs(dy) > MESSAGE_SWIPE.FAIL_Y) GestureStateManager.fail(event.handlerTag);
       else if (Math.abs(dx) >= MESSAGE_SWIPE.ACTIVATE_X) {
-        if (!swipeStartsAt(down.value.x, width, rtl) || may.value === 0) GestureStateManager.fail(event.handlerTag);
+        if (!swipeStartsAt(down.value.x, width, rtl, rail) || may.value === 0) GestureStateManager.fail(event.handlerTag);
         else if (may.value > 0) GestureStateManager.activate(event.handlerTag);
         // Not known yet: the next move decides.
       }

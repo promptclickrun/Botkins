@@ -1,3 +1,4 @@
+import { supervisedRun } from "../compute/supervise.mjs";
 // Version checks and wait-for-idle updates for CLI-backed model providers.
 //
 // Each CLI-backed provider declares its own install/channel metadata through `provider.cliInfo()`
@@ -17,6 +18,7 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from
 import { delimiter, dirname, join } from "node:path";
 import semver from "semver";
 import { cliEnv, findBinary, run, versionOf } from "./cli.mjs";
+import { compareRuntimes, meetsRuntimeFloor, validRuntime } from "./runtime-versions.mjs";
 
 export const CLI_UPDATE_FRESH_MS = 12 * 60 * 60 * 1000;
 const FETCH_TIMEOUT_MS = 8_000;
@@ -42,6 +44,17 @@ export function compareCliVersions(installedRaw, latestRaw) {
   const latest = parseVersion(latestRaw);
   if (!installed || !latest) return { valid: false, updateAvailable: false, installed, latest };
   return { valid: true, updateAvailable: semver.gt(latest, installed), installed, latest };
+}
+
+function runtimeUpdate(runtime, latest, channel = runtime.channel) {
+  const current = semver.valid(runtime.installedVersion);
+  const updateAvailable = !!current && latest !== current && meetsRuntimeFloor(latest, current, channel);
+  let fallbackReason = channel === runtime.channel ? runtime.fallbackReason : undefined;
+  if (channel === "prerelease" && !semver.prerelease(current) && !(updateAvailable && semver.prerelease(latest))) {
+    fallbackReason ??= "No compatible prerelease is available.";
+  }
+  return { ...(current && { installedVersion: current }), ...(latest && { latestVersion: latest }),
+    channel, source: runtime.source, updateAvailable, ...(fallbackReason && { fallbackReason }) };
 }
 
 /** Formats the concise user-facing update notice string. */
@@ -198,7 +211,10 @@ export function detectBinaryCopy(binaryPath, { bundled = false, declaredPackage 
 /** Builds a stable cache key for a declarative version channel. */
 export function channelKey(channel) {
   if (!channel || typeof channel !== "object") return "";
-  if (channel.kind === "npm" && channel.package) return "npm:" + (channel.registry || DEFAULT_NPM_REGISTRY) + ":" + channel.package + (channel.major ? `@${channel.major}` : "");
+  if (channel.kind === "npm" && channel.package) return "npm:" + (channel.registry || DEFAULT_NPM_REGISTRY) + ":" + channel.package +
+    (channel.major != null ? `@${channel.major}` : "") + (channel.track ? `:${channel.track}` : "") +
+    // Older caches ranked stable above every preview of the same release.
+    (channel.track === "prerelease" ? ":v2" : "");
   if (channel.kind === "github-release" && channel.repo) return "github:" + channel.repo;
   if (channel.kind === "text" && channel.url) return "text:" + channel.url;
   return "";
@@ -221,7 +237,16 @@ export async function fetchLatestVersion(channel, { fetchImpl = globalThis.fetch
       if (!res?.ok) return null;
       const data = await res.json();
       const tag = data?.latest ?? data?.["dist-tags"]?.latest ?? data?.version ?? "";
-      if (channel.major && (!semver.valid(tag) || !semver.satisfies(tag, `${channel.major}.x`))) {
+      if (channel.track) {
+        // Only accept exact releases on latest and actual previews on prerelease.
+        const preview = data?.prerelease ?? data?.["dist-tags"]?.prerelease;
+        const compatible = v => channel.major == null || semver.major(v) === channel.major;
+        const stable = validRuntime(tag, "stable") && compatible(tag) ? tag : null;
+        if (channel.track === "prerelease" && validRuntime(preview, channel.track) && semver.prerelease(preview) &&
+            compatible(preview) && (!stable || compareRuntimes(preview, stable, channel.track) > 0)) return preview;
+        return stable;
+      }
+      if (channel.major != null && (!semver.valid(tag) || !semver.satisfies(tag, `${channel.major}.x`))) {
         // Keep offering compatible fixes even when the publisher moves latest to the next major.
         const versions = await fetchImpl(`${base}/${encoded}`, { headers: { Accept: "application/vnd.npm.install-v1+json" }, signal });
         if (!versions.ok) return null;
@@ -352,7 +377,7 @@ export class ProviderCliUpdates {
     providers,
     dataDir = null,
     fetchImpl = globalThis.fetch,
-    runTool = run,
+    compute, runTool = run,
     findBin = findBinary,
     isBusy = () => false,
     onIdleSubscribe = null,
@@ -368,6 +393,13 @@ export class ProviderCliUpdates {
     this.cacheFile = dataDir ? join(dataDir, "provider-cli-updates.json") : null;
     this.fetchImpl = fetchImpl;
     this.runTool = runTool;
+    this.installTool = async (file, args, { beforeLaunch, ...options }) => {
+      if (compute && this.runTool === run && process.platform !== "win32") {
+        return supervisedRun(compute, file, args, { ...options, beforeLaunch, kind: "install", tool: "provider-update" });
+      }
+      await beforeLaunch?.();
+      return this.runTool(file, args, options);
+    };
     this.findBin = findBin;
     this.isBusy = isBusy;
     this.onIdleSubscribe = onIdleSubscribe;
@@ -381,6 +413,7 @@ export class ProviderCliUpdates {
     this.channelCache = this.loadCache();
     this.byProvider = new Map();
     this.jobs = new Map();
+    this.checks = new Map();
     this.checking = null;
     this.stopped = false;
     this.waitCancelers = new Set();
@@ -457,7 +490,35 @@ export class ProviderCliUpdates {
     let channel = meta.install?.channel ?? (copy.npmPackage ? { kind: "npm", package: copy.npmPackage } : null);
     const plan = buildUpdatePlan(copy, meta);
     if (plan.kind === "managed" && installedVersion) channel = { ...channel, major: semver.major(installedVersion) };
-    return { meta, copy, installedVersion, channel, plan };
+    const runtime = meta.install?.runtimeChannel && meta.runtime ? await meta.runtime() : null;
+    return { meta, copy, installedVersion, channel, plan, runtime };
+  }
+
+  // Checks, terminal confirmations and installation must agree about both parts of a
+  // managed provider. An unavailable SDK registry must not hide a known CLI update.
+  async available(inspected, { force = false, channel } = {}) {
+    const { runtime, installedVersion, meta } = inspected;
+    if (channel !== undefined && (!runtime || !["stable", "prerelease"].includes(channel))) {
+      throw new Error("Choose a supported runtime channel: stable or prerelease.");
+    }
+    const track = channel ?? runtime?.channel;
+    const current = semver.valid(runtime?.installedVersion);
+    const [sdk, cli, local] = await Promise.all([
+      this.resolveLatest(inspected.channel, { force }),
+      runtime && this.resolveLatest({ ...meta.install.runtimeChannel, track, ...(current && { major: semver.major(current) }) }, { force }),
+      runtime && track !== runtime.channel && meta.localRuntimeVersion?.(track),
+    ]);
+    const sdkUpdateAvailable = compareCliVersions(installedVersion, sdk.latestVersion).updateAvailable;
+    if (!runtime) return { ...sdk, updateAvailable: sdkUpdateAvailable };
+    // Switching channels can reuse a compatible local CLI even when npm is offline.
+    const useLocal = meetsRuntimeFloor(local, current, track) && !meetsRuntimeFloor(cli.latestVersion, local, track);
+    const selection = runtimeUpdate(runtime, useLocal ? local : cli.latestVersion, track);
+    const blocked = track === "stable" && semver.prerelease(current) && !selection.updateAvailable;
+    return {
+      ...sdk, checkedAt: Math.max(sdk.checkedAt || 0, cli.checkedAt || 0), sdkUpdateAvailable,
+      runtime: selection, updateAvailable: sdkUpdateAvailable || selection.updateAvailable,
+      ...(blocked && { reason: "No compatible stable runtime is available without installing an older release." }),
+    };
   }
 
   async resolveLatest(channel, { force = false } = {}) {
@@ -474,7 +535,13 @@ export class ProviderCliUpdates {
       this.saveCache();
       return entry;
     }
-    // Offline or unreachable: stay quiet and retain any previously cached latest version.
+    // A stale runtime tag is not authority to install a withdrawn preview.
+    if (channel.track && cached) {
+      this.channelCache.delete(key);
+      this.saveCache();
+      return { latestVersion: "", checkedAt: undefined };
+    }
+    // Other checks retain the last known version when offline.
     return cached ?? { latestVersion: "", checkedAt: undefined };
   }
 
@@ -482,22 +549,28 @@ export class ProviderCliUpdates {
   async checkOne(providerId, { force = false, preferBinary = false } = {}) {
     const provider = this.providers?.byId?.get?.(providerId);
     if (!provider || provider.harness) return null;
+    const check = Symbol();
+    this.checks.set(providerId, check);
     const inspected = await this.inspectProvider(provider, { preferBinary });
     if (!inspected) return null;
-    const { copy, installedVersion, channel, plan } = inspected;
+    const { copy, installedVersion, plan } = inspected;
     // If not installed at all (no binary and not bundled), no update check applies yet.
     if (!copy.binaryPath && !installedVersion && copy.binarySource !== "bundled") {
       this.byProvider.delete(providerId);
       return null;
     }
-    const latestInfo = channel ? await this.resolveLatest(channel, { force }) : { latestVersion: "", checkedAt: undefined };
-    const compared = compareCliVersions(installedVersion, latestInfo.latestVersion);
+    const latestInfo = await this.available(inspected, { force });
+    if (this.checks.get(providerId) !== check) return this.snapshot(providerId);
     const prev = this.byProvider.get(providerId);
     const activeJob = this.jobs.get(providerId);
+    if (!force && !activeJob && prev?.state === "error" && prev.runtime?.fallbackReason && latestInfo.runtime) {
+      latestInfo.runtime.fallbackReason = prev.runtime.fallbackReason;
+    }
     const next = {
       ...(installedVersion && { installedVersion }),
       ...(latestInfo.latestVersion && { latestVersion: latestInfo.latestVersion }),
-      updateAvailable: compared.updateAvailable,
+      updateAvailable: latestInfo.updateAvailable,
+      ...(latestInfo.runtime && { runtime: latestInfo.runtime, sdkUpdateAvailable: latestInfo.sdkUpdateAvailable }),
       ...(copy.binaryPath && { binaryPath: copy.binaryPath }),
       ...(copy.realPath && copy.realPath !== copy.binaryPath && { realPath: copy.realPath }),
       binarySource: copy.binarySource,
@@ -512,6 +585,7 @@ export class ProviderCliUpdates {
       !prev ||
       prev.installedVersion !== next.installedVersion ||
       prev.latestVersion !== next.latestVersion ||
+      JSON.stringify(prev.runtime) !== JSON.stringify(next.runtime) ||
       prev.updateAvailable !== next.updateAvailable ||
       prev.binaryPath !== next.binaryPath ||
       prev.canUpdate !== next.canUpdate ||
@@ -525,7 +599,11 @@ export class ProviderCliUpdates {
   async checkAll({ force = false } = {}) {
     if (!force && this.checking) return this.checking;
     const runCheck = (async () => {
-      const list = (this.providers?.list ?? []).filter((p) => !p.harness && typeof p.cliInfo === "function" && p.cliInfo() !== null);
+      const list = (this.providers?.list ?? []).filter(p => {
+        const meta = !p.harness && p.cliInfo?.();
+        // Do not run a PATH probe for a disabled managed runtime.
+        return meta && (!meta.runtime || this.providers.isEnabled(p));
+      });
       await Promise.allSettled(list.map((p) => this.checkOne(p.id, { force })));
       return this.summary();
     })().finally(() => {
@@ -539,6 +617,19 @@ export class ProviderCliUpdates {
   snapshot(providerId) {
     const entry = this.byProvider.get(providerId);
     if (!entry) return null;
+    // A passive check can finish before first use negotiates a fallback. Don't
+    // start a client just to check, or keep advertising a rejected PATH copy.
+    if (entry.runtime) {
+      const active = this.providers.byId.get(providerId)?.cliInfo()?.runningRuntime?.();
+      if (active && (active.source !== entry.runtime.source || active.installedVersion !== entry.runtime.installedVersion)) {
+        const runtime = runtimeUpdate(active, entry.runtime.latestVersion);
+        return { ...entry, runtime, updateAvailable: entry.sdkUpdateAvailable || runtime.updateAvailable };
+      }
+      // Startup can confirm the predicted copy but only then explain why it was used.
+      if (active?.fallbackReason && active.fallbackReason !== entry.runtime.fallbackReason) {
+        return { ...entry, runtime: { ...entry.runtime, fallbackReason: active.fallbackReason } };
+      }
+    }
     return { ...entry };
   }
 
@@ -547,7 +638,7 @@ export class ProviderCliUpdates {
     const out = [];
     for (const p of this.providers?.list ?? []) {
       if (!this.providers.isEnabled(p)) continue;
-      const entry = this.byProvider.get(p.id);
+      const entry = this.snapshot(p.id);
       if (!entry) continue;
       if ((entry.updateAvailable && (entry.binarySource !== "bundled" || entry.canUpdate)) || (entry.state && entry.state !== "idle")) {
         out.push({
@@ -555,6 +646,7 @@ export class ProviderCliUpdates {
           name: p.name,
           ...(entry.installedVersion && { installedVersion: entry.installedVersion }),
           ...(entry.latestVersion && { latestVersion: entry.latestVersion }),
+          ...(entry.runtime && { runtime: entry.runtime, sdkUpdateAvailable: entry.sdkUpdateAvailable }),
           updateAvailable: entry.updateAvailable,
           canUpdate: entry.canUpdate,
           state: entry.state ?? "idle",
@@ -567,28 +659,35 @@ export class ProviderCliUpdates {
   }
 
   /** Returns the update plan for a CLI-backed provider without running anything (used by CLI confirmation). */
-  async plan(providerId) {
+  async plan(providerId, { channel } = {}) {
     const provider = this.providers?.require?.(providerId);
     if (!provider || provider.harness) throw new Error("Unknown model provider");
     const inspected = await this.inspectProvider(provider);
     if (!inspected) throw new Error(provider.name + " doesn't use a separate CLI tool.");
-    const { copy, installedVersion, channel, plan } = inspected;
+    const { copy, installedVersion, plan } = inspected;
     if (!copy.binaryPath && !installedVersion && copy.binarySource !== "bundled") {
       throw new Error(provider.name + " isn't installed on this computer.");
     }
-    const latestInfo = channel ? await this.resolveLatest(channel, { force: true }) : { latestVersion: "", checkedAt: undefined };
-    const compared = compareCliVersions(installedVersion, latestInfo.latestVersion);
+    const latestInfo = await this.available(inspected, { force: true, channel });
+    const { runtime, sdkUpdateAvailable } = latestInfo;
+    const reason = latestInfo.reason || plan.reason;
+    const channelChange = runtime && channel !== undefined && channel !== inspected.runtime.channel;
+    let command = plan.command ?? null;
+    if (runtime?.updateAvailable) command = `Update ${provider.name} ${sdkUpdateAvailable ? "SDK and " : ""}runtime (${runtime.channel}) in Botkins data`;
+    else if (channelChange) command = `Save the ${runtime.channel} channel${sdkUpdateAvailable ? " and update the SDK" : ""} in Botkins data`;
+    else if (runtime && !sdkUpdateAvailable) command = null;
     return {
       id: provider.id,
       name: provider.name,
       installedVersion: installedVersion || null,
       latestVersion: latestInfo.latestVersion || null,
-      updateAvailable: compared.updateAvailable,
+      updateAvailable: !latestInfo.reason && (latestInfo.updateAvailable || !!channelChange),
+      ...(runtime && { runtime, sdkUpdateAvailable }),
       binaryPath: copy.binaryPath,
       binarySource: copy.binarySource,
-      canUpdate: plan.canUpdate,
-      command: plan.command ?? null,
-      ...(plan.reason && { reason: plan.reason }),
+      canUpdate: plan.canUpdate && !latestInfo.reason,
+      command: latestInfo.reason ? null : command,
+      ...(reason && { reason }),
     };
   }
 
@@ -655,7 +754,7 @@ export class ProviderCliUpdates {
     });
   }
 
-  async executePlan(plan, provider) {
+  async executePlan(plan, provider, beforeLaunch) {
     const baseEnv = await (provider.cliResolver?.environment() ?? cliEnv({}, this.env));
     const nodeBinDir = dirname(process.execPath);
     const envWithNode = { ...baseEnv, PATH: baseEnv.PATH + delimiter + nodeBinDir };
@@ -666,7 +765,8 @@ export class ProviderCliUpdates {
       const cleanEnv = { ...envWithNode };
       delete cleanEnv.NPM_CONFIG_PREFIX;
       delete cleanEnv.npm_config_prefix;
-      const res = await this.runTool(npmBin, ["install", "-g", "--prefix", plan.prefix, `${plan.package}@latest`], {
+      const res = await this.installTool(npmBin, ["install", "-g", "--prefix", plan.prefix, `${plan.package}@latest`], {
+        beforeLaunch,
         env: cleanEnv,
         timeoutMs: INSTALL_TIMEOUT_MS,
       });
@@ -679,7 +779,8 @@ export class ProviderCliUpdates {
 
     if (plan.kind === "homebrew") {
       const brewBin = (await this.findBin("brew", { env: envWithNode })) || "brew";
-      const res = await this.runTool(brewBin, ["upgrade", plan.formula], {
+      const res = await this.installTool(brewBin, ["upgrade", plan.formula], {
+        beforeLaunch,
         env: envWithNode,
         timeoutMs: INSTALL_TIMEOUT_MS,
       });
@@ -691,7 +792,8 @@ export class ProviderCliUpdates {
     }
 
     if (plan.kind === "self") {
-      const res = await this.runTool(plan.file, plan.args, {
+      const res = await this.installTool(plan.file, plan.args, {
+        beforeLaunch,
         env: envWithNode,
         timeoutMs: INSTALL_TIMEOUT_MS,
       });
@@ -712,7 +814,7 @@ export class ProviderCliUpdates {
    * - With `wait: true` (CLI & tests): awaits completion and returns `{ id, name, previousVersion,
    *   version, binaryPath, binarySource, modelsRefreshed, modelCount }` (or throws on error).
    */
-  async update(providerId, { wait = false } = {}) {
+  async update(providerId, { wait = false, channel } = {}) {
     const provider = this.providers?.require?.(providerId);
     if (!provider || provider.harness) throw new Error("Unknown model provider");
 
@@ -721,6 +823,7 @@ export class ProviderCliUpdates {
     if (provider.cliResolver?.changing) throw new Error("Wait for the command change to finish.");
     const existing = this.jobs.get(provider.id);
     if (existing) {
+      if (channel !== undefined && existing.channel !== channel) throw new Error("A different runtime update is already in progress.");
       if (wait) return existing.promise;
       return {
         id: provider.id,
@@ -731,6 +834,9 @@ export class ProviderCliUpdates {
     }
 
     if (!inspected) throw new Error(provider.name + " doesn't use a separate CLI tool.");
+    if (channel !== undefined && (!inspected.runtime || !["stable", "prerelease"].includes(channel))) {
+      throw new Error("Choose a supported runtime channel: stable or prerelease.");
+    }
     if (!inspected.copy.binaryPath && !inspected.installedVersion && inspected.copy.binarySource !== "bundled") {
       throw new Error(provider.name + " isn't installed on this computer.");
     }
@@ -744,7 +850,7 @@ export class ProviderCliUpdates {
     const initialState = busyNow ? "waiting-for-idle" : "updating";
     const initialMessage = busyNow ? "Updating when idle..." : `Updating ${provider.name}...`;
 
-    const job = { state: initialState, message: initialMessage, error: undefined, promise: null };
+    const job = { state: initialState, message: initialMessage, error: undefined, promise: null, channel: channel ?? inspected.runtime?.channel };
     this.jobs.set(provider.id, job);
     this.setJobState(provider.id, {
       ...(previousVersion && { installedVersion: previousVersion }),
@@ -758,8 +864,10 @@ export class ProviderCliUpdates {
     });
 
     const runJob = (async () => {
+      let failedUpdate;
       try {
         const waitIfBusy = async () => {
+          if (this.stopped) throw new Error("Botkins stopped before the update could run.");
           if (this.providerBusy(provider)) {
             this.setJobState(provider.id, { state: "waiting-for-idle", message: "Updating when idle...", error: undefined });
             await this.awaitIdle(provider);
@@ -767,34 +875,53 @@ export class ProviderCliUpdates {
         };
         await waitIfBusy();
 
-        // Re-inspect right before installing in case the binary or channel changed while waiting.
+        // A cold PATH candidate may fail the SDK handshake. Compare the runtime
+        // that actually started, not the probe, when the owner asks to update.
+        await inspected.meta.install?.prepare?.();
         const current = (await this.inspectProvider(provider)) ?? inspected;
-        const latestBefore = current.channel
-          ? (await this.resolveLatest(current.channel, { force: false })).latestVersion || cachedLatest
-          : cachedLatest;
+        const available = await this.available(current, { channel });
+        const latestBefore = available.latestVersion || cachedLatest;
+        const { runtime } = available;
 
         // Re-check idle after async re-inspect / registry fetch so a newly started turn is never disturbed.
         await waitIfBusy();
 
-        if (provider.cliResolver) {
+        const beforeLaunch = async () => {
+          if (this.stopped) throw new Error("Update cancelled: workspace is shutting down");
+          if (!provider.cliResolver) return;
           const { selected } = await provider.cliResolver.scan();
           if (!selected || selected.bundled || selected.path !== inspected.copy.binaryPath || selected.realPath !== inspected.copy.realPath) {
             throw new Error("The selected command changed. Check it again before updating.");
           }
-        }
+          if (this.providerBusy(provider)) throw new Error("The provider is busy again. Retry the update when it is idle.");
+        };
         if (!current.plan.canUpdate || current.plan.command !== inspected.plan.command) throw new Error("The update changed. Check it again.");
-        await waitIfBusy();
 
         this.setJobState(provider.id, { state: "updating", message: `Updating ${provider.name}...`, error: undefined });
         try {
           if (current.plan.kind === "managed") {
             const comparison = compareCliVersions(current.installedVersion, latestBefore);
-            if (!comparison.valid) throw new Error("Could not determine a compatible SDK version.");
-            if (comparison.updateAvailable) await current.meta.install.update(latestBefore, waitIfBusy);
+            const changeChannel = runtime && runtime.channel !== current.runtime.channel;
+            if (available.reason) throw new Error(available.reason);
+            if (!comparison.valid && !runtime?.latestVersion && !changeChannel) throw new Error("Could not determine a compatible SDK version.");
+            if (comparison.updateAvailable || runtime?.updateAvailable || changeChannel) {
+              await current.meta.install.update(comparison.updateAvailable ? latestBefore : null, waitIfBusy,
+                runtime ? { version: runtime.updateAvailable ? runtime.latestVersion : null, channel: runtime.channel } : undefined);
+            }
           } else {
-            await this.executePlan(current.plan, provider);
+            await this.executePlan(current.plan, provider, beforeLaunch);
           }
         } catch (error) {
+          if (runtime) {
+            // The channel can be saved even when its new runtime never started.
+            const running = current.meta.runningRuntime?.() ?? current.runtime;
+            const prior = this.byProvider.get(provider.id)?.runtime;
+            const latest = runtime.channel === running.channel ? runtime.latestVersion : prior?.latestVersion;
+            const kept = runtimeUpdate(running, latest);
+            kept.fallbackReason = available.reason ?? `Couldn't apply the ${runtime.channel} update. Botkins kept the previous runtime.`;
+            failedUpdate = { runtime: kept, sdkUpdateAvailable: available.sdkUpdateAvailable,
+              updateAvailable: available.sdkUpdateAvailable || kept.updateAvailable };
+          }
           throw new Error(plainUpdateError(provider.name, current.plan.prefix || current.copy.binaryPath, error));
         }
 
@@ -817,8 +944,17 @@ export class ProviderCliUpdates {
         const verified = await this.inspectProvider(provider, { preferBinary: true });
         // An SDK's runtime reports a different version from the package we just installed.
         const afterVersion = current.plan.kind === "managed" ? verified?.installedVersion : parseVersion(statusAfter?.version) || verified?.installedVersion || "";
-        if (current.plan.kind === "managed" && (!afterVersion || semver.lt(afterVersion, latestBefore))) {
+        if (current.plan.kind === "managed" && (!afterVersion || (latestBefore && semver.lt(afterVersion, latestBefore)))) {
           throw new Error(`Could not verify ${provider.name} SDK ${latestBefore}.`);
+        }
+        let afterRuntime;
+        if (runtime) {
+          const actual = semver.valid(statusAfter?.version) || verified?.runtime?.installedVersion;
+          if (!actual || actual !== verified?.runtime?.installedVersion || runtime.channel !== verified.runtime.channel ||
+              !meetsRuntimeFloor(actual, runtime.updateAvailable ? runtime.latestVersion : runtime.installedVersion, runtime.channel)) {
+            throw new Error(`Could not verify the running ${provider.name} CLI runtime.`);
+          }
+          afterRuntime = runtimeUpdate(verified.runtime, runtime.latestVersion);
         }
         const afterPath = verified?.copy?.binaryPath ?? current.copy.binaryPath;
         const afterSource = verified?.copy?.binarySource ?? current.copy.binarySource;
@@ -846,12 +982,14 @@ export class ProviderCliUpdates {
           console.error(provider.name + " post-update model refresh:", error?.message ?? error);
         }
 
-        const latestFinal = afterVersion || latestBefore;
+        const latestFinal = runtime ? latestBefore : afterVersion || latestBefore;
         const compareFinal = compareCliVersions(afterVersion, latestFinal);
+        this.checks.delete(provider.id);
         this.setJobState(provider.id, {
           ...(afterVersion && { installedVersion: afterVersion }),
           ...(latestFinal && { latestVersion: latestFinal }),
-          updateAvailable: compareFinal.updateAvailable,
+          updateAvailable: compareFinal.updateAvailable || !!afterRuntime?.updateAvailable,
+          ...(afterRuntime && { runtime: afterRuntime, sdkUpdateAvailable: compareFinal.updateAvailable }),
           ...(afterPath && { binaryPath: afterPath }),
           binarySource: afterSource,
           canUpdate: verified?.plan?.canUpdate ?? true,
@@ -867,6 +1005,7 @@ export class ProviderCliUpdates {
           name: provider.name,
           previousVersion,
           version: afterVersion || null,
+          ...(afterRuntime && { runtime: afterRuntime }),
           binaryPath: afterPath,
           binarySource: afterSource,
           modelsRefreshed,
@@ -874,8 +1013,10 @@ export class ProviderCliUpdates {
         };
       } catch (error) {
         const message = String(error?.message ?? error ?? `Couldn't update ${provider.name}.`);
+        if (failedUpdate) this.checks.delete(provider.id);
         this.setJobState(provider.id, {
           state: "error",
+          ...failedUpdate,
           message: undefined,
           error: message,
         });

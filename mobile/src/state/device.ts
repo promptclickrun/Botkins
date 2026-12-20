@@ -1,9 +1,10 @@
 // Answering what bots ask of this phone (the "asks" part), and telling the computer this phone's
 // device access switches. What a tool reads goes only into its answer: never into a log, a toast,
 // the store or the activity list.
-import { AppState } from "react-native";
+import { Alert, AppState, Platform } from "react-native";
 import { runDeviceTool } from "@/device/run";
-import { cleanSources, sameSources, toolOf } from "@/device/tools";
+import { devicePolicyForHost } from "@/device/policy";
+import { APPLE_ACCESS, HOME_V2, cleanSources, isAppleSource, sameSources, toolOf } from "@/device/tools";
 import { alarmAccess } from "@/features/alarms/phoneAlarms";
 import type { DeviceAnswer, DeviceAsk } from "@/link/types";
 import { ALARM_CAPABILITY } from "../../link-host/phone-alarms.mjs";
@@ -16,6 +17,14 @@ import { parseScopedId } from "./unified";
 // As long as the computer waits for a tool the person finishes by hand (HANDS_MS in link-host/device.mjs).
 const MAX_AGE = 150_000;
 
+/** "member-device-v1": the computer lets a member's own phone serve that member's bots. */
+export const MEMBER_DEVICE = "member-device-v1";
+type Host = { pairing?: { member?: boolean } | null; parts: { meta?: PhoneState["parts"]["meta"] } };
+/** Who this pairing is on its computer: "owner" or a member's id. */
+const personOf = (host: Host) => (host.parts.meta?.you?.kind === "member" ? host.parts.meta.you.memberId : "owner");
+/** A member pairing to a computer too old to route bots to a member's own phone. */
+const memberBlocked = (host: Host) => (!!host.pairing?.member || host.parts.meta?.you?.kind === "member") && !host.parts.meta?.capabilities?.includes(MEMBER_DEVICE);
+
 const started = new Set<string>();
 let queue: Promise<unknown> = Promise.resolve();
 
@@ -26,17 +35,35 @@ const deviceIds = () => {
   for (const entry of pooledEntries()) ids.add(entry.pairing.deviceId);
   return ids;
 };
-// Pin the answer to the computer that sent the ask, even if an alarm title looks like a scoped ID.
-function alarmTarget(ask: DeviceAsk) {
+// Pin the answer to the computer that sent the ask, even if a title looks like a scoped ID.
+function selectedTarget(ask: DeviceAsk) {
   const state = useApp.getState();
   const scoped = parseScopedId(ask.id);
   const serverId = scoped?.hostId ?? state.pairing?.serverId;
   const host = state.unified ? pooledEntries().find((entry) => entry.pairing.serverId === serverId) : state;
+  const spec = toolOf(ask.tool);
+  const source = spec?.source;
+  const age = Date.now() - ask.at;
+  const cap = isAppleSource(source) ? APPLE_ACCESS[source] : ALARM_CAPABILITY;
+  if (isAppleSource(source)) {
+    if (source === "homekit") {
+      if (AppState.currentState !== "active") return null;
+      if (ask.tool !== "phone_home_control" && (!host?.parts.meta?.capabilities?.includes(HOME_V2) || useDevicePrefs.getState().homekitV2 !== true)) return null;
+    }
+    const agent = parseScopedId(ask.botId);
+    const chat = host?.parts.chats?.find(row => (parseScopedId(row.id)?.rawId ?? row.id) === ask.chatId);
+    if (!chat || !host || chat.invited?.length || (chat.createdBy ?? "owner") !== personOf(host) || chat.hostDispatch) return null;
+    // Only secondary computers use scoped IDs in unified view.
+    const primary = serverId === state.pairing?.serverId;
+    if (Platform.OS !== "ios" || ask.attended !== true || !ask.chatId || !ask.botId || !Number.isFinite(age) || age < -5000 ||
+        !host?.parts.meta?.capabilities?.includes("device-policy-v1") || !ask.args || ask.args.deviceId !== ask.deviceId ||
+        (primary ? !!scoped || !!agent : !state.unified || !scoped || agent?.hostId !== serverId)) return null;
+  }
   if (!serverId || serverId !== selectedHost(state) || state.hostedDemo || host?.link !== "online" || !host.synced || host.pairing?.serverId !== serverId ||
-      host.pairing.deviceId !== ask.deviceId || host.pairing.member || host.parts.meta?.you?.kind === "member" ||
-      !host.parts.meta?.capabilities?.includes(ALARM_CAPABILITY) || Date.now() - ask.at >= 45_000) return null;
+      host.pairing.deviceId !== ask.deviceId || memberBlocked(host) ||
+      !host.parts.meta?.capabilities?.includes(cap) || age >= (spec?.hands ? MAX_AGE : 45_000)) return null;
   const id = scoped?.rawId ?? ask.id;
-  return host.parts.asks?.some((item) => item.id === ask.id && item.deviceId === ask.deviceId && item.tool === ask.tool) ? { serverId, id } : null;
+  return host.parts.asks?.some((item) => (item.id === ask.id || item.id === id) && item.deviceId === ask.deviceId && item.tool === ask.tool) ? { serverId, id } : null;
 }
 
 /** The asks addressed to this phone that no one has started, oldest first. */
@@ -47,7 +74,10 @@ function waiting(now = Date.now()): DeviceAsk[] {
   const asks = useApp.getState().parts.asks ?? [];
   return asks
     .filter((ask) => ask && mine.has(ask.deviceId) && typeof ask.id === "string" && !started.has(ask.id) && now - ask.at < MAX_AGE)
-    .filter((ask) => toolOf(ask.tool)?.source !== "alarms" || alarmTarget(ask))
+    .filter((ask) => {
+      const source = toolOf(ask.tool)?.source;
+      return (source !== "alarms" && !isAppleSource(source)) || selectedTarget(ask);
+    })
     // A tool the person finishes on the phone waits for the app to be in front.
     .filter((ask) => !toolOf(ask.tool)?.hands || AppState.currentState === "active")
     .sort((a, b) => a.at - b.at);
@@ -76,13 +106,54 @@ async function send(id: string, answer: DeviceAnswer, target?: { serverId: strin
 /** Runs one ask and answers it. Resolves true when the computer took the answer. */
 async function handle(ask: DeviceAsk): Promise<boolean> {
   if (useApp.getState().hostedDemo) return false;
-  const alarm = toolOf(ask.tool)?.source === "alarms";
-  const target = alarm ? alarmTarget(ask) : undefined;
+  const spec = toolOf(ask.tool);
+  const apple = isAppleSource(spec?.source);
+  const target = apple || spec?.source === "alarms" ? selectedTarget(ask) : undefined;
   if (target === null) return false;
-  const isCurrent = target ? () => stillOpen(ask.id) && alarmTarget(ask)?.serverId === target.serverId : undefined;
-  const answer = await runDeviceTool(ask.tool, ask.args, { askId: ask.id, deviceId: ask.deviceId, isCurrent });
-  // The computer may have given up while the tool ran (the app went behind, a slow fix).
-  const sent = stillOpen(ask.id) ? await send(ask.id, answer, target, isCurrent) : false;
+  const isCurrent = target ? () => stillOpen(ask.id) && selectedTarget(ask)?.serverId === target.serverId : undefined;
+  const host = parseScopedId(ask.id)?.hostId ?? useApp.getState().pairing?.serverId;
+  const agent = parseScopedId(ask.botId)?.rawId ?? ask.botId;
+  const live = () => {
+    const now=useApp.getState();
+    const peer=now.unified ? pooledEntries().find(p=>p.pairing?.serverId===host) : now;
+    return !!peer && !now.hostedDemo && !memberBlocked(peer) && peer.pairing?.serverId===host && peer.pairing?.deviceId===ask.deviceId && peer.link==='online' && (isCurrent?.() ?? true) &&
+      (now.parts.asks??[]).some(x=>x.id===ask.id && x.tool===ask.tool && x.botId===ask.botId && x.chatId===ask.chatId && x.deviceId===ask.deviceId && x.at===ask.at && x.attended===ask.attended && JSON.stringify(x.args)===JSON.stringify(ask.args));
+  };
+  const context = { askId: ask.id, deviceId: ask.deviceId, isCurrent: live, host, agent, at:ask.at, attended:ask.attended };
+  let answer: DeviceAnswer;
+  let sent: boolean;
+  if (apple) {
+    const consent = await import("./aiChoice");
+    const controller = new AbortController();
+    const signal = controller.signal;
+    const stop = () => controller.abort();
+    const valid = () => !signal.aborted && live();
+    const changed = () => { if (!live()) stop(); };
+    const disconnect = useApp.subscribe(changed);
+    const foreground = spec?.source === "homekit" ? AppState.addEventListener?.("change", state => {
+      if (state !== "active") stop();
+    }) : undefined;
+    const unwatch = useDevicePrefs.subscribe((prefs, before) => {
+      if (prefs.sources !== before.sources || prefs.limits !== before.limits || prefs.homekitV2 !== before.homekitV2) stop();
+    });
+    const withdraw = consent.onWithdrawal(stop);
+    const timer = setTimeout(stop, Math.max(0, ask.at + (spec?.hands ? MAX_AGE : 45000) - Date.now()));
+    try {
+      if (!valid()) return false;
+      const permitted = await consent.appChoice().catch(() => undefined) === "allow";
+      answer = permitted && valid()
+        ? await runDeviceTool(ask.tool, ask.args, { ...context, signal, isCurrent: valid, confirmDelete: summary => confirmDelete(summary, signal) })
+        : { ok: false, error: "Review AI sharing in Device access on your iPhone first." };
+      sent = valid() && await send(ask.id, answer, target, valid);
+    } finally {
+      clearTimeout(timer);
+      foreground?.remove();
+      withdraw(); unwatch(); disconnect(); stop();
+    }
+  } else {
+    answer = await runDeviceTool(ask.tool, ask.args, context);
+    sent = stillOpen(ask.id) ? await send(ask.id, answer, target, isCurrent) : false;
+  }
   const bot = ask.botId ? useApp.getState().parts.bots?.find((candidate) => candidate.id === ask.botId)?.name : undefined;
   recordActivity({
     id: ask.id,
@@ -94,6 +165,22 @@ async function handle(ask: DeviceAsk): Promise<boolean> {
     error: !answer.ok ? answer.error : sent ? undefined : "The answer didn't reach your computer in time.",
   });
   return sent;
+}
+
+function confirmDelete(summary: string, signal: AbortSignal) {
+  if (signal.aborted || AppState.currentState !== "active") return Promise.resolve(false);
+  return new Promise<boolean>(resolve => {
+    const finish = (allow: boolean) => {
+      signal.removeEventListener("abort", cancel);
+      resolve(allow && !signal.aborted && AppState.currentState === "active");
+    };
+    const cancel = () => finish(false);
+    signal.addEventListener("abort", cancel, { once: true });
+    Alert.alert("Delete reminder?", summary, [
+      { text: "Cancel", style: "cancel", onPress: cancel },
+      { text: "Delete", style: "destructive", onPress: () => finish(true) },
+    ], { cancelable: true, onDismiss: cancel });
+  });
 }
 
 /** Starts every waiting ask, one at a time. Resolves with how many were answered. */
@@ -114,7 +201,7 @@ function pump(): Promise<number> {
 
 // ---- Telling the computer the switches
 
-const lastSent = new Map<string, { json: string; at: number }>();
+const lastSent = new Map<string, { json: string; at: number; sources: ReturnType<typeof cleanSources> }>();
 const sending = new Set<string>();
 
 function selectedHost(state: PhoneState) {
@@ -132,7 +219,7 @@ function readyPairings(state: PhoneState) {
   return ready;
 }
 
-/** Existing sources sync to the primary. An alarm grant belongs to the selected owner pairing. */
+/** Existing sources sync to the primary. Alarms, Home and Reminders use the selected owner pairing. */
 function syncSources(force = false) {
   const state = useApp.getState();
   if (state.hostedDemo || !state.pairing) return;
@@ -140,38 +227,77 @@ function syncSources(force = false) {
 }
 
 async function syncHostSources(state: PhoneState, host: PhoneState | ReturnType<typeof pooledEntries>[number], force: boolean) {
-  if (!host.synced || host.link !== "online" || !host.pairing || host.pairing.member || host.parts.meta?.you?.kind === "member" || !host.parts.meta?.capabilities?.includes("device-v1")) return;
+  if (!host.synced || host.link !== "online" || !host.pairing || memberBlocked(host) || !host.parts.meta?.capabilities?.includes("device-v1")) return;
   const { deviceId, serverId } = host.pairing;
   if (sending.has(serverId)) return;
   const primary = state.pairing?.serverId === serverId;
   const selected = selectedHost(state);
   const theirs = host.parts.phones?.[deviceId]?.sources;
   await loadDevicePrefs();
-  const chosen = useDevicePrefs.getState().sources;
-  if (!primary && !(selected === serverId && chosen.alarms) && !theirs?.alarms) return;
-  const sources = cleanSources(primary ? chosen : theirs);
-  if (serverId === selected && chosen.alarms && host.parts.meta.capabilities.includes(ALARM_CAPABILITY) && (await alarmAccess()).state === "granted") sources.alarms = chosen.alarms;
-  else delete sources.alarms;
-  const current = useApp.getState();
-  if (sending.has(serverId) || state.pairing !== current.pairing || selected !== selectedHost(current) || chosen !== useDevicePrefs.getState().sources) return;
-  const json = JSON.stringify(sources);
+  const { sources: chosen, homekitV2: shareHome } = useDevicePrefs.getState();
+  const hasApple = !!(chosen.reminders || chosen.homekit);
+  if (!primary && !(selected === serverId && (chosen.alarms || hasApple)) && !theirs?.alarms && !theirs?.reminders && !theirs?.homekit) return;
   const key = pairingKey(serverId, deviceId);
   const sent = lastSent.get(key);
+  const withdrawing = AppState.currentState === "background" && !!sent?.sources.homekit;
+  // A background transition only withdraws Home. Do not query other device APIs to do it.
+  const sources = cleanSources(withdrawing ? sent.sources : primary ? chosen : theirs);
+  // Location's Always stays on this phone: the computer needs read to offer phone_location, and
+  // computers from before it would drop interact.
+  if (sources.location) sources.location = "read";
+  if (!withdrawing) {
+    if (serverId === selected && chosen.alarms && host.parts.meta.capabilities.includes(ALARM_CAPABILITY) && (await alarmAccess()).state === "granted") sources.alarms = chosen.alarms;
+    else delete sources.alarms;
+    delete sources.reminders;
+  }
+  delete sources.homekit;
+  const caps = host.parts.meta.capabilities;
+  let homekitV2 = false;
+  if (!withdrawing && serverId === selected && hasApple && Platform.OS === "ios" && caps.includes("device-policy-v1") &&
+      await (await import("./aiChoice")).appChoice().catch(() => undefined) === "allow") {
+    if (chosen.reminders && caps.includes(APPLE_ACCESS.reminders) && (await (await import("@/device/reminders")).remindersAccess()).state === "granted") sources.reminders = chosen.reminders;
+    if (chosen.homekit && caps.includes(APPLE_ACCESS.homekit) && AppState.currentState === "active") {
+      const { homeAccess, homeV2Available } = await import("@/device/home");
+      homekitV2 = shareHome === true && caps.includes(HOME_V2) && homeV2Available();
+      // Before the native manager starts on a cold launch, status is undetermined.
+      // The native controller checks the previous opt-in and current iOS grant on use.
+      if (homekitV2 || chosen.homekit === "interact") {
+        const access = await homeAccess();
+        if (access.state === "granted" || access.state === "undetermined") sources.homekit = chosen.homekit;
+      }
+    }
+  }
+  if ((sources.reminders || sources.homekit) && await (await import("./aiChoice")).appChoice().catch(() => undefined) !== "allow") {
+    delete sources.reminders;
+    delete sources.homekit;
+  }
+  if (AppState.currentState !== "active") delete sources.homekit;
+  const current = useApp.getState();
+  if (sending.has(serverId) || state.pairing !== current.pairing || selected !== selectedHost(current) || chosen !== useDevicePrefs.getState().sources) return;
+  const limits = useDevicePrefs.getState().limits ?? [];
+  const supported = host.parts.meta.capabilities.includes("device-policy-v1");
+  if (!supported || !host.parts.meta.capabilities.includes("device-messages-v1")) delete sources.messages;
+  const policy = supported ? devicePolicyForHost(sources, limits, serverId, homekitV2) : undefined;
+  if (!supported) for (const rule of limits) if (rule.host===serverId && rule.source!=="screen") delete sources[rule.source];
+  const json = JSON.stringify([sources,policy]);
   // The computer reports what it keeps; once it matches there is nothing to do. A copy that still
   // differs right after sending is the computer catching up, so it is given a few seconds.
-  if (!force && host.parts.phones && sameSources(theirs, sources)) return;
+  if (!force && host.parts.phones && sameSources(theirs, sources) && (!policy || sent?.json===json)) return;
   if (!force && sent?.json === json && (!host.parts.phones || Date.now() - sent.at < 8_000)) return;
   sending.add(serverId);
   try {
-    await callHost(serverId, "link.device.sources", sources);
-    lastSent.set(key, { json, at: Date.now() });
+    if (policy) await callHost(serverId, "link.device.sources", sources, policy);
+    else await callHost(serverId, "link.device.sources", sources);
+    lastSent.set(key, { json, at: Date.now(), sources });
   } catch {
     // Sent again at the next change or connection.
   } finally {
     sending.delete(serverId);
   }
   // A switch changed while this was on its way.
-  if (chosen !== useDevicePrefs.getState().sources || state.pairing !== useApp.getState().pairing || selected !== selectedHost(useApp.getState())) syncSources(true);
+  if ((sources.homekit && AppState.currentState === "background") || (withdrawing && AppState.currentState === "active") ||
+      chosen !== useDevicePrefs.getState().sources || (useDevicePrefs.getState().limits && limits !== useDevicePrefs.getState().limits) ||
+      state.pairing !== useApp.getState().pairing || selected !== selectedHost(useApp.getState())) syncSources(true);
 }
 
 let begun = false;
@@ -183,6 +309,7 @@ let begun = false;
 export function startDeviceAnswers() {
   if (begun) return;
   begun = true;
+  if (Platform?.OS === "ios") void import("./aiChoice").then(({ onAIChoiceChange }) => onAIChoiceChange(() => syncSources(true)));
   void loadDevicePrefs().then(() => {
     void syncSources(true);
     void pump();
@@ -208,12 +335,19 @@ export function startDeviceAnswers() {
     else if (state.parts.phones !== before.parts.phones) void syncSources();
   });
   useDevicePrefs.subscribe((state, before) => {
-    if (state.sources !== before.sources) void syncSources(true);
+    if (state.sources !== before.sources || state.limits !== before.limits || state.homekitV2 !== before.homekitV2) void syncSources(true);
   });
   // A mail waits for the app to come to the front.
   AppState.addEventListener("change", (next) => {
+    if (next === "background" && useDevicePrefs.getState().sources.homekit) {
+      const state = useApp.getState();
+      if (!state.hostedDemo && state.pairing) for (const host of state.unified ? pooledEntries() : [state]) {
+        if (host.pairing && lastSent.get(pairingKey(host.pairing.serverId, host.pairing.deviceId))?.sources.homekit) void syncHostSources(state, host, true);
+      }
+    }
     if (next !== "active") return;
-    if (useDevicePrefs.getState().sources.alarms) void syncSources();
+    const sources = useDevicePrefs.getState().sources;
+    if (sources.alarms || sources.reminders || sources.homekit) void syncSources();
     void pump();
   });
 }

@@ -1,19 +1,20 @@
-// The turn a bot is working on now (direction C of the work display, the owner's pick 2026-12-09).
-// What moves is in the glass rail over the message box: its step and clock are the rail's live
-// segment (LiveSegment.tsx). The conversation shows only the bot's newest thought as it streams
-// (muted, at most four lines, its top faded with a mask so it reads on any backdrop; none with Work
-// in chat Off), and then the reply as it is written. Interim updates are `TurnText` rows where they
-// came (Updates). A turn that folds once it ends keeps room under its text for the reply's footer
-// and its line, so the reply stays where it is.
+// The turn a bot is working on now. Its one plain action sits beside Ripple at the end of the chat,
+// and its work opens above the dots (LiveSegment.tsx, the approved 1219 design). This row shows
+// only the bot's newest thought as it streams, as one muted headline (thoughtHeadline; Activity has
+// the whole thought; none with Thinking off), and then the reply as it is written.
+// Interim updates are `TurnText` rows where they came (Updates). A turn that folds once it ends
+// keeps room under its text for the reply's footer and the line above the reply, so the chat's end
+// stays where it is when Ripple goes.
 import { StyleSheet, View } from "react-native";
 import type { Bot } from "@/link/types";
 import { useChatPrefs } from "@/state/chatPrefs";
 import { usePrefs } from "@/state/prefs";
 import { useApp } from "@/state/store";
 import { BotAvatar, Markdown, space, T, useTheme } from "@/ui";
-import { latestThoughtParagraph } from "../../../../desktop/src/shared/workStory";
+import { thoughtHeadline } from "./activityStory";
 import { bubbleFitsContent, resolveAgentBubble } from "./agentBubble";
 import { Aside } from "./Aside";
+import { FEED } from "./feedModel";
 import { WORK_LINE } from "./fold";
 import { liveTurnDisplay } from "./liveDisplay";
 import { LiveThought } from "./LiveThought";
@@ -68,8 +69,9 @@ export function LiveTurn({ chatId, bot, group, bots, item }: { chatId: string; b
   const resolved = resolveLiveBody(item, body, latestRun);
   const visible = liveTurnDisplay({ stream: resolved.text, thinking: resolved.thinking, intent, work, showThinking, showUpdates });
   const stream = visible.stream;
-  // The thought gives way to the reply: once text comes, it is the reply's place.
-  const thinking = !stream ? latestThoughtParagraph(visible.thinking) : "";
+  // The thought gives way to the reply: once text comes, it is the reply's place. Its headline is
+  // taken here, once, from the whole thought: a title holds over its body, and Activity has the rest.
+  const thinking = !stream ? thoughtHeadline(visible.thinking) : "";
   return (
     <View style={{ gap: space.sm + 2 }}>
       {(group || item.externalReply) && !!stream && (
@@ -82,11 +84,10 @@ export function LiveTurn({ chatId, bot, group, bots, item }: { chatId: string; b
       )}
       {!!thinking && <LiveThought text={thinking} />}
       {stream && item.reserve ? (
-        // Laid out as the reply will be (MessageRow): the empty rows are where Read aloud and the
-        // turn's line will be, so the text stays where it is when it becomes the reply.
+        // Ripple's row already fills most of the space Read aloud and the line above the reply take.
         <View style={{ gap: space.sm }}>
           {streamNode(stream)}
-          <View style={{ height: READ_ALOUD_ROW + WORK_LINE }} />
+          <View style={{ height: READ_ALOUD_ROW + WORK_LINE + space.sm - FEED.RIPPLE_HEIGHT - FEED.GAP }} />
         </View>
       ) : stream ? (
         streamNode(stream)

@@ -128,7 +128,8 @@ export function routeForNotification(input: NotificationTapInput): NotificationR
   if (!chatId) {
     return { switchHost, route: null };
   }
-  if (chatOnScreen === chatId && !switchHost) {
+  // "Take care of it" only starts the work: a chat the person already has open stays on screen.
+  if ((chatOnScreen === chatId || (actionIdentifier === "alert.take" && chatOnScreen)) && !switchHost) {
     return { route: null };
   }
   return { switchHost, route: { pathname: "/chat/[id]", params: { id: chatId } } };

@@ -147,7 +147,7 @@ const workerText = (child) =>
     .join("\n");
 
 const workers = {
-  summary: "See and stop subagents and teammate workers",
+  summary: "See, message and stop subagents, teammates and MCP tasks",
   details: "A bot's subagents (subagent_run) and the teammates it asks (ask_teammate) can keep working after the bot's reply. These commands list the ones that run now or ended in the last day, show one in full, and stop one.",
   commands: {
     list: {
@@ -168,12 +168,24 @@ const workers = {
         context.print(await context.client.call("workers.show", one(context, WORKER)), workerText);
       },
     },
+    message: {
+      summary: "Write to a subagent",
+      usage: "botkins workers message <id> <text>…",
+      arguments: [{ name: "id", required: true }, { name: "text", required: true, many: true }],
+      details: "While the subagent works, the message steers it when its harness takes one mid-turn; otherwise it waits for the turn to end. After it finished, the message continues it and its new answer goes back to the chat that started it. Teammates, tasks and router workers do not take messages.",
+      async run(context) {
+        const words = context.args.slice(1).join(" ").trim();
+        if (!words) throw usage(WORKER + " Then give the message.");
+        context.print(await context.client.call("workers.message", context.args[0], words), (done) =>
+          (done.delivery === "steer" ? "Steered " : done.delivery === "queue" ? "Queued for " : "Continued ") + safe(done.label) + " (" + done.id + ").");
+      },
+    },
     stop: {
       summary: "Stop a worker that runs",
       usage: "botkins workers stop <id>",
-      details: "Only that worker stops. The chat that started it goes on, and the bot hears that it was stopped.",
+      details: "The chat that started it goes on. For an MCP task this requests cancellation. Check the final status with workers show.",
       async run(context) {
-        context.print(await context.client.call("workers.stop", one(context, WORKER)), (done) => "Stopped " + safe(done.label) + " (" + done.id + ").");
+        context.print(await context.client.call("workers.stop", one(context, WORKER)), (done) => (done.stopRequested ? "Requested stop for " : "Stopped ") + safe(done.label) + " (" + done.id + ").");
       },
     },
   },

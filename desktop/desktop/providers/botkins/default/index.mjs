@@ -1,6 +1,12 @@
 import { existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { randomUUID } from "node:crypto";
+import { asksUser, namesNextStep, openSteps } from "../../../keep-moving.mjs";
+import { isSilent } from "../../../link/silent-reply.mjs";
+import { classify, environment } from "../../../compute/runner.mjs";
+import { shellLauncher } from "../../../compute/launch.mjs";
+import { key as computeKey } from "../../../compute/host.mjs";
 import { cliEnv } from "../../cli.mjs";
 import { OpenCodeProvider, OpenCodeSession } from "../../opencode/index.mjs";
 import { PLAN_INSTRUCTIONS, toTodoResult, updatePlanTool } from "../../shared/plan.mjs";
@@ -262,7 +268,62 @@ export class BotkinsSession extends OpenCodeSession {
     }
     return { data };
   }
+  // The session owns delivery. Never issue another prompt to collect a shell:
+  // it could race the engine's own wake and repeat a side effect.
+  shellDelivered(turn, id) {
+    if (!turn.shells?.delete(id)) return;
+    turn.foregroundTimeouts?.delete(id);
+    if (!turn.shells.size) this.emit("session.background_resumed", {});
+    if (turn.waitingForShell) {
+      turn.waitingForShell = false;
+      this.emit("assistant.intent", { intent: "" });
+    }
+  }
+  needsShellResult(turn, reply) {
+    if (!turn.shells?.size || asksUser(reply)) return false;
+    return !!(turn.foregroundTimeouts?.size || openSteps(this.plan.rows).length ||
+      !reply.trim() || isSilent(reply) || namesNextStep(reply));
+  }
+  async idleMessages(api, turn, info) {
+    if (!turn.launchedShells) return super.idleMessages(api, turn, info);
+    // An idle timestamp also exists between the launch and the wake. Only a
+    // native synthetic receipt followed by an answer proves the wait is over.
+    const revision = turn.shellRevision;
+    const messages = await api.get(`/api/session/${this.sessionId}/message?order=desc&limit=100`, undefined, 15000)
+      .then(r => r.data, () => null);
+    if (!Array.isArray(messages) || this.turn !== turn || turn.ended || this.stopRequested || revision !== turn.shellRevision) return null;
+    const latest = messages.find(m => m.type === "assistant");
+    if (!latest || !(latest.time?.created >= turn.started - 1000 && latest.time.created <= info.time.idle)) return null;
+    const receipts = messages.filter(m => m.type === "synthetic" && m.metadata?.source === "shell" &&
+      turn.launchedShells.has(m.metadata.shellID));
+    // Newest first. A reply between two wakes is still interim, even when the
+    // newer receipt already left the live pending set. Order breaks time ties.
+    if (receipts.length && (messages.indexOf(receipts[0]) < messages.indexOf(latest) ||
+        receipts.some(m => m.time?.created > latest.time.created))) return null;
+    const reply = (latest.content ?? []).filter(p => p.type === "text").map(p => p.text).join("\n");
+    // The job can be a server the person wanted left running. Apply the same
+    // decision to a missed execution end as to an execution that ended live.
+    if (!turn.waitingForShell && turn.shells.size && !this.needsShellResult(turn, reply)) return [latest];
+    for (const { metadata } of receipts) this.shellDelivered(turn, metadata.shellID);
+    return receipts.length && !turn.shells.size ? [latest] : null;
+  }
   async finishExecution(turn) {
+    if (turn.ended || this.turn !== turn) return;
+    // A shell can outlive one model execution. Keep its send, bridge and original
+    // deadline while a result is owed, without holding a finished server launch.
+    if (!turn.goal && !this.stopRequested && !this.closed && turn.stopReason !== "interrupted" &&
+        this.needsShellResult(turn, turn.text.at(-1) ?? "")) {
+      if (!turn.waitingForShell) {
+        turn.waitingForShell = true;
+        this.flushStreams();
+        this.emit("session.background_wait", { count: turn.shells.size });
+        // The next answer starts after this interim, including a silent yield.
+        turn.text = [];
+        turn.sectionText = "";
+        this.emit("assistant.intent", { intent: "Waiting for background work" });
+      }
+      return;
+    }
     if (!turn.goal || this.stopRequested || this.closed) return super.finishExecution(turn);
     if (turn.stopReason === "interrupted") {
       try { await this.endGoal(); }
@@ -317,7 +378,18 @@ export class BotkinsSession extends OpenCodeSession {
     const posting = api.post(path + "/prompt", { ...this.promptPayload(message), delivery: "steer" })
       .then(({ data: { id } }) => ({ id, cancel: () => api.delete(path + "/inbox/" + encodeURIComponent(id)) }));
     (turn.steerPosts ??= []).push(posting);
-    await posting;
+    const { id } = await posting;
+    if (id && this.turn === turn && !turn.ended) {
+      (turn.steerIds ??= new Set()).add(id);
+      const atDelivery = turn.earlyDeliveries?.get(id);
+      if (atDelivery !== undefined) {
+        turn.earlyDeliveries.delete(id);
+        this.received({ type: "session.inbox.delivered", data: { sessionID: sessionId, inboxID: id } });
+        // Only an execution ending AFTER this delivery can contain its reply.
+        // An older end may have arrived while the POST was still in flight.
+        if (turn.heldEnds > atDelivery && !turn.pendingSteers && !turn.ended) this.finishExecution(turn);
+      }
+    }
     return true;
   }
   async afterTurnStop(_turn) {
@@ -379,6 +451,8 @@ export class BotkinsSession extends OpenCodeSession {
     return token;
   }
   onAbort() {
+    this.endNativeJobs();
+    this.provider.compute?.cancelSession(this.appliedEnv?.BOTKINS_EXEC_TOKEN);
     this.cancelSteers();
     abortBridgeTools(this);
     this.flushStreams();
@@ -405,7 +479,7 @@ export class BotkinsSession extends OpenCodeSession {
     }
     await Promise.all([this.cancelSteers(), super.interrupt()]);
     // Interrupting an idle session (waiting for a background task) sends no ending event.
-    if (turn?.goal && this.turn === turn && this.stopRequested && !turn.ended) super.finishExecution(turn);
+    if ((turn?.goal || turn?.waitingForShell) && this.turn === turn && this.stopRequested && !turn.ended) super.finishExecution(turn);
   }
   async formatFailure(raw) {
     const said = this.provider.say(raw);
@@ -605,7 +679,7 @@ export class BotkinsSession extends OpenCodeSession {
         this.appliedRules = structuredClone(rules);
       }
       if (!spec.sourcesOnly && this.mode !== "plan") {
-        const variables = shellEnv(await provider.shellBase(), spec.botId);
+        const variables = provider.shellVariables(spec.execution, shellEnv(await provider.shellBase(), spec.botId, spec.shellHome));
         if (!isDeepStrictEqual(this.appliedEnv, variables)) {
           await api.put("/api/session/" + this.sessionId + "/environment", { variables });
           this.appliedEnv = variables;
@@ -657,6 +731,7 @@ export class BotkinsSession extends OpenCodeSession {
     const guarded = this.spec.profileTools ? FILE_CHANGES : usesPatch(this.model?.model) ? ["patch", "edit"] : [];
     const check = this.spec.sourcesOnly || this.mode === "plan" || hasPreToolHook(this.spec) ? [] : guarded
       .filter(action => this.spec.profileTools ? this.baseEffect(action) !== "deny" : this.baseEffect(action) === "allow").map(ask);
+    if (this.provider.nativeAdmission && this.baseEffect("shell") !== "deny") check.push(ask("shell"));
     return [...super.rules(), ...readAsks, ...check, ...this.hookRules(), ...this.deniedTools().map(deny)];
   }
   deniedTools() {
@@ -717,6 +792,7 @@ export class BotkinsSession extends OpenCodeSession {
     const reply = super.permissionReply(api, request);
     return (decision, message) => {
       if (decision === "once") {
+        if (this.provider.nativeAdmission && request.action === "shell") return this.admitNative(request.source?.id, reply);
         // Per server, not per tool: the engine's action names a tool as it sanitized it (dots and
         // other marks as _), the server sees its own name; the engine already asked for this tool.
         const [, server] = this.toolName(request.action);
@@ -728,6 +804,44 @@ export class BotkinsSession extends OpenCodeSession {
       }
       return reply(decision, message);
     };
+  }
+  // Windows uses the engine's own shell. Reserve capacity only after all
+  // permission checks, through its tool receipt. No PID ownership is implied.
+  nativeJobs = new Map();
+  async admitNative(id, reply) {
+    const epoch = this.askEpoch ?? 0;
+    const call = this.calls.get(id);
+    if (!call?.complete || call.name !== "shell" || this.nativeJobs.has(id)) return reply("reject");
+    const job = { controller: new AbortController() };
+    this.nativeJobs.set(id, job);
+    try {
+      const input = call.input;
+      job.lease = await this.provider.compute.acquire({
+        ...this.spec.execution, ...classify(input.command), tool: id, exclusive: true,
+        background: input.background === true, cwd: input.cwd ?? this.spec.folder,
+      }, job.controller.signal);
+      if (epoch !== (this.askEpoch ?? 0) || job.controller.signal.aborted || job.lease.cancelled()) {
+        job.lease.finish();
+        this.nativeJobs.delete(id);
+        return reply("reject");
+      }
+      job.lease.update({ reason: "Managed by the provider" });
+      await reply("once");
+    } catch {
+      this.endNative(id);
+      return reply("reject", "Could not reserve computer resources.");
+    }
+  }
+  endNative(id) {
+    const job = this.nativeJobs.get(id);
+    if (!job) return;
+    this.nativeJobs.delete(id);
+    job.controller.abort();
+    // A provider receipt cannot certify descendant cleanup.
+    job.lease?.finish(true);
+  }
+  endNativeJobs() {
+    for (const id of this.nativeJobs.keys()) this.endNative(id);
   }
   /** Takes one unexpired grant for a call on `server`, if there is one. */
   takeMcpGrant(server) {
@@ -742,7 +856,7 @@ export class BotkinsSession extends OpenCodeSession {
       return this.permissionReply(await this.provider.serverIfRunning(), request)("reject", "Plan mode allows file inspection only.");
     }
     const profileChange = this.spec.profileTools && FILE_CHANGES.includes(request.action);
-    const guard = profileChange || request.action === "patch" || (request.action === "edit" && usesPatch(this.model?.model) && !this.spec.sourcesOnly && this.mode !== "plan");
+    const guard = (this.provider.nativeAdmission && request.action === "shell") || profileChange || request.action === "patch" || (request.action === "edit" && usesPatch(this.model?.model) && !this.spec.sourcesOnly && this.mode !== "plan");
     if (!guard && !hasPreToolHook(this.spec)) return super.permission(request);
     // Explicit cancellation while the hook runs voids this request (openAsk).
     const epoch = this.askEpoch ?? 0;
@@ -903,7 +1017,7 @@ export class BotkinsSession extends OpenCodeSession {
     // Shell commands run with the person's own environment (home, git and gh settings), as on the
     // Botkins legacy harness; the engine itself stays in Botkins' folders.
     if (!this.spec.sourcesOnly && this.mode !== "plan") {
-      const variables = shellEnv(await this.provider.shellBase(), this.spec.botId);
+      const variables = this.provider.shellVariables(this.spec.execution, shellEnv(await this.provider.shellBase(), this.spec.botId, this.spec.shellHome));
       await api.put("/api/session/" + info.id + "/environment", { variables });
       this.appliedEnv = variables;
     } else {
@@ -962,9 +1076,12 @@ export class BotkinsSession extends OpenCodeSession {
         steeringTurn = this.turn;
         onReady?.(orderedSteering(deliver));
       });
+      this.endNativeJobs();
       this.cacheReady = this.provider.cacheWarming && !!reply?.text;
       return reply;
     } catch (error) {
+      this.provider.compute?.cancelSession(this.appliedEnv?.BOTKINS_EXEC_TOKEN);
+      this.endNativeJobs();
       error.message = scrubText(this, error.message);
       throw error;
     } finally {
@@ -1005,6 +1122,7 @@ export class BotkinsSession extends OpenCodeSession {
   }
   async doDispose() {
     if (this.closed) return;
+    this.endNativeJobs();
     this.parked = false;
     clearTimeout(this.idleTimer);
     this.idleTimer = null;
@@ -1027,14 +1145,53 @@ export class BotkinsSession extends OpenCodeSession {
   /** The engine's subagent tool is named "subagent" and takes `agent`; events read the same as on Botkins legacy. */
   received(event) {
     const { type, data } = event;
-    if (type === "session.inbox.delivered" && data.sessionID === this.sessionId && this.turn && data.inboxID) {
-      (this.turn.deliveredSteers ??= new Set()).add(data.inboxID);
+    const turn = this.turn;
+    if (type === "session.execution.succeeded" && turn?.pendingSteers && data.sessionID === this.sessionId)
+      turn.heldEnds = (turn.heldEnds ?? 0) + 1;
+    if (turn && !turn.ended && !turn.goal && !this.stopRequested && data?.sessionID === this.sessionId) {
+      // Only native receipts count. Asking to detach isn't proof of a launch;
+      // even a foreground command can move to the background on timeout.
+      const meta = data.metadata;
+      if (type === "session.tool.success" && this.tools.get(data.id)?.name === "shell" &&
+          meta?.status === "running" && typeof meta.shellID === "string" && meta.shellID) {
+        if (turn.launchedShells?.has(meta.shellID)) return;
+        (turn.launchedShells ??= new Set()).add(meta.shellID);
+        (turn.shells ??= new Set()).add(meta.shellID);
+        turn.shellRevision = (turn.shellRevision ?? 0) + 1;
+        if (this.calls.get(data.id)?.input?.background !== true) (turn.foregroundTimeouts ??= new Set()).add(meta.shellID);
+        this.emit("tool.backgrounded", { toolCallId: data.id });
+      }
+      if (type === "session.inbox.enqueued" && data.inboxID && data.item?.payload?.metadata?.source === "shell") {
+        (turn.shellInbox ??= new Map()).set(data.inboxID, data.item.payload.metadata.shellID);
+      }
+      if (type === "session.inbox.delivered" && turn.shellInbox?.has(data.inboxID)) {
+        // An enqueue can precede idle. Only delivery means the model has the
+        // result. A shell receipt must not consume a pending user steer.
+        turn.shellRevision = (turn.shellRevision ?? 0) + 1;
+        this.shellDelivered(turn, turn.shellInbox.get(data.inboxID));
+        turn.quiet?.touch();
+        return;
+      }
+    }
+    if (type === "session.inbox.delivered" && data.sessionID === this.sessionId && turn && data.inboxID) {
+      // A shell enqueue may have been lost. Never take an arbitrary inbox
+      // delivery as a user steer, even if it races the POST response.
+      if (!turn.steerIds?.delete(data.inboxID)) {
+        if (turn.pendingSteers && !turn.deliveredSteers?.has(data.inboxID) && !turn.earlyDeliveries?.has(data.inboxID))
+          (turn.earlyDeliveries ??= new Map()).set(data.inboxID, turn.heldEnds ?? 0);
+        return;
+      }
+      (turn.deliveredSteers ??= new Set()).add(data.inboxID);
     }
     if (type === "session.tool.input.started" && data?.id) {
       const prev = this.calls.get(data.id);
       if (!prev?.complete) this.calls.set(data.id, { name: data.name, input: prev?.input ?? {}, complete: false });
     }
     if (type === "session.tool.called" && data?.id) this.calls.set(data.id, { name: data.name ?? this.calls.get(data.id)?.name ?? this.tools.get(data.id)?.name, input: data.input ?? {}, complete: true });
+    if (type === "session.tool.called" && this.calls.get(data.id)?.name === "shell" && this.appliedEnv?.BOTKINS_EXEC_TOKEN) {
+      this.provider.compute.note(this.appliedEnv.BOTKINS_EXEC_TOKEN, data.id, data.input?.command, data.input?.background);
+    }
+    if (type === "session.tool.failed" || type === "session.tool.success") this.endNative(data?.id);
     if (type === "session.tool.failed" && data?.id) this.failedCalls.add(data.id);
     if (type === "session.tool.called" && data?.name === "subagent") event = { type, data: { ...data, name: "task", input: { ...data.input, subagent_type: data.input?.agent } } };
     else if (type === "session.tool.input.started" && data?.name === "subagent") event = { type, data: { ...data, name: "task" } };
@@ -1071,8 +1228,11 @@ export class BotkinsEngine extends OpenCodeProvider {
    */
   constructor({ dataDir, bridge, install, baseEnv, trusted = trustedPrompts, results = resultFilters, timings = botkinsTimings, sessions = botkinsSessions, contexts = botkinsContexts, idleMs = IDLE_MS, maxWarm = MAX_WARM, mcpWaitMs, ...rest }) {
     const root = engineDataDir(dataDir);
-    super({ dataDir: root, bridge, ...rest });
+    // The engine keeps its server for its warm sessions and stops it itself: no OpenCode idle stop.
+    super({ dataDir: root, bridge, serverIdleMs: 0, ...rest });
     this.dataRoot = root;
+    this.compute = rest.compute;
+    this.nativeAdmission = !!this.compute && process.platform === "win32";
     if (mcpWaitMs !== undefined) this.mcpWaitMs = mcpWaitMs;
     this.dirs = engineDirs(root);
     // While the engine downloads, each waiting turn says so (its status line), instead of seeming stuck.
@@ -1192,6 +1352,14 @@ export class BotkinsEngine extends OpenCodeProvider {
     return { ...rest, type: "http", url: route.local };
   }
   /** The environment the bot's shell commands start from: the person's own. */
+  shellVariables(owner, env) {
+    if (!this.compute) return env;
+    if (this.nativeAdmission) return environment(env, 1);
+    const { bot, run, project, chat, interactive } = owner ?? {};
+    return { ...env, BOTKINS_EXEC_TOKEN: randomUUID(), BOTKINS_EXEC_OWNER: JSON.stringify({
+      bot: computeKey(bot), run: computeKey(run), project: computeKey(project), chat: computeKey(chat), interactive,
+    }) };
+  }
   async shellBase() {
     return this.baseEnv ?? (await cliEnv());
   }
@@ -1238,7 +1406,9 @@ export class BotkinsEngine extends OpenCodeProvider {
     for (const dir of [this.dirs.home, this.dirs.config, this.dirs.data, this.dirs.state, this.dirs.cache, this.dirs.server]) mkdirSync(dir, { recursive: true, mode: 0o700 });
     this.writeConfig();
     const base = this.baseEnv ?? await (this.install.resolver?.environment() ?? cliEnv());
-    return { cwd: this.dirs.server, env: engineEnv(base, this.dirs, { password }) };
+    const env = engineEnv(base, this.dirs, { password });
+    if (this.compute && process.platform !== "win32") env.SHELL = shellLauncher(this.compute.dir, env.SHELL);
+    return { cwd: this.dirs.server, env };
   }
   /** Botkins doesn't list the engine's models: the connections come from Botkins' own providers. */
   async models() {

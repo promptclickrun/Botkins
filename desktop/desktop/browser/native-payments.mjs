@@ -4,6 +4,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { prepareDocumentLink } from "./link-webmcp.mjs";
 import { orderProof } from "./order-proof.mjs";
+import { nativeOrderSummary } from './native-order-summary.mjs';
 import { checkoutHelp } from './checkout-help.mjs';
 import { settlePage } from './ax.mjs';
 import { extractSecretNeedles, installNavigationGuard, isApprovedSubmitOrigin, parseAllowedUrl } from "./policy.mjs";
@@ -419,7 +420,8 @@ function cardValues(fields, card) {
 const frameKey = f => [f.id, f.parentId, f.loaderId, f.securityOrigin, f.url, f.urlFragment].join("\n");
 // Only fixed source is serialized. All values travel as separate CDP arguments.
 const protectedMerchant = `function(href, origin) { return (${linkMerchant}).call(this, href, origin, ${prepareDocumentLink}); }`;
-const nativeProof = `function(options, target) { return (${orderProof})(options, target, ${mirrored}, ${orderAction}, ${submitGroup}); }`;
+const nativeProof = `function(options, target) { return (${orderProof})(options, target, ${mirrored}, ${orderAction}, ${submitGroup},
+  options.nativeCard ? ${nativeOrderSummary} : null); }`;
 const protectedDocument = `function(options) { return (${checkoutDocument})(options, ${nativeProof}, ${mirrored}, ${orderAction}, ${submitGroup}); }`;
 
 class Checkout {
@@ -431,7 +433,7 @@ class Checkout {
     this.signal = signal;
     this.group = randomUUID();
     this.origin = args.origin;
-    this.proof = { origin: args.origin, tabId: tab.id, expectedOrder: args.expectedOrder,
+    this.proof = { origin: args.origin, tabId: tab.id, expectedOrder: args.expectedOrder, nativeCard: card && !args.savedCardReview,
       expectedAmount: args.expectedAmount, currency: args.currency,
       // Review only: the stated order, used solely when the page has no item markers.
       ...(args.phase === "review" && args.claimedOrder && { claimedOrder: JSON.parse(JSON.stringify(args.claimedOrder)) }) };
@@ -516,19 +518,29 @@ class Checkout {
     // Keep the whole path to a nested field live, not just its leaf. No third
     // origin may mediate the reviewed merchant-to-processor relationship.
     const path = new Set([this.frames[0], ...recipients]);
-    if (this.wallet) for (const recipient of recipients) {
+    for (const recipient of recipients) {
       for (let f = recipient; f; f = f.parent) {
-        if (f.origin !== this.origin && f.origin !== this.processor) throw new CheckoutRefusal('frame_origin');
+        if (this.wallet && f.origin !== this.origin && f.origin !== this.processor) throw new CheckoutRefusal('frame_origin');
         path.add(f);
       }
     }
     this.relevant = this.frames.filter(f => path.has(f));
+    // Re-discover every candidate on each pass, but don't make the approval
+    // depend on the loader or URL of an empty, unrelated widget. Keep all
+    // paths to payment evidence, even if a frame won't receive any values.
+    for (const f of this.frames) {
+      const { fields, pay, account, value, refused } = f.info;
+      if (fields.length || pay || account != null || value != null || refused) {
+        for (let p = f; p; p = p.parent) path.add(p);
+      }
+    }
+    this.pinned = this.frames.filter(f => path.has(f));
     const buttons = this.relevant.filter(f => f.info.pay);
     if (buttons.length > 1) throw new CheckoutRefusal('multiple_submit_buttons');
     this.submitter = buttons[0];
     this.id = createHash("sha256").update(JSON.stringify([
-      this.tab.id, this.version, this.method, this.account, this.wallet,
-      this.frames.map(f => [f.key, f.info.identity, f.info.action, f.info.fields, f.info.requiredFields]),
+      this.tab.id, this.version, this.tab.paymentFrameVersion, this.method, this.account, this.wallet,
+      this.pinned.map(f => [f.key, f.info.identity, f.info.action, f.info.fields, f.info.requiredFields]),
     ])).digest("hex");
     return true;
   }
@@ -539,7 +551,7 @@ class Checkout {
 
   // Compare destinations across a host-initiated reload, where DOM and loader IDs must change.
   destinations() {
-    return JSON.stringify([this.method, this.account, this.frames.map(({ frame, info }) =>
+    return JSON.stringify([this.method, this.account, this.pinned.map(({ frame, info }) =>
       [frame.url, frame.urlFragment, info.action, info.fields, info.requiredFields, info.pay])]);
   }
 
@@ -733,6 +745,14 @@ export class NativePayments {
 
   get locked() { return this.locks.get(this.engine.cdp)?.active === true; }
 
+  noteFrameHistory(tab, frameId) {
+    // Even a route change and back inside a reviewed frame invalidates its
+    // authorization. This does not mean the merchant document was scripted.
+    if (this.inspections.get(tab)?.frameIds.has(frameId)) {
+      tab.paymentFrameVersion = (tab.paymentFrameVersion ?? 0) + 1;
+    }
+  }
+
   markScripted(tab) {
     this.scriptEpoch.set(this.engine.cdp, Symbol());
     if (!this.hooks.has(tab)) this.hooks.set(tab, { scripts: new Map(), bindings: new Set() });
@@ -826,15 +846,28 @@ export class NativePayments {
     }
     current(tab, version);
     let target = tab;
+    let expected = version + 1;
     if (!replace) {
+      // A framework can write history state while the one fresh document
+      // mounts. Count only exact-URL events after that commit. A second
+      // document or even a temporary URL change still fails current().
+      let committedLoader;
+      const off = cdp.onEvent((method, params) => {
+        if (method === 'Page.frameNavigated' && params.frame?.id === tab.targetId) {
+          const next = params.frame;
+          if (next.loaderId !== frame.loaderId && next.url + (next.urlFragment || '') === url.href) committedLoader = next.loaderId;
+        } else if (committedLoader && method === 'Page.navigatedWithinDocument' && params.frameId === tab.targetId && params.url === url.href) {
+          expected++;
+        }
+      }, { sessionId: tab.sessionId });
       try {
         await send('Page.reload', { loaderId: frame.loaderId, ignoreCache: true });
         await settlePage(cdp, tab.sessionId, { signal });
         const fresh = (await send('Page.getFrameTree')).frameTree.frame;
-        replace = !fresh.loaderId || fresh.loaderId === frame.loaderId;
+        replace = !committedLoader || fresh.loaderId !== committedLoader || fresh.id !== tab.targetId || !!fresh.unreachableUrl;
       } catch {
         replace = true;
-      }
+      } finally { off(); }
     }
     if (replace) {
       current(tab, version);
@@ -842,8 +875,8 @@ export class NativePayments {
       current(tab, version);
       target = engine.tabsById.get(opened.tabId);
       if (!target || target === tab || opened.url !== url.href) throw new Error();
+      expected = target.navigationVersion;
     }
-    const expected = replace ? target.navigationVersion : version + 1;
     current(target, expected);
     const bound = await engine._bindTab(target.id, origin, { signal, allowLocalHttp: engine.allowPrivate });
     current(target, expected);
@@ -1001,10 +1034,11 @@ export class NativePayments {
         if (!["review", "fill", "submit"].includes(args.phase) ||
             (args.phase !== "review" && pin?.id !== reviewedId)) return refused('checkout_changed');
         const proof = await checkout.readProof(args.phase === "review" ? "quote" : "recheck");
-        if (!proof?.checkout) return refused('order_mismatch');
+        if (!proof?.checkout) return refused(proof?.refused === 'total_unreadable' ? 'total_unreadable' : 'order_mismatch');
         const check = await checkout.verify(proof.checkout.amount);
         if (check.refused || !check.value) return refused(REFUSALS.has(check.refused) ? check.refused : 'total_unreadable');
-        this.inspections.set(tab, { id: checkout.id, card, walletTarget });
+        const frameIds = new Set(checkout.pinned.map(f => f.frame.id));
+        this.inspections.set(tab, { id: checkout.id, card, walletTarget, frameIds });
         return { ...proof, supported: true, method: checkout.method, pageTotal: check.value,
           ...(card && { requiredCardFields: checkout.recipients.flatMap(f => f.info.requiredFields) }),
           ...(dirty && { tabId: tab.id, ...(args.savedCardReview && { docToken: tab.docToken }) }),

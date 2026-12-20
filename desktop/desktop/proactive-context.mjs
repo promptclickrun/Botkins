@@ -34,12 +34,12 @@ export function withRecall(tool, check) {
 
 function workingNotes(ws, bot) {
   const active = ws.tasks.all.filter((t) => !["archived", "done"].includes(t.status) && ws.notes.own(bot, t));
-  const tasks = new Set(active.map((t) => t.id));
+  const taskIds = active.map((t) => t.id);
   const projects = new Set(active.map((t) => t.projectId).filter(Boolean));
   for (const chat of ws.state.chats) if (chat.botId === bot.id && chat.projectId && !chat.archived && !chat.temporary &&
       !chat.createdBy && !ws.chatPeople(chat.id).invited.length) projects.add(chat.projectId);
-  return ws.notes.list.filter((note) => !note.resolved && (note.taskId ? tasks.has(note.taskId) : projects.has(note.projectId)) &&
-    ws.notes.reads(bot, note, {}) && !isPreciseLocationText(note.text)).map((note) => ws.notes.view(note)).reverse();
+  return ws.notes.page({ taskIds, projectIds: [...projects] }, { limit: 8 },
+    note => ws.notes.reads(bot, note, {}) && !isPreciseLocationText(note.text)).notes;
 }
 
 // A conversation can settle an issue even before it goes quiet enough to trigger a wake.
@@ -47,28 +47,45 @@ export function currentContext(ws, botId, person) {
   return personalEvidence(ws, botId, person, { includeActive: true });
 }
 
-export function decisionContext(ws, bot, check, gate, { deciding = false } = {}) {
+export function decisionProfile(ws, bot) {
+  return [bot.instructions, profileContext(ws, bot.id)].filter(Boolean).join("\n");
+}
+
+export function decisionContext(ws, bot, check, gate, { deciding = false, recommendations,
+  learning = ws.learningPolicy?.enabled ? ws.proactive.learningFor(bot.id, check, gate) : gate.learning } = {}) {
   const owner = check.person === "owner";
-  const history = gate.learning?.history ?? [];
-  const recipes = skillCatalog(history).filter((r) => r.up || r.down).map(({ label, up, down }) => ({ label, up, down }));
+  const training = !ws.learningPolicy?.enabled || ws.proactive.trainingAllowed(bot.id, check);
+  const history = training ? learning?.history ?? [] : [];
+  const recipes = skillCatalog(history).filter((r) => r.up || r.down).map(({ label, sources, up, down }) => ({
+    label: ws.learningPolicy?.enabled ? sources.join(' + ') : label, up, down,
+  }));
   const outcomes = gate.log.filter((l) => l.outcome === "alerted" || l.outcome === "held").map((l) => {
     const row = history.find((h) => h.runId === l.runId);
     const alert = gate.alerts?.find((a) => a.runId === l.runId);
     const item = alert?.itemId && ws.state.board.find((i) => i.id === alert.itemId);
-    return { at: l.at, outcome: l.outcome, said: l.said, reason: l.outcome === "held" ? l.detailCode ?? l.reason : undefined,
+    // In the rolling path the delivery projection owns the fact and outcome.
+    // Keep distinct feedback and holds, never another window of first lines.
+    if (recommendations && l.outcome === "alerted") {
+      if (!row?.vote && !row?.method && !l.method) return null;
+      return { at: l.at, outcome: l.outcome, method: ws.learningPolicy?.enabled ? undefined : row?.method ?? l.method, vote: row?.vote,
+        ...(!ws.learningPolicy?.enabled && item?.reason && row?.vote && !isPreciseLocationText(item.reason) && { feedback: item.reason }) };
+    }
+    return { at: l.at, outcome: l.outcome, said: recommendations ? undefined : l.said, reason: l.outcome === "held" ? l.detailCode ?? l.reason : undefined,
       ...(alert?.result && { result: alert.result }), ...(item && { status: item.status }),
-      ...(item?.reason && row?.vote && !isPreciseLocationText(item.reason) && { feedback: item.reason }),
-      method: row?.method ?? l.method, vote: row?.vote, chosen: alert?.chosen, until: alert?.until };
-  });
+      ...(!ws.learningPolicy?.enabled && item?.reason && row?.vote && !isPreciseLocationText(item.reason) && { feedback: item.reason }),
+      method: ws.learningPolicy?.enabled ? undefined : row?.method ?? l.method, vote: row?.vote,
+      ...(row?.response && { response: row.response }), chosen: alert?.chosen, until: alert?.until };
+  }).filter(Boolean);
   const personal = deciding && ws.proactive.config(bot.id).watch.includes("context") ? currentContext(ws, bot.id, check.person) : check.evidence.filter((e) => e.kind !== "signal");
   const context = { recipes, outcomes, personal: personal.map(({ kind, text }) => ({ kind, text })) };
+  if (recommendations?.length) context.recent = recommendations;
   if (!owner) return context;
   const chat = ws.proactive.routine(bot.id, check.person)?.chat;
   const enabled = (name) => ["always", "deferred"].includes(ws.policyFor(bot, chat, { proactive: true }, null, name));
   const { preferences, partsOff, synthesis, people } = readOwnerProactiveContext(ws, bot.id);
-  Object.assign(context, { preferences, partsOff, synthesis, people, feedTaste: readFeedTaste(ws, bot.id).trim(), notes: enabled("note_list") ? workingNotes(ws, bot) : [] });
+  Object.assign(context, { preferences, partsOff, synthesis, people, feedTaste: training ? readFeedTaste(ws, bot.id).trim() : '', notes: enabled("note_list") ? workingNotes(ws, bot) : [] });
   if (deciding) {
-    context.profile = [bot.instructions, profileContext(ws, bot.id)].filter(Boolean).join("\n");
+    context.profile = decisionProfile(ws, bot);
     const memory = new Set(ws.memory.entries(bot.id).filter((line) => !isPreciseLocationText(line)));
     if (enabled("memory_search")) {
       // One scan for the entire batch, before ranking. The search UI's recent
@@ -157,6 +174,7 @@ export function personalEvidence(ws, botId, person, { includeActive = false } = 
       const id = message.runId ?? message.steeredRunId;
       const reply = id && tail.findLast((m) => m.runId === id && m.role === "assistant" && !m.interim);
       const text = reply?.text ? "Person: " + message.text.slice(0, 280) + " / Earlier bot reply: " + reply.text.slice(0, 220) : message.text;
+      if (ws.proactive?.recommendations?.unsafeReply(chat, person, index, text)) continue;
       const source = Number.isFinite(message.time) && message.time > 0
         ? { type: "chat", chatId: chat.id, message: index, messageTime: message.time, botId, ...(id && { runId: id }) }
         : undefined;

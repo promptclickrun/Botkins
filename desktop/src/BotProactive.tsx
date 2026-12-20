@@ -107,7 +107,7 @@ export default function BotProactive({
   const status = hoursSupported ? checkStatusOf(p.checkStatus) : undefined;
   const now = Date.now();
   const next = checkStatusWords(status, now, detectClientTimeZone());
-  const alerts = alertsTodayWords(p.pings, p.maxPerDay);
+  const alerts = alertsTodayWords(p.pings, p.maxPerDay, p.alertPolicy);
   const checkNow = checkNowState(standing, hoursSupported ? hours : undefined, status, now);
   const setHours = (change: Partial<ProactiveActiveHours>) => {
     const patch = activeHoursPatch(hours, change);
@@ -254,7 +254,7 @@ export default function BotProactive({
             </label>
           )}
           <label>
-            Most alerts a day
+            {p.alertPolicy === "agent" ? WIZARD.cap : "Most alerts a day"}
             <select value={p.maxPerDay} onChange={(e) => set({ maxPerDay: Number(e.target.value) })}>
               {CAP.map((n) => (
                 <option key={n} value={n}>
@@ -262,7 +262,7 @@ export default function BotProactive({
                 </option>
               ))}
             </select>
-            <small>{hoursSupported ? "For each person. Checks continue after the limit." : "For each person."}</small>
+            <small>{p.alertPolicy === "agent" ? "Guidance for the bot. It can send more when needed." : "For each person."}</small>
           </label>
           {hoursSupported && (
             <fieldset className="checklist proactive-hours">
@@ -347,7 +347,7 @@ export default function BotProactive({
         </>
       ) : (
         <p className="muted">
-          Set by the owner: checks every {minutes(p.every)}, at most {p.maxPerDay} alerts a day, to {p.deliver === "feed" ? "your Feed" : "your chat"}.
+          Set by the owner: checks every {minutes(p.every)}, {p.alertPolicy === "agent" ? "about" : "at most"} {p.maxPerDay} alerts a day, to {p.deliver === "feed" ? "your Feed" : "your chat"}.
           {hoursSupported && hours.enabled ? " Active hours: " + activeHoursWords(hours) + "." : ""}
         </p>
       )}

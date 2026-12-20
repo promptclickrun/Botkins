@@ -715,6 +715,8 @@ export async function evaluateRecipientSendApproval({
   resolvedChat = null,
   allowAngleBracket = false,
   accountOverride = null,
+  // Host-only. Never accept review metadata from provider or model arguments.
+  mailReview = null,
 }) {
   if (!ws || !chat || !task || task.stopped || task.ended || ws.closing || agentOriginOf(task) || agentOriginOf(run)) return { allow: false };
   const grants = ws.recipientGrants ?? null;
@@ -776,6 +778,7 @@ export async function evaluateRecipientSendApproval({
     title: title || (channel === "email" ? "Send email?" : "Send iMessage?"),
     label,
     preview,
+    ...(mailReview && { detail: mailReview.detail, review: true, ownerOnly: true, himalayaSend: true }),
     ...(singleRecipient
       ? {
           recipientGrant: true,
@@ -790,6 +793,7 @@ export async function evaluateRecipientSendApproval({
   });
 
   if (task.stopped || task.ended || ws.closing) return { allow: false };
+  if (answer.action === "approve" || answer.action === "remember") mailReview?.check();
   if (answer.action === "remember" && singleRecipient && grants && canUseRecipientGrants(ws, chat, run, task)) {
     const saved = grants.set({
       botId,

@@ -17,7 +17,7 @@ import { useWorkViewers } from "@/features/home/useWorkAccess";
 import { isUnreadChat } from "@/features/chat/unread";
 import { openPlace } from "@/features/all/open";
 import { usePlaces } from "@/features/all/usePlaces";
-import { useSpacesOn } from "@/features/spaces/data";
+import { useSpaces, useSpacesOn } from "@/features/spaces/data";
 import { HomePins } from "@/features/spaces/HomePins";
 import { makeSeenSignal, TodayContent } from "@/features/today/Today";
 import { addable } from "@/features/bots/agents";
@@ -187,8 +187,8 @@ function HomeFrame({ children, scroll, scrollEnabled, onScrolled, quietLink }: {
   const told = useSharedValue(0);
   const { edges, offset, max } = scroll;
   useEffect(() => {
-    edges.value = { top: insets.top, bottom: height - shape.tabRoom - insets.bottom };
-  }, [edges, insets.top, insets.bottom, height, shape.tabRoom]);
+    edges.value = { top: insets.top, bottom: height - (shape.margins?.marginBottom ?? 0) - shape.tabRoom - insets.bottom };
+  }, [edges, insets.top, insets.bottom, height, shape.tabRoom, shape.margins?.marginBottom]);
   // The offset on the UI thread for the drag; Today hears of a scroll a few times a second at most.
   const onScroll = useAnimatedScrollHandler({
     onScroll: (event) => {
@@ -201,7 +201,7 @@ function HomeFrame({ children, scroll, scrollEnabled, onScrolled, quietLink }: {
     onMomentumEnd: () => scheduleOnRN(onScrolled),
   });
   return (
-    <View style={{ flex: 1, backgroundColor: hasBackdrop ? "transparent" : colors.canvas }}>
+    <View style={{ flex: 1, ...shape.margins, backgroundColor: hasBackdrop ? "transparent" : colors.canvas }}>
       {hasBackdrop && <BackdropLayer backdrop={backdrop} />}
       <Animated.ScrollView
         ref={scroll.ref}
@@ -312,6 +312,7 @@ const HomeBody = memo(function HomeBody({
   // Today sits open under the bots until the person folds it; the choice is kept.
   const todayOpen = usePrefs((prefs) => prefs.todayOpen);
   const spacesOn = useSpacesOn();
+  const legacyPages = !useSpaces().some(space => space.apps);
   const Fold = todayOpen ? ChevronUp : ChevronDown;
   const queueDay = inboxDay(useInboxDay(!!requests?.length));
   const waiting = requests?.filter(request => currentRequest(request, queueDay)) ?? [];
@@ -382,7 +383,7 @@ const HomeBody = memo(function HomeBody({
             />
           )}
           {/* A computer with spaces shows what the person pinned here, where Today sat; one without keeps Today. */}
-          {canSeeToday && spacesOn && <HomePins />}
+          {canSeeToday && spacesOn && legacyPages && <HomePins />}
           {/* Today is always under the bots, even with nothing open: it has its own empty states. */}
           {canSeeToday && !spacesOn && (
             <View style={{ gap: space.lg }}>

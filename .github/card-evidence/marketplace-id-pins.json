@@ -1,0 +1,4 @@
+[
+  {"source":"desktop/desktop/a2ui-recipes.mjs","route":"Desktop host / installed Marketplace layouts","action":"Install each of the six ID-only patch versions over its previous layout and refresh a saved surface. Substitute a different installed recipe with the same name and version.","outcome":"Only the six exact old and new digest pairs refresh. Changed bytes, wrong source and mismatched pins fail. New cards use the new digest.","test":"desktop/test/a2ui-recipe-library.test.mjs"},
+  {"source":"desktop/desktop/a2ui-host.mjs","route":"Desktop and paired phones / render_ui recipe updates","action":"Change live data on each of the six old cards, then check the original and renamed action sources against the stored graph.","outcome":"The host updates data in place, retains the original keys and pin, and accepts only the original action source. No client changes or native device run.","test":"desktop/test/a2ui-recipe-library.test.mjs"}
+]

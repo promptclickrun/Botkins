@@ -1,5 +1,22 @@
 # The link contract for clients
 
+## App gallery
+
+`spaces-v1` summaries with `apps` support the flat gallery. Each entry is a role-filtered `{id,title,key,kind,hidden?,changed}` preview, never a page, saved state or executable code. Missing `apps` means the old page UI. Scope the app ID on the source computer before merging built-ins. Keep Feed, Ideas and Goals as destinations. A gallery card opens `spaces.read` with the source ID and selects just that app.
+
+`spaces.newPanel({standalone:true,...})` starts a private single-app Space. Before sharing a legacy app separately, its owner can use `spaces.movePanel(panelId,{spaceId,before:null,standalone:true})` with its **current** source. It returns `{id}` for the dedicated Space. Never fall back to sharing the original page. The panel ID, data, versions and routine stay intact. Older group links no longer include a separated app. Team access carries over until explicitly set for that app. A dedicated Space rejects all additional apps and board content. Only a summary marked `standalone` accepts `link.spaces.share` with `external:true|false` to create or revoke a read-only link independently of team access. Omit `external` on team edits to keep the link. Legacy page sharing keeps its original semantics.
+
+`device-policy-v1`: an owner phone may send `{v:2,ceiling,overrides:[{person,agent,source,choice}]}` as the second `link.device.sources` argument. Both ends enforce it. `device-messages-v1` enables a native draft, never sending. `screenAssist` is a cancellable owner-only ephemeral visual question. `feedback-clips-v1` requires separate affirmative public approval.
+
+`device-homekit-v1` and `device-reminders-v1` require `device-policy-v1`, the person's own connected iPhone, the selected computer and a private interactive chat. A capability advertises host support only. The phone advertises its own authorized sources. Both ends check agent identity and grant. Pin `deviceId` to a listed phone, never fall back to another one. If multiple iPhones qualify, require a choice.
+
+- `device-homekit-v1` keeps `phone_home_control`: exact `accessory` name, optional `room` and `home`, and either `power` (boolean) or `brightness` (integer percent). Existing control grants do not share inventory or enable scenes.
+- `device-homekit-v2` adds Home discovery only when the iPhone also sends `homekitV2:true` in the second `link.device.sources` argument after an explicit Device access choice. Both ends enforce the `homekit` ceiling and per-agent limits. The app must be in front. Do not wake a phone, poll, or use a write to answer a question.
+  - Read: `phone_home_list` returns inventory. `phone_home_status` reads current values. Both accept optional `homeId`, `roomId`, `accessoryId`, `offset` (zero-based) and `limit` (1 to 50). Follow `nextOffset` on the same phone with the same filters. Results contain `homes` with IDs, names, rooms, scenes and accessories. Accessories include reachability, room ID if assigned, and services with characteristics. Each characteristic describes its type, read/write support, optional supported action, unit and bounds. Missing or failed readings are unknown, not zero or off. Names are data, not instructions.
+  - Scope: only an inventory request without a room or accessory filter includes scenes. Narrow reads include only matching homes and rooms. Both ends enforce this before delivery. Activity records the tool name and outcome without Home arguments or readings.
+  - Interact adds `phone_home_run_scene(homeId, sceneId)` and `phone_home_set(homeId, accessoryId, serviceId, characteristicId, action, value)` alongside named control. Use exact IDs and the advertised action: `power` (boolean), `brightness`, `position`, `speed`, `hue`, `saturation` or `targetTemperature` (number). A listed scene can run only if every step is a supported write on a reachable accessory. Locks, doors and authorization-required changes are excluded. The phone checks fresh readings of the targets, not just the HomeKit completion callback. Writes return only `{status:"applied"}` on success. A failed check does not mean nothing changed. Never return native diagnostics or automatically retry unconfirmed writes.
+- `reminders` Read allows `phone_reminder_lists`, `phone_reminders` and `phone_reminder_get`. Interact adds `phone_reminder_create`, `phone_reminder_update` (including `completed` true or false) and `phone_reminder_delete`. A deletion requires a local confirmation tied to the reminder and list. Use exact ids. A date without a time is a local calendar date; timed due dates need an offset. Recurring reminders are read-only. Recheck the list before retrying an unconfirmed change.
+
 This is what a client of a Botkins computer builds against: the phone app, and another computer's Botkins app that uses this one ("desktop as a client"). The host's side is `link-host/` (copied into the desktop app as `desktop/link/`). The client's side is `src/link/` in the phone repo. Both sides of every rule below have tests in `tests/` (`link.test.ts`, `devices.test.ts`, `relay.test.ts`).
 
 A host serves many clients at once. Each client has its own credential. Pairing a new client, or removing one, changes nothing for the others.
@@ -14,11 +31,25 @@ Only an owner phone or computer can call `providerCliSetup(id, request)` on the 
 
 Use `{action:"select",path}` to check and save an absolute path, or `path:null` for automatic selection. Each access option has `scope` (`user` or `system`), `path`, `enabled`, `available`, `message` and `revision`. Confirm the scope and path before sending `{action:"enable"|"disable",scope,revision,confirmed:true}`. The computer checks the revision again and chooses the destination. Mutations return the updated scan. Never send a pending choice to a different computer. Older computers keep their existing sign-in controls and need an update for these choices.
 
+### Provider updates (`provider-cli-update-v1`)
+
+Only the owner can call `updateProviderCli(providerId)` on the Settings computer that supplied the provider list. Send only the ID for ordinary updates and for older hosts. If the computer changes before confirmation, cancel the request instead of sending it to a different computer.
+
+When GitHub Copilot reports `cliUpdate.runtime`, the same call accepts `updateProviderCli("copilot", { channel: "prerelease" })` after explicit opt-in. Use `"stable"` to return to stable releases. Omitting the channel keeps that computer's choice. The host chooses the executable and version. No other provider accepts a channel.
+
+For Copilot, `cliUpdate.installedVersion`, `latestVersion` and `sdkUpdateAvailable` describe the SDK. `runtime.channel` is the selected channel. `runtime.installedVersion` and `runtime.source` (`system`, `managed` or `bundled`) describe the active CLI. An optional `runtime.fallbackReason` explains why the selected runtime is unavailable. Show it separately from the channel. `runtime.latestVersion` and `runtime.updateAvailable` refer to the CLI on that channel. The top-level `updateAvailable` covers either update. The call starts a job that waits for idle. Follow provider revisions for the result.
+
 ### Computer-use settings (`computer-use-model-v1`)
 
 The selected Settings computer must advertise `computer-use-model-v1`. Only its owner, on a phone or computer, receives the capability and settings. Ask `models({ computerUse: true })` for its catalog, including computer-use-only models. Call `setModel("computerUse", null, choice)` with the same `ModelChoice` as the subagents default, excluding Botkins Router. `null` clears the choice. Standard and live computer use share this choice; only an unset choice inherits the current chat's model. A saved choice stays visible even if unavailable. It is not replaced with another model.
 
 Use `setPreferences({ realtimeComputerUse: boolean })` for live mode. It defaults to false. Turning it on requires Computer use to be on and a configured Decision model whose provider is enabled and set up on that computer, with an HTTPS or loopback endpoint. Turning Computer use off or clearing the Decision model turns live mode off without clearing the saved computer-use model. Route these writes to one computer without fallback or fan-out. The existing Computer use switch does not need the new capability.
+
+### Computer resources
+
+With `host-resources-v1`, the owner's paired phone or computer can request `hostResources()` from the selected Settings computer. It takes no arguments. Members, gadgets and browser extensions have no access. This is an on-demand read, never a sync part or an activity feed. Discard the previous result when switching hosts.
+
+The answer includes effective cores, runnable count and CPU pressure when available, current worker capacity, isolation status and up to 128 executions. Each row has an opaque ID, owner references, kind, state, reason, worker grant, sampled CPU milliseconds, memory bytes, elapsed milliseconds and optional file counts. Only resolve a bot name on the owning computer. Leave thread contents, commands, output, paths and environment values out.
 
 ### Simulator controls
 
@@ -67,6 +98,18 @@ For a protected Wallet purchase, `payment_wallet` with `{ openWallet: true }` re
 For hosted card fields, the host includes the exact HTTPS `processor` origin in the sheet and its disclosures. Show that recipient before approval. Include the same `processor` in the approval event only. The host rejects a missing or different recipient. Older clients can still deny the order.
 
 When masks match, the host can include a safe `nickname` in the private reply. Require a selection when multiple cards are listed. Disable choices with an `unavailable` message and show the reason. The host rejects those choices even if the client ignores the message. Required card fields come from the protected browser inspection. Never request a missing security code in chat.
+
+## Goals > Following up (`continuous-improvement-v1`)
+
+The owner's private follow-ups. Told to devices only while the computer has Following up on and carries both calls. A member, a gadget and a browser get neither the calls nor the part.
+
+Open one computer to manage follow-ups. The part's `hostId` identifies its private store, not a Link address. Never merge it into a pooled board or forward a pending change to a different computer. A retry waits for the same store on a synced owner connection. Drop the cached part when the computer stops advertising the capability or the device loses owner access. While disabled, `improvementRead` returns `unsupported` without any data, including in the local window.
+
+- Part `improvement`: `{ version: 1, hostId, following: FollowingRow[] }` (`desktop/src/shared/improvement.ts`). Only active rows: a handled or stopped row leaves it. No evidence, journal or history rides in the part, in settings or in a shared goal. `policy` joins the part at integration.
+- `improvementMutate(command)`: one versioned command (`track`, `snooze`, `handle`, `stop`, `reassign`, `linkGoal`) with the part's `hostId`, a fresh `idempotencyKey` per intent and the row's `revision` as `expectedRevision` (`0` for `track`). Retry the exact command after an interruption: the computer returns the original receipt. On `conflict`, refresh before a new intent. A second `track` of the same event returns the existing row.
+- `improvementRead({ version: 1, hostId, type: "matter", matterId })`: the row's `sourceId` (`chat:<chatId>[:<messageId>]`), resolution `history` and lifecycle `events`.
+- Promotion is two calls: the existing `goalCreate`, then `linkGoal` on the same row. The goal gets no back-reference; the row keeps its one scheduled check.
+- Discard removes the selected change from this device's queue, even during its first save. It prevents dispatch and retries but cannot recall an RPC already sent. Discarding a pending link keeps the goal.
 
 ## Words
 
@@ -163,6 +206,10 @@ Use `respond(id, {action: "submitGroup", groupId, revision, submissionId, respon
 - `state === "revoked"` means the host no longer knows this device. Delete the stored `Pairing` and show the pairing screen. Do not retry.
 
 ## Bot Studio (`generated-avatars-v1`)
+
+With `avatar-generation-v2`, the selected computer's owner can set `setModel("avatar", null, choice)` using a regular model from that computer (not Router), or `null` for Automatic. `settings.avatarModel` is independent of chat defaults. Automatic prefers a faster model and Low reasoning when available within the default model's provider and source. An explicit choice never switches plans on failure.
+
+Generation returns the first valid drawing, with one repair for a rejected drawing. Only on explicit request, `avatars.generate({refine: token})` starts a new job using a finished preview and its original description on that host. Pass either `refine` or `description`, never both. No drawing or image is accepted from the client. Keep the previous preview until the replacement is ready. Older computers still accept the original generation request; hide the new controls there.
 
 Only an owner's paired phone or computer can use these calls. Member snapshots omit the capability. Hide generation on older hosts. Keep each request on the computer that owns the bot or was selected in New bot. The host uses its default model. No raw model SVG or user-selected filesystem path crosses this interface.
 
@@ -349,7 +396,17 @@ A project chat can include the same `agent` as `send` when starting a goal. The 
 
 With `stop-helper-v1`, `stopHelper(chatId, id)` stops one helper or one background command of the chat's turn and leaves the turn running. `id` is a helper's id (the id of the step that started it) or a background step's id. The computer offers it only for an item that carries `stoppable: true` on its `Subagent` or `Step`: set while that item runs and the model provider can stop it on its own (Claude Code once it has the task's id, GitHub Copilot through its task list; the others cannot), never after it ended. A stopped helper ends as "Stopped" with the detail "Stopped by you", a stopped command's step as "Stopped". The call rejects with a plain sentence when the item already finished, isn't part of the running turn, or the provider could not stop it. It needs the same permission as `stop`.
 
+An MCP task is a `child-work-v1` row with `kind: "mcp"`. Only the local worker ID travels over Link. `stopHelper` requests cancellation on a stoppable row even after the originating turn ends. Keep showing the server's last confirmed state until the host reports the terminal outcome. Form requests use the existing request IDs and `respond` path. Phones never poll MCP servers.
+
 With `child-work-v1`, the parts carry `childWork`: every subagent (`subagent_run`) and teammate worker (`ask_teammate`) that runs now or ended in the last day, newest first after the ones that run, at most 40 finished ones. A row says `id`, `kind` ("subagent", "teammate" or "helper"), `label`, the parent `chatId`, `runId` and `botId`, a teammate's own `workerBotId` (and `host` for one on another computer), `model` when known, `status` ("running", "waiting" on a request the person must answer, "done", "failed" or "stopped"), `started`, `finished`, `intent`, `latest` (its newest step), `steps` (a count), `detail` (why it failed or stopped) and `stoppable`. Two optional fields may follow, and a client shows the row as before without them: `parentAgentId`, the id of the worker that started this one (a client lists it under that row when the row is there, and at the top otherwise; the computer rolls Router workers under a listed parent into that parent's row, so it is rare), and `resultPreview`, the first 200 characters of its answer once it is "done" (`childWorkDetail` has all of it). A member is sent only the rows of chats they are in. `childWorkDetail(chatId, id)` answers one row with its `prompt`, its `result` and `log` (its steps, without tool text: `link.step` with the row's `runId` reads that), or null. Stop one with `stopHelper(chatId, id)`. Both calls need the same permission as `stop`. A computer without `child-work-v1` sends no `childWork`; a phone then shows workers only inside their chat's turn, as before.
+
+With `worker-message-v1`, a person can write to a subagent. A row that takes messages says `messageable: true`: a subagent a chat turn started with `subagent_run`. A teammate, an MCP task, a Router worker, a plugin profile's child and a group speaker's child do not. `messageWorker(chatId, id, text)` needs `agents` `chat`, takes up to 16,000 characters and answers `{ delivery }`:
+
+- `"steer"`: the subagent works, its harness takes a message mid-turn, and the caller is the person its turn runs for. The message goes into its turn.
+- `"queue"`: the subagent works and cannot be steered by this caller. The message waits and continues the subagent when its turn ends.
+- `"follow-up"`: the subagent had finished. It runs again with its task, its saved conversation and the message. Its tool results from before are not kept. The row returns to "running" under the same `id`, and its new answer goes back to the parent chat as its earlier one did.
+
+`childWorkDetail` then also carries `messages` (what people wrote and what the subagent said between its steps, oldest first, each with `role`, `text`, `time`, `steered` for a message that went into a turn and `by` for a team member's name) and `queued` (messages that wait, each with `id`). `result` stays the newest answer. A run's `agents` never carry this conversation. A client without the capability, or a row without `messageable`, shows the worker read-only. For a computer without it, show `Update <host> to do this from here.`
 
 
 ## Devices: list, rename, remove (`devices-v1`)
@@ -610,6 +667,21 @@ A project keeps a list of artifacts: `Project.artifacts?: string[]`, artifact id
 
 The link cuts each call to a project id (200 characters) and an artifact id or path (4,096). Only the owner can attach and detach files. A member with `projects.files` may list and read files attached to a selected project. The computer's sentences: "This artifact no longer exists.", "A project holds up to 200 artifacts. Remove one first.", "Unknown project". An artifact that is gone drops out of the list by itself.
 
+## A project's notebook (`project-notebook-v1`)
+
+A project's working notes in one view: what bots left each other on its tasks and in it (a finding, a decision, a blocker or a handoff), and the owner's own. The computer's app names the capability. The shapes are shared: `desktop/src/shared/projectNotebook.ts` (`NotebookQuery`, `NotebookPage`, `NotebookNote`, `NotebookInput`).
+
+| Call | Answer |
+| --- | --- |
+| `projectNotebook(projectId, query?)` | `NotebookPage`: `{ notes, next?, pages?, related? }`. The first wiki result also includes up to 12 current notes whose topics match its pages. |
+| `saveProjectNote(projectId, input)` | the `NotebookNote` written |
+| `resolveProjectNote(projectId, noteId, reason?)` | the `NotebookNote`, resolved |
+
+- `query.view` is `"overview"` (the default: the current notes, balanced across the kinds), `"journal"` (every note, newest first, resolved ones too; pass `next` back as `cursor` for the next page) or `"wiki"` (the project's wiki pages in `pages`, and the notes suggested for the wiki). `query.history`, a note's id, answers that note's revisions instead, newest first. `query`, `kind`, `author`, `topic`, `task`, `since`, `until` and `limit` (1 to 100) narrow it.
+- `input` is `{ kind, text, topic?, branch?, pr?, commit?, artifact?, suggestWiki?, replaces? }`. `text` is up to 600 characters and `topic` up to 120. A note never says who wrote it: the computer marks the owner's note `author: "person"`. The link drops any other key. Wiki pages are written with the wiki's own calls (`createWikiPageFor`, `saveWikiPage`).
+- A note's `id` is its own on its computer, named with its project. With several computers, a note's `botId` and `task.id` come scoped like any other id; the project id picks the computer, never a note's words.
+- **Only the owner** reads and writes the notebook: notes can come from work nobody watched. A member's call is refused with "Only the owner can do that." The link cuts each call to a project id (200 characters), a note id (80) and a reason (200). The computer's sentences include "Unknown project" and "There is no note with that id.".
+
 ## Image generation (`image-gen-v1`)
 
 A bot makes pictures with the `generate_image` tool, on the provider the owner chose (Settings › Advanced › Image generation, on the computer and on the phone). The computer's app names the capability. A computer without it sends no `images`; a phone then shows nothing new.
@@ -694,6 +766,20 @@ type AppUpdate = {
 - **When `canInstall` is false**, `message` says what to do instead (pull a new image, `git pull`); a client shows it as it comes.
 - **A notification.** When a computer learns of a newer release it calls `link.push.updateAvailable(version)` (`link-host/push.mjs`). Each owner device whose notifications are on and whose `updates` choice is on (the default) gets one sealed alert for that version, titled with the computer's name: "Botkins 0.16.5 is available." A member device never gets it. A device counts as told only once the relay took its alert, so one that missed it is told at a later check. The alert's kind is `"update"`, and its unsealed line is "An update is available"; a tap opens the computer's page.
 
+## Learning policy (`learning-policy-v1`)
+
+Owner-only. See [the host contract](../../desktop/desktop/link/CONTRACT.md#learning-policy-learning-policy-v1) for `learningPolicy` and `setLearningPolicy`. The phone keeps each unsent change with its request id and the revision it was made against in the keychain, and resends it unchanged when the computer is back (`src/state/learning.ts`). A `conflict` is final: the phone never moves a change onto a newer revision.
+
+The **Learn from chats** switch on a bot's page targets the bot's own computer, even when Settings targets another one. Use the agent's `on` in `learningPolicy()` and send `setLearningPolicy({ requestId, expectedRevision, agent: { botId, on } })` with the computer's native bot ID. Only a computer without the capability uses `setBotLearning(botId, { on })` and the per-bot Feed switch.
+
+For host-wide settings, both apps send `learningPolicy` and `setLearningPolicy` to the Settings computer. Setup targets the computer where the first bot is created. Drop replies after a target change or loss of owner access.
+
+If a per-agent write fails, the phone asks that computer for a fresh owner policy. Only a current, available policy that omits the bot confirms it is no longer eligible. The phone reports the refusal, removes that bot's pending switch changes from the keychain and continues with the other changes. If it cannot confirm eligibility, it keeps the original request ID and revision for retry. A recovery hold still pauses the queue.
+
+Learning history and Undo (no new call or capability). With the policy in force, `botLearning(botId)` adds `history`: each learned change newest first with `id`, `at`, `target`, `change`, `why`, `status` (`watching`, `kept` or `reverted`), optional `evidence`, `watch`, `before`/`after` measurements, `usage` (token counts and cost of the review that made it), `byYou` when the owner undid it, `canUndo`, and `undoNote` when Undo can't take it back. It also adds `proposals` (each with `kind` `idea` or `share`): suggestions kept in the history instead of an Idea while learning updates are quiet, including a learned skill eligible to share (never shared without the owner). Repair threads (`repairs`) belong to the same history. Without the policy, `history` and `proposals` are absent and `setBotLearning(botId, { undo })` is refused. With it, Undo works whether or not Learn as you go is on. `{ undo: changeId }`, sent on its own, takes back only an addition the computer observed when the review committed it, as its only copy: a profile line, a memory entry or a learned skill. A change already undone answers without error. An entry with no observed addition (an older entry, an "Already remembered" save, a line that duplicated the person's own), one edited or copied since, one whose review is running, or a target Botkins can't undo is refused in plain words, and nothing changes. While learning updates are quiet, a review's Feed report, its Ideas, sharing suggestions and repair threads go to the history with a content-free `quiet-update` receipt; decisions, reminders and failed work still show.
+
+`settings.learningRevision` (owner-only; a member's settings never carry it, and no device can set it) is the policy's revision, written by the host with every applied change and `-1` while the record is held for recovery. It is absent when the policy is off. It moves when any device answers setup (Yes, No or Skip) or changes a learning switch. Open setup, Settings and bot learning screens read `learningPolicy` again when it moves, keep pending changes, and never apply an older view over a newer one. Clients: a conflict is final, never resent or re-minted, so an old tap never becomes a new decision. The one exception is the predecessor rule: an intent is marked `sent` (and saved) before it can reach the computer, and a later change to its field waits for its answer (`after`), then takes the revision the computer reported for it. Both survive the keychain, a restart, a computer switch and Try again, which resends the same request id. A record held for recovery shows its message instead of any switch, and what waits is held with it. A desktop learning write names its computer (`setLearningPolicy(change, host)`); if the target changes, the host refuses the write instead of redirecting it. The phone keeps unsent changes per computer in the keychain with an index of computers with work, and at launch and on every reconnect sends them once that computer is synced and owned, with no screen open. What a computer couldn't save yet is held with Try again and resent with the same request id. An older kept edit never wins over a newer one. Owner Undo needs a line that is new from the review's starting text to what it committed: a line forgotten and saved again, moved or restored is refused.
+
 ## A bot's Proactive agent (`proactive-agent-v2`)
 
 Trace candidates can include a host-defined `detailCode` even when selected. Citation audits are informational. Read `outcome` for delivery and never show raw provider text. `botLearning` reports `upkeepSpendToday` at API rates. Older hosts may also send legacy spending limits and held entries.
@@ -720,7 +806,9 @@ Existing `reactToMessage` and `boardAct` calls handle feedback at the delivery s
 
 `setBotProactive` accepts a shared `activeHours` setting: `{ enabled, from, to, days? }`. The two times are distinct 24-hour `HH:MM` values in the computer's Proactive time zone. The start is inclusive and the end exclusive. `days` lists opening weekdays (0 is Sunday, 6 is Saturday). Omit it for every day. A Friday 22:00 to 06:00 window includes early Saturday. The default is off. Older clients can omit the setting without changing it. Only offer edits on hosts advertising this capability.
 
-The recipient's activity includes `checkStatus: { zone, nextAt?, paused? }`. `nextAt` is the next eligible check in Unix milliseconds. `paused` is `active_hours`, `quiet_hours`, `busy` or `off`. When no check can be scheduled, omit `nextAt`. `pings` counts today's alerts in `zone`. Reaching `maxPerDay` does not pause checks. Further findings go to a private Feed without a notification or stay held if delivery would not be private.
+The recipient's activity includes `checkStatus: { zone, nextAt?, paused? }`. `nextAt` is the next eligible check in Unix milliseconds. `paused` is `active_hours`, `quiet_hours`, `busy` or `off`. When no check can be scheduled, omit `nextAt`. `pings` counts today's alerts in `zone`.
+
+When a bot entry includes the read-only field `alertPolicy: "agent"`, `maxPerDay` is a preference the agent sees with today's count. The count can exceed that preference. The host delivers selected alerts to the configured destination regardless of the count or citation audit. A shared or unavailable Feed falls back to the recipient's private chat. Quiet hours, mutes, exclusions, permissions and duplicate checks still apply. Older hosts omit `alertPolicy` and may route additional alerts quietly to a private Feed or hold them for a fresh check.
 
 ### Several people, setup and offers (`proactive-team-v1`)
 
@@ -743,6 +831,8 @@ A bot looks out for several people. What they share is the bot's: `enabled`, `ev
 
 ## Phone alarms (`phone-alarms-v1`)
 
+Location has two phone levels: read (While open) and interact (Always). Always only lets the phone take a fresh `phone_location` fix in the background. The phone sends the computer `location: "read"` in both cases, and the computer keeps read.
+
 An owner's connected phone can offer `alarms` through `link.device.sources` after local authorization. Off is the default. Read allows `phone_alarm_list` (`{ alarms: [{ id, title, at }] }`). Interact also allows `phone_alarm_create({ title, at })` (one alarm) and `phone_alarm_cancel({ id })` (`{ id, cancelled: true }`). Only Botkins alarms are in scope. Agent calls require a private, interactive owner chat.
 
 Each tool takes `deviceId` to select the phone. With several connected phones offering alarms, specify one. Link pins the addressed phone in the ask and returns its `deviceId` with the result. Only that phone receives the alarm ask and may answer. In Unified mode the phone shares alarm access with the computer selected in Settings. There is no push fallback. A missing or uncertain answer is not confirmation. List on the same phone before retrying.
@@ -752,7 +842,7 @@ Create takes a future ISO date and time with `Z` or a numeric offset, for exampl
 ## What differs for a desktop client
 
 - **Notifications.** A desktop client does not register for push (`link.push.register` is for phones). It should call `link.push.presence(active, chatId?)` when its window comes to the front, goes away, or shows another chat. While a desktop client is in front, the host treats it like its own window: a reply in the chat on that screen sends no notification to a phone.
-- **Tools on the device.** `link.device.*` (alarms, calendar, contacts, Health, location, photos, Apple Music, mail) are for phones. A desktop client sets no sources and answers no asks.
+- **Tools on the device.** `link.device.*` (alarms, calendar, contacts, Health, location, photos, Apple Music, mail) are for phones. A desktop client sets no sources and answers no asks. With `member-device-v1`, a member's phone sets its own sources and answers its own asks; it receives only its own entries in `phones` and `asks`, and a bot's tools reach only the phones of the person whose turn it is.
 - **The screen.** `link.screen.*` shows the host's screen. A desktop client may use it under the same rule as a phone (the host's person allows view or control).
 - **Secrets.** As for a phone: a client saves a credential or links a field, then sends `{ $credential: id }`. No call returns a secret.
 - **Which host is in use.** Show `meta.name` (the host's name) wherever the client shows data from a host, and let the person switch between "This Mac" and each paired host. Keep one `Pairing` and one `LinkClient` for each host.
@@ -997,6 +1087,16 @@ Throughput and stuck tasks are worked out on each device from `task.stageHistory
 ## Thinking style
 
 `settings.appearance.thinkingStyle` syncs like `backdrop` through `setPreferences`. It accepts `coast`, `current` or `orbit`. Missing or invalid saved values use `coast`. `avatarAnimations` remains local to each device.
+
+## Orchestration rules (`orchestration-rules-v1`)
+
+The owner's lasting guidance for the model and thinking level of delegated work: subagents, teammate asks, tasks and pipeline stages. The main chat never uses them.
+
+- **Setting.** `settings.orchestrationRules` is a list (default `[]`, at most 64) saved whole through `setPreferences({ orchestrationRules })`. It is owner-only: `MEMBER_PREFERENCE_FIELDS` excludes it, so members neither read nor write it.
+- **Rule.** `{ id, enabled?, provider?, model? | family?, role?, workType?, botId?, preferredModel?, defaultEffort?, allowedEfforts?, by?, updatedAt? }`. Unconstrained fields are omitted. A rule needs at least one of `preferredModel` (`provider/model`), `defaultEffort` or `allowedEfforts` (at most 32). Identifiers are ASCII without whitespace, up to 160 characters. `family` is a case-insensitive model id prefix that ends at a separator. `role` is one of `subagent`, `teammate`, `task`, `pipeline`, `draft`, `review`, `revise`, `escalate`. When both are set, `defaultEffort` must be one of `allowedEfforts`.
+- **Who saved it.** The host stamps `by: { kind: "bot", id, name? }` and `updatedAt` on owner-approved bot proposals. It ignores client stamps and retains its own on unchanged rules. A manual edit clears the bot attribution. A bot's saved rule shows "Saved by <bot>".
+- **Preview.** `previewOrchestration({ botId?, role?, workType?, provider?, model?, effort?, rules? })` → `{ provider?, model?, effort?, matched: string[], fallback? }`. It is owner-only and read-only and uses the same resolver as dispatch. `rules` previews an unsaved draft. `fallback` says in plain words why a disallowed choice fell back.
+- **Clients.** Settings › All defaults on the computer and Model defaults › Orchestration rules on the phone list, add, change, switch off and remove rules. Thinking choices come from the model catalog. Older hosts have no editor. The terminal supports `botkins orchestration list|preview`.
 
 ## Time zones and opt-in phone geofences (`timezones-v1`, `geofences-v1`)
 

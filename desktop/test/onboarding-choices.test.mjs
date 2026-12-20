@@ -1,4 +1,4 @@
-// Onboarding provider grouping for Welcome (src/onboardingChoices.ts).
+// Onboarding provider grouping for Welcome (src/shared/onboardingChoices.ts).
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
@@ -7,7 +7,7 @@ import {
   SUBSCRIPTION_PROVIDER_IDS,
   isFreeOrLocalProvider,
   splitOnboardingProviders,
-} from "../src/onboardingChoices.ts";
+} from "../src/shared/onboardingChoices.ts";
 
 test("splits subscription, free/local and more providers cleanly while keeping the three main as equals", () => {
   const input = [

@@ -27,11 +27,13 @@ const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 export default function SignInSheet() {
   // Keep the whole exchange, including cancellation, on the computer that opened the sheet.
   const current = useApp((s) => s.unified ? s.settingsHostId ?? s.pairing?.serverId : s.pairing?.serverId);
-  const { mode, hostId } = useLocalSearchParams<{ mode?: string; hostId?: string }>();
-  const [host] = useState(hostId ?? current);
+  const [host] = useState(current);
   const member = useHostMember(host);
+  // Opened for a named computer (guided setup's bot target): never run it on another one.
+  const { mode, hostId: wanted } = useLocalSearchParams<{ mode?: string; hostId?: string }>();
   const supported = useHostCapability(mode === "key" ? KEYED_CAPABILITY : SIGNIN_CAPABILITY, host);
   const synced = useApp((s) => s.synced);
+  if (wanted && wanted !== host) return <Sheet title="Sign in"><T>This sign-in is for another computer. Go back and try again.</T></Sheet>;
   if (!host || current !== host || member) return <Sheet title="Sign in"><T>Reopen this provider in the owner's Settings.</T></Sheet>;
   if (!synced || !supported) return <Sheet title="Sign in"><T>{!synced ? "Reconnect to your computer to sign in." : "Update Botkins on your computer to sign in."}</T></Sheet>;
   return <SignIn host={host} />;

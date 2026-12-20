@@ -8,16 +8,33 @@ import { contactsTools } from "./contacts";
 import { healthTools } from "./health";
 import { locationTools } from "./location";
 import { mailTools } from "./mail";
+import { confirmOnce, grantFor } from "./policy";
+import type { DeviceSource } from "@/link/types";
 import { musicTools } from "./music";
 import { photosTools } from "./photos";
-import { allows, type PhoneToolName, SOURCE_NAMES, toolOf } from "./tools";
+import { allows, HOME_V2_TOOLS, isAppleSource, type PhoneToolName, SOURCE_NAMES, toolOf } from "./tools";
 
 /** The ask's id for file transfers, and the live target for connected-only tools. */
-export type RunContext = { askId?: string; deviceId?: string; isCurrent?: () => boolean };
+export type RunContext = { askId?: string; deviceId?: string; isCurrent?: () => boolean; host?:string; agent?:string; at?:number; attended?:boolean; signal?: AbortSignal; confirmDelete?: (summary: string) => Promise<boolean> };
 type Runner = (args: unknown, context: RunContext) => Promise<unknown>;
+const reminder = (name: keyof typeof import("./reminders").reminderTools): Runner =>
+  async (args, context) => (await import("./reminders")).reminderTools[name](args, context);
 
 /** Every tool's runner, by name. tests/device.test.ts checks each name in DEVICE_TOOLS has one. */
-export const RUNNERS: Record<PhoneToolName, Runner> = { ...alarmTools, ...calendarTools, ...contactsTools, ...healthTools, ...locationTools, ...photosTools, ...musicTools, ...mailTools };
+export const RUNNERS: Record<PhoneToolName, Runner> = { ...alarmTools, ...calendarTools, ...contactsTools, ...healthTools, ...locationTools, ...photosTools, ...musicTools, ...mailTools,
+  phone_messages_compose: async (args, context) => (await import("./messages")).composeMessage(args, context),
+  phone_home_control: async (args, context) => (await import("./home")).requestHomeControl(args, context),
+  phone_home_list: async (args, context) => (await import("./home")).homeTools.phone_home_list(args, context),
+  phone_home_status: async (args, context) => (await import("./home")).homeTools.phone_home_status(args, context),
+  phone_home_run_scene: async (args, context) => (await import("./home")).homeTools.phone_home_run_scene(args, context),
+  phone_home_set: async (args, context) => (await import("./home")).homeTools.phone_home_set(args, context),
+  phone_reminder_lists: reminder("phone_reminder_lists"),
+  phone_reminders: reminder("phone_reminders"),
+  phone_reminder_get: reminder("phone_reminder_get"),
+  phone_reminder_create: reminder("phone_reminder_create"),
+  phone_reminder_update: reminder("phone_reminder_update"),
+  phone_reminder_delete: reminder("phone_reminder_delete"),
+};
 
 export async function runDeviceTool(tool: string, args: unknown, context: RunContext = {}): Promise<DeviceAnswer> {
   const spec = toolOf(tool);
@@ -30,7 +47,27 @@ export async function runDeviceTool(tool: string, args: unknown, context: RunCon
       const on = useDevicePrefs.getState().sources[spec.source];
       return { ok: false, error: SOURCE_NAMES[spec.source] + (on ? " is set to read only on this phone." : " is off on this phone.") };
     }
-    const result = await run(args, context);
+    // Apple Home v2 needs its own explicit grant; an older control-only grant never allows discovery.
+    const homeV2 = () => useDevicePrefs.getState().homekitV2 === true;
+    if (HOME_V2_TOOLS.includes(tool) && !homeV2()) throw new DeviceError("Apple Home discovery and controls aren't allowed on this phone.");
+    const {sources, limits}=useDevicePrefs.getState();
+    if (isAppleSource(spec.source) && (!context.host || !context.agent || !context.deviceId || !context.askId || !context.at || !context.isCurrent || !context.signal || context.attended !== true)) {
+      throw new DeviceError("This action needs a current iPhone request from an authorized bot.");
+    }
+    const active = () => !context.signal?.aborted && useDevicePrefs.getState().sources === sources && useDevicePrefs.getState().limits === limits && (!HOME_V2_TOOLS.includes(tool) || homeV2()) && (context.isCurrent?.() ?? true);
+    const check = async (source: DeviceSource, level: string) => {
+      const grant = grantFor(sources,limits,context.host,context.agent,source,level);
+      if (!grant.allowed || !active()) return false;
+      if (!grant.ask) return true;
+      if (!context.attended || !context.host || !context.agent || !context.at || !context.askId || !context.isCurrent) return false;
+      const remaining = context.at + (spec.hands ? 150000 : 45000) - Date.now();
+      return await confirmOnce(context.agent, tool, source, args, remaining) && active();
+    };
+    if (!await check(spec.source, spec.level)) throw new DeviceError("That request wasn't authorized on this phone.");
+    if (spec.source === "messages" && (args as { contact?:string })?.contact && !await check("contacts","read")) throw new DeviceError("Contact access is off. Leave the recipient blank for manual entry.");
+    if(!active())throw new DeviceError('This phone request ended.');
+    const result = await run(args, { ...context, isCurrent:active });
+    if (!active()) throw new DeviceError("This phone request ended.");
     return { ok: true, result: result ?? null };
   } catch (error) {
     // Only sentences written for a bot go back; anything else could carry what a tool read.

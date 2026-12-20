@@ -216,7 +216,7 @@ function cleanLastSeen(value) {
 }
 
 /**
- * Resolves the owner's current location in exact Spec order:
+ * Resolves the turn person's current location in exact Spec order:
  *   1. `stated_in_chat`
  *   2. `message_location`
  *   3. `phone_read` (fresh `phone_location` read with permission; interactive owner turns ONLY;
@@ -225,18 +225,19 @@ function cleanLastSeen(value) {
  *   5. `home_address` (from owner's local USER.md on demand)
  *   else `none`.
  *
- * Non-owner-only chats fail closed immediately (`source: "none"`) and never access owner location sources.
+ * Steps 4 and 5 are the owner's; the caller leaves them out of a member's turn. A chat that isn't
+ * private to the turn's person (`privateChat`) fails closed immediately (`source: "none"`).
  * Every result explicitly reports `source` and marks precise location as ephemeral/do-not-persist.
  */
 export async function resolveLocation(ctx = {}) {
-  if (ctx.ownerOnly !== true) {
+  if (ctx.privateChat !== true) {
     return {
       found: false,
       source: "none",
       location: null,
       sensitive: false,
       ephemeral: true,
-      note: "Owner location is not accessible in shared, member, or channel chats.",
+      note: "Location is not accessible in shared or channel chats.",
     };
   }
 

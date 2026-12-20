@@ -7,10 +7,10 @@ import { ProviderKeyed } from "./ProviderKeyed";
 import ProviderIcon from "./ProviderIcon";
 import ProviderLimits, { ago, useNow } from "./ProviderLimits";
 import { DetailBack, DetailRow, useDetail } from "./IntelligenceDetail";
-import { availableModels, cliStatus, modelCountLabel, providerCopyLabel } from "./shared/providerSummary";
+import { availableModels, cliStatus, hasProviderUpdate, modelCountLabel, pendingUpdates, providerCopyLabel, runtimeChannel, runtimeSourceLabel, type RuntimeChannel } from "./shared/providerSummary";
 import { LoadingGrid } from "./LoadingGrid";
 import { useAsk } from "./Pages";
-import { Group, ValueRow } from "./SettingsRows";
+import { Group, SwitchRow, ValueRow } from "./SettingsRows";
 import { COPILOT_PLANS, GitHubMark, useProviderSignIn } from "./Welcome";
 import { describe, inSetupOrder, plainError, refreshModels, reloadProviders, signInLabel, toolName, updateProviderCli, useModelCatalog, useProviders } from "./providers";
 import "./settings.css";
@@ -211,18 +211,33 @@ export default function ProviderSettings({
       setBusy("");
     }
   }
-  async function handleUpdateCli(p: ProviderStatus) {
+  /** Installs what's available when idle. `channel` (only to a host that reports the runtime) also switches the runtime's release channel. */
+  async function handleUpdateCli(p: ProviderStatus, channel?: RuntimeChannel) {
     if (!canUpdateCli) return;
-    setBusy(p.id + ":cli-update");
+    setBusy(p.id + (channel ? ":channel" : ":cli-update"));
     note(p.id);
+    setRefreshNotes((prev) => ({ ...prev, [p.id]: "" }));
     try {
-      const result = await updateProviderCli(p.id);
-      if (result.state === "error") note(p.id, "Couldn't install the update. Check again.");
+      const result = await updateProviderCli(p.id, channel && p.cliUpdate?.runtime ? { channel } : undefined);
+      if (result.state === "error") note(p.id, result.message || "Couldn't install the update. Check again.");
+      else if (result.state === "idle" && result.runtime?.installedVersion)
+        setRefreshNotes((prev) => ({ ...prev, [p.id]: "Runtime " + result.runtime!.installedVersion + " is running" }));
     } catch {
       note(p.id, "Couldn't start the update. Check again.");
     } finally {
       setBusy("");
     }
+  }
+  async function setRuntimeChannel(p: ProviderStatus, prerelease: boolean) {
+    if (prerelease) {
+      const ok = await dialogs.ask({
+        title: "Use prerelease Copilot runtimes?",
+        body: "Botkins installs preview runtimes when " + p.name + " is idle. They can reach new models sooner and can be less stable. Turn this off to go back to stable releases.",
+        confirm: "Use prereleases",
+      });
+      if (!ok) return;
+    }
+    await handleUpdateCli(p, prerelease ? "prerelease" : "stable");
   }
 
   return (
@@ -252,7 +267,7 @@ export default function ProviderSettings({
                     p.error ? "Unavailable" : pill(p).text,
                     p.connected && p.plan,
                     counts(p),
-                    canUpdateCli && (p.cliUpdate?.updateAvailable || p.cliUpdate?.error) && cliStatus(p.cliUpdate, p.id),
+                    canUpdateCli && (hasProviderUpdate(p.cliUpdate) || p.cliUpdate?.error) && cliStatus(p.cliUpdate, p.id),
                   ]
                     .filter(Boolean)
                     .join(" · ")}
@@ -364,6 +379,10 @@ export default function ProviderSettings({
     const versionText = cli?.installedVersion ?? p.version;
     const versionLabel = p.id === "copilot" ? "GitHub Copilot SDK" : toolName(p).replace(/^the /, "").replace(/^./, (c) => c.toUpperCase());
     const copyLabel = providerCopyLabel(p.id, cli);
+    // A host with runtime updates reports the Copilot runtime beside the SDK; an older one never does.
+    const runtime = p.id === "copilot" ? cli?.runtime : undefined;
+    const pending = runtime ? pendingUpdates(cli) : "";
+    const canInstall = !!cli && hasProviderUpdate(cli) && (cli.canUpdate || !!runtime?.updateAvailable);
     const managed =
       p.id === "copilot" && p.connected && !p.signOut && copilotAuth?.type && copilotAuth.type !== "user"
         ? "Signed in through " + (VIA[copilotAuth.type] ?? copilotAuth.type) + ". Sign out there."
@@ -392,6 +411,13 @@ export default function ProviderSettings({
                       {copyLabel}
                     </span>
                   )}
+                </small>
+              )}
+              {runtime && (
+                <small className="provider-version" data-runtime-version>
+                  Copilot runtime {runtime.installedVersion ?? "unknown"}
+                  {runtimeSourceLabel(runtime.source) && " · " + runtimeSourceLabel(runtime.source)}
+                  {runtime.channel === "prerelease" ? " · Prerelease channel" : " · Stable channel"}
                 </small>
               )}
             </div>
@@ -428,12 +454,16 @@ export default function ProviderSettings({
               <div className="set-label">
                 <span className="set-name">
                   {cliBusy && <LoaderCircle size={13} className="spin" aria-hidden="true" />} {cliStatus(cli, p.id)}
-                  {cli.updateAvailable && cli.latestVersion && !cliBusy && ` · ${cli.latestVersion}`}
+                  {!runtime && cli.updateAvailable && cli.latestVersion && !cliBusy && ` · ${cli.latestVersion}`}
                 </span>
+                {pending && !cliBusy && <small data-pending-updates>{pending}</small>}
+                {runtime?.fallbackReason && !cliBusy && <small role="status">{runtime.fallbackReason}</small>}
+                {runtime?.updateAvailable && !cliBusy && <small>Newer Copilot models can need a newer runtime. Install it to use them here.</small>}
+                {cliBusy && cli.message && <small role="status">{cli.message}</small>}
                 {!!cli.checkedAt && <small>Checked {ago(cli.checkedAt, now)}</small>}
-                {cli.updateAvailable && !cli.canUpdate && <small>{cli.binarySource === "bundled" ? "Updates with Botkins" : "Use the tool's installer to update it."}</small>}
+                {cli.updateAvailable && !canInstall && <small>{cli.binarySource === "bundled" ? "Updates with Botkins" : "Use the tool's installer to update it."}</small>}
               </div>
-              {canUpdateCli && cli.updateAvailable && cli.canUpdate && !cliBusy && (
+              {canUpdateCli && canInstall && !cliBusy && (
                 <div className="set-control">
                   <button
                     type="button"
@@ -457,6 +487,15 @@ export default function ProviderSettings({
                 </div>
               )}
             </div>
+          )}
+          {runtime && canUpdateCli && !p.starting && (
+            <SwitchRow
+              label="Prerelease runtimes"
+              help="Get new Copilot runtimes before they're stable. Off uses stable releases."
+              checked={runtimeChannel(cli) === "prerelease"}
+              disabled={!!busy || cliBusy}
+              onChange={(on) => void setRuntimeChannel(p, on)}
+            />
           )}
           {p.connected && (p.account || p.plan || managed) && (
             <ValueRow label="Account" help={[p.account || "Signed in", managed].filter(Boolean).join(" · ")} value={p.plan ?? ""} />
@@ -599,7 +638,7 @@ export default function ProviderSettings({
 }
 
 /** OpenCode's model services: the connected ones, and Connect a service… */
-function Services({ provider, ask }: { provider: ProviderStatus; ask: Ask }) {
+export function Services({ provider, ask }: { provider: ProviderStatus; ask: Ask }) {
   const [list, setList] = useState<ProviderService[]>();
   const [error, setError] = useState("");
   const [connecting, setConnecting] = useState(false);

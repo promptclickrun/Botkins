@@ -250,7 +250,7 @@ test("OMP session and resume records are dropped across chats, forks, group memb
           sessionProvider: "omp",
           sessionFolder: "/tmp/old-omp-folder",
           sessions: {
-            botkins: { through: 2 },
+            botkins: { through: 2, accountPerson: "owner" },
             omp: { ref: "omp-resume-id-2", folder: "/tmp/old-omp-folder", through: 4 },
           },
           messages: [
@@ -371,7 +371,7 @@ test("OMP session and resume records are dropped across chats, forks, group memb
 
   const both = ws.chat("botkins-then-omp");
   assert.equal(both.sessions?.omp, undefined);
-  assert.deepEqual(both.sessions?.botkins, { through: 2 });
+  assert.deepEqual(both.sessions?.botkins, { through: 2, accountPerson: "owner" });
   assert.equal(both.sessionId, "multi-harness-sid", "shared sessionId is kept when another harness remains");
   assert.equal(both.sessionFolder, undefined, "stale omp sessionFolder is cleared when remaining provider has no folder");
   assert.equal(both.sessionProvider, "botkins");

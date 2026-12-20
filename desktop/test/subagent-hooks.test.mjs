@@ -52,7 +52,7 @@ test("a child that answers: one subagentStart and one subagentStop, with its sta
   let launched;
   const { ws, events, log } = await setup(t, async (id, options, session) => {
     if (id.includes("-sub-")) return { data: { content: "child answer" } };
-    launched = JSON.parse(await session.tool("subagent_run", { task: "Look it up", label: "Lookup" }));
+    launched = JSON.parse(await session.tool("subagent_run", { async: false, task: "Look it up", label: "Lookup" }));
     return { data: { content: "parent got: " + launched.reply } };
   });
   const chatId = ws.createChat("pip");
@@ -83,7 +83,7 @@ test("what subagentStart adds goes before the child's task, and modifiedResponse
   const first = [];
   const { ws } = await setup(t, async (id, options, session) => {
     if (id.includes("-sub-")) return first.push(options.prompt), { data: { content: "original" } };
-    const r = JSON.parse(await session.tool("subagent_run", { task: "Do it" }));
+    const r = JSON.parse(await session.tool("subagent_run", { async: false, task: "Do it" }));
     return { data: { content: "parent got: " + r.reply } };
   }, { answers: { subagentStart: { additionalContext: "START CTX" }, subagentStop: { modifiedResponse: "REWRITTEN" } } });
   const chatId = ws.createChat("pip");
@@ -101,7 +101,7 @@ test("a plugin's subagentStop can't keep a child going: Botkins keeps no block f
   const prompts = [];
   const { ws, events } = await setup(t, async (id, options, session) => {
     if (id.includes("-sub-")) return prompts.push(options.prompt), { data: { content: "try " + prompts.length } };
-    const r = JSON.parse(await session.tool("subagent_run", { task: "Work" }));
+    const r = JSON.parse(await session.tool("subagent_run", { async: false, task: "Work" }));
     return { data: { content: r.reply } };
   }, { answers: { subagentStop: { decision: "block", reason: "child keep going" } } });
   const chatId = ws.createChat("pip");
@@ -118,7 +118,7 @@ test("a child that fails, and one that is stopped: a subagentStart and no subage
       await tick(300);
       return { data: { content: "too late" } };
     }
-    const failed = JSON.parse(await session.tool("subagent_run", { task: "boom", label: "Breaks" }));
+    const failed = JSON.parse(await session.tool("subagent_run", { async: false, task: "boom", label: "Breaks" }));
     const slow = JSON.parse(await session.tool("subagent_run", { task: "slow", label: "Slow", async: true }));
     while (!events().some((e) => e.event === "subagentStart" && e.agentId === slow.id)) await tick(5);
     const stopped = JSON.parse(await session.tool("subagent_stop", { id: slow.id }));
@@ -139,7 +139,7 @@ test("parallel children: one start and one stop each, every callback with its ow
       await tick(task === "alpha" ? 60 : 5);
       return { data: { content: "did " + task } };
     }
-    const r = JSON.parse(await session.tool("subagent_run", { tasks: [{ task: "alpha", label: "A" }, { task: "beta", label: "B" }, { task: "gamma", label: "C" }] }));
+    const r = JSON.parse(await session.tool("subagent_run", { async: false, tasks: [{ task: "alpha", label: "A" }, { task: "beta", label: "B" }, { task: "gamma", label: "C" }] }));
     return { data: { content: r.results.map((x) => x.id).join(",") } };
   });
   const chatId = ws.createChat("pip");
@@ -164,20 +164,25 @@ test("no subagent hook for a plugin that is off, or a turn without plugin access
   };
   const reply = async (id, options, session) => {
     if (id.includes("-sub-")) return { data: { content: "child" } };
-    const r = JSON.parse(await session.tool("subagent_run", { task: "x" }));
+    const r = JSON.parse(await session.tool("subagent_run", { async: false, task: "x" }));
     return { data: { content: r.status } };
   };
   const off = await setup(t, reply, { enabled: false });
   assert.equal(off.ws.chat(await run(off)).messages.at(-1).text, "Done");
   assert.deepEqual(off.events(), []);
-  // No plugin access: the turn has no hooks, so neither the child's session nor its lifecycle has any.
+  // Without plugin access only the host's isolated command-home guard remains.
   const bare = await setup(t, reply);
   bare.ws.accessForTurn = () => ({ member: true, skills: true, mcp: true, plugins: false });
   const chatId = await run(bare);
   assert.equal(bare.ws.chat(chatId).messages.at(-1).text, "Done");
   assert.deepEqual(bare.events(), []);
   const childId = [...bare.log.sessions.keys()].find((k) => k.includes("-sub-"));
-  assert.equal(bare.log.configs.get(childId).hooks, undefined);
+  const { handlers } = bare.log.configs.get(childId).hooks;
+  assert.deepEqual(Object.keys(handlers), ["onPreToolUse"]);
+  assert.equal(await handlers.onPreToolUse({ toolName: "read" }), undefined);
+  const shell = await handlers.onPreToolUse({ toolName: "bash", toolArgs: { command: "pwd" } });
+  assert.match(shell.modifiedArgs.command, /^export HOME=.*; pwd$/);
+  assert.deepEqual(bare.events(), []);
 });
 
 // A plugin updated under the same id while a child runs: the child's late hook belongs to the
@@ -190,7 +195,7 @@ async function lateChild(t, { update }) {
       await gate;
       return { data: { content: "late answer" } };
     }
-    const r = JSON.parse(await session.tool("subagent_run", { task: "Slow work", label: "Slow" }));
+    const r = JSON.parse(await session.tool("subagent_run", { async: false, task: "Slow work", label: "Slow" }));
     return { data: { content: r.status + ":" + (r.reply ?? "") } };
   });
   const chatId = s.ws.createChat("pip");

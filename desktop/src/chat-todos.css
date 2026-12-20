@@ -1,0 +1,57 @@
+.chathead:has(.chat-todos) { container: todo-header / inline-size; }
+.chathead .chat-todos {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  flex: none;
+  min-height: 44px;
+  padding-inline: 6px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--ink);
+  font-size: .88rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  -webkit-app-region: no-drag;
+}
+.chathead .chat-todos[data-issue="failed"] { color: var(--danger); }
+.chathead .chat-todos[data-issue="blocked"] { color: var(--warning); }
+.chathead .chat-todos:is(:hover, :focus-visible, [aria-expanded="true"]) { background: var(--hover); }
+@container todo-header (max-width: 540px) {
+  .chat-todos span, .chathead-details span { display: none; }
+  .chathead .chathead-tools { gap: 0; }
+  .chathead .chat-todos { padding-inline: 2px; }
+}
+.chat-todo-panel[open] {
+  position: relative;
+  inset: auto;
+  display: flex;
+  flex-direction: column;
+  flex: none;
+  width: 326px;
+  height: auto;
+  max-height: none;
+  margin: 0;
+  padding: 12px;
+  box-sizing: border-box;
+  border: 0;
+  border-inline-start: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink);
+}
+.chat-todo-panel[open]:modal {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  width: min(440px, 100% - 24px);
+  max-height: calc(100dvh - 32px);
+  border: 0;
+  border-radius: var(--radius);
+}
+.chat-todo-panel::backdrop { background: rgb(0 0 0 / 35%); }
+.chat-todo-panel > header { display: flex; align-items: center; justify-content: space-between; padding-inline-start: 12px; }
+.chat-todo-panel > header button { min-width: 44px; min-height: 44px; }
+.chat-todo-panel .canvas-drawer { max-height: none; min-height: 0; overflow-wrap: anywhere; }
+.chat-todo-panel .canvas-drawer .secondary { margin: 8px; white-space: normal; }

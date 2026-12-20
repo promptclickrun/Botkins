@@ -81,8 +81,8 @@ export type TaskHandoffRailModel = {
 };
 
 /** True when a chat message was sent by another bot, or by an agent outside Botkins: nobody typed it, so it is never a person's bubble. */
-export function isAgentMessage(message: Pick<Message, "role" | "from"> | null | undefined): message is Pick<Message, "role" | "from"> & { from: MessageFrom } {
-  return !!message && message.role === "user" && (message.from?.kind === "bot" || message.from?.kind === "agent");
+export function isAgentMessage(message: Pick<Message, "role" | "from" | "handoffFrom"> | null | undefined): boolean {
+  return message?.role === "user" && (message.from?.kind === "bot" || message.from?.kind === "agent" || message.handoffFrom?.via === "thread");
 }
 
 /** Human-readable channel label for a message nobody typed. */
@@ -130,7 +130,7 @@ export function buildIncomingRail(
     accessibleChatIds?: ReadonlySet<string>;
   } = {},
 ): IncomingAgentRailModel | null {
-  if (!isAgentMessage(message)) return null;
+  if (!isAgentMessage(message) || !message.from) return null;
   const from = message.from;
   // An outside agent's id is its own computer's, so it is never looked up among this chat's bots:
   // a bot that happened to carry the same id would lend it a face and a name.

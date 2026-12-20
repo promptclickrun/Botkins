@@ -24,7 +24,8 @@ import {
   unscopeId,
   unscopeValueForHost,
 } from "../desktop/unified-hosts.mjs";
-import { RemoteHosts } from "../desktop/remotehosts.mjs";
+import { RemoteHosts, snapshotOf } from "../desktop/remotehosts.mjs";
+import { remoteWindow } from "../desktop/remote-window.mjs";
 import { decide } from "../desktop/notify.mjs";
 import { hostsApi } from "../desktop/terminal/control-hosts.mjs";
 
@@ -107,6 +108,46 @@ const makeRemoteSnap = (suffix) => ({
   tasks: [{ id: "task-" + suffix, botId: "bot-" + suffix, title: "Restart " + suffix }],
   spaces: [{ id: "sp-" + suffix, name: "Ops " + suffix, panels: [] }],
   prefs: { theme: "light" },
+});
+
+test("a private follow-up cannot cross a host switch or use its matter namespace as a Link address", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "following-host-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const remote = new RemoteHosts({ file: join(dir, "hosts.json"), changed() {} });
+  const sent = [];
+  const improvement = { version: 1, hostId: "store-a", following: [] };
+  remote.hosts = [{ id: "link-a", name: "Studio" }];
+  remote.current = "link-a";
+  remote.state = "online";
+  remote.parts = { improvement, meta: { capabilities: ["continuous-improvement-v1"], you: { kind: "owner" } } };
+  remote.client = { call: async (...args) => sent.push(args) };
+  const request = { version: 1, type: "track", hostId: "store-a", title: scopeId("link-b", "other") };
+  await remote.call("improvementMutate", [request]);
+  assert.deepEqual(sent, [["improvementMutate", request]]);
+  assert.equal(snapshotOf(remote.parts).improvement, improvement);
+  assert.equal(composeUnifiedDesktopState({ ...makeLocalSnap(), improvement }).improvement, undefined);
+  for (const method of ["improvementRead", "improvementMutate"]) {
+    assert.equal(routeUnifiedCall(method, [request], { settingsHost: "link-b" }).kind, "unavailable");
+    await assert.rejects(remote.call(method, [{ ...request, hostId: "store-b" }]));
+  }
+  remote.parts.meta.you = { kind: "member" };
+  assert.equal(snapshotOf(remote.parts).improvement, undefined);
+  await assert.rejects(remote.call("improvementMutate", [request]));
+  assert.equal(sent.length, 1);
+});
+
+test("after an asynchronous queue restore, promotion cannot put a private title on a different computer", async () => {
+  const sent = [];
+  const remote = {
+    selection: 2, isUnified: () => false, inUse: () => ({ id: "link-b", state: "online" }),
+    bind: () => ({ still: () => true, capabilities: ["continuous-improvement-v1"], call: (name, args) => sent.push([name, args]) }),
+  };
+  const route = remoteWindow({ remote, host: {}, local: () => assert.fail("local fallback") });
+  const goal = { title: "Private title", category: "other" };
+  await assert.rejects(route.call("goalCreate", [goal, { selection: 1, hostId: "link-a" }]), /computer changed/);
+  assert.equal(sent.length, 0);
+  await route.call("goalCreate", [goal, { selection: 2, hostId: "link-b" }]);
+  assert.deepEqual(sent, [["goalCreate", [goal]]]);
 });
 
 test("scopeId and parseScopedId round-trip arbitrary host and entity IDs including tildes", () => {
@@ -757,6 +798,23 @@ test("unified desktop rescopes projectArtifacts and add/removeProjectArtifact ID
     scopeId("srv-a", "art-2"),
   ]);
   assert.deepEqual(rescopeResult("removeProjectArtifact", "srv-a", ["art-2"]), [scopeId("srv-a", "art-2")]);
+});
+
+test("unified desktop routes a project's notebook by its project alone and scopes its notes' bot and task", () => {
+  const project = scopeId("srv-a", "p1");
+  // A note's words that look like another computer's id never pick the computer or change.
+  const text = "See " + scopeId("srv-b", "chat-9") + " for details.";
+  assert.deepEqual(routeUnifiedCall("saveProjectNote", [project, { kind: "finding", text, replaces: "n_1" }]), { kind: "remote", hostId: "srv-a", name: "saveProjectNote", args: ["p1", { kind: "finding", text, replaces: "n_1" }] });
+  assert.deepEqual(routeUnifiedCall("resolveProjectNote", [project, "n_1", text]), { kind: "remote", hostId: "srv-a", name: "resolveProjectNote", args: ["p1", "n_1", text] });
+  assert.deepEqual(routeUnifiedCall("projectNotebook", [project, { task: scopeId("srv-a", "t1"), query: text }]), { kind: "remote", hostId: "srv-a", name: "projectNotebook", args: ["p1", { task: "t1", query: text }] });
+  assert.deepEqual(routeUnifiedCall("projectNotebook", ["p1", { query: text }]), { kind: "local", args: ["p1", { query: text }] });
+  assert.equal(routeUnifiedCall("projectNotebook", [project], { availableHostIds: [] }).kind, "unavailable");
+  const note = { id: "n_1", kind: "handoff", text: "Next", botId: "b1", task: { id: "t1", title: "Parser" }, replaces: "n_0" };
+  const page = rescopeResult("projectNotebook", "srv-a", { notes: [note, { ...note, botId: undefined, task: { title: "Gone" } }], next: "4" });
+  assert.deepEqual(page.notes[0], { ...note, botId: scopeId("srv-a", "b1"), task: { id: scopeId("srv-a", "t1"), title: "Parser" } });
+  assert.deepEqual(page.notes[1].task, { title: "Gone" });
+  assert.equal(page.next, "4");
+  assert.equal(rescopeResult("resolveProjectNote", "srv-a", note).id, "n_1");
 });
 
 test("routeUnifiedCall routes simulators.* by chatId without stripping args[0].hostId for multi-hop Node Hosts", () => {

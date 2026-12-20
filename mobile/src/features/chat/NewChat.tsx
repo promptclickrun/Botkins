@@ -1,5 +1,5 @@
 import { type MenuAction, MenuView } from "@react-native-menu/menu";
-import { router, useLocalSearchParams } from "expo-router";
+import { router, useLocalSearchParams, useNavigation } from "expo-router";
 import { Check, ChevronsUpDown } from "lucide-react-native";
 import { useMemo, useState } from "react";
 import { ActivityIndicator, View } from "react-native";
@@ -9,7 +9,7 @@ import { inboxChatChoices } from "@/features/home/inbox";
 import { useWorkAccess } from "@/features/home/useWorkAccess";
 import { FolderChoice } from "../projects/ProjectFolders";
 import { useChatPrefs } from "@/state/chatPrefs";
-import { inboxChatParams } from "./open";
+import { openChat } from "./navigate";
 import { useBots, useCan, useHostCapability, useThreadProjects } from "@/state/hooks";
 import { api, attempt, boundApi } from "@/state/link";
 import { useApp } from "@/state/store";
@@ -51,7 +51,8 @@ function BotChoice({ bot, multi, selected, busy, disabled, onPress }: { bot: Bot
 export default function NewChat() {
   const { colors } = useTheme();
   // `project`: "New chat in this project" on a project's page starts with it chosen.
-  const { botId, project, inbox } = useLocalSearchParams<{ botId?: string; project?: string; inbox?: Kind }>();
+  const { botId, project, inbox, fromThreads } = useLocalSearchParams<{ botId?: string; project?: string; inbox?: Kind; fromThreads?: string }>();
+  const navigation = useNavigation();
   const access = useWorkAccess();
   const allBots = useBots();
   const allProjects = useThreadProjects();
@@ -117,8 +118,8 @@ export default function NewChat() {
     const id = await attempt(projectId
       ? bound.startProjectChat(botIds, projectId, savedMode ? chosen?.mode ?? "default" : mode, folder)
       : botIds.length === 1 ? bound.createChat(botIds[0]) : bound.createGroupChat(botIds));
-    if (id && isCurrent()) router.replace({ pathname: "/chat/[id]", params: { id, ...(inbox && inboxChatParams()) } });
-    else setBusy(null);
+    if (!id || !isCurrent() || !navigation.isFocused()) return setBusy(null);
+    openChat(id, undefined, { fromThreads: fromThreads === "1", replace: true });
   };
   const toggle = (id: string) => {
     const key = keyFor(id);

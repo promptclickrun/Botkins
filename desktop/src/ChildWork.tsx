@@ -1,20 +1,17 @@
-// Subagents and teammate workers ("child-work-v1") in the window: the rail over the message box
-// (WorkerLedger, where the Workers notch was; ContextRail.tsx), the Agents panel in the side pane
-// (nested rows on a rail, live status and elapsed time, a hover card, Stop), a worker's history read
-// as a conversation with its Tools beside it, its rows under the parent chat in Threads, and
-// Activity's Workers table. The panel's layout follows T3 Code's Agents panel
+// Subagents and teammate workers ("child-work-v1") in the window: the Agents panel in the side pane
+// (nested rows on a rail, live status and elapsed time, a hover card, Stop, and one worker's History
+// and Tools), its rows under the parent chat in Threads, and Activity's Workers table. A worker
+// opens as a chat of its own in the chat pane (WorkerChat.tsx). The panel's layout follows T3 Code's Agents panel
 // (apps/web/src/components/chat/ThreadSubagentsPanel.tsx, MIT; see THIRD-PARTY-NOTICES.txt). The
 // plain logic is shared with the phone (src/shared/childWork.ts, src/shared/contextRail.ts).
-import { memo, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { createContext, memo, useContext, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { AtSign, Ban, Bot as BotIcon, Check, ChevronDown, ChevronLeft, ChevronRight, CircleAlert, GitFork, ListTodo, Square, Users, Wrench, X } from "lucide-react";
 import { BotAvatar } from "./Avatar";
 import { StepDetailBody, useNow } from "./ChatActivity";
-import { ContextRail, type RailSegment } from "./ContextRail";
 import { useAsk } from "./Pages";
 import RequestPanel from "./RequestPanel";
 import { observeVisibleAnimation } from "./visibleAnimation";
-import { agentsRailSegment } from "./shared/contextRail";
 import {
   CHILD_WORK_CAP,
   chatWorkersLine,
@@ -53,7 +50,7 @@ export function showsWorkers(state: Pick<State, "remote" | "childWork">) {
   return Array.isArray(state.childWork) && (!using || using.capabilities.includes(CHILD_WORK_CAP));
 }
 
-const plainError = (e: unknown) => (e instanceof Error ? e.message : String(e)).replace(/^Error invoking remote method '[^']+':\s*(Error:\s*)?/, "");
+export const plainError = (e: unknown) => (e instanceof Error ? e.message : String(e)).replace(/^Error invoking remote method '[^']+':\s*(Error:\s*)?/, "");
 
 /** A worker's face: its own bot's Bloub for a teammate, a small "S" mark for a subagent. */
 export function WorkerMark({ row, bots, size = 20 }: { row: ChildWorkRow; bots: Bot[]; size?: number }) {
@@ -61,12 +58,12 @@ export function WorkerMark({ row, bots, size = 20 }: { row: ChildWorkRow; bots: 
   if (bot) return <BotAvatar bot={bot} size={size} />;
   return (
     <span className="cw-glyph" style={{ width: size, height: size }} aria-hidden="true">
-      {row.kind === "teammate" ? "T" : "S"}
+      {row.kind === "mcp" ? "M" : row.kind === "teammate" ? "T" : "S"}
     </span>
   );
 }
 
-function StatusBadge({ row }: { row: ChildWorkRow }) {
+export function StatusBadge({ row }: { row: ChildWorkRow }) {
   return <span className={"badge cw-badge tone-" + statusTone[row.status] + " " + row.status}>{statusWords[row.status]}</span>;
 }
 
@@ -74,15 +71,15 @@ function StatusBadge({ row }: { row: ChildWorkRow }) {
 const Dot = ({ row }: { row: ChildWorkRow }) => <i className={"cw-dot " + row.status} aria-hidden="true" />;
 
 /** Stop one worker, after a yes. Answers whether it was asked to stop. */
-function useStopWorker() {
+export function useStopWorker() {
   const { ask, node } = useAsk();
   const [error, setError] = useState<string>();
   const [stopping, setStopping] = useState<string>();
   const stop = async (row: ChildWorkRow, parentName: string) => {
     const yes = await ask({
       title: "Stop " + row.label + "?",
-      body: "It stops where it is, and " + parentName + " gets what it found so far.",
-      confirm: "Stop worker",
+      body: row.kind === "mcp" ? "The server may finish before it receives your request. Check Activity for the outcome." : "It stops where it is, and " + parentName + " gets what it found so far.",
+      confirm: row.kind === "mcp" ? "Request stop" : "Stop worker",
       danger: true,
     });
     if (yes === null) return;
@@ -147,42 +144,12 @@ export const ThreadWorkers = memo(function ThreadWorkers({ rows, bots, selected,
   );
 });
 
-/* ------------------------------------------------------------------ the rail over the message box */
-
-/** The id `open` is given to show the Agents list itself rather than one worker's history. */
+/** Open the Agents list itself rather than one worker's history. */
 export const AGENTS_LIST = "";
-
-/**
- * The rail over the message box, where the Workers notch was (the same name and props, so the
- * chat mounts it as before): the Agents segment ("1/2": running of this turn's workers; amber when
- * one needs you), the side pane's segment, and any segment another feature registered
- * (ContextRail.tsx). A tap on Agents opens the Agents panel in the side pane.
- */
-export function WorkerLedger({
-  chatId,
-  rows,
-  activeRunId,
-  selectedId,
-  open,
-}: {
-  /** The chat the rail sits in: a chat with no agents still has a rail (its side pane, pull requests, files). */
-  chatId?: string;
-  rows: ChildWorkRow[];
-  bots: Bot[];
-  activeRunId?: string;
-  selectedId?: string;
-  open: (row: ChildWorkRow) => void;
-}) {
-  const words = agentsRailSegment(rows, activeRunId);
-  const first = rows[0];
-  const agents: RailSegment | null =
-    words && first ? { ...words, Icon: Users, selected: selectedId !== undefined, onPress: () => open({ ...first, id: AGENTS_LIST }) } : null;
-  return <ContextRail chatId={chatId ?? first?.chatId} own={[agents]} />;
-}
 
 /* ------------------------------------------------------------------ the Agents panel */
 
-const KIND_ICONS = { subagent: BotIcon, teammate: Users, helper: Wrench, agent: AtSign, task: ListTodo } as const;
+const KIND_ICONS = { subagent: BotIcon, teammate: Users, helper: Wrench, mcp: Wrench, agent: AtSign, task: ListTodo } as const;
 
 /** A row's 24px round mark: the worker bot's own Bloub (bare, as Bloubs are shown), or its kind's icon in a circle. */
 function AgentMark({ row, bots }: { row: ChildWorkRow; bots: Bot[] }) {
@@ -247,7 +214,7 @@ function AgentCard({ id, row, place, task, parentName }: { id: string; row: Chil
   const effort = reasoningWords(row.reasoningEffort);
   const facts: [string, string][] = [
     ["Kind", kindWords(row) + " of " + parentName],
-    ["Model", modelWords(row)],
+    [row.kind === "mcp" ? "Runs on" : "Model", modelWords(row)],
     ...(effort ? [["Effort", effort] as [string, string]] : []),
     ["Runs on", row.host ?? "This computer"],
     ["Status", statusWords[row.status] + " · " + elapsedWords(row)],
@@ -435,7 +402,7 @@ function AgentsList({ state, rows, open }: { state: State; rows: ChildWorkRow[];
 
 type DetailTab = "history" | "tools";
 
-function useWorkerDetail(row: ChildWorkRow) {
+export function useWorkerDetail(row: ChildWorkRow, visible: boolean) {
   const [detail, setDetail] = useState<ChildWorkDetail | null>();
   const [failed, setFailed] = useState<string>();
   const [retrySeq, setRetrySeq] = useState(0);
@@ -446,6 +413,7 @@ function useWorkerDetail(row: ChildWorkRow) {
     setFailed(undefined);
   }, [row.chatId, row.id]);
   useEffect(() => {
+    if (!visible) return;
     let live = true;
     const read = window.botkins.childWorkDetail;
     if (typeof read !== "function") {
@@ -472,7 +440,7 @@ function useWorkerDetail(row: ChildWorkRow) {
       live = false;
       if (timer) clearInterval(timer);
     };
-  }, [row.chatId, row.id, row.steps, row.status, row.latest?.id, row.latest?.status, row.intent, row.finished, working, retrySeq]);
+  }, [row.chatId, row.id, row.steps, row.status, row.latest?.id, row.latest?.status, row.intent, row.finished, working, retrySeq, visible]);
   const retry = () => {
     setFailed(undefined);
     setRetrySeq((n) => n + 1);
@@ -487,7 +455,7 @@ function StepIconGlyph({ status }: { status?: string }) {
   return <X size={13} className="bad" aria-hidden="true" />;
 }
 
-function toStep(step: ChildWorkStepView): Step {
+export function toStep(step: ChildWorkStepView): Step {
   return {
     id: step.id,
     name: step.name ?? step.label,
@@ -500,7 +468,7 @@ function toStep(step: ChildWorkStepView): Step {
   };
 }
 
-function WorkerStepCard({
+export function WorkerStepCard({
   step,
   chatId,
   runId,
@@ -609,25 +577,24 @@ function HistoryEntry({ item, row, parentName }: { item: WorkerHistoryItem; row:
 }
 
 /**
- * Shared body of a worker's detail view: its specs, then History (its task, steps, thinking and
- * messages in time order, then its answer or how it ended, as a conversation) and Tools, with Stop.
+ * Opens a worker as a chat of its own in the chat pane (WorkerChat.tsx), where a subagent takes the
+ * person's messages. The window provides it; a place without it (a side pane on its own) offers no way there.
  */
-function WorkerDetailBody({
-  state,
-  row,
-  compact,
-  back,
-  backLabel,
-}: {
-  state: State;
-  row: ChildWorkRow;
-  compact?: boolean;
-  back?: () => void;
-  backLabel?: string;
-}) {
-  const { detail, failed, retry } = useWorkerDetail(row);
+export const OpenWorkerChat = createContext<((row: ChildWorkRow) => void) | undefined>(undefined);
+
+/**
+ * One worker in the side pane's Agents tab: its specs, then History (its task, steps, thinking and
+ * messages in time order, then its answer or how it ended) and Tools, with Stop, a way back to the
+ * list, and a way on to its own chat.
+ */
+function WorkerDetailBody({ state, row, back }: { state: State; row: ChildWorkRow; back: () => void }) {
+  const openChat = useContext(OpenWorkerChat);
+  const thread = useRef<HTMLElement>(null);
+  const [visible, setVisible] = useState(false);
+  useEffect(() => observeVisibleAnimation(thread.current, (_, onScreen) => setVisible(onScreen)), []);
+  const { detail, failed, retry } = useWorkerDetail(row, visible);
   const [tab, setTab] = useState<DetailTab>("history");
-  const now = useNow(isWorking(row));
+  const now = useNow(visible && isWorking(row));
   const { stop, node, error, stopping } = useStopWorker();
   const parent = state.chats.find((c) => c.id === row.chatId);
   const parentBot = state.bots.find((b) => b.id === (row.botId ?? parent?.botId));
@@ -641,22 +608,14 @@ function WorkerDetailBody({
   const working = isWorking(row);
 
   return (
-    <section className={"cw-thread" + (compact ? " compact" : "")} aria-label={row.label}>
-      {compact && back && (
-        <button type="button" className="cw-crumb cw-back" onClick={back}>
-          <ChevronLeft size={14} aria-hidden="true" />
-          {backLabel || "All agents"}
-        </button>
-      )}
+    <section ref={thread} className="cw-thread compact" aria-label={row.label}>
+      <button type="button" className="cw-crumb cw-back" onClick={back}>
+        <ChevronLeft size={14} aria-hidden="true" />
+        All agents
+      </button>
       <div className="cw-thread-head" role="group" aria-label="Worker">
-        <WorkerMark row={row} bots={state.bots} size={compact ? 28 : 36} />
+        <WorkerMark row={row} bots={state.bots} size={28} />
         <div className="cw-thread-title">
-          {back && !compact && (
-            <button type="button" className="cw-crumb" onClick={back}>
-              <ChevronLeft size={14} aria-hidden="true" />
-              {backLabel || parent?.title || "Parent chat"}
-            </button>
-          )}
           <h2>{row.label}</h2>
           <div className="cw-specs">
             <StatusBadge row={row} />
@@ -665,12 +624,6 @@ function WorkerDetailBody({
             {effort && <span className="cw-effort-tag">Reasoning: {effort}</span>}
           </div>
         </div>
-        {!compact && row.stoppable && working && (
-          <button type="button" className="secondary danger" disabled={stopping === row.id} onClick={() => void stop(row, parentName)}>
-            <Square size={13} aria-hidden="true" />
-            {stopping === row.id ? "Stopping…" : "Stop"}
-          </button>
-        )}
       </div>
 
       <div className="cw-detail-tabs" role="tablist" aria-label="Worker detail sections">
@@ -728,17 +681,18 @@ function WorkerDetailBody({
       </div>
 
       <footer className="cw-thread-foot">
-        <span>{kindWords(row)} of {parentName} · read-only</span>
-        {compact && row.stoppable && working ? (
+        <span>{kindWords(row)} of {parentName}</span>
+        {openChat && (
+          <button type="button" className="secondary" onClick={() => openChat(row)}>
+            Open chat
+          </button>
+        )}
+        {row.stoppable && working ? (
           <button type="button" className="secondary danger" disabled={stopping === row.id} onClick={() => void stop(row, parentName)}>
             <Square size={13} aria-hidden="true" />
             {stopping === row.id ? "Stopping…" : "Stop worker"}
           </button>
-        ) : !compact && back ? (
-          <button type="button" className="secondary" onClick={back}>
-            Open parent chat
-          </button>
-        ) : (
+        ) : !openChat && (
           <StatusBadge row={row} />
         )}
       </footer>
@@ -754,16 +708,8 @@ function WorkerDetailBody({
  */
 export function WorkerInspectorPanel({ state, rows, selectedId, select }: { state: State; rows: ChildWorkRow[]; selectedId?: string; select: (id: string | undefined) => void }) {
   const row = selectedId ? rows.find((r) => r.id === selectedId) : undefined;
-  if (row) return <WorkerDetailBody key={row.id} state={state} row={row} compact back={() => select(AGENTS_LIST)} backLabel="All agents" />;
+  if (row) return <WorkerDetailBody key={row.id} state={state} row={row} back={() => select(AGENTS_LIST)} />;
   return <AgentsList state={state} rows={rows} open={(picked) => select(picked.id)} />;
-}
-
-/**
- * A worker as a read-only thread (reached from Threads or Activity): breadcrumb back to the parent
- * chat, its History and Tools, and Stop in the header.
- */
-export function WorkerThread({ state, row, back }: { state: State; row: ChildWorkRow; back: () => void }) {
-  return <WorkerDetailBody key={row.id} state={state} row={row} back={back} />;
 }
 
 /* ------------------------------------------------------------------ Activity */

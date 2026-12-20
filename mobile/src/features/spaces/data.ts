@@ -15,7 +15,9 @@ import { runMarkSpacesRead } from "@/features/chat/unread";
 import { onComputerChange, showToast, useApp } from "@/state/store";
 import type { FrameState } from "@/ui";
 import { type PanelPin, setPrefs, usePrefs } from "@/state/prefs";
-import { applyArrangement, type Arrangement, hasPanelPin, snapshotConfirmBody, spaceRoute, withPanelPin, withPin } from "./logic";
+import { appTab, type AppTab, isAppTab } from "@/state/tabs";
+import { galleryApps, type SpaceApp } from "../../../../desktop/src/shared/spaceApps";
+import { applyArrangement, type Arrangement, MAX_PANEL_PINS, snapshotConfirmBody, spaceRoute, withPanelPin, withPin } from "./logic";
 
 const NONE: SpaceSummary[] = [];
 
@@ -183,7 +185,7 @@ export const openSpace = (id: string) => router.push(spaceRoute(id) as unknown a
 /** The list of spaces: its tab while Spaces is on the bar, otherwise its page. */
 export const openSpaces = () => openPlace("spaces");
 export const openShare = (id: string) => router.push(("/space/share?id=" + encodeURIComponent(id)) as unknown as Href);
-export const openNewPanel = (spaceId: string) => router.push(("/space/new-panel?spaceId=" + encodeURIComponent(spaceId)) as unknown as Href);
+export const openNewPanel = (spaceId: string, standalone = false) => router.push({ pathname: "/space/new-panel", params: { spaceId, ...(standalone && { standalone: "1" }) } } as Href);
 export const openPanel = (spaceId: string, panelId: string) => router.push(spaceRoute(spaceId, panelId) as unknown as Href);
 
 /**
@@ -238,9 +240,50 @@ export function setSpaceOpen(id: string, open: boolean) {
 }
 
 /** Whether a panel is pinned to Home, and the way to pin it or take it off. Kept on this phone. */
-export const usePanelPinned = (spaceId: string, panelId: string) => usePrefs((prefs) => hasPanelPin(prefs.homePanels, { spaceId, panelId }));
+export const usePanelPinned = (_spaceId: string, panelId: string) => usePrefs(prefs => prefs.homePanels.some(p => p.panelId === panelId));
+
+export function useAppShortcuts() {
+  const spaces = useSpaces();
+  const saved = usePrefs(p => p.homePanels);
+  return useMemo(() => {
+    const all = new Map(galleryApps(spaces).filter(({ app }) => !app.hidden).map(entry => [entry.app.id, entry]));
+    const pins = new Map<AppTab, { space: SpaceSummary; app: SpaceApp }>();
+    for (const pin of saved) {
+      const entry = all.get(pin.panelId);
+      if (entry) pins.set(appTab(pin.panelId), entry);
+    }
+    return pins;
+  }, [spaces, saved]);
+}
 /** `quiet`: nothing is said (a panel that is gone takes its pin with it). */
 export function setPanelPinned(pin: PanelPin, on: boolean, quiet = false) {
-  setPrefs({ homePanels: withPanelPin(usePrefs.getState().homePanels, pin, on) });
-  if (!quiet) showToast(on ? "Pinned to Home" : "Taken off Home", "success");
+  const save = () => {
+    const { homePanels, bar, barLayout } = usePrefs.getState();
+    if (on && homePanels.length >= MAX_PANEL_PINS && !homePanels.some(p => p.panelId === pin.panelId)) {
+      showToast("Unpin a Space before adding another shortcut.", "error");
+      return;
+    }
+    const next = withPanelPin(homePanels.filter(p => p.panelId !== pin.panelId), pin, on);
+    const kept = new Set(next.map(p => appTab(p.panelId)));
+    const retain = (id: string) => !isAppTab(id) || kept.has(id);
+    setPrefs({ homePanels: next, bar: bar.filter(retain), barLayout: barLayout.filter(retain) });
+    if (!quiet) showToast(on ? "Pinned to More" : "Unpinned from Home", "success");
+  };
+  if (on || quiet) save();
+  else Alert.alert("Unpin from Home?", "This removes the shortcut from your menu and tabs. The app stays in Spaces.", [{ text: "Cancel", style: "cancel" }, { text: "Unpin", style: "destructive", onPress: save }]);
+}
+
+export function shareApp(space: SpaceSummary, panelId: string) {
+  if (space.standalone) return openShare(space.id);
+  const pairing = useApp.getState().pairing;
+  Alert.alert("Share this app separately?", "It keeps its Team access and leaves the old page and any link to that page. Other apps stay where they are.", [
+    { text: "Cancel", style: "cancel" },
+    { text: "Continue", onPress: () => {
+      if (!useApp.getState().synced || pairing !== useApp.getState().pairing) return showToast("Open the app again on this computer.", "error");
+      void attempt(api["spaces.movePanel"](panelId, { spaceId: space.id, before: null, standalone: true }).then(result => {
+        if (!result?.id) throw new Error("Update the app on your computer to share this Space.");
+        if (pairing === useApp.getState().pairing) openShare(result.id);
+      }));
+    } },
+  ]);
 }

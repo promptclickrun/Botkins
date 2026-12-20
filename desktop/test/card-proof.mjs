@@ -281,7 +281,8 @@ for (const offer of ["Read notice", undefined]) {
   await card.locator(".proactive-receipt").waitFor();
   assert.match(await card.locator(".proactive-receipt").innerText(), offer ? /Read notice/ : /Back in a day/);
   assert.deepEqual(await p.evaluate(() => window.accepted), [["demo", "run", offer ? "take" : "later"]]);
-  assert.deepEqual(await p.evaluate(() => window.events.slice(1)), offer ? ["reply"] : []);
+  assert.deepEqual(await p.evaluate(() => window.events.slice(1)), [], "a response opens no chat");
+  assert.equal(await p.locator(".board-detail .proactive-card").count(), 1, "the Feed card stays open on its receipt");
 }
 await mount({ goal: true });
 await p.locator(".goal-inline-form input").first().waitFor();
@@ -374,6 +375,43 @@ for (const state of ["dismissed", "dispatched"])
     hist.push({ state, fallback, blocked: event, accepted: "continue" });
   }
 save(dir + "/history.json", JSON.stringify(hist, null, 2));
+
+// Observe actual browser requests as well as the native open-link bridge.
+// A blocked poster must not trigger a speculative request, even briefly.
+const requests = [];
+const observe = request => { if (request.url().includes(".invalid/")) requests.push(request.url()); };
+p.on("request", observe);
+await p.evaluate(() => {
+  window.blocks = [];
+  window.opens = [];
+  window.start({
+    onUrlBlocked: issue => window.blocks.push(issue),
+    onOpenLink: url => window.opens.push(url),
+    urlPolicy: { sanitize: (url, context) => context === "navigation" && url.startsWith("https://allow.invalid/") ? url : null },
+    surface: { surfaceId: "links", version: "1.0", dataModel: { url: "https://deny.invalid/file?SECRET" }, components: [
+      { id: "root", component: "Column", children: ["img", "clip", "bad", "good"] },
+      { id: "img", component: "Image", url: { "@path": "/url" } },
+      { id: "clip", component: "Video", url: "https://deny.invalid/video", posterUrl: "https://deny.invalid/poster" },
+      { id: "bad", component: "Button", labelTemplate: "Blocked destination", action: { functionCall: { "@call": "openUrl", args: { url: { "@path": "/url" } } } } },
+      { id: "good", component: "Button", labelTemplate: "Allowed destination", action: { functionCall: { "@call": "openUrl", args: { url: "https://allow.invalid/docs" } } } },
+    ] },
+  });
+});
+await ready();
+await p.evaluate(() => window.arrive());
+await btn("Blocked destination").click();
+await p.locator(".a2ui-error").waitFor();
+await btn("Allowed destination").click();
+await ready();
+p.off("request", observe);
+const outcome = await p.evaluate(() => ({ opens: window.opens, blocks: window.blocks, events: window.events }));
+assert.deepEqual(requests, []);
+assert.deepEqual(outcome.opens, ["https://allow.invalid/docs"]);
+assert.deepEqual(outcome.events, []);
+assert.deepEqual(outcome.blocks.map(i => [i.code, i.context]), ["media", "media", "media", "navigation"].map(c => ["URL_BLOCKED", c]));
+assert.doesNotMatch(JSON.stringify(outcome.blocks), /SECRET|\/file|\/video|\/poster/);
+save(dir + "/url-policy.json", JSON.stringify({ requests, ...outcome }, null, 2));
+
 const cases = overflowCases().map(([name, components, dataModel]) => [
   name,
   { surfaceId: "fixture", catalogId: "https://botkins.app/a2ui/catalog/v1.json", components, dataModel },

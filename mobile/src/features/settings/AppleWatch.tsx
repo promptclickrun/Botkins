@@ -1,5 +1,5 @@
-// Settings › Apple Watch: which Botkin Start session on the Watch talks to, for the computer in use.
-// The Watch's Sessions page still lists recent chats of every visible Botkin. The choice is this
+// Settings › Apple Watch: the primary Botkin for the Watch app and its complications.
+// The Watch's Chats page still lists recent chats of every visible Botkin. The choice is this
 // phone's (`prefs.watchPrimary`); a Botkin that is gone or hidden falls back to the first visible one.
 import { Check } from "lucide-react-native";
 import { View } from "react-native";
@@ -20,7 +20,7 @@ export default function AppleWatch() {
     setPrefs({ watchPrimary: { ...usePrefs.getState().watchPrimary, [host]: id } });
   };
   return (
-    <Page title="Apple Watch" caption="Start session on your Watch opens a new voice chat with this Botkin.">
+    <Page title="Apple Watch" caption="Choose the Botkin you see on your Watch and watch face.">
       {!host || !bots.length ? (
         <EmptyState title="No Botkins yet" text="Pair with a computer that has a Botkin first." />
       ) : (
@@ -39,7 +39,7 @@ export default function AppleWatch() {
             ))}
           </Group>
           <T variant="caption" color={colors.ink2} style={{ paddingHorizontal: space.sm }}>
-            Swipe up on the Watch to pick any recent chat from any Botkin and talk there instead.
+            Swipe up on your Watch for recent chats. Add My Botkin or Botkins Chat to your watch face or Smart Stack.
           </T>
         </View>
       )}

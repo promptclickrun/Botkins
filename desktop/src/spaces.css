@@ -881,6 +881,37 @@ button.space-tag:hover {
   padding: 6px;
 }
 
+.app-gallery {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(236px, 100%), 1fr));
+  gap: 18px;
+  margin-block: 18px;
+}
+.app-gallery article { position: relative; min-width: 0; overflow: hidden; border: 1px solid var(--line); border-radius: 20px; background: var(--glass-fill-card); }
+.app-gallery article:is(:hover, :focus-within) { border-color: var(--line-strong); }
+.app-card { width: 100%; display: block; color: var(--ink); text-align: left; padding: 0; }
+.app-card:focus-visible { outline-offset: -4px; border-radius: 20px; }
+.app-cover { position: relative; display: grid; place-items: center; aspect-ratio: 1.72; max-height: 218px; }
+.app-cover svg + svg { position: absolute; top: 14px; left: 14px; }
+.app-name { display: flex; align-items: center; gap: 8px; min-height: 54px; font-size: calc(16px * var(--text-scale)); padding: 8px 50px 8px 15px; font-weight: 600; overflow-wrap: anywhere; }
+.app-name i { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
+.app-name :is(svg,i) { flex-shrink: 0; }
+.app-options { position: absolute; bottom: 5px; right: 5px; width: 44px; height: 44px; display: grid; place-items: center; border-radius: 50%; color: var(--ink); }
+.app-share-anchor { position: fixed; z-index: 30; right: 18px; top: 54px; }
+.app-shortcuts { display: grid; gap: 3px; min-width: 0; max-height: 35vh; overflow: auto; }
+.app-shortcut { display: flex; min-width: 0; align-items: center; }
+.app-shortcut button, .app-shortcuts .side-row, .app-drawer .side-row { display: flex; align-items: center; gap: 10px; padding: 6px 9px; border-radius: 10px; min-width: 0; min-height: 36px; color: var(--ink); text-align: left; }
+.app-shortcut button:first-child { flex: 1; }
+.app-shortcut svg { flex-shrink: 0; }
+.app-shortcut span { overflow-wrap: anywhere; }
+.app-options:hover, .app-shortcuts button:hover, .app-drawer .side-row:hover { background: var(--hover); }
+.space-opened .app-back { left: 16px; right: auto; }
+.space-opened .app-back button:last-child { padding-right: 10px; }
+.app-drawer { margin: 0; inset: 0 auto 0 0; background: var(--canvas); color: var(--ink); width: min(340px,84vw); max-height: none; height: 100%; border: none; padding: 0; }
+.app-drawer > div { min-height: 100%; padding: 20px 15px; }
+.app-drawer::backdrop { background: rgb(0 0 0 / 22%); }
+@media (max-width: 540px) { .space-opened .app-back span { display: none; } .space-opened .app-back button:last-child { padding: 0; } }
+
 /* A panel opened as a full-screen app: zero header bar, edge-to-edge canvas, floating glass pill. */
 .space-opened {
   width: 100vw;

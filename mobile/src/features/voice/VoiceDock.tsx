@@ -1,17 +1,17 @@
 // The voice dock: a chat's message box, turned into its live voice call. The bot stands on the
 // dock's top edge, large; under it two lines (what the bot is doing, then the error, an ask or the live
-// caption), then at most three controls: Mute, Interrupt while the bot speaks (the hold strip in push to
+// caption), then Mute, optional screen sharing in the large dock, Interrupt (the hold strip in push to
 // talk) and End. Speaker and Keyboard open from a long press on the dock. The chat above stays as it is
 // and shows what is said.
-import { Hand, Mic, MicOff, PhoneOff } from "lucide-react-native";
-import { useEffect } from "react";
+import { Hand, Mic, MicOff, PhoneOff, ScreenShare, ScreenShareOff } from "lucide-react-native";
+import { useEffect, useState } from "react";
 import { Animated, View } from "react-native";
 import { useBot } from "@/state/hooks";
 import { useApp } from "@/state/store";
 import { BotAvatar, Glass, HoldMenu, IconButton, radius, space, T, Tap, useTheme } from "@/ui";
 import { type DockControl, dockControls, dockMenu } from "./dockControls";
 import { resolveVoiceTarget } from "./host";
-import { endLiveCall, setLiveTyping, useLiveCall } from "./liveCall";
+import { attachVoiceDock, endLiveCall, setLiveTyping, useLiveCall } from "./liveCall";
 import { phaseLine, secondLine } from "./phase";
 import { VoiceAvatarAnchor } from "./VoiceAvatarTransition";
 import { useLiveSession } from "./useLiveSession";
@@ -117,10 +117,12 @@ function Control({ control, call, name, size, soft }: { control: DockControl; ca
   }
 }
 
-function Dock({ chatId, botId, computer, typing, hero }: { chatId: string; botId: string; computer?: string; typing: boolean; /** Agents home tab: replaces the dock bar with a large centered avatar and mic and audio output controls. */ hero?: boolean }) {
+type ScreenAction = { sharing: boolean; onPress: () => void };
+
+function Dock({ callId, chatId, botId, computer, typing, hero, visible, screenAction }: { callId: number; chatId: string; botId: string; computer?: string; typing: boolean; hero?: boolean; visible: boolean; screenAction?: ScreenAction }) {
   const { colors } = useTheme();
   const bot = useBot(botId);
-  const call = useLiveSession({ chatId, botId, computer, typing });
+  const call = useLiveSession({ callId, chatId, botId, computer, typing, visible });
   const name = bot?.name ?? "Your bot";
   const speaking = call.phase === "speaking";
   // Hands-free, a tap on the bot also stops it while it talks or while a tool is running.
@@ -140,7 +142,7 @@ function Dock({ chatId, botId, computer, typing, hero }: { chatId: string; botId
   if (typing)
     return (
       <Tap onPress={() => setLiveTyping(false)} testID="voice-dock-row" accessibilityLabel={"Live voice with " + name + ". " + first + (second ? ". " + second : "") + ". Show the call"} style={{ flexDirection: "row", alignItems: "center", gap: space.md, minHeight: 44, paddingHorizontal: space.md, paddingVertical: space.sm, borderRadius: radius.lg, backgroundColor: colors.surface }}>
-        <BotAvatar bot={bot} size={28} state={call.avatar} animated />
+        <BotAvatar bot={bot} size={28} state={call.avatar} animated={visible} />
         <View style={{ flex: 1 }}>
           <T variant="subhead" color="ink" numberOfLines={1}>
             {first}
@@ -157,7 +159,7 @@ function Dock({ chatId, botId, computer, typing, hero }: { chatId: string; botId
 
   // Live voice is the agent you're with: its face moves.
   const faceSize = hero ? HERO_AVATAR : AVATAR;
-  const face = <BotAvatar bot={bot} size={faceSize} state={call.avatar} animated />;
+  const face = <BotAvatar bot={bot} size={faceSize} state={call.avatar} animated={visible} />;
   const open = call.live && !call.muted && call.phase === "listening";
   const heroFace = <VoiceAvatarAnchor place="dock" size={faceSize}>{face}</VoiceAvatarAnchor>;
   const lines = (
@@ -188,6 +190,7 @@ function Dock({ chatId, botId, computer, typing, hero }: { chatId: string; botId
   );
 
   if (hero) {
+    const share = call.live && !call.failed && screenAction;
     return (
       <View testID="voice-dock-hero" accessibilityActions={a11yActions} onAccessibilityAction={onA11yAction} style={{ alignItems: "center", gap: space.md, paddingTop: space.xs, paddingBottom: space.xs }}>
         {/* Wrap only the region above the buttons so HoldMenu's long-press never steals HoldStrip in push-to-talk. */}
@@ -207,9 +210,18 @@ function Dock({ chatId, botId, computer, typing, hero }: { chatId: string; botId
             </View>
           </View>
         </HoldMenu>
-        <View testID="voice-controls" style={{ alignSelf: call.push ? "stretch" : "center", marginHorizontal: call.push ? space.md : 0 }}>
-          <Glass style={{ flexDirection: "row", alignItems: "center", gap: space.sm, padding: space.xs, borderRadius: radius.pill, overflow: "hidden" }}>
-            {row}
+        <View testID="voice-controls" style={{ alignSelf: call.push ? "stretch" : "center", marginHorizontal: call.push && !share ? space.md : 0 }}>
+          <Glass style={{ flexDirection: "row", alignItems: "center", gap: share && call.push ? space.xs : space.sm, padding: space.xs, borderRadius: radius.pill, overflow: "hidden" }}>
+            {row[0]}
+            {!!share && <IconButton
+              testID="voice-share-screen" size={CONTROL}
+              icon={share.sharing ? ScreenShareOff : ScreenShare}
+              label={share.sharing ? "Stop sharing screen" : "Share screen"}
+              accessibilityState={{ selected: share.sharing }}
+              color={share.sharing ? colors.accent : undefined}
+              onPress={share.onPress}
+            />}
+            {row.slice(1)}
           </Glass>
         </View>
       </View>
@@ -249,8 +261,12 @@ function Dock({ chatId, botId, computer, typing, hero }: { chatId: string; botId
  * Draws a chat's live voice call, when it has one. It takes the message box's place (the chat's
  * screen leaves the box out while `typing` is off), and the call ends when this goes away.
  */
-export function VoiceDock({ chatId, hero }: { chatId: string; /** On the agents home screen, show the larger avatar + voice controls instead of the standard dock bar. */ hero?: boolean }) {
-  const call = useLiveCall((state) => state.call);
+export function VoiceDock({ chatId, hero, active = true, visible = true, screenAction }: { chatId: string; hero?: boolean; active?: boolean; visible?: boolean; screenAction?: ScreenAction }) {
+  // Main Chat can stay mounted underneath Inbox. Only a focused route can join a call.
+  // A sheet or temporary blur must not disconnect a call that already started here.
+  const current = useLiveCall((state) => state.call?.chatId === chatId ? state.call : null);
+  const [joined, setJoined] = useState<number>();
+  const call = active || current?.id === joined ? current : null;
   const primary = useApp((state) => state.pairing?.serverId);
   const unified = useApp((state) => state.unified);
   const computer = call
@@ -258,13 +274,17 @@ export function VoiceDock({ chatId, hero }: { chatId: string; /** On the agents 
     : primary;
   useEffect(() => {
     // A call belongs to the chat on screen: one left over from another chat is dropped.
-    const current = useLiveCall.getState().call;
-    if (current && current.chatId !== chatId) endLiveCall();
-    return () => {
-      if (useLiveCall.getState().call?.chatId === chatId) endLiveCall();
-    };
-  }, [chatId]);
-  if (!call || call.chatId !== chatId) return null;
+    if (!active) return;
+    const previous = useLiveCall.getState().call;
+    if (previous && previous.chatId !== chatId) endLiveCall();
+  }, [chatId, active]);
+  const callId = call?.id;
+  useEffect(() => {
+    if (callId == null) return;
+    setJoined(callId);
+    return attachVoiceDock(callId);
+  }, [callId]);
+  if (!call) return null;
   // A new call, another bot or another computer starts from nothing.
-  return <Dock key={JSON.stringify([computer, chatId, call.botId])} chatId={chatId} botId={call.botId} computer={computer} typing={call.typing} hero={hero} />;
+  return <Dock key={JSON.stringify([computer, call.id])} callId={call.id} chatId={chatId} botId={call.botId} computer={computer} typing={call.typing} hero={hero} visible={active && visible} screenAction={active ? screenAction : undefined} />;
 }

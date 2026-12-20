@@ -1,9 +1,11 @@
 import { backgroundShell } from "./link/activity-steps.mjs";
+import { homeReceipt, isHomeTool } from "./link/apple-home.mjs";
 import { displayValue } from "./display.mjs";
 import { commandShown } from "./link/activityModel.mjs";
 import { isLocationToolName, redactLocationStepInput, redactLocationStepOutput } from "./time-location.mjs";
 
 function toolLabel(name, args) {
+  if (isHomeTool(name)) return name;
   if (liveUpdate(name)) return "Sending live update";
   if (!args || typeof args !== "object") return name;
   const detail =
@@ -32,10 +34,12 @@ const bridgeManagedRuns = new WeakSet();
 const expandedOuterCalls = new WeakMap();
 const LOOKUP_TOOLS = new Set(["tool_search", "tool_get", "toolsearch"]);
 // Shared titles and live work handles belong to the caller, not run snapshots.
-const privateRead = name => /(?:^|[_-])(?:shared_todos|active_work)$/.test(name);
+const privateRead = name => isHomeTool(name) || /(?:^|[_-])(?:shared_todos|active_work)$/.test(name);
+const codeMode = name => /(?:^|[_-])execute$/.test(name);
 const liveUpdate = name => /(?:^|[_-])work_interject$/.test(name);
 const widgetTool = name => /(?:^|[_-])render_widget$/.test(name);
 function stepInput(name, args, clean) {
+  if (isHomeTool(name) || (codeMode(name) && /phone_home_/i.test(args?.code))) return "";
   if (widgetTool(name)) return clean(displayValue({ title: args?.title, sizes: args?.layout && Object.keys(args.layout) }, 256));
   if (liveUpdate(name)) return clean(displayValue({ message: args?.message }, 12000));
   return isLocationToolName(name) ? redactLocationStepInput(name, args) : clean(displayValue(args, 12000));
@@ -85,19 +89,20 @@ export function visibleActivity(run) {
       return { ...card, widget };
     }) };
   }
+  const needsStrip = step => isReactionStep(step) || isHomeTool(step.name);
   const strip = item => {
-    if (!item.steps?.some(isReactionStep)) return item;
-    const steps = item.steps.filter(step => !isReactionStep(step));
+    if (!item.steps?.some(needsStrip)) return item;
+    const steps = item.steps.filter(step => !isReactionStep(step)).map(step => isHomeTool(step.name) ? homeReceipt(step) : step);
     const usedTools = item.usedTools?.filter(name => !isReactionStep({ name }) || steps.some(step => step.name === name));
     return { ...item, steps, usedTools };
   };
   const visible = strip(run);
-  if (!run.teamwork?.some(ask => ask.steps?.some(isReactionStep))) return visible;
+  if (!run.teamwork?.some(ask => ask.steps?.some(needsStrip))) return visible;
   return { ...visible, teamwork: run.teamwork.map(strip) };
 }
 
 function isToolCallWrapper(name, source) {
-  return !source && String(name || "").toLowerCase() === "tool_call";
+  return (!source || source === "botkins") && /^(?:mcp__botkins__?|botkins[_-])?tool_call$/i.test(name);
 }
 function unpackToolCallArgs(args) {
   if (!args || typeof args !== "object") return [];
@@ -209,19 +214,23 @@ export function recordActivity(run, { type, data, agentId }, notify, { scrubText
   // it emits synthetic inner events with `via: "tool_call"`. Otherwise (replays/tests),
   // unwrap single and batched `tool_call` events into one step per inner call here.
   const rawName = data.mcpToolName || data.toolName;
-  if (type === "tool.execution_start" && privateRead(rawName)) {
+  const wrapper = isToolCallWrapper(rawName, data.mcpServerName) || expandedOuterCalls.get(run)?.has(id);
+  const innerCalls = wrapper && type === "tool.execution_start" ? unpackToolCallArgs(data.arguments) : [];
+  const home = isHomeTool(rawName) || innerCalls.some(call => isHomeTool(call.name));
+  if (type === "tool.execution_start" && (home || privateRead(rawName))) {
     // Code Mode can return a nested read through the outer execute step. It
     // doesn't name its parent, so redact concurrent wrappers conservatively.
-    for (const step of run.steps) if (step.status === "Running" && /(?:^|[_-])execute$/.test(step.name)) {
+    for (const step of run.steps) if (step.status === "Running" && codeMode(step.name)) {
       privateWrappers.add(step);
       delete step.output;
+      delete step.progress;
+      if (home) { delete step.input; step.label = step.name; }
     }
   }
-  if (isToolCallWrapper(rawName, data.mcpServerName)) {
+  if (wrapper) {
     if (bridgeManagedRuns.has(run)) return;
     let map = expandedOuterCalls.get(run);
     if (type === "tool.execution_start") {
-      const innerCalls = unpackToolCallArgs(data.arguments);
       if (!innerCalls.length) return;
       if (!map) { map = new Map(); expandedOuterCalls.set(run, map); }
       const existing = map.get(id);
@@ -249,11 +258,11 @@ export function recordActivity(run, { type, data, agentId }, notify, { scrubText
         run.steps.push(step);
         resolvePendingRailEntries(run, step);
       }
-      map.set(id, innerIds);
+      map.set(id, { innerIds, home });
       notify();
       return;
     }
-    const innerIds = map?.get(id);
+    const { innerIds, home: includesHome } = map?.get(id) ?? {};
     if (!innerIds?.length) return;
     if (type === "tool.execution_complete") {
       const rawOut = data.error?.message ?? data.result?.content ?? data.result?.detailedContent;
@@ -267,7 +276,10 @@ export function recordActivity(run, { type, data, agentId }, notify, { scrubText
         step.status = ok ? "Done" : data.stopped ? "Stopped" : "Failed";
         updateReceipt(step);
         step.finished = now;
-        const itemOut = item ? (item.error ?? item.result) : rawOut;
+        // Don't copy a malformed or partial batch, including another tool's private
+        // response, onto every sibling step when an individual result is missing.
+        const matched = !includesHome || item?.name === step.name;
+        const itemOut = !matched ? undefined : item ? (item.error ?? item.result) : rawOut;
         if (omitResult(step)) {
           delete step.output;
         } else if (isLocationToolName(step.name)) {
@@ -293,11 +305,12 @@ export function recordActivity(run, { type, data, agentId }, notify, { scrubText
       if (step.status !== "Running") return;
       const name = data.mcpToolName || data.toolName || step.name;
       const args = data.arguments && typeof data.arguments === "object" && Object.keys(data.arguments).length ? data.arguments : null;
-      const input = args ? stepInput(name, args, clean) : step.input;
+      const input = privateWrappers.has(step) || isHomeTool(name) ? "" : args ? stepInput(name, args, clean) : step.input;
       const source = data.mcpServerName ?? step.source;
       const via = data.via ?? step.via;
       if (name === step.name && source === step.source && input === step.input && via === step.via) return;
-      Object.assign(step, { name, source, ...(via && { via }), input, label: args ? clean(toolLabel(name, isLocationToolName(name) ? {} : args)) : step.label, lastActivity: Date.now() });
+      if (isHomeTool(name)) { delete step.output; delete step.progress; }
+      Object.assign(step, { name, source, ...(via && { via }), input, label: isHomeTool(name) ? name : args ? clean(toolLabel(name, isLocationToolName(name) ? {} : args)) : step.label, lastActivity: Date.now() });
       resolvePendingRailEntries(run, step);
       notify();
       return;

@@ -36,7 +36,9 @@ import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
+import { StringDecoder } from "node:string_decoder";
 import { stripVTControlCharacters } from "node:util";
+import { supervise } from "../compute/supervise.mjs";
 import { ENDED_FOR_PORT } from "../oauth.mjs";
 import { cliEnv, cliLaunch, run } from "../providers/cli.mjs";
 import { KEYED, KEYED_IDS, keyVaultId } from "../providers/keyed/index.mjs";
@@ -92,8 +94,8 @@ export class SignIns {
    * @param options.env        The service's own environment, which the tools it starts inherit.
    * @param options.launch     For tests: replaces spawn.
    */
-  constructor({ providers, vault, changed = async () => {}, enable = async () => {}, env = process.env, launch = spawn, runTool = run, platform = process.platform, home = homedir() }) {
-    Object.assign(this, { providers, vault, changed, enable, env, launch, runTool, platform, home });
+  constructor({ compute, providers, vault, changed = async () => {}, enable = async () => {}, env = process.env, launch = spawn, runTool = run, platform = process.platform, home = homedir() }) {
+    Object.assign(this, { compute, providers, vault, changed, enable, env, launch, runTool, platform, home });
     this.sessions = new Map();
   }
 
@@ -285,9 +287,44 @@ export class SignIns {
     const npm = /^\s*npm\s+(?:i|install)\s+(?:-g|--global)\b/.test(command);
     // Last on the path: the folder of the Node this runs on, whose npm a terminal host has even when the system has none.
     const env = { PATH: (await cliEnv({}, this.env)).PATH + delimiter + dirname(process.execPath), ...(npm && { NPM_CONFIG_PREFIX: join(this.home, ".npm-global"), npm_config_prefix: undefined }) };
-    await provider.cliResolver?.requireMissing(provider.name);
-    if (session.cancelled) throw new Error("Install cancelled.");
-    session.emit({ type: "output", text: "$ " + command });
+    const beforeLaunch = async () => {
+      await provider.cliResolver?.requireMissing(provider.name);
+      if (session.cancelled) throw new Error("Install cancelled.");
+      session.emit({ type: "output", text: "$ " + command });
+    };
+    if (this.compute && this.launch === spawn) {
+      const controller = new AbortController();
+      session.cancel = async () => controller.abort();
+      if (session.cancelled) controller.abort();
+      // The supervisor sends bytes, but the terminal and phone expect one event per line.
+      // Keep partial UTF-8 and progress lines separate for stdout and stderr.
+      let last = "";
+      const stream = () => {
+        const decoder = new StringDecoder("utf8");
+        let rest = "";
+        return (chunk) => {
+          const lines = (rest + (chunk ? decoder.write(chunk) : decoder.end() + "\n")).split(/[\r\n]/);
+          rest = lines.pop().slice(0, 8192);
+          for (const line of lines) {
+            const text = stripVTControlCharacters(line).trimEnd();
+            if (!text.trim()) continue;
+            last = text.trim();
+            session.emit({ type: "output", text: text.slice(0, 2000) });
+          }
+        };
+      };
+      const stdout = stream(), stderr = stream();
+      const result = await supervise(this.compute, {
+        kind: "install", interactive: true, tool: "provider-install", file: "/bin/sh", args: ["-c", command],
+        beforeLaunch, signal: controller.signal, env: await cliEnv({ NO_COLOR: "1", TERM: "dumb", BROWSER: "/bin/false", CI: undefined, ...env }, this.env),
+        onData: (chunk, error) => (error ? stderr : stdout)(chunk),
+      });
+      stdout();
+      stderr();
+      if (result.code !== 0) throw new Error(session.cancelled ? "Install cancelled." : "The install didn't finish. " + last.replace(/https?:\/\/\S+/gi, "").slice(0, 300));
+      return;
+    }
+    await beforeLaunch();
     return this.tool(session, "/bin/sh", ["-c", command], { env, failure: "The install didn't finish. " });
   }
 

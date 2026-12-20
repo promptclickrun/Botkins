@@ -898,7 +898,16 @@ export function chatsApi({ workspace, handlers, bot, remote, sentFrom }) {
       const found = worker(id);
       if (found.status !== "running" && found.status !== "waiting") throw new ControlError("That worker has already ended.", "BAD_ARGUMENT");
       await handlers.stopHelper(found.chatId, found.id);
+      if (found.kind === 'mcp') return { id: found.id, label: found.label, chatId: found.chatId, stopRequested: true };
       return { id: found.id, label: found.label, chatId: found.chatId, stopped: true };
+    },
+    /** Writes to a subagent ("worker-message-v1"): it steers one that works and continues one that finished. */
+    async "workers.message"([id, text]) {
+      refuseFocused("Writing to workers");
+      const found = worker(id);
+      if (!found.messageable) throw new ControlError("That worker can't take messages.", "BAD_ARGUMENT");
+      const sent = await handlers.messageWorker(found.chatId, found.id, String(text ?? ""));
+      return { id: found.id, label: found.label, chatId: found.chatId, delivery: sent.delivery };
     },
     /** Moves a waiting message to the front and sends it now: into the turn that works, when the model takes it, or as the next turn. */
     async "chats.sendNow"([ref, item], { signal } = {}) {

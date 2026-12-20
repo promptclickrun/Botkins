@@ -1,7 +1,7 @@
 // An app of the computer's apps catalog: what it is, how it connects, and the one way to add it.
 // None: Add. OAuth: Connect (add, then the browser sign-in on the computer). Key: a masked field per
 // key, sent once with the add and cleared; never shown, logged, put in a route or a toast. A program
-// on the computer shows its exact line and asks first. Owner only, as the computer says.
+// on the computer shows its exact line and asks first. Older computers allow only the owner to add.
 import * as WebBrowser from "expo-web-browser";
 import { router, useLocalSearchParams } from "expo-router";
 import { SearchX } from "lucide-react-native";
@@ -19,6 +19,7 @@ import { signInTool } from "../tools/signIn";
 import { addOptions, connectsLines, entryPlan, entryState, keysFilled, needsConfirm, openableUrl } from "./catalog";
 import { BrandIcon, useBrandTint } from "./art";
 import { loadMcpCatalog, useMcpCatalog } from "./data";
+import { AppAccounts } from "./AppAccounts";
 
 /** The brand mark on the sheet's tinted band. */
 const HERO_ICON = 72;
@@ -41,8 +42,8 @@ function confirmStart(entry: McpCatalogEntry, then: () => void) {
 }
 
 export default function ToolSheet() {
-  const { id } = useLocalSearchParams<{ id?: string }>();
-  const { supported, allowed, catalog, error } = useMcpCatalog();
+  const { id, add } = useLocalSearchParams<{ id?: string; add?: string }>();
+  const { supported, allowed, accounts, viewer, catalog, error } = useMcpCatalog();
   if (!supported) return <Sheet title="App"><EmptyState title="Update the app on your computer" /></Sheet>;
   if (!allowed) return <Sheet title="App"><EmptyState title="Your team role can't view tools" /></Sheet>;
   const entry = catalog?.entries.find((item) => item.id === id);
@@ -52,6 +53,7 @@ export default function ToolSheet() {
         {catalog ? <EmptyState icon={SearchX} title="This app isn't in the list" /> : error ? <EmptyState title="The apps didn't load" text={error} action="Try again" onAction={() => void loadMcpCatalog()} /> : <Loading />}
       </Sheet>
     );
+  if (accounts) return <AppAccounts key={viewer + entry.id} entry={entry} loadError={error} startAdding={add === "1"} />;
   return <Entry key={entry.id} entry={entry} />;
 }
 

@@ -530,7 +530,7 @@ export function validateMarketplaceRecipe(rawInput, opts = {}) {
   // Even an update-required Studio recipe must have verifiable action targets and patches.
   // Keep the original envelope for review and hashing, never a resolved preview.
   if (Object.hasOwn(doc, "studio")) {
-    const checked = validateRecipe(doc);
+    const checked = validateRecipe(doc, { stored: opts.stored });
     if (!checked.valid) return { valid: false, errors: checked.errors };
   } else if (typeof rawInput !== "string" && jsonByteLength(doc) > A2UI_RECIPE_LIMITS.maxRecipeBytes) {
     return { valid: false, errors: [{ path: "/", message: `Recipe exceeds ${A2UI_RECIPE_LIMITS.maxRecipeBytes} byte limit.` }] };
@@ -595,6 +595,10 @@ export function validateMarketplaceRecipe(rawInput, opts = {}) {
         continue;
       }
       if (ids.has(comp.id)) errors.push({ path: joinPointer(cp, "id"), message: `Duplicate component id "${comp.id}".` });
+      if (!catalogSupported && opts.stored !== true) {
+        try { a2ui.validateComponentIds(comp, idx); }
+        catch (err) { errors.push({ path: cp, message: err.message }); }
+      }
       ids.add(comp.id);
       if (comp.id === "root") hasRoot = true;
       if (FORBIDDEN_COMPONENTS.has(comp.component)) {
@@ -624,7 +628,7 @@ export function validateMarketplaceRecipe(rawInput, opts = {}) {
           errors: [{ path: "/", message: `Expanded surface exceeds ${A2UI_RECIPE_LIMITS.maxExpandedSurfaceBytes} byte limit.` }],
         };
       }
-      const applied = a2ui.applyA2uiMessages([], messages);
+      const applied = a2ui.applyA2uiMessages([], messages, {}, storedIds(doc, opts));
       if (!applied.surfaces.get(`recipe:${doc.id}`)) {
         return { valid: false, errors: [{ path: "/components", message: "Recipe failed to expand into an A2UI surface." }] };
       }
@@ -642,6 +646,10 @@ export function validateMarketplaceRecipe(rawInput, opts = {}) {
     recipe: doc,
     compatible: catalogSupported,
   };
+}
+
+function storedIds(recipe, opts) {
+  return opts.stored === true ? { legacyComponentIds: new Set(recipe.components.map(c => c.id)) } : {};
 }
 
 /**
@@ -668,13 +676,13 @@ export function expandRecipeToPreviewSurface(recipe, opts = {}) {
   }
   const components = recipe.studio === undefined
     ? structuredClone(recipe.components)
-    : resolveRecipeStudio(recipe, freshSampleData);
+    : resolveRecipeStudio(recipe, freshSampleData, undefined, { stored: opts.stored });
   const messages = [
     { version: "1.0", createSurface: { surfaceId, catalogId: a2ui.A2UI_BOTKINS_CATALOG_ID } },
     { version: "1.0", updateComponents: { surfaceId, components } },
     { version: "1.0", updateDataModel: { surfaceId, value: freshSampleData } },
   ];
-  const applied = a2ui.applyA2uiMessages([], messages);
+  const applied = a2ui.applyA2uiMessages([], messages, {}, storedIds(recipe, opts));
   const surface = applied.surfaces.get(surfaceId) ?? null;
   const summary = surface ? a2ui.summarizeA2uiSurface(surface) : { lines: [recipe.title, recipe.description], actions: [] };
   return {

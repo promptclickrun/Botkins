@@ -7,6 +7,7 @@
 // server and checks the chat's access each time. A tool that may change something, and a link, ask
 // the person first, in the card. Showing the card again never runs the tool again.
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { PanelRight, PanelRightClose } from "lucide-react";
 import A2uiSurface from "./A2uiSurface";
 import { appSurface } from "./shared/statusSurface";
 import { AppBridge, PostMessageTransport, type McpUiHostContext } from "@modelcontextprotocol/ext-apps/app-bridge";
@@ -27,8 +28,16 @@ const refused = (text: string): McpToolResult => ({ content: [{ type: "text", te
 /** A question the view's action needs answered by the person: allow a tool, or open a link. */
 type Ask = { text: string; yes: string; answer: (yes: boolean) => void };
 
-export function McpAppCard({ chatId, card }: { chatId: string; card: Card }) {
+// MCP Apps calls a view alongside the conversation "pip". The host owns the
+// destination; an app can only request a mode, never supply a card or URL.
+export type AppMode = "inline" | "pip";
+export function McpAppCard({ chatId, card, mode = "inline", changeMode }: {
+  chatId: string; card: Card; mode?: AppMode; changeMode?: (mode: AppMode) => void;
+}) {
   const ref = useRef<HTMLIFrameElement>(null);
+  const change = useRef(changeMode);
+  useLayoutEffect(() => { change.current = changeMode; }, [changeMode]);
+  const canSwitch = !!changeMode;
   const [view, setView] = useState<McpAppView | null>(null);
   const [phase, setPhase] = useState<"loading" | "ready" | "failed">("loading");
   const [height, setHeight] = useState(220);
@@ -50,26 +59,45 @@ export function McpAppCard({ chatId, card }: { chatId: string; card: Card }) {
     const frame = ref.current?.contentWindow;
     if (!view || !frame) return;
     let open = true;
+    let switching = false;
     // One question at a time: a second one while the first is open is answered no.
-    let asking = false;
+    let asking: ((allowed: boolean) => void) | undefined;
     const question = (text: string, yes: string) =>
-      asking
+      asking || switching
         ? Promise.resolve(false)
         : new Promise<boolean>((resolve) => {
-          asking = true;
+          asking = resolve;
           setAsk({
-          text,
-          yes,
-          answer: (allowed) => {
-            asking = false;
-            setAsk(null);
-            resolve(allowed);
-          },
+            text,
+            yes,
+            answer: (allowed) => {
+              asking = undefined;
+              setAsk(null);
+              resolve(allowed);
+            },
+          });
         });
-      });
-    const context: McpUiHostContext = { theme: theme(), platform: "desktop", displayMode: "inline", availableDisplayModes: ["inline"], toolInfo: { tool: { ...view.tool, inputSchema: { type: "object", ...view.tool.inputSchema } } }, containerDimensions: { maxHeight: MAX } };
+    const context: McpUiHostContext = {
+      theme: theme(), platform: "desktop", displayMode: mode,
+      availableDisplayModes: canSwitch ? ["inline", "pip"] : [mode],
+      toolInfo: { tool: { ...view.tool, inputSchema: { type: "object", ...view.tool.inputSchema } } },
+      ...(mode === "inline" && { containerDimensions: { maxHeight: MAX } }),
+    };
     const bridge = new AppBridge(null, { name: "Botkins", version: "1" }, { openLinks: {}, serverTools: {}, serverResources: {} }, { hostContext: context });
+    bridge.onrequestdisplaymode = async ({ mode: requested }) => {
+      if (!open || switching || asking || !change.current || requested === mode || (requested !== "inline" && requested !== "pip")) return { mode };
+      // The SDK posts the reply after this handler returns. Start teardown in
+      // the next task so the frame receives that reply before React removes it.
+      switching = true;
+      setTimeout(async () => {
+        if (!open) return;
+        await bridge.teardownResource({}, { timeout: 500 }).catch(() => {});
+        if (open) change.current?.(requested);
+      }, 0);
+      return { mode: requested };
+    };
     bridge.oncalltool = async (params) => {
+      if (switching) return refused("The view is moving.");
       const args = (params.arguments ?? {}) as Record<string, unknown>;
       const first = await api["mcpApps.callTool"](chatId, card.id, params.name, args);
       if ("result" in first) return first.result;
@@ -99,7 +127,7 @@ export function McpAppCard({ chatId, card }: { chatId: string; card: Card }) {
       await api.openLink(url);
       return {};
     };
-    bridge.onsizechange = ({ height: next }) => setHeight((now) => clamp(next, now));
+    if (mode === "inline") bridge.onsizechange = ({ height: next }) => setHeight((now) => clamp(next, now));
     bridge.oninitialized = () => {
       if (!open) return;
       setPhase("ready");
@@ -112,26 +140,34 @@ export function McpAppCard({ chatId, card }: { chatId: string; card: Card }) {
     window.addEventListener(APPEARANCE_EVENT, retheme);
     return () => {
       open = false;
+      asking?.(false);
       clearTimeout(late);
       window.removeEventListener(APPEARANCE_EVENT, retheme);
-      void bridge.teardownResource({}).catch(() => {});
+      if (!switching) void bridge.teardownResource({}).catch(() => {});
       void bridge.close().catch(() => {});
     };
-  }, [view, chatId, card.id]);
+  }, [view, chatId, card.id, mode, canSwitch]);
 
   const name = card.title || card.tool;
   return (
     <section
-      className={"chat-card mcp-app-card" + (view?.prefersBorder === false ? " borderless" : "")}
+      className={"mcp-app-card" + (mode === "inline" ? " chat-card" : "") + (view?.prefersBorder === false ? " borderless" : "")}
       data-card-capture="true"
       data-card-title={name}
       aria-label={name + " from " + card.server}
     >
-      <div role="status"><A2uiSurface chatId={chatId} surface={appSurface(card, phase === "failed")} /></div>
+      {mode === "pip" && phase !== "failed" ? <span className="muted">{card.server}</span> : (
+        <div role="status"><A2uiSurface chatId={chatId} surface={appSurface(card, phase === "failed")} /></div>
+      )}
+      {changeMode && phase === "ready" && (
+        <button type="button" className="secondary mcp-app-mode" disabled={!!ask} onClick={() => changeMode(mode === "inline" ? "pip" : "inline")}>
+          {mode === "inline" ? <><PanelRight size={16} aria-hidden="true" /> Open in side pane</> : <><PanelRightClose size={16} aria-hidden="true" /> Back to chat</>}
+        </button>
+      )}
       {phase !== "failed" && (
         view && (
           <div className={"mcp-app-frame" + (phase === "loading" ? " loading" : "")}>
-            <iframe ref={ref} title={name} src={"botkins-app://mcpview-" + card.id + "/"} sandbox="allow-scripts" referrerPolicy="no-referrer" style={{ height }} />
+            <iframe ref={ref} title={name} src={"botkins-app://mcpview-" + card.id + "/"} sandbox="allow-scripts" referrerPolicy="no-referrer" style={{ height: mode === "pip" ? "100%" : height }} />
           </div>
         )
       )}

@@ -1999,7 +1999,7 @@ export class DeviceSimulators {
             platform: resolved.platform,
             boot: false,
           });
-          // Trigger side pane open request respecting person's closed/pinned state.
+          // The panel waits as a new tab; the pane never opens by itself.
           const front = this.ws.sidepane.front(chat, bot, run, panel);
           this.ws.save();
           return JSON.stringify({

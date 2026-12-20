@@ -29,7 +29,7 @@ test("discarding a draft defers follow-up navigation and cannot pop a different 
   assert.deepEqual(events, ["disable", "back", "chat"]);
 });
 
-function page(backdrop: string, pushedTab = false, KeyboardAwareScrollView = "KeyboardScroll", phoneDock = true) {
+function screens(backdrop: string, pushedTab = false, KeyboardAwareScrollView = "KeyboardScroll", phoneDock = true) {
   const shape = { useShape: () => ({ left: 0, right: 0, tabRoom: 64, phoneDock }) };
   const root = { usePageRoot: () => pushedTab };
   const menu = phoneModule("../src/ui/PhoneMenu", {
@@ -41,17 +41,34 @@ function page(backdrop: string, pushedTab = false, KeyboardAwareScrollView = "Ke
     "expo-router": { useScrollToTop() {}, Stack: { Screen: "NativeOptions" } },
     "./pageRoot": root, "./PhoneMenu": menu,
     "expo-router/react-navigation": { HeaderHeightContext: createContext(103) },
-    "react-native": { View: "View", ScrollView: "Scroll", Platform: { OS: "ios" } },
+    "react-native": { View: "View", ScrollView: "Scroll", Platform: { OS: "ios" }, useWindowDimensions: () => ({ width: 669, fontScale: 2 }) },
     "react-native-keyboard-controller": { KeyboardAwareScrollView },
     "react-native-safe-area-context": { useSafeAreaInsets: () => ({ top: 59, bottom: 34 }) },
     "./useShape": shape,
     "./List": { WrapRows: createContext(false) }, "./Backdrop": { BackdropLayer: "Backdrop" },
-    "./theme": { useTheme: () => ({ colors: {} }), space: { xs: 4, sm: 8, md: 12, xl: 20, xxl: 24 } },
+    "./theme": { useTheme: () => ({ colors: {}, control: { sheetButton: 34 }, type: { headline: { fontSize: 20 } } }), slopFor: () => 5, space: { xs: 4, sm: 8, md: 12, xl: 20, xxl: 24 } },
     "./Text": { T: "Text" }, "@/state/prefs": { usePrefs: (pick) => pick({ backdrop }) },
-    "lucide-react-native": {}, "./Glass": {}, "./LoadingGrid": {}, "./Tap": {}, "./backHandler": {},
+    "lucide-react-native": { X: "X" }, "./Glass": {}, "./LoadingGrid": {}, "./Tap": { Tap: "Tap" }, "./backHandler": {},
     "@/state/appUpdate": {}, "@/state/link": {}, "@/state/store": {}, "@/state/launch": {}, "@/state/useLaunchTiming": {},
-  }).Page;
+  });
 }
+
+const page = (...args: Parameters<typeof screens>) => screens(...args).Page;
+
+test("a large work title scrolls on a short page; Close and the action remain pinned", async t => {
+  const { WorkPage, Sheet } = screens("clean");
+  let closed = 0;
+  const screen = await mount(el(WorkPage.Provider, { value: () => closed++ },
+    el(Sheet, { title: "A very long work title", action: "Save changes" }, el("Rows"))));
+  t.after(screen.unmount);
+  const root = screen.root.root;
+  const list = root.findByType("KeyboardScroll");
+  assert.equal(list.findAllByProps({ accessibilityRole: "header" }).length, 1);
+  assert.equal(list.findAllByType("Tap").length, 0);
+  assert.equal(root.findByProps({ accessibilityLabel: "Save changes" }).findByType("Text").props.numberOfLines, 1);
+  root.findByProps({ accessibilityLabel: "Close" }).props.onPress();
+  assert.equal(closed, 1);
+});
 
 test("Usage from More keeps the drawer, period picker and dock room; a Settings push keeps Back", async t => {
   for (const tab of [true, false]) {

@@ -12,6 +12,8 @@ import { useAsk } from "./Pages";
 import { GlassTabBar } from "./GlisseUI";
 import type { AppUpdate, AppInfo, TelemetryStatus, Bot, MarketAgentTemplate, Preferences, State, NotificationSettings } from "./types";
 import { canRedeemBankedResets } from "./providers";
+import { LearningSettings } from "./LearningSettings";
+import { LEARNING_POLICY_CAP } from "./shared/learningConsent";
 import { AppearanceSettings, AppearanceStudio, ThinkingStyleSettings, BehaviorSettings, ChatDisplaySettings, BackgroundSettings, HarnessSettings, QuickChatSettings, SelfImprovementSettings, ReplySettings, SummarySettings, TaskSettings } from "./Preferences";
 import { HARNESS_MIGRATION_NOTICE_TEXT, hasHarnessMigrationNotice } from "./shared/harnessEngine";
 import { OMP_MIGRATED_NOTICE } from "./shared/harness";
@@ -29,6 +31,7 @@ import SidebarSettings from "./SidebarSettings";
 import { hasSpaces } from "./spaces";
 import TeamworkSettings from "./TeamworkSettings";
 import PluginsSettings from "./PluginsSettings";
+import HooksSettings from "./HooksSettings";
 import TeamSettings, { type TeamView } from "./TeamSettings";
 import ExperimentalSettings from "./ExperimentalSettings";
 import ProfileSettings from "./ProfileSettings";
@@ -41,6 +44,7 @@ import { ClaudeArtifactsSettings } from "./ClaudeArtifactsSettings";
 import { ImageGenSettings } from "./ImageGenSettings";
 import { NativeBrowserSection } from "./AccessSettings";
 import { memberTeam, teamCan } from "./teamAccess";
+import { resourceRows, type HostResources } from "./shared/hostResources";
 import { UpdateHost } from "./UpdateHost";
 import { detectClientTimeZone, listIanaTimeZones } from "./shared/timezones";
 import { botViewFor, CHILDREN, quietLabel, quietRanges, SECTION_TEXT, sectionFor, type BotView, type SectionId } from "./settingsLayout";
@@ -122,6 +126,8 @@ function HostSettings({ state, windowState, page, setSection, initialBot, initia
   const allowed = (Object.keys(SECTION_TEXT) as SectionId[]).filter((id) => {
     if (id === "team") return !!member || !!supports("teams-v1");
     if (id === "personalities") return !memberHost && !!supports("personalities-v1");
+    // A hook runs a command on the computer: its owner's alone (desktop/link/team.mjs).
+    if (id === "hooks") return !memberHost;
     if (id === "node" && !supports("node-remote-v1")) return false;
     if (id === "experimental" && !supports("proactive-agent-v2")) return false;
     if ((id === "router" || id === "pool") && !hasModelRouter(state)) return false;
@@ -213,7 +219,7 @@ function HostSettings({ state, windowState, page, setSection, initialBot, initia
   const summary: Partial<Record<SectionId, string | number | undefined>> = {
     profile: state.profile?.profile?.name, team: state.team && "members" in state.team ? state.team.name : undefined,
     teamwork: preferences.teamwork === false ? "Off" : "On", zones: preferences.timezones?.home ?? undefined,
-    channels: state.channels?.length, mcp: state.mcpServers?.length, computers: state.remote && state.remote.hosts.length + 1,
+    channels: state.channels?.length, mcp: state.mcpServers?.length, hooks: state.hooks?.count, computers: state.remote && state.remote.hosts.length + 1,
     phone: state.remotePhones?.length, harness: preferences.harness, running: preferences.background?.keepRunning ? "Keep running" : undefined,
     access: preferences.access?.allBots === false ? "By bot" : "All bots", history: !memberHost ? history.length : undefined,
   };
@@ -287,7 +293,7 @@ function HostSettings({ state, windowState, page, setSection, initialBot, initia
             </Group>
             {links("Teamwork", ["teamwork", "access"])}
           </>}
-          {section === "tools" && <>{links("Connections", ["channels", "github", "mcp"])}{links("Skills and apps", ["skills", "marketplace"])}</>}
+          {section === "tools" && <>{links("Connections", ["channels", "github", "mcp"])}{links("Skills and apps", ["skills", "hooks", "marketplace"])}</>}
           {section === "permissions" && links("Access and sharing", CHILDREN.permissions!)}
           {section === "this" && <>{links("Connected devices", ["computers", "phone"])}{links(settingsRemote?.name ?? "This computer", ["storage"])}</>}
           {section === "advanced" && <>
@@ -372,7 +378,18 @@ function HostSettings({ state, windowState, page, setSection, initialBot, initia
                 <SettingsLink page="appearance" open={setSection} />
               </Group>
               <SummarySettings settings={preferences} change={changePreferences} fail={fail} />
-              <SelfImprovementSettings settings={preferences} change={changePreferences} fail={fail} />
+              {/* Learn as you go and the history where the computer has the learning policy, else the earlier switch. */}
+              {!memberHost && supports(LEARNING_POLICY_CAP) ? (
+                <LearningSettings
+                  host={host}
+                  marker={settings.learningRevision}
+                  bots={bots}
+                  fallback={<SelfImprovementSettings settings={preferences} change={changePreferences} fail={fail} />}
+                  rest={(on) => <SelfImprovementSettings settings={preferences} change={changePreferences} fail={fail} learning={{ on }} />}
+                />
+              ) : (
+                <SelfImprovementSettings settings={preferences} change={changePreferences} fail={fail} />
+              )}
               <BehaviorSettings settings={preferences} change={changePreferences} fail={fail} />
             </>}
           </>}
@@ -400,7 +417,8 @@ function HostSettings({ state, windowState, page, setSection, initialBot, initia
               }}
             />
           )}
-          {section === "marketplace" && <PluginsSettings openSkill={name => { setSkillToOpen(name); setSection("skills"); }} key={pluginToOpen ?? ""} state={state} bots={bots} open={pluginToOpen} createBot={createBot} />}
+          {section === "hooks" && <HooksSettings key={host} state={state} />}
+          {section === "marketplace" && <PluginsSettings openSkill={name => { setSkillToOpen(name); setSection("skills"); }} openHooks={() => setSection("hooks")} key={pluginToOpen ?? ""} state={state} bots={bots} open={pluginToOpen} createBot={createBot} />}
           {section === "mcp" && <McpSettings state={state} credentials={() => setSection("credentials")} />}
           {section === "credentials" && <CredentialsSettings state={state} mcp={() => setSection("mcp")} />}
           {section === "teamwork" && (
@@ -478,7 +496,13 @@ function HostSettings({ state, windowState, page, setSection, initialBot, initia
           )}
           {section === "experimental" && <ExperimentalSettings state={state} bots={bots} settings={preferences} change={changePreferences} />}
           {section === "feedback" && <Feedback />}
-          {section === "about" && <><About /><Group><SettingsLink page="feedback" open={setSection} /></Group></>}
+          {section === "about" && <>
+            <About />
+            {!memberHost && (settingsRemote && !supports("host-resources-v1")
+              ? <UpdateHost name={settingsRemote.name} hostId={settingsRemote.id} what="see computer resources" />
+              : <ComputerResources key={settingsRemote?.id ?? "local"} />)}
+            <Group><SettingsLink page="feedback" open={setSection} /></Group>
+          </>}
           {error && (
             <p className="set-status error-text" role="alert">
               {error}
@@ -566,6 +590,28 @@ function IdRow({ label, help, value, copied, onCopy }: { label: string; help: st
       </div>}
     </Row>
   );
+}
+
+function ComputerResources() {
+  const [view, setView] = useState<HostResources>();
+  const [pending, setPending] = useState(false);
+  const [problem, setProblem] = useState("");
+  const rows = view && resourceRows(view);
+  async function refresh() {
+    setPending(true);
+    setProblem("");
+    try { setView(await api.hostResources()); }
+    catch (error) { setView(undefined); setProblem(errorText(error)); }
+    finally { setPending(false); }
+  }
+  return <Group title="Computer resources" footer={view?.isolation}>
+    <Row label={rows?.summary || "Commands on this computer"} help={problem || (rows && !rows.jobs.length ? "No recent commands." : undefined)}>
+      {id => <button id={id} type="button" className="set-button" disabled={pending} onClick={() => void refresh()}>
+        {pending ? "Loading…" : view ? "Refresh" : "Show resources"}
+      </button>}
+    </Row>
+    {rows?.jobs.map(job => <ValueRow key={job.id} label={job.title} value={job.state} help={job.detail} />)}
+  </Group>;
 }
 
 /** Settings › About: the app mark and version. */

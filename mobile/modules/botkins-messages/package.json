@@ -1,0 +1,6 @@
+{
+  "name": "botkins-messages",
+  "version": "1.0.0",
+  "main": "index.ts",
+  "private": true
+}

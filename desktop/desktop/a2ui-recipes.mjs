@@ -22,6 +22,56 @@ const SHA256_HEX_RE = /^[a-f0-9]{64}$/;
 
 let cachedBuiltins = null;
 
+// Keep the stored layout and its pin on data-only updates across the ID-only changes in #1194.
+const preUaxBuiltinDigests = new Map([
+  ["botkins/contact-card", "b798c62f1de0918f3fba94bacddd2c39dd917c024e4aec6aa5732f8150c5f96b"],
+  ["botkins/daily-brief", "4cef323f581371980eff84ef85997a92711e7380d27d57fa47dcd49dca86ab24"],
+  ["botkins/flight-status", "40a39259035f2487aa92aeda089aba8552e7a9ec6175b7389d15fef57710682c"],
+  ["botkins/recipe-card", "7979881944d75870ffb76de5397567f4044b0455ff55d7b371acafccc895b485"],
+  ["botkins/track-list", "9a962419724d06f3599a4e858eb8cdfa880596bcc6323aef93a667b6f91bc51f"],
+  ["botkins/trip-day", "81abe8632e4ed167fdc04fc0da939378d2e9b603e306e604e65f23a06f0e00a0"],
+]);
+
+// Unlike bundled starters, installed files can change without a version bump. Require both
+// canonical envelope digests (not the raw download hash) for each Marketplace transition.
+const marketplaceIdPatches = new Map([
+  ["botkins/question-card", {
+    from: "1.0.0", before: "459f08212f8879c467fb99a949155de7e5b57013603bef29885cd7376a291d2c",
+    to: "1.0.1", after: "9c809764805d07c24a641137dc1e8bee6fbd3f101471441851a024dbc85d50ba",
+  }],
+  ["botkins/approval-request", {
+    from: "1.0.0", before: "7ebf65a8d9740f62a1f93136e66c2554843b544fd304e18ec7fa26785bb97ecf",
+    to: "1.0.1", after: "05d9a4e0857f1097c09bf6f29a2ab2fd357763c302a22d125c0931cf63cc454c",
+  }],
+  ["botkins/package-tracker", {
+    from: "1.0.0", before: "34cd29d73391444e3299708ef05c5195fe31e96812372c7ac2184338ab198278",
+    to: "1.0.1", after: "ed52308a6d75f5fcd79fba3e5045a5bf2b9fd3afb2397b48b373a5b74413ebfa",
+  }],
+  ["botkins/morning-brief", {
+    from: "1.0.0", before: "165a6c4765d7be5456ac07b3e4936744b6d555048e5c45f7656ff368b80b42af",
+    to: "1.0.1", after: "0d58cfd6ec11b152c9908dc48c1753fc58d55e797bcd119566a544184f54efb4",
+  }],
+  ["botkins/home-scene", {
+    from: "1.0.0", before: "d3d48b10a7772685a6c0e1ceff2567553ddaea33600a5347b54a1bf4169e90b0",
+    to: "1.0.1", after: "dfbeaebe3f44a97c3c55d5f9f1a34fa7744480f7e59a5d8981520f4b910d5b39",
+  }],
+  ["coltcoan/calendar-brief", {
+    from: "1.1.0", before: "91197e24983726a31c81add3b2c040e6ad23ebb2ee6f495ef7613ae982eecaec",
+    to: "1.1.1", after: "732c857a53d2e5d27b184fb5c85ff1376c91e86effec852b4e5d7e6be92802fd",
+  }],
+]);
+
+export function matchesPreUaxPin(record, pin) {
+  if (pin?.recipeId !== record.id) return false;
+  if (record.source === "builtin") {
+    return record.version === "1.0.1" && pin.version === "1.0.0" &&
+      preUaxBuiltinDigests.has(record.id) && pin.sha256 === preUaxBuiltinDigests.get(record.id);
+  }
+  const patch = marketplaceIdPatches.get(record.id);
+  return record.source === "marketplace" && !!patch && pin.version === patch.from && pin.sha256 === patch.before &&
+    record.version === patch.to && record.sha256 === patch.after;
+}
+
 /** Computes the deterministic SHA-256 hex digest of a canonical recipe envelope. */
 export function computeRecipeDigest(envelope) {
   return createHash("sha256").update(canonicalRecipeJson(envelope), "utf8").digest("hex");
@@ -132,7 +182,7 @@ function readBlobChecked(storeDir, expectedDigest) {
     throw new Error(`Missing content-addressed recipe blob for digest ${expectedDigest}.`);
   }
   const rawText = readFileSync(blobPath, "utf8");
-  const check = validateRecipe(rawText);
+  const check = validateRecipe(rawText, { stored: true });
   if (!check.valid || !check.recipe) {
     throw new Error(`Stored recipe blob ${expectedDigest} failed validation: ${formatRecipeErrors(check.errors)}`);
   }
@@ -212,7 +262,7 @@ function scanInstalledDiskRecipes(storeDir) {
   const readOne = (filePath, metaPath) => {
     try {
       const rawText = readFileSync(filePath, "utf8");
-      const check = validateRecipe(rawText);
+      const check = validateRecipe(rawText, { stored: true });
       if (!check.valid || !check.recipe) return;
       let meta = null;
       if (metaPath && existsSync(metaPath)) {

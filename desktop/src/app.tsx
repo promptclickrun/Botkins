@@ -1,4 +1,6 @@
-import { showsWorkers, WorkerThread } from "./ChildWork";
+import { OpenWorkerChat, showsWorkers } from "./ChildWork";
+import { WorkerChat } from "./WorkerChat";
+import { useFollowingSync } from "./followingOutbox";
 import type { ChildWorkRow } from "./shared/childWork";
 import { getFaces, setFaces } from "./downloadedFaces";
 import { avatarSource, loadGeneratedAvatar } from "./GenerateAvatar";
@@ -59,6 +61,7 @@ import ModelPicker, { chatDefault, isRoutineChat, modelLabel } from "./ModelPick
 import { ModelPickerState, pickerHost } from "./ModelPickerHost";
 import ProviderIcon from "./ProviderIcon";
 import { canRedeemBankedResets, isConnected, listHost, useModelCatalog, useProviders } from "./providers";
+import { phoneFinishedSetup } from "./shared/guidedSetup";
 import { AvatarAnimations, botActivity } from "./Avatar";
 import { ThinkingAppearance } from "./ThinkingSlider";
 import ChatView, { type SideAnswer } from "./ChatView";
@@ -84,12 +87,13 @@ import ProjectsPage, { type ProjectsTarget } from "./Projects";
 import { TeamWork, TeamWiki } from "./TeamWork";
 import WikiPage, { type WikiTarget } from "./Wiki";
 import { AllSpaces, SidebarSpaces, SpacePage } from "./SpacePage";
+import { AppShortcuts } from "./SpaceApps";
 import AllPage from "./AllPage";
 import { MenuPlaces } from "./MenuPlaces";
 import { hasSpaces } from "./spaces";
 import Welcome from "./Welcome";
 import FirstBot from "./FirstBot";
-import { SetupConnect, SetupNode, SetupTeam, type SetupPath } from "./SetupChoice";
+import { SetupConnect, SetupNode, SetupPhone, SetupTeam, type SetupPath } from "./SetupChoice";
 import { ProfileSetupInline } from "./ProfileSettings";
 import RequestPanel from "./RequestPanel";
 import { ProfileMigrationPrompt, useMigrationPrompt } from "./ProfileSettings";
@@ -118,6 +122,7 @@ import "./glisse.css";
 import "./ui/liquid-glass/liquid-glass.css";
 import "./ui.css";
 import "./sidebar.css";
+import { settingsState } from "./settingsHost";
 import "./redo.css";
 import "./desk/desktop.css";
 
@@ -487,7 +492,7 @@ function App() {
   const [setupPath, setSetupPathNow] = useState<SetupPath | "">(() => {
     try {
       const saved = sessionStorage.getItem(SETUP_KEY);
-      return saved === "computer" || saved === "team" || saved === "node" ? saved : "";
+      return saved === "phone" || saved === "computer" || saved === "team" || saved === "node" ? saved : "";
     } catch {
       return "";
     }
@@ -734,6 +739,7 @@ function App() {
   }
   function open(id: string, messageIndex?: number, place: ChatPlace | "Projects" = "Chats", requestId?: string) {
     leave(() => {
+      let destination = place;
       if (place === "Inbox") {
         if (!inboxVisit || inboxVisit !== currentInboxVisit.current) return;
         const current = updates.workspace();
@@ -742,13 +748,14 @@ function App() {
         const session = thread && inboxThreadSession(current, thread);
         const previous = state.chats.find(c => c.id === id);
         if (!session || (previous && inboxThreadSession(state, previous) !== session)) return;
-        setSheetOrigin({ session, pin: false, full: state.settings.inboxPinView === "full" });
+        if (thread.main) setSheetOrigin({ session, pin: false, full: state.settings.inboxPinView === "full" });
+        else destination = "Chats";
       }
       setWorker(undefined);
-      if (place === "Inbox") {
+      if (destination === "Inbox") {
         cancelInboxOpen.current?.();
         setError("");
-      } else nav(place);
+      } else nav(destination);
       pendingVisit.current = { host, id };
       setChatId(id);
       setMessageTarget(Number.isInteger(messageIndex) ? { chatId: id, index: messageIndex! } : null);
@@ -854,6 +861,8 @@ function App() {
     });
   }
   function openSpace(id: string, panelKey?: string) {
+    const source = state?.spaces?.find(s => s.id === id);
+    if (source?.apps && !panelKey && !source.standalone && (!source.builtin || source.builtin === "today")) return nav("AllSpaces");
     const alreadyOpen = page === "Space" && spaceId === id && !chatId && !profileId;
     leave(() => {
       nav("Space");
@@ -863,7 +872,7 @@ function App() {
       } else {
         setSpacePanelTarget(null);
       }
-      if (alreadyOpen && state?.spaces?.some((s) => s.id === id && s.changed > 0)) {
+      if (alreadyOpen && !panelKey && state?.spaces?.some((s) => s.id === id && s.changed > 0)) {
         void api["link.spaces.seen"](id).catch(fail);
       }
     });
@@ -876,7 +885,10 @@ function App() {
   }
   /** Opens a chat the computer just made, once the window knows it. */
   async function openNew(id: string, place: ChatPlace = "Chats") {
-    receiveSnapshot(await api.snapshot());
+    const next = await api.snapshot();
+    if (state && inboxSession(state) !== inboxSession(next)) return;
+    if (inboxVisit && inboxVisit !== currentInboxVisit.current) return;
+    receiveSnapshot(next);
     open(id, undefined, place);
   }
   /** A chat about a Feed, Ideas or Goals card. `send` sends the text; otherwise it waits in the message box. */
@@ -973,19 +985,19 @@ function App() {
     window.addEventListener("botkins-open-bot", show);
     return () => window.removeEventListener("botkins-open-bot", show);
   }, []);
-  async function newChat(id: string, place: ChatPlace = "Chats", projectId?: string) {
+  async function newChat(id: string, projectId?: string) {
     const key = projectId ? await api.startProjectChat([id], projectId) : await api.createChat(id);
-    await openNew(key, place);
+    await openNew(key);
     return key;
   }
-  function newThread(id: string, place: ChatPlace = "Chats") {
-    return newChat(id, place, state && defaultThreadProject(state, id)?.id);
+  function newThread(id: string) {
+    return newChat(id, state && defaultThreadProject(state, id)?.id);
   }
   // Every bot has a Main chat on a computer that keeps them; the Proactive setting doesn't decide that.
   const keepsMain = !state?.remote?.using || state.remote.using.capabilities.includes("main-chat-v1");
   // A bot's Main chat shows on Main: it is what picking the bot there opens.
   async function mainChat(id: string, place: ChatPlace = "Home") {
-    if (!keepsMain) return newChat(id, place);
+    if (!keepsMain) return newChat(id);
     const key = await api.mainChat(id);
     await openNew(key, place);
     return key;
@@ -1066,9 +1078,9 @@ function App() {
         const blank = newChatToReuse(state.chats, b.id, state, memberTeam(state)?.me.memberId, project);
         if (blank) {
           if (blank.archived) reopenedChats.current.add(blank.id);
-          void api.setChatFlags(blank.id, { archived: false }).then(() => open(blank.id, undefined, place)).catch(fail);
+          void api.setChatFlags(blank.id, { archived: false }).then(() => open(blank.id)).catch(fail);
         }
-        else void newChat(b.id, place, project?.id).catch(fail);
+        else void newChat(b.id, project?.id).catch(fail);
         return;
       }
       let visited: string | null = null;
@@ -1082,10 +1094,10 @@ function App() {
         ?? recent[0];
       if (c) {
         markBotRead(b.id, c.id);
-        open(c.id, undefined, place);
+        open(c.id, undefined, c.main ? place : "Chats");
       } else {
         markBotRead(b.id);
-        if (state && teamCan(state, "chats", "create")) void newThread(b.id, place).catch(fail);
+        if (state && teamCan(state, "chats", "create")) void newThread(b.id).catch(fail);
         else nav("Chats");
       }
     });
@@ -1383,9 +1395,13 @@ function App() {
   // provider, so it opens straight into the window. While the list loads, or every provider is still
   // starting, nothing is known yet, so an onboarded person isn't shown the welcome in the meantime.
   const isNodeHost = !!state?.nodeHost?.enabled && !state?.remote?.using;
-  const onboarded = !!state && (!!state.settings.onboarded || isNodeHost || state.chats.some(c => !c.main || c.messages.length > 0));
   const enabledProviders = providers?.filter((p) => p.enabled) ?? [];
   const connectedProviders = enabledProviders.filter(isConnected);
+  // Setup finished on a paired phone counts here too: a bot made there and a provider that lists a
+  // chat model on this computer, not just a connected flag. It ends the first run once, in place.
+  const ownModels = useModelCatalog();
+  const phoneFinished = !!state && phoneFinishedSetup({ onboarded: !!state.settings.onboarded, remote: !!state.remote?.using, bots: state.bots.length, providers, models: ownModels.loading ? undefined : ownModels.models });
+  const onboarded = !!state && (!!state.settings.onboarded || isNodeHost || phoneFinished || state.chats.some(c => !c.main || c.messages.length > 0));
   const settled = !!providers && !(enabledProviders.length > 0 && enabledProviders.every((p) => p.starting));
   // A first launch opens on the choice of where the bots run (src/SetupChoice.tsx), unless the window
   // already uses another computer or a team: their bots are already there.
@@ -1398,9 +1414,17 @@ function App() {
   useEffect(() => {
     if (welcome) setModal("");
   }, [welcome]);
+  // The phone already opened the first chat there; here the window just opens on the bot, once.
+  const phoneDone = useRef(false);
+  useEffect(() => {
+    if (!phoneFinished || phoneDone.current) return;
+    phoneDone.current = true;
+    void api.setPreferences({ onboarded: true }).then(() => mainChat(state!.bots[0].id), () => (phoneDone.current = false)).catch(() => {});
+  }, [phoneFinished]);
   // With Spaces, Today is a space; without them (another computer, an older Botkins) there are no space pages.
   const spaces = !!state && hasSpaces(state);
-  const openedSpace = page === "Space" ? state?.spaces?.find((s) => s.id === spaceId) : undefined;
+  const appSource = spacePanelTarget?.spaceId === spaceId && state?.spaces?.find(s => s.apps?.some(app => app.id === spacePanelTarget.panel));
+  const openedSpace = page === "Space" ? appSource || state?.spaces?.find((s) => s.id === spaceId) : undefined;
   const hadSpace = useRef("");
   useEffect(() => {
     if (!state) return;
@@ -1416,6 +1440,8 @@ function App() {
     }
   }, [spaces, page, spaceId, !!openedSpace]);
   const migrationPrompt = useMigrationPrompt(state?.profile);
+  // Goals > Following up: send changes queued on this device to their own host once it is back.
+  useFollowingSync(state);
   // The actions the pages call, each one function for the life of the window (it calls the newest
   // code), so the rows that hold them are not drawn again on every change (src/stable.ts).
   const actions = useStableFunctions<PageActions>({
@@ -1454,6 +1480,7 @@ function App() {
   // workspace has a bot.
   const noBots = !state.bots.length && !isNodeHost && !state.remote?.using && !memberTeam(state);
   const setting = firstRun || noBots;
+  if (setting && setupPath === "phone") return <SetupPhone back={() => setSetupPath("")} state={state} />;
   if (setting && setupPath === "computer") return <SetupConnect back={() => setSetupPath("")} />;
   if (setting && setupPath === "team") return <SetupTeam back={() => setSetupPath("")} initialJoin={teamJoinUrl || undefined} />;
   if (setting && setupPath === "node")
@@ -1485,6 +1512,7 @@ function App() {
         other={setSetupPath}
         remote={state.remote}
         saved={state.templates}
+        learningRevision={(settingsState(state) ?? state).settings.learningRevision}
         created={async (id, after) => {
           const next = await api.snapshot();
           receiveSnapshot(next);
@@ -1574,7 +1602,7 @@ function App() {
   // "@bot prompt" in the palette: a new thread with that bot, the prompt sent at once.
   const paletteThread = (botId: string, prompt: string) =>
     void (async () => {
-      const id = await newThread(botId, inboxSearch ? "Inbox" : "Chats");
+      const id = await newThread(botId);
       const tz = state?.remote?.using?.member !== true ? detectClientTimeZone() : undefined;
       await api.send(id, prompt, tz ? { tz } : undefined);
     })().catch(fail);
@@ -1770,6 +1798,7 @@ function App() {
     <AvatarAnimations enabled={state.settings.appearance.avatarAnimations !== false}>
     <ModelPickerState.Provider value={state}>
     <ThinkingAppearance.Provider value={state.settings.appearance}>
+    <OpenWorkerChat.Provider value={workerOpen}>
     <BackdropLayer backdrop={backdropOf(state.settings.appearance.backdrop)} />
     <div data-page={inCanvas ? "Canvas" : deferredProfileBot ? "Profile" : deferredChat ? "Chat" : deferredPage} className={"shell collapsed team-shell" + (sideShown ? " with-side" : "") + (resizingSide ? " resizing-side" : "")} style={shellStyle} inert={modal === "settings"}>
       <aside aria-label="Side menu" inert={sheet}>
@@ -1788,6 +1817,7 @@ function App() {
             <InboxIcon size={19} /><span>Inbox</span>{inboxWaiting > 0 && <span className="count-badge waiting">{inboxWaiting}</span>}
           </button>
         )}
+        {placeAllowed("Spaces") && state.spaces?.some(s => s.apps) && <AppShortcuts state={state} open={openSpace} fail={fail} collapsed={!sideShown} />}
         <MenuPlaces
           rows={menuRows}
           sidebar={state.settings.sidebar}
@@ -1904,7 +1934,7 @@ function App() {
           </div>
         ) : inCanvas || showingInbox && canInbox && !inboxChat ? null : deferredChat && deferredBot && openWorkerRow?.chatId === deferredChat.id ? (
           <div className="chat-with-list">
-            <WorkerThread key={openWorkerRow.id} state={state} row={openWorkerRow} back={() => open(openWorkerRow.chatId)} />
+            <WorkerChat key={openWorkerRow.id} state={state} row={openWorkerRow} back={() => open(openWorkerRow.chatId)} open={openWorker} />
           </div>
         ) : deferredChat && deferredBot && workspaceProject ? (
           <ProjectWorkspace
@@ -1919,6 +1949,7 @@ function App() {
             newThread={canChat ? () => { setChatProject(workspaceProject.id); setModal("chat"); } : undefined}
             details={(section) => projects({ projectId: workspaceProject.id, details: section ?? "overview" })}
             openTasks={(taskId, filter) => openTask(taskId, workspaceProject.id, filter)}
+            openWiki={(path) => wiki(path)}
           >
           <ChatView
             {...studioProps}
@@ -1958,7 +1989,7 @@ function App() {
             openSpace={openSpace}
             openRoutines={routines}
             openBot={() => botPage(deferredBot.id)}
-            newThread={canChat ? () => void newChat(deferredBot.id, "Chats", workspaceProject.id).catch(fail) : undefined}
+            newThread={canChat ? () => void newChat(deferredBot.id, workspaceProject.id).catch(fail) : undefined}
           />
           </ProjectWorkspace>
         ) : deferredChat && deferredBot ? (
@@ -2041,9 +2072,11 @@ function App() {
           />
         ) : deferredPage === "Space" && deferredOpenedSpace ? (
           <SpacePage
-            key={host + ":" + deferredOpenedSpace.id}
+            key={host + ":" + (spacePanelTarget?.panel && deferredOpenedSpace.apps ? spacePanelTarget.spaceId + ":" + spacePanelTarget.panel : deferredOpenedSpace.id)}
             state={state}
             space={deferredOpenedSpace}
+            openApp={openSpace}
+            backToSpaces={() => nav("AllSpaces")}
             focusPanel={spacePanelTarget?.spaceId === deferredOpenedSpace.id ? { key: spacePanelTarget.panel, n: spacePanelTarget.n } : undefined}
             open={open}
             openNew={(id) => void openNew(id).catch(fail)}
@@ -2060,7 +2093,7 @@ function App() {
         ) : (
           <div className="content">
             {deferredPage === "All" && <AllPage state={state} waiting={waiting} places={allowedPlaces} go={goPlace} arrange={arrange} said={arranged} />}
-            {deferredPage === "AllSpaces" && <AllSpaces state={state} openSpace={openSpace} fail={fail} />}
+            {deferredPage === "AllSpaces" && <AllSpaces state={state} openSpace={openSpace} openNew={id => void openNew(id).catch(fail)} fail={fail} />}
             {/* The Market: apps, bots, skills, plugins and Pi packages to add (Settings › Marketplace has the same). */}
             {deferredPage === "Market" && <MarketPage state={state} bots={state.bots} createBot={createBot} />}
             {deferredPage === "Today" && !spaces && (
@@ -2073,7 +2106,7 @@ function App() {
                   await api.send(id, "/today-panel " + text);
                 }}
                 board={
-                  <BoardPanel state={state} fail={fail} startChat={boardChat} openNew={openNew} />
+                  <BoardPanel state={state} fail={fail} startChat={boardChat} openChat={open} />
                 }
               />
             )}
@@ -2273,9 +2306,8 @@ function App() {
             project={chatProject}
             fail={fail}
             open={async id => {
-              if (!creatingForStudio) return openNew(id, inboxVisit ? "Inbox" : "Chats");
               await openNew(id);
-              setStudioRequest({ chatId: id, session: inboxSession(state) });
+              if (creatingForStudio) setStudioRequest({ chatId: id, session: inboxSession(state) });
             }}
           />
         )}
@@ -2326,6 +2358,7 @@ function App() {
       const id = await newChat(botId);
       setDrafts(prev => ({ ...prev, [id]: text }));
     } : undefined} />
+    </OpenWorkerChat.Provider>
     </ThinkingAppearance.Provider>
     </ModelPickerState.Provider>
     </AvatarAnimations>

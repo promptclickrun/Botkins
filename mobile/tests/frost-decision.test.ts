@@ -230,8 +230,12 @@ test("Frost affects only the background and a staged choice shares one native re
     const tree = screen.root.root;
     assert.equal(tree.findAllByType("Modal" as never).length, 0);
     const respond = tree.findByProps({ accessibilityLabel: "Respond: Trip" });
-    assert.equal(respond.props.style.backgroundColor, "#336699");
+    assert.equal(respond.props.style.alignSelf, "flex-end");
+    assert.equal(respond.props.style.maxWidth, "100%");
     assert.ok(respond.props.style.minHeight >= 48);
+    const pill = respond.findByType("View" as never);
+    assert.equal(pill.props.style.backgroundColor, "#336699");
+    assert.equal(pill.props.style.minHeight, 34);
     assert.equal(respond.findByType("T" as never).props.color, "#ffffff");
     await act(async () => respond.props.onPress());
     const modal = tree.findByType("Modal" as never);

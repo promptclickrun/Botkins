@@ -81,6 +81,19 @@ test("both engines keep chat presentation separate from project edits and respec
   }
 });
 
+test("both engines distinguish a confirmed wake from an untracked background job", () => {
+  for (const legacy of [false, true]) {
+    for (const model of ["gpt-6", "claude-opus-5-5", "gemini-4-neon", "custom-deployment"]) {
+      const prompt = sessionPrompt({ model: { model }, coding: true }, { legacy });
+      assert.doesNotMatch(prompt, /take as many turns as needed|default subagents to waiting/i);
+      assert.doesNotMatch(prompt, /independent work, then end the turn/i);
+      assert.match(prompt, /confirmed.*wake/i);
+      assert.match(prompt, /inline/i);
+      assert.match(prompt, /do not poll/i);
+    }
+  }
+});
+
 test("unattended mode tells the model there is no user, forbids stopping to ask, and omits interactive progress updates", () => {
   const out = botkinsHarnessPrompt(SECTIONS, "You are Testy.", {
     model: { model: "claude-opus-5.5" },

@@ -152,6 +152,8 @@ export type ChaseScheduler = {
 export type ScrollChaser = {
   /** Start or continue chasing to the bottom of `el`. */
   chase: (el: ChaseScrollElement) => void;
+  /** Record the browser clamping the last write to a shorter document. */
+  observeClamp: (el: ChaseScrollElement) => void;
   /** Snap immediately to the bottom and cancel any active chase. */
   snap: (el: ChaseScrollElement) => void;
   /** Cancel any in-flight chase without mutating scrollTop. */
@@ -285,6 +287,17 @@ export function createScrollChaser(
       lastTime = sched.now();
       frame = 0;
       rafId = sched.requestFrame(step);
+    },
+    observeClamp(el) {
+      // The next chunk can grow the document again before the queued scroll event or
+      // animation frame arrives. Only accept a measured clamp at the new bottom. User
+      // input cancels the chase and clears lastProgrammaticTop before it can get here.
+      if (lastProgrammaticTop === null || (activeEl && activeEl !== el)) return;
+      const top = el.scrollTop;
+      if (top >= lastProgrammaticTop || Math.abs(el.scrollHeight - el.clientHeight - top) > 1) return;
+      lastProgrammaticTop = top;
+      lastProgrammaticAt = sched.now();
+      if (activeEl === el) cursorTop = lastWrittenTop = top;
     },
     snap(el) {
       cancel();

@@ -10,6 +10,8 @@ import { Workspace } from "./starter.mjs";
 import { fakeClient, tempDir } from "./fake-copilot.mjs";
 import { CATALOG, CATEGORIES, commandLine, mcpCatalog, MCP_CATALOG_CAPABILITY, MCP_CATALOG_METHODS, publicEntry } from "../desktop/mcp-catalog.mjs";
 import { remoteArgs, REMOTE_METHODS } from "../desktop/link/methods.mjs";
+import { HIMALAYA_VERSION } from "../desktop/himalaya.mjs";
+import { authorize } from "../desktop/link/team.mjs";
 import { CAPABILITIES, linkCapabilities } from "../desktop/runtime.mjs";
 import { WORKSPACE, CHANGES, READS } from "../desktop/terminal/coverage.mjs";
 
@@ -29,14 +31,17 @@ test("the catalog's entries are unique, well formed, pinned and checked", () => 
     assert.match(e.id, /^[a-z0-9][a-z0-9-]{0,47}$/, e.id);
     assert.ok(e.name && e.description && e.description.length <= 120, e.id + " has a one-line description");
     assert.ok(Object.hasOwn(CATEGORIES, e.category), e.id + " has a Botkins category");
-    assert.ok(["http", "stdio"].includes(e.transport), e.id + " transport");
-    assert.ok(["none", "oauth", "key"].includes(e.auth), e.id + " auth");
+    assert.ok(["http", "stdio", "program"].includes(e.transport), e.id + " transport");
+    assert.ok(["none", "oauth", "key", "mail"].includes(e.auth), e.id + " auth");
     assert.match(e.docs, /^https:\/\//, e.id + " docs");
     assert.ok(e.verdict && e.checked, e.id + " records its check");
     if (e.transport === "http") {
       const url = new URL(e.url);
       // Only an app on this computer is reached without TLS.
       assert.equal(url.protocol === "https:" || (e.local && url.hostname === "127.0.0.1"), true, e.id + " address");
+    } else if (e.transport === "program") {
+      // A pinned program Botkins downloads and checks (desktop/himalaya.mjs), never one from PATH.
+      assert.equal(e.version, HIMALAYA_VERSION, e.id + " pins the checked release");
     } else {
       assert.match(e.version, /^\d+\.\d+\.\d+$/, e.id + " pins an exact version");
       assert.match(e.package, /^(@[a-z0-9-]+\/)?[a-z0-9.-]+$/, e.id + " package");
@@ -1129,4 +1134,195 @@ test("backoff for new settings survives a restart: the failure's fingerprint is 
   // One more failure under the same settings counts on from the stored one.
   again.mcpApps.noteFailure(reopened, new Error("connect ECONNREFUSED"));
   assert.equal(again.sqlite.db.prepare("SELECT failures FROM mcp_server_state WHERE server_id = 'clock-id'").get().failures, 2);
+});
+
+// ── App accounts: one app, an account per person (app-accounts-v1) ──
+
+const MEMBER = "m_jordan";
+const fakeInstall = async (dir) => {
+  const path = join(dir, "himalaya-test");
+  writeFileSync(path, "#!/bin/sh\n", { mode: 0o755 });
+  return path;
+};
+
+test("a member's own account replaces the shared one in their turns, and only theirs", (t) => {
+  const { ws, catalog } = setup(t);
+  const shared = catalog.add("cloudflare", { bots: "all" }).serverId;
+  const mine = catalog.add("cloudflare", { bots: "all" }, MEMBER).serverId;
+  assert.notEqual(mine, shared, "a member's add makes a new account, never edits the owner's");
+  const integrations = ws.integrations;
+  assert.equal(integrations.server(mine).person, MEMBER);
+  assert.equal(integrations.server(shared).person, undefined);
+  const names = (person) => integrations.serversOf(person).map((s) => s.id);
+  assert.deepEqual(names(MEMBER), [mine], "the member's turns use their own Cloudflare only");
+  assert.deepEqual(names("owner"), [shared], "the owner's turns never see the member's account");
+  assert.deepEqual(names("m_other"), [shared], "another member falls back to the shared one");
+  // The member's list shows the shared and their own; another member's list shows only the shared.
+  const accounts = (person) => catalog.list(person).entries.find((e) => e.id === "cloudflare").accounts.map((a) => [a.serverId, a.mine, a.shared]);
+  assert.deepEqual(accounts(MEMBER).sort(), [[shared, false, true], [mine, true, false]].sort());
+  assert.deepEqual(accounts("m_other"), [[shared, false, true]]);
+  // A member can't change or remove the owner's account, or another member's.
+  assert.throws(() => catalog.removeAccount(shared, MEMBER), /Only its owner/);
+  assert.throws(() => integrations.saveServer({ id: shared, name: "x", url: "https://example.com" }, { by: MEMBER }), /Only the computer's owner/);
+  catalog.removeAccount(mine, MEMBER);
+  assert.deepEqual(names(MEMBER), [shared]);
+});
+
+test("a member who leaves takes their accounts and their vault entries", (t) => {
+  const { ws, catalog } = setup(t);
+  const id = catalog.add("render", { keys: { key: SECRET }, bots: "all" }, MEMBER).serverId;
+  assert.ok(ws.vault.list().some((entry) => entry.owner === "mcp:" + id));
+  assert.equal(ws.integrations.forgetPerson(MEMBER), 1);
+  assert.ok(!ws.vault.list().some((entry) => entry.owner === "mcp:" + id));
+});
+
+test("a Himalaya account: password in the vault, never in its config; read only until allowed", async (t) => {
+  const { ws } = setup(t);
+  const catalog = mcpCatalog(() => ws.integrations, { install: fakeInstall });
+  const { serverId } = await catalog.addMail({ provider: "fastmail", email: "jordan@fastmail.com", label: "Personal", bots: "all" }, SECRET, MEMBER);
+  const server = ws.integrations.server(serverId);
+  assert.equal(server.person, MEMBER);
+  assert.equal(server.app, "himalaya");
+  assert.deepEqual(server.args.slice(2), ["mcp"], "reads only by default");
+  const config = readFileSync(server.args[1], "utf8");
+  assert.doesNotMatch(config, new RegExp(SECRET));
+  assert.match(config, /imaps:\/\/imap\.fastmail\.com:993/);
+  assert.match(config, /password\.command = \["\/usr\/bin\/printenv", "BOTKINS_MAIL_PASSWORD"\]/);
+  ws.save?.();
+  assert.doesNotMatch(JSON.stringify(ws.state.mcpServers), new RegExp(SECRET));
+  // Only the member's turn can route the account. Only the host opens its password and home, never the harness.
+  const bot = ws.state.bots[0];
+  assert.ok(ws.integrations.serversOf(MEMBER).includes(server));
+  assert.ok(!ws.integrations.serversOf("owner").includes(server));
+  assert.equal(ws.integrations.serversFor(bot, { person: MEMBER })[server.name], undefined);
+  const own = ws.mcpApps.upstreamFor(server).config;
+  assert.equal(own.env.BOTKINS_MAIL_PASSWORD, SECRET);
+  assert.match(own.env.HOME, /people/);
+  // Organize and Send turn on the server's own flags; leaving the password out keeps the saved one.
+  await catalog.addMail({ provider: "fastmail", email: "jordan@fastmail.com", organize: true, send: true, serverId }, null, MEMBER);
+  assert.deepEqual(ws.integrations.server(serverId).args.slice(2), ["mcp", "--allow-write", "--allow-send"]);
+  assert.equal(ws.mcpApps.upstreamFor(server).config.env.BOTKINS_MAIL_PASSWORD, SECRET);
+  const listed = catalog.list(MEMBER).entries.find((e) => e.id === "himalaya").accounts[0];
+  assert.deepEqual(listed.allows, { read: true, organize: true, send: true });
+  assert.equal(listed.email, "jordan@fastmail.com");
+  assert.deepEqual(listed.mail, { provider: "fastmail", email: "jordan@fastmail.com", username: "jordan@fastmail.com", imap: "imap.fastmail.com:993", smtp: "smtp.fastmail.com:465", starttls: false });
+  await assert.rejects(catalog.addMail({ provider: "fastmail", email: "x@y.z", serverId }, null, "m_other"), /isn't your/);
+  // A kept password never follows the account to another server or username.
+  await assert.rejects(catalog.addMail({ provider: "other", email: "jordan@fastmail.com", imap: "evil.example:993", smtp: "evil.example:465", serverId }, null, MEMBER), /only goes to the server/);
+  await assert.rejects(catalog.addMail({ provider: "fastmail", email: "jordan@fastmail.com", username: "someone", serverId }, null, MEMBER), /only goes to the server/);
+  assert.match(readFileSync(server.args[1], "utf8"), /imap\.fastmail\.com/, "a refused edit leaves the config as it was");
+  // A changed label is kept; a blank one falls back to the address.
+  const label = () => ws.integrations.server(serverId).label;
+  await catalog.addMail({ provider: "fastmail", email: "jordan@fastmail.com", label: "Work", serverId }, null, MEMBER);
+  assert.equal(label(), "Work");
+  // An edit that leaves the label out (`botkins tools mail` with flags only) keeps it.
+  await catalog.addMail({ provider: "fastmail", email: "jordan@fastmail.com", send: true, serverId }, null, MEMBER);
+  assert.equal(label(), "Work");
+  await catalog.addMail({ provider: "fastmail", email: "jordan@fastmail.com", label: "", serverId }, null, MEMBER);
+  assert.equal(label(), "jordan@fastmail.com");
+  // The default label sent back unchanged by the edit form follows a changed address.
+  await catalog.addMail({ provider: "fastmail", email: "jordan@example.com", label: "jordan@fastmail.com", serverId }, SECRET, MEMBER);
+  assert.equal(label(), "jordan@example.com");
+  // So does one left out.
+  await catalog.addMail({ provider: "fastmail", email: "jordan@example.org", serverId }, SECRET, MEMBER);
+  assert.equal(label(), "jordan@example.org");
+});
+
+test("an edit replaces a sent label, and one that leaves it out keeps it", (t) => {
+  const { ws, catalog } = setup(t);
+  const id = catalog.add("cloudflare", { label: "Work", bots: "all" }, MEMBER).serverId;
+  assert.equal(catalog.add("cloudflare", { label: "Home" }, MEMBER).serverId, id);
+  assert.equal(ws.integrations.server(id).label, "Home");
+  // A blank label from the edit form clears it, through the link as well.
+  catalog.add("cloudflare", ...remoteArgs("mcpCatalog.add", ["cloudflare", { label: "" }]).slice(1), MEMBER);
+  assert.equal(ws.integrations.server(id).label, undefined);
+  assert.equal(catalog.list(MEMBER).entries.find((e) => e.id === "cloudflare").accounts.find((a) => a.serverId === id).label, null);
+  catalog.add("cloudflare", { label: "Home" }, MEMBER);
+  catalog.add("cloudflare", {}, MEMBER);
+  assert.equal(ws.integrations.server(id).label, "Home", "a label left out is kept");
+  // The Settings editor sends no label.
+  const { label, ...rest } = ws.integrations.server(id);
+  ws.integrations.saveServer({ ...rest, name: rest.name }, { by: MEMBER });
+  assert.equal(ws.integrations.server(id).label, "Home");
+});
+
+test("the owner's private account never replaces or edits the shared one", async (t) => {
+  const { ws, catalog } = setup(t);
+  const shared = catalog.add("cloudflare", { bots: "all" }).serverId;
+  const mine = catalog.add("cloudflare", { shared: false, label: "Me", bots: "all" }).serverId;
+  assert.notEqual(mine, shared);
+  assert.equal(ws.integrations.server(shared).person, undefined);
+  assert.equal(ws.integrations.server(mine).person, "owner");
+  assert.equal(catalog.add("cloudflare", { shared: false }).serverId, mine, "adding it again configures the owner's own");
+  assert.equal(catalog.add("cloudflare").serverId, shared);
+  // An edit keeps the account's owner whatever `shared` says.
+  const mail = mcpCatalog(() => ws.integrations, { install: fakeInstall });
+  const everyone = (await mail.addMail({ provider: "fastmail", email: "team@fastmail.com", bots: "all" }, SECRET, "owner", { shared: true })).serverId;
+  await mail.addMail({ provider: "fastmail", email: "team@fastmail.com", send: true, serverId: everyone }, null, "owner");
+  assert.equal(ws.integrations.server(everyone).person, undefined);
+  assert.deepEqual(ws.integrations.server(everyone).args.slice(2), ["mcp", "--allow-send"]);
+});
+
+test("a member may add their own app accounts over the link, but not the owner's settings", () => {
+  const team = { roles: [{ id: "r", perms: { mcp: ["view", "use"] } }], groups: [{ id: "g", roleId: "r" }], members: [{ id: MEMBER, groupId: "g" }] };
+  const member = { kind: "member", memberId: MEMBER };
+  for (const method of ["mcpCatalog.add", "mcpCatalog.addMail", "mcpCatalog.removeAccount"]) assert.equal(authorize(member, team, method, []), "", method);
+  // A sign-in, on the computer or in the phone's browser, only on the member's own account.
+  const mcpServer = (id) => ({ own: { id, person: MEMBER }, shared: { id }, other: { id, person: "m_other" } })[id];
+  for (const method of ["signInMcpServer", "link.startMcpSignIn", "link.finishMcpSignIn"]) {
+    assert.equal(authorize(member, team, method, ["own"], { mcpServer }), "", method);
+    for (const id of ["shared", "other", "gone"]) assert.match(authorize(member, team, method, [id], { mcpServer }), /Only its owner/, method + " " + id);
+  }
+  assert.notEqual(authorize(member, team, "importMcpServers", []), "");
+  assert.notEqual(authorize(member, team, "credentials", []), "");
+  // A password is a string typed by the person; a saved credential's reference is refused.
+  assert.throws(() => remoteArgs("mcpCatalog.addMail", [{ provider: "gmail", email: "a@b.c" }, { ref: "x" }]), /Type the password/);
+});
+
+test("a shared server from before accounts (no app tag) gives way to a member's own account, by its catalog address or package", async (t) => {
+  const { ws, catalog } = setup(t);
+  const integrations = ws.integrations;
+  // Seeded as an older Botkins saved them: no `app`, no `person`. One HTTP by address (with a trailing slash), one stdio by package.
+  const legacyHttp = integrations.saveServer({ name: "cloudflare", type: "http", url: "https://mcp.cloudflare.com/mcp/", oauth: {}, bots: "all" });
+  const legacyDeepwiki = integrations.saveServer({ name: "deepwiki", type: "http", url: "https://mcp.deepwiki.com/mcp", bots: "all" });
+  const legacyStdio = integrations.saveServer({ name: "airtable", type: "stdio", command: "npx", args: ["-y", "airtable-mcp-server@1.14.0"], env: { AIRTABLE_API_KEY: SECRET }, bots: "all" });
+  // An unrelated server by hand, named like a catalog app but at another address: never shadowed.
+  const unrelated = integrations.saveServer({ name: "my-cloudflare", type: "http", url: "https://example.com/cloudflare/mcp", bots: "all" });
+  for (const id of [legacyHttp, legacyDeepwiki, legacyStdio]) assert.equal(integrations.server(id).app, undefined, "seeded untagged");
+  const mine = {
+    cloudflare: catalog.add("cloudflare", { bots: "all" }, MEMBER).serverId,
+    deepwiki: catalog.add("deepwiki", { bots: "all" }, MEMBER).serverId,
+    airtable: catalog.add("airtable", { bots: "all", keys: { key: SECRET + "-member" }, confirm: commandLine(entry("airtable")) }, MEMBER).serverId,
+  };
+  const ids = (person) => integrations.serversOf(person).map((s) => s.id).sort();
+  const names = (person) => Object.keys(integrations.serversFor({}, { person })).sort();
+  // The member's turns: their own three and the unrelated one; none of the legacy shared ones.
+  assert.deepEqual(ids(MEMBER), [mine.cloudflare, mine.deepwiki, mine.airtable, unrelated].sort());
+  assert.deepEqual(names(MEMBER), [integrations.server(mine.cloudflare).name, integrations.server(mine.deepwiki).name, integrations.server(mine.airtable).name, "my-cloudflare"].sort());
+  // Owner and another member keep the shared ones.
+  for (const person of ["owner", "m_other"]) {
+    assert.deepEqual(ids(person), [legacyHttp, legacyDeepwiki, legacyStdio, unrelated].sort(), person);
+    assert.deepEqual(names(person), ["airtable", "cloudflare", "deepwiki", "my-cloudflare"], person);
+  }
+  // The list agrees: the member's top-level state is their own account, still with the shared one shown.
+  const row = (person, id) => catalog.list(person).entries.find((e) => e.id === id);
+  for (const app of ["cloudflare", "deepwiki", "airtable"]) {
+    assert.equal(row(MEMBER, app).serverId, mine[app], app + " uses the member's own");
+    assert.equal(row(MEMBER, app).accounts.length, 2);
+  }
+  // Routed (through Botkins): only the member's own servers come back for a member's turn.
+  ws.mcpApps.connect = () => ({ key: "k", list: null, used: Date.now(), tools: () => new Promise(() => {}), call: () => new Promise(() => {}), read: async () => ({ contents: [] }), close: async () => {} });
+  for (const server of integrations.servers) ws.mcpApps.catalog.replace(ws.mcpApps.identity(server), [{ name: "ping", inputSchema: { type: "object" } }]);
+  const routed = async (person) => [...(await ws.mcpApps.prepare(ws.state.bots[0], { routeAll: true, person })).values()].map(({ server }) => server.id).sort();
+  assert.deepEqual(await routed(MEMBER), ids(MEMBER));
+  assert.deepEqual(await routed("owner"), ids("owner"));
+  // Configuring the shared account again changes nothing for the member, and keeps it untagged and shared.
+  catalog.add("cloudflare", { bots: "all" });
+  assert.equal(integrations.server(legacyHttp).person, undefined);
+  assert.deepEqual(ids(MEMBER), [mine.cloudflare, mine.deepwiki, mine.airtable, unrelated].sort());
+  // Removing the member's own account brings the shared one back, with its key still in the vault.
+  catalog.removeAccount(mine.airtable, MEMBER);
+  catalog.removeAccount(mine.cloudflare, MEMBER);
+  assert.deepEqual(ids(MEMBER), [mine.deepwiki, legacyHttp, legacyStdio, unrelated].sort());
+  assert.equal(integrations.serversFor({}, { person: MEMBER }).airtable.env.AIRTABLE_API_KEY, SECRET);
 });

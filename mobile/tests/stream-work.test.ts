@@ -89,8 +89,8 @@ for (const [on, otherWork, relay] of [[true, false, false], [true, true, false],
     const received = additions.length;
     t.diagnostic(JSON.stringify({ syncs: wire.syncs - before.syncs, received, updates, replyRenders: draws, historyRenders, bodySelectorCalls: selections, lexerInput: lexed, clockRenders, sentBytes: wire.sentBytes - before.sentBytes, receivedBytes: wire.receivedBytes - before.receivedBytes, perSecond, timers: timers.snapshot() }));
     assert.equal(historyRenders, 0);
-    assert.equal(clockRenders, 10);
-    assert.equal(timers.snapshot().fired["features/chat/useElapsedClock.ts"], 10);
+    assert.equal(clockRenders, 0, "a reply token and a Ripple step never redraw the action");
+    assert.equal(timers.snapshot().fired["features/chat/useElapsedClock.ts"] ?? 0, 0);
     if (on) {
       const max = relay ? 67 : 85;
       assert.ok(perSecond.every((count) => relay ? count >= 4 && count <= 7 : count >= 6 && count <= 10));
@@ -125,7 +125,7 @@ for (const [on, otherWork, relay] of [[true, false, false], [true, true, false],
 }
 
 
-test("the rail's live clock ticks only while the turn runs, without an animation timer", async (t) => {
+test("Ripple owns a single clock while visible and leaves no timer after the reply", async (t) => {
   const { backend, mine, start, advance, timers } = await setup(t);
   backend.state.streams[mine.id] = "Ready ";
   backend.changed();
@@ -139,8 +139,9 @@ test("the rail's live clock ticks only while the turn runs, without an animation
     }
   });
   assert.ok(!timers.snapshot().active.includes("ui/shimmerSteps.ts"));
-  assert.ok(timers.snapshot().active.includes("features/chat/useElapsedClock.ts"), "and the clock ticks");
-  // The reply lands and the turn ends: the segment leaves the rail with its moving parts.
+  assert.equal(timers.snapshot().active.filter(source => source === "shared/ripple.ts").length, 1);
+  assert.ok(!timers.snapshot().active.includes("features/chat/useElapsedClock.ts"));
+  // The reply lands and the turn ends: the footer unmounts and releases the one timer.
   delete backend.state.streams[mine.id];
   mine.messages.push({ role: "assistant", text: "Ready." });
   backend.changed();
@@ -151,6 +152,7 @@ test("the rail's live clock ticks only while the turn runs, without an animation
   t.diagnostic(JSON.stringify({ shimmerTicksAfter: fired["ui/shimmerSteps.ts"] ?? 0, clockTicksAfter: fired["features/chat/useElapsedClock.ts"] ?? 0 }));
   assert.equal(fired["ui/shimmerSteps.ts"] ?? 0, 0);
   assert.equal(fired["features/chat/useElapsedClock.ts"] ?? 0, 0);
+  assert.equal(fired["shared/ripple.ts"] ?? 0, 0);
   assert.deepEqual(active, ["link/client.ts", "ui/avatarRest.ts"]);
 });
 

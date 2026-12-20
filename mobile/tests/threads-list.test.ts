@@ -16,12 +16,33 @@ import { act, createElement as el, useState } from "react";
 import { DRAG } from "../src/features/home/drag";
 import { applyParts, useApp } from "../src/state/store";
 import { LIST_WINDOW } from "./legend-list-stub";
+import { countPhoneTimers } from "./phone-timers";
 import { mount, phoneModule } from "./render-phone";
 import { IDLE_LIVE, makeChat, manyChats, threadsScreen, TWELVE_BOTS, TWO_SECTIONS } from "./threads-screen";
 
 const settle = async (turns = 40) => {
   for (let i = 0; i < turns; i++) await act(async () => void (await new Promise((done) => setTimeout(done, 2))));
 };
+
+test("Threads stops its timestamp clock under a sheet and in the background, then resumes once", async t => {
+  const ctx = threadsScreen({ chats: [makeChat({ id: "recent", time: Date.now() })] });
+  t.mock.timers.enable({ apis: ["Date", "setInterval"], now: Date.now() });
+  const timers = countPhoneTimers(t);
+  const screen = await ctx.show();
+  t.after(screen.unmount);
+  const clocks = () => timers.snapshot().active.filter(name => name === "features/chat/ChatList.tsx").length;
+  assert.equal(clocks(), 1);
+  await act(async () => ctx.visibility.setState({ focused: false }));
+  assert.equal(clocks(), 0, "covered by a sheet");
+  await act(async () => ctx.visibility.setState({ focused: true, active: false }));
+  assert.equal(clocks(), 0, "the app is in the background");
+  await act(async () => t.mock.timers.tick(90_000));
+  assert.equal(timers.snapshot().fired["features/chat/ChatList.tsx"] ?? 0, 0);
+  await act(async () => ctx.visibility.setState({ active: true }));
+  assert.equal(clocks(), 1);
+  await act(async () => void applyParts({ chats: [] }));
+  assert.equal(clocks(), 0, "no timestamps to display");
+});
 
 test("1,200 chats mount one screenful of rows, and no batch follows", async (t) => {
   const chats = manyChats(1200);

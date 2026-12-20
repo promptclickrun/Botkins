@@ -27,7 +27,7 @@ export const WIZARD = {
   lookAround: "Look around",
   lookAroundNote: "Your bot can research interests on the web and check allowed sources. Choose Never to turn off those lookups.",
   every: "Check for changes",
-  cap: "Most alerts a day",
+  cap: "Preferred alerts per day",
   setUp: "Set up",
   next: "Next",
   back: "Back",

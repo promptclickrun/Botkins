@@ -22,7 +22,8 @@ await build({
   stdin: {
     contents: [
       `export * from "./activityModel";`,
-      `export { TodoItems, TaskDrawer, TaskChip } from "./ChatActivity";`,
+      `export { TodoControl, TodoPanel } from "./ChatTodos";`,
+      `export { TodoItems, TaskDrawer } from "./ChatActivity";`,
     ].join("\n"),
     resolveDir: srcDir,
     loader: "ts",
@@ -64,6 +65,21 @@ try {
 
 const { summarizeTodos, TodoItems, TaskDrawer } = mod;
 const todo = (id, title, status) => ({ id, title, status });
+
+test("chat header counts successes only and exposes the controlled Todos drawer", () => {
+  const todos = ["done", "failed", "cancelled", "blocked"].map(status => todo(status, status, status));
+  const html = renderToStaticMarkup(React.createElement(mod.TodoControl, { todos, open: true, id: "one", toggle() {} }));
+  assert.match(html, /aria-label="Todos, 1 of 4 completed, 1 failed, 1 blocked, 1 cancelled"/);
+  assert.match(html, /aria-expanded="true"/);
+  assert.match(html, /aria-controls="one"/);
+  assert.match(html, /1\/4/);
+  assert.doesNotMatch(html, /canvas-chip|spin/);
+  const panel = renderToStaticMarkup(React.createElement(mod.TodoPanel, { todos, id: "one", close() {}, transfer() {} }));
+  assert.match(panel, /<dialog[^>]+id="one"/);
+  assert.match(panel, /Close Todos/);
+  assert.match(panel, /Transfer and continue todos/);
+  assert.match(panel, />Failed</);
+});
 
 test("desktop summarizeTodos covers single running, parallel running, blocked/failed, all done, and pending-only", () => {
   assert.deepEqual(

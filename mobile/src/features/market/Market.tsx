@@ -2,7 +2,7 @@
 // each with "See all"; and quiet rows to Plugins and Pi. Everything browses without a sign-in: the
 // apps are the computer's own catalog, and Composio is one way in on the Apps page.
 import { router } from "expo-router";
-import { ChevronDown, ChevronUp, LayoutGrid, Package, Puzzle, Search } from "lucide-react-native";
+import { ChevronDown, ChevronUp, LayoutGrid, Package, Puzzle, Search, Webhook } from "lucide-react-native";
 import { useDeferredValue, useMemo, useState } from "react";
 import { ScrollView, View } from "react-native";
 import type { MarketAgent } from "@/link/types";
@@ -75,6 +75,8 @@ export default function Market() {
   const hasSkillsSh = useCapability("skills-catalog-v1");
   const member = useHostMember();
   const showPersonalities = useHostCapability("personalities-v1") && !member;
+  // Market hooks run a command on the computer: the owner's, on a computer that lists them, as on the computer.
+  const showHooks = useHostCapability("hooks-market-v1") && !member;
   const canSkillsSh = canSkills && hasSkillsSh;
 
   const agents = useMemo(() => templates.value ?? [], [templates.value]);
@@ -107,10 +109,10 @@ export default function Market() {
   const showSkillsEntry = showSkills || canSkillsSh;
   const showRecipes = recipesFeed.supported && recipesFeed.allowed;
   const categories = useMemo(
-    () => marketCategories({ showBots, showSkills: showSkillsEntry, canPlugins, showRecipes, showPersonalities }),
-    [showBots, showSkillsEntry, canPlugins, showRecipes, showPersonalities],
+    () => marketCategories({ showBots, showSkills: showSkillsEntry, canPlugins, showRecipes, showPersonalities, showHooks }),
+    [showBots, showSkillsEntry, canPlugins, showRecipes, showPersonalities, showHooks],
   );
-  const moreIcon = (id: MarketCategoryId) => (id === "recipes" ? LayoutGrid : id === "pi" ? Package : Puzzle);
+  const moreIcon = (id: MarketCategoryId) => (id === "recipes" ? LayoutGrid : id === "pi" ? Package : id === "hooks" ? Webhook : Puzzle);
 
   return (
     <Page tab title="Market" keyboard onRefresh={reload} refreshing={refreshing}>

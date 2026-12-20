@@ -45,7 +45,7 @@ export interface A2uiRecipeStudio {
 
 export function recipeStudioTransition(recipe: A2uiRecipeEnvelope, source: string, event: string): string | null;
 export function resolveRecipeStudio(
-  recipe: string | Record<string, any>, data: Record<string, any>, stateId?: string | null,
+  recipe: string | Record<string, any>, data: Record<string, any>, stateId?: string | null, options?: { stored?: boolean },
 ): Array<Record<string, any>>;
 
 export function canonicalRecipeJson(envelope: Record<string, any>): string;
@@ -67,7 +67,7 @@ export function validateRecipePostResolution(
 ): { valid: boolean; errors: A2uiRecipeValidationError[] };
 export function validateRecipe(
   input: string | Record<string, any>,
-  opts?: { allowedPublishers?: string[] },
+  opts?: { allowedPublishers?: string[]; stored?: boolean },
 ): { valid: boolean; errors: A2uiRecipeValidationError[]; recipe: A2uiRecipeEnvelope | null };
 export function validateRecipeLiveData(
   recipe: A2uiRecipeEnvelope,
@@ -77,7 +77,7 @@ export function formatRecipeErrors(errors: readonly A2uiRecipeValidationError[])
 export function expandRecipeToA2uiMessages(
   recipeInput: string | Record<string, any>,
   dataModel: Record<string, any>,
-  opts: { surfaceId: string; catalogVersion?: number; sendDataModel?: boolean; stateId?: string | null },
+  opts: { surfaceId: string; catalogVersion?: number; sendDataModel?: boolean; stateId?: string | null; stored?: boolean },
 ): {
   surfaceId: string;
   recipeId: string;

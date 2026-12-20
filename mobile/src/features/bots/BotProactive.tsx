@@ -108,7 +108,7 @@ export default function BotProactive() {
   const status = hoursSupported ? checkStatusOf(p.checkStatus) : undefined;
   const now = Date.now();
   const next = checkStatusWords(status, now, detectClientTimeZone());
-  const alerts = alertsTodayWords(p.pings, p.maxPerDay);
+  const alerts = alertsTodayWords(p.pings, p.maxPerDay, p.alertPolicy);
   const checkNow = checkNowState(standing, hoursSupported ? hours : undefined, status, now);
   const setHours = (change: Partial<ProactiveActiveHours>) => {
     const patch = activeHoursPatch(hours, change);
@@ -181,7 +181,7 @@ export default function BotProactive() {
           <Group>
             <ChoiceMenu title="Check for changes" subtitle="A check with nothing new uses no model" value={String(p.every)} options={everyOptions} onChange={(v) => set({ every: Number(v) })} />
             {rules.lookAround && <ChoiceMenu title="Look around" subtitle={WIZARD.lookAroundNote} value={String(p.sweepHours)} options={sweepOptions} onChange={(v) => set({ sweepHours: Number(v) })} />}
-            <ChoiceMenu title="Most alerts a day" subtitle={hoursSupported ? "For each person. Checks continue after the limit" : "For each person"} value={String(p.maxPerDay)} options={capOptions} onChange={(v) => set({ maxPerDay: Number(v) })} />
+            <ChoiceMenu title={p.alertPolicy === "agent" ? WIZARD.cap : "Most alerts a day"} subtitle={p.alertPolicy === "agent" ? "Guidance for the bot. It can send more when needed." : "For each person"} value={String(p.maxPerDay)} options={capOptions} onChange={(v) => set({ maxPerDay: Number(v) })} />
             <ChoiceMenu
               title="Alerts go to"
               value={p.deliver}
@@ -251,7 +251,7 @@ export default function BotProactive() {
           <Label>Set by the owner</Label>
           <Group>
             <Row title="Check for changes" value={"Every " + minutes(p.every)} />
-            <Row title="Most alerts a day" value={String(p.maxPerDay)} />
+            <Row title={p.alertPolicy === "agent" ? WIZARD.cap : "Most alerts a day"} value={String(p.maxPerDay)} />
             <Row title="Alerts go to" value={p.deliver === "feed" ? "Your Feed" : "Your chat"} />
             {hoursSupported && <Row title="Active hours" subtitle={activeHoursWords(hours)} subtitleLines={0} />}
           </Group>

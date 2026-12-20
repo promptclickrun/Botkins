@@ -1,5 +1,5 @@
 // Desktop Studio project workspace ("project-chat-v1"): real project canvas (Plan, Threads, Tasks,
-// Files, Activity) beside the always-mounted project ChatView + composer dock (responsive drawer on narrow widths).
+// Notebook for owners, Files, Activity) beside the always-mounted project ChatView + composer dock (responsive drawer on narrow widths).
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import {
   Activity,
@@ -24,6 +24,7 @@ import {
   ListTodo,
   MessageSquareText,
   MessagesSquare,
+  NotebookText,
   PanelRightClose,
   PanelRightOpen,
   Paperclip,
@@ -68,6 +69,8 @@ import { isMarkdownFile, isPdfFile } from "./shared/htmlFile";
 import { openMarkdown } from "./markdownSession";
 import { openPdf, pdfHost } from "./pdfSession";
 import { StudioDivider } from "./desk/StudioDivider";
+import ProjectNotebook from "./ProjectNotebook";
+import { notebookAccess } from "./notebookAccess";
 import "./project-workspace.css";
 
 const clean = (e: unknown) => (e instanceof Error ? e.message : String(e)).replace(/^Error invoking remote method '[^']+': (Error: )?/, "");
@@ -89,12 +92,15 @@ export type ProjectWorkspaceProps = {
   openTasks: (taskId?: string, filter?: TaskFilter) => void;
   openProject: (projectId: string) => void;
   onVisibleChat: (id: string | undefined) => void;
+  /** Opens a wiki page in the Wiki (to edit a project page from the Notebook). */
+  openWiki?: (path: string) => void;
 };
 
 const TAB_ICONS: Record<StudioTab, typeof BookOpen> = {
   plan: BookOpen,
   threads: MessageSquareText,
   tasks: ListChecks,
+  notebook: NotebookText,
   files: Files,
   activity: Activity,
 };
@@ -111,6 +117,7 @@ export default function ProjectWorkspace({
   openTasks,
   openProject,
   onVisibleChat,
+  openWiki,
 }: ProjectWorkspaceProps) {
   const rootRef = useRef<HTMLDivElement>(null);
   const toggleRef = useRef<HTMLButtonElement>(null);
@@ -139,6 +146,11 @@ export default function ProjectWorkspace({
   const coordinated = hasCoordinator(state);
   const hasArtifactsCap = hasProjectArtifacts(state);
   const spacesOn = hasSpaces(state);
+  const notebook = useMemo(() => notebookAccess(state, project), [state.remote, state.team, project.id, project.hostId]);
+  const tabs = useMemo(() => STUDIO_TABS.filter((t) => t.id !== "notebook" || notebook.visible), [notebook.visible]);
+  useEffect(() => {
+    if (tab === "notebook" && !notebook.visible) selectTab("plan");
+  }, [tab, notebook.visible]);
 
   useEffect(() => {
     const el = rootRef.current;
@@ -239,11 +251,11 @@ export default function ProjectWorkspace({
   };
 
   const onTabKey = (e: ReactKeyboardEvent<HTMLDivElement>) => {
-    const i = STUDIO_TABS.findIndex((t) => t.id === tab);
-    const next = e.key === "ArrowRight" ? (i + 1) % STUDIO_TABS.length : e.key === "ArrowLeft" ? (i - 1 + STUDIO_TABS.length) % STUDIO_TABS.length : e.key === "Home" ? 0 : e.key === "End" ? STUDIO_TABS.length - 1 : -1;
+    const i = tabs.findIndex((t) => t.id === tab);
+    const next = e.key === "ArrowRight" ? (i + 1) % tabs.length : e.key === "ArrowLeft" ? (i - 1 + tabs.length) % tabs.length : e.key === "Home" ? 0 : e.key === "End" ? tabs.length - 1 : -1;
     if (next < 0) return;
     e.preventDefault();
-    selectTab(STUDIO_TABS[next].id);
+    selectTab(tabs[next].id);
     e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]')[next]?.focus();
   };
 
@@ -288,7 +300,7 @@ export default function ProjectWorkspace({
 
         <nav className="studio-tabs-nav" aria-label="Project sections">
           <div className="studio-tabs" role="tablist" aria-label="Project sections" onKeyDown={onTabKey}>
-            {STUDIO_TABS.map(({ id, label }) => {
+            {tabs.map(({ id, label }) => {
               const Icon = TAB_ICONS[id];
               const active = tab === id;
               const badge = id === "threads" ? shown.all : id === "tasks" ? taskSummary.openCount : id === "files" ? filesCount : 0;
@@ -622,6 +634,14 @@ export default function ProjectWorkspace({
                   </div>
                 )}
               </div>
+            )}
+
+            {tab === "notebook" && notebook.visible && (
+              <ProjectNotebook key={JSON.stringify([notebook.host?.id, project.id])} state={state} project={project} access={notebook}
+                openTask={(id) => openTasks(id)} openWiki={openWiki} artifactFor={ref => {
+                  const item = artifacts.find(file => project.artifacts?.includes(file.id) && (file.id === ref || file.path === ref));
+                  return item && { name: item.name, open: () => openArtifact(item) };
+                }} />
             )}
 
             {tab === "files" && (

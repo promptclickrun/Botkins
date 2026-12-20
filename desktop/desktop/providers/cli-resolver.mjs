@@ -79,6 +79,8 @@ export class ProviderCli {
     const { env, home, platform, command } = this.options;
     const { path } = entry;
     const fail = message => ({ ...entry, version: "", state: "broken", message });
+    const appCodex = command === "codex" && entry.bundled;
+    const unsupported = "This app's Codex helper can't run as a standalone command. Choose a separate Codex CLI or update the app.";
     try {
       const script = entry.bundled && this.options.launcher && /\.[cm]?js$/.test(path);
       if (!(script ? statSync(path).isFile() : runnable(path, platform))) return fail("The command is missing or not executable. Check the path and permissions.");
@@ -88,10 +90,16 @@ export class ProviderCli {
       if (node === null) return fail("This command needs Node.js. Install Node.js or choose a standalone copy.");
       if (shim && !existsSync(shim)) return fail("This Windows shortcut points to a missing package. Repair the package and rescan.");
       const pathEnv = [...(node ? [dirname(node)] : []), ...search.folders].join(search.delimiter);
-      const result = await probe(path, probeEnv(env, home, pathEnv), this.options);
+      const clean = probeEnv(env, home, pathEnv);
+      const result = await probe(path, clean, this.options);
       if (result.broken) return fail("The command failed to start. Check its runtime and rescan.");
       const version = result.version || "";
-      if (!result.compatible) return { ...entry, version, state: "incompatible", message: `This copy does not support the ${command} features Botkins needs.` };
+      if (!result.compatible) return { ...entry, version, state: "incompatible", message: appCodex ? unsupported : `This copy does not support the ${command} features Botkins needs.` };
+      if (appCodex) {
+        // A desktop helper can speak app-server but lack the independent sign-in command.
+        const login = await run(path, ["login", "--help"], { env: clean, cwd: home, timeoutMs: 4500 });
+        if (login.code !== 0 || !/--device-auth\b/.test(login.stdout + login.stderr)) return { ...entry, version, state: "incompatible", message: unsupported };
+      }
       if (script) {
         // A launcher can use the app's Node internally. Never export that launcher to shells.
         const runtime = await findBinary("node", { folders: search.folders, platform });
@@ -100,6 +108,7 @@ export class ProviderCli {
       }
       return { ...entry, version, state: "ready", ...(node && { node }), ...(shim && { script: shim }) };
     } catch (error) {
+      if (appCodex) return { ...entry, version: "", state: "incompatible", message: unsupported };
       if (error.code === "BOTKINS_PROVIDER_EXIT" || error.code === -32601) return { ...entry, state: "incompatible", version: "", message: "This copy did not start the provider protocol." };
       return fail(error.code === "ETIMEDOUT" ? "The command did not answer in time." : "The command could not start. Check its runtime and permissions.");
     }

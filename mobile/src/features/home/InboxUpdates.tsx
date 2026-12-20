@@ -5,7 +5,7 @@ import { Alert, I18nManager, StyleSheet, useWindowDimensions, View } from "react
 import { GestureDetector, usePanGesture } from "react-native-gesture-handler";
 import Animated, { useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
 import { scheduleOnRN } from "react-native-worklets";
-import { openChat } from "@/features/chat/navigate";
+import { openInboxChat } from "@/features/chat/open";
 import { RequestPanel } from "@/features/chat/RequestPanel";
 import { isSecretField, looksSecret } from "@/features/chat/request/logic";
 import { A2uiSurface } from "@/features/chat/A2uiSurface";
@@ -159,15 +159,14 @@ export function NeedsYou({ needs: queue }: { needs: Need[] }) {
   </View>;
 }
 
-function open(row: InboxUpdate, openThread?: typeof openChat) {
+function open(row: InboxUpdate, openThread = openInboxChat) {
   if (row.kind === "task") router.push({ pathname: "/task/[id]", params: { id: row.id } });
-  else if (row.kind === "card") (openThread ?? openChat)(row.id, row.at === undefined ? undefined : { at: String(row.at) });
-  else if (row.kind === "chat" && openThread) openThread(row.id);
-  else if (row.kind === "chat") openChat(row.id, { sheet: "1" });
+  else if (row.kind === "card") openThread(row.id, row.at === undefined ? undefined : { at: String(row.at) });
+  else if (row.kind === "chat") openThread(row.id);
   else router.push({ pathname: "/inbox-update", params: { id: row.id } });
 }
 
-function UpdateRow({ row, bot, art, clear, openThread }: { row: InboxUpdate; bot?: Bot; art?: ReactNode; clear: () => void; openThread?: typeof openChat }) {
+function UpdateRow({ row, bot, art, clear, openThread }: { row: InboxUpdate; bot?: Bot; art?: ReactNode; clear: () => void; openThread?: typeof openInboxChat }) {
   const { colors } = useTheme();
   const clearLabel = row.kind === "card" ? "Clear card" : "Clear update";
   const offset = useSharedValue(0);
@@ -219,7 +218,7 @@ function UpdateRow({ row, bot, art, clear, openThread }: { row: InboxUpdate; bot
   );
 }
 
-type Props = { chats: ChatSummary[]; tasks?: BotTask[]; access: AccessFor; bots: Map<string, Bot>; renderUpdateArt?: (row: InboxUpdate) => ReactNode; openThread?: typeof openChat };
+type Props = { chats: ChatSummary[]; tasks?: BotTask[]; access: AccessFor; bots: Map<string, Bot>; renderUpdateArt?: (row: InboxUpdate) => ReactNode; openThread?: typeof openInboxChat };
 
 export function useInboxUpdateGroups({ chats, tasks, access }: Pick<Props, "chats" | "tasks" | "access">) {
   const primary = useApp(state => state.pairing?.serverId ?? state.parts.meta?.serverId ?? "");

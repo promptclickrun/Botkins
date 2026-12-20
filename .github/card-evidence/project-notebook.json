@@ -1,0 +1,34 @@
+[
+  {
+    "source": "mobile/src/features/projects/ProjectNotebook.tsx",
+    "client": "mobile",
+    "route": "Projects > Notebook > Overview > Note actions",
+    "action": "Add a finding, edit a blocker and choose Resolve. Inspect calls before and after confirmation.",
+    "outcome": "The mounted phone screen issues one save per submission and one resolution only after confirmation. Each successful write reloads the project. These are notebook operations, with no chat receipt or agent continuation. Native menus and alerts were simulated, not tested on hardware.",
+    "test": "mobile/tests/project-notebook.test.ts"
+  },
+  {
+    "source": "mobile/src/features/projects/ProjectNotebook.tsx",
+    "client": "mobile",
+    "route": "Projects > Notebook > Overview > Show history > Older versions",
+    "action": "Expand an edit and request the next page of its earlier versions.",
+    "outcome": "The phone component displays the earlier note, then the oldest version fetched with the history cursor. No write, chat receipt or agent continuation. Tested with a simulated Link connection.",
+    "test": "mobile/tests/project-notebook.test.ts"
+  },
+  {
+    "source": "mobile/src/features/projects/ProjectNotebook.tsx",
+    "client": "mobile",
+    "route": "Projects > Notebook > Journal > Historical entry",
+    "action": "Select a historical finding's PR number and clear the filter.",
+    "outcome": "The mounted phone screen marks the entry as history, offers no edit menu and issues a journal query for that PR. No mutation, chat receipt or continuation. Physical devices not exercised.",
+    "test": "mobile/tests/project-notebook.test.ts"
+  },
+  {
+    "source": "mobile/src/features/projects/ProjectNotebook.tsx",
+    "client": "mobile",
+    "route": "Projects > Notebook > Wiki > Suggested note",
+    "action": "View a suggestion and explicitly create a missing project page. Switch to a project on another computer.",
+    "outcome": "Viewing the suggestion does not publish it. The simulated phone calls create once for the local project and opens the returned path. The remote project cannot create a local page. No chat receipt or continuation. Native navigation was mocked.",
+    "test": "mobile/tests/project-notebook.test.ts"
+  }
+]

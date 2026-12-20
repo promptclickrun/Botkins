@@ -37,10 +37,11 @@ export function chatForTap(chats: ChatSummary[], botId: string, tap: BotTap, per
 /**
  * Whether a chat that is being left is archived: nobody wrote in it and nothing is going on.
  * Kept: a pinned chat, a chat with a schedule, a panel's chat, one with typed text that wasn't
- * sent, one whose bot is working or that has a message waiting.
+ * sent, one with files, people or records waiting in the message box (`attached`), one whose bot
+ * is working or that has a message waiting.
  */
-export function archivesWhenLeft(chat: ChatSummary | undefined, now: { messages: number; working: boolean; waiting: number; draft: string }): boolean {
+export function archivesWhenLeft(chat: ChatSummary | undefined, now: { messages: number; working: boolean; waiting: number; draft: string; attached?: number }): boolean {
   if (!chat || chat.hostDispatch || chat.main || chat.projectChat || chat.archived || chat.pinned || chat.panelId || chat.schedules?.length) return false;
   if (chat.count > 0 || now.messages > 0) return false;
-  return !now.working && now.waiting === 0 && !now.draft.trim();
+  return !now.working && now.waiting === 0 && !now.draft.trim() && !now.attached;
 }

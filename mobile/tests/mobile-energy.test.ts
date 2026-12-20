@@ -54,17 +54,21 @@ test("a covered worker makes no reads, slow reads coalesce changes, and the fina
   const calls: ((value: null) => void)[] = [];
   const Worker = phoneModule("../src/features/chat/WorkerThread", {
     "@legendapp/list/react-native": { LegendList: "List" },
-    "expo-router": { useLocalSearchParams: () => ({ chatId: "c", id: "w" }) },
-    "lucide-react-native": { ChevronLeft: "Chevron", CircleDashed: "Circle" },
+    "@react-native-menu/menu": { MenuView: "Menu" },
+    "expo-router": { router: {}, useLocalSearchParams: () => ({ chatId: "c", id: "w" }) },
+    "lucide-react-native": { ChevronDown: "Chevron", ChevronLeft: "Chevron", CircleDashed: "Circle", Wrench: "Wrench" },
     "react-native": { Platform: { select: () => "" }, StyleSheet: {}, View: "View" },
+    "react-native-keyboard-controller": { KeyboardStickyView: "Sticky" },
     "react-native-safe-area-context": { useSafeAreaInsets: () => ({ bottom: 0 }) },
-    "@/state/link": { api: { childWorkDetail: () => new Promise((resolve) => calls.push(resolve)) } },
-    "@/state/hooks": { useBots: () => [], useChat: () => undefined, useWatchedChat() {} },
+    "@/state/link": { api: { childWorkDetail: () => new Promise((resolve) => calls.push(resolve)) }, hostView: () => ({}) },
+    "@/state/hooks": { useBots: () => [], useCan: () => true, useChat: () => undefined, useHostCapability: () => true, useWatchedChat() {} },
+    "@/state/store": { showToast() {}, useApp: (pick: (state: unknown) => unknown) => pick({ parts: {}, pairing: null }) },
+    "@/state/unified": { hostOfId: () => "host" },
     ...hooks,
-    "@/ui": { ...hooks["@/ui/useOnShow"], useTheme: () => ({ colors: {} }), space: {}, radius: {}, Page: "Page", Tap: "Tap", T: "Text", Badge: "Badge", Button: "Button" },
-    "./CrewCard": {}, "./navigate": {}, "./RequestPanel": {}, "./RunActivity": {},
+    "@/ui": { ...hooks["@/ui/useOnShow"], useTheme: () => ({ colors: {} }), space: {}, radius: {}, Page: "Page", Tap: "Tap", T: "Text", Badge: "Badge", Button: "Button", IconButton: "IconButton", EmptyState: "Empty" },
+    "./CrewCard": {}, "./navigate": {}, "./RequestPanel": {}, "./RunActivity": {}, "./WorkerChatRows": {},
     "./useElapsedClock": { useElapsedClock: () => Date.now() },
-    "./workers": { DOT: {}, WorkerMark: "Mark", useChildWork: () => [work()] },
+    "./workers": { DOT: {}, WorkerMark: "Mark", useChatWorkers: () => [], useChildWork: () => [work()] },
   }).default;
   t.mock.timers.enable({ apis: ["setInterval"] });
   const screen = await mount(el(Worker));
@@ -182,26 +186,26 @@ test("one busy host only accelerates its own update checks", async (t) => {
   assert.deepEqual([...times.values()].sort((a, b) => a - b), [2, 2, 2, 2, 20]);
 });
 
-test("the live clock advances without rescanning an unchanged 500-step turn", async (t) => {
+test("the resting action never rescans 500 steps as the dots move", async (t) => {
   const { WorkingChat } = await import("./working-chat");
   let scans = 0;
   const steps = new Proxy(Array.from({ length: 500 }, (_, i) => ({ id: String(i), name: "read", status: "Done", started: i })), {
     get(target, key) {
-      if (key === "filter") scans++;
+      if (key === "filter" || key === "499") scans++;
       return Reflect.get(target, key);
     },
   });
-  t.mock.timers.enable({ apis: ["setInterval", "Date"], now: 10_000 });
+  t.mock.timers.enable({ apis: ["setInterval", "setTimeout", "Date"], now: 10_000 });
   useApp.setState({ running: { c: { id: "r", chatId: "c", status: "Working", time: 1000, steps } }, parts: {} } as never);
   const screen = await mount(el(WorkingChat, { chatId: "c" }));
   t.after(screen.unmount);
-  const spoken = () => screen.root.root.findByType("RailSegment").props.accessibilityLabel;
+  const spoken = () => screen.root.root.findByProps({ testID: "live-action" }).props.accessibilityLabel;
   const first = spoken();
-  assert.match(first, /500 steps/);
+  assert.equal(first, "Working");
   assert.ok(scans > 0);
   scans = 0;
   for (let i = 0; i < 3; i++) await act(async () => t.mock.timers.tick(1000));
-  assert.notEqual(spoken(), first);
+  assert.equal(spoken(), first);
   assert.equal(scans, 0);
 });
 
@@ -261,7 +265,7 @@ test("silent or hidden voice strips skip animation without interrupting audio or
     "./state": { useVoiceSupported: () => true, useVoiceSettings: () => ({}) },
   });
   function Dock() {
-    const call = useLiveSession({ chatId: "c", botId: "b", computer: "pc", typing: false });
+    const call = useLiveSession({ callId: 1, chatId: "c", botId: "b", computer: "pc", typing: false });
     return el("Dock", { status: call.status });
   }
   const screen = await mount(el(Dock));

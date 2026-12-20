@@ -8,7 +8,7 @@
 //   (via `recordCanvas` / `recordActivity`), so Desktop and Mobile Activity Island show live
 //   child status and drill-down steps without any harness-specific plugin.
 // - Children run in ephemeral, isolated sessions (`temporary: true`, `helper: true`, `subagent: true`)
-//   with no subagent recursion and automatic abort when the parent turn stops.
+//   with no recursion. The chat owns the worker and wakes the parent for uncollected results.
 import { randomUUID } from "node:crypto";
 import { existsSync, statSync } from "node:fs";
 import { isAbsolute, resolve } from "node:path";
@@ -19,6 +19,9 @@ import { bounded, listenChild, recordChildReasoning, turnLive } from "./child-wo
 import { DEFAULT_HARNESS_ENGINE, validateSelection } from "./preferences.mjs";
 import { canonicalModelId } from "./model-ids.mjs";
 import { ROUTER_PATTERNS } from "./router.mjs";
+import { senderKey } from "./keep-moving.mjs";
+import { checkRules, resolveDelegation, scopedRules, workTypeField } from './orchestration.mjs';
+import { confirmDelegation, overrideParameter, workTypeParameter } from './orchestration-tools.mjs';
 
 /** What a subagent_run child is called to a plugin hook (`agentType`, `agentName`); a Copilot `task` child says its agent type. */
 export const SUBAGENT_TYPE = "botkins-subagent";
@@ -33,6 +36,10 @@ export const SUBAGENT_MODELS = "subagent-models-v1";
 const TASK_MAX = 16000;
 const RESULT_MAX = 32000;
 const LABEL_MAX = 80;
+// A worker's own chat ("worker-message-v1"): how much of a person's message and of what the worker says between steps is kept, and how many.
+const MESSAGE_MAX = 4000;
+const INTERIM_MAX = 2000;
+const MESSAGES_KEPT = 30;
 // "provider/model", the model part as the model itself rather than a family alias ("claude/claude-opus-5-5", desktop/model-ids.mjs).
 const modelName = (model) => (model?.model ? (model.provider ? model.provider + "/" : "") + canonicalModelId(model.model) : undefined);
 const idsSchema = { type: "array", items: { type: "string" }, description: "Select these subagent IDs instead of one id." };
@@ -75,7 +82,7 @@ async function resolveSubagentModel(ws, spec, effort) {
       .join(", ");
     throw new Error(`Unknown subagent model "${raw}". Available models include: ${sample || "none"}.`);
   }
-  return validateSelection(catalog, { provider: match.provider, model: match.id, ...(effort && { reasoningEffort: effort }) });
+  return validateSelection(catalog, { provider: match.provider, model: match.id, ...(match.source && { source: match.source }), ...(effort && { reasoningEffort: effort }) });
 }
 
 /**
@@ -96,6 +103,21 @@ function resolveSubagentFolder(ws, chat, cwd) {
   if (!existsSync(target)) throw new Error(`Subagent folder does not exist: ${target}`);
   if (!statSync(target).isDirectory()) throw new Error(`Subagent cwd is not a folder: ${target}`);
   return target;
+}
+
+// One-shot requests have no later turn. Jobs that publish or settle on the parent's
+// reply need the result inline by default. An explicit async choice still wins.
+function backgroundByDefault(chat, run) {
+  return !(chat?.hostDispatch || chat?.temporary || run?.inbox || run?.taskId || run?.chatTaskId ||
+    run?.workflowRunId || run?.scheduleId != null || run?.goalRevision || (chat?.thread && !chat.thread.reportedAt));
+}
+
+// A chat can alternate between a person and a job. Keep its cached instructions
+// and tool schema stable. Only the handler resolves an omitted async flag.
+function launchGuidance(chat) {
+  if (chat?.hostDispatch || chat?.temporary)
+    return "This request has no follow-up turn. Workers return results inline by default. Collect results before replying.";
+  return "In interactive chats, workers run in the background by default and return IDs immediately. Use async: false for an inline result. Each uncollected result wakes you here. Do independent work without polling, then verify the result before reporting completion. One-shot requests and jobs that finish with your reply default to inline results.";
 }
 
 export class Subagents {
@@ -126,12 +148,11 @@ export class Subagents {
     if (chat?.helper || chat?.subagent || chat?.panelId || run?.panelId) return "";
     return (
       "\n\n## Subagents\n" +
-      "subagent_run hands a focused task to an isolated worker (`tasks` runs up to " + MAX_PARALLEL + " in parallel; `async: true` runs it in the background for subagent_status, subagent_wait and subagent_stop). " +
+      "subagent_run hands a focused task to an isolated worker (`tasks` runs up to " + MAX_PARALLEL + " in parallel). " +
       (this.ws.state.settings.subagentModel?.model
         ? "It runs on the default subagents model (" + modelName(this.ws.state.settings.subagentModel) + ") unless you pass `model`: any model of any provider switched on here (\"provider/model\" or the model's name). "
         : "It runs on your model unless you pass `model`: any model of any provider switched on here (\"provider/model\" or the model's name). Give simple or bulk work a cheaper, faster model. ") +
-      (chat?.hostDispatch ? "Collect results with subagent_wait before replying. Unfinished workers stop when this request ends. " :
-        "You can finish this turn before the worker. Any result you have not collected will come back to this chat. ") + "Prefer these over your harness's own subagent tools."
+      launchGuidance(chat) + " Prefer these over your harness's own subagent tools."
     );
   }
 
@@ -177,12 +198,13 @@ export class Subagents {
         description:
           "Run one or more isolated Botkins subagents using Botkins' configured providers and models. " +
           "Pass `task` for a single child, or `tasks` (up to " + MAX_PARALLEL + ") to run independent children in parallel. " +
-          (chat?.hostDispatch ? "Collect results before replying. Unfinished workers stop when this request ends. " : "A child keeps working after this turn. Its undelivered result comes back to this chat. ") +
-          "By default waits up to four minutes; pass `async: true` to return immediately with IDs for subagent_status/subagent_wait.",
+          launchGuidance(chat),
         parameters: {
           type: "object",
           properties: {
             task: { type: "string", description: "Task prompt for a single subagent." },
+            work_type: workTypeParameter,
+            confirm_override: overrideParameter,
             ...profileField,
             label: { type: "string", description: "Short label shown in Activity (2-5 words)." },
             model: { type: "string", description: "Optional model for this worker, from any provider switched on here (e.g. 'gemini-4-neon' or 'openrouter/qwen/qwen3-coder'). Defaults to the default subagents model when one is set, else the current chat model. Pick a cheaper model for simple work." },
@@ -192,7 +214,7 @@ export class Subagents {
             pattern: { type: "string", enum: ROUTER_PATTERNS, description: "Only in a Botkins Router chat: single, cascade (a cheaper read-only draft first, then this worker) or critique (a read-only draft and two reviews first). Left out, the router picks." },
             expecting: { type: "string", description: "Expected output shape (e.g. 'one-line summary', 'JSON list')." },
             constraints: { type: "string", description: "Constraints the subagent must respect." },
-            async: { type: "boolean", description: "When true, start in the background and return subagent IDs immediately." },
+            async: { type: "boolean", description: "True returns worker IDs immediately. False waits for inline results for up to four minutes. Omit to use the chat or job default." },
             tasks: {
               type: "array",
               description: "Run multiple independent subagents in parallel (max " + MAX_PARALLEL + ").",
@@ -200,6 +222,8 @@ export class Subagents {
                 type: "object",
                 properties: {
                   task: { type: "string", description: "Task prompt for this subagent." },
+                  work_type: workTypeParameter,
+                  confirm_override: overrideParameter,
                   ...profileField,
                   label: { type: "string", description: "Short label shown in Activity." },
                   model: { type: "string", description: "Optional model override for this subagent." },
@@ -326,6 +350,7 @@ export class Subagents {
 
     // Validate all specs up front before spawning anything.
     const prepared = [];
+    const policy = this.ws.state.settings.orchestrationRules;
     for (let i = 0; i < specs.length; i++) {
       const item = specs[i] ?? {};
       const body = typeof item.task === "string" ? item.task.trim() : "";
@@ -338,10 +363,11 @@ export class Subagents {
       if (profile && item.pattern && item.pattern !== "single") throw new Error(`Subagent #${i + 1}: use a single worker for a plugin profile.`);
       const pattern = profile ? "single" : item.pattern;
       const effort = optionalText(item.reasoning_effort, 20);
-      // Precedence (docs/router-effort-policy.md): a model named on this dispatch wins; otherwise in a routed job
-      // the router picks the best pool model, reasoning effort and pattern for this subagent task; outside a routed
-      // job the Default subagents model or the parent chat's model applies.
-      const named = await resolveSubagentModel(this.ws, item.model, effort);
+      const scope = { role: 'subagent', botId: bot.id, workType: workTypeField(item.work_type ?? args.work_type) };
+      const governed = scopedRules(this.ws, scope).length > 0;
+      const exception = item.confirm_override === true;
+      // Defer effort validation until the target of an owner preference is known.
+      const named = await resolveSubagentModel(this.ws, item.model, governed && !exception ? undefined : effort);
       const ownerDefault = named ? undefined : await this.defaultModel();
       let modelOverride = named ?? ownerDefault;
       // The Botkins Router: the job's policy picks this child's model, effort and pattern (desktop/router.mjs).
@@ -353,12 +379,23 @@ export class Subagents {
       });
       if (plan?.selection && !named) modelOverride = plan.selection;
       // An effort with no model named: the routed, default or parent model must offer it, else say so (never claim it ran).
-      if (effort && !named) modelOverride = await withEffort(this.ws, modelOverride ?? this.ws.effectiveModel(chat), effort);
+      if (effort && !named && !governed) modelOverride = await withEffort(this.ws, modelOverride ?? this.ws.effectiveModel(chat), effort);
+      let orchestration;
+      if (governed || exception) {
+        const human = exception && await confirmDelegation(this.ws, chat, run, task, named, `Subagent: ${label}\n${body}`);
+        const resolved = await resolveDelegation(this.ws, { ...scope, plan, selection: modelOverride ?? this.ws.effectiveModel(chat),
+          requestedEffort: effort, human, attachments: task.attachments, source: named ? 'agent' : plan ? 'router' : 'default' });
+        modelOverride = resolved.selection;
+        orchestration = resolved.trace;
+      }
+      if (plan) plan.trace.workType = scope.workType;
       if (profile) modelOverride ??= this.ws.effectiveModel(chat);
       if (!plan && item.pattern && item.pattern !== "single") throw new Error(`Subagent #${i + 1}: pattern needs a Botkins Router chat. Leave it out here.`);
       const folderOverride = resolveSubagentFolder(this.ws, chat, item.cwd);
       prepared.push({
+        policy,
         plan,
+        orchestration,
         body,
         profile,
         label,
@@ -384,7 +421,7 @@ export class Subagents {
     const handles = prepared.map((spec) => this._spawn(chat, bot, run, task, bucket, spec));
     // A routed child that runs Cascade or Critique: its read-only pre-work then the child (see _spawn's `plan`).
 
-    if (args.async === true) {
+    if (args.async === true || (args.async == null && backgroundByDefault(chat, run))) {
       const launched = handles.map((h) => ({ id: h.id, label: h.label, status: h.status, ...(h.model && { model: h.model }) }));
       return JSON.stringify(isBatch ? { async: true, subagents: launched } : { async: true, ...launched[0] });
     }
@@ -405,6 +442,8 @@ export class Subagents {
       body: String(spec.body ?? "").slice(0, TASK_MAX),
       label: cleanLine(spec.label, LABEL_MAX) || "Router worker",
       modelOverride: spec.modelOverride,
+      policy: spec.policy,
+      orchestration: spec.orchestration,
       readonly: spec.readonly === true,
       enforceReadonly: spec.readonly === true,
       routerWorker: spec.routerWorker === true,
@@ -434,8 +473,123 @@ export class Subagents {
     return summary;
   }
 
+  /**
+   * A person's message to a subagent ("worker-message-v1"). While it works the message steers it,
+   * when its harness can take one mid-turn and the person is the one it works for; otherwise it
+   * waits and continues the worker once this turn ends. A finished worker is continued at once: a
+   * new session reads its saved conversation, and its new answer goes back to the parent chat.
+   */
+  message(chatId, id, text, { author } = {}) {
+    const chat = this.ws.chat(String(chatId));
+    const said = typeof text === "string" ? text.trim() : "";
+    if (!said) throw new Error("Write a message first.");
+    if (said.length > TASK_MAX) throw new Error(`Keep a message under ${TASK_MAX.toLocaleString("en-US")} characters.`);
+    const run = this.ws.state.runs.find((entry) => entry.chatId === chat.id && (!chat.main || entry.forkId === chat.activeFork) && entry.agents?.some((agent) => agent.id === id));
+    const agent = run?.agents.find((entry) => entry.id === id);
+    if (!agent) throw new Error("That subagent is no longer listed.");
+    if (!agent.spec || !this.ws.state.bots.some((bot) => bot.id === agent.spec.botId)) throw new Error("This worker can't take messages.");
+    this.ws.access.assertChat(chat, this.ws.projects.botsOf(chat));
+    const item = { id: randomUUID(), text: said, time: Date.now(), ...(author && { author }) };
+    (agent.queued ??= []).push(item);
+    this.ws.save();
+    const task = this._working(agent.id);
+    const delivery = !task ? "follow-up" : task.steer && senderKey(item) === senderKey(task) ? "steer" : "queue";
+    this._flush(chat, run, agent);
+    this.ws.notify();
+    return { delivery };
+  }
+
+  /** The live child task of a worker that is still on a turn. */
+  _working(id) {
+    const live = this.ws.childWork.live.get(id);
+    return live && !live.task.ended ? live.task : undefined;
+  }
+
+  /** Delivers what people wrote to a worker: into its turn when that can take it, else as its next turn. */
+  _flush(chat, run, agent) {
+    const task = this._working(agent.id);
+    if (!task) return this._resume(chat, run, agent);
+    // A live session carries its turn's tools and permissions: only the person it works for steers it (Workspace.flushSteering).
+    const next = () => agent.queued?.find((item) => senderKey(item) === senderKey(task));
+    if (!task.steer || task.steering || !next()) return;
+    task.steering = (async () => {
+      for (let item = next(); item && task.steer && !task.stopped && !task.ended; item = next()) {
+        const prompt = `[${item.author?.name ?? "The person"} wrote this to you directly while you work. Where it differs from your task, follow it.]\n${item.text}`;
+        if (!(await task.steer({ prompt, attachments: [] }).catch(() => false))) break;
+        this._take(agent, [item], true);
+        this.ws.save();
+        this.ws.notify();
+      }
+    })().finally(() => delete task.steering);
+  }
+
+  /** Moves delivered messages into the worker's conversation, after the answer it had given before them. */
+  _take(agent, items, steered = false) {
+    agent.messages ??= [];
+    if (!steered && agent.result) {
+      agent.messages.push({ role: "assistant", text: agent.result, time: agent.finished ?? Date.now() });
+      delete agent.result;
+    }
+    for (const item of items) agent.messages.push({ role: "user", text: item.text.slice(0, MESSAGE_MAX), time: Date.now(), ...(steered && { steered: true }), ...(item.author && { author: item.author }) });
+    if (agent.messages.length > MESSAGES_KEPT) agent.messages.splice(0, agent.messages.length - MESSAGES_KEPT);
+    agent.queued = agent.queued.filter((item) => !items.includes(item));
+    if (!agent.queued.length) delete agent.queued;
+    delete agent.held;
+  }
+
+  /** Continues a worker that is not on a turn with the messages waiting for it, one sender's at a time. */
+  _resume(chat, run, agent) {
+    const first = agent.queued?.[0];
+    const bot = this.ws.state.bots.find((entry) => entry.id === agent.spec?.botId);
+    if (!first || !bot || this.ws.closing || !this.ws.state.chats.includes(chat)) return;
+    const batch = agent.queued.filter((item) => senderKey(item) === senderKey(first));
+    this._take(agent, batch);
+    // An answer the parent has not read yet goes to it with the new one, as one result under the worker's id
+    // (the oldest unread one: the answer to the parent's own task).
+    const unread = chat.childWork?.find((row) => row.id === agent.id && row.result != null);
+    const earlier = unread?.earlier ?? unread?.result;
+    this.ws.childWork.acknowledge(chat, agent.id, true);
+    const lines = agent.messages.slice(0, agent.messages.length - batch.length).map((m) => (m.role === "assistant" ? "You" : m.author?.name ?? "The person") + ": " + m.text).join("\n\n");
+    // The person starts this turn, not the parent's: the parent turn's plugins do not hear it start or stop.
+    const record = this._spawn(chat, bot, run, { author: first.author, followUp: true, ...(earlier && { earlier }) }, this._bucket(run), {
+      resume: {
+        id: agent.id,
+        prompt:
+          `You worked on the task above earlier. ${first.author?.name ?? "The person"} now writes to you directly. ` +
+          "Answer them. Your reply also goes back to the parent agent. Your earlier tool results are not kept: read anything you need again.\n\n" +
+          (lines ? "Conversation since the task:\n" + (lines.length > 30000 ? "…" + lines.slice(-30000) : lines) + "\n\n" : "") +
+          "New message:\n" + batch.map((item) => item.text).join("\n\n"),
+      },
+      body: agent.prompt ?? "",
+      label: agent.name,
+      modelOverride: agent.spec.model,
+      folderOverride: agent.spec.folder,
+      readonly: agent.spec.readonly === true,
+      // The person dispatches this turn now, under the delegation rules as they are now.
+      policy: this.ws.state.settings.orchestrationRules,
+    });
+    // Its parent turn ended and let go of its workers' records (`releaseRun`): a follow-up's own goes when the last one ends.
+    const done = () => {
+      const records = this.runs.get(run.id);
+      if (run.status !== "Working" && records && [...records.values()].every((one) => one.status !== "Running")) this.releaseRun(run.id);
+    };
+    record.promise.then(done, done);
+  }
+
+  /** After a restart: messages that were waiting for a worker's turn to end continue it now, unless it was stopped (`held`). */
+  recover() {
+    for (const run of this.ws.state.runs) {
+      for (const agent of run.agents ?? []) {
+        const chat = agent.queued?.length && !agent.held && agent.spec && this.ws.state.chats.find((entry) => entry.id === run.chatId);
+        if (chat) this._flush(chat, run, agent);
+      }
+    }
+  }
+
   _spawn(chat, bot, run, task, bucket, spec) {
-    const id = "sub-" + randomUUID().slice(0, 12);
+    // A follow-up continues a saved worker under its own id (`_resume`); anything else starts a new one.
+    const again = spec.resume;
+    const id = again?.id ?? "sub-" + randomUUID().slice(0, 12);
     const started = Date.now();
     const record = {
       id,
@@ -459,7 +613,7 @@ export class Subagents {
     bucket.set(id, record);
 
     // Emit subagent.started into the parent run so Desktop + Mobile Activity Island renders it immediately.
-    recordCanvas(run, chat, task, {
+    if (!again) recordCanvas(run, chat, task, {
       type: "subagent.started",
       data: {
         toolCallId: id,
@@ -472,14 +626,26 @@ export class Subagents {
     });
     const agent = run.agents.find((a) => a.id === id);
     const effective = spec.modelOverride ?? this.ws.effectiveModel(chat);
-    Object.assign(agent, {
+    // A group speaker's view is temporary. Save the wake on the real chat and
+    // route it back to this speaker, even if the next message names another bot.
+    const owner = chat.group && !spec.routerWorker ? this.ws.chat(chat.id) : chat;
+    // A person can write to a plain subagent of an ordinary chat turn (`message`). What a follow-up needs to open it
+    // again is kept with it. A router worker, a plugin profile's child and a group speaker's child stay read-only.
+    const messageable = !spec.profile && !spec.routerWorker && !spec.enforceReadonly && !spec.parentAgentId && owner === chat && !chat.group && !chat.hostDispatch && !run.inbox && !run.panelId && run.scheduleId == null;
+    if (again) {
+      Object.assign(agent, { status: "Running", started, stoppable: true });
+      delete agent.finished;
+      delete agent.detail;
+    } else Object.assign(agent, {
       childWork: true,
       stoppable: true,
       ...(spec.parentAgentId && { parentAgentId: spec.parentAgentId }),
       model: record.model ?? modelName(effective),
+      ...(spec.orchestration && { orchestration: spec.orchestration }),
       ...(effective?.reasoningEffort && { reasoningEffort: effective.reasoningEffort }),
+      ...(messageable && { spec: { botId: bot.id, ...(spec.modelOverride && { model: spec.modelOverride }), ...(spec.folderOverride && { folder: spec.folderOverride }), ...(spec.readonly && { readonly: true }) } }),
     });
-    task = this.ws.childWork.begin(chat, run, task, id, "Subagent", spec.label);
+    task = this.ws.childWork.begin(owner, run, task, id, "Subagent", spec.label, owner !== chat ? bot.id : undefined);
     if (spec.profile) task.pluginProfile = spec.profile;
     // Mark the actual child task before openSession so workspace.policyFor() & sessionTools() enforce read-only
     // tool filtering (both direct tools and deferred tool_call) on real Critique reviewers.
@@ -505,6 +671,7 @@ export class Subagents {
         ...(spec.modelOverride && { model: spec.modelOverride }),
         helper: true,
         subagent: true,
+        delegationRules: spec.policy,
         // The child's identity to its own plugin hooks (Workspace childHooks) and to subagentStart/Stop.
         subagentId: id,
         temporary: true,
@@ -550,6 +717,14 @@ export class Subagents {
             if (recordChildReasoning(agent, event, { scrubText: (text) => this.ws.scrubOutput(text) })) this.ws.notify();
           } else if (event.type?.startsWith("tool.")) {
             recordActivity(run, { ...event, agentId: id }, this.ws.notify, { scrubText: (text) => this.ws.scrubOutput(text) });
+          } else if (event.type === "assistant.message" && !event.agentId && agent.spec && typeof event.data?.content === "string" && event.data.content.trim()) {
+            // What it says between its steps reads as its messages in its own chat. Its answer is `result`, kept once (below).
+            const said = { role: "assistant", text: this.ws.scrubOutput(event.data.content.trim()).slice(0, INTERIM_MAX), time: Date.now(), ...(event.data.messageId != null && { messageId: event.data.messageId }) };
+            const last = (agent.messages ??= []).at(-1);
+            if (last?.role === "assistant" && last.messageId != null && last.messageId === said.messageId) Object.assign(last, said);
+            else agent.messages.push(said);
+            if (agent.messages.length > MESSAGES_KEPT) agent.messages.splice(0, agent.messages.length - MESSAGES_KEPT);
+            this.ws.notify();
           }
         });
 
@@ -570,10 +745,23 @@ export class Subagents {
         // duplicate rows with the parent stuck on "Starting".
         const prepared = !spec.profile && spec.plan && spec.plan.pattern !== "single" ? await this.ws.router.preWork(chat, bot, run, task, spec.plan, { body: spec.body, attachments: task.attachments, readonly: spec.readonly === true, parentAgentId: id }).catch(() => "") : "";
         if (over()) throw new Error(record.stoppedByTool ? "Subagent stopped." : "Parent turn stopped.");
-        const rawPrompt = extra + (whose ? whose + "\n" : "") + this.childTask(spec) + prepared;
+        const rawPrompt = extra + (whose ? whose + "\n" : "") + this.childTask(spec) + (again ? "\n\n" + again.prompt : prepared);
         if (spec.profile && !task.pluginAuthorized?.()) throw new Error("This plugin profile is no longer available.");
         const prompt = spec.routerWorker ? this.ws.scrubOutput(rawPrompt) : rawPrompt;
-        let { text } = await session.send({ prompt });
+        checkRules(this.ws, spec.policy);
+        // A harness that takes a message mid-turn hands over its channel: what a person writes to this worker steers it (`_flush`).
+        // One that would interrupt the turn to steer keeps the message for the worker's next turn instead.
+        const onReady = agent.spec && !session.interruptsForSteering ? (deliver) => {
+          task.steer = deliver;
+          this._flush(owner, run, agent);
+        } : undefined;
+        let text;
+        try {
+          ({ text } = await session.send({ prompt }, undefined, onReady));
+        } finally {
+          delete task.steer;
+          await task.steering;
+        }
         if (over()) throw new Error(record.stoppedByTool ? "Subagent stopped." : "Parent turn stopped.");
         if (!text) throw new Error("Subagent returned an empty reply.");
         // subagentStop once, when the child has answered (not when it failed or was stopped). A
@@ -590,6 +778,9 @@ export class Subagents {
           type: "subagent.completed",
           data: { toolCallId: id, result: record.reply },
         });
+        // Its answer is its `result`: the same words are not kept a second time as its last message.
+        if (agent.messages?.at(-1)?.role === "assistant" && agent.messages.at(-1).text === record.reply.trim().slice(0, INTERIM_MAX)) agent.messages.pop();
+        if (agent.messages && !agent.messages.length) delete agent.messages;
         this.ws.notify();
         return this._summary(record);
       } catch (error) {
@@ -644,7 +835,13 @@ export class Subagents {
 
     record.promise = execute().finally(() => this.ws.agentWork.release(task)).then((result) => {
       if (spec.plan) this.ws.router?.settleDispatch(run, spec.plan, id);
-      this.ws.childWork.finish(chat, id, result);
+      this.ws.childWork.finish(owner, id, result);
+      // What people wrote while it could not be steered continues it now. A worker that was stopped stays
+      // stopped: what waits for it goes with the next message a person sends it.
+      if (agent.queued?.length) {
+        if (result?.status === "Stopped") agent.held = true;
+        else this._flush(owner, run, agent);
+      }
       return result;
     }).catch(error => {
       // Even if cleanup throws, never strand a dispatch waiting for the worker to close.
@@ -663,8 +860,8 @@ export class Subagents {
   async _hook(task, sessionId, name, input) {
     const handler = task?.pluginHooks?.handlers?.[name];
     if (typeof handler !== "function") return null;
-    // A plugin switched off, removed, taken from this bot or updated to another revision while the child ran hears nothing more.
-    if (task.pluginAuthorized && !task.pluginAuthorized()) return null;
+    // A plugin switched off, removed, taken from this bot or updated to another revision while the child ran hears nothing more:
+    // its handlers check that themselves (hooks.mjs authorizedHooks), so the person's standalone hooks still run.
     try {
       return (await handler({ sessionId, timestamp: new Date(), workingDirectory: "", ...input }, { sessionId })) ?? null;
     } catch {
@@ -686,7 +883,11 @@ export class Subagents {
 
   report(run, rec) {
     const chat = this.ws.state.chats.find((c) => c.id === run.chatId);
-    if (rec.status !== "Running" && chat && this.ws.active.get(chat.id)?.run === run && !this.ws.active.get(chat.id).ended) this.ws.childWork.received(chat, rec.id);
+    const parent = chat && this.ws.active.get(chat.id);
+    if (rec.status !== "Running" && parent?.run === run && !parent.ended) {
+      // Status can return the final result while the child session is still closing.
+      this.ws.childWork.received(chat, rec.id, true);
+    }
     return { ...this._summary(rec), ...(rec.status === "Running" && { message: chat?.hostDispatch ? "Still running. Use subagent_wait before replying." : "Still running. You'll get the result in this chat when it finishes." }) };
   }
 

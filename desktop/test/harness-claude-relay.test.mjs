@@ -771,6 +771,67 @@ test("a gateway relay startup failure emits no schema telemetry", async () => {
   assert.deepEqual(samples, []);
 });
 
+test("Claude Code receives signed thinking again after a tool call at unchanged effort", async (t) => {
+  const file = join(import.meta.dirname, "../node_modules/@anthropic-ai", `claude-agent-sdk-${process.platform}-${process.arch}`, process.platform === "win32" ? "claude.exe" : "claude");
+  if (!existsSync(file)) return t.skip("The optional Claude SDK binary is not installed for this platform");
+  const home = mkdtempSync(join(tmpdir(), "botkins-claude-thinking-"));
+  const bridge = new ToolBridge();
+  const requests = [];
+  const upstream = await startUpstream(async (req, res) => {
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    if (req.url.split("?")[0] !== "/v1/messages") return res.writeHead(404).end();
+    const raw = Buffer.concat(chunks);
+    const body = JSON.parse(req.headers["content-encoding"] === "gzip" ? gunzipSync(raw) : raw);
+    requests.push(body);
+    res.writeHead(200, { "content-type": "text/event-stream" });
+    const send = (event) => res.write(`event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`);
+    send({ type: "message_start", message: { id: "msg_test", type: "message", role: "assistant", model: body.model, content: [], usage: { input_tokens: 1, output_tokens: 0 } } });
+    send({ type: "content_block_start", index: 0, content_block: { type: "thinking", thinking: "" } });
+    send({ type: "content_block_delta", index: 0, delta: { type: "thinking_delta", thinking: "Inspect file" } });
+    for (const signature of ["signed-", "block"]) send({ type: "content_block_delta", index: 0, delta: { type: "signature_delta", signature } });
+    send({ type: "content_block_stop", index: 0 });
+    send({ type: "content_block_start", index: 1, content_block: { type: "tool_use", id: "toolu_1", name: "mcp__botkins__read", input: {} } });
+    send({ type: "content_block_delta", index: 1, delta: { type: "input_json_delta", partial_json: '{"path":"file"}' } });
+    send({ type: "content_block_stop", index: 1 });
+    send({ type: "message_delta", delta: { stop_reason: "tool_use" }, usage: { output_tokens: 12 } });
+    send({ type: "message_stop" });
+    res.end();
+  });
+  const env = {
+    HOME: home, USERPROFILE: home, CLAUDE_CONFIG_DIR: join(home, "config"), CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
+    ANTHROPIC_BASE_URL: upstream.url, ANTHROPIC_API_KEY: "synthetic-local-test-key", PATH: process.env.PATH,
+    ...(process.env.SystemRoot && { SystemRoot: process.env.SystemRoot }),
+  };
+  const gateway = new Gateway({ waiting: 0, claude: async () => ({ file, env, cwd: join(home, "cwd"), bridge }) });
+  t.after(async () => {
+    await gateway.stop();
+    await bridge.stop();
+    await upstream.close();
+    rmSync(home, { recursive: true, force: true, maxRetries: 3 });
+  });
+  const messages = [{ role: "user", content: "Read file" }];
+  const body = {
+    model: "opus", messages, system: "Test tools", stream: false, max_tokens: 128000,
+    thinking: { type: "adaptive", display: "summarized" }, output_config: { effort: "xhigh" },
+    tools: [{ name: "read", description: "Read a file", input_schema: { type: "object", properties: { path: { type: "string" } } } }],
+  };
+  const ask = async () => {
+    let reply;
+    const response = { writeHead() { return this; }, end(text) { reply = JSON.parse(text); } };
+    await gateway.claudeRequest(body, response, AbortSignal.timeout(30000), false, "thinking-test");
+    return reply;
+  };
+  const first = await ask();
+  messages.push({ role: "assistant", content: first.content }, { role: "user", content: [{ type: "tool_result", tool_use_id: "toolu_1", content: "ok" }] });
+  await ask();
+  assert.equal(requests.length, 2);
+  assert.equal(requests[1].output_config.effort, "xhigh");
+  const replay = requests[1].messages.find((m) => m.role === "assistant");
+  assert.deepEqual(replay.content[0], { type: "thinking", thinking: "Inspect file", signature: "signed-block" });
+  assert.equal(replay.content[1].id, "toolu_1");
+});
+
 test("the bundled Claude SDK sends current and replayed Botkins skills verbatim and returns the skill_read call", async (t) => {
   const file = join(import.meta.dirname, "../node_modules/@anthropic-ai", `claude-agent-sdk-${process.platform}-${process.arch}`, process.platform === "win32" ? "claude.exe" : "claude");
   if (!existsSync(file)) return t.skip("The optional Claude SDK binary is not installed for this platform");

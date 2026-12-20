@@ -177,7 +177,8 @@ export function formatAnchorLabel(message: Message): string {
     return `${message.attachments.length} attachments`;
   }
   if (message.alert?.offer) return truncateLabel(message.alert.offer);
-  if (message.from?.name) return truncateLabel(`Message from ${message.from.name}`);
+  const sender = message.from ?? message.handoffFrom;
+  if (sender?.name) return truncateLabel(`Message from ${sender.name}`);
   if (message.a2uiSurfaces?.length) return "Interactive card";
   if (message.role === "command") return "Command output";
   return message.role === "user" ? "Message" : "Reply";

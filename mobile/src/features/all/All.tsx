@@ -20,7 +20,7 @@ import { useBots, useChats, usePart, useRoutines } from "@/state/hooks";
 import { setPrefs, usePrefs } from "@/state/prefs";
 import { useWaitingCount } from "@/features/home/useWorkAccess";
 import { useApp } from "@/state/store";
-import { BAR_MAX } from "@/state/tabs";
+import { BAR_MAX, isAppTab } from "@/state/tabs";
 import { BackdropLayer, brand, CompactHeader, Glass, HoldMenu, IconButton, IconTile, Label, LinkBanner, radius, space, T, Tap, tint, useShape, useTheme } from "@/ui";
 import { countIn, type GridItem, type GridMetrics, moved, stepped } from "./grid";
 import { openPlace } from "./open";
@@ -52,7 +52,7 @@ function useTileMetrics() {
   const { width, fontScale } = useWindowDimensions();
   const shape = useShape();
   const scale = Math.min(1.35, Math.max(1, fontScale));
-  const half = (width - shape.left - shape.right - 2 * space.xl - space.md) / 2 - 2 * PAD;
+  const half = (width - shape.left - shape.right - (shape.margins?.marginRight ?? 0) - 2 * space.xl - space.md) / 2 - 2 * PAD;
   const columns = half < type.headline.fontSize * scale * 5 ? 1 : 2;
   const available = columns === 2 ? half : 2 * half + space.md + 2 * PAD;
   const lines = available < type.footnote.fontSize * scale * 10 ? 2 : 1;
@@ -158,7 +158,7 @@ function AllFrame({ children, scroll, scrollEnabled }: { children: ReactNode; sc
     },
   });
   return (
-    <View style={{ flex: 1, backgroundColor: hasBackdrop ? "transparent" : colors.canvas }}>
+    <View style={{ flex: 1, ...shape.margins, backgroundColor: hasBackdrop ? "transparent" : colors.canvas }}>
       {hasBackdrop && <BackdropLayer backdrop={backdrop} />}
       <CompactHeader
         title="All"
@@ -245,6 +245,8 @@ export default function All() {
   useEffect(() => () => setDragging(false), []);
 
   const state: AllState = { bar, order, hidden };
+  const appCount = bar.filter(isAppTab).length;
+  const caps = useMemo(() => CAPS.map(cap => ({ ...cap, max: cap.max - appCount })), [appCount]);
   const save = (next: GridItem[]) => {
     const saved = savedFrom(next, state, available);
     setPrefs(saved);
@@ -256,27 +258,27 @@ export default function All() {
   const choose = (id: PlaceId, choice: Choice) => {
     const items = allItems(state, available, true);
     const next =
-      choice === "pin" ? moved(items, id, "bar", countIn(items, "bar"), CAPS)
-      : choice === "unpin" || choice === "show" ? moved(items, id, "more", 0, CAPS)
-      : choice === "hide" ? moved(items, id, "hidden", countIn(items, "hidden"), CAPS)
-      : stepped(items, id, choice === "earlier" ? -1 : 1, CAPS);
+      choice === "pin" ? moved(items, id, "bar", countIn(items, "bar"), caps)
+      : choice === "unpin" || choice === "show" ? moved(items, id, "more", 0, caps)
+      : choice === "hide" ? moved(items, id, "hidden", countIn(items, "hidden"), caps)
+      : stepped(items, id, choice === "earlier" ? -1 : 1, caps);
     if (next) save(next);
   };
   const choicesFor = (id: PlaceId, zone: Zone, items: GridItem[]): Choice[] => [
-    ...(zone === "bar" ? (["unpin"] as const) : zone === "more" && isPin(id) ? (["pin"] as const) : []),
+    ...(zone === "bar" ? (["unpin"] as const) : zone === "more" && isPin(id) && appCount < BAR_MAX ? (["pin"] as const) : []),
     ...(stepped(items, id, -1) ? (["earlier"] as const) : []),
     ...(stepped(items, id, 1) ? (["later"] as const) : []),
     ...(zone === "hidden" ? (["show"] as const) : (["hide"] as const)),
   ];
   const shown = allItems(state, available, dragging);
-  const onBar = countIn(shown, "bar");
+  const onBar = countIn(shown, "bar") + appCount;
 
   return (
     <AllFrame scroll={scroll} scrollEnabled={!dragging}>
       <TileGrid
         build={(lifted) => allItems(state, available, lifted)}
         metrics={layout.metrics}
-        caps={CAPS}
+        caps={caps}
         scroll={scroll}
         onDrop={save}
         onDragging={setDragging}

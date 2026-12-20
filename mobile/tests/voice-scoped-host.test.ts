@@ -356,10 +356,17 @@ test("VoiceDock and useLiveSession pin secondary calls to target host and ignore
 
   const started: Record<string, unknown>[] = [];
   let ends = 0;
+  const wake: string[] = [];
+  let meterStarts = 0;
+  let sample: (level: number) => void;
+  const pipClose: (() => void)[] = [];
+  let pipStops = 0;
   class FakeController {
     constructor(readonly opts: Record<string, unknown>) {}
     subscribe(fn: (s: object) => void) {
-      fn({ status: "listening", problem: null, started: true, muted: false, speaker: false, input: "conversation", holding: false, level: 0, metered: false, botSound: false, savesTurns: true, savesHistory: true, captions: [] });
+      const state = { status: "listening", problem: null, started: true, muted: false, speaker: false, input: "conversation", holding: false, level: 0, metered: false, botSound: false, savesTurns: true, savesHistory: true, captions: [] };
+      sample = level => fn({ ...state, level, metered: true });
+      fn(state);
       return () => {};
     }
     start() {
@@ -374,20 +381,29 @@ test("VoiceDock and useLiveSession pin secondary calls to target host and ignore
   const useLiveSessionMod = phoneModule("../src/features/voice/useLiveSession", {
     "react-native": {
       Platform: { OS: "ios" },
-      Animated: { Value: class { stopAnimation() {} }, timing: () => ({ start() {} }) },
+      Animated: { Value: class { stopAnimation() {} interpolate() {} }, timing: () => ({ start() { meterStarts++; } }) },
     },
     "@/state/hooks": { useCapability: () => false },
     "@/state/store": env.storeStub,
-    "@/state/useAppActive": { useAppActive: () => false },
+    "@/state/useAppActive": { useAppActive: (enabled: boolean) => enabled },
     "@/data/botLook": { colorsOf: () => [], lookOf: () => ({}) },
     "@/ui": { useTheme: () => ({ dark: false }) },
-    "@/ui/useMotion": { useMotion: () => false },
+    "@/ui/useMotion": { useMotion: (enabled = true) => enabled },
     "./liveCall": liveCallMod,
     "./live/session": { LiveSessionController: FakeController, phoneLiveKit: () => ({}) },
     "./workingSound": { liveWorkingSound: { start() {}, stop() {}, onSound: () => () => {} }, phoneWorkingLevel() {} },
-    "./pip": { createVoicePiPBridge: () => ({ start() {}, stop() {}, update() {} }), resolveBotPiPColors: () => [] },
+    "./pip": {
+      createVoicePiPBridge: ({ onClose }: { onClose: () => void }) => {
+        pipClose.push(onClose);
+        return { start() {}, stop() { pipStops++; }, update() {} };
+      },
+      resolveBotPiPColors: () => [],
+    },
     "../../../modules/botkins-audio": {},
-    "./native": env.nativeStub,
+    "./native": { ...env.nativeStub, keepAwakeModule: () => ({
+      async activateKeepAwakeAsync() { wake.push("on"); },
+      async deactivateKeepAwake() { wake.push("off"); },
+    }) },
     "./state": stateMod,
   });
   const { VoiceDock } = phoneModule("../src/features/voice/VoiceDock", {
@@ -404,9 +420,11 @@ test("VoiceDock and useLiveSession pin secondary calls to target host and ignore
     "./useLiveSession": useLiveSessionMod,
   });
 
-  liveCallMod.startLiveCall(CHAT_B, BOT_B);
+  const alreadyMounted = await mount(createElement(VoiceDock, { chatId: CHAT_B, active: false, hero: true }));
+  await act(async () => liveCallMod.startLiveCall(CHAT_B, BOT_B));
+  assert.equal(started.length, 0, "a hidden tab cannot claim a new call");
   const tree = await mount(createElement(VoiceDock, { chatId: CHAT_B }));
-  t.after(tree.unmount);
+  await alreadyMounted.unmount();
 
   assert.equal(started.length, 1);
   assert.equal(started[0]!.computer, HOST_B, "VoiceDock pins computer to target secondary host, not primary");
@@ -414,6 +432,45 @@ test("VoiceDock and useLiveSession pin secondary calls to target host and ignore
   assert.equal(started[0]!.savesTurns, true, "reads voice-turns-v1 from host B, not host A");
   assert.equal(started[0]!.savesHistory, true, "reads voice-history-v1 from host B, not host A");
   assert.equal(ends, 0);
+
+  // Main Chat can still be mounted in another tab when Inbox opens the very same chat.
+  const hidden = await mount(createElement(VoiceDock, { chatId: CHAT_B, hero: true, active: false }));
+  assert.equal(started.length, 1, "a second mounted surface must not open another Gemini session");
+  await hidden.unmount();
+  assert.equal(liveCallMod.useLiveCall.getState().call?.chatId, CHAT_B, "closing a hidden surface must not hang up");
+  assert.equal(ends, 0);
+
+  // During a transition both surfaces can report focus. Even an in-flight call must be shared.
+  const other = await mount(createElement(VoiceDock, { chatId: CHAT_B, active: true }));
+  assert.equal(started.length, 1, "overlapping visible docks share one controller");
+  await act(async () => liveCallMod.startLiveCall(CHAT_B, BOT_B));
+  assert.equal(started.length, 1, "a repeated start is not a redial");
+  await other.unmount();
+  assert.equal(ends, 0, "leaving one of two views must not stop the other");
+  assert.equal(liveCallMod.useLiveCall.getState().call?.chatId, CHAT_B);
+  assert.equal(pipClose.length, 1);
+  assert.equal(pipStops, 0);
+  assert.deepEqual(wake, ["on"]);
+
+  // A mounted dock stops owning the display when covered, even if the app stays in front.
+  await act(async () => sample(0.1));
+  assert.equal(meterStarts, 1);
+  await act(async () => tree.root.update(createElement(VoiceDock, { chatId: CHAT_B, active: true, visible: false })));
+  await act(async () => sample(0.15));
+  assert.equal(meterStarts, 1, "a sheet covers the focused chat");
+  assert.deepEqual(wake, ["on", "off"]);
+  await act(async () => tree.root.update(createElement(VoiceDock, { chatId: CHAT_B, active: false })));
+  await act(async () => sample(0.2));
+  assert.equal(meterStarts, 1, "no animations for a hidden meter");
+  assert.deepEqual(wake, ["on", "off"]);
+  assert.equal(tree.root.root.findByType("BotAvatar" as never).props.animated, false);
+  assert.equal(ends, 0);
+  assert.equal(pipStops, 0);
+  await act(async () => tree.root.update(createElement(VoiceDock, { chatId: CHAT_B, active: true })));
+  await act(async () => sample(0.3));
+  assert.equal(meterStarts, 2);
+  assert.deepEqual(wake, ["on", "off", "on"]);
+  assert.equal(started.length, 1);
 
   // Switching settingsHostId in Unified mode must NOT restart or end the call.
   await act(async () => {
@@ -425,11 +482,34 @@ test("VoiceDock and useLiveSession pin secondary calls to target host and ignore
   assert.equal(started.length, 1);
   assert.equal(ends, 0);
 
+  // A reconnect may change which voice history methods the host supports.
+  await act(async () => {
+    env.hosts[HOST_B].parts.meta = { serverId: HOST_B, capabilities: ["voice-v1", "bot-voice-v1"] };
+    env.useApp.setState(state => ({ parts: { ...state.parts } }));
+  });
+  assert.equal(started.length, 2);
+  assert.equal(started[1].savesHistory, false);
+  assert.equal(started[1].savesTurns, false);
+  assert.equal(ends, 1);
+
+  // End and redial in one commit. Late PiP or unmount callbacks cannot end the new call.
+  const oldId = liveCallMod.useLiveCall.getState().call?.id;
+  await act(async () => { liveCallMod.endLiveCall(); liveCallMod.startLiveCall(CHAT_B, BOT_B); });
+  await act(async () => { pipClose[1](); liveCallMod.endCallIfCurrent(oldId); });
+  assert.notEqual(liveCallMod.useLiveCall.getState().call?.id, oldId);
+  assert.equal(liveCallMod.useLiveCall.getState().call?.chatId, CHAT_B);
+  assert.equal(started.length, 3);
+  assert.equal(ends, 2);
+
   // Disconnecting host B tears down the session cleanly.
   await act(async () => {
     env.disconnectHost(HOST_B);
   });
-  assert.equal(ends, 1);
+  assert.equal(ends, 3);
+  assert.equal(pipStops, 3);
+  assert.equal(wake.at(-1), "off");
+  await tree.unmount();
+  assert.equal(liveCallMod.useLiveCall.getState().call, null);
 });
 
 // ---- 4. LiveSessionController (WebRTC + Socket) scoped RPC routing & teardown
@@ -449,6 +529,9 @@ test("LiveSessionController routes start, history, ask_bot send, and endLive str
   const phoneVoiceStore = create(() => ({ speed: 1, liveInput: "conversation" as const }));
 
   const { LiveSessionController } = phoneModule("../src/features/voice/live/session", {
+    "@/state/aiChoice": {authorizeAI:async()=>true,onWithdrawal:()=>()=>{}},
+    "@/state/assist": {activeFor:()=>undefined},
+    "@/device/policy": {grantFor:()=>({allowed:true,ask:false})},
     "@/state/devicePrefs": { loadDevicePrefs: async () => {}, useDevicePrefs: devicePrefsStore },
     "@/state/link": env.linkStub,
     "@/state/store": env.storeStub,
@@ -952,6 +1035,9 @@ test("LiveSessionController startup parallelizes prefs, transport, and bounded l
     });
 
     const { LiveSessionController } = phoneModule("../src/features/voice/live/session", {
+      "@/state/aiChoice": {authorizeAI:async()=>true,onWithdrawal:()=>()=>{}},
+      "@/state/assist": {activeFor:()=>undefined},
+      "@/device/policy": {grantFor:()=>({allowed:true,ask:false})},
       "@/state/devicePrefs": {
         loadDevicePrefs: async () => {
           await tick(DEVICE_PREFS_MS);
@@ -1068,6 +1154,9 @@ test("LiveSessionController startup parallelizes prefs, transport, and bounded l
       return undefined;
     });
     const { LiveSessionController } = phoneModule("../src/features/voice/live/session", {
+      "@/state/aiChoice": {authorizeAI:async()=>true,onWithdrawal:()=>()=>{}},
+      "@/state/assist": {activeFor:()=>undefined},
+      "@/device/policy": {grantFor:()=>({allowed:true,ask:false})},
       "@/state/devicePrefs": {
         loadDevicePrefs: async () => {
           await tick(DEVICE_PREFS_MS);

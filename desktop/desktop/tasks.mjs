@@ -14,6 +14,12 @@ import { taskStopped } from "./child-work.mjs";
 import { randomUUID } from "node:crypto";
 import { childPolicy, policyField, routerReady } from "./router.mjs";
 import { validateSelection } from "./preferences.mjs";
+import { workTypeField } from './orchestration.mjs';
+import { confirmDelegation, overrideParameter, workTypeParameter } from './orchestration-tools.mjs';
+
+// Only this host can attach a reviewed exception. An agent's raw model, even
+// when supplied on a task originally created by the owner, is not one.
+const confirmedChoice = Symbol('confirmed task model');
 
 /** A task's own model ({ provider, model, source?, reasoningEffort? }), shape-checked. The tool checks it against the catalog. */
 function taskModelField(value) {
@@ -1019,6 +1025,8 @@ export class Tasks {
    */
   tie(task, links, by = "person") {
     const before = (task.dependsOn ?? []).join();
+    // A move must not give the new project the old project's notes, or expose later task edits to the old project.
+    if (task.projectId && "projectId" in links && task.projectId !== links.projectId) this.ws.notes?.removeTask(task, true);
     for (const [key, value] of Object.entries(links)) {
       if (value === null) delete task[key];
       else task[key] = value;
@@ -1068,6 +1076,8 @@ export class Tasks {
     pipelineId,
     verifier,
     model,
+    [confirmedChoice]: confirmed,
+    workType,
     routerPolicy,
     shipBypassRules,
     externalLineage,
@@ -1095,6 +1105,8 @@ export class Tasks {
     // The model and reasoning effort the task's own runs use (task_create, checked against the catalog there), and the
     // Botkins Router policy of the routed job that made it. Neither changes the bot it is given to.
     const checkedModel = model === null ? null : model !== undefined ? taskModelField(model) : undefined;
+    const ownerModel = checkedModel && (confirmed === true || (confirmed === undefined && !proposal && createdBy === 'person'));
+    workTypeField(workType);
     const checkedPolicy = routerPolicy !== undefined ? policyField(routerPolicy) : undefined;
     if (pipelineId !== undefined && pipelineId !== null && this.ws.pipelines) this.ws.pipelines.get(pipelineId);
     const now = Date.now();
@@ -1165,9 +1177,14 @@ export class Tasks {
         else delete task.verifier;
       }
       if (checkedModel !== undefined) {
+        if (JSON.stringify(checkedModel) !== JSON.stringify(task.model)) {
+          if (ownerModel) task.ownerModel = true;
+          else delete task.ownerModel;
+        }
         if (checkedModel) task.model = checkedModel;
         else delete task.model;
       }
+      if (workType !== undefined) task.workType = workType;
       if (nextKind === "epic") {
         delete task.shipBypassRules;
       } else if (shipBypassRules !== undefined) {
@@ -1330,6 +1347,8 @@ export class Tasks {
       ...(checkedAttachments?.length && { attachments: checkedAttachments }),
       ...(checkedVerifier && { verifier: checkedVerifier }),
       ...(effectiveKind !== "epic" && checkedModel && { model: checkedModel }),
+      ...(effectiveKind !== 'epic' && ownerModel && { ownerModel: true }),
+      ...(effectiveKind !== 'epic' && workType && { workType }),
       ...(effectiveKind !== "epic" && typeof shipBypassRules === "boolean" && { shipBypassRules }),
       ...(checkedPolicy && { routerPolicy: checkedPolicy }),
       ...(effectiveKind === "epic" && pipelineId && { pipelineId }),
@@ -3088,14 +3107,16 @@ export class Tasks {
       };
     };
     const ties = {
-      depends_on: { type: "array", items: string, maxItems: MAX_DEPENDS, description: "Ids of tasks of yours that must be Done before this one starts. It then starts by itself, with their results in its message. An empty list takes them away." },
-      parent: { type: "string", description: "The id of the Epic or parent task that this one rolls under. An empty string takes it away." },
-      project: { type: "string", description: "Project name or id to associate this task or Epic with. An empty string clears it." },
-      attachments: { type: "array", items: string, maxItems: MAX_ATTACHMENTS, description: "Optional full paths to existing files (such as plans or specs) to attach to this task or Epic (up to " + MAX_ATTACHMENTS + "). An empty list clears them." },
-      pipeline: { type: "string", description: "A task pipeline by name or id (such as \"Software\" with human approval gates on Spec and Ship, or \"Software (Autonomous)\" with no human approval gates). On an Epic, its new child tasks move through it; on a task, it moves through it from the first stage. Left out, a task follows its Epic's or project's pipeline, if any. \"none\" uses the plain lanes." },
+      depends_on: { type: "array", items: string, maxItems: MAX_DEPENDS, description: "Your prerequisite task IDs. Once all are Done, auto-start with their results. [] clears." },
+      parent: { type: "string", description: "Parent task or Epic ID. Empty string clears." },
+      project: { type: "string", description: "Project name or ID. Empty string clears." },
+      attachments: { type: "array", items: string, maxItems: MAX_ATTACHMENTS, description: "Full paths to existing files. [] clears." },
+      pipeline: { type: "string", description: "Name or ID. Software requires approval at Spec and Ship; Software (Autonomous) does not. Starts at stage one. Epics pass it to new tasks. Omit to inherit from Epic or project, or use \"none\" for plain lanes." },
       verifier: actorParamSchema("Bot or person who runs a pipeline's Verify stage (defaults to the assignee)."),
-      model: { type: "string", description: "Optional model for this task's own runs (\"provider/model\" or its name); the assigned bot's model setting doesn't change. An empty string clears it." },
-      reasoning_effort: { type: "string", description: "Optional reasoning effort for this task's model (e.g. low, medium, high), when the model offers it." },
+      model: { type: "string", description: "Task only: provider/model or model name. Empty string clears." },
+      reasoning_effort: { type: "string", description: "Effort supported by the task model." },
+      work_type: workTypeParameter,
+      confirm_override: overrideParameter,
     };
     /**
      * A task's model from `model` and `reasoning_effort`, checked against the catalog: { selection } or { clear } or {}.
@@ -3124,10 +3145,9 @@ export class Tasks {
     return [
       tool(
         "task_create",
-        "Create a Task Board job or Epic (not an in-chat update_plan checklist); status \"ready\" with a bot assignee automatically starts background work in its own chat once that bot has room, while \"later\" queues it or a person assignee lands it in their Inbox. " +
-          "Set kind \"epic\" to create an effort-wide Epic (with optional target_date) that child tasks roll under via parent, with its own dedicated orchestration chat so reviews never stall behind a busy main chat. " +
-          "Assign Actor roles: assignee (bot or person), orchestrator (bot or person, defaults from epic), reviewers (array of bots/people) and review_rule (\"all\" or \"any\"). Legacy bot, reviewer, and review params remain accepted. " +
-          "Set project (name or id) to associate a task or Epic with a project. Tasks added during a routine or another task wait in Later by default; an owner-approved routine with ready-task opt-in may create a \"ready\" task assigned to a bot.",
+        "Create a Task Board job (not an in-chat update_plan checklist) or Epic. A bot task marked \"ready\" starts background work in its own chat when the bot has room. \"later\" queues it. A person gets it in their Inbox. " +
+          "An Epic has its own orchestration chat. Set parent on child tasks to group them and inherit the orchestrator. Legacy bot, reviewer and review still work. " +
+          "Tasks created by tasks or routines default to Later. An owner-approved routine can opt in to ready bot tasks.",
         {
           title: string,
           details: string,
@@ -3182,6 +3202,7 @@ export class Tasks {
           const explicitProjectId = projectByRef(project, forBot);
           const projectId = explicitProjectId !== undefined ? explicitProjectId : (here && forBot && canUseProject(this.ws.state, forBot, here) ? here.id : undefined);
           const chosenModel = effectiveKind === "epic" ? {} : await taskModel(rawArgs, assignedBotId);
+          const confirmed = rawArgs.confirm_override === true && await confirmDelegation(this.ws, chat, run, task, chosenModel.selection, `Task and its stages: ${title}\n${details ?? ''}`);
           // A task made by a routed turn belongs to its job: it inherits the Botkins Router policy so every task
           // started from the session can be routed per task (desktop/router.mjs childPolicy). A model explicitly
           // chosen for the task wins for its own run while still keeping job linkage.
@@ -3206,6 +3227,8 @@ export class Tasks {
               ...(pipeline !== undefined && { pipelineId: pipelineRef(pipeline, projectId) }),
               ...(verifier !== undefined && { verifier: actorByRef(verifier, "verifier") }),
               ...(chosenModel.selection && { model: chosenModel.selection }),
+              [confirmedChoice]: confirmed,
+              workType: rawArgs.work_type,
               ...(inherited && { routerPolicy: inherited }),
               ...tied,
             },
@@ -3313,7 +3336,7 @@ export class Tasks {
           ...ties,
         },
         ["id"],
-        async ({ id, title, details, kind, priority, status, bot: botRef, assignee, review, orchestrator, reviewer, reviewers, review_rule: reviewRule, target_date: targetDate, project, note, depends_on: waits, parent, attachments, pipeline, verifier, stage, model, reasoning_effort }) => {
+        async ({ id, title, details, kind, priority, status, bot: botRef, assignee, review, orchestrator, reviewer, reviewers, review_rule: reviewRule, target_date: targetDate, project, note, depends_on: waits, parent, attachments, pipeline, verifier, stage, model, reasoning_effort, work_type, confirm_override }) => {
           const t = this.get(id);
           if (!this.canManage(bot, t)) throw new Error("You can only change your own tasks, or tasks you created or orchestrate.");
           const orchRef = orchestrator !== undefined ? orchestrator : (reviewers === undefined ? reviewer : undefined);
@@ -3397,10 +3420,17 @@ export class Tasks {
             }
           }
           let nextModel = null;
+          const nextWorkType = workTypeField(work_type);
+          if (nextWorkType && (t.id === run.taskId || isRunning)) throw new Error('Change the work type when the task stops.');
           if ((model !== undefined || reasoning_effort !== undefined) && t.id !== run.taskId) {
             if (t.kind === "epic") throw new Error("An Epic runs nothing itself: give its child tasks a model instead.");
             if (t.status === "working" && !this.isStoppedIdle(t)) throw new Error("That task is running. Change its model when it stops.");
             nextModel = await taskModel({ model, reasoning_effort }, nextBotId);
+            if (confirm_override === true) {
+              const version = t.updatedAt;
+              nextModel.confirmed = await confirmDelegation(this.ws, chat, run, task, nextModel.selection, `Task and its stages: ${title ?? t.title}\n${details ?? t.body}`);
+              if (this.get(id) !== t || t.updatedAt !== version) throw new Error('This task changed during review.');
+            }
           }
           let nextPipelineId;
           if (pipeline !== undefined && t.id !== run.taskId) {
@@ -3523,10 +3553,13 @@ export class Tasks {
             t.updatedAt = Date.now();
           }
           if (nextModel) {
+            if (nextModel.confirmed) t.ownerModel = true;
+            else delete t.ownerModel;
             if (nextModel.clear) delete t.model;
             else if (nextModel.selection) t.model = nextModel.selection;
             t.updatedAt = Date.now();
           }
+          if (nextWorkType) Object.assign(t, { workType: nextWorkType, updatedAt: Date.now() });
           if (nextVerifier !== undefined) {
             if (nextVerifier) t.verifier = nextVerifier;
             else delete t.verifier;

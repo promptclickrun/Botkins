@@ -111,7 +111,7 @@ const KEYS = [
   ["chatDisplay.usageLine", "on | off", "Show a faint line of tokens and cost under each finished reply"],
   ["chatDisplay.usageLineShows", "tokens | cost", "What the usage line under a reply shows: tokens, or cost (tokens and cost)"],
   ["carouselOrder", "id,id | none", "Synced agent carousel order (bot IDs or hostId::botId refs)"],
-  ["chatChipOrder", "chip,chip | none", "Synced Threads chip order; the leftmost is the default view (all, unread, running, archived, section:<id>)"],
+  ["chatChipOrder", "chip,chip | none", "Synced Threads view order; the first is the default view (all, unread, running, archived, section:<id>)"],
   ["proactive.chatMode", "main | new", "Proactive signals: Main chat or New chat every time, for you on this computer"],
   ["proactive.enabled", "on | off", "Experimental: the computer's switch for the Proactive agent (each bot's own is `botkins bots proactive`)"],
   ["workspacePrune.auto", "on | off", "Automatically prune old workspace runs at startup and once a day"],
@@ -767,8 +767,56 @@ const browserGroup = {
   },
 };
 
+// ── Orchestration rules ─────────────────────────────────────────────────────────────────────────
+const ORCHESTRATION_ROLES = ["subagent", "teammate", "task", "pipeline", "draft", "review", "revise", "escalate"];
+const ruleWhat = (rule) => [rule.role, rule.workType && "stage " + rule.workType, rule.botId && "bot " + rule.botId, rule.provider, rule.model ?? (rule.family && rule.family + "*")].filter(Boolean).map(safe).join(" ") || "all delegated work";
+const rulePrefers = (rule) => [rule.preferredModel && "use " + rule.preferredModel, rule.defaultEffort && rule.defaultEffort + " by default", rule.allowedEfforts?.length && "allows " + rule.allowedEfforts.join(",")].filter(Boolean).map(safe).join("; ");
+const RULE_SCOPE = {
+  role: { type: "string", value: ORCHESTRATION_ROLES.join("|"), about: "Only this kind of delegated work" },
+  stage: { type: "string", value: "key", about: "Only this pipeline stage or work type" },
+  bot: { type: "string", value: "id", about: "Only work handed to this bot" },
+};
+const orchestrationGroup = {
+  summary: "List and preview the model and thinking rules for delegated work",
+  details: "Change these rules in Settings › All defaults or ask your bot in a private chat. They never apply to the main chat.",
+  commands: {
+    list: {
+      summary: "List the orchestration rules",
+      usage: "botkins orchestration list",
+      async run(context) {
+        if (context.args.length) throw usage("This command takes no words.");
+        context.print(await context.client.call("orchestration.list"), (list) => list.length
+          ? table(["ID", "COVERS", "PREFERS", "ON", "SAVED BY"], list.map((rule) => [rule.id, ruleWhat(rule), rulePrefers(rule), rule.enabled === false ? "no" : "yes", rule.by?.kind === "bot" ? safe(rule.by.name ?? rule.by.id) : "you"]))
+          : "No orchestration rules. Delegated work follows the usual model defaults.");
+      },
+    },
+    preview: {
+      summary: "Show what delegated work would run on under the rules",
+      usage: "botkins orchestration preview [--bot <id>] [--role <role>] [--stage <key>] [--provider <id>] [--model <id>] [--effort <level>]",
+      options: {
+        bot: RULE_SCOPE.bot,
+        role: RULE_SCOPE.role,
+        stage: RULE_SCOPE.stage,
+        provider: { type: "string", value: "id", about: "The provider the work would ask for" },
+        model: { type: "string", value: "id", about: "The model the work would ask for" },
+        effort: { type: "string", value: "level", about: "The thinking level the work would ask for" },
+      },
+      async run(context) {
+        if (context.args.length) throw usage("This command takes no words.");
+        const o = context.options;
+        if (o.role !== undefined && !ORCHESTRATION_ROLES.includes(o.role)) throw usage("--role is " + ORCHESTRATION_ROLES.join(", ") + ".");
+        const input = Object.fromEntries([["botId", o.bot], ["role", o.role], ["workType", o.stage], ["provider", o.provider], ["model", o.model], ["effort", o.effort]].filter(([, value]) => value !== undefined));
+        context.print(await context.client.call("orchestration.preview", input), (p) => !p.matched.length
+          ? "No rule applies: it follows the usual model defaults."
+          : "Runs on " + safe([p.provider, p.model].filter(Boolean).join("/") || "the usual model") + (p.effort ? " · " + safe(p.effort) : "") + " · rules " + p.matched.map(safe).join(", ") + (p.fallback ? " · " + safe(p.fallback) : "") + ".");
+      },
+    },
+  },
+};
+
 export const prefsCommands = {
   preferences,
+  orchestration: orchestrationGroup,
   usage: usageGroup,
   cache: cacheGroup,
   browser: browserGroup,

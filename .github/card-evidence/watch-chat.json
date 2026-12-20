@@ -1,0 +1,18 @@
+[
+  {
+    "source": "mobile/src/features/watch/model.ts",
+    "client": "watchOS and paired iPhone",
+    "route": "Watch > Chats > Recent conversation > Pending request",
+    "action": "Select a different Botkin's chat while both chats have live requests. Ask the phone to open the wrong request, then the selected request. Return to the primary chat and repeat the old handoff.",
+    "outcome": "The coordinator exposed only the selected request ID and kept the phone's draft private. It opened the matching request once, ignored the mismatched and stale handoffs, sent zero messages and resumed no turns. This used a simulated WatchConnectivity bridge, without an Apple device.",
+    "test": "mobile/tests/watch-pacing.test.ts"
+  },
+  {
+    "source": "mobile/src/features/watch/model.ts",
+    "client": "watchOS and paired iPhone",
+    "route": "Watch > Chat > Send a typed or dictated message",
+    "action": "Send a draft to the selected Botkin. Hold the computer's response, then accept it. Try a changed computer, missing chat, hidden bot and offline send.",
+    "outcome": "One send reached the selected conversation. The positive receipt followed the simulated computer's response. Invalid targets produced no new sends or fallback chats. A rejected send returned the error to the Watch. No approval was submitted. Native dictation and live provider responses still need hardware verification.",
+    "test": "mobile/tests/watch-pacing.test.ts"
+  }
+]

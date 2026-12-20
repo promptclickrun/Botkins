@@ -89,7 +89,7 @@ export default function Search() {
     if (!id) return;
     api.send(id, quick.prompt);
     router.back();
-    openThread(id);
+    openChat(id);
   };
   const pick = (item: PaletteItem) => {
     if (item.kind === "bot" && query.trimStart().startsWith("@") && startable.some(bot => bot.id === item.target)) return change("@" + (bots.find((b) => b.id === item.target)?.name.replace(/\s+/g, "") ?? "") + " ");

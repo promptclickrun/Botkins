@@ -249,12 +249,13 @@ test("artifacts on a project: attach, move to the front, take off, and one that 
   assert.equal(PROJECT_ARTIFACTS, "project-artifacts-v1");
   assert.ok(CAPABILITIES.includes(PROJECT_ARTIFACTS));
   // A paired device hears of it only when the link carries all three calls.
-  const gated = new Set(["workspace-files-v1", "agent-template-bundles-v1", "message-reactions-v1", "project-folders-v1", "project-mode-v1", "project-clone-v1", "project-jobs-v1", "project-chat-v1", "project-coordinator-v1", "decision-routing-v1", "model-router-v1", "task-roles-v1", "task-interject-v1", "task-pipelines-v1", "spaces-v1", "voice-history-v1", "voice-turns-v1", "market-refresh-v1", "mcp-apps-v1", "pi-packages-v1", "pi-packages-remove-v1", "skill-upload-v1", "skills-catalog-v1", "skills-featured-v1", "marketplace-v2-v1", "a2ui-recipes-market-v1", "script-commands-v1", "mcp-catalog-v1", "chat-title-regeneration-v1", "chat-export-v1", "mark-chats-read-v1", "stop-helper-v1", "child-work-v1", "routine-runs-v1", "workflows-v1", "claude-artifacts-v1", "image-gen-v1", "channels-v1", "workspace-prune-v1", "tool-policy-v1", "permissions-v1", "payments-v1", "simulators-v1", "usage-export-v1", "usage-cost-v2", "node-remote-v1", "proactive-traces-v1", "background-sync-v1", "bot-voice-context-v1", "feed-brief-v1", "upkeep-v1", "goal-workspaces-v1", "continuity-v1", "panel-sqlite-v1", "timezones-v1", "memory-import-v1", "people-graph-v1", "chatgpt-banked-resets-v1"]);
+  const gated = new Set(["workspace-files-v1", "agent-template-bundles-v1", "message-reactions-v1", "project-folders-v1", "project-mode-v1", "project-clone-v1", "project-jobs-v1", "project-chat-v1", "project-coordinator-v1", "decision-routing-v1", "model-router-v1", "task-roles-v1", "task-interject-v1", "task-pipelines-v1", "spaces-v1", "voice-history-v1", "voice-turns-v1", "market-refresh-v1", "mcp-apps-v1", "pi-packages-v1", "pi-packages-remove-v1", "skill-upload-v1", "skills-catalog-v1", "skills-featured-v1", "marketplace-v2-v1", "a2ui-recipes-market-v1", "script-commands-v1", "mcp-catalog-v1", "chat-title-regeneration-v1", "chat-export-v1", "mark-chats-read-v1", "stop-helper-v1", "child-work-v1", "worker-message-v1", "routine-runs-v1", "workflows-v1", "claude-artifacts-v1", "image-gen-v1", "channels-v1", "workspace-prune-v1", "tool-policy-v1", "permissions-v1", "payments-v1", "simulators-v1", "usage-export-v1", "usage-cost-v2", "node-remote-v1", "proactive-traces-v1", "background-sync-v1", "bot-voice-context-v1", "feed-brief-v1", "upkeep-v1", "goal-workspaces-v1", "continuity-v1", "panel-sqlite-v1", "timezones-v1", "memory-import-v1", "people-graph-v1", "chatgpt-banked-resets-v1"]);
   gated.add("simulator-touch-v1");
   gated.add("wallet-profile-v1");
   gated.add("shop-wallet-v1");
   gated.add("personalities-v1");
   gated.add("generated-avatars-v1");
+  gated.add("avatar-generation-v2");
   gated.add("home-widgets-v1");
   gated.add("widget-icons-v1");
   gated.add("widget-layouts-v1");
@@ -318,8 +319,13 @@ test("artifacts on a project: attach, move to the front, take off, and one that 
     ["chat-goal-v1", ["changeChatGoal"]],
     ["chat-plan-v1", ["send", "chat.a2uiAction"]],
     ["markdown-files-v1", ["artifacts.read", "artifacts.saveMarkdown"]],
+    ["app-accounts-v1", ["mcpCatalog.addMail", "mcpCatalog.removeAccount"]],
     ["install-bots-v1", ["saveSkill", "skills.upload", "skillsCatalog.install", "addSkillFolderAt", "saveMcpServer", "importMcpServers", "mcpCatalog.add"]],
     ["computer-use-model-v1", ["models", "setModel", "setPreferences"]],
+    ["orchestration-rules-v1", ["models", "previewOrchestration", "setPreferences"]],
+    ["hooks-v1", ["hooks.list", "hooks.create", "hooks.update", "hooks.setEnabled", "hooks.remove", "hooks.test", "hooks.runs"]],
+    ["hooks-market-v1", ["market.hookPreview", "market.hookInstall"]],
+    ["project-notebook-v1", ["projectNotebook", "saveProjectNote", "resolveProjectNote"]],
   ]) {
     gated.add(capability);
     assert.ok(linkCapabilities(new Set(methods)).includes(capability));

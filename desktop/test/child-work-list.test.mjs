@@ -200,7 +200,7 @@ test("a teammate and subagent keep their own deferred tools and thinking live an
   const { ws } = setup(t, async (id, options, session) => {
     if (!/-team-|-sub-/.test(id)) {
       await session.tool("ask_teammate", { teammate: "Scout", message: "Check the wiki" });
-      await session.tool("subagent_run", { task: "Check the wiki" });
+      await session.tool("subagent_run", { async: false, task: "Check the wiki" });
     } else {
       const run = ws.state.runs[0];
       const agent = run.agents.at(-1);
@@ -357,7 +357,7 @@ test("subagent tool labels, inputs, and reasoning scrub active secrets before pe
       return { data: { content: `Result saw ${secret}` } };
     }
     if (!options.prompt.includes("result")) {
-      await session.tool("subagent_run", { task: `Scan repo using ${secret}`, label: "Scanner" });
+      await session.tool("subagent_run", { async: false, task: `Scan repo using ${secret}`, label: "Scanner" });
     }
     return { data: { content: "Done" } };
   });

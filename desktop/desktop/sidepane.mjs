@@ -2,7 +2,8 @@
 //
 // A bot shows something beside the conversation instead of inside it: a page it wrote (a rich UI),
 // a table, a website, or the Screen panel. Each thing is a panel. A chat keeps its panels as tabs,
-// so what was shown earlier is still there, and the app opens the pane on the chat the person is in.
+// so what was shown earlier is still there. The pane never opens by itself: a new panel is marked
+// `unseen`, and the chat header shows a dot until the person opens the pane.
 //
 //   chat.pane = {
 //     panels: [{ id, kind, title, botId, createdAt, updatedAt, pinned?, unseen?,
@@ -10,9 +11,11 @@
 //                columns?, rows?,   table
 //                url? }],           web
 //     active,   the id of the tab in front, or null for the chat's own Details
-//     ask?,     { seq, panelId, runId, botId, at } the latest time a bot asked for the pane to open.
-//               A client that has this chat on screen opens the pane when `seq` goes up.
-//     closed?,  { runId, at } the person closed the pane. For the rest of that turn no bot opens it again.
+//     ask?,     { seq, panelId, close?, byPerson?, runId, botId, at } the latest ask of the pane: a bot's
+//               to close it, or a button the person pressed (byPerson) to open it. A client that has
+//               this chat on screen acts when `seq` goes up. Older hosts also asked it to open for a
+//               bot; clients ignore an open ask without `byPerson`.
+//     closed?,  { runId, at } the person closed the pane (side_pane_list reports it for that turn).
 //   }
 //
 // What a bot can and can't do here:
@@ -22,8 +25,7 @@
 //     through the chat's approval like any tool that reaches out; the others never ask.
 //   - The Screen panel is only shown. Whether a phone may see or use this computer's screen stays
 //     the person's switch in that panel, with the system's own permission questions.
-//   - The person closes a panel, pins one, or closes the pane. A pane the person closed stays closed
-//     for the rest of that turn: a new panel waits as a tab.
+//   - The person opens the pane, closes a panel, pins one, or closes the pane.
 import { randomUUID } from "node:crypto";
 import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
@@ -161,22 +163,28 @@ export class SidePane {
     return panel;
   }
   /**
-   * Puts a panel in front and asks for the pane to open, unless the person said otherwise: a tab
-   * they pinned stays in front, and a pane they closed during this turn stays closed.
+   * Puts a panel in front, unless the person pinned another tab, and marks it new. The pane never
+   * opens by itself: the chat header's Studio button shows a dot until the person opens it.
+   * `byPerson` is for a button the person pressed (a checkout's Show browser): that opens the pane.
    */
-  front(chat, bot, run, panel) {
+  front(chat, bot, run, panel, { byPerson = false } = {}) {
     const pane = this.pane(chat);
+    if (byPerson) {
+      pane.active = panel?.id ?? null;
+      if (panel) delete panel.unseen;
+      delete pane.closed;
+      pane.ask = { seq: (pane.ask?.seq ?? 0) + 1, panelId: pane.active, byPerson: true, runId: run.id, botId: bot.id, at: Date.now() };
+      return { opened: true };
+    }
     const current = pane.panels.find((p) => p.id === pane.active);
     const held = !!current?.pinned && current !== panel;
     if (!held) pane.active = panel?.id ?? null;
-    if (pane.closed && pane.closed.runId === run.id) {
-      if (panel) panel.unseen = true;
-      return { opened: false, note: "The person closed the side pane during this turn, so it stays closed. The panel is there as a tab when they open it. Don't open it again; say in your reply that it is ready." };
-    }
-    if (panel) held ? (panel.unseen = true) : delete panel.unseen;
-    delete pane.closed;
-    pane.ask = { seq: (pane.ask?.seq ?? 0) + 1, panelId: held ? current.id : (panel?.id ?? null), runId: run.id, botId: bot.id, at: Date.now() };
-    return { opened: true, ...(held && { note: "The person pinned another panel, so this one was added as a tab behind it." }) };
+    if (panel) panel.unseen = true;
+    return {
+      opened: false,
+      note: (held ? "The person pinned another panel, so this one waits as a tab behind it. " : "") +
+        "The side pane doesn't open by itself. The person opens it from the chat header; say in your reply that it is ready.",
+    };
   }
 
   /**
@@ -247,7 +255,7 @@ export class SidePane {
     return [
       tool(
         "side_pane_show",
-        "Open a tabbed panel in the side pane beside this chat (Studio on desktop) for work that should stay visible. Choose `kind`. For \"rich_ui\", send self-contained offline `html` with inline CSS/JS and optional JSON `data`. Read it via window.botkins.getData() or onData. On a user action, window.botkins.sendAnswer(text) adds a draft for review. For \"table\", send text `columns` and `rows`. \"screen\" offers a clickable card for live browser or desktop actions worth watching. Skip terminal, code and background work. Only the person can change screen access. \"details\" shows chat details. Use side_pane_web for websites. If the person closed the pane this turn, the tab waits. Point to it briefly. Revise via side_pane_update and remove via side_pane_close when done.",
+        "Open a tabbed panel in the side pane beside this chat (Studio on desktop) for work that should stay visible. Choose `kind`. For \"rich_ui\", send self-contained offline `html` with inline CSS/JS and optional JSON `data`. Read it via window.botkins.getData() or onData. On a user action, window.botkins.sendAnswer(text) adds a draft for review. For \"table\", send text `columns` and `rows`. \"screen\" offers a clickable card for live browser or desktop actions worth watching. Skip terminal, code and background work. Only the person can change screen access. \"details\" puts chat details in front. Use side_pane_web for websites. The pane never opens by itself: the tab waits with a badge until the person opens it. Point to it briefly. Revise via side_pane_update and remove via side_pane_close when done.",
         {
           kind: { type: "string", enum: ["rich_ui", "table", "screen", "details"] },
           title: { type: "string", description: "A few words for the tab." },

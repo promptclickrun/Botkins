@@ -6,7 +6,7 @@ import { router, Stack, useIsFocused, useLocalSearchParams } from "expo-router";
 import * as ScreenOrientation from "expo-screen-orientation";
 import { MonitorOff } from "lucide-react-native";
 import { type ComponentRef, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { ActivityIndicator, AppState, Platform, StyleSheet, type TextInput, useWindowDimensions, View } from "react-native";
+import { ActivityIndicator, AppState, I18nManager, ScrollView, StyleSheet, type TextInput, useWindowDimensions, View } from "react-native";
 import { useKeyboardState } from "react-native-keyboard-controller";
 import { useSharedValue } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -19,6 +19,8 @@ import { api, screenInputSender, wake } from "@/state/link";
 import { useApp } from "@/state/store";
 import { useAppActive } from "@/state/useAppActive";
 import { Button, haptic, space, T, useShape } from "@/ui";
+import { menuBounds } from "@/ui/duoLayout";
+import { viewerLayout } from "./viewerLayout";
 import { chrome, QUALITY, type QualityId } from "./chrome";
 import { ControlBar, type Panel, ProblemLine, ViewerHeader, ViewerPanel } from "./Controls";
 import { type PointerMode, ScreenGestures } from "./gestures";
@@ -112,27 +114,35 @@ function RemoteScreen({ initialDisplay }: { initialDisplay?: string }) {
   return <Standby name={name} route={online ? route : null} notice={gate} />;
 }
 
+function useViewerBox() {
+  const { width, height } = useWindowDimensions();
+  return { width, height, insets: useSafeAreaInsets(), shape: useShape(), rtl: I18nManager.isRTL };
+}
+
 function Standby({ name, route, notice }: { name: string; route: LinkRoute | null; notice: Notice }) {
-  const insets = useSafeAreaInsets();
+  const box = useViewerBox();
+  const frame = viewerLayout(box, 0, 0, 0).picture;
   const [panel, setPanel] = useState<Panel>();
   return (
-    <View style={[styles.screen, { paddingTop: insets.top, paddingLeft: insets.left, paddingRight: insets.right, paddingBottom: insets.bottom }]}>
+    <View style={styles.screen} onAccessibilityEscape={leave}>
       <Stack.Screen options={{ statusBarStyle: "light" }} />
-      <ViewerHeader name={name} route={route} back={leave} help={() => setPanel("help")} stats={() => setPanel("stats")} />
-      <ViewerNotice {...notice} />
-      {panel && <ViewerPanel panel={panel} close={() => setPanel(undefined)} details={{ route, state: notice.title }} />}
+      <View style={[styles.frame, frame]}>
+        <ViewerHeader name={name} route={route} back={leave} help={() => setPanel("help")} stats={() => setPanel("stats")} />
+        <ViewerNotice {...notice} />
+      </View>
+      {panel && <ViewerPanel bounds={box.shape.duo ? menuBounds(box) : undefined} panel={panel} close={() => setPanel(undefined)} details={{ route, state: notice.title }} />}
     </View>
   );
 }
 
 function ViewerNotice({ title, text, action, onAction, busy }: Notice) {
   return (
-    <View style={styles.notice} accessibilityLiveRegion="polite">
+    <ScrollView contentContainerStyle={styles.notice} accessibilityLiveRegion="polite">
       {busy ? <ActivityIndicator color={chrome.ink} /> : <MonitorOff size={30} color={chrome.muted} />}
       <T variant="headline" color={chrome.ink} center>{title}</T>
       {!!text && <T variant="subhead" color={chrome.muted} center>{text}</T>}
       {!!action && <Button title={action} onPress={onAction} style={{ alignSelf: "center" }} />}
-    </View>
+    </ScrollView>
   );
 }
 
@@ -148,10 +158,8 @@ function KeepScreenAwake() {
 function Viewer({ active, name, computer, route, mode, meta, initialDisplay }: {
   active: boolean; name: string; computer?: string; route: LinkRoute | null; mode: "view" | "control"; meta: Meta; initialDisplay?: string;
 }) {
-  const insets = useSafeAreaInsets();
-  const shape = useShape();
-  const { height: windowHeight } = useWindowDimensions();
-  const fold = shape.pose === "laptop" ? shape.fold : null;
+  const box = useViewerBox();
+  const [headerHeight, setHeaderHeight] = useState(60);
   const keyboardShown = useKeyboardState(state => state.isVisible);
   const keyboardHeight = useKeyboardState(state => state.height);
   const [info, setInfo] = useState<ScreenInfo | null>(null);
@@ -199,7 +207,6 @@ function Viewer({ active, name, computer, route, mode, meta, initialDisplay }: {
   const ready = canView && !!target && (showingVideo ? video.status === "live" : feed.state === "live" && frame?.display === target);
   const control = ready && canControl && !panel && active;
   const keyboardUp = control && typing;
-  const keyboardBottom = keyboardUp && keyboardShown ? keyboardHeight : insets.bottom;
 
   function say(text: string) {
     setNote(text);
@@ -271,7 +278,11 @@ function Viewer({ active, name, computer, route, mode, meta, initialDisplay }: {
     }).catch(() => {});
     return () => {
       showing = false;
-      void unlock.then(() => ScreenOrientation.lockAsync(Platform.OS === "ios" && Platform.isPad && previous !== undefined ? previous : ScreenOrientation.OrientationLock.PORTRAIT_UP)).catch(() => {});
+      // A folding phone must still rotate after the remote view closes.
+      void unlock.then(() => {
+        if (previous === undefined || previous === ScreenOrientation.OrientationLock.DEFAULT) return;
+        return ScreenOrientation.lockAsync(previous);
+      }).catch(() => {});
     };
   }, []);
 
@@ -284,7 +295,7 @@ function Viewer({ active, name, computer, route, mode, meta, initialDisplay }: {
   const state = blocked?.title ?? (ready ? "Connected" : waiting);
   const showBar = canView && canControl;
   const barHeight = keyboardUp ? KEY_BAR_HEIGHT : showBar ? 60 : 0;
-  const bottom = fold ? Math.max(0, windowHeight - fold.y) : keyboardBottom + barHeight;
+  const layout = viewerLayout(box, keyboardUp && keyboardShown ? keyboardHeight : 0, headerHeight, barHeight);
   const details = {
     state, route, display, quality, live: ready,
     source: canView ? showingVideo ? "video" as const : "jpeg" as const : undefined,
@@ -293,24 +304,26 @@ function Viewer({ active, name, computer, route, mode, meta, initialDisplay }: {
   };
 
   return (
-    <View style={[styles.screen, { paddingTop: insets.top, paddingLeft: insets.left, paddingRight: insets.right }]}>
+    <View style={styles.screen} onAccessibilityEscape={keyboardUp ? closeKeyboard : leave}>
       {active && ready && <KeepScreenAwake />}
       <Stack.Screen options={{ statusBarStyle: "light" }} />
-      <ViewerHeader name={name} route={route} viewOnly={!!info && !canControl} back={leave} help={() => openPanel("help")} stats={() => openPanel("stats")}
-        options={info && canView ? {
-          mode: pointerMode, control: canControl, quality, displays, display: display?.id, video: showingVideo,
-          onMode: () => {
-            gestures.cancel();
-            remembered.mode = pointerMode === "trackpad" ? "touch" : "trackpad";
-            setPointerMode(remembered.mode);
-            say(remembered.mode === "trackpad" ? "Trackpad mode" : "Direct touch");
-          },
-          onFit: () => gestures.resetZoom(),
-          onQuality: id => { remembered.quality = id; setQuality(id); },
-          onDisplay: id => { gestures.cancel(); closeKeyboard(); setDisplayId(id); },
-        } : undefined}
-      />
-      <View style={[styles.picture, { marginBottom: bottom }]}>
+      <View style={[styles.frame, layout.header]} onLayout={event => setHeaderHeight(Math.ceil(event.nativeEvent.layout.height))}>
+        <ViewerHeader name={name} route={route} viewOnly={!!info && !canControl} back={leave} help={() => openPanel("help")} stats={() => openPanel("stats")}
+          options={info && canView ? {
+            mode: pointerMode, control: canControl, quality, displays, display: display?.id, video: showingVideo,
+            onMode: () => {
+              gestures.cancel();
+              remembered.mode = pointerMode === "trackpad" ? "touch" : "trackpad";
+              setPointerMode(remembered.mode);
+              say(remembered.mode === "trackpad" ? "Trackpad mode" : "Direct touch");
+            },
+            onFit: () => gestures.resetZoom(),
+            onQuality: id => { remembered.quality = id; setQuality(id); },
+            onDisplay: id => { gestures.cancel(); closeKeyboard(); setDisplayId(id); },
+          } : undefined}
+        />
+      </View>
+      <View style={[styles.frame, layout.picture]}>
         {!!info?.problem && canView && <ProblemLine text={info.problem} />}
         {blocked ? <ViewerNotice {...blocked} /> : <>
           <Stage
@@ -326,17 +339,15 @@ function Viewer({ active, name, computer, route, mode, meta, initialDisplay }: {
       </View>
 
       {control && <HiddenInput inputRef={input} send={out.send} modifiers={modifiers} release={() => setModifiers([])} onFocus={() => setTyping(true)} onBlur={keyboardClosed} />}
-      {keyboardUp ? (
-        <KeyBar platform={meta.platform} superKey={info?.superKey === true} modifiers={modifiers}
-          toggle={modifier => setModifiers(held => held.includes(modifier) ? held.filter(key => key !== modifier) : [...held, modifier])}
-          send={out.send} release={() => setModifiers([])} paste={() => void paste()} hide={closeKeyboard} bottom={keyboardBottom}
-        />
-      ) : showBar ? (
-        <View style={[styles.bottom, { bottom: fold ? Math.max(insets.bottom + space.xs, (bottom - fold.height - 52) / 2) : insets.bottom + space.xs }]}>
-          <ControlBar enabled={control} paste={() => void paste()} keyboard={() => input.current?.focus()} />
-        </View>
-      ) : null}
-      {panel && active && <ViewerPanel panel={panel} close={() => setPanel(undefined)} details={details} />}
+      {showBar && <View style={[styles.frame, layout.bar, { justifyContent: "center" }]}>
+        {keyboardUp ? (
+          <KeyBar platform={meta.platform} superKey={info?.superKey === true} modifiers={modifiers}
+            toggle={modifier => setModifiers(held => held.includes(modifier) ? held.filter(key => key !== modifier) : [...held, modifier])}
+            send={out.send} release={() => setModifiers([])} paste={() => void paste()} hide={closeKeyboard}
+          />
+        ) : <ControlBar enabled={control} paste={() => void paste()} keyboard={() => input.current?.focus()} />}
+      </View>}
+      {panel && active && <ViewerPanel bounds={box.shape.duo ? menuBounds(box) : undefined} panel={panel} close={() => setPanel(undefined)} details={details} />}
       {!active && <View style={[StyleSheet.absoluteFill, { backgroundColor: chrome.stage }]} />}
     </View>
   );
@@ -344,9 +355,8 @@ function Viewer({ active, name, computer, route, mode, meta, initialDisplay }: {
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: chrome.stage },
-  picture: { flex: 1 },
-  notice: { flex: 1, paddingHorizontal: space.huge, alignItems: "center", justifyContent: "center", gap: space.md },
+  frame: { position: "absolute", overflow: "hidden" },
+  notice: { flexGrow: 1, paddingHorizontal: space.huge, alignItems: "center", justifyContent: "center", gap: space.md },
   waiting: { ...StyleSheet.absoluteFill, backgroundColor: "rgba(0,0,0,0.55)" },
   note: { position: "absolute", bottom: space.sm, alignSelf: "center", maxWidth: "90%", borderRadius: 20, backgroundColor: chrome.glass, paddingHorizontal: space.lg, paddingVertical: space.sm },
-  bottom: { position: "absolute", left: 0, right: 0 },
 });

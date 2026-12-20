@@ -165,15 +165,74 @@ export function extractDirectFetchArgUrls(rawName, input, out = new Set()) {
  * Spec §6.1: true only for a normal owner-created chat with zero invited members and no non-1:1 system flags.
  */
 export function isOwnerOnlyChat(ws, chat) {
-  if (!chat || typeof chat !== "object") return false;
-  if ((chat.createdBy ?? "owner") !== "owner") return false;
-  if (chat.channel || chat.temporary || chat.helper || chat.panelId || chat.hostDispatch || chat.subagent) return false;
-  if (typeof ws?.chatPeople === "function") {
-    const people = ws.chatPeople(chat.id);
-    if (!people || (people.createdBy ?? "owner") !== "owner") return false;
-    if (Array.isArray(people.invited) && people.invited.length > 0) return false;
+  return isPrivateChatOf(ws, chat, "owner");
+}
+
+function liveChatPeople(ws, chat) {
+  const own = { createdBy: chat?.createdBy ?? "owner", invited: [] };
+  if (typeof ws?.chatPeople !== "function") return own;
+  try {
+    const people = ws.chatPeople(chat?.id);
+    if (!people || people.audienceKnown === false || !Array.isArray(people.invited) || people.invited.some((id) => typeof id !== "string")) return null;
+    return { createdBy: people.createdBy ?? own.createdBy, invited: people.invited };
+  } catch {
+    return null;
   }
+}
+
+/** Whether `person` ("owner" or a member id) is the only person in a normal chat they started. */
+export function isPrivateChatOf(ws, chat, person) {
+  if (!chat || typeof chat !== "object" || !person) return false;
+  if ((chat.createdBy ?? "owner") !== person) return false;
+  if (chat.channel || chat.temporary || chat.helper || chat.panelId || chat.hostDispatch || chat.subagent) return false;
+  const people = liveChatPeople(ws, chat);
+  if (!people || people.createdBy !== person || people.invited.length > 0) return false;
   return true;
+}
+
+/**
+ * The person whose devices a turn uses ("owner" or a member id): whoever wrote the turn's message.
+ * A turn with no human message yet belongs to the chat's starter.
+ */
+export function turnPerson(chat, task) {
+  if (task?.author) return task.author.memberId ?? "owner";
+  const run = task?.run;
+  const automatic = run && (run.scheduleId != null || run.panelId || run.taskId || run.widgetId || run.workflowRunId || run.proactiveCheck || run.reaction);
+  if (automatic) return chat?.createdBy ?? "owner";
+  const last = chat?.messages?.findLast?.((message) => message.role === "user" && message.automatic !== true);
+  if (last) return last.author?.memberId ?? "owner";
+  return chat?.createdBy ?? "owner";
+}
+
+/**
+ * The personal account a turn may use: the current speaker, only while that person is the chat's
+ * sole live participant. `null` means shared turns, which select only explicitly shared accounts.
+ * This is recomputed at use time so an invite or a changed writer cannot inherit an earlier turn's
+ * personal account from a warm session or retained card.
+ */
+export function personalAccountPerson(ws, chat, task) {
+  const person = turnPerson(chat, task);
+  const participants = Array.isArray(task?.also) ? task.also.filter((id) => typeof id === "string" && id) : [];
+  const workflow = task?.run?.workflowRunId != null || task?.workflowRunId != null;
+  if (workflow || participants.some((id) => id !== person)) return null;
+  return isPrivateChatOf(ws, chat, person) ? person : null;
+}
+
+/** The sorted live audience of a chat, including its creator; `null` means the source is unavailable. */
+export function chatAudience(ws, chat) {
+  const people = liveChatPeople(ws, chat);
+  return people ? [...new Set([people.createdBy, ...people.invited])].sort() : null;
+}
+
+/**
+ * The home identity for commands. A private turn keeps its person's own home; a shared turn uses a
+ * distinct identity keyed by chat and sorted live audience, never a process-global shared home or a
+ * participant's member id. The string is hashed before it becomes a folder (person-home.mjs).
+ */
+export function commandHomePerson(ws, chat, task) {
+  const personal = personalAccountPerson(ws, chat, task);
+  if (personal !== null) return personal;
+  return "botkins:shared-turn:" + JSON.stringify([chat?.id ?? "", chatAudience(ws, chat)]);
 }
 
 // A verified same-owner turn can consult this bot's context without making its
@@ -182,8 +241,8 @@ export function isOwnerOnlyChat(ws, chat) {
 export function canReadPersonalContext(ws, chat, task) {
   if (isOwnerOnlyChat(ws, chat)) return true;
   if (!chat?.hostDispatch || task?.dispatchView !== chat || ws?.active?.get(chat.id) !== task || task.stopped || task.ended) return false;
-  const people = ws.chatPeople(chat.id);
-  return people.createdBy === "owner" && !people.invited.length;
+  const people = liveChatPeople(ws, chat);
+  return people?.createdBy === "owner" && people.invited.length === 0;
 }
 
 export function stripHidden(text, { multiline = false } = {}) {

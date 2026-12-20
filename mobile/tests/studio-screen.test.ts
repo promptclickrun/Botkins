@@ -19,6 +19,7 @@ test("Studio tab pages through projects and opens the new-project form without c
   const projects = Array.from({ length: 23 }, (_, i) => ({ ...project, id: String(i), name: "Project " + i, lastUsed: i }));
   const pushed: unknown[] = [];
   const { ProjectsTab } = phoneModule("../src/features/projects/Projects", {
+    "@/features/files/DuoBrowser": {}, "./ProjectPage": {},
     "@/features/work/TeamWork": { __esModule: true, default: "SharedProjects" },
     ...imports, "./ProjectFolders": { CloneForm: "CloneForm" }, "./StudioCover": { StudioCover: "Cover" },
     "./StudioPages": phoneModule("../src/features/projects/StudioPages", imports),
@@ -87,7 +88,9 @@ test("Project detail keeps its chat dock across local views and scopes activity 
   const hooks = {
     useBots: () => [], useChats: () => chats, usePart: (key) => parts[key], useCan: () => true, useOnline: () => true,
     useMember: () => false, useCapability: (key: string) => key === "project-chat-v1",
+    useHostCapability: (key: string) => notebook && key === "project-notebook-v1", useHostMember: () => false,
   };
+  let notebook = false;
   const modules = {
     ...imports, "@/state/hooks": hooks, "@/state/store": { useApp: (read) => read({ synced: true, parts }) },
     "expo-router": { Stack: { Screen: "Screen" }, useNavigation: () => ({ isFocused: () => true }), useIsFocused: () => true },
@@ -98,10 +101,10 @@ test("Project detail keeps its chat dock across local views and scopes activity 
     "./StudioPages": phoneModule("../src/features/projects/StudioPages", imports), "./StudioCover": { StudioCover: "Cover" },
   };
   const { ProjectIndex } = phoneModule("../src/features/projects/ProjectPage", {
-    ...modules, "@react-native-menu/menu": {}, "./colors": {}, "./ProjectFactory": {}, "./StudioPlan": { StudioPlan: "Plan" },
+    ...modules, "@react-native-menu/menu": { MenuView: "Menu" }, "./colors": {}, "./ProjectFactory": {}, "./StudioPlan": { StudioPlan: "Plan" },
     "@/state/prefs": { usePrefs: () => false }, "@/features/artifacts/ArtifactBits": {}, "@/features/work/bits": {},
     "@/features/spaces/data": { useSpacesOn: () => false, useSpaces: () => [] },
-    "./StudioHeader": phoneModule("../src/features/projects/StudioHeader", modules),
+    "./StudioHeader": phoneModule("../src/features/projects/StudioHeader", modules), "./ProjectNotebook": { ProjectNotebook: "Notebook" },
   });
   const screen = await mount(el(ProjectIndex, { project }));
   t.after(screen.unmount);
@@ -117,4 +120,18 @@ test("Project detail keeps its chat dock across local views and scopes activity 
   await act(async () => screen.root.update(el(ProjectIndex, { key: "remote", project: { ...project, id: scopeId("office", "p") } })));
   await act(async () => screen.root.root.findByProps({ accessibilityLabel: "Project chat" }).props.onPress());
   assert.equal(opened.at(-1), scopeId("office", "own-chat"));
+  await act(async () => screen.root.update(el(ProjectIndex, { project, onClose: assert.fail })));
+  assert.equal(screen.root.root.findAllByType("Screen").length, 0);
+  assert.equal(screen.root.root.findAllByType("TwoUp").length, 0);
+  assert.equal(screen.root.root.findByType("Plan").props.project.id, project.id);
+  notebook = true;
+  await act(async () => screen.root.update(el(ProjectIndex, { key: "notebook", project })));
+  const tabs = () => screen.root.root.findByType("Pinned").findAllByProps({ accessibilityRole: "tab" }).map((tab) => tab.props.accessibilityLabel);
+  assert.deepEqual(tabs(), ["Plan", "Threads", "Tasks", "Notebook", "Files", "Activity"]);
+  await act(async () => screen.root.root.findByProps({ accessibilityRole: "tab", accessibilityLabel: "Notebook" }).props.onPress());
+  assert.equal(screen.root.root.findByType("Notebook").props.active, true);
+  notebook = false;
+  await act(async () => screen.root.update(el(ProjectIndex, { key: "notebook", project })));
+  assert.equal(screen.root.root.findAllByType("Notebook").length, 0);
+  assert.ok(!tabs().includes("Notebook"));
 });

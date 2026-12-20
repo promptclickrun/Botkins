@@ -1,19 +1,21 @@
 // A panel opened as a full-screen app: zero header bar, edge-to-edge canvas, and floating glass
-// corner controls (back on the left; notes, pin, and menu on the right).
+// corner controls. The gallery is one tap away even from a shortcut or a deep link.
 import { MenuView } from "@react-native-menu/menu";
-import { type Href, router, Stack, useLocalSearchParams } from "expo-router";
-import { ChevronLeft, Ellipsis, Pin, PinOff, StickyNote } from "lucide-react-native";
+import { type Href, router, Stack, useIsFocused, useLocalSearchParams } from "expo-router";
+import { ChevronLeft, Ellipsis, Menu, Pin, PinOff, StickyNote } from "lucide-react-native";
 import { useEffect } from "react";
-import { Alert, ScrollView, View } from "react-native";
+import { Alert, ScrollView, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { DrawerCanvas } from "@/ui/drawerOffset";
+import { usePageInsets } from "@/ui/windowRegion";
 import { openChat } from "@/features/chat/navigate";
 import { onBar } from "@/features/all/open";
 import { useApp } from "@/state/store";
 import type { PanelView, SpaceSummary } from "@/link/types";
 import { useCan, useOnline } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
-import { Blocks, EmptyState, Glass, Loading, slopFor, space as gap, T, Tap, useTheme } from "@/ui";
-import { markItemSeen, openVersions, panelState, setPanelPinned, sharePanelSnapshot, usePanelPinned, usePanelSqliteSupported, useSpace, useSpaceContent } from "./data";
+import { Blocks, EmptyState, Glass, Loading, slopFor, space as gap, T, Tap, useEdgePaneRegistration, useTheme } from "@/ui";
+import { markItemSeen, openVersions, panelState, setPanelPinned, shareApp, sharePanelSnapshot, usePanelPinned, usePanelSqliteSupported, useSpaces, useSpaceContent } from "./data";
 import { isApp, noteBadge, panelLayout } from "./logic";
 
 const SIZES: { value: PanelView["size"]; label: string }[] = [
@@ -22,8 +24,8 @@ const SIZES: { value: PanelView["size"]; label: string }[] = [
   { value: "tall", label: "Tall" },
 ];
 
-const GLASS_SIZE = 40;
-const GLASS_ITEM = 36;
+const GLASS_SIZE = 44;
+const GLASS_ITEM = 44;
 
 /** The panel's menu: refresh, size, order, hide, its chat, remove. What a person may do follows their role and what they may do in the space. */
 function PanelMenu({ panel, space, first, last }: { panel: PanelView; space: SpaceSummary; first: boolean; last: boolean }) {
@@ -36,10 +38,11 @@ function PanelMenu({ panel, space, first, last }: { panel: PanelView; space: Spa
   const off = (disabled: boolean) => (disabled ? { attributes: { disabled: true } } : {});
   const hasVersions = panelSqlite && (panel.blocks.some((b) => b.type === "html") || (panel.versionCount ?? 0) > 0);
   const actions = [
+    ...(space.apps && space.can === "own" ? [{ id: "share", title: "Share and invite", image: "square.and.arrow.up" }] : []),
     ...(canUse && acts ? [{ id: "refresh", title: "Refresh", image: "arrow.clockwise" }] : []),
     ...(hasVersions ? [{ id: "versions", title: "Versions", image: "clock.arrow.circlepath" }] : []),
     ...(panelSqlite ? [{ id: "snapshot", title: "Share a snapshot", image: "square.and.arrow.up" }] : []),
-    ...(canManage && acts
+    ...(canManage && acts && !space.apps
       ? [
           { id: "size", title: "Panel size", subtitle: SIZES.find((size) => size.value === panel.size)?.label, image: "rectangle.expand.vertical", subactions: SIZES.map((size) => ({ id: "size:" + size.value, title: size.label, state: panel.size === size.value ? ("on" as const) : ("off" as const) })) },
           { id: "earlier", title: "Earlier", image: "arrow.up", ...off(first) },
@@ -49,13 +52,14 @@ function PanelMenu({ panel, space, first, last }: { panel: PanelView; space: Spa
       : []),
     ...(panel.chatId ? [{ id: "chat", title: "Open original chat", image: "bubble.left" }] : []),
     ...(panel.refreshChatId ? [{ id: "history", title: "Open refresh history", image: "clock.arrow.circlepath" }] : []),
-    ...(canDelete && acts ? [{ id: "delete", title: "Remove panel", image: "trash", attributes: { destructive: true } }] : []),
+    ...(space.apps && canManage && acts ? [{ id: "hide", title: panel.hidden ? "Show" : "Hide", image: panel.hidden ? "eye" : "eye.slash" }] : []),
+    ...(canDelete && acts && (!space.standalone || space.can === "own") ? [{ id: "delete", title: space.apps ? "Remove space" : "Remove panel", image: "trash", attributes: { destructive: true } }] : []),
   ];
   if (!actions.length) return null;
   const remove = () =>
     Alert.alert("Remove " + panel.title + "?", undefined, [
       { text: "Cancel", style: "cancel" },
-      { text: "Remove panel", style: "destructive", onPress: () => void attempt(api.changePanel(panel.id, "delete").then(() => true), "Panel removed").then((done) => done && goBack()) },
+      { text: "Remove", style: "destructive", onPress: () => void attempt((space.standalone ? api["spaces.remove"](space.id) : api.changePanel(panel.id, "delete")).then(() => true), "Removed").then((done) => done && goBack()) },
     ]);
   return (
     <MenuView
@@ -64,6 +68,7 @@ function PanelMenu({ panel, space, first, last }: { panel: PanelView; space: Spa
       onPressAction={({ nativeEvent }) => {
         const action = nativeEvent.event;
         if (action === "refresh") void attempt(api.refreshPanel(panel.id), "Refreshing");
+        else if (action === "share") shareApp(space, panel.id);
         else if (action === "versions") openVersions(space.id, panel.id);
         else if (action === "snapshot") sharePanelSnapshot(panel);
         else if (action.startsWith("size:")) void attempt(api.changePanel(panel.id, action.slice(5) as PanelView["size"]));
@@ -102,18 +107,27 @@ function NotesButton({ count, onPress }: { count: number; onPress: () => void })
 }
 
 function goBack() {
-  if (router.canGoBack()) router.back();
-  else router.replace(onBar("spaces") ? "/spaces" : "/place/spaces");
+  router.dismissTo(onBar("spaces") ? "/spaces" : "/place/spaces");
 }
 
 function PanelBack({ top }: { top: number }) {
   const { colors } = useTheme();
+  const { width } = useWindowDimensions();
+  const { left, right } = usePageInsets(useSafeAreaInsets());
+  const { id } = useLocalSearchParams<{ id: string }>();
+  const focused = useIsFocused();
+  const openMenu = () => router.push({ pathname: "/drawer", params: { app: id } } as Href);
+  useEdgePaneRegistration({ active: focused, leading: { open: openMenu, label: "Menu" } });
   return (
-    <View style={{ position: "absolute", top, left: gap.md, zIndex: 10 }}>
-      <Tap onPress={goBack} sink={0.92} hitSlop={slopFor(GLASS_SIZE)} accessibilityLabel="Back" accessibilityRole="button">
+    <View style={{ position: "absolute", top, left: left + gap.md, zIndex: 10, flexDirection: "row", gap: gap.sm }}>
+      <Tap onPress={openMenu} sink={0.92} accessibilityLabel="Menu" accessibilityRole="button">
+        <Glass interactive style={{ width: GLASS_SIZE, height: GLASS_SIZE, borderRadius: GLASS_SIZE / 2, alignItems: "center", justifyContent: "center", overflow: "hidden" }}><Menu size={21} color={colors.ink} /></Glass>
+      </Tap>
+      <Tap onPress={goBack} sink={0.92} hitSlop={slopFor(GLASS_SIZE)} accessibilityLabel="Back to Spaces" accessibilityRole="button">
         <View pointerEvents="none">
-          <Glass interactive style={{ width: GLASS_SIZE, height: GLASS_SIZE, borderRadius: GLASS_SIZE / 2, alignItems: "center", justifyContent: "center", overflow: "hidden" }}>
+          <Glass interactive style={{ minWidth: GLASS_SIZE, height: GLASS_SIZE, flexDirection: "row", paddingHorizontal: gap.sm, borderRadius: GLASS_SIZE / 2, alignItems: "center", justifyContent: "center", overflow: "hidden" }}>
             <ChevronLeft size={22} color={colors.ink} strokeWidth={2.2} />
+            {width - left - right >= 370 && <T variant="subhead" weight="600" maxFontSizeMultiplier={1.25} style={{ paddingRight: 4 }}>Spaces</T>}
           </Glass>
         </View>
       </Tap>
@@ -124,15 +138,16 @@ function PanelBack({ top }: { top: number }) {
 function FloatingControls({ panel, space, first, last, notes, top }: { panel: PanelView; space: SpaceSummary; first: boolean; last: boolean; notes: boolean; top: number }) {
   const { colors } = useTheme();
   const pinned = usePanelPinned(space.id, panel.id);
+  const { right } = usePageInsets(useSafeAreaInsets());
   return (
-    <View style={{ position: "absolute", top, right: gap.md, zIndex: 10 }}>
+    <View style={{ position: "absolute", top, right: right + gap.md, zIndex: 10 }}>
       <Glass interactive style={{ height: GLASS_SIZE, borderRadius: GLASS_SIZE / 2, flexDirection: "row", alignItems: "center", paddingHorizontal: 4, overflow: "hidden" }}>
         {notes && <NotesButton count={panel.notes?.length ?? 0} onPress={() => openNotes(space.id, panel.id)} />}
         <Tap
           onPress={() => setPanelPinned({ spaceId: space.id, panelId: panel.id }, !pinned)}
           sink={0.9}
           hitSlop={slopFor(GLASS_ITEM)}
-          accessibilityLabel={pinned ? "Take off Home" : "Pin to Home"}
+          accessibilityLabel={pinned ? "Unpin from Home" : "Pin to Home"}
           accessibilityRole="button"
           style={{ width: GLASS_ITEM, height: GLASS_ITEM, alignItems: "center", justifyContent: "center" }}
         >
@@ -145,17 +160,19 @@ function FloatingControls({ panel, space, first, last, notes, top }: { panel: Pa
 }
 
 export default function PanelPage() {
-  const { spaceId, id } = useLocalSearchParams<{ spaceId: string; id: string }>();
-  const insets = useSafeAreaInsets();
+  const { spaceId: source, id } = useLocalSearchParams<{ spaceId: string; id: string }>();
+  const insets = usePageInsets(useSafeAreaInsets());
   const { colors } = useTheme();
-  const space = useSpace(spaceId);
+  const spaces = useSpaces();
+  const space = spaces.find(s => s.apps?.some(app => app.id === id)) ?? spaces.find(s => s.id === source);
+  const spaceId = space?.id ?? source;
   const { content, loading, error, retry } = useSpaceContent(spaceId);
   const synced = useApp(state => state.synced);
   const online = useOnline();
   const canUse = useCan("today", "use");
   const panelSqlite = usePanelSqliteSupported();
   const panels = content?.panels ?? [];
-  const panel = panels.find((one) => one.id === id);
+  const panel = (!space?.apps || space.apps.some(app => app.id === id)) ? panels.find((one) => one.id === id) : undefined;
   // Opened, so seen: its dot clears in its space, here and on the person's other devices; again when it changes while open.
   const updatedAt = panel?.updatedAt;
   const seenBefore = Math.max(content?.seenAt ?? 0, (id && content?.seenItems?.[id]) || 0);
@@ -170,8 +187,8 @@ export default function PanelPage() {
         <PanelBack top={controlsTop} />
         <ScrollView contentContainerStyle={{ paddingTop: contentTop, paddingHorizontal: gap.xl, paddingBottom: insets.bottom }}>
           {!online ? <EmptyState title="This computer is offline" />
-            : error ? <EmptyState title="Couldn't load this panel" text={error} action="Try again" onAction={retry} />
-            : !synced || (loading && space) ? <Loading /> : <EmptyState title="This panel no longer exists." />}
+            : error ? <EmptyState title="Couldn't load this space" text={error} action="Try again" onAction={retry} />
+            : !synced || (loading && space) ? <Loading /> : <EmptyState title="Space unavailable" />}
         </ScrollView>
       </View>
     );
@@ -180,7 +197,7 @@ export default function PanelPage() {
   const acts = space.can === "own" || space.can === "edit";
   const layout = panelLayout(panel, acts);
   return (
-    <View onAccessibilityEscape={goBack} style={{ flex: 1, backgroundColor: colors.canvas }}>
+    <DrawerCanvas><View onAccessibilityEscape={goBack} style={{ flex: 1, backgroundColor: colors.canvas }}>
       <PanelBack top={controlsTop} />
       <Stack.Screen options={{ headerShown: false }} />
       {layout.fill ? (
@@ -196,6 +213,6 @@ export default function PanelPage() {
         </ScrollView>
       )}
       <FloatingControls panel={panel} space={space} first={index === 0} last={index === panels.length - 1} notes={layout.notesButton} top={controlsTop} />
-    </View>
+    </View></DrawerCanvas>
   );
 }

@@ -8,12 +8,14 @@ import Home from "@/features/home/Home";
 import Market from "@/features/market/Market";
 import Spaces from "@/features/spaces/Spaces";
 import Work from "@/features/work/Work";
-import { EmptyState, PageRoot } from "@/ui";
+import { EmptyState, PageRoot, useShape } from "@/ui";
 
 export default function PlacePage() {
   const { id } = useLocalSearchParams<{ id: string }>();
+  const { duo } = useShape();
   const screen = id === "home" ? <Home /> : id === "chats" ? <ChatList /> : id === "spaces" ? <Spaces /> : id === "work" ? <Work /> : id === "market" ? <Market /> : null;
   if (!screen) return <EmptyState title="This page is gone" />;
   const title = id === "home" ? "Bots" : PLACES.find(place => place.id === id)?.title;
+  if (duo && id === "chats") return <><Stack.Screen options={{ title }} />{screen}</>;
   return <PageRoot><Stack.Screen options={{ title }} />{screen}</PageRoot>;
 }

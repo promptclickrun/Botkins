@@ -4,6 +4,18 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { computerLine, DRAWER_RECENT, drawerThreads } from "../src/features/home/drawerModel";
 import { needsYouList } from "../src/features/home/needsYouList";
+import { threadsScreen } from "./threads-screen";
+
+test("a drawer selection before the phone tab mounts puts the chat over Threads, not the drawer", async t => {
+  const ctx = threadsScreen({ chats: [], duo: false });
+  ctx.navigate.openChat("new");
+  const view = await ctx.show();
+  t.after(view.unmount);
+  assert.deepEqual(ctx.opened, ["new"]);
+  assert.deepEqual(ctx.routes, ["/chats", { pathname: "/chat/[id]", params: { id: "new" } }]);
+  ctx.router.back();
+  assert.deepEqual(ctx.routes, ["/chats"]);
+});
 
 test("the drawer lists pinned threads, then the latest, without archived or routine chats", () => {
   const chats = [

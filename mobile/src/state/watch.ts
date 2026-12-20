@@ -7,7 +7,10 @@ import { chatForTap } from "@/features/chat/habits";
 import { chatActivity } from "./sessionActivity";
 import type { ChatSummary } from "@/link/types";
 import { showChat, showRequest } from "@/features/open/opening";
-import { encodeWatchSnapshot, parseWatchCommand, WATCH_MESSAGE_LIMIT, watchRequestId, watchSnapshotOf, type WatchVoice } from "@/features/watch/model";
+import {
+  encodeWatchSnapshot, parseWatchCommand, WATCH_MESSAGE_LIMIT, watchRequestId, watchSnapshotOf, watchTalkable,
+  type WatchSend, type WatchTarget, type WatchVoice,
+} from "@/features/watch/model";
 import { usePrefs } from "./prefs";
 import {
   endWatchVoice,
@@ -44,6 +47,7 @@ let pageCount = -1;
 let fetching = false;
 let cleared = false;
 let pages: Record<string, ChatView | undefined> = {};
+let reading: WatchTarget | undefined;
 const subs: { remove(): void }[] = [];
 const stops: (() => void)[] = [];
 
@@ -60,14 +64,20 @@ function primaryId() {
   return host ? usePrefs.getState().watchPrimary[host] : undefined;
 }
 
-/** The chat the Watch shows: the call's chat while one is open, else the primary Botkin's latest. */
+function selectedThread(target: WatchTarget) {
+  const { pairing, parts } = useApp.getState();
+  if (target.computerId !== pairing?.serverId || !parts.bots?.some(bot => bot.id === target.botId && !bot.hidden)) return;
+  return parts.chats?.find(chat => chat.id === target.chatId && chat.botId === target.botId && !chat.archived && watchTalkable(chat));
+}
+
+/** A call takes precedence over the open thread, then the primary Botkin's latest. */
 function selectedChat(): ChatSummary | null {
   const { bots, chats } = useApp.getState().parts;
   const voiceChat = watchVoiceState().chatId;
   const primary = primaryId();
   if (selection && selection.bots === bots && selection.chats === chats && selection.voiceChat === voiceChat && selection.primary === primary) return selection.chat;
   const bot = watchPrimaryOf();
-  let chat: ChatSummary | undefined;
+  let chat = reading && selectedThread(reading);
   if (chats) {
     if (voiceChat) chat = chats.find((item) => item.id === voiceChat);
     if (!chat && bot) {
@@ -183,7 +193,7 @@ async function refreshPage(force = false, immediate = false) {
   } finally {
     fetching = false;
     const current = selectedChat();
-    if (current && (current.id !== pageChat || current.count !== pageCount)) void refreshPage(true);
+    if (current && (current.id !== pageChat || current.count !== pageCount)) void refreshPage(true, true);
   }
 }
 
@@ -193,6 +203,9 @@ function hostChanged() {
   if (next === selectedHost) return;
   const hadHost = !!selectedHost;
   selectedHost = next;
+  // A targeted refresh can arrive during a cold launch, before the saved pairing is loaded.
+  if (reading?.computerId !== next) reading = undefined;
+  selection = undefined;
   pageChat = "";
   pageCount = -1;
   pages = {};
@@ -210,6 +223,11 @@ function onCommand(value: unknown, commandRevision?: number, sessionId?: string)
   if (useApp.getState().hostedDemo) return;
   const command = parseWatchCommand(value);
   if (!command) return;
+  // Like refresh, a send can wake a newly launched iPhone. Validate its exact destination after sync.
+  if (command.command === "sendMessage") {
+    void sendFromWatch(command);
+    return;
+  }
   // Only reject stale session controls or openOnPhone; startVoice and refresh must always work
   // even if the iPhone restarted (resetting `revision = Date.now()`) or streamed >8 updates while
   // the Watch was unreachable.
@@ -238,6 +256,8 @@ function onCommand(value: unknown, commandRevision?: number, sessionId?: string)
       endWatchVoice();
       return;
     case "refresh":
+      reading = command.target;
+      selection = undefined;
       sentSignature = "";
       void refreshFromWatch();
       return;
@@ -251,6 +271,48 @@ function onCommand(value: unknown, commandRevision?: number, sessionId?: string)
       } else showChat(chatId);
       return;
     }
+  }
+}
+
+async function sendFromWatch(command: WatchSend) {
+  const releaseHold = holdBackgroundLink("watch");
+  const opened = reading;
+  let { chatId } = command;
+  let problem: string | null = null;
+  try {
+    const synced = await syncForPush(10_000, { prefetchChats: false });
+    const state = useApp.getState();
+    if (!synced || !state.synced || state.hostedDemo || storageLocked() || state.pairing?.serverId !== command.computerId) {
+      throw new Error("Reconnect to this computer on your iPhone.");
+    }
+    if (voiceOpen()) throw new Error("End the Watch call before sending.");
+    if (chatId) {
+      if (!selectedThread(command)) throw new Error("This chat is no longer available.");
+    } else {
+      // An empty composer may create a thread only for the displayed primary Botkin. Never
+      // silently redirect a draft to a different chat created during dictation.
+      if (watchPrimaryOf(state)?.id !== command.botId || !state.parts.chats || chatForTap(state.parts.chats, command.botId, "latest")) {
+        throw new Error("The chat changed. Open it again on your Watch.");
+      }
+      chatId = await api.createChat(command.botId);
+      if (!chatId || useApp.getState().pairing?.serverId !== command.computerId) throw new Error("Couldn’t start a chat.");
+    }
+    if (reading === opened) {
+      reading = { computerId: command.computerId, botId: command.botId, chatId };
+      selection = undefined;
+    }
+    const withIds = state.parts.meta?.capabilities.includes("client-message-id-v1");
+    await api.send(chatId, command.text, {
+      delivery: "steer",
+      ...(withIds && { clientMessageId: command.requestId }),
+    });
+    void refreshPage(true, true);
+    publishSoon(true);
+  } catch (error) {
+    problem = error instanceof Error ? error.message.slice(0, 200) : "Check the chat before trying again.";
+  } finally {
+    releaseHold();
+    await WatchCompanion?.messageResult(command.requestId, chatId ?? null, problem).catch(() => {});
   }
 }
 
@@ -363,6 +425,7 @@ export function stopWatchCompanion() {
   installed = false;
   reachable = false;
   selectedHost = "";
+  reading = undefined;
   pageChat = "";
   pageCount = -1;
   pages = {};

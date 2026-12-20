@@ -31,6 +31,8 @@ export type MessageMenuActions = {
   forkLabel?: string;
   /** A turn is under way, so forking waits. */
   busy?: boolean;
+  /** Track this: one private Goals > Following up row for this message ("continuous-improvement-v1"). */
+  track?: () => void;
   markUnread?: () => void;
   pin?: () => void;
   copy: () => void;
@@ -75,6 +77,7 @@ export function messageMenuGroups(target: MessageMenuTarget): MenuItem[][] {
   const chat: MenuItem[] = [];
   if (a.reply) chat.push({ id: "reply", label: "Reply", run: a.reply });
   if (a.remind) chat.push({ id: "remind", label: "Remind me", run: () => {} });
+  if (a.track) chat.push({ id: "track", label: "Track this", run: a.track });
   if (a.fork) chat.push({ id: "fork", label: a.forkLabel ?? "Fork from here", disabled: a.busy, run: a.fork });
   if (a.markUnread) chat.push({ id: "unread", label: "Mark unread", run: a.markUnread });
   if (a.pin) chat.push({ id: "pin", label: target.pinned ? "Unpin chat" : "Pin chat", run: a.pin });

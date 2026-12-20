@@ -24,11 +24,14 @@ import {
   edgeStripHitSlop,
   isInAndroidInnerBand,
   leadingDirection,
+  railEdges,
   shouldCommitEdgeSwipe,
   trailingDirection,
 } from "./edgeSwipe";
 import { haptic } from "./haptics";
 import { lift, useTheme } from "./theme";
+import { useShape } from "./useShape";
+import { EdgeRail } from "./windowRegion";
 
 export type EdgePaneSlot = {
   id: string;
@@ -109,6 +112,11 @@ export function EdgeSwipeHost({ children }: { children: ReactNode }) {
   const { width, height } = useWindowDimensions();
   const reduceMotion = !!useReducedMotion();
   const rtl = I18nManager.isRTL;
+  // iPhone Duo's side rail covers the window's first points on its side. The strips are measured
+  // from the window's edge, so they reach past the rail to the content's own edge.
+  const shape = useShape();
+  const { leading: leadingRail, trailing: trailingRail } = railEdges(shape, rtl);
+  const rail = useMemo(() => ({ leading: leadingRail, trailing: trailingRail }), [leadingRail, trailingRail]);
 
   const slots = useEdgePaneStore((state) => state.slots);
   const lastNav = useForwardHistory((state) => state.lastNav);
@@ -169,7 +177,7 @@ export function EdgeSwipeHost({ children }: { children: ReactNode }) {
 
   const leadingPan = usePanGesture({
     enabled: iosLeadingEnabled,
-    hitSlop: edgeStripHitSlop("leading", rtl),
+    hitSlop: edgeStripHitSlop("leading", rtl, EDGE_SWIPE.ZONE, leadingRail),
     activeOffsetX: leadDir > 0 ? EDGE_SWIPE.ACTIVATE_X : -EDGE_SWIPE.ACTIVATE_X,
     failOffsetX: leadDir > 0 ? -EDGE_SWIPE.FAIL_OPPOSITE_X : EDGE_SWIPE.FAIL_OPPOSITE_X,
     failOffsetY: [-EDGE_SWIPE.FAIL_Y, EDGE_SWIPE.FAIL_Y],
@@ -207,7 +215,7 @@ export function EdgeSwipeHost({ children }: { children: ReactNode }) {
 
   const trailingPan = usePanGesture({
     enabled: iosTrailingEnabled,
-    hitSlop: edgeStripHitSlop("trailing", rtl),
+    hitSlop: edgeStripHitSlop("trailing", rtl, EDGE_SWIPE.ZONE, trailingRail),
     activeOffsetX: trailDir > 0 ? EDGE_SWIPE.ACTIVATE_X : -EDGE_SWIPE.ACTIVATE_X,
     failOffsetX: trailDir > 0 ? -EDGE_SWIPE.FAIL_OPPOSITE_X : EDGE_SWIPE.FAIL_OPPOSITE_X,
     failOffsetY: [-EDGE_SWIPE.FAIL_Y, EDGE_SWIPE.FAIL_Y],
@@ -330,14 +338,14 @@ export function EdgeSwipeHost({ children }: { children: ReactNode }) {
           return true;
         }}
       >
-        {children}
+        <EdgeRail.Provider value={rail}>{children}</EdgeRail.Provider>
         {iosLeadingEnabled && (
           <Animated.View
             pointerEvents="none"
             style={[
               styles.pill,
               pillSurface,
-              rtl ? styles.pillRight : styles.pillLeft,
+              rtl ? { right: leadingRail } : { left: leadingRail },
               leadingStyle,
             ]}
           >
@@ -350,7 +358,7 @@ export function EdgeSwipeHost({ children }: { children: ReactNode }) {
             style={[
               styles.pill,
               pillSurface,
-              rtl ? styles.pillLeft : styles.pillRight,
+              rtl ? { left: trailingRail } : { right: trailingRail },
               trailingStyle,
             ]}
           >
@@ -374,6 +382,4 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     zIndex: 999,
   },
-  pillLeft: { left: 0 },
-  pillRight: { right: 0 },
 });

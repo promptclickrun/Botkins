@@ -21,7 +21,8 @@ import { runScript, scriptEnding, sleepsAgent, SCRIPT_LENGTH, SCRIPT_OUTPUT, SCR
 import { CronExpressionParser } from "cron-parser";
 import { nextTime, textField } from "./panels.mjs";
 import { BOARD_KINDS, GOAL_CATEGORIES } from "./board.mjs";
-import { FEED_BRIEF_MAX, isOwnerOnlyChat, isPreciseLocationText } from "./continuity-guard.mjs";
+import { commandHomePerson, FEED_BRIEF_MAX, isOwnerOnlyChat, isPreciseLocationText } from "./continuity-guard.mjs";
+import { commandHome } from "./person-home.mjs";
 import { geofenceEventMatches, geofenceLabelMatches, MAX_GEOFENCE_LABEL } from "./geofences.mjs";
 import { resolveTimeZone } from "./time-location.mjs";
 import { readFeedTaste } from "./feed-upkeep.mjs";
@@ -236,7 +237,9 @@ const shellQuoted = (text) => "'" + String(text).replaceAll("'", "'\\''") + "'";
 /** What a routine's script finds in its environment besides the person's own, and BOTKINS_ROUTINE=1 (routine-script.mjs). */
 export function routineScriptEnv(ws, chat, entry) {
   const bot = ws.state.bots.find((b) => b.id === chat.botId);
+  const task = entry.createdBy && entry.createdBy !== "owner" ? { author: { memberId: entry.createdBy } } : entry.createdBy === "owner" ? { author: {} } : null;
   return {
+    ...(commandHome(ws.dir, commandHomePerson(ws, chat, task))?.env ?? {}),
     BOTKINS_ROUTINE_ID: chat.id,
     BOTKINS_ROUTINE_NAME: entry.name,
     BOTKINS_ROUTINE_STATE: routineStateDir(ws, chat.id),
@@ -1008,13 +1011,11 @@ export class Routines {
         return;
       }
       if (run.proactive && !this.ws.proactive.current(chat, personOf(maker))) throw new Error("This proactive check is no longer available.");
-      if (run.proactive && proactiveCheck?.capped) {
-        // A per-run override only. Never change the routine's next delivery or notification settings.
-        run.notify = false;
-        to = "feed";
-      } else if (run.proactive && proactiveCheck?.extraCheck && entry.notify !== false) {
-        // Undo only the cap override from dispatch, never the person's mute.
-        delete run.notify;
+      if (run.proactive) {
+        // A restored run may still carry the old overflow mute. The recipient's
+        // current notification setting wins, including a mute set during the check.
+        if (entry.notify === false) run.notify = false;
+        else if (proactiveCheck?.capped) delete run.notify;
       }
       if (run.proactive && to === "feed") {
         const person = personOf(maker);
@@ -1023,7 +1024,6 @@ export class Routines {
         if (!space || !this.ws.spaces.seesBot(person, chat.botId) || spaceShare(team, space.id).access !== "private" ||
           team?.members?.some((m) => m.id !== person && this.ws.spaces.can(space, m.id)) ||
           !["own", "edit"].includes(this.ws.spaces.can(space, person)) || (person !== "owner" && !this.ws.turnPeople(chat).sees())) {
-          if (proactiveCheck?.capped) return this.ws.proactive.holdOverflow(proactiveCheck);
           to = "chat";
         }
       }
@@ -1520,14 +1520,13 @@ export function dispatch(ws, chat, entry, trigger, extra = {}) {
   if (entry.routine && entry.proactive) {
     // The gate decides, with no model, whether this tick wakes the bot for the person this routine is kept for (desktop/proactive.mjs).
     const proactiveCheck = ws.proactive?.wake(chat.botId, trigger, Date.now(), chat.createdBy ?? "owner", extra);
-    // Quiet reading uses the routine clock, not the alert budget. Members never sweep owner accounts.
+    // Quiet reading uses the routine clock. Members never sweep owner accounts.
     if (trigger === "scheduled" || trigger === "brief" || trigger === "manual") void ws.proactive?.feed?.refresh(chat, trigger);
     if (!proactiveCheck) {
       if (trigger === "scheduled" && !ws.closing) ws.saveSoon(); // Coalesce clock updates for bots due together.
       return Promise.resolve(null);
     }
-    const turn = ws.send(chat.id, "Check for a helpful suggestion.", { trigger, scheduleId: entry.id, title: entry.name, proactive: true, proactiveCheck,
-      ...(proactiveCheck.capped && { notify: false }) });
+    const turn = ws.send(chat.id, "Check for a helpful suggestion.", { trigger, scheduleId: entry.id, title: entry.name, proactive: true, proactiveCheck });
     extra.onStarted?.();
     chat.title = "Routine · " + entry.name;
     return turn;
@@ -1614,15 +1613,8 @@ function runScriptRoutine(ws, chat, entry, trigger, extra = {}) {
   chat.time = time;
   const folder = join(ws.dir, "files", bot.id);
   mkdirSync(folder, { recursive: true });
-  const env = {
-    ...routineScriptEnv(ws, chat, entry),
-    ...(geo && {
-      BOTKINS_GEOFENCE_LABEL: String(geo.label),
-      BOTKINS_GEOFENCE_EVENT: String(geo.event),
-      BOTKINS_GEOFENCE_AT: new Date(geo.at).toISOString(),
-    }),
-  };
-  mkdirSync(env.BOTKINS_ROUTINE_STATE, { recursive: true, mode: 0o700 });
+  // The command environment is resolved after worker and API waits below, so a live audience
+  // change cannot leave this process holding the HOME captured when the routine was queued.
   // A login shell's profile can put another `botkins` (an older install) first on PATH. This host's launcher goes first again
   // after the profile, so `botkins … --json` in the script is this version's command, talking to this service.
   const launcher = process.platform === "win32" ? null : launcherOn(process.env);
@@ -1662,7 +1654,17 @@ function runScriptRoutine(ws, chat, entry, trigger, extra = {}) {
         }
         if (task.stopped || ws.closing || signal.aborted) return { exitCode: null, stopped: true, output: "" };
       }
-      script = runScript(text, { cwd: folder, env: { ...process.env, ...env }, input });
+      if (task.stopped || task.discardPrivateOutput || ws.closing) return { exitCode: null, stopped: true, output: "" };
+      const env = {
+        ...routineScriptEnv(ws, chat, entry),
+        ...(geo && {
+          BOTKINS_GEOFENCE_LABEL: String(geo.label),
+          BOTKINS_GEOFENCE_EVENT: String(geo.event),
+          BOTKINS_GEOFENCE_AT: new Date(geo.at).toISOString(),
+        }),
+      };
+      mkdirSync(env.BOTKINS_ROUTINE_STATE, { recursive: true, mode: 0o700 });
+      script = runScript(text, { compute: ws.compute, owner: { run: run.id, chat: chat.id, bot: chat.botId, project: chat.projectId, tool: "routine" }, cwd: folder, env: { ...process.env, ...env }, input });
       routines.scripts.add(script);
       return await script.done;
     } catch (error) {
@@ -1674,9 +1676,12 @@ function runScriptRoutine(ws, chat, entry, trigger, extra = {}) {
   };
   task.done = execute().then((result) => {
     if (task.forceFinalized) return;
+    // An audience change invalidated this script's command environment. The process was stopped,
+    // and bytes it printed before Stop belonged to the prior audience, not the newly shared chat.
+    const output = task.discardPrivateOutput ? "" : result.output;
     step.status = result.exitCode === 0 ? "Done" : "Failed";
     step.label = scriptEnding(result);
-    step.output = result.output || "(no output)";
+    step.output = output || (task.discardPrivateOutput ? "(discarded after the chat audience changed)" : "(no output)");
     step.finished = Date.now();
     ws.active.delete(chat.id);
     // A run that Botkins quit during keeps `scriptRunning`, and is ended when it opens again (Workspace's constructor).

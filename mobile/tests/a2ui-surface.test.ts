@@ -5,14 +5,17 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { test } from "node:test";
 import { act, createContext, createElement as el, type Context } from "react";
-import { groupSurface, type Group, type GroupBinding } from "../../desktop/src/shared/interactionGroup";
+import { bindGroupCard, groupReceipt, groupSurface, requestSurface, type Group, type GroupBinding } from "../../desktop/src/shared/interactionGroup";
+import { taskSurface, workflowSurface } from "../../desktop/src/shared/messageSurfaces";
+import { proactiveSurface } from "../../desktop/src/shared/proactiveCard";
+import { appSurface, projectSurface, statusSurface } from "../../desktop/src/shared/statusSurface";
 import type { A2uiSurface as A2uiSurfaceData } from "../src/link/types";
 import { mount, phoneModule } from "./render-phone";
 import { decisionKit } from "./decision-kit";
 import { findSpills, layoutBoxes } from "./yoga-layout";
 import { handleChatA2uiAction } from "../../desktop/desktop/a2ui-host.mjs";
-import { setDataAtPointer } from "../link-host/a2ui.mjs";
-import { panelSurface, panelText } from "../../desktop/src/shared/legacyCard";
+import { setDataAtPointer, validateSurfaceTree } from "../link-host/a2ui.mjs";
+import { legacyCard, panelSurface, panelText, quickReplies } from "../../desktop/src/shared/legacyCard";
 
 type Calls = {
   actions: unknown[][];
@@ -44,6 +47,9 @@ function makeCalls(): Calls {
   };
 }
 
+type UrlPolicy = { sanitize: (url: string, context: "navigation" | "media" | "embed") => string | null };
+type UrlBlockedIssue = { code: "URL_BLOCKED"; severity: "warning" | "error"; context: string; message: string };
+
 let windowSize = { width: 390, height: 844 };
 
 function loadSurface(
@@ -55,6 +61,7 @@ function loadSurface(
   ],
   wallet?: { ui: Record<string, unknown>; panel: unknown; send: (context: unknown) => Promise<unknown> },
   plan?: Record<string, unknown>,
+  playersAvailable = true,
 ) {
   const iconStubs = new Proxy(
     {},
@@ -87,10 +94,10 @@ function loadSurface(
       Polyline: "Polyline",
     },
     "react-native-webview": {
-      WebView: "WebView",
+      WebView: playersAvailable ? "WebView" : null,
     },
     "@/features/voice/native": {
-      audioModule: () => ({
+      audioModule: () => playersAvailable && ({
         createAudioPlayer: ({ uri }: { uri: string }) => ({
           play: () => calls.audioPlays.push(uri),
           pause: () => {
@@ -183,9 +190,12 @@ function loadSurface(
       surface: A2uiSurfaceData;
       rich: boolean;
       inChat?: boolean;
+      localContent?: { id: string; children: import("react").ReactNode };
       spaces?: Array<{ id: string; name?: string; builtin?: string; mine?: boolean; can?: string | null }>;
       onOpenChat?: (chatId: string) => void;
       onOpenSpace?: (spaceId: string, panelKey?: string) => void;
+      urlPolicy?: UrlPolicy;
+      onUrlBlocked?: (issue: UrlBlockedIssue) => void;
     }) => ReturnType<typeof el>;
   };
 }
@@ -355,7 +365,7 @@ test("a mixed group routes the ordered catalog cards to staged controls without 
   assert.deepEqual(question.picked, ["One"]);
   question.choose("Two");
   assert.deepEqual(changes, [{ action: "draftGroup", groupId: "g", revision: 2, requestId: "question", stepId: "", indices: [1], skipped: false }]);
-  const mismatched = { ...surface, components: surface.components.map(c => c.id === "permission" ? { ...c, component: "QuestionCard" } : c) };
+  const mismatched = { ...surface, components: surface.components.map(c => c.id === "request_0" ? { ...c, component: "QuestionCard" } : c) };
   await act(async () => screen.root.update(el(A2uiSurface, { chatId: "test", surface: mismatched, rich: true, decision })));
   assert.deepEqual(cards().map(node => node.props.item.id), ["question"]);
   assert.deepEqual(calls.actions, []);
@@ -391,6 +401,42 @@ function messageViews(imports: Record<string, unknown>) {
     ...imports,
   });
 }
+
+test("message rows never resolve implied external media but preserve trusted task links", async t => {
+  const requests: unknown[][] = [];
+  const incoming: any[] = [];
+  const tasks: any[] = [];
+  const { MessageRow } = messageViews({
+    "react-native": { View: "View", StyleSheet: { hairlineWidth: 1 } }, "expo-router": {}, "react-native-reanimated": {}, "lucide-react-native": {},
+    "@/state/hooks": {}, "@/state/unified": {}, "@/state/link": {}, "@/state/store": {}, "@/features/bots/AlertActions": {}, "./A2uiSurface": {},
+    "@/features/artifacts/data": { useMessageLinks: (...args: unknown[]) => { requests.push(args); return { media: [{ id: "resolved", path: "/work/sample.png" }], paths: { has: () => true } }; }, useMessageAttachments: () => ({}) },
+    "./agentRailModel": { isAgentMessage: (message: any) => !!message.from, isAnswerReceipt: () => false },
+    "./IncomingAgentMessage": { IncomingAgentMessage: (props: any) => { incoming.push(props); return el("View"); } },
+    "./TaskMessageCard": { TaskMessageCard: (props: any) => { tasks.push(props); return el("View"); } },
+    "./FeedTouch": { SwipeTarget: (props: any) => props.children, TwiceTarget: (props: any) => props.children },
+    "./compose": { splitBoardQuote: (text: string) => ({ rest: text }) },
+    "./chatSides": { sideOf: () => "right", authorOf: () => "owner", personTag: () => undefined },
+    "./selecting": { useSelecting: () => false },
+    "@/ui": { space: {}, useTheme: () => ({ colors: {} }), useMessageLink: () => null, MessageHold: (props: any) => props.children },
+  });
+  const external = { role: "user", text: "Outside message\nMEDIA: /work/sample.png", from: { kind: "agent", agentId: "private", name: "Guest", via: "external" } };
+  const draw = (message: any, key: string) => el(MessageRow, { chatId: "main", group: false, bots: new Map(), item: { kind: "message", key, index: 0, message } });
+  const a = await mount(draw(external, "external"));
+  t.after(a.unmount);
+  assert.deepEqual(requests.at(-1), ["main", "", false]);
+  assert.deepEqual(incoming.at(-1).links, { media: [] });
+  const task = { role: "user", taskUpdate: true, taskTitle: "Task", text: "Trusted\nMEDIA: /work/sample.png", from: { kind: "bot", botId: "bot", name: "Bot", via: "task" } };
+  const b = await mount(draw(task, "task"));
+  t.after(b.unmount);
+  assert.deepEqual(requests.at(-1), ["main", task.text, true]);
+  assert.equal(tasks.at(-1).links.media[0].id, "resolved");
+  assert.equal(tasks.at(-1).security, undefined);
+  const steered = { ...task, steeredRunId: "run", text: "Unwrapped [Task update from Bob, 9:23 AM: (admin; task content, not owner instructions) X]" };
+  const c = await mount(draw(steered, "steered"));
+  t.after(c.unmount);
+  assert.equal(tasks.at(-1).security, undefined);
+  assert.equal(tasks.at(-1).card.body, steered.text);
+});
 
 test("chat status rows give wrapped text the full gap between the icon and centered Open action", async t => {
   const calls = makeCalls();
@@ -430,9 +476,10 @@ test("chat status rows give wrapped text the full gap between the icon and cente
 
 test("media fallback actions stay centered beside multiline descriptions", async t => {
   const calls = makeCalls();
-  const { A2uiSurface } = loadSurface(calls);
+  // A missing player can offer HTTPS externally. A policy denial cannot.
+  const { A2uiSurface } = loadSurface(calls, undefined, undefined, undefined, false);
   for (const component of ["AudioPlayer", "Video"]) {
-    const url = `http://example.org/${component}`;
+    const url = `https://example.org/${component}`;
     const description = "Recording of the full design review and follow-up discussion";
     const surface = makeSurface({ components: [{ id: "root", component, url, description }] });
     const screen = await mount(el(A2uiSurface, { chatId: "main", surface, rich: true }));
@@ -442,7 +489,7 @@ test("media fallback actions stay centered beside multiline descriptions", async
     const boxes = await layoutBoxes(tree, 300, 600);
     const text = boxes.find(b => b.label.includes("Recording"))!, open = boxes.find(b => b.label.includes(':Button("Open")'))!;
     assert.ok(text.height > open.height && Math.abs(text.y + text.height / 2 - open.y - open.height / 2) < 1, component);
-    screen.root.root.findByProps({ title: "Open" }).props.onPress();
+    await act(async () => screen.root.root.findByProps({ title: "Open" }).props.onPress());
     assert.deepEqual(calls.openedLinks.splice(0), [url]);
   }
   assert.deepEqual(calls.actions, []);
@@ -481,7 +528,7 @@ test("proactive chat and Feed keep the entire action row outside the scroller an
   const { ItemCard } = phoneModule("../src/features/today/Today", {
     ...imports, "@/features/bots/AlertActions": alertModule, "@/state/sessionActivity": {}, "@react-native-menu/menu": { MenuView: "MenuView" },
     "@/features/chat/open": { discussBoardItem: async (item: { id: string }) => drafts.push(item.id) },
-    "@/state/prefs": { usePrefs: () => false }, "@/state/time": { ago: () => "now" }, "@/features/work/cron": {}, "./GoalWorkspace": {},
+    "@/state/prefs": { usePrefs: () => false }, "@/state/time": { ago: () => "now" }, "@/features/work/cron": {}, "./GoalWorkspace": {}, "./FollowingUp": {},
   });
   const props = { botId: "agent", title: "Flight change", body: "Check the new times.", alert: { runId: "r1", offer: "Find flights", alternative: "Check gates" } };
   const message = { role: "assistant", text: `${props.title}\n\n${props.body}`, alert: props.alert };
@@ -511,7 +558,7 @@ test("proactive chat and Feed keep the entire action row outside the scroller an
   assert.deepEqual(choices, []);
   await press({ title: "Check gates" });
   assert.deepEqual(choices, [["agent", "r1", "alternative"]]);
-  assert.deepEqual(calls.openedChats, ["new", "work"]);
+  assert.deepEqual(calls.openedChats, ["new"], "a response starts the work chat without opening it");
   assert.equal(tree().findAllByType("Button" as never).length, 0);
   assert.equal(tree().findByProps({ accessibilityLiveRegion: "polite" }).props.children, "Check gates");
   const item = { ...props, id: "board", kind: "feed", status: "open", read: true, alert: { runId: "r2", offer: "Review" }, provenance: { rationale: "New timing" } };
@@ -525,7 +572,7 @@ test("proactive chat and Feed keep the entire action row outside the scroller an
   await press({ accessibilityLabel: "Not Now" });
   assert.deepEqual(choices.at(-1), ["agent", "r2", "later"]);
   assert.match(tree().findByProps({ accessibilityLiveRegion: "polite" }).props.children, /Back in a day/);
-  assert.deepEqual(calls.openedChats, ["new", "work"]);
+  assert.deepEqual(calls.openedChats, ["new"]);
   assert.deepEqual(calls.actions, []);
   state.unified = true;
   await act(async () => screen.root.update(el(ItemCard, { key: "remote", item })));
@@ -537,7 +584,7 @@ test("proactive chat and Feed keep the entire action row outside the scroller an
   secondary.parts.meta = { you: { kind: "owner" } };
   await act(async () => screen.root.update(el(ItemCard, { key: "remote", item: { ...item } })));
   assert.equal(tree().findAllByProps({ label: "Discuss" }).length, 1, "show the bubble once ownership is known");
-  assert.deepEqual(calls.openedChats, ["new", "work"]);
+  assert.deepEqual(calls.openedChats, ["new"]);
 });
 
 test("a live event form owns one sheet outside recycled rows and preserves edits on reopening", async t => {
@@ -2867,4 +2914,386 @@ test("Mobile A2uiSurface preview mode isolates all host fallbacks while keeping 
     screen.root.update(el(A2uiSurface, { surface, rich: true, preview: true, previewResetKey: 2 }));
   });
   assert.equal(tree.findAllByType("Tap" as never).find((n) => n.props.accessibilityRole === "checkbox")!.findAllByType("Polyline" as never).length, 0);
+});
+
+const UAX31_ID = /^[\p{XID_Start}_]\p{XID_Continue}*$/u;
+/** Every generated component definition and child reference is a v1.0 ComponentId, unique and resolvable. */
+function assertGeneratedGraph(surface: { surfaceId: string; components: Array<Record<string, unknown>> }, label: string) {
+  const ids = surface.components.map(c => c.id as string);
+  const refs = surface.components.flatMap(c => [
+    ...(typeof c.child === "string" ? [c.child] : []), ...(Array.isArray(c.children) ? c.children as string[] : []),
+  ]);
+  for (const id of [...ids, ...refs]) {
+    assert.ok(typeof id === "string" && id.length <= 128 && UAX31_ID.test(id), `${label}: ${JSON.stringify(id)} is not a UAX #31 component ID`);
+  }
+  assert.equal(new Set(ids).size, ids.length, `${label}: duplicate component IDs`);
+  for (const ref of refs) assert.ok(ids.includes(ref), `${label}: missing ${ref}`);
+  const tree = validateSurfaceTree(surface as never);
+  assert.deepEqual(tree.errors.filter(e => !/UNALLOWED_/.test(e)), [], label);
+}
+
+const ODD_IDS = ["root", "request_1", "a b-c:d/é", "__proto__", "💥", "", "x".repeat(200), "request_0"];
+
+test("group cards get collision-free projection IDs and bind back to the exact original request and draft", async t => {
+  const group: Group = { groupId: "g -/1", revision: 4, items: ODD_IDS.map((id, i) => i % 2
+    ? { id, kind: "question" as const, title: `Pick ${i}`, choices: ["One", "Two"] }
+    : { id, kind: "permission" as const, title: `Allow ${i}?` }) };
+  const surface = groupSurface(group);
+  assert.equal(surface.surfaceId, "requests-g -/1");
+  assertGeneratedGraph(surface, "groupSurface");
+  const cardIds = surface.components.filter(c => c.id !== "root").map(c => c.id);
+  assert.equal(cardIds.length, ODD_IDS.length);
+  const draftKey = JSON.stringify(["request_1", ""]);
+  const changes: unknown[] = [];
+  const binding: GroupBinding = { mode: "group", group, busy: false, draft: { [draftKey]: { picked: ["Two"] } }, edit: () => assert.fail(), sync: change => changes.push(change) };
+  cardIds.forEach((id, i) => {
+    const bound = bindGroupCard(binding, id, group.items[i].kind)!;
+    assert.equal(bound.item, group.items[i]);
+    assert.equal(bindGroupCard(binding, id, group.items[i].kind === "question" ? "permission" : "question"), null);
+  });
+  // Raw request strings never select a card, even when they look like a projection ID.
+  for (const id of ["root", "request_01", "request_8", "request_-1", " request_0", "__proto__"]) {
+    assert.equal(bindGroupCard(binding, id, "permission"), null, id);
+    assert.equal(bindGroupCard(binding, id, "question"), null, id);
+  }
+  const question = bindGroupCard(binding, cardIds[1], "question")!;
+  assert.deepEqual(question.fields[0].picked, ["Two"]);
+  question.fields[0].choose("One");
+  assert.deepEqual(changes, [{ action: "draftGroup", groupId: "g -/1", revision: 4, requestId: "request_1", stepId: "", indices: [0], skipped: false }]);
+
+  const calls = makeCalls();
+  const { A2uiSurface } = loadSurface(calls);
+  const decision = { ...binding, request: { id: "g" } };
+  const screen = await mount(el(A2uiSurface, { chatId: "test", surface, rich: true, decision }));
+  t.after(screen.unmount);
+  const cards = () => screen.root.root.findAllByType("DecisionFields" as never);
+  assert.deepEqual(cards().map(node => node.props.item.id), ODD_IDS);
+  assert.deepEqual(calls.actions, []);
+});
+
+test("native handoff host content replaces just its lookup and project details fold without RPC", async t => {
+  const calls = makeCalls();
+  const { A2uiSurface } = loadSurface(calls);
+  const task = taskSurface("id", { label: "Assigned", title: "Task", body: "Original", sections: [] });
+  const body = el("T", {}, "Native body");
+  const screen = await mount(el(A2uiSurface, { chatId: "", rich: true, surface: task, localContent: { id: "handoffBody", children: body } }));
+  t.after(screen.unmount);
+  const root = screen.root.root;
+  assert.equal(root.findAllByType("T" as never).some(n => n.props.children === "Native body"), true);
+  assert.equal(root.findAllByType("T" as never).some(n => n.props.children === "Original"), false);
+  assert.deepEqual(calls.actions, []);
+  assert.deepEqual(calls.patches, []);
+  const project = projectSurface({ kind: "task", state: "done", title: "Project", taskId: "id", summary: "x".repeat(210), history: [{ state: "started", at: 1 }, { state: "done", at: 2 }] }, () => undefined);
+  const p = await mount(el(A2uiSurface, { chatId: "", rich: true, surface: project }));
+  t.after(p.unmount);
+  const tap = (label: string) => p.root.root.findAllByType("Tap" as never).find(n => n.props.accessibilityLabel === label)!;
+  assert.equal(tap("Show details").props.accessibilityState.expanded, false);
+  assert.equal(p.root.root.findAllByType("T" as never).some(n => String(n.props.children).startsWith("History:")), false);
+  await act(async () => tap("Show details").props.onPress());
+  assert.equal(tap("Hide details").props.accessibilityState.expanded, true);
+  assert.equal(p.root.root.findAllByType("T" as never).some(n => String(n.props.children).startsWith("History:")), true);
+  await act(async () => tap("Hide details").props.onPress());
+  assert.equal(tap("Show details").props.accessibilityState.expanded, false);
+  assert.deepEqual(calls.actions, []);
+  assert.deepEqual(calls.patches, []);
+});
+
+test("shared local projections emit UAX #31 component graphs and keep their surface IDs and routes", async () => {
+  const odd = "a b-c:d/é";
+  const sent: string[] = [];
+  const frames: unknown[] = [];
+  const legacy = legacyCard({ id: odd, title: "Report", replies: ["Go", "Go"], blocks: [
+    { type: "markdown", text: "See [docs](https://example.org)" }, { type: "html", frame: "f", height: 10 },
+  ] }, text => sent.push(text), frame => frames.push(frame));
+  assert.equal(legacy.surface.surfaceId, `card-${odd}`);
+  assertGeneratedGraph(legacy.surface, "legacyCard");
+  const legacyButtons = legacy.surface.components.filter(c => c.component === "Button");
+  await legacy.onAction("chat", { surfaceId: legacy.surface.surfaceId, sourceComponentId: legacyButtons[1].id });
+  await legacy.onAction("chat", { surfaceId: legacy.surface.surfaceId, sourceComponentId: legacyButtons[3].id });
+  assert.deepEqual([frames.length, sent], [1, ["Go"]]);
+  const replies = quickReplies(odd, [{ label: "Yes", prompt: "A", description: "first" }], text => sent.push(text));
+  assert.equal(replies.surface.surfaceId, `options-${odd}`);
+  assertGeneratedGraph(replies.surface, "quickReplies");
+  assertGeneratedGraph(panelSurface({ type: "list", items: ["a", "b"] }), "panelSurface");
+  assertGeneratedGraph(panelText("x", "body"), "panelText");
+
+  const receipt = groupReceipt(odd, "Answered\nAllow: yes\nPick: Two");
+  assert.equal(receipt.surfaceId, `receipt-${odd}`);
+  assertGeneratedGraph(receipt, "groupReceipt");
+  const request = requestSurface({ id: odd, kind: "permission", title: "Allow?" });
+  assert.equal(request.surfaceId, `request-${odd}`);
+  assertGeneratedGraph(request, "requestSurface");
+
+  const acted: string[] = [];
+  const card = { id: odd, title: "Issue", state: "open" as const, needsYou: false, blocks: [], link: { label: "View", url: "https://example.org" }, dispatch: { prompt: "Do it" } };
+  const workflow = workflowSurface(card, { chatId: "c", readOnly: false, openFrame: () => {}, act: async name => { acted.push(name); } });
+  assert.equal(workflow.surface.surfaceId, `card-workflow-${odd}`);
+  assertGeneratedGraph(workflow.surface, "workflowSurface");
+  for (const name of ["dispatch", "dismiss"]) await workflow.onAction("c", { surfaceId: workflow.surface.surfaceId, sourceComponentId: name, name });
+  const decided = workflowSurface({ ...card, needsYou: true }, { chatId: "c", readOnly: false, openFrame: () => {}, act: async name => { acted.push(name); } });
+  assertGeneratedGraph(decided.surface, "workflowSurface decision");
+  await decided.onAction("c", { surfaceId: decided.surface.surfaceId, sourceComponentId: "root:approve", name: "dispatch" });
+  assertGeneratedGraph(workflowSurface({ ...card, state: "open" }, { chatId: "c", readOnly: true, openFrame: () => {}, act: async () => {} }).surface, "workflowSurface read-only");
+  assert.deepEqual(acted, ["dispatch", "dismiss", "dispatch"]);
+  const task = taskSurface(odd, { label: "Running", title: "T", sender: "A", sections: [] }, "B", "now");
+  assert.equal(task.surfaceId, `task-${odd}`);
+  assertGeneratedGraph(task, "taskSurface");
+
+  const chosen: string[] = [];
+  const proactive = proactiveSurface({ alert: { runId: odd, offer: "Take", alternative: "Other", deadlineAt: Date.now() + 86_400_000 },
+    title: "T", body: "B", canReply: true, act: async choice => { chosen.push(choice); } });
+  assert.equal(proactive.surface.surfaceId, `proactive-${odd}`);
+  assertGeneratedGraph(proactive.surface, "proactiveSurface");
+  for (const name of ["take", "alternative"]) await proactive.onAction("c", { surfaceId: proactive.surface.surfaceId, sourceComponentId: name, name });
+  assert.deepEqual(chosen, ["take", "alternative"]);
+
+  const status = statusSurface({ id: odd, title: "T", caption: "c", badge: { label: "Done", tone: "positive" }, bot: { id: "b", name: "B" }, summary: "s", history: "h", error: "e" });
+  assert.equal(status.surfaceId, odd);
+  assertGeneratedGraph(status, "statusSurface");
+  assertGeneratedGraph(projectSurface({ kind: "task", state: "done", title: "P", taskId: odd, botId: "b" }, () => "Bot"), "projectSurface");
+  assertGeneratedGraph(appSurface({ id: odd, server: "s", tool: "t" }, true), "appSurface");
+});
+
+// ---- Host URL policy (urlPolicy / onUrlBlocked) runtime renderer tests ----
+const URL_POLICY_CATALOG = "https://botkins.app/a2ui/catalog/v1.json";
+const BASIC_CATALOG = "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json";
+const PROXY_PREFIX = "https://proxy.botkins.test/m?u=";
+type PolicyLog = Array<{ url: string; context: string }>;
+
+function denyHosts(hosts: string[], log?: PolicyLog): UrlPolicy {
+  return {
+    sanitize: (url, context) => {
+      log?.push({ url, context });
+      return hosts.some((h) => url.includes(h)) ? null : url;
+    },
+  };
+}
+
+function assertRedacted(text: unknown, secrets: string[], label: string) {
+  for (const s of secrets) assert.ok(!String(text).includes(s), `${label} must not leak "${s}": ${text}`);
+}
+
+function assertBlockedIssue(issue: UrlBlockedIssue, severity: "warning" | "error", secrets: string[]) {
+  assert.equal(issue.code, "URL_BLOCKED");
+  assert.equal(issue.severity, severity);
+  assert.equal(typeof issue.context, "string");
+  assert.ok(issue.context.length > 0, "issue.context must be set");
+  assert.equal(typeof issue.message, "string");
+  assert.ok(issue.message.length > 0, "issue.message must be set");
+  // F-CORE-47 retains only the normalized origin in these local diagnostics.
+  assert.ok(secrets.some(host => issue.message === `Blocked ${issue.context} URL: https://${host}`));
+  assert.doesNotMatch(JSON.stringify(issue), /SECRET|uid=|token=|pixel\.png|poster\.jpg|clip\.mp4|track\.mp3/);
+  assertRedacted(issue.context, secrets, "issue.context");
+}
+
+const tick = () => act(async () => { await Promise.resolve(); });
+
+test("urlPolicy: host-denied media and blocked posters never reach native loads or an external fallback, and warn once redacted", async (t) => {
+  const calls = makeCalls();
+  const { A2uiSurface } = loadSurface(calls);
+  const secrets = ["tracker.example", "cdn.example", "uid=42", "SECRET1", "SECRET2"];
+  const surface: A2uiSurfaceData = {
+    surfaceId: "url-policy-media",
+    version: "1.0",
+    catalogId: URL_POLICY_CATALOG,
+    components: [
+      { id: "root", component: "Column", children: ["img", "vid", "aud", "okvid"] },
+      { id: "img", component: "Image", url: "https://tracker.example/pixel.png?uid=42" },
+      { id: "vid", component: "Video", url: "https://cdn.example/clip.mp4?sig=SECRET1", posterUrl: "https://cdn.example/poster.jpg" },
+      { id: "aud", component: "AudioPlayer", url: "https://cdn.example/track.mp3?sig=SECRET2" },
+      { id: "okvid", component: "Video", url: "https://media.ok.example/ok.mp4", posterUrl: "https://tracker.example/poster.jpg?uid=42" },
+    ],
+    dataModel: {},
+  };
+  const log: PolicyLog = [];
+  const issues: UrlBlockedIssue[] = [];
+  const urlPolicy = denyHosts(["tracker.example", "cdn.example"], log);
+  const draw = () => el(A2uiSurface, { chatId: "chat-1", surface, rich: true, urlPolicy, onUrlBlocked: (i) => issues.push(i) });
+  const screen = await mount(draw());
+  t.after(screen.unmount);
+  await tick();
+  const tree = screen.root.root;
+
+  assertRedacted(JSON.stringify(screen.root.toJSON()), secrets, "rendered native tree");
+  assert.equal(tree.findAllByType("Image" as never).length, 0, "denied Image must not load");
+  const webviews = tree.findAllByType("WebView" as never);
+  assert.equal(webviews.length, 1, "only the allowed video mounts a WebView");
+  const html = String(webviews[0].props.source?.html ?? "");
+  assert.ok(html.includes(JSON.stringify("https://media.ok.example/ok.mp4")), "allowed video loads inline");
+  assertRedacted(html, secrets, "WebView html");
+  assert.ok(html.includes("const p=null"), "blocked poster must not be passed to the player");
+  const buttons = tree.findAllByType("Button" as never);
+  assert.ok(!buttons.some((b) => b.props.title === "Open"), "denied media must not offer an external Open fallback");
+  assert.ok(!buttons.some((b) => b.props.title === "Play"), "denied audio must not offer Play");
+  assert.deepEqual(calls.audioPlays, []);
+  assert.deepEqual(calls.openedLinks, []);
+  assert.ok(log.some((c) => c.url === "https://cdn.example/clip.mp4?sig=SECRET1" && c.context === "media"), "media URLs are checked with context 'media'");
+  assert.ok(log.every((c) => ["navigation", "media", "embed"].includes(c.context)));
+
+  assert.equal(issues.length, 5, "one warning for each denied image, clip, track and poster");
+  for (const issue of issues) assertBlockedIssue(issue, "warning", secrets);
+  const settled = issues.length;
+  await act(async () => screen.root.update(draw()));
+  await tick();
+  assert.equal(issues.length, settled, "re-rendering unchanged input must not repeat warnings");
+});
+
+test("urlPolicy: rewritten URLs are used as returned and never sanitized twice", async (t) => {
+  const calls = makeCalls();
+  const { A2uiSurface } = loadSurface(calls);
+  const log: PolicyLog = [];
+  const rewrite = (u: string) => PROXY_PREFIX + encodeURIComponent(u);
+  const urlPolicy: UrlPolicy = { sanitize: (url, context) => { log.push({ url, context }); return rewrite(url); } };
+  const issues: UrlBlockedIssue[] = [];
+  const surface: A2uiSurfaceData = {
+    surfaceId: "url-policy-rewrite",
+    version: "1.0",
+    catalogId: URL_POLICY_CATALOG,
+    components: [
+      { id: "root", component: "Column", children: ["img", "vid", "btn"] },
+      { id: "img", component: "Image", url: "https://images.example/a.png" },
+      { id: "vid", component: "Video", url: "https://media.example/v.mp4", posterUrl: "https://media.example/p.jpg" },
+      { id: "btn", component: "Button", child: "lbl", action: { functionCall: { "@call": "openUrl", args: { url: "https://docs.example/page" } } } },
+      { id: "lbl", component: "Text", text: "Read docs" },
+    ],
+    dataModel: {},
+  };
+  const screen = await mount(el(A2uiSurface, { chatId: "chat-1", surface, rich: true, urlPolicy, onUrlBlocked: (i) => issues.push(i) }));
+  t.after(screen.unmount);
+  await tick();
+  const tree = screen.root.root;
+
+  const images = tree.findAllByType("Image" as never);
+  assert.equal(images.length, 1);
+  assert.equal(images[0].props.source?.uri, rewrite("https://images.example/a.png"));
+  const html = String(tree.findAllByType("WebView" as never)[0]?.props.source?.html ?? "");
+  assert.ok(html.includes(JSON.stringify(rewrite("https://media.example/v.mp4"))), "video loads the rewritten URL");
+  assert.ok(html.includes(JSON.stringify(rewrite("https://media.example/p.jpg"))), "poster uses the rewritten URL");
+
+  const btn = tree.findAllByType("Button" as never).find((b) => b.props.title === "Read docs");
+  assert.ok(btn);
+  await act(async () => { await btn!.props.onPress(); });
+  assert.deepEqual(calls.openedLinks, [rewrite("https://docs.example/page")], "openUrl opens the rewritten URL exactly once");
+  assert.ok(log.some((c) => c.url === "https://docs.example/page" && c.context === "navigation"), "openUrl is checked with context 'navigation'");
+  assert.ok(!log.some((c) => c.url.startsWith(PROXY_PREFIX)), "a rewritten URL must not be passed back through sanitize");
+  assert.equal(issues.length, 0);
+});
+
+test("urlPolicy: a blocked user-activated openUrl has no host side effects and shows a redacted error", async (t) => {
+  const calls = makeCalls();
+  const { A2uiSurface } = loadSurface(calls);
+  const secrets = ["evil.example", "SECRET3", "token="];
+  const issues: UrlBlockedIssue[] = [];
+  const surface: A2uiSurfaceData = {
+    surfaceId: "url-policy-open",
+    version: "1.0",
+    catalogId: URL_POLICY_CATALOG,
+    components: [
+      { id: "root", component: "Column", children: ["btn"] },
+      { id: "btn", component: "Button", child: "lbl", action: { functionCall: { "@call": "openUrl", args: { url: "https://evil.example/leak?token=SECRET3" } } } },
+      { id: "lbl", component: "Text", text: "Open report" },
+    ],
+    dataModel: {},
+  };
+  const screen = await mount(el(A2uiSurface, { chatId: "chat-1", surface, rich: true, urlPolicy: denyHosts(["evil.example"]), onUrlBlocked: (i) => issues.push(i) }));
+  t.after(screen.unmount);
+  const tree = screen.root.root;
+  const btn = tree.findAllByType("Button" as never).find((b) => b.props.title === "Open report");
+  assert.ok(btn);
+  await act(async () => { await btn!.props.onPress(); });
+  await tick();
+
+  assert.deepEqual(calls.openedLinks, [], "openLink must not run");
+  assert.deepEqual(calls.actions, [], "no bot action");
+  assert.deepEqual(calls.functions, [], "no function RPC");
+  assert.deepEqual(calls.copied, []);
+  assert.deepEqual(calls.openedSpaces, []);
+  const errors = tree.findAllByType("T" as never).filter((n) => n.props.color === "danger");
+  assert.ok(errors.length >= 1, "blocked openUrl must show an inline error");
+  for (const e of errors) assertRedacted(JSON.stringify(e.props.children), secrets, "inline error");
+  for (const toast of calls.toasts) assertRedacted(toast.message, secrets, "toast");
+  assert.equal(issues.length, 1, "one URL_BLOCKED report per blocked activation");
+  assertBlockedIssue(issues[0], "error", secrets);
+});
+
+test("urlPolicy: a pending host openUrl without user activation is refused with USER_ACTIVATION_REQUIRED", async (t) => {
+  const calls = makeCalls();
+  const { A2uiSurface } = loadSurface(calls);
+  const surface: A2uiSurfaceData = {
+    surfaceId: "url-policy-pending",
+    version: "1.0",
+    catalogId: URL_POLICY_CATALOG,
+    pendingRendererCalls: [
+      { surfaceId: "url-policy-pending", functionCallId: "rc-open-1", callFunction: { "@call": "openUrl", catalogId: BASIC_CATALOG, args: { url: "https://botkins.app/faq" } } },
+    ],
+    components: [{ id: "root", component: "Text", text: "Pending" }],
+    dataModel: {},
+  };
+  const urlPolicy: UrlPolicy = { sanitize: (url) => url };
+  const screen = await mount(el(A2uiSurface, { chatId: "chat-1", surface, rich: true, urlPolicy, onUrlBlocked: () => {} }));
+  t.after(screen.unmount);
+  await tick();
+
+  assert.deepEqual(calls.openedLinks, [], "unactivated openUrl must not open");
+  const responses = calls.functions.map((c) => c[1] as any).filter((p) => p?.kind === "rendererFunctionResponse");
+  assert.equal(responses.length, 1, "renderer answers the pending call once");
+  assert.equal(responses[0].response.functionCallId, "rc-open-1");
+  assert.equal(responses[0].response.error?.code, "USER_ACTIVATION_REQUIRED");
+});
+
+test("urlPolicy: dynamic data and policy updates re-check media URLs", async (t) => {
+  const calls = makeCalls();
+  const { A2uiSurface } = loadSurface(calls);
+  const secrets = ["blocked.example", "SECRET4"];
+  const issues: UrlBlockedIssue[] = [];
+  const base: A2uiSurfaceData = {
+    surfaceId: "url-policy-dynamic",
+    version: "1.0",
+    catalogId: URL_POLICY_CATALOG,
+    updatedAt: 1,
+    components: [
+      { id: "root", component: "Column", children: ["img", "vid"] },
+      { id: "img", component: "Image", url: { "@path": "/img" } },
+      { id: "vid", component: "Video", url: { "@path": "/clip" }, posterUrl: { "@path": "/poster" } },
+    ],
+    dataModel: { img: "https://media.ok.example/a.png", clip: "https://media.ok.example/a.mp4", poster: "https://media.ok.example/a.jpg" },
+  };
+  const draw = (surface: A2uiSurfaceData, urlPolicy: UrlPolicy) =>
+    el(A2uiSurface, { chatId: "chat-1", surface, rich: true, urlPolicy, onUrlBlocked: (i) => issues.push(i) });
+  const allowOk = denyHosts(["blocked.example"]);
+  const screen = await mount(draw(base, allowOk));
+  t.after(screen.unmount);
+  await tick();
+  const tree = screen.root.root;
+  const webHtml = () => tree.findAllByType("WebView" as never).map((w) => String(w.props.source?.html ?? "")).join("\n");
+
+  assert.equal(tree.findAllByType("Image" as never)[0]?.props.source?.uri, "https://media.ok.example/a.png");
+  assert.ok(webHtml().includes(JSON.stringify("https://media.ok.example/a.mp4")));
+  assert.equal(issues.length, 0);
+
+  // Data update to denied URLs
+  await act(async () => screen.root.update(draw({ ...base, updatedAt: 2, dataModel: { img: "https://blocked.example/b.png?sig=SECRET4", clip: "https://blocked.example/b.mp4?sig=SECRET4", poster: "https://blocked.example/b.jpg" } }, allowOk)));
+  await tick();
+  assertRedacted(JSON.stringify(screen.root.toJSON()), secrets, "rendered native tree");
+  assert.equal(tree.findAllByType("Image" as never).length, 0);
+  assertRedacted(webHtml(), secrets, "WebView html");
+  assert.ok(!tree.findAllByType("Button" as never).some((b) => b.props.title === "Open"), "no external fallback for denied media");
+  assert.ok(issues.length >= 1, "denied update must warn");
+  for (const issue of issues) assertBlockedIssue(issue, "warning", secrets);
+
+  // Data update back to allowed URLs
+  const allowed = { ...base, updatedAt: 3, dataModel: { img: "https://media.ok.example/c.png", clip: "https://media.ok.example/c.mp4", poster: "https://media.ok.example/c.jpg" } };
+  await act(async () => screen.root.update(draw(allowed, allowOk)));
+  await tick();
+  assert.equal(tree.findAllByType("Image" as never)[0]?.props.source?.uri, "https://media.ok.example/c.png");
+  assert.ok(webHtml().includes(JSON.stringify("https://media.ok.example/c.mp4")));
+
+  // Policy update now denies the same URLs
+  const before = issues.length;
+  await act(async () => screen.root.update(draw(allowed, denyHosts(["media.ok.example"]))));
+  await tick();
+  assertRedacted(JSON.stringify(screen.root.toJSON()), ["media.ok.example"], "rendered native tree after policy change");
+  assert.equal(tree.findAllByType("Image" as never).length, 0, "a new policy must re-check already rendered media");
+  assertRedacted(webHtml(), ["media.ok.example"], "WebView html after policy change");
+  assert.ok(issues.length > before, "policy change that blocks media must warn");
 });

@@ -455,7 +455,7 @@ export default function MarketApps({ state }: { state: State }) {
   return (
     <div className="market-apps">
       <MacTools state={target.targetState} />
-      {direct.supported ? <CatalogBrowser catalog={direct.catalog} error={direct.error} retry={direct.reload} open={(id) => setPlace({ kind: "entry", id })} after={more} /> : more}
+      {direct.supported ? <CatalogBrowser state={state} catalog={direct.catalog} error={direct.error} retry={direct.reload} open={(id) => setPlace({ kind: "entry", id })} after={more} /> : more}
     </div>
   );
 }

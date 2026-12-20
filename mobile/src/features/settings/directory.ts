@@ -8,16 +8,23 @@ export type Access = {
 };
 
 export const modelScopes = [
-  { scope: "routines", title: "Routines", field: "routineModel", capability: "routine-models-v1", inherit: "Bot model, then team default" },
-  { scope: "subagents", title: "Subagents", field: "subagentModel", capability: "subagent-models-v1", inherit: "Parent chat" },
-  { scope: "computerUse", title: "Computer use", field: "computerUseModel", capability: "computer-use-model-v1", inherit: "Current chat's model" },
-  { scope: "compaction", title: "Compaction", field: "compactionModel", capability: "compaction-models-v1", inherit: "Chat model" },
-  { scope: "upkeep", title: "Upkeep", field: "upkeepModel", capability: "upkeep-v1", inherit: "Bot's cheap model" },
-  { scope: "backup", title: "Backup", field: "backupModel", capability: "model-failover-v1", inherit: "No backup" },
+  { scope: "routines", title: "Routines model", field: "routineModel", capabilities: ["routine-models-v1"], inherit: "Bot model, then team default" },
+  { scope: "subagents", title: "Subagents model", field: "subagentModel", capabilities: ["subagent-models-v1"], inherit: "Parent chat" },
+  { scope: "computerUse", title: "Computer use model", field: "computerUseModel", capabilities: ["computer-use-model-v1"], inherit: "Current chat's model" },
+  // Bot Studio's drawing model: the computer must also have generated avatars.
+  { scope: "avatar", title: "Avatar generation", field: "avatarModel", capabilities: ["avatar-generation-v2", "generated-avatars-v1"], inherit: "Automatic" },
+  { scope: "compaction", title: "Compaction model", field: "compactionModel", capabilities: ["compaction-models-v1"], inherit: "Chat model" },
+  { scope: "upkeep", title: "Upkeep model", field: "upkeepModel", capabilities: ["upkeep-v1"], inherit: "Bot's cheap model" },
+  { scope: "backup", title: "Backup model", field: "backupModel", capabilities: ["model-failover-v1"], inherit: "No backup" },
 ] as const;
 
 /** Model defaults only the computer's owner may see and change. */
-export const ownerScopes: readonly string[] = ["upkeep", "computerUse"];
+export const ownerScopes: readonly string[] = ["upkeep", "computerUse", "avatar"];
+
+/** Whether this computer offers a default's picker to this person: its capabilities, and the owner for owner-only ones. */
+export function offersScope(entry: typeof modelScopes[number], capabilities: readonly string[], owner: boolean) {
+  return entry.capabilities.every(name => capabilities.includes(name)) && (!ownerScopes.includes(entry.scope) || owner);
+}
 
 export function modelPicker(scope: "global" | typeof modelScopes[number]["scope"]) {
   return { pathname: "/chat/model", params: { scope } } as const;
@@ -62,11 +69,13 @@ export function directory(a: Access): Section[] {
   const models = group("Models & thinking");
   models("global", "Team default", modelPicker("global"), "default model reasoning effort", a.agents && a.manage);
   models("defaults", "Model defaults", "/settings/defaults", "overrides inheritance", a.agents);
-  for (const { scope, title, capability } of modelScopes) {
-    const words = scope === "backup" ? "fallback failover" : scope === "computerUse" ? "default screen apps vision real-time live stream" : "default";
-    models(scope, title + " model", modelPicker(scope), words, a.agents && a.manage && has(capability) && (!ownerScopes.includes(scope) || owner));
+  for (const entry of modelScopes) {
+    const { scope, title } = entry;
+    const words = scope === "backup" ? "fallback failover" : scope === "computerUse" ? "default screen apps vision real-time live stream" : scope === "avatar" ? "model bot studio avatar drawing generate automatic" : "default";
+    models(scope, title, modelPicker(scope), words, a.agents && a.manage && offersScope(entry, a.capabilities, owner));
   }
   models("holds", "On hold", "/models/holds", "limits", owner && has("model-failover-v1"));
+  models("orchestration", "Orchestration rules", "/models/orchestration", "delegation delegated subagents tasks teammates reasoning effort thinking allowed", owner && a.manage && has("orchestration-rules-v1"));
   models("limits", "Plans & limits", "/settings/limits", "subscription quota banked credits resets", owner);
   models("decision", "Decision model", "/models/decision", "project coordinator classifier sensitivity", owner && a.manage && has("decision-routing-v1"));
   models("pool", "Model pool", "/models/router-pool", "routing tier", owner && has("model-router-v1"));
@@ -88,6 +97,8 @@ export function directory(a: Access): Section[] {
   const connections = group("Apps & skills");
   connections("tools", "Apps", "/tools", "tools mcp servers", a.tools);
   connections("skills", "Skills", "/skills", "skill scripts commands plugins", a.skills);
+  // A hook runs a command on the computer: the owner's, on a computer that keeps them ("hooks-v1").
+  connections("hooks", "Hooks", "/hooks", "hook hooks lifecycle pre tool post tool formatter lint prettier event command automation", owner && has("hooks-v1"));
   connections("channels", "Channels", "/settings/channels", "hooks slack telegram discord imessage pairing allowlist publish", owner);
   connections("github", "GitHub", "/settings/github", "app botkins-agent mention repo install webhook pull request issue", owner);
   connections("wiki", "Wiki", "/wiki", "pages notes knowledge", owner);
@@ -95,7 +106,7 @@ export function directory(a: Access): Section[] {
   safety("approvals", "Approvals", "/settings/approvals", "ask first allow yolo tools", owner);
   safety("access", "Bot permissions", "/settings/access", "projects folders files access", owner && a.access);
   safety("credentials", "Credential Vault", "/credentials", "credentials keys secrets passwords vault 1password bitwarden proton grants audit totp autofill", owner && has("credentials-v1"));
-  safety("device", "Device access", "/tools/device", "calendar contacts health location photos music mail", !a.hostedDemo);
+  safety("device", "Device access", "/tools/device", "calendar contacts health location photos music mail apple home homekit reminders", !a.hostedDemo);
   const scopes = group("Bot permissions");
   for (const section of ["bots", "routines", "spaces", "recipients", "codes"]) {
     scopes("permissions-" + section, section === "codes" ? "Verification codes" : section[0].toUpperCase() + section.slice(1), { pathname: "/settings/permissions/[section]", params: { section } }, "permissions scopes", permissions);
@@ -103,7 +114,7 @@ export function directory(a: Access): Section[] {
   const devices = group("Devices");
   devices("computers", "Computers", "/settings/computers", "hosts teams pair connect join switch unified updates control screen remote devices phones gadgets forget unpair", !a.hostedDemo);
   devices("location", "Location", "/settings/location", "timezone time zone home work geofence geofences places arrival departure", !a.hostedDemo);
-  devices("watch", "Apple Watch", "/settings/watch", "watchos wrist voice primary agent bot session", a.ios && !a.hostedDemo);
+  devices("watch", "Apple Watch", "/settings/watch", "watchos wrist voice primary agent bot session chat widget face complication", a.ios && !a.hostedDemo);
   const advanced = group("Advanced");
   advanced("runtime", "Runtime", "/settings/runtime", "engine background startup running computer use built-in browser native headless node host", owner);
   advanced("storage", "Storage", "/settings/storage", "cache data prune trim", owner);
@@ -140,6 +151,7 @@ export function allowsRoute(access: Access, name: string, scope?: string) {
   if (name === "settings/bubble") return visible("window");
   if (name === "models/router-pool") return visible("router");
   if (name === "models/defaults") return visible("defaults");
+  if (name === "models/orchestration-rule") return visible("orchestration");
   return rows.some(row => row.href === "/" + name.replace(/\/index$/, ""));
 }
 

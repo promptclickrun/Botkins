@@ -1,17 +1,27 @@
 // Phone shortcuts, the shared Inbox count, pinned and recent threads, and computer controls.
-import { type Href, router } from "expo-router";
-import { House, Inbox, LayoutGrid, Search as SearchIcon, Settings, SquarePen, X } from "lucide-react-native";
-import { useCallback, useEffect, useMemo, useRef } from "react";
+import { type Href, router, useLocalSearchParams } from "expo-router";
+import { Ellipsis, House, Inbox, MessageCircle, Plus, Search as SearchIcon, Settings, SquarePen, X, type LucideIcon } from "lucide-react-native";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { I18nManager, ScrollView, StyleSheet, useWindowDimensions, View } from "react-native";
 import { GestureDetector, usePanGesture } from "react-native-gesture-handler";
-import Animated, { Easing, useAnimatedStyle, useReducedMotion, useSharedValue, withSpring, withTiming } from "react-native-reanimated";
+import Animated, { Easing, useAnimatedReaction, useAnimatedStyle, useReducedMotion, useSharedValue, withSpring, withTiming } from "react-native-reanimated";
+import { useDrawerOffset } from "@/ui/drawerOffset";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { usePageInsets } from "@/ui/windowRegion";
 import { scheduleOnRN } from "react-native-worklets";
-import { openOtherMain } from "@/features/all/open";
+import { openOtherMain, openPlace } from "@/features/all/open";
+import { PLACE_ICONS } from "@/features/all/placeIcons";
+import { placeGroups, placeTitle } from "@/features/all/places";
+import { usePlaces } from "@/features/all/usePlaces";
+import { TabEditor } from "@/features/settings/Tabs";
+import { openNewPanel, openPanel, openSpace, useAppShortcuts, useSpaces } from "@/features/spaces/data";
+import { coverIcon, spaceIcon } from "@/features/spaces/icons";
+import { isAppTab, visibleTabs } from "@/state/tabs";
 import { openChat } from "@/features/chat/navigate";
 import { isUnreadChat } from "@/features/chat/unread";
 import { computerActions } from "@/state/computers";
-import { useBots, useCan, useChats } from "@/state/hooks";
+import { useBots, useCan, useChats, usePart } from "@/state/hooks";
+import { ChannelKindTile, useIsChannelsOwner } from "@/features/settings/channels/ui";
 import { attempt, startBotThread } from "@/state/link";
 import { usePrefs } from "@/state/prefs";
 import { startBotId } from "@/state/homeTarget";
@@ -45,17 +55,30 @@ import { showsBotList } from "./homeBot";
 import { useCarousel } from "./useCarousel";
 
 /** The drawer's width: most of a phone, never so wide the chat behind can't be tapped to close it. */
-const drawerWidth = (width: number) => Math.min(360, Math.round(width * 0.86));
+const drawerWidth = (width: number) => Math.min(350, Math.round(width * (width >= 480 ? 0.62 : 0.84)));
 const OPEN_MS = 220;
 const CLOSE_MS = 180;
 
 export default function Drawer() {
   const { colors, dark } = useTheme();
-  const insets = useSafeAreaInsets();
+  const { app: current } = useLocalSearchParams<{ app?: string }>();
+  const [editing, setEditing] = useState(false);
+  const places = usePlaces();
+  const spaces = useSpaces();
+  const canCreateSpace = useCan("today", "create");
+  const pins = useAppShortcuts();
+  const bar = usePrefs(p => p.bar);
+  const layout = usePrefs(p => p.barLayout);
+  const moreOrder = usePrefs(p => p.allOrder);
+  const hidden = usePrefs(p => p.allHidden);
+  const tabs = visibleTabs(bar, layout, places, [...pins.keys()]);
+  const more = placeGroups({ bar, order: moreOrder, hidden }, places).more;
+  const today = spaces.find(s => s.builtin === "today" && s.mine && s.apps);
+  const insets = usePageInsets(useSafeAreaInsets());
   const { width } = useWindowDimensions();
   const reduceMotion = !!useReducedMotion();
   const rtl = I18nManager.isRTL;
-  const panelWidth = drawerWidth(width);
+  const panelWidth = drawerWidth(Math.max(0, width - (insets.left || 0) - insets.right));
   const bots = useBots();
   const chats = useChats();
   const canChatHere = useCan("agents", "chat");
@@ -73,6 +96,9 @@ export default function Drawer() {
   const link = useApp((state) => state.link);
   const computers = useApp((state) => state.pairings);
   const inUse = useApp((state) => state.pairing?.serverId);
+  const connections = usePart("channels");
+  const owner = useIsChannelsOwner();
+  const channels = owner ? connections?.filter(c => !c.hostId || c.hostId === inUse) : undefined;
   const order = usePrefs((prefs) => prefs.computerOrder);
   const directory = useProfileHosts();
   const computer = computerLine({ unified, name, hosts: hosts.filter((h) => h.included).map((h) => ({ online: h.state === "online" })) });
@@ -83,6 +109,12 @@ export default function Drawer() {
   const closingRef = useRef(false);
   const leadDir = leadingDirection(rtl);
   const closeDir: 1 | -1 = leadDir > 0 ? -1 : 1;
+  const offset = useDrawerOffset();
+  useAnimatedReaction(
+    () => reduceMotion ? 0 : -closeDir * progress.value * Math.max(0, panelWidth - dragOffset.value),
+    x => { if (offset) offset.value = x; },
+  );
+  useEffect(() => () => { if (offset) offset.value = 0; }, [offset]);
 
   useEffect(() => {
     progress.value = withTiming(1, { duration: reduceMotion ? 140 : OPEN_MS, easing: Easing.out(Easing.cubic) });
@@ -104,6 +136,7 @@ export default function Drawer() {
   useBackLayer("pane", close, true);
 
   const dismissPan = usePanGesture({
+    enabled: !editing,
     activeOffsetX: closeDir > 0 ? 14 : -14,
     failOffsetX: closeDir > 0 ? -EDGE_SWIPE.FAIL_OPPOSITE_X : EDGE_SWIPE.FAIL_OPPOSITE_X,
     failOffsetY: [-EDGE_SWIPE.FAIL_Y, EDGE_SWIPE.FAIL_Y],
@@ -150,7 +183,7 @@ export default function Drawer() {
     const baseSlide = (1 - progress.value) * -(panelWidth + 16) * leadDir;
     const dragSlide = dragOffset.value * closeDir;
     return {
-      opacity: Math.min(1, progress.value * 4),
+      opacity: 1,
       transform: [{ translateX: baseSlide + dragSlide }],
     };
   }, [panelWidth, leadDir, closeDir, reduceMotion]);
@@ -161,6 +194,21 @@ export default function Drawer() {
     setTimeout(then, 0);
   };
   const botName = (id: string) => bots.find((b) => b.id === id);
+  const route = (key: string, title: string, Icon: LucideIcon, action: () => void, selected = false) => (
+    <Tap key={key} accessibilityLabel={title} accessibilityRole="button" accessibilityState={{ selected }} onPress={go(action)} feel="select" hitSlop={0} style={{ flexDirection: "row", gap: space.md, alignItems: "center", minHeight: 44, paddingHorizontal: space.md, borderRadius: 22, backgroundColor: selected ? tint(colors.ink, 0.12) : undefined }}>
+      <Icon size={21} strokeWidth={1.8} color={colors.ink} /><T variant="callout" style={{ flex: 1 }}>{title}</T>
+    </Tap>
+  );
+  const shortcut = (id: `app:${string}`) => {
+    const pin = pins.get(id);
+    if (!pin) return null;
+    const selected = current === pin.app.id;
+    return route(id, pin.app.title, coverIcon(pin.app), () => {
+      if (selected) return;
+      if (current) router.replace({ pathname: "/space/panel", params: { id: pin.app.id, spaceId: pin.space.id } } as Href);
+      else openPanel(pin.space.id, pin.app.id);
+    }, selected);
+  };
 
   const thread = (chat: (typeof threads.recent)[number]) => {
     const owner = botName(chat.botId);
@@ -181,7 +229,7 @@ export default function Drawer() {
         close();
         return true;
       }}
-      style={{ flex: 1, flexDirection: "row" }}
+      style={{ flex: 1, flexDirection: "row", paddingLeft: insets.left, paddingRight: insets.right }}
     >
       <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: "#000000" }, scrimStyle]} />
       <GestureDetector gesture={dismissPan}>
@@ -190,6 +238,8 @@ export default function Drawer() {
             tintColor={tint(colors.canvas, dark ? 0.72 : 0.8)}
             style={{
               flex: 1,
+              // The dock must stay covered even before the native glass effect is ready.
+              backgroundColor: colors.canvas,
               paddingTop: insets.top + space.xs,
               paddingBottom: insets.bottom,
               borderTopEndRadius: radius.xl,
@@ -201,16 +251,35 @@ export default function Drawer() {
           <T variant="title2" accessibilityRole="header">
             Botkins
           </T>
-          <IconButton icon={X} label="Close" variant="soft" size={36} onPress={close} />
+          <Tap accessibilityLabel={editing ? "Done" : "Edit menu and tabs"} onPress={() => setEditing(!editing)} style={{ minHeight: 44, minWidth: 52, justifyContent: "center" }}><T variant="callout" weight="600">{editing ? "Done" : "Edit"}</T></Tap>
+          <IconButton icon={X} label="Close" variant="soft" size={44} onPress={close} />
         </View>
+        {editing ? <TabEditor inDrawer /> : <>
         <ScrollView contentContainerStyle={{ paddingHorizontal: space.md, paddingBottom: space.xl, gap: space.lg }} showsVerticalScrollIndicator={false}>
-          <Group>
-            <Row leading={<House size={20} color={colors.ink} />} title="All bots" onPress={go(() => listHome ? router.navigate("/conversation" as Href) : openOtherMain("carousel"))} />
-            <Row leading={<Inbox size={20} color={colors.ink} />} title="Inbox" subtitle={waiting ? `${waiting} waiting` : undefined} chevron onPress={go(() => router.navigate("/brief"))} />
-            {bot && canChat && <Row leading={<BotAvatar bot={bot} size={28} badge={false} />} title={bot.name} subtitle="Chat" onPress={go(() => listHome ? openOtherMain("list") : router.navigate("/conversation" as Href))} />}
-            <Row leading={<LayoutGrid size={20} color={colors.ink} />} title="All" subtitle="Spaces, projects, work and files" onPress={go(() => router.navigate("/all" as Href))} />
-          </Group>
+          <View><Label>Tabs</Label>
+            {tabs.map(id => {
+              if (isAppTab(id)) return shortcut(id);
+              if (id === "index") return route(id, "Chat", MessageCircle, () => listHome ? openOtherMain("list") : router.navigate("/conversation" as Href));
+              if (id === "inbox") return route(id, waiting ? `Inbox · ${waiting}` : "Inbox", Inbox, () => router.navigate("/brief"));
+              if (id === "all") return route(id, "More", Ellipsis, () => router.navigate("/all" as Href));
+              return route(id, placeTitle(id), PLACE_ICONS[id], () => openPlace(id));
+            })}
+          </View>
+          <View style={{ borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.line, paddingTop: space.md }}>
+            <Label>More</Label>
+            {places.includes("spaces") && [...pins.keys()].filter(id => !tabs.includes(id)).map(shortcut)}
+            {more.map(id => route(id, placeTitle(id), PLACE_ICONS[id], () => openPlace(id, "dock")))}
+            {today && canCreateSpace && canChatHere && route("new", "Create a space", Plus, () => openNewPanel(today.id, true))}
+            {route("bots", "All bots", House, () => listHome ? router.navigate("/conversation" as Href) : openOtherMain("carousel"))}
+            {places.includes("spaces") && spaces.filter(s => s.mine && s.builtin && s.builtin !== "today").map(s => route(s.id, s.name, spaceIcon(s), () => openSpace(s.id)))}
+          </View>
 
+          {channels && channels.length > 0 && <View style={{ borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.line, paddingTop: space.md }}>
+            <Label>Channels</Label>
+            {channels.map(c => <Tap key={c.id} onPress={go(() => router.push({ pathname: "/settings/channels/[id]", params: { id: c.id } } as Href))} accessibilityLabel={c.label} style={{ minHeight: 44, flexDirection: "row", gap: space.md, alignItems: "center", paddingHorizontal: space.md }}>
+              <ChannelKindTile kind={c.kind} size={21} /><T variant="callout" style={{ flex: 1 }}>{c.label}</T>
+            </Tap>)}
+          </View>}
           {threads.pinned.length > 0 && (
             <View>
               <Label>Pinned</Label>
@@ -219,7 +288,7 @@ export default function Drawer() {
           )}
           {threads.recent.length > 0 && (
             <View>
-              <Label>Recent</Label>
+              <Label>Recent threads</Label>
               <Group>{threads.recent.map(thread)}</Group>
             </View>
           )}
@@ -264,7 +333,8 @@ export default function Drawer() {
             <IconButton icon={Settings} label="Settings" variant="soft" size={44} onPress={go(() => router.push("/settings" as Href))} />
           </View>
         </View>
-          </Glass>
+        </>}
+           </Glass>
         </Animated.View>
       </GestureDetector>
       {/* Tapping the screen behind the drawer leaves that screen in place. */}

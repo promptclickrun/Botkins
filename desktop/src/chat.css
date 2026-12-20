@@ -163,13 +163,29 @@
   word-break: break-word;
 }
 
-/* ---- A turn's work (direction C, 2026-12-09) ---------------------------------------------------
-   Anything that floats or moves is glass (the rail's live segment, LiveSegment.tsx); finished work
-   in the conversation is plain text: one quiet line under the reply (WorkStory.tsx), a short list on
-   a hairline when it is opened. No chip, card or background. */
+/* A turn's work: one borderless action by Ripple, then a disclosure above the answer. */
 .work-story { margin-top: 2px; }
-.work-story-head .msg-footer-main { display: flex; align-items: center; gap: 8px; }
+.work-story-head { display: flex; align-items: center; gap: 8px; }
+.live-work { display: flex; min-width: 0; align-items: center; gap: 12px; margin-bottom: 22px; }
+.live-work > .ripple { flex: none; order: -1; margin: 0; }
+.live-work.expanded { flex-direction: column; align-items: flex-start; gap: 4px; }
+.live-work.expanded > .ripple { order: 1; }
+.live-work-history { width: 100%; }
+.live-work-label, .work-jobs, .work-notice { font-size: calc(13px * var(--text-scale)); color: var(--muted); }
+.work-jobs { margin: 6px 0 2px 5px; padding-left: 12px; border-left: 1px solid var(--line); }
+.work-jobs strong { font-weight: 500; }
+.work-jobs [data-status="waiting"], .work-notice[data-status="waiting"] { color: var(--warning); }
+.work-jobs [data-status="failed"], .work-notice[data-status="failed"] { color: var(--danger); }
+.work-notice .work-story-work { width: fit-content; max-width: 100%; min-height: 44px; overflow-wrap: anywhere; color: inherit; font-weight: 600; }
+.work-jobs .work-story-work { min-height: 44px; }
+.work-jobs button:has([data-status="waiting"]) { color: var(--warning); }
+.work-jobs button:has([data-status="waiting"]) .work-story-text { color: inherit; }
+.work-notice button:hover { text-decoration: underline; text-underline-offset: 3px; }
+.work-story-row .work-call { box-sizing: border-box; width: 100%; min-width: 0; padding-left: 22px; }
+.work-call .step-detail { max-height: 240px; overflow: auto; }
+.work-story-line > svg, .work-story-work > svg { flex: none; }
 .work-story-line {
+  max-width: 100%;
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -271,7 +287,7 @@
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
 }
-/* While a turn runs, its newest thought paragraph: whole paragraph, muted, no height cap or fade. */
+/* While a turn runs, its newest thought as one headline (activityStory.ts): muted, with no height cap or fade of its own. */
 .live-thought {
   display: block;
 }
@@ -282,6 +298,27 @@
   color: var(--muted);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+/* Ripple (src/Ripple.tsx): an incoming bubble of three dots while the turn is active. Only the dots'
+   transform and opacity change, so a step never lays out the chat. */
+.ripple {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  box-sizing: border-box;
+  width: 76px;
+  height: 42px;
+  margin: 0 0 22px;
+  border-radius: 6px 21px 21px 21px;
+  background: var(--sunken);
+  contain: layout paint;
+}
+.ripple > i {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--muted);
 }
 
 /* ---- The colourful backdrops (src/shared/backdropVeil.ts) -----------------------------------------
@@ -824,25 +861,50 @@
   letter-spacing: -.03em;
   margin: 0 0 10px;
 }
-.task-message-card > details { border-top: 1px solid var(--line); }
-.task-message-card > details:first-of-type { margin-top: 12px; }
-.task-message-card > details:last-child:not([open]) { margin-bottom: -10px; }
-.task-message-card > details[open] { padding-bottom: 10px; }
-.task-message-card > details > summary {
+.task-message-card details { border-top: 1px solid var(--line); }
+.task-message-card details[open] { padding-bottom: 10px; }
+.task-message-card details > summary {
   cursor: pointer;
   padding: 12px 0;
   font-size: calc(14px * var(--text-scale));
   font-weight: 600;
 }
-.incoming-call-body {
-  margin: 4px 0 10px;
-  color: var(--ink);
+.handoff-card { min-width: 0; max-width: 100%; padding: 14px 16px; overflow-wrap: anywhere; }
+:root body .handoff-card .a2ui-surface,
+.handoff-card .a2ui-botkins-card {
+  background: none;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  box-shadow: none;
+  backdrop-filter: none;
+  border-radius: 0;
 }
-.incoming-call-title {
-  display: block;
-  margin-bottom: 2px;
+.handoff-card .a2ui-column { gap: 8px; min-width: 0; }
+.handoff-card .a2ui-botkins-card-head { flex-wrap: wrap; }
+.handoff-card .a2ui-botkins-card-head > strong { flex: 1 1 180px; min-width: 0; }
+.handoff-body, .handoff-text { min-width: 0; max-width: 100%; line-height: 1.5; }
+.handoff-plain { white-space: pre-wrap; }
+.handoff-security { display: block; color: var(--ink-2); margin-bottom: 6px; }
+.handoff-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 40px;
+  margin: 10px 0 -6px;
+  padding: 6px 0;
+  border-top: 1px solid var(--line);
+  color: var(--accent-text);
+  font-size: calc(14px * var(--text-scale));
   font-weight: 600;
+  cursor: pointer;
 }
+.handoff-toggle::after { content: ""; width: 6px; height: 6px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
+.handoff-toggle[aria-expanded="true"]::after { transform: rotate(225deg); }
+.handoff-toggle[aria-expanded="true"] { margin: 0 0 6px; }
+.queued-row.queued-handoff { flex-wrap: wrap; max-width: 100%; background: none; }
+.queued-handoff .handoff-card { flex: 1 0 100%; box-sizing: border-box; }
 .turn-tag {
   display: inline-flex;
   align-items: center;

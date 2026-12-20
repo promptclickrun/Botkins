@@ -151,7 +151,9 @@ async function turn(context, chatId, message, { live, typed = false }) {
   // The mark the service reads: a yes to a script command, and --no-identity, which sends this
   // message as the person while an agent identity is set here (`botkins identity`). With neither
   // to say, no mark is given at all, as before there was an identity to leave off.
-  const mark = { ...(script && { agreed: true }), ...(context.options?.["no-identity"] === true && { noIdentity: true }) };
+  // A hook that sends a message passes on its run's token, so the turn it starts doesn't run that hook again (docs/HOOKS.md).
+  const chain = typeof context.env?.BOTKINS_HOOK_CHAIN === "string" && /^[0-9a-f-]{36}$/.test(context.env.BOTKINS_HOOK_CHAIN) ? context.env.BOTKINS_HOOK_CHAIN : undefined;
+  const mark = { ...(script && { agreed: true }), ...(context.options?.["no-identity"] === true && { noIdentity: true }), ...(chain && { hookChain: chain }) };
   const sent = await client.call("chat.send", chatId, message, ...(Object.keys(mark).length ? [mark] : []));
   const external = sent.from?.kind === "agent";
   const isCompact = !external && /^\/compact(?:\s|$)/i.test(String(message ?? "").trim());
@@ -434,7 +436,7 @@ export const workspace = {
     commands: {
       list: {
         summary: "Show provider sign-ins, versions and available updates",
-        details: "For GitHub Copilot, the version is the SDK that Botkins uses. Run `botkins providers update copilot` to update it when idle.",
+        details: "For GitHub Copilot, Botkins shows the SDK and runtime versions separately when the host reports both. Run `botkins providers update copilot` to install available updates when idle.",
         usage: "botkins providers list [--refresh]",
         options: { refresh: { type: "boolean", about: "Ask each provider again instead of using what was learned a moment ago" } },
         async run(context) {
@@ -445,6 +447,13 @@ export const workspace = {
             if (u.state === "updating") return "updating";
             if (u.state === "restarting") return "restarting";
             if (u.state === "error") return "error";
+            if (u.runtime) {
+              const changes = [
+                u.sdkUpdateAvailable && `SDK ${u.installedVersion} -> ${u.latestVersion}`,
+                u.runtime.updateAvailable && `runtime ${u.runtime.installedVersion} -> ${u.runtime.latestVersion}`,
+              ].filter(Boolean);
+              return changes.join(", ") || (u.runtime.fallbackReason ? "fallback" : u.latestVersion && u.runtime.latestVersion ? "up to date" : "check unavailable");
+            }
             if (u.updateAvailable && u.installedVersion && u.latestVersion) return `${u.installedVersion} -> ${u.latestVersion}`;
             if (u.updateAvailable && u.latestVersion) return `-> ${u.latestVersion}`;
             if (u.installedVersion && u.latestVersion) return "up to date";
@@ -457,10 +466,12 @@ export const workspace = {
                 entry.id,
                 entry.name,
                 !entry.enabled ? "off" : !entry.installed ? "not installed" : entry.connected ? "signed in" : entry.error ? "error" : "signed out",
-                entry.cliUpdate?.installedVersion ?? entry.version ?? "",
+                entry.cliUpdate?.runtime
+                  ? `SDK ${entry.cliUpdate.installedVersion ?? "?"}, runtime ${entry.cliUpdate.runtime.installedVersion ?? "?"} (${entry.cliUpdate.runtime.source}, ${entry.cliUpdate.runtime.channel})`
+                  : entry.cliUpdate?.installedVersion ?? entry.version ?? "",
                 updateCell(entry),
                 [entry.account, entry.plan].filter(Boolean).join(", "),
-                entry.cliUpdate?.error ?? entry.error ?? (entry.connected ? (entry.token ?? "") : entry.message ?? ""),
+                entry.cliUpdate?.error ?? entry.error ?? entry.cliUpdate?.runtime?.fallbackReason ?? (entry.connected ? (entry.token ?? "") : entry.message ?? ""),
               ]),
             ),
           );
@@ -654,7 +665,7 @@ export const workspace = {
   },
   models: {
     summary: "List the models the signed-in providers offer",
-    usage: "botkins models [--refresh] [--provider <id>] [--default <provider/model>] [--routines <provider/model|none>] [--subagents <provider/model|none>] [--computer-use <provider/model|none>] [--compaction <provider/model|none>] [--upkeep <provider/model|none>] [--backup <provider/model|none> [--bot <bot>]] [--decision <provider/model|none> [--sensitivity <conservative|balanced>]] [--effort <level>] [--speed <off|fast|ultrafast|inherit> [--bot <bot> | --chat <id>]] [--chat <id> --model <provider/model|inherit>] | botkins models holds [--clear <hold> [--yes]] | botkins models decisions | botkins models router [--on | --off] [--add <provider/model>]... [--remove <provider/model>]... [--role <provider/model>=<role>[,<role>...]]... [--tier <provider/model>=<role>]... [--prefer-plan <yes|no>]",
+    usage: "botkins models [--refresh] [--provider <id>] [--default <provider/model>] [--routines <provider/model|none>] [--subagents <provider/model|none>] [--computer-use <provider/model|none>] [--avatar <provider/model|automatic>] [--compaction <provider/model|none>] [--upkeep <provider/model|none>] [--backup <provider/model|none> [--bot <bot>]] [--decision <provider/model|none> [--sensitivity <conservative|balanced>]] [--effort <level>] [--speed <off|fast|ultrafast|inherit> [--bot <bot> | --chat <id>]] [--chat <id> --model <provider/model|inherit>] | botkins models holds [--clear <hold> [--yes]] | botkins models decisions | botkins models router [--on | --off] [--add <provider/model>]... [--remove <provider/model>]... [--role <provider/model>=<role>[,<role>...]]... [--tier <provider/model>=<role>]... [--prefer-plan <yes|no>]",
     options: {
       refresh: { type: "boolean", about: "Ask configured providers for fresh model lists now instead of using cached lists" },
       provider: { type: "string", value: "id", about: "Filter listing (or target --refresh) to one provider id, such as codex, claude, copilot or openrouter" },
@@ -666,10 +677,11 @@ export const workspace = {
       routines: { type: "string", value: "provider/model", about: "Make this the Default routines model: routines use it unless they have their own. \"none\" clears it" },
       subagents: { type: "string", value: "provider/model", about: "Make this the Default subagents model: a subagent uses it unless the bot that starts it names a model. \"none\" clears it" },
       "computer-use": { type: "string", value: "provider/model|none|list", about: "List or set the Default computer-use model for standard and live computer use. \"none\" follows the current chat's model" },
+      avatar: { type: "string", value: "provider/model|automatic", about: "Set the Avatar generation model Bot Studio draws with. \"automatic\" (or \"none\") picks a fast model from your default model's provider" },
       compaction: { type: "string", value: "provider/model", about: "Make this the Default compaction model: compact-on-resume uses it to summarize idle chats. \"none\" clears it" },
       upkeep: { type: "string", value: "provider/model", about: "Make this the Default upkeep model: background learning and memory upkeep passes use it. \"none\" clears it" },
       backup: { type: "string", value: "provider/model", about: "Make this the Backup model: a turn goes on with it when its own model reaches a usage limit or its provider signs out. With --bot, that bot's own backup. \"none\" clears it" },
-      effort: { type: "string", value: "level", about: "With --routines, --subagents, --computer-use, --compaction, --upkeep or --backup: the thinking level, such as low or high" },
+      effort: { type: "string", value: "level", about: "With --routines, --subagents, --computer-use, --avatar, --compaction, --upkeep or --backup: the thinking level, such as low or high" },
       decision: { type: "string", value: "provider/model", about: "Make this the Decision model: a project with a coordinator routes messages that name no bot with it (off unless set). \"none\" clears it. See `botkins models decisions`" },
       sensitivity: { type: "string", value: "level", about: "With --decision: how sure it must be to skip the coordinator, conservative (85%) or balanced (75%)" },
       on: { type: "boolean", about: "With router: turn Botkins Router on (it needs a pool model; pair it with a Decision model)" },
@@ -697,6 +709,7 @@ export const workspace = {
           o.routines !== undefined ||
           o.subagents !== undefined ||
           o["computer-use"] !== undefined ||
+          o.avatar !== undefined ||
           o.compaction !== undefined ||
           o.upkeep !== undefined ||
           o.backup !== undefined ||
@@ -730,6 +743,16 @@ export const workspace = {
         if (cleared && o.effort !== undefined) throw usage("--effort goes with a model, not with none.");
         return void context.print(await context.client.call("models.computerUse", cleared ? null : o["computer-use"], o.effort), (model) =>
           model ? "The Default computer-use model is " + (model.provider ? model.provider + "/" : "") + model.model + (model.reasoningEffort ? " · " + model.reasoningEffort : "") + "." : "Computer use follows the current chat's model.",
+        );
+      }
+      if (o.avatar !== undefined) {
+        if (context.args.length || Object.keys(workspace.models.options).some((flag) => flag !== "avatar" && flag !== "effort" && o[flag] !== undefined)) {
+          throw usage("Set the Avatar generation model on its own, with an optional --effort.");
+        }
+        const cleared = o.avatar === "automatic" || o.avatar === "none";
+        if (cleared && o.effort !== undefined) throw usage("--effort goes with a model, not with automatic.");
+        return void context.print(await context.client.call("models.avatar", cleared ? null : o.avatar, o.effort), (model) =>
+          model ? "The Avatar generation model is " + (model.provider ? model.provider + "/" : "") + model.model + (model.reasoningEffort ? " · " + model.reasoningEffort : "") + "." : "Avatar generation is Automatic: it picks a fast model from your default model's provider.",
         );
       }
       if (context.args[0] !== "router" && (o.on || o.off || o.add || o.remove || o.role || o.tier || o["prefer-plan"] !== undefined)) throw usage("--on, --off, --add, --remove, --role, --tier and --prefer-plan go with `botkins models router`.");

@@ -47,9 +47,9 @@ export function savedAvatarSource(dir, id) {
 }
 
 // Rasterizing the masks and encoding WebP must not block chat, Link heartbeats or Cancel.
-async function compile(drawing, signal) {
+async function compile(drawing, signal, checkQuality = false) {
   signal?.throwIfAborted();
-  const worker = new Worker(new URL("./avatar-worker.mjs", import.meta.url), { workerData: drawing, execArgv: [] });
+  const worker = new Worker(new URL("./avatar-worker.mjs", import.meta.url), { workerData: { drawing, checkQuality }, execArgv: [] });
   let abort;
   try {
     return await new Promise((resolve, reject) => {
@@ -94,19 +94,24 @@ export function avatarStudio({ dataDir, workspace, draw = async options => (awai
   }
   return {
     generate(input) {
-      const [{ description }] = remoteArgs("avatars.generate", [input]);
+      const [request] = remoteArgs("avatars.generate", [input]);
+      const parent = request.refine ? get(request.refine) : null;
+      if (parent && !parent.face) throw new Error("Wait for the avatar preview before refining it.");
+      const description = parent?.description ?? request.description;
+      // Refine owns a distinct job. Stop, failure and expiry cannot replace the original.
+      const refine = parent?.face;
       const token = randomBytes(24).toString("hex");
       const controller = new AbortController();
       const { signal } = controller;
-      const job = { controller, stage: 0, expiry: setTimeout(() => cancel({ token }), 30 * 60_000).unref() };
+      const job = { description, controller, stage: 0, expiry: setTimeout(() => cancel({ token }), 30 * 60_000).unref() };
       jobs.set(token, job);
       const check = async (drawing, stop = signal) => {
         signal.throwIfAborted();
         job.stage = 1;
         job.advance?.();
-        return compile(drawing, stop);
+        return compile(drawing, stop, true);
       };
-      job.done = Promise.resolve().then(() => draw({ workspace, description, signal, compile: check })).then(face => {
+      job.done = Promise.resolve().then(() => draw({ workspace, description, refine, signal, compile: check })).then(face => {
         signal.throwIfAborted();
         job.face = { ...face, id: drawingId(face.drawing) };
       }).catch(error => { job.error = error; });

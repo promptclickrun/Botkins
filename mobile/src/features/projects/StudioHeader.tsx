@@ -11,7 +11,7 @@ import { parseScopedId, scopeId } from "@/state/unified";
 import { BotAvatar, Glass, LoadingGrid, radius, space, T, Tap, useShape, useTheme } from "@/ui";
 import { StudioCover } from "./StudioCover";
 
-const VIEWS = ["Plan", "Threads", "Tasks", "Files", "Activity"] as const;
+const VIEWS = ["Plan", "Threads", "Tasks", "Notebook", "Files", "Activity"] as const;
 export type StudioView = (typeof VIEWS)[number];
 
 function Crew({ bots, size }: { bots: Bot[]; size: number }) {
@@ -65,7 +65,8 @@ export function StudioHeader({ project, crew, onCrew, onFolders }: { project: Pr
   );
 }
 
-export function StudioTabs({ view, select }: { view: StudioView; select: (view: StudioView) => void }) {
+/** `notebook`: the project's computer keeps a Notebook ("project-notebook-v1") and the person owns it. */
+export function StudioTabs({ view, select, notebook = false }: { view: StudioView; select: (view: StudioView) => void; notebook?: boolean }) {
   const { colors } = useTheme();
   return (
     <ScrollView
@@ -73,7 +74,7 @@ export function StudioTabs({ view, select }: { view: StudioView; select: (view: 
       style={{ flexGrow: 0, borderBottomWidth: 1, borderColor: colors.line }}
       contentContainerStyle={{ flexGrow: 1, justifyContent: "space-between", gap: space.sm }}
     >
-      {VIEWS.map((name) => {
+      {VIEWS.filter((name) => notebook || name !== "Notebook").map((name) => {
         const active = name === view;
         const color = active ? colors.accentText : colors.muted;
         return (
@@ -90,12 +91,13 @@ export function StudioTabs({ view, select }: { view: StudioView; select: (view: 
   );
 }
 
-type ChatProps = { project: Project; crew: Bot[]; chatOn: boolean; bottom: number; synced: boolean; onHeight: (height: number) => void };
+type ChatProps = { project: Project; crew: Bot[]; chatOn: boolean; bottom: number; synced: boolean; onHeight: (height: number) => void; embedded?: boolean };
 
-export function StudioChat({ project, crew, chatOn, bottom, synced, onHeight }: ChatProps) {
+export function StudioChat({ project, crew, chatOn, bottom, synced, onHeight, embedded }: ChatProps) {
   const { colors } = useTheme();
   const shape = useShape();
-  const left = shape.pose === "book" && shape.fold ? shape.fold.x + shape.fold.width - shape.left + space.sm : space.xl;
+  // A single-page project already ends at the fold; only split hosts need a second-page offset.
+  const left = !embedded && shape.pose === "book" && shape.fold && !shape.margins?.marginRight ? shape.fold.x + shape.fold.width - shape.left + space.sm : space.xl;
   const navigation = useNavigation();
   const [opening, setOpening] = useState(false);
   const title = chatOn ? "Project chat" : "New chat";

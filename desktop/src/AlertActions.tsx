@@ -21,7 +21,7 @@ const traceTime = (iso: string) => {
 const safeUrl = (url?: string) => (url && /^https?:\/\//i.test(url) ? url : "");
 
 export default function AlertActions({
-  state, botId, alert, title, body, deadlineAt, open, discuss, showActions = true, provenance, children,
+  state, botId, alert, title, body, deadlineAt, discuss, showActions = true, provenance, children,
 }: {
   state: State;
   botId: string;
@@ -29,7 +29,6 @@ export default function AlertActions({
   title: string;
   body: string;
   deadlineAt?: number;
-  open?: (chatId: string) => void | Promise<void>;
   discuss: () => Promise<void>;
   showActions?: boolean;
   provenance?: ReactNode;
@@ -59,8 +58,8 @@ export default function AlertActions({
       if (action === "discuss") return await discuss();
       const answer = await window.botkins.proactiveAct(botId, alert.runId, action);
       if (action === "later" ? !answer?.until : !answer?.chatId) throw new Error("The computer didn’t confirm your choice.");
+      // The work starts on the computer; the person stays where they are (no chat opens, even a different one).
       setSent(action);
-      if (answer.chatId) await open?.(answer.chatId);
     } finally {
       inFlight.current = false;
       setBusy(false);

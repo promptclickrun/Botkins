@@ -77,6 +77,8 @@ Pair the phone app, and your team goes with you.
 - **Per-bot tool policy & on-demand loading.** Choose **Always**, **On demand**, or **Off** per tool family or individual tool in each bot's **Tools** settings (desktop and phone), or from a terminal with `botkins bots tools list <bot>` and `botkins bots tools set <bot> <family|tool> <always|deferred|off>`. Only **Always** tools are sent directly on every turn; **On demand** tools stay out of the prompt until needed and are loaded through native deferral (Copilot SDK, Claude Code MCP search) or Botkins' `tool_search` / `tool_get` / `tool_call` bridge, keeping the prompt prefix cache-stable while showing the real tool names in activity.
 - **Skills.** Teach every bot a task once with a `SKILL.md` folder.
 - **MCP servers.** Add local or remote servers. Sign in with a key, a header or OAuth.
+- **MCP Tasks.** When a connected tool returns a background job, follow it in Activity on desktop or phone. The host checks progress without calling the model and brings the result back to the original chat. [Supported calls and recovery](desktop/docs/terminal.md#mcp-tasks).
+- **Hooks.** Run your own command when a bot edits a file, uses a tool or finishes a turn, with no plugin. Make one in Settings, from the command line or by asking a bot ([guide](desktop/docs/HOOKS.md)).
 - **Plugins.** Browse GitHub plugin catalogs. Review what a plugin declares before you install it.
 - **Marketplace.** Connect more than 1,000 apps through your own Composio account. Open **Marketplace › Pi** on desktop or a paired phone to browse Pi packages, review a version, and turn it on for Pi chats on that computer.
 - **Mac tools.** Let bots read or send iMessage and Mail. Each send asks you first.
@@ -88,6 +90,7 @@ Pair the phone app, and your team goes with you.
 - **Chat, approve and steer** from anywhere. Get notifications and Live Activities, including a compact CarPlay view.
 - **Take the primary Botkin to your Watch.** See its latest conversation and avatar, talk live through the paired iPhone, and hear replies on Watch.
 - **Let bots use your phone, if you allow it.** Choose what bots can do with your calendar, contacts, Health, location, photos and Apple Music. On supported phones, you can also let bots set and cancel Botkins alarms.
+- **Apple Home on iPhone.** In Device access, choose Read to let bots list accessories and scenes and check live values in private chats. Interact also lets them run scenes and control supported accessories. Keep Botkins open on your iPhone. Existing control-only grants remain unchanged until you opt in.
 - **Open from Shortcuts.** Open Botkins, open a selected Botkin's latest or new chat, send a background prompt, or start a voice chat.
 - **Control computer.** Open the live desktop from Home or a screen your bot shows in chat. Use the trackpad, touch, keyboard, and clipboard with an owner check and the access level you choose.
 - **Use it away from home.** Turn on the relay, and your phone reaches your computer from any network.
@@ -157,6 +160,8 @@ To refresh the desktop copy of the mobile link client, install the dependencies 
 The project website is in [`docs/`](docs/). GitHub Pages serves it from the `main` branch.
 
 ## Contributions
+
+See the [contributor guide](CONTRIBUTING.md) for project principles and verification examples.
 
 Open a pull request to change the default branch. A reviewer must approve the latest changes. The repository owner can merge a pull request without an approval.
 

@@ -21,6 +21,8 @@ For a Link investigation, compare the `linkPeer*` metrics in two phone Energy re
 
 ## Check a change
 
+For live chat text, change tool labels during a pass, then scroll away, cover the chat, turn on Reduce Motion and stream a reply. The visible line uses a finite native sweep followed by a rest. Label changes must not restart it. Hidden or finished lines must leave no sweep or pending restart. Compare with `mobile/tests/live-text-sweep.test.ts` and the working chat energy tests.
+
 1. Compare the base and proposed revisions with the same input, duration, device settings and network path. Try the feature in use, then leave it idle. Cover it, scroll it offscreen, background the app and return several times. Include a slow or failed request when relevant.
 2. Count what changed. Useful measures include active timers, location requests, bytes, store updates and renders. Check the experience too. For example, type during a long reply and compare time to first text, gaps between updates and the final message. A delayed stream is a regression even if it draws fewer frames.
 3. When fixing a regression, add a focused test that reproduces it when possible. Use a controlled clock for scheduled work. In the pull request, record the scenario, before and after counts, behavior preserved and any device checks still outstanding.
@@ -48,6 +50,12 @@ Use Node 24 and the [package setup](README.md#build-from-source). Run the releva
 # Energy readout and cleanup
 (cd mobile && node --import tsx --test tests/ledger.test.ts tests/energy-readout.test.ts)
 ```
+
+### Measure artifact lookups over Link
+
+Run `node desktop/scripts/bench-artifact-lookups.mjs` from the repository root with Node 24. Use the same script in both checkouts. It creates a temporary index with 84,001 rows across 12,000 chats and uses loopback only.
+
+For each role, compare the update client alone (`idle`), the lookup client alone (`alone`) and both together (`concurrent`). Each lookup run sends six `artifacts.resolve` batches, one read and one thumbnail request. A second client requests the revision part with `link.sync` on its own thread. The script reports membership checks, heartbeat delays of at least two seconds, maximum lateness and Link round trips in milliseconds. With eight samples per run, the nearest-rank p95 is the slowest call.
 
 ### Measure on a phone
 

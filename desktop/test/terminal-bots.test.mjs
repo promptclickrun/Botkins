@@ -307,7 +307,8 @@ test("bots proactive sets the host's hours and bots traces explains skipped chec
   assert.deepEqual(activeHours, { enabled: true, from: "07:00", to: "22:00", days: [1, 3, 5] });
   assert.ok(checkStatus.nextAt && checkStatus.zone);
   const view = (await edit()).out;
-  assert.match(view, /Alerts today: 0 of 6/);
+  assert.match(view, /Alerts today: 0\./);
+  assert.match(view, /Preferred alerts per day: 6/);
   assert.match(view, /(?:Next check|Paused until) .*\d\d:\d\d/);
   assert.match(view, /07:00-22:00.*mon,wed,fri/);
   const changed = (await edit("--active-hours", "22:00-06:00", "--json")).json();
@@ -319,8 +320,8 @@ test("bots proactive sets the host's hours and bots traces explains skipped chec
   assert.equal((await edit("--active-hours", "off", "--json")).json().activeHours.enabled, false);
   const agent = ws.proactive, gate = agent.gate(id), { chat } = agent.routine(id);
   const now = Date.now();
-  agent.canInterrupt(gate, agent.config(id), now);
-  gate.pings = 6;
+  Object.assign(gate, { day: agent.view(id).day, pings: 7 });
+  assert.doesNotMatch((await edit()).out, /go quietly|wait for a fresh check|7 of 6/);
   const check = () => assert.equal(agent.wake(id, "scheduled", now), null);
   check(); check();
   ws.active.set(chat.id, {});
@@ -330,7 +331,8 @@ test("bots proactive sets the host's hours and bots traces explains skipped chec
   check();
   const list = await botkins(["bots", "traces", "Nova"]);
   assert.equal(list.exit, 0, list.err);
-  for (const name of ["quiet_hours", "busy", "rate_limit"]) assert.equal(list.out.split(name + ":defer").length, 2, list.out);
+  for (const name of ["quiet_hours", "busy", "no_changes"]) assert.equal(list.out.split(name + ":defer").length, 2, list.out);
+  assert.doesNotMatch(list.out, /rate_limit/);
   const key = list.out.match(/trc_\w+/)?.[0];
   assert.ok(key, list.out);
   assert.match((await botkins(["bots", "traces", "Nova", "--run", key])).out, /Filters: \w+=defer/);
@@ -607,4 +609,42 @@ test("`botkins bots learning --undo` rejects a promoteId belonging to a differen
   const rightBot = await botkins(["bots", "learning", "Nova", "--undo", promoted.promoteId, "--yes"]);
   assert.equal(rightBot.exit, 0, rightBot.err);
   assert.match(rightBot.out, /Undid upkeep run/);
+});
+
+test("`botkins bots learning --history` and `--undo-change` follow the rollout and take back only a verified line", { skip }, async (t) => {
+  // Off: the CLI says the history isn't available here.
+  const off = await service(t);
+  await off.botkins(["bots", "add", "Nova"]);
+  const hidden = await off.botkins(["bots", "learning", "Nova", "--history"]);
+  assert.equal(hidden.exit, 2);
+  assert.match(hidden.err, /isn't available on this computer yet/);
+
+  const saved = process.env.BOTKINS_ENABLE_LEARNING_POLICY;
+  process.env.BOTKINS_ENABLE_LEARNING_POLICY = "1";
+  t.after(() => (saved === undefined ? delete process.env.BOTKINS_ENABLE_LEARNING_POLICY : (process.env.BOTKINS_ENABLE_LEARNING_POLICY = saved)));
+  const { running, botkins } = await service(t);
+  await botkins(["bots", "add", "Nova"]);
+  const novaId = (await botkins(["bots", "list", "--json"])).json().find((b) => b.name === "Nova").id;
+  const ws = running.runtime.workspace;
+  const hc = ws.hillClimber;
+  ws.learningPolicy.set({ requestId: "cli-setup-0001", expectedRevision: ws.learningPolicy.view().revision, setup: "yes" });
+  ws.memory.save(novaId, "Lives near the coast");
+  hc.schedule = () => {};
+  hc.runRetro = async (id, plan) => {
+    const tools = Object.fromEntries(hc.tools(ws.bot(id), null, null, null, { retro: plan, live: () => hc.running.has(id) }).map((tool) => [tool.name, tool]));
+    tools.memory_save.handler({ text: "Prefers Celsius" });
+    tools.hill_log.handler({ target: "memory", change: "Prefers Celsius", why: "said so twice" });
+  };
+  await hc.retro(novaId, { mode: "full", reasons: ["test"], through: Date.now() });
+  const change = hc.ledger(novaId, Infinity).at(-1);
+
+  const history = await botkins(["bots", "learning", "Nova", "--history"]);
+  assert.equal(history.exit, 0, history.err);
+  assert.match(history.out, new RegExp(change.id + ".*watching.*yes.*Prefers Celsius.*said so twice"));
+  const missing = await botkins(["bots", "learning", "Nova", "--undo-change", "c-missing", "--yes"]);
+  assert.equal(missing.exit, 2);
+  const undone = await botkins(["bots", "learning", "Nova", "--undo-change", change.id, "--yes"]);
+  assert.equal(undone.exit, 0, undone.err);
+  assert.match(undone.out, /Undid/);
+  assert.equal(ws.memory.read(novaId), "- Lives near the coast\n");
 });

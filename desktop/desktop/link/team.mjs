@@ -3,7 +3,7 @@ import { random } from "./crypto.mjs";
 import { SILENT } from "./silent-reply.mjs";
 import { isRoutineChat } from "./routine-chat.mjs";
 import { isGeofenceRoutineChat, isGeofenceWorkflow, sanitizeMessageForMember, withoutWidgetCards } from "./parts.mjs";
-import { carouselOrderField, chatChipOrderField, chatDisplayField, COMPUTER_USE_MODEL_CAP, isComputerUseSettingsCall } from "./settings-sync.mjs";
+import { AVATAR_MODEL_CAP, carouselOrderField, chatChipOrderField, chatDisplayField, COMPUTER_USE_MODEL_CAP, isComputerUseSettingsCall } from "./settings-sync.mjs";
 import { taskFiltersField } from "./task-factory.mjs";
 import { memberCanAccessTask, memberCanInterjectTask } from "./task-roles.mjs";
 
@@ -77,6 +77,7 @@ const POLICY = {
   checkAppUpdate: "owner",
   installAppUpdate: "owner",
   setAppUpdateAuto: "owner",
+  hostResources: "owner",
   telemetryStatus: "owner",
   setTelemetry: "owner",
   addBot: ["agents", "create"],
@@ -163,6 +164,12 @@ const POLICY = {
   rebuildBotVoiceContext: "owner",
   botLearning: "owner",
   setBotLearning: "owner",
+  // Goals > Following up is the owner's private projection: a member never reads or changes it, even through a shared goal.
+  improvementRead: "owner",
+  improvementMutate: "owner",
+  // The owner answers whether agents learn; a member never reads or changes it ("learning-policy-v1").
+  learningPolicy: "owner",
+  setLearningPolicy: "owner",
   upkeepRuns: "owner",
   upkeepUndo: "owner",
   upkeepStop: "owner",
@@ -217,6 +224,7 @@ const POLICY = {
   stopHelper: ["agents", "chat"],
   changeChatGoal: "owner",
   childWorkDetail: ["agents", "view"],
+  messageWorker: ["agents", "chat"],
   unqueue: ["agents", "chat"],
   sendNow: ["agents", "chat"],
   retry: ["agents", "chat"],
@@ -232,6 +240,8 @@ const POLICY = {
   // Holds are the computer's provider accounts: a member may see them, only the owner ends one early.
   modelHolds: ["settings", "view"],
   clearModelHold: "owner",
+  // Orchestration rules ("orchestration-rules-v1") are the owner's settings; the preview reads them.
+  previewOrchestration: "owner",
   providers: ["settings", "view"],
   harnesses: ["settings", "view"],
   setProviderEnabled: "owner",
@@ -386,10 +396,13 @@ const POLICY = {
   "market.recipeDraftPreview": "owner",
   "market.recipeDraftInstall": "owner",
   "market.recipeDraftExport": "owner",
-  // The direct apps catalog: anyone who sees tools may read it. Adding one can start a program on
-  // the computer and stores keys in its vault, so it is the owner's, as a sign-in is.
+  // The direct apps catalog: anyone who sees tools may read it. A member who may use tools adds
+  // their own accounts ("app-accounts-v1"): the computer makes each one theirs alone, used only in
+  // their turns, and never lets them change the owner's or another member's (desktop/mcp-catalog.mjs).
   "mcpCatalog.list": ["mcp", "view"],
-  "mcpCatalog.add": "owner",
+  "mcpCatalog.add": ["mcp", "use"],
+  "mcpCatalog.addMail": ["mcp", "use"],
+  "mcpCatalog.removeAccount": ["mcp", "use"],
   saveSkill: ["skills", "create"],
   removeSkill: ["skills", "delete"],
   setSkillEnabled: ["skills", "manage"],
@@ -400,9 +413,13 @@ const POLICY = {
   setSourceRecordTypes: "owner",
   removeMcpServer: ["mcp", "delete"],
   testMcpServer: ["mcp", "use"],
-  signInMcpServer: "owner",
-  cancelMcpSignIn: "owner",
-  signOutMcpServer: "owner",
+  // A member signs in only to their own accounts: the computer checks the server is theirs (desktop/device-call.mjs).
+  signInMcpServer: ["mcp", "use"],
+  cancelMcpSignIn: ["mcp", "use"],
+  signOutMcpServer: ["mcp", "use"],
+  // A sign-in in the phone's own browser, on the member's own account only (MEMBER_SERVER_CALLS below).
+  "link.startMcpSignIn": ["mcp", "use"],
+  "link.finishMcpSignIn": ["mcp", "use"],
   importMcpServers: "owner",
   credentials: "owner",
   removeCredential: "owner",
@@ -430,6 +447,10 @@ const POLICY = {
   addProjectArtifact: "owner",
   removeProjectArtifact: "owner",
   projectArtifacts: ["projects", "files"],
+  // A project's notebook ("project-notebook-v1") reads bots' notes from work nobody watched, and writes as the owner: the owner's alone.
+  projectNotebook: "owner",
+  saveProjectNote: "owner",
+  resolveProjectNote: "owner",
   updateTodo: ["projects", "contribute"],
   deleteTodo: ["projects", "deleteTodo"],
   moveTodo: ["projects", "contribute"],
@@ -490,6 +511,16 @@ const POLICY = {
   "plugins.setEnabled": ["plugins", "manage"],
   "plugins.update": ["plugins", "manage"],
   "plugins.uninstall": ["plugins", "uninstall"],
+  // Standalone hooks run a command on this computer at a chat's events: the owner's alone ("hooks-v1").
+  "hooks.list": "owner",
+  "hooks.create": "owner",
+  "hooks.update": "owner",
+  "hooks.setEnabled": "owner",
+  "hooks.remove": "owner",
+  "hooks.test": "owner",
+  "hooks.runs": "owner",
+  "market.hookPreview": "owner",
+  "market.hookInstall": "owner",
   "piPackages.browse": ["plugins", "view"],
   "piPackages.preview": ["plugins", "view"],
   "piPackages.list": ["plugins", "view"],
@@ -554,9 +585,12 @@ const POLICY = {
   "link.voice.speak": ["agents", "chat"],
   "link.voice.live": ["agents", "chat"],
   "link.voice.endLive": ["agents", "chat"],
-  "link.device.sources": "owner",
-  "link.device.answer": "owner",
-  "link.device.file": "owner",
+  // A person's own phone: its switches, and answers to what bots ask of it. The link binds each to the
+  // calling device (server.mjs), so a member only ever reaches their own phone ("member-device-v1").
+  "link.device.sources": ["agents", "chat"],
+  "link.screenAssist": "owner",
+  "link.device.answer": ["agents", "chat"],
+  "link.device.file": ["agents", "chat"],
   "link.device.geofence": "owner",
   "link.browser.state": "owner",
   "link.browser.answer": "owner",
@@ -845,6 +879,8 @@ const ISOLATED_CALLS = new Set([
   "wikiTree", "wikiPage", "saveWikiPage", "workflowsList", "projectArtifacts", "artifacts.read", "artifacts.thumbnail",
   "addTodo", "updateTodo", "moveTodo", "deleteTodo", "saveTask", "moveTask",
 ]);
+/** The calls on one tool server (its id first) that a member may make only on an account of their own. */
+const MEMBER_SERVER_CALLS = new Set(["setMcpServerEnabled", "removeMcpServer", "testMcpServer", "signInMcpServer", "cancelMcpSignIn", "signOutMcpServer", "link.startMcpSignIn", "link.finishMcpSignIn"]);
 const SELF_METHODS = new Set([
   "link.push.register",
   "link.push.prefs",
@@ -864,7 +900,7 @@ const SELF_METHODS = new Set([
   "link.feedback.send",
 ]);
 const BOT_METHODS = new Set(["updateBot", "setBotProactive", "proactiveAct", "proactiveTraces", "proactiveTrace", "setBotFlags", "makePrimary", "reorderBots", "deleteBot", "duplicateBot", "setBotAccess", "setBotIntegrations", "botTools", "setBotToolPolicy", "botMemory", "setBotMemory", "botMemoryHistory", "botMemorySearch", "botMemoryExplain", "botMemoryForget", "botMemoryUndoForget", "botMemoryErase", "setBotContinuityShare", "botMemoryImportConnectors", "botMemoryImportUploadChunk", "botMemoryImportParse", "botMemoryImportStatus", "botMemoryImportConfirm", "botMemoryImportCancel", "botProfile", "setBotProfile", "botVoiceContext", "rebuildBotVoiceContext", "botLearning", "setBotLearning", "saveTemplate", "exportTemplateText", "link.setLook"]);
-const CHAT_METHODS = new Set(["changeMainFork", "setChatFlags", "renameChat", "regenerateChatTitle", "exportChatText", "deleteChat", "forkChat", "reactToMessage", "chat.a2uiAction", "chat.a2uiFunction", "chat.a2uiPatchData", "warmChat", "setChatProject", "recordVoiceLine", "send", "stop", "stopHelper", "childWorkDetail", "unqueue", "sendNow", "compact", "sideQuestion", "clearApprovals", "link.messages", "link.step", "sidePane", "changeSchedule", "link.voice.live", "link.team.inviteToChat", "link.team.removeFromChat", "link.chats.setSection", "link.chats.setMessagePin", "mcpApps.view", "mcpApps.callTool", "mcpApps.readResource", "images.retry"]);
+const CHAT_METHODS = new Set(["changeMainFork", "setChatFlags", "renameChat", "regenerateChatTitle", "exportChatText", "deleteChat", "forkChat", "reactToMessage", "chat.a2uiAction", "chat.a2uiFunction", "chat.a2uiPatchData", "warmChat", "setChatProject", "recordVoiceLine", "send", "stop", "stopHelper", "childWorkDetail", "messageWorker", "unqueue", "sendNow", "compact", "sideQuestion", "clearApprovals", "link.messages", "link.step", "sidePane", "changeSchedule", "link.voice.live", "link.team.inviteToChat", "link.team.removeFromChat", "link.chats.setSection", "link.chats.setMessagePin", "mcpApps.view", "mcpApps.callTool", "mcpApps.readResource", "images.retry"]);
 /** What only the person who started a chat (or the owner) may do to it; someone invited may not. */
 const CREATOR_METHODS = new Set(["changeMainFork", "renameChat", "regenerateChatTitle", "deleteChat", "setChatProject", "changeSchedule", "setModel", "clearApprovals", "compact", "link.team.inviteToChat"]);
 /** A routine is its chat: these take the routine's (chat's) id first ("routine-owner-v1"). */
@@ -1036,9 +1072,9 @@ export const itemSeenAt = (view, spaceId, itemId) => Math.max(Number(view.seen[s
  * and links are off (the relay is off).
  */
 function linkFields(share, context, spaceId) {
-  const link = share.access === "link" && share.share && context.linkOf ? context.linkOf(share.share) : null;
+  const link = share.share && context.linkOf ? context.linkOf(share.share) : null;
   const leaving = context.leaving?.has?.(spaceId) === true;
-  return { ...(link && { link }), ...(leaving ? { linkState: "leaving" } : share.access === "link" && !link && context.linkOf && { linkState: "off" }) };
+  return { ...(link && { link }), ...(leaving ? { linkState: "leaving" } : (share.access === "link" || share.share) && !link && context.linkOf && { linkState: "off" }) };
 }
 
 /**
@@ -1075,11 +1111,17 @@ export function spaceView(team, records, person, context = {}) {
     const plainIdx = pinOrder.indexOf(space.id);
     return plainIdx >= 0 ? plainIdx : undefined;
   };
-  const summaries = open.map(({ space, can }) => {
+  const summaries = open.flatMap(({ space, can }) => {
     const share = spaceShare(team, space.id);
     const maker = makerOf(space);
     const mine = maker === person;
     const items = (Array.isArray(space.items) ? space.items : []).filter((item) => sees(item.botId));
+    const apps = Array.isArray(space.apps) ? space.apps.filter(app => sees(app.botId) && (!app.hidden || acts(can))).map(app => ({
+      id: app.id, title: app.title, key: app.key, kind: app.kind, ...(app.hidden && { hidden: true }),
+      changed: (Number(app.updatedAt) || 0) > itemSeenAt(view, space.id, app.id) && app.by !== person,
+    })) : undefined;
+    // The title of a standalone Space is itself the app's title.
+    if (space.standalone && !apps?.length && (space.apps?.length || can !== "own")) return [];
     const picked = share.access === "members" && share.grants.some((grant) => grant.id === person);
     // "Once a day" for a space the person made or was picked for; off for one shared with everyone, and for a member's as the owner sees it.
     const notify = ["off", "daily", "all"].includes(view.notify[space.id]) ? view.notify[space.id] : mine || picked ? "daily" : "off";
@@ -1088,6 +1130,8 @@ export function spaceView(team, records, person, context = {}) {
     return {
       id: space.id,
       name: space.name,
+      ...(apps && { apps }),
+      ...(space.standalone && { standalone: true, ...(can === "own" && { external: !!share.share }) }),
       ...(BUILTINS.includes(space.builtin) && { builtin: space.builtin }),
       by: { id: maker, name: nameOf(maker) },
       mine,
@@ -1207,6 +1251,7 @@ function spaceRule(principal, team, role, method, args, lookups) {
       const from = panel ? spaceOf(panel.spaceId) : null;
       const leaving = canIn(from);
       if (!leaving) return GONE_PANEL;
+      if (args[1]?.standalone && (leaving !== "own" || args[1].spaceId !== from.id || !visible(role, panel.botId))) return MAKER_ONLY;
       if (leaving !== "own" && panel.createdBy !== me) return MAKER_ONLY;
       return change(spaceOf(args[1]?.spaceId), GONE_SPACE);
     }
@@ -1260,6 +1305,11 @@ function spaceRule(principal, team, role, method, args, lookups) {
       const refusal = own(space);
       if (refusal) return refusal;
       const after = spaceShare({ spaces: { [space.id]: args[1] } }, space.id);
+      if (space.standalone && (args[1]?.external !== undefined || args[1]?.access === "link")) {
+        if (args[1]?.external === false || spaceShare(team, space.id).share) return "";
+        if (!may("manage")) return "Your team role can't do that.";
+        return team?.linkSharing === true ? "" : "The owner hasn't turned on sharing by link for members.";
+      }
       if (!widensShare(spaceShare(team, space.id), after)) return "";
       if (!may("manage")) return "Your team role can't do that.";
       return after.access === "link" && team?.linkSharing !== true ? "The owner hasn't turned on sharing by link for members." : "";
@@ -1668,11 +1718,15 @@ export const OWNER_DEVICE_ONLY = new Set([
   "avatars.generate", "avatars.result", "avatars.cancel", "avatars.save", "avatars.list", "avatars.read",
   "personalities", "setPersonality", "market.personalityList", "market.personalityPreview",
   "artifacts.saveMarkdown",
+  // The owner's learning consent and per-agent switches ("learning-policy-v1"): their own phone or computer only.
+  "learningPolicy", "setLearningPolicy",
   "market.recipeDraftPreview", "market.recipeDraftInstall", "market.recipeDraftExport",
   "chat.confirmRecipeWorkflow",
   "chat.saveWidget",
   "link.screen.tab",
   "inboxTodos",
+  // A hook is a command that runs on this computer: made, changed, tried and installed from the owner's phone or computer, never a gadget.
+  "hooks.create", "hooks.update", "hooks.setEnabled", "hooks.test", "hooks.remove", "market.hookInstall",
   // Saved credentials, password managers, Proton Pass, standing credential grants and their audit, and the tool
   // servers' credentials: a gadget's own calls never need them (gadget/docs/contract.md), and a gadget's key sits
   // in its flash memory, so these stay with the owner's phone or computer.
@@ -1697,7 +1751,7 @@ export const OWNER_DEVICE_ONLY = new Set([
   "link.host.status", "link.host.setRelay", "link.host.resetRelay", "link.host.setScreen",
   // Usage and diagnostics: the computer's Object and Device IDs, and the switch. A gadget neither reads the ids nor
   // undoes a phone's off.
-  "telemetryStatus", "setTelemetry",
+  "hostResources", "telemetryStatus", "setTelemetry",
   // Permanent memory erase (personal-continuity-spec.md §4.5) and memory import (§9): owner's phone or computer only, never a gadget.
   "botMemoryErase",
   "botMemoryImportConnectors",
@@ -1739,6 +1793,7 @@ export function authorize(principal, team, method, args = [], lookups = {}) {
     return BROWSER_ALLOWED_METHODS.has(method) ? "" : "A browser extension can only sync its browser tasks and send browser results.";
   }
   if (isComputerUseSettingsCall(method, args) && (principal?.kind !== "owner" || lookups.gadget)) return "Change computer-use settings on the owner's phone or computer.";
+  if (method === "setModel" && args[0] === "avatar" && (principal?.kind !== "owner" || lookups.gadget)) return "Choose the avatar model on the owner's phone or computer.";
   if (lookups.gadget) {
     if (method === "setModel" && args[0] === "decision") {
       return "Change computer-use settings on the owner's phone or computer.";
@@ -1805,6 +1860,8 @@ export function authorize(principal, team, method, args = [], lookups = {}) {
     action = "view";
   }
   if (!hasAction(role.perms, scope, action)) return "Your team role can't do that.";
+  // The link's own calls reach the app with no caller, so whose server it is is checked here (the app checks its own calls again).
+  if (MEMBER_SERVER_CALLS.has(method) && lookup("mcpServer", args[0], lookups)?.person !== principal.memberId) return "Only its owner can change that tool.";
   if (method === "inboxTodos" && args[0]?.assignTo !== undefined) return "Only the owner can assign a personal to-do.";
   if (method === "setModel" && !["chat", "bot"].includes(args[0])) return "Only the owner can change shared model defaults.";
   if (scope === "agents" && action === "chat" && !hasAction(role.perms, "chats", "view")) return "Your role needs access to chats.";
@@ -2276,6 +2333,10 @@ export function filterParts(parts, principal, team, extra = {}) {
     active: (live.active ?? []).filter((id) => ownChats.has(id)),
   };
   out.runs = (parts.runs ?? []).filter((run) => ownChats.has(run.chatId));
+  // A member's own phones: their switches, and what bots ask of them. Never anyone else's.
+  const myDevices = new Set((extra.memberDevices ?? []).map((device) => device.id));
+  if ("phones" in parts) out.phones = Object.fromEntries(Object.entries(parts.phones ?? {}).filter(([id]) => myDevices.has(id)));
+  if ("asks" in parts) out.asks = (parts.asks ?? []).filter((ask) => myDevices.has(ask.deviceId));
   // Subagents and teammate workers ("child-work-v1") go with their parent chat.
   if (Array.isArray(parts.childWork)) out.childWork = parts.childWork.filter((child) => ownChats.has(child.chatId));
   for (const name of Object.keys(parts)) {
@@ -2319,7 +2380,8 @@ export function filterParts(parts, principal, team, extra = {}) {
     out.board = can("today") ? (parts.board ?? []).filter((item) => !item.botId || botIds.has(item.botId)) : [];
   }
   out.skills = can("skills") ? scrub(parts.skills ?? emptySkills) : emptySkills;
-  out.mcp = can("mcp") ? scrub(parts.mcp ?? []).map((server) => (server && typeof server === "object" ? (({ backgroundSync: _bg, recordTypes: _rt, inferredRecordTypes: _irt, ...rest }) => rest)(server) : server)) : [];
+  // A member sees the shared tool servers and their own accounts, never another member's (app accounts).
+  out.mcp = can("mcp") ? scrub((parts.mcp ?? []).filter((server) => !server?.person || server.person === me)).map((server) => (server && typeof server === "object" ? (({ backgroundSync: _bg, recordTypes: _rt, inferredRecordTypes: _irt, ...rest }) => rest)(server) : server)) : [];
   out.plugins = can("plugins") ? scrub(parts.plugins ?? []) : [];
   out.settings = can("settings") ? Object.fromEntries(Object.entries(parts.settings ?? {}).filter(([name]) => MEMBER_PREFERENCE_FIELDS.includes(name))) : {};
   if ((can("agents") || can("settings")) && (typeof view.showRoutineChats === "boolean" || Object.hasOwn(parts.settings ?? {}, "showRoutineChats"))) {
@@ -2348,7 +2410,7 @@ export function filterParts(parts, principal, team, extra = {}) {
     out.team.people = out.team.people.filter((person) => known.has(person.id));
   }
   const ownAvatar = avatarOf(team, principal.memberId);
-  const capabilities = parts.meta?.capabilities?.filter((name) => name !== COMPUTER_USE_MODEL_CAP && name !== "personalities-v1" && name !== "generated-avatars-v1");
+  const capabilities = parts.meta?.capabilities?.filter((name) => name !== COMPUTER_USE_MODEL_CAP && name !== AVATAR_MODEL_CAP && name !== "personalities-v1" && name !== "generated-avatars-v1");
   out.meta = { ...(parts.meta ?? {}), ...(capabilities && { capabilities }), you: { kind: "member", memberId: principal.memberId, name: principal.name, ...(ownAvatar && { avatar: ownAvatar }) } };
   return out;
 }

@@ -13,7 +13,9 @@ import { PERSONALITY_METHODS, SHOP_WALLET_METHODS, WALLET_PROFILE_METHODS } from
 import { isComputerUseSettingsCall } from "./link/settings-sync.mjs";
 
 // Private Wallet forms and shop grants follow the Settings computer only. Their values never pick a computer.
-const SETTINGS_WALLET_CALLS = new Set([...WALLET_PROFILE_METHODS, ...SHOP_WALLET_METHODS]);
+/** Host-wide learning follows Settings. A bot's own switch follows its scoped ID instead. */
+export const LEARNING_POLICY_METHODS = ["learningPolicy", "setLearningPolicy"];
+const SETTINGS_WALLET_CALLS = new Set([...WALLET_PROFILE_METHODS, ...SHOP_WALLET_METHODS, ...LEARNING_POLICY_METHODS]);
 
 export const LOCAL_HOST_ID = "local";
 export const SCOPED_PREFIX = "rh~";
@@ -31,8 +33,8 @@ export function activeSettingsHostId(chosen, remotes = []) {
 export function settingsViewFor(chosen, remotes) {
   const entry = remotes.find(({ host }) => host.id === chosen);
   if (!entry) return undefined;
-  const { settings, team, adminMode, mcpServers, plugins, skills, providers, remotePhones, macTools, proactive } = entry.snapshot;
-  return { host: entry.host, settings, team, adminMode, mcpServers, plugins, skills, providers, remotePhones, macTools,
+  const { settings, team, adminMode, mcpServers, plugins, skills, providers, remotePhones, macTools, proactive, hooks } = entry.snapshot;
+  return { host: entry.host, settings, team, adminMode, mcpServers, plugins, skills, providers, remotePhones, macTools, ...(hooks && { hooks }),
     ...(proactive && { proactive: { enabled: proactive.enabled, chatMode: proactive.chatMode } }) };
 }
 
@@ -46,6 +48,19 @@ export function checkSettingsTarget(guard, host, settings, member = false) {
   if (!current || !Object.hasOwn(current, guard.key) || current[guard.key] !== guard.after) {
     throw new Error("This setting changed elsewhere. Nothing was undone.");
   }
+}
+/**
+ * Bind writes to the bot's computer or, for host-wide changes, the Settings computer.
+ * Never redirect a retry after switching computers.
+ */
+export function checkLearningTarget(args, target, unified = false) {
+  if (args.length !== 2) throw new Error("Name the computer this learning change is for.");
+  const expected = args.pop();
+  if (unified && args[0]?.agent) {
+    if (args[0].learn !== undefined || args[0].showUpdates !== undefined) throw new Error("Change the bot's learning switch separately.");
+    target = hostOfId(args[0].agent.botId);
+  }
+  if (expected !== target) throw new Error("The selected computer changed. Nothing was saved there.");
 }
 export const MERGED_BUILTIN_PREFIX = "unified~builtin~";
 const MERGEABLE_BUILTINS = new Set(["today", "feed", "ideas", "goals"]);
@@ -123,6 +138,29 @@ function mapKeys(record, mapKey, mapValue) {
     out[mapKey(key)] = mapValue ? mapValue(value, key) : value;
   }
   return out;
+}
+
+// Live snapshots, older pages and queued cards all name the same computer's bots.
+// An external principal's ID and a cross-device sender's own IDs are not local bot IDs.
+function scopeChatMessage(msg, s) {
+  if (!msg || typeof msg !== "object") return msg;
+  const sender = from => ({ ...from, botId: s(from.botId), ...(hasText(from.chatId) && { chatId: s(from.chatId) }) });
+  return {
+    ...msg,
+    ...(hasText(msg.botId) && { botId: s(msg.botId) }),
+    ...(hasText(msg.runId) && { runId: s(msg.runId) }),
+    ...(hasText(msg.steeredRunId) && { steeredRunId: s(msg.steeredRunId) }),
+    ...(hasText(msg.agent?.botId) && { agent: { ...msg.agent, botId: s(msg.agent.botId) } }),
+    ...(msg.handoffFrom?.via === "thread" && { handoffFrom: sender(msg.handoffFrom) }),
+    ...(msg.from?.kind === "bot" && msg.from.via !== "remote" && !msg.from.hostId && { from: sender(msg.from) }),
+    ...(msg.actionCard && { actionCard: scopeActionCard(msg.actionCard, s) }),
+    ...(msg.projectCard && { projectCard: {
+      ...msg.projectCard,
+      ...(hasText(msg.projectCard.chatId) && { chatId: s(msg.projectCard.chatId) }),
+      ...(hasText(msg.projectCard.taskId) && { taskId: s(msg.projectCard.taskId) }),
+      ...(hasText(msg.projectCard.botId) && { botId: s(msg.projectCard.botId) }),
+    } }),
+  };
 }
 
 function scopeActionCard(card, s) {
@@ -273,20 +311,7 @@ export function scopeRemoteSnapshot(snap, { hostId, hostName, member = false, te
       })),
     }),
     ...(Array.isArray(chat.messages) && {
-      messages: chat.messages.map((msg) => ({
-        ...msg,
-        ...(hasText(msg?.botId) && { botId: s(msg.botId) }),
-        ...(hasText(msg?.runId) && { runId: s(msg.runId) }),
-        ...(msg?.actionCard && { actionCard: scopeActionCard(msg.actionCard, s) }),
-        ...(msg?.projectCard && {
-          projectCard: {
-            ...msg.projectCard,
-            ...(hasText(msg.projectCard.chatId) && { chatId: s(msg.projectCard.chatId) }),
-            ...(hasText(msg.projectCard.taskId) && { taskId: s(msg.projectCard.taskId) }),
-            ...(hasText(msg.projectCard.botId) && { botId: s(msg.projectCard.botId) }),
-          },
-        }),
-      })),
+      messages: chat.messages.map(msg => scopeChatMessage(msg, s)),
     }),
     ...meta,
   }));
@@ -382,6 +407,7 @@ export function scopeRemoteSnapshot(snap, { hostId, hostName, member = false, te
     ? snap.spaces.map((space) => ({
         ...space,
         id: s(space.id),
+        ...(Array.isArray(space.apps) && { apps: space.apps.map(app => ({ ...app, id: s(app.id) })) }),
         ...(hasText(space.projectId) && { projectId: s(space.projectId) }),
         ...meta,
       }))
@@ -418,7 +444,7 @@ export function scopeRemoteSnapshot(snap, { hostId, hostName, member = false, te
     emotes: mapKeys(snap.emotes, s, (e) => (e && typeof e === "object" ? { ...e, ...(hasText(e.botId) ? { botId: s(e.botId) } : {}) } : e)),
     ...(snap.compactions && { compactions: mapKeys(snap.compactions, s) }),
     typing: mapKeys(snap.typing, s),
-    queued: mapKeys(snap.queued, s),
+    queued: mapKeys(snap.queued, s, items => Array.isArray(items) ? items.map(msg => scopeChatMessage(msg, s)) : items),
     ...(snap.steerable && { steerable: mapKeys(snap.steerable, s) }),
     tasks,
     ...(workflows && { workflows }),
@@ -546,6 +572,8 @@ export function composeUnifiedDesktopState(localSnap, { localName = "This comput
 
   return {
     ...local,
+    // A private store belongs to one computer, not to every chat in this view.
+    improvement: undefined,
     artifacts: { revision: artifactRevision },
     // Only the grants used by Inbox. Never substitute the local owner's role for a member.
     inboxMembers: Object.fromEntries(remotes.flatMap(({ host, snapshot }) => {
@@ -558,7 +586,7 @@ export function composeUnifiedDesktopState(localSnap, { localName = "This comput
     // defaults and grants of the computer whose catalog they are showing.
     modelPickerHosts: Object.fromEntries(remotes.map(({ host, snapshot }) => {
       const me = snapshot?.team?.me;
-      const keys = ["model", "fastMode", "backupModel", "routineModel", "subagentModel", "computerUseModel", "compactionModel", "upkeepModel"];
+      const keys = ["model", "fastMode", "backupModel", "routineModel", "subagentModel", "computerUseModel", "avatarModel", "compactionModel", "upkeepModel"];
       const defaults = Object.fromEntries(keys.filter((key) => snapshot?.settings?.[key] !== undefined).map((key) => [key, snapshot.settings[key]]));
       return [host.id, { defaults, ...(me && { memberId: me.memberId, agents: me.role?.perms?.agents, today: me.role?.perms?.today }) }];
     })),
@@ -659,6 +687,7 @@ export function mergeUnifiedDesktopSpaces(hostSpaces, { primaryHostId = LOCAL_HO
       result.push({
         ...restBase,
         id: mergedBuiltinSpaceId(builtin),
+        apps: group.every(g => Array.isArray(g.entry.apps)) ? group.flatMap(g => g.entry.apps) : undefined,
         builtin,
         mine: true,
         count: totalCount,
@@ -839,6 +868,16 @@ export function rescopeResult(name, hostId, result) {
   if (name === "interjectTask" && result && typeof result === "object" && hasText(result.id)) {
     return { ...result, id: s(result.id) };
   }
+  // A notebook's notes keep their own ids (a note is named with its project); their bot and task are scoped.
+  const scopeNote = (note) => note && typeof note === "object" ? {
+    ...note,
+    ...(hasText(note.botId) && { botId: s(note.botId) }),
+    ...(hasText(note.task?.id) && { task: { ...note.task, id: s(note.task.id) } }),
+  } : note;
+  if (name === "projectNotebook" && result && typeof result === "object" && Array.isArray(result.notes)) {
+    return { ...result, notes: result.notes.map(scopeNote), ...(Array.isArray(result.related) && { related: result.related.map(scopeNote) }) };
+  }
+  if (name === "saveProjectNote" || name === "resolveProjectNote") return scopeNote(result);
   if (name === "forkChat" && typeof result === "string") return s(result);
   // Artifacts keep their host's IDs scoped, so a later read, thumbnail or copy goes back to it.
   const scopeArtifact = (item) => item && typeof item === "object" ? {
@@ -947,12 +986,7 @@ export function rescopeResult(name, hostId, result) {
       ...result,
       ...(hasText(result.chatId) && { chatId: s(result.chatId) }),
       ...(Array.isArray(result.messages) && {
-        messages: result.messages.map((m) => ({
-          ...m,
-          ...(hasText(m?.botId) && { botId: s(m.botId) }),
-          ...(hasText(m?.runId) && { runId: s(m.runId) }),
-          ...(m?.actionCard && { actionCard: scopeActionCard(m.actionCard, s) }),
-        })),
+        messages: result.messages.map(msg => scopeChatMessage(msg, s)),
       }),
       ...(Array.isArray(result.runs) && {
         runs: result.runs.map((r) => ({
@@ -964,6 +998,7 @@ export function rescopeResult(name, hostId, result) {
       }),
     };
   }
+  if (name === "spaces.movePanel" && hasText(result?.id)) return { ...result, id: s(result.id) };
   if (name === "spaces.read" && result && typeof result === "object") {
     const seenItems = result.seenItems && typeof result.seenItems === "object"
       ? Object.fromEntries(Object.entries(result.seenItems).map(([k, v]) => [s(k), v]))
@@ -1107,6 +1142,7 @@ const PEOPLE_GRAPH_CALLS = new Set([
 ]);
 
 const HOST_SCOPED_CALLS = new Set([
+  "hostResources",
   "providers",
   "setProviderEnabled",
   "providerConfigure",
@@ -1183,6 +1219,8 @@ const HOST_SCOPED_CALLS = new Set([
   "skillsCatalog.featured",
   "mcpCatalog.list",
   "mcpCatalog.add",
+  "mcpCatalog.addMail",
+  "mcpCatalog.removeAccount",
   "saveMcpServer",
   "setMcpServerEnabled",
   "removeMcpServer",
@@ -1300,6 +1338,16 @@ const HOST_SCOPED_CALLS = new Set([
   "market.packInstall",
   "market.templatePreview",
   "market.templateInstall",
+  // Standalone hooks are each computer's own ("hooks-v1", "hooks-market-v1").
+  "market.hookPreview",
+  "market.hookInstall",
+  "hooks.list",
+  "hooks.create",
+  "hooks.update",
+  "hooks.setEnabled",
+  "hooks.remove",
+  "hooks.test",
+  "hooks.runs",
   "market.recipeList",
   "market.recipePreview",
   "market.recipeInstall",
@@ -1338,7 +1386,7 @@ const HOST_SCOPED_CALLS = new Set([
 // Host-level settings route before scanning arguments. Names and form values are never routes.
 const SETTINGS_ONLY = new Set([
   "saveSkill", "addSkillFolder", "addSkillFolderAt", "skills.upload", "skillsCatalog.install", "market.skillInstall", "market.packInstall",
-  "saveMcpServer", "importMcpServers", "importMcpServerFile", "mcpCatalog.add",
+  "saveMcpServer", "importMcpServers", "importMcpServerFile", "mcpCatalog.add", "mcpCatalog.addMail", "mcpCatalog.removeAccount",
   "market.recipeDraftPreview", "market.recipeDraftInstall", "market.recipeDraftExport",
   "externalAgentsOverview", "externalAgentDetail", "externalAgentCreateInvitation", "externalAgentRevokeInvitation",
   "externalAgentSetRole", "externalAgentSetOverrides", "externalAgentSetSetup", "externalAgentRevoke",
@@ -1350,7 +1398,7 @@ const SETTINGS_ONLY = new Set([
     return capability === "node-remote-v1" || (capability === "credentials-v1" && !HOST_SCOPED_CALLS.has(name));
   }),
   "clearApprovals", "setSourceRecordTypes", "setBackgroundSync",
-  "workspaceStats", "workspacePrune", "cacheInfo", "clearCache", "clearNativeBrowserProfile", "testNotification", "modelHolds", "clearModelHold",
+  "workspaceStats", "workspacePrune", "cacheInfo", "clearCache", "clearNativeBrowserProfile", "testNotification", "modelHolds", "clearModelHold", "previewOrchestration",
   "voiceSettings", "voiceOptions", "setVoice", "setVoiceKey", "localVoiceModels", "installLocalVoiceModel",
   "removeLocalVoiceModel", "cancelLocalVoiceModel", "previewLocalVoiceModel",
   "phoneLink", "startPhonePairing", "cancelPhonePairing", "setPhonePerson", "removePhone", "renamePhone",
@@ -1380,6 +1428,8 @@ const FIRST_ID_ONLY_ROUTED_METHODS = new Set([
   "spaces.patchState",
   "spaces.note",
   "spaces.removeNote",
+  // A project's notebook ("project-notebook-v1"): the project picks the computer, never a note's words.
+  "projectNotebook", "saveProjectNote", "resolveProjectNote",
 ]);
 
 /**
@@ -1416,12 +1466,23 @@ export function hostListRoute(name, args = []) {
   return { hostId, args: next };
 }
 
+function agentPolicyRoute(name, args) {
+  if (name === "learningPolicy" && hasText(args[0])) return { hostId: hostOfId(args[0]), args: [] };
+  if (name !== "setLearningPolicy" || !args[0]?.agent) return null;
+  const { agent } = args[0];
+  return { hostId: hostOfId(agent.botId), args: [{ ...args[0], agent: { ...agent, botId: unscopeId(agent.botId) } }] };
+}
+
 export function routeUnifiedCall(name, args = [], { settingsHost = LOCAL_HOST_ID, availableHostIds = null } = {}) {
   // Only remoteWindow's guarded, bound route may carry personal titles.
   if (name === "inboxTodos") return { kind: "unavailable", hostId: settingsHost, error: "Reopen My to-dos on that computer." };
+  if (name === "improvementRead" || name === "improvementMutate") {
+    return { kind: "unavailable", hostId: settingsHost, error: "Open one computer to use Following up." };
+  }
   // Wallet form values never select a computer. Model lists can explicitly name theirs.
   const libraryOnly = PERSONALITY_METHODS.includes(name) && args[0] === null;
-  const target = hostListRoute(name, args) ?? (libraryOnly || SETTINGS_WALLET_CALLS.has(name) || isComputerUseSettingsCall(name, args) ? { hostId: settingsHost, args } : null);
+  const avatarSetting = name === "setModel" && args[0] === "avatar";
+  const target = agentPolicyRoute(name, args) ?? hostListRoute(name, args) ?? (libraryOnly || avatarSetting || SETTINGS_WALLET_CALLS.has(name) || isComputerUseSettingsCall(name, args) ? { hostId: settingsHost, args } : null);
   if (target) {
     if (target.hostId === LOCAL_HOST_ID) return { kind: "local", args: target.args };
     if (Array.isArray(availableHostIds) && !availableHostIds.includes(target.hostId)) {
@@ -1440,6 +1501,10 @@ export function routeUnifiedCall(name, args = [], { settingsHost = LOCAL_HOST_ID
       }
       if (name === "changeChatGoal" && args[1]?.agent) {
         args = [args[0], { ...args[1], agent: unscopeValueForHost(args[1].agent, parsed.hostId) }];
+      }
+      // A notebook's task filter is a task of the same computer.
+      if (name === "projectNotebook" && hasText(args[1]?.task) && parseScopedId(args[1].task)?.hostId === parsed.hostId) {
+        args = [args[0], { ...args[1], task: unscopeId(args[1].task) }];
       }
       return { kind: "remote", hostId: parsed.hostId, name, args: [parsed.rawId, ...args.slice(1)] };
     }

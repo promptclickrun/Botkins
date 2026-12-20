@@ -10,7 +10,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { _electron, expect } from "@playwright/test";
-import { setUpHere, signedInAs } from "./welcome-helper.mjs";
+import { setUpHere, signedInAs, stubModels } from "./welcome-helper.mjs";
 
 const root = mkdtempSync(join(tmpdir(), "botkins-first-run-"));
 const shots = process.env.FIRSTRUN_SHOTS;
@@ -56,6 +56,12 @@ try {
   // An agent's model carries over when the account has it. Signed out, there is no model list to match.
   const models = await page.evaluate(() => window.botkins.models().catch(() => []));
   const model = models.find((m) => m.available && m.id !== "auto");
+  // Continue needs a listed chat model (src/shared/guidedSetup.ts); signed out there is none, so one stands in.
+  if (!model) {
+    await stubModels(app, [{ id: "stub-chat", name: "Stub chat", provider: "copilot", providerName: "GitHub Copilot", efforts: [], available: true }]);
+    await page.reload();
+    await setUpHere(page);
+  }
   const agentFile = (name) => join(root, "home", "agents", name);
   const backend =
     "---\nname: backend-development\ndescription: Backend development specialist for APIs, services, data models, auth, integrations, queues and workers. Use for backend feature work.\n" +
@@ -69,13 +75,20 @@ try {
   writeFileSync(agentFile("README.md"), "# Notes\n\nNot an agent.");
 
   // The whole way in is on the screen: the first step open, the other two waiting.
+  // Design B: the route stays at the left, the step in hand fills one panel.
   const steps = page.locator(".firstrun-step");
   await expect(steps).toHaveCount(3);
-  await expect(steps.locator("h2")).toHaveText(["Connect a model provider", "Create your first bot", "Say hello"]);
+  await expect(steps.locator(".firstrun-step-name")).toContainText(["Provider", "First bot", "First chat"]);
   assert.deepEqual(await steps.evaluateAll((els) => els.map((el) => el.className.replace("firstrun-step ", ""))), ["open", "next", "next"]);
   // The other ways to use Botkins here are links at the foot.
   await page.locator("summary").filter({ hasText: "Advanced setup" }).click();
-  for (const other of ["Connect to another computer", "Join a team", "Set up as a node host"]) await expect(button(other)).toBeVisible();
+  for (const other of ["Pair my phone", "Connect to another computer", "Join a team", "Set up as a node host"]) await expect(button(other)).toBeVisible();
+  // Pair my phone before any provider: phone access and its code, then back.
+  await button("Pair my phone").click();
+  await heading("Pair my phone").waitFor();
+  await shoot("pair-phone");
+  await button("Back").click();
+  await heading("Connect a model provider").waitFor();
   await button("Join a team").click();
   await heading("Join a team").waitFor();
   await button("Back").click();
@@ -85,7 +98,7 @@ try {
   await button("Continue").click();
   await heading("Bring in your agents").waitFor();
   assert.deepEqual(await steps.evaluateAll((els) => els.map((el) => el.className.replace("firstrun-step ", ""))), ["done", "open", "next"]);
-  await expect(steps.first()).toContainText("Connected to GitHub Copilot as octocat.");
+  await expect(steps.first()).toContainText("GitHub Copilot as octocat");
   await expect(heading("Home")).toHaveCount(0);
   await page.getByText("Botkins found 2 agents you already use with GitHub Copilot.", { exact: false }).waitFor();
   const list = page.getByRole("list", { name: "Your GitHub Copilot agents" });

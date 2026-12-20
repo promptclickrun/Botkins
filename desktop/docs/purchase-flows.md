@@ -22,6 +22,10 @@ Use `merchant_global_product` with the result's `productId` as `id` to compare v
 
 Some stores put the card fields in one or more frames from a separate payment site. For a Wallet purchase in the built-in browser, check that site in the Wallet sheet before you approve. Botkins checks the visible fields in the checkout tab, the exact HTTPS recipient, the order and the total again before paying. A new recipient needs a new review. Link and standalone fill keep their existing processor rules.
 
+For a USD checkout with a visible order summary, Botkins can read the items even if the store supplies no checkout ID. Each quantity and price must account for the subtotal. Shipping and tax, less any discount, must bring that subtotal to the final amount. If the summary is ambiguous, Botkins stops before review. A changed item or shipping rate needs a new review even when the total stays the same.
+
+For these summaries, Botkins keeps free-form product details and coupon codes out of the Link request. It checks the selected shipping rate against the summary and stops on conflicting totals or recurring billing terms. If a payment may have gone through, reloading the same cart or changing help text does not permit a retry. Check the merchant for a receipt.
+
 For a loading card form, Wallet checks again once before review. If a regular checkout step is missing, `checkout_recovery` gives the bot the same tab and a specific next step. The bot can fix the form and verify the order without opening Screen or retrying a payment. `merchant_continue` also leaves the tab usable.
 
 Bank and merchant verification can still require you. A `manual_step` pauses only the affected tab. Tell the bot when you finish. Before you take control, a new instruction in the same chat or `payment_cancel` with `handoff.id` releases the tab. If you took private control, you can confirm you're finished in the same chat when the bot requests a fresh snapshot. Use the same device or the local app. You don't need to reopen Screen. The browser still checks for private fields, and resuming never approves a payment.

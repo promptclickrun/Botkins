@@ -32,7 +32,7 @@ function Waiting({ strip, children }: { strip?: ReactNode; children: ReactNode }
   const insets = useSafeAreaInsets();
   const shape = useShape();
   return (
-    <View style={{ flex: 1, backgroundColor: hasBackdrop ? "transparent" : colors.canvas, paddingLeft: shape.left, paddingRight: shape.right, paddingTop: rowTop(insets.top) }}>
+    <View style={{ flex: 1, ...shape.margins, backgroundColor: hasBackdrop ? "transparent" : colors.canvas, paddingLeft: shape.left, paddingRight: shape.right, paddingTop: rowTop(insets.top) }}>
       {hasBackdrop && <BackdropLayer backdrop={backdrop} />}
       {strip}
       <View style={{ paddingHorizontal: space.xl, paddingTop: space.sm }}>
@@ -140,7 +140,7 @@ export default function BotHome({ page }: { /** Opened as a page from the list o
   if (make === "ask")
     return (
       <Waiting strip={strip}>
-        <EmptyState art={<BotAvatar bot={bot} size={96} />} title={bot.name} text="No chat yet." action="Start a chat" onAction={() => void attempt(startBotThread(bot.id))} />
+        <EmptyState art={<BotAvatar bot={bot} size={96} />} title={bot.name} text="No chat yet." action="Start a chat" onAction={() => void attempt(startBotThread(bot.id)).then(id => id && openChat(id))} />
       </Waiting>
     );
   if (failed === bot.id)

@@ -1,0 +1,16 @@
+[
+  {
+    "source": "mobile/src/features/chat/CrewCard.tsx",
+    "route": "Phone Activity > Workers > MCP task > Stop",
+    "test": "mobile/tests/mcp-task-activity.test.ts",
+    "action": "Open the confirmation from the worker row. Dismiss, then request cancellation.",
+    "outcome": "Cancel sends nothing. Request stop sends the local chat and worker IDs once. The pending row no longer offers Stop."
+  },
+  {
+    "source": "mobile/src/features/chat/CrewCard.tsx",
+    "route": "Phone parent chat > Workers > MCP task details > Request stop",
+    "test": "mobile/tests/mcp-task-activity.test.ts",
+    "action": "Request a stop in the worker detail footer and inspect the native confirmation before acting.",
+    "outcome": "The dialog warns that the job may finish first. Only confirmation sends the request, and the button disappears while cancellation is pending."
+  }
+]

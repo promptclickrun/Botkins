@@ -1,0 +1,44 @@
+[
+  {
+    "source": "desktop/src/FrostSheet.tsx",
+    "route": "Desktop chat, live permission, question, form and secure input",
+    "action": "Open the amber response line, minimize the review and use the keyboard to reopen it. Complete a mixed request group.",
+    "outcome": "One dialog opens. Secure titles stay private. Escape restores the draft selection. The group produces a single receipt and checkout stays gated.",
+    "test": "desktop/test/decision-sheets.test.mjs"
+  },
+  {
+    "source": "desktop/src/FrostSheet.tsx",
+    "route": "Desktop task review outside the live queue",
+    "action": "Minimize a review containing feedback, reopen it and approve.",
+    "outcome": "The marked pending title and Respond control stay available, feedback survives and the sheet closes on approval.",
+    "test": "desktop/test/decision-sheets.test.mjs"
+  },
+  {
+    "source": "desktop/src/frost.css",
+    "route": "Desktop chat, pending response lines in light and dark mode",
+    "action": "Inspect the rendered icon, text color and hit target, then tab to the question and reopen it with Enter at narrow width.",
+    "outcome": "The response uses warning text with an alert icon and a target at least 44 px tall. All tested theme surfaces meet 4.5:1. The compact dialog fits the viewport.",
+    "test": "desktop/test/decision-sheets.test.mjs"
+  },
+  {
+    "source": "desktop/src/FrostSheet.tsx",
+    "route": "Desktop worker inspector, active chat menu and compact secondary surfaces",
+    "action": "Open Agents from the chat header, select the waiting worker, open its request and deny it.",
+    "outcome": "The launcher fits the inspector and opens the original decision. Denial clears it, records allow=false and wakes the worker once. All 23 secondary host checks passed.",
+    "test": "desktop/test/alt-launchers.mjs"
+  },
+  {
+    "source": "desktop/src/frost.css",
+    "route": "Desktop Projects, Today, worker, connection and workflow launchers at compact width",
+    "action": "Check secondary response targets at 360 px with larger text in dark mode. Open the Projects question and answer No.",
+    "outcome": "The controls fit their hosts without another glass surface. The Projects launcher is reachable and clears after a single successful continuation.",
+    "test": "desktop/test/alt-launchers.mjs"
+  },
+  {
+    "source": "mobile/src/features/chat/useFeedItems.ts",
+    "route": "Mobile virtualized chat feed, older touched card during a new answer",
+    "action": "Type into a card row, scroll away, stream a later answer with a tool fold and return to the card.",
+    "outcome": "The original card stays mounted once and retains its draft. The fold precedes the live body. No response is submitted by the transition. React renderer with a stand-in list; physical phone and Duo unverified.",
+    "test": "mobile/tests/chat-feed.test.ts"
+  }
+]

@@ -24,8 +24,8 @@ const OPEN = new Set(["pending", "in_progress"]);
 /** The steps of a plan (canvas.mjs mapTodos) that are not done yet. */
 export const openSteps = (todos) => (Array.isArray(todos) ? todos.filter((todo) => OPEN.has(todo?.status)) : []);
 
-/** The open steps as one string, to tell whether a plan moved: ids and texts, whatever their order. */
-export const openSignature = (open) => open.map((step) => String(step.id) + "\u0000" + String(step.title)).sort().join("\u0001");
+/** Starting a pending step is progress. Rewording or reordering the same steps isn't. */
+export const openSignature = (open) => JSON.stringify(open.map(({ id, status }) => [String(id), status]).sort());
 
 const oneLine = (text) => String(text ?? "").replace(/\s+/g, " ").trim();
 
@@ -161,7 +161,8 @@ export function senderKey(item) {
  * Whether a queued message may be read together with the ones beside it: a command (`/compact`) and a
  * spoken line each need a turn of their own. A recipe event is data, not a person's message.
  */
-export const mergeable = (item) => typeof item?.text === "string" && !item.text.startsWith("/") && !item.voiceId && !item.taskReviewId && !item.recipeEvent;
+// A message a hook sent (`hookChain`) is its own turn: read with another, its chain would be lost and the hook would run again.
+export const mergeable = (item) => typeof item?.text === "string" && !item.text.startsWith("/") && !item.voiceId && !item.taskId && !item.taskReviewId && !item.recipeEvent && !item.hookChain;
 
 /**
  * Takes the next turn's messages off the front of a chat's queue: the first one, and each message

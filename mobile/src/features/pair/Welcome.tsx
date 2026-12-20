@@ -1,12 +1,13 @@
 import { Image } from "expo-image";
 import { type Href, router } from "expo-router";
 import { type LucideIcon, Plus, QrCode, UserRound, Users } from "lucide-react-native";
-import { useState } from "react";
 import { ScrollView, useWindowDimensions, View } from "react-native";
 import Animated, { FadeIn, FadeInDown } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { brand, radius, space, T, Tap, useTheme } from "@/ui";
 import { useProfile } from "@/state/profile";
+import { useShape } from "@/ui/useShape";
+import { pairingLayout } from "@/ui/duoLayout";
 import { SETUP_WELCOME_SUBTITLE } from "./onboarding";
 
 // How much of the illustration's ground the panel covers, so the bots stand just above it.
@@ -40,29 +41,32 @@ export default function Welcome() {
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
   const { width, height } = useWindowDimensions();
-  const [panel, setPanel] = useState(0);
+  const { first, second } = pairingLayout({ width, height, insets, shape: useShape() });
   const profile = useProfile((state) => state.session);
-  const art = Math.min(width, 560);
-  // The panel may grow up to just under the wordmark; past that (a small phone, large text) it scrolls.
-  const top = insets.top + space.xxl + WORDMARK * (421 / 1400) + space.lg;
+  // The artwork and the action panel never compete for the same height. Reserve a scrollable
+  // action area even in a short landscape window or when the person uses larger text.
+  const hero = second ? first.height : Math.max(0, Math.min(first.height * 0.45, Math.max(116, first.height - 516)));
+  const word = Math.min(WORDMARK, first.width * 0.72, hero * 0.88);
+  // Only the lower 60% of the image contains the characters. Crop the empty sky, not their faces.
+  const art = Math.min(first.width, 560, Math.max(0, (hero - word * 0.31 - 14) / 0.75));
+  const actions = second ?? { ...first, y: first.y + hero, height: first.height - hero };
   return (
     <View style={{ flex: 1, backgroundColor: brand.peach }}>
-      {panel > 0 && (
-        <Animated.View entering={FadeIn.duration(500)} style={{ position: "absolute", bottom: panel - OVERLAP, left: (width - art) / 2 }} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+      <View style={{ position: "absolute", left: first.x, top: first.y, width: first.width, height: hero, alignItems: "center", overflow: "hidden" }}>
+        <Animated.View entering={FadeIn.duration(500)} style={{ position: "absolute", bottom: -Math.min(OVERLAP, art * 0.18) }} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
           <Image source={require("../../../assets/images/welcome.jpg")} style={{ width: art, height: art * 1.5 }} contentFit="cover" />
         </Animated.View>
-      )}
-      <Animated.View entering={FadeInDown.delay(150).duration(500)} style={{ marginTop: insets.top + space.xxl, alignItems: "center" }}>
-        <Image source={require("../../../assets/images/wordmark.png")} style={{ width: WORDMARK, height: WORDMARK * (421 / 1400) }} contentFit="contain" accessibilityLabel="Botkins" />
-      </Animated.View>
+        <Animated.View entering={FadeInDown.delay(150).duration(500)} style={{ marginTop: Math.min(space.xxl, hero * 0.06) }}>
+          <Image source={require("../../../assets/images/wordmark.png")} style={{ width: word, height: word * (421 / 1400) }} contentFit="contain" accessibilityLabel="Botkins" />
+        </Animated.View>
+      </View>
       <View
-        onLayout={(event) => setPanel(event.nativeEvent.layout.height)}
-        style={{ position: "absolute", left: 0, right: 0, bottom: 0, maxHeight: height - top, backgroundColor: colors.canvas, borderTopLeftRadius: 34, borderTopRightRadius: 34, overflow: "hidden" }}
+        style={{ position: "absolute", left: actions.x, width: actions.width, top: actions.y, bottom: 0, backgroundColor: colors.canvas, borderTopLeftRadius: 34, borderTopRightRadius: 34, overflow: "hidden" }}
       >
         <ScrollView
           bounces={false}
           showsVerticalScrollIndicator={false}
-          contentContainerStyle={{ width: "100%", maxWidth: 560, alignSelf: "center", paddingTop: space.huge - 2, paddingHorizontal: space.xl, paddingBottom: insets.bottom + space.lg, gap: space.md }}
+          contentContainerStyle={{ width: "100%", maxWidth: 560, alignSelf: "center", flexGrow: 1, justifyContent: "center", paddingTop: space.xl, paddingHorizontal: actions.width < 360 ? space.md : space.xl, paddingBottom: insets.bottom + space.lg, gap: space.md }}
         >
           <T variant="title1" center accessibilityRole="header" style={{ marginBottom: space.xs }}>
             Your bots, in your pocket

@@ -26,6 +26,7 @@ export type SectionId =
   | "channels"
   | "github"
   | "skills"
+  | "hooks"
   | "marketplace"
   | "mcp"
   | "credentials"
@@ -75,7 +76,7 @@ export const CHILDREN: Partial<Record<SectionId, SectionId[]>> = {
   appearance: ["sliders", "sidebar"],
   notifications: ["quiet"],
   roster: ["profile", "team", "people", "teamwork", "zones"],
-  tools: ["channels", "github", "mcp", "skills", "marketplace"],
+  tools: ["channels", "github", "mcp", "skills", "hooks", "marketplace"],
   permissions: ["access", "credentials"],
   this: ["computers", "phone", "storage"],
   advanced: ["harness", "running", "images", "node", "experimental", "about", "feedback"],
@@ -86,7 +87,7 @@ export const SECTION_TEXT: Record<SectionId, { label: string; about: string; wor
   overview: { label: "Overview", about: "Team settings and shortcuts.", words: "home quick settings" },
   history: { label: "Recent changes", about: "Review and undo recent preferences.", words: "history undo clock restore" },
   general: { label: "Models & thinking", about: "The team default and thinking level.", words: "general default model fast mode effort reasoning" },
-  defaults: { label: "All defaults", about: "Models for bots, background work and failover.", words: "override model backup failover hold routines subagents compaction compact on resume upkeep background decision classifier routing" },
+  defaults: { label: "All defaults", about: "Models for bots, background work and failover.", words: "override model backup failover hold orchestration rules delegation delegated reasoning effort allowed routines subagents compaction compact on resume upkeep background decision classifier routing avatar generation bot studio drawing" },
   sliders: { label: "Thinking style", about: "Choose how thinking levels look.", words: "slider scene coast current orbit animation" },
   quiet: { label: "Quiet hours", about: "Schedule when notifications are silent.", words: "notifications schedule silence start end overnight" },
   roster: { label: "Team & people", about: "Your bots and teammates.", words: "roster" },
@@ -99,11 +100,12 @@ export const SECTION_TEXT: Record<SectionId, { label: string; about: string; wor
   people: { label: "People", about: "People and groups your bots know about.", words: "people groups relationships aliases closeness contacts family" },
   appearance: { label: "Appearance", about: "Start screen, theme, color, font, and backdrop.", words: "start screen inbox carousel list accent theme dark light mode contrast color backdrop mesh grid font text size bubble avatar animations reduce motion link previews" },
   sidebar: { label: "Side menu", about: "Sidebar places and order.", words: "places order hide show sidebar" },
-  chats: { label: "Chat", about: "Chat display, titles, questions, and learning.", words: "work in chat updates thinking tool calls summary approvals clarification completion position beginning bubble questions self improvement learning upkeep queue steer interrupt usage tokens cost routine chats default project new thread pinned bots chats in inbox half chat full chat" },
+  chats: { label: "Chat", about: "Chat display, titles, questions, and learning.", words: "work in chat updates thinking tool calls summary approvals clarification completion position beginning bubble questions self improvement learning learn as you go show learning updates learning history undo upkeep queue steer interrupt usage tokens cost routine chats default project new thread pinned bots chats in inbox half chat full chat" },
   notifications: { label: "Notifications", about: "Alerts and per-bot filters.", words: "replies routines questions reminders test muted goal letters" },
   channels: { label: "Channels", about: "Slack, Telegram, Discord, and iMessage.", words: "channel hooks slack telegram discord imessage pairing allowlist publish" },
   github: { label: "GitHub", about: "Botkins Agent installations and repos.", words: "github app botkins-agent mention repo install webhook pull request issue" },
   skills: { label: "Skills", about: "Installed skills and folders.", words: "skill scripts commands" },
+  hooks: { label: "Hooks", about: "Commands that run at chat events.", words: "hook hooks lifecycle pre tool post tool formatter lint prettier event command automation" },
   marketplace: { label: "Marketplace", about: "Bots, apps, skills, and more.", words: "market apps plugins agents bots pi packages recipes composio" },
   mcp: { label: "MCP servers", about: "Model Context Protocol tool servers.", words: "mcp server tools oauth catalog" },
   credentials: { label: "Credential Vault", about: "Encrypted API keys and logins.", words: "credentials vault keys secrets passwords proton pass 1password bitwarden" },

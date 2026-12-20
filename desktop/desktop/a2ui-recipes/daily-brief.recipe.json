@@ -3,7 +3,7 @@
   "schemaVersion": 1,
   "protocolVersion": "1.0",
   "id": "botkins/daily-brief",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "author": {
     "id": "botkins",
     "name": "Botkins Editorial"
@@ -271,54 +271,54 @@
       "id": "root",
       "component": "Column",
       "children": [
-        "header-group",
-        "headline-group",
-        "hero-banner",
+        "header_group",
+        "headline_group",
+        "hero_banner",
         "timeline",
-        "overlap-picker",
-        "details-fold",
-        "quiet-blocks-fold",
-        "footer-divider",
-        "footer-notes",
-        "bottom-actions"
+        "overlap_picker",
+        "details_fold",
+        "quiet_blocks_fold",
+        "footer_divider",
+        "footer_notes",
+        "bottom_actions"
       ]
     },
     {
-      "id": "header-group",
+      "id": "header_group",
       "component": "Column",
-      "children": ["eyebrow-text", "meta-text"]
+      "children": ["eyebrow_text", "meta_text"]
     },
     {
-      "id": "eyebrow-text",
+      "id": "eyebrow_text",
       "component": "Text",
       "variant": "eyebrow",
       "text": { "@path": "/eyebrow" }
     },
     {
-      "id": "meta-text",
+      "id": "meta_text",
       "component": "Text",
       "variant": "meta",
       "text": { "@path": "/meta" }
     },
     {
-      "id": "headline-group",
+      "id": "headline_group",
       "component": "Column",
-      "children": ["headline-text", "lead-text"]
+      "children": ["headline_text", "lead_text"]
     },
     {
-      "id": "headline-text",
+      "id": "headline_text",
       "component": "Text",
       "variant": "h2",
       "text": { "@path": "/headline" }
     },
     {
-      "id": "lead-text",
+      "id": "lead_text",
       "component": "Text",
       "variant": "body",
       "text": { "@path": "/lead" }
     },
     {
-      "id": "hero-banner",
+      "id": "hero_banner",
       "component": "Banner",
       "tone": "dawn",
       "heroValue": { "@path": "/banner/heroValue" },
@@ -335,7 +335,7 @@
       "activeId": { "@path": "/activeEventId" }
     },
     {
-      "id": "overlap-picker",
+      "id": "overlap_picker",
       "component": "OptionList",
       "presentation": "inline",
       "title": { "@path": "/overlap/title" },
@@ -345,108 +345,108 @@
       "labelPath": "/overlap/selectedLabel"
     },
     {
-      "id": "details-fold",
+      "id": "details_fold",
       "component": "Collapsible",
       "variant": "row",
       "label": { "@path": "/details/label" },
       "expandedLabel": { "@path": "/details/expandedLabel" },
       "openPath": "/ui/detailsOpen",
-      "child": "details-body"
+      "child": "details_body"
     },
     {
-      "id": "details-body",
+      "id": "details_body",
       "component": "Column",
-      "children": ["details-summary", "details-list"]
+      "children": ["details_summary", "details_list"]
     },
     {
-      "id": "details-summary",
+      "id": "details_summary",
       "component": "Text",
       "variant": "body",
       "text": { "@path": "/details/summary" }
     },
     {
-      "id": "details-list",
+      "id": "details_list",
       "component": "List",
-      "children": { "componentId": "detail-row", "path": "/details/rows" }
+      "children": { "componentId": "detail_row", "path": "/details/rows" }
     },
     {
-      "id": "detail-row",
+      "id": "detail_row",
       "component": "Row",
       "justify": "spaceBetween",
       "align": "start",
-      "children": ["detail-row-time", "detail-row-note"]
+      "children": ["detail_row_time", "detail_row_note"]
     },
     {
-      "id": "detail-row-time",
+      "id": "detail_row_time",
       "component": "Text",
       "variant": "tabular",
       "text": { "@path": "time" }
     },
     {
-      "id": "detail-row-note",
+      "id": "detail_row_note",
       "component": "Text",
       "variant": "body",
       "weight": 1,
       "text": { "@path": "note" }
     },
     {
-      "id": "quiet-blocks-fold",
+      "id": "quiet_blocks_fold",
       "component": "Collapsible",
       "variant": "subtle",
       "label": { "@path": "/quietBlocks/label" },
       "expandedLabel": { "@path": "/quietBlocks/expandedLabel" },
       "openPath": "/ui/quietBlocksOpen",
-      "child": "quiet-blocks-list"
+      "child": "quiet_blocks_list"
     },
     {
-      "id": "quiet-blocks-list",
+      "id": "quiet_blocks_list",
       "component": "List",
-      "children": { "componentId": "quiet-block-row", "path": "/quietBlocks/blocks" }
+      "children": { "componentId": "quiet_block_row", "path": "/quietBlocks/blocks" }
     },
     {
-      "id": "quiet-block-row",
+      "id": "quiet_block_row",
       "component": "Row",
       "justify": "spaceBetween",
       "align": "center",
-      "children": ["quiet-block-time", "quiet-block-title"]
+      "children": ["quiet_block_time", "quiet_block_title"]
     },
     {
-      "id": "quiet-block-time",
+      "id": "quiet_block_time",
       "component": "Text",
       "variant": "tabular",
       "text": { "@path": "time" }
     },
     {
-      "id": "quiet-block-title",
+      "id": "quiet_block_title",
       "component": "Text",
       "variant": "meta",
       "weight": 1,
       "text": { "@path": "title" }
     },
     {
-      "id": "footer-divider",
+      "id": "footer_divider",
       "component": "Divider",
       "axis": "horizontal"
     },
     {
-      "id": "footer-notes",
+      "id": "footer_notes",
       "component": "Checklist",
       "title": { "@path": "/notesTitle" },
       "items": { "@path": "/notes" },
       "showCount": true
     },
     {
-      "id": "bottom-actions",
+      "id": "bottom_actions",
       "component": "Row",
       "justify": "start",
       "align": "center",
-      "children": ["btn-prep", "btn-open-calendar"]
+      "children": ["btn_prep", "btn_open_calendar"]
     },
     {
-      "id": "btn-prep",
+      "id": "btn_prep",
       "component": "Button",
       "variant": "primary",
-      "child": "btn-prep-label",
+      "child": "btn_prep_label",
       "action": {
         "event": {
           "name": "prep_day",
@@ -455,16 +455,16 @@
       }
     },
     {
-      "id": "btn-prep-label",
+      "id": "btn_prep_label",
       "component": "Text",
       "variant": "body",
       "text": "Prep next meeting"
     },
     {
-      "id": "btn-open-calendar",
+      "id": "btn_open_calendar",
       "component": "Button",
       "variant": "default",
-      "child": "btn-open-calendar-label",
+      "child": "btn_open_calendar_label",
       "action": {
         "functionCall": {
           "@call": "openUrl",
@@ -475,7 +475,7 @@
       }
     },
     {
-      "id": "btn-open-calendar-label",
+      "id": "btn_open_calendar_label",
       "component": "Text",
       "variant": "body",
       "text": "Open calendar"

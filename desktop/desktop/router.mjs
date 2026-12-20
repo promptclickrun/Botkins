@@ -25,6 +25,7 @@
 //     the teammate, the task's own turn or the subagent itself) may write, so a rejected draft never leaves a change.
 import { decide } from "./decisions.mjs";
 import { capabilityParity, hasImages, healthFailure, turnNeeds } from "./providers/failover.mjs";
+import { checkDispatch, decisionOnly, EFFORT_ORDER, jobScope, resolveDelegation, scopedRules } from './orchestration.mjs';
 import { billingOf, pricer, ratesFor } from "./pricing/index.mjs";
 import { meterLimit } from "./modeldetails.mjs";
 import { turnLive } from "./child-work.mjs";
@@ -52,7 +53,6 @@ export const PATTERNS = ["single", "cascade", "critique"];
 const RANK = { fast: 0, balanced: 1, frontier: 2 };
 const TIER_OF_RANK = ["fast", "balanced", "frontier"];
 /** Reasoning efforts from least to most, to tell whether an escalation on the same model asks for more. */
-const EFFORT_ORDER = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
 const effortRank = (effort) => (effort ? EFFORT_ORDER.indexOf(effort) : -1);
 
 /**
@@ -494,7 +494,6 @@ export function inferTier(model) {
 }
 
 /** A model that only classifies (a decision model) never answers a chat or sits in the pool. */
-const decisionOnly = (model) => model?.api === "decisions" || /decision/i.test(model?.id ?? model?.model ?? "");
 
 /** The router setting as saved, checked: `{ enabled, pool: [{ provider, model, source?, tier }], preferPlan }`. Throws a sentence. */
 export function routerField(value) {
@@ -1162,6 +1161,7 @@ export function routerGuidance(level, pool = []) {
 /** The trace a reply shows: pattern, models and efforts, why, and the estimated saving. */
 export function routerTrace(r) {
   return {
+    ...(r.orchestration && { orchestration: r.orchestration }),
     level: r.level,
     pattern: r.pattern,
     parent: r.parent,
@@ -1507,7 +1507,7 @@ export class Router {
    * routing overhead), and it is a step of the turn's route. Returns its text, or null when it failed or timed out.
    * Never throws.
    */
-  async leg(chat, run, task, { selection, prompt, role, kind = role, maxTokens, record, timeoutMs = LEG_TIMEOUT_MS, valid = () => true }) {
+  async leg(chat, run, task, { selection, prompt, role, kind = role, maxTokens, record, timeoutMs = LEG_TIMEOUT_MS, valid = () => true, exclude = [], first = true }) {
     const ws = this.ws;
     const step = routeStep(run, { kind, model: selection.model, ...(selection.provider && { provider: selection.provider }), ...(selection.reasoningEffort && { reasoningEffort: selection.reasoningEffort }) });
     ws.saveSoon?.(run);
@@ -1529,7 +1529,16 @@ export class Router {
       if (task?.stopped || task?.ended) throw new Error("stopped");
       await ws.agentWork.acquire(helper, "router");
       if (task?.stopped || task?.ended || ws.closing) throw new Error("stopped");
+      const policy = ws.state?.settings?.orchestrationRules;
+      const resolved = await this.workerSelection(chat, run, record, { selection, role: 'review', botId: record?.botId ?? chat.botId,
+        needs: turnNeeds({ files: false }), exclude, first, critic: role === 'critic' });
+      if (resolved.trace) {
+        selection = resolved.selection;
+        Object.assign(step, { model: selection.model, provider: selection.provider, reasoningEffort: selection.reasoningEffort, orchestration: resolved.trace });
+      }
+      if (task?.stopped || task?.ended || ws.closing) throw new Error('stopped');
       const { provider, hosted } = await ws.runnerFor(selection);
+      await checkDispatch(ws, policy, selection, turnNeeds({ files: false }));
       runner = provider?.id;
       if (!provider?.openSession) throw new Error("no provider");
       const folder = join(ws.dir, "scratch", "router-legs");
@@ -1591,7 +1600,7 @@ export class Router {
         output += data.outputTokens || 0;
       }
       finishStep(step, { status: status === "timeout" ? "failed" : status, ...(status === "timeout" && { reason: "timeout" }), ...(input && { input }), ...(output && { output }) });
-      record?.workers?.push({ ...selection, role, ok: status === "done", ...(status === "timeout" && { timeout: true }) });
+      record?.workers?.push({ ...selection, role, ok: status === "done", ...(step.orchestration && { orchestration: step.orchestration }), ...(status === "timeout" && { timeout: true }) });
       // Health: a timeout, an empty reply, a reply in the wrong format (a judge with no score) or a model error counts
       // against the model; a stop, a content filter or a request too large to send says nothing about it.
       const ok = status === "done" && valid(text);
@@ -1616,7 +1625,7 @@ export class Router {
     if (!judge) return null;
     const selection = selectionOf(judge, effortFor(level, judge.offered, { role: "review", hard, efforts }));
     const budget = legBudget(LEVELS[level] ?? LEVELS.balanced, "judge");
-    const text = await this.leg(chat, run, task, { selection, prompt: judgePrompt(evidence), role: "judge", maxTokens: budget.maxTokens ?? JUDGE_MAX_TOKENS, timeoutMs: budget.timeoutMs, record, valid: (t) => parseJudge(t) !== null });
+    const text = await this.leg(chat, run, task, { selection, exclude, prompt: judgePrompt(evidence), role: "judge", maxTokens: budget.maxTokens ?? JUDGE_MAX_TOKENS, timeoutMs: budget.timeoutMs, record, valid: (t) => parseJudge(t) !== null });
     const parsed = parseJudge(text);
     const step = (run.route ?? []).findLast((s) => s.kind === "judge");
     if (step && step.status === "done") Object.assign(step, parsed ? { status: parsed.score >= ACCEPT_SCORE ? "accepted" : "rejected", score: parsed.score } : { status: "failed", reason: "no-score" });
@@ -1742,7 +1751,7 @@ export class Router {
           return null;
         }
         const budget = legBudget(LEVELS[plan.level] ?? LEVELS.balanced, "critic");
-        const texts = await Promise.all(plan.critics.map((selection) => this.leg(chat, run, task, { selection, prompt: criticPrompt(evidence), role: "critic", maxTokens: budget.maxTokens ?? CRITIC_MAX_TOKENS, timeoutMs: budget.timeoutMs, record })));
+        const texts = await Promise.all(plan.critics.map((selection, i) => this.leg(chat, run, task, { selection, first: i === 0, exclude: [plan.root, ...plan.critics], prompt: criticPrompt(evidence), role: "critic", maxTokens: budget.maxTokens ?? CRITIC_MAX_TOKENS, timeoutMs: budget.timeoutMs, record })));
         const found = texts.filter(criticFound);
         record.critique = { critics: plan.critics.length, answered: texts.filter(Boolean).length, found: found.length };
         if (!found.length || !live()) return null;
@@ -2048,7 +2057,22 @@ export class Router {
       // it; the workflow's legs (critics, the judge, a revise or a repair) run after it (afterTurn).
       const writable = chat.mode !== "plan" && !task.readOnlyWorker && this.ws.effectiveApproval?.(chat) !== "read";
       const workFolder = folder ?? this.ws.projects?.folderFor?.(chat) ?? (this.ws.dir && bot?.id ? join(this.ws.dir, "files", bot.id) : null);
-      const plan = await this.planLegs(chat, run, task, { router, env, needs, chosen, h, level, record, writable, workFolder, sandboxed: !speaker, hard: isHardTurn(scores) });
+      // Judge and repair eligibility depend on the actual model doing this task.
+      // Keep this view local: the next ordinary turn still owns its sticky root.
+      let holder = h;
+      if ((run.taskId || run.taskReviewId) && h.router?.choice) {
+        const scope = jobScope(this.ws, run, bot.id);
+        const resolved = await resolveDelegation(this.ws, { ...scope, selection: h.router.choice, source: 'router', catalog, needs });
+        if (!live()) return;
+        if (resolved.trace) {
+          const choice = resolved.selection;
+          holder = { router: { choice, tier: topTier(router.pool.find(e => poolKey(e) === poolKey(choice))) ?? inferTier({ id: choice.model }) } };
+          record.parent = { ...choice, role: 'parent' };
+          record.orchestration = resolved.trace;
+          Object.assign(decided, { chose: choice.model, choseEffort: choice.reasoningEffort });
+        }
+      }
+      const plan = await this.planLegs(chat, run, task, { router, env, needs, chosen, h: holder, level, record, writable, workFolder, sandboxed: !speaker, hard: isHardTurn(scores) });
       if (!plan) {
         // A workflow whose legs had no healthy model is Single on the (healthy) root: never a broken multi-leg plan.
         if (env.skipped.size) record.healthFallback = (record.healthFallback ?? 0) + 1;
@@ -2113,8 +2137,8 @@ export class Router {
   async runPattern(chat, bot, run, task, { router, env, needs, minContext = 0, chosen, ctx, prompt, level, parentTier, scores, record, live, allowWorkerWrites = false, allowCascadeWrites = false, parentAgentId, folder }) {
     const writable = allowWorkerWrites || allowCascadeWrites;
     const hard = isHardTurn(scores);
-    const run1 = (c, body, role, label, { writable: w = false, waitMs } = {}) =>
-      live() ? this.work(chat, bot, run, task, { selection: selectionOf(c, effortFor(level, c.offered, { hard, role, efforts: chosen.efforts })), body: this.scrub(body), label, role, tier: c.tier, writable: w, ...(waitMs && { waitMs }), ...(parentAgentId && { parentAgentId }), ...(folder && { folder }) }, record) : Promise.resolve(null);
+    const run1 = (c, body, role, label, { writable: w = false, waitMs, exclude, first } = {}) =>
+      live() ? this.work(chat, bot, run, task, { selection: selectionOf(c, effortFor(level, c.offered, { hard, role, efforts: chosen.efforts })), body: this.scrub(body), label, role, tier: c.tier, needs, minContext, exclude, first, writable: w, ...(waitMs && { waitMs }), ...(parentAgentId && { parentAgentId }), ...(folder && { folder }) }, record) : Promise.resolve(null);
     run1.live = live;
     run1.run = run;
     run1.chat = chat;
@@ -2131,10 +2155,41 @@ export class Router {
     }
     return this.cascade(router, env, { needs, minContext, chosen, ctx, prompt, level, parentTier, run1, record, writable, hard });
   }
+  // Preferences may reorder eligible workers, not add a provider outside the
+  // pool, drop a required tier, duplicate critics or turn a review into self-review.
+  async workerSelection(chat, run, record, { selection, role, botId, tier, needs, minContext, exclude = [], first = true, critic }) {
+    const scope = { role: role === 'repair' ? 'escalate' : role, botId, workType: record?.workType ?? run.pipelineStageId ?? run.orchestration?.workType };
+    if (!scopedRules(this.ws, scope).length) return { selection };
+    const draft = record?.workers?.findLast(w => w.role === 'draft') ?? record?.parent;
+    const accept = row => {
+      if (!first || exclude.some(e => poolKey(e) === poolKey(row))) return false;
+      if (['review', 'escalate'].includes(scope.role) && poolKey(draft) === poolKey(row)) return false;
+      if (critic && modelFamily(row) === modelFamily(record?.parent)) return false;
+      const entry = this.settings?.pool?.find(e => poolKey(e) === poolKey(row) && (!e.source || e.source === row.source));
+      if (!entry || decisionOnly(row) || (tier && !hasRole(entry, tier))) return false;
+      if (scope.role === 'review' && !hasRole(entry, 'reviewer') && inferTier(row) === 'fast') return false;
+      const limit = meterLimit(row);
+      return !(minContext && limit > 0 && limit < minContext);
+    };
+    try {
+      const result = await resolveDelegation(this.ws, { ...scope, selection, source: 'router', needs, accept });
+      if (role === 'escalate' && poolKey(result.selection) === poolKey(draft) && effortRank(result.selection.reasoningEffort) <= effortRank(draft.reasoningEffort)) {
+        throw new Error('No distinct escalation within delegation rules.');
+      }
+      return result;
+    } catch (error) {
+      if (record) record.fallback ??= 'delegation-policy';
+      throw error;
+    }
+  }
   /** One router worker, on a pool model, through the subagent pipeline. Returns its reply text, or null when it failed. */
   async work(chat, bot, run, task, spec, record) {
+    const policy = this.ws.state?.settings?.orchestrationRules;
+    const resolved = await this.workerSelection(chat, run, record, { ...spec, botId: bot.id });
+    spec = { ...spec, selection: resolved.selection };
+    const receipt = resolved.trace ? { orchestration: resolved.trace } : {};
     const { model, provider, reasoningEffort } = spec.selection;
-    const step = routeStep(run, { kind: STEP_KIND[spec.label.split(" ")[0].toLowerCase()] ?? STEP_KIND[spec.role] ?? "draft", model, ...(provider && { provider }), ...(reasoningEffort && { reasoningEffort }), ...(spec.tier && { tier: spec.tier }) });
+    const step = routeStep(run, { ...receipt, kind: STEP_KIND[spec.label.split(" ")[0].toLowerCase()] ?? STEP_KIND[spec.role] ?? "draft", model, ...(provider && { provider }), ...(reasoningEffort && { reasoningEffort }), ...(spec.tier && { tier: spec.tier }) });
     this.ws.saveSoon?.(run);
     let done = null;
     try {
@@ -2144,6 +2199,8 @@ export class Router {
         label: "Router · " + spec.label,
         body: spec.body,
         modelOverride: spec.selection,
+        policy,
+        ...receipt,
         readonly: !spec.writable,
         routerWorker: true,
         ...(spec.waitMs && { waitMs: spec.waitMs }),
@@ -2159,7 +2216,7 @@ export class Router {
       finishStep(step, { status: settled(done), ...(done?.id && { agentId: done.id }), ...(helper?.input && { input: helper.input }), ...(helper?.output && { output: helper.output }) });
       this.ws.saveSoon?.(run);
     }
-    record.workers.push({ ...spec.selection, role: spec.role, tier: spec.tier, ok: done?.status === "Done", ...(done?.id && { id: done.id }) });
+    record.workers.push({ ...spec.selection, ...receipt, role: spec.role, tier: spec.tier, ok: done?.status === "Done", ...(done?.id && { id: done.id }) });
     return done?.status === "Done" && typeof done.reply === "string" && done.reply.trim() ? done.reply : null;
   }
   /**
@@ -2190,12 +2247,13 @@ export class Router {
     record.pattern = "cascade";
     let draft = null;
     if (drafter && drafter.tier !== strong?.tier) {
-      draft = await run1(drafter, draftTask(ctx, { writable }), "draft", "Draft", { writable });
+      draft = await run1(drafter, draftTask(ctx, { writable }), "draft", "Draft", { writable, exclude: [strong?.entry].filter(Boolean) });
       if (draft) draft = this.scrub(draft);
       if (draft && run1.live()) {
         // The 1-5 LLM judge (a tool-less leg on a reviewer-tier model), as on a chat turn.
-        const family = modelFamily({ ...drafter.offered, provider: drafter.entry.provider, model: drafter.entry.model });
-        const verdict = await this.judgeWork(run1.chat, run1.run, run1.task, { router, env, evidence: { request: prompt, reply: draft, diff: "", checks: "" }, exclude: [drafter.entry], family, record, level, efforts: chosen.efforts, hard });
+        const actual = record.workers?.findLast(w => w.role === 'draft') ?? drafter.entry;
+        const family = modelFamily({ ...env.catalog.find(m => poolKey(m) === poolKey(actual)), ...actual });
+        const verdict = await this.judgeWork(run1.chat, run1.run, run1.task, { router, env, evidence: { request: prompt, reply: draft, diff: "", checks: "" }, exclude: [actual], family, record, level, efforts: chosen.efforts, hard });
         // A verdict that came after the turn was stopped is not the turn's.
         if (!run1.live()) return null;
         record.judge = verdict ? { score: verdict.score, accepted: verdict.accepted } : { accepted: false, error: true };
@@ -2225,10 +2283,11 @@ export class Router {
     // Give multi-file coding drafts/reviews up to 8 minutes (instead of the 4-min interactive subagent wait) so
     // complex drafts and reviews don't time out mid-thought.
     const workerWaitMs = 8 * 60_000;
-    const rawDraft = await run1(drafter, draftTask(ctx, { writable }), "draft", "Draft", { writable, waitMs: workerWaitMs });
+    const reserved = team.map(c => c.entry);
+    const rawDraft = await run1(drafter, draftTask(ctx, { writable }), "draft", "Draft", { writable, waitMs: workerWaitMs, exclude: reserved });
     const draft = rawDraft ? this.scrub(rawDraft) : null;
     if (!draft || !run1.live()) return draft ?? null;
-    const reviews = await Promise.all(team.map((r, i) => run1(r, reviewTask(ctx, draft), "review", "Review " + (i + 1), { writable: false, waitMs: workerWaitMs })));
+    const reviews = await Promise.all(team.map((r, i) => run1(r, reviewTask(ctx, draft), "review", "Review " + (i + 1), { writable: false, waitMs: workerWaitMs, first: i === 0, exclude: reserved })));
     const feedback = reviews
       .map((text, i) => (text ? `Reviewer ${i + 1} (${team[i].offered.name ?? team[i].entry.model}):\n${clipBlock(this.scrub(text), MAX_FEEDBACK)}` : null))
       .filter(Boolean);
