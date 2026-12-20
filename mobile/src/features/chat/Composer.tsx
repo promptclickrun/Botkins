@@ -6,7 +6,6 @@
 // the field, the model's mark and the main button (Send with text or a file, Stop while the bot
 // works, else Live voice). Once the text wraps it expands: the text on top, and the controls in a
 // row under it with the model's name. "/", "@" and "#" at the caret open a list of suggestions above it.
-import { useMessageEditor } from "./MessageEditor";
 import { MenuView } from "@react-native-menu/menu";
 import { router } from "expo-router";
 import { ArrowUp, AudioLines, ChevronDown, CircleAlert, FileText, Film, Lightbulb, Newspaper, Pause, Plus, Quote, Sparkles, Square, Target, X } from "lucide-react-native";
@@ -23,6 +22,7 @@ import { usePickerHost } from "@/features/models/ModelPickerHost";
 import { chatMentionPeople, myPlace, myself } from "./people";
 import { acceptDraftAttachment, drafts, keepDraft } from "./split";
 import { draftStore } from "./continuity";
+import { useMessageEditor } from "./MessageEditor";
 import { isGif } from "../../../../desktop/src/shared/chatGif";
 import { LocalGif, MediaInView } from "./GifMedia";
 import { SketchSheet } from "./SketchSheet";
@@ -59,6 +59,10 @@ import {
 } from "./Suggestions";
 import { type Attachment, MAX_FILES, sizeOf, upload } from "./uploads";
 
+// On iOS, moving the caret copies the preceding character's attributes into typed
+// text, including the decorator's invisible delimiters. Keep chat native there.
+const useChatEditor = Platform.OS === "ios" ? () => null : useMessageEditor;
+const plainField = (field: ReactNode) => field;
 const COMPRESSED_WIDTH = 260;
 /** The thumbnails' row (T3 Code's strip, 14pt in): its 12pt-radius clip stays inside the box's corners. */
 const STRIP_ROW = { flexGrow: 0, marginTop: 8, marginBottom: 4, marginHorizontal: 14, borderRadius: 12, overflow: "hidden" } as const;
@@ -779,14 +783,17 @@ export function Composer({
     onChange(next, source);
   };
 
-  const editor = useMessageEditor(value, text => onChange(text, "keyboard"), inputRef, labels, undefined,
+  const editor = useChatEditor(value, text => onChange(text, "keyboard"), inputRef, labels, undefined,
     drafts.get(chatId)?.source, next => {
       rangeEnd.current = next.end;
       replace(next.text, next.start, "keyboard");
     });
+  const source = editor?.source;
   useEffect(() => {
-    keepDraft(chatId, { source: editor.source });
-  }, [chatId, editor.source, !!value]);
+    if (source !== undefined) keepDraft(chatId, { source });
+  }, [chatId, source, !!value]);
+  const measuredText = editor?.measure ?? value;
+  const decorateField = editor?.decorateField ?? plainField;
 
   const pick = (option: Option) => {
     cancelBlur();
@@ -992,7 +999,7 @@ export function Composer({
     if (files.length > MAX_FILES) return showToast(`Remove files until you have ${MAX_FILES} or fewer.`, "error");
     stopTyping();
     submitting.current = true;
-    editor.close();
+    editor?.close();
     const sentMentions = activeMentions;
     const sentRefs = activeRefs;
     const sentFiles = files;
@@ -1114,7 +1121,7 @@ export function Composer({
         addFiles([{ uri, name: "Sketch.png", size: sizeOf(uri), kind: "image" }]);
         setSketch(false);
       }} />}
-      {focused && !coveredByDecision && !listOpen && editor.palette}
+      {focused && !coveredByDecision && !listOpen && editor?.palette}
       {listOpen && (
         <SuggestionList
           options={options}
@@ -1196,13 +1203,13 @@ export function Composer({
                 }}
                 style={[type.body, { position: "absolute", top: 0, left: 0, width: measureWidth, opacity: 0 }]}
               >
-                {editor.measure === value && taggedText ? taggedText : editor.measure || " "}{value.endsWith("\n") ? "\u200b" : ""}
+                {measuredText === value && taggedText ? taggedText : measuredText || " "}{value.endsWith("\n") ? "\u200b" : ""}
               </Text>
             )}
             {/* The field floats over the row: over its slot while compact, over the whole top once expanded. */}
             <Animated.View style={editorStyle}>
               <PasteWrap onPaste={onPasteInput} style={StyleSheet.absoluteFill}>
-                {editor.decorateField(<TextInput
+                {decorateField(<TextInput
                   ref={inputRef}
                   testID="composer-input"
                   editable={!coveredByDecision}
@@ -1213,7 +1220,7 @@ export function Composer({
                     const { start, end } = selection.current;
                     const edit = hasInlineTags && start === end ? deletedTag(value, text, segments) : null;
                     if (edit) {
-                      editor.remember({text: value, start, end});
+                      editor?.remember({ text: value, start, end });
                       replace(edit.text, edit.caret, "keyboard");
                       if (edit.text.trim()) pulseTyping();
                       else stopTyping();
@@ -1222,12 +1229,13 @@ export function Composer({
                     shown.current = text;
                     // Typing at the end keeps the caret at the end until the field reports where it is.
                     if (caret >= value.length) setCaret(text.length);
-                    editor.field.onChangeText(text);
+                    if (editor) editor.field.onChangeText(text);
+                    else onChange(text, "keyboard");
                     if (text.trim()) pulseTyping();
                     else stopTyping();
                   }}
                   onSelectionChange={(event) => {
-                    editor.field.onSelectionChange(event);
+                    editor?.field.onSelectionChange(event);
                     selection.current = event.nativeEvent.selection;
                     setCaret(selection.current.end);
                   }}
@@ -1286,7 +1294,7 @@ export function Composer({
               <View style={[{ minWidth: 0, flexShrink: 1, flexDirection: "row", alignItems: "center" }, expanded ? { flex: 1, justifyContent: "flex-end" } : undefined]}>
                 <Animated.View key={expanded ? "expanded" : "compact"} entering={controlsEntering} style={{ minWidth: 0, flexShrink: 1, flexDirection: "row", alignItems: "center" }}>
                   {/* In a project chat: who the next message goes to. Then the model, always beside the main button. */}
-                  {focused && !coveredByDecision && editor.toggle}
+                  {focused && !coveredByDecision && editor?.toggle}
                   {agent}
                   <View style={expanded ? { minWidth: 0, flexShrink: 1 } : { flexShrink: 0 }}>
                     <ModelChip

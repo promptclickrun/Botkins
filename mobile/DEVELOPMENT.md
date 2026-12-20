@@ -166,6 +166,8 @@ Also check one approval followed by one `ask_person` with two required questions
 
 A short tap in the chat outside the composer blurs the focused message field, including when a message or card handles the tap. `composerOutsideTap.ts` observes touches without claiming them. Check that a single tap on a message or gap closes the keyboard, card controls still work on that tap, and picking a suggestion keeps the field focused.
 
+On iOS, the chat composer shows and measures Markdown as typed. It does not attach the native Markdown decorator or the formatting row. React Native copies the attributes next to the caret on selection changes, so hidden delimiters can make the next edit invisible. In a Duo chat, select text next to `**bold**`, type a replacement, and dismiss and reopen the keyboard. Check that the cursor stays visible, the fifth line scrolls inside the field, and sending renders the Markdown. Repeat in a narrow pane.
+
 Inbox chats share one floating glass row for the sheet controls, title, context ring and menus. Drag the header to expand or dismiss. The measured header offsets the feed and banners. Scroll to latest uses a 32-point face inside a 44-point target above the measured dock and to-do chip. The timeline leaves that target clear even while the button fades.
 
 All of this is in `src/features/chat/`.
