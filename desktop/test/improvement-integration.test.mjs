@@ -6,15 +6,23 @@ import assert from "node:assert/strict";
 import { Workspace } from "./starter.mjs";
 import { fakeClient, tempDir } from "./fake-copilot.mjs";
 import { followingPart, followingTools, messageSource } from "../desktop/improvement/following.mjs";
+import { tickChatSchedules } from "../desktop/schedules.mjs";
 
 const T0 = 1_797_000_000_000;
 let n = 0;
 const rid = () => "int-" + String(++n).padStart(6, "0");
 
+const checks = [];
 function open(t, dir, options) {
   const ws = new Workspace(dir, fakeClient().client, () => {}, options);
   ws.hillClimber.schedule = () => {};
   ws.hillClimber.runRetro = async () => {};
+  // The follow-up check model, the only synthetic part of a scheduled check.
+  ws.state.settings.upkeepModel = { provider: "copilot", model: "little-owl" };
+  ws.upkeep.runPassModel = async (ctx, { prompt }) => {
+    checks.push(JSON.parse(prompt).followUp.title);
+    return { text: JSON.stringify({ status: "unchanged" }) };
+  };
   t.after(() => ws.close());
   return ws;
 }
@@ -51,7 +59,7 @@ function snapshot(ws, botId, matterId) {
   };
 }
 
-test("one host: learning, Following up and rolling context together; rollback keeps preferences, active follow-ups and history", (t) => {
+test("one host: learning, Following up and rolling context together; rollback keeps preferences, active follow-ups and history", async (t) => {
   const dir = tempDir(t, "ci-integration-");
   let ws = open(t, dir, ALL_ON);
   assert.ok(ws.learningPolicy.enabled && ws.followingOn && ws.proactive.recommendations, "every part is in force");
@@ -90,6 +98,10 @@ test("one host: learning, Following up and rolling context together; rollback ke
   assert.equal(followingPart(ws, ws.followingOn), undefined, "no rows go to devices while off");
   assert.notEqual(ws.following.improvementRead({ version: 1, hostId: before.matters.improvementMatters.hostId, type: "matter", matterId: made.matterId }).type, "matter");
   assert.deepEqual(ws.proactive.config(first.id), before.preferences);
+  // The due job does not run while rolled back.
+  assert.equal(ws.followUpJobs, undefined);
+  await tickChatSchedules(ws, Date.now());
+  assert.deepEqual(checks, []);
   // Saving while rolled back must not drop what the disabled parts own.
   ws.setPreferences({ proactive: { enabled: true } });
   ws.save();
@@ -104,6 +116,10 @@ test("one host: learning, Following up and rolling context together; rollback ke
   assert.deepEqual(after.matters, before.matters);
   assert.deepEqual(after.rows, before.rows);
   assert.deepEqual(after.detail, before.detail);
+  // Rolled forward, the same job is due and runs once on the schedule tick.
+  await tickChatSchedules(ws, Date.now());
+  assert.deepEqual(checks, ["Refund for order A"]);
+  assert.equal(ws.matters.matter(made.matterId).checkPending, false);
 });
 
 test("host: [On@r1, the same On retried@r1, Off@r2] leaves learning off with a new epoch", (t) => {

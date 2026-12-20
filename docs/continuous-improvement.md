@@ -8,6 +8,14 @@ Three parts ship together and are all off by default:
 | Goals > Following up (private matters, independent checks) | `BOTKINS_ENABLE_FOLLOWING=1` | `continuous-improvement-v1` (`improvementRead`, `improvementMutate`) | `desktop/desktop/improvement/` |
 | Rolling recommendation context for Proactive | Workspace option `recommendationContext` | none | `desktop/desktop/proactive-recommendations.mjs` |
 
+While Following up is on, the host runs each private follow-up on the existing chat schedule tick
+(`desktop/desktop/improvement/follow-up-runner.mjs`). A check reads the owner's private chat the follow-up came from
+and asks the assigned bot's model what changed since it last told the person and their answer. A check that fails or
+can't read its source stays pending and retries; it is never treated as resolved. An alert is posted in that private
+chat, with its delivery ID as the run ID, in the same save as its receipt and the next check. When the person replies
+directly to that alert, the bot gets a `follow_up_answer` tool for that turn only, and the answer is recorded against
+that exact alert for the next check to compare against. Neither needs learning or unsolicited suggestions.
+
 With no switch set, a host behaves like the earlier release. It advertises neither capability. Proactive keeps the eight-line
 baseline (`lines8`), and learning follows the earlier per-bot `selfImprovement` switches. Phones and desktops show the new
 Settings and Goals sections only when the selected computer advertises the capability.

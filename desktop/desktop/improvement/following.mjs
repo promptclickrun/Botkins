@@ -136,5 +136,36 @@ export function followingTools(ws, bot, chat, run, task, enabled) {
         note: created ? "Shown privately in Goals > Following up." : ended ? "The person ended this follow-up. Do not restart it." : "Already following up on this; nothing new was added.",
       });
     },
+  }), ...answerTools(ws, bot, chat, run, task, allowed)];
+}
+
+const OUTCOMES = ["intentional", "handled", "corrected", "dismissed", "remind"];
+
+/**
+ * `follow_up_answer`: offered only when the message that started this turn is the person's direct
+ * reply to an alert this bot delivered (Matters.replyTarget). The agent says what the reply means;
+ * the host binds it to that exact alert, so a retry is the same answer and a stale one is refused.
+ */
+function answerTools(ws, bot, chat, run, task, allowed) {
+  const live = () => ws.state.chats.find((c) => c.id === chat.id);
+  const index = () => live()?.messages.findIndex((m) => m.role === "user" && m.runId === run.id) ?? -1;
+  const target = () => index() >= 0 ? ws.matters.replyTarget(live(), index()) : null;
+  if (!target()) return [];
+  return [defineTool("follow_up_answer", {
+    description: "The person's message that started this turn replies to an alert you sent them. If it clearly answers that alert, record what it means so the next check compares against it: intentional (they confirm it was expected, like a purchase they made), handled (they dealt with it), corrected (they correct a fact in it), dismissed (they don't want to hear about it), remind (they want a reminder later). summary is a short note in your words. Don't call it when the message is about something else. One answer covers only that alert, never similar ones.",
+    parameters: {
+      type: "object", additionalProperties: false, required: ["outcome", "summary"],
+      properties: { outcome: { type: "string", enum: OUTCOMES }, summary: { type: "string" } },
+    },
+    handler: (args) => {
+      if (task.stopped || ws.closing || !turnLive(ws, chat, task)) throw new Error("This turn is no longer active");
+      if (!allowed() || !target()) throw new Error("This message doesn't answer one of your alerts.");
+      const outcome = String(args?.outcome ?? "");
+      const summary = String(args?.summary ?? "").replace(/\s+/g, " ").trim().slice(0, 320);
+      if (!OUTCOMES.includes(outcome) || !summary) throw new Error("Give an outcome and a short summary.");
+      const result = ws.matters.answerTurn(ws.matters.ownerWork(), live(), run.id, { outcome, summary });
+      if (result.applied && !result.replay) ws.save?.();
+      return JSON.stringify(result.applied ? { ok: true, note: "Recorded against that alert." } : { ok: false, reason: result.reason });
+    },
   })];
 }

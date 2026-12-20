@@ -2,8 +2,8 @@
 // which is spread into snapshots and Link parts. Like Inbox to-dos they join the
 // workspace only at the atomic save boundary (JSON or SQLite). Transitions run
 // synchronously, so each is one serialized host transaction with compare-and-set on
-// the matter revision. Inert until integration wires Link calls, tools and the
-// scheduler: no timers, no RPC registration and no learning or outreach switch here.
+// the matter revision. following.mjs wires the Link calls and tools, and follow-up-runner.mjs
+// the scheduler, only while Following up is on: no timers or learning or outreach switch here.
 //
 // Every entry point re-authorizes the store's host and each bot a row involves (its
 // assignee, the sender of its current alert and the sender of any reused delivery)
@@ -62,6 +62,8 @@ const parsedRows = (rows, schema) => (Array.isArray(rows) ? rows : []).flatMap(r
 });
 
 export class Matters {
+  /** The scheduler's snapshot, replaced by every commit (see jobStore). */
+  #snapshot;
   /** @param {{save?: (announce?: boolean) => void}} ws @param {unknown} saved
    * @param {{now?: () => number, keep?: Partial<typeof KEEP>}} [options] */
   constructor(ws, saved, { now = Date.now, keep: limits } = {}) {
@@ -126,7 +128,64 @@ export class Matters {
     } catch (error) {
       Object.assign(this, before);
       throw error;
+    } finally {
+      this.#snapshot = undefined;
     }
+  }
+
+  /**
+   * The store FollowUpJobs (follow-up-jobs.mjs) runs on. snapshot() is the same frozen object until
+   * the next commit. transact(change) applies the scheduler's draft in one commit: the next check,
+   * the source revision the assignee observed, the delivery receipt and its owner-only post, then
+   * tells the owner's windows and devices. `post` runs inside that commit, never before it.
+   * @param {(delivery: object) => void} post
+   */
+  jobStore(post) {
+    const snapshot = () => this.#snapshot ??= Object.freeze({
+      version: 1, hostId: this.hostId, matters: structuredClone(this.matters),
+      // One source row per watch: the assignee's own, else the observation it was handed over from.
+      sources: this.matters.flatMap((m) => {
+        const rows = this.sources.filter((s) => s.sourceId === m.sourceId && s.matterId === m.matterId);
+        const s = rows.find((row) => row.botId === m.botId) ?? rows[0];
+        return s ? [{ ...s }] : [];
+      }),
+      deliveries: structuredClone(this.deliveries),
+    });
+    const transact = (change) => {
+      const base = snapshot();
+      const draft = structuredClone(base);
+      const staged = [];
+      const changed = change(draft, (delivery) => {
+        const key = deliveryKey(delivery);
+        if (this.sent.some((s) => s.deliveryId === delivery.deliveryId || s.key === key)) return false;
+        staged.push(delivery.deliveryId);
+        return delivery.deliveryId;
+      });
+      if (!changed || base !== this.#snapshot) return false;
+      this.commit(() => {
+        for (const row of draft.matters) {
+          const current = this.matters.find((m) => m.matterId === row.matterId);
+          if (!current || JSON.stringify(current) === JSON.stringify(row)) continue;
+          this.put(row);
+          if (row.state === "handled" && current.state !== "handled") this.#event(row.matterId, "handled");
+        }
+        for (const s of draft.sources) {
+          const m = this.matters.find((row) => row.matterId === s.matterId);
+          if (m?.botId !== s.botId) continue;
+          this.sources = this.sources.map((row) => row.sourceId === s.sourceId && row.botId === s.botId && row.matterId === s.matterId
+            ? { ...row, sourceRevision: s.sourceRevision, at: s.at } : row);
+        }
+        for (const deliveryId of staged) {
+          const d = deliveredSchema.parse(draft.deliveries.find((row) => row.deliveryId === deliveryId));
+          this.sent = [entryOf(d), ...this.sent].sort(newestFirst);
+          this.deliveries = [d, ...this.deliveries].sort(newestFirst);
+          post(structuredClone(d));
+        }
+      });
+      this.ws?.save?.();
+      return true;
+    };
+    return { snapshot, transact };
   }
 
   rows() {
@@ -533,8 +592,8 @@ export class Matters {
   }
 
   /**
-   * Integration adapter, with no caller yet: the bot's follow-up tool in the private owner
-   * turn started by the reply passes that turn's run. Its starting message is the reply.
+   * The bot's follow_up_answer tool (following.mjs) in the private owner turn started by the
+   * reply passes that turn's run. Its starting message is the reply.
    */
   answerTurn(work, chat, runId, input) {
     const index = chat?.messages?.findIndex(m => m.role === "user" && m.runId === runId) ?? -1;

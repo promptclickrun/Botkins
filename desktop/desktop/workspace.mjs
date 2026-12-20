@@ -315,6 +315,7 @@ import { replyLimits } from "./host-capacity.mjs";
 import { Proactive } from "./proactive.mjs";
 import { HillClimber } from "./hill-climber.mjs";
 import { followingEnabled, followingHandlers, followingPart, followingTools } from "./improvement/following.mjs";
+import { followUpJobs } from "./improvement/follow-up-runner.mjs";
 import { LearningPolicy } from "./learning-policy.mjs";
 import { createVoiceDigestUpkeepPass, VoiceContext } from "./voice-context.mjs";
 import { createBankCurateUpkeepPass, createConsolidateUpkeepPass } from "./upkeep-memory.mjs";
@@ -1014,6 +1015,8 @@ export class Workspace {
     this.following = followingHandlers(this, { enabled: () => this.followingOn, ownerGoalIds: (input) => this.ownerGoalIds(input) });
     // Devices may queue changes against this host ID before any row exists: keep it across restarts.
     if (this.followingOn) this.matters.pinHost();
+    // Its checks ride the chat schedule tick (schedules.mjs). Nothing runs while Following up is off.
+    if (this.followingOn) this.followUpJobs = followUpJobs(this);
     // Each bot's compiled voice context digest (desktop/voice-context.mjs).
     this.voiceContext = new VoiceContext(this, options?.voiceContext);
     // Per-host background upkeep runner: quiet-moment trigger, staging, atomic promote and undo (desktop/upkeep.mjs).
