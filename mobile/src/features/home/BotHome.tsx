@@ -140,7 +140,7 @@ export default function BotHome({ page }: { /** Opened as a page from the list o
   if (make === "ask")
     return (
       <Waiting strip={strip}>
-        <EmptyState art={<BotAvatar bot={bot} size={96} />} title={bot.name} text="No chat yet." action="Start a chat" onAction={() => void attempt(startBotThread(bot.id))} />
+        <EmptyState art={<BotAvatar bot={bot} size={96} />} title={bot.name} text="No chat yet." action="Start a chat" onAction={() => void attempt(startBotThread(bot.id)).then(id => id && openChat(id))} />
       </Waiting>
     );
   if (failed === bot.id)

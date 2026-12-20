@@ -1,10 +1,14 @@
 // Opens a chat screen without ever stacking the same chat id twice.
 import { type Href, router } from "expo-router";
 import { navigationRef } from "expo-router/build/global-state/navigationRef";
+import { showThreads } from "@/features/all/open";
 import { spaceRoute } from "@/features/spaces/logic";
+import { byId } from "@/state/byId";
 import { snapshotFromRootState } from "@/state/forwardHistoryLogic";
 import { primeChat } from "@/state/link";
-import { type ChatParams, navigateToChat, type StackState } from "./chatNavigation";
+import { useApp } from "@/state/store";
+import { chatInStack, type ChatParams, navigateToChat, type StackState } from "./chatNavigation";
+import { openFromList } from "./split";
 
 export { chatInStack, chatRouteId, navigateToChat, type ChatParams } from "./chatNavigation";
 
@@ -13,13 +17,21 @@ function rootStackState(): StackState | undefined {
   return snapshotFromRootState(navigationRef.getRootState()) ?? undefined;
 }
 
-/**
- * Navigates to a chat without pushing a duplicate copy of the same chat id:
- * already on top -> update extra params in place (or no-op);
- * in the stack under another screen -> pop back to it;
- * absent -> push.
- */
-export function openChat(id: string, extra?: Omit<ChatParams, "id">, options?: { resetToHome?: boolean }) {
+/** A compact Threads selection already primed its chat. Only push after the list has focus. */
+export function openThreadPage(params: ChatParams) {
+  navigateToChat(params, router, rootStackState());
+}
+
+/** Main may be created before its summary arrives. All other selections belong to Threads. */
+export function openChat(id: string, extra?: Omit<ChatParams, "id">, options?: { resetToHome?: boolean; main?: boolean; fromThreads?: boolean; replace?: boolean }) {
+  const stack = rootStackState();
+  const main = options?.main || byId(useApp.getState().parts.chats, id)?.main;
+  if (!main && extra?.sheet !== "1" && (options?.resetToHome || chatInStack(stack, id) === "absent")) {
+    const target = extra?.draft || extra?.board || extra?.at ? { id, draft: extra.draft, board: extra.board, at: extra.at } : undefined;
+    openFromList(id, extra?.pin, target);
+    if (options?.fromThreads && router.canGoBack()) return router.back();
+    return showThreads(!!options?.replace || !!options?.resetToHome, stack);
+  }
   primeChat(id, { withReply: true });
   const params: ChatParams = {
     id,
@@ -30,7 +42,8 @@ export function openChat(id: string, extra?: Omit<ChatParams, "id">, options?: {
     ...(extra?.sheet === "1" && { sheet: extra.sheet }),
     ...(extra?.sheet === "1" && extra.expanded === "1" && { expanded: extra.expanded }),
   };
-  navigateToChat(params, router, rootStackState(), options);
+  if (options?.replace && chatInStack(stack, id) === "absent") return router.replace({ pathname: "/chat/[id]", params });
+  navigateToChat(params, router, stack, options);
 }
 
 /** Navigates to a space screen and optionally scrolls to + highlights a panel by key. */

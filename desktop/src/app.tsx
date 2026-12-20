@@ -739,6 +739,7 @@ function App() {
   }
   function open(id: string, messageIndex?: number, place: ChatPlace | "Projects" = "Chats", requestId?: string) {
     leave(() => {
+      let destination = place;
       if (place === "Inbox") {
         if (!inboxVisit || inboxVisit !== currentInboxVisit.current) return;
         const current = updates.workspace();
@@ -747,13 +748,14 @@ function App() {
         const session = thread && inboxThreadSession(current, thread);
         const previous = state.chats.find(c => c.id === id);
         if (!session || (previous && inboxThreadSession(state, previous) !== session)) return;
-        setSheetOrigin({ session, pin: false, full: state.settings.inboxPinView === "full" });
+        if (thread.main) setSheetOrigin({ session, pin: false, full: state.settings.inboxPinView === "full" });
+        else destination = "Chats";
       }
       setWorker(undefined);
-      if (place === "Inbox") {
+      if (destination === "Inbox") {
         cancelInboxOpen.current?.();
         setError("");
-      } else nav(place);
+      } else nav(destination);
       pendingVisit.current = { host, id };
       setChatId(id);
       setMessageTarget(Number.isInteger(messageIndex) ? { chatId: id, index: messageIndex! } : null);
@@ -883,7 +885,10 @@ function App() {
   }
   /** Opens a chat the computer just made, once the window knows it. */
   async function openNew(id: string, place: ChatPlace = "Chats") {
-    receiveSnapshot(await api.snapshot());
+    const next = await api.snapshot();
+    if (state && inboxSession(state) !== inboxSession(next)) return;
+    if (inboxVisit && inboxVisit !== currentInboxVisit.current) return;
+    receiveSnapshot(next);
     open(id, undefined, place);
   }
   /** A chat about a Feed, Ideas or Goals card. `send` sends the text; otherwise it waits in the message box. */
@@ -980,19 +985,19 @@ function App() {
     window.addEventListener("botkins-open-bot", show);
     return () => window.removeEventListener("botkins-open-bot", show);
   }, []);
-  async function newChat(id: string, place: ChatPlace = "Chats", projectId?: string) {
+  async function newChat(id: string, projectId?: string) {
     const key = projectId ? await api.startProjectChat([id], projectId) : await api.createChat(id);
-    await openNew(key, place);
+    await openNew(key);
     return key;
   }
-  function newThread(id: string, place: ChatPlace = "Chats") {
-    return newChat(id, place, state && defaultThreadProject(state, id)?.id);
+  function newThread(id: string) {
+    return newChat(id, state && defaultThreadProject(state, id)?.id);
   }
   // Every bot has a Main chat on a computer that keeps them; the Proactive setting doesn't decide that.
   const keepsMain = !state?.remote?.using || state.remote.using.capabilities.includes("main-chat-v1");
   // A bot's Main chat shows on Main: it is what picking the bot there opens.
   async function mainChat(id: string, place: ChatPlace = "Home") {
-    if (!keepsMain) return newChat(id, place);
+    if (!keepsMain) return newChat(id);
     const key = await api.mainChat(id);
     await openNew(key, place);
     return key;
@@ -1073,9 +1078,9 @@ function App() {
         const blank = newChatToReuse(state.chats, b.id, state, memberTeam(state)?.me.memberId, project);
         if (blank) {
           if (blank.archived) reopenedChats.current.add(blank.id);
-          void api.setChatFlags(blank.id, { archived: false }).then(() => open(blank.id, undefined, place)).catch(fail);
+          void api.setChatFlags(blank.id, { archived: false }).then(() => open(blank.id)).catch(fail);
         }
-        else void newChat(b.id, place, project?.id).catch(fail);
+        else void newChat(b.id, project?.id).catch(fail);
         return;
       }
       let visited: string | null = null;
@@ -1089,10 +1094,10 @@ function App() {
         ?? recent[0];
       if (c) {
         markBotRead(b.id, c.id);
-        open(c.id, undefined, place);
+        open(c.id, undefined, c.main ? place : "Chats");
       } else {
         markBotRead(b.id);
-        if (state && teamCan(state, "chats", "create")) void newThread(b.id, place).catch(fail);
+        if (state && teamCan(state, "chats", "create")) void newThread(b.id).catch(fail);
         else nav("Chats");
       }
     });
@@ -1597,7 +1602,7 @@ function App() {
   // "@bot prompt" in the palette: a new thread with that bot, the prompt sent at once.
   const paletteThread = (botId: string, prompt: string) =>
     void (async () => {
-      const id = await newThread(botId, inboxSearch ? "Inbox" : "Chats");
+      const id = await newThread(botId);
       const tz = state?.remote?.using?.member !== true ? detectClientTimeZone() : undefined;
       await api.send(id, prompt, tz ? { tz } : undefined);
     })().catch(fail);
@@ -1984,7 +1989,7 @@ function App() {
             openSpace={openSpace}
             openRoutines={routines}
             openBot={() => botPage(deferredBot.id)}
-            newThread={canChat ? () => void newChat(deferredBot.id, "Chats", workspaceProject.id).catch(fail) : undefined}
+            newThread={canChat ? () => void newChat(deferredBot.id, workspaceProject.id).catch(fail) : undefined}
           />
           </ProjectWorkspace>
         ) : deferredChat && deferredBot ? (
@@ -2301,9 +2306,8 @@ function App() {
             project={chatProject}
             fail={fail}
             open={async id => {
-              if (!creatingForStudio) return openNew(id, inboxVisit ? "Inbox" : "Chats");
               await openNew(id);
-              setStudioRequest({ chatId: id, session: inboxSession(state) });
+              if (creatingForStudio) setStudioRequest({ chatId: id, session: inboxSession(state) });
             }}
           />
         )}

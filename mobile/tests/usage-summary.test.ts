@@ -42,6 +42,7 @@ function load(report: object, capabilities: string[], tab?: string, member = fal
     { get: (target, key: string) => (key in target ? target[key] : stub(key)) },
   );
   const imports = {
+    "@/features/chat/navigate": {},
     "@react-native-menu/menu": { MenuView: "MenuView" },
     "expo-router": { Stack: { Screen: "Screen" }, router: { push: (route: typeof pushed[number]) => pushed.push(route), replace() {} }, useLocalSearchParams: () => params },
     "lucide-react-native": new Proxy({}, { get: (_t, key: string) => key }),

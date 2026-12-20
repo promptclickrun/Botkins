@@ -34,7 +34,6 @@ for (const inbox of [undefined, "1"]) test(`Search opens the selected chat from 
     "lucide-react-native": new Proxy({}, { get: (_, key) => key }),
     "react-native": { TextInput: "Input", View: "View", ScrollView: "ScrollView" },
     "@/features/all/placeIcons": { PLACE_ICONS: {} }, "@/features/all/open": {}, "@/features/chat/navigate": { openChat: id => opened.push(id) },
-    "./pickThread": { pickThread: (id, duo) => opened.push([id, duo]) },
     "@/features/chat/open": { openBotChat: (id, _tap, _viewer, open) => open(id), openInboxChat: id => opened.push(`inbox:${id}`) },
     "./useWorkAccess": { useWorkAccess: () => id => ({ view: true, chat: true, createChat: id !== "a", viewChats: true, projects: true, live: true }) },
     "@/features/all/usePlaces": { usePlaces: () => ["chats", "projects", "work"] },
@@ -61,11 +60,11 @@ for (const inbox of [undefined, "1"]) test(`Search opens the selected chat from 
   await type("relay");
   assert.deepEqual(labels(), ["Threads", "Projects"]);
   list.findAllByType("Row")[0].props.onPress();
-  assert.deepEqual(opened.splice(0), ["back", inbox ? "inbox:c" : ["c", true]]);
+  assert.deepEqual(opened.splice(0), ["back", inbox ? "inbox:c" : "c"]);
   await type("@glory hi");
   assert.equal(list.findByType("Row").props.title, "Ask Glory");
   await act(async () => list.findByType("Row").props.onPress());
-  assert.deepEqual(opened.splice(0), [["thread:g", "hi"], "back", inbox ? "inbox:thread:g" : "thread:g"]);
+  assert.deepEqual(opened.splice(0), [["thread:g", "hi"], "back", "thread:g"]);
   await act(async () => tree.findByType("IconButton").props.onPress());
   assert.equal(input.props.value, "");
   assert.deepEqual(labels(), ["Recent threads", "Go to"]);

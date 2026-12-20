@@ -253,7 +253,7 @@ function Designer({ id }: { id: string }) {
     const bot = bots.find((b) => b.name.toLowerCase() === "alfie") ?? bots[0];
     if (!bot) return;
     void attempt(api.mainChat(bot.id)).then((chatId) => {
-      if (chatId) openChat(chatId, { draft: `Change my workflow "${workflow.name}" (id ${workflow.id}): ` });
+      if (chatId) openChat(chatId, { draft: `Change my workflow "${workflow.name}" (id ${workflow.id}): ` }, { main: true });
     });
   };
 

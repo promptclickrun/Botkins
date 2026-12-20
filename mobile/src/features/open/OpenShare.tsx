@@ -168,7 +168,7 @@ export default function OpenShare() {
       );
       if (!controller.signal.aborted && ok !== undefined) {
         if (id) await Activities?.clearShare?.(id).catch(() => {});
-        if (!controller.signal.aborted) showChat(chatId);
+        if (!controller.signal.aborted) showChat(chatId, mainCap);
       }
     } catch (error) {
       if (!controller.signal.aborted) showToast(error instanceof Error ? error.message : "Could not send shared items.", "error");

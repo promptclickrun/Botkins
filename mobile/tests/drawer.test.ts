@@ -4,25 +4,17 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { computerLine, DRAWER_RECENT, drawerThreads } from "../src/features/home/drawerModel";
 import { needsYouList } from "../src/features/home/needsYouList";
-import { phoneModule } from "./render-phone";
+import { threadsScreen } from "./threads-screen";
 
-test("a Duo drawer selection primes and selects inside Threads even before the tab mounts", () => {
-  for (const duo of [true, false]) {
-    let split = { active: false, id: "old", pin: "old-pin", listShown: true, taps: 2 };
-    const actions: string[] = [];
-    const { pickThread } = phoneModule("../src/features/home/pickThread", {
-      "@/features/all/open": { openPlace: (place: string) => actions.push(place) },
-      "@/features/chat/navigate": { openChat: (id: string) => actions.push("push:" + id) },
-      "@/features/chat/split": { useChatSplit: { setState: (fn: Function) => { split = { ...split, ...fn(split) }; } } },
-      "@/state/link": { primeChat: (id: string) => actions.push("prime:" + id) },
-    });
-    pickThread("new", duo);
-    assert.deepEqual(actions, duo ? ["prime:new", "chats"] : ["push:new"]);
-    assert.equal(split.id, duo ? "new" : "old");
-    assert.equal(split.listShown, !duo);
-    assert.equal(split.pin, duo ? undefined : "old-pin");
-    assert.equal(split.taps, duo ? 3 : 2);
-  }
+test("a drawer selection before the phone tab mounts puts the chat over Threads, not the drawer", async t => {
+  const ctx = threadsScreen({ chats: [], duo: false });
+  ctx.navigate.openChat("new");
+  const view = await ctx.show();
+  t.after(view.unmount);
+  assert.deepEqual(ctx.opened, ["new"]);
+  assert.deepEqual(ctx.routes, ["/chats", { pathname: "/chat/[id]", params: { id: "new" } }]);
+  ctx.router.back();
+  assert.deepEqual(ctx.routes, ["/chats"]);
 });
 
 test("the drawer lists pinned threads, then the latest, without archived or routine chats", () => {

@@ -26,6 +26,7 @@ test("the Harnesses tab shows first token, first prompt and tool schemas per har
     get: (target, key: string) => (key in target ? target[key] : stub(key)),
   });
   const { Breakdown } = phoneModule("../src/features/settings/Usage", {
+    "@/features/chat/navigate": {},
     "@react-native-menu/menu": { MenuView: "MenuView" },
     "expo-router": { router: {} },
     "lucide-react-native": new Proxy({}, { get: (_t, key: string) => key }),
@@ -66,6 +67,7 @@ test("the Context tab renders KPIs, 4-part split, TTFT card, sort menu, clickabl
     { get: (target, key: string) => (key in target ? target[key] : stub(key)) },
   );
   const { ContextTab } = phoneModule("../src/features/settings/Usage", {
+    "@/features/chat/navigate": { openChat: (id: string) => pushed.push(id) },
     "@react-native-menu/menu": { MenuView: "MenuView" },
     "expo-router": { router: { push: (route: unknown) => pushed.push(route) } },
     "lucide-react-native": new Proxy({}, { get: (_t, key: string) => key }),
@@ -135,7 +137,7 @@ test("the Context tab renders KPIs, 4-part split, TTFT card, sort menu, clickabl
   const chatTaps = rendered.root.root.findAll((node) => (node.type as unknown) === "Tap" && typeof node.props.accessibilityLabel === "string" && node.props.accessibilityLabel.includes("Continuity 14"));
   assert.equal(chatTaps.length, 1);
   chatTaps[0]!.props.onPress();
-  assert.deepEqual(pushed, [{ pathname: "/chat/[id]", params: { id: "rh~mini~c2" } }]);
+  assert.deepEqual(pushed, ["rh~mini~c2"]);
   await rendered.unmount();
 
   // Legacy host (no context / byChatContext fields) renders clear update prompt without NaN or 0 metrics.
