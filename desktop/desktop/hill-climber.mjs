@@ -1325,10 +1325,15 @@ export class HillClimber {
       });
       if (!live()) return;
       plan.job.cancel = () => { Promise.resolve(session.abort?.()).catch(() => {}); };
-      const prompt =
+      const prompt = [
         plan.mode === "quick"
-          ? "Quick capture. The person stated this rule in chat " + plan.signal.chat + " (" + new Date(plan.signal.t).toISOString() + "): “" + plan.signal.text + "”. First call hill_score and memory_read. Use profile_read as needed to check for duplicates. If this rule is already covered in memory or a profile file, make no edit and call hill_reviewed. If the single right target file already has an open change being watched, do not spill it into a different file; skip it and call hill_reviewed. Otherwise route it by its subject to the single right home (memory for durable facts and standing decisions, otherwise the profile file whose role in your instructions matches; a correction to how you work goes in AGENTS.md and one to how you write goes to PERSONALITY.md through hill_propose, never USER.md), save one small change, log it with hill_log, and call hill_reviewed with through " + new Date(plan.through).toISOString() + "."
-          : "Full retro. Why now: " + plan.reasons.join("; ") + ". Start with hill_score, hill_pending and memory_read. Use profile_read as needed. Never duplicate a rule across memory and your profile files, and never spill a change into another file because the right target is being watched. When done, call hill_reviewed with through " + new Date(plan.through).toISOString() + ".";
+          ? `Quick capture. The person stated this rule in chat ${plan.signal.chat} (${new Date(plan.signal.t).toISOString()}): “${plan.signal.text}”. First call hill_score and memory_read. Capture at most one rule.`
+          : `Full retro. Why now: ${plan.reasons.join("; ")}. Start with hill_score, hill_pending and memory_read.`,
+        "Use profile_read as needed. Skip rules already covered in memory or a profile file. Skip a target still being watched rather than use a different file.",
+        "Route by subject: use memory for durable facts and standing decisions. A correction to how you work goes in AGENTS.md. For writing style, use hill_propose for PERSONALITY.md only, never USER.md or AGENTS.md.",
+        "Do not save, verify or log a proposal. Save only permitted edits. After a successful write, read it back. Call hill_log only for verified new changes.",
+        `Always call hill_reviewed with through ${new Date(plan.through).toISOString()}, even if every lesson was proposed or skipped.`,
+      ].join(" ");
       await session.send({ prompt }, RETRO_TIMEOUT_MS);
     } finally {
       // What the review used, for the history's details (counts only, as the provider reported them).
@@ -1579,7 +1584,7 @@ export class HillClimber {
       }),
       tool(
         "memory_save",
-        "Remember one durable non-profile fact or standing decision the person stated (not facts about the person, which go in USER.md, not your working habits, which go in AGENTS.md, and not your voice or style, which goes in PERSONALITY.md). Avoid duplicates across memory and profile files. Log it with hill_log (target memory).",
+        "Remember one durable non-profile fact or standing decision the person stated (not facts about the person, which go in USER.md, not your working habits, which go in AGENTS.md, and not your voice or style, which goes in PERSONALITY.md via hill_propose). Avoid duplicates across memory and profile files. Call hill_log (target memory) only after verifying a new addition.",
         { text: str },
         ["text"],
         ({ text }) => {
@@ -1694,7 +1699,7 @@ export class HillClimber {
       }),
       tool(
         "skill_write",
-        "Create or improve one of your learned skills: a repeatable procedure of 3+ steps, or a tool quirk that cost a retry. Giving the name of a shared or built-in skill makes your own private version of it, for you only; the shared copy never changes. If a near-duplicate active learned skill already exists, Botkins merges into it instead of creating a duplicate. SKILL.md only: name (lowercase-dashes), description (when to use it, starting \"Use when…\", up to " + SKILL_LIMITS.description + " characters) and instructions (no header, up to " + SKILL_LIMITS.lines + " lines: the steps, the gotcha, the check that proves it worked). Optional measurement fields: proxy, successCriterion, windowDays (default 21), rationale. Then hill_log it with target skill:<name>.",
+        "Create or improve one of your learned skills: a repeatable procedure of 3+ steps, or a tool quirk that cost a retry. Giving the name of a shared or built-in skill makes your own private version of it, for you only; the shared copy never changes. If a near-duplicate active learned skill already exists, Botkins merges into it instead of creating a duplicate. SKILL.md only: name (lowercase-dashes), description (when to use it, starting \"Use when…\", up to " + SKILL_LIMITS.description + " characters) and instructions (no header, up to " + SKILL_LIMITS.lines + " lines: the steps, the gotcha, the check that proves it worked). Optional measurement fields: proxy, successCriterion, windowDays (default 21), rationale. Call hill_log with target skill:<name> only after verifying the saved change.",
         {
           name: str,
           description: str,
