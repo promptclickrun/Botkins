@@ -15,7 +15,7 @@ import { BackdropPreview } from "./Backdrop";
 import { ThinkingSlider } from "./ThinkingSlider";
 import { thinkingStyles, thinkingStyleOf } from "./shared/thinkingScene";
 import { GlassSegmented, tabWidthCss } from "./GlisseUI";
-import { ProviderInstall } from "./ProviderSetup";
+import { ProviderTool } from "./ProviderCommand";
 import { formatShortcutForDisplay, keyEventToAccelerator } from "./quickChatShortcut";
 import { Group, Row, SwitchRow, ValueRow, errorText } from "./SettingsRows";
 import { modeOf, previewContrast } from "./appearance";
@@ -164,7 +164,17 @@ const MODEL_METER_HELP: Record<NonNullable<Values["modelMeter"]>, string> = {
 };
 
 /** Settings › General › Harness: one harness for every plan (the Copilot SDK), or each provider's own. */
-export function HarnessSettings({ settings, change, fail, setup = true, windows = false }: Props & { setup?: boolean; windows?: boolean }) {
+export function HarnessSettings({
+  settings,
+  change,
+  fail,
+  setup = true,
+  windows = false,
+  cliSetup = false,
+  computer = "This computer",
+  hostId = "local",
+  olderHost,
+}: Props & { setup?: boolean; windows?: boolean; cliSetup?: boolean; computer?: string; hostId?: string; olderHost?: { name: string; id: string } }) {
   const harness: HarnessId = isKnownHarness(settings.harness) ? settings.harness : "botkins";
   // An older computer reports and accepts "next" and "standard"; show the new names and answer in its own.
   const engine = harnessEngineOf(settings.harnessEngine);
@@ -292,14 +302,18 @@ export function HarnessSettings({ settings, change, fail, setup = true, windows 
       {shownPrograms.filter((program) => program.installed).map((program) => (
         <ValueRow key={program.id} label={program.name} value={program.version ? "Version " + program.version : "Installed"} />
       ))}
-      {/* Kept mounted after an install, so each result stays; it shows nothing while installed and idle. */}
+      {/* Kept mounted after an install, so each result stays. With "provider-cli-setup-v1" it also shows the command's selected copy. */}
       {shownPrograms.map((program) => (
-        <ProviderInstall
+        <ProviderTool
           key={program.id}
+          hostId={hostId}
           provider={{ ...program, message: program.message || program.name + " isn't on this computer. Install it to use it as the harness." }}
+          supported={cliSetup}
           available={setup}
           windows={windows}
-          onInstalled={load}
+          computer={computer}
+          olderHost={olderHost}
+          onChanged={load}
         />
       ))}
     </Group>

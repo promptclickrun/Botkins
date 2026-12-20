@@ -420,6 +420,15 @@ function formatUsageEntry(entry) {
 }
 
 const PROVIDER = "Name the provider (see `botkins providers list`).";
+function commandText(scan) {
+  const lines = [safe(scan.command) + ": " + scan.state + (scan.explicit ? " (chosen path)" : " (automatic)")];
+  for (const item of scan.candidates) {
+    const label = item.path === scan.selected?.path ? "Selected" : item.state;
+    lines.push("  " + [label, item.path, item.version, item.source, item.message].filter(Boolean).map(safe).join("  "));
+  }
+  for (const entry of scan.access) lines.push(`  ${entry.scope}: ${safe(entry.message)}`);
+  return lines.join("\n");
+}
 const providersCommands = {
   summary: "List model providers, and sign them in and out",
   commands: {
@@ -465,6 +474,44 @@ const providersCommands = {
         });
       },
     },
+    command: {
+      summary: "Find installed commands, choose a copy or change access outside Botkins",
+      usage: "botkins providers command <provider> [--path <file> | --auto | --enable <user|system> | --disable <user|system>] [--yes]",
+      options: {
+        path: { type: "string", value: "file", about: "Check and use an absolute command path on the host" },
+        auto: { type: "boolean", about: "Let the host find a compatible copy" },
+        enable: { type: "string", value: "scope", about: "Make the selected command available to user or system" },
+        disable: { type: "string", value: "scope", about: "Remove the Botkins shortcut for user or system" },
+        ...YES,
+      },
+      details: "With no options, scan this computer again. Changes ask first. System access requires administrator rights and a protected target. Botkins does not elevate permissions.",
+      async run(context) {
+        const id = one(context, PROVIDER);
+        const { path, auto, enable, disable } = context.options;
+        const scope = enable ?? disable;
+        if ([path, auto, enable, disable].filter(value => value !== undefined && value !== false).length > 1) throw usage("Choose one command change at a time.");
+        if (scope !== undefined && !["user", "system"].includes(scope)) throw usage("Choose user or system.");
+        const scan = await context.client.call("providers.scan", id);
+        if (!scan) throw new CliError("This provider does not use a separate command.");
+        let request, question;
+        if (auto || path !== undefined) {
+          request = { action: "select", path: auto ? null : path };
+          question = auto ? "Find the command automatically?" : `Run and use ${safe(path)} for ${safe(id)}?`;
+        } else if (scope) {
+          const entry = scan.access.find(item => item.scope === scope);
+          if (entry?.enabled === !!enable) return void context.print(scan, commandText);
+          if (!entry?.available) throw new CliError(safe(entry?.message ?? "This scope is unavailable."));
+          request = { action: enable ? "enable" : "disable", scope, revision: entry.revision };
+          question = `${enable ? "Add" : "Remove"} the shortcut at ${safe(entry.path)} for ${scope === "system" ? "all accounts" : "the host account"}?`;
+        } else return void context.print(scan, commandText);
+        show(context, commandText(scan));
+        if (!(await confirm(context, question))) {
+          context.note("Nothing changed.");
+          return EXIT.failed;
+        }
+        context.print(await context.client.call("providers.command", id, { ...request, confirmed: true }), commandText);
+      },
+    },
     install: {
       summary: "Install a provider's command-line tool, with the command that the provider names",
       usage: "botkins providers install <provider> [--yes]",
@@ -480,7 +527,7 @@ const providersCommands = {
         }
         const started = await context.client.call("providers.install", plan.id, { command: plan.command });
         const { result, output } = await followInstall(context, started.session);
-        context.print({ done: true, id: plan.id, ...result, output }, "Installed " + safe(plan.name) + (result?.version ? " (" + safe(result.version) + ")" : "") + ". Sign it in with `botkins providers login " + plan.id + "`.");
+        context.print({ done: true, id: plan.id, ...result, output }, "Installed " + safe(plan.name) + (result?.version ? " (" + safe(result.version) + ")" : "") + ". Sign it in with `botkins providers login " + plan.id + "`. For access outside Botkins, see `botkins providers command " + plan.id + "`.");
       },
     },
     update: {

@@ -1697,7 +1697,7 @@ export class MockBackend {
     this.signIns = new DemoSignIns(this);
     this.protonSetup = proton;
     if (proton) this.protonDemo = new DemoProtonPass();
-    if (process.env.BOTKINS_DEV_SIGNIN !== "off") this.capabilities.push("provider-signin-v1");
+    if (process.env.BOTKINS_DEV_SIGNIN !== "off") this.capabilities.push("provider-signin-v1", "provider-cli-setup-v1");
     // "keyed-providers-v1": OpenRouter, Azure Foundry and an OpenAI endpoint, on a key and settings.
     if (process.env.BOTKINS_DEV_KEYED !== "off") this.capabilities.push("keyed-providers-v1");
     // Image generation ("image-gen-v1", link-host/mock-images.mjs): `image` and `image fail` in a message. BOTKINS_DEV_IMAGES=off leaves it out, as an older computer would.
@@ -5276,6 +5276,25 @@ export class MockBackend {
     },
     installProvider(id) {
       return this.signIns.install([...PROVIDERS, ...HARNESS_TOOLS].find((p) => p.id === id));
+    },
+    providerCliSetup(id, request) {
+      const provider = [...PROVIDERS, ...HARNESS_TOOLS].find(p => p.id === id);
+      if (!provider || KEYED[id] || id === "copilot" || id === "botkins") return null;
+      const { installed, version } = this.signIns.status(provider, true);
+      const command = id === "kiro" ? "kiro-cli" : id;
+      const state = (this.cliChoices ??= new Map()).get(id) ?? { path: null, enabled: false };
+      const revision = () => `${command}-${Number(state.enabled)}-${state.path ?? "auto"}`;
+      if (request.action === "select") state.path = request.path;
+      if (["enable", "disable"].includes(request.action)) {
+        if (!request.confirmed || request.scope !== "user" || request.revision !== revision()) throw new Error("Check the command again.");
+        state.enabled = request.action === "enable";
+      }
+      this.cliChoices.set(id, state);
+      const paths = [...new Set([state.path, ...(installed ? ["/opt/homebrew/bin/" + command, "/usr/local/bin/" + command] : [])].filter(Boolean))];
+      const candidates = paths.map(path => ({ path, version: version ?? "1.4.0", source: path === state.path ? "Selected path" : "Homebrew", state: "ready" }));
+      return { command, state: paths.length ? "ready" : "missing", candidates, selected: candidates[0] ?? null, explicit: !!state.path,
+        access: [{ scope: "user", path: "/Users/demo/.local/bin/" + command, enabled: state.enabled, available: !!paths.length, revision: revision(), message: "Open a new terminal after changing access." },
+          { scope: "system", path: "/usr/local/bin/" + command, enabled: false, available: false, revision: "system", message: "Needs administrator rights." }] };
     },
     providerServices() {
       const on = (this.servicesOn ??= new Set(["opencode-zen"]));

@@ -14,7 +14,6 @@
 //   work is running ("Updating when idle..."), restart the provider process, confirm the newly
 //   spawned binary's version, and refresh its models immediately.
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import semver from "semver";
 import { cliEnv, findBinary, run, versionOf } from "./cli.mjs";
@@ -98,6 +97,10 @@ export function detectBinaryCopy(binaryPath, { bundled = false, declaredPackage 
     realPath = binaryPath;
   }
 
+  if ([binaryPath, realPath].some(file => /(?:\.app[/\\]Contents|[/\\]resources|[/\\]node_modules[/\\]@anthropic-ai[/\\]claude-agent-sdk[^/\\]*|[/\\]WindowsApps)[/\\]/i.test(file))) {
+    return { binaryPath, realPath, binarySource: "bundled", npmPrefix: null, npmPackage: null, homebrewFormula: null, packageVersion: "" };
+  }
+
   // Check Homebrew Cellar paths before generic node_modules checks (some brew packages bundle node_modules).
   const brewMatch = /[/\\]Cellar[/\\]([^/\\]+)[/\\]/.exec(realPath);
   if (brewMatch) {
@@ -144,9 +147,9 @@ export function detectBinaryCopy(binaryPath, { bundled = false, declaredPackage 
 
   // Windows npm global installs write non-symlink shims (<prefix>\codex.cmd / .ps1) beside <prefix>\node_modules\<pkg>\package.json.
   const shimDir = parentDirOf(realPath);
-  if (shimDir) {
+  if (shimDir && /\.(?:cmd|ps1|bat)$/i.test(realPath)) {
     let shimPkg = "";
-    if (/\.(?:cmd|ps1|bat)$/i.test(realPath) && exists(realPath)) {
+    if (exists(realPath)) {
       try {
         const text = readFile(realPath, "utf8");
         const targetMatch = /node_modules[/\\]((?:@[^/\\\s"']+[/\\])?[^/\\\s"']+)[/\\]/i.exec(text);
@@ -272,7 +275,7 @@ export function npmPackageFromCommand(command) {
  * Decides how to update the copy actually in use for a CLI-backed provider, using only the
  * detected copy metadata and the provider's declared install metadata (no vendor switch).
  */
-export function buildUpdatePlan(copy, meta, { platform = process.platform, home = homedir() } = {}) {
+export function buildUpdatePlan(copy, meta) {
   const install = meta?.install ?? null;
   if (typeof install?.update === "function") {
     return { canUpdate: true, kind: "managed", command: `Update ${install.channel.package} in Botkins data` };
@@ -280,31 +283,15 @@ export function buildUpdatePlan(copy, meta, { platform = process.platform, home 
   const declaredPkg = install?.npmPackage || npmPackageFromCommand(install?.command) || (install?.channel?.kind === "npm" ? install.channel.package : "");
 
   if (copy.binarySource === "bundled") {
-    // A bundled SDK copy can only be superseded if the provider declares an external installer.
-    if (install?.command && platform !== "win32") {
-      const isNpm = /^\s*npm\s+(?:i|install)\s+(?:-g|--global)\b/.test(install.command);
-      if (isNpm && declaredPkg) {
-        const prefix = join(home, ".npm-global");
-        return {
-          canUpdate: true,
-          kind: "npm",
-          prefix,
-          package: declaredPkg,
-          command: `npm install -g --prefix ${prefix} ${declaredPkg}@latest`,
-        };
-      }
-      return {
-        canUpdate: true,
-        kind: "shell",
-        command: install.command,
-      };
-    }
-    return { canUpdate: false, reason: "Bundled with Botkins. Update Botkins to update this runtime." };
+    return { canUpdate: false, reason: copy.binaryPath ? "Update the app that includes this command." : "Bundled with Botkins. Update Botkins to update this runtime." };
   }
 
   // Copy in use is an npm installation: update that exact prefix directly without a shell.
   if (copy.binarySource === "npm" && copy.npmPrefix && (copy.npmPackage || declaredPkg)) {
     const pkg = copy.npmPackage || declaredPkg;
+    if (!/^(?:@[a-z0-9][\w.-]*\/)?[a-z0-9][\w.-]*$/i.test(pkg) || (declaredPkg && pkg !== declaredPkg)) {
+      return { canUpdate: false, reason: "This copy uses a different package. Update it with its original installer." };
+    }
     return {
       canUpdate: true,
       kind: "npm",
@@ -315,7 +302,7 @@ export function buildUpdatePlan(copy, meta, { platform = process.platform, home 
   }
 
   // Copy in use is managed by Homebrew: upgrade its formula directly without a shell.
-  if (copy.binarySource === "homebrew" && copy.homebrewFormula) {
+  if (copy.binarySource === "homebrew" && copy.homebrewFormula && /^[a-z0-9][a-z0-9_.@+-]*$/i.test(copy.homebrewFormula)) {
     return {
       canUpdate: true,
       kind: "homebrew",
@@ -335,30 +322,8 @@ export function buildUpdatePlan(copy, meta, { platform = process.platform, home 
     };
   }
 
-  // Fallback to provider's declared install command.
-  if (install?.command) {
-    const isNpm = /^\s*npm\s+(?:i|install)\s+(?:-g|--global)\b/.test(install.command);
-    if (isNpm && declaredPkg) {
-      const prefix = join(home, ".npm-global");
-      return {
-        canUpdate: true,
-        kind: "npm",
-        prefix,
-        package: declaredPkg,
-        command: `npm install -g --prefix ${prefix} ${declaredPkg}@latest`,
-      };
-    }
-    if (platform === "win32") {
-      return { canUpdate: false, reason: "Automatic shell updates run on macOS and Linux. Update this tool in your terminal." };
-    }
-    return {
-      canUpdate: true,
-      kind: "shell",
-      command: install.command,
-    };
-  }
-
-  return { canUpdate: false, reason: "This provider doesn't declare an automatic update command. Update it in your terminal." };
+  // Running the install command here could install a second copy in a different prefix.
+  return { canUpdate: false, reason: "Update this copy with its original installer." };
 }
 
 function plainUpdateError(providerName, target, error) {
@@ -396,7 +361,6 @@ export class ProviderCliUpdates {
     freshMs = CLI_UPDATE_FRESH_MS,
     idlePollMs = 400,
     platform = process.platform,
-    home = homedir(),
     env = process.env,
     fsOps = null,
   } = {}) {
@@ -412,7 +376,6 @@ export class ProviderCliUpdates {
     this.freshMs = freshMs;
     this.idlePollMs = idlePollMs;
     this.platform = platform;
-    this.home = home;
     this.env = env;
     this.fsOps = fsOps;
     this.channelCache = this.loadCache();
@@ -462,9 +425,10 @@ export class ProviderCliUpdates {
   async inspectProvider(provider, { preferBinary = false } = {}) {
     const meta = typeof provider?.cliInfo === "function" ? provider.cliInfo() : null;
     if (!meta) return null;
-    const rawBin = typeof meta.binary === "function" ? await meta.binary().catch(() => null) : null;
+    const rawBin = typeof meta.binary === "function" ? await meta.binary() : null;
     const binaryPath = typeof rawBin === "string" ? rawBin : rawBin?.file ?? null;
-    const bundled = Boolean(meta.bundled || (rawBin && typeof rawBin === "object" && rawBin.bundled));
+    const selected = provider.cliResolver?.last?.result.selected;
+    const bundled = Boolean(meta.bundled || rawBin?.bundled || (selected?.path === binaryPath && selected?.bundled));
     const declaredPackage =
       meta.install?.npmPackage ||
       npmPackageFromCommand(meta.install?.command) ||
@@ -475,12 +439,13 @@ export class ProviderCliUpdates {
     if (!preferBinary && typeof meta.versionFromProcess === "function") {
       installedVersion = parseVersion(meta.versionFromProcess());
     }
+    if (!installedVersion && selected && selected.path === binaryPath) installedVersion = parseVersion(selected.version);
     if (!installedVersion && typeof meta.version === "function") {
       installedVersion = parseVersion(await meta.version(copy.binaryPath).catch(() => ""));
     }
     if (!installedVersion && copy.binaryPath) {
       const versionArgs = Array.isArray(meta.versionArgs) && meta.versionArgs.length ? meta.versionArgs : ["--version"];
-      const toolEnv = await cliEnv({}, this.env).catch(() => this.env);
+      const toolEnv = await (provider.cliResolver?.environment() ?? cliEnv({}, this.env));
       const res = await this.runTool(copy.binaryPath, versionArgs, { env: toolEnv, timeoutMs: 10_000 }).catch(() => null);
       if (res) installedVersion = parseVersion(res.stdout || res.stderr);
     }
@@ -490,7 +455,7 @@ export class ProviderCliUpdates {
 
     // Channel priority: provider's declared channel, else auto-detected npm package from the binary in use.
     let channel = meta.install?.channel ?? (copy.npmPackage ? { kind: "npm", package: copy.npmPackage } : null);
-    const plan = buildUpdatePlan(copy, meta, { platform: this.platform, home: this.home });
+    const plan = buildUpdatePlan(copy, meta);
     if (plan.kind === "managed" && installedVersion) channel = { ...channel, major: semver.major(installedVersion) };
     return { meta, copy, installedVersion, channel, plan };
   }
@@ -691,7 +656,7 @@ export class ProviderCliUpdates {
   }
 
   async executePlan(plan, provider) {
-    const baseEnv = await cliEnv({}, this.env);
+    const baseEnv = await (provider.cliResolver?.environment() ?? cliEnv({}, this.env));
     const nodeBinDir = dirname(process.execPath);
     const envWithNode = { ...baseEnv, PATH: baseEnv.PATH + delimiter + nodeBinDir };
 
@@ -737,18 +702,6 @@ export class ProviderCliUpdates {
       return;
     }
 
-    if (plan.kind === "shell") {
-      const res = await this.runTool("/bin/sh", ["-c", plan.command], {
-        env: envWithNode,
-        timeoutMs: INSTALL_TIMEOUT_MS,
-      });
-      if (res.code !== 0) {
-        const detail = (res.stderr || res.stdout || "").trim().split("\n").slice(-4).join(" ");
-        throw new Error(detail || `Update command exited with code ${res.code}`);
-      }
-      return;
-    }
-
     throw new Error(plan.reason || `${provider.name} can't be updated automatically.`);
   }
 
@@ -765,6 +718,7 @@ export class ProviderCliUpdates {
 
     // Inspection yields while probing the binary. Another client may claim the job in that gap.
     const inspected = this.jobs.has(provider.id) ? null : await this.inspectProvider(provider);
+    if (provider.cliResolver?.changing) throw new Error("Wait for the command change to finish.");
     const existing = this.jobs.get(provider.id);
     if (existing) {
       if (wait) return existing.promise;
@@ -822,6 +776,15 @@ export class ProviderCliUpdates {
         // Re-check idle after async re-inspect / registry fetch so a newly started turn is never disturbed.
         await waitIfBusy();
 
+        if (provider.cliResolver) {
+          const { selected } = await provider.cliResolver.scan();
+          if (!selected || selected.bundled || selected.path !== inspected.copy.binaryPath || selected.realPath !== inspected.copy.realPath) {
+            throw new Error("The selected command changed. Check it again before updating.");
+          }
+        }
+        if (!current.plan.canUpdate || current.plan.command !== inspected.plan.command) throw new Error("The update changed. Check it again.");
+        await waitIfBusy();
+
         this.setJobState(provider.id, { state: "updating", message: `Updating ${provider.name}...`, error: undefined });
         try {
           if (current.plan.kind === "managed") {
@@ -843,6 +806,10 @@ export class ProviderCliUpdates {
         // Managed providers already started and verified their candidate before committing it.
         if (current.plan.kind !== "managed") await provider.stop?.().catch(() => {});
         current.meta?.resetLocate?.();
+        if (provider.cliResolver) {
+          const { selected } = await provider.cliResolver.scan();
+          if (!selected || selected.path !== current.copy.binaryPath || selected.bundled) throw new Error(`Could not start the updated copy of ${provider.name}. Check the selected path.`);
+        }
         this.providers.invalidate(provider.id);
 
         // Respawn / re-probe status so long-lived app-servers boot on the newly installed binary.

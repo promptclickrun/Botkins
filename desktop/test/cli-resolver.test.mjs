@@ -1,0 +1,184 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { ProviderCli, providerCliSetup } from "../desktop/providers/cli-resolver.mjs";
+import { buildUpdatePlan, detectBinaryCopy } from "../desktop/providers/cli-updates.mjs";
+import { SignIns } from "../desktop/terminal/signin.mjs";
+
+const posix = { skip: process.platform === "win32" };
+function fixture(t) {
+  const home = realpathSync(mkdtempSync(join(tmpdir(), "cli-discovery-")));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const bin = join(home, "service");
+  const options = { command: "claude", home, dataDir: join(home, "data"), env: { HOME: home, PATH: bin }, systemDirs: [] };
+  const file = (path, text) => {
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, text, { mode: 0o755 });
+    return path;
+  };
+  const cli = (path, version = "1.2.3", help = "--print --output-format stream-json") => file(path, `#!/bin/sh\nif [ "$1" = --version ]; then echo '${version} (Claude Code)'; else echo '${help}'; fi\n`);
+  return { home, bin, options, file, cli };
+}
+
+test("split npm prefixes, login PATH and repeated symlinks: skip the unrelated command, keep one package", posix, async t => {
+  const { home, bin, options, file, cli } = fixture(t);
+  const login = join(home, "login");
+  const prefix = join(home, "custom npm");
+  cli(join(bin, "claude"), "9.1.2", "some other utility");
+  file(join(bin, "npm"), `#!/bin/sh\necho '${home}/empty'`);
+  file(join(login, "npm"), `#!/bin/sh\n[ "$*" = 'prefix -g' ] && echo '${prefix}'`);
+  const target = cli(join(prefix, "lib/node_modules/@anthropic-ai/claude-code/cli.js"));
+  const alias = join(prefix, "bin/claude");
+  mkdirSync(dirname(alias));
+  symlinkSync(target, alias);
+  const resolver = new ProviderCli({ ...options, loginPath: login });
+  assert.equal(await resolver.locate(), alias);
+  symlinkSync(target, join(login, "claude"));
+  const result = await resolver.scan();
+  assert.equal(result.candidates.length, 2);
+  assert.equal(result.candidates[0].state, "incompatible");
+  assert.equal(result.selected.realPath, target);
+  assert.equal(result.selected.version, "1.2.3");
+  assert.match(result.selected.source, /npm/i);
+});
+
+test("simple login aliases resolve without evaluating shell text; environment overrides still win", posix, async t => {
+  const { home, options, cli } = fixture(t);
+  const alias = cli(join(home, "custom tools/agent"));
+  const envPath = cli(join(home, "fixed/claude"), "2.4.1");
+  const resolver = new ProviderCli({ ...options, aliases: `alias claude='${alias}'` });
+  assert.equal(await resolver.locate(), alias);
+  options.env.BOTKINS_CLAUDE_BINARY = envPath;
+  assert.equal(await resolver.locate(), envPath);
+  await assert.rejects(resolver.select(alias), /override/);
+  rmSync(envPath);
+  await assert.rejects(resolver.locate(), /missing/);
+});
+
+test("an npm package without its command is broken, never an invitation to overwrite it", posix, async t => {
+  const { home, options, file } = fixture(t);
+  const npmPackage = "@anthropic-ai/claude-code";
+  file(join(home, ".npm-global/lib/node_modules", npmPackage, "package.json"), JSON.stringify({ name: npmPackage }));
+  const resolver = new ProviderCli({ ...options, npmPackage });
+  assert.equal((await resolver.scan()).state, "broken");
+  await assert.rejects(resolver.requireMissing("Claude"), /missing or not executable/);
+});
+
+test("missing PATH and Node, a version manager, explicit selection across upgrades and removals", posix, async t => {
+  const { home, options, file, cli } = fixture(t);
+  delete options.env.PATH;
+  const versionDir = join(home, ".nvm/versions/node/v24.9.0/bin");
+  const first = file(join(versionDir, "claude"), '#!/usr/bin/env node\nconsole.log(process.argv[2] === "--version" ? "1.1.0" : "--print --output-format")');
+  const resolver = new ProviderCli(options);
+  const broken = await resolver.scan();
+  assert.equal(broken.state, "broken");
+  assert.match(broken.candidates[0].message, /node/i);
+  symlinkSync(process.execPath, join(versionDir, "node"));
+  assert.equal((await resolver.scan()).selected.path, first);
+  const other = cli(join(home, "private/claude"), "2.1.0");
+  await resolver.select(other);
+  const restarted = new ProviderCli(options);
+  assert.equal(await restarted.locate(), other);
+  cli(other, "2.2.0");
+  assert.equal((await restarted.scan()).selected.version, "2.2.0");
+  rmSync(other);
+  const gone = await restarted.scan();
+  assert.equal(gone.state, "broken");
+  assert.equal(gone.selected, null);
+  assert.ok(gone.candidates.some(c => c.path === first && c.state === "ready"));
+  await assert.rejects(restarted.select("relative/path"), /absolute/i);
+  await restarted.select(null);
+  assert.equal(await restarted.locate(), first);
+  chmodSync(first, 0o600);
+  assert.equal((await restarted.scan()).state, "broken");
+});
+
+test("an app bundle stays read-only through a PATH link and cannot be updated by a fallback install", posix, async t => {
+  const { home, bin, cli, options } = fixture(t);
+  const app = cli(join(home, "Applications/Claude.app/Contents/Resources/claude"));
+  const resolver = new ProviderCli({ ...options, platform: "darwin" });
+  assert.equal((await resolver.scan()).selected.path, app);
+  mkdirSync(bin);
+  const link = join(bin, "claude");
+  symlinkSync(app, link);
+  const result = await resolver.scan();
+  assert.equal(result.candidates.length, 1);
+  assert.equal(result.selected.bundled, true);
+  assert.equal(buildUpdatePlan(detectBinaryCopy(link), { install: { command: "npm install -g claude", selfUpdateArgs: ["update"] } }).canUpdate, false);
+});
+
+test("an install retry checks the filesystem even with a cached missing status", posix, async t => {
+  const { bin, options, cli } = fixture(t);
+  const cliResolver = new ProviderCli(options);
+  const provider = { id: "claude", name: "Claude", cliResolver };
+  const registry = { require: () => provider, status: async () => ({ installed: false, install: { command: "exit 1" } }) };
+  const signIns = new SignIns({ providers: () => registry, env: options.env, home: options.home });
+  t.after(() => signIns.close());
+  assert.equal((await cliResolver.scan()).state, "missing");
+  const { session } = await signIns.install(provider.id);
+  await signIns.sessions.get(session).over;
+  assert.match(signIns.sessions.get(session).error, /didn't finish/);
+  cli(join(bin, "claude"));
+  await assert.rejects(signIns.install(provider.id), /already installed/);
+  assert.equal(signIns.sessions.size, 1);
+});
+
+test("a Windows npm shim and PowerShell alias launch one verified package through the adjacent Node", async t => {
+  const { bin, options, file } = fixture(t);
+  const dir = join(bin, "node_modules/@anthropic-ai/claude-code");
+  file(join(dir, "package.json"), JSON.stringify({ name: "@anthropic-ai/claude-code", version: "1.2.3" }));
+  const script = file(join(dir, "cli.js"), 'console.log(process.argv[2] === "--version" ? "1.2.3" : "--print --output-format")');
+  const cmd = file(join(bin, "claude.cmd"), '@"%dp0%\\node.exe" "%dp0%\\node_modules\\@anthropic-ai\\claude-code\\cli.js" %*\r\n');
+  const ps = file(join(bin, "claude.ps1"), '& "$basedir/node.exe" "$basedir/node_modules/@anthropic-ai/claude-code/cli.js" $args');
+  const resolver = new ProviderCli({ ...options, platform: "win32", loginPath: join(options.home, ".local/bin") });
+  assert.match((await resolver.scan()).candidates[0].message, /Node/);
+  const node = join(bin, "node.exe");
+  if (process.platform === "win32") copyFileSync(process.execPath, node);
+  else symlinkSync(process.execPath, node);
+  const ready = await resolver.scan();
+  assert.equal(ready.selected.path, cmd);
+  assert.equal(ready.candidates.length, 1);
+  const picked = await resolver.select(ps);
+  assert.equal(picked.candidates.length, 1);
+  assert.equal(picked.selected.script, script);
+  assert.equal(picked.selected.node, node);
+  rmSync(script);
+  assert.equal((await resolver.scan()).state, "broken");
+});
+
+test("a new shortcut runs the selected provider outside Botkins and is never selected as an installation", posix, async t => {
+  const { home, bin, options, cli } = fixture(t);
+  const path = cli(join(bin, "claude"));
+  const cliResolver = new ProviderCli({ ...options, loginPath: join(home, ".local/bin") });
+  const workspace = { providers: { require: () => ({ cliResolver }) }, isProviderBusy: () => false };
+  const setup = request => providerCliSetup(workspace, { open: () => false }, "claude", request);
+  const initial = await setup({ action: "scan" });
+  const [user] = initial.access;
+  assert.equal(user.available, true, user.message);
+  const change = { scope: "user", confirmed: true, action: "enable", revision: user.revision };
+  await setup(change);
+  const current = await setup({ action: "scan" });
+  assert.equal(current.candidates.length, 1);
+  assert.equal(current.selected.path, path);
+  assert.equal(current.access[0].enabled, true);
+  await setup({ ...change, action: "disable", revision: current.access[0].revision });
+  assert.equal(existsSync(user.path), false);
+  assert.equal(existsSync(path), true);
+});
+
+test("an install is cancelled if a compatible command appears between plan and launch", posix, async t => {
+  const { bin, options, cli } = fixture(t);
+  const cliResolver = new ProviderCli(options);
+  const provider = { id: "claude", name: "Claude", cliResolver };
+  const registry = { require: () => provider, status: async () => {
+    cli(join(bin, "claude"));
+    return { installed: false, install: { command: "exit 1" } };
+  } };
+  const signIns = new SignIns({ providers: () => registry, env: options.env, home: options.home, launch: () => assert.fail("installer started") });
+  t.after(() => signIns.close());
+  const { session } = await signIns.install(provider.id);
+  await signIns.sessions.get(session).over;
+  assert.match(signIns.sessions.get(session).error, /already installed/);
+});

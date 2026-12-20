@@ -19,6 +19,10 @@ if (process.env.FAKE_SCRATCH === "1") {
 }
 
 const args = process.argv.slice(2);
+if (args.includes("--help")) {
+  console.log("--mode rpc");
+  process.exit(0);
+}
 if (args.includes("--version")) {
   console.log("1.6.0");
   process.exit(0);

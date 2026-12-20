@@ -20,6 +20,7 @@ import FleetSettings from "./FleetSettings";
 import AccessSettings from "./AccessSettings";
 import { Group, Row, SwitchRow, ValueRow, errorText } from "./SettingsRows";
 import ProviderSettings from "./ProviderSettings";
+import { PROVIDER_CLI_CAPABILITY } from "./shared/providerCli";
 import SkillsSettings from "./SkillsSettings";
 import McpSettings, { CredentialsSettings } from "./McpSettings";
 import PhoneSettings from "./PhoneSettings";
@@ -302,10 +303,14 @@ function HostSettings({ state, windowState, page, setSection, initialBot, initia
           {section === "harness" && (
             <>
               <HarnessSettings
+                hostId={host}
                 settings={preferences}
                 change={changePreferences}
                 fail={fail}
                 setup={supports("provider-signin-v1")}
+                cliSetup={!!supports(PROVIDER_CLI_CAPABILITY)}
+                olderHost={settingsRemote && !supports(PROVIDER_CLI_CAPABILITY) ? { name: settingsRemote.name, id: settingsRemote.id } : undefined}
+                computer={settingsRemote?.name ?? "This computer"}
                 windows={!state.remote?.using && /Windows/i.test(navigator.userAgent)}
               />
               <TaskSettings settings={preferences} limits={state.taskLimits} change={changePreferences} fail={fail} />
@@ -456,6 +461,7 @@ function HostSettings({ state, windowState, page, setSection, initialBot, initia
           {section === "account" && (
             <ProviderSettings
               key={host}
+              computerId={host}
               hostId={settingsTarget}
               setup={!settingsRemote || !!settingsRemote.capabilities?.includes("provider-signin-v1")}
               canConfigure={supports("keyed-providers-v1")}
@@ -464,6 +470,9 @@ function HostSettings({ state, windowState, page, setSection, initialBot, initia
               canRedeemResetCredits={canRedeemBankedResets(state)}
               canRefreshModels={canRefreshModels}
               canUpdateCli={canUpdateCli}
+              cliSetup={!!supports(PROVIDER_CLI_CAPABILITY)}
+              olderHost={settingsRemote && !supports(PROVIDER_CLI_CAPABILITY) ? { name: settingsRemote.name, id: settingsRemote.id } : undefined}
+              computer={settingsRemote?.name ?? "This computer"}
               general={() => setSection("general")}
             />
           )}

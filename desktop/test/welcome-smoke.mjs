@@ -17,7 +17,7 @@ const dir = mkdtempSync(join(tmpdir(), "botkins-welcome-"));
 const shots = process.env.WELCOME_SHOTS;
 if (shots) mkdirSync(shots, { recursive: true });
 // GitHub Copilot and Claude only, whatever else this computer has; the provider list itself is stubbed below.
-const env = { ...process.env, BOTKINS_DATA_DIR: dir, BOTKINS_PROVIDERS: "copilot,claude" };
+const env = { ...process.env, HOME: dir, BOTKINS_DATA_DIR: dir, BOTKINS_PROVIDERS: "copilot,claude" };
 // A new workspace has no bots; this smoke starts with the three test bots (test/starter.mjs).
 seedApp(dir);
 delete env.ELECTRON_RUN_AS_NODE;
@@ -116,6 +116,11 @@ const stubSetup = (states, mode = "ok") =>
       const names = { copilot: "GitHub Copilot", codex: "ChatGPT", claude: "Claude", opencode: "OpenCode" };
       const accounts = { copilot: "octocat", codex: "sam@example.com", claude: "claude@example.com" };
       const failures = { copilot: "This account does not have access to GitHub Copilot.", codex: "403 Forbidden: this subscription can't be used.", claude: "Your plan does not include this." };
+      ipcMain.removeHandler("providerCliSetup");
+      ipcMain.handle("providerCliSetup", (_e, id) => {
+        const selected = t.setup[id]?.installed === false ? null : { path: "/tools/" + id, version: "1.2.3", source: "npm", state: "ready" };
+        return { command: id, state: selected ? "ready" : "missing", candidates: selected ? [selected] : [], selected, explicit: false, access: [] };
+      });
       for (const name of ["auth", "signIn", "cancelSignIn", "signOut", "providers", "setProviderEnabled"]) ipcMain.removeHandler(name);
       ipcMain.handle("auth", () => ({ connected: !!t.setup.copilot?.connected, login: t.setup.copilot?.account, type: "user" }));
       ipcMain.handle("providers", () =>
@@ -248,6 +253,10 @@ try {
   await page.reload();
   await row("codex").getByRole("button", { name: "Get the Codex CLI", exact: true }).waitFor();
   await row("codex").getByText("The Codex CLI isn't on this computer.").waitFor();
+  const options = row("codex").getByRole("button", { name: "ChatGPT command options" });
+  await options.click();
+  await expect(row("codex").getByLabel("Use another path")).toBeVisible();
+  await options.click();
   await expect(row("codex").getByRole("button", { name: /Sign in/ })).toHaveCount(0);
   await expect(button("Sign in to Claude")).toBeEnabled();
   await shootBoth("welcome-not-installed");
@@ -317,6 +326,7 @@ try {
     "Usage",
     "Appearance",
     "Chat",
+    "Personalities",
     "Voice",
     "Notifications",
     "Team & people",

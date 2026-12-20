@@ -1237,7 +1237,8 @@ export class BotkinsEngine extends OpenCodeProvider {
   async serverEnv({ password }) {
     for (const dir of [this.dirs.home, this.dirs.config, this.dirs.data, this.dirs.state, this.dirs.cache, this.dirs.server]) mkdirSync(dir, { recursive: true, mode: 0o700 });
     this.writeConfig();
-    return { cwd: this.dirs.server, env: engineEnv(this.baseEnv ?? (await cliEnv()), this.dirs, { password }) };
+    const base = this.baseEnv ?? await (this.install.resolver?.environment() ?? cliEnv());
+    return { cwd: this.dirs.server, env: engineEnv(base, this.dirs, { password }) };
   }
   /** Botkins doesn't list the engine's models: the connections come from Botkins' own providers. */
   async models() {

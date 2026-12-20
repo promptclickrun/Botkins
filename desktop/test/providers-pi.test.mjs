@@ -51,13 +51,14 @@ const spec = (more = {}) => ({
   ...more,
 });
 
-test("status: installed with its version, or not installed with Pi's install command", { skip }, async () => {
+test("status: installed with its version, or a missing explicit path that must not trigger install", { skip }, async () => {
   const { provider } = setup();
   assert.deepEqual(await provider.status(), { installed: true, version: "1.6.0", connected: true, signIn: null, signOut: false });
   const missing = new PiProvider({ dataDir: join(root, "missing"), binary: join(root, "nope") });
   const status = await missing.status();
   assert.equal(status.installed, false);
-  assert.deepEqual(status.install, { url: "https://pi.dev", command: "curl -fsSL https://pi.dev/install.sh | sh" });
+  assert.match(status.error, /missing/);
+  assert.equal(status.install, undefined);
 });
 
 test("Pi only includes a stop reason on a source-only send that asked for it", { skip }, async (t) => {

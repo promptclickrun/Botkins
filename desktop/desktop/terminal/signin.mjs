@@ -38,7 +38,7 @@ import { homedir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { stripVTControlCharacters } from "node:util";
 import { ENDED_FOR_PORT } from "../oauth.mjs";
-import { cliEnv, run } from "../providers/cli.mjs";
+import { cliEnv, cliLaunch, run } from "../providers/cli.mjs";
 import { KEYED, KEYED_IDS, keyVaultId } from "../providers/keyed/index.mjs";
 import { shownText } from "../shown-text.mjs";
 
@@ -162,7 +162,7 @@ export class SignIns {
       if (!file) throw new Error("The Codex CLI isn't installed on this host.");
       // An OpenAI API key, or an access token: Codex keeps either itself, read from its input.
       const flag = /^sk-/.test(secret) ? "--with-api-key" : "--with-access-token";
-      const result = await this.runTool(file, ["login", flag], { input: secret + "\n", env: await cliEnv(), timeoutMs: 60_000 });
+      const result = await this.runTool(file, ["login", flag], { input: secret + "\n", env: await (provider.cliResolver?.environment() ?? cliEnv()), timeoutMs: 60_000 });
       if (result.code !== 0) throw new Error("Codex didn't take that " + (flag === "--with-api-key" ? "API key" : "access token") + ".");
     } else if (provider.id === "claude") {
       // The old token is kept until the new one is accepted (below).
@@ -250,6 +250,14 @@ export class SignIns {
     });
   }
 
+  async installStatus(provider) {
+    if (provider.cliResolver) {
+      await provider.cliResolver.requireMissing(provider.name);
+      this.providers().invalidate?.(provider.id);
+    }
+    return this.providers().status(provider.id);
+  }
+
   /**
    * Installs a provider's command-line tool with the command the provider names for it
    * (status().install.command), in a shell, as this computer's own user. What it prints is
@@ -259,13 +267,13 @@ export class SignIns {
    */
   async install(id, { abandonedMs } = {}) {
     const provider = this.providers().require(id);
-    const status = await this.providers().status(provider.id);
+    const status = await this.installStatus(provider);
     if (status?.installed) throw new Error(provider.name + " is already installed.");
     const command = typeof status?.install?.command === "string" ? status.install.command : "";
     const guide = status?.install?.url ? " Its guide: " + status.install.url : "";
     if (!command) throw new Error(provider.name + " can't be installed from Botkins." + guide);
     if (this.platform === "win32") throw new Error("Installing from a phone works on macOS and Linux. Install " + provider.name + " on this computer." + guide);
-    return this.begin(provider, "install", (session) => this.installFlow(session, command), {
+    return this.begin(provider, "install", (session) => this.installFlow(session, command, provider), {
       abandonedMs,
       settle: async (now) => {
         if (!now?.installed) throw new Error("The install finished, but " + provider.name + " still isn't found on this computer." + (now?.message ? " " + now.message : ""));
@@ -273,11 +281,13 @@ export class SignIns {
       },
     });
   }
-  async installFlow(session, command) {
-    session.emit({ type: "output", text: "$ " + command });
+  async installFlow(session, command, provider) {
     const npm = /^\s*npm\s+(?:i|install)\s+(?:-g|--global)\b/.test(command);
     // Last on the path: the folder of the Node this runs on, whose npm a terminal host has even when the system has none.
-    const env = { PATH: (await cliEnv({}, this.env)).PATH + delimiter + dirname(process.execPath), ...(npm && { NPM_CONFIG_PREFIX: join(this.home, ".npm-global") }) };
+    const env = { PATH: (await cliEnv({}, this.env)).PATH + delimiter + dirname(process.execPath), ...(npm && { NPM_CONFIG_PREFIX: join(this.home, ".npm-global"), npm_config_prefix: undefined }) };
+    await provider.cliResolver?.requireMissing(provider.name);
+    if (session.cancelled) throw new Error("Install cancelled.");
+    session.emit({ type: "output", text: "$ " + command });
     return this.tool(session, "/bin/sh", ["-c", command], { env, failure: "The install didn't finish. " });
   }
 
@@ -293,6 +303,11 @@ export class SignIns {
       run,
       abandonedMs,
       finish: async () => {
+        if (what === "install" && provider.cliResolver) {
+          const { state, selected, candidates } = await provider.cliResolver.scan();
+          if (!selected) throw new Error(state === "missing" ? `The install finished, but ${provider.name} still isn't found on this computer.` : candidates[0].message);
+          this.providers().invalidate?.(provider.id);
+        }
         await this.changed(provider.id);
         return settle(await this.providers().status(provider.id));
       },
@@ -606,8 +621,12 @@ export class SignIns {
    */
   async tool(session, file, args, { env: extra = {}, failure = "The sign-in didn't finish. " } = {}) {
     // No colors, no pager, and nothing that would look for a browser on this computer.
-    const env = await cliEnv({ NO_COLOR: "1", TERM: "dumb", BROWSER: "/bin/false", CI: undefined, ...extra });
-    const child = this.launch(file, args, { env, stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
+    const settings = { NO_COLOR: "1", TERM: "dumb", BROWSER: "/bin/false", CI: undefined, ...extra };
+    const resolver = session.kind === "install" ? null : this.providers().require(session.key).cliResolver;
+    const env = await (resolver?.environment(settings) ?? cliEnv(settings, this.env));
+    if (session.cancelled) throw new Error(session.kind === "install" ? "Install cancelled." : "Sign-in cancelled.");
+    const start = cliLaunch(file, args, env);
+    const child = this.launch(start.file, start.args, { env, stdio: ["pipe", "pipe", "pipe"], windowsHide: true, windowsVerbatimArguments: start.windowsVerbatimArguments });
     child.stdin.on("error", () => {});
     session.input = (line) => void child.stdin.write(String(line) + "\n");
     session.cancel = async () => void child.kill();

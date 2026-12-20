@@ -3,9 +3,11 @@ import * as WebBrowser from "expo-web-browser";
 import { ChevronDown, Download, ExternalLink } from "lucide-react-native";
 import { useEffect, useState } from "react";
 import { View } from "react-native";
+import { ProviderCommand, useProviderCli } from "@/features/models/ProviderCommand";
+import { offersInstall } from "@/features/models/providerCli";
 import { SIGNIN_CAPABILITY } from "@/features/models/signin";
 import type { HarnessStatus } from "@/link/types";
-import { useCapability, useSettings } from "@/state/hooks";
+import { useCapability, useListHostMeta, useSettings } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
 import { useApp } from "@/state/store";
 import { Button, EmptyState, Group, Label, Loading, Page, Row, space, T, useOnShow, useTheme } from "@/ui";
@@ -80,6 +82,12 @@ export default function HarnessSettings() {
       live = false;
     };
   }, [shown, revision]);
+  // After a change to a program's command: its status, read again.
+  const reload = () =>
+    api
+      .harnesses()
+      .then((list) => setPrograms(visibleHarnessPrograms(list)))
+      .catch(() => {});
   if (!settings)
     return (
       <Page title="Harness">
@@ -256,37 +264,52 @@ export default function HarnessSettings() {
           </T>
         </View>
       )}
-      {shownPrograms.map((program) => {
-        const action = programAction(program, capable);
-        return (
-          <View key={program.id}>
-            <Label>{program.name}</Label>
-            {program.installed ? (
-              <Group>
-                <Row title="Installed on your computer" value={program.version} />
-              </Group>
-            ) : (
-              <View style={{ gap: 8 }}>
-                <T variant="footnote" color="muted" style={{ paddingHorizontal: 4 }}>
-                  {program.message || program.name + " isn't on your computer yet."}
-                </T>
-                {action === "install" && (
-                  <Button
-                    title={"Install " + program.name + " on your computer"}
-                    icon={Download}
-                    size="lg"
-                    wide
-                    onPress={() => router.push({ pathname: "/models/signin", params: { id: program.id, mode: "install", label: program.name } })}
-                  />
-                )}
-                {action === "guide" && (
-                  <Button title="Install guide" icon={ExternalLink} variant="secondary" size="sm" onPress={() => void WebBrowser.openBrowserAsync(program.install!.url)} />
-                )}
-              </View>
-            )}
-          </View>
-        );
-      })}
+      {shownPrograms.map((program) => (
+        <ProgramSetup key={program.id} program={program} capable={capable} reload={reload} />
+      ))}
     </Page>
+  );
+}
+
+/**
+ * A harness that is a program of its own (Pi). With "provider-cli-setup-v1" the computer looks for
+ * its command first: Install shows only when it is missing, and the command's copy can be chosen here.
+ */
+function ProgramSetup({ program, capable, reload }: { program: HarnessStatus; capable: boolean; reload: () => Promise<unknown> }) {
+  const host = useApp((s) => (s.unified ? (s.settingsHostId ?? s.pairing?.serverId) : s.pairing?.serverId));
+  const computer = useListHostMeta(host).name ?? "Your computer";
+  const command = useProviderCli(host, program.id);
+  const missing = !command.busy && !command.problem && offersInstall(command.scan, program.installed);
+  const action = missing ? programAction({ ...program, installed: false }, capable) : null;
+  return (
+    <View style={{ gap: 8 }}>
+      <Label>{program.name}</Label>
+      {missing ? (
+        <View style={{ gap: 8 }}>
+          <T variant="footnote" color="muted" style={{ paddingHorizontal: 4 }}>
+            {program.message || program.name + " isn't on your computer yet."}
+          </T>
+          {action === "install" && (
+            <Button
+              title={"Install " + program.name + " on your computer"}
+              icon={Download}
+              size="lg"
+              wide
+              onPress={() => router.push({ pathname: "/models/signin", params: { id: program.id, mode: "install", label: program.name, hostId: host } })}
+            />
+          )}
+          {action === "guide" && (
+            <Button title="Install guide" icon={ExternalLink} variant="secondary" size="sm" onPress={() => void WebBrowser.openBrowserAsync(program.install!.url)} />
+          )}
+        </View>
+      ) : (
+        program.installed && (
+          <Group>
+            <Row title="Installed on your computer" value={program.version} />
+          </Group>
+        )
+      )}
+      <ProviderCommand cli={command} computer={computer} onChanged={reload} />
+    </View>
   );
 }

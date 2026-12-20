@@ -11,17 +11,18 @@ import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { REMOTE_METHODS } from "../desktop/link/methods.mjs";
-import { TEAM_METHODS } from "../desktop/link/team.mjs";
+import { OWNER_DEVICE_ONLY, TEAM_METHODS } from "../desktop/link/team.mjs";
 import { LinkClient, pair, parsePairingUrl } from "../desktop/remote/link-client.mjs";
-import { CAPABILITIES, PROVIDER_SIGNIN } from "../desktop/runtime.mjs";
+import { CAPABILITIES, linkCapabilities, PROVIDER_SIGNIN, PROVIDER_CLI_SETUP } from "../desktop/runtime.mjs";
 import { terminalPaths } from "../desktop/terminal/paths.mjs";
 import { startService } from "../desktop/terminal/serve.mjs";
 import { SignIns } from "../desktop/terminal/signin.mjs";
+import { main } from "../cli/main.mjs";
 import { controlClient } from "../desktop/terminal/socket.mjs";
 
 const skip = process.platform === "win32" && "The terminal host and the install run in a POSIX shell.";
 const agent = fileURLToPath(new URL("./fixtures/standin-agent.mjs", import.meta.url));
-const CALLS = ["providerSignInStart", "providerSignInRead", "providerSignInInput", "providerSignInCancel", "providerUseToken", "installProvider"];
+const CALLS = ["providerSignInStart", "providerSignInRead", "providerSignInInput", "providerSignInCancel", "providerUseToken", "installProvider", "providerCliSetup"];
 const tempDir = (t) => {
   const dir = mkdtempSync(join(process.platform === "darwin" ? "/tmp" : tmpdir(), "bk-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -65,12 +66,43 @@ async function hostAndPhone(t) {
 }
 
 test("the link offers the calls to the owner only, and the app names the capability", () => {
+  assert.ok(OWNER_DEVICE_ONLY.has("providerCliSetup"));
+  assert.ok(linkCapabilities().includes(PROVIDER_CLI_SETUP));
+  assert.ok(!linkCapabilities(new Set([...REMOTE_METHODS].filter(method => method !== "providerCliSetup"))).includes(PROVIDER_CLI_SETUP));
   assert.ok(CAPABILITIES.includes(PROVIDER_SIGNIN));
   assert.equal(PROVIDER_SIGNIN, "provider-signin-v1");
   for (const method of CALLS) {
     assert.ok(REMOTE_METHODS.has(method), method + " is a phone's call");
     assert.equal(TEAM_METHODS[method], "owner", method + " is the owner's alone");
   }
+});
+
+test("a paired phone and terminal see one host choice before sign-in; neither can reinstall it", { skip }, async t => {
+  const { phone, control } = await hostAndPhone(t);
+  const result = await phone.call("providerCliSetup", "grok", { action: "scan" });
+  assert.equal(result.selected.version, "1.0.0");
+  assert.equal(result.state, "ready");
+  assert.equal(result.explicit, false);
+  assert.ok(!("loginPath" in result));
+  assert.equal((await control.call("providers.scan", "grok")).selected.path, result.selected.path);
+  const invoke = async (...options) => {
+    let out = "", err = "";
+    const code = await main(["providers", "command", "grok", ...options, "--json"], { client: control, stdin: { isTTY: false }, stdout: { write: text => { out += text; } }, stderr: { write: text => { err += text; } } });
+    return { code, out, err };
+  };
+  const scan = await invoke();
+  assert.equal(scan.code, 0, scan.err);
+  assert.equal(JSON.parse(scan.out).selected.path, result.selected.path);
+  assert.equal((await invoke("--path", result.selected.path)).code, 2);
+  await assert.rejects(control.call("providers.command", "grok", { action: "select", path: result.selected.path }), /confirm/i);
+  await phone.call("providerCliSetup", "grok", { action: "select", path: result.selected.path });
+  assert.equal((await control.call("providers.scan", "grok")).explicit, true);
+  await assert.rejects(phone.call("providerCliSetup", "grok", { action: "enable", scope: "system" }), /confirm/i);
+  await assert.rejects(phone.call("installProvider", "grok"), /already installed/);
+  await assert.rejects(control.call("providers.installPlan", "grok"), /already installed/);
+  const automatic = await invoke("--auto", "--yes");
+  assert.equal(automatic.code, 0, automatic.err);
+  assert.equal((await phone.call("providerCliSetup", "grok", { action: "scan" })).explicit, false);
 });
 
 test("a phone signs a provider in with the tool's own sign-in: the page and code come to the phone, and its answer goes back", { skip }, async (t) => {

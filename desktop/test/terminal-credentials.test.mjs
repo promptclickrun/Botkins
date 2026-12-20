@@ -8,12 +8,13 @@
 // reachable from here.
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough, Readable, Writable } from "node:stream";
 import { main } from "../cli/main.mjs";
+import { ProviderCli } from "../desktop/providers/cli-resolver.mjs";
 import { readPersistedWorkspaceText } from "./starter.mjs";
 import { terminalPaths } from "../desktop/terminal/paths.mjs";
 import { startService } from "../desktop/terminal/serve.mjs";
@@ -511,15 +512,24 @@ test("a provider's tool is installed with the command it names: shown first, a y
   const { botkins, changes, client, dir, running, none } = world;
   const registry = running.runtime.providers;
   const status = registry.status;
-  const marker = join(dir, "installed");
-  let install = { url: "https://example.com/guide", command: "printf 'Downloading Fake CLI\\n'; touch " + JSON.stringify(marker) + "; printf 'Installed\\n'" };
+  // The install must produce a usable command, not just a status that claims success.
+  const grok = registry.require("grok");
+  const original = grok.cliResolver;
+  grok.cliResolver = new ProviderCli({ command: "grok", acpArgs: grok.args, home: dir, systemDirs: [], env: { PATH: dir } });
+  t.after(() => { grok.cliResolver = original; });
+  const marker = join(dir, "grok");
+  const source = join(dir, "installed.mjs");
+  copyFileSync(new URL("./fixtures/standin-agent.mjs", import.meta.url), source);
+  chmodSync(source, 0o755);
+  symlinkSync(process.execPath, join(dir, "node"));
+  let install = { url: "https://example.com/guide", command: `printf 'Downloading Fake CLI\\n'; ln -s ${JSON.stringify(source)} ${JSON.stringify(marker)}; printf 'Installed\\n'` };
   registry.status = async (id) => (id !== "grok" ? status.call(registry, id) : existsSync(marker) ? { id, installed: true, version: "2.0.0", connected: false } : { id, installed: false, connected: false, install });
   t.after(() => void (registry.status = status));
 
   // With no terminal: what would run is shown, the question needs --yes, and nothing runs.
   const asked = await botkins(["providers", "install", "grok"]);
   assert.equal(asked.exit, 2);
-  assert.match(asked.err, /^This runs a command in a shell on this computer, as the user that runs Botkins, to install .*:\n {2}printf 'Downloading Fake CLI\\n'; touch .*installed.*; printf 'Installed\\n'\nThe provider's guide: https:\/\/example\.com\/guide\n/);
+  assert.match(asked.err, /^This runs a command in a shell on this computer, as the user that runs Botkins, to install .*:\n {2}printf 'Downloading Fake CLI\\n'; ln -s .*installed\.mjs.*grok.*; printf 'Installed\\n'\nThe provider's guide: https:\/\/example\.com\/guide\n/);
   assert.match(asked.err, /This needs a yes\. Run it again with --yes\./);
   assert.equal(existsSync(marker), false, "nothing ran");
   // A person at a terminal can say no.

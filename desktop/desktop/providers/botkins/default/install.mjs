@@ -4,7 +4,8 @@ import { chmod, readdir, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { Readable } from "node:stream";
-import { findBinary, run, versionOf } from "../../cli.mjs";
+import { run, versionOf } from "../../cli.mjs";
+import { ProviderCli } from "../../cli-resolver.mjs";
 
 /**
  * The engine release the Botkins harness runs, pinned with each archive's SHA-256 (the release's own
@@ -81,7 +82,8 @@ export class EngineInstall {
     if (!dir) throw new Error("The engine install needs a folder in the Botkins data folder.");
     this.dir = dir;
     this.fetcher = fetcher;
-    this.onPath = onPath ?? (() => findBinary("opencode"));
+    if (!onPath) this.resolver = new ProviderCli({ command: "opencode", prefer: ready => ready.find(item => item.version === ENGINE.version) });
+    this.onPath = onPath;
     this.readVersion = readVersion ?? (async (file) => versionOf((await run(file, ["--version"], { env: { PATH: process.env.PATH ?? "" }, timeoutMs: 15000 })).stdout));
     this.download = download;
     this.platform = platform;
@@ -103,13 +105,18 @@ export class EngineInstall {
     // the verified release, and its prompt text may not match the gateway's check.
     return { file, version, ok: version === ENGINE.version };
   }
+  async external() {
+    if (this.onPath) return this.usable(await this.onPath());
+    const { selected } = await this.resolver.scan();
+    return selected && { file: selected.path, version: selected.version, ok: selected.version === ENGINE.version };
+  }
   /** Checks for an already-installed verified binary without downloading. */
   async findInstalled() {
     if (existsSync(this.managed)) {
       const found = await this.usable(this.managed);
       if (found?.ok) return found;
     }
-    const onPath = await this.usable(await this.onPath());
+    const onPath = await this.external();
     return onPath?.ok ? onPath : null;
   }
   /** Whether this platform has a release asset and downloads are enabled. */
@@ -127,7 +134,7 @@ export class EngineInstall {
       const found = await this.usable(this.managed);
       if (found?.ok) return found;
     }
-    const onPath = await this.usable(await this.onPath());
+    const onPath = await this.external();
     if (onPath?.ok) return onPath;
     if (!this.download) {
       if (onPath && onPath.version) throw new EngineError("The Botkins harness engine on this computer is version " + onPath.version + ". It needs version " + ENGINE.version + ".", "BOTKINS_ENGINE_OLD");

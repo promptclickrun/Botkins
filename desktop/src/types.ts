@@ -1,4 +1,5 @@
 import type { WalletProfile } from "./shared/walletProfile";
+import type { ProviderCliRequest, ProviderCliScan } from "./shared/providerCli";
 import type { MarketPersonality, PersonalityAction, PersonalityLibrary } from "./shared/personalities";
 export type { MarketPersonality, Personality, PersonalityAction, PersonalityLibrary } from "./shared/personalities";
 import type { ProactiveAction, ProactiveAlert } from "./shared/proactiveCard";
@@ -3054,7 +3055,13 @@ declare global {
       providers(refresh?: boolean, options?: { hostId?: string }): Promise<ProviderStatus[]>;
       /** The harnesses that are programs of their own (Pi), with whether each is installed. Missing on an older app. */
       harnesses?(): Promise<HarnessStatus[]>;
-      installProvider(id: string): Promise<{ session: string }>;
+      installProvider(id: string, hostId: string): Promise<{ session: string }>;
+      /**
+       * The provider's or harness's own command on the Settings computer ("provider-cli-setup-v1"):
+       * scan it, select a path (null for automatic), or turn a confirmed outside-access scope on or off.
+       * Null for a provider without a separate command. Every action answers the updated scan.
+       */
+      providerCliSetup(id: string, request: ProviderCliRequest, hostId: string): Promise<ProviderCliScan | null>;
       updateProviderCli(id: string): Promise<ProviderCliUpdateResult>;
       providerSignInRead(session: string, after: number): Promise<ProviderSignInView>;
       providerSignInCancel(session: string): Promise<unknown>;

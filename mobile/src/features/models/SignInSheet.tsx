@@ -17,6 +17,7 @@ import { callHost } from "@/state/link";
 import { showToast, useApp } from "@/state/store";
 import { Button, Field, Group, haptic, Loading, radius, Sheet, space, T, useTheme } from "@/ui";
 import { KEYED_CAPABILITY, keyedWords, keyPage } from "./keyed";
+import { PROVIDER_CLI_CAPABILITY } from "./providerCli";
 import { applyView, codeInLines, finishedLine, pageHost, type RunState, SIGNIN_CAPABILITY, startState } from "./signin";
 
 type Mode = "signin" | "install" | "token" | "key";
@@ -26,9 +27,9 @@ const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 export default function SignInSheet() {
   // Keep the whole exchange, including cancellation, on the computer that opened the sheet.
   const current = useApp((s) => s.unified ? s.settingsHostId ?? s.pairing?.serverId : s.pairing?.serverId);
-  const [host] = useState(current);
+  const { mode, hostId } = useLocalSearchParams<{ mode?: string; hostId?: string }>();
+  const [host] = useState(hostId ?? current);
   const member = useHostMember(host);
-  const { mode } = useLocalSearchParams<{ mode?: string }>();
   const supported = useHostCapability(mode === "key" ? KEYED_CAPABILITY : SIGNIN_CAPABILITY, host);
   const synced = useApp((s) => s.synced);
   if (!host || current !== host || member) return <Sheet title="Sign in"><T>Reopen this provider in the owner's Settings.</T></Sheet>;
@@ -103,7 +104,28 @@ function SignIn({ host }: { host: string }) {
     };
   }, [host, mode, round, params.id, params.service, params.method]);
 
-  const again = () => setRound((value) => value + 1);
+  // "provider-cli-setup-v1": before installing again, the computer looks for the command. A copy
+  // that is there now ends the sheet; a copy that doesn't run goes back to the page's choices.
+  const cliCapable = useHostCapability(PROVIDER_CLI_CAPABILITY, host);
+  const [found, setFound] = useState<string>();
+  const [checking, setChecking] = useState(false);
+  const again = async () => {
+    if (mode === "install" && cliCapable) {
+      setChecking(true);
+      try {
+        const scan = await callHost<ReturnType<Calls["providerCliSetup"]>>(host, "providerCliSetup", params.id, { action: "scan" });
+        if (scan && scan.state !== "missing") {
+          await refresh("providers", host);
+          return setFound(scan.state === "ready" ? name + " is on your computer." : name + " is on your computer but doesn't run. Choose a copy on its page.");
+        }
+      } catch {
+        // The install checks again on the computer before it starts.
+      } finally {
+        setChecking(false);
+      }
+    }
+    setRound((value) => value + 1);
+  };
   const title = mode === "install" ? "Install " + name : "Sign in to " + name;
 
   if (mode === "key" && !provider?.keyed)
@@ -132,12 +154,14 @@ function SignIn({ host }: { host: string }) {
   const problem = failed ?? (run.done && run.error ? (mode === "install" ? "Installation didn't finish. Check the tool and try again." : "Sign-in didn't finish. Try again.") : undefined);
   return (
     <Sheet title={title}>
-      {problem ? (
+      {found ? (
+        <Finished line={found} />
+      ) : problem ? (
         <View style={{ gap: space.md }}>
           <T variant="callout" color="danger">
             {problem}
           </T>
-          <Button title="Try again" size="lg" wide onPress={again} />
+          <Button title="Try again" size="lg" wide loading={checking} disabled={checking} onPress={() => void again()} />
         </View>
       ) : finished ? (
         <Finished

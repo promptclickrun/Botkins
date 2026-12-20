@@ -23,6 +23,7 @@
 //   unattended runs require a standing per-bot grant.
 // - Bounded concurrency (default 2), per-call timeout, and unconditional temp-dir cleanup.
 import { spawn } from "node:child_process";
+import { cliLaunch } from "./providers/cli.mjs";
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -654,7 +655,9 @@ export async function runClaudeArtifactCommand({
   const requiresWritePreflight = effectiveOperation === "publish" || effectiveOperation === "update" || requirePrivateUpdate;
 
   return new Promise((resolvePromise, rejectPromise) => {
-    const child = spawnFn(binary, args, {
+    const start = cliLaunch(binary, args, env);
+    const child = spawnFn(start.file, start.args, {
+      windowsVerbatimArguments: start.windowsVerbatimArguments,
       cwd,
       env,
       stdio: ["pipe", "pipe", "pipe"],

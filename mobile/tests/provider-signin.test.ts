@@ -16,7 +16,7 @@ import { DEMO_BAD_CODE, DEMO_BAD_TOKEN } from "../link-host/mock-signin.mjs";
 import { TEAM_METHODS } from "../link-host/team.mjs";
 import { applyView, codeInLines, finishedLine, providerAction, safePage, startState } from "../src/features/models/signin";
 import { type FetchLike, LinkClient, pair } from "../src/link/client";
-import type { ProviderSignInView, ProviderStatus } from "../src/link/types";
+import type { ProviderCliScan, ProviderSignInView, ProviderStatus } from "../src/link/types";
 
 const real = fetch as unknown as FetchLike;
 
@@ -234,6 +234,8 @@ test("a provider's tool is installed from the phone, and then signed in to", asy
   const { call, follow, status, stop } = await demo();
   try {
     const before = await status("grok");
+    const scan = () => call<ProviderCliScan>("providerCliSetup", "grok", { action: "scan" });
+    assert.equal((await scan()).state, "missing");
     assert.equal(before.installed, false);
     assert.ok(before.install?.command, "the computer names the command");
     await assert.rejects(call("providerSignInStart", "grok"), /isn't installed/);
@@ -244,6 +246,15 @@ test("a provider's tool is installed from the phone, and then signed in to", asy
     assert.ok(ended.lines.some((line) => /Installed to/.test(line)));
     const now = await status("grok");
     assert.equal(now.installed, true);
+    const ready = await scan();
+    assert.equal(ready.selected?.version, "1.4.0");
+    const request = { action: "enable", scope: "user", revision: ready.access[0].revision, confirmed: true };
+    await call("providerCliSetup", "grok", { action: "select", path: ready.candidates[1].path });
+    await assert.rejects(call("providerCliSetup", "grok", request), /again/);
+    const fresh = await scan();
+    assert.equal(fresh.selected?.path, ready.candidates[1].path);
+    await call("providerCliSetup", "grok", { ...request, revision: fresh.access[0].revision });
+    assert.equal((await scan()).access[0].enabled, true);
     assert.deepEqual(now.signInWays, { guided: true, token: false });
     await assert.rejects(call("installProvider", "grok"), /already installed/);
     const signin = await call<{ session: string }>("providerSignInStart", "grok");

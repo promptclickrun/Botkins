@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type HTMLAttributes, type SyntheticEvent } from "react";
 import { ArrowDownCircle, ArrowLeft, ChartNoAxesCombined, LoaderCircle, RefreshCw, Search } from "lucide-react";
 import type { AuthStatus, ProviderService, ProviderStatus } from "./types";
-import { ProviderInstall, ProviderToken } from "./ProviderSetup";
+import { ProviderToken } from "./ProviderSetup";
+import { ProviderTool } from "./ProviderCommand";
 import { ProviderKeyed } from "./ProviderKeyed";
 import ProviderIcon from "./ProviderIcon";
 import ProviderLimits, { ago, useNow } from "./ProviderLimits";
@@ -57,6 +58,10 @@ export default function ProviderSettings({
   canUpdateCli = true,
   canViewLimits = true,
   canConfigure = true,
+  cliSetup = false,
+  computer = "This computer",
+  computerId = "local",
+  olderHost,
 }: {
   general?: () => void;
   setup: boolean;
@@ -67,6 +72,13 @@ export default function ProviderSettings({
   canUpdateCli?: boolean;
   canViewLimits?: boolean;
   canConfigure?: boolean;
+  /** The computer finds and selects each provider's command ("provider-cli-setup-v1"). */
+  cliSetup?: boolean;
+  /** The Settings computer's name, for confirmations. */
+  computer?: string;
+  computerId?: string;
+  /** A remote Settings computer without "provider-cli-setup-v1": its name and id for Update. */
+  olderHost?: { name: string; id: string };
 }) {
   const { providers, error, reload } = useProviders(hostId);
   const catalog = useModelCatalog(hostId);
@@ -399,7 +411,17 @@ export default function ProviderSettings({
               <small>Botkins couldn't reach {p.name}. Check the connection and try again.</small>
             </div>
           )}
-          <ProviderInstall provider={p} available={setup} windows={windows} />
+          {!p.keyed && p.id !== "copilot" && <ProviderTool
+            key={p.id}
+            hostId={computerId}
+            provider={p}
+            supported={cliSetup}
+            available={setup}
+            windows={windows}
+            computer={computer}
+            olderHost={olderHost}
+            onChanged={() => reloadProviders(true, hostId)}
+          />}
           {setup && p.installed && !p.connected && p.signInWays?.token && p.signIn !== "key" && !p.starting && !waiting && <ProviderToken provider={p} />}
           {cli && !p.starting && (
             <div className="set-row provider-cli-update" data-cli-update={p.id}>
@@ -466,7 +488,7 @@ export default function ProviderSettings({
                   Cancel
                 </button>
               </>
-            ) : !p.installed && !p.starting ? (
+            ) : !p.installed && !p.starting ? cliSetup ? null : (
               <>
                 <button type="button" className="set-button" onClick={() => void reload(true)}>
                   Check again

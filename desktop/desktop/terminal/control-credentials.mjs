@@ -134,7 +134,7 @@ export function credentialsApi({ workspace, handlers, signIns }) {
   /** What an install would run, for the caller to look at first. Throws when there is nothing to install. */
   const installPlan = async (ref) => {
     const found = provider(ref, { harnesses: true });
-    const status = await providers().status(found.id);
+    const status = await signIns.installStatus(found);
     if (status?.installed) throw new ControlError(found.name + " is already installed.", "INSTALLED");
     const guide = status?.install?.url ? " Its guide: " + status.install.url : "";
     const command = typeof status?.install?.command === "string" ? status.install.command : "";
@@ -305,7 +305,12 @@ export function credentialsApi({ workspace, handlers, signIns }) {
         ...(result.usage && { usage: usageView(result.usage) }),
       };
     },
-    /** The command that an install would run on this computer, for a person to look at first. Nothing runs. */
+    "providers.scan": ([ref]) => handlers.providerCliSetup(provider(ref, { harnesses: true }).id, { action: "scan" }),
+    "providers.command": ([ref, request]) => {
+      if (request?.confirmed !== true || !["select", "enable", "disable"].includes(request.action)) throw new ControlError("Confirm the command change first.", "BAD_ARGUMENT");
+      return handlers.providerCliSetup(provider(ref, { harnesses: true }).id, request);
+    },
+    /** Checks the installed copies, then shows what an install would run. */
     "providers.installPlan": ([ref]) => installPlan(ref),
     /**
      * Installs a provider's command-line tool, in a shell on this computer, as the user that runs Botkins. The command is the

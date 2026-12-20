@@ -2,6 +2,7 @@
 import * as Crypto from "expo-crypto";
 import { recipeWorkflowPrompt } from "../../../desktop/src/shared/recipeDrafts";
 import { reactionWrite } from "../../../desktop/src/shared/reactionWrites";
+import { PROVIDER_CLI_CAPABILITY } from "../../../desktop/src/shared/providerCli";
 import * as Device from "expo-device";
 import { fetch as expoFetch } from "expo/fetch";
 import { forget, keep, readKept } from "@/state/keep";
@@ -205,6 +206,9 @@ function guardHostCall(method: string, args: unknown[], caps: string[] | undefin
       return { args, reject: new LinkError("remote", "Update the app on your computer to refresh models from here.") };
     }
     return { args: requiresComputerUseModelCapability(method, args) ? [{ computerUse: true }] : [] };
+  }
+  if (method === "providerCliSetup" && !caps?.includes(PROVIDER_CLI_CAPABILITY)) {
+    return { args, reject: new LinkError("remote", "Update the app on your computer to choose its provider commands from here.") };
   }
   if (method === "updateProviderCli" && Array.isArray(caps) && !caps.includes("provider-cli-update-v1")) {
     return { args, reject: new LinkError("remote", "Update the app on your computer to update provider tools from here.") };

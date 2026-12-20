@@ -1717,6 +1717,15 @@ else
         // itself stay here; synced settings update both local and remote hosts.
         const here = await remoteHere.call(name, args, settingsHost);
         if (here.handled) return here.value;
+        if (name === "providerCliSetup" || name === "installProvider") {
+          const expected = args[name === "providerCliSetup" ? 2 : 1];
+          const target = remote.inUse()?.id ?? (remote.isUnified() ? settingsHost : LOCAL_HOST_ID);
+          if (expected !== target) throw new Error("The selected computer changed. Reopen this setting and try again.");
+          const inputs = args.slice(0, -1);
+          if (remote.inUse()) return remote.bind().call(name, inputs);
+          if (target !== LOCAL_HOST_ID) return remote.bindHost(target).call(name, inputs);
+          return fn(...inputs);
+        }
         if (name === "chat.a2uiAction" && args[1]?.name === "payment_wallet") {
           const target = args.length === 3 && args.pop();
           if (!target || target.hostId !== (remote.inUse()?.id ?? null) || target.unified !== remote.isUnified()) {

@@ -26,7 +26,8 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 import { ModelProvider, ProviderSession, usageData } from "../provider.mjs";
-import { cliEnv, findBinary, run, versionOf } from "../cli.mjs";
+import { cliLaunch, run } from "../cli.mjs";
+import { ProviderCli } from "../cli-resolver.mjs";
 import { buildInventory, resolvePrompt } from "../commands.mjs";
 import { SessionStore, resumeOrRecover, serversWithTokens, uuidFor } from "../sessions.mjs";
 import { skillChoices, skillSupport } from "../skills.mjs";
@@ -202,7 +203,8 @@ export class PiRpc {
     this.listeners = new Set();
     this.stderr = "";
     this.name = name;
-    this.child = spawn(file, args, { env, cwd, stdio: ["pipe", "pipe", "pipe"], windowsHide: true, shell: process.platform === "win32" && /\.(cmd|bat)$/i.test(file) });
+    const start = cliLaunch(file, args, env);
+    this.child = spawn(start.file, start.args, { env, cwd, stdio: ["pipe", "pipe", "pipe"], windowsHide: true, windowsVerbatimArguments: start.windowsVerbatimArguments });
     this.exited = new Promise((resolve) => {
       const done = (error) => {
         if (this.closed) return;
@@ -1347,6 +1349,11 @@ export class PiProvider extends ModelProvider {
     // Botkins session id → { rpc, ref, key, file, folder, session, timer, plan, state }: one process per conversation.
     this.live = new Map();
     this.packages = packages ?? new PiPackages({ dataDir: this.dataDir, install: (source, dir) => this.installPackage(source, dir) });
+    this.cliResolver = new ProviderCli({
+      command: this.program.binary, dataDir, env, launcher, override: () => this.binary,
+      bundled: () => this.bundled === undefined ? bundledPi() : this.bundled,
+      prefer: ready => ready.find(item => item.bundled),
+    });
   }
   storedPlan(sessionId, folder) {
     const record = this.sessions.get(sessionId);
@@ -1384,11 +1391,11 @@ export class PiProvider extends ModelProvider {
   async installPackage(source, dir) {
     const file = await this.locate();
     if (!file) throw new Error("Install Pi on this computer in Settings › General › Harness first.");
-    const env = await cliEnv({
+    const env = await this.cliResolver.environment({
       ...this.tmpEnv(), PI_CODING_AGENT_DIR: dir, PI_SKIP_VERSION_CHECK: "1", PI_TELEMETRY: "0",
       // Older Pi versions can ask npm for a global install. Keep that prefix inside staging too.
       npm_config_prefix: join(dir, "npm"), npm_config_registry: "https://registry.npmjs.org",
-    }, this.baseEnv);
+    });
     const start = launcher(file, ["install", source, "--no-approve"]);
     const result = await run(start.file, start.args, { cwd: dir, env: { ...env, ...start.env }, timeoutMs: 120000 });
     if (result.code !== 0) throw new Error("Pi couldn't install the package. " + (result.stderr || result.stdout).trim().slice(-600));
@@ -1398,15 +1405,15 @@ export class PiProvider extends ModelProvider {
    * tested against, else one on the PATH.
    */
   async locate() {
-    if (this.binary) return findBinary(this.program.binary, { override: this.binary, env: this.baseEnv });
-    const bundled = this.bundled === undefined ? bundledPi() : this.bundled;
-    if (bundled) return bundled;
-    return findBinary(this.program.binary, { env: this.baseEnv });
+    return this.cliResolver.locate();
+  }
+  isBusy() {
+    return [...this.live.values()].some(item => item.session?.turn || item.session?.sending);
   }
   async status() {
-    const file = await this.locate();
-    const start = file && launcher(file, ["--version"]);
-    const version = start ? versionOf((await run(start.file, start.args, { env: { ...(await cliEnv({ PI_SKIP_VERSION_CHECK: "1", PI_OFFLINE: "1" }, this.baseEnv)), ...start.env }, timeoutMs: 15000 }).catch(() => ({ stdout: "" }))).stdout) : "";
+    const { selected, state, candidates } = await this.cliResolver.scan({ fresh: false });
+    const version = selected?.version;
+    if (!selected && state !== "missing") return { installed: false, connected: false, signIn: null, signOut: false, error: candidates[0].message };
     // The version answer distinguishes the harness from another program with the same command name.
     if (!version)
       return {
@@ -1520,7 +1527,7 @@ export class PiProvider extends ModelProvider {
     };
     const wanted = level(session.model.reasoningEffort);
     const args = this.launchArgs(live, spec, target, wanted, packages);
-    const env = await cliEnv({
+    const env = await this.cliResolver.environment({
       ...this.tmpEnv(),
       BOTKINS_BOT_ID: spec.botId,
       PI_CODING_AGENT_DIR: live.agentDir,
@@ -1530,7 +1537,7 @@ export class PiProvider extends ModelProvider {
       // A connection that can't keep a longer cache says so in its models' compat (desktop/harness/index.mjs).
       PI_CACHE_RETENTION: retention === "long" ? "long" : undefined,
       [this.program.sessionEnv]: live.file,
-    }, this.baseEnv);
+    });
     const start = launcher(file, args);
     try {
       await this.write(live, described);

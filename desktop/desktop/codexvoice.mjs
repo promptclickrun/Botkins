@@ -143,7 +143,8 @@ export class CodexVoice {
     if (this.spawn) return this.spawn();
     const file = await this.provider.locate();
     if (!file) throw new Error("The Codex CLI isn't installed.");
-    return new StdioRpc(file, ["app-server"], { env: await cliEnv({ CODEX_INTERNAL_ORIGINATOR_OVERRIDE: "Botkins" }) });
+    const extra = { CODEX_INTERNAL_ORIGINATOR_OVERRIDE: "Botkins" };
+    return new StdioRpc(file, ["app-server"], { env: await (this.provider.cliResolver?.environment(extra) ?? cliEnv(extra)) });
   }
 
   /**

@@ -6,8 +6,11 @@ import { plainError, reloadProviders, toolName } from "./providers";
 const api = window.botkins;
 type InstallAttempt = { session?: string; cancelling?: boolean };
 
-/** Installs a provider's tool from the app. `onInstalled` replaces the providers' reload (a harness reads its own status). */
-export function ProviderInstall({ provider, available, windows, onInstalled }: { provider: Pick<ProviderStatus, "id" | "name" | "installed" | "starting" | "message" | "install">; available: boolean; windows: boolean; onInstalled?: () => Promise<unknown> }) {
+/**
+ * Installs a provider's tool from the app. `onInstalled` replaces the providers' reload (a harness reads its own status).
+ * `onFailed` runs after an install that didn't finish, so the caller can check the command again.
+ */
+export function ProviderInstall({ provider, available, windows, hostId, onInstalled, onFailed }: { provider: Pick<ProviderStatus, "id" | "name" | "installed" | "starting" | "message" | "install">; available: boolean; windows: boolean; hostId: string; onInstalled?: () => Promise<unknown>; onFailed?: () => void }) {
   const [copied, setCopied] = useState(false);
   const [running, setRunning] = useState(false);
   const [lines, setLines] = useState<string[]>([]);
@@ -52,7 +55,7 @@ export function ProviderInstall({ provider, available, windows, onInstalled }: {
     setResult("");
     setPrompt(undefined);
     try {
-      const { session } = await api.installProvider(provider.id);
+      const { session } = await api.installProvider(provider.id, hostId);
       if (attempt.current !== task) {
         await api.providerSignInCancel(session);
         return;
@@ -85,6 +88,7 @@ export function ProviderInstall({ provider, available, windows, onInstalled }: {
         const message = plainError(e);
         setError(message.startsWith("The install didn't finish.") ? message : "The install didn't finish. " + message);
         if (task.session) void api.providerSignInCancel(task.session).catch(() => {});
+        onFailed?.();
       }
     } finally {
       if (attempt.current === task) {

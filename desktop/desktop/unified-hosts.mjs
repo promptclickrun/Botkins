@@ -1123,6 +1123,7 @@ const HOST_SCOPED_CALLS = new Set([
   "cancelSignIn",
   "signOut",
   "installProvider",
+  "providerCliSetup",
   "updateProviderCli",
   "providerUseToken",
   "connectProviderService",
