@@ -30,7 +30,7 @@ import { workAlerts, workRows, type WorkRow } from "./workTrail";
 import { type FoldEntry } from "./fold";
 import { collectReplyMediaAndSurfaces, interimCanvasPayload } from "./interimMedia";
 import { imageRows, type ImageItem } from "./imageRow"; // Image generation mount
-import { keptLine, openLine } from "./keep";
+import { keptLine } from "./keep";
 
 export const TIMELINE_V1 = "turn-timeline-v1";
 
@@ -93,8 +93,6 @@ export type Item =
   /** An agent call as a divider, the same as a model handoff's: "Alfie called Glory", "Glory responded" (agentCalls.ts). */
   | { kind: "call"; key: string; text: string; live: boolean }
   | { kind: "work-alert"; key: string; runId: string; row: WorkRow }
-  /** A turn that ended with plan steps open and nothing went on: "Stopped with 2 open steps", with Continue on the newest turn. */
-  | { kind: "open"; key: string; run: Run; line: string; /** The newest turn, and nothing under way: Continue is offered. */ again: boolean }
   /**
    * The newest part of the turn under way: the newest thought as it streams (`thinking`, none with
    * Work in chat Off), then the text being written. Its action is beside Ripple (LiveSegment.tsx).
@@ -554,12 +552,6 @@ export function chatTimeline(input: TimelineInput): Item[] {
     const early = run?.continued && !group ? (isLive ? allReplies : allReplies.slice(0, -1)) : [];
     const replies = allReplies.filter((i) => !early.includes(i));
     const inside = mine.filter((i) => i !== start && !replies.includes(i));
-    const ending = run && !isLive && run.id !== current?.id ? endingOf(run) : null;
-    const newest = !!run && run.id === lastAsked && !working;
-    const note = (lined = false): Item[] => [
-      ...(run && ending ? [{ kind: "ended" as const, key: "e" + run.id, run, ending, retry: newest, ...(lined && { lined: true as const }) }] : []),
-      ...(run && !isLive && openLine(run) ? [{ kind: "open" as const, key: "o" + run.id, run, line: openLine(run) as string, again: newest }] : []),
-    ];
     const kept = (): Item[] => (run && keptLine(run) ? [{ kind: "kept", key: "k" + run.id, run, line: keptLine(run) as string }] : []);
 
     // Without a disclosure, keep exceptional jobs next to the turn that owns them.
@@ -570,7 +562,7 @@ export function chatTimeline(input: TimelineInput): Item[] {
       }
     }
     // Move the trail above the first answer token without marking the run complete.
-    if (run && (!isLive || (folds && input.writing))) return foldTurn(run, replies, inside, early, kept, note);
+    if (run && (!isLive || (folds && input.writing))) return foldTurn(run, replies, inside, early, kept);
 
     if (!run) {
       const seen = collectReplyMediaAndSurfaces(replies.map((i) => messages[i]));
@@ -678,7 +670,7 @@ export function chatTimeline(input: TimelineInput): Item[] {
    * person said and the reply stay in the chat, everything else goes into the fold, in the order it
    * happened. A group chat keeps its members' replies in turn.
    */
-  const foldTurn = (run: Run, replies: number[], inside: number[], early: number[], kept: () => Item[], note: (lined?: boolean) => Item[]) => {
+  const foldTurn = (run: Run, replies: number[], inside: number[], early: number[], kept: () => Item[]) => {
     const writing = current?.id === run.id;
     const own = visibleRunSteps(run).filter(step => !isBackground(step) && !(step.agentId && run.agents?.some(agent => agent.id === step.agentId)));
     // The line says how a turn ended when it didn't finish (stopped, failed…), never "Worked".
@@ -807,7 +799,7 @@ export function chatTimeline(input: TimelineInput): Item[] {
         ...(prefs.work === "full" && { open: true as const }),
       });
     }
-    items.push(...note(lined && !!ending));
+    if (ending) items.push({ kind: "ended", key: "e" + run.id, run, ending, retry: run.id === lastAsked && !working, ...(lined && { lined: true as const }) });
     if (writing) items.push(...live(run, "", (input.live?.stream ?? "").slice(offset), offset, undefined, group ? "raw" : "segment"));
     if (!replies.length) showApps(run);
   };

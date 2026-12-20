@@ -111,7 +111,7 @@ import { LiveTurn, TurnText } from "./LiveTurn";
 // The turn under way: its one action beside Ripple, its work above the dots.
 import { McpAppCard } from "./McpAppCard";
 import { LiveWork } from "./LiveSegment";
-import { EndedNote, KeptNote, OpenNote, type MessageActions, MessageRow, UserBubble } from "./Messages";
+import { EndedNote, KeptNote, type MessageActions, MessageRow, UserBubble } from "./Messages";
 import { ChatDivider, HandoffDivider } from "./TurnRoute";
 import { buildMessageReminderInput, formatReminderConfirmation } from "./messageReminder";
 import { MessageDates } from "./MessageDates";
@@ -561,8 +561,6 @@ const TimelineRow = memo(function TimelineRow({ item, chatId, group, bot, bots, 
     <HandoffDivider step={item.step} />
   ) : item.kind === "kept" ? (
     <KeptNote line={item.line} />
-  ) : item.kind === "open" ? (
-    <OpenNote line={item.line} again={item.again} onSend={sendText} />
   ) : item.kind === "mcp-app" ? (
     <McpAppCard chatId={chatId} card={item.card} rich />
   ) : item.kind === "work-alert" ? (

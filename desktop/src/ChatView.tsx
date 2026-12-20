@@ -14,7 +14,6 @@ import { TaskMessageCard } from "./TaskMessageCard";
 import AlertActions from "./AlertActions";
 import { alertText } from "./shared/proactiveCard";
 import { helloLine, starterPrompts } from "./shared/starterPrompts";
-import { detectClientTimeZone } from "./shared/timezones";
 import { cacheNeedsTick, cacheTone, formatCacheStatus } from "./shared/cacheWindow";
 import WorkflowActionCard from "./WorkflowActionCard";
 import A2uiSurface, { pendingDecision } from "./A2uiSurface";
@@ -149,7 +148,7 @@ import { PersonBadge, useMentionDirectory, type ChatPerson } from "./PersonBadge
 import type { Bot, Chat, ChatMode, Mention, Message, MessageAgent, Run, State } from "./types";
 import { closed, sessionTodos, showTodoPill, TRANSFER_TODOS } from "../desktop/link/session-todos";
 import { TodoControl, TodoPanel } from "./ChatTodos";
-import { CONTINUE_OPEN_STEPS, keptLine, openLine } from "./keep";
+import { keptLine } from "./keep";
 import { chatDisplayEntries, isVoiceTranscriptInterim, latestActiveInterimKey, messageTimelineOwner, orderedRunEvents, type RunTimelineEvent } from "./chatTimeline";
 import { teamCan } from "./teamAccess";
 import { regenerateTitleItem, useAsk, useMenu } from "./Pages";
@@ -2080,13 +2079,6 @@ function ChatViewBody({
         />
         {!live && (failed.includes(run.status) || !!groupFailure) && (
           <div className="error run-error"><span>{groupFailure || (run.ending === "timed-out" ? "Timed out" : run.status) + " · " + (run.detail || "Reply stopped.")}</span>{canControl && !groupFailure && run.id === lastUserRun && !busy && <button className="secondary" onClick={() => void window.botkins.retry(run.id).catch((e) => setNotice(e.message))}><RotateCcw size={13} />Try again</button>}</div>
-        )}
-        {/* The turn ended with plan steps open and nothing went on. */}
-        {!live && !group && openLine(run) && (
-          <div className="timeline-open" role="status">
-            <span>{openLine(run)}</span>
-            {run.id === lastUserRun && !busy && <button className="secondary" onClick={() => { const tz = state.remote?.using?.member !== true && !(chat as { createdBy?: string }).createdBy ? detectClientTimeZone() : undefined; void window.botkins.send(chat.id, CONTINUE_OPEN_STEPS, tz ? { tz } : undefined).catch((e) => setNotice(e.message)); }}>Continue</button>}
-          </div>
         )}
       </Fragment>
     );

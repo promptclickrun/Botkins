@@ -31,7 +31,6 @@ import { isRecipeFile } from "@/features/market/recipeIntent";
 import { openArtifact, saveToPhotos, useMessageAttachments, useMessageLinks } from "@/features/artifacts/data";
 import { groupGalleryParts, isVisualMedia, type MessagePart, visualMediaFromParts } from "@/features/artifacts/logic";
 import { workWidth } from "./bits";
-import { CONTINUE_OPEN_STEPS } from "./keep";
 import { boardKindLabel, splitBoardQuote } from "./compose";
 import { AlertActions } from "@/features/bots/AlertActions";
 import { ConnectCard } from "./ConnectCard";
@@ -911,20 +910,6 @@ export function KeptNote({ line }: { line: string }) {
       <T variant="footnote" color="faint" numberOfLines={2}>
         {line}
       </T>
-    </View>
-  );
-}
-
-/** A turn that ended with plan steps open: "Stopped with 2 open steps". The newest one offers Continue, which writes to the chat. */
-export function OpenNote({ line, again, onSend }: { line: string; again: boolean; onSend: (text: string) => void }) {
-  const { colors } = useTheme();
-  return (
-    <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm, minHeight: 32 }} accessibilityLabel={line}>
-      <CirclePause size={14} color={colors.faint} strokeWidth={2.3} />
-      <T variant="footnote" color="faint" numberOfLines={2} style={{ flexShrink: 1 }}>
-        {line}
-      </T>
-      {again && <Button title="Continue" size="sm" variant="ghost" onPress={() => onSend(CONTINUE_OPEN_STEPS)} />}
     </View>
   );
 }

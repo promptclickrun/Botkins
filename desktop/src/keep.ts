@@ -2,8 +2,6 @@
 // words (mobile/src/features/chat/keep.ts); test/keep-moving-ui.test.mjs holds both to them.
 import type { Run } from "./types";
 
-/** What Continue sends to the chat. */
-export const CONTINUE_OPEN_STEPS = "Continue with the open steps.";
 /** The line on a question whose turn went on without an answer. */
 export const DETACHED_LINE = "Waiting for your answer. Your reply starts a new turn.";
 
@@ -15,11 +13,4 @@ export function keptLine(run: Pick<Run, "continued"> | null | undefined): string
   const open = kept.open;
   if (typeof open !== "number" || open < 1) return "↻ Kept going";
   return "↻ Kept going: " + open + (open === 1 ? " plan step was open" : " plan steps were open");
-}
-
-/** "Stopped with 2 open steps" for a turn that ended with plan steps open and nothing went on; otherwise nothing. */
-export function openLine(run: Pick<Run, "plan" | "stoppedOpen"> | null | undefined): string | undefined {
-  const open = run?.stoppedOpen ? run.plan?.open : undefined;
-  if (typeof open !== "number" || open < 1) return undefined;
-  return "Stopped with " + open + (open === 1 ? " open step" : " open steps");
 }
