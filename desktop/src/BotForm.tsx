@@ -25,7 +25,7 @@ type Picker = "Start from" | "Templates" | "Import";
 const INSTRUCTIONS_MAX = 30_000;
 
 export default function BotForm({
-  created, fail, cancel, closeRef, saved = [], agents, taken, remote, members, creationAllowed = true, start, firstRun,
+  created, fail, cancel, closeRef, saved = [], agents, taken, remote, members, creationAllowed = true, start, firstRun, beforeCreate,
 }: {
   created: (id: string, after?: { setUp: boolean }) => void;
   fail: (e: unknown) => void;
@@ -40,6 +40,8 @@ export default function BotForm({
   start?: MarketAgentTemplate;
   /** Onboarding's starter shortcuts edit the same draft as Start from. */
   firstRun?: (source: Start | undefined, pick: (starter?: Starter) => void) => ReactNode;
+  /** Onboarding's last step before the bot is made (src/LearningSetup.tsx); false stops here with nothing made. */
+  beforeCreate?: () => Promise<boolean>;
 }) {
   const characters = availableHeads(remote);
   function formLook(look?: BotLook) {
@@ -147,6 +149,7 @@ export default function BotForm({
           if (!canCreate) return;
           setBusy(true);
           try {
+            if (beforeCreate && !(await beforeCreate())) return;
             const id = await window.botkins.addBot({
               name: name.trim(), role: role.trim(), instructions: instructions.trim(), look,
               ...(summary.trim() && { summary: summary.trim() }),

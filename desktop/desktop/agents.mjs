@@ -137,6 +137,8 @@ export class Agents {
       made.push(bot);
     }
     this.ws.integrations.initializeBots(made);
+    // The learning policy's projection is in place before the first save (desktop/learning-policy.mjs).
+    for (const bot of made) this.ws.learningPolicy?.projectBot(bot);
     this.state.bots.push(...made);
     this.state.chats.push(...made.map(bot => makeMainChat(bot.id, person)));
     const ids = made.map((bot) => bot.id);

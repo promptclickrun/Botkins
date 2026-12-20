@@ -198,6 +198,22 @@ test("scopePartsForHost and mergeUnifiedParts combine bots, chats, approvals, an
   );
 });
 
+test("pooled views never substitute the settings computer's private rows or route follow-ups by title", () => {
+  const improvement = { version: 1 as const, hostId: "store-b", following: [] };
+  const host: PooledHostSnapshot = {
+    pairing: { serverId: "link-b", name: "Studio", serverKey: "", secretKey: "", deviceId: "phone", hosts: [] },
+    link: "online", synced: true, parts: { improvement },
+  };
+  const merged = mergeUnifiedParts([host], "link-a", "link-b");
+  assert.equal(merged.improvement, undefined);
+  assert.equal(host.parts.improvement, improvement);
+  const ctx = { primaryId: "link-a", settingsHostId: "link-b", poolIds: ["link-a", "link-b"] };
+  for (const method of ["improvementRead", "improvementMutate"]) {
+    const args = [{ hostId: "store-b", title: scopeId("link-a", "private") }];
+    assert.equal(routeMobileCall(method, args, ctx).kind, "unavailable");
+  }
+});
+
 test("a section on a second computer scopes its agent choices and matching chats together", () => {
   const secondary = scopePartsForHost({
     chatSections: [{ id: "s", name: "Work", filters: { keywords: ["launch"], botIds: ["b"] } }],

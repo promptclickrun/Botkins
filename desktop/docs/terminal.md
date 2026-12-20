@@ -411,6 +411,12 @@ botkins bots learning Nova --keep-skill meeting-times
 botkins bots learning Nova --retire-skill meeting-times --yes
 botkins bots learning Nova --restore-skill meeting-times
 botkins bots learning Nova --forget-skill meeting-times --yes
+botkins bots learning Nova --history
+botkins bots learning Nova --undo-change c1a2b3c --yes
+botkins learning status
+botkins learning on
+botkins learning updates off
+botkins learning agent nova off
 botkins bots import
 botkins bots import Reviewer
 botkins bots export Nova --include-routines
@@ -859,6 +865,10 @@ botkins spaces remove Reading
 - **A card answer is what the card's buttons do:** `cards act <card> read`, `done`, `clear`, `yes` (an idea: Let's do it), `goal <category>` (an idea becomes a goal), `notToday` (a goal), `up`, `down <reason>`, `delete`. The bot reads the answers to learn what helps.
 - **What others wrote is made safe on a screen:** a space's or a panel's name, a panel's content, a note, a card. A control character is written as its number. `--json` has the text as it is, with each panel's blocks as the bot published them.
 - The log has one line for each change: the space's name for a space, and the id for a panel or a card, never a title (a title is the bot's text). It never has a note, a value of a state, a routine's prompt or a message. A fast routine says so (`<id> (each 5 minutes)`). Sharing a space and the team have their own parts below.
+
+### Following up
+
+When Following up is on, open **Goals > Following up** on the owner's computer or paired phone. Follow-ups stay private even when linked to a shared goal. The command line shares a control socket with bots, so it cannot read or change these rows.
 
 ### Sharing a space
 

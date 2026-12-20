@@ -75,6 +75,8 @@ export type MessageActions = {
   /** Create a one-shot self-destructing reminder routine for this message. */
   onRemind?: (message: Message, when: ReminderWhen) => Promise<void>;
   remindAutoDelete?: boolean;
+  /** Track this in Goals > Following up ("continuous-improvement-v1"). Missing for a member or an older computer. */
+  onTrack?: (message: Message, index: number) => void;
   /** Missing in a group chat, which can't be forked. */
   onFork?: (index: number) => void;
   /** A turn is under way, so forking waits. */
@@ -87,7 +89,7 @@ export type MessageActions = {
 };
 
 /** What every message's drawer has from the chat. `own` adds what this message's words allow. */
-function holdMenu(message: Message, index: number, actions: MessageActions | undefined, own: Omit<MessageMenuActions, "react" | "reply" | "remind" | "fork" | "busy" | "markUnread" | "pin">, reading = false) {
+function holdMenu(message: Message, index: number, actions: MessageActions | undefined, own: Omit<MessageMenuActions, "react" | "reply" | "remind" | "track" | "fork" | "busy" | "markUnread" | "pin">, reading = false) {
   const mine = actions?.actor ? message.reactions?.find((r) => r.actor === actions.actor)?.emoji : undefined;
   openMessageMenu({
     mine,
@@ -106,6 +108,7 @@ function holdMenu(message: Message, index: number, actions: MessageActions | und
               schedule: (when) => actions.onRemind!(message, when),
             }
           : undefined,
+      track: index >= 0 && message.text && actions?.onTrack ? () => actions.onTrack!(message, index) : undefined,
       fork: actions?.onFork ? () => actions.onFork!(index) : undefined,
       busy: actions?.busy,
       markUnread: actions?.onMarkUnread,

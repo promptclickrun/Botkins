@@ -780,6 +780,7 @@ export class VoiceContext {
    * Safe to call on read (`liveContextFor`) or startup; never blocks on model calls.
    */
   checkDriftAndSchedule(botId, existing = undefined) {
+    if (this.ws?.learningPolicy?.enabled && !this.ws.upkeep?.enabledFor(botId, 'voice-digest')) return false;
     if (this.closed || typeof botId !== "string" || !BOT_ID.test(botId)) return false;
     if (!this.ws?.state?.bots?.some((b) => b.id === botId)) return false;
     if (!this.isStale(botId, existing)) return false;
@@ -799,6 +800,7 @@ export class VoiceContext {
 
   /** Schedules a per-bot debounced rebuild, coalescing rapid edits and overlapping in-flight runs. */
   schedule(botId, { delayMs = this.debounceMs } = {}) {
+    if (this.ws?.learningPolicy?.enabled && !this.ws.upkeep?.enabledFor(botId, 'voice-digest')) return;
     if (this.closed || typeof botId !== "string" || !BOT_ID.test(botId)) return;
     if (!this.ws?.state?.bots?.some((b) => b.id === botId)) return;
     // Route automatic background rebuilds through the Upkeep runner when registered so global/bot switches,

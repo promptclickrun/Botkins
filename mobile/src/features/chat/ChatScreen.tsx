@@ -51,6 +51,8 @@ import { effectiveModel, effortLabel, findModel, modelName } from "@/state/model
 import { AgentChip } from "@/features/projects/AgentChip";
 import { agentFor, coordinatorModel, holdMessageModel, messageAgent, projectAgents, projectChatStatus, useAgentPicks } from "@/features/projects/projectChat";
 import { type ChatView, chatContext, pendingSends, showToast, useApp } from "@/state/store";
+import { trackCommand, trackedLabel } from "../../../../desktop/src/shared/following";
+import { call as followingCall, outbox as followingOutbox } from "@/features/today/followingOutbox";
 import { usePrefs } from "@/state/prefs";
 import { useAppActive } from "@/state/useAppActive";
 import { ChatDecisionDepth, PendingResponse, useLiveDecisions } from "@/ui/Decision";
@@ -1298,6 +1300,8 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   // reaction is sent as soon as it is tapped.
   const reactionsOn = useCapability("message-reactions-v1");
   const canRemind = useCan("routines", "create");
+  // The owner's private Following up rows: absent for a member, an older computer, or while it is off.
+  const following = usePart("improvement");
   const selfDestructOn = useCapability("routine-self-destruct-v1");
   const fork = view?.activeFork;
   const pinsByIndex = useMemo(() => new Map(pins?.filter(pin => pin.fork === fork).map(pin => [pin.index, pin])), [pins, fork]);
@@ -1342,10 +1346,26 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
             }
           : undefined,
       remindAutoDelete: selfDestructOn,
+      // Track this: one private Goals > Following up row, on a computer with Following up on (the owner's only).
+      // Queued on the phone first, so an offline Track this reaches this same computer later, once.
+      onTrack:
+        following && !group && chat
+          ? (message) => {
+              if (typeof message.time !== "number") return;
+              const cmd = trackCommand(following, { botId: chat.botId, chatId, messageTime: message.time, text: message.text, now: Date.now() });
+              void followingOutbox
+                .send(following.hostId, followingCall, cmd)
+                .then((result) => {
+                  const said = trackedLabel(result, followingOutbox.storage);
+                  showToast(said.text, said.ok ? "success" : "error");
+                })
+                .catch((e) => showToast(e instanceof Error ? e.message : String(e), "error"));
+            }
+          : undefined,
       onFork: group || !canFork ? undefined : index => void attempt(api.forkChat(chatId, index)).then(id => id && openChat(id)),
       busy: working,
     }),
-    [group, chat, meta?.you, me, chatId, working, paneId, canChat, canVoice, canFork, reactionsOn, canRemind, selfDestructOn, setPin, isPinned, fork],
+    [group, chat, meta?.you, me, chatId, working, paneId, canChat, canVoice, canFork, reactionsOn, canRemind, selfDestructOn, setPin, isPinned, fork, following],
   );
   const pick = (starter: string) => {
     setText(starter);

@@ -943,3 +943,101 @@
 .goal-file-list small {
   color: var(--muted);
 }
+/* Goals > Following up (FollowingUp.tsx): the owner's private follow-ups above their goals. */
+.following-up {
+  margin-top: 12px;
+}
+.following-empty,
+.following-notice {
+  margin: 4px 10px 0;
+  color: var(--muted);
+  font-size: calc(13px * var(--text-scale));
+}
+.following-row {
+  align-items: center;
+}
+.following-when {
+  display: grid;
+  justify-items: end;
+  gap: 1px;
+  flex-shrink: 0;
+}
+.following-when small {
+  font-size: calc(11px * var(--text-scale));
+  font-weight: 600;
+  color: var(--muted);
+}
+.following-when.tone-warning small {
+  color: var(--warning);
+}
+.following-when.tone-accent small {
+  color: var(--accent-text);
+}
+.following-detail {
+  display: grid;
+  gap: 10px;
+  padding: 4px 12px 12px 50px;
+}
+.following-detail dl {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 4px 12px;
+  margin: 0;
+  font-size: calc(13px * var(--text-scale));
+}
+.following-detail dt {
+  color: var(--muted);
+  font-weight: 600;
+}
+.following-detail dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.following-history {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: calc(12px * var(--text-scale));
+  color: var(--muted);
+}
+.following-history time {
+  font-variant-numeric: tabular-nums;
+  margin-right: 6px;
+}
+.following-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.following-goal {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.following-notice.tone-warning {
+  color: var(--warning);
+}
+.following-queue {
+  display: grid;
+  gap: 4px;
+  margin: 4px 10px 0;
+  font-size: calc(13px * var(--text-scale));
+  color: var(--muted);
+}
+.following-queue-list {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.following-queue-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}

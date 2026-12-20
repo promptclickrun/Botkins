@@ -12,6 +12,8 @@ import { useAsk } from "./Pages";
 import { GlassTabBar } from "./GlisseUI";
 import type { AppUpdate, AppInfo, TelemetryStatus, Bot, MarketAgentTemplate, Preferences, State, NotificationSettings } from "./types";
 import { canRedeemBankedResets } from "./providers";
+import { LearningSettings } from "./LearningSettings";
+import { LEARNING_POLICY_CAP } from "./shared/learningConsent";
 import { AppearanceSettings, AppearanceStudio, ThinkingStyleSettings, BehaviorSettings, ChatDisplaySettings, BackgroundSettings, HarnessSettings, QuickChatSettings, SelfImprovementSettings, ReplySettings, SummarySettings, TaskSettings } from "./Preferences";
 import { HARNESS_MIGRATION_NOTICE_TEXT, hasHarnessMigrationNotice } from "./shared/harnessEngine";
 import { OMP_MIGRATED_NOTICE } from "./shared/harness";
@@ -371,7 +373,18 @@ function HostSettings({ state, windowState, page, setSection, initialBot, initia
                 <SettingsLink page="appearance" open={setSection} />
               </Group>
               <SummarySettings settings={preferences} change={changePreferences} fail={fail} />
-              <SelfImprovementSettings settings={preferences} change={changePreferences} fail={fail} />
+              {/* Learn as you go and the history where the computer has the learning policy, else the earlier switch. */}
+              {!memberHost && supports(LEARNING_POLICY_CAP) ? (
+                <LearningSettings
+                  host={host}
+                  marker={settings.learningRevision}
+                  bots={bots}
+                  fallback={<SelfImprovementSettings settings={preferences} change={changePreferences} fail={fail} />}
+                  rest={(on) => <SelfImprovementSettings settings={preferences} change={changePreferences} fail={fail} learning={{ on }} />}
+                />
+              ) : (
+                <SelfImprovementSettings settings={preferences} change={changePreferences} fail={fail} />
+              )}
               <BehaviorSettings settings={preferences} change={changePreferences} fail={fail} />
             </>}
           </>}

@@ -14,6 +14,8 @@ import { type Href, router } from "expo-router";
 import { ShieldCheck } from "lucide-react-native";
 import { brand, Group, IconTile, Label, Page, Row, space, T, useTheme } from "@/ui";
 import { APPROVAL_SHORT } from "./Settings";
+import { LearningSwitches, useLearningPolicy } from "./Learning";
+import { LEARNING_COPY } from "../../../../desktop/src/shared/learningConsent";
 
 const USAGE_LINE: { value: ChatPrefs["usageLineShows"]; label: string }[] = [
   { value: "tokens", label: "Tokens" },
@@ -76,6 +78,8 @@ export default function Chat() {
   const online = useOnline();
   const canManage = useCan("settings", "manage");
   const canViewAgents = useCan("agents", "view");
+  const learning = useLearningPolicy();
+  const learningOff = learning.available ? !learning.on : settings?.selfImprovement === false;
   return (
     <Page title="Chat">
       {/* Approvals live here as on the computer, whose Chat settings say when bots ask first. */}
@@ -205,21 +209,28 @@ export default function Chat() {
 
       {settings?.selfImprovement !== undefined && (
         <View>
-          <Label>Self-improvement</Label>
+          {/* With the learning policy, Learn as you go replaces the earlier switch (src/features/settings/Learning.tsx). */}
+          <Label>{learning.available || learning.recovery ? LEARNING_COPY.settingsTitle : "Self-improvement"}</Label>
+          {learning.available && <LearningSwitches />}
+          {!!learning.recovery && (
+            <T variant="footnote" color="muted" accessibilityRole="text" accessibilityLiveRegion="polite" style={{ paddingHorizontal: space.xs, paddingBottom: space.sm }}>{learning.recovery}</T>
+          )}
           <Group>
-            <Row
-              title="Bots learn from chats"
-              subtitle={canManage && online ? "Each bot's switch is on its page" : canManage ? "Change it when your computer is back" : "The computer's owner changes it"}
-              toggled={settings.selfImprovement !== false}
-              disabled={!canManage || !online}
-              onToggle={(selfImprovement) => void attempt(api.setPreferences({ selfImprovement }))}
-            />
+            {!learning.available && !learning.recovery && (
+              <Row
+                title="Bots learn from chats"
+                subtitle={canManage && online ? "Each bot's switch is on its page" : canManage ? "Change it when your computer is back" : "The computer's owner changes it"}
+                toggled={settings.selfImprovement !== false}
+                disabled={!canManage || !online}
+                onToggle={(selfImprovement) => void attempt(api.setPreferences({ selfImprovement }))}
+              />
+            )}
             {settings.upkeep !== undefined && (
               <Row
                 title="Background upkeep"
                 subtitle={canManage && online ? "Quiet-moment and scheduled upkeep passes" : canManage ? "Change it when your computer is back" : "The computer's owner changes it"}
                 toggled={settings.upkeep !== false}
-                disabled={!canManage || !online || settings.selfImprovement === false}
+                disabled={!canManage || !online || learningOff}
                 onToggle={(upkeep) => void attempt(api.setPreferences({ upkeep }))}
               />
             )}
@@ -273,7 +284,7 @@ export default function Chat() {
             </Group>
           )}
           <T variant="footnote" color="muted" style={{ paddingHorizontal: space.xs, paddingTop: space.sm }}>
-            Bots note your corrections and their own failures, and quietly improve their own memory, instructions and skills.
+            {learning.available ? "How often agents review their chats, and quiet background upkeep. Each bot's page has its own switches." : "Bots note your corrections and their own failures, and quietly improve their own memory, instructions and skills."}
           </T>
         </View>
       )}

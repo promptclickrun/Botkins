@@ -1,0 +1,133 @@
+/* Settings › Chat › Learning: the history under the two switches (src/LearningSettings.tsx). */
+.learning-history {
+  position: relative;
+}
+.set-card > * + .learning-history::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: var(--row-inset);
+  right: 0;
+  height: 1px;
+  background: var(--line);
+  pointer-events: none;
+}
+.set-card .learning-history-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  border-radius: 0;
+  font: inherit;
+  gap: 8px;
+  width: 100%;
+  min-height: var(--row-height);
+  padding: 10px 16px;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+}
+.learning-history-toggle svg {
+  flex: none;
+  transition: transform 160ms ease;
+}
+.learning-history-toggle svg.open {
+  transform: rotate(90deg);
+}
+@media (prefers-reduced-motion: reduce) {
+  .learning-history-toggle svg {
+    transition: none;
+  }
+}
+.learning-history-toggle span {
+  display: grid;
+  gap: 1px;
+}
+.learning-history-toggle strong {
+  font-size: calc(14px * var(--text-scale));
+  font-weight: 500;
+}
+.learning-history-toggle small,
+.learning-history-list small,
+.learning-history-empty {
+  font-size: calc(12px * var(--text-scale));
+  color: var(--muted);
+}
+.learning-history-body {
+  padding: 0 16px 12px;
+}
+.learning-history-problem {
+  margin: 0 0 8px;
+  color: var(--danger);
+  font-size: calc(13px * var(--text-scale));
+}
+.learning-history-empty {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+}
+.learning-history-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 10px;
+}
+.learning-history-list > li {
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--sunken);
+}
+.learning-history-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.learning-history-head > div {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.learning-history-head strong {
+  font-size: calc(14px * var(--text-scale));
+  overflow-wrap: anywhere;
+}
+.learning-history-list p {
+  margin: 6px 0 0;
+  font-size: calc(13px * var(--text-scale));
+  color: var(--ink-2);
+}
+.learning-history-list details {
+  margin-top: 6px;
+  font-size: calc(13px * var(--text-scale));
+}
+.learning-history-list summary {
+  cursor: pointer;
+  color: var(--ink-2);
+}
+.learning-history-list dl {
+  margin: 6px 0 0;
+  display: grid;
+  gap: 4px;
+}
+.learning-history-list dl > div {
+  display: grid;
+  grid-template-columns: 110px 1fr;
+  gap: 8px;
+}
+.learning-history-list dt {
+  color: var(--muted);
+}
+.learning-history-list dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.set-card > .learning-held {
+  margin: 0;
+  padding: 12px 16px;
+  color: var(--ink-2);
+  font-size: calc(13px * var(--text-scale));
+}

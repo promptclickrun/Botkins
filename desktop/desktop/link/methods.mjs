@@ -292,6 +292,10 @@ export const REMOTE_METHODS = new Set([
   // Bots
   "addBot", "updateBot", "setBotProactive", "proactiveAct", "proactiveTraces", "proactiveTrace", "setBotFlags", "makePrimary", "reorderBots", "deleteBot", "duplicateBot",
   "importableAgents", "importAgents", "setBotAccess", "setBotIntegrations", "botTools", "setBotToolPolicy", "hostToolPolicy", "setHostToolPolicy", "botMemory", "setBotMemory", ...CONTINUITY_MEMORY_METHODS, ...MEMORY_IMPORT_METHODS, ...PEOPLE_GRAPH_METHODS, "botProfile", "setBotProfile", "botVoiceContext", "rebuildBotVoiceContext", "botLearning", "setBotLearning", ...UPKEEP_METHODS,
+  // Goals > Following up ("continuous-improvement-v1"): the owner's private rows. Versioned, self-describing commands.
+  "improvementRead", "improvementMutate",
+  // The computer's learning consent, update visibility and per-agent opt-outs ("learning-policy-v1"). The owner's only.
+  "learningPolicy", "setLearningPolicy",
   "addSection", "renameSection", "deleteSection", "orderSections",
   "saveTemplate", "renameTemplate", "deleteTemplate", "exportTemplateText", "importTemplateText",
   // Chats
@@ -1164,6 +1168,11 @@ export function remoteArgs(method, args, context = {}) {
   if (method === "setMyAvatar") {
     if (args.length > 1) throw new Error("Choose one picture.");
     return [cleanAvatar(args[0])];
+  }
+  // One versioned object (desktop/improvement/contract.mjs checks every field on the computer).
+  if (method === "improvementRead" || method === "improvementMutate") {
+    if (args.length !== 1 || !plain(args[0]) || args[0].version !== 1 || JSON.stringify(args[0]).length > 4000) refuse("Update Botkins on this device to change Following up.");
+    return [args[0]];
   }
   if (method === "feedBrief") {
     if (args.length > 0) throw new Error("Feed Brief takes no arguments.");

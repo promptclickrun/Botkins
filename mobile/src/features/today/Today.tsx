@@ -20,7 +20,8 @@ import { Badge, Blocks, BotAvatar, Button, EmptyState, Field, Glass, Group, Icon
 import { A2uiSurface } from "../chat/A2uiSurface";
 import { panelText } from "../../../../desktop/src/shared/legacyCard";
 import { formatDeadlineLabel, rankBoardItems } from "./feedRanking";
-import { GoalsList } from "./GoalWorkspace";
+import { FollowingUp } from "./FollowingUp";
+import { GoalsList, openGoal } from "./GoalWorkspace";
 
 type Segment = "feed" | "idea" | "goal" | "panels";
 const SEGMENTS: { value: Segment; label: string }[] = [
@@ -653,6 +654,7 @@ export function TodayContent({ seen }: { seen?: SeenSignal }) {
               {segment === "feed" && <FeedBriefHeader />}
               {segment === "goal" && canGoalWorkspaces ? (
                 <>
+                  {!showing && <FollowingUp bots={allBots} goals={allGoals} openGoal={openGoal} />}
                   <GoalsList items={list} allGoals={allGoals} bots={bots} showFinished={showing} />
                   {list.filter((item) => !item.parentGoalId).length === 0 &&
                     (showing ? (

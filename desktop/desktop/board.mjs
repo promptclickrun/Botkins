@@ -4,7 +4,7 @@ import { defineTool } from "./providers/provider.mjs";
 import { textField } from "./panels.mjs";
 import { turnLive } from "./child-work.mjs";
 import { collectRunFetchedUrls, isOwnerOnlyChat, isPreciseLocationText, sanitizeFeedBriefText, sanitizeProvenance } from "./continuity-guard.mjs";
-import { IDEA_DEFAULT_TTL_MS, undoRetiredIdea } from "./feed-upkeep.mjs";
+import { IDEA_DEFAULT_TTL_MS, undoRetiredIdea, recordBoardRating, privateBoardItem } from "./feed-upkeep.mjs";
 import { applyBotA2uiMessages } from "./a2ui-host.mjs";
 import {
   appendGoalProgress,
@@ -460,7 +460,17 @@ export class Board {
       default:
         throw new Error("Unknown board action");
     }
-    if (item.proactiveRunId && (action === "up" || action === "down")) this.ws.proactive.feedback(item.botId, item.proactiveRunId, person ?? "owner", item.rating);
+    if (action === 'up' || action === 'down') {
+      if (this.ws.learningPolicy?.enabled) {
+        try { recordBoardRating(this.ws, item, person ?? 'owner'); } catch { /* A vote still works without learning. */ }
+      }
+      if (item.proactiveRunId && (!this.ws.learningPolicy?.enabled || privateBoardItem(this.ws, item))) {
+        this.ws.proactive.feedback(item.botId, item.proactiveRunId, person ?? 'owner', item.rating);
+      }
+    }
+    if (item.proactiveRunId && ["done", "clear", "reopen", "down"].includes(action)) {
+      this.ws.proactive.recommendations?.action(item.botId, person ?? "owner", item.proactiveRunId, item.status);
+    }
     if (action !== "read" && action !== "unread") {
       item.updatedAt = now;
       if (typeof person === "string" && person) item.by = person;

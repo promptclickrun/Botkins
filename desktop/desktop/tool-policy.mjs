@@ -361,6 +361,7 @@ export const KNOWN_TOOL_FAMILIES = new Map([
   ["board_update", "board"],
   ["feed_brief_get", "board"],
   ["feed_brief_update", "board"],
+  ["follow_up_commit", "board"],
   // apps
   ["show_app", "apps"],
   ["update_app", "apps"],
