@@ -1,0 +1,7 @@
+{
+  "name": "botkins-markdown",
+  "description": "Source-preserving Markdown decoration for the native Botkins message field.",
+  "version": "1.0.0",
+  "license": "MIT",
+  "private": true
+}

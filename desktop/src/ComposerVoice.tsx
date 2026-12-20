@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import type { MessageInput } from "./MarkdownField";
 import { AudioLines, Info, Mic, Square } from "lucide-react";
 import { dictationPhase, phaseLine, secondLine } from "./shared/voicePhase";
 import { Recorder, startLive, toSttWav, useLive, voiceError } from "./voice";
@@ -56,7 +57,7 @@ export function useComposerVoice({
   botVoice?: BotVoice;
   draft: string;
   change: (value: string) => void;
-  input: RefObject<HTMLTextAreaElement | null>;
+  input: RefObject<MessageInput | null>;
   startChat?: () => Promise<string>;
   /** The bot asks the person something in this chat: line 2 says so. */
   asking?: boolean;

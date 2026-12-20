@@ -5,11 +5,12 @@
 import { router, useLocalSearchParams } from "expo-router";
 import { useMemo, useState } from "react";
 import { View } from "react-native";
+import { MessageEditor } from "@/features/chat/MessageEditor";
 import { openChat } from "@/features/chat/navigate";
 import { BotChips } from "@/features/work/bits";
 import { useBots, useCan } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
-import { EmptyState, Field, Label, Sheet, T } from "@/ui";
+import { EmptyState, Label, Sheet, T } from "@/ui";
 import { useSpace, useSpaceContent } from "./data";
 import { asksOf, spaceTitle } from "./logic";
 
@@ -33,7 +34,7 @@ export default function AskSheet() {
   const ask = async () => {
     if (!ready || !bot) return;
     setAsking(true);
-    const made = await attempt(api["spaces.ask"]({ spaceId: space.id, botId: bot, text: text.trim(), ...(panel && { panelId: panel.id }) }));
+    const made = await attempt(api["spaces.ask"]({ spaceId: space.id, botId: bot, text, ...(panel && { panelId: panel.id }) }));
     setAsking(false);
     if (!made) return;
     router.back();
@@ -47,7 +48,9 @@ export default function AskSheet() {
           {shown.length ? <BotChips bots={shown} value={bot} onChange={(next) => next && setChosen(next)} /> : <T variant="subhead" color="muted">Make a bot first.</T>}
         </View>
       )}
-      <Field label={panel ? panel.title : spaceTitle(space)} placeholder={panel ? "Add a column for last week" : "What changed since Monday?"} value={text} onChangeText={setText} area maxLength={8000} autoFocus />
+      <View><Label>{panel ? panel.title : spaceTitle(space)}</Label>
+        <MessageEditor placeholder={panel ? "Add a column for last week" : "What changed since Monday?"} value={text} onChangeText={setText} maxLength={8000} autoFocus />
+      </View>
     </Sheet>
   );
 }

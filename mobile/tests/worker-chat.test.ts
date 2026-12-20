@@ -22,9 +22,10 @@ test("a subagent's page reads as a chat, and its message box sends to the worker
     ],
   };
   const sent: string[][] = [];
-  const prefs = { work: "lines", showThinking: true, tools: true };
+  const prefs = { markdown: true, work: "lines", showThinking: true, tools: true };
   const theme = { useTheme: () => ({ colors: {}, type: {} }), space: {}, radius: {} };
   const rows = phoneModule("../src/features/chat/WorkerChatRows", {
+    "./MessageEditor": { MessageEditor: "Input" },
     "@/ui/Shimmer": { Shimmer: "Shimmer" },
     "lucide-react-native": { ArrowUp: "Up", ChevronDown: "Down", ChevronRight: "Right", Clock: "Clock", CornerUpRight: "Steer" },
     "react-native": { StyleSheet: { hairlineWidth: 1 }, TextInput: "Input", View: "View" },
@@ -58,6 +59,7 @@ test("a subagent's page reads as a chat, and its message box sends to the worker
     await act(async () => {});
     const text = (node: { props: { children?: unknown } }) => [node.props.children].flat(Infinity).filter((part) => typeof part === "string").join("");
     const said = screen.root.root.findAllByType("Markdown").map((node) => node.props.text);
+    assert.equal(screen.root.root.findAllByType("Markdown").at(-1)?.props.user, true);
     assert.deepEqual(said, ["Run the relay tests.", "Relay suite first.", "Skip the docs."], "the task opens it, then what was said in order");
     assert.ok(screen.root.root.findAllByType("Text").some((node) => text(node) === "Steered"), "a steer says so under the bubble");
     assert.ok(screen.root.root.findAll((node) => node.type === "Tap" && /^Worked for 47 seconds/.test(node.props.accessibilityLabel ?? "")).length, "finished work is the chat's fold line");
@@ -66,9 +68,9 @@ test("a subagent's page reads as a chat, and its message box sends to the worker
     // The message box steers while it works, and clears once the message went.
     const input = () => screen.root.root.findByType("Input");
     assert.equal(input().props.placeholder, "Steer Test runner…");
-    await act(async () => input().props.onChangeText("  Relay only  "));
+    await act(async () => input().props.onChangeText("  **Relay** only  "));
     await act(async () => screen.root.root.find((node) => node.type === "Tap" && node.props.accessibilityLabel === "Guide reply").props.onPress());
-    assert.deepEqual(sent, [["chat", "sub-1", "Relay only"]]);
+    assert.deepEqual(sent, [["chat", "sub-1", "  **Relay** only  "]]);
     assert.equal(input().props.value, "");
     // The tool calls open from the header and lead back to the conversation.
     await act(async () => screen.root.root.findByType("IconButton").props.onPress());

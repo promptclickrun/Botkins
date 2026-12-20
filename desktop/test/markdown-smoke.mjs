@@ -197,15 +197,17 @@ try {
   assert.equal(await reply.locator("a a").count(), 0, "no link inside a link");
   await reply.getByRole("link", { name: "Review PR" }).click();
   await expect(page.getByRole("region", { name: "Pull request" })).toContainText("Review the rollout");
-  await expect(page.getByRole("button", { name: "Open on GitHub" })).toBeVisible();
   const panel = page.getByRole("region", { name: "Pull request", exact: true });
-  await expect(panel.locator(".pr-line.add code")).toHaveText("+new");
-  await panel.getByRole("button", { name: /Checks/ }).click();
+  await expect(panel.getByRole("button", { name: "GitHub", exact: true })).toBeVisible();
+  await panel.getByRole("tab", { name: /Code/ }).click();
+  await expect(panel.locator(".pr-dl.add code")).toHaveText("new");
+  await panel.getByRole("tab", { name: /Checks/ }).click();
   await expect(panel).toContainText("Unit tests");
-  await panel.getByRole("button", { name: "Summary" }).click();
+  await panel.getByRole("tab", { name: "Summary" }).click();
   await expect(panel).toContainText("Ready for review.");
+  await panel.getByRole("tab", { name: /Code/ }).click();
   await panel.getByRole("button", { name: /src\/example\.ts/ }).click();
-  await expect(panel.locator(".pr-line.del code")).toHaveText("-old");
+  await expect(panel.locator(".pr-dl.del code")).toHaveText("old");
   // The second table keeps its column alignment.
   const numbers = reply.getByRole("table");
   await expect(numbers.getByRole("columnheader")).toHaveText(["Metric", "Before", "After"]);
@@ -248,6 +250,19 @@ try {
   await expect(bubble.getByRole("table").getByRole("row")).toHaveCount(2);
   await expect(bubble.locator(".md-code-bar > span")).toHaveText("sh");
   await shoot("user-bubble", bubble);
+  await page.evaluate(() => window.botkins.setPreferences({ chatDisplay: { markdown: false } }));
+  await expect(bubble.locator(".md")).toHaveText(mine);
+  await expect(bubble.getByRole("table")).toHaveCount(0);
+  await page.evaluate(() => window.botkins.setPreferences({ chatDisplay: { markdown: true } }));
+  await expect(bubble.getByRole("table")).toHaveCount(1);
+
+  const entry = page.getByRole("combobox", { name: "Message", exact: true });
+  await entry.fill("Keep this draft");
+  await bubble.locator("p").first().click({ button: "right" });
+  await page.getByRole("button", { name: "Edit as new message" }).click();
+  await entry.press(process.platform === "darwin" ? "Meta+Shift+m" : "Control+Shift+m");
+  await expect(entry).toHaveValue("Keep this draft\n\n" + mine);
+  await entry.fill("");
 
   // A wide table scrolls inside its own frame at the smallest window; the chat does not.
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(760, 560));

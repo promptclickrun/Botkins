@@ -48,6 +48,7 @@ await build({
 export const ConnectCard = Stub;
 export const McpAppCard = Stub;
 export const RichText = Stub;
+export const UserText = Stub;
 export const Block = Stub;`,
           loader: "js",
         }));

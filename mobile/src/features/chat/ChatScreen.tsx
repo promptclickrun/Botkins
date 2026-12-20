@@ -102,7 +102,7 @@ import { ChangesView } from "./Changes";
 import { ContextMeter } from "./ContextMeter";
 import { clearThreadTarget, drafts, openFromList, setChatListShown, useChatSplit } from "./split";
 import { computerEpoch, holdChat, markWrote, quoteStore, restoreDraft, restoreQuote, setUnsure, useUnsureSends } from "./continuity";
-import { RECORDS_ONLY_TEXT, withRail } from "./rail";
+import { RECORDS_ONLY_TEXT, withRailSource } from "./rail";
 import { sessionTodos, showTodoPill, todoProgress } from "../../../link-host/session-todos";
 import { openTodoSheet } from "./todoSheetOpen";
 import { latestTurn } from "./helpers";
@@ -1136,9 +1136,9 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
     return sendNormal(value,options,fromComposer,mentions);
   };
   const sendNormal = (value:string,options?:SendOptions,fromComposer=true,mentions:DraftMention[]=[]):Promise<boolean> => {
-    const typed = value.trim();
+    const typed = value.trim() ? value : "";
     // Expand picked pull requests into links without moving them in the prompt.
-    const composed = withRail(typed, fromComposer ? options?.refs : undefined);
+    const composed = withRailSource(typed, fromComposer ? options?.refs : undefined, options?.promptTags);
     if (fromComposer && /^\/plan(?:\s|$)/i.test(composed) && !picker.access.capabilities?.includes("chat-plan-v1")) {
       showToast("Update Botkins on your computer to use plan mode.", "error");
       return Promise.resolve(false);
@@ -1335,6 +1335,10 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
       } : undefined,
       isPinned,
       actor: me === OWNER ? "owner" : "member:" + me,
+      onEdit: canChat ? (value) => {
+        setText(current => current ? current + "\n\n" + value : value);
+        input.current?.focus();
+      } : undefined,
       onReply: canChat ? (value) => {
         setQuote(quoteOf(value));
         input.current?.focus();
