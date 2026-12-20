@@ -881,7 +881,7 @@ export function projectsApi({ workspace, handlers, bot, sentFrom = () => null })
     },
 
     // ── Working notes: what bots left each other on a task or in a project (desktop/notes.mjs) ──
-    /** The notes, oldest first. `options`: { task?, project?, bot?, kind?, resolved? }. Resolved notes are left out unless `resolved` is true. */
+    /** The notes, oldest first. `options`: { task?, project?, bot?, kind?, resolved? }. Only current notes unless `resolved` is true. */
     "notes.list"([options = {}]) {
       if (!options || typeof options !== "object" || Array.isArray(options)) throw new ControlError("Give a task, a project or a bot, or nothing for every note.", "BAD_ARGUMENT");
       const ofTask = options.task === undefined ? null : task(options.task).id;
@@ -889,8 +889,46 @@ export function projectsApi({ workspace, handlers, bot, sentFrom = () => null })
       const ofBot = options.bot === undefined ? null : bot(options.bot).id;
       const kind = options.kind === undefined ? null : oneOf(NOTE_KINDS, options.kind, "A kind");
       return workspace.notes.list
-        .filter((note) => (options.resolved === true || !note.resolved) && (!ofTask || note.taskId === ofTask) && (!ofProject || note.projectId === ofProject) && (!ofBot || note.botId === ofBot) && (!kind || note.kind === kind))
+        .filter((note) => (options.resolved === true || workspace.notes.current(note)) && (!ofTask || note.taskId === ofTask) && (!ofProject || note.projectId === ofProject) && (!ofBot || note.botId === ofBot) && (!kind || note.kind === kind))
         .map((note) => workspace.notes.view(note));
+    },
+    // ── A project's notebook ("project-notebook-v1"): the app's own calls, so the window, a phone and the command line read and write the same ──
+    /**
+     * One view of a project's notebook: { project, notes, next?, pages? }. `options`: { view?: "overview" | "journal" | "wiki",
+     * history?, query?, kind?, author?, topic?, task?, since?, until?, cursor?, limit? }. A task is named by its title or id;
+     * `history` is a note's id, for its revisions.
+     */
+    async "notes.notebook"([ref, options = {}]) {
+      const found = project(ref);
+      if (!options || typeof options !== "object" || Array.isArray(options)) throw new ControlError("Give what the notebook shows, or nothing for its overview.", "BAD_ARGUMENT");
+      const query = {
+        ...(options.view !== undefined && { view: oneOf(["overview", "journal", "wiki"], options.view, "A view") }),
+        ...(options.kind !== undefined && { kind: oneOf(NOTE_KINDS, options.kind, "A kind") }),
+        ...(options.task !== undefined && { task: task(options.task).id }),
+        ...(options.limit !== undefined && { limit: options.limit }),
+      };
+      for (const key of ["history", "query", "author", "topic", "since", "until", "cursor"]) if (options[key] !== undefined) query[key] = text(options[key], 200, "the notebook's " + key);
+      return { project: named(found), ...(await handlers.projectNotebook(found.id, query)) };
+    },
+    /** Writes a note in a project as the person. `input`: { kind, text, topic?, branch?, pr?, commit?, artifact?, suggestWiki?, replaces? }. Who wrote it is the app's to say. */
+    async "notes.add"([ref, input]) {
+      const found = project(ref);
+      if (!input || typeof input !== "object" || Array.isArray(input)) throw new ControlError("Give the note: its kind and its text.", "BAD_ARGUMENT");
+      const { kind, text: words, topic, branch, pr, commit, artifact, suggestWiki, replaces } = input;
+      const note = await handlers.saveProjectNote(found.id, {
+        kind: oneOf(NOTE_KINDS, kind, "A kind"),
+        text: text(words, 4000, "the note"),
+        ...Object.fromEntries(Object.entries({ topic, branch, pr, commit, artifact, replaces }).filter(([, value]) => value !== undefined)),
+        ...(suggestWiki === true && { suggestWiki: true }),
+      });
+      return { ...note, project: found.name };
+    },
+    /** Marks a project's note as no longer current, as the person. `options`: { reason? }. */
+    async "notes.resolve"([id, options = {}]) {
+      const found = note(id);
+      if (!found.projectId) throw new ControlError("This note is on a task with no project. Delete it with `botkins notes remove` instead.", "BAD_ARGUMENT");
+      const reason = options?.reason === undefined ? undefined : text(options.reason, 200, "the reason, in up to 200 characters");
+      return handlers.resolveProjectNote(found.projectId, found.id, reason);
     },
     "notes.get": ([id]) => workspace.notes.view(note(id)),
     /** The person's own delete: the note is gone. */

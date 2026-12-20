@@ -617,6 +617,25 @@ function wikiPath(value) {
 }
 const pagePath = (value) => (/\.md$/i.test(wikiPath(value)) ? wikiPath(value) : wikiPath(value) + ".md");
 
+/** The demo's project notes ("project-notebook-v1"), made the first time a phone reads them: bots' notes on the Website project. */
+function demoNotebook(backend) {
+  if (backend.notebookNotes) return backend.notebookNotes;
+  const at = (hours) => new Date(now() - hours * HOUR).toISOString();
+  const bot = (botId, by) => ({ botId, by, author: "bot" });
+  backend.notebookNotes = [
+    { id: "n_demo00001", projectId: "p1", kind: "blocker", text: "The pricing table needs the final annual prices before it can ship.", topic: "Pricing", ...bot("bot-mira", "Mira"), at: at(3) },
+    { id: "n_demo00002", projectId: "p1", kind: "decision", text: "Keep the hero to one line; the long version tested worse on small phones.", topic: "Hero", ...bot("bot-patch", "Patch"), at: at(20), branch: "site/hero-copy", suggestWiki: true },
+    { id: "n_demo00003", projectId: "p1", kind: "handoff", text: "Changelog page is drafted. Next: link it from the footer and the release email.", ...bot("bot-patch", "Patch"), at: at(26), unattended: true, task: { id: "t3", title: "Benchmark the new parser" } },
+    { id: "n_demo00004", projectId: "p1", kind: "finding", text: "Lighthouse drops to 71 on mobile when the walkthrough video autoplays.", topic: "Performance", ...bot("bot-patch", "Patch"), at: at(40), pr: "#42" },
+    { id: "n_demo00005", projectId: "p1", kind: "finding", text: "The old pricing FAQ linked to a page that no longer exists.", ...bot("bot-mira", "Mira"), at: at(70), resolved: { at: at(60), by: "You", reason: "Fixed in the FAQ rewrite." } },
+  ];
+  return backend.notebookNotes;
+}
+/** A demo note as the phone reads it: its project by name, and no field the app keeps for itself. */
+function notebookNote({ projectId, ...note }, project) {
+  return { ...note, project: project.name, ...(note.resolved && { historical: true }) };
+}
+
 class MockWiki {
   constructor(state) {
     this.state = state;
@@ -1667,7 +1686,7 @@ export class MockBackend {
     // What this stand-in app supports itself, beyond the link's own list.
     // "files-v1": a file out and in as text, without a dialog. "folders-v1": the folder browser.
     // "artifacts-v1": what the bots made or were given, from an index the app keeps (here: made up).
-    this.capabilities = ["main-chat-v1", SYNC_SETTINGS_CAP, WORK_IN_CHAT_CAP, CHAT_DISPLAY_SWITCHES_CAP, "message-reactions-v1", "client-message-id-v1", "voice-turns-v1", "voice-history-v1", "quiet-replies-v1", "routine-delivery-v1", "routine-owner-v1", ...(process.env.BOTKINS_DEV_NO_OUTPUT === "off" ? [] : ["routine-no-output-v1"]), "routine-scripts-v1", "routine-models-v1", "subagent-models-v1", "model-failover-v1", "orchestration-rules-v1", "routine-silent-v1", "routine-notify-targets-v1", "routine-self-destruct-v1", "routine-light-context-v1", "proactive-agent-v2", "proactive-learning-v1", "proactive-team-v1", "background-sync-v1", "proactive-traces-v1", "self-improvement-v1", "upkeep-v1", "continuity-v1", ...(process.env.BOTKINS_DEV_MEMORY_IMPORT === "off" ? [] : ["memory-import-v1"]), ...(process.env.BOTKINS_DEV_TIMEZONES === "off" ? [] : ["timezones-v1"]), "people-graph-v1", "bot-profile-files-v1", "bot-voice-context-v1", "feed-brief-v1", "goal-workspaces-v1", "models-v2", ...(process.env.BOTKINS_DEV_MODELS_REFRESH === "off" ? [] : ["models-refresh-v1"]), ...(process.env.BOTKINS_DEV_PROVIDER_CLI_UPDATE === "off" ? [] : ["provider-cli-update-v1"]), "fast-mode-v1", "side-pane-v1", "files-v1", "folders-v1", "project-artifacts-v1", "artifacts-v1", "secure-input-v1", "chat-title-regeneration-v1", ...(process.env.BOTKINS_DEV_EXPORT === "off" ? [] : ["chat-export-v1"]), ...(process.env.BOTKINS_DEV_USAGE === "off" ? [] : ["provider-usage-v1", "chatgpt-banked-resets-v1"])];
+    this.capabilities = ["main-chat-v1", SYNC_SETTINGS_CAP, WORK_IN_CHAT_CAP, CHAT_DISPLAY_SWITCHES_CAP, "message-reactions-v1", "client-message-id-v1", "voice-turns-v1", "voice-history-v1", "quiet-replies-v1", "routine-delivery-v1", "routine-owner-v1", ...(process.env.BOTKINS_DEV_NO_OUTPUT === "off" ? [] : ["routine-no-output-v1"]), "routine-scripts-v1", "routine-models-v1", "subagent-models-v1", "model-failover-v1", "orchestration-rules-v1", "routine-silent-v1", "routine-notify-targets-v1", "routine-self-destruct-v1", "routine-light-context-v1", "proactive-agent-v2", "proactive-learning-v1", "proactive-team-v1", "background-sync-v1", "proactive-traces-v1", "self-improvement-v1", "upkeep-v1", "continuity-v1", ...(process.env.BOTKINS_DEV_MEMORY_IMPORT === "off" ? [] : ["memory-import-v1"]), ...(process.env.BOTKINS_DEV_TIMEZONES === "off" ? [] : ["timezones-v1"]), "people-graph-v1", "bot-profile-files-v1", "bot-voice-context-v1", "feed-brief-v1", "goal-workspaces-v1", "models-v2", ...(process.env.BOTKINS_DEV_MODELS_REFRESH === "off" ? [] : ["models-refresh-v1"]), ...(process.env.BOTKINS_DEV_PROVIDER_CLI_UPDATE === "off" ? [] : ["provider-cli-update-v1"]), "fast-mode-v1", "side-pane-v1", "files-v1", "folders-v1", "project-artifacts-v1", "project-notebook-v1", "artifacts-v1", "secure-input-v1", "chat-title-regeneration-v1", ...(process.env.BOTKINS_DEV_EXPORT === "off" ? [] : ["chat-export-v1"]), ...(process.env.BOTKINS_DEV_USAGE === "off" ? [] : ["provider-usage-v1", "chatgpt-banked-resets-v1"])];
     this.capabilities.push("chat-goal-v1", "markdown-files-v1");
     if (process.env.BOTKINS_DEV_GEOFENCES !== "off") {
       this.geofenceEvents = [];
@@ -6579,6 +6598,73 @@ export class MockBackend {
       if (items.length) project.artifacts = items.map((item) => item.id);
       else delete project.artifacts;
       return { items };
+    },
+    // "project-notebook-v1": a project's working notes in one view. Made up for the Website project; the owner writes and resolves as "You".
+    projectNotebook(id, query = {}) {
+      const project = this.state.projects.find((p) => p.id === id);
+      if (!project) throw new Error("Unknown project");
+      const { view = "overview", limit = 24 } = query;
+      const words = query.query?.trim().toLowerCase();
+      const all = demoNotebook(this)
+        .filter((note) => note.projectId === id)
+        .filter((note) => (!query.kind || note.kind === query.kind) && (!query.author || note.by === query.author) && (!query.topic || note.topic === query.topic))
+        .filter((note) => (!query.task || note.task?.id === query.task || note.task?.title === query.task) && (!query.since || note.at >= query.since) && (!query.until || note.at <= query.until))
+        .filter((note) => !words || [note.text, note.topic ?? "", note.by].some((each) => each.toLowerCase().includes(words)))
+        .toSorted((a, b) => b.at.localeCompare(a.at));
+      const shown = (note) => notebookNote(note, project);
+      // A note's revisions, newest first: from the note that replaced it last, back through what each replaced.
+      if (query.history !== undefined) {
+        const mine = demoNotebook(this).filter((note) => note.projectId === id);
+        const byId = (key) => mine.find((note) => note.id === key);
+        const seen = new Set();
+        let note = byId(query.history);
+        if (!note) throw new Error("There is no note with that id in this project.");
+        while (note.resolved?.replacedBy && byId(note.resolved.replacedBy) && !seen.has(note.id)) seen.add(note.id), (note = byId(note.resolved.replacedBy));
+        const chain = [];
+        for (seen.clear(); note && !seen.has(note.id); note = note.replaces ? byId(note.replaces) : null) seen.add(note.id), chain.push(shown(note));
+        return { notes: chain };
+      }
+      if (view === "wiki") {
+        const pages = [...this.wiki.scan().values()].filter((page) => page.path.startsWith("projects/") && !page.template && page.title.toLowerCase() === project.name.toLowerCase());
+        const titles = new Set(pages.map(page => page.title.toLowerCase()));
+        const related = all.filter(note => !note.suggestWiki && !note.resolved && !note.historical && titles.has(note.topic?.toLowerCase()));
+        return {
+          notes: all.filter(note => note.suggestWiki && !note.resolved).map(shown),
+          pages: pages.map(page => ({ path: page.path, title: page.title, summary: page.summary, updatedAt: this.wiki.pages.get(page.path).updatedAt })),
+          related: related.slice(0, 12).map(shown),
+        };
+      }
+      if (view === "journal") {
+        const from = Number(query.cursor ?? 0) || 0;
+        const page = all.slice(from, from + limit);
+        return { notes: page.map(shown), ...(from + limit < all.length && { next: String(from + limit) }) };
+      }
+      // The overview: what holds now, a few of each kind, the ones that need attention first.
+      const current = all.filter((note) => !note.resolved);
+      return { notes: ["blocker", "decision", "handoff", "finding"].flatMap((kind) => current.filter((note) => note.kind === kind).slice(0, 5)).map(shown) };
+    },
+    saveProjectNote(id, input) {
+      const project = this.state.projects.find((p) => p.id === id);
+      if (!project) throw new Error("Unknown project");
+      const text = String(input?.text ?? "").trim().replace(/\s*\n+\s*/g, " ");
+      if (!text) throw new Error("Give the note.");
+      if (text.length > 600) throw new Error("Keep the note under 600 characters.");
+      const notes = demoNotebook(this);
+      const old = input.replaces ? notes.find((note) => note.id === input.replaces && note.projectId === id) : null;
+      if (input.replaces && !old) throw new Error("There is no note with that id.");
+      const { kind, topic, branch, pr, commit, artifact, suggestWiki } = input;
+      const note = { id: "n_" + randomUUID().replaceAll("-", "").slice(0, 10), projectId: id, kind, text, by: "You", author: "person", at: new Date().toISOString(), ...(topic && { topic }), ...(branch && { branch }), ...(pr && { pr }), ...(commit && { commit }), ...(artifact && { artifact }), ...(suggestWiki && { suggestWiki }), ...(old && { replaces: old.id }) };
+      notes.push(note);
+      if (old && !old.resolved) old.resolved = { at: note.at, by: "You", replacedBy: note.id };
+      return notebookNote(note, project);
+    },
+    resolveProjectNote(id, noteId, reason) {
+      const project = this.state.projects.find((p) => p.id === id);
+      if (!project) throw new Error("Unknown project");
+      const note = demoNotebook(this).find((each) => each.id === noteId && each.projectId === id);
+      if (!note) throw new Error("There is no note with that id.");
+      note.resolved ??= { at: new Date().toISOString(), by: "You", ...(reason && { reason }) };
+      return notebookNote(note, project);
     },
     // A project's changes are made up (the folder itself is never read or touched). Committing clears them.
     projectChanges(id, folder) {

@@ -325,6 +325,7 @@ test("artifacts on a project: attach, move to the front, take off, and one that 
     ["orchestration-rules-v1", ["models", "previewOrchestration", "setPreferences"]],
     ["hooks-v1", ["hooks.list", "hooks.create", "hooks.update", "hooks.setEnabled", "hooks.remove", "hooks.test", "hooks.runs"]],
     ["hooks-market-v1", ["market.hookPreview", "market.hookInstall"]],
+    ["project-notebook-v1", ["projectNotebook", "saveProjectNote", "resolveProjectNote"]],
   ]) {
     gated.add(capability);
     assert.ok(linkCapabilities(new Set(methods)).includes(capability));

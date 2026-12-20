@@ -1155,6 +1155,8 @@ const FIRST_ID_ONLY_ROUTED_METHODS = new Set([
   "spaces.patchState",
   "spaces.note",
   "spaces.removeNote",
+  // A project's notebook ("project-notebook-v1"): the project picks the computer, never a note's words.
+  "projectNotebook", "saveProjectNote", "resolveProjectNote",
 ]);
 
 const SYNCED_PREFERENCE_KEYS = new Set(["appearance", "sidebar", "chatDisplay", "carouselOrder", "chatChipOrder", "taskFilters", "usageViews"]);
@@ -1534,6 +1536,11 @@ export function routeMobileCall(
       if (method === "changeChatGoal" && change && typeof change === "object" && "agent" in change) {
         args = [args[0], { ...change, agent: unscopeValueForHost(change.agent, parsed.hostId) }];
       }
+      // A notebook's task filter is a task of the same computer.
+      const task = method === "projectNotebook" && change && typeof change === "object" ? (change as { task?: unknown }).task : undefined;
+      if (typeof task === "string" && parseScopedId(task)?.hostId === parsed.hostId) {
+        args = [args[0], { ...(change as object), task: unscopeId(task) }];
+      }
       return {
         kind: "single",
         hostId: parsed.hostId,
@@ -1643,6 +1650,22 @@ export function rescopeMobileResult<T>(method: string, result: T, hostId: string
             : {}),
         }
       : item;
+  // A notebook's notes keep their own ids (a note is named with its project); their bot and task are scoped.
+  const scopeNote = (note: unknown) => {
+    if (!note || typeof note !== "object") return note;
+    const n = note as { botId?: unknown; task?: { id?: unknown } };
+    return {
+      ...(note as Record<string, unknown>),
+      ...(typeof n.botId === "string" && n.botId ? { botId: s(n.botId) } : {}),
+      ...(n.task && typeof n.task === "object" && typeof n.task.id === "string" && n.task.id ? { task: { ...n.task, id: s(n.task.id) } } : {}),
+    };
+  };
+  if (method === "projectNotebook") {
+    const res = result as Record<string, unknown>;
+    if (Array.isArray(res.notes)) return Object.assign({}, result, { notes: res.notes.map(scopeNote) },
+      Array.isArray(res.related) ? { related: res.related.map(scopeNote) } : {});
+  }
+  if (method === "saveProjectNote" || method === "resolveProjectNote") return scopeNote(result) as T;
   if (method === "artifacts.list" || method === "artifacts.resolve" || method === "projectArtifacts") {
     const res = result as Record<string, unknown>;
     if (Array.isArray(res.items)) {

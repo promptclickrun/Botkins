@@ -25,6 +25,7 @@ import { LIGHT_STEP_TEXT } from "./link/parts.mjs";
 import { isBackgroundStep } from "./link/activity-steps.mjs";
 import { readWorkspace } from "./workspace-file.mjs";
 import { sanitizeScopePolicyMap } from "./tool-policy.mjs";
+import { NOTE_SCHEMA, noteColumns } from "./note-store.mjs";
 
 export const WORKSPACE_DB_FILENAME = "workspace.db";
 export const SCHEMA_VERSION = 2;
@@ -140,16 +141,7 @@ CREATE TABLE IF NOT EXISTS tasks (
   data TEXT NOT NULL
 );
 
-CREATE TABLE IF NOT EXISTS notes (
-  id TEXT PRIMARY KEY,
-  sort_order INTEGER NOT NULL,
-  task_id TEXT,
-  project_id TEXT,
-  bot_id TEXT,
-  kind TEXT,
-  created_at INTEGER,
-  data TEXT NOT NULL
-);
+${NOTE_SCHEMA}
 
 CREATE TABLE IF NOT EXISTS workflows (
   id TEXT PRIMARY KEY,
@@ -183,8 +175,6 @@ CREATE INDEX IF NOT EXISTS idx_run_steps_status ON run_steps(status);
 CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status);
 CREATE INDEX IF NOT EXISTS idx_tasks_created ON tasks(created_at);
 CREATE INDEX IF NOT EXISTS idx_tasks_chat ON tasks(chat_id);
-CREATE INDEX IF NOT EXISTS idx_notes_task ON notes(task_id);
-CREATE INDEX IF NOT EXISTS idx_notes_project ON notes(project_id);
 CREATE INDEX IF NOT EXISTS idx_panels_space ON panels(space_id);
 CREATE INDEX IF NOT EXISTS idx_panels_chat ON panels(chat_id);
 CREATE INDEX IF NOT EXISTS idx_workflow_runs_wf ON workflow_runs(workflow_id);
@@ -628,17 +618,6 @@ function uniqueRoutineId(schedule, index, seen) {
   const dedup = `${id}#${n}`;
   seen.add(dedup);
   return dedup;
-}
-
-/** A working note's own columns (desktop/notes.mjs), between its id and order and its data. */
-function noteColumns(note) {
-  return [
-    typeof note?.taskId === "string" ? note.taskId : null,
-    typeof note?.projectId === "string" ? note.projectId : null,
-    typeof note?.botId === "string" ? note.botId : null,
-    typeof note?.kind === "string" ? note.kind : null,
-    Number.isFinite(note?.at) ? note.at : null,
-  ];
 }
 
 /**
@@ -1120,6 +1099,8 @@ export class SqliteWorkspaceStore {
     this.dir = dir;
     this.dbPath = join(dir, WORKSPACE_DB_FILENAME);
     this.lazySteps = options.lazySteps !== false;
+    // Live hosts use the indexed notebook directly. Imports and standalone store users still round-trip state.notes.
+    this.directNotes = options.directNotes === true;
     this.scrubStepOutput = typeof options.scrubStepOutput === "function" ? options.scrubStepOutput : null;
     this.db = openWorkspaceDb(this.dbPath);
     this.closed = false;
@@ -1602,10 +1583,10 @@ export class SqliteWorkspaceStore {
       }
     }
 
-    // 6a. working notes (desktop/notes.mjs takes them out of the state and keeps them itself)
+    // 6a. working notes
     this._notesSnap.clear();
     this._notesOrder = [];
-    const noteRows = db.prepare("SELECT id, data FROM notes ORDER BY sort_order").all();
+    const noteRows = this.directNotes ? [] : db.prepare("SELECT id, data FROM notes ORDER BY sort_order").all();
     if (noteRows.length) {
       state.notes = [];
       for (const row of noteRows) {
@@ -2332,11 +2313,13 @@ export class SqliteWorkspaceStore {
         this._stmt.deleteTask,
       );
       // New notes are added at the end, so one new note writes one row.
-      this._notesOrder = this._syncSimpleTable(
-        state.notes, this._notesSnap, this._notesOrder, "note",
-        (id, i, note) => this._stmt.upsertNote.run(id, i, ...noteColumns(note), JSON.stringify(note)),
-        this._stmt.deleteNote,
-      );
+      if (!this.directNotes) {
+        this._notesOrder = this._syncSimpleTable(
+          state.notes, this._notesSnap, this._notesOrder, "note",
+          (id, i, note) => this._stmt.upsertNote.run(id, i, ...noteColumns(note), JSON.stringify(note)),
+          this._stmt.deleteNote,
+        );
+      }
       this._workflowsOrder = this._syncSimpleTable(
         state.workflows, this._workflowsSnap, this._workflowsOrder, "wf",
         (id, i, wf) => this._stmt.upsertWorkflow.run(

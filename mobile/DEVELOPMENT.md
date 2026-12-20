@@ -41,6 +41,12 @@ On this machine Metro's file watcher misses edits (there is no watchman). It mis
 
 **What a simulator can't check.** In a simulator the phone could not get a real notification address from Apple, and the notification extension did not run for a notification delivered locally (scheduled on the phone). So sealed alerts, Live Activities started or changed by a push and a push through the relay need a real phone. The phone's speech recognizer does not run in a simulator either, so dictation and talking by turns stop there with "Dictation stopped". A screenshot from `agent-device` leaves the Dynamic Island out; `device_screenshot` shows it.
 
+## Project Notebook
+
+The Notebook in Projects opens on Overview. Journal groups entries by local day and topic. Wiki links to existing pages and keeps suggested notes separate until someone edits a page. Owners on a host with `project-notebook-v1` can add, edit and resolve notes. A completed task's handoffs and findings stay in Journal. The host keeps decisions and blockers current until someone resolves or replaces them.
+
+See [the Link contract](docs/link-contract.md#a-projects-notebook-project-notebook-v1), `src/features/projects/ProjectNotebook.tsx` and `../desktop/src/shared/notebookView.ts`. Test the owner and older-host routes with `node --import tsx --test tests/project-notebook.test.ts tests/studio-screen.test.ts tests/projects.test.ts`.
+
 ## Layout
 
 | Path | What it holds |

@@ -775,6 +775,23 @@ test("unified built-in spaces: offline host drops out cleanly with quiet note an
   assert.equal(offlineComputersNote(partial.offlineCount ?? 0), "1 computer offline");
 });
 
+test("mobile unified layer routes a project's notebook by its project alone and scopes its notes' bot and task", () => {
+  const ctx = { primaryId: "host-a", settingsHostId: null, poolIds: ["host-a", "host-b"] };
+  const project = scopeId("host-b", "p1");
+  // A note's words that look like another computer's id never pick the computer or change.
+  const text = "See " + scopeId("host-a", "chat-9") + " for details.";
+  assert.deepEqual(routeMobileCall("saveProjectNote", [project, { kind: "finding", text }], ctx), { kind: "single", hostId: "host-b", args: ["p1", { kind: "finding", text }] });
+  assert.deepEqual(routeMobileCall("resolveProjectNote", [project, "n_1", text], ctx), { kind: "single", hostId: "host-b", args: ["p1", "n_1", text] });
+  assert.deepEqual(routeMobileCall("projectNotebook", [project, { task: scopeId("host-b", "t1"), query: text }], ctx), { kind: "single", hostId: "host-b", args: ["p1", { task: "t1", query: text }] });
+  assert.deepEqual(routeMobileCall("projectNotebook", ["p1", { query: text }], ctx), { kind: "single", hostId: "host-a", args: ["p1", { query: text }] });
+  assert.equal(routeMobileCall("projectNotebook", [scopeId("host-c", "p1")], ctx).kind, "unavailable");
+  const note = { id: "n_1", kind: "handoff", text: "Next", botId: "b1", task: { id: "t1", title: "Parser" } };
+  const page = rescopeMobileResult("projectNotebook", { notes: [note], next: "4" }, "host-b", "host-a");
+  assert.deepEqual(page.notes[0], { ...note, botId: scopeId("host-b", "b1"), task: { id: scopeId("host-b", "t1"), title: "Parser" } });
+  assert.equal(rescopeMobileResult("saveProjectNote", note, "host-b", "host-a").id, "n_1");
+  assert.deepEqual(rescopeMobileResult("saveProjectNote", note, "host-a", "host-a"), note);
+});
+
 test("mobile unified layer rescopes artifacts.* and projectArtifacts results and aggregates revs.artifacts", () => {
   const ctx: RouteContext = {
     primaryId: "host-a",

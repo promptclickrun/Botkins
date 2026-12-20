@@ -36,6 +36,8 @@ export type { CoordinatorSetting, DecisionModel, DecisionModelEntry, DecisionSen
 import type { PipelineStage, StageHistoryEntry, TaskGate, TaskPipeline } from "../../../desktop/src/shared/taskPipelines";
 import type { TaskMessageFields } from "../../../desktop/src/shared/taskChatCard";
 export type { PipelineStage, StageHistoryEntry, TaskGate, TaskPipeline } from "../../../desktop/src/shared/taskPipelines";
+import type { NotebookInput, NotebookNote, NotebookPage, NotebookQuery } from "../../../desktop/src/shared/projectNotebook";
+export type { NotebookInput, NotebookKind, NotebookNote, NotebookPage, NotebookQuery } from "../../../desktop/src/shared/projectNotebook";
 import type { ProtonCalls, ProtonStatusFields } from "./proton-pass";
 type LinkProtonCall<K extends keyof ProtonCalls> = (...args: Parameters<ProtonCalls[K]>) => Awaited<ReturnType<ProtonCalls[K]>>;
 import type { AskLink, AskOption, AskQuestion, AskSection, Risk } from "../../../desktop/src/shared/askCard";
@@ -4285,6 +4287,14 @@ export type Calls = {
   removeProjectArtifact(projectId: string, artifactId: string): string[];
   /** The attached artifacts, described as `artifacts.list` describes them, newest attached first. One that is gone isn't among them. */
   projectArtifacts(projectId: string): { items: Artifact[] };
+  /**
+   * A project's notebook ("project-notebook-v1"), the owner's alone: the overview (the default), the
+   * journal (every note, newest first) or the project's wiki pages and the notes suggested for it.
+   */
+  projectNotebook(projectId: string, query?: NotebookQuery): NotebookPage;
+  /** Writes a note as the owner. The computer says who wrote it; `input` has no author. */
+  saveProjectNote(projectId: string, input: NotebookInput): NotebookNote;
+  resolveProjectNote(projectId: string, noteId: string, reason?: string): NotebookNote;
   addTodo(projectId: string, text: string): string;
   updateTodo(projectId: string, todoId: string, patch: { text?: string; done?: boolean }): void;
   deleteTodo(projectId: string, todoId: string): void;

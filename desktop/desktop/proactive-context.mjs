@@ -34,12 +34,12 @@ export function withRecall(tool, check) {
 
 function workingNotes(ws, bot) {
   const active = ws.tasks.all.filter((t) => !["archived", "done"].includes(t.status) && ws.notes.own(bot, t));
-  const tasks = new Set(active.map((t) => t.id));
+  const taskIds = active.map((t) => t.id);
   const projects = new Set(active.map((t) => t.projectId).filter(Boolean));
   for (const chat of ws.state.chats) if (chat.botId === bot.id && chat.projectId && !chat.archived && !chat.temporary &&
       !chat.createdBy && !ws.chatPeople(chat.id).invited.length) projects.add(chat.projectId);
-  return ws.notes.list.filter((note) => !note.resolved && (note.taskId ? tasks.has(note.taskId) : projects.has(note.projectId)) &&
-    ws.notes.reads(bot, note, {}) && !isPreciseLocationText(note.text)).map((note) => ws.notes.view(note)).reverse();
+  return ws.notes.page({ taskIds, projectIds: [...projects] }, { limit: 8 },
+    note => ws.notes.reads(bot, note, {}) && !isPreciseLocationText(note.text)).notes;
 }
 
 // A conversation can settle an issue even before it goes quiet enough to trigger a wake.

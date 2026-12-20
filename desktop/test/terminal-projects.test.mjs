@@ -781,10 +781,22 @@ test("tasks are tied from the command line, and a bot's working notes are read a
   assert.match(asked.err, /^This deletes the note n_[0-9a-f]{10} that Nova wrote:\n {2}The .*API key.* for the numbers is missing\.\nbotkins: This needs a yes\. Run it again with --yes\./);
   assert.match((await botkins(["notes", "remove", note.id, "--yes"])).out, /^Deleted the note n_[0-9a-f]{10}\.\n?$/);
   assert.equal((await client.call("notes.list", {})).length, 1);
-  // The log names a note by its id: never a bot's words.
+  // The project's notebook: the person writes and resolves their own note, and the app says who wrote it.
+  const mine = (await botkins(["notes", "add", "Launch", "Ship", "the", "secret", "plan", "on", "Monday.", "--kind", "decision", "--topic", "Release", "--json"])).json();
+  assert.deepEqual([mine.author, mine.kind, mine.topic, mine.project, "botId" in mine], ["person", "decision", "Release", "Launch", false]);
+  assert.match((await botkins(["notes", "add", "Launch", "No kind"])).err, /--kind/);
+  const overview = (await botkins(["notes", "notebook", "Launch", "--json"])).json();
+  assert.deepEqual([overview.project.name, overview.notes.map((entry) => entry.id).includes(mine.id)], ["Launch", true]);
+  assert.match((await botkins(["notes", "notebook", "Launch"])).out, /\[decision · Release\] Ship the secret plan on Monday\./);
+  assert.match((await botkins(["notes", "resolve", mine.id, "--reason", "Moved."])).out, /^Resolved the note n_[0-9a-f]{10}\.\n?$/);
+  assert.equal((await client.call("notes.list", {})).some((entry) => entry.id === mine.id), false, "a resolved note is no longer current");
+  assert.equal((await client.call("notes.list", { resolved: true })).some((entry) => entry.id === mine.id), true);
+  assert.equal((await botkins(["notes", "notebook", "Launch", "--view", "journal", "--json"])).json().notes[0].resolved.reason, "Moved.");
+  // The log names a note by its id: never a bot's words, or the person's.
   const lines = (await changes()).filter((line) => /^notes\./.test(line));
-  assert.deepEqual(lines, ["notes.remove " + note.id]);
-  assert.equal(everything().split("\n").filter((line) => line.includes("Changed from the command line")).join("\n").includes("API key"), false);
+  assert.deepEqual(lines, ["notes.remove " + note.id, "notes.add " + mine.id, "notes.resolve " + mine.id]);
+  const logged = everything().split("\n").filter((line) => line.includes("Changed from the command line")).join("\n");
+  assert.equal(logged.includes("API key") || logged.includes("secret plan"), false);
 });
 
 test("projects ship-bypass toggles opt-in ruleset bypass on and off and logs the change", { skip }, async (t) => {

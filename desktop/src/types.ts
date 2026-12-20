@@ -30,6 +30,8 @@ export type {
   ExternalSetupPrefs,
 } from "./shared/externalAgents";
 import type { PipelineStage, StageHistoryEntry, TaskGate, TaskPipeline } from "./shared/taskPipelines";
+import type { NotebookInput, NotebookNote, NotebookPage, NotebookQuery } from "./shared/projectNotebook";
+export type { NotebookInput, NotebookKind, NotebookNote, NotebookPage, NotebookQuery } from "./shared/projectNotebook";
 import type { TaskMessageFields } from "./shared/taskChatCard";
 export type { PipelineStage, StageHistoryEntry, TaskGate, TaskPipeline } from "./shared/taskPipelines";
 import type { A2uiRecipeEnvelope, MarketRecipeDraftPreview, MarketRecipeDraftInstallOptions, MarketRecipeDraftInstallResult } from "./shared/recipeDrafts";
@@ -2478,6 +2480,11 @@ declare global {
       removeProjectArtifact(projectId: string, artifactId: string): Promise<string[]>;
       /** A project's artifacts as they are now, newest attached first. One that is gone is not among them. */
       projectArtifacts(projectId: string): Promise<{ items: Artifact[] }>;
+      /** A project's notebook ("project-notebook-v1"): the overview (default), the journal (newest first) or its wiki pages and suggestions. */
+      projectNotebook(projectId: string, query?: NotebookQuery): Promise<NotebookPage>;
+      /** Writes a note as the owner. The computer says who wrote it; `input` has no author. */
+      saveProjectNote(projectId: string, input: NotebookInput): Promise<NotebookNote>;
+      resolveProjectNote(projectId: string, noteId: string, reason?: string): Promise<NotebookNote>;
       addTodo(projectId: string, text: string): Promise<string>;
       updateTodo(projectId: string, todoId: string, patch: { text?: string; done?: boolean }): Promise<void>;
       deleteTodo(projectId: string, todoId: string): Promise<void>;
