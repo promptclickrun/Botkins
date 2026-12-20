@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { act, createContext, createElement as el } from "react";
 import { mount, phoneModule } from "./render-phone";
+import { countPhoneTimers } from "./phone-timers";
 import { fitHeaderWork, visibleWork, workActions, workChoices, workPlacement } from "../src/features/chat/duoActions";
 import { menuBounds } from "../src/ui/duoLayout";
 
@@ -45,6 +46,7 @@ test("an Agents swipe dismisses the keyboard before opening and never toggles th
   const record = (event: string) => { events.push(event); };
   let edge: { active: boolean; trailing: { open: () => void; label: string } | null };
   const { useWorkPicker } = phoneModule("../src/features/chat/DuoWork", {
+    "./useElapsedClock": {},
     expo: {}, "../../../modules/botkins-fold": { Fold: null },
     "react-native": { Keyboard: { dismiss: () => record("dismiss") } },
     "lucide-react-native": {}, "@/ui/Screen": {},
@@ -80,6 +82,7 @@ test("an Agents swipe dismisses the keyboard before opening and never toggles th
 
 test("chat work uses one safe portal page and keeps escape local after resizing inline", async t => {
   const { WorkSurface } = phoneModule("../src/features/chat/DuoWork", {
+    "./useElapsedClock": {},
     expo: {}, "../../../modules/botkins-fold": { Fold: null },
     "react-native": { Modal: "Modal", View: "View", Pressable: "Pressable", StyleSheet: {} },
     "lucide-react-native": {}, "@/ui/Screen": { WorkPage: createContext(null) }, "@/ui": { useTheme: () => ({ colors: {} }) },
@@ -151,8 +154,43 @@ test("Duo actions are contextual, ordered, and never hide a pending decision in 
   assert.deepEqual(workActions({ ...idle, activity: "" }).map(item => item.label), ["Activity"]);
 });
 
+test("Duo shares the elapsed clock only while Activity fits on the visible rail", async t => {
+  let foreground = true;
+  const elapsed = phoneModule("../src/features/chat/useElapsedClock", {
+    "expo-router": { useIsFocused: () => true },
+    "@/state/useAppActive": { useAppActive: (enabled: boolean) => enabled && foreground },
+  });
+  const { DuoBar } = phoneModule("../src/features/chat/DuoWork", {
+    "./useElapsedClock": elapsed,
+    expo: { requireNativeView: () => "Anchor" },
+    "../../../modules/botkins-fold": { Fold: { hasWorkBar: () => true } },
+    "react-native": {}, "lucide-react-native": {}, "@/ui/Screen": {}, "@/ui": {},
+  });
+  t.mock.timers.enable({ apis: ["Date", "setInterval"], now: 10_000 });
+  const timers = countPhoneTimers(t);
+  const actions = workActions({ todos: "1/3", panes: 1, agents: "2", activity: "", pulls: 1, queued: 1 });
+  const build = (height: number) => el(DuoBar, { actions, vertical: true, height, since: 1_000, onReady() {}, pick() {} });
+  const screen = await mount(build(466));
+  t.after(screen.unmount);
+  const clocks = () => timers.snapshot().active.filter(name => /DuoWork|useElapsedClock/.test(name));
+  assert.deepEqual(clocks(), [], "Activity is in More");
+  await act(async () => screen.root.update(build(951)));
+  assert.deepEqual(clocks(), ["features/chat/useElapsedClock.ts"]);
+  foreground = false;
+  await act(async () => screen.root.update(build(951)));
+  assert.deepEqual(clocks(), []);
+  await act(async () => t.mock.timers.tick(60_000));
+  foreground = true;
+  await act(async () => screen.root.update(build(951)));
+  const items = screen.root.root.findByType("Anchor" as never).props.items;
+  assert.equal(items.find((item: { key: string }) => item.key === "activity").value, "1:09");
+  await act(async () => screen.root.update(build(466)));
+  assert.deepEqual(clocks(), []);
+});
+
 test("Todos and Activity live only in the native Touch Bar, including while attaching and rotating", async t => {
   const { DuoBar } = phoneModule("../src/features/chat/DuoWork", {
+    "./useElapsedClock": { useElapsedClock: Date.now },
     expo: { requireNativeView: () => "Anchor" },
     "../../../modules/botkins-fold": { Fold: { hasWorkBar: () => true } },
     "react-native": { ScrollView: "ScrollView", View: "View", Modal: "Modal" },
@@ -190,6 +228,7 @@ test("Todos and Activity live only in the native Touch Bar, including while atta
 
 test("a missing native view cannot create a second work toolbar", async t => {
   const { DuoBar } = phoneModule("../src/features/chat/DuoWork", {
+    "./useElapsedClock": { useElapsedClock: Date.now },
     expo: {}, "../../../modules/botkins-fold": { Fold: null }, "react-native": {},
     "lucide-react-native": {}, "@/ui/Screen": {}, "@/ui": { useTheme: () => ({ colors: {} }) },
   });

@@ -143,7 +143,7 @@ function holdScreen(host: string | null) {
 }
 
 /** A dock owns only its display. Watch calls use a separate WatchConnectivity endpoint. */
-export function useLiveSession({ callId, chatId, botId, computer, typing }: { callId: number; chatId: string; botId: string; computer?: string; typing: boolean }) {
+export function useLiveSession({ callId, chatId, botId, computer, typing, visible = true }: { callId: number; chatId: string; botId: string; computer?: string; typing: boolean; visible?: boolean }) {
   const unified = useApp((state) => state.unified);
   const primaryId = useApp((state) => state.pairing?.serverId ?? null);
   const host = resolveVoiceTarget(
@@ -169,7 +169,7 @@ export function useLiveSession({ callId, chatId, botId, computer, typing }: { ca
   const pipMeta = useRef({ name: bot?.name ?? "Botkin", look: bot?.look, dark });
   pipMeta.current = { name: bot?.name ?? "Botkin", look: bot?.look, dark };
   // Only the on-screen strip follows motion and visibility. Neither can restart the call.
-  const motion = useMotion();
+  const motion = useMotion(visible);
   const strip = useRef({ motion, typing, target: -1 });
   useEffect(() => {
     strip.current = { motion, typing, target: -1 };
@@ -252,7 +252,7 @@ export function useLiveSession({ callId, chatId, botId, computer, typing }: { ca
     };
   }, [callId, ready, chatId, botId, provider, savesHistory, savesTurns, host, level]);
 
-  const keepAwake = useAppActive(ready && state.started && state.status !== "ended");
+  const keepAwake = useAppActive(visible && ready && state.started && state.status !== "ended");
   useEffect(() => keepAwake ? holdScreen(host) : undefined, [keepAwake, host]);
 
   const blocked = !supported ? UPDATE_APP + "." : state.problem;
