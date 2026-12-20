@@ -2,6 +2,12 @@
 
 Botkins runs on people's own computers. A fix must work on a fresh install without a maintainer's accounts or local setup.
 
+## Reuse existing tools
+
+Botkins should coexist with the person's existing development environment, rather than creating its own little parallel universe of duplicate installations.
+
+Before offering to install a provider CLI, look for compatible copies on the host and respect the person's selected executable. A missing `PATH` entry or an expired sign-in is not a missing installation. See the [contributor guide](CONTRIBUTING.md) for verification cases.
+
 ## Scope and judgment
 
 - Answer questions and reviews without editing. For a change, identify the observable result and how to verify it. Preserve the requested format, including a one-line answer when requested.
