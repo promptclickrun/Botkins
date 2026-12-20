@@ -130,7 +130,7 @@ test("Threads leading swipe triggers read/unread toggle, snaps back on short/can
   assert.equal(swipe.activeOffsetX, undefined);
 
   // No row has the mark behind it, or the sliding style, until a finger comes down on it.
-  const marks = () => view.root().findAll((one) => one.type === ("Text" as never) && (one.props.children === "Read" || one.props.children === "Unread"));
+  const marks = () => view.root().findAll((one) => one.type === ("Text" as never) && one.props.accessibilityRole !== "header" && (one.props.children === "Read" || one.props.children === "Unread"));
   assert.equal(marks().length, 0);
 
   // Short swipe below TRIGGER_X does not fire setChatFlags or haptics.

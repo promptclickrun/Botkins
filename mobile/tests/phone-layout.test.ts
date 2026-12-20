@@ -12,11 +12,31 @@ import type { BotTask, ChatSummary, Section } from "../src/link/types";
 const chat = (id: string, time: number, extra: Partial<ChatSummary> = {}) => ({ id, time, title: id, botId: "b", ...extra }) as ChatSummary;
 const sections: Section[] = [{ id: "work", name: "Work" }, { id: "home", name: "Home" }] as Section[];
 
-test("the Chats list is one list, newest first, with pinned chats left for the row above it", () => {
+test("without unread threads, only Recent shows, with pinned chats left for the row above it", () => {
   const chats = [chat("a", 1), chat("b", 3, { sectionId: "work" }), chat("c", 2, { pinned: true })];
   const groups = arrangeChatsFlat(chats, sections);
   assert.deepEqual(groups.map((group) => [group.key, group.title, group.chats.map((one) => one.id)]), [["recent", "Recent", ["b", "a"]]]);
   assert.deepEqual(arrangeChatsFlat([chat("c", 2, { pinned: true })], sections), [], "nothing but pinned chats: no list");
+});
+
+test("Unread comes before Recent and reading a thread restores its place by time", () => {
+  const older = chat("older", 1, { unread: true });
+  const middle = chat("middle", 3, { unread: true, sectionId: "work" });
+  const chats = [older, chat("newest", 4), middle, chat("second", 2)];
+  const list = () => arrangeChatsFlat(chats, sections).map((group) => [group.title, group.chats.map((one) => one.id)]);
+  assert.deepEqual(list(), [["Unread", ["middle", "older"]], ["Recent", ["newest", "second"]]]);
+  middle.unread = false;
+  assert.deepEqual(list(), [["Unread", ["older"]], ["Recent", ["newest", "middle", "second"]]]);
+  older.unread = false;
+  assert.deepEqual(list(), [["Recent", ["newest", "middle", "second", "older"]]]);
+});
+
+test("only visible unread threads get an Unread heading, with no empty Recent group", () => {
+  const unread = chat("unread", 1, { unread: true });
+  const pinned = chat("pinned", 2, { pinned: true, unread: true });
+  const routine = chat("routine", 3, { unread: true, schedules: [{ id: 1, prompt: "", nextAt: null, recurring: true, routine: true }] });
+  assert.deepEqual(arrangeChatsFlat([pinned, unread], undefined), [{ key: "unread", title: "Unread", chats: [unread] }]);
+  assert.deepEqual(arrangeChatsFlat([pinned, routine], undefined), [{ key: "recent", title: "Recent", chats: [routine] }]);
 });
 
 test("while a chat is dragged, Pinned and every section show above the list as places to drop it", () => {

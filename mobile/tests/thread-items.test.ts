@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { chatDropPlan, dropTargets, runningChatIds, runningFromKey, runningKey, targetAt } from "../src/features/chat/sections";
-import { chatHaystack, createThreadItems, FACES_PER_ROW, type ChatItem, type ThreadEnv, threadItemKey, threadItemsEqual, threadItemType, timeLabel } from "../src/features/chat/threadItems";
+import { chatHaystack, createThreadItems, FACES_PER_ROW, type ChatItem, type ThreadEnv, type ThreadListInput, threadItemKey, threadItemsEqual, threadItemType, timeLabel } from "../src/features/chat/threadItems";
 import type { Bot, ChatSummary } from "../src/link/types";
 import { ago } from "../src/state/time";
 
@@ -18,7 +18,10 @@ const bot = (id: string, name: string): Bot => ({ id, name, role: "Helper" }) as
 const BOTS = new Map([["b1", bot("b1", "Glory")], ["b2", bot("b2", "Pip")]]);
 const chat = (id: string, more: Partial<ChatSummary> = {}): ChatSummary => ({ id, botId: "b1", title: "Chat " + id, time: NOW - 5 * MIN, count: 2, ...more });
 const env = (more: Partial<ThreadEnv> = {}): ThreadEnv => ({ bots: BOTS, unified: false, canView: true, canChat: true, movable: true, markedId: null, workers: undefined, now: NOW, ...more });
-const input = (more: Partial<Parameters<ReturnType<typeof createThreadItems>>[0]> = {}) => ({ pinned: [], pins: [], recent: [], archivedCount: 0, archivedOpen: false, archived: [], emptyText: "No chats", env: env(), ...more });
+const input = ({ recent = [], ...more }: Partial<ThreadListInput> & { recent?: ChatSummary[] } = {}) => ({
+  pinned: [], pins: [], groups: recent.length ? [{ key: "recent", title: "Recent", chats: recent }] : [],
+  archivedCount: 0, archivedOpen: false, archived: [], emptyText: "No chats", env: env(), ...more,
+});
 
 test("the items are the list top to bottom: faces, pinned messages, Recent, then Archived and its chats", () => {
   const build = createThreadItems();

@@ -1,5 +1,5 @@
 // The Threads list as one flat run of typed items for a recycling list: rows of pinned faces,
-// pinned messages, the chats under "Recent", and the Archived row with its chats. An item keeps its
+// pinned messages, Unread, Recent, and the Archived row with its chats. An item keeps its
 // object while what it shows is the same, so a change to one chat redraws one row; everything a row
 // shows that is worked out from the whole list (its bot, its title and preview, when, whether it is
 // the chat open beside the list) is on the item, never in the list's `extraData`.
@@ -13,6 +13,7 @@ import type { ChildWorkRow } from "./childWork";
 import { messagePinKey } from "./messagePins";
 import { plainPreview } from "./preview";
 import { readToggleForChat } from "./readSwipe";
+import type { ChatGroup } from "./sections";
 
 /** Pinned chats sit three to a row above the list. */
 export const FACES_PER_ROW = 3;
@@ -71,8 +72,8 @@ export type ThreadListInput = {
   /** Pinned chats, in order: the row of faces. */
   pinned: readonly ChatSummary[];
   pins: readonly { chat: ChatSummary; title: string; pin: MessagePin }[];
-  /** The chats under "Recent", in order. */
-  recent: readonly ChatSummary[];
+  /** Nonempty groups of unpinned chats in display order. */
+  groups: readonly ChatGroup[];
   /** How many archived chats the Archived row counts; none means no row. */
   archivedCount: number;
   archivedOpen: boolean;
@@ -222,7 +223,7 @@ export function createThreadItems(): (input: ThreadListInput) => ThreadItem[] {
   let last: ThreadItem[] = [];
   let before: Pick<ThreadEnv, "bots" | "unified" | "canView" | "canChat" | "movable"> | undefined;
 
-  return function build({ pinned, pins, recent, archivedCount, archivedOpen, archived, emptyText, env }) {
+  return function build({ pinned, pins, groups, archivedCount, archivedOpen, archived, emptyText, env }) {
     // The same bots and rights as last time: a row whose chat is the same object draws the same.
     const steady = !!before && before.bots === env.bots && before.unified === env.unified && before.canView === env.canView && before.canChat === env.canChat && before.movable === env.movable;
     const next = new Map<string, ThreadItem>();
@@ -256,10 +257,10 @@ export function createThreadItems(): (input: ThreadListInput) => ThreadItem[] {
         if (!next.has(key)) keep({ type: "pin", key, chat, title, pin });
       }
     }
-    if (!pinned.length && !pins.length && !recent.length && !archived.length) keep({ type: "empty", key: "empty", text: emptyText });
-    if (recent.length) {
-      keep({ type: "label", key: "label:recent", title: "Recent" });
-      for (const chat of recent) chatRow(chat);
+    if (!pinned.length && !pins.length && !groups.length && !archived.length) keep({ type: "empty", key: "empty", text: emptyText });
+    for (const group of groups) {
+      keep({ type: "label", key: "label:" + group.key, title: group.title });
+      for (const chat of group.chats) chatRow(chat);
     }
     if (archivedCount > 0) {
       keep({ type: "archived", key: "archived", count: archivedCount, open: archivedOpen });

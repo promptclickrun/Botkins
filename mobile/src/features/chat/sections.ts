@@ -4,6 +4,7 @@
 // imports, so tests/chat-sections.test.ts runs it.
 import type { ChatSummary, Section } from "@/link/types";
 import { dayBucket } from "@/state/time";
+import { isChatsPageUnread } from "./unread";
 import { chipAt, chipMoved, completedOf, inChipOrder, mergedChipOrder, threadComparator } from "./threadsOrder";
 
 const NO_ACTIVE: ReadonlySet<string> = new Set();
@@ -12,7 +13,7 @@ const NO_ACTIVE: ReadonlySet<string> = new Set();
 export const SECTION_NAME_MAX = 40;
 export const sectionName = (value?: string) => value?.trim().slice(0, SECTION_NAME_MAX) ?? "";
 
-/** A group of the list: Pinned, one of the person's sections, or a day ("Today", "Yesterday", "Earlier"). */
+/** A heading and its chats. Only the person's own sections can be folded. */
 export type ChatGroup = { key: string; title: string; chats: ChatSummary[]; section?: Section };
 
 /**
@@ -44,20 +45,25 @@ export function arrangeChats(chats: ChatSummary[], sections: Section[] | undefin
 }
 
 /**
- * The Chats list as one list (the phone's layout since the redesign): every chat that isn't pinned,
- * under "Recent", whatever its section: the working chats (`active`) first, newest made first, then
- * the rest by when they last finished; pinned chats are drawn above it as a row of their own. While
- * a chat is dragged, Pinned and each section show as places to drop it on, above the list. The
- * chips above it choose which chats it holds (`chatsForFilter`).
+ * Unread above Recent, with the usual working and completion order within each group.
+ * Pinned chats have their own row. During a drag the drop targets appear above the list.
  */
 export function arrangeChatsFlat(chats: ChatSummary[], sections: Section[] | undefined, { dragging = false, active = NO_ACTIVE }: { dragging?: boolean; active?: ReadonlySet<string> } = {}): ChatGroup[] {
-  const recent = [...chats].filter((chat) => !chat.pinned).sort(threadComparator(active));
+  const unread: ChatSummary[] = [];
+  const recent: ChatSummary[] = [];
+  for (const chat of chats) {
+    if (chat.pinned) continue;
+    if (isChatsPageUnread(chat)) unread.push(chat);
+    else recent.push(chat);
+  }
+  const compare = threadComparator(active);
   const groups: ChatGroup[] = [];
   if (dragging) {
     groups.push({ key: "pinned", title: "Pinned", chats: [] });
     for (const section of sections ?? []) groups.push({ key: "section:" + section.id, title: section.name, chats: [], section });
   }
-  if (recent.length || dragging) groups.push({ key: "recent", title: "Recent", chats: recent });
+  if (unread.length) groups.push({ key: "unread", title: "Unread", chats: unread.sort(compare) });
+  if (recent.length || dragging) groups.push({ key: "recent", title: "Recent", chats: recent.sort(compare) });
   return groups;
 }
 
