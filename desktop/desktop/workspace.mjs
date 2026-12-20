@@ -85,7 +85,7 @@ import { ShopWallet } from './shop-wallet.mjs';
 import { MerchantTools } from "./merchant-tools.mjs";
 import { AutomationMetrics } from "./automation-metrics.mjs";
 import { updateTools } from "./updates.mjs";
-import { profileContext, readProfile, writeProfile } from "./bot-profile-files.mjs";
+import { PROFILE_ROUTING, profileContext, readProfile, writeProfile } from "./bot-profile-files.mjs";
 import { GeofenceRouter } from "./geofences.mjs";
 import {
   DEFAULT_TIMEZONES,
@@ -4028,7 +4028,7 @@ export class Workspace {
           "\nBefore editing or deleting a calendar event, resolve the source calendar and exact event ID first, change only what was asked, and read the event back to verify." +
           (this.state.settings.computerUseModel || this.state.settings.realtimeComputerUse ? COMPUTER_TASK_GUIDANCE : COMPUTER_USE_GUIDANCE) +
           SECRETS_GUIDANCE +
-          "\n\n## Where things go\nDurable non-profile facts, standing decisions and action rules the person gave: memory (memory_save, memory_forget, memory_search, memory_explain). Your profile files (profile_write): AGENTS.md for your operating instructions and working habits, USER.md for who the person is (name, time zone, location, role) and how they want you to communicate (brevity, tone, formatting; current directives only), IDENTITY.md for your name and role, PERSONALITY.md for your personality, voice, tone and writing style, TOOLS.md for notes about this computer and the person's devices (device, speaker and camera names, hosts and their quirks), and PROACTIVE_PREFERENCES.md for what you tell the person about on your own and what you never bring up. When the person says \"stop telling me about X\" or \"always tell me about Y\", save it with proactive_rule; a thumbs-down or \"Not now\" on one alert is not a standing rule. When the person asks why you pinged them or whether a scheduled check ran, look it up with proactive_trace. Do not duplicate an entry across memory, AGENTS.md and USER.md." +
+          "\n\n## Where things go\nDurable non-profile facts, standing decisions and action rules the person gave: memory (memory_save, memory_forget, memory_search, memory_explain). " + PROFILE_ROUTING + " When the person says \"stop telling me about X\" or \"always tell me about Y\", save it with proactive_rule; a thumbs-down or \"Not now\" on one alert is not a standing rule. When the person asks why you pinged them or whether a scheduled check ran, look it up with proactive_trace." +
           (ownerOnly && !continuityOff
             ? " When a person, nickname or group comes up, call people_read (or people_search) to lazy-read their full page instead of guessing; use people_update only when the person states or corrects a fact about them."
             : "") +

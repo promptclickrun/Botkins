@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Workspace } from "./starter.mjs";
-import { readProfile, setBotProfileFile, writeProfile } from "../desktop/bot-profile-files.mjs";
+import { PROFILE_ROUTING, readProfile, setBotProfileFile, writeProfile } from "../desktop/bot-profile-files.mjs";
 import { fakeClient, tempDir, tick } from "./fake-copilot.mjs";
 import { classify, crossFileDuplicate, errorClass, judge, learnedSkillText, patternKey, scrub, unattendedWrite } from "../desktop/hill-climber.mjs";
 
@@ -1331,14 +1331,22 @@ test("quick-capture and full-retro prompts define file roles, leave profile read
   assert.match(prompts[0], /already covered.*make no edit/);
   assert.match(prompts[0], /do not spill it into a different file/);
   assert.match(prompts[0], /memory for durable facts and standing decisions/);
+  // Correction routing: a correction to the bot goes to its instructions, never the person's USER.md.
+  assert.match(prompts[0], /route it by its subject/);
+  assert.match(prompts[0], /correction to how you work goes in AGENTS\.md and one to how you write goes to PERSONALITY\.md through hill_propose, never USER\.md/);
   assert.match(prompts[1], /Never duplicate a rule across memory and your profile files/);
   assert.match(prompts[1], /never spill a change into another file/);
   // System instructions (including embedded skills) state clear boundaries for all files.
   const quickInstructions = configs[0].systemMessage?.content ?? "";
   assert.match(quickInstructions, /memory holds durable non-profile facts and standing decisions/);
-  assert.match(quickInstructions, /USER\.md holds who the person is/);
-  assert.match(quickInstructions, /AGENTS\.md holds this bot's operating instructions and working habits/);
-  assert.match(quickInstructions, /IDENTITY\.md holds this bot's name and role; PERSONALITY\.md holds its voice, tone and style/);
+  assert.ok(quickInstructions.includes(PROFILE_ROUTING));
+  assert.match(quickInstructions, /USER\.md for who the person is: .*, never instructions for your style/);
+  assert.match(quickInstructions, /AGENTS\.md for your operating procedures, habits and decision rules, including behavior corrections/);
+  assert.match(quickInstructions, /PERSONALITY\.md for your voice, tone, humor, vocabulary, formatting and writing style, including corrections to how you write/);
+  assert.match(quickInstructions, /Classify information by its subject, not by who said it/);
+  assert.match(quickInstructions, /Every proactive or alert rule goes in PROACTIVE_PREFERENCES\.md, never AGENTS\.md/);
+  assert.match(quickInstructions, /hill_propose so the person decides/);
+  assert.doesNotMatch(quickInstructions, /how they want you to communicate/);
   assert.match(quickInstructions, /never spill a lesson into a different file when the right target is being watched/);
   const fullInstructions = configs[1].systemMessage?.content ?? "";
   assert.match(fullInstructions, /Duplicates across files: the same rule or fact stored in more than one of `memory` and the profile files/);

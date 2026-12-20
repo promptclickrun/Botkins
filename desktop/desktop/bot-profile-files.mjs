@@ -14,13 +14,18 @@ export const LIVE_PROFILE_FILES = ["TOOLS.md", "PROACTIVE_PREFERENCES.md"];
 export const profileFiles = [...PROMPT_PROFILE_FILES, ...LIVE_PROFILE_FILES];
 /** What each file is for, in the words profile_write and the apps use. */
 export const PROFILE_PURPOSE = {
-  "AGENTS.md": "your operating instructions and working habits",
-  "USER.md": "who the person is (name, time zone, location, role) and how they want you to communicate",
-  "IDENTITY.md": "your name and role",
-  "PERSONALITY.md": "your personality, voice, tone and writing style",
-  "TOOLS.md": "notes about this computer and the person's devices: device, speaker and camera names, hosts and their quirks",
-  "PROACTIVE_PREFERENCES.md": "what you tell the person about on your own and what you never bring up (Tell me about, Never tell me about, how and when)",
+  "AGENTS.md": "your operating procedures, habits and decision rules, including behavior corrections",
+  "USER.md": "who the person is: name, location, background, relationships, interests, circumstances and personal preferences, never instructions for your style",
+  "IDENTITY.md": "your name, role, purpose and responsibilities",
+  "PERSONALITY.md": "your voice, tone, humor, vocabulary, formatting and writing style, including corrections to how you write",
+  "TOOLS.md": "this computer, the person's devices and infrastructure, and their quirks",
+  "PROACTIVE_PREFERENCES.md": "what you tell the person about on your own: topics, exclusions, priorities and quiet hours",
 };
+/** One routing rule for every profile file, shared by the chat prompt and Hill Climber so they never disagree. */
+export const PROFILE_ROUTING =
+  "Your profile files (profile_write): " + profileFiles.map((file) => file + " for " + PROFILE_PURPOSE[file]).join("; ") + ". " +
+  "Classify information by its subject, not by who said it. A correction to your behavior belongs in your instructions, not the person’s biography. " +
+  "Read first, edit only for durable or explicit changes, update rather than duplicate across memory and these files, and keep unrelated content.";
 
 function profilePath(ws, botId, file, create = false) {
   ws.bot(botId);

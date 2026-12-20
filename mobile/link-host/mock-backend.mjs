@@ -47,12 +47,12 @@ const now = () => Date.now();
 
 /** A bot's profile files and what each is for, as the computer lists them (desktop/bot-profile-files.mjs). */
 const PROFILE_FILES = [
-  ["AGENTS.md", "your operating instructions and working habits"],
-  ["USER.md", "who the person is (name, time zone, location, role) and how they want you to communicate"],
-  ["IDENTITY.md", "your name and role"],
-  ["PERSONALITY.md", "your personality, voice, tone and writing style"],
-  ["TOOLS.md", "notes about this computer and the person's devices: device, speaker and camera names, hosts and their quirks"],
-  ["PROACTIVE_PREFERENCES.md", "what you tell the person about on your own and what you never bring up (Tell me about, Never tell me about, how and when)"],
+  ["AGENTS.md", "your operating procedures, habits and decision rules, including behavior corrections"],
+  ["USER.md", "who the person is: name, location, background, relationships, interests, circumstances and personal preferences, never instructions for your style"],
+  ["IDENTITY.md", "your name, role, purpose and responsibilities"],
+  ["PERSONALITY.md", "your voice, tone, humor, vocabulary, formatting and writing style, including corrections to how you write"],
+  ["TOOLS.md", "this computer, the person's devices and infrastructure, and their quirks"],
+  ["PROACTIVE_PREFERENCES.md", "what you tell the person about on your own: topics, exclusions, priorities and quiet hours"],
 ];
 const DEMO_PREFERENCES = "# Proactive preferences\n\n## Tell me about\n- Bills due this week\n\n## Never tell me about\n- Newsletters\n\n## Verification bar for alerts\n\n## Validate pending records before surfacing\n\n## No repeat confirmations\n\n## When\n\n## How\n";
 
