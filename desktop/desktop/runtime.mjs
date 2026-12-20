@@ -1277,8 +1277,8 @@ export async function createRuntime({ host, dataDir, trial = false, stallStacks,
     botLearning: (botId) => workspace.hillClimber.view(botId),
     setBotLearning: (botId, patch) => workspace.hillClimber.set(botId, patch),
     // Goals > Following up ("continuous-improvement-v1", desktop/improvement/following.mjs): the owner's private rows.
-    improvementRead: (input) => workspace.following.read(input),
-    improvementMutate: (input) => workspace.following.mutate(input, { authorizedGoalIds: workspace.ownerGoalIds(input) }),
+    improvementRead: (input) => workspace.following.improvementRead(input),
+    improvementMutate: (input) => workspace.following.improvementMutate(input),
     // Per-host background upkeep runner ("upkeep-v1", desktop/upkeep.mjs): recent runs, undo and stop.
     upkeepRuns: (botId, options) => workspace.upkeep.view(botId ?? null, options ?? {}),
     upkeepUndo: (promoteId, maybeId) => (maybeId !== undefined ? workspace.upkeep.undo(promoteId, maybeId) : workspace.upkeep.undo(promoteId)),

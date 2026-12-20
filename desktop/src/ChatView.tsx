@@ -1,5 +1,6 @@
 import { routedLabel } from "./shared/projectCoordinator";
-import { followingError, trackCommand } from "./shared/following";
+import { trackCommand, trackedLabel } from "./shared/following";
+import { call as followingCall, outbox as followingOutbox } from "./followingOutbox";
 import { reactionWrite } from "./shared/reactionWrites";
 import { dropRecipe } from "./recipeStudio";
 import { handoffSlot, routerDetail, routerLabel } from "./shared/modelRouter";
@@ -1443,12 +1444,14 @@ function ChatViewBody({
               }
             : undefined,
         // Track this: only the owner's own chat with one of their bots, on a computer with Following up on.
-        track: index >= 0 && !group && m.text && state.improvement && typeof window.botkins.improvementMutate === "function"
+        // Queued on this device first, so an offline Track this reaches this same host later, once.
+        track: index >= 0 && !group && m.text && typeof m.time === "number" && state.improvement && typeof window.botkins.improvementMutate === "function"
           ? () => {
               const part = state.improvement!;
-              void window.botkins
-                .improvementMutate(trackCommand(part, { botId: m.botId ?? bot.id, chatId: chat.id, messageId: String(m.time ?? index), text: m.text, now: Date.now() }))
-                .then((result) => setNotice(followingError(result) ?? "Tracking in Goals › Following up"))
+              const cmd = trackCommand(part, { botId: chat.botId, chatId: chat.id, messageTime: m.time!, text: m.text, now: Date.now() });
+              void followingOutbox
+                .send(part.hostId, followingCall, cmd)
+                .then((result) => setNotice(trackedLabel(result).text))
                 .catch((e) => setNotice(e instanceof Error ? e.message : String(e)));
             }
           : undefined,

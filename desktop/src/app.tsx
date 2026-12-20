@@ -1,4 +1,5 @@
 import { showsWorkers, WorkerThread } from "./ChildWork";
+import { useFollowingSync } from "./followingOutbox";
 import type { ChildWorkRow } from "./shared/childWork";
 import { getFaces, setFaces } from "./downloadedFaces";
 import { avatarSource, loadGeneratedAvatar } from "./GenerateAvatar";
@@ -1428,6 +1429,8 @@ function App() {
     }
   }, [spaces, page, spaceId, !!openedSpace]);
   const migrationPrompt = useMigrationPrompt(state?.profile);
+  // Goals > Following up: send changes queued on this device to their own host once it is back.
+  useFollowingSync(state);
   // The actions the pages call, each one function for the life of the window (it calls the newest
   // code), so the rows that hold them are not drawn again on every change (src/stable.ts).
   const actions = useStableFunctions<PageActions>({

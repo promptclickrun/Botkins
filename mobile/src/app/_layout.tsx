@@ -1,4 +1,5 @@
 import "react-native-reanimated";
+import { useFollowingSync } from "@/features/today/followingOutbox";
 import { ChevronLeft } from "lucide-react-native";
 import { IconButton } from "@/ui/Button";
 import "@/device/geofences";
@@ -58,6 +59,8 @@ sweepAbandonedMemoryImportCache();
 export { Failed as ErrorBoundary };
 
 export default function RootLayout() {
+  // Goals > Following up: changes queued on this phone go to their own computer once it is back.
+  useFollowingSync();
   const [tagFontReady, tagFontError] = useFonts({ BotkinsTags: require("../../../desktop/src/shared/BotkinsTags.ttf") });
   useEffect(() => {
     if (tagFontError) console.warn("Could not load inline command icons", tagFontError);

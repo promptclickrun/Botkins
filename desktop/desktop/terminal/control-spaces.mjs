@@ -25,6 +25,7 @@ import { STARTS } from "../spaces.mjs";
 import { DOWN_REASONS, GOAL_CATEGORIES, BOARD_KINDS } from "../board.mjs";
 import { meaning } from "./control-routines.mjs";
 import { randomUUID } from "node:crypto";
+import { followingPart } from "../improvement/following.mjs";
 import { ControlError } from "./socket.mjs";
 
 const text = (value, max, what) => {
@@ -542,18 +543,18 @@ export function spacesApi({ workspace, handlers, bot }) {
     },
     // ── Goals > Following up (desktop/improvement/following.mjs): the owner's private rows ──
     "following.list"() {
-      const part = workspace.following?.part();
+      const part = followingPart(workspace, workspace.followingOn);
       if (!part) throw new ControlError("Following up is off on this computer.", "NOT_FOUND");
       return part;
     },
     "following.show"([matterId]) {
-      const part = workspace.following?.part();
+      const part = followingPart(workspace, workspace.followingOn);
       if (!part) throw new ControlError("Following up is off on this computer.", "NOT_FOUND");
       return handlers.improvementRead({ version: 1, hostId: part.hostId, type: "matter", matterId: text(matterId, 200, "the follow-up's id") });
     },
     /** One change: { type: snooze|handle|stop|linkGoal, matterId, nextCheckAt?, goalId? }. The current revision is read here. */
     "following.change"([change]) {
-      const part = workspace.following?.part();
+      const part = followingPart(workspace, workspace.followingOn);
       if (!part) throw new ControlError("Following up is off on this computer.", "NOT_FOUND");
       if (!isObject(change)) throw new ControlError("Give the change.", "BAD_ARGUMENT");
       const row = part.following.find((r) => r.matterId === change.matterId);

@@ -1,225 +1,137 @@
-// Goals > Following up: the owner's private follow-up rows ("continuous-improvement-v1").
-// Only an explicit "Track this" or a commitment the agent itself undertakes creates a row.
-// Incidental observations, dismissed suggestions and experiments never do. One matter per
-// (host, person, evidence, event): a repeat, a duplicate receipt, an offline replay or a
-// promotion to a goal reuses the same row and the same scheduled check, never a second watcher.
-import { existsSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { randomUUID } from 'node:crypto';
-import { z } from 'zod';
-import { writeAtomic } from '../atomic-write.mjs';
-import { defineTool } from '../providers/provider.mjs';
-import { isOwnerOnlyChat } from '../continuity-guard.mjs';
-import { turnLive } from '../child-work.mjs';
-import { IMPROVEMENT, access, applied, command, compact, id, journalEntry, matterEvent, preflight, time, version } from './contract.mjs';
-import { editMatter, followingRows, matterKey, privateMatter, watches } from './follow-up.mjs';
+// Goals > Following up ("continuous-improvement-v1"): the owner's devices and agents on the ONE
+// private matter store, ws.matters (desktop/improvement/matters.mjs). This file keeps no rows of
+// its own. It only checks who may act, turns a chat message into host-verified evidence, and
+// shapes the owner-only Link part, detail read and agent tool.
+//
+// Only an explicit Track this or a commitment the agent itself makes creates a watch. Each is
+// bound to a stable event identity: a chat message by its chat and message key, a commitment by
+// the agent's eventKey. The same event again reuses the same matter, job and history.
+import { createHash } from "node:crypto";
+import { defineTool } from "../providers/provider.mjs";
+import { isOwnerOnlyChat } from "../continuity-guard.mjs";
+import { turnLive } from "../child-work.mjs";
+import { IMPROVEMENT } from "./contract.mjs";
 
 /** Off until integration enables it after the benchmark passes. */
-export const followingEnabled = (env = process.env) => env.BOTKINS_ENABLE_FOLLOWING === '1';
-export const FOLLOWING_METHODS = ['improvementRead', 'improvementMutate'];
-/** What may create a row. Anything else (an observation, a dismissal, an experiment) is refused. */
-export const ORIGINS = Object.freeze(['person', 'commitment']);
-const MATTER_COMMANDS = new Set(['track', 'snooze', 'handle', 'stop', 'reassign', 'linkGoal']);
-const JOURNAL_LIMIT = 1000;
-const EVENT_LIMIT = 50;
+export const followingEnabled = (env = process.env) => env.BOTKINS_ENABLE_FOLLOWING === "1";
+export const FOLLOWING_METHODS = ["improvementRead", "improvementMutate"];
+const MESSAGE_KEY = /^[0-9]{1,16}$/;
+// Marks of a message no person or bot wrote in this conversation (see matters.mjs NOT_A_REPLY).
+const NOT_TRACKABLE = ["automatic", "taskResult", "taskUpdate", "recipeEvent", "workflowRunId", "reaction", "agent"];
+const hash = (text) => createHash("sha256").update(String(text)).digest("hex").slice(0, 32);
 
-/** The synced owner-only part. `policy` joins it at integration; clients read only `following`. */
-export const followingPart = z.strictObject({
-  version, hostId: id,
-  following: z.array(z.strictObject({
-    matterId: id, revision: z.int().nonnegative(), botId: id, title: compact, next: compact, nextCheckAt: time,
-    state: z.enum(['pending', 'waiting', 'snoozed']), checkPending: z.boolean(), projectionId: id, goalId: id.optional(),
-  })),
-});
-const stored = z.strictObject({
-  version, hostId: id, matters: watches, events: z.record(id, z.array(matterEvent)), journal: z.array(journalEntry),
-});
-
-/** A source reference names its namespace first: `chat:<chatId>[:<messageId>]`. */
-export function sourceParts(sourceId) {
-  const [kind, chatId, messageId] = String(sourceId).split(':');
-  return { kind, ...(chatId && { chatId }), ...(messageId && { messageId }) };
+/** The host's view of an owner request from the window or a trusted paired device (device-call.mjs refuses the rest). */
+export function ownerContext(ws) {
+  const work = ws.matters.ownerWork();
+  return { ...work, device: "desktop", synced: true, capabilities: [IMPROVEMENT.capability] };
 }
 
-const refuse = status => ({ version: 1, status });
-const conflict = (reason, currentRevision) => ({ version: 1, status: 'conflict', reason, currentRevision });
+/** The owner-only sync part, or undefined while off. */
+export function followingPart(ws, enabled) {
+  if (!enabled || !ws.matters) return undefined;
+  const ctx = ownerContext(ws);
+  return { version: 1, hostId: ws.matters.hostId, following: ws.matters.following(ctx) };
+}
 
-export class Following {
-  /**
-   * @param {{ dir?: string, state?: any, save?: () => void }} ws
-   * @param {{ file?: string|null, now?: () => number, newId?: () => string, enabled?: boolean }} [options]
-   */
-  constructor(ws, options = {}) {
-    this.ws = ws;
-    this.enabled = options.enabled ?? followingEnabled();
-    this.file = options.file !== undefined ? options.file : ws?.dir ? join(ws.dir, 'following.json') : null;
-    this.now = options.now ?? Date.now;
-    this.newId = options.newId ?? randomUUID;
-    this.state = this.#load();
-  }
+/** `chat:<chatId>:<messageKey>`, where the key is the message's `time`. */
+export function messageSource(chatId, message) {
+  return "chat:" + chatId + ":" + message.time;
+}
 
-  #load() {
-    // A host-local identity, kept with the rows so a matter's key never changes across restarts.
-    const empty = { version: 1, hostId: 'h-' + this.newId(), matters: [], events: {}, journal: [] };
-    if (!this.file || !existsSync(this.file)) return empty;
-    // A damaged file keeps its bytes for repair; the rows stay empty rather than guessing.
-    const parsed = stored.safeParse(JSON.parse(readFileSync(this.file, 'utf8')));
-    if (!parsed.success) throw new Error('Following up could not be read. Nothing was changed.');
-    return parsed.data;
-  }
+/**
+ * The message a Track this names, re-checked now: the owner's own private chat (live audience),
+ * a message a person or the chat's bot wrote, and that bot is one of the owner's.
+ */
+function trackedMessage(ws, sourceId, botId) {
+  const [kind, chatId, key, extra] = String(sourceId).split(":");
+  if (kind !== "chat" || !chatId || !MESSAGE_KEY.test(key ?? "") || extra !== undefined) return null;
+  const chat = ws.state.chats.find((c) => c.id === chatId);
+  if (!chat || chat.botId !== botId || !isOwnerOnlyChat(ws, chat)) return null;
+  const message = chat.messages.find((m) => String(m.time) === key && (m.role === "user" || m.role === "assistant"));
+  if (!message || typeof message.text !== "string" || NOT_TRACKABLE.some((mark) => message[mark] != null && message[mark] !== false)) return null;
+  return { chat, message };
+}
 
-  #commit(next) {
-    const checked = stored.parse(next);
-    if (this.file) writeAtomic(this.file, JSON.stringify(checked));
-    this.state = checked;
-    this.ws?.save?.();
-  }
+/**
+ * The watches the agent committed to in the turn that wrote this message. Track this on that
+ * reply means those, so it never starts another watch beside them.
+ */
+function commitmentsOf(ws, chat, message) {
+  if (message.role !== "assistant" || !message.runId) return [];
+  const prefix = "commit:" + chat.id + ":" + message.runId + ":";
+  const ids = new Set(ws.matters.sources.filter((s) => s.sourceId.startsWith(prefix) && s.botId === chat.botId).map((s) => s.matterId));
+  return ws.matters.matters.filter((m) => ids.has(m.matterId));
+}
 
-  /** The owner's bots: a member's bot never carries the owner's follow-ups. */
-  ownerBotIds() {
-    return (this.ws?.state?.bots ?? []).filter(b => !b.createdBy || b.createdBy === 'owner').map(b => b.id);
-  }
+/** Owner Link and window calls. Every call re-checks the switch, the host and the message. */
+export function followingHandlers(ws, { enabled, ownerGoalIds }) {
+  return {
+    improvementRead(input) {
+      if (!enabled()) return { version: 1, status: "unsupported" };
+      return ws.matters.read(ownerContext(ws), input);
+    },
+    improvementMutate(input) {
+      if (!enabled()) return { version: 1, status: "unsupported" };
+      const ctx = ownerContext(ws);
+      if (input?.type === "track" && input.hostId === ctx.hostId) {
+        // An exact replay goes straight to the store, which returns its first answer.
+        const replay = ws.matters.receipts.some((e) => e.receipt.idempotencyKey === input.idempotencyKey);
+        if (!replay) {
+          const found = trackedMessage(ws, input.sourceId, input.botId);
+          if (!found) return { version: 1, status: "not-found" };
+          // Already watched by the agent's commitment: the person sees that row, not a second one.
+          const committed = commitmentsOf(ws, found.chat, found.message).filter((m) => ws.matters.visible(ctx, m));
+          if (committed.length) {
+            const ended = committed.every((m) => m.state === "handled" || m.state === "stopped");
+            return { version: 1, status: "conflict", reason: ended ? "terminal" : "revision", currentRevision: committed[0].revision };
+          }
+          ws.matters.observe(ctx, {
+            botId: input.botId, sourceId: input.sourceId, evidenceKey: "chat-message",
+            eventKey: hash(found.chat.id + ":" + found.message.time), sourceRevision: hash(found.message.text),
+          });
+        }
+      }
+      const result = ws.matters.mutate({ ...ctx, authorizedGoalIds: ownerGoalIds(input) }, input);
+      // Matters saves quietly; tell the owner's windows and devices the rows changed.
+      if (result.status === "applied") ws.save?.();
+      return result;
+    },
+  };
+}
 
-  /** The host's view of an owner request from the window or a trusted paired device (desktop/device-call.mjs refuses the rest). */
-  context() {
-    return {
-      hostId: this.state.hostId, principal: { kind: 'owner' }, device: 'desktop', synced: true,
-      capabilities: [IMPROVEMENT.capability], privateContext: true, ownerBotIds: this.ownerBotIds(),
-    };
-  }
-
-  /** The owner-only sync part, or undefined while the feature is off. */
-  part() {
-    if (!this.enabled) return undefined;
-    const ctx = this.context();
-    return followingPart.parse({ version: 1, hostId: ctx.hostId, following: followingRows(this.state.matters, ctx) });
-  }
-
-  /** Owner detail read: source, resolution history and lifecycle history for one matter. */
-  read(input) {
-    if (!this.enabled) return refuse('unsupported');
-    const ctx = this.context();
-    const status = access(ctx, input);
-    if (status !== 'ok') return refuse(status);
-    if (input.type !== 'matter') return refuse('unsupported');
-    const m = this.state.matters.find(row => row.matterId === input.matterId && ctx.ownerBotIds.includes(row.botId));
-    if (!m) return refuse('not-found');
-    const history = (m.resolutionJournal ?? (m.resolution ? [{ response: m.resolution }] : [])).map(e => e.response);
-    return {
-      version: 1, hostId: ctx.hostId, type: 'matter', matterId: m.matterId, revision: m.revision,
-      sourceId: m.sourceId, sourceRevision: m.sourceRevision, history, events: this.state.events[m.matterId] ?? [],
-    };
-  }
-
-  /** A person's change from Goals (`origin` person), or an agent's own commitment (`origin` commitment). */
-  mutate(input, { origin = 'person', authorizedGoalIds = [], eventKey } = {}) {
-    if (!this.enabled) return refuse('unsupported');
-    if (!ORIGINS.includes(origin)) return refuse('forbidden');
-    const ctx = this.context();
-    const status = access(ctx, input);
-    if (status !== 'ok') return refuse(status);
-    const cmd = command.parse(input);
-    if (!MATTER_COMMANDS.has(cmd.type)) return refuse('unsupported');
-    const prior = this.state.journal.find(e => e.hostId === cmd.hostId && e.receipt.idempotencyKey === cmd.idempotencyKey);
-    if (cmd.type === 'track') return this.#track(ctx, cmd, prior, origin, eventKey);
-    const m = this.state.matters.find(row => row.matterId === cmd.matterId);
-    if (!m || !ctx.ownerBotIds.includes(m.botId)) return refuse('not-found');
-    const plan = preflight(ctx, cmd, m.revision, prior);
-    if (plan.kind === 'return') return plan.result;
-    if (m.job.nextCheckAt === null) return conflict('terminal', m.revision);
-    let next;
-    try {
-      next = editMatter(m, cmd, { ...ctx, authorizedGoalIds });
-    } catch (error) {
-      if (/goal/i.test(String(error?.message))) return refuse('not-found');
-      return refuse('forbidden');
-    }
-    const at = this.now();
-    const event = cmd.type === 'snooze' ? { at, kind: 'snoozed', nextCheckAt: cmd.nextCheckAt }
-      : cmd.type === 'handle' ? { at, kind: 'handled' }
-      : cmd.type === 'stop' ? { at, kind: 'stopped' }
-      : cmd.type === 'reassign' ? { at, kind: 'reassigned', botId: cmd.botId }
-      : cmd.goalId ? { at, kind: 'linked', goalId: cmd.goalId } : { at, kind: 'unlinked' };
-    return this.#write(plan, next, event);
-  }
-
-  #track(ctx, cmd, prior, origin, eventKey) {
-    const key = { hostId: cmd.hostId, person: 'owner', evidenceKey: sourceParts(cmd.sourceId).kind || 'source', eventKey: eventKey ?? cmd.sourceId };
-    const existing = this.state.matters.find(m => matterKey(m) === matterKey(key));
-    const plan = preflight(ctx, cmd, 0, prior);
-    if (plan.kind === 'return') return plan.result;
-    const at = this.now();
-    if (existing) {
-      // The same event again: one row. An agent never revives a watch the person stopped or
-      // that closed; the person's own Track this reopens the same identity.
-      const terminal = existing.job.nextCheckAt === null;
-      if (terminal && origin !== 'person') return conflict('terminal', existing.revision);
-      if (!terminal) return this.#write({ ...plan, revision: existing.revision }, existing, null);
-      const reopened = privateMatter.parse({
-        ...existing, revision: existing.revision + 1, state: 'waiting', checkPending: false,
-        title: cmd.title, next: cmd.next, job: { ...existing.job, nextCheckAt: cmd.nextCheckAt },
+/**
+ * `follow_up_commit`: offered only in the owner's own private chat while on, and re-checked when
+ * it runs: the switch, the turn, the chat's live private audience and the bot. Nothing is written
+ * on a refusal.
+ */
+export function followingTools(ws, bot, chat, run, task, enabled) {
+  const allowed = () => enabled() && !!ws.state.chats.find((c) => c.id === chat?.id) && isOwnerOnlyChat(ws, ws.state.chats.find((c) => c.id === chat.id))
+    && ws.matters.ownerWork().ownerBotIds.includes(bot.id);
+  if (!chat || !task || !run || !allowed()) return [];
+  return [defineTool("follow_up_commit", {
+    description: "Add a follow-up you yourself commit to, to the person's Goals > Following up. Use only when you promise to check back on something (for example \"I'll follow up until the refund arrives\") or the person asks you to track it. Never for something you merely noticed, a suggestion they dismissed, or an experiment. eventKey names the one underlying thing (an order or refund number): the same eventKey reuses the same row, a different one is a different follow-up. nextCheckAt is an ISO 8601 time.",
+    parameters: {
+      type: "object", additionalProperties: false, required: ["title", "next", "nextCheckAt", "eventKey"],
+      properties: { title: { type: "string" }, next: { type: "string" }, nextCheckAt: { type: "string" }, eventKey: { type: "string" } },
+    },
+    handler: (args) => {
+      if (task.stopped || ws.closing || !turnLive(ws, chat, task)) throw new Error("This turn is no longer active");
+      if (!allowed()) throw new Error("Following up is only for the owner's own private chat.");
+      const at = Date.parse(String(args?.nextCheckAt ?? ""));
+      if (!Number.isFinite(at)) throw new Error("Give nextCheckAt as an ISO 8601 time.");
+      const eventKey = String(args?.eventKey ?? "").trim().toLowerCase();
+      if (!eventKey) throw new Error("Give eventKey: the one thing this follow-up is about.");
+      const work = ws.matters.ownerWork();
+      const sourceId = "commit:" + chat.id + ":" + run.id + ":" + hash(eventKey).slice(0, 16);
+      const clip = (v) => String(v ?? "").replace(/\s+/g, " ").trim().slice(0, 320);
+      ws.matters.observe(work, { botId: bot.id, sourceId, evidenceKey: "commitment", eventKey: hash(eventKey), sourceRevision: hash(eventKey) });
+      const { matter, created } = ws.matters.track(work, { botId: bot.id, sourceId, title: clip(args.title), next: clip(args.next), nextCheckAt: at });
+      if (created) ws.save?.();
+      const ended = matter.state === "handled" || matter.state === "stopped";
+      return JSON.stringify({
+        ok: !ended, matterId: matter.matterId, created,
+        note: created ? "Shown privately in Goals > Following up." : ended ? "The person ended this follow-up. Do not restart it." : "Already following up on this; nothing new was added.",
       });
-      return this.#write({ ...plan, revision: reopened.revision }, reopened, { at, kind: 'reopened', nextCheckAt: cmd.nextCheckAt });
-    }
-    const matterId = 'm-' + this.newId();
-    const matter = privateMatter.parse({
-      version: 1, hostId: cmd.hostId, person: 'owner', botId: cmd.botId, matterId, revision: 1,
-      sourceId: cmd.sourceId, evidenceKey: key.evidenceKey, eventKey: key.eventKey, sourceRevision: '1',
-      title: cmd.title, next: cmd.next, state: 'waiting', checkPending: false,
-      job: { jobId: 'job-' + matterId, nextCheckAt: cmd.nextCheckAt },
-      projection: { projectionId: 'p-' + matterId, visibility: 'private' },
-      lastDeliveryId: null, resolution: null,
-    });
-    return this.#write(plan, matter, { at, kind: origin === 'commitment' ? 'committed' : 'tracked', botId: cmd.botId, nextCheckAt: cmd.nextCheckAt });
-  }
-
-  /** Persist the receipt WITH the change, never before or after it. */
-  #write(plan, matter, event) {
-    const entry = applied(plan, matter.matterId);
-    const matters = this.state.matters.some(m => m.matterId === matter.matterId)
-      ? this.state.matters.map(m => (m.matterId === matter.matterId ? matter : m))
-      : [...this.state.matters, matter];
-    const events = event
-      ? { ...this.state.events, [matter.matterId]: [...(this.state.events[matter.matterId] ?? []), event].slice(-EVENT_LIMIT) }
-      : this.state.events;
-    this.#commit({ version: 1, hostId: this.state.hostId, matters, events, journal: [...this.state.journal, entry].slice(-JOURNAL_LIMIT) });
-    return entry.receipt;
-  }
-
-  /**
-   * An agent's own commitment from the owner's private chat. `eventKey` names the underlying
-   * event (an order, a refund) so a duplicate receipt or a second wording adds no second row.
-   */
-  commit(bot, chat, { title, next, nextCheckAt, eventKey }) {
-    if (!this.enabled) throw new Error('Following up is off on this computer.');
-    if (!this.ownerBotIds().includes(bot.id)) throw new Error('Only the owner\'s agents keep follow-ups.');
-    const ctx = this.context();
-    const sourceId = 'chat:' + chat.id;
-    const key = eventKey ? 'commit:' + String(eventKey).slice(0, 120) : sourceId;
-    return this.mutate({
-      version: 1, hostId: ctx.hostId, idempotencyKey: 'commit-' + this.newId(), expectedRevision: 0,
-      type: 'track', botId: bot.id, sourceId, title, next, nextCheckAt,
-    }, { origin: 'commitment', eventKey: key });
-  }
-
-  /** `follow_up_commit`: only in the owner's own chat, only while on, never for an observation. */
-  tools(bot, chat, run, task) {
-    if (!this.enabled || !chat || !task || !isOwnerOnlyChat(this.ws, chat) || !this.ownerBotIds().includes(bot.id)) return [];
-    return [defineTool('follow_up_commit', {
-      description: 'Add a follow-up you yourself commit to, to the person\'s Goals > Following up. Use only when you promise to check back on something (for example "I\'ll follow up until the refund arrives") or the person asks you to track it. Never for something you merely noticed, a suggestion they dismissed, or an experiment. eventKey names the underlying thing (an order or refund number) so a repeat or a duplicate receipt reuses the same row. nextCheckAt is an ISO 8601 time.',
-      parameters: {
-        type: 'object', additionalProperties: false, required: ['title', 'next', 'nextCheckAt'],
-        properties: { title: { type: 'string' }, next: { type: 'string' }, nextCheckAt: { type: 'string' }, eventKey: { type: 'string' } },
-      },
-      handler: (args) => {
-        if (task.stopped || this.ws.closing || !turnLive(this.ws, chat, task)) throw new Error('This turn is no longer active');
-        const at = Date.parse(String(args?.nextCheckAt ?? ''));
-        if (!Number.isFinite(at)) throw new Error('Give nextCheckAt as an ISO 8601 time.');
-        const result = this.commit(bot, chat, { title: String(args.title ?? '').trim().slice(0, 320), next: String(args.next ?? '').trim().slice(0, 320), nextCheckAt: at, ...(args.eventKey && { eventKey: String(args.eventKey) }) });
-        return JSON.stringify(result.status === 'applied'
-          ? { ok: true, matterId: result.targetId, note: 'Shown privately in Goals > Following up.' }
-          : { ok: false, reason: result.reason ?? result.status, note: result.reason === 'terminal' ? 'The person stopped or closed this follow-up. Do not restart it.' : undefined });
-      },
-    })];
-  }
+    },
+  })];
 }

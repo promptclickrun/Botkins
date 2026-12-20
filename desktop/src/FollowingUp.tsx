@@ -3,16 +3,15 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { BellOff, Check, ChevronDown, ChevronRight, Clock, ExternalLink, Link2, Target } from "lucide-react";
 import { BotAvatar } from "./Avatar";
-import type { ImprovementCommand, ImprovementReadResult } from "./shared/improvement";
+import type { ImprovementReadResult } from "./shared/improvement";
 import {
-  eventLabel, FOLLOWING_EMPTY, FollowingOutbox, followingCommand, followingError, followingView, snoozeChoices, sourceLabel,
+  eventLabel, FOLLOWING_EMPTY, followingCommand, followingError, followingView, pendingLabel, promoteToGoal, snoozeChoices, sourceLabel,
   type FollowingChange, type FollowingView,
 } from "./shared/following";
+import { call, outbox, queueNotice } from "./followingOutbox";
 import type { BoardItem, State } from "./types";
 
 type Detail = Extract<ImprovementReadResult, { type: "matter" }>;
-// One outbox per window: a change that could not reach the computer is sent again, with its key, on the next sync.
-const outbox = new FollowingOutbox();
 
 export default function FollowingUp({ state, goals, openGoal, openChat, fail }: {
   state: State;
@@ -31,21 +30,18 @@ export default function FollowingUp({ state, goals, openGoal, openChat, fail }: 
   const [, rerender] = useState(0);
   const hostRef = useRef(part?.hostId);
   hostRef.current = part?.hostId;
+  const hostId = part?.hostId;
+  // The durable queue changes on this device and on each sync; draw again when it does.
+  useEffect(() => outbox.subscribe(() => rerender((n) => n + 1)), []);
   const now = Date.now();
   const goalOptions = useMemo(() => goals.filter((g) => g.kind === "goal" && g.status === "open" && !g.parentGoalId).map((g) => ({ id: g.id, title: g.title })), [goals]);
   const rows = useMemo(
-    () => followingView(part, { bots: state.bots, goals: goalOptions, now, hidden: outbox.hidden() }),
-    // `now` moves each render; the rows only need to follow the part and the outbox.
+    () => followingView(part, { bots: state.bots, goals: goalOptions, now, hidden: outbox.hidden(hostId) }),
+    // `now` moves each render; the rows follow the part and the queue.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [part, state.bots, goalOptions, outbox.pending.size],
+    [part, state.bots, goalOptions, outbox.entries],
   );
-  const call = (cmd: ImprovementCommand) => window.botkins.improvementMutate(cmd);
-
-  // Each new sync sends what is still waiting, exactly as it was.
-  useEffect(() => {
-    if (!part || !outbox.pending.size) return;
-    void outbox.flush(call).then(() => rerender((n) => n + 1));
-  }, [part]);
+  const waiting = outbox.pending(hostId);
 
   useEffect(() => {
     setDetail(null);
@@ -73,7 +69,7 @@ export default function FollowingUp({ state, goals, openGoal, openChat, fail }: 
     setBusy(row.matterId);
     setNotice("");
     try {
-      const result = await outbox.send(call, followingCommand(part, row, next));
+      const result = await outbox.send(part.hostId, call, followingCommand(part, row, next));
       if (!result) setNotice("Saved here. It reaches the computer when it is back.");
       else {
         const problem = followingError(result);
@@ -94,11 +90,9 @@ export default function FollowingUp({ state, goals, openGoal, openChat, fail }: 
     if (!part || busy || !window.botkins.goalCreate) return;
     setBusy(row.matterId);
     try {
-      // The goal is made first, then linked: the follow-up keeps its one check, with no second watcher.
-      const goal = await window.botkins.goalCreate({ title: row.what, category: "other", ...(state.bots.some((b) => b.id === row.botId && b.hostId) ? { botId: row.botId } : {}) });
-      const result = await outbox.send(call, followingCommand(part, row, { type: "linkGoal", goalId: goal.id }));
-      const problem = result && followingError(result);
-      setNotice(problem ?? "Made a goal and linked it.");
+      // The goal is made first, then linked through the queue: one watch, and never a second goal.
+      const done = await promoteToGoal(part, row, outbox, { call, createGoal: () => window.botkins.goalCreate!({ title: row.what, category: "other" }) });
+      setNotice(done.message);
     } catch (e) {
       fail(e);
     } finally {
@@ -115,7 +109,16 @@ export default function FollowingUp({ state, goals, openGoal, openChat, fail }: 
         <span>Following up</span>
         <small>{rows.length}</small>
       </div>
-      {notice && <p className="following-notice" role="status">{notice}</p>}
+      {(notice || queueNotice.text) && <p className="following-notice" role="status">{notice || queueNotice.text}</p>}
+      {waiting.length > 0 && (
+        <div className="following-queue" role="status">
+          <span>{pendingLabel(waiting)}</span>
+          <button type="button" className="link-button" disabled={!!busy} onClick={() => void outbox.flush(part.hostId, call).then(() => rerender((n) => n + 1))}>Retry</button>
+          {waiting.some((e) => e.tries > 0) && (
+            <button type="button" className="link-button" disabled={!!busy} onClick={() => void Promise.all(waiting.map((e) => outbox.discard(e.cmd.idempotencyKey)))}>Discard</button>
+          )}
+        </div>
+      )}
       {!rows.length ? (
         <p className="following-empty">{FOLLOWING_EMPTY}</p>
       ) : (
@@ -206,7 +209,7 @@ export default function FollowingUp({ state, goals, openGoal, openChat, fail }: 
                             {goalOptions.map((g) => <option key={g.id} value={g.id}>{g.title}</option>)}
                           </select>
                         </label>
-                        {!open.goalId && window.botkins.goalCreate && (
+                        {!open.goalId && !outbox.linking(hostId, open.matterId) && window.botkins.goalCreate && (
                           <button type="button" disabled={!!busy} onClick={() => void promote(open)}><Target size={14} /> Make it a goal</button>
                         )}
                         <button type="button" className="goal-delete-btn" disabled={!!busy} onClick={() => setConfirmStop(true)}><BellOff size={14} /> Stop tracking</button>

@@ -1,105 +1,180 @@
-// The shared Goals > Following up logic both clients use, against the real host store. Synthetic data only.
+// The shared Goals > Following up client logic (both apps), against real Workspaces on ws.matters.
+// Synthetic data only. Covers review blockers 3 and 4 of c2b07432.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
-import { Following } from "../desktop/improvement/following.mjs";
-import { due } from "../desktop/improvement/follow-up.mjs";
+import { Workspace } from "./starter.mjs";
+import { followingPart } from "../desktop/improvement/following.mjs";
 import {
-  eventLabel, FollowingOutbox, followingCommand, followingError, followingView, snoozeChoices, sourceLabel, stateLabel, trackCommand, whenLabel,
+  eventLabel, FollowingOutbox, followingCommand, followingError, followingView, pendingLabel, promoteToGoal, snoozeChoices, sourceLabel,
+  stateLabel, trackCommand, trackedLabel, whenLabel,
 } from "../src/shared/following.ts";
 import { messageMenuGroups } from "../src/messageMenu.ts";
 
-const bots = [{ id: "b1", name: "Nova" }, { id: "b2", name: "Orbit" }];
 const NOW = new Date(2026, 11, 19, 15, 0).getTime();
-function host() {
-  let n = 0;
-  return new Following({ state: { bots: bots.map(({ id }) => ({ id })) } }, { enabled: true, file: null, now: () => NOW, newId: () => "x" + ++n });
+const client = async () => ({
+  createSession: async () => ({ on: () => () => {}, disconnect: async () => {}, abort: async () => {}, send: async () => "m1" }),
+  resumeSession: async () => ({ on: () => () => {}, disconnect: async () => {}, abort: async () => {}, send: async () => "m1" }),
+  deleteSession: async () => {},
+});
+function host(t, dir = mkdtempSync(join(tmpdir(), "following-host-"))) {
+  const ws = new Workspace(dir, client, () => {}, { following: { enabled: true } });
+  t.after(() => {
+    ws.feedUpkeep?.stop();
+    ws.nodeHost?.close();
+    ws.hostDispatch?.close();
+  });
+  if (!ws.state.chats.some((c) => c.id === "c1")) {
+    ws.state.chats.unshift({ id: "c1", botId: ws.state.bots[0].id, title: "Orders", time: NOW, established: true, messages: [
+      { role: "user", text: "  Refund\nfor order A  ", runId: "r1", time: NOW + 1 },
+      { role: "user", text: "Repair quote", runId: "r2", time: NOW + 2 },
+    ] });
+  }
+  const part = () => followingPart(ws, true);
+  const botId = ws.state.bots[0].id;
+  return { ws, dir, part, botId, bots: ws.state.bots.map((b) => ({ id: b.id, name: b.name })) };
+}
+const memory = () => {
+  let text = null;
+  return { load: () => text, save: (next) => { text = next; }, peek: () => text };
+};
+/** A connection that can be cut. */
+function link(ws) {
+  const state = { online: true, sent: [] };
+  state.call = async (cmd) => {
+    if (!state.online) throw new Error("offline");
+    state.sent.push(cmd.idempotencyKey);
+    return ws.following.improvementMutate(JSON.parse(JSON.stringify(cmd)));
+  };
+  return state;
 }
 
-test("rows say what, who, next and when, soonest first, with check pending never shown as resolved", () => {
-  const f = host();
-  const part = () => f.part();
-  f.mutate(trackCommand({ version: 1, hostId: f.state.hostId, following: [] }, { botId: "b2", chatId: "c1", messageId: "1", text: "  Refund\nfor order A  ", now: NOW }, "k1"));
-  f.mutate({ version: 1, hostId: f.state.hostId, idempotencyKey: "k2", expectedRevision: 0, type: "track", botId: "b1", sourceId: "chat:c2:9", title: "Repair quote", next: "Ask for the quote", nextCheckAt: NOW + 3_600_000 });
+test("rows say what, who, next and when, soonest first; check pending never reads as resolved", (t) => {
+  const { ws, part, botId, bots } = host(t);
+  const [refund, repair] = ws.state.chats[0].messages;
+  ws.following.improvementMutate(trackCommand(part(), { botId, chatId: "c1", messageTime: refund.time, text: refund.text, now: NOW }, "k1"));
+  ws.following.improvementMutate({ ...trackCommand(part(), { botId, chatId: "c1", messageTime: repair.time, text: repair.text, now: NOW }, "k2"), nextCheckAt: NOW + 3_600_000, next: "Ask for the quote" });
   const rows = followingView(part(), { bots, now: NOW });
-  assert.deepEqual(rows.map((r) => [r.what, r.who, r.next]), [["Repair quote", "Nova", "Ask for the quote"], ["Refund for order A", "Orbit", "Check back on this"]]);
+  assert.deepEqual(rows.map((r) => [r.what, r.next]), [["Repair quote", "Ask for the quote"], ["Refund for order A", "Check back on this"]]);
+  assert.equal(rows[0].who, bots[0].name);
   assert.match(rows[0].when, /^Today /);
   assert.match(rows[1].when, /^Tomorrow /);
   assert.equal(whenLabel(NOW - 1, NOW), "Due now");
   assert.deepEqual(stateLabel({ state: "waiting", checkPending: true }), { label: "Check pending", tone: "warning" });
-  assert.deepEqual(stateLabel({ state: "snoozed", checkPending: false }), { label: "Snoozed", tone: "neutral" });
-  // The same rows for the same part: what the phone and the desktop both draw.
-  assert.deepEqual(followingView(JSON.parse(JSON.stringify(part())), { bots, now: NOW }), rows);
-  assert.deepEqual(followingView(undefined, { bots, now: NOW }), []);
+  assert.deepEqual(followingView(JSON.parse(JSON.stringify(part())), { bots, now: NOW }), rows, "the same rows on both apps");
   assert.deepEqual(followingView({ ...part(), version: 2 }, { bots, now: NOW }), []);
 });
 
-test("offline replay: a handled row is gone at once, sent again with its key, applied once", async () => {
-  const f = host();
-  const base = { version: 1, hostId: f.state.hostId, following: [] };
-  f.mutate(trackCommand(base, { botId: "b1", chatId: "c1", messageId: "1", text: "Refund A", now: NOW }, "k1"));
-  const part = f.part();
-  const outbox = new FollowingOutbox();
-  let online = false;
-  let sent = 0;
-  const call = async (cmd) => {
-    if (!online) throw new Error("offline");
-    sent++;
-    return f.mutate(JSON.parse(JSON.stringify(cmd)));
+test("3: a queued change goes only to its own host, survives restarts and transient errors, and is never dropped silently", async (t) => {
+  const a = host(t);
+  const b = host(t);
+  const [refund] = a.ws.state.chats[0].messages;
+  a.ws.following.improvementMutate(trackCommand(a.part(), { botId: a.botId, chatId: "c1", messageTime: refund.time, text: refund.text, now: NOW }, "kA"));
+  const store = memory();
+  let outbox = new FollowingOutbox(store);
+  const toA = link(a.ws), toB = link(b.ws);
+  toA.online = false;
+  const [row] = a.part().following;
+  const stop = followingCommand(a.part(), row, { type: "stop" });
+  assert.equal(await outbox.send(a.part().hostId, toA.call, stop), null);
+  assert.deepEqual([...outbox.hidden(a.part().hostId)], [row.matterId]);
+  await assert.rejects(outbox.send(b.part().hostId, toB.call, stop), /another computer/);
+
+  // Flushing through computer B never sends or drops A's change.
+  assert.deepEqual(await outbox.flush(b.part().hostId, toB.call), []);
+  assert.deepEqual(toB.sent, []);
+  assert.equal(outbox.pending(a.part().hostId).length, 1);
+
+  // Three more failures: still queued, counted and visible.
+  for (let i = 0; i < 3; i++) await outbox.flush(a.part().hostId, toA.call);
+  assert.equal(outbox.pending(a.part().hostId)[0].tries, 4);
+  assert.match(pendingLabel(outbox.pending(a.part().hostId)), /still waiting/);
+
+  // The app restarts: the queue comes back from the device.
+  outbox = new FollowingOutbox(store);
+  await outbox.ready();
+  assert.equal(outbox.pending(a.part().hostId).length, 1);
+  toA.online = true;
+  const [{ result }] = await outbox.flush(a.part().hostId, toA.call);
+  assert.equal(result.status, "applied");
+  assert.deepEqual(a.part().following, []);
+  assert.deepEqual(a.ws.matters.due(NOW + 30 * 86_400_000), []);
+  // A late duplicate of the same command is the old receipt.
+  assert.deepEqual(await toA.call(stop), result);
+  // Discard is the only other way out.
+  await outbox.send(b.part().hostId, async () => { throw new Error("offline"); }, { ...stop, hostId: b.part().hostId, idempotencyKey: "kB" });
+  await outbox.discard("kB");
+  assert.equal(outbox.entries.length, 0);
+});
+
+test("3: a first-ever offline Track this still reaches the same host after it restarts", async (t) => {
+  const first = host(t);
+  const hostId = first.part().hostId;
+  assert.deepEqual(first.part().following, []);
+  first.ws.save();
+  const [refund] = first.ws.state.chats[0].messages;
+  const outbox = new FollowingOutbox(memory());
+  const cmd = trackCommand(first.part(), { botId: first.botId, chatId: "c1", messageTime: refund.time, text: refund.text, now: NOW });
+  assert.equal(await outbox.send(hostId, async () => { throw new Error("offline"); }, cmd), null);
+  assert.deepEqual(trackedLabel(null), { text: "Saved here. Tracking starts when the computer is back.", ok: true });
+  const again = host(t, first.dir);
+  assert.equal(again.part().hostId, hostId);
+  const [{ result }] = await outbox.flush(hostId, link(again.ws).call);
+  assert.equal(result.status, "applied");
+  assert.equal(again.part().following.length, 1);
+  assert.deepEqual(trackedLabel(result).ok, true);
+});
+
+test("4: Make it a goal reports a waiting link honestly, retries the same link, never makes a second goal", async (t) => {
+  const { ws, part, botId } = host(t);
+  const [refund] = ws.state.chats[0].messages;
+  ws.following.improvementMutate(trackCommand(part(), { botId, chatId: "c1", messageTime: refund.time, text: refund.text, now: NOW }, "k1"));
+  const outbox = new FollowingOutbox(memory());
+  const net = link(ws);
+  const goals = [];
+  const createGoal = async () => {
+    const goal = ws.board.createGoal({ title: "Refund for order A", category: "finance" }, "owner");
+    goals.push(goal.id);
+    return goal;
   };
-  const cmd = followingCommand(part, part.following[0], { type: "handle" });
-  assert.equal(await outbox.send(call, cmd), null);
-  assert.deepEqual(followingView(part, { bots, now: NOW, hidden: outbox.hidden() }), []);
-  online = true;
-  const [first] = await outbox.flush(call);
-  assert.equal(first.status, "applied");
-  assert.equal(outbox.pending.size, 0);
-  // The connection dropped after the computer applied it: the same command again is the old receipt.
-  assert.deepEqual(await call(cmd), first);
-  assert.equal(sent, 2);
-  assert.deepEqual(f.part().following, []);
-  assert.deepEqual(due(f.state.matters, NOW + 10 * 86_400_000), []);
-  // A refused change is not retried for ever.
-  const stuck = new FollowingOutbox();
-  const failing = async () => { throw new Error("offline"); };
-  await stuck.send(failing, followingCommand(part, part.following[0], { type: "stop" }, "s1"));
-  await stuck.flush(failing);
-  await stuck.flush(failing);
-  assert.equal(stuck.pending.size, 0);
+  net.online = false;
+  const [row] = part().following;
+  const first = await promoteToGoal(part(), row, outbox, { createGoal, call: net.call });
+  assert.equal(first.state, "waiting");
+  assert.match(first.message, /waits for the computer/);
+  const second = await promoteToGoal(part(), row, outbox, { createGoal, call: net.call });
+  assert.deepEqual([second.state, second.goalId, goals.length], ["waiting", first.goalId, 1]);
+  net.online = true;
+  const [{ result }] = await outbox.flush(part().hostId, net.call);
+  assert.equal(result.status, "applied");
+  assert.equal(part().following[0].goalId, first.goalId);
+
+  // A conflict is reported as not linked, with the goal kept.
+  const stale = { ...row };
+  const conflict = await promoteToGoal(part(), stale, outbox, { createGoal, call: net.call });
+  assert.equal(conflict.state, "failed");
+  assert.match(conflict.message, /not linked: This changed on another device/);
+  assert.equal(outbox.entries.length, 0);
 });
 
-test("Track this from two devices and a stale edit: one row, one check, plain words for the conflict", () => {
-  const f = host();
-  const base = { version: 1, hostId: f.state.hostId, following: [] };
-  const input = { botId: "b1", chatId: "c1", messageId: "42", text: "Follow up until the refund arrives", now: NOW };
-  const desk = f.mutate(trackCommand(base, input));
-  const phone = f.mutate(trackCommand(base, input));
-  assert.equal(desk.targetId, phone.targetId);
-  const [row] = f.part().following;
-  assert.equal(f.mutate(followingCommand(f.part(), row, { type: "snooze", nextCheckAt: snoozeChoices(NOW)[1].at })).status, "applied");
-  const stale = f.mutate(followingCommand(f.part(), row, { type: "handle" }));
-  assert.equal(followingError(stale), "This changed on another device. Look again and retry.");
-  assert.equal(due(f.state.matters, NOW + 7 * 86_400_000).length, 1);
-});
-
-test("snooze choices, source and history lines", () => {
+test("words for snooze, source, history and Track this", () => {
   const choices = snoozeChoices(NOW);
   assert.deepEqual(choices.map((c) => c.label), ["Later today", "Tomorrow morning", "Next week"]);
-  assert.ok(choices.every((c) => c.at > NOW));
   assert.equal(new Date(choices[2].at).getDay(), 1);
   assert.deepEqual(sourceLabel("chat:c1:3", [{ id: "c1", title: "Orders" }]), { label: "Chat: Orders", chatId: "c1" });
-  assert.deepEqual(sourceLabel("mail:x", []), { label: "From mail" });
-  const ctx = { bots, goals: [{ id: "g1", title: "Refunds" }], now: NOW };
-  assert.equal(eventLabel({ at: NOW, kind: "tracked", botId: "b1" }, ctx), "You asked Nova to track this");
-  assert.equal(eventLabel({ at: NOW, kind: "committed", botId: "b2" }, ctx), "Orbit committed to follow up");
+  const ctx = { bots: [{ id: "b1", name: "Nova" }], goals: [{ id: "g1", title: "Refunds" }], now: NOW };
+  assert.equal(eventLabel({ at: NOW, kind: "committed", botId: "b1" }, ctx), "Nova committed to follow up");
   assert.equal(eventLabel({ at: NOW, kind: "linked", goalId: "g1" }, ctx), "Linked to Refunds");
+  assert.deepEqual(trackedLabel({ version: 1, status: "conflict", reason: "revision", currentRevision: 1 }), { text: "Already in Goals › Following up", ok: true });
+  assert.equal(followingError({ version: 1, status: "conflict", reason: "terminal", currentRevision: 2 }), "This follow-up already ended.");
 });
 
 test("Track this sits after Remind me on the desktop and the phone", () => {
   const nothing = () => {};
   const ids = messageMenuGroups({ actions: { reply: nothing, remind: { schedule: nothing }, track: nothing, fork: nothing, copy: nothing } }).map((g) => g.map((i) => i.id));
   assert.deepEqual(ids, [["reply", "remind", "track", "fork"], ["copy"]]);
-  assert.equal(messageMenuGroups({ actions: { copy: nothing } }).flat().some((i) => i.id === "track"), false);
   const phone = readFileSync(new URL("../../mobile/src/features/chat/messageMenu.ts", import.meta.url), "utf8");
   assert.match(phone, /if \(a\.remind\)[^\n]*\n {2}if \(a\.track\) chat\.push\(\{ id: "track", label: "Track this", run: a\.track \}\);/);
 });

@@ -3,7 +3,7 @@
 // handled row leaves the list and stays gone after a restart. Synthetic data only.
 // Set FOLLOWING_SHOTS to a folder to save light and dark screenshots.
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
@@ -61,10 +61,10 @@ try {
   await app.evaluate(({ BrowserWindow }, id) => BrowserWindow.getAllWindows()[0].webContents.send("open-chat", id), chatId);
   const reply = page.locator(`#message-${chatId}-1`);
   await reply.waitFor();
-  for (let i = 0; i < 2; i++) {
+  for (const said of ["Tracking in Goals › Following up", "Already in Goals › Following up"]) {
     await reply.click({ button: "right" });
     await page.getByRole("dialog", { name: "Message" }).getByRole("button", { name: "Track this" }).click();
-    await expect(page.getByText("Tracking in Goals › Following up").first()).toBeVisible();
+    await expect(page.getByText(said).first()).toBeVisible();
   }
   const part = () => page.evaluate(async () => (await window.botkins.snapshot()).improvement);
   const tracked = await part();
@@ -136,12 +136,16 @@ try {
   const page = await home(app);
   const after = await page.evaluate(async () => (await window.botkins.snapshot()).improvement);
   assert.deepEqual(after.following, []);
-  const stored = JSON.parse(readFileSync(join(dir, "data", "following.json"), "utf8"));
+  await app.close();
+  // The one private matter store, saved with the workspace: no following.json.
+  const stored = readPersistedWorkspace(data).improvementMatters;
   assert.equal(stored.matters.length, 1);
   assert.equal(stored.matters[0].state, "handled");
   assert.equal(stored.matters[0].job.nextCheckAt, null);
+  assert.deepEqual(stored.lifecycle.map((e) => e.kind).reverse(), ["tracked", "linked", "snoozed", "handled"]);
+  assert.equal(readdirSync(data).includes("following.json"), false);
 } finally {
-  await app.close();
+  await app.close().catch(() => {});
   rmSync(dir, { recursive: true, force: true });
 }
 console.log("following smoke passed");

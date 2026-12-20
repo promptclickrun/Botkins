@@ -4,48 +4,43 @@ import { MenuView } from "@react-native-menu/menu";
 import { BellOff, Check, Clock, ExternalLink, Link2, Target } from "lucide-react-native";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Alert, StyleSheet, View } from "react-native";
-import type { ImprovementCommand, ImprovementReadResult } from "../../../../desktop/src/shared/improvement";
+import type { ImprovementReadResult } from "../../../../desktop/src/shared/improvement";
 import {
-  eventLabel, FOLLOWING_EMPTY, FollowingOutbox, followingCommand, followingError, followingView, snoozeChoices, sourceLabel,
+  eventLabel, FOLLOWING_EMPTY, followingCommand, followingError, followingView, pendingLabel, promoteToGoal, snoozeChoices, sourceLabel,
   type FollowingChange, type FollowingView,
 } from "../../../../desktop/src/shared/following";
+import { call, outbox } from "./followingOutbox";
 import { openChat } from "@/features/chat/navigate";
 import type { BoardItem, Bot } from "@/link/types";
-import { usePart, useReady } from "@/state/hooks";
+import { usePart } from "@/state/hooks";
 import { api } from "@/state/link";
-import { showToast } from "@/state/store";
+import { showToast, useApp } from "@/state/store";
 import { Badge, BotAvatar, Button, Group, Label, radius, Row, space, T, useTheme } from "@/ui";
 
 type Detail = Extract<ImprovementReadResult, { type: "matter" }>;
-// Changes that could not reach the computer yet: sent again, with their keys, on the next sync.
-const outbox = new FollowingOutbox();
-const call = (cmd: ImprovementCommand) => api.improvementMutate(cmd);
 
 export function FollowingUp({ bots, goals, openGoal }: { bots: Bot[]; goals: BoardItem[]; openGoal: (id: string) => void }) {
   const part = usePart("improvement");
-  const synced = useReady();
+  // Changes wait for a live sync with this computer, never a cached screen.
+  const synced = useApp((state) => state.synced);
   const chats = usePart("chats");
   const { colors } = useTheme();
   const [openId, setOpenId] = useState("");
   const [detail, setDetail] = useState<Detail | null>(null);
   const [busy, setBusy] = useState(false);
-  const [pending, setPending] = useState(0);
+  const [, setPending] = useState(0);
+  useEffect(() => outbox.subscribe(() => setPending((n) => n + 1)), []);
   const hostRef = useRef(part?.hostId);
   hostRef.current = part?.hostId;
   const goalOptions = useMemo(() => goals.filter((g) => g.kind === "goal" && g.status === "open" && !g.parentGoalId).map((g) => ({ id: g.id, title: g.title })), [goals]);
   const named = useMemo(() => bots.map((b) => ({ id: b.id, name: b.name })), [bots]);
   const rows = useMemo(
-    () => followingView(part, { bots: named, goals: goalOptions, now: Date.now(), hidden: outbox.hidden() }),
-    // `pending` changes when the outbox does.
+    () => followingView(part, { bots: named, goals: goalOptions, now: Date.now(), hidden: outbox.hidden(part?.hostId) }),
+    // The queue is a new array on each change.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [part, named, goalOptions, pending],
+    [part, named, goalOptions, outbox.entries],
   );
-
-  // Writes wait for sync; each new sync sends what is still waiting, exactly as it was.
-  useEffect(() => {
-    if (!synced || !part || !outbox.pending.size) return;
-    void outbox.flush(call).then(() => setPending(outbox.pending.size));
-  }, [synced, part]);
+  const waiting = outbox.pending(part?.hostId);
 
   const revision = rows.find((r) => r.matterId === openId)?.revision;
   useEffect(() => {
@@ -70,7 +65,7 @@ export function FollowingUp({ bots, goals, openGoal }: { bots: Bot[]; goals: Boa
     if (busy || !synced) return;
     setBusy(true);
     try {
-      const result = await outbox.send(call, followingCommand(part, row, next));
+      const result = await outbox.send(part.hostId, call, followingCommand(part, row, next));
       if (!result) showToast("Saved here. It reaches the computer when it is back.");
       else {
         const problem = followingError(result);
@@ -79,7 +74,6 @@ export function FollowingUp({ bots, goals, openGoal }: { bots: Bot[]; goals: Boa
       }
     } finally {
       setBusy(false);
-      setPending(outbox.pending.size);
     }
   };
   const stop = (row: FollowingView) =>
@@ -91,16 +85,13 @@ export function FollowingUp({ bots, goals, openGoal }: { bots: Bot[]; goals: Boa
     if (busy || !synced) return;
     setBusy(true);
     try {
-      // The goal is made first, then linked: the follow-up keeps its one check, with no second watcher.
-      const goal = await api.goalCreate({ title: row.what, category: "other" });
-      const result = await outbox.send(call, followingCommand(part, row, { type: "linkGoal", goalId: goal.id }));
-      const problem = result && followingError(result);
-      showToast(problem ?? "Made a goal and linked it", problem ? "error" : "success");
+      // The goal is made first, then linked through the queue: one watch, and never a second goal.
+      const done = await promoteToGoal(part, row, outbox, { call, createGoal: () => api.goalCreate({ title: row.what, category: "other" }) });
+      showToast(done.message, done.state === "failed" ? "error" : "success");
     } catch (e) {
       showToast(e instanceof Error ? e.message : String(e), "error");
     } finally {
       setBusy(false);
-      setPending(outbox.pending.size);
     }
   };
 
@@ -113,6 +104,15 @@ export function FollowingUp({ bots, goals, openGoal }: { bots: Bot[]; goals: Boa
   return (
     <View style={{ gap: space.sm }} accessibilityLabel="Following up">
       <Label>Following up</Label>
+      {waiting.length > 0 && (
+        <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space.sm }} accessibilityLiveRegion="polite">
+          <T variant="footnote" color="muted" style={{ flexShrink: 1 }}>{pendingLabel(waiting)}</T>
+          <Button title="Retry" variant="ghost" size="sm" disabled={!synced} onPress={() => void outbox.flush(part.hostId, call)} />
+          {waiting.some((e) => e.tries > 0) && (
+            <Button title="Discard" variant="ghost" size="sm" onPress={() => void Promise.all(waiting.map((e) => outbox.discard(e.cmd.idempotencyKey)))} />
+          )}
+        </View>
+      )}
       {!rows.length ? (
         <T variant="footnote" color="muted">{FOLLOWING_EMPTY}</T>
       ) : (
@@ -174,7 +174,7 @@ export function FollowingUp({ bots, goals, openGoal }: { bots: Bot[]; goals: Boa
             >
               <Button title="Link goal" icon={Link2} variant="secondary" size="sm" disabled={busy || !synced} />
             </MenuView>
-            {!open.goalId && <Button title="Make it a goal" icon={Target} variant="secondary" size="sm" disabled={busy || !synced} onPress={() => void promote(open)} />}
+            {!open.goalId && !outbox.linking(part.hostId, open.matterId) && <Button title="Make it a goal" icon={Target} variant="secondary" size="sm" disabled={busy || !synced} onPress={() => void promote(open)} />}
             <Button title="Stop tracking" icon={BellOff} variant="ghost" size="sm" disabled={busy || !synced} onPress={() => stop(open)} />
           </View>
         </View>

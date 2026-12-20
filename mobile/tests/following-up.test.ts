@@ -16,7 +16,7 @@ test("the phone draws the same row the computer does", () => {
   const [row] = followingView(part, { bots: [{ id: "b1", name: "Nova" }], goals: [{ id: "g1", title: "Refunds" }], now: NOW });
   assert.deepEqual([row.what, row.who, row.next, row.state, row.goalTitle], ["Refund A", "Nova", "Check the statement", "Waiting", "Refunds"]);
   assert.deepEqual(followingView(part, { bots: [], now: NOW, hidden: new Set(["m1"]) }), []);
-  const cmd = trackCommand(part, { botId: "b1", chatId: "c1", messageId: "5", text: "x".repeat(200), now: NOW }, "k1");
+  const cmd = trackCommand(part, { botId: "b1", chatId: "c1", messageTime: 5, text: "x".repeat(200), now: NOW }, "k1");
   assert.equal(cmd.type, "track");
   assert.equal(cmd.type === "track" && cmd.title.length, 80);
   assert.equal(cmd.type === "track" && cmd.sourceId, "chat:c1:5");

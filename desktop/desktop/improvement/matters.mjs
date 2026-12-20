@@ -12,7 +12,7 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { isPrivateChatOf } from "../continuity-guard.mjs";
 import {
-  access, applied, authorizedWork, command, compact, id, journalEntry, preflight, query, resolutionRecord, revision, time,
+  access, applied, authorizedWork, command, compact, id, journalEntry, matterEvent, preflight, query, resolutionRecord, revision, time,
 } from "./contract.mjs";
 import {
   afterCheck, delivered as deliveredSchema, deliveryKey, due, editMatter, followingRows, matterKey, operationalMatter,
@@ -24,7 +24,10 @@ const OWNER = "owner";
 const WATCH_COMMANDS = new Set(["track", "snooze", "handle", "stop", "reassign", "linkGoal"]);
 // Bounded detail caches, not a context window. Rows a matter still points at are kept.
 // The delivery ledger (`sent`) is the durable dedupe identity and is never pruned.
-const KEEP = { deliveries: 1000, sources: 2000, identities: 5000, receipts: 500 };
+const KEEP = { deliveries: 1000, sources: 2000, identities: 5000, receipts: 500, lifecycle: 2000 };
+// One watch's lifecycle for the owner's detail read: what changed, when, by which command.
+const lifecycleRow = matterEvent.extend({ matterId: id });
+const EVENT_OF = { snooze: "snoozed", handle: "handled", stop: "stopped", reassign: "reassigned" };
 const UNAVAILABLE = "Private matter unavailable";
 
 const identity = z.strictObject({ matterId: id, evidenceKey: id, eventKey: id, at: time });
@@ -80,12 +83,36 @@ export class Matters {
     this.sent = uniqueBy(known, s => [s.deliveryId]).sort(newestFirst);
     this.receipts = uniqueBy(parsedRows(data.receipts, journalEntry).filter(e => e.hostId === this.hostId),
       e => [e.receipt.idempotencyKey]);
+    this.lifecycle = parsedRows(data.lifecycle, lifecycleRow);
+    // Saved with no rows once a device may address this host (see pinHost).
+    this.pinned = data.pinned === true;
+  }
+
+  /**
+   * Keep this host ID across restarts before the first row exists, so a change a device
+   * queued offline against it still reaches this host. Workspace calls it while Following up is on.
+   */
+  pinHost() {
+    if (this.pinned) return;
+    this.pinned = true;
+    this.ws?.save?.(false);
+  }
+
+  /** One matter's lifecycle, oldest first. */
+  events(matterId) {
+    return this.lifecycle.filter(e => e.matterId === matterId).map(({ matterId: _, ...e }) => e).reverse();
+  }
+
+  #event(matterId, kind, extra = {}) {
+    this.lifecycle.unshift(lifecycleRow.parse({ matterId, at: this.now(), kind, ...extra }));
   }
 
   persisted() {
-    const { hostId, matters, outcomes, identities, sources, deliveries, sent, receipts } = this;
+    const { hostId, matters, outcomes, identities, sources, deliveries, sent, receipts, lifecycle, pinned } = this;
     const any = [matters, outcomes, identities, sources, deliveries, sent, receipts].some(rows => rows.length);
-    return any ? { [MATTERS_FIELD]: { version: 1, hostId, matters, outcomes, identities, sources, deliveries, sent, receipts } } : {};
+    if (!any && !pinned) return {};
+    return { [MATTERS_FIELD]: { version: 1, hostId, matters, outcomes, identities, sources, deliveries, sent, receipts, lifecycle,
+      ...(pinned && { pinned }) } };
   }
 
   // One transaction: apply in memory, save, or restore every collection.
@@ -103,8 +130,8 @@ export class Matters {
   }
 
   rows() {
-    const { matters, outcomes, identities, sources, deliveries, sent, receipts } = this;
-    return structuredClone({ matters, outcomes, identities, sources, deliveries, sent, receipts });
+    const { matters, outcomes, identities, sources, deliveries, sent, receipts, lifecycle } = this;
+    return structuredClone({ matters, outcomes, identities, sources, deliveries, sent, receipts, lifecycle });
   }
 
   prune() {
@@ -115,6 +142,7 @@ export class Matters {
     this.sources = keep(this.sources, this.keep.sources, s => watched.has(s.sourceId));
     this.identities = keep(this.identities, this.keep.identities, i => live.has(i.matterId));
     this.receipts = this.receipts.slice(0, this.keep.receipts);
+    this.lifecycle = keep(this.lifecycle, this.keep.lifecycle, e => live.has(e.matterId));
   }
 
   /** Background work for the owner's own bots on this host. Never a member's bot or chat. */
@@ -241,6 +269,7 @@ export class Matters {
       return this.commit(() => {
         this.adopt(created);
         this.receipts.unshift(entry);
+        this.#event(created.matterId, "tracked", { botId: created.botId, nextCheckAt: created.job.nextCheckAt });
         return entry.receipt;
       });
     }
@@ -257,6 +286,10 @@ export class Matters {
     return this.commit(() => {
       this.put(next);
       this.receipts.unshift(entry);
+      if (cmd.type === "linkGoal") this.#event(next.matterId, cmd.goalId ? "linked" : "unlinked", cmd.goalId ? { goalId: cmd.goalId } : {});
+      else this.#event(next.matterId, EVENT_OF[cmd.type], {
+        ...(cmd.type === "reassign" && { botId: cmd.botId }), ...(cmd.type === "snooze" && { nextCheckAt: cmd.nextCheckAt }),
+      });
       return entry.receipt;
     });
   }
@@ -276,6 +309,7 @@ export class Matters {
     const created = this.watch(target, fields, target.source);
     return this.commit(() => {
       this.adopt(created);
+      this.#event(created.matterId, "committed", { botId: created.botId, nextCheckAt: created.job.nextCheckAt });
       return { matter: this.view(work, created), created: true };
     });
   }
@@ -345,6 +379,7 @@ export class Matters {
       version: 1, hostId: this.hostId, type: "matter", matterId: m.matterId, revision: m.revision,
       sourceId: m.sourceId, sourceRevision: m.sourceRevision,
       history: journalOf(m).filter(e => this.may(ctx, e.botId)).map(e => e.response),
+      events: this.events(m.matterId).filter(e => !e.botId || this.may(ctx, e.botId)),
     };
   }
 

@@ -311,7 +311,7 @@ import { taskLimits } from "./task-limits.mjs";
 import { replyLimits } from "./host-capacity.mjs";
 import { Proactive } from "./proactive.mjs";
 import { HillClimber } from "./hill-climber.mjs";
-import { Following } from "./improvement/following.mjs";
+import { followingEnabled, followingHandlers, followingPart, followingTools } from "./improvement/following.mjs";
 import { createVoiceDigestUpkeepPass, VoiceContext } from "./voice-context.mjs";
 import { createBankCurateUpkeepPass, createConsolidateUpkeepPass } from "./upkeep-memory.mjs";
 import { createDomainsUpkeepPass, createPeopleUpkeepPass } from "./upkeep-people.mjs";
@@ -1002,8 +1002,11 @@ export class Workspace {
     this.summaries = new Summaries(this);
     // Each bot's self-improvement on every harness: signals, a free gate and a silent retro (desktop/hill-climber.mjs).
     this.hillClimber = new HillClimber(this);
-    // Goals > Following up: the owner's private follow-up rows (desktop/improvement/following.mjs). Off unless enabled.
-    this.following = new Following(this, options?.following);
+    // Goals > Following up (desktop/improvement/following.mjs) on the one matter store, ws.matters. Off unless enabled.
+    this.followingOn = options?.following?.enabled ?? followingEnabled();
+    this.following = followingHandlers(this, { enabled: () => this.followingOn, ownerGoalIds: (input) => this.ownerGoalIds(input) });
+    // Devices may queue changes against this host ID before any row exists: keep it across restarts.
+    if (this.followingOn) this.matters.pinHost();
     // Each bot's compiled voice context digest (desktop/voice-context.mjs).
     this.voiceContext = new VoiceContext(this, options?.voiceContext);
     // Per-host background upkeep runner: quiet-moment trigger, staging, atomic promote and undo (desktop/upkeep.mjs).
@@ -1537,7 +1540,7 @@ export class Workspace {
       feedBrief: this.board.getFeedBrief("owner"),
       feedBriefRevision: this.board.feedBriefRevision,
       // The owner's private Following up rows ("continuous-improvement-v1"); link/team.mjs never gives them to a member.
-      improvement: this.following?.part(),
+      improvement: followingPart(this, this.followingOn),
       // Models and providers on hold for a quota or a sign-out ("model-failover-v1"), soonest to end first.
       modelHolds: this.holds.list(),
       // The Task Board's limits in force, and each one's value without the person's setting (desktop/task-limits.mjs).
@@ -4820,7 +4823,7 @@ export class Workspace {
       // Self-improvement (desktop/hill-climber.mjs): only in the owner's own turns.
       ...this.hillClimber.tools(bot, chat, run, task),
       // Goals > Following up: a commitment the agent itself undertakes, in the owner's private chat only.
-      ...this.following.tools(bot, chat, run, task),
+      ...followingTools(this, bot, chat, run, task, () => this.followingOn),
     ];
     // A helping teammate reads records and keeps its memory; it changes nothing else in the app.
     const candidates = chat.helper

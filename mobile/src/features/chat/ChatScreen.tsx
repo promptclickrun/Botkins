@@ -51,7 +51,8 @@ import { effectiveModel, effortLabel, findModel, modelName } from "@/state/model
 import { AgentChip } from "@/features/projects/AgentChip";
 import { agentFor, coordinatorModel, holdMessageModel, messageAgent, projectAgents, projectChatStatus, useAgentPicks } from "@/features/projects/projectChat";
 import { type ChatView, chatContext, pendingSends, showToast, useApp } from "@/state/store";
-import { followingError, trackCommand } from "../../../../desktop/src/shared/following";
+import { trackCommand, trackedLabel } from "../../../../desktop/src/shared/following";
+import { call as followingCall, outbox as followingOutbox } from "@/features/today/followingOutbox";
 import { usePrefs } from "@/state/prefs";
 import { useAppActive } from "@/state/useAppActive";
 import { ChatDecisionDepth, PendingResponse, useLiveDecisions } from "@/ui/Decision";
@@ -1346,16 +1347,20 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
           : undefined,
       remindAutoDelete: selfDestructOn,
       // Track this: one private Goals > Following up row, on a computer with Following up on (the owner's only).
+      // Queued on the phone first, so an offline Track this reaches this same computer later, once.
       onTrack:
         following && !group && chat
-          ? (message, index) =>
-              void api
-                .improvementMutate(trackCommand(following, { botId: message.botId ?? chat.botId, chatId, messageId: String(message.time ?? index), text: message.text, now: Date.now() }))
+          ? (message) => {
+              if (typeof message.time !== "number") return;
+              const cmd = trackCommand(following, { botId: chat.botId, chatId, messageTime: message.time, text: message.text, now: Date.now() });
+              void followingOutbox
+                .send(following.hostId, followingCall, cmd)
                 .then((result) => {
-                  const problem = followingError(result);
-                  showToast(problem ?? "Tracking in Goals › Following up", problem ? "error" : "success");
+                  const said = trackedLabel(result);
+                  showToast(said.text, said.ok ? "success" : "error");
                 })
-                .catch((e) => showToast(e instanceof Error ? e.message : String(e), "error"))
+                .catch((e) => showToast(e instanceof Error ? e.message : String(e), "error"));
+            }
           : undefined,
       onFork: group || !canFork ? undefined : index => void attempt(api.forkChat(chatId, index)).then(id => id && openChat(id)),
       busy: working,

@@ -100,22 +100,32 @@ export function followingCommand(part: FollowingPart, row: Pick<FollowingRow, "m
 /** "Track this" on a message: one private row for that message, checked tomorrow morning by default. */
 export function trackCommand(
   part: FollowingPart,
-  { botId, chatId, messageId, text, now }: { botId: string; chatId: string; messageId?: string; text: string; now: number },
+  { botId, chatId, messageTime, text, now }: { botId: string; chatId: string; messageTime: number; text: string; now: number },
   key = newKey(),
 ): ImprovementCommand {
   const first = text.replace(/[\x00-\x1f\x7f]+/g, " ").replace(/\s+/g, " ").trim();
   const title = (first.length > 80 ? first.slice(0, 79).trimEnd() + "…" : first) || "Follow up on this message";
   return {
     version: 1, hostId: part.hostId, idempotencyKey: key, expectedRevision: 0, type: "track", botId,
-    sourceId: "chat:" + chatId + (messageId ? ":" + messageId : ""), title, next: "Check back on this", nextCheckAt: at(now, 1, 9),
+    sourceId: "chat:" + chatId + ":" + messageTime, title, next: "Check back on this", nextCheckAt: at(now, 1, 9),
   };
+}
+
+/** What Track this tells the person. A second Track this of a watched event is not an error. */
+export function trackedLabel(result: ImprovementMutationResult | null): { text: string; ok: boolean } {
+  if (!result) return { text: "Saved here. Tracking starts when the computer is back.", ok: true };
+  if (result.status === "applied") return { text: "Tracking in Goals › Following up", ok: true };
+  if (result.status === "conflict" && result.reason === "revision") return { text: "Already in Goals › Following up", ok: true };
+  if (result.status === "not-found") return { text: "Only a message in your own private chat can be tracked.", ok: false };
+  return { text: followingError(result) ?? "Not tracked.", ok: false };
 }
 
 /** Plain words for a refusal or conflict. */
 export function followingError(result: ImprovementMutationResult): string | null {
   if (result.status === "applied") return null;
   if (result.status === "conflict") {
-    return result.reason === "terminal" ? "This follow-up already ended." : "This changed on another device. Look again and retry.";
+    if (result.reason === "terminal") return "This follow-up already ended.";
+    return "This changed on another device. Look again and retry.";
   }
   if (result.status === "unsupported") return "Update Botkins on this computer to use Following up.";
   if (result.status === "unsynced") return "Wait for this device to finish syncing.";
@@ -123,59 +133,168 @@ export function followingError(result: ImprovementMutationResult): string | null
   return "Only the owner can change Following up.";
 }
 
+/** Where a device keeps changes that have not reached their computer yet. */
+export type OutboxStore = { load(): Promise<string | null> | string | null; save(text: string): Promise<void> | void };
+export type PendingChange = {
+  hostId: string;
+  cmd: ImprovementCommand;
+  /** Times it could not be sent. It stays until its computer answers or the person discards it. */
+  tries: number;
+  lastError?: string;
+};
+const OUTBOX_VERSION = 1;
+
 /**
- * Changes waiting to reach the computer. A change that could not be sent (offline, the
- * connection dropped) stays here and is sent again with the same key, so the computer applies it
- * once. A handled or stopped row is hidden meanwhile.
+ * Changes waiting to reach their computer, kept on the device across restarts. Each is tied to
+ * the one host it was made for and is only ever sent there, with its own key, so the computer
+ * applies it once. A change leaves only when its computer answers (applied, conflict or refusal,
+ * which the caller shows) or the person discards it: never silently. A handled or stopped row
+ * is hidden meanwhile.
  */
 export class FollowingOutbox {
-  pending = new Map<string, ImprovementCommand>();
-  /** How often each change was tried. After three tries it is dropped, so a refused change is not retried for ever. */
-  tries = new Map<string, number>();
+  entries: PendingChange[] = [];
+  #ready: Promise<void>;
+  #listeners = new Set<() => void>();
+  #store?: OutboxStore;
 
-  hidden(): Set<string> {
+  constructor(store?: OutboxStore) {
+    this.#store = store;
+    this.#ready = this.#load();
+  }
+
+  async #load() {
+    try {
+      const text = await this.#store?.load();
+      const saved = text ? JSON.parse(text) : null;
+      if (saved?.version === OUTBOX_VERSION && Array.isArray(saved.entries)) {
+        this.entries = saved.entries.filter((e: PendingChange) => e && typeof e.hostId === "string" && e.cmd?.hostId === e.hostId && typeof e.cmd.idempotencyKey === "string");
+      }
+    } catch {
+      // Unreadable: start empty and keep the bytes until the next change is saved.
+    }
+  }
+
+  ready(): Promise<void> {
+    return this.#ready;
+  }
+
+  subscribe(listener: () => void): () => void {
+    this.#listeners.add(listener);
+    return () => this.#listeners.delete(listener);
+  }
+
+  async #changed() {
+    for (const listener of this.#listeners) listener();
+    await this.#store?.save(JSON.stringify({ version: OUTBOX_VERSION, entries: this.entries }));
+  }
+
+  /** What is waiting for this host, oldest first. */
+  pending(hostId: string | undefined): PendingChange[] {
+    return hostId ? this.entries.filter((e) => e.hostId === hostId) : [];
+  }
+
+  hidden(hostId: string | undefined): Set<string> {
     const out = new Set<string>();
-    for (const cmd of this.pending.values()) if ((cmd.type === "handle" || cmd.type === "stop") && "matterId" in cmd) out.add(cmd.matterId);
+    for (const { cmd } of this.pending(hostId)) if ((cmd.type === "handle" || cmd.type === "stop") && "matterId" in cmd) out.add(cmd.matterId);
     return out;
   }
 
-  async send(call: (cmd: ImprovementCommand) => Promise<ImprovementMutationResult>, cmd: ImprovementCommand): Promise<ImprovementMutationResult | null> {
-    this.pending.set(cmd.idempotencyKey, cmd);
+  /** A goal link still on its way for this row: promotion must not make a second goal. */
+  linking(hostId: string | undefined, matterId: string): string | null {
+    const e = this.pending(hostId).find(({ cmd }) => cmd.type === "linkGoal" && "matterId" in cmd && cmd.matterId === matterId);
+    return e && e.cmd.type === "linkGoal" ? e.cmd.goalId : null;
+  }
+
+  async #settle(key: string, outcome: { result: ImprovementMutationResult } | { error: unknown }) {
+    if ("result" in outcome) this.entries = this.entries.filter((e) => e.cmd.idempotencyKey !== key);
+    else {
+      const message = outcome.error instanceof Error ? outcome.error.message : String(outcome.error);
+      this.entries = this.entries.map((e) => (e.cmd.idempotencyKey === key ? { ...e, tries: e.tries + 1, lastError: message } : e));
+    }
+    await this.#changed();
+  }
+
+  /**
+   * Keeps the change on the device first, then sends it to its own host. Returns the host's
+   * answer, or null when it could not be sent: it stays queued for flush().
+   */
+  async send(hostId: string, call: (cmd: ImprovementCommand) => Promise<ImprovementMutationResult>, cmd: ImprovementCommand): Promise<ImprovementMutationResult | null> {
+    if (cmd.hostId !== hostId) throw new Error("This change belongs to another computer.");
+    await this.#ready;
+    if (!this.entries.some((e) => e.cmd.idempotencyKey === cmd.idempotencyKey)) {
+      this.entries = [...this.entries, { hostId, cmd, tries: 0 }];
+      await this.#changed();
+    }
     try {
       const result = await call(cmd);
-      this.#done(cmd);
+      await this.#settle(cmd.idempotencyKey, { result });
       return result;
-    } catch {
-      this.#failed(cmd);
-      return null; // Kept for flush().
+    } catch (error) {
+      await this.#settle(cmd.idempotencyKey, { error });
+      return null;
     }
   }
 
-  #done(cmd: ImprovementCommand) {
-    this.pending.delete(cmd.idempotencyKey);
-    this.tries.delete(cmd.idempotencyKey);
-  }
-
-  #failed(cmd: ImprovementCommand) {
-    const tries = (this.tries.get(cmd.idempotencyKey) ?? 0) + 1;
-    if (tries >= 3) this.#done(cmd);
-    else this.tries.set(cmd.idempotencyKey, tries);
-  }
-
-  /** Sends every waiting change again, oldest first, exactly as it was. */
-  async flush(call: (cmd: ImprovementCommand) => Promise<ImprovementMutationResult>): Promise<ImprovementMutationResult[]> {
-    const results: ImprovementMutationResult[] = [];
-    for (const cmd of [...this.pending.values()]) {
+  /**
+   * Sends what is waiting for THIS host again, oldest first, exactly as it was. Changes for other
+   * hosts are left alone. Stops at the first one that still cannot be sent.
+   */
+  async flush(hostId: string, call: (cmd: ImprovementCommand) => Promise<ImprovementMutationResult>): Promise<{ cmd: ImprovementCommand; result: ImprovementMutationResult }[]> {
+    await this.#ready;
+    const answered: { cmd: ImprovementCommand; result: ImprovementMutationResult }[] = [];
+    for (const { cmd } of this.pending(hostId)) {
       try {
-        results.push(await call(cmd));
-        this.#done(cmd);
-      } catch {
-        this.#failed(cmd);
+        const result = await call(cmd);
+        await this.#settle(cmd.idempotencyKey, { result });
+        answered.push({ cmd, result });
+      } catch (error) {
+        await this.#settle(cmd.idempotencyKey, { error });
         break;
       }
     }
-    return results;
+    return answered;
   }
+
+  /** The person gives up on a change that has not reached its computer. */
+  async discard(key: string) {
+    await this.#ready;
+    this.entries = this.entries.filter((e) => e.cmd.idempotencyKey !== key);
+    await this.#changed();
+  }
+}
+
+/** Plain words for what is waiting, for the Following up header. */
+export function pendingLabel(pending: PendingChange[]): string | null {
+  if (!pending.length) return null;
+  const tried = pending.some((e) => e.tries > 0);
+  const n = pending.length === 1 ? "1 change" : pending.length + " changes";
+  return n + (tried ? " still waiting to reach the computer." : " on the way to the computer.");
+}
+
+/** What to tell the person after a change reached its computer from the queue. */
+export function answeredLabel(answered: { cmd: ImprovementCommand; result: ImprovementMutationResult }[]): string | null {
+  const problems = answered.map(({ result }) => followingError(result)).filter(Boolean);
+  if (problems.length) return problems.length === 1 ? "A queued change was not applied: " + problems[0] : problems.length + " queued changes were not applied. Look again and retry.";
+  return answered.length ? "Queued changes reached the computer." : null;
+}
+
+/**
+ * Make it a goal: the goal first, then the link through the queue. When the link cannot be sent,
+ * the goal exists and the same link waits; retrying never makes a second goal.
+ */
+export async function promoteToGoal(
+  part: FollowingPart,
+  row: Pick<FollowingRow, "matterId" | "revision">,
+  outbox: FollowingOutbox,
+  { createGoal, call, key }: { createGoal: () => Promise<{ id: string }>; call: (cmd: ImprovementCommand) => Promise<ImprovementMutationResult>; key?: string },
+): Promise<{ state: "linked" | "waiting" | "failed"; goalId?: string; message: string }> {
+  const waiting = outbox.linking(part.hostId, row.matterId);
+  if (waiting) return { state: "waiting", goalId: waiting, message: "The goal is made. Linking it waits for the computer." };
+  const goal = await createGoal();
+  const result = await outbox.send(part.hostId, call, followingCommand(part, row, { type: "linkGoal", goalId: goal.id }, key));
+  if (!result) return { state: "waiting", goalId: goal.id, message: "The goal is made. Linking it waits for the computer." };
+  const problem = followingError(result);
+  return problem ? { state: "failed", goalId: goal.id, message: "The goal is made, but it was not linked: " + problem } : { state: "linked", goalId: goal.id, message: "Made a goal and linked it." };
 }
 
 /** The source of a row, for its detail: the chat it came from when there is one. */
