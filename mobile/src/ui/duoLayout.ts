@@ -112,8 +112,11 @@ export function tabletopCanvas(fold: Rect | null, work: boolean, height: number,
   return Math.max(0, Math.min(fold.y, height - Math.max(bottom, keyboard) - dock));
 }
 
-/** Preserve the two highest priority shortcuts and let compact rails collect the rest. */
-export function workSlots(height: number, count: number) {
-  const slots = height < 540 ? 3 : height < 720 ? 5 : 6;
-  return { direct: count > slots ? slots - 1 : count, overflow: count > slots };
+/** The Duo rail shares one height between the expanded island and status indicators,
+ * chat actions, and the native tabs. Budget in points, rounding the cover's 245pt
+ * status area and 51pt button stride up. Leave the gap outside both glass groups. */
+export function workSlots(height: number, tabs: number) {
+  const status = 248, stride = 52, bottom = 24;
+  const menu = tabs ? tabs * stride + 8 /* capsule padding */ + 12 /* gap */ : 0;
+  return Math.max(0, Math.floor((height - status - bottom - menu) / stride));
 }

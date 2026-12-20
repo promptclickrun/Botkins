@@ -9,6 +9,7 @@ import { create } from "zustand";
 import { type GridMetrics, layoutOf, moved } from "../src/features/all/grid";
 import { allItems, CAPS, placesFor } from "../src/features/all/places";
 import { homeBots, homeChat, pickHomeBot } from "../src/features/home/homeBot";
+import { NativeTabCount } from "../src/ui/windowRegion";
 import { ThreadsTabPress } from "../src/features/chat/threadsTab";
 import { InboxTabPress } from "../src/features/home/inboxTab";
 import { STRIP } from "../src/features/home/strip";
@@ -130,7 +131,7 @@ test("the tile drag can call every drop-position helper on the UI thread", () =>
 test("the native side rail keeps the person's tabs and counts what waits off the bar on All", async (t) => {
   const left: string[] = [];
   let segments = ["(tabs)", "all"];
-  const tabs = Object.assign((props: object) => el("Tabs", { ...props, threads: useContext(ThreadsTabPress), presses: useContext(InboxTabPress) }), { Trigger: Object.assign((props: object) => el("Trigger", props), { Badge: "Badge", Label: "Label", Icon: "Icon" }) });
+  const tabs = Object.assign((props: object) => el("Tabs", { ...props, tabCount: useContext(NativeTabCount), threads: useContext(ThreadsTabPress), presses: useContext(InboxTabPress) }), { Trigger: Object.assign((props: object) => el("Trigger", props), { Badge: "Badge", Label: "Label", Icon: "Icon" }) });
   const { default: Layout } = phoneModule("../src/app/(tabs)/_layout", {
     "@/features/home/useWorkAccess": workAccess,
     "@/features/all/usePlaces": places,
@@ -151,6 +152,8 @@ test("the native side rail keeps the person's tabs and counts what waits off the
     name: node.props.name as string, hidden: !!node.props.hidden,
     label: node.findByType("Label").props.children as string, badge: node.findAllByType("Badge")[0]?.props.children as string | undefined,
   }));
+  const tabCount = () => screen.root.root.findByType("Tabs").props.tabCount;
+  assert.equal(tabCount(), 5);
   // A saved carousel with Work still opens the bot's Main chat.
   assert.deepEqual(triggers().filter((tab) => !tab.hidden).map((tab) => tab.name), ["conversation", "brief", "chats", "work", "all"]);
   assert.deepEqual(triggers().filter((tab) => tab.hidden).map((tab) => tab.name).sort(), ["market", "spaces", "studio"]);
@@ -173,6 +176,7 @@ test("the native side rail keeps the person's tabs and counts what waits off the
   const member = { meta: { you: { kind: "member" } }, team: { me: { role: { perms: { projects: ["view"] } } } } };
   await act(async () => useApp.setState({ parts: member as never }));
   assert.deepEqual(triggers().filter((tab) => !tab.hidden).map((tab) => tab.name), ["conversation", "brief", "work", "all"]);
+  assert.equal(tabCount(), 4, "hidden pins reserve no space on the native rail");
   assert.deepEqual(usePrefs.getState().bar, ["chats", "work"], "switching roles preserves personal pins");
   await act(async () => useApp.setState({ parts: before }));
   assert.deepEqual(triggers().filter((tab) => !tab.hidden).map((tab) => tab.name), ["conversation", "brief", "chats", "work", "all"]);

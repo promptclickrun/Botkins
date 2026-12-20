@@ -1,5 +1,3 @@
-import { workSlots } from "@/ui/duoLayout";
-
 export type WorkKey = "todos" | "panes" | "agents" | "pr" | "activity" | "queue" | "more";
 export type WorkAction = { key: WorkKey; label: string; symbol: string; value: string };
 
@@ -49,15 +47,16 @@ export function workActions(state: {
   return items;
 }
 
-export function visibleWork(items: WorkAction[], height: number) {
-  const { direct, overflow } = workSlots(height, items.length);
-  if (!overflow) return items;
-  return [...items.slice(0, direct), { key: "more" as const, label: "More chat work", symbol: "square.stack", value: String(items.length - direct) }];
-}
-
-/** Native More lists only the bar's overflow. Without a bar, the header and its
- * direct menu rows own Todos and Agents; the menu already has a Side pane entry. */
-export function workChoices(items: WorkAction[], native: boolean, height: number) {
-  if (native) return items.slice(workSlots(height, items.length).direct);
-  return items.filter(item => item.key !== "todos" && item.key !== "agents" && item.key !== "panes");
+/** Budget the ellipsis as a full button. Until UIKit accepts the group, the
+ * header still owns Todos, Agents and Side panes and offers the rest in Chat work. */
+export function workMenu(items: WorkAction[], slots: number, native: boolean) {
+  const direct = items.length <= slots ? items.length : Math.max(0, slots - 1);
+  const overflow = items.slice(direct);
+  const buttons = !slots ? [] : !overflow.length ? items : [
+    ...items.slice(0, direct),
+    { key: "more" as const, label: "More chat work", symbol: "ellipsis", value: String(overflow.length) },
+  ];
+  const choices = native ? overflow
+    : items.filter(item => item.key !== "todos" && item.key !== "agents" && item.key !== "panes");
+  return { buttons, choices };
 }

@@ -3,9 +3,10 @@ import { useChangeCounts } from "./useChangeCounts";
 import { AgentPage, WorkerLedger, useChatWorkers } from "./workers";
 import { foregroundRequests, workersOf } from "./childWork";
 import { agentsRailSegment } from "../../../../desktop/src/shared/contextRail";
-import { chatHeaderEdges, chatWorkLayout, tabletopCanvas } from "@/ui/duoLayout";
+import { chatHeaderEdges, chatWorkLayout, tabletopCanvas, workSlots } from "@/ui/duoLayout";
 import { Sheet } from "@/ui/Screen";
-import { fitHeaderWork, workActions, workChoices, workPlacement, type WorkKey, type WorkOverflow } from "./duoActions";
+import { NativeTabCount } from "@/ui/windowRegion";
+import { fitHeaderWork, workActions, workMenu, workPlacement, type WorkKey, type WorkOverflow } from "./duoActions";
 import { DuoBar, useWorkPicker, WorkChoices, WorkSurface } from "./DuoWork";
 import { ChatPaneContent } from "../pane/PaneSheet";
 import { PullRequestSheet } from "../pane/PullRequestSheet";
@@ -24,7 +25,7 @@ import { type Href, router, Stack, useIsFocused, useLocalSearchParams } from "ex
 import { ChevronLeft, ChevronRight, Ellipsis, PanelLeft, PanelsTopLeft, Repeat, X } from "lucide-react-native";
 import { AgentsButton, BotChatHeader, ChatTitleRow, ThreadBotHeader, TodoButton, type HomeBar } from "./BotChatHeader";
 import { ChatViews } from "./ChatViews";
-import { type ComponentRef, type ReactNode, type RefObject, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { type ComponentRef, type ReactNode, type RefObject, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { AccessibilityInfo, AppState, findNodeHandle, Keyboard, Platform, ScrollView, type StyleProp, StyleSheet, type TextInput, useWindowDimensions, View, type ViewStyle } from "react-native";
 import { BlurTargetView } from "expo-blur";
 import { shownText } from "@/ui/shownText";
@@ -1489,16 +1490,18 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   const pullPill = usePullRequestPill(chatId, workEnabled ? undefined : pullMessages);
   const pulls = useMemo(() => chatPullRequests(workEnabled ? pullMessages : undefined), [workEnabled, pullMessages]);
   const box = { width: screenWidth, height: windowHeight, insets, shape };
+  const tabs = useContext(NativeTabCount);
+  const slots = shape.hasWorkRail ? workSlots(windowHeight, tabs) : 0;
   const placement = workPlacement({
     duo: workEnabled, tablet: tabletWork, active: focused && shown && !docked,
-    sheet: !!sheet, rail: shape.hasWorkRail, ready: readyLayout === barLayout,
+    sheet: !!sheet, rail: slots > 0, ready: readyLayout === barLayout,
   });
   const actions = workEnabled ? workActions({
     todos: hasTodos ? progress?.fraction : undefined,
     panes: pane.tabs, agents: agentCount, activity: working ? "" : undefined,
     pulls: pulls.length, queued: canControl ? queued?.length ?? 0 : 0,
   }) : [];
-  const choices = workChoices(actions, placement.native, windowHeight);
+  const { buttons, choices } = workMenu(actions, slots, placement.native);
   const currentWork = work?.chat === chatId && (work.key === "todos" ? !!progress
     : work.key === "more" ? choices.length > 0
     : work.key === "agents" ? panelAgents && !!agentCount
@@ -1890,7 +1893,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   return (
     <View style={{ flex: 1, flexDirection: "row" }} onLayout={!shape.duo && (tabletWork || progress) ? e => setWorkWidth(Math.floor(e.nativeEvent.layout.width)) : undefined}>
       <View style={facing ? { width: workLayout.width, minWidth: 0 } : { flex: 1, minWidth: 0 }}>{column}</View>
-      {placement.bar && <DuoBar key={barLayout} actions={actions} selected={selected} pick={pickWork} vertical={shape.hasWorkRail} height={windowHeight} since={working && placement.native && chatVisible ? turnRun?.time : undefined} onReady={reportBar} />}
+      {placement.bar && <DuoBar key={barLayout} actions={buttons} selected={selected} pick={pickWork} since={working && placement.native && chatVisible ? turnRun?.time : undefined} onReady={reportBar} />}
       {panelAgents && <AgentCount chatId={chatId} run={turnRun?.id ?? view?.messages.at(-1)?.runId} update={setAgentSummary} />}
       {facing && <View style={{ flex: 1, minWidth: 0, marginLeft: workLayout.gap, paddingTop: insets.top, paddingBottom: bottomInset, backgroundColor: colors.canvas }}>
         {workSurface ?? (project?.folder ? <ChangesView id={project.id} chatId={chat.id} inline />
