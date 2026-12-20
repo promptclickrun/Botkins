@@ -97,6 +97,7 @@ Open one computer to manage follow-ups. The part's `hostId` identifies its priva
 - `improvementMutate(command)`: one versioned command (`track`, `snooze`, `handle`, `stop`, `reassign`, `linkGoal`) with the part's `hostId`, a fresh `idempotencyKey` per intent and the row's `revision` as `expectedRevision` (`0` for `track`). Retry the exact command after an interruption: the computer returns the original receipt. On `conflict`, refresh before a new intent. A second `track` of the same event returns the existing row.
 - `improvementRead({ version: 1, hostId, type: "matter", matterId })`: the row's `sourceId` (`chat:<chatId>[:<messageId>]`), resolution `history` and lifecycle `events`.
 - Promotion is two calls: the existing `goalCreate`, then `linkGoal` on the same row. The goal gets no back-reference; the row keeps its one scheduled check.
+- Discard removes the selected change from this device's queue, even during its first save. It prevents dispatch and retries but cannot recall an RPC already sent. Discarding a pending link keeps the goal.
 
 ## Words
 
