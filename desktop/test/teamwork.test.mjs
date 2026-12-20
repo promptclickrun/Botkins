@@ -276,6 +276,42 @@ test("accepted steering ends a teammate wait at once, and its late reply arrives
   assert.ok(!log.aborted.some((s) => s.includes("-team-")), "the teammate was not cancelled");
 });
 
+test("a steer during teammate selection releases only that ask, not a later ask", async t => {
+  const selecting = Promise.withResolvers(), resume = Promise.withResolvers();
+  const reply = Promise.withResolvers();
+  const prompts = [];
+  let firstResult, secondResult;
+  const { ws } = setup(t, null, { extra: { send: steerable(async (id, options, session) => {
+    if (id.includes("-team-")) {
+      if (options.prompt.includes("Later check")) return "Later answer";
+      return reply.promise;
+    }
+    if (prompts.push(options.prompt) > 1) return "[SILENT]";
+    firstResult = JSON.parse(await session.tool("ask_teammate", { teammate: "Scout", message: "First check" }));
+    secondResult = JSON.parse(await session.tool("ask_teammate", { teammate: "Patch", message: "Later check" }));
+    return "Continuing";
+  }, () => true) } });
+  ws.router.planDispatch = async () => { selecting.resolve(); await resume.promise; return null; };
+  const id = ws.createChat("pip");
+  const done = ws.send(id, "Ask Scout");
+  try {
+    await selecting.promise;
+    await until(() => ws.canSteerTaskTurn(ws.active.get(id)), "the parent to accept steering");
+    assert.equal((await ws.steerLiveUpdate(id, "Also ask Patch", {})).steered, true);
+    resume.resolve();
+    await until(() => firstResult, "the steer accepted during planning");
+    assert.equal(firstResult.status, "pending");
+    await done;
+    assert.equal(secondResult.reply, "Later answer");
+  } finally {
+    resume.resolve();
+    reply.resolve("First answer");
+  }
+  await until(() => prompts.length > 1 && !ws.active.has(id) && !ws.chat(id).childWork, "late teammate answer");
+  assert.equal(prompts.length, 2);
+  assert.match(prompts[1], /First answer/);
+});
+
 test("asks are limited, deduplicated, and independently stoppable", async (t) => {
   let ws, mode;
   const errors = [];

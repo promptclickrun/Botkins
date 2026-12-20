@@ -11,7 +11,7 @@
 // - Local helpers cannot delegate. Verified cross-host requests can forward only within the hop limit.
 // - Up to 8 asks per reply, and the same message is never sent to the same teammate twice.
 // - Anything a teammate needs approved is asked in the chat it was called from.
-import { agentOriginOf, bounded, listenChild, recordChildReasoning, turnLive } from "./child-work.mjs";
+import { agentOriginOf, bounded, childWaitSignal, listenChild, recordChildReasoning, turnLive } from "./child-work.mjs";
 import { createHash, randomUUID } from "node:crypto";
 import { validateSelection } from "./preferences.mjs";
 import { ROUTER_PATTERNS } from "./router.mjs";
@@ -536,6 +536,7 @@ export class Teamwork {
     const { host, teammate, message, expecting, constraints, session: rawSession, model: rawModel, reasoning_effort: rawEffort, pattern: rawPattern } = rawArgs;
     if (!run || task.stopped || this.ws.closing || !turnLive(this.ws, chat, task))
       throw new Error("This turn is no longer active");
+    const waitSignal = run.inbox || chat.hostDispatch ? undefined : childWaitSignal(task);
     const team = this.roster(bot, chat, task);
     const hostId = normalizeHostId(host);
     const wanted = String(teammate ?? "").trim().replace(/^@/, "").toLowerCase();
@@ -723,7 +724,7 @@ export class Teamwork {
       return await bounded(work(), this.ws.childWork.waitMs, () => {
         yielded = true;
         return pending();
-      }, parent);
+      }, waitSignal);
     } finally {
       if (!yielded && this.ws.active.get(chat.id) === parent && !parent.ended) this.ws.childWork.received(chat, entry.id);
     }

@@ -940,23 +940,32 @@ function handoffDetail(ws, run, handoff) {
 
 const WAITING = Symbol("waiting");
 
+/** Capture before async setup. This signal belongs to the inline wait, never to the worker. */
+export function childWaitSignal(task) {
+  return (task.childWaits ??= new AbortController()).signal;
+}
+
 /** End the inline wait on timeout or steering, without cancelling the child or claiming its result. */
-export async function bounded(promise, ms, pending, parent) {
+export async function bounded(promise, ms, pending, signal) {
   const wait = Promise.withResolvers();
-  const timer = setTimeout(wait.resolve, ms, WAITING);
-  if (parent) (parent.childWaits ??= new Set()).add(wait.resolve);
+  const yieldWait = () => wait.resolve(WAITING);
+  const timer = setTimeout(yieldWait, ms);
+  if (signal?.aborted) yieldWait();
+  else signal?.addEventListener("abort", yieldWait, { once: true });
   try {
     const out = await Promise.race([promise, wait.promise]);
     return out === WAITING ? pending() : out;
   } finally {
     clearTimeout(timer);
-    parent?.childWaits?.delete(wait.resolve);
+    signal?.removeEventListener("abort", yieldWait);
   }
 }
 
-/** Only waits already active on this turn yield. Future tool calls get their own waits. */
+/** Release calls already in setup or waiting. Calls started after this steer get a fresh signal. */
 export function yieldChildWaits(task) {
-  task.childWaits?.forEach(resolve => resolve(WAITING));
+  const waits = task.childWaits;
+  delete task.childWaits;
+  waits?.abort();
 }
 
 /**
