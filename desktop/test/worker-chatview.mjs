@@ -42,7 +42,7 @@ try {
       messages: [{ role: "assistant", text: "I'll run the phone relay suite first, then the desktop Link tests.", time: T + 55_000 }],
     };
     const state = { settings: { ...settings, onboarded: true }, bots: [{ id: "one", name: "Glory", role: "Engineer", instructions: "Build", pinned: true }],
-      chats: [chat], requests: [], sections: [], runs: [{ id: runId, chatId, title: "Relay", time: T, finished: T + 1500, status: "Completed" }], childWork: [worker, other, teammate],
+      chats: [chat], requests: [], sections: [], runs: [{ id: runId, chatId, title: "Relay", time: T, finished: T + 1500, status: "Completed", stoppedOpen: true, plan: { open: 2, total: 3 } }], childWork: [worker, other, teammate],
       streams: {}, intents: {}, panels: [], projects: [], tasks: [], skills: [], remote: { using: null, hosts: [], selection: 1 } };
     const subs = new Set();
     const publish = () => { for (const f of subs) f(structuredClone(state)); };
@@ -76,6 +76,10 @@ try {
 
   await page.getByRole("button", { name: "Threads", exact: true }).click();
   await page.locator(".chatrow strong", { hasText: "Fix relay reconnect" }).first().click();
+  const parent = page.locator(".chat-main .chat-column").last();
+  await expect(parent).toContainText("A subagent is running the tests.");
+  await expect(parent).not.toContainText("Stopped with");
+  await expect(parent.getByRole("button", { name: "Continue", exact: true })).toHaveCount(0);
   const chat = page.getByRole("region", { name: "Test runner", exact: true });
   // In the parent chat, a worker's row in the turn's work opens the side pane's Agents view, as before.
   // Its Open chat leads on to the worker's own chat in this pane, and Back returns to the parent.

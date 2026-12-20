@@ -2944,7 +2944,7 @@ export class MockBackend {
     }
     let reply = REPLY;
     // A bot that uses the person's phone: the tool runs there (device.mjs) when the phone allows it.
-    // The keep-moving demo prompts and the Continue button's message mention steps; they are not Health asks.
+    // The demo prompts and follow-ups about open plan steps are not Health requests.
     const keepMoving = /keep going|stopped with|waiting question|^continue with the open steps/i.test(prompt);
     const wanted = keepMoving ? undefined : PHONE_ASKS.find((ask) => ask.when.test(prompt));
     if (live() && wanted && this.phone) {
@@ -3027,7 +3027,7 @@ export class MockBackend {
       this.changed();
     } else if (live() && /keep going|stopped with|waiting question/i.test(prompt) && !/^continue with the open steps/i.test(prompt)) {
       // The computer keeping the work moving (desktop/keep-moving.mjs): "keep going" is a plan that got more turns until it was
-      // done, "stopped with" a plan that ended with steps open (the chat offers Continue), "waiting question" a question that
+      // done, "stopped with" a plan that ended with steps open, "waiting question" a question that
       // waited ten minutes: its turn went on, and the card stays as waiting until it is answered.
       const rows = (...status) => ["Read the notes", "Draft the summary", "Send it to the team"].map((title, i) => ({ id: "s" + (i + 1), title, status: status[i] }));
       if (/waiting question/i.test(prompt)) {

@@ -45,8 +45,6 @@ function shape(items: Item[]): string[] {
         return "fold";
       case "kept":
         return "kept:" + item.line;
-      case "open":
-        return "open:" + item.line + (item.again ? " (continue)" : "");
       case "handoff":
         return "handoff:" + item.step.id;
     }
