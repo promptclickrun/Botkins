@@ -105,7 +105,14 @@ export function FollowingUp({ bots, goals, openGoal }: { bots: Bot[]; goals: Boa
   return (
     <View style={{ gap: space.sm }} accessibilityLabel="Following up">
       <Label>Following up</Label>
-      {!!storageLabel(outbox.storage) && <T variant="footnote" color="warning" accessibilityRole="alert">{storageLabel(outbox.storage)}</T>}
+      {!!storageLabel(outbox.storage) && (
+        <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space.sm }}>
+          <T variant="footnote" color="warning" accessibilityRole="alert" style={{ flexShrink: 1 }}>{storageLabel(outbox.storage)}</T>
+          {(outbox.storage === "unsaved" || outbox.storage === "unavailable") && (
+            <Button title="Retry saving" variant="ghost" size="sm" onPress={() => void outbox.restore()} />
+          )}
+        </View>
+      )}
       {waiting.length > 0 && (
         <View style={{ gap: space.xs }} accessibilityLiveRegion="polite">
           <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space.sm }}>

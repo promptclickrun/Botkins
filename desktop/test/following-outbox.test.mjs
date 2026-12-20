@@ -157,3 +157,51 @@ test("3: an unreadable queue or a goal whose link was never queued is unknown: n
   const ok = await promoteToGoal(part("h1"), row, clear, { createGoal, call: async (cmd) => applied(cmd) });
   assert.deepEqual([ok.state, made], ["linked", 1]);
 });
+
+test("2a: a change discarded while a flush is sending an earlier one is never sent", async () => {
+  const d = disk();
+  const box = new FollowingOutbox(d.store);
+  await box.send("h1", offline, stopFor("h1", "first"));
+  await box.send("h1", offline, stopFor("h1", "second", "m-b"));
+  const held = later();
+  const sent = [];
+  const flushing = box.flush("h1", async (cmd) => {
+    sent.push(cmd.idempotencyKey);
+    if (cmd.idempotencyKey === "first") await held.promise;
+    return applied(cmd);
+  });
+  while (!sent.length) await new Promise((r) => setImmediate(r));
+  await box.discard("second", "h1");
+  assert.deepEqual(d.keys(), ["first"]);
+  held.release();
+  await flushing;
+  assert.deepEqual(sent, ["first"]);
+  assert.deepEqual(d.keys(), []);
+});
+
+test("2b: a Discard whose save failed stays retryable and is saved by the next restore or flush", async () => {
+  const d = disk();
+  const box = new FollowingOutbox(d.store);
+  await box.send("h1", offline, stopFor("h1", "a"));
+  await box.send("h2", offline, stopFor("h2", "a"));
+  d.failSave = true;
+  await box.discard("a", "h1");
+  assert.equal(box.storage, "unsaved");
+  assert.deepEqual(d.keys(), ["a", "a"], "not yet on the device");
+  d.failSave = false;
+  await box.restore();
+  assert.equal(box.storage, "ok");
+  const cold = new FollowingOutbox(d.store);
+  await cold.ready();
+  assert.deepEqual(cold.entries.map((e) => e.hostId), ["h2"]);
+
+  // The same through flush, on a fresh device.
+  const e = disk();
+  const box2 = new FollowingOutbox(e.store);
+  await box2.send("h1", offline, stopFor("h1", "x"));
+  e.failSave = true;
+  await box2.discard("x", "h1");
+  e.failSave = false;
+  await box2.flush("h1", offline);
+  assert.deepEqual(e.keys(), []);
+});

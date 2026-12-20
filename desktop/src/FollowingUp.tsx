@@ -113,7 +113,14 @@ export default function FollowingUp({ state, goals, openGoal, openChat, fail }: 
         <small>{rows.length}</small>
       </div>
       {(notice || queueNotice.text) && <p className="following-notice" role="status">{notice || queueNotice.text}</p>}
-      {storageLabel(outbox.storage) && <p className="following-notice tone-warning" role="alert">{storageLabel(outbox.storage)}</p>}
+      {storageLabel(outbox.storage) && (
+        <p className="following-notice tone-warning" role="alert">
+          {storageLabel(outbox.storage)}{" "}
+          {(outbox.storage === "unsaved" || outbox.storage === "unavailable") && (
+            <button type="button" className="link-button" onClick={() => void outbox.restore().then(() => rerender((n) => n + 1))}>Retry saving</button>
+          )}
+        </p>
+      )}
       {waiting.length > 0 && (
         <div className="following-queue" role="status">
           <span>{pendingLabel(waiting)}</span>

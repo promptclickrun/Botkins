@@ -180,6 +180,8 @@ export class FollowingOutbox {
   #removed = new Set<string>();
   #restoring: Promise<boolean> | null = null;
   #writes: Promise<void> = Promise.resolve();
+  /** The last write failed: memory (including a discard) is not on the device yet. */
+  #dirty = false;
   #promoting = new Map<string, Promise<PromoteResult>>();
   #listeners = new Set<() => void>();
 
@@ -193,7 +195,8 @@ export class FollowingOutbox {
 
   /** Reads the kept queue once it can be read. True when memory now holds everything kept. */
   restore(): Promise<boolean> {
-    if (this.#loaded) return Promise.resolve(true);
+    // A write that failed (a discard too) is retried here, outside the write queue.
+    if (this.#loaded) return this.#dirty ? this.#persist().then(() => true) : Promise.resolve(true);
     this.#restoring ??= this.#read().finally(() => {
       this.#restoring = null;
     });
@@ -267,8 +270,10 @@ export class FollowingOutbox {
       const text = JSON.stringify({ version: OUTBOX_VERSION, entries: this.entries, intents: this.intents, ...(this.#damaged.length && { damaged: this.#damaged }) });
       try {
         await this.#store!.save(text);
+        this.#dirty = false;
         this.storage = this.#damaged.length ? "damaged" : "ok";
       } catch {
+        this.#dirty = true;
         this.storage = "unsaved";
       }
       this.#notify();
@@ -347,6 +352,8 @@ export class FollowingOutbox {
     await this.restore();
     const answered: { cmd: ImprovementCommand; result: ImprovementMutationResult }[] = [];
     for (const e of this.pending(hostId)) {
+      // A change discarded while an earlier one was being sent is never sent.
+      if (!this.entries.some((x) => entryKey(x) === entryKey(e))) continue;
       const result = await this.#attempt(entryKey(e), call, e.cmd);
       if (!result) break;
       answered.push({ cmd: e.cmd, result });
@@ -425,7 +432,7 @@ export function changeLabel(cmd: ImprovementCommand, rows: { matterId: string; w
 /** Plain words for storage trouble, for the Following up header. */
 export function storageLabel(storage: OutboxStorage): string | null {
   if (storage === "unavailable") return "Saved changes on this device can't be read yet. New changes wait in memory.";
-  if (storage === "unsaved") return "Changes could not be saved on this device. Keep the app open until the computer is back.";
+  if (storage === "unsaved") return "Changes, including any discards, could not be saved on this device yet. Retry, or keep the app open until the computer is back.";
   if (storage === "damaged") return "Some saved changes on this device were damaged and set aside.";
   return null;
 }
