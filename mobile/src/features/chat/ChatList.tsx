@@ -1,7 +1,7 @@
 // The Threads tab: the title and its actions stay at the top; under them one list that scrolls as a
 // whole. Its header is the link banner, search, and chips for every chat, the unread ones, the running
-// ones or one of the person's sections; then the pinned chats as rows of faces, pinned messages, the rest newest first
-// under "Recent", and the archived ones under a row at the end. This file is the screen: what it
+// ones or one of the person's sections; then the pinned chats as rows of faces, pinned messages,
+// Unread, Recent, and the archived ones under a row at the end. This file is the screen: what it
 // asks the store for, the work over the whole chat array (which runs only when its inputs change),
 // and the two panes. The list, its gestures and the drag are ChatBoard.tsx; the items are
 // threadItems.ts; the rows are ThreadRows.tsx.
@@ -280,7 +280,7 @@ const ChatListSidebar = memo(function ChatListSidebar({
     const archivedHere = (deferredPicked.startsWith("section:") ? chatsForFilter(archived, deferredPicked, sections, unreadIds, runningIds) : archived).filter(matches);
     return {
       pinned: orderThreads(shown.filter((chat) => chat.pinned), runningIds),
-      recent: arrangeChatsFlat(shown, sections, { active: runningIds }).find((group) => group.key === "recent")?.chats ?? NO_CHATS,
+      groups: arrangeChatsFlat(shown, sections, { active: runningIds }),
       archivedCount: archivedHere.length,
       // Archived chats go by when they last finished, never first for working: they are put away.
       archived: deferredShowArchived ? orderThreads(archivedHere) : NO_CHATS,
@@ -293,7 +293,7 @@ const ChatListSidebar = memo(function ChatListSidebar({
   // Subagents and teammates under their chat ("child-work-v1"), looked up once for the list.
   const workers = useMemo(() => (childWork ? workersByChat(childWork, chats) : undefined), [childWork, chats]);
 
-  const now = useNow(active && ready && synced && (listed.recent.length > 0 || listed.archived.length > 0));
+  const now = useNow(active && ready && synced && (listed.groups.length > 0 || listed.archived.length > 0));
   const env = useMemo<ThreadEnv>(
     () => ({ bots, unified, canView, canChat, movable: canChat && !!sections, markedId, workers, now }),
     [bots, unified, canView, canChat, sections, markedId, workers, now],
