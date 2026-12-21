@@ -63,6 +63,9 @@ export function callDividers(run: CallRun, bots: readonly Named[], person = "You
     add(call.id, from, to, call.started, call.status === "running" ? undefined : call.status, call.finished);
   }
   for (const ask of run.teamwork ?? []) {
+    // A node_* tool (node_exec's system.run, list_node_files, ...) records a "node:" ask: it is a tool call,
+    // shown in the activity feed (agentRailModel.ts isNodeAsk), never a bot-to-bot divider.
+    if (ask.botId.startsWith("node:")) continue;
     const to = ask.remote?.botName || nameOf(bots, ask.botId, "A teammate");
     add(ask.id, nameOf(bots, ask.fromBotId ?? run.botId, "A bot"), to, ask.started, ASK_ENDED[ask.status], ask.finished);
   }

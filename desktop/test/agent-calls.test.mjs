@@ -229,7 +229,11 @@ test("callDividers words: a person's call, a stopped or failed call, a remote te
     {
       id: "r2",
       calls: [{ id: "m1", botId: "glory", fromName: "Colt", via: "mention", status: "stopped", started: 1, finished: 2 }],
-      teamwork: [{ id: "x", botId: "node:mac", fromBotId: "alfie", status: "failed", started: 3, finished: 4, remote: { botName: "Proj" } }],
+      teamwork: [
+        { id: "x", botId: "proj", fromBotId: "alfie", status: "failed", started: 3, finished: 4, remote: { botName: "Proj" } },
+        // A node_exec tool call is in the activity feed, not a divider.
+        { id: "n", botId: "node:system.run", fromBotId: "alfie", status: "answered", started: 3, finished: 4, remote: { botName: "system.run" } },
+      ],
       taskHandoffs: [{ id: "t", botId: "scout", fromBotId: "alfie", status: "archived", started: 5, finished: 6 }],
     },
     bots,
