@@ -31,7 +31,6 @@ import { IPadThreadsSplit } from "./IPadThreadsDrawer";
 import { openThreadPage } from "./navigate";
 import { markChatsPageRead } from "./open";
 import { openFromList, setChatListShown, toggleChatListShown, useChatSplit } from "./split";
-import { newSection, runSectionAction, sectionActions } from "./sectionMenus";
 import { messagePinKey, pinnedMessageRows } from "./messagePins";
 import { useMessagePins } from "./useMessagePins";
 import { ChatChips } from "./ChatChips";
@@ -92,25 +91,23 @@ async function openPinnedMessage(chat: ChatSummary, pin: MessagePin) {
 }
 const openPin = (chat: ChatSummary, pin: MessagePin) => void openPinnedMessage(chat, pin);
 
-/** Thread list actions, plus management for the selected custom section. */
-function MoreMenu({ unread, filing, section, showRoutines, onToggleRoutines }: { unread: boolean; filing: boolean; section?: Section; showRoutines?: boolean; onToggleRoutines?: () => void }) {
+/** The list's actions, the same in every view. Sections opens the one place that manages them all. */
+function MoreMenu({ unread, filing, showRoutines, onToggleRoutines }: { unread: boolean; filing: boolean; showRoutines?: boolean; onToggleRoutines?: () => void }) {
   const { colors, dark } = useTheme();
   const actions = [
     ...(unread ? [{ id: "read", title: "Mark all as read", image: "envelope.open" }] : []),
     ...(onToggleRoutines ? [{ id: "routines", title: "Show routine chats", image: "repeat", state: showRoutines ? ("on" as const) : ("off" as const) }] : []),
-    ...(filing ? [{ id: "section", title: "New section…", image: "folder.badge.plus" }] : []),
-    ...(section ? sectionActions(section) : []),
+    ...(filing ? [{ id: "sections", title: "Sections", image: "folder" }] : []),
   ];
   if (!actions.length) return null;
   return (
     <MenuView
-      title={section?.name ?? "Threads"}
+      title="Threads"
       actions={actions}
       onPressAction={({ nativeEvent }) => {
         if (nativeEvent.event === "read") void markChatsPageRead();
         else if (nativeEvent.event === "routines") onToggleRoutines?.();
-        else if (nativeEvent.event === "section") newSection();
-        else if (section) runSectionAction(section, nativeEvent.event);
+        else if (nativeEvent.event === "sections") openSections();
       }}
     >
       <View accessible accessibilityRole="button" accessibilityLabel="More" style={{ width: 44, height: 44 }}>
@@ -134,6 +131,7 @@ function ThreadsHeader({ frame, children }: { frame: ChatBoardFrame; children: R
 
 const leaveSplitPane = () => useChatSplit.setState({ id: null, pin: undefined, target: undefined });
 const newThread = () => router.push({ pathname: "/chat/new", params: { fromThreads: "1" } });
+const openSections = () => router.push("/chat/sections");
 const openBookList = () => setChatListShown(true);
 const closeList = () => setChatListShown(false);
 
@@ -331,7 +329,6 @@ const ChatListSidebar = memo(function ChatListSidebar({
             filing={!!sections && canView}
             showRoutines={showRoutineChats}
             onToggleRoutines={routineChip ? toggleRoutineChats : undefined}
-            section={canView ? sections?.find((section) => picked === "section:" + section.id) : undefined}
           />
           {canStart && <IconButton icon={SquarePen} label="New chat" variant="accent" size={44} onPress={newThread} />}
           {onCollapse && <IconButton icon={PanelLeftClose} label="Collapse threads menu" size={44} onPress={onCollapse} />}
@@ -354,7 +351,6 @@ const ChatListSidebar = memo(function ChatListSidebar({
               picked={picked}
               saved={chipOrder}
               onPick={onPickFilter}
-              onNew={sections && canView ? () => newSection() : undefined}
               showRoutines={showRoutineChats}
               onToggleRoutines={routineChip ? toggleRoutineChats : undefined}
             />

@@ -9,7 +9,8 @@ import { ChatSections } from "../link-host/chat-sections.mjs";
 import { LinkHost } from "../link-host/index.mjs";
 import { MockBackend } from "../link-host/mock-backend.mjs";
 import { CHAT_SECTION_LIMITS, chatSectionsOf, OWNER, TEAM_METHODS, viewOf, withChatSections } from "../link-host/team.mjs";
-import { arrangeChats, chatDropPlan, groupAt, listItems, moveChoices, sectionMoves } from "../src/features/chat/sections";
+import { arrangeChats, chatChips, chatDropPlan, chipOrderForSections, groupAt, listItems, moveChoices, sectionMoves, sectionShelves, sectionsMoved } from "../src/features/chat/sections";
+import { scopeId } from "../src/state/unified";
 import { checkJoin, type FetchLike, LinkClient, pair, startJoin } from "../src/link/client";
 import type { ChatSummary, Section } from "../src/link/types";
 
@@ -110,6 +111,44 @@ test("the Chats screen: pinned, then each section, then the days; and the menu's
   // A section's place among the others: what Move up and Move down send.
   assert.deepEqual(sectionMoves(sections, "s1"), { up: null, down: ["s2", "s1"] });
   assert.deepEqual(sectionMoves(sections, "s2"), { up: ["s2", "s1"], down: null });
+});
+
+test("the Sections sheet: each computer keeps its own sections, and a move is scoped to it", () => {
+  const far = (id: string) => scopeId("mac-b", id);
+  const sections = [{ id: "s1", name: "Work" }, { id: far("t1"), name: "Lab" }, { id: "s2", name: "Home" }, { id: far("t2"), name: "Ideas" }, { id: "s3", name: "Empty" }];
+  const hosts = [
+    { id: "mac-a", name: "Studio", live: true, filing: true, canView: true },
+    { id: "mac-b", name: "Laptop", live: false, filing: true, canView: true },
+    { id: "mac-c", name: "Old", live: true, filing: false, canView: true },
+  ];
+  const shelves = sectionShelves(sections, hosts, "mac-a");
+  assert.deepEqual(shelves.map((shelf) => [shelf.host, shelf.name, shelf.sections.map((one) => one.name), shelf.editable]), [
+    ["mac-a", "Studio", ["Work", "Home", "Empty"], true],
+    ["mac-b", "Laptop", ["Lab", "Ideas"], false],
+  ]);
+  // Someone who may not see the agents, or a computer that is still syncing, changes nothing.
+  assert.equal(sectionShelves(sections, [{ ...hosts[0]!, canView: false }], "mac-a")[0]!.editable, false);
+
+  // A drop at a place among the computer's other sections, or null when nothing moves.
+  const ids = shelves[0]!.sections.map((one) => one.id);
+  assert.deepEqual(sectionsMoved(ids, "s3", 0), ["s3", "s1", "s2"]);
+  assert.deepEqual(sectionsMoved(ids, "s1", 9), ["s2", "s3", "s1"]);
+  assert.equal(sectionsMoved(ids, "s2", 1), null);
+  assert.equal(sectionsMoved(ids, far("t1"), 0), null, "another computer's section is not this one's to move");
+
+  // The picker follows the new order even when the person saved one. The default view (leftmost)
+  // and the fixed chips keep their places; only this computer's section chips trade places.
+  const saved = ["section:s2", "running", "all", "section:s1", "unread", "section:" + far("t2"), "section:s3", "archived"];
+  const chips = chatChips(sections, 0, true, 0, saved);
+  assert.deepEqual(chips.map((chip) => chip.value), ["section:s2", "running", "all", "section:s1", "unread", "section:" + far("t2"), "section:s3", "section:" + far("t1")]);
+  assert.deepEqual(chipOrderForSections(chips, ["s3", "s1", "s2"], saved), ["section:s2", "running", "all", "section:s3", "unread", "section:" + far("t2"), "section:s1", "section:" + far("t1"), "archived"]);
+  const next = chatChips(sections, 0, true, 0, chipOrderForSections(chips, ["s3", "s1", "s2"], saved)!);
+  assert.deepEqual(next.filter((chip) => !chip.value.includes("mac-b") && chip.value.startsWith("section:")).map((chip) => chip.label), ["Home", "Empty", "Work"]);
+  // With no saved order, or one that names none of these sections, the chips already follow.
+  assert.equal(chipOrderForSections(chatChips(sections, 0, true, 0, []), ["s3", "s1", "s2"], []), null);
+  assert.equal(chipOrderForSections(chatChips(sections, 0, true, 0, ["running"]), ["s3", "s1", "s2"], ["running"]), null);
+  // A section that is the default view stays the default: only "Make default view" changes that.
+  assert.equal(chipOrderForSections(chatChips(sections, 0, true, 0, ["section:s1", "section:s2"]), ["s2", "s1", "s3"], ["section:s1", "section:s2"]), null);
 });
 
 test("dragging a chat: the group it is over, and what a drop there asks", () => {

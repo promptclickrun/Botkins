@@ -8,9 +8,9 @@ import { scheduleOnRN } from "react-native-worklets";
 import type { Bot } from "@/link/types";
 import { effortLabel } from "@/state/models";
 import { usePrefs } from "@/state/prefs";
-import { EDGE_SWIPE_ZONE, Glass, haptic, isInEdgeZone, T, Tap, useTheme } from "@/ui";
+import { EDGE_SWIPE_ZONE, Glass, haptic, isInEdgeZone, space, T, Tap, useTheme } from "@/ui";
 import { useLoopLedger, useMotion } from "@/ui/useMotion";
-import { heatOf, isOff, scrub, shortEffort, sliderIndex, SLIDER, stopAt, stopX } from "./thinking";
+import { heatOf, isOff, scrub, shortEffort, sliderIndex, SLIDER, stopAt, stopLabels, stopX } from "./thinking";
 import { IDLE_MS, sceneSpeed, type ThinkingStyle } from "./thinkingScene";
 import { ThinkingArt, ThinkingFace } from "./ThinkingArt";
 
@@ -142,8 +142,6 @@ export function ThinkingSlider({ levels, value, usual, onChange, bot, label = "T
   }));
   if (!count) return null;
   const level = levels[index];
-  const rows = width ? Math.ceil(count / Math.max(1, Math.floor(width / 44))) : 1;
-  const columns = Math.ceil(count / rows);
   return (
     <View>
       {moving && <Clock style={style} effort={effort} phase={phase} />}
@@ -170,53 +168,61 @@ export function ThinkingSlider({ levels, value, usual, onChange, bot, label = "T
           )}
         </View>
       </GestureDetector>
-      <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: rows > 1 || count === 1 ? "center" : "space-between" }}>
-        {levels.map((s, i) => (
-          <Tap key={s} onPress={() => pick(i)} feel="none" accessibilityLabel={effortLabel(s)} accessibilityState={{ selected: index === i }}
-            style={{ width: `${100 / columns}%`, maxWidth: rows === 1 && count > 3 ? 68 : undefined, minHeight: 44, justifyContent: "center", alignItems: "center" }}>
-            <T variant="caption" color={index === i ? "ink" : "muted"} center weight="600">{shortEffort(s)}</T>
-          </Tap>
-        ))}
-      </View>
+      {width > 0 ? <StopCaptions width={width} levels={levels} index={index} pick={pick} /> : <View style={{ height: 44 }} />}
     </View>
   );
 }
 
-/** The Fast switch beside the slider: one round button, filled when fast mode is on. */
-export function FastSwitch({ on, onChange, disabled, name }: { on: boolean; onChange: (on: boolean) => void; disabled?: boolean; name: string }) {
+// The outer labels can use the surrounding padding without shortening the track.
+const CAPTION_INSET = 8;
+
+function StopCaptions({ width, levels, index, pick }: { width: number; levels: readonly string[]; index: number; pick: (i: number) => void }) {
   const { colors } = useTheme();
-  const fill = useSharedValue(on ? 1 : 0);
-  useEffect(() => {
-    fill.value = withTiming(on ? 1 : 0, { duration: 180 });
-  }, [on, fill]);
-  const filled = useAnimatedStyle(() => ({ opacity: fill.value, transform: [{ scale: 0.7 + 0.3 * fill.value }] }));
-  const size = 48;
+  const [sizes, setSizes] = useState(new Map<string, { width: number; height: number }>());
+  const layout = stopLabels(width, levels.map(level => sizes.get(level) ?? { width: 0, height: 0 }));
   return (
-    <View style={{ width: size, alignItems: "center", opacity: disabled ? 0.4 : 1 }}>
-      <Tap
-        onPress={() => {
-          haptic.select();
-          onChange(!on);
-        }}
-        disabled={disabled}
-        sink={0.92}
-        accessibilityRole="switch"
-        accessibilityLabel="Fast mode"
-        accessibilityState={{ checked: on, disabled: !!disabled }}
-        accessibilityValue={{ text: on ? name : "Off" }}
-        accessibilityHint={disabled ? "This model has no fast mode" : undefined}
-        style={{ height: SLIDER.height, justifyContent: "center" }}
-      >
-        <Glass style={{ width: size, height: size, borderRadius: size / 2, alignItems: "center", justifyContent: "center", overflow: "hidden" }}>
-          <Animated.View pointerEvents="none" style={[{ position: "absolute", left: 0, top: 0, right: 0, bottom: 0, borderRadius: size / 2, backgroundColor: colors.ink }, filled]} />
-          <Zap size={22} color={on ? colors.canvas : colors.muted} fill={on ? colors.canvas : "transparent"} strokeWidth={2.2} />
-        </Glass>
-      </Tap>
-      <View style={{ height: 44, justifyContent: "center" }}>
-        <T variant="caption" color={on ? "ink" : "faint"} numberOfLines={1} maxFontSizeMultiplier={1.1}>
-          {on ? "On" : "Off"}
-        </T>
-      </View>
+    <View style={{ height: layout.height, marginHorizontal: -CAPTION_INSET }}>
+      {levels.map((level, i) => {
+        const frame = layout.labels[i];
+        const x = stopX(i, levels.length, width);
+        // Measure independently of the tap frame so changing rows cannot change the measurement.
+        const textWidth = 2 * (Math.min(x, width - x) + CAPTION_INSET);
+        const overhang = Math.max(0, ((sizes.get(level)?.width ?? 0) - frame.width) / 2);
+        return (
+          <Tap key={level} onPress={() => pick(i)} feel="none" sink={1} hitSlop={{ left: overhang, right: overhang }}
+            accessibilityLabel={effortLabel(level)} accessibilityState={{ selected: index === i }}
+            style={{ position: "absolute", ...frame, left: frame.left + CAPTION_INSET, zIndex: overhang > 0 ? 1 : 0, alignItems: "center", justifyContent: "center" }}>
+            <View pointerEvents="none" style={{ position: "absolute", top: 0, width: 1, height: 6, backgroundColor: index === i ? colors.ink : colors.line }} />
+            <View pointerEvents="none" style={{ width: textWidth, alignItems: "center" }}>
+              <T variant="caption" color={index === i ? "ink" : "muted"} center weight="600"
+                onLayout={({ nativeEvent: { layout: { width, height } } }) => setSizes(current => {
+                  const prior = current.get(level);
+                  return prior?.width === width && prior.height === height ? current : new Map(current).set(level, { width, height });
+                })}>{shortEffort(level)}</T>
+            </View>
+          </Tap>
+        );
+      })}
     </View>
+  );
+}
+
+/** Keep the full track available for the model's stops. */
+export function FastSwitch({ on, onChange, disabled, name }: { on: boolean; onChange: (on: boolean) => void; disabled?: boolean; name: string }) {
+  const { colors, control } = useTheme();
+  const ink = on ? colors.canvas : colors.ink;
+  return (
+    <Tap onPress={() => onChange(!on)} feel="select" disabled={disabled} hitSlop={0}
+      accessibilityRole="switch" accessibilityLabel="Fast mode" accessibilityState={{ checked: on, disabled: !!disabled }}
+      accessibilityValue={{ text: on ? name : "Off" }} accessibilityHint={disabled ? "This model has no fast mode" : undefined}
+      style={{ minHeight: 44, justifyContent: "center" }}>
+      <Glass interactive style={{ minHeight: control.sheetButton, borderRadius: control.sheetButton / 2, overflow: "hidden" }}>
+        <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "center", gap: space.xs, paddingHorizontal: space.md, minHeight: control.sheetButton, backgroundColor: on ? colors.ink : undefined }}>
+          <Zap size={15} color={ink} fill={on ? ink : "transparent"} strokeWidth={2.2} />
+          <T variant="caption" color={ink}>Fast</T>
+          <T variant="caption" color={on ? ink : "muted"}>{on ? "On" : "Off"}</T>
+        </View>
+      </Glass>
+    </Tap>
   );
 }

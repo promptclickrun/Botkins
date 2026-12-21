@@ -4,6 +4,7 @@
 // imports, so tests/chat-sections.test.ts runs it.
 import type { ChatSummary, Section } from "@/link/types";
 import { dayBucket } from "@/state/time";
+import { hostOfId } from "@/state/unified";
 import { isChatsPageUnread } from "./unread";
 import { chipAt, chipMoved, completedOf, inChipOrder, mergedChipOrder, threadComparator } from "./threadsOrder";
 
@@ -243,6 +244,44 @@ export function moveChoices(chat: Pick<ChatSummary, "sectionId">, sections: Sect
     { id: "section:none", title: "None", on: !own },
     { id: "section:new", title: "New section…", on: false },
   ];
+}
+
+/** One computer as the Sections sheet sees it: live is online and synced; filing is "chat-sections-v1". */
+export type SectionHost = { id: string; name: string; live: boolean; filing: boolean; canView: boolean };
+/** One computer's sections in the Sections sheet. Changes go to that computer only, and only while `editable`. */
+export type SectionShelf = { host: string; name: string; sections: Section[]; editable: boolean };
+
+/** The Sections sheet: each computer that keeps sections, with its own in their order, empty ones too. */
+export function sectionShelves(sections: readonly Section[] | undefined, hosts: readonly SectionHost[], primary: string | null): SectionShelf[] {
+  return hosts.filter((host) => host.filing).map((host) => ({
+    host: host.id,
+    name: host.name,
+    sections: (sections ?? []).filter((section) => hostOfId(section.id, primary) === host.id),
+    editable: host.live && host.canView,
+  }));
+}
+
+/** One computer's section order after `id` is dropped at `index` among its others, or null when nothing moves. */
+export function sectionsMoved(ids: readonly string[], id: string, index: number): string[] | null {
+  if (!ids.includes(id)) return null;
+  const next = ids.filter((one) => one !== id);
+  next.splice(Math.max(0, Math.min(index, next.length)), 0, id);
+  return next.join("\n") === ids.join("\n") ? null : next;
+}
+
+/**
+ * The chip order to save after one computer's sections are put in `next` order, so the picker shows
+ * the new order even when the person saved one. `chips` are the chips as shown. The leftmost chip
+ * (the default view) and every other chip keep their places; that computer's other section chips
+ * trade places among themselves. Null when the saved order names none of them or already follows.
+ */
+export function chipOrderForSections(chips: readonly ChatChip[], next: readonly string[], saved: readonly string[]): string[] | null {
+  const moved = new Set<string>(next.map(id => `section:${id}`));
+  if (!saved.some((value) => moved.has(value))) return null;
+  const values: string[] = chips.map(chip => chip.value);
+  const queue = [...moved].filter(value => value !== values[0] && values.includes(value));
+  const order = values.map((value, at) => (at > 0 && moved.has(value) ? queue.shift() ?? value : value));
+  return order.some((value, i) => value !== values[i]) ? mergedChipOrder(order, saved) : null;
 }
 
 /** The order to send for "Move up" and "Move down" on a section, or null when it is first or last. */

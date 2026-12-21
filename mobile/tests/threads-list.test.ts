@@ -174,6 +174,33 @@ test("the list is one recycling list with the header inside it", async (t) => {
   assert.deepEqual(props.contentContainerStyle, { paddingTop: 4, paddingBottom: 64 + 34 + 24 });
 });
 
+test("More holds Mark all as read, Show routine chats and Sections in every view, and Sections opens the manager", async (t) => {
+  const routine = { schedules: [{ routine: true }] } as never;
+  const ctx = threadsScreen({ chats: [makeChat({ id: "c1", unread: true, sectionId: "s1" }), makeChat({ id: "c2", ...routine })], sections: TWO_SECTIONS });
+  const view = await ctx.show();
+  t.after(view.unmount);
+  const more = () => view.root().findByType("CompactHeader" as never).findByType("MenuView" as never);
+  const ids = () => (more().props.actions as { id: string }[]).map((action) => action.id);
+
+  for (const chip of ["All", "Unread", "Running", "Work"]) {
+    await view.pressChip(chip);
+    assert.deepEqual(ids(), ["read", "routines", "sections"], "the same actions on " + chip + ", none of them for one section");
+  }
+  await view.pressChip("All");
+  await act(async () => void more().props.onPressAction({ nativeEvent: { event: "sections" } }));
+  assert.deepEqual(ctx.routes, ["/chat/sections"]);
+  assert.equal(ctx.pickedChip(), "all", "the view stays where it was");
+
+  // A computer without sections, or someone who may not see the agents, gets no Sections.
+  for (const options of [{ capabilities: [] }, { canView: false }]) {
+    const other = threadsScreen({ chats: [makeChat({ id: "c1" })], sections: TWO_SECTIONS, ...options });
+    const shown = await other.show();
+    const menus = shown.root().findByType("CompactHeader" as never).findAllByType("MenuView" as never);
+    assert.ok(menus.every((menu) => !(menu.props.actions as { id: string }[]).some((action) => action.id === "sections")));
+    await shown.unmount();
+  }
+});
+
 test("one chat's change draws that chat's row again, and no other", async (t) => {
   const chats = manyChats(1200);
   const ctx = threadsScreen({ chats, bots: TWELVE_BOTS, sections: TWO_SECTIONS });

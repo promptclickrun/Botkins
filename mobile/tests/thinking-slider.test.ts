@@ -1,7 +1,7 @@
 // The thinking slider's numbers (src/features/models/thinking.ts): stops, touches and the Fast switch.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { fastCanChange, fastFlip, heatOf, isOff, moodAt, shortEffort, SLIDER, sliderTarget, stopAt, stopX } from "../src/features/models/thinking";
+import { fastCanChange, fastFlip, heatOf, isOff, moodAt, shortEffort, SLIDER, sliderTarget, stopAt, stopLabels, stopX } from "../src/features/models/thinking";
 
 const WIDTH = 294;
 
@@ -28,6 +28,29 @@ test("a touch means the nearest stop, and every stop is its own", () => {
   // No stops to tell apart, or a track with no width yet.
   assert.equal(stopAt(100, 1, WIDTH), 0);
   assert.equal(stopAt(100, 5, 0), 0);
+});
+
+test("the folded Duo's seven effort labels follow their own notches through resize and larger text", () => {
+  const widths = [26, 28, 29, 42, 27, 32, 64];
+  for (const [width, scale, rows] of [[356, 1, 1], [296, 1, 2], [356, 1.2, 2], [648, 1.2, 1]]) {
+    const { labels, height } = stopLabels(width, widths.map(w => ({ width: w * scale, height: 17 * scale })));
+    assert.equal(new Set(labels.map(l => l.top)).size, rows);
+    assert.equal(labels.length, 7);
+    for (const [i, label] of labels.entries()) {
+      const center = label.left + label.width / 2;
+      assert.ok(Math.abs(center - stopX(i, 7, width)) < 0.01);
+      assert.equal(stopAt(center, 7, width), i);
+      assert.ok(label.width >= 44 && label.height >= 44 && label.top + label.height <= height);
+      const previous = labels[i - rows];
+      if (previous) assert.ok(previous.left + previous.width <= label.left + 0.01, "adjacent targets do not overlap");
+    }
+  }
+});
+
+test("a single long level stays centered and reserves its wrapped text height", () => {
+  const { labels: [label], height } = stopLabels(224, [{ width: 132, height: 52 }]);
+  assert.equal(label.left + label.width / 2, 112);
+  assert.ok(height >= 52);
 });
 
 test("the bot is asleep with thinking off and hard at work at the top", () => {
