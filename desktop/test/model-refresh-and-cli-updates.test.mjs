@@ -150,9 +150,9 @@ test("ModelProvider.refreshModels default no-op and Providers.models({ refresh, 
 
 test("provider-internal caches clear on refreshModels(): Claude, Keyed (OpenRouter), ACP, and Copilot", async (t) => {
   // 1. ClaudeProvider clears this.catalog
-  const claude = new ClaudeProvider({});
+  const claude = new ClaudeProvider({ fetchCatalog: async () => new Response(null, { status: 503 }) });
   claude.catalog = { value: { models: [{ value: "old" }] }, time: Date.now() };
-  claude.refreshModels();
+  await claude.refreshModels();
   assert.equal(claude.catalog, null);
 
   // 2. KeyedProvider (OpenRouter) clears this.listed & this.decisions and re-fetches /models

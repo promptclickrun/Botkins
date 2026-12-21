@@ -137,7 +137,10 @@ test("with --json a command prints exactly one JSON document, the service's own 
     "bots.list": bots,
     "bots.add": (data) => ({ ...bots[0], ...data, id: "b2" }),
     "providers.list": [{ id: "claude", name: "Claude", enabled: true, installed: true, connected: true, account: "sam@example.com", plan: "Claude Max" }],
-    models: [{ ref: "claude/sonnet", name: "Sonnet", provider: "claude", providerName: "Claude", available: true, efforts: [] }],
+    models: [
+      { ref: "claude/sonnet", name: "Sonnet", provider: "claude", providerName: "Claude", available: true, efforts: [] },
+      ...["opus", "sonnet"].map(family => ({ ref: `claude/claude-${family}-5-6`, name: family, provider: "claude", providerName: "Claude", available: true, supplemental: true, access: "unverified", efforts: [] })),
+    ],
     "routines.list": [],
     "plugins.list": [],
     "relay.status": STATUS.relay,
@@ -175,6 +178,13 @@ test("with --json a command prints exactly one JSON document, the service's own 
   const added = await botkins(["bots", "add", "Scout", "--role", "Research partner", "--model", "claude/sonnet", "--json"], { service });
   assert.deepEqual(service.calls.at(-1), ["bots.add", { name: "Scout", role: "Research partner", model: "claude/sonnet" }]);
   assert.equal(added.json().id, "b2");
+  const listing = await botkins(["models"], { service });
+  for (const model of ["claude/claude-opus-5-6", "claude/claude-sonnet-5-6"]) {
+    assert.match(listing.out, new RegExp(model + ".*access unverified"));
+    const result = await botkins(["bots", "add", "Scout", "--model", model, "--json"], { service });
+    assert.equal(result.exit, EXIT.ok);
+    assert.equal(service.calls.at(-1)[1].model, model);
+  }
   const pairing = await botkins(["pair", "--no-wait", "--no-qr"], { service });
   assert.match(pairing.out, /Code\s+ABCDEFGH12/);
   assert.doesNotMatch(pairing.out, /██/);

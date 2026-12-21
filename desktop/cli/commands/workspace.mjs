@@ -860,7 +860,7 @@ export const workspace = {
                 model.ref,
                 model.name,
                 model.providerName + (model.group ? " › " + model.group : ""),
-                [model.recommended && "recommended", !model.available && "unavailable"].filter(Boolean).join(", "),
+                [model.recommended && "recommended", !model.available && "unavailable", model.supplemental && "access unverified"].filter(Boolean).join(", "),
               ]),
             )
           : o.provider

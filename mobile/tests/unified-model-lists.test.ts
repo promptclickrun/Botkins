@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { act, createElement as el } from "react";
-import type { Bot, ModelInfo, ProviderStatus } from "../src/link/types";
+import type { Bot, ModelChoice, ModelInfo, ProviderStatus } from "../src/link/types";
 import { createHostLists, hostListsWatch } from "../src/state/hostLists";
 import { hostListErrorMessage, resolveListHostMeta } from "../src/state/hostListError";
 import { buildUnifiedHostsStatus, itemListHost, scopePartsForHost } from "../src/state/unified";
@@ -571,5 +571,67 @@ test("the avatar picker offers Automatic and regular models only, and writes its
     const view = await mount(el(Denied));
     assert.equal(view.root.root.findByType("EmptyState" as never).props.title, "You can't change this model");
     await view.unmount();
+  }
+});
+
+test("supplemental Claude 5.6 listings show beside the 5.5 aliases and save their exact ids", async (t) => {
+  const description = "Supplemental listing. Account access unverified.";
+  const claude = { provider: "claude", providerName: "Claude", available: true };
+  const models: ModelInfo[] = [
+    { ...claude, id: "opus", name: "Claude Opus 5.5", resolvedModel: "claude-opus-5-5", efforts: ["low", "high"], defaultEffort: "high" },
+    { ...claude, id: "sonnet", name: "Claude Sonnet 5.5", resolvedModel: "claude-sonnet-5-5", efforts: ["low", "high"], defaultEffort: "high" },
+    { ...claude, id: "claude-opus-5-6", name: "Claude Opus 5.6", description, efforts: [] },
+    { ...claude, id: "claude-sonnet-5-6", name: "Claude Sonnet 5.6", description, efforts: [] },
+  ];
+  const { hooks } = createHooksHarness(async (_, method) => method === "models" ? models : []);
+  for (const [alias, id, name] of [["opus", "claude-opus-5-6", "Claude Opus 5.6"], ["sonnet", "claude-sonnet-5-6", "Claude Sonnet 5.6"]]) {
+    await t.test(id, async (t) => {
+      let settings = { model: { model: alias, provider: "claude", reasoningEffort: "low" } as ModelChoice };
+      const writes: unknown[][] = [];
+      const Picker = loadModelPicker(hooks, { scope: "global" }, {
+        "./ModelPickerHost": { usePickerHost: () => ({ id: "host-b", live: true, unified: true, settings, access: { member: false, manage: true, capabilities: [] } }) },
+        "@/state/hooks": { ...hooks, useModelsFor: () => hooks.useModelsFor("host-b"), useProvidersFor: () => hooks.useProvidersFor("host-b") },
+        "@/state/link": { callHost: async (...args: unknown[]) => { writes.push(args); }, attempt: (p: Promise<unknown>) => p },
+      });
+      const open = async () => {
+        const view = await mount(el(Picker));
+        t.after(view.unmount);
+        await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+        const rows = () => view.root.root.findAll((n) => (n.type as unknown) === "Tap" && n.props.accessibilityRole === "radio");
+        return {
+          ...view,
+          rows,
+          checked: () => rows().filter((n) => n.props.accessibilityState.checked).map((n) => n.props.accessibilityLabel),
+          sheet: () => view.root.root.findByType("Sheet" as never).props,
+        };
+      };
+      const label = `${name}, ${description}`;
+      const picker = await open();
+      assert.deepEqual(picker.rows().map((n) => n.props.accessibilityLabel), [
+        "Claude Opus 5.5", "Claude Sonnet 5.5", `Claude Opus 5.6, ${description}`, `Claude Sonnet 5.6, ${description}`,
+      ]);
+      const row = picker.rows().find((n) => n.props.accessibilityLabel === label)!;
+      assert.equal(row.props.disabled, false);
+
+      // Searching the exact id finds only that listing, not the alias.
+      const search = (text: string) => act(async () => picker.root.root.findByType("TextInput" as never).props.onChangeText(text));
+      await search(id);
+      assert.deepEqual(picker.rows().map((n) => n.props.accessibilityLabel), [label]);
+      await search("");
+
+      await act(async () => picker.rows().find((n) => n.props.accessibilityLabel === label)!.props.onPress());
+      assert.deepEqual(picker.checked(), [label]);
+      assert.equal(picker.root.root.findAllByType("ThinkingSlider" as never).length, 0, "no thinking levels are offered");
+      assert.equal(picker.sheet().actionDisabled, false);
+      await act(async () => picker.sheet().onAction());
+      // The alias's saved Low level is dropped, and the id is never swapped for the alias.
+      assert.deepEqual(writes, [["host-b", "setModel", "global", null, { model: id, provider: "claude" }]]);
+
+      // Once saved, reopening checks the same listing.
+      settings = { model: writes[0][4] as ModelChoice };
+      const reopened = await open();
+      assert.deepEqual(reopened.checked(), [label]);
+      assert.equal(reopened.sheet().actionDisabled, true);
+    });
   }
 });
