@@ -153,6 +153,15 @@ test("Threads keeps channels separate, searchable and actionable without picking
   assert.deepEqual(view.titles(), first);
   await press("New channel");
   assert.deepEqual(ctx.routes, [{ pathname: "/topic-channel", params: { fromThreads: "1" } }]);
+  await view.touch("Launch hub");
+  const menu = view.touchable("Launch hub").findByType("HoldMenu" as never);
+  const ids = menu.props.actions.map((action: { id: string }) => action.id);
+  assert.ok(ids.includes("edit-channel") && ids.includes("pin"));
+  assert.ok(!ids.includes("rename") && !ids.includes("regen"));
+  await act(async () => menu.props.onPressAction({ nativeEvent: { event: "edit-channel" } }));
+  assert.deepEqual(ctx.routes.at(-1), { pathname: "/topic-channel", params: { chatId: "topic" } });
+  const row = view.row("Launch hub");
+  assert.ok(row.props.accessibilityActions.some((a: { name: string }) => a.name === "edit-channel"));
 });
 
 test("read-only viewers can open a channel without creation controls", async t => {

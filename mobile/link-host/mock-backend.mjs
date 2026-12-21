@@ -2502,7 +2502,7 @@ export class MockBackend {
     const result = await fn.apply(this, callArgs);
     const principal = context.principal;
     if (principal?.kind === "member") {
-      if (method === "createChat" || method === "createGroupChat" || method === "createTopicChannel" || method === "forkChat" || method === "spaces.newPanel" || method === "spaces.ask") {
+      if (method === "createChat" || method === "createGroupChat" || method === "forkChat" || method === "spaces.newPanel" || method === "spaces.ask") {
         const chat = this.state.chats.find((item) => item.id === (result?.chatId ?? result));
         if (chat) chat.createdBy = principal.memberId;
       }
@@ -4596,7 +4596,9 @@ export class MockBackend {
     },
     createTopicChannel(botIds, title, purpose) {
       const fields = topicFields(this, botIds, title, purpose);
-      const chat = { id: "chat-" + randomUUID().slice(0, 8), ...fields, time: now(), createdAt: now(), messages: [] };
+      const person = this.caller?.id ?? "owner";
+      const chat = { id: "chat-" + randomUUID().slice(0, 8), ...fields, time: now(), createdAt: now(), messages: [],
+        ...(person !== "owner" && { createdBy: person }) };
       this.state.chats.unshift(chat);
       return chat.id;
     },

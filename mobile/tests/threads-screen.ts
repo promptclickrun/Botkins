@@ -277,6 +277,8 @@ export function threadsScreen({ chats, bots = [{ id: "b1", name: "Glory", role: 
   const boardRn = { ...rn, View: MeasuredView };
   const rowsMod = phoneModule("../src/features/chat/ThreadRows", {
     "expo-router": { router },
+    "./useTopicChannelAccess": { useCanEditTopicChannel: () => canChat && capabilities.includes("topic-channel-v1") },
+    "./titleActions": { regenerateTitleAction: { id: "regen", title: "Regenerate title" } },
     "./ChannelIcon": phoneModule("../src/features/chat/ChannelIcon", { "lucide-react-native": iconProxy }),
     "lucide-react-native": iconProxy,
     "react-native": boardRn,

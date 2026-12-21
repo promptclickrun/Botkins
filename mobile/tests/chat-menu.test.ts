@@ -431,7 +431,7 @@ test("in-chat archive errors stay on the chat; regular archive leaves; restore s
 });
 
 test("Threads long-press menu in ChatBoard keeps both Archive/Restore and Delete with confirmation", async (t) => {
-  const main = makeChat({ id: "c-main", botId: "b1", title: "Main chat", main: true, time: 3000 });
+  const main = makeChat({ id: "c-main", botId: "b1", title: "Main chat", main: true, pinned: true, time: 3000 });
   const regular = makeChat({ id: "c-reg", botId: "b1", title: "Design review", time: 2000 });
   const archived = makeChat({ id: "c-arch", botId: "b1", title: "Archived thread", archived: true, time: 1000 });
   const ctx = threadsScreen({ chats: [main, regular, archived] });
@@ -443,7 +443,7 @@ test("Threads long-press menu in ChatBoard keeps both Archive/Restore and Delete
     return touchNode.findByType("HoldMenu" as never);
   };
 
-  // Active Main chat row keeps both Archive and destructive Delete.
+  // A pinned Main remains in Threads and keeps both Archive and destructive Delete.
   await view.touch("Main chat");
   const mainMenu = holdMenuFor("Main chat");
   const mainIds = (mainMenu.props.actions as { id: string; attributes?: { destructive?: boolean } }[]).map((a) => a.id);

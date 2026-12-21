@@ -15,6 +15,8 @@ import { completedOf } from "./threadsOrder";
 import { trackResource } from "@/state/ledger";
 import { ChannelIcon } from "./ChannelIcon";
 import { isChannel } from "./channelRows";
+import { useCanEditTopicChannel } from "./useTopicChannelAccess";
+import { regenerateTitleAction } from "./titleActions";
 import { SWIPE_READ } from "./readSwipe";
 import { type RowNode, ThreadBoardContext, type ThreadLook, ThreadLookContext, useRowTouch } from "./threadBoard";
 import type { ArchivedItem, ChannelsItem, ChatItem, EmptyItem, LabelItem, PinItem, ThreadItem, WorkersItem } from "./threadItems";
@@ -209,7 +211,13 @@ function SwipeMark({ unread }: { unread: boolean }) {
   );
 }
 
-const ChatRow = memo(function ChatRow({ item }: { item: ChatItem }) {
+// Only a mounted topic row needs live access to its channel editor.
+function TopicRow({ item }: { item: ChatItem }) {
+  const canEdit = useCanEditTopicChannel(item.chat);
+  return <ChatRow item={item} editChannel={canEdit} />;
+}
+
+const ChatRow = memo(function ChatRow({ item, editChannel }: { item: ChatItem; editChannel?: boolean }) {
   const look = use(ThreadLookContext)!;
   const board = use(ThreadBoardContext)!;
   const state = useChatActivity(item.chat.id);
@@ -218,7 +226,18 @@ const ChatRow = memo(function ChatRow({ item }: { item: ChatItem }) {
   const live = threadActivity(item, state);
   const label = [item.title, ...item.participants.map((bot) => bot?.name), item.hostName,
     live || item.preview, item.unread && "unread", item.chat.pinned && "pinned"].filter(Boolean).join(", ");
-  const actions = board.a11yActionsOf(item);
+  const channel = isChannel(item.chat);
+  const regularActions = board.a11yActionsOf(item);
+  const regularMenu = touch ? board.menuOf(item) : NO_ACTIONS;
+  // A project owns its name. A topic edits name, purpose and agents together.
+  const actions = channel ? (regularActions ?? []).filter(a => a.name !== regenerateTitleAction.id) : regularActions;
+  const menu = channel && touch ? regularMenu.filter(a => a.id !== "rename" && a.id !== regenerateTitleAction.id) : regularMenu;
+  const edit = () => router.push({ pathname: "/topic-channel", params: { chatId: item.chat.id } } as Href);
+  const pick = (id: string, accessible = false) => {
+    if (editChannel && id === "edit-channel") return edit();
+    if (accessible) board.onA11yAction(item, id);
+    else board.onMenu(item, id);
+  };
   return (
     <View
       ref={node}
@@ -231,7 +250,8 @@ const ChatRow = memo(function ChatRow({ item }: { item: ChatItem }) {
     >
       {touch === 1 && item.nextUnread !== null && <SwipeMark unread={item.nextUnread} />}
       <Animated.View style={touch === 1 ? board.slide : touch === 2 ? HIDDEN : undefined}>
-        <HoldMenu actions={touch ? board.menuOf(item) : NO_ACTIONS} onPressAction={(event) => board.onMenu(item, event.nativeEvent.event)}>
+        <HoldMenu actions={editChannel && touch ? [{ id: "edit-channel", title: "Edit channel", image: "pencil" }, ...menu] : menu}
+          onPressAction={event => pick(event.nativeEvent.event)}>
           <Tap
             onPress={() => board.open(item.chat.id)}
             sink={1}
@@ -240,8 +260,8 @@ const ChatRow = memo(function ChatRow({ item }: { item: ChatItem }) {
             accessibilityLabel={label}
             accessibilityHint="Long press for more"
             accessibilityState={item.picked ? { selected: true } : undefined}
-            accessibilityActions={actions}
-            onAccessibilityAction={actions ? (event) => board.onA11yAction(item, event.nativeEvent.actionName) : undefined}
+            accessibilityActions={editChannel ? [{ name: "edit-channel", label: "Edit channel" }, ...(actions ?? [])] : actions}
+            onAccessibilityAction={actions || editChannel ? event => pick(event.nativeEvent.actionName, true) : undefined}
             style={[ROW, { minHeight: look.rowMin }, item.picked && { backgroundColor: look.colors.sunken }]}
           >
             <ChatRowBody item={item} state={state} look={look} inList={touch !== 2} />
@@ -364,7 +384,7 @@ function EmptyRow({ item }: { item: EmptyItem }) {
 export const ThreadRow = memo(function ThreadRow({ item }: { item: ThreadItem }) {
   switch (item.type) {
     case "chat":
-      return <ChatRow item={item} />;
+      return item.chat.topicChannel ? <TopicRow item={item} /> : <ChatRow item={item} />;
     case "workers":
       return <WorkersRow item={item} />;
     case "pin":

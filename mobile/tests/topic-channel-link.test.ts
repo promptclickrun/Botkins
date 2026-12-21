@@ -63,6 +63,15 @@ test("a channel named New chat keeps its name after the first voice message", ()
   assert.equal(chat.title, "New chat");
 });
 
+test("a member's channel has its creator from the first snapshot", async () => {
+  const backend = new MockBackend({ speed: 0.01 });
+  const agent = (backend.state.bots as Bot[]).find((bot) => !bot.hidden)!;
+  const principal = { kind: "member", memberId: "m_a" };
+  const created = backend.call("createTopicChannel", [[agent.id], "Travel", "", "m_b"], { principal });
+  assert.equal(backend.state.chats[0].createdBy, "m_a");
+  assert.equal(await created, backend.state.chats[0].id);
+});
+
 test("a paired phone starts a single-agent channel, changes its Lead and keeps its messages", async (t) => {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "botkins-topic-")));
   const backend = new MockBackend({ speed: 0.01 });
