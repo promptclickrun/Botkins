@@ -851,9 +851,9 @@ const approvalHelp: Record<Values["approval"], string> = {
 
 /** What each Work in chat choice does (the phone's words too: mobile/src/features/settings/Chat.tsx). */
 const WORK_HELP: Record<WorkInChat, string> = {
-  off: "Off: right-click a reply to see the work.",
-  lines: "Lines: click the summary above a reply to see the work.",
-  full: "Full: show the work expanded above the reply.",
+  off: "Show only typing dots while the bot works.",
+  lines: "Show the latest update. Click to see the work.",
+  full: "Show work as it happens. Fold it when the reply starts.",
 };
 
 export function ChatDisplaySettings({
@@ -884,7 +884,7 @@ export function ChatDisplaySettings({
   const updatesOn = settings.showUpdates !== false;
   const thinkingOn = settings.showThinking !== false;
   const toolsOn = settings.tools !== false;
-  // Work in chat controls how finished work folds after a turn ends; Updates, Thinking, and Tool
+  // Work in chat controls the live presentation. Updates, Thinking, and Tool
   // calls independently control whether each kind shows at all. Gate newer keys by host capability.
   const syncWork = (nextWork: WorkInChat) => {
     saveChatDisplay({ work: nextWork, showThinking: thinkingOn, tools: toolsOn, ...pairOfWork(nextWork), stepsPicked: true, thinkingPicked: true });

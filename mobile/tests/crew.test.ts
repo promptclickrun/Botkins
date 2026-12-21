@@ -37,7 +37,7 @@ test("while a turn runs, its helpers are no row in the chat: the rail's Agents s
 
 test("once the turn ended, finished crew is said in the turn's line; a still-running command stays reachable through the turn's activity", () => {
   const done = run({ status: "Completed", finished: at(20), steps: steps.map((s) => ({ ...s, status: "Done", finished: s.started + 1000 })), agents: [helper("h1", 3, { status: "Done", finished: at(9), result: "Found two places." })] });
-  for (const work of ["lines", "full"] as const) {
+  for (const work of ["off", "lines", "full"] as const) {
     const items = chatTimeline(input({ messages: [ask, reply], runs: { r1: done }, prefs: { work } }));
     assert.deepEqual(kinds(items), ["user", "assistant", "fold"], work);
     const fold = items.at(-1);
@@ -45,8 +45,6 @@ test("once the turn ended, finished crew is said in the turn's line; a still-run
     assert.match(fold.line, /1 helper finished/);
     assert.equal(fold.extra, "1 helper finished");
   }
-  // With Off there is no line: the work is the message menu's and the rail's.
-  assert.deepEqual(kinds(chatTimeline(input({ messages: [ask, reply], runs: { r1: done }, prefs: { work: "off" } }))), ["user", "assistant"]);
   // A background command still running after its turn ended: no card in the chat; the line opens the
   // activity, whose Crew section lists it with Stop (RunActivity.tsx).
   const dev = step("dev", 2, { background: true, status: "Running", finished: undefined });

@@ -47,13 +47,13 @@ export function LiveWork({ chatId, ripple, status, background = true, writing = 
   const showThinking = useChatPrefs(prefs => prefs.showThinking);
   const body = useApp(state => visible && showThinking && status && !status.reasoningIds ? state.texts[chatId] : undefined);
   const thinking = visible && showThinking && status ? resolveLiveBody(status, body, run).thinking : "";
-  const headline = thoughtHeadline(thinking);
   const tools = useChatPrefs((prefs) => prefs.tools);
   const workers = useChatWorkers(chatId);
   const updates = useChatPrefs(prefs => prefs.updates);
   const intent = useApp(state => visible && updates ? state.parts.live?.intents?.[chatId] : undefined);
   const reasoning = showThinking ? run?.reasoning : undefined;
-  const expandable = !!run && (tools || !!thinking || !!reasoning?.length);
+  const older = status?.updates;
+  const expandable = !!run && (tools || !!thinking || !!reasoning?.length || !!older?.length);
   // A choice for a running turn in Lines must not override Full, or vice versa.
   const key = (work === "full" ? "live-full:" : "live:") + chatId + ":" + (run?.id ?? "live");
   const open = useFoldOpen(key, work === "full") && expandable;
@@ -61,22 +61,25 @@ export function LiveWork({ chatId, ripple, status, background = true, writing = 
   const counts = workCounts(rows);
   const fallback = liveAction(run, { intent, tools });
   const active = tools ? foregroundStep(run?.steps) : undefined;
+  const thoughtId = status?.reasoningIds?.at(-1);
+  const started = active && thoughtId ? reasoning?.findLast(item => item.id === thoughtId)?.started : undefined;
+  const headline = active && (started ?? 0) <= active.started ? "" : thoughtHeadline(thinking);
   // The calls are grouped only while the trail is open.
   const trail = useMemo(() => {
     if (!open || !run) return null;
     const steps = tools ? trailSteps(run, true) : [];
     return {
-      lines: foldStory(liveEntries(steps, reasoning, thinking)),
+      lines: foldStory(liveEntries(steps, reasoning, thinking, older)),
       steps: new Map(steps.map(step => [step.id, step])),
     };
-  }, [open, run, tools, reasoning, thinking]);
+  }, [open, run, tools, reasoning, thinking, older]);
   const hint = background ? backgroundWords(counts) : "";
   const waiting = needsYouWords(counts.waiting);
   const detail = [hint, waiting, counts.failed && `${counts.failed} failed`].filter(Boolean).join(", ");
   return (
     <View testID="live-work">
       {trail && run && (
-        <TrailList chatId={chatId} runId={run.id} lines={trail.lines} steps={trail.steps} rows={rows}>
+        <TrailList live chatId={chatId} runId={run.id} lines={trail.lines} steps={trail.steps} rows={rows}>
           {active && <StepLine key={active.id} chatId={chatId} runId={run.id} step={active} height={WORK_LINE} />}
         </TrailList>
       )}

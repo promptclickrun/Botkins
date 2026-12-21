@@ -172,13 +172,13 @@ test("folded, from an older computer: the steps and the steer's place are in the
   assert.deepEqual(inside(items), ["step:s1", "step:h1", "step:s2", "you:Only staging, please", "step:s3", "step:s4"]);
 });
 
-test("the line's story holds the thoughts, whatever Work in chat is; Off draws no line", () => {
+test("the line's story holds the thoughts, whatever Work in chat is", () => {
   const lines = chatTimeline(input({ timeline: true, messages: worked, runs: { r1 } }));
   assert.equal(inside(lines)[0], "thought:Read the deploy log before anything.");
   const full = chatTimeline(input({ timeline: true, messages: worked, runs: { r1 }, prefs: { work: "full" } }));
   assert.equal(inside(full)[0], "thought:Read the deploy log before anything.");
   const off = chatTimeline(input({ timeline: true, messages: worked, runs: { r1 }, prefs: { work: "off" } }));
-  assert.equal(off.some((item) => item.kind === "fold"), false, "Off: the reply alone; the work is in the message menu and the rail");
+  assert.deepEqual(inside(off), inside(lines));
 });
 
 test("the line holds every call, and calls a failure out", () => {
@@ -214,12 +214,12 @@ const underWay = (prefs: Partial<TurnPrefs>) => chatTimeline(input({ timeline: t
 
 test("while a turn runs, its steps are the rail's: the chat has what was said, and the text being written", () => {
   for (const work of ["off", "lines", "full"] as const) {
-    assert.deepEqual(shape(underWay({ work })), ["user:Do the thing", "text:Let me look at the logs.", "user:Staging", "text:Staging it is.", "live:Deploying"], work);
+    assert.deepEqual(shape(underWay({ work })), ["user:Do the thing", "user:Staging", ...(work === "off" ? [] : ["text:Staging it is."]), "live:Deploying"], work);
   }
   const text = underWay(FOLDED).at(-1);
   assert.ok(text?.kind === "live" && text.reserve, "the text keeps room for the reply's footer and line, so it stays put when it becomes the reply");
   const off = underWay({ work: "off" }).at(-1);
-  assert.ok(off?.kind === "live" && !off.reserve, "Off draws no line, so it keeps no room for one");
+  assert.ok(off?.kind === "live" && off.reserve, "Off also keeps space for the completion");
 });
 
 test("from live to finished the reply keeps its place and the line appears under it", () => {
@@ -238,7 +238,7 @@ test("from an older computer, a turn under way is cut by the phone's marks", () 
   const steer: Message = { role: "user", text: "Use staging", steeredRunId: "r1", time: at(5) };
   const marks = { r1: { marks: { "s:a": 0, "s:b": 9, ["p:" + at(5) + ":11"]: 9, "s:c": 22 }, text: "Checking. Now staging. Almost" } };
   const items = chatTimeline(input({ messages: [ask, steer], running: run({ steps: [step("a", 1), step("b", 3), step("c", 7, { status: "Running" })] }), live: { stream: "Checking. Now staging. Almost" }, marks }));
-  assert.deepEqual(shape(items), ["user:Do the thing", "text:Checking.", "user:Use staging", "text:Now staging.", "live:Almost"]);
+  assert.deepEqual(shape(items), ["user:Do the thing", "user:Use staging", "text:Now staging.", "live:Almost"]);
 });
 
 // ── Updates ──────────────────────────────────────────────────────────────────────────────────────
@@ -333,10 +333,11 @@ test("only the newest interim text of a live turn is marked active; finished int
   assert.deepEqual(
     liveTexts.map((t) => ({ text: t.text, active: !!t.active })),
     [
-      { text: "Let me look at the logs.", active: false },
       { text: "Staging it is.", active: true },
     ],
   );
+  const status = liveItems.find(item => item.kind === "live");
+  assert.deepEqual(status?.updates?.map(note => note.text), ["Let me look at the logs."]);
   // Once the turn finishes, its interim texts are in its line, not the chat.
   const reply: Message = { role: "assistant", text: "Deployed.", runId: "r1", time: at(10) };
   const done = { ...liveRun, status: "Completed", finished: at(11), steps: liveSteps.map((s) => ({ ...s, status: "Done" })) };

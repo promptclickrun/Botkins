@@ -26,7 +26,7 @@ export function LiveStatus({ headline, step, fallback, waiting, open, toggle, de
   const action = waiting ? fallback : headline || summary?.label || fallback;
   const Icon = summary?.icon === "images" ? Images : summary?.icon === "places" ? MapPin : summary?.icon === "web" ? Globe : undefined;
   const line = (color: "ink" | "muted" | "warning") => (
-    <T variant="subhead" color={color} numberOfLines={headline || waiting ? undefined : 1} style={{ fontSize: 15, lineHeight: 21 }}>{action}</T>
+    <T variant="subhead" color={color} numberOfLines={waiting ? undefined : 2} style={{ fontSize: 15, lineHeight: 21 }}>{action}</T>
   );
   const content = (
     <View style={{ ...workWidth, flexDirection: "row", alignItems: "center", gap: 6 }}>

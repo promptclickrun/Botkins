@@ -29,8 +29,8 @@ const BUSY_DELIVERY: { value: ChatPrefs["busyDelivery"]; label: string; subtitle
 // Work in chat (src/features/chat/fold.ts; the words are the desktop app's too). Controls live work and the summary above a reply.
 const WORK: { value: ChatPrefs["work"]; label: string; subtitle: string }[] = [
   { value: "off", label: "Off", subtitle: "Show only typing dots while the bot works" },
-  { value: "lines", label: "Lines", subtitle: "Tap the summary to expand the work" },
-  { value: "full", label: "Full", subtitle: "Expand work as it happens and above the reply" },
+  { value: "lines", label: "Lines", subtitle: "Show the latest update. Tap to see the work." },
+  { value: "full", label: "Full", subtitle: "Show work as it happens. Fold it when the reply starts." },
 ];
 const THREADS_MENU_MODES: { value: Prefs["threadsMenuMode"]; label: string; subtitle: string }[] = [
   { value: "auto-close", label: "Auto-close", subtitle: "Closes when you pick a chat" },

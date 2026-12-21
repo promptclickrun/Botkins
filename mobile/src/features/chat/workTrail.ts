@@ -2,6 +2,7 @@
 // of calls and rows for each helper, worker and background command.
 // No React Native imports, so tests/work-trail.test.ts runs it.
 import type { Run, Step } from "@/link/types";
+import type { LiveUpdate } from "./turn";
 import type { FoldEntry } from "./fold";
 import { isBridgeWrapperTool, isLookupStep, stepHeadline } from "./activityModel";
 import { crewOf, storySteps } from "./activityStory";
@@ -45,8 +46,9 @@ export function trailSteps(run: Run, live: boolean): Step[] {
 }
 
 /** Interleave thoughts and calls as in the reply fold. The active call gets its own detail row. */
-export function liveEntries(steps: Step[], reasoning: Run["reasoning"], fallback?: string): FoldEntry[] {
+export function liveEntries(steps: Step[], reasoning: Run["reasoning"], fallback?: string, updates: LiveUpdate[] = []): FoldEntry[] {
   const entries = [
+    ...updates.map(({ at, key, text }) => ({ at, entry: { kind: "text" as const, key, text } })),
     ...(reasoning ?? []).filter(thought => thought.text.trim()).map(thought => ({
       at: thought.started, entry: { kind: "thought" as const, key: "t" + thought.id, text: thought.text },
     })),

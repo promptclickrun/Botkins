@@ -7,13 +7,12 @@
 // line (two lines, then "more"), what the bot said and where the person steered, one line for each
 // group of calls ("Read 3 files, searched files") that opens to the calls themselves, a failed call
 // as a line of its own in the danger colour, and a row for each helper, worker and background
-// command the turn started. "Log" opens the whole activity. Work in chat Full opens the line by
-// default; the person's choice for a turn wins. The live turn's trail above Ripple uses the same
+// command the turn started. "Log" opens the whole activity. Completed work starts collapsed. The live turn's trail above Ripple uses the same
 // rows (LiveSegment.tsx). The story rule is shared with the desktop app (workStory.ts, via fold.ts).
 import { router } from "expo-router";
 import { Bot, ChevronDown, ChevronRight, CircleX, CornerDownRight, Lightbulb, MessageSquareText, SquareTerminal, TriangleAlert } from "lucide-react-native";
 import { type ComponentRef, memo, type ReactNode, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { StyleSheet, View } from "react-native";
+import { ScrollView, StyleSheet, View } from "react-native";
 import Animated, { FadeIn, ReduceMotion } from "react-native-reanimated";
 import { create } from "zustand";
 import type { Run, Step } from "@/link/types";
@@ -210,13 +209,28 @@ export function WorkerLine({ chatId, runId, row }: { chatId: string; runId: stri
 }
 
 /** Work on a hairline: the story lines, then the rows for work the turn started, then anything the caller adds (the live turn's current action). */
-export function TrailList({ chatId, runId, lines, steps, rows, children }: { chatId: string; runId: string; lines: StoryLine[]; steps: Map<string, Step>; rows: readonly WorkRow[]; children?: ReactNode }) {
+export function TrailList({ chatId, runId, lines, steps, rows, children, live }: { live?: boolean; chatId: string; runId: string; lines: StoryLine[]; steps: Map<string, Step>; rows: readonly WorkRow[]; children?: ReactNode }) {
   const { colors } = useTheme();
+  const scroll = useRef<ComponentRef<typeof ScrollView>>(null);
+  const follow = useRef(true);
   return (
     <Animated.View entering={FadeIn.duration(160).reduceMotion(ReduceMotion.System)} style={{ marginLeft: RULE.left, paddingLeft: RULE.gap, borderLeftWidth: StyleSheet.hairlineWidth * 2, borderLeftColor: colors.line }}>
-      {lines.map((line) => (line.kind === "stretch" || line.kind === "failed" ? <WorkLineRow key={line.key} chatId={chatId} runId={runId} line={line} steps={steps} /> : <NoteLine key={line.key} line={line} />))}
-      {rows.map((row) => <WorkerLine key={row.key} chatId={chatId} runId={runId} row={row} />)}
-      {children}
+      <ScrollView
+        ref={scroll}
+        nestedScrollEnabled
+        style={{ maxHeight: WORK_LINE * 7 }}
+        keyboardShouldPersistTaps="handled"
+        onScroll={live ? ({ nativeEvent: e }) => {
+          follow.current = e.contentOffset.y + e.layoutMeasurement.height >= e.contentSize.height - 20;
+        } : undefined}
+        onContentSizeChange={live ? () => {
+          if (follow.current) scroll.current?.scrollToEnd({ animated: false });
+        } : undefined}
+      >
+        {lines.map((line) => (line.kind === "stretch" || line.kind === "failed" ? <WorkLineRow key={line.key} chatId={chatId} runId={runId} line={line} steps={steps} /> : <NoteLine key={line.key} line={line} />))}
+        {rows.map((row) => <WorkerLine key={row.key} chatId={chatId} runId={runId} row={row} />)}
+        {children}
+      </ScrollView>
     </Animated.View>
   );
 }
@@ -264,7 +278,7 @@ export function useAnchoredFold(key: string, byDefault: boolean, hold?: FoldHold
  */
 export function WorkStory({ chatId, item, hold }: { chatId: string; item: Extract<Item, { kind: "fold" }>; hold?: FoldHold }) {
   const { colors } = useTheme();
-  const { open, line, whole, toggle } = useAnchoredFold(chatId + ":" + item.run.id, !!item.open, hold);
+  const { open, line, whole, toggle } = useAnchoredFold(chatId + ":" + item.run.id, false, hold);
   const workers = useChatWorkers(chatId);
   const rows = useMemo(() => item.hideJobs ? [] : workRows(item.run, workers), [item.run, item.hideJobs, workers]);
   const words = workedLine(item, workCounts(rows));

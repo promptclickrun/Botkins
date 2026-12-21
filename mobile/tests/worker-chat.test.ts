@@ -41,7 +41,7 @@ test("a subagent's page reads as a chat, and its message box sends to the worker
   const preview = await mount(live);
   const dots = preview.root.root.findByType("Ripple");
   const status = () => preview.root.root.findByProps({ testID: "live-action" });
-  assert.equal(status().props.accessibilityLabel, "Reviewing relay");
+  assert.equal(status().props.accessibilityLabel, "Read held-wake.test.ts");
   assert.equal(status().props.accessibilityState.expanded, true);
   assert.equal(status().findAllByType("Down").length, 0);
   assert.equal(dots.parent!.children.at(-1), dots);

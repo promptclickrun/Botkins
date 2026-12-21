@@ -3,7 +3,7 @@
 // desktop/src/shared/workStory.ts).
 import type { Run, Step } from "@/link/types";
 import { classifyStep, isBridgeWrapperTool, isLookupStep, parseStepInput, stepHeadline, summarizeSteps, toolKind } from "./activityModel";
-import { errorExcerpt, isWorkInChat, type StoryEntry, type StoryLine, storyLines, type StoryWorkStep, workFromPair, type WorkInChat, workTime } from "../../../../desktop/src/shared/workStory";
+import { updateWords, errorExcerpt, isWorkInChat, type StoryEntry, type StoryLine, storyLines, type StoryWorkStep, workFromPair, type WorkInChat, workTime } from "../../../../desktop/src/shared/workStory";
 
 export { WORK_IN_CHAT, type WorkInChat } from "../../../../desktop/src/shared/workStory";
 
@@ -68,7 +68,7 @@ export const stepCount = (steps: number): string => steps ? steps + (steps === 1
 /** A step as the story reads it: its kind and headline in this phone's words, an edit's lines, and what failed. */
 export function storyStep(step: Step): StoryWorkStep {
   const kind = classifyStep(step) ?? "tool";
-  const parsed = kind === "edit" || kind === "write" || step.status === "Failed" ? parseStepInput(step) : undefined;
+  const parsed = kind === "read" || kind === "edit" || kind === "write" || step.status === "Failed" ? parseStepInput(step) : undefined;
   const diff = parsed?.diff;
   const error = step.status === "Failed" ? errorExcerpt(step.output) : undefined;
   return {
@@ -78,6 +78,7 @@ export function storyStep(step: Step): StoryWorkStep {
     ...(typeof step.finished === "number" && { finished: step.finished }),
     kind,
     headline: stepHeadline(step, parsed),
+    ...(kind === "read" && parsed?.filePath && { readPath: parsed.filePath }),
     ...(diff && (kind === "edit" || kind === "write") && { added: diff.added, removed: diff.removed }),
     ...(error && { error }),
   };
@@ -98,7 +99,7 @@ export function foldStory(entries: readonly FoldEntry[]): StoryLine[] {
       story.push({ kind: "step", key: entry.key, step: storyStep(entry.step) });
     } else if (entry.kind === "text") {
       // Its attachments are a row of their own in the chat (turn.ts): the line keeps the words.
-      const words = entry.text.split("\n").filter((line) => !/^\s*MEDIA:/.test(line)).join("\n").trim();
+      const words = updateWords(entry.text);
       if (words) story.push({ kind: "said", key: entry.key, text: words });
     } else story.push({ kind: entry.kind, key: entry.key, text: entry.text });
   }

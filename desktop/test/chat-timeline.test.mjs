@@ -249,9 +249,10 @@ test("latestActiveInterimKey marks only the newest non-empty interim while a run
     { role: "assistant", text: "Tracing client.ts", interim: true, runId: "run-active", time: 110 },
     { role: "assistant", text: "Patching reducer", interim: true, runId: "run-active", time: 120 },
     { role: "assistant", text: "   ", interim: true, runId: "run-active", time: 130 },
+    { role: "assistant", text: "MEDIA: /tmp/chart.png", interim: true, runId: "run-active", time: 140 },
   ];
   const events = orderedRunEvents(working, messages);
-  assert.equal(latestActiveInterimKey(events, true), "interim-2", "ignores trailing whitespace-only interim");
+  assert.equal(latestActiveInterimKey(events, true), "interim-2", "ignores trailing whitespace or media-only interim");
   assert.equal(latestActiveInterimKey(events, false), undefined, "completed turns have no active interim");
 });
 

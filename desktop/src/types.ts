@@ -4488,7 +4488,7 @@ export type Preferences = {
   defaultProjectRef?: string;
   /** Default action when sending a message while a reply is running: steer (default), queue, or interrupt. */
   busyDelivery?: import("./chatDisplay").ChatDisplay["busyDelivery"];
-  /** Settings › Chat › Work in chat (chatDisplay.ts): how finished work folds after a turn ends. */
+  /** Settings › Chat › Work in chat (chatDisplay.ts): how live work appears. */
   work?: import("./shared/workStory").WorkInChat;
   /** Settings › Chat › Tool calls (chatDisplay.ts): show tool calls and code steps in the chat. */
   tools?: boolean;

@@ -1,0 +1,10 @@
+[
+  {
+    "source": "mobile/src/features/chat/useFeedItems.ts",
+    "client": "Mobile",
+    "route": "Chat feed with a partially filled card above a live turn",
+    "action": "Type a partial answer, scroll away, switch between Off and Full, then start a streaming reply in Off and return to the card.",
+    "outcome": "The work folds above the streaming reply. One card action target remains mounted and retains the partial answer. Display changes send no action and produce no receipt or continuation. Verified with the React renderer and stand-in list and card. Native phone and Duo gestures remain unverified.",
+    "test": "mobile/tests/chat-feed.test.ts"
+  }
+]

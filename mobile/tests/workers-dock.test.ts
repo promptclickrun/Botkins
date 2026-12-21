@@ -206,7 +206,7 @@ function loadLiveWork(state: { running: Record<string, Run>; intents?: Record<st
   const workers = { useChatWorkers: () => state.workers ?? [], openWorker: (row: { id: string }) => pushed.push({ worker: row.id }) };
   const foldRow = phoneModule("../src/features/chat/FoldRow", {
     "expo-router": router, "lucide-react-native": icons,
-    "react-native": { View: "View", StyleSheet: { hairlineWidth: 0.5 } },
+    "react-native": { View: "View", ScrollView: "ScrollView", StyleSheet: { hairlineWidth: 0.5 } },
     "react-native-reanimated": { __esModule: true, default: { View: "AnimatedView" }, FadeIn: motion, ReduceMotion: { System: "system" } },
     "@/ui": ui, "./bits": { workWidth: {} }, "./workers": workers,
     "./WorkRows": { mostIcon: () => "StepIcon", StepLine: "StepLine" },
@@ -285,15 +285,19 @@ test("the thought above the dots updates during a search and keeps its marks and
   const update = () => act(async () => screen.root.update(render()));
   const action = () => byId(screen, "live-action")[0];
   const marks = () => action().findAllByType("BrandIcon" as never).map(node => node.props.id);
-  assert.equal(allText(action()).trim(), "Comparing fares");
+  assert.match(allText(action()), /Searching 2 websites/);
+  assert.equal(action().findByType("T" as never).props.numberOfLines, 2);
   assert.deepEqual(marks(), ["aa", "delta"]);
-  assert.doesNotMatch(allText(screen.root.root), /Checking airline|Searching/);
+  assert.doesNotMatch(allText(screen.root.root), /Checking airline|Comparing fares/);
   const dots = screen.root.root.findByType("Ripple" as never);
-  state.running.c1 = { ...run, reasoning: [{ ...run.reasoning![0], text: "**Checking stops**\n\nComparing nonstop flights." }] };
+  state.running.c1 = { ...run, reasoning: [{ ...run.reasoning![0], started: T0 + 3, text: "**Checking stops**\n\nComparing nonstop flights." }] };
   await update();
   assert.equal(allText(action()).trim(), "Checking stops");
   assert.deepEqual(marks(), ["aa", "delta"]);
   await act(async () => action().props.onPress());
+  const history = screen.root.root.findByType("ScrollView" as never);
+  assert.equal(history.props.nestedScrollEnabled, true);
+  assert.ok(history.props.style.maxHeight > 0 && history.props.style.maxHeight <= 320);
   assert.match(allText(screen.root.root), /Comparing nonstop flights/);
   assert.equal(screen.root.root.findByType("StepLine" as never).props.step, step);
   assert.deepEqual(marks(), ["aa", "delta"]);
@@ -304,7 +308,7 @@ test("the thought above the dots updates during a search and keeps its marks and
   assert.doesNotMatch(allText(screen.root.root), /Checking stops|nonstop/);
   state.showThinking = true;
   for (const [name, icon] of [["web_search", "Globe"], ["image_search", "Images"], ["places_search", "MapPin"]]) {
-    state.running.c1 = { ...run, steps: [{ ...step, name, input: "{}" }] };
+    state.running.c1 = { ...run, steps: [{ ...step, name, started: T0, input: "{}" }] };
     await update();
     assert.equal(action().findAllByType(icon as never).length, 1);
     assert.equal(allText(action()).trim(), "Comparing fares");

@@ -256,7 +256,7 @@ test("a new step, a new message and a reply's words draw only what changed", asy
 });
 
 test("the footer owns the active thought until the reply starts, with no duplicate live row", async t => {
-  const run: Run = { id: "next", chatId: "c", title: "Next", time: T0, status: "Working",
+  let run: Run = { id: "next", chatId: "c", title: "Next", time: T0, status: "Working",
     reasoning: [{ id: "t", started: T0 + 10, text: "Checking a file" }] };
   const chat = { ...longChat(0), total: 1, messages: [{ role: "user", text: "Next", time: T0, runId: run.id }] };
   const view = mergeChat(undefined, chat as never);
@@ -281,6 +281,17 @@ test("the footer owns the active thought until the reply starts, with no duplica
   assert.equal(items().status, undefined);
   assert.equal(items().writing, true);
   assert.deepEqual(items().rows.slice(-2).map(row => row.kind), ["fold", "live"]);
+  // A tool resumes while the last stream still has text.
+  run = { ...run, steps: [{ id: "read", name: "read", label: "Read note", status: "Running", started: T0 + 20 }] };
+  await act(async () => {
+    useApp.setState({ running: { c: run } });
+    screen.root.update(el(Screen));
+  });
+  assert.equal(items().writing, false);
+  assert.deepEqual(items().status.reasoningIds, ["t"]);
+  assert.equal(items().live, true);
+  await act(async () => prefs.useChatPrefs.setState({ work: "off" }));
+  assert.equal(items().live, false);
 });
 
 test("Ripple stays mounted below tools, replies and quiet gaps, but only moves above the composer in a visible chat", async t => {
@@ -463,6 +474,13 @@ test("a card the person touched stays mounted when they scroll away, with what t
   statusInFooter = true;
   await act(async () => screen.root.update(el(Screen)));
   assert.equal(liveRows().length, 0, "with dots, the footer replaces the separate thought row");
+  streaming = true;
+  await act(async () => {
+    useApp.setState({ texts: { c: { stream: "Answer", thinking: "" } } });
+    prefs.useChatPrefs.setState({ work: "off" });
+    screen.root.update(el(Screen));
+  });
+  assert.deepEqual(list.now.props.data.slice(-2).map((row: feedModel.FeedRow) => row.kind), ["fold", "live"]);
   assert.equal(mounted().filter(id => id === old).length, 1, "one action target after changing work visibility");
   await act(async () => list.now.show(rows.findIndex((row) => row.key === old) - 3));
   const again = screen.root.root.findAllByType("Card" as never).find((node) => node.props.testID === old)!;

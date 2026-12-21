@@ -11,7 +11,7 @@
 // steer or thought first showed (`RunMarks`), so the text can be cut where they came.
 //
 // Work in chat (Settings › Chat; workStory.ts, shared with the desktop app) decides how a turn's
-// work shows. A finished turn folds to one quiet line above its final reply (none with Off), and
+// work shows. A finished turn folds to one quiet line above its final reply, and
 // opened it reads as story lines with a row for each helper, worker and command. While a turn runs,
 // its one action sits above Ripple (LiveSegment.tsx): the chat shows only the newest thought as it
 // streams, then the reply. No step, helper or crew is a row of its own in the chat; the turn's
@@ -22,7 +22,7 @@ import type { McpAppCard, Message, PanePanel, Reasoning, Run, Step, Subagent } f
 import { ROUTER_PROVIDER, turnTag, type RouteStep } from "@/features/models/modelRouter";
 import { isBridgeWrapperTool, isLookupStep, isStepCoveredByRail, stepHeadline } from "./activityModel";
 import { crewOf, finishedCrewLine, isBackground } from "./activityStory";
-import { workDuration, workLine, type WorkInChat } from "../../../../desktop/src/shared/workStory";
+import { updateWords, workDuration, workLine, type WorkInChat } from "../../../../desktop/src/shared/workStory";
 import { isAnswerReceipt } from "./agentRailModel";
 import { callDividers, type CallDivider } from "./agentCalls";
 import { filterRunForWorkerLedger, type ChildWorkRow } from "./childWork";
@@ -44,14 +44,16 @@ export function replyTagRun(run: Run, message: Message, group: boolean, showMode
   return turnTag(visible) ? visible : undefined;
 }
 
+export type LiveUpdate = { key: string; at: number; text: string };
+
 export type TurnPrefs = {
   /** Settings › Chat › Work in chat: how work appears during and after a turn. */
   work: WorkInChat;
   /** Interim assistant messages in the chat (Updates). Left out, they show. */
   updates?: boolean;
-  /** Chain of thought / reasoning in the chat (Thinking). Left out, follows `work !== "off"`. */
+  /** Chain of thought / reasoning in the chat (Thinking). Left out, enabled. */
   showThinking?: boolean;
-  /** Tool calls and code steps in the chat (Tool calls). Left out, follows `work !== "off"`. */
+  /** Tool calls and code steps in the chat (Tool calls). Left out, enabled. */
   tools?: boolean;
 };
 
@@ -97,10 +99,10 @@ export type Item =
    * The newest part of the turn under way: the newest thought as it streams (`thinking`, none with
    * Work in chat Off), then the text being written. Its action is above Ripple (LiveSegment.tsx).
    */
-  | { kind: "live"; key: "live"; run?: Run; thinking: string; text: string; externalReply?: boolean; /** IDs of reasoning bodies in this active segment, after its last structural boundary. */ reasoningIds?: string[]; /** The body offset already represented by legacy text rows. */ liveFrom?: number; /** A group/fallback body is raw; a single-turn body starts after its cut and trims its leading separator. */ bodyMode?: "raw" | "segment"; /** Room under the text for the turn's line, so the reply stays put when the line appears under it. */ reserve?: true }
+  | { kind: "live"; key: "live"; updates?: LiveUpdate[]; run?: Run; thinking: string; text: string; externalReply?: boolean; /** IDs of reasoning bodies in this active segment, after its last structural boundary. */ reasoningIds?: string[]; /** The body offset already represented by legacy text rows. */ liveFrom?: number; /** A group/fallback body is raw; a single-turn body starts after its cut and trims its leading separator. */ bodyMode?: "raw" | "segment"; /** Room under the text for the turn's line, so the reply stays put when the line appears under it. */ reserve?: true }
   /**
    * A turn's work as one quiet line above its reply (workStory.ts `workLine`); opened, its
-   * story lines (FoldRow.tsx). Not made with Work in chat Off.
+   * story lines (FoldRow.tsx).
    */
   | {
       kind: "fold";
@@ -124,8 +126,6 @@ export type Item =
       extra: string;
       /** How the turn ended when it didn't finish (endingOf): the line says so, never "Worked". */
       ending?: Ending["kind"];
-      /** Work in chat Full: the line starts open. */
-      open?: true;
     };
 
 /** What the phone noted about a turn it watched: the text's length when each thing first showed, and the last text it saw. */
@@ -507,16 +507,15 @@ export function chatTimeline(input: TimelineInput): Item[] {
     };
   };
   const showUpdates = prefs.updates ?? true;
-  const folds = prefs.work !== "off";
-  const showThinking = folds && prefs.showThinking !== false;
-  const showTools = folds && prefs.tools !== false;
-  const liveThinking = showThinking;
+  const showThinking = prefs.showThinking !== false;
+  const showTools = prefs.tools !== false;
+  const liveThinking = prefs.work !== "off" && showThinking;
   /** The newest part of the turn under way. With a run, nothing to draw means no row: the rail's live segment says what it is doing. */
-  const live = (run: Run | undefined, thinking: string, text: string, liveFrom = 0, reasoningIds?: string[], bodyMode: "raw" | "segment" = "segment"): Item[] => {
-    if (run && !text && !thinking && !input.livePlaceholder) return [];
+  const live = (run: Run | undefined, thinking: string, text: string, liveFrom = 0, reasoningIds?: string[], bodyMode: "raw" | "segment" = "segment", updates?: LiveUpdate[]): Item[] => {
+    if (run && !text && !thinking && !updates?.length && !input.livePlaceholder) return [];
     // A stream can arrive before its run. Only an unanswered prompt can own that stream.
     const externalReply = run ? externalTurn(run.id) : lastAsked && !runOf(lastAsked) && !lastNoRunReplyByRun.has(lastAsked) && externalTurn(lastAsked);
-    return [{ kind: "live", key: "live", run, thinking, reasoningIds, text, liveFrom, bodyMode, ...(externalReply && { externalReply }), ...(folds && (showThinking || showTools || showUpdates) && { reserve: true as const }) }];
+    return [{ kind: "live", key: "live", run, thinking, reasoningIds, ...(updates?.length && { updates }), text, liveFrom, bodyMode, ...(externalReply && { externalReply }), ...((showThinking || showTools || showUpdates) && { reserve: true as const }) }];
   };
   /** The turn's own steps: not a helper's in the Agents sheet, not one a rail card draws, not quiet bookkeeping. */
   const visibleRunSteps = (run: Run) =>
@@ -557,14 +556,14 @@ export function chatTimeline(input: TimelineInput): Item[] {
     const kept = (): Item[] => (run && keptLine(run) ? [{ kind: "kept", key: "k" + run.id, run, line: keptLine(run) as string }] : []);
 
     // Without a disclosure, keep exceptional jobs next to the turn that owns them.
-    if (run && !showTools) {
+    if (run && (!showTools || (isLive && prefs.work === "off"))) {
       const jobs = workRows(run, input.alertWorkers ?? []);
       for (const row of workAlerts(jobs, input.visibleRequests ?? new Set())) {
         items.push({ kind: "work-alert", key: `alert:${run.id}:${row.key}`, runId: run.id, row });
       }
     }
     // Move the trail above the first answer token without marking the run complete.
-    if (run && (!isLive || (folds && input.writing))) return foldTurn(run, replies, inside, early, kept);
+    if (run && (!isLive || input.writing)) return foldTurn(run, replies, inside, early, kept);
 
     if (!run) {
       const seen = collectReplyMediaAndSurfaces(replies.map((i) => messages[i]));
@@ -605,25 +604,33 @@ export function chatTimeline(input: TimelineInput): Item[] {
     // The newest thought after the last thing drawn: the live row streams it.
     let thought: Reasoning | undefined;
 
-    const pushText = (piece: string) => {
-      const said = clean(piece);
-      if (!showUpdates || !said) return;
+    // Keep the latest update at its original position. Earlier prose travels with
+    // the live disclosure so expanding it restores the order of thoughts and tools.
+    const updates: LiveUpdate[] = [];
+    let position = items.length;
+    const progress = (key: string, at: number, text: string) => {
+      if (!showUpdates || prefs.work === "off" || !text) return;
       thought = undefined;
-      items.push({ kind: "text", key: "t" + run.id + ":" + offset, text: said });
+      position = items.length;
+      updates.push({ key, at, text });
     };
-    const textUpTo = (key: string) => {
+    const textUpTo = (key: string, at: number) => {
       const mark = noted?.marks[key];
       if (mark === undefined || mark <= offset) return;
       const piece = text.slice(offset, mark);
-      pushText(piece);
+      progress("t" + run.id + ":" + offset, at, clean(piece));
       offset = mark;
     };
 
-    const blockStart = items.length;
     const seenInterim = collectReplyMediaAndSurfaces(replies.map((i) => messages[i]));
+    // Only the current update still draws its own inline attachments. An older
+    // update leaves its media on the canvas even when its words fold away.
+    const inline = showUpdates && prefs.work !== "off" && !noted
+      ? entries.findLast(entry => entry.kind === "message" && messages[entry.index].interim && updateWords(messages[entry.index].text))
+      : undefined;
     for (const entry of entries) {
       if (entry.kind === "step" || entry.kind === "thought") {
-        textUpTo(entry.key);
+        textUpTo(entry.key, entry.at);
         if (entry.kind === "thought" && /\S/.test(entry.thought.text)) thought = entry.thought;
         continue;
       }
@@ -631,15 +638,13 @@ export function chatTimeline(input: TimelineInput): Item[] {
         const message = messages[entry.index];
         // An interim text is drawn as the bot's update (Updates says whether), not as a reply.
         if (message.interim) {
-          const showInline = Boolean(showUpdates && clean(message.text));
-          const surfaced = surfacedInterimItem(entry.index, seenInterim.mediaPaths, seenInterim.surfaceIds, !showInline);
-          if (!showInline && !surfaced) continue;
-          thought = undefined;
-          if (showInline) items.push({ kind: "text", key: "i" + (from + entry.index), text: clean(message.text) });
+          const surfaced = surfacedInterimItem(entry.index, seenInterim.mediaPaths, seenInterim.surfaceIds, entry !== inline);
+          progress("i" + (from + entry.index), entry.at, entry === inline ? clean(message.text) : updateWords(message.text));
+          if (surfaced) thought = undefined;
           if (surfaced) items.push(surfaced);
           continue;
         }
-        textUpTo(personKey(message));
+        textUpTo(personKey(message), entry.at);
       }
       thought = undefined;
       if (entry.kind === "message") items.push(messageItem(entry.index, { end: group && entry.index === replies.at(-1) }));
@@ -649,21 +654,15 @@ export function chatTimeline(input: TimelineInput): Item[] {
       else if (entry.kind === "screen") items.push({ kind: "screen", key: "s" + entry.panel.id, panel: entry.panel });
     }
 
-    // Mark only the newest interim update of this active turn so the canvas renders it upright
-    // with the in-progress indicator while older interim updates settle into italic + subtle dot.
-    for (let idx = items.length - 1; idx >= blockStart; idx--) {
-      if (items[idx].kind === "text") {
-        items[idx] = { ...items[idx] as Extract<Item, { kind: "text" }>, active: true };
-        break;
-      }
-    }
+    const newest = updates.pop();
+    if (newest) items.splice(position, 0, { kind: "text", key: newest.key, text: newest.text, active: true });
     const rest = text.slice(offset);
     // The newest part goes with the text being written, at the bottom: the newest thought, as it grows
     // (an older computer sends it as live text before it lists any thought). It goes as written:
     // the status takes one headline from the whole of it.
     const thinking = !liveThinking ? "" : thought ? thought.text.trim() : !run.reasoning?.length ? (input.live?.thinking ?? "").trim() : "";
     const ids = liveThinking && thought ? [thought.id] : run.reasoning?.length ? [] : undefined;
-    items.push(...kept(), ...live(run, thinking, group ? rest : rest.replace(/^\s+/, ""), offset, ids, group ? "raw" : "segment"));
+    items.push(...kept(), ...live(run, thinking, group ? rest : rest.replace(/^\s+/, ""), offset, ids, group ? "raw" : "segment", updates));
     showApps(run, group ? replies.at(-1) : undefined);
   };
 
@@ -737,7 +736,7 @@ export function chatTimeline(input: TimelineInput): Item[] {
         const message = messages[entry.index];
         if (message.interim) {
           const said = clean(message.text);
-          if (showUpdates && said) update({ kind: "text", key: "i" + (from + entry.index), text: said });
+          if (showUpdates && updateWords(said)) update({ kind: "text", key: "i" + (from + entry.index), text: said });
           const surfaced = surfacedInterimItem(entry.index, seenFold.mediaPaths, seenFold.surfaceIds, true);
           if (surfaced) {
             if (group) groupSurfaced.set(entry.index, surfaced);
@@ -779,7 +778,7 @@ export function chatTimeline(input: TimelineInput): Item[] {
     const extra = crew && crew.running === 0 ? finishedCrewLine(crew) : "";
     const shownOwn = showTools ? own : [];
     const hasVisibleTools = showTools && (shownOwn.length > 0 || !!input.workerRuns?.has(run.id) || !!inlineRun.agents?.length || !!run.todos?.length || !!run.summary || !!crew);
-    const lined = folds && (fold.some((entry) => entry.kind !== "person") || hasVisibleTools);
+    const lined = fold.some((entry) => entry.kind !== "person") || hasVisibleTools;
     if (lined) {
       const took = workDuration(run, shownOwn);
       const onlyThinking = fold.length > 0 && fold.every((entry) => entry.kind === "thought") && !extra && !shownOwn.length;
@@ -798,7 +797,6 @@ export function chatTimeline(input: TimelineInput): Item[] {
         failed: said.failed,
         extra,
         ...(ending && { ending: ending.kind }),
-        ...(prefs.work === "full" && { open: true as const }),
       });
     }
     if (ending) items.push({ kind: "ended", key: "e" + run.id, run, ending, retry: run.id === lastAsked && !working, ...(lined && { lined: true as const }) });

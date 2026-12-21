@@ -42,8 +42,8 @@ A worker opens in the chat pane as a chat of its own (`src/WorkerChat.tsx`, `wor
 
 Keep `chatDisplay.work` compatible with the old Steps and Thinking pair. See `src/chatDisplay.ts` and [the Link contract](desktop/link/CONTRACT.md).
 
-- While working, show the step and clock first in the glass rail (`src/LiveSegment.tsx`). Open Activity on click. Keep only the latest streaming thought in chat, as one headline (`thoughtHeadline` in `src/activityStory.ts`), unless Off; Activity has the whole thought. Put helpers in Agents and background commands in Crew. Do not duplicate live status in the transcript.
-- After completion, `src/WorkStory.tsx` shows one plain line under the reply. Full expands it. Off hides it but preserves access through the menu and rail. Keep failure counts in the danger color, stopped duration, errors and Try again.
+- Keep the typing dots in every live mode. Lines shows one expandable status above them and the newest interim update. Full opens the same history as work arrives. Off shows just the dots. Preserve helpers in Agents and background commands in Crew.
+- When the answer starts, fold the work into one collapsed line above the reply in every mode. Keep failure counts in the danger color, stopped duration, errors and Try again.
 - Use `src/shared/workStory.ts` to group timed steps between thoughts, updates and steering. Give each failed step its own line. Open the relevant steps in Activity and the whole turn in Log. See `test/work-story.test.mjs`.
 
 ## Design and style

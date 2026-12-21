@@ -87,13 +87,20 @@ test("forty steps and three thoughts open to six lines, however the steps fall",
   const lines = storyLines(entries, words);
   assert.equal(lines.length, 6);
   assert.equal(lines.filter((line) => line.kind === "stretch").reduce((sum, line) => sum + line.stepIds.length, 0), 40);
-  assert.equal(lines[1].words, "Edited 4 files +4 −4, read 4 files, ran 4 commands");
+  assert.equal(lines[1].words, "Edited 4 files +4 −4, read 4 files, +1 more");
 });
 
-test("a stretch of more than four kinds names the first four, as the activity's own summary does", () => {
+test("a long stretch names two kinds and keeps all calls", () => {
   const lines = storyLines([step("1", "read", 1), step("2", "edit", 2), step("3", "command", 3), step("4", "search-files", 4), step("5", "web-page", 5)], words);
-  assert.equal(lines[0].words, "Read a file, edited a file, ran a command, searched files");
+  assert.equal(lines[0].words, "Read a file, edited a file, +3 more");
   assert.equal(lines[0].stepIds.length, 5, "every step is still under it");
+});
+
+test("read counts use full paths without dropping repeated calls or conflating basenames", () => {
+  const [line] = storyLines(["a/index.ts", "a/index.ts", "b/index.ts", undefined, undefined]
+    .map((readPath, i) => step(String(i), "read", i, { readPath })), words);
+  assert.equal(line.words, "Read 4 files");
+  assert.deepEqual(line.stepIds, ["0", "1", "2", "3", "4"]);
 });
 
 test("a stretch still running has no time yet", () => {
@@ -209,8 +216,8 @@ test("a thought's line is plain words: its Markdown marks go, its words and line
 
 test("settleWorkSwitches defaults new users to all three on and migrates from each Work in chat choice", () => {
   assert.deepEqual(settleWorkSwitches({}), { updates: true, showThinking: true, tools: true });
-  assert.deepEqual(settleWorkSwitches({ work: "off", updates: true }), { updates: true, showThinking: false, tools: false });
-  assert.deepEqual(settleWorkSwitches({ work: "off", updates: false }), { updates: false, showThinking: false, tools: false });
+  assert.deepEqual(settleWorkSwitches({ work: "off", updates: true }), { updates: true, showThinking: true, tools: true });
+  assert.deepEqual(settleWorkSwitches({ work: "off", updates: false }), { updates: false, showThinking: true, tools: true });
   assert.deepEqual(settleWorkSwitches({ work: "lines", updates: false }), { updates: false, showThinking: true, tools: true });
   assert.deepEqual(settleWorkSwitches({ work: "full", updates: true }), { updates: true, showThinking: true, tools: true });
   // Explicit switch choices override Work in chat and stay independent.

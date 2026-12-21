@@ -193,6 +193,22 @@ test("mobile TurnText and Aside render InlineMedia for known MEDIA: in interim u
   assert.ok(mdTexts.every((txt) => !txt.includes(knownShot.path) && !txt.includes(knownPdf.path)), "raw MEDIA: lines for known files are stripped");
   assert.ok(mdTexts.some((txt) => txt.includes("MEDIA:/tmp/secret.txt")), "unknown MEDIA: path stays raw text");
 
+  for (const work of ["lines", "full", "off"] as const) {
+    const newer = { ...interim, text: "Checking the capture.", time: 300 };
+    const chart = { ...interim, text: "MEDIA:/tmp/chart.png", time: 350 };
+    const next = chatTimeline({
+      messages: [ask, interim, newer, chart], from: 0, runs: {}, running: liveRun,
+      live: { stream: "" }, timeline: true, group: false, prefs: { work, updates: true },
+    });
+    assert.deepEqual(next.flatMap(item => item.kind === "text" ? [item.text] : []), work === "off" ? [] : [newer.text]);
+    const files = next.flatMap(item => item.kind === "message" && item.key.startsWith("im") ? [item.message.text] : []);
+    assert.equal(files.length, 2);
+    assert.ok(files[0].includes(knownShot.path) && files[0].includes(knownPdf.path));
+    assert.ok(files[1].includes("/tmp/chart.png"));
+    const status = next.find(item => item.kind === "live");
+    if (work !== "off") assert.deepEqual(status?.updates?.map(note => note.text), ["Here is the screenshot:"]);
+  }
+
   // After the run completes, its work folds to the turn's line; the attachments stay in the chat as a row of their own.
   const after = chatTimeline({
     messages: [ask, interim, reply],

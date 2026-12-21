@@ -123,11 +123,11 @@ test("Work in chat on this computer: its own saved choice, else the settled pair
   assert.equal(settleChatDisplay({ thinking: "hidden" }).work, "lines", "hidden thinking with folded steps is Lines");
   assert.equal(settleChatDisplay({ steps: "failed" }).work, "lines");
   assert.equal(settleChatDisplay({ work: "every" }).work, "lines");
-  // Independent switches migrate from Work in chat (off -> both off; lines/full -> both on; new user -> both on).
+  // Live modes leave the independent history switches enabled by default.
   const fresh = settleChatDisplay({}, defaultSettings.showThinking);
   assert.deepEqual([fresh.showThinking, fresh.tools], [true, true]);
   const fromOff = settleChatDisplay({ work: "off" });
-  assert.deepEqual([fromOff.showThinking, fromOff.tools], [false, false]);
+  assert.deepEqual([fromOff.showThinking, fromOff.tools], [true, true]);
   const fromLines = settleChatDisplay({ work: "lines" }, false);
   assert.deepEqual([fromLines.showThinking, fromLines.tools], [true, true]);
   const fromFull = settleChatDisplay({ work: "full" }, false);

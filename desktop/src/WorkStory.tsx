@@ -5,7 +5,7 @@ import { ChevronDown, ChevronRight, CircleX, CornerDownRight, Lightbulb, Message
 import { classifyStep, parseStepInput, stepHeadline, summarizeSteps } from "./activityModel";
 import { storySteps } from "./activityStory";
 import { KindIcon, StepDetailBody } from "./ChatActivity";
-import { errorExcerpt, type StoryEntry, type StoryLine, storyLines, type StoryWorkStep, type WorkEnding, workDuration, workLine } from "./shared/workStory";
+import { updateWords, errorExcerpt, type StoryEntry, type StoryLine, storyLines, type StoryWorkStep, type WorkEnding, workDuration, workLine } from "./shared/workStory";
 import type { Run, Step } from "./types";
 import { runningJobs, WorkJobs, type WorkJob } from "./WorkJobs";
 
@@ -36,7 +36,7 @@ function useLineOpen(key: string, byDefault: boolean): [boolean, () => void] {
 /** A step as the story reads it, in this app's words. */
 export function storyStep(step: Step): StoryWorkStep {
   const kind = classifyStep(step) ?? "tool";
-  const parsed = kind === "edit" || kind === "write" || step.status === "Failed" ? parseStepInput(step) : undefined;
+  const parsed = kind === "read" || kind === "edit" || kind === "write" || step.status === "Failed" ? parseStepInput(step) : undefined;
   const diff = parsed?.diff;
   const error = step.status === "Failed" ? errorExcerpt(step.output) : undefined;
   return {
@@ -46,6 +46,7 @@ export function storyStep(step: Step): StoryWorkStep {
     ...(typeof step.finished === "number" && { finished: step.finished }),
     kind,
     headline: stepHeadline(step, parsed),
+    ...(kind === "read" && parsed?.filePath && { readPath: parsed.filePath }),
     ...(diff && (kind === "edit" || kind === "write") && { added: diff.added, removed: diff.removed }),
     ...(error && { error }),
   };
@@ -72,7 +73,7 @@ export function turnStory(
   }
   for (const update of updates) {
     // Its attachments are in the chat on their own (interimCanvasPayload): the line keeps the words.
-    const words = update.text.split("\n").filter((line) => !/^\s*MEDIA:/.test(line)).join("\n").trim();
+    const words = updateWords(update.text);
     if (words) timed.push({ at: update.at, order: 1, entry: { kind: "said", key: "u:" + update.key, text: words } });
   }
   steps.forEach((step) => timed.push({ at: step.started, order: 2, entry: { kind: "step", key: "s:" + step.id, step: storyStep(step) } }));
@@ -225,9 +226,11 @@ export function WorkStory({
             </button>
           )}
       </div>
-      {story && <WorkHistory story={story} run={run} open={open} />}
-      {shown && showTools && openJob && <WorkJobs jobs={jobs} open={openJob} />}
-      {shown && more}
+      {story && <div className="work-story-details">
+        <WorkHistory story={story} run={run} open={open} />
+        {showTools && openJob && <WorkJobs jobs={jobs} open={openJob} />}
+        {more}
+      </div>}
     </section>
   );
 }

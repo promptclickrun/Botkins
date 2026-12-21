@@ -4,8 +4,7 @@
 // thought as one muted line, and between two thoughts one line for the whole stretch of work
 // ("Read 3 files, searched files"), with the stretch's time. A failed step is never folded into a
 // stretch's words: it is a line of its own, with what failed. So a 40-step turn with three thoughts
-// opens to six lines. While a turn runs, its step and clock are the rail's live segment
-// (contextRail.ts), not part of the conversation.
+// opens to six lines. The live disclosure above the typing dots uses the same groups.
 //
 // Pure logic only: both apps import it, so it has no React, DOM or native imports, and none from
 // beside it (Node runs the desktop's tests on this file as it is). Each app classifies a step and
@@ -25,6 +24,8 @@ export type StoryWorkStep = {
   kind: string;
   /** The step as one line ("npm test checkout"): a failed step's line says it. */
   headline: string;
+  /** Full path when supplied. A basename alone cannot identify a file. */
+  readPath?: string;
   /** Lines an edit added and removed. */
   added?: number;
   removed?: number;
@@ -79,6 +80,11 @@ export function plainNote(text: string): string {
     .trim();
 }
 
+/** An attachment stays on the canvas. Only the accompanying prose is progress. */
+export function updateWords(text: string): string {
+  return text.replace(/^[ \t]*MEDIA:.*$/gm, "").trim();
+}
+
 /** Before the parent finishes, use its last recorded work boundary. No wall clock or
  * worker timestamp: streaming tokens and a late command must not tick this label. */
 export function workDuration(run: { status: string; time: number; finished?: number; usage?: { durationMs?: number }; reasoning?: readonly { finished?: number }[] }, own: readonly { finished?: number }[]) {
@@ -127,17 +133,22 @@ function span(steps: StoryWorkStep[]): number | undefined {
   return Number.isFinite(start) && Number.isFinite(end) ? Math.max(0, end - start) : undefined;
 }
 
-/** A stretch's words: each kind of work once, in the order it first came, at most four, with an edit's lines. */
+/** A stretch's words: each kind of work once, in the order it first came, at most two, with an edit's lines. */
 function stretchWords(steps: StoryWorkStep[], words: StepWords): { shown: string; spoken: string } {
   const kinds = new Map<string, StoryWorkStep[]>();
+  const reads = new Set<string>();
   for (const step of steps) {
+    if (step.readPath) {
+      if (reads.has(step.readPath)) continue;
+      reads.add(step.readPath);
+    }
     const list = kinds.get(step.kind);
     if (list) list.push(step);
     else kinds.set(step.kind, [step]);
   }
   const shown: string[] = [];
   const spoken: string[] = [];
-  for (const group of [...kinds.values()].slice(0, 4)) {
+  for (const group of [...kinds.values()].slice(0, 2)) {
     const said = words(group);
     const added = group.reduce((sum, step) => sum + (step.added ?? 0), 0);
     const removed = group.reduce((sum, step) => sum + (step.removed ?? 0), 0);
@@ -146,6 +157,10 @@ function stretchWords(steps: StoryWorkStep[], words: StepWords): { shown: string
     const base = index ? lower(said) : said;
     shown.push(lines ? base + " +" + added + " " + MINUS + removed : base);
     spoken.push(lines ? base + ", " + unit(added, "line") + " added, " + removed + " removed" : base);
+  }
+  if (kinds.size > 2) {
+    shown.push("+" + (kinds.size - 2) + " more");
+    spoken.push(unit(kinds.size - 2, "other activity type"));
   }
   return { shown: shown.join(", "), spoken: spoken.join(", ") };
 }
@@ -240,8 +255,8 @@ export function workLine(facts: { took?: number; steps: number; failed: number; 
 // ── Settings › Chat › Work in chat ───────────────────────────────────────────────────────────────
 
 /**
- * Off: no line above a reply (the work is in the message's menu). Lines (the default):
- * the quiet line, opened by a tap. Full: the line opened by default.
+ * Live work only. Off keeps the dots, Lines shows the current activity, Full opens
+ * the trail. Every completed turn starts collapsed.
  */
 export type WorkInChat = "off" | "lines" | "full";
 export const WORK_IN_CHAT: readonly WorkInChat[] = ["off", "lines", "full"];
@@ -265,9 +280,8 @@ export function pairOfWork(work: WorkInChat): { steps: "open" | "folded"; thinki
 
 /**
  * The three independent Chat visibility switches (Updates, Thinking, Tool calls), settled from a
- * saved record. Existing users migrate from their Work in chat choice (off turns Thinking and Tool
- * calls off; lines/full keeps both on) while preserving their saved Updates choice. New users get
- * all three on.
+ * saved record. Work controls live presentation only. A saved Off without explicit
+ * switches still gets the same completed history as Lines.
  */
 export function settleWorkSwitches(
   saved: { work?: unknown; showThinking?: unknown; tools?: unknown; thinking?: unknown; updates?: unknown } | null | undefined,
@@ -277,14 +291,8 @@ export function settleWorkSwitches(
   const updates = typeof saved?.updates === "boolean" ? saved.updates : true;
   const showThinking = typeof saved?.showThinking === "boolean"
     ? saved.showThinking
-    : work !== undefined
-      ? work !== "off"
-      : saved?.thinking === "hidden" || saved?.thinking === "hide" || legacyShowThinking === false
-        ? false
-        : true;
-  const tools = typeof saved?.tools === "boolean"
-    ? saved.tools
-    : work !== "off";
+    : work !== undefined || !(saved?.thinking === "hidden" || saved?.thinking === "hide" || legacyShowThinking === false);
+  const tools = typeof saved?.tools === "boolean" ? saved.tools : true;
   return { updates, showThinking, tools };
 }
 
