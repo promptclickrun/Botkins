@@ -274,10 +274,16 @@ export function orderProof({ phase, tabId, origin, expectedOrder, expectedAmount
     // Marker-free: read a labelled total in the same checkout as the button.
     // The checkout area: the scope itself, or for a token checkout the smallest
     // element holding the order button and every total-labelled amount.
+    const checkingPlain = phase === 'check' && readSummary && itemless && prior?.bare && !prior.structured && !grouped;
     let area = scope;
     if (plainId && scope && !grouped) {
       const hits = totalHits(doc.body);
-      if (!hits.length) fail();
+      if (!hits.length) {
+        // A missing label cannot locate the sidebar. Use the original area
+        // only to check the visible text, never to supply a cached total.
+        if (!checkingPlain || !prior.area?.contains(scope)) fail();
+        area = prior.area;
+      }
       while (area && !hits.every(hit => area.contains(hit.el))) area = area.parentElement;
       if (!area) fail();
     }
@@ -286,8 +292,11 @@ export function orderProof({ phase, tabId, origin, expectedOrder, expectedAmount
     if (plain) {
       const shown = labelled(area);
       if (cart) shown.push(cart.amount);
-      amount = base.amount = distinct(shown);
-      if (!amount || (expectedAmount != null && amount !== expectedAmount)) fail();
+      amount = base.amount = distinct(shown, checkingPlain);
+      if (amount !== null && (!amount || (expectedAmount != null && amount !== expectedAmount))) {
+        if (checkingPlain) refused.refused = 'amount_mismatch';
+        fail();
+      }
     }
     const caption = text(button).match(/^(?:pay(?: now)?|place order|complete order|submit payment)(?:\s+(.+))?$/i);
     // The summary establishes the amount. A price on the button must agree.
@@ -310,6 +319,10 @@ export function orderProof({ phase, tabId, origin, expectedOrder, expectedAmount
     if (rows.some(row => recurring.test(row.innerText) || (!oneTime(scope) && !oneTime(row)))) fail();
     let facts;
     const seen = grouped ? grouped.snapshot() : itemless ? summary(area) : null;
+    const pin = prior;
+    const sameTarget = pin && !pin.used && pin.tabId === tabId && pin.href === url.href && pin.rawId === rawId &&
+      pin.button === button && pin.buttons?.length === buttons.length && buttons.every((el, i) => pin.buttons[i] === el) &&
+      pin.scope === scope && pin.form === form && same(pin.destination, destination);
     if (cart) {
       if (parts.length && clean(parts.join(', '), 240) !== cart.delivery) fail();
       facts = { ...base, ...cart, expressCheckout: false };
@@ -317,9 +330,17 @@ export function orderProof({ phase, tabId, origin, expectedOrder, expectedAmount
       // No item markers: take the stated items once, at review, only if each is
       // visibly in the scope and they add up to the page's own total. After that,
       // the pin's exact scope text stands in for the itemization.
-      const pin = phase === "quote" ? null : prior;
       if (phase !== "quote" && (!pin?.bare || pin.summary !== seen)) fail();
-      const claim = pin ? pin.facts : claimedOrder;
+      // Animated totals can lose their accessible amount for a render. Only
+      // an otherwise unchanged, still-pinned checkout may wait for a new read.
+      if (amount === null) {
+        if (checkingPlain && sameTarget && pin.facts.merchantName === merchantName &&
+            pin.facts.currency === base.currency && same(pin.checkout, expectedOrder)) {
+          refused.refused = 'total_unreadable';
+        }
+        fail();
+      }
+      const claim = phase === 'quote' ? claimedOrder : pin.facts;
       const flat = area.innerText.replace(/\s+/g, " ").toLowerCase().replace(/(\d),(?=\d{3})/g, "$1");
       const shown = n => n === 0 || [`$${(Math.abs(n) / 100).toFixed(2)}`, `$${Math.abs(n) / 100}`].some(s => flat.includes(s));
       if (!Array.isArray(claim?.lineItems) || !claim.lineItems.length || claim.lineItems.length > 50 ||
@@ -350,17 +371,14 @@ export function orderProof({ phase, tabId, origin, expectedOrder, expectedAmount
     } else {
       facts = { ...base, lineItems, totals: adjustments, delivery: clean(parts.join(", "), 240), expressCheckout: false };
     }
-    const pin = prior;
-    const matches = pin && pin.tabId === tabId && pin.href === url.href && pin.rawId === rawId && pin.button === button &&
-      pin.buttons?.length === buttons.length && buttons.every((el, i) => pin.buttons[i] === el) && pin.summary === seen && pin.structured === !!grouped &&
-      pin.scope === scope && pin.form === form && same(pin.rate, rate) && same(pin.destination, destination) && same(pin.facts, facts) && !pin.used;
+    const matches = sameTarget && pin.summary === seen && pin.structured === !!grouped && same(pin.rate, rate) && same(pin.facts, facts);
     if (phase === "recheck") {
       if (!matches || !pin.checkout) fail();
       return { supportsOrderGuard: true, checkout: pin.checkout };
     }
     if (phase === "quote") {
       if (pin?.used) fail();
-      const next = { tabId, href: url.href, rawId, button, buttons, form, scope, destination, facts, rate, bare: itemless, structured: !!grouped, summary: seen };
+      const next = { tabId, href: url.href, rawId, button, buttons, form, scope, area, destination, facts, rate, bare: itemless, structured: !!grouped, summary: seen };
       globalThis.__botkinsOrderPin = next;
       return identify(facts).then(checkoutId => {
         next.checkout = { checkoutId, ...facts };
