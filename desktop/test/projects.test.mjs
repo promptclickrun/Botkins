@@ -317,6 +317,7 @@ test("artifacts on a project: attach, move to the front, take off, and one that 
   gated.add(PROVIDER_CLI_UPDATE);
   for (const [capability, methods] of [
     ["chat-goal-v1", ["changeChatGoal"]],
+    ["topic-channel-v1", ["createTopicChannel", "updateTopicChannel"]],
     ["chat-plan-v1", ["send", "chat.a2uiAction"]],
     ["markdown-files-v1", ["artifacts.read", "artifacts.saveMarkdown"]],
     ["app-accounts-v1", ["mcpCatalog.addMail", "mcpCatalog.removeAccount"]],
