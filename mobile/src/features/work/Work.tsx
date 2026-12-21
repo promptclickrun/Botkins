@@ -339,13 +339,13 @@ export function TaskRow({
       setBusy(false);
     }
   };
-  const action = editable && label && (
+  const action = editable && label ? (
     <Button
       title={label} variant="ghost" size="sm" loading={busy}
       style={{ borderColor: colors.lineStrong, borderWidth: StyleSheet.hairlineWidth, borderRadius: radius.pill }}
       onPress={() => void act()} accessibilityLabel={label + " " + task.title}
     />
-  );
+  ) : undefined;
   return (
     <SplitRow
       leading={bot ? (

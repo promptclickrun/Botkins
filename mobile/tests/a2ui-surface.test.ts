@@ -408,7 +408,7 @@ test("message rows never resolve implied external media but preserve trusted tas
     "./compose": { splitBoardQuote: (text: string) => ({ rest: text }) },
     "./chatSides": { sideOf: () => "right", authorOf: () => "owner", personTag: () => undefined },
     "./selecting": { useSelecting: () => false },
-    "@/ui": { space: {}, useTheme: () => ({ colors: {} }), useMessageLink: () => null, MessageHold: (props: any) => props.children },
+    "@/ui": { radius: { lg: 20 }, space: {}, useTheme: () => ({ colors: {} }), useMessageLink: () => null, MessageHold: (props: any) => props.children },
   });
   const external = { role: "user", text: "Outside message\nMEDIA: /work/sample.png", from: { kind: "agent", agentId: "private", name: "Guest", via: "external" } };
   const draw = (message: any, key: string) => el(MessageRow, { chatId: "main", group: false, bots: new Map(), item: { kind: "message", key, index: 0, message } });
