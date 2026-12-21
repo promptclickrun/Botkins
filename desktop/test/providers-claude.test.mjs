@@ -7,6 +7,8 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Workspace } from "./starter.mjs";
+import { modelMatchesQuery } from "../src/modelFold.ts";
+import { pickerChange, validSelection } from "../src/shared/modelPicker.ts";
 import { Providers, defineTool } from "../desktop/providers/index.mjs";
 import { CopilotProvider } from "../desktop/providers/copilot/index.mjs";
 import { BRIDGE, ClaudeProvider, describeRequest, permissionSettings, projectInstructions } from "../desktop/providers/claude/index.mjs";
@@ -127,7 +129,7 @@ function fakeSdk(play = async (turn) => turn.say("ok"), models = MODELS) {
   return { sdk, log, saved };
 }
 
-function setup(t, play, { cli, dir = tempDir(t), models } = {}) {
+function setup(t, play, { cli, dir = tempDir(t), models, fetchCatalog } = {}) {
   const fake = fakeSdk(play, models);
   const bridge = new ToolBridge();
   const commands = [];
@@ -135,6 +137,7 @@ function setup(t, play, { cli, dir = tempDir(t), models } = {}) {
     dataDir: join(dir, "claude"),
     bridge,
     sdk: fake.sdk,
+    fetchCatalog,
     cli: async (args) => (commands.push(args.join(" ")), cli?.(args) ?? { code: 0, stdout: args[0] === "--version" ? "9.9.9 (Claude Code)" : JSON.stringify({ loggedIn: true, authMethod: "claude.ai", apiProvider: "firstParty", email: "ada@example.com", subscriptionType: "max" }), stderr: "" }),
   });
   t.after(() => Promise.all([provider.stop(), bridge.stop()]));
@@ -157,6 +160,44 @@ const spec = (over = {}) => ({
   history: () => [],
   handlers: null,
   ...over,
+});
+
+test("Claude supplements lagging aliases, routes exact picker ids and defers to later discovery", async t => {
+  const models = ["default", "opus", "sonnet"].map(value => ({ value, resolvedModel: `claude-${value === "default" ? "opus" : value}-5-5` }));
+  const ids = ["claude-opus-5-6", "claude-sonnet-5-6"];
+  let remote = () => Response.json({ version: 1, claude: [...ids, ...ids, "claude-opus-5-7"] });
+  const { provider, log } = setup(t, undefined, { models, fetchCatalog: () => remote() });
+  const rows = await provider.models();
+  assert.deepEqual(rows.map(m => m.id), ["opus", "sonnet", ...ids]);
+  assert.deepEqual(rows.filter(m => m.recommended).map(m => m.id), ["opus"]);
+  for (const id of ids) {
+    const row = rows.find(m => modelMatchesQuery(m, id));
+    assert.equal(row.id, id);
+    assert.match(row.name, /^Claude (Opus|Sonnet) 5\.6$/);
+    assert.equal(row.supplemental, true);
+    assert.match(row.description, /access unverified/);
+    const choice = { provider: row.provider, model: row.id };
+    assert.ok(validSelection(choice, undefined, row));
+    const change = pickerChange({ scope: "global", id: null, saved: null }, choice);
+    const session = await provider.openSession(spec({ sessionId: id, model: change.value }));
+    await session.send({ prompt: "test" });
+    await session.close();
+    assert.equal(log.queries.at(-1).options.model, id);
+  }
+  models[1].resolvedModel = ids[0];
+  models[0].resolvedModel = ids[0];
+  models.unshift({ value: ids[0], resolvedModel: ids[0] });
+  await provider.refreshModels();
+  const expected = ["opus", "sonnet", ids[1], "claude-opus-5-7"];
+  assert.deepEqual((await provider.models()).map(m => m.id), expected);
+  assert.equal((await provider.models())[0].recommended, true);
+  for (remote of [() => { throw Error("offline"); }, () => new Response("{"), () => Response.json({ version: 1, claude: ["opus", "--flag"] }), () => new Response("x".repeat(20000))]) {
+    await provider.refreshModels();
+    assert.deepEqual((await provider.models()).map(m => m.id), expected);
+  }
+  remote = () => Response.json({ version: 1, claude: [] });
+  await provider.refreshModels();
+  assert.deepEqual((await provider.models()).map(m => m.id), ["opus", "sonnet"]);
 });
 
 test("Claude keeps the model account and transcript on the host and scopes only member Bash commands", async (t) => {
@@ -217,7 +258,7 @@ test("the Claude account, its plan and the model list come from Claude Code", as
 
   // "default" is Claude Code's own pick: the model it stands for is listed once, marked.
   // A model Anthropic's table doesn't have, and that hasn't run here, has no numbers at all.
-  assert.deepEqual(await provider.models(), [
+  assert.deepEqual((await provider.models()).filter(m => !m.supplemental), [
     { id: "opus", name: "Claude Opus 9", resolvedModel: "claude-opus-9", provider: "claude", efforts: ["low", "high", "max"], tools: true, description: "For complex work", recommended: true, available: true },
     { id: "haiku", name: "Claude Haiku 9", resolvedModel: "claude-haiku-9", provider: "claude", efforts: ["low", "high"], tools: true, description: "Fastest", available: true },
     { id: "claude-old-1", name: "Claude Old 1", provider: "claude", efforts: [], tools: true, description: "Earlier", available: true },
@@ -618,7 +659,7 @@ test("a chat on a Claude model runs through the workspace with Botkins' tools on
   const ws = new Workspace(join(dir, "data"), new Providers([copilot, provider]), () => {});
   // This is Claude Code running its own chats (Settings › General › Harness: Provider default).
   ws.setPreferences({ harness: "provider" });
-  assert.deepEqual((await ws.models()).filter((m) => m.provider === "claude").map((m) => [m.id, m.providerName]), [["opus", "Claude"], ["haiku", "Claude"], ["claude-old-1", "Claude"]]);
+  assert.deepEqual((await ws.models()).filter((m) => m.provider === "claude" && !m.supplemental).map((m) => [m.id, m.providerName]), [["opus", "Claude"], ["haiku", "Claude"], ["claude-old-1", "Claude"]]);
   const id = ws.createChat("pip");
   await ws.setModel("chat", id, { model: "opus", provider: "claude", reasoningEffort: "max" });
   await ws.send(id, "Remember that I like teal");

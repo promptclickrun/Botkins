@@ -29,6 +29,7 @@ import { ReportedLimits, claudeModelId, claudePublished, modelDetails } from "..
 import { claudePlan, claudeUsage } from "../../providerusage.mjs";
 import { isFamilyAlias } from "../../model-ids.mjs";
 import { friendlyModel } from "../../modelnames.mjs";
+import { SupplementalCatalog } from "../supplemental.mjs";
 
 /** The bridge's name among a session's MCP servers. Its tools are Botkins' own and never ask. */
 export const BRIDGE = "botkins";
@@ -828,8 +829,9 @@ export class ClaudeProvider extends ModelProvider {
    * @param options.sdk      For tests: an object shaped like the Claude Agent SDK module.
    * @param options.cli      For tests: async (args) => { code, stdout, stderr } instead of running Claude Code.
    */
-  constructor({ dataDir, bridge, binary, sdk, cli } = {}) {
+  constructor({ dataDir, bridge, binary, sdk, cli, fetchCatalog } = {}) {
     super();
+    this.supplement = new SupplementalCatalog(fetchCatalog);
     Object.assign(this, { bridge, binary, fakeSdk: sdk, fakeCli: cli });
     this.sdkCli = sdkCli();
     this.cliResolver = new ProviderCli({
@@ -1060,14 +1062,17 @@ export class ClaudeProvider extends ModelProvider {
   }
   refreshModels() {
     this.catalog = null;
+    return this.supplement.refresh();
   }
   async models() {
     const { models = [] } = await this.capabilities();
     // "default" is Claude Code's own pick; Botkins lists the model it stands for once, marked.
     const recommended = models.find((m) => m.value === "default")?.resolvedModel;
     const seen = new Set();
-    return models
+    const aliases = new Set(models.filter(m => m.value !== "default" && m.resolvedModel && m.value !== m.resolvedModel).map(m => m.resolvedModel));
+    const rows = models
       .filter((m) => m.value !== "default")
+      .filter(m => !aliases.has(m.value))
       .filter((m) => !seen.has(m.resolvedModel ?? m.value) && seen.add(m.resolvedModel ?? m.value))
       .map((m) => ({
         id: m.value,
@@ -1085,6 +1090,17 @@ export class ClaudeProvider extends ModelProvider {
         ...(recommended && (m.resolvedModel ?? m.value) === recommended && { recommended: true }),
         available: true,
       }));
+    // Never turn a missing provider list into a default or infer plan access.
+    if (!rows.length) return rows;
+    for (const id of this.supplement.ids) {
+      if (seen.has(id) || rows.some(row => row.id === id)) continue;
+      rows.push({
+        id, name: friendlyModel(id), provider: this.id, efforts: [], available: true,
+        supplemental: true, description: "Supplemental listing. Account access unverified.",
+        tools: true, ...this.reported.for(claudeModelId(id)),
+      });
+    }
+    return rows;
   }
   /**
    * Takes what Claude Code said about its models at the end of a turn (a result's `modelUsage`):
