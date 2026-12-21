@@ -724,21 +724,29 @@ export class AgentPayments {
     }
   }
 
-  // Coalesce simultaneous copies of one tool call, never a later request.
+  // Share only the creation of a Link spend, never the owner's decision.
+  // An open review has its own handle and must answer other calls immediately.
   async #request(ctx, args) {
+    if (args.credentialType === 'shop_pay') return this.#shopPurchase(ctx, args);
+    if (args.credentialType === 'wallet') return this.#startRequest(ctx, args);
     for (const entry of this.#requests) {
       if (entry.task === ctx.task && entry.botId === ctx.bot.id && entry.chatId === ctx.chat.id &&
-          entry.forkId === ctx.chat.activeFork && isDeepStrictEqual(entry.args, args)) return entry.promise;
+          entry.forkId === ctx.chat.activeFork && isDeepStrictEqual(entry.args, args)) {
+        const shared = await entry.promise;
+        return typeof shared === 'string' ? shared : this.#result(shared);
+      }
     }
     const entry = { task: ctx.task, botId: ctx.bot.id, chatId: ctx.chat.id, forkId: ctx.chat.activeFork,
       args: structuredClone(args), promise: this.#startRequest(ctx, args) };
     this.#requests.add(entry);
-    try { return await entry.promise; }
+    let result;
+    try { result = await entry.promise; }
     finally { this.#requests.delete(entry); }
+    if (typeof result === 'string') return result;
+    return this.#poll(result, args);
   }
 
   async #startRequest(ctx, args) {
-    if (args.credentialType==='shop_pay') return this.#shopPurchase(ctx,args);
     const wallet = this.getWallet();
     const localCard = args.credentialType === "wallet";
     if (args.plan !== undefined && !localCard) throw new Error("One-order plans require a saved card in Wallet.");
@@ -899,7 +907,7 @@ export class AgentPayments {
       this.#creating.delete(controller);
     }
     if (args.waitForApproval === false || state.status === "approved") return this.#result(state);
-    return this.#poll(state, args);
+    return state;
   }
 
   async #poll(state, args) {

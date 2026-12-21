@@ -363,6 +363,20 @@ test("only a uniquely identified eligible funding card supplies the mask, never 
   assert.equal(link.maskedFundingSource({ eligible_payment_methods: [{ ...eligible, eligible: false }] }, { payment_details: "pm_1" }), null);
 });
 
+test('simultaneous Link calls return the public handle while the first waits for approval', {timeout:3000}, async t => {
+  const f = fixture(t);
+  t.after(() => f.payments.cancel(f.chat.id));
+  const first = f.tools.payment_request(f.args);
+  const shared = JSON.parse(await f.tools.payment_request({...f.args}));
+  assert.equal(shared.status,'pending_approval');
+  assert.deepEqual(Object.keys(shared).filter(key => ['wallet','journal','controller','task','run','chat','order'].includes(key)), []);
+  assert.equal(f.seen.created.length, 1);
+  assert.equal(f.run.a2uiSurfaces.length, 1);
+  await f.act('payment_cancel').turn;
+  assert.equal(JSON.parse(await first).handle, shared.handle);
+  assert.equal(f.seen.fills.length, 0);
+});
+
 test("review opens only on the tapping device without embedding a URL or implicitly paying", async t => {
   const f = fixture(t);
   const pending = f.tools.payment_request(f.args);
