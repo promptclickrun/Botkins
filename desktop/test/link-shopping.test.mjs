@@ -235,13 +235,12 @@ for (const outcome of ['refused', 'unknown', 'submitted', 'ordered']) for (const
   });
 }
 
-test("a rebuilt form for the same Link order replaces the failed spend with a new review key", async t => {
+test("an unchanged form after a Link refusal still gets a new review key", async t => {
   const f = fixture(t);
   const inspect = f.bridge.paymentInspect;
-  let revision = "first";
   f.bridge.paymentInspect = async (id, payload) => {
     if (payload.phase === "submit") return { supported: false, refusalCode: "checkout_changed" };
-    return { ...await inspect(id, payload), checkoutRevision: revision };
+    return inspect(id, payload);
   };
   const buying = f.tools.payment_request(f.args);
   await waitForReview(f, buying);
@@ -253,7 +252,6 @@ test("a rebuilt form for the same Link order replaces the failed spend with a ne
   assert.equal(failed.submitted, false);
   const fresh = () => f.tools.payment_request({ ...f.args, waitForApproval: false });
   assert.equal(JSON.parse(await f.tools.payment_status({ handle: failed.handle })).status, 'invalid');
-  revision = "new";
   f.spend.id = "sr_rebuilt";
   f.spend.status = "pending_approval";
   assert.equal(JSON.parse(await fresh()).status, "pending_approval");
@@ -1221,6 +1219,47 @@ for (const method of ['Link', 'Wallet', 'hosted Wallet', 'split Wallet']) test(`
   assert.equal(f.seen.credentials,local ? 0 : 1);
   assert.throws(()=>f.act("payment_review"));
   assert.doesNotMatch(JSON.stringify([f.run,result]), /4242424242429876|app\.link\.com/);
+});
+
+for (const method of ['Wallet', 'Link']) test(`real Chromium: a new ${method} purchase of the same cart needs only its own approval`, realCheckout, async t => {
+  const { f, local, engine, origin, router, buy, tools, counts } = await browserCheckout(t, method);
+  const first = buy();
+  await waitForReview(f, first);
+  if (local) local.approve(local.open());
+  else { f.act('payment_review'); f.spend.status = 'approved'; }
+  const old = JSON.parse(await first);
+  assert.equal(old.ordered, true);
+  assert.equal(counts.submissions, 1);
+  assert.equal(engine.payments.locked, true);
+  // Card data stays protected in the old browser. A clean browser opening
+  // the same URL, checkout ID, items and total must not inherit its history.
+  await engine.close();
+  const { tabId } = await router.call('browser_open', { browser:'native', url:origin + '/' });
+  f.ws.workingTab.target('native', tabId);
+  assert.equal(engine.payments.locked, false);
+  f.spend.id = 'sr_new_checkout';
+  f.spend.status = 'pending_approval';
+  const second = tools.payment_request({ ...f.args, merchantUrl:origin, tabId });
+  const end = Date.now() + 8000;
+  while (f.run.a2uiSurfaces.length < 2 && Date.now() < end) {
+    await Promise.race([second.then(result => assert.fail(result)), new Promise(r => setTimeout(r, 20))]);
+  }
+  assert.equal(f.run.a2uiSurfaces.length, 2);
+  assert.equal(counts.submissions, 1);
+  const act = (name, context) => handleChatA2uiAction(f.ws, f.chat.id, {
+    surfaceId: f.run.a2uiSurfaces[1].surfaceId, name, sourceComponentId: name, context,
+  }, 'owner');
+  if (local) {
+    const sheet = act('payment_wallet', { openWallet:true }).walletReview;
+    act('payment_wallet', { review:sheet.review, decision:'approve', card:sheet.cards[1].key });
+  } else {
+    act('payment_review', { openOnDevice:true });
+    f.spend.status = 'approved';
+  }
+  const fresh = JSON.parse(await second);
+  assert.equal(fresh.ordered, true);
+  assert.notEqual(fresh.handle, old.handle);
+  assert.equal(counts.submissions, 2);
 });
 
 test('#1129 stale or mixed destinations and changed checkout terms refuse before any input', realCheckout, async t => {
