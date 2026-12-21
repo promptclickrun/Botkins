@@ -1,5 +1,5 @@
 // The Threads tab: the title and its actions stay at the top; under them one list that scrolls as a
-// whole. Its header is the link banner, search, and chips for every chat, the unread ones, the running
+// whole. Search stays above the keyboard. The list filters to all chats, unread chats, the running
 // ones or one of the person's sections; then pinned chats, pinned messages, unread chats and chats by day,
 // with archived chats under a row at the end. This file is the screen: what it
 // asks the store for, the work over the whole chat array (which runs only when its inputs change),
@@ -9,20 +9,23 @@
 // THIRD-PARTY-NOTICES.txt).
 import { MenuView } from "@react-native-menu/menu";
 import { router, useIsFocused } from "expo-router";
-import { Ellipsis, PanelLeftClose, Search, SquarePen, X } from "lucide-react-native";
+import { Ellipsis, PanelLeftClose, SquarePen } from "lucide-react-native";
 import { memo, type ReactNode, startTransition, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Platform, StyleSheet, TextInput, View } from "react-native";
-import type { ChatSummary, MessagePin, Section } from "@/link/types";
+import { Keyboard, Platform, StyleSheet, View } from "react-native";
+import type { Bot, ChatSummary, MessagePin, Section } from "@/link/types";
 import { useBots, useCan, useCapability, useChats, useOnline, usePart, useSettings, useReady } from "@/state/hooks";
 import { isRoutineChat } from "../../../link-host/routine-chat.mjs";
-import { api, attempt } from "@/state/link";
+import { api, attempt, boundApi, startBotThread } from "@/state/link";
 import { usePrefs } from "@/state/prefs";
-import { useCanStartThread } from "@/features/home/useWorkAccess";
+import { canUseChat } from "@/features/home/homeBot";
+import { paletteResults } from "@/features/home/searchModel";
+import { useCanStartThread, useWorkAccess } from "@/features/home/useWorkAccess";
 import { type AppState, useApp } from "@/state/store";
 import { useInboxDay } from "@/state/useInboxDay";
 import { useAppActive } from "@/state/useAppActive";
 import { isTablet } from "@/ui/shape";
-import { BackdropLayer, CompactHeader, EmptyState, foldGap, Glass, IconButton, LinkBanner, listWidth, Loading, Mascot, radius, space, Tap, tint, useBackLayer, useEdgePaneRegistration, useFrozenWhenHidden, useOnShow, useShape, useTabReady, useTheme } from "@/ui";
+import { SearchDock } from "@/ui/SearchDock";
+import { BackdropLayer, BotAvatar, CompactHeader, EmptyState, foldGap, Glass, IconButton, LinkBanner, listWidth, Loading, Mascot, radius, space, T, Tap, tint, useBackLayer, useEdgePaneRegistration, useFrozenWhenHidden, useOnShow, useShape, useTabReady, useTheme } from "@/ui";
 import { ChatBoard, type ChatBoardFrame, useDropHold } from "./ChatBoard";
 import { useThreadsReselect } from "./threadsTab";
 import { ChatPane } from "./ChatScreen";
@@ -45,39 +48,56 @@ const NO_CHATS: ChatSummary[] = [];
 // One array for "no sections yet", so the list is not told its sections changed on every redraw.
 const NO_SECTIONS: Section[] = [];
 
-/** A pill: the magnifier, the words, and a clear button once there are some. */
-function SearchField({ value, onChange }: { value: string; onChange: (text: string) => void }) {
-  const { colors, dark, type, control } = useTheme();
-  const hasBackdrop = usePrefs((prefs) => prefs.backdrop !== "clean");
+/** An ordinary name search offers the same shortcut as @name. Only a tap creates a
+ * thread. A late result must not replace a different search or a newly opened chat. */
+function NewThreadMatches({ bots, query, clear }: { bots: Bot[]; query: string; clear: () => void }) {
+  const access = useWorkAccess();
+  const { colors, control } = useTheme();
+  const [busy, setBusy] = useState<string | null>(null);
+  const pending = useRef<string | null>(null);
+  const choices = useMemo(() => {
+    const available = bots.filter(bot => {
+      const viewer = access(bot.id);
+      return !bot.hidden && viewer?.live && canUseChat(viewer);
+    });
+    const term = query.startsWith("@") ? query.replace(/\s/g, "") : query;
+    const results = paletteResults(term, { bots: available, chats: [], places: [], settings: [] });
+    return results.slice(0, 3).map(result => available.find(bot => bot.id === result.target)!);
+  }, [access, bots, query]);
+
+  useLayoutEffect(() => () => { pending.current = null; }, []);
+  const start = async (bot: Bot) => {
+    if (pending.current) return;
+    const { isCurrent } = boundApi();
+    const taps = useChatSplit.getState().taps;
+    pending.current = bot.id;
+    setBusy(bot.id);
+    const id = await attempt(startBotThread(bot.id));
+    if (!pending.current) return;
+    pending.current = null;
+    setBusy(null);
+    if (!id || !isCurrent() || taps !== useChatSplit.getState().taps) return;
+    Keyboard.dismiss();
+    clear();
+    openFromList(id);
+  };
+
+  if (!choices.length) return null;
   return (
-    <View
-      style={[
-        { height: control.field, flexDirection: "row", alignItems: "center", gap: space.sm, paddingLeft: space.lg, borderRadius: radius.pill },
-        hasBackdrop ? { backgroundColor: tint(colors.surface, dark ? 0.58 : 0.78), borderWidth: StyleSheet.hairlineWidth, borderColor: tint(colors.line, 0.75) } : { backgroundColor: colors.sunken },
-      ]}
-    >
-      <Search size={17} color={colors.muted} strokeWidth={2.3} />
-      <TextInput
-        value={value}
-        onChangeText={onChange}
-        placeholder="Search"
-        placeholderTextColor={colors.faint}
-        keyboardAppearance={dark ? "dark" : "light"}
-        selectionColor={colors.accent}
-        autoCorrect={false}
-        returnKeyType="search"
-        clearButtonMode="never"
-        maxFontSizeMultiplier={1.3}
-        accessibilityLabel="Search chats"
-        style={[type.callout, { flex: 1, color: colors.ink, paddingVertical: 0, height: control.field }]}
-      />
-      {!!value && (
-        <Tap onPress={() => onChange("")} accessibilityLabel="Clear search" feel="select" sink={0.9} style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}>
-          <View style={{ width: 18, height: 18, borderRadius: 9, backgroundColor: colors.faint, alignItems: "center", justifyContent: "center" }}>
-            <X size={12} color={colors.sunken} strokeWidth={3} />
+    <View>
+      <T variant="subhead" weight="600" color="muted" accessibilityRole="header">New thread with</T>
+      {choices.map(bot => (
+        <Tap key={bot.id} sink={1} hitSlop={0} disabled={!!busy} onPress={() => void start(bot)}
+          accessibilityLabel={["New thread with " + bot.name, bot.hostName].filter(Boolean).join(", ")}
+          style={{ minHeight: control.row, flexDirection: "row", alignItems: "center", gap: space.md }}>
+          <BotAvatar bot={bot} size={44} still />
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <T variant="headline" numberOfLines={1}>{bot.name}</T>
+            {!!(bot.hostName || bot.role) && <T variant="footnote" numberOfLines={1} color="muted">{bot.hostName || bot.role}</T>}
           </View>
+          {busy === bot.id ? <T variant="footnote" color="muted">Opening…</T> : <SquarePen size={18} color={colors.muted} strokeWidth={2.2} />}
         </Tap>
-      )}
+      ))}
     </View>
   );
 }
@@ -119,7 +139,7 @@ function MoreMenu({ unread, filing, showRoutines, onToggleRoutines }: { unread: 
   );
 }
 
-/** The list's header, which scrolls with the rows: the link banner, then search and the chips (or what stands in for the list while there is none). */
+/** The list's header, which scrolls with the rows: the link banner, then the filters (or what stands in for the list while there is none). */
 function ThreadsHeader({ frame, children }: { frame: ChatBoardFrame; children: ReactNode }) {
   return (
     <View style={{ paddingLeft: frame.left, paddingRight: frame.right, paddingBottom: space.sm, gap: space.xl }}>
@@ -192,22 +212,20 @@ const ChatListSidebar = memo(function ChatListSidebar({
   const hasBackdrop = backdrop !== "clean";
   // Beside the side rail on iPhone Duo, and with no room for a tab bar that is in the rail.
   const shape = useShape();
-  const { height, insets } = shape.viewport;
+  const { insets } = shape.viewport;
   const frame = useMemo<ChatBoardFrame>(
     () => ({
       // The title bar above the list takes the status bar's room.
       top: space.xs,
-      bottom: shape.tabRoom + insets.bottom + space.xxl,
+      bottom: space.sm,
       left: space.xl + shape.left,
       right: inner ? space.lg : space.xl + shape.right,
       edgeTop: insets.top,
-      edgeBottom: height - (shape.margins.marginBottom ?? 0) - shape.tabRoom - insets.bottom,
     }),
-    [insets.top, insets.bottom, shape.tabRoom, shape.left, shape.right, shape.margins.marginBottom, inner, height],
+    [insets.top, shape.left, shape.right, inner],
   );
 
   const [query, setQuery] = useState("");
-  const [showArchived, setShowArchived] = useState(false);
   // Null until the person taps a chip: the screen opens on the leftmost one.
   const [filter, setFilter] = useState<ChatFilter | null>(null);
   const chipOrder = usePrefs((prefs) => prefs.chatChipOrder);
@@ -251,38 +269,50 @@ const ChatListSidebar = memo(function ChatListSidebar({
   // The chip shows as chosen on the press frame; the list follows in the next commit. A windowed
   // list draws a screenful either way, so nothing stands in for it meanwhile.
   const deferredPicked = useDeferredValue(picked);
-  const deferredShowArchived = useDeferredValue(showArchived);
+  // Searching reveals matches in closed groups and the archive. Clearing restores the list.
+  const [browseFolds, setBrowseFolds] = useState(() => new Set(["archived"]));
+  const [searchFolds, setSearchFolds] = useState(() => new Set<string>());
+  const changeQuery = useCallback((text: string) => {
+    setQuery(text);
+    if (!text.trim()) setSearchFolds(current => current.size ? new Set<string>() : current);
+  }, []);
+  const folded = deferredNeedle ? searchFolds : browseFolds;
+  // Keep the board's callbacks stable when entering or leaving search. Changing its
+  // context would redraw every row, including the matches that stayed in place.
+  const foldTarget = useRef(setBrowseFolds);
+  useLayoutEffect(() => {
+    foldTarget.current = deferredNeedle ? setSearchFolds : setBrowseFolds;
+  }, [deferredNeedle]);
+  const archiveOpen = !folded.has("archived");
   const onPickFilter = useCallback((next: ChatFilter) => {
     setFilter(next);
   }, []);
-  const onToggleArchived = useCallback(() => {
-    startTransition(() => setShowArchived((shown) => !shown));
-  }, []);
-
-  const [folded, setFolded] = useState(() => new Set<string>());
   const onToggleGroup = useCallback((key: string) => {
-    setFolded((current) => {
+    foldTarget.current((current) => {
       const next = new Set(current);
       if (!next.delete(key)) next.add(key);
       return next;
     });
   }, []);
-  const today = useInboxDay(shown && ready && synced && conversations.length > 0);
+  const onToggleArchived = useCallback(() => {
+    startTransition(() => onToggleGroup("archived"));
+  }, [onToggleGroup]);
+  const today = useInboxDay(shown && ready && synced && (conversations.length > 0 || (archiveOpen && archived.length > 0)));
 
   // What the chips and the search leave, in order. All of it is over the whole chat array, so it
   // runs only when a chat, the chip, the search or the running set changes: never for a redraw.
   const listed = useMemo(() => {
     const matches = (chat: ChatSummary) => !deferredNeedle || chatHaystack(chat, bots).includes(deferredNeedle);
     const shown = chatsForFilter(conversations, deferredPicked, sections, unreadIds, runningIds).filter(matches);
-    const archivedHere = (deferredPicked.startsWith("section:") ? chatsForFilter(archived, deferredPicked, sections, unreadIds, runningIds) : archived).filter(matches);
+    const archivedHere = (deferredNeedle || deferredPicked.startsWith("section:") ? chatsForFilter(archived, deferredPicked, sections, unreadIds, runningIds) : archived).filter(matches);
     return {
       pinned: orderThreads(shown.filter((chat) => chat.pinned), runningIds),
       groups: arrangeChatsFlat(shown, sections, { active: runningIds, today }),
       archivedCount: archivedHere.length,
       // Archived chats go by when they last finished, never first for working: they are put away.
-      archived: deferredShowArchived ? orderThreads(archivedHere) : NO_CHATS,
+      archived: archiveOpen ? orderThreads(archivedHere) : NO_CHATS,
     };
-  }, [conversations, archived, bots, deferredNeedle, deferredPicked, sections, unreadIds, runningIds, deferredShowArchived, today]);
+  }, [conversations, archived, bots, deferredNeedle, deferredPicked, sections, unreadIds, runningIds, archiveOpen, today]);
   const { forChat, setPin } = useMessagePins();
   const pins = useMemo(() => pinnedMessageRows(chatsForFilter(chats, deferredPicked, sections, unreadIds, runningIds), bots, deferredNeedle, forChat),
     [chats, deferredPicked, sections, unreadIds, runningIds, bots, deferredNeedle, forChat]);
@@ -295,24 +325,25 @@ const ChatListSidebar = memo(function ChatListSidebar({
     [bots, unified, canView, canChat, sections, markedId, workers, runningIds],
   );
   const emptyText = deferredNeedle
-    ? "No matches"
+    ? "No matching threads"
     : deferredPicked === "unread"
-      ? "No unread chats"
+      ? "No unread threads"
       : deferredPicked === "running"
-        ? "No chats running right now"
+        ? "No threads running right now"
         : deferredPicked === "all" && !showRoutineChats && hasRoutineChats
           ? "Routine chats are hidden"
           : deferredPicked === "all"
-            ? "No chats"
-            : "No chats here yet";
+            ? "No threads"
+            : "No threads here yet";
   // The items keep their objects while their rows are the same (threadItems.ts).
   const [build] = useState(createThreadItems);
-  const built = useMemo(() => build({ ...listed, folded, pins, emptyText, archivedOpen: deferredShowArchived, env }), [build, listed, folded, pins, emptyText, deferredShowArchived, env]);
+  const built = useMemo(() => build({ ...listed, folded, pins, emptyText, archivedOpen: archiveOpen, env }), [build, listed, folded, pins, emptyText, archiveOpen, env]);
 
   const empty = synced && chats.length === 0;
   const waiting = !ready || !synced;
-  const nothing = empty && !sections?.length;
+  const nothing = empty && !sections?.length && !deferredNeedle;
   const items = waiting || nothing ? NO_ITEMS : built;
+  const showSearch = !waiting && (chats.length > 0 || (canStart && allBots.length > 0));
   const routineChip = online && canView && (hasRoutineChats || showRoutineChats);
 
   const bar = (
@@ -330,7 +361,7 @@ const ChatListSidebar = memo(function ChatListSidebar({
             showRoutines={showRoutineChats}
             onToggleRoutines={routineChip ? toggleRoutineChats : undefined}
           />
-          {canStart && <IconButton icon={SquarePen} label="New chat" variant="accent" size={44} onPress={newThread} />}
+          {canStart && <IconButton icon={SquarePen} label="New thread" variant="accent" size={44} onPress={newThread} />}
           {onCollapse && <IconButton icon={PanelLeftClose} label="Collapse threads menu" size={44} onPress={onCollapse} />}
         </>
       }
@@ -341,10 +372,12 @@ const ChatListSidebar = memo(function ChatListSidebar({
       {waiting ? (
         shown ? <Loading /> : null
       ) : nothing ? (
-        <EmptyState art={<Mascot size={104} />} title="No chats yet" action={canStart ? "New chat" : undefined} onAction={canStart ? newThread : undefined} />
+        <EmptyState art={<Mascot size={104} />} title="No threads yet" action={canStart ? "New thread" : undefined} onAction={canStart ? newThread : undefined} />
       ) : (
         <View style={{ gap: space.md }}>
-          <SearchField value={query} onChange={setQuery} />
+          {shown && canStart && !!deferredNeedle && (
+            <NewThreadMatches key={deferredNeedle} bots={allBots} query={deferredNeedle} clear={() => changeQuery("")} />
+          )}
           {(chips.length > 1 || (sections && canView) || routineChip) && (
             <ChatChips
               chips={chips}
@@ -363,7 +396,14 @@ const ChatListSidebar = memo(function ChatListSidebar({
   return (
     <View style={{ flex: 1, backgroundColor: hasBackdrop ? "transparent" : colors.canvas }}>
       {hasBackdrop && <BackdropLayer backdrop={backdrop} />}
-      <ChatBoard shown={shown} onToggleGroup={onToggleGroup} items={items} bar={bar} header={header} sections={sections} bots={allBots} frame={frame} onDrop={onDrop} onToggleArchived={onToggleArchived} onOpenPin={openPin} onUnpinMessage={onUnpinMessage} />
+      <ChatBoard shown={shown} today={today} search={deferredNeedle} onToggleGroup={onToggleGroup}
+        items={items} bar={bar} header={header} sections={sections} bots={allBots} frame={frame}
+        onDrop={onDrop} onToggleArchived={onToggleArchived} onOpenPin={openPin} onUnpinMessage={onUnpinMessage} />
+      {showSearch ? (
+        <SearchDock value={query} onChangeText={changeQuery} left={frame.left} right={frame.right} enabled={shown}
+          placeholder={canStart && !inner ? "Search threads or bots" : "Search threads"}
+          accessibilityLabel={canStart ? "Search threads or type a bot name to start a new thread" : "Search threads"} />
+      ) : <View style={{ height: shape.tabRoom + insets.bottom }} />}
     </View>
   );
 });

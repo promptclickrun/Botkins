@@ -66,6 +66,16 @@ test("a chat's item says what its row shows", () => {
   assert.equal((build(input({ recent: [chat("n")] }))[1] as ChatItem).preview, "No messages yet");
 });
 
+test("previews name the speaker once and leave useful text for media-only replies", () => {
+  const build = createThreadItems();
+  const preview = (title: string, text: string) => (build(input({
+    recent: [chat("reply", { title, last: { role: "assistant", text } })],
+  }))[1] as ChatItem).preview;
+  assert.equal(preview("Weekend plans", "Ready"), "Glory: Ready");
+  assert.equal(preview("Glory", "Ready"), "Ready");
+  assert.equal(preview("Weekend plans", "![View](photo.png)"), "Glory: View message");
+});
+
 test("an item keeps its object while its row is the same, and the array too", () => {
   const build = createThreadItems();
   const chats = Array.from({ length: 1200 }, (_, i) => chat("c" + i, { time: NOW - i * 1000 }));

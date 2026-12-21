@@ -1227,3 +1227,51 @@ test("LiveSessionController startup parallelizes prefs, transport, and bounded l
     `startup benchmark (socket): old_serial_baseline=${OLD_SERIAL_BASELINE_MS}ms | after_slow_loc=${sockSlow.liveRpcAt}ms (total ${sockSlow.totalMs}ms) | after_loc_off=${sockOff.liveRpcAt}ms (total ${sockOff.totalMs}ms)`,
   );
 });
+
+test("cancelling a draft during audio conversion removes the clip without requesting transcription", async t => {
+  const converting = Promise.withResolvers<void>();
+  const encoded = Promise.withResolvers<string>();
+  const removed = Promise.withResolvers<void>();
+  const callHost = t.mock.fn();
+  const release = t.mock.fn();
+  const onText = t.mock.fn();
+  const ended = t.mock.fn();
+  class AudioRecorder {
+    uri = "cache://draft.m4a";
+    async prepareToRecordAsync() {}
+    record() {}
+    getStatus() { return { isRecording: true }; }
+    async stop() {}
+    release() { release(); }
+  }
+  const audio = {
+    requestRecordingPermissionsAsync: async () => ({ granted: true }), setAudioModeAsync: async () => {},
+    AudioModule: { AudioRecorder },
+  };
+  const fs = { File: class {
+    exists = true;
+    base64() { converting.resolve(); return encoded.promise; }
+    delete() { removed.resolve(); }
+  } };
+  const { listen } = phoneModule("../src/features/voice/dictation", {
+    "react-native": { Platform: { OS: "android" } }, "@/state/link": { callHost }, "@/state/store": {},
+    "./tts": { stopSpeech() {} }, "./phone/engine": {}, "./clip": { hasSpeech: () => true },
+    "./native": { audioModule: () => audio, fileSystemModule: () => fs },
+    "./state": {
+      resolveVoiceHost: () => HOST_B, isVoiceHostActive: (id: string) => id === HOST_B,
+      voiceSettings: () => voiceConfig({ stt: { provider: "openai" } }),
+    },
+  }, "android");
+  const capture = await listen({ onText, setLevel() {}, quiet() {}, ended }, BOT_B, HOST_B);
+  assert.ok(capture);
+  t.after(() => capture.cancel());
+  capture.stop();
+  await converting.promise;
+  capture.cancel();
+  encoded.resolve("clip");
+  await removed.promise;
+  assert.equal(callHost.mock.callCount(), 0);
+  assert.equal(onText.mock.callCount(), 0);
+  assert.equal(release.mock.callCount(), 1);
+  assert.equal(ended.mock.callCount(), 1);
+});

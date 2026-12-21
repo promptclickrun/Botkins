@@ -67,7 +67,8 @@ test("a project a chat can't use says why, in the desktop's words", () => {
   assert.equal(projectBlock(undefined, [bot("Mira"), bot("Patch")], folder, true), "has a folder; group chats are text only");
   assert.equal(projectBlock(undefined, [bot("Mira"), bot("Patch")], plain, true), "");
   assert.deepEqual(sortedProjects([{ name: "b" }, { name: "A" }, { name: "c" }]).map((p) => p.name), ["A", "b", "c"]);
-  assert.equal(MODE_LABELS.yolo.label, "YOLO");
+  assert.equal(MODE_LABELS.yolo.label, "Auto-approve");
+  assert.match(MODE_LABELS.yolo.hint, /without asking/);
 });
 
 test("a side question is /btw or /ask and the words after it", () => {

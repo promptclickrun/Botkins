@@ -9,7 +9,7 @@ import { mount, phoneModule } from "./render-phone";
 const stub = (name: string) => ({ children, ...props }: Record<string, unknown>) =>
   el(name, props, children as never);
 
-function loadChatProject() {
+function loadChatProject({ api = {}, isCurrent = () => true, alert = (..._args: unknown[]) => {} } = {}) {
   const mod = phoneModule("../src/features/chat/ChatProject.tsx", {
     "@react-native-menu/menu": { MenuView: stub("MenuView") },
     "lucide-react-native": {
@@ -20,13 +20,14 @@ function loadChatProject() {
     },
     "react-native": {
       ActivityIndicator: stub("ActivityIndicator"),
+      Alert: { alert },
       ScrollView: stub("ScrollView"),
       StyleSheet: { hairlineWidth: 0.5 },
       View: stub("View"),
     },
     "@/features/bots/projectAccess": { MODE_LABELS, projectBlock, sortedProjects },
     "@/state/hooks": { useCapability: () => true },
-    "@/state/link": { api: {}, attempt: (p: Promise<unknown>) => p },
+    "@/state/link": { api, boundApi: () => ({ api, isCurrent }), attempt: (p: Promise<unknown>) => p },
     "@/ui": {
       Markdown: stub("Markdown"),
       radius: { pill: 999, lg: 12 },
@@ -39,6 +40,7 @@ function loadChatProject() {
     },
   });
   return mod as {
+    runProjectChoice: typeof import("../src/features/chat/ChatProject").runProjectChoice;
     ProjectPill: (props: {
       chat: ChatSummary;
       projects: Project[] | undefined;
@@ -91,9 +93,39 @@ test("ProjectPill shows only the selected project name and keeps mode/folder in 
       menu.props.actions.map((a: { id: string }) => a.id),
       ["project", "mode", "folder"],
     );
+    const mode = menu.props.actions[1];
+    assert.equal(mode.subtitle, "Auto-approve");
+    assert.equal(mode.subactions.find(item => item.state === "on").subtitle, "Runs commands without asking.");
   } finally {
     await unmount();
   }
+});
+
+test("changing approval in a project waits for confirmation and never applies to a replacement computer", async () => {
+  const calls: unknown[][] = [];
+  const api = {
+    updateProject: async (...args: unknown[]) => { calls.push(["project", ...args]); },
+    setChatProject: async (...args: unknown[]) => { calls.push(["thread", ...args]); },
+  };
+  let current = true;
+  let accept: () => void;
+  const { runProjectChoice } = loadChatProject({ api, isCurrent: () => current,
+    alert: (_title, message, buttons) => {
+      assert.match(String(message), /default for new threads/);
+      accept = (buttons as { onPress: () => void }[])[1].onPress;
+    },
+  });
+  const chat = { id: "thread", botId: bot.id, title: "Notes", time: 1, count: 0, projectId: project.id };
+  assert.equal(runProjectChoice(chat, "mode:yolo", true), true);
+  assert.deepEqual(calls, []);
+  current = false;
+  accept!();
+  assert.deepEqual(calls, []);
+  current = true;
+  runProjectChoice(chat, "mode:yolo", true);
+  accept!();
+  await Promise.resolve();
+  assert.deepEqual(calls, [["project", project.id, { mode: "yolo" }], ["thread", chat.id, project.id, "yolo"]]);
 });
 
 test("ProjectPill shows prompt label when no project is selected", async () => {

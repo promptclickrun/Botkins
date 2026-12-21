@@ -215,7 +215,7 @@ export function LiquidSearchField({
   testID,
   style,
 }: NativeLiquidSearchFieldProps) {
-  const { colors, dark, type } = useTheme();
+  const { colors, dark, type, control } = useTheme();
   const [focused, setFocused] = useState(false);
 
   return (
@@ -225,7 +225,7 @@ export function LiquidSearchField({
       style={[
         {
           borderRadius: radius.pill,
-          borderWidth: focused ? 1.5 : StyleSheet.hairlineWidth,
+          borderWidth: 1,
           borderColor: focused ? colors.accent : dark ? "rgba(255,255,255,0.18)" : colors.lineStrong,
           overflow: "hidden",
           opacity: disabled ? 0.52 : 1,
@@ -238,21 +238,24 @@ export function LiquidSearchField({
         style={{
           flexDirection: "row",
           alignItems: "center",
-          gap: 8,
-          paddingHorizontal: 13,
-          minHeight: 40,
+          gap: space.sm,
+          paddingStart: space.lg,
+          paddingEnd: space.xs,
+          minHeight: control.field,
         }}
       >
         {loading ? (
           <LiquidOrbLoader delay={0} size="sm" label="Searching" />
         ) : (
-          <Search size={16} color={colors.muted} strokeWidth={2.2} />
+          <Search size={18} color={colors.muted} strokeWidth={2.2} />
         )}
         <TextInput
           value={value}
           onChangeText={onChangeText}
           placeholder={placeholder}
-          placeholderTextColor={colors.faint}
+          placeholderTextColor={colors.muted}
+          autoCorrect={false}
+          autoCapitalize="none"
           editable={!disabled}
           returnKeyType="search"
           keyboardAppearance={dark ? "dark" : "light"}
@@ -261,7 +264,7 @@ export function LiquidSearchField({
           onFocus={() => setFocused(true)}
           onBlur={() => setFocused(false)}
           onSubmitEditing={onSubmit}
-          style={[type.callout, { flex: 1, color: colors.ink, paddingVertical: 8 }]}
+          style={[type.callout, { flex: 1, color: colors.ink, paddingVertical: space.sm, minHeight: control.field }]}
         />
         {value.length > 0 && !disabled && (
           <Tap
@@ -270,17 +273,18 @@ export function LiquidSearchField({
               onClear?.();
             }}
             accessibilityLabel="Clear search"
-            sink={0.86}
+            sink={0.92}
+            hitSlop={0}
             style={{
-              width: 22,
-              height: 22,
-              borderRadius: 11,
-              backgroundColor: tint(colors.ink, 0.12),
+              width: 44,
+              height: 44,
               alignItems: "center",
               justifyContent: "center",
             }}
           >
-            <X size={12} color={colors.muted} strokeWidth={2.5} />
+            <View style={{ padding: space.xs, borderRadius: radius.pill, backgroundColor: tint(colors.ink, 0.12) }}>
+              <X size={12} color={colors.muted} strokeWidth={2.5} />
+            </View>
           </Tap>
         )}
       </View>

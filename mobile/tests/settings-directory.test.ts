@@ -24,7 +24,20 @@ test("a search opens the leaf, and clearing it restores the grouped home", () =>
   assert.equal(first("not a setting"), undefined);
   const routines = settingsResults(pages, "routines")[0].rows;
   assert.equal(new Set(routines.map(item => item.key)).size, routines.length);
-  assert.deepEqual(settingsResults(pages, " ").map(group => group.label), ["Intelligence", "Personal", "Workspace", "Account"]);
+  const home = settingsResults(pages, " ");
+  assert.deepEqual(home.map(group => group.label), ["Preferences", "Workspace", "Intelligence", "Account"]);
+  assert.deepEqual(home[0].rows.slice(0, 4).map(row => row.title), ["Appearance", "Chat", "Voice", "Notifications"]);
+});
+
+test("everyday words lead to the right settings, with the same visibility rules as the full list", () => {
+  const first = (q: string) => settingsResults(directory(owner), q)[0]?.rows[0]?.href;
+  for (const term of ["bigger text", "vibration", "buttons", "background color"]) assert.equal(first(term), "/settings/appearance");
+  for (const term of ["conversations", "new message", "keyboard", "emoji reactions"]) assert.equal(first(term), "/settings/chat");
+  assert.equal(first("mute notifications"), "/settings/notifications");
+  assert.equal(first("reorder tabs"), "/settings/tabs");
+  assert.equal(first("voice typing"), "/settings/voice/dictation");
+  assert.deepEqual(settingsResults(directory({ ...owner, chat: false }), "emoji reactions"), []);
+  assert.deepEqual(settingsResults(directory({ ...owner, hostedDemo: true }), "mute notifications"), []);
 });
 
 test("role, platform and capability restrictions also apply to deep results", () => {

@@ -24,6 +24,7 @@ import { panelText } from "../../../../desktop/src/shared/legacyCard";
 import type { Bot, BotTask, Project, TaskActor } from "@/link/types";
 import { useBots, useCapability, useMember, usePart, useReady, useWorkflows } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
+import { useApp } from "@/state/store";
 import { setPrefs, usePrefs } from "@/state/prefs";
 import {
   Badge,
@@ -32,6 +33,7 @@ import {
   Chip,
   EmptyState,
   Field,
+  Glass,
   Group,
   IconButton,
   IconTile,
@@ -46,10 +48,11 @@ import {
   T,
   Tap,
   tint,
+  useShape,
   useTextPrompt,
   useTheme,
 } from "@/ui";
-import { PRIORITY_LABEL, STAGE_TONE, STATUS_LABEL, STATUS_TONE } from "./bits";
+import { STAGE_TONE, STATUS_LABEL, STATUS_TONE } from "./bits";
 import { boardPipelineId, canOfferEnableBypassAndRetry, findPipeline, gateActions, pipelineLanes, stageChip, type TaskPipeline } from "./pipelines";
 import { firstStage, partitionEpics, pipeline, STAGES, type TaskStage } from "./overview";
 import {
@@ -58,13 +61,12 @@ import {
   effectiveAssignee,
   effectiveOrchestrator,
   effectiveReviewers,
-  PRIORITY_ORDER,
   reviewProgress,
-  STATUS_ORDER,
   taskShortKey,
   type PersonOption,
   type TasksViewMode,
 } from "./taskViews";
+import { TaskList } from "./TaskList";
 import { openTask, TaskPage, TaskRow, WorkingFace } from "./Work";
 import { currentTaskInbox } from "../../../../desktop/src/shared/inboxDecisions";
 import { useInboxDay } from "@/state/useInboxDay";
@@ -72,12 +74,12 @@ import { allFilters, isEmptyFilter, matchesTaskFilter, NO_LANE, presetActive, re
 import { filterPicker, GlassPicker, projectPicker, swimlanePicker, TaskPickerRows } from "./TaskPickers";
 
 let lastStage: TaskStage | null = null;
-let lastMode: TasksViewMode = "board";
+let lastMode: TasksViewMode = "list";
 const STAGE_PAGE_SIZE = 40;
 
 const VIEW_MODES: readonly { value: TasksViewMode; label: string }[] = [
-  { value: "board", label: "Board" },
   { value: "list", label: "List" },
+  { value: "board", label: "Board" },
   { value: "epics", label: "Epics" },
   { value: "inbox", label: "Inbox" },
 ];
@@ -236,8 +238,10 @@ function NeedCard({
 }
 
 export default function TasksPage({ dock = false }: { dock?: boolean } = {}) {
-  const { colors } = useTheme();
-  const synced = useReady();
+  const { colors, control } = useTheme();
+  const shape = useShape();
+  const ready = useReady();
+  const synced = useApp(state => state.synced);
   const allBots = useBots();
   const allTasks = usePart("tasks");
   const allProjects = usePart("projects");
@@ -353,14 +357,6 @@ export default function TasksPage({ dock = false }: { dock?: boolean } = {}) {
     choose(next);
   };
 
-  const sortedListTasks = useMemo(
-    () =>
-      [...filteredTasks].sort(
-        (a, b) => STATUS_ORDER[a.status] - STATUS_ORDER[b.status] || PRIORITY_ORDER[a.priority] - PRIORITY_ORDER[b.priority] || b.updatedAt - a.updatedAt,
-      ),
-    [filteredTasks],
-  );
-
   // The filter in force as one saved-filter value (project, epic and conditions), and the person's presets.
   const currentFilter: TaskFilter = {
     ...(projectFilter && { project: projectFilter === "__none" ? NO_LANE : projectFilter }),
@@ -433,7 +429,12 @@ export default function TasksPage({ dock = false }: { dock?: boolean } = {}) {
     return assignee?.kind === "bot" ? bots.get(assignee.id) : undefined;
   };
 
-  // Team members see tasks assigned to or reviewed by them (task-roles-v1), without owner-only creation buttons.
+  const newTask = () => openNew({
+    kind: "task",
+    ...(projectFilter && projectFilter !== "__none" ? { projectId: projectFilter } : {}),
+    ...(epicFilter ? { parentId: epicFilter } : {}),
+  });
+  const addBar = !member && ready && mode === "list" && activeAll.length > 0;
   const add = member ? undefined : (
     <View style={{ flexDirection: "row", alignItems: "center", gap: space.xs }}>
       <IconButton
@@ -443,20 +444,32 @@ export default function TasksPage({ dock = false }: { dock?: boolean } = {}) {
         size={44}
         onPress={() => openNew({ kind: "epic", ...(projectFilter && projectFilter !== "__none" ? { projectId: projectFilter } : {}) })}
       />
-      <IconButton
-        icon={Plus}
-        label="New task"
-        variant="accent"
-        size={44}
-        onPress={() =>
-          openNew({
-            kind: "task",
-            ...(projectFilter && projectFilter !== "__none" ? { projectId: projectFilter } : {}),
-            ...(epicFilter ? { parentId: epicFilter } : {}),
-          })
-        }
-      />
+      {!addBar && <IconButton icon={Plus} label="New task" variant="accent" size={44} onPress={newTask} />}
     </View>
+  );
+
+  const projectPickerButton = projects.length > 0 && (
+    <GlassPicker testID="tasks-project" name="Project" value={projectMenu.label} actions={projectMenu.actions} onPick={pickFilter} />
+  );
+  const filterPickerButton = (
+    <GlassPicker key="filter" testID="tasks-filter" name="Filter" value={filterMenu.label}
+      label={filterMenu.label === "All" ? "Filter" : filterMenu.label} actions={filterMenu.actions} onPick={pickFilter} />
+  );
+  const bottom = shape.viewport.insets.bottom + (dock ? shape.tabRoom : 0);
+  const footer = addBar && (
+    <Tap
+      onPress={newTask}
+      accessibilityLabel="Add a task"
+      style={{ position: "absolute", left: shape.left + space.xl, right: shape.right + space.xl, bottom: bottom + space.sm }}
+    >
+      <Glass interactive style={{
+        minHeight: control.button.lg, paddingHorizontal: space.lg, borderRadius: radius.pill,
+        flexDirection: "row", gap: space.md, alignItems: "center",
+      }}>
+        <Plus size={20} color={colors.ink} strokeWidth={2.2} />
+        <T variant="callout">Add a task</T>
+      </Glass>
+    </Tap>
   );
 
   const allShown = stages[deferredStage];
@@ -464,18 +477,22 @@ export default function TasksPage({ dock = false }: { dock?: boolean } = {}) {
   const remaining = allShown.length - shown.length;
 
   return (
-    <TaskPage destination tab={dock} title="Tasks" actions={add} viewKey={mode} pinned={synced && activeAll.length > 0 && (
-      <LiquidSegmented
-        options={VIEW_MODES.map((m) => ({
-          value: m.value,
-          label: m.value === "inbox" && inboxItems.length > 0 ? `${m.label} (${inboxItems.length})` : m.label,
-        }))}
-        value={mode}
-        onChange={switchMode}
-        accessibilityLabel="Tasks view"
-      />
-    )}>
-      {!synced ? (
+    <TaskPage destination tab={dock} title="Tasks" actions={add} viewKey={mode}
+      keyboard={mode === "list"} footer={footer}
+      contentStyle={addBar ? { paddingBottom: bottom + control.button.lg + space.xxl } : undefined}
+      pinned={ready && activeAll.length > 0 && (
+        <LiquidSegmented
+          options={VIEW_MODES.map((m) => ({
+            value: m.value,
+            label: m.value === "inbox" && inboxItems.length > 0 ? `${m.label} (${inboxItems.length})` : m.label,
+          }))}
+          value={mode}
+          onChange={switchMode}
+          accessibilityLabel="Tasks view"
+        />
+      )}
+    >
+      {!ready || (!synced && !activeAll.length) ? (
         <Loading />
       ) : activeAll.length === 0 ? (
         <EmptyState
@@ -487,13 +504,15 @@ export default function TasksPage({ dock = false }: { dock?: boolean } = {}) {
       ) : (
         <>
           {/* Project, Filter and Swimlanes pickers ("task-factory-v1"): glass pills that open a menu, never a sideways scroll */}
-          <TaskPickerRows
-            project={projects.length > 0 && <GlassPicker testID="tasks-project" name="Project" value={projectMenu.label} actions={projectMenu.actions} onPick={pickFilter} />}
-            rest={[
-              (mode === "board" || mode === "list") && <GlassPicker key="filter" testID="tasks-filter" name="Filter" value={filterMenu.label} actions={filterMenu.actions} onPick={pickFilter} />,
-              mode === "board" && <GlassPicker key="lanes" testID="tasks-lanes" name="Swimlanes" value={laneMenu.value} label={laneMenu.label} actions={laneMenu.actions} onPick={pickFilter} />,
-            ]}
-          />
+          {mode !== "list" && (
+            <TaskPickerRows
+              project={projectPickerButton}
+              rest={[
+                mode === "board" && filterPickerButton,
+                mode === "board" && <GlassPicker key="lanes" testID="tasks-lanes" name="Swimlanes" value={laneMenu.value} label={laneMenu.label} actions={laneMenu.actions} onPick={pickFilter} />,
+              ]}
+            />
+          )}
           {prompt.node}
 
           {/* BOARD VIEW */}
@@ -670,42 +689,15 @@ export default function TasksPage({ dock = false }: { dock?: boolean } = {}) {
           {/* LIST VIEW */}
           {mode === "list" && (
             <>
-              <Label>{`Tasks · ${sortedListTasks.length}`}</Label>
-              {sortedListTasks.length === 0 ? (
-                <T variant="callout" color="muted" center style={{ paddingVertical: space.xl }}>
-                  No tasks match the current filters.
-                </T>
-              ) : (
-                <Group inset={space.lg + 40 + space.md}>
-                  {sortedListTasks.map((task) => {
-                    const assignee = effectiveAssignee(task);
-                    const orch = effectiveOrchestrator(task);
-                    const parentEpic = task.parentId ? epicMap.get(task.parentId) : undefined;
-                    const revs = effectiveReviewers(task, parentEpic);
-                    const sub = [
-                      taskShortKey(task),
-                      actorDisplayName(assignee, allBots, people),
-                      orch ? "Orch: " + actorDisplayName(orch, allBots, people) : undefined,
-                      revs.length > 0 ? `Rev: ${revs.map((r) => actorDisplayName(r, allBots, people)).join(", ")}` : undefined,
-                      task.priority !== "normal" ? PRIORITY_LABEL[task.priority] : undefined,
-                    ]
-                      .filter(Boolean)
-                      .join(" · ");
-                    return (
-                      <Row
-                        key={task.id}
-                        leading={<ActorLeading actor={assignee} bots={bots} state={task.status === "working" ? "working" : "idle"} />}
-                        title={task.title}
-                        subtitle={sub}
-                        subtitleLines={2}
-                        trailing={<TaskBadge task={task} workflows={workflows} />}
-                        chevron
-                        onPress={() => openTask(task.id)}
-                      />
-                    );
-                  })}
-                </Group>
+              {epicFilter && (
+                <Button title={"Clear " + (epicMap.get(epicFilter)?.title ?? "epic") + " filter"}
+                  variant="ghost" onPress={() => setEpicFilter("")} />
               )}
+              <TaskList
+                tasks={filteredTasks} bots={bots} people={people} projects={projectMap} epics={epicMap}
+                pickers={<>{projectPickerButton}{filterPickerButton}</>}
+                clearFilters={isEmptyFilter(currentFilter) ? undefined : () => applyPreset({})}
+              />
             </>
           )}
 

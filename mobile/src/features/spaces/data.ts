@@ -5,7 +5,7 @@ import { type Href, router } from "expo-router";
 import { useEffect, useMemo, useState } from "react";
 import { Alert } from "react-native";
 import { create } from "zustand";
-import type { PanelView, SpaceContent, SpaceSummary } from "@/link/types";
+import type { PanelStart, PanelView, SpaceContent, SpaceSummary } from "@/link/types";
 import { shareFile } from "@/state/files";
 import { useCapability, useOnline, usePart } from "@/state/hooks";
 import { api, attempt, boundApi } from "@/state/link";
@@ -185,7 +185,8 @@ export const openSpace = (id: string) => router.push(spaceRoute(id) as unknown a
 /** The list of spaces: its tab while Spaces is on the bar, otherwise its page. */
 export const openSpaces = () => openPlace("spaces");
 export const openShare = (id: string) => router.push(("/space/share?id=" + encodeURIComponent(id)) as unknown as Href);
-export const openNewPanel = (spaceId: string, standalone = false) => router.push({ pathname: "/space/new-panel", params: { spaceId, ...(standalone && { standalone: "1" }) } } as Href);
+export const openNewPanel = (spaceId: string, standalone = false, start?: PanelStart) =>
+  router.push({ pathname: "/space/new-panel", params: { spaceId, ...(standalone && { standalone: "1" }), ...(start && { start }) } } as Href);
 export const openPanel = (spaceId: string, panelId: string) => router.push(spaceRoute(spaceId, panelId) as unknown as Href);
 
 /**

@@ -4,6 +4,7 @@ import {
   Archive,
   Check,
   CheckSquare,
+  ChevronDown,
   CircleAlert,
   FileText,
   Layers,
@@ -20,7 +21,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { A2uiSurface } from "@/features/chat/A2uiSurface";
 import { statusSurface } from "../../../../desktop/src/shared/statusSurface";
 import { panelText } from "../../../../desktop/src/shared/legacyCard";
-import { ActivityIndicator, Alert, ScrollView, StyleSheet, View } from "react-native";
+import { ActivityIndicator, Alert, ScrollView, StyleSheet, type TextInputInstance, View } from "react-native";
 import { openChat as openChatRoute } from "@/features/chat/navigate";
 import { documentPickerModule } from "@/features/chat/native";
 import { MAX_FILES, upload } from "@/features/chat/uploads";
@@ -412,6 +413,9 @@ function Editor({
   const [kind, setKind] = useState<TaskKind>(task?.kind === "epic" ? "epic" : task ? "task" : initialKind);
   const [title, setTitle] = useState(task?.title ?? "");
   const [body, setBody] = useState(task?.body ?? "");
+  const details = useRef<TextInputInstance>(null);
+  // Keep existing work and inherited assignments visible. A fresh task starts with the essentials.
+  const [moreOptions, setMoreOptions] = useState(!!task || initialKind === "epic" || !!initialParentId || !!initialProjectId);
   const [assignee, setAssignee] = useState<TaskActor | null>(task ? effectiveAssignee(task) : null);
   const [orchestrator, setOrchestrator] = useState<TaskActor | null>(
     task ? effectiveOrchestrator(task) : parentEpicInit ? effectiveOrchestrator(parentEpicInit) : null,
@@ -515,7 +519,8 @@ function Editor({
   const locked = readOnly;
   const structureLocked = working || readOnly;
   const uploading = attachments.some((file) => file.status === "uploading");
-  const ready = !!title.trim() && !locked && !uploading;
+  const synced = useApp(state => state.synced);
+  const ready = synced && !!title.trim() && !locked && !uploading && !saving;
   const children = useMemo(
     () => (task?.kind === "epic" ? allTasks.filter((t) => t.kind !== "epic" && t.status !== "archived" && t.parentId === task.id) : []),
     [allTasks, task],
@@ -771,29 +776,16 @@ function Editor({
         </View>
       )}
 
-      <View style={{ opacity: structureLocked ? 0.5 : 1 }} pointerEvents={structureLocked ? "none" : "auto"}>
-        <Label>Type</Label>
-        <Segmented
-          options={KINDS}
-          value={kind}
-          onChange={(next) => {
-            setKind(next);
-            if (next === "epic") {
-              setParentId(null);
-              setAssignee(null);
-            }
-          }}
-        />
-      </View>
-
       <View style={{ gap: space.lg }} pointerEvents={locked ? "none" : "auto"}>
-        <Field label="Title" placeholder={isEpic ? "Ship billing overhaul" : "Write the launch FAQ"} value={title} onChangeText={setTitle} editable={!locked} returnKeyType="next" maxLength={160} autoFocus={!task} />
-        <Field label="Details" placeholder="Acceptance criteria, plans, specs, or links" value={body} onChangeText={setBody} editable={!locked} area />
+        <Field label="Title" placeholder={isEpic ? "What’s the goal?" : "What needs to be done?"}
+          value={title} onChangeText={setTitle} editable={!locked} maxLength={160} autoFocus={!task}
+          returnKeyType="next" submitBehavior="submit" onSubmitEditing={() => details.current?.focus()} />
+        <Field label="Details" placeholder="Add instructions or links" inputRef={details} value={body} onChangeText={setBody} editable={!locked} area />
       </View>
 
       {!isEpic && (
         <View>
-          <Label>Assignee</Label>
+          <Label>{task ? "Assignee" : "Who will do it?"}</Label>
           <ActorChips
             external={external}
             externalDirectory={externalDirectory}
@@ -816,49 +808,15 @@ function Editor({
         </View>
       )}
 
-      <View>
-        <Label>Orchestrator</Label>
-        <ActorChips
-          externalDirectory={externalDirectory}
-          bots={shownBots}
-          people={people}
-          value={orchestrator}
-          onChange={setOrchestrator}
-          none="None"
-          disabled={locked}
-        />
-      </View>
-
-      {!isEpic && (
-        <View style={{ gap: space.sm }}>
-          <Label>Reviewers</Label>
-          <ReviewerChips
-            external={external}
-            externalDirectory={externalDirectory}
-            bots={shownBots}
-            people={people}
-            values={reviewers}
-            onChange={setReviewers}
-            disabled={locked}
-          />
-          {unavailableReviewers.length > 0 && (
-            <T variant="footnote" color="danger" style={{ paddingHorizontal: space.xs }}>
-              {locked
-                ? `${unavailableReviewers.map((u) => u.label).join(", ")} can no longer review this task.`
-                : "Tap a revoked or unavailable external reviewer to remove it."}
+      {!task && !isEpic && (
+        <View>
+          <Label>Start</Label>
+          <Segmented options={STARTS} value={start} onChange={setStart} />
+          {assignee?.kind === "bot" && (
+            <T variant="footnote" color="muted" style={{ paddingHorizontal: space.xs, marginTop: space.sm }}>
+              {start === "ready" ? displayActor(assignee) + " will start when free." : "You can start this task from the list."}
             </T>
           )}
-          {reviewers.length > 1 && (
-            <View style={{ opacity: locked ? 0.5 : 1 }} pointerEvents={locked ? "none" : "auto"}>
-              <Segmented options={REVIEW_RULES} value={reviewRule} onChange={setReviewRule} />
-            </View>
-          )}
-        </View>
-      )}
-
-      {isEpic && (
-        <View pointerEvents={locked ? "none" : "auto"}>
-          <Field label="Target date (YYYY-MM-DD)" placeholder="2026-12-31" value={targetDate} onChangeText={setTargetDate} editable={!locked} maxLength={10} />
         </View>
       )}
 
@@ -917,88 +875,15 @@ function Editor({
           >
             <Chip label="No project" selected={projectId === null} onPress={() => setProjectId(null)} />
             {projects.map((p) => (
-              <Chip key={p.id} label={p.name} selected={projectId === p.id} onPress={() => setProjectId(p.id)} />
-            ))}
-          </ScrollView>
-        </View>
-      )}
-
-      {!isEpic && selectableEpics.length > 0 && (
-        <View style={{ opacity: structureLocked ? 0.5 : 1 }} pointerEvents={structureLocked ? "none" : "auto"}>
-          <Label>Epic</Label>
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            keyboardShouldPersistTaps="handled"
-            style={{ marginHorizontal: -space.xl }}
-            contentContainerStyle={{ paddingHorizontal: space.xl, gap: space.sm }}
-          >
-            <Chip label="Standalone" selected={parentId === null} onPress={() => setParentId(null)} />
-            {selectableEpics.map((ep) => (
               <Chip
-                key={ep.id}
-                label={ep.title + (ep.status === "done" ? " (Done)" : "")}
-                icon={Layers}
-                selected={parentId === ep.id}
+                key={p.id} label={p.name} selected={projectId === p.id}
                 onPress={() => {
-                  setParentId(ep.id);
-                  if (!projectId && ep.projectId) setProjectId(ep.projectId);
-                  if (!orchestrator) {
-                    const epOrch = effectiveOrchestrator(ep);
-                    if (epOrch) setOrchestrator(epOrch);
-                  }
+                  setProjectId(p.id);
+                  if (p.folder || p.folders?.length || p.defaultPipelineId || p.shipBypassRules) setMoreOptions(true);
                 }}
               />
             ))}
           </ScrollView>
-        </View>
-      )}
-
-      {canPipelines && (isEpic || !task || !task.stageId) && (
-        <View style={{ opacity: structureLocked ? 0.5 : 1 }} pointerEvents={structureLocked ? "none" : "auto"}>
-          <Label>{isEpic ? "Pipeline for its tasks" : "Pipeline"}</Label>
-          <PipelineChips
-            projectId={projectId}
-            value={pipelineId}
-            disabled={structureLocked}
-            none={
-              isEpic
-                ? "None"
-                : (() => {
-                    const inherited = findPipeline(workflows, pipelineIdOf({ id: "new", status: "later", parentId: parentId ?? undefined, projectId: projectId ?? undefined }, { tasks: allTasks, projects: allProjects }));
-                    return inherited ? "From " + (parentId ? "epic" : "project") + ": " + inherited.name : "None";
-                  })()
-            }
-            onChange={(id) => {
-              setPipelineId(id);
-              // A task already on the board enters or leaves its pipeline at once.
-              if (task && !isEpic) void attempt(api.setTaskPipeline(task.id, id), id ? "Moved into the pipeline" : "Left the pipeline");
-            }}
-          />
-        </View>
-      )}
-
-      {showShipMergeRules && !readOnly && (
-        <View style={{ gap: space.xs }}>
-          <Label>Ship merge rules</Label>
-          <Segmented
-            options={[
-              { value: "inherit" as const, label: `Inherit (${selectedProject?.shipBypassRules ? "On" : "Off"})` },
-              { value: "bypass" as const, label: "Bypass rules" },
-              { value: "require" as const, label: "Require rules" },
-            ]}
-            value={shipBypass}
-            onChange={setShipBypass}
-          />
-          <T variant="footnote" color="muted" style={{ paddingHorizontal: space.xs }}>
-            {shipBypass === "bypass"
-              ? "Allows Ship to bypass branch rules once required checks pass."
-              : shipBypass === "require"
-                ? "Requires normal branch rules on Ship, even if the project enables bypass."
-                : selectedProject?.shipBypassRules
-                  ? "Inherits project setting: bypass branch rules when required checks pass."
-                  : "Inherits project setting: normal branch rules apply on Ship."}
-          </T>
         </View>
       )}
 
@@ -1007,16 +892,158 @@ function Editor({
         <Segmented options={PRIORITIES} value={priority} onChange={setPriority} />
       </View>
 
-      {!task && !isEpic && (
-        <View>
-          <Label>Start</Label>
-          <Segmented options={STARTS} value={start} onChange={setStart} />
-          {start === "ready" && assignee?.kind === "bot" && (
-            <T variant="footnote" color="muted" style={{ paddingHorizontal: space.xs, marginTop: space.sm }}>
-              Starts right away when the bot is free.
-            </T>
+      {!moreOptions && !showShipMergeRules ? (
+        <Tap
+          accessibilityLabel="More options"
+          accessibilityHint="Choose who reviews the task, add it to an epic or change how it runs"
+          style={{ flexDirection: "row", alignItems: "center", minHeight: 44, gap: space.sm }}
+          onPress={() => setMoreOptions(true)}
+        >
+          <T variant="callout" weight="600">More options</T>
+          <ChevronDown size={16} color={colors.muted} />
+        </Tap>
+      ) : (
+        <>
+          <View style={{ opacity: structureLocked ? 0.5 : 1 }} pointerEvents={structureLocked ? "none" : "auto"}>
+            <Label>Type</Label>
+            <Segmented
+              options={KINDS}
+              value={kind}
+              onChange={(next) => {
+                setKind(next);
+                if (next === "epic") {
+                  setParentId(null);
+                  setAssignee(null);
+                }
+              }}
+            />
+          </View>
+
+          <View>
+            <Label>Orchestrator</Label>
+            <ActorChips
+              externalDirectory={externalDirectory}
+              bots={shownBots}
+              people={people}
+              value={orchestrator}
+              onChange={setOrchestrator}
+              none="None"
+              disabled={locked}
+            />
+          </View>
+
+          {!isEpic && (
+            <View style={{ gap: space.sm }}>
+              <Label>Reviewers</Label>
+              <ReviewerChips
+                external={external}
+                externalDirectory={externalDirectory}
+                bots={shownBots}
+                people={people}
+                values={reviewers}
+                onChange={setReviewers}
+                disabled={locked}
+              />
+              {unavailableReviewers.length > 0 && (
+                <T variant="footnote" color="danger" style={{ paddingHorizontal: space.xs }}>
+                  {locked
+                    ? `${unavailableReviewers.map((u) => u.label).join(", ")} can no longer review this task.`
+                    : "Tap a revoked or unavailable external reviewer to remove it."}
+                </T>
+              )}
+              {reviewers.length > 1 && (
+                <View style={{ opacity: locked ? 0.5 : 1 }} pointerEvents={locked ? "none" : "auto"}>
+                  <Segmented options={REVIEW_RULES} value={reviewRule} onChange={setReviewRule} />
+                </View>
+              )}
+            </View>
           )}
-        </View>
+
+          {isEpic && (
+            <View pointerEvents={locked ? "none" : "auto"}>
+              <Field label="Target date (YYYY-MM-DD)" placeholder="2026-12-31" value={targetDate} onChangeText={setTargetDate} editable={!locked} maxLength={10} />
+            </View>
+          )}
+
+          {!isEpic && selectableEpics.length > 0 && (
+            <View style={{ opacity: structureLocked ? 0.5 : 1 }} pointerEvents={structureLocked ? "none" : "auto"}>
+              <Label>Epic</Label>
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                keyboardShouldPersistTaps="handled"
+                style={{ marginHorizontal: -space.xl }}
+                contentContainerStyle={{ paddingHorizontal: space.xl, gap: space.sm }}
+              >
+                <Chip label="Standalone" selected={parentId === null} onPress={() => setParentId(null)} />
+                {selectableEpics.map((ep) => (
+                  <Chip
+                    key={ep.id}
+                    label={ep.title + (ep.status === "done" ? " (Done)" : "")}
+                    icon={Layers}
+                    selected={parentId === ep.id}
+                    onPress={() => {
+                      setParentId(ep.id);
+                      if (!projectId && ep.projectId) setProjectId(ep.projectId);
+                      if (!orchestrator) {
+                        const epOrch = effectiveOrchestrator(ep);
+                        if (epOrch) setOrchestrator(epOrch);
+                      }
+                    }}
+                  />
+                ))}
+              </ScrollView>
+            </View>
+          )}
+
+          {canPipelines && (isEpic || !task || !task.stageId) && (
+            <View style={{ opacity: structureLocked ? 0.5 : 1 }} pointerEvents={structureLocked ? "none" : "auto"}>
+              <Label>{isEpic ? "Pipeline for its tasks" : "Pipeline"}</Label>
+              <PipelineChips
+                projectId={projectId}
+                value={pipelineId}
+                disabled={structureLocked}
+                none={
+                  isEpic
+                    ? "None"
+                    : (() => {
+                        const inherited = findPipeline(workflows, pipelineIdOf({ id: "new", status: "later", parentId: parentId ?? undefined, projectId: projectId ?? undefined }, { tasks: allTasks, projects: allProjects }));
+                        return inherited ? "From " + (parentId ? "epic" : "project") + ": " + inherited.name : "None";
+                      })()
+                }
+                onChange={(id) => {
+                  setPipelineId(id);
+                  // A task already on the board enters or leaves its pipeline at once.
+                  if (task && !isEpic) void attempt(api.setTaskPipeline(task.id, id), id ? "Moved into the pipeline" : "Left the pipeline");
+                }}
+              />
+            </View>
+          )}
+
+          {showShipMergeRules && !readOnly && (
+            <View style={{ gap: space.xs }}>
+              <Label>Ship merge rules</Label>
+              <Segmented
+                options={[
+                  { value: "inherit" as const, label: `Inherit (${selectedProject?.shipBypassRules ? "On" : "Off"})` },
+                  { value: "bypass" as const, label: "Bypass rules" },
+                  { value: "require" as const, label: "Require rules" },
+                ]}
+                value={shipBypass}
+                onChange={setShipBypass}
+              />
+              <T variant="footnote" color="muted" style={{ paddingHorizontal: space.xs }}>
+                {shipBypass === "bypass"
+                  ? "Allows Ship to bypass branch rules once required checks pass."
+                  : shipBypass === "require"
+                    ? "Requires normal branch rules on Ship, even if the project enables bypass."
+                    : selectedProject?.shipBypassRules
+                      ? "Inherits project setting: bypass branch rules when required checks pass."
+                      : "Inherits project setting: normal branch rules apply on Ship."}
+              </T>
+            </View>
+          )}
+        </>
       )}
 
       {notes.length > 0 && (

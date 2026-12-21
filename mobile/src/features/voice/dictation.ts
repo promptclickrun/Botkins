@@ -3,15 +3,15 @@
 // (`link.voice.transcribe`) when the person stops or after 100 seconds, and delivers the text once.
 // A local model set to run on "This phone" for the bot (phone/runLocation.ts) reads the same
 // recording here with Parakeet; when it can't, the computer reads it and the person is told.
-import { useEffect, useRef, useState } from "react";
-import { Platform } from "react-native";
+import { useLayoutEffect, useRef, useState } from "react";
+import { AppState, Platform } from "react-native";
 import { callHost } from "@/state/link";
 import { showToast } from "@/state/store";
 import { hasSpeech } from "./clip";
 import { audioModule, canRecognize, canRecord, fileSystemModule, recognitionModule } from "./native";
 import { nextPhrase } from "./speakable";
 import { stopSpeech } from "./tts";
-import { isVoiceHostActive, resolveVoiceHost, sttProvider, useSttProvider, voiceSettings } from "./state";
+import { isVoiceHostActive, resolveVoiceHost, sttProvider, voiceSettings } from "./state";
 import { encodeWav, pcm16ToMono, STT_RATE } from "../../../link-host/wav.mjs";
 import { hostInfo, planFor, transcribeOnPhone } from "./phone/engine";
 import { phoneProblem, phoneProblemOf, type VoiceProblem } from "./phase";
@@ -21,6 +21,8 @@ export const MAX_RECORDING = 100;
 
 export type Session = { stop(): void; cancel(): void };
 export type Handlers = {
+  /** The user may leave the thread while a native permission prompt is open. */
+  cancelled?(): boolean;
   onText(text: string, final: boolean): void;
   setLevel(level: number): void;
   /** Listening stopped; the text may still come. */
@@ -53,6 +55,7 @@ async function startOnPhone(handlers: Handlers, hostId?: string | null): Promise
   const module = recognitionModule()?.ExpoSpeechRecognitionModule;
   if (!module) return null;
   const permission = await module.requestPermissionsAsync().catch(() => null);
+  if (handlers.cancelled?.()) return null;
   if (!permission?.granted) {
     fail(handlers, "mic-blocked");
     return null;
@@ -98,7 +101,7 @@ async function startOnPhone(handlers: Handlers, hostId?: string | null): Promise
       else if (event.error === "audio-capture") fail(handlers, "mic-unavailable");
       // Nothing was heard yet and the on-device recognizer gave up: the other way is tried, once, when this run has ended.
       else if (onDevice && !heard && !closed) restarting = true;
-      else if (event.error === "language-not-supported") showToast("This phone can't take dictation in that language.", "error");
+      else if (event.error === "language-not-supported") sayFailed(handlers, "This phone can't take dictation in that language.");
       else fail(handlers, "transcribe-failed");
     }),
     module.addListener("end", () => {
@@ -131,12 +134,13 @@ async function startOnPhone(handlers: Handlers, hostId?: string | null): Promise
   try {
     begin(onDevice);
   } catch {
-    finish();
     fail(handlers, "start-failed");
+    finish();
     return null;
   }
   return {
     stop: () => {
+      restarting = false;
       try {
         module.stop();
       } catch {
@@ -144,6 +148,7 @@ async function startOnPhone(handlers: Handlers, hostId?: string | null): Promise
       }
     },
     cancel: () => {
+      restarting = false;
       partial = "";
       try {
         module.abort();
@@ -179,11 +184,16 @@ async function startPcmRecording(handlers: Handlers, hostId: string | null): Pro
     return null;
   }
   const permission = await audio.requestRecordingPermissionsAsync().catch(() => null);
+  if (handlers.cancelled?.()) return null;
   if (!permission?.granted) {
     fail(handlers, "mic-blocked");
     return null;
   }
   await audio.setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true }).catch(() => {});
+  if (handlers.cancelled?.()) {
+    await audio.setAudioModeAsync({ allowsRecording: false }).catch(() => {});
+    return null;
+  }
   const stream = new StreamClass({ sampleRate: STT_RATE, channels: 1, encoding: "int16" });
   const parts: Float32Array[] = [];
   let rate: number = STT_RATE;
@@ -228,7 +238,7 @@ async function startPcmRecording(handlers: Handlers, hostId: string | null): Pro
     handlers.quiet();
     await close();
     try {
-      if (!hasSpeech(Date.now() - started, peak)) return;
+      if (closed || !hasSpeech(Date.now() - started, peak)) return;
       const joined = new Float32Array(parts.reduce((sum, part) => sum + part.length, 0));
       let at = 0;
       for (const part of parts) {
@@ -238,12 +248,14 @@ async function startPcmRecording(handlers: Handlers, hostId: string | null): Pro
       const wav = encodeWav(joined, rate);
       const language = voiceSettings(hostId ? { hostId } : undefined)?.stt.language;
       const { text } = await transcribeOnHost(hostId, { audio: toBase64(wav), format: "wav", language: language || undefined });
-      if (text.trim()) handlers.onText(text.trim(), true);
+      if (!closed && text.trim()) handlers.onText(text.trim(), true);
     } catch (error) {
-      sayFailed(handlers, phoneProblemOf(error, "transcribe-failed"));
+      if (!closed) sayFailed(handlers, phoneProblemOf(error, "transcribe-failed"));
     } finally {
-      closed = true;
-      handlers.ended();
+      if (!closed) {
+        closed = true;
+        handlers.ended();
+      }
     }
   };
   return {
@@ -251,7 +263,7 @@ async function startPcmRecording(handlers: Handlers, hostId: string | null): Pro
     cancel: () => {
       if (closed) return;
       closed = true;
-      void close();
+      if (!sending) void close();
       handlers.ended();
     },
   };
@@ -279,18 +291,22 @@ async function readRecording(
   format: "wav" | "m4a",
   botId: string | undefined,
   hostId: string | null,
+  cancelled?: () => boolean,
 ): Promise<string> {
   const voice = voiceSettings(hostId ? { hostId } : undefined);
   const language = voice?.stt.language || undefined;
-  const plan = sttProvider(voice) === "local" && format === "wav" ? planFor(botId, "dictation", hostId) : ({ where: "host" } as const);
+  const plan = voice?.stt.provider === "local" && format === "wav" ? planFor(botId, "dictation", hostId) : ({ where: "host" } as const);
   if (plan.where === "phone") {
     try {
       return await transcribeOnPhone(plan.model, uri, language);
     } catch {
+      if (cancelled?.()) return "";
       showToast("This phone couldn't read that. Using " + hostInfo(hostId).name + ".");
     }
   } else if ("fallback" in plan && plan.fallback) showToast(plan.fallback);
-  const { text } = await transcribeOnHost(hostId, { audio: await data(), format, language });
+  const audio = await data();
+  if (cancelled?.()) return "";
+  const { text } = await transcribeOnHost(hostId, { audio, format, language });
   return text;
 }
 
@@ -301,12 +317,13 @@ async function startRecording(handlers: Handlers, botId?: string, hostId?: strin
     sayFailed(handlers, "That computer is not connected.");
     return null;
   }
-  const provider = sttProvider(voiceSettings({ hostId: targetHost }));
+  const provider = (voiceSettings({ hostId: targetHost })?.stt.provider ?? "device");
   if (needsPcmRecording(Platform.OS, provider)) return startPcmRecording(handlers, targetHost);
   const audio = audioModule();
   const fs = fileSystemModule();
   if (!audio || !fs) return null;
   const permission = await audio.requestRecordingPermissionsAsync().catch(() => null);
+  if (handlers.cancelled?.()) return null;
   if (!permission?.granted) {
     fail(handlers, "mic-blocked");
     return null;
@@ -315,6 +332,11 @@ async function startRecording(handlers: Handlers, botId?: string, hostId?: strin
   const recorder = new audio.AudioModule.AudioRecorder(recordingOptions(audio));
   try {
     await recorder.prepareToRecordAsync();
+    if (handlers.cancelled?.()) {
+      recorder.release();
+      await audio.setAudioModeAsync({ allowsRecording: false }).catch(() => {});
+      return null;
+    }
     recorder.record({ forDuration: MAX_RECORDING });
   } catch {
     recorder.release();
@@ -372,20 +394,23 @@ async function startRecording(handlers: Handlers, botId?: string, hostId?: strin
     handlers.quiet();
     const uri = await close();
     try {
+      if (closed) return;
       if (!uri) {
         fail(handlers, "transcribe-failed");
         return;
       }
       // A tap, or a clip as quiet as the room: a speech model would make up a word for it. Without metering only the length is known.
       if (!hasSpeech(Date.now() - started, metered ? peak : 1)) return;
-      const text = await readRecording(uri, () => new fs.File(uri).base64(), Platform.OS === "ios" ? "wav" : "m4a", botId, targetHost);
-      if (text.trim()) handlers.onText(text.trim(), true);
+      const text = await readRecording(uri, () => new fs.File(uri).base64(), Platform.OS === "ios" ? "wav" : "m4a", botId, targetHost, () => closed);
+      if (!closed && text.trim()) handlers.onText(text.trim(), true);
     } catch (error) {
-      sayFailed(handlers, phoneProblemOf(error, "transcribe-failed"));
+      if (!closed) sayFailed(handlers, phoneProblemOf(error, "transcribe-failed"));
     } finally {
       remove(uri);
-      closed = true;
-      handlers.ended();
+      if (!closed) {
+        closed = true;
+        handlers.ended();
+      }
     }
   };
   return {
@@ -393,7 +418,7 @@ async function startRecording(handlers: Handlers, botId?: string, hostId?: strin
     cancel: () => {
       if (closed) return;
       closed = true;
-      void close().then(remove);
+      if (!sending) void close().then(remove);
       handlers.ended();
     },
   };
@@ -404,7 +429,7 @@ export function canListen(botId?: string, hostId?: string | null): boolean {
   if (botId !== undefined || hostId !== undefined) {
     const targetHost = resolveVoiceHost({ ...(hostId !== undefined && { hostId }), ...(botId && { botId }) });
     if (!targetHost || !isVoiceHostActive(targetHost)) return false;
-    return sttProvider(voiceSettings({ hostId: targetHost })) === "device" ? canRecognize() : canRecord();
+    return (voiceSettings({ hostId: targetHost })?.stt.provider ?? "device") === "device" ? canRecognize() : canRecord();
   }
   return sttProvider() === "device" ? canRecognize() : canRecord();
 }
@@ -418,68 +443,88 @@ export function listen(handlers: Handlers, botId?: string, hostId?: string | nul
     sayFailed(handlers, "That computer is not connected.");
     return Promise.resolve(null);
   }
-  const provider = sttProvider(voiceSettings(targetHost ? { hostId: targetHost } : undefined));
+  const provider = voiceSettings(targetHost ? { hostId: targetHost } : undefined)?.stt.provider ?? "device";
   return provider === "device" ? startOnPhone(handlers, targetHost) : startRecording(handlers, botId, targetHost);
 }
 
-export type DictationState = { available: boolean; listening: boolean; level: number; start(): void; stop(): void };
+type Capture = { session?: Session; finishing: boolean };
+type Preview = { phase: "starting" | "listening" | "finishing"; words: string };
 
-export function useDictationImpl(options: { onText(text: string, final: boolean): void }): DictationState {
-  const provider = useSttProvider();
-  const [listening, setListening] = useState(false);
-  const [level, setLevel] = useState(0);
-  const session = useRef<Session | null>(null);
-  const starting = useRef(false);
-  const onText = useRef(options.onText);
-  useEffect(() => {
-    onText.current = options.onText;
-  });
-
-  // A screen that closes mid-sentence stops listening and throws the rest away.
-  useEffect(
-    () => () => {
-      session.current?.cancel();
-      session.current = null;
-    },
-    [],
-  );
-
-  const onPhone = provider === "device";
-  const available = onPhone ? canRecognize() : canRecord();
+/** Keep partial speech out of the draft. Only a finished recording can add text,
+ * and only in the thread and on the computer where the person tapped the mic. */
+export function useDictation(chatId: string, botId: string | undefined, hostId: string | undefined, add: (words: string) => void) {
+  const [preview, setPreview] = useState<Preview>();
+  const current = useRef<Capture | null>(null);
+  const deliver = useRef(add);
+  useLayoutEffect(() => { deliver.current = add; });
+  const cancel = () => {
+    const capture = current.current;
+    if (!capture) return;
+    current.current = null;
+    capture.session?.cancel();
+    setPreview(undefined);
+  };
+  useLayoutEffect(() => cancel, [chatId, botId, hostId]);
+  const active = !!preview;
+  useLayoutEffect(() => {
+    if (!active) return;
+    // The permission prompt can temporarily make iOS inactive.
+    const sub = AppState.addEventListener("change", state => { if (state === "background") cancel(); });
+    return () => sub.remove();
+  }, [active]);
 
   const start = () => {
-    if (session.current || starting.current) return;
-    if (!available) {
-      showToast(onPhone ? "This phone can't take dictation." : "This needs the newest Botkins app.", "error");
-      return;
-    }
-    starting.current = true;
-    stopSpeech();
-    const handlers: Handlers = {
-      onText: (text, final) => onText.current(text, final),
-      setLevel,
-      quiet: () => {
-        setListening(false);
-        setLevel(0);
-      },
-      ended: () => {
-        session.current = null;
-        setListening(false);
-        setLevel(0);
-      },
+    if (current.current || !hostId || !botId || !resolveVoiceHost({ chatId, botId, hostId })) return;
+    const capture: Capture = { finishing: false };
+    current.current = capture;
+    setPreview({ phase: "starting", words: "" });
+    const cancelled = () => current.current !== capture;
+    let words = "";
+    let problem = "";
+    const finish = () => {
+      if (cancelled()) return;
+      current.current = null;
+      setPreview(undefined);
+      if (problem) showToast(problem, "error");
+      else if (words && isVoiceHostActive(hostId)) deliver.current(words);
+      else showToast(words ? "That computer is not connected." : "I didn’t hear anything. Try again.");
     };
-    void (onPhone ? startOnPhone(handlers) : startRecording(handlers))
-      .then((started) => {
-        session.current = started;
-        setListening(!!started);
-      })
-      .catch(() => showToast(phoneProblem("start-failed"), "error"))
-      .finally(() => {
-        starting.current = false;
-      });
+    void listen({
+      cancelled,
+      setLevel() {}, // No metering renders in the message field.
+      onText(text, final) {
+        if (cancelled()) return;
+        const next = [words, text.trim()].filter(Boolean).join(" ");
+        if (final) words = next;
+        setPreview(prev => prev && prev.words !== next ? { ...prev, words: next } : prev);
+      },
+      failed(message) { problem = message; },
+      quiet() {
+        if (!cancelled()) {
+          capture.finishing = true;
+          setPreview(prev => prev && { ...prev, phase: "finishing" });
+        }
+      },
+      ended: finish,
+    }, botId, hostId).then(session => {
+      if (cancelled()) return session?.cancel();
+      if (!session) {
+        problem ||= phoneProblem("start-failed");
+        return finish();
+      }
+      capture.session = session;
+      if (!capture.finishing) setPreview(prev => prev && { ...prev, phase: "listening" });
+    }).catch(() => {
+      problem = phoneProblem("start-failed");
+      finish();
+    });
   };
   const stop = () => {
-    session.current?.stop();
+    const capture = current.current;
+    if (!capture?.session || capture.finishing) return;
+    capture.finishing = true;
+    setPreview(prev => prev && { ...prev, phase: "finishing" });
+    capture.session.stop();
   };
-  return { available, listening, level, start, stop };
+  return { preview, start, stop, cancel };
 }

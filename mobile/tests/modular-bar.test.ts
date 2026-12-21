@@ -385,7 +385,11 @@ test("the hamburger opens the chosen destination on native tabs and the compact 
   const icons = new Proxy({}, { get: (_, name) => String(name) });
   const visited: unknown[] = [];
   const visit = (route: unknown) => { visited.push(route); };
-  const expo = { router: { canGoBack: () => true, back: () => visit("back"), push: visit, navigate: visit }, useLocalSearchParams: () => ({}) };
+  const expo = {
+    router: { canGoBack: () => true, back: () => visit("back"), push: visit, navigate: visit },
+    useLocalSearchParams: () => ({}),
+    useRootNavigationState: () => ({ routes: [{ name: "(tabs)", state: { routes: [{ name: "chats" }] } }, { name: "drawer" }] }),
+  };
   const open = phoneModule("../src/features/all/open", { "expo-router": expo, "@/state/prefs": prefs });
   const before = useApp.getState();
   const saved = usePrefs.getState();
@@ -405,10 +409,11 @@ test("the hamburger opens the chosen destination on native tabs and the compact 
         "@/state/computers": { computerActions: () => [] }, "@/state/hooks": hooks, "@/state/link": {},
         "@/state/prefs": prefs, "@/state/profile": { useProfileHosts: () => [] },
         "@/features/settings/channels/ui": { useIsChannelsOwner: () => false },
-        "@/features/chat/navigate": {}, "@/features/chat/unread": { isUnreadChat: () => false }, "./computers": {},
+        "@/features/chat/navigate": { openChat: visit }, "./computers": {},
         "./useWorkAccess": { useWaitingCount: () => 0, useWorkAccess: () => () => undefined },
         "./useCarousel": { useCarousel: () => ({}) }, "./homeBot": { showsBotList: () => false },
-        "@/ui": { ...ui, useShape: () => ({ phoneDock }), leadingDirection: () => 1, EDGE_SWIPE: {}, useBackLayer() {} },
+        "@/ui": { ...ui, useShape: () => ({ phoneDock }), leadingDirection: () => 1, EDGE_SWIPE: {}, useBackLayer() {},
+          useTheme: () => ({ ...ui.useTheme(), control: { row: 54, button: { md: 46 } } }) },
       }).default;
       const page = (id: string) => ({ pathname: "/place/[id]", params: { id } });
       for (const [title, target] of [
@@ -428,6 +433,22 @@ test("the hamburger opens the chosen destination on native tabs and the compact 
         await screen.unmount();
         assert.deepEqual(visited.splice(0), ["back", target], title);
       }
+      useApp.setState({ parts: { chats: [
+        { id: "c1", title: "Trip ideas", botId: "bot", unread: true, time: 1 },
+        { id: "c2", title: "Old trip", botId: "bot", unread: true, archived: true, time: 0 },
+      ], bots: [{ id: "bot", name: "Pip" }] } as never });
+      const menu = await mount(el(Drawer));
+      const row = (accessibilityLabel: string) => menu.root.root.findByProps({ accessibilityLabel });
+      assert.equal(row("Threads, 1 unread").props.accessibilityState.selected, true);
+      assert.equal(row("More destinations").props.accessibilityState.expanded, true);
+      await act(async () => row("More destinations").props.onPress());
+      assert.equal(row("More destinations").props.accessibilityState.expanded, false);
+      assert.equal(menu.root.root.findAllByProps({ accessibilityLabel: "Tasks" }).length, 0);
+      row("Trip ideas, Pip, Unread").props.onPress();
+      t.mock.timers.tick(0);
+      assert.deepEqual(visited.splice(0), ["back", "c1"]);
+      await menu.unmount();
+      useApp.setState({ parts: {} });
     }
   } finally {
     useApp.setState(before);

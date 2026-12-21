@@ -345,8 +345,7 @@ function TextPreview() {
                 alignSelf: "flex-start",
                 paddingHorizontal: 14,
                 paddingVertical: 9,
-                borderRadius: 18,
-                borderTopLeftRadius: 6,
+                borderRadius: radius.lg,
                 backgroundColor: bubble.backgroundColor,
                 ...(!bubble.isCustom ? { borderWidth: StyleSheet.hairlineWidth, borderColor: colors.line } : null),
               }}

@@ -37,7 +37,8 @@ export type PanConfig = {
 
 export type ThreadsOptions = {
   chats: Partial<ChatSummary>[];
-  bots?: { id: string; name: string; role?: string }[];
+  bots?: { id: string; name: string; role?: string; hidden?: boolean }[];
+  offlineBots?: string[];
   sections?: { id: string; name: string }[];
   capabilities?: string[];
   canView?: boolean;
@@ -58,7 +59,7 @@ export type ThreadsOptions = {
 
 export const IDLE_LIVE = { active: [], streams: {}, intents: {}, thinking: {}, speakers: {}, requests: [], queued: {} };
 
-export function threadsScreen({ chats, bots = [{ id: "b1", name: "Glory", role: "Coder" }], sections = [], capabilities = ["chat-sections-v1"], canView = true, canChat = true, live = IDLE_LIVE, childWork, split, wide = false, window, duo, tablet = false, pinned = true }: ThreadsOptions) {
+export function threadsScreen({ chats, bots = [{ id: "b1", name: "Glory", role: "Coder" }], sections = [], offlineBots = [], capabilities = ["chat-sections-v1"], canView = true, canChat = true, live = IDLE_LIVE, childWork, split, wide = false, window, duo, tablet = false, pinned = true }: ThreadsOptions) {
   const visibility = create(() => ({ focused: true, active: true, sidebar: true, reduced: false, animations: true }));
   /** One entry for every time a chat's row drew, by chat id. */
   const rowRenders: string[] = [];
@@ -70,6 +71,7 @@ export function threadsScreen({ chats, bots = [{ id: "b1", name: "Glory", role: 
   const alerts: { title: string; message?: string; buttons?: { text?: string; style?: string; onPress?: () => void }[] }[] = [];
   const sectionCalls: { id: string; sectionId: string | null }[] = [];
   const opened: string[] = [];
+  const started: string[] = [];
   const failedTags: number[] = [];
   const activatedTags: number[] = [];
   const panConfigs: PanConfig[] = [];
@@ -101,6 +103,7 @@ export function threadsScreen({ chats, bots = [{ id: "b1", name: "Glory", role: 
   const iconProxy = new Proxy({}, { get: (_, name) => String(name) });
   const rn = {
     Easing: { linear: "linear" },
+    Keyboard: { dismiss() {} },
     Animated: {
       View: "SpinnerView",
       Value: class {
@@ -229,6 +232,8 @@ export function threadsScreen({ chats, bots = [{ id: "b1", name: "Glory", role: 
       "link.chats.setSection": async (id: string, sectionId: string | null) => void sectionCalls.push({ id, sectionId }),
       setPreferences: async () => {},
     },
+    boundApi: () => ({ isCurrent: () => true }),
+    startBotThread: async (id: string) => { started.push(id); return "created-" + id; },
     attempt: async (work: Promise<unknown>) => work,
   };
   const routes: (string | { pathname: string; params?: Record<string, string> })[] = [];
@@ -320,8 +325,30 @@ export function threadsScreen({ chats, bots = [{ id: "b1", name: "Glory", role: 
     }, [props.id]);
     return el("ChatPane", props);
   }
+  const fields = phoneModule("../src/ui/liquid-glass/LiquidFields", {
+    "lucide-react-native": iconProxy,
+    "react-native": rn,
+    "react-native-reanimated": reanimated,
+    "../Glass": ui,
+    "../Tap": ui,
+    "../Text": ui,
+    "../theme": ui,
+    "./LiquidLoaders": {},
+    "./useReducedMotion": {},
+  });
+  const dock = phoneModule("../src/ui/SearchDock", {
+    "react-native": rn,
+    "react-native-keyboard-controller": { KeyboardAvoidingView: "KeyboardAvoidingView" },
+    "./liquid-glass/LiquidFields": fields,
+    "./theme": ui,
+    "./useShape": ui,
+  });
   const listMod = phoneModule("../src/features/chat/ChatList", {
-    "@/features/home/useWorkAccess": { useCanStartThread: (local: boolean) => local },
+    "@/features/home/useWorkAccess": {
+      useCanStartThread: (local: boolean) => local,
+      useWorkAccess: () => (id: string) => ({ live: !offlineBots.includes(id), view: canView, viewChats: canView, chat: canChat, createChat: canChat }),
+    },
+    "@/ui/SearchDock": dock,
     "@react-native-menu/menu": menu,
     "expo-router": { router, useIsFocused: () => visibility(s => s.focused) },
     "@/state/useAppActive": { useAppActive: (enabled: boolean) => visibility(s => enabled && s.active) },
@@ -420,6 +447,7 @@ export function threadsScreen({ chats, bots = [{ id: "b1", name: "Glory", role: 
     alerts,
     sectionCalls,
     opened,
+    started,
     failedTags,
     activatedTags,
     /** The list's two pans, as last drawn: `drag` is hold-then-move, `swipe` is the read mark. */

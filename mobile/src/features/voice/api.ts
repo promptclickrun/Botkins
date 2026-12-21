@@ -2,32 +2,13 @@
 // opening live voice. The chat composer and the messages call these; the screens are in this folder.
 import { router } from "expo-router";
 import { showToast } from "@/state/store";
-import { useDictationImpl } from "./dictation";
 import { canRecognize, canRecord } from "./native";
 import { isVoiceHostActive, liveProviderFor, resolveVoiceHost, useBotVoice, useBotVoiceSupported, useSttProvider, useVoiceSettings, useVoiceSupported, voiceSupported } from "./state";
 import { speakText, stopSpeech, useSpeakingNow } from "./tts";
 import { startLiveCall } from "./liveCall";
 import { startTalk } from "./talk";
 
-export type Dictation = {
-  /** Dictation can be used: the phone has speech recognition, or the computer has a provider set. */
-  available: boolean;
-  listening: boolean;
-  /** How loud the microphone is, 0 to 1, while listening. */
-  level: number;
-  /** Starts listening. Asks for the microphone the first time; shows a toast when it is refused. */
-  start(): void;
-  /** Stops and delivers the last text. */
-  stop(): void;
-};
-
-/**
- * Dictation into a text field. `onText` gets the words so far while the person speaks (`final`
- * false: replace the last partial text) and the finished text (`final` true: keep it).
- */
-export function useDictation(options: { onText(text: string, final: boolean): void }): Dictation {
-  return useDictationImpl(options);
-}
+export { useDictation } from "./dictation";
 
 export type Speaker = {
   /** The id of what is being read aloud now, or null. */

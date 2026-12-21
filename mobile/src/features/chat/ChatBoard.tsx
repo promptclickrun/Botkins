@@ -308,19 +308,20 @@ export type ChatBoardFrame = {
   /** The rows' own margins: the page's, plus the side rail's. */
   left: number;
   right: number;
-  /** The screen's top and bottom edges a finger can reach the content between (under the status bar, over the tab bar). */
+  /** The top of the drag tray, below the status bar. */
   edgeTop: number;
-  edgeBottom: number;
 };
 
 export type ChatBoardProps = {
   /** The list, top to bottom (threadItems.ts). */
   items: ThreadItem[];
+  today: number;
+  search: string;
   shown: boolean;
   onToggleGroup: (key: string) => void;
   /** The title and its actions, over the list: it stays put while the list scrolls. */
   bar?: ReactNode;
-  /** Everything above the rows: the link banner, search and the chips. It scrolls with them. */
+  /** Everything above the rows: the link banner and filters. It scrolls with them. */
   header: ReactElement;
   /** The person's sections; undefined on a computer without them (a chat then has nowhere to be dragged). */
   sections: Section[] | undefined;
@@ -333,7 +334,7 @@ export type ChatBoardProps = {
   onUnpinMessage: (chat: ChatSummary, pin: MessagePin) => void;
 };
 
-export const ChatBoard = memo(function ChatBoard({ items, shown, onToggleGroup, bar, header, sections, bots, frame, onDrop, onToggleArchived, onOpenPin, onUnpinMessage }: ChatBoardProps) {
+export const ChatBoard = memo(function ChatBoard({ items, today, search, shown, onToggleGroup, bar, header, sections, bots, frame, onDrop, onToggleArchived, onOpenPin, onUnpinMessage }: ChatBoardProps) {
   const theme = useTheme();
   const { width: windowWidth } = useWindowDimensions();
   const rtl = Boolean(I18nManager?.isRTL);
@@ -354,6 +355,12 @@ export const ChatBoard = memo(function ChatBoard({ items, shown, onToggleGroup, 
 
   const listRef = useRef<LegendListRef>(null);
   useScrollToTop(listRef as RefObject<{ scrollToOffset(options: { offset: number; animated?: boolean }): void } | null>);
+  // When search is always within reach, the first match can be above the visible window.
+  const previousSearch = useRef(search);
+  useLayoutEffect(() => {
+    if (previousSearch.current !== search) void listRef.current?.scrollToOffset({ offset: 0, animated: false });
+    previousSearch.current = search;
+  }, [search]);
   const scrollRef = useAnimatedRef<Animated.ScrollView>();
   const scrollGate = useScrollGate();
   const layer = useRef<RowNode>(null);
@@ -393,12 +400,6 @@ export const ChatBoard = memo(function ChatBoard({ items, shown, onToggleGroup, 
   const viewHeight = useRef(0);
   const contentHeight = useRef(0);
   const sharedValues = useMemo(() => ({ scrollOffset: scrollY }), [scrollY]);
-  // The list starts under the title bar, so a dragged chat scrolls it from the bar's bottom edge.
-  const [listTop, setListTop] = useState(0);
-  useEffect(() => {
-    edges.value = { top: Math.max(frame.edgeTop, listTop), bottom: frame.edgeBottom };
-  }, [edges, frame.edgeTop, frame.edgeBottom, listTop]);
-
   // The gestures keep the worklets of an earlier render; these read the latest props when they run.
   const latest = useRef({ onDrop, sections, ask: prompt.ask, shown });
   useLayoutEffect(() => {
@@ -674,7 +675,7 @@ export const ChatBoard = memo(function ChatBoard({ items, shown, onToggleGroup, 
   }));
   const tray = useAnimatedStyle(() => ({ opacity: lifted.value }));
 
-  const look = useMemo(() => makeThreadLook(theme, { left: frame.left, right: frame.right }), [theme, frame.left, frame.right]);
+  const look = useMemo(() => makeThreadLook(theme, { left: frame.left, right: frame.right }, today), [theme, frame.left, frame.right, today]);
 
   const board = useMemo<ThreadBoard>(() => {
     const rules: Rules = { sections, canView, canChat, canRegenerateTitle, canExportChats, manage, canDelete, me };
@@ -730,7 +731,10 @@ export const ChatBoard = memo(function ChatBoard({ items, shown, onToggleGroup, 
         <View style={{ flex: 1 }}>
           {bar}
           <GestureDetector gesture={gesture}>
-            <View collapsable={false} style={{ flex: 1 }} onLayout={(event) => setListTop(event.nativeEvent.layout.y)}>
+            <View collapsable={false} style={{ flex: 1 }} onLayout={({ nativeEvent: { layout } }) => {
+              // A docked search field or keyboard changes the bottom edge of the list.
+              edges.value = { top: Math.max(frame.edgeTop, layout.y), bottom: layout.y + layout.height };
+            }}>
               <AnimatedLegendList<ThreadItem>
                 ref={listRef}
                 refScrollView={scrollRef}

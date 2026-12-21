@@ -132,15 +132,18 @@ const titleOf = (chat: ChatSummary, bot: Bot | undefined) => chat.title || bot?.
 function chatItem(chat: ChatSummary, env: ThreadEnv): ChatItem {
   const bot = env.bots.get(chatBotId(chat)) ?? env.bots.get(chat.botId);
   const group = !!chat.botIds && chat.botIds.length > 1;
+  const title = titleOf(chat, bot);
+  const author = group ? chat.last?.botId ? env.bots.get(chat.last.botId) : undefined : bot;
   // A message another bot or an outside agent sent is theirs, never "You": it carries no author.
-  const speaker = (chat.last?.from ?? chat.last?.handoffFrom)?.name?.trim() || (chat.last?.role === "user" ? "You" : group && chat.last?.botId ? env.bots.get(chat.last.botId)?.name : undefined);
+  const speaker = (chat.last?.from ?? chat.last?.handoffFrom)?.name?.trim() ||
+    (chat.last?.role === "user" ? "You" : chat.last?.role === "assistant" && author?.name !== title ? author?.name : undefined);
   return {
     type: "chat",
     key: "chat:" + chat.id,
     chat,
-    title: titleOf(chat, bot),
+    title,
     participants: group ? chat.botIds!.map((id) => env.bots.get(id)) : [bot],
-    preview: chat.last ? (speaker ? speaker + ": " : "") + plainPreview(chat.last.text) : "No messages yet",
+    preview: chat.last ? (speaker ? speaker + ": " : "") + (plainPreview(chat.last.text) || "View message") : "No messages yet",
     running: env.running.has(chat.id),
     unread: !!chat.unread && !isRoutineChat(chat),
     hostName: env.unified ? chat.hostName || bot?.hostName : undefined,

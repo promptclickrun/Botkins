@@ -49,6 +49,7 @@ function loadComposer(overrides: {
   deny?: string[];
   enterSends?: boolean;
   canVoice?: boolean;
+  useDictation?: typeof import("../src/features/voice/dictation").useDictation;
   onHapticTap?: () => void;
   onCompact?: () => void;
   platform?: "ios" | "android";
@@ -159,6 +160,7 @@ function loadComposer(overrides: {
       }),
     },
     "../voice/api": {
+      useDictation: overrides.useDictation ?? (() => ({})),
       endTalk: () => {},
       startChatVoice: () => {},
       useLiveVoiceReady: () => !!overrides.canVoice,
@@ -204,7 +206,7 @@ test("Share screen lives in Attachments after sketch and does not pick, upload o
   const tree = await mount(el(ComposerMod.Composer, { ...props, onShareScreen: share }));
   t.after(tree.unmount);
   const menu = () => tree.root.root.findByType("MenuView" as never).props;
-  assert.deepEqual(menu().actions.map((a: { title: string }) => a.title), ["Take photo", "Photo library", "Choose files", "Draw a sketch", "Share screen"]);
+  assert.deepEqual(menu().actions.map((a: { title: string }) => a.title), ["Take photo", "Photo library", "Choose files", "Draw a sketch", "Share screen", "Mention someone or a file"]);
   await act(async () => menu().onPressAction({ nativeEvent: { event: "share-screen" } }));
   assert.equal(share.mock.callCount(), 1);
   assert.equal(upload.mock.callCount(), 0);
@@ -248,7 +250,9 @@ test("Photo library sends a photo, video and animated GIF together and restores 
   assert.equal(drafts.get("gif").files.length, 3);
   await open("sketch");
   await act(async () => screen.root.root.findByType("SketchSheet" as never).props.onAdd("file:///Sketch.png"));
-  assert.ok(menu().actions.every((action: { attributes: { disabled: boolean } }) => action.attributes.disabled));
+  const actions = menu().actions as { id: string; attributes?: { disabled: boolean } }[];
+  assert.deepEqual(actions.filter(action => action.attributes?.disabled).map(action => action.id), ["camera", "library", "file", "sketch"]);
+  assert.ok(actions.some(action => action.id === "mention" && !action.attributes?.disabled));
   assert.equal(drafts.get("gif").files.length, 4);
 });
 
@@ -1305,4 +1309,88 @@ test("Android typed Markdown, selection, undo and send use the same native draft
     root.find(n => typeof n.type === "string" && n.props.testID === "composer-send").props.onPress();
   });
   assert.deepEqual(sent, [source]);
+});
+
+test("the microphone drafts speech, handles corrections and cancels cleanly on departure", async t => {
+  const events = new Map<string, (event?: unknown) => void>();
+  let appState: ((state: string) => void) | undefined;
+  const recognizer = {
+    requestPermissionsAsync: async () => ({ granted: true }),
+    supportsOnDeviceRecognition: () => true,
+    start: t.mock.fn(),
+    stop: () => events.get("end")?.(),
+    abort: t.mock.fn(),
+    addListener: (name: string, cb: (event: unknown) => void) => {
+      events.set(name, cb);
+      return { remove: () => events.delete(name) };
+    },
+  };
+  const { useDictation } = phoneModule("../src/features/voice/dictation", {
+    "react-native": { Platform: { OS: "ios" }, AppState: { addEventListener(_event: string, fn: typeof appState) {
+      appState = fn;
+      return { remove: () => { appState = undefined; } };
+    } } },
+    "@/state/link": {}, "@/state/store": { showToast: t.mock.fn() },
+    "./native": { recognitionModule: () => ({ ExpoSpeechRecognitionModule: recognizer }) },
+    "./tts": { stopSpeech() {} }, "./phone/engine": {},
+    "./state": {
+      resolveVoiceHost: ({ hostId }: { hostId: string }) => hostId,
+      isVoiceHostActive: (id: string) => id === "paired",
+      sttProvider: () => "device",
+      voiceSettings: ({ hostId }: { hostId: string }) => {
+        assert.equal(hostId, "paired");
+        return { stt: { language: "en" } };
+      },
+    },
+  });
+  const { ComposerMod } = loadComposer({ canVoice: true, useDictation });
+  const onSend = t.mock.fn();
+  const onChange = t.mock.fn();
+  const props = { chatId: "speech", botId: "pip", dictationHost: "paired", bots: new Map(), model: { name: "Model" },
+    value: "", onChange, inputRef: createRef(), onSend, keyboardProgress: { value: 0 } };
+  const screen = await mount(el(ComposerMod.Composer, props));
+  t.after(screen.unmount);
+  const tapMic = () => act(async () => screen.root.root.findByProps({ testID: "composer-dictate" }).props.onPress());
+  const hear = (transcript: string, isFinal = false) => events.get("result")!({ results: [{ transcript }], isFinal });
+  await tapMic();
+  await act(async () => { hear("Send"); hear("Plan tomorrow", true); hear("please"); });
+  assert.equal(onChange.mock.callCount(), 0);
+  await act(async () => screen.root.root.findByProps({ accessibilityLabel: "Finish dictation" }).props.onPress());
+  assert.deepEqual(onChange.mock.calls.map(call => call.arguments[0]), ["Plan tomorrow please"]);
+  assert.equal(events.size, 0);
+  assert.equal(appState, undefined);
+  await tapMic();
+  await act(async () => { hear("Discard", true); appState!("background"); });
+  assert.equal(events.size, 0);
+  await tapMic();
+  await act(async () => screen.root.update(el(ComposerMod.Composer, { ...props, dictationHost: undefined })));
+  assert.equal(events.size, 0);
+  assert.equal(screen.root.root.findAllByProps({ testID: "composer-dictate" }).length, 0);
+  assert.equal(recognizer.abort.mock.callCount(), 2);
+  assert.equal(onChange.mock.callCount(), 1);
+  assert.equal(onSend.mock.callCount(), 0);
+
+  const pending = Promise.withResolvers<{ granted: boolean }>();
+  recognizer.requestPermissionsAsync = () => pending.promise;
+  await act(async () => screen.root.update(el(ComposerMod.Composer, props)));
+  await tapMic();
+  await act(async () => screen.root.update(el(ComposerMod.Composer, { ...props, chatId: "other" })));
+  await act(async () => pending.resolve({ granted: true }));
+  assert.equal(recognizer.start.mock.callCount(), 3, "no microphone after leaving during the permission prompt");
+});
+
+test("the plus menu opens mention and skill pickers without replacing the draft", async t => {
+  const { ComposerMod } = loadComposer();
+  const onChange = t.mock.fn();
+  const onSend = t.mock.fn();
+  const screen = await mount(el(ComposerMod.Composer, { chatId: "helpers", botId: "pip", bots: new Map(), model: { name: "Model" },
+    value: "Please review", onChange, inputRef: createRef(), onSend, keyboardProgress: { value: 0 } }));
+  t.after(screen.unmount);
+  const menu = screen.root.root.findByType("MenuView" as never).props;
+  for (const event of ["mention", "tools"]) {
+    assert.ok(menu.actions.some((a: { id: string }) => a.id === event));
+    await act(async () => menu.onPressAction({ nativeEvent: { event } }));
+  }
+  assert.deepEqual(onChange.mock.calls.map(call => call.arguments[0]), ["Please review @", "Please review /"]);
+  assert.equal(onSend.mock.callCount(), 0);
 });

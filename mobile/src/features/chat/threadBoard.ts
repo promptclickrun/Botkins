@@ -82,13 +82,14 @@ export const ThreadBoardContext = createContext<ThreadBoard | null>(null);
 /** The theme as the rows need it, worked out once for the list. */
 export type ThreadLook = {
   colors: Colors;
+  today: number;
   /** Room at the row's two ends: the page's margin, plus the side rail's. */
   padLeft: number;
   padRight: number;
   /** A row's least height. */
   rowMin: number;
   text: Record<
-    "title" | "titleUnread" | "liveWaiting" | "host" | "label" | "pin" | "pinChat" | "rowTitle" | "count" | "empty" | "reveal",
+    "title" | "titleUnread" | "preview" | "liveWaiting" | "host" | "label" | "pin" | "pinChat" | "rowTitle" | "count" | "empty" | "reveal",
     TextStyle
   >;
 };

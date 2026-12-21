@@ -893,17 +893,23 @@ test("clear all hides only optional cards and updates across Work and Inbox; Und
   assert.equal(useApp.getState().parts.chats[0], chat);
 });
 
-async function newChatPicker(t, inbox, bots, projects = [], pool = [], { defaultProject, project, threads, result, focused = () => true }: {
-  defaultProject?: string; project?: string; threads?: ReturnType<typeof threadsScreen>; result?: string; focused?: () => boolean;
+async function newChatPicker(t, inbox, bots, projects = [], pool = [], { defaultProject, project, threads, result, focused = () => true, savesMode = false }: {
+  defaultProject?: string; project?: string; threads?: ReturnType<typeof threadsScreen>; result?: string; focused?: () => boolean; savesMode?: boolean;
 } = {}) {
   const previous = useApp.getState();
   const { imports } = screens(pool);
   const calls = [];
   const route = threads?.routes.at(-1);
   const record = method => async (...args) => { calls.push([method, ...args]); return result; };
-  const api = { createChat: record("one"), createGroupChat: record("group"), startProjectChat: record("project") };
+  const api = { createChat: record("one"), createGroupChat: record("group"), startProjectChat: record("project"), updateProject: record("mode") };
+  const link = { attempt: async p => p, api, boundApi: () => ({ api, isCurrent: () => true }) };
+  const alerts = [];
+  const Alert = { alert: (title, message, buttons) => alerts.push({ title, message, buttons }) };
   const NewChat = phoneModule("../src/features/chat/NewChat", { ...imports,
     "react-native": { ...imports["react-native"], ActivityIndicator: "ActivityIndicator" },
+    "./ChatProject": phoneModule("../src/features/chat/ChatProject", { ...imports,
+      "react-native": { ...imports["react-native"], Alert }, "@/state/link": link,
+    }),
     "./navigate": threads?.navigate ?? {},
     "expo-router": {
       useLocalSearchParams: () => ({ inbox, project, ...(typeof route === "object" && route.params) }),
@@ -911,8 +917,8 @@ async function newChatPicker(t, inbox, bots, projects = [], pool = [], { default
       router: threads?.router ?? { replace() {} },
     },
     "@/state/chatPrefs": { useChatPrefs: select => select({ defaultProject }) },
-    "@/state/hooks": { ...imports["@/state/hooks"], useHostCapability: () => false },
-    "@/state/link": { attempt: async p => p, api, boundApi: () => ({ api, isCurrent: () => true }) },
+    "@/state/hooks": { ...imports["@/state/hooks"], useHostCapability: () => savesMode },
+    "@/state/link": link,
     "../projects/ProjectFolders": { FolderChoice: "FolderChoice" },
   }).default;
   await act(async () => useApp.setState({ pairing: { serverId: "a" }, link: "online", synced: true, unified: pool.length > 0,
@@ -927,7 +933,7 @@ async function newChatPicker(t, inbox, bots, projects = [], pool = [], { default
   const menu = () => tree.findByType("Menu").props;
   const projectChoice = title => menu().actions.find(action => action.title === title);
   const select = title => act(async () => menu().onPressAction({ nativeEvent: { event: projectChoice(title).id } }));
-  return { tree, pick, update, checked, start, projectChoice, select, calls };
+  return { tree, pick, update, checked, start, projectChoice, select, calls, alerts };
 }
 
 test("the ordinary New thread picker hides read-only computers and sends to the permitted computer", async t => {
@@ -952,12 +958,57 @@ test("New group chat opens in group mode and only submits bots on the same permi
   assert.equal(tree.findByType("Segmented").props.value, "group");
   await pick("b1");
   assert.ok(tree.findByProps({ accessibilityLabel: "a1" }).props.disabled);
+  assert.match(tree.findByProps({ accessibilityLabel: "a1" }).props.accessibilityValue.text, /same computer/);
   await pick("b2");
   await start();
   assert.deepEqual(calls, [["group", [scopeId("b", "1"), scopeId("b", "2")]]]);
 });
 
 const pickerBots = ["1", "2", "3"].map(id => ({ id, name: id }));
+
+test("New thread keeps selected bots and project while searching by name, role or computer", async t => {
+  const bots = [...pickerBots, { id: "4", name: "Camélia", role: "Writer" }, { id: "5", name: "Scout", hostName: "Kitchen" },
+    { id: "6", name: "Pip" }, { id: "7", name: "Kit" }];
+  const { tree, pick, select, checked, calls, start } = await newChatPicker(t, "group", bots, [{ id: "p", name: "Notes" }]);
+  const search = text => act(async () => tree.findByType("LiquidSearchField").props.onChangeText(text));
+  assert.equal(tree.findByType("Sheet").props.title, "New thread");
+  await select("Notes");
+  await search("@camelia");
+  await pick("Camélia, Writer");
+  await search("WRITER");
+  assert.deepEqual(checked(), ["Camélia, Writer"]);
+  await search("kitchen");
+  assert.equal(tree.findAllByType("Tap").length, 1);
+  await pick("Scout");
+  await search("missing");
+  assert.ok(tree.findByProps({ children: "Selected · Camélia, Scout" }));
+  await act(async () => tree.findByType("EmptyState").props.onAction());
+  assert.deepEqual(checked(), ["Camélia, Writer", "Scout"]);
+  await start();
+  assert.deepEqual(calls, [["project", ["4", "5"], "p", "default", undefined]]);
+});
+
+for (const savesMode of [true, false]) {
+  test(`New thread explains automatic approvals before changing ${savesMode ? "the project default" : "this thread"}`, async t => {
+    const project = { id: "p", name: "Notes", folder: "Work" };
+    const { tree, pick, calls, alerts, update } = await newChatPicker(t, "one", pickerBots, [project], [], { savesMode, project: "p" });
+    const mode = () => tree.findAllByType("Segmented").at(-1).props;
+    const choose = () => act(async () => mode().onChange("yolo"));
+    assert.equal(mode().options.find(o => o.value === "yolo").label, "Auto-approve");
+    await choose();
+    assert.match(alerts[0].message, savesMode ? /default for new threads/ : /this thread/);
+    assert.equal(alerts[0].buttons[0].style, "cancel");
+    assert.equal(mode().value, "default");
+    assert.deepEqual(calls, []);
+    await choose();
+    await act(async () => alerts[1].buttons[1].onPress());
+    assert.deepEqual(calls, savesMode ? [["mode", "p", { mode: "yolo" }]] : []);
+    if (savesMode) await update({ projects: [{ ...project, mode: "yolo" }] });
+    assert.equal(mode().value, "yolo");
+    await pick("1");
+    assert.deepEqual(calls.at(-1), ["project", ["1"], "p", "yolo", undefined]);
+  });
+}
 
 for (const kind of ["one", "group", "project", "empty", "tablet", "phone"] as const) {
   test(`Threads > New chat: ${kind} returns to the right conversation without keeping the picker`, async t => {
@@ -968,8 +1019,8 @@ for (const kind of ["one", "group", "project", "empty", "tablet", "phone"] as co
     const view = await threads.show();
     t.after(view.unmount);
     await act(async () => {
-      if (kind === "empty") view.root().findByProps({ title: "No chats yet" }).props.onAction();
-      else view.root().findByProps({ label: "New chat" }).props.onPress();
+      if (kind === "empty") view.root().findByProps({ title: "No threads yet" }).props.onAction();
+      else view.root().findByProps({ label: "New thread" }).props.onPress();
       threads.visibility.setState({ focused: false });
     });
     const [route] = threads.routes;
@@ -1066,6 +1117,7 @@ test("Unified matches the computer and checks its own grants before selecting th
   const { tree, projectChoice, pick, calls } = await newChatPicker(t, "one", bots, projects, pool, { defaultProject: scopeId("b", "p") });
   assert.equal(projectChoice("b").state, "on");
   for (const name of ["a1", "b2"]) assert.ok(tree.findByProps({ accessibilityLabel: name }).props.disabled);
+  assert.match(tree.findByProps({ accessibilityLabel: "b2" }).props.accessibilityValue.text, /No access to this project/);
   await pick("b1");
   assert.deepEqual(calls, [["project", [scopeId("b", "1")], scopeId("b", "p"), "default", undefined]]);
 });

@@ -1,0 +1,23 @@
+[
+  {
+    "source": "mobile/src/features/chat/ChatBoard.tsx",
+    "route": "Phone Threads / search results",
+    "test": "mobile/tests/threads-list.test.ts",
+    "action": "Fold Pinned, search for a matching pinned thread and an archived thread, then clear the search.",
+    "outcome": "The mounted list scrolls to the first match and shows both threads. Clearing the field restores the original folds. This only changes the local list, with no message, receipt or continuation."
+  },
+  {
+    "source": "mobile/src/features/market/Market.tsx",
+    "route": "Phone Marketplace / featured bot",
+    "test": "mobile/tests/market-landing.test.ts",
+    "action": "Open the featured Chief of Staff bot and then use its separate Add button in the mounted screen.",
+    "outcome": "The bot opens its details once. Add opens the setup screen once with the selected template. Neither action installs a bot or creates a receipt or continuation."
+  },
+  {
+    "source": "mobile/src/features/market/Market.tsx",
+    "route": "Phone Marketplace / More bots",
+    "test": "mobile/tests/market-landing.test.ts",
+    "action": "Tap Writing Partner on a narrow shelf and then tap Add in the mounted phone screen.",
+    "outcome": "The 156-point card opens the writer details once. Add opens setup once with the writer template. There is no install, receipt or continuation. Native taps remain unverified."
+  }
+]

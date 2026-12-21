@@ -1,69 +1,87 @@
-// Market: one search over bots, apps and skills; a featured bot; shelves of bots, apps and skills,
-// each with "See all"; and quiet rows to Plugins and Pi. Everything browses without a sign-in: the
-// apps are the computer's own catalog, and Composio is one way in on the Apps page.
+// The Marketplace opens on a featured bot. Search and all available categories stay within reach.
+import { MenuView } from "@react-native-menu/menu";
+import { LinearGradient } from "expo-linear-gradient";
 import { router } from "expo-router";
-import { ChevronDown, ChevronUp, LayoutGrid, Package, Puzzle, Search, Webhook } from "lucide-react-native";
+import { LayoutGrid, Package, Puzzle, Search, SlidersHorizontal, Webhook } from "lucide-react-native";
 import { useDeferredValue, useMemo, useState } from "react";
-import { ScrollView, View } from "react-native";
+import { View } from "react-native";
 import type { MarketAgent } from "@/link/types";
 import { useCan, useCapability, useHostCapability, useHostMember } from "@/state/hooks";
-import { BotAvatar, Button, Chip, Group, IconTile, Loading, LoadingGrid, Page, radius, Row, space, T, Tap, useTabReady, useTheme } from "@/ui";
+import { useApp } from "@/state/store";
+import { useAppActive } from "@/state/useAppActive";
+import { BotAvatar, Button, EmptyState, Glass, Group, IconTile, Loading, Page, radius, Row, Skeleton, space, T, Tap, useOnShow, useShape, useTabReady, useTheme } from "@/ui";
+import { SearchDock } from "@/ui/SearchDock";
 import { agentHref } from "./agents/logic";
-import { BotArt } from "./art";
-import { cardLine, landingResults, landingShelves, marketCategories, type MarketCategoryId } from "./catalog";
+import { BotArt, useBotCover } from "./art";
+import { cardLine, landingResults, landingShelves, marketCategories, matches, type MarketCategories, type MarketCategoryId } from "./catalog";
 import { addTemplate, BotCard, CatalogRow, SectionHead, Shelf, SkillCard, SkillRow, skillsHref, TileGrid } from "./catalogParts";
 import { loadMcpCatalog, useFeaturedSkills, useMcpCatalog, useRecipes, useTemplates } from "./data";
-import { SearchField, TileSkeleton } from "./parts";
+import { TileSkeleton } from "./parts";
 import { RecipeCard, recipeHref, recipesHref } from "./Recipes";
-
-/** The featured bot's art band and its Botkin. */
-const HERO = { art: 148, avatar: 104 } as const;
-
-/** A bot card on the landing's shelf. */
-const BOT_SHELF_WIDTH = 176;
 
 const openSkill = (id: string) => router.push(("/market/skills?open=" + encodeURIComponent(id)) as never);
 
-/** The featured bot: its art band with its Botkin (bare), then name, category and summary, and Add. */
-function Hero({ agent }: { agent: MarketAgent }) {
-  const { colors } = useTheme();
+function Categories({ categories }: { categories: MarketCategories }) {
+  const { colors, control } = useTheme();
+  const size = control.field;
+  const items = [...categories.primary, ...categories.more];
   return (
-    <View style={{ backgroundColor: colors.surface, borderRadius: radius.xl, overflow: "hidden" }}>
-      <Tap onPress={() => router.push(agentHref(agent.id))} sink={0.98} hitSlop={0} accessibilityLabel={[agent.name, agent.categoryName, agent.summary].filter(Boolean).join(", ")}>
-        <BotArt id={agent.id} look={agent.look} height={HERO.art} avatar={HERO.avatar} />
-        <View style={{ padding: space.lg, paddingBottom: space.md, gap: 2 }}>
-          {!!agent.categoryName && (
-            <T variant="caption" color="muted" numberOfLines={1}>
-              {agent.categoryName}
-            </T>
-          )}
-          <T variant="title2" numberOfLines={2}>
-            {agent.name}
-          </T>
-          {!!agent.summary && (
-            <T variant="subhead" color="ink2" numberOfLines={3}>
-              {agent.summary}
-            </T>
-          )}
+    <MenuView
+      title="Browse categories"
+      isAnchoredToRight
+      actions={items.map(({ id, label, subtitle }) => ({ id, title: label, subtitle }))}
+      onPressAction={({ nativeEvent }) => {
+        const choice = items.find(item => item.id === nativeEvent.event);
+        if (choice) router.push(choice.route as never);
+      }}
+    >
+      <View accessible accessibilityRole="button" accessibilityLabel="Browse categories">
+        <Glass interactive style={{ width: size, height: size, borderRadius: size / 2, alignItems: "center", justifyContent: "center" }}>
+          <SlidersHorizontal size={21} color={colors.ink} strokeWidth={2.2} />
+        </Glass>
+      </View>
+    </MenuView>
+  );
+}
+
+/** Tapping the portrait opens details. Add bot opens the editable setup, as on the Bots page. */
+function Hero({ agent }: { agent: MarketAgent }) {
+  const { panel } = useBotCover(agent.id, agent.look);
+  const source = agent.author || agent.marketplaceName;
+  return (
+    <LinearGradient colors={panel} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={{ borderRadius: radius.lg, overflow: "hidden" }}>
+      <Tap onPress={() => router.push(agentHref(agent.id))} sink={0.98} hitSlop={0} accessibilityLabel={["Featured", agent.name, agent.categoryName, agent.summary].filter(Boolean).join(", ")}>
+        <BotArt id={agent.id} look={agent.look} height={166} avatar={104} featured />
+        <View style={{ padding: space.lg, paddingBottom: space.sm, gap: space.xs }}>
+          <T variant="title2" numberOfLines={2}>{agent.name}</T>
+          {!!agent.summary && <T variant="subhead" color="ink2" numberOfLines={3}>{agent.summary}</T>}
         </View>
       </Tap>
-      <View style={{ paddingHorizontal: space.lg, paddingBottom: space.lg }}>
-        <Button title="Add" wide accessibilityLabel={"Add " + agent.name} onPress={() => addTemplate(agent.id)} />
+      <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space.sm, paddingHorizontal: space.lg, paddingBottom: space.lg }}>
+        <T variant="footnote" color="ink2" numberOfLines={2} style={{ flexGrow: 1, flexShrink: 1, flexBasis: 108 }}>
+          {[source && "By " + source, agent.categoryName].filter(Boolean).join(" · ")}
+        </T>
+        <Button title="Add bot" size="sm" style={{ borderRadius: radius.pill, minHeight: 44 }} accessibilityLabel={"Add " + agent.name} onPress={() => addTemplate(agent.id)} />
       </View>
-    </View>
+    </LinearGradient>
   );
 }
 
 /** A grey stand-in for the featured bot while the templates load. */
 function HeroSkeleton() {
   const { colors } = useTheme();
-  return <View style={{ height: 300, borderRadius: radius.xl, backgroundColor: colors.surface }} accessibilityLabel="Loading bots" />;
+  return <View style={{ height: 320, borderRadius: radius.lg, backgroundColor: colors.surface }} accessibilityLabel="Loading bots" />;
 }
 
 export default function Market() {
   const ready = useTabReady();
   const [query, setQuery] = useState("");
-  const [moreOpen, setMoreOpen] = useState(false);
+  const shown = useOnShow();
+  const active = useAppActive(shown);
+  const shape = useShape();
+  const available = shape.viewport.width - shape.left - shape.right - (shape.margins.marginRight ?? 0) - space.xl * 2;
+  const cardWidth = Math.min(228, Math.max(156, Math.floor((available - space.md) / 2)));
+  const synced = useApp(state => state.synced);
   const deferredQuery = useDeferredValue(query);
   const [refreshing, setRefreshing] = useState(false);
   const templates = useTemplates();
@@ -79,107 +97,74 @@ export default function Market() {
   const showHooks = useHostCapability("hooks-market-v1") && !member;
   const canSkillsSh = canSkills && hasSkillsSh;
 
-  const agents = useMemo(() => templates.value ?? [], [templates.value]);
-  const entries = useMemo(() => apps.catalog?.entries ?? [], [apps.catalog]);
-  const skills = useMemo(() => featured.value ?? [], [featured.value]);
-  const recipes = useMemo(() => recipesFeed.recipes ?? [], [recipesFeed.recipes]);
+  const showApps = apps.supported && apps.allowed;
+  const showBots = templates.supported && templates.allowed;
+  const showSkills = featured.supported && featured.allowed;
+  const showSkillsEntry = showSkills || canSkillsSh;
+  const showRecipes = recipesFeed.supported && recipesFeed.allowed;
+
+  // A cached list can outlive a role or capability change. Search only the visible shelves.
+  const agents = useMemo(() => showBots ? templates.value ?? [] : [], [showBots, templates.value]);
+  const entries = useMemo(() => showApps ? apps.catalog?.entries ?? [] : [], [showApps, apps.catalog]);
+  const skills = useMemo(() => showSkills ? featured.value ?? [] : [], [showSkills, featured.value]);
+  const recipes = useMemo(() => showRecipes ? recipesFeed.recipes : [], [showRecipes, recipesFeed.recipes]);
   const searching = deferredQuery.trim().length > 0;
   const searchPending = deferredQuery !== query;
   const shelves = useMemo(() => landingShelves({ agents, entries, skills }), [agents, entries, skills]);
   const results = useMemo(() => (searching ? landingResults(deferredQuery, { agents, entries, skills }) : undefined), [searching, deferredQuery, agents, entries, skills]);
   const matchingRecipes = useMemo(() => {
     if (!searching) return [];
-    const q = deferredQuery.trim().toLowerCase();
-    return recipes.filter((r) => `${r.title} ${r.description} ${r.author.name} ${r.author.id} ${r.tags.join(" ")}`.toLowerCase().includes(q));
+    return recipes.filter((r) => matches(deferredQuery, [r.title, r.description, r.author.name, r.author.id, ...r.tags]));
   }, [searching, deferredQuery, recipes]);
 
   const reload = async () => {
     setRefreshing(true);
     await Promise.all([
-      templates.supported && templates.allowed ? templates.reload() : Promise.resolve(),
-      featured.supported && featured.allowed ? featured.retry() : Promise.resolve(),
-      apps.supported && apps.allowed ? loadMcpCatalog() : Promise.resolve(),
-      recipesFeed.supported && recipesFeed.allowed ? recipesFeed.reload() : Promise.resolve(),
+      showBots ? templates.reload() : Promise.resolve(),
+      showSkills ? featured.retry() : Promise.resolve(),
+      showApps ? loadMcpCatalog() : Promise.resolve(),
+      showRecipes ? recipesFeed.reload() : Promise.resolve(),
     ]);
     setRefreshing(false);
   };
 
-  const showBots = templates.supported && templates.allowed;
-  const showSkills = featured.supported && featured.allowed;
-  const showSkillsEntry = showSkills || canSkillsSh;
-  const showRecipes = recipesFeed.supported && recipesFeed.allowed;
   const categories = useMemo(
     () => marketCategories({ showBots, showSkills: showSkillsEntry, canPlugins, showRecipes, showPersonalities, showHooks }),
     [showBots, showSkillsEntry, canPlugins, showRecipes, showPersonalities, showHooks],
   );
   const moreIcon = (id: MarketCategoryId) => (id === "recipes" ? LayoutGrid : id === "pi" ? Package : id === "hooks" ? Webhook : Puzzle);
 
+  const loading = templates.loading || featured.loading || recipesFeed.loading || (showApps && !apps.catalog && !apps.error);
+  const noMatches = results && !results.bots.length && !results.apps.length && !results.skills.length && !matchingRecipes.length;
+  const footer = ready && (
+    <SearchDock
+      enabled={active}
+      value={query}
+      onChangeText={text => setQuery(text.slice(0, 200))}
+      placeholder="Search Marketplace"
+      trailing={<Categories categories={categories} />}
+    />
+  );
   return (
-    <Page tab title="Market" keyboard onRefresh={reload} refreshing={refreshing}>
+    <Page tab title="Marketplace" viewKey={deferredQuery.trim()} onRefresh={reload} refreshing={refreshing} footer={footer} contentStyle={{ paddingBottom: space.sm }}>
       {!ready ? (
         <Loading />
-      ) : (
-        <>
-      <SearchField value={query} onChange={(text) => setQuery(text.slice(0, 200))} label="Search bots, apps and skills" />
-
-      {!searching && (
-        <View style={{ gap: space.sm }}>
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            style={{ marginHorizontal: -space.xl }}
-            contentContainerStyle={{ paddingHorizontal: space.xl, paddingVertical: 2, gap: space.sm }}
-          >
-            {categories.primary.map((item) => (
-              <Chip key={item.id} label={item.label} onPress={() => router.push(item.route as never)} />
-            ))}
-            {categories.more.length > 0 && (
-              <Chip
-                label="More"
-                selected={moreOpen}
-                icon={moreOpen ? ChevronUp : ChevronDown}
-                accessibilityLabel={moreOpen ? "Hide more categories" : "Show more categories"}
-                onPress={() => setMoreOpen((was) => !was)}
-              />
-            )}
-          </ScrollView>
-          {moreOpen && categories.more.length > 0 && (
-            <Group>
-              {categories.more.map((item) => (
-                <Row
-                  key={item.id}
-                  leading={<IconTile icon={moreIcon(item.id)} size={32} />}
-                  title={item.label}
-                  subtitle={item.subtitle}
-                  value={item.id === "recipes" && recipes.length > 0 ? String(recipes.length) : undefined}
-                  chevron
-                  onPress={() => {
-                    setMoreOpen(false);
-                    router.push(item.route as never);
-                  }}
-                />
-              ))}
-            </Group>
-          )}
-        </View>
-      )}
-
-      {searchPending ? (
-        <View style={{ paddingVertical: 48, alignItems: "center" }}>
-          <LoadingGrid label="Loading" />
-        </View>
+      ) : noMatches && !synced ? (
+        <EmptyState icon={Search} title="Reconnect to finish searching" action="Clear search" onAction={() => setQuery("")} />
+      ) : searchPending || (noMatches && loading) ? (
+        <Skeleton rows={3} label="Searching Marketplace" />
       ) : results ? (
         <>
           {results.bots.length > 0 && (
             <View>
               <SectionHead title="Bots" />
-              <Group>
+              <Group flat inset={space.lg + 40 + space.md}>
                 {results.bots.map((agent) => (
                   <Row
                     key={agent.id}
-                    leading={<BotAvatar bot={{ id: agent.id, look: agent.look }} size={40} />}
+                    leading={<BotAvatar bot={{ id: agent.id, look: agent.look }} size={40} still />}
                     title={agent.name}
-                    subtitle={cardLine(agent)}
+                    subtitle={agent.summary || cardLine(agent)}
                     onPress={() => router.push(agentHref(agent.id))}
                     trailing={<Button title="Add" size="sm" variant="secondary" accessibilityLabel={"Add " + agent.name} onPress={() => addTemplate(agent.id)} />}
                   />
@@ -226,22 +211,26 @@ export default function Market() {
               </Group>
             </View>
           )}
-          {!results.bots.length && !results.apps.length && !results.skills.length && !matchingRecipes.length && !(canSkillsSh && results.skillsSh) && (
-            <T variant="subhead" color="muted" center style={{ paddingVertical: space.huge }}>
-              Nothing matches
-            </T>
+          {noMatches && !(canSkillsSh && results.skillsSh) && (
+            <EmptyState icon={Search} title="No matches" action="Clear search" onAction={() => setQuery("")} />
           )}
         </>
       ) : (
         <>
-          {showBots && (templates.loading && !templates.value ? <HeroSkeleton /> : shelves.hero && <Hero agent={shelves.hero} />)}
+          {showBots && (templates.loading ? <HeroSkeleton /> : shelves.hero ? (
+            <Hero agent={shelves.hero} />
+          ) : templates.error && !templates.value ? (
+            <Group>
+              <Row title="The bots didn't load" tone="accent" value="Try again" onPress={templates.reload} />
+            </Group>
+          ) : null)}
 
           {showBots && shelves.bots.length > 0 && (
             <View>
-              <SectionHead title="Popular bots" link="See all" onLink={() => router.push("/market/agents" as never)} />
-              <Shelf>
+              <SectionHead title={shelves.hero ? "More bots" : "Bots"} link="See all" onLink={() => router.push("/market/agents" as never)} />
+              <Shelf gap={space.md}>
                 {shelves.bots.map((agent) => (
-                  <BotCard key={agent.id} agent={agent} width={BOT_SHELF_WIDTH} />
+                  <BotCard key={agent.id} agent={agent} width={cardWidth} />
                 ))}
               </Shelf>
             </View>
@@ -249,7 +238,7 @@ export default function Market() {
 
           <View>
             <SectionHead title="Apps" link="See all" onLink={() => router.push("/market/apps" as never)} />
-            {apps.supported && apps.allowed ? (
+            {showApps ? (
               apps.catalog ? (
                 <TileGrid entries={shelves.apps} />
               ) : apps.error ? (
@@ -306,8 +295,6 @@ export default function Market() {
               </Group>
             </View>
           )}
-        </>
-      )}
         </>
       )}
     </Page>

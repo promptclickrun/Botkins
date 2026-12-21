@@ -232,13 +232,13 @@ export const linkNote = (space: Pick<SpaceSummary, "linkState">) => (space.linkS
 
 // ── New panel ───────────────────────────────────────────────────────────────
 
-export const STARTS: { value: PanelStart; label: string }[] = [
-  { value: "checklist", label: "Checklist" },
-  { value: "tracker", label: "Tracker" },
-  { value: "chart", label: "Chart" },
-  { value: "table", label: "Table" },
-  { value: "notes", label: "Notes" },
-  { value: "app", label: "App" },
+export const STARTS: { value: PanelStart; label: string; example: string }[] = [
+  { value: "checklist", label: "Checklist", example: "A packing list for a weekend camping trip" },
+  { value: "tracker", label: "Tracker", example: "A tracker for my weekly running goals" },
+  { value: "chart", label: "Chart", example: "A chart of my monthly spending by category" },
+  { value: "table", label: "Table", example: "A table to compare apartments by rent and commute" },
+  { value: "notes", label: "Notes", example: "A place to keep recipes and shopping lists" },
+  { value: "app", label: "App", example: "A planner for meals and groceries" },
 ];
 
 /** How often a new panel refreshes, as the sheet offers it. `cron` is what the computer is sent. */

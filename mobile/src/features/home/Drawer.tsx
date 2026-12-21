@@ -1,6 +1,6 @@
 // Phone shortcuts, the shared Inbox count, pinned and recent threads, and computer controls.
-import { type Href, router, useLocalSearchParams } from "expo-router";
-import { House, Inbox, MessageCircle, Plus, Search as SearchIcon, Settings, SquarePen, X, type LucideIcon } from "lucide-react-native";
+import { type Href, router, useLocalSearchParams, useRootNavigationState } from "expo-router";
+import { ChevronDown, ChevronUp, House, Inbox, MessageCircle, Monitor, Plus, Search as SearchIcon, Settings, X, type LucideIcon } from "lucide-react-native";
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { I18nManager, ScrollView, StyleSheet, useWindowDimensions, View } from "react-native";
 import { GestureDetector, usePanGesture } from "react-native-gesture-handler";
@@ -19,10 +19,12 @@ import { spaceRoute } from "@/features/spaces/logic";
 import { coverIcon, spaceIcon } from "@/features/spaces/icons";
 import { isAppTab, visibleTabs } from "@/state/tabs";
 import { openChat } from "@/features/chat/navigate";
-import { isUnreadChat } from "@/features/chat/unread";
+import { isChatsPageUnread } from "@/features/chat/unread";
 import { computerActions } from "@/state/computers";
+import { snapshotFromRootState } from "@/state/forwardHistoryLogic";
 import { useBots, useCan, useChats, usePart } from "@/state/hooks";
 import { ChannelKindTile, useIsChannelsOwner } from "@/features/settings/channels/ui";
+import { CHANNEL_KIND_SPECS, channelStatusMeta } from "@/features/settings/channels/logic";
 import { attempt, startBotThread } from "@/state/link";
 import { usePrefs } from "@/state/prefs";
 import { startBotId } from "@/state/homeTarget";
@@ -33,13 +35,10 @@ import {
   Dot,
   EDGE_SWIPE,
   Glass,
-  Group,
   HoldMenu,
   IconButton,
-  Label,
   leadingDirection,
   radius,
-  Row,
   shouldCommitEdgeSwipe,
   space,
   T,
@@ -50,7 +49,7 @@ import {
 } from "@/ui";
 import { isRoutineChat } from "../../../link-host/routine-chat.mjs";
 import { runComputerChoice } from "./computers";
-import { computerLine, drawerThreads } from "./drawerModel";
+import { computerLine, drawerSelection, drawerThreads } from "./drawerModel";
 import { useWaitingCount, useWorkAccess } from "./useWorkAccess";
 import { showsBotList } from "./homeBot";
 import { useCarousel } from "./useCarousel";
@@ -61,9 +60,10 @@ const OPEN_MS = 220;
 const CLOSE_MS = 180;
 
 export default function Drawer() {
-  const { colors, dark } = useTheme();
+  const { colors, dark, control } = useTheme();
   const { app: current } = useLocalSearchParams<{ app?: string }>();
   const [editing, setEditing] = useState(false);
+  const [showMore, setShowMore] = useState(true);
   const places = usePlaces();
   const spaces = useSpaces();
   const canCreateSpace = useCan("today", "create");
@@ -90,10 +90,11 @@ export default function Drawer() {
   const { bot, fixed, unified } = useCarousel(bots, access);
   const targetId = useApp(state => startBotId(state, fixed));
   const listHome = showsBotList(usePrefs(prefs => prefs.mainChat), !!fixed, targetId, bots, access);
+  const active = drawerSelection(snapshotFromRootState(useRootNavigationState()), listHome);
   const canChat = unified ? bot && access(bot.id)?.live : canChatHere && canCreate;
   const waiting = useWaitingCount(usePrefs(state => state.inboxDismissed));
   const threads = useMemo(() => drawerThreads(chats.map((chat) => ({ id: chat.id, title: chat.title, botId: chat.botId, time: chat.time, pinned: chat.pinned, archived: chat.archived, routine: isRoutineChat(chat) }))), [chats]);
-  const unread = useMemo(() => new Set(chats.filter(isUnreadChat).map((chat) => chat.id)), [chats]);
+  const unread = useMemo(() => new Set(chats.filter(isChatsPageUnread).map((chat) => chat.id)), [chats]);
   const hosts = useApp((state) => state.unifiedHosts);
   const name = useApp((state) => state.pairing?.name);
   const link = useApp((state) => state.link);
@@ -104,8 +105,7 @@ export default function Drawer() {
   const channels = owner ? connections?.filter(c => !c.hostId || c.hostId === inUse) : undefined;
   const order = usePrefs((prefs) => prefs.computerOrder);
   const directory = useProfileHosts();
-  const computer = computerLine({ unified, name, hosts: hosts.filter((h) => h.included).map((h) => ({ online: h.state === "online" })) });
-  const online = unified ? computer.online : link === "online";
+  const computer = computerLine({ unified, name, hosts, link });
 
   const progress = useSharedValue(0);
   const dragOffset = useSharedValue(0);
@@ -197,12 +197,24 @@ export default function Drawer() {
     finishClose();
     setTimeout(then, 0);
   };
-  const botName = (id: string) => bots.find((b) => b.id === id);
-  const route = (key: string, title: string, Icon: LucideIcon, action: () => void, selected = false) => (
-    <Tap key={key} accessibilityLabel={title} accessibilityRole="button" accessibilityState={{ selected }} onPress={go(action)} feel="select" hitSlop={0} style={{ flexDirection: "row", gap: space.md, alignItems: "center", minHeight: 44, paddingHorizontal: space.md, borderRadius: 22, backgroundColor: selected ? tint(colors.ink, 0.12) : undefined }}>
-      <Icon size={21} strokeWidth={1.8} color={colors.ink} /><T variant="callout" style={{ flex: 1 }}>{title}</T>
-    </Tap>
-  );
+  const rowStyle = {
+    flexDirection: "row", alignItems: "center", gap: space.md, paddingHorizontal: space.md, paddingVertical: space.xs,
+    minHeight: Math.max(44, control.button.md), borderRadius: radius.lg,
+  } as const;
+  const route = (key: string, title: string, Icon: LucideIcon, action: () => void, selected = active === key) => {
+    const count = key === "chats" ? unread.size : key === "inbox" ? waiting : 0;
+    const label = count ? `${title}, ${count} ${key === "chats" ? "unread" : "waiting"}` : title;
+    return (
+      <Tap key={key} accessibilityLabel={label} accessibilityState={{ selected }} onPress={go(action)}
+        feel="select" sink={1} hitSlop={0} style={[rowStyle, selected && { backgroundColor: colors.accentSoft }]}>
+        <Icon size={21} strokeWidth={1.9} color={selected ? colors.accentText : colors.ink2} />
+        <T variant="callout" weight={selected ? "600" : "400"} style={{ flex: 1 }}>{title}</T>
+        {count > 0 && <T variant="caption" color="onAccent" center style={{
+          backgroundColor: colors.accent, borderRadius: radius.pill, minWidth: 24, paddingHorizontal: space.sm, paddingVertical: space.xs,
+        }}>{count}</T>}
+      </Tap>
+    );
+  };
   const shortcut = (id: `app:${string}`) => {
     const pin = pins.get(id);
     if (!pin) return null;
@@ -213,16 +225,20 @@ export default function Drawer() {
   };
 
   const thread = (chat: (typeof threads.recent)[number]) => {
-    const owner = botName(chat.botId);
-    return (
-      <Row
-        key={chat.id}
-        leading={owner ? <BotAvatar bot={owner} size={28} badge={false} /> : undefined}
-        title={chat.title || "New chat"}
-        trailing={unread.has(chat.id) ? <Dot tone="accent" size={8} /> : undefined}
-        onPress={go(() => openChat(chat.id))}
-      />
-    );
+    const author = bots.find(b => b.id === chat.botId);
+    const title = chat.title || "New thread";
+    const fresh = unread.has(chat.id);
+    const selected = active === "thread:" + chat.id;
+    return <Tap key={chat.id} accessibilityLabel={[title, author?.name, fresh && "Unread"].filter(Boolean).join(", ")}
+      accessibilityState={{ selected }} onPress={go(() => openChat(chat.id))} feel="select" sink={1} hitSlop={0}
+      style={[rowStyle, { minHeight: control.row }, selected && { backgroundColor: colors.accentSoft }]}>
+      {author ? <BotAvatar bot={author} size={32} badge={false} still /> : <MessageCircle size={24} color={colors.muted} />}
+      <View style={{ flex: 1 }}>
+        <T variant="callout" weight={fresh || selected ? "600" : "400"} numberOfLines={1}>{title}</T>
+        {author && author.name !== title && <T variant="footnote" color="muted" numberOfLines={1}>{author.name}</T>}
+      </View>
+      {fresh && <Dot tone="accent" />}
+    </Tap>;
   };
 
   return (
@@ -251,97 +267,124 @@ export default function Drawer() {
               overflow: "hidden",
             }}
           >
-        <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: space.lg, paddingBottom: space.sm }}>
-          <T variant="title2" accessibilityRole="header">
-            Botkins
-          </T>
-          <Tap accessibilityLabel={editing ? "Done" : "Edit menu and tabs"} onPress={() => setEditing(!editing)} style={{ minHeight: 44, minWidth: 52, justifyContent: "center" }}><T variant="callout" weight="600">{editing ? "Done" : "Edit"}</T></Tap>
-          <IconButton icon={X} label="Close" variant="soft" size={44} onPress={close} />
-        </View>
-        {editing ? <TabEditor inDrawer /> : <>
-        <ScrollView contentContainerStyle={{ paddingHorizontal: space.md, paddingBottom: space.xl, gap: space.lg }} showsVerticalScrollIndicator={false}>
-          <View><Label>Tabs</Label>
-            {tabs.map(id => {
-              if (isAppTab(id)) return shortcut(id);
-              if (id === "index") return route(id, "Chat", MessageCircle, () => listHome ? openOtherMain("list") : router.navigate("/conversation" as Href));
-              if (id === "inbox") return route(id, waiting ? `Inbox · ${waiting}` : "Inbox", Inbox, () => router.navigate("/brief"));
-              if (id === "all") return null;
-              return route(id, placeTitle(id), PLACE_ICONS[id], () => openPlace(id));
-            })}
-          </View>
-          <View style={{ borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.line, paddingTop: space.md }}>
-            <Label>More</Label>
-            {places.includes("spaces") && [...pins.keys()].filter(id => !tabs.includes(id)).map(shortcut)}
-            {/* The drawer is a stack route. Open the selected page directly after dismissing it. */}
-            {more.map(id => route(id, placeTitle(id), PLACE_ICONS[id], () => openPlace(id)))}
-            {today && canCreateSpace && canChatHere && route("new", "Create a space", Plus, () => openNewPanel(today.id, true))}
-            {route("bots", "All bots", House, () => listHome ? router.navigate("/conversation" as Href) : openOtherMain("carousel"))}
-            {places.includes("spaces") && spaces.filter(s => s.mine && s.builtin && s.builtin !== "today").map(s => route(s.id, s.name, spaceIcon(s), () => router.navigate(spaceRoute(s.id) as Href)))}
-          </View>
+            {editing ? <>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: space.md, paddingHorizontal: space.lg, paddingBottom: space.sm }}>
+                <T variant="title2" accessibilityRole="header" style={{ flex: 1 }}>Tabs</T>
+                <Tap accessibilityLabel="Done" onPress={() => setEditing(false)} style={{ minHeight: 44, minWidth: 52, justifyContent: "center" }}>
+                  <T variant="callout" weight="600" color="accentText">Done</T>
+                </Tap>
+                <IconButton icon={X} label="Close" variant="soft" size={44} onPress={close} />
+              </View>
+              <TabEditor inDrawer />
+            </> : <>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm, paddingHorizontal: space.md, paddingVertical: space.sm }}>
+                <HoldMenu title="Computers" style={{ flex: 1 }} actions={computerActions(computers, inUse, directory, order, unified)}
+                  onPressAction={({ nativeEvent }) => runComputerChoice(nativeEvent.event)}>
+                  <Tap onPress={go(() => router.navigate(unified ? "/settings/computers" : "/settings/desktop"))}
+                    feel="select" hitSlop={0} accessibilityLabel={[computer.label, computer.status].join(", ")}
+                    accessibilityHint="Open computer settings. Hold to switch computers."
+                    style={{ minHeight: control.row, flexDirection: "row", alignItems: "center", gap: space.sm, paddingStart: space.sm }}>
+                    <View style={{ alignItems: "center", justifyContent: "center", width: 36, height: 36 }}>
+                      <Monitor size={28} color={colors.ink} strokeWidth={1.9} />
+                      <View style={{ position: "absolute", bottom: 0, end: 0, padding: 2, backgroundColor: colors.canvas, borderRadius: radius.pill }}>
+                        <Dot tone={computer.online ? "success" : "warning"} size={10} />
+                      </View>
+                    </View>
+                    <View style={{ flex: 1 }}>
+                      <T variant="name" numberOfLines={1}>{computer.label}</T>
+                      <T variant="footnote" color={computer.online ? "muted" : "warning"}>{computer.status}</T>
+                    </View>
+                  </Tap>
+                </HoldMenu>
+                <IconButton icon={Settings} label="Settings" variant="soft" size={44} onPress={go(() => router.navigate("/settings"))} />
+                <IconButton icon={X} label="Close" size={44} onPress={close} />
+              </View>
 
-          {channels && channels.length > 0 && <View style={{ borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.line, paddingTop: space.md }}>
-            <Label>Channels</Label>
-            {channels.map(c => <Tap key={c.id} onPress={go(() => router.navigate({ pathname: "/settings/channels/[id]", params: { id: c.id } } as Href))} accessibilityLabel={c.label} style={{ minHeight: 44, flexDirection: "row", gap: space.md, alignItems: "center", paddingHorizontal: space.md }}>
-              <ChannelKindTile kind={c.kind} size={21} /><T variant="callout" style={{ flex: 1 }}>{c.label}</T>
-            </Tap>)}
-          </View>}
-          {threads.pinned.length > 0 && (
-            <View>
-              <Label>Pinned</Label>
-              <Group>{threads.pinned.map(thread)}</Group>
-            </View>
-          )}
-          {threads.recent.length > 0 && (
-            <View>
-              <Label>Recent threads</Label>
-              <Group>{threads.recent.map(thread)}</Group>
-            </View>
-          )}
-        </ScrollView>
+              <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: space.md, paddingBottom: space.xl, gap: space.md }}>
+                <View>
+                  {tabs.map(id => {
+                    if (isAppTab(id)) return shortcut(id);
+                    if (id === "index") return route(id, "Chat", MessageCircle, () => listHome ? openOtherMain("list") : router.navigate("/conversation" as Href));
+                    if (id === "inbox") return route(id, "Inbox", Inbox, () => router.navigate("/brief"));
+                    if (id === "all") return null;
+                    return route(id, placeTitle(id), PLACE_ICONS[id], () => openPlace(id));
+                  })}
+                </View>
+                <View style={{ borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.line }}>
+                  <View style={{ flexDirection: "row", alignItems: "center" }}>
+                    <Tap accessibilityLabel="More destinations" accessibilityState={{ expanded: showMore }}
+                      onPress={() => setShowMore(!showMore)} feel="select" hitSlop={0} sink={1}
+                      style={[rowStyle, { flex: 1, gap: space.xs }]}>
+                      <T variant="subhead" color="muted" weight="600">More</T>
+                      {showMore ? <ChevronUp size={16} color={colors.muted} /> : <ChevronDown size={16} color={colors.muted} />}
+                    </Tap>
+                    <Tap accessibilityLabel="Edit menu and tabs" onPress={() => setEditing(true)}
+                      style={{ minHeight: 44, justifyContent: "center", paddingHorizontal: space.md }}>
+                      <T variant="subhead" weight="600" color="accentText">Edit tabs</T>
+                    </Tap>
+                  </View>
+                  {showMore && <>
+                    {places.includes("spaces") && [...pins.keys()].filter(id => !tabs.includes(id)).map(shortcut)}
+                    {more.map(id => route(id, placeTitle(id), PLACE_ICONS[id], () => openPlace(id)))}
+                    {today && canCreateSpace && canChatHere && route("new", "Create a space", Plus, () => openNewPanel(today.id, true))}
+                    {route("bots", "All bots", House, () => listHome ? router.navigate("/conversation" as Href) : openOtherMain("carousel"))}
+                    {places.includes("spaces") && spaces.filter(s => s.mine && s.builtin && s.builtin !== "today")
+                      .map(s => route(s.id, s.name, spaceIcon(s), () => router.navigate(spaceRoute(s.id) as Href)))}
+                  </>}
+                </View>
 
-        {/* The foot: the computer in use, then New, Search and Settings, all one tap away. */}
-        <View style={{ paddingHorizontal: space.md, paddingTop: space.sm, gap: space.sm, borderTopWidth: 0.5, borderTopColor: colors.line }}>
-          <HoldMenu title="Computers" actions={computerActions(computers, inUse, directory, order, unified)} onPressAction={({ nativeEvent }) => runComputerChoice(nativeEvent.event)}>
-            <Tap
-              onPress={go(() => router.navigate((unified ? "/settings/computers" : "/settings/desktop") as Href))}
-              feel="select"
-              accessibilityLabel={computer.label + (online ? ", connected" : ", not connected")}
-              accessibilityHint="Hold to switch computers"
-              style={{ flexDirection: "row", alignItems: "center", gap: space.sm, minHeight: 44, paddingHorizontal: space.sm }}
-            >
-              <Dot tone={online ? "success" : "warning"} size={8} />
-              <T variant="subhead" weight="600" numberOfLines={1} style={{ flex: 1 }}>
-                {computer.label}
-              </T>
-              <T variant="footnote" color="muted">
-                Switch
-              </T>
-            </Tap>
-          </HoldMenu>
-          <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm, paddingBottom: space.sm }}>
-            {canChat && bot && (
-              <Tap
-                onPress={go(() => void attempt(startBotThread(bot.id)).then((id) => id && openChat(id)))}
-                feel="select"
-                accessibilityRole="button"
-                accessibilityLabel={"New thread with " + bot.name}
-                style={{ flexDirection: "row", alignItems: "center", gap: space.xs, height: 44, paddingHorizontal: space.lg, borderRadius: 22, backgroundColor: colors.accent }}
-              >
-                <SquarePen size={16} color={colors.onAccent} strokeWidth={2.4} />
-                <T variant="subhead" weight="600" color={colors.onAccent}>
-                  New
-                </T>
-              </Tap>
-            )}
-            <View style={{ flex: 1 }} />
-            <IconButton icon={SearchIcon} label="Search" variant="soft" size={44} onPress={go(() => router.push("/search" as Href))} />
-            <IconButton icon={Settings} label="Settings" variant="soft" size={44} onPress={go(() => router.navigate("/settings" as Href))} />
-          </View>
-        </View>
-        </>}
-           </Glass>
+                {!!channels?.length && <View>
+                  <DrawerLabel title="Channels" />
+                  {channels.map(channel => {
+                    const status = channelStatusMeta(channel);
+                    const kind = CHANNEL_KIND_SPECS[channel.kind]?.name;
+                    const subtitle = [kind !== channel.label && kind, status.pillLabel].filter(Boolean).join(" · ");
+                    return <Tap key={channel.id} feel="select" sink={1} hitSlop={0} accessibilityLabel={channel.label + ", " + subtitle}
+                      onPress={go(() => router.navigate({ pathname: "/settings/channels/[id]", params: { id: channel.id } } as Href))}
+                      style={[rowStyle, { minHeight: control.row }]}>
+                      <ChannelKindTile kind={channel.kind} size={28} />
+                      <View style={{ flex: 1 }}>
+                        <T variant="callout" numberOfLines={1}>{channel.label}</T>
+                        <T variant="footnote" color={status.broken ? "warning" : "muted"}>{subtitle}</T>
+                      </View>
+                    </Tap>;
+                  })}
+                </View>}
+                {threads.pinned.length > 0 && <View>
+                  <DrawerLabel title="Pinned threads" />
+                  {threads.pinned.map(thread)}
+                </View>}
+                {threads.recent.length > 0 && <View>
+                  <DrawerLabel title="Recent threads" />
+                  {threads.recent.map(thread)}
+                </View>}
+              </ScrollView>
+
+              <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "flex-end", gap: space.md,
+                paddingHorizontal: space.lg, paddingVertical: space.sm, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.line }}>
+                {canChat && bot && (
+                  <Tap onPress={go(() => void attempt(startBotThread(bot.id)).then(id => id && openChat(id)))}
+                    feel="select" accessibilityLabel={"New thread with " + bot.name}
+                    style={{ flex: 1, minHeight: control.row, paddingHorizontal: space.md, paddingVertical: space.xs, borderRadius: radius.xl,
+                      flexDirection: "row", alignItems: "center", gap: space.sm, backgroundColor: colors.accent }}>
+                    <BotAvatar bot={bot} size={32} badge={false} still />
+                    <View style={{ flex: 1 }}>
+                      <T variant="subhead" weight="600" color="onAccent">New thread</T>
+                      <T variant="footnote" color="onAccent" numberOfLines={1}>{bot.name}</T>
+                    </View>
+                  </Tap>
+                )}
+                <IconButton icon={SearchIcon} label="Search" variant="soft" size={44} onPress={go(() => router.push("/search" as Href))} />
+              </View>
+            </>}
+          </Glass>
         </Animated.View>
       </GestureDetector>
     </View>
   );
+}
+
+function DrawerLabel({ title }: { title: string }) {
+  return <T variant="subhead" weight="600" color="muted" accessibilityRole="header"
+    style={{ marginHorizontal: space.md, marginTop: space.sm, marginBottom: space.xs }}>{title}</T>;
 }

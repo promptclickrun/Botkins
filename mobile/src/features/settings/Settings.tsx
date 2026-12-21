@@ -2,18 +2,16 @@ import { router, Stack } from "expo-router";
 import {
   AudioLines, Bell, BookOpen, Boxes, BrainCircuit, Bug, ChartColumn, Clock3, Cpu, FlaskConical, GitBranch, HardDrive,
   Info, KeyRound, Layers, LibraryBig, MapPin, MessageCircle, MonitorSmartphone, MoonStar, Palette, PanelBottom, Puzzle,
-  Radio, Route, Search, ShieldCheck, SlidersHorizontal, Smartphone, UserRound, Users, UsersRound, Watch, Webhook, Wrench, X,
+  Radio, Route, ShieldCheck, SlidersHorizontal, Smartphone, UserRound, Users, UsersRound, Watch, Webhook, Wrench,
   type LucideIcon,
 } from "lucide-react-native";
-import { useRef, useState } from "react";
-import { ScrollView, TextInput, useWindowDimensions, View } from "react-native";
+import { useState } from "react";
+import { ScrollView, useWindowDimensions, View } from "react-native";
 import type { Preferences } from "@/link/types";
 import { locationSettingSummary } from "@/device/geofencesLogic";
 import { useHooksStore } from "@/features/hooks/data";
 import { defaultProviderOf, describeChoice } from "@/features/models/shared";
 import { hasProviderUpdate } from "@/features/models/providerSummary";
-import { dictationSummary } from "@/features/voice/settings/summary";
-import { useChatPrefs } from "@/state/chatPrefs";
 import { useGeofencePrefs } from "@/state/geofencePrefs";
 import { useBots, usePart, useProviders, useSettings, useSkills } from "@/state/hooks";
 import { api, attempt, setSettingsHost } from "@/state/link";
@@ -21,7 +19,7 @@ import { usePrefs } from "@/state/prefs";
 import { useProfile } from "@/state/profile";
 import { usePush } from "@/state/push";
 import { useApp } from "@/state/store";
-import { brand, Button, Chip, Dot, Group, IconButton, IconTile, Label, Page, radius, Row, space, T, themeById, useShape, useTheme } from "@/ui";
+import { Button, Chip, Dot, Group, IconButton, Label, LiquidSearchField, Page, Row, space, T, themeById, useShape, useTheme } from "@/ui";
 import { type Destination, destinations, directory, settingsResults } from "./directory";
 import { fleetSummary } from "./fleet";
 import { HARNESS_MIGRATION_NOTICE_TEXT, hasHarnessMigrationNotice, OMP_MIGRATED_NOTICE } from "./harnessChoices";
@@ -45,33 +43,20 @@ export function DirectoryRows({ rows, summaries = {} }: { rows: Destination[]; s
   const { width: windowWidth, fontScale } = useWindowDimensions();
   const shape = useShape();
   const width = windowWidth - shape.left - shape.right - (shape.margins.marginRight ?? 0);
-  const { type } = useTheme();
+  const { colors, type } = useTheme();
   if (!rows.length) return null;
   return (
-    <Group inset={60}>
+    <Group inset={space.lg + 20 + space.md}>
       {rows.map(row => {
+        const Icon = icons[row.key] ?? SlidersHorizontal;
         const title = row.key === "profile" && !row.subtitle ? summaries.name || row.title : row.title;
         const value = summaries[row.key];
         const inline = value && !row.subtitle && (title.length + value.length) * type.callout.fontSize * fontScale * 0.6 < width - 175;
         return <Row key={row.key} title={title} titleLines={0} subtitleLines={0} subtitle={row.subtitle ?? (inline ? undefined : value)}
-          leading={<IconTile icon={icons[row.key] ?? SlidersHorizontal} color={brand.tide} />}
+          leading={<Icon size={20} color={colors.muted} strokeWidth={1.9} />}
           value={inline ? value : undefined} chevron onPress={() => router.push(row.href)} />;
       })}
     </Group>
-  );
-}
-
-function SearchField({ value, onChange, submit }: { value: string; onChange: (value: string) => void; submit: (text: string) => void }) {
-  const input = useRef<React.ComponentRef<typeof TextInput>>(null);
-  const { colors, control, type, dark } = useTheme();
-  return (
-    <View style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: space.md, gap: space.sm, backgroundColor: colors.sunken, borderRadius: radius.md }}>
-      <Search size={18} color={colors.muted} />
-      <TextInput ref={input} onChangeText={onChange} placeholder="Search settings" accessibilityLabel="Search settings"
-        keyboardAppearance={dark ? "dark" : "light"} autoCapitalize="none" autoCorrect={false} returnKeyType="search" onSubmitEditing={event => submit(event.nativeEvent.text)}
-        placeholderTextColor={colors.muted} selectionColor={colors.accent} style={[type.callout, { flex: 1, minHeight: control.field, color: colors.ink }]} />
-      {!!value && <IconButton icon={X} label="Clear search" onPress={() => { input.current?.clear(); onChange(""); }} />}
-    </View>
   );
 }
 
@@ -119,8 +104,6 @@ export default function Settings() {
   const profile = useProfile(s => s.session);
   const mode = usePrefs(s => s.mode);
   const { themeId } = useTheme();
-  const work = useChatPrefs(s => s.work);
-  const voice = usePart("voice");
   const push = usePush(s => s.status === "on" ? "On" : s.status === "off" ? (s.wanted ? "Pending" : "Off") : undefined);
   const meta = usePart("meta");
   const providers = useProviders(access.agents);
@@ -135,27 +118,26 @@ export default function Settings() {
     providers: updates ? `${updates} update${updates === 1 ? "" : "s"}` : providers && `${providers.filter(p => p.connected && p.enabled).length} connected`,
     router: settings?.router?.enabled && settings.router.pool?.length ? "On" : "Off",
     appearance: `${mode === "system" ? "System" : mode === "dark" ? "Dark" : "Light"} · ${themeById(themeId).name}`,
-    chat: "Work: " + work, voice: voice && dictationSummary(voice).value,
     notifications: access.owner && access.quiet && settings?.notifications?.quietHours?.enabled ? "Quiet hours" : push,
     peopleHub: requests ? `${requests} pending` : access.agents ? `${bots.length} bot${bots.length === 1 ? "" : "s"}` : undefined,
     security: access.owner && settings?.approval ? APPROVAL_SHORT[settings.approval] : undefined, devices,
   };
-  const submit = (text: string) => {
-    if (!text.trim()) return;
-    const first = settingsResults(pages, text)[0]?.rows[0];
-    if (first) router.push(first.href);
+  const submit = () => {
+    const first = found[0]?.rows[0];
+    if (searching && first) router.push(first.href);
   };
   return (
-    <Page keyboard viewKey={query} pinned={<SearchField value={query} onChange={setQuery} submit={submit} />}>
+    <Page keyboard viewKey={query} pinned={<LiquidSearchField value={query} onChangeText={setQuery} placeholder="Search settings" onSubmit={submit} />}>
       <Stack.Screen options={{ headerTitle: "Settings", headerRight: () => <IconButton icon={Clock3} size={44} label="Recent changes" onPress={() => router.push("/settings/history")} /> }} />
       <HostSelector />
       {!searching && access.owner && <MigrationNotice />}
       {found.map(section => <View key={section.label}>
-        <Label>{section.label}</Label>
+        <T variant="subhead" weight="500" color="muted" accessibilityRole="header" style={{ marginStart: space.lg, marginBottom: space.sm }}>{section.label}</T>
         <DirectoryRows rows={section.rows} summaries={searching ? undefined : summary} />
       </View>)}
-      {!found.length && <View style={{ gap: space.sm }}>
+      {!found.length && <View style={{ alignItems: "center", gap: space.sm, paddingTop: space.lg }}>
         <T center color="muted">No settings found</T>
+        <Button title="Show all settings" variant="ghost" onPress={() => setQuery("")} />
       </View>}
     </Page>
   );

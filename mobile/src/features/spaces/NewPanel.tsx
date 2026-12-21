@@ -3,8 +3,8 @@
 // owner's) and how often it refreshes. The computer starts a chat with the bot in that space, and
 // the chat opens.
 import { MenuView } from "@react-native-menu/menu";
-import { router, useLocalSearchParams } from "expo-router";
-import { AppWindow, ChartColumn, ChevronRight, FileText, ListChecks, type LucideIcon, Table, TrendingUp } from "lucide-react-native";
+import { useLocalSearchParams } from "expo-router";
+import { ChevronRight } from "lucide-react-native";
 import { useMemo, useState } from "react";
 import { View } from "react-native";
 import { openChat } from "@/features/chat/navigate";
@@ -16,14 +16,19 @@ import { usePrefs } from "@/state/prefs";
 import { useApp } from "@/state/store";
 import { hostOfId } from "@/state/unified";
 import { EmptyState, Field, Group, Label, radius, Row, Sheet, space as gap, T, Tap, useTheme } from "@/ui";
+import { useDraftExit } from "@/ui/useDraftExit";
 import { useSpaces } from "./data";
+import { START_ICONS } from "./icons";
 import { panelProject, REFRESH, spaceTitle, STARTS } from "./logic";
 
-const START_ICONS: Record<PanelStart, LucideIcon> = { checklist: ListChecks, tracker: TrendingUp, chart: ChartColumn, table: Table, notes: FileText, app: AppWindow };
+// SPACE_SIZES.prompt on the paired computer.
+const PROMPT_LIMIT = 4000;
 
 export default function NewPanel() {
-  const { spaceId, standalone } = useLocalSearchParams<{ spaceId?: string; standalone?: string }>();
+  const { spaceId, standalone, start: format } = useLocalSearchParams<{ spaceId?: string; standalone?: string; start?: string }>();
   const creatingApp = standalone === "1";
+  const title = creatingApp ? "New space" : "New panel";
+  const synced = useApp(s => s.synced);
   const { colors } = useTheme();
   const canCreate = useCan("today", "create");
   const canChat = useCan("agents", "chat");
@@ -37,7 +42,7 @@ export default function NewPanel() {
   const [place, setPlace] = useState<string | undefined>(spaceId);
   const [chosenHost, setChosenHost] = useState<string | null>(null);
   const [chosen, setChosen] = useState<string | null>(null);
-  const [start, setStart] = useState<PanelStart | null>(creatingApp ? "app" : null);
+  const [start, setStart] = useState<PanelStart | null>(creatingApp ? STARTS.find(item => item.value === format)?.value ?? "app" : null);
   const [refresh, setRefresh] = useState("never");
   // The owner's "Project" row. Until the person picks, it follows the space's own project.
   const member = useMember();
@@ -45,6 +50,8 @@ export default function NewPanel() {
   const [pickedProject, setPickedProject] = useState<string | null | undefined>(undefined);
   const [text, setText] = useState("");
   const [asking, setAsking] = useState(false);
+  const exit = useDraftExit(!!text.trim());
+  const tooLong = text.trim().length > PROMPT_LIMIT;
   const space = places.find((one) => one.id === place) ?? (creatingApp ? undefined : places[0]);
   const mergedSources = space?.merged?.sources ?? [];
   const defaultMergedHost =
@@ -59,10 +66,10 @@ export default function NewPanel() {
     return filtered.length ? filtered : shown;
   }, [shown, space?.merged, targetHostId, primaryId]);
   // After every hook: a return above one changes the hook order when the role does (a computer change, a role edited).
-  if (!canCreate || !canChat) return <Sheet title="New panel"><EmptyState title="Your team role can't create panels" /></Sheet>;
+  if (!canCreate || !canChat) return <Sheet title={title}><EmptyState title={creatingApp ? "Your team role can't create spaces" : "Your team role can't create panels"} /></Sheet>;
   const bot = (chosen && hostBots.some((b) => b.id === chosen) ? chosen : null) ?? hostBots[0]?.id ?? null;
   const needsHostPick = !!space?.merged && mergedSources.length > 1 && !targetHostId;
-  const ready = !!bot && !!space && (!creatingApp || !!space.apps) && !needsHostPick && !!text.trim() && !asking;
+  const ready = synced && !!bot && !!space && (!creatingApp || !!space.apps) && !needsHostPick && !!text.trim() && !tooLong && !asking;
   const every = REFRESH.find((choice) => choice.value === refresh) ?? REFRESH[0]!;
   const projectId = member ? undefined : panelProject(pickedProject, space, projects);
 
@@ -82,15 +89,19 @@ export default function NewPanel() {
     const made = await attempt(api["spaces.newPanel"](payload));
     setAsking(false);
     if (!made) return;
-    router.back();
-    openChat(made.chatId);
+    exit.finish(() => openChat(made.chatId));
   };
 
   return (
-    <Sheet title={creatingApp ? "New space" : "New panel"} action="Create" onAction={() => void create()} actionDisabled={!ready} actionLoading={asking}>
+    <Sheet title={title} action="Create" onAction={() => void create()} actionDisabled={!ready} actionLoading={asking}>
       <View>
-        <Label>What should it show?</Label>
-        <Field placeholder="A checklist for launch week that the team can tick off" value={text} onChangeText={setText} area maxLength={8000} autoFocus accessibilityLabel="What should it show?" />
+        <Label>What should your bot make?</Label>
+        <Field
+          placeholder={STARTS.find(item => item.value === start)?.example ?? "A checklist for launch week"}
+          value={text} onChangeText={setText} area maxLength={8000} autoFocus accessibilityLabel="What should your bot make?"
+          error={tooLong ? "Use up to 4,000 characters." : undefined}
+          hint={!synced ? "Reconnect to your computer to create this." : creatingApp ? "Your bot will make this private space in a new thread." : undefined}
+        />
       </View>
       <View>
         <Label>Bot</Label>
