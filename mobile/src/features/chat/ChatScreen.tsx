@@ -77,7 +77,7 @@ import { ChatPullRequestsSheet, usePullRequestPill } from "./PullRequestCard";
 import { QueuedHandoff } from "./IncomingAgentMessage";
 import { ChatFeed, type ChatFeedHandle, type ChatFeedProps } from "./ChatFeed";
 import { type FeedLook, FeedLookContext, useFeedLook } from "./feedLook";
-import { FEED, hasMcpApp, type FeedRow } from "./feedModel";
+import { FEED, type FeedRow } from "./feedModel";
 import { useFeedItems } from "./useFeedItems";
 import { LATEST_TARGET, ScrollToLatest } from "./ScrollToLatest";
 import type { SheetHeader } from "./InboxChatSheet";
@@ -110,9 +110,9 @@ import { latestTurn } from "./helpers";
 import { answerReceiptLabel, isAgentMessage, isAnswerReceipt } from "./agentRailModel";
 import { LiveTurn, TurnText } from "./LiveTurn";
 // The turn under way: its one action above Ripple, its work above the dots.
-import { McpAppCard, McpAppViewport } from "./McpAppCard";
+import { McpAppViewport } from "./McpAppCard";
 import { LiveWork } from "./LiveSegment";
-import { EndedNote, KeptNote, type MessageActions, MessageRow, UserBubble } from "./Messages";
+import { EndedNote, KeptNote, McpAppRow, type MessageActions, MessageRow, UserBubble } from "./Messages";
 import { ChatDivider, HandoffDivider } from "./TurnRoute";
 import { buildMessageReminderInput, formatReminderConfirmation } from "./messageReminder";
 import { MessageDates } from "./MessageDates";
@@ -535,7 +535,7 @@ const TimelineRow = memo(function TimelineRow({ item, chatId, group, bot, bots, 
 }) {
   const inView = useStore(viewport.rows, (rows) => active && rows.has(item.key));
   const highlightSeq = useStore(viewport.highlight, (h) => (h?.key === item.key ? h.seq : 0));
-  const { timestamps, rich } = useFeedLook();
+  const { timestamps } = useFeedLook();
   const isUserBubble =
     item.kind === "message" &&
     item.message.role === "user" &&
@@ -563,7 +563,7 @@ const TimelineRow = memo(function TimelineRow({ item, chatId, group, bot, bots, 
   ) : item.kind === "kept" ? (
     <KeptNote line={item.line} />
   ) : item.kind === "mcp-app" ? (
-    <McpAppCard chatId={chatId} card={item.card} rich={rich} />
+    <McpAppRow chatId={chatId} item={item} actions={messageActions} />
   ) : item.kind === "work-alert" ? (
     <WorkerLine chatId={chatId} runId={item.runId} row={item.row} />
   ) : item.kind === "fold" ? (
@@ -789,7 +789,7 @@ function ChatTimelineList({ chatId, view, pending, runPart, streaming, ripple, b
       draftText={draftText} messageActions={messageActions} openPanel={openPanel} openChat={openChat} holdFold={holdFold} viewport={viewport} continues={continues}
       replyRef={item.kind === "message" && item.latest && item.message.role === "assistant" ? latestReply : undefined}
       active={live && (item.kind === "screen" || item.kind === "live" || (item.kind === "image" && item.status === "working") || (item.kind === "fold" && !!item.live)
-        || hasMcpApp(item)
+        || item.kind === "mcp-app"
         || (item.kind === "text" && /MEDIA:/i.test(item.text))
         || ((item.kind === "message" || item.kind === "pending") && (!!item.message.attachments?.length || /MEDIA:/i.test(item.message.text))))} />
   ), [chatId, group, bot, bots, sendText, draftText, messageActions, openPanel, openChat, holdFold, viewport, live]);

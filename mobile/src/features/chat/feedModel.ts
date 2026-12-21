@@ -70,18 +70,13 @@ export function feedItemType(row: FeedRow): string {
   return row.end ? "message:reply" : "message:assistant";
 }
 
-/** Before the final reply the app owns a row. Afterwards it belongs to that reply. */
-export function hasMcpApp(row: FeedRow): boolean {
-  return row.kind === "mcp-app" || (row.kind === "message" && row.end && !!row.run?.mcpApps?.length);
-}
-
 /**
  * A row that holds something the person works in: an A2UI surface, an MCP App's view, a Connect
  * card, a workflow's action card. What they typed or picked there lives in the mounted row (and an MCP App's page in
  * its web view), so such a row must not be let go like a row of text.
  */
 export function holdsCard(row: FeedRow): boolean {
-  if (hasMcpApp(row)) return true;
+  if (row.kind === "mcp-app") return true;
   if (row.kind !== "message") return false;
   const { message, run } = row;
   if (message.a2uiSurfaces?.length || message.actionCard) return true;

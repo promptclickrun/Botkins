@@ -5,7 +5,7 @@ import { chatTimeline, inlineFinishedFolds, type Item, type TimelineInput } from
 import { replyParts } from "../src/features/chat/replyParts";
 import { inkRuns } from "../src/features/chat/replyStream";
 import { toolLine } from "../src/features/chat/chatActivity";
-import { hasMcpApp, holdsCard } from "../src/features/chat/feedModel";
+import { holdsCard } from "../src/features/chat/feedModel";
 
 test("the work line remains above the first words and belongs to the saved reply on completion", () => {
   const run = { id: "r1", title: "Search", chatId: "c", status: "Working", time: 100, steps: [{ id: "s", name: "web_search", status: "Done", started: 100, finished: 1200 }] } as Run;
@@ -35,13 +35,13 @@ test("an MCP app arrives even ahead of the first word and has just one owner at 
   const live = chatTimeline({ ...input, running: run });
   assert.equal(views(live).length, 1);
   assert.ok(holdsCard(views(live)[0]));
-  assert.deepEqual(live.filter(hasMcpApp), views(live));
   const runs = { r1: { ...run, status: "Completed" as const, finished: 30 } };
   assert.equal(views(chatTimeline({ ...input, runs })).length, 1);
   const messages = [...input.messages, { role: "assistant" as const, text: "Here", runId: run.id, time: 29 }];
   const saved = chatTimeline({ ...input, runs, messages });
-  assert.equal(views(saved).length, 0);
-  assert.equal(saved.filter(row => row.kind === "message" && row.end && row.run?.mcpApps?.length).length, 1);
-  assert.equal(saved.filter(hasMcpApp).length, 1);
-  assert.equal(views(chatTimeline({ ...input, group: true, running: run, messages })).length, 0);
+  for (const rows of [saved, chatTimeline({ ...input, group: true, running: run, messages }), chatTimeline({ ...input, group: true, runs, messages })]) {
+    assert.deepEqual(views(rows).map(row => row.key), [views(live)[0].key]);
+    assert.deepEqual(rows.filter(holdsCard), views(rows));
+    assert.equal(views(rows)[0].reply?.index, 1, "the same app picks up the reply's hold menu");
+  }
 });

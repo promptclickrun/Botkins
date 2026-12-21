@@ -168,10 +168,15 @@ function AppView({ chatId, card, visible, available }: Omit<Props, "rich"> & { v
   const name = card.title || card.tool;
   // Expand in place: moving the page to a modal would recreate its JS state and bridge.
   const compact = Math.min(height, 400, Math.floor(available * 0.56));
-  const large = Math.min(800, Math.floor(available * 0.82));
+  // Bound the whole card. Yoga reserves the actual wrapped header and padding first,
+  // then shrinks only the frame. Leave room to drag chat outside a short expanded page.
+  const budget = expanded ? available : Math.floor(available * 0.8);
+  const border = view?.prefersBorder !== false;
   const ready = phase === "ready";
   return (
-    <View style={{ backgroundColor: view?.prefersBorder === false ? "transparent" : colors.surface, borderRadius: radius.lg, borderWidth: view?.prefersBorder === false ? 0 : StyleSheet.hairlineWidth, borderColor: colors.line, padding: view?.prefersBorder === false ? 0 : space.md, gap: space.sm }}>
+    <View style={{ maxHeight: budget, backgroundColor: border ? colors.surface : "transparent", borderRadius: radius.lg,
+      borderWidth: border ? StyleSheet.hairlineWidth : 0, borderColor: colors.line, paddingHorizontal: border ? space.md : 0,
+      paddingVertical: border && available >= 260 ? space.md : 0, gap: space.sm }}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
         <View style={{ flex: 1, minWidth: 0 }}>
           <A2uiSurface inlineStatus rich chatId={chatId} surface={appSurface(card)} />
@@ -182,7 +187,7 @@ function AppView({ chatId, card, visible, available }: Omit<Props, "rich"> & { v
           <T variant="subhead" weight="600" color="accentText">{expanded ? "Collapse" : "Expand"}</T>
         </Tap>
       </View>
-      <View style={{ height: Math.max(VIEW_MIN, expanded ? large : compact), overflow: "hidden", borderRadius: radius.sm }}>
+      <View style={{ height: expanded ? Math.min(800, available) : Math.max(VIEW_MIN, compact), flexShrink: 1, overflow: "hidden", borderRadius: radius.sm }}>
         {!ready && visible && <LoadingGrid label="Loading app" style={[StyleSheet.absoluteFill, { alignItems: "center", justifyContent: "center" }]} />}
         {source && (visible || ready) && (
           <WebView<object>

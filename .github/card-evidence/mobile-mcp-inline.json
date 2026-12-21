@@ -4,7 +4,15 @@
     "client": "mobile",
     "route": "Chat timeline before and after a final reply",
     "action": "Build the live and completed timelines, including a turn without a text reply.",
-    "outcome": "One row owns the app in each timeline. A completed text reply replaces the standalone owner. Native feed gestures remain unverified.",
+    "outcome": "The same row key owns the app in each timeline. Native feed gestures remain unverified.",
+    "test": "mobile/tests/reply-experience.test.ts"
+  },
+  {
+    "source": "mobile/src/features/chat/turn.ts",
+    "client": "mobile",
+    "route": "Direct and group chat completion",
+    "action": "Add a reply to a turn that already has an app, including a live group reply.",
+    "outcome": "The app row stays unique. The reply supplies the index for its message actions.",
     "test": "mobile/tests/reply-experience.test.ts"
   },
   {
@@ -12,23 +20,23 @@
     "client": "mobile",
     "route": "Retained chat cards",
     "action": "Check which live and saved rows count as interactive cards.",
-    "outcome": "The standalone row participates in card retention. Only the last reply owns the saved app.",
-    "test": "mobile/tests/reply-experience.test.ts"
+    "outcome": "The app has its own retained row before and after completion. Recent and touched rows stay in the list.",
+    "test": "mobile/tests/feed-model.test.ts"
   },
   {
     "source": "mobile/src/features/chat/McpAppCard.tsx",
     "client": "mobile",
     "route": "Inline app, expansion and return to chat",
     "action": "Initialize a synthetic app, request an oversized frame, expand and collapse at 280, 580 and 310 points, then leave and return to the row.",
-    "outcome": "One saved read, one result delivery, same mounted WebView and no tool calls, receipts or continuations. Yoga found no horizontal spill. Native scrolling was checked by props only.",
+    "outcome": "One saved read, one result delivery, same mounted WebView and no tool calls, receipts or continuations. Yoga bounded the whole card, including in a 160 pt space. Native scrolling was checked by props only.",
     "test": "mobile/tests/mcp-app-card.test.ts"
   },
   {
     "source": "mobile/src/features/chat/Messages.tsx",
     "client": "mobile",
     "route": "Saved reply with a legacy card",
-    "action": "Mount MessageRow with the phone A2UI renderer, complete the handshake and disconnect the computer.",
-    "outcome": "One heading beside Expand. Offline shows View unavailable without the WebView or model directions. No A2UI action fires.",
+    "action": "Expand a live app, add the saved response through the feed timeline, collapse and disconnect the computer.",
+    "outcome": "One heading and one mounted WebView retain expansion when the final reply arrives. Offline shows View unavailable without the page or model directions. No A2UI action fires.",
     "test": "mobile/tests/a2ui-surface.test.ts"
   },
   {

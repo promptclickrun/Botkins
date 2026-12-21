@@ -183,7 +183,7 @@ function CardHold({
   speech,
   children,
 }: {
-  message: Message;
+  message: Message | undefined;
   index: number;
   actions?: MessageActions;
   activity?: MessageMenuActions["activity"];
@@ -198,6 +198,7 @@ function CardHold({
   return (
     <MessageHold
       onHold={() => {
+        if (!message) return; // A live app can arrive before its reply.
         // Read when the drawer opens: a card at rest follows no store for it.
         const words = speech ? readAloudText(message) : "";
         holdMenu(message, index, actions, {
@@ -228,6 +229,22 @@ function DoubleTap({ id, children }: { id: string; children: ReactNode }) {
       {children}
     </TwiceTarget>
   );
+}
+
+function activityFor(chatId: string, run?: Run) {
+  const summary = run && runActivityMenuSummary(run);
+  return run && summary ? { ...summary, run: () => router.push({ pathname: "/chat/activity", params: { chatId, runId: run.id } }) } : undefined;
+}
+
+/** Keep both wrappers mounted while the final message supplies its copy, save and activity actions. */
+export function McpAppRow({ chatId, item, actions }: { chatId: string; item: Extract<Item, { kind: "mcp-app" }>; actions?: MessageActions }) {
+  const { rich } = useFeedLook();
+  const { card, reply } = item;
+  const title = card.title || card.tool;
+  return <CardHold message={reply?.message} index={reply?.index ?? -1} actions={actions}
+    activity={activityFor(chatId, reply?.run)} copyContent={reply?.message.text || title} title={title}>
+    <McpAppCard chatId={chatId} card={card} rich={rich} />
+  </CardHold>;
 }
 
 function HistoryCard({ card, chatId, latest, rich, onSend, onDraft }: {
@@ -295,12 +312,6 @@ function Cards({
   ));
   // A Connect card is an action, not a picture: it shows with rich cards off too.
   const connects = run.connects?.filter(card => run.status !== "Working" || member || card.status !== "needed").map((card) => <ConnectCard key={card.id} chatId={run.chatId} card={card} />);
-  // An MCP App's view, or its identity and status when unavailable.
-  const views = run.mcpApps?.map((card) => (
-    <CardHold key={card.id} message={message} index={index} actions={actions} activity={activity} copyContent={message.text || card.title || card.tool} title={card.title || title}>
-      <McpAppCard chatId={run.chatId} card={card} rich={rich} />
-    </CardHold>
-  ));
   const a2uiViews = run.a2uiSurfaces?.map((surface) => (
     <CardHold key={surface.surfaceId} message={message} index={index} actions={actions} activity={activity} copyContent={message.text || ""} title={title}>
       <A2uiSurface workingRow={run.status === "Working"} inChat chatId={run.chatId} surface={surface} rich={rich} />
@@ -311,7 +322,6 @@ function Cards({
       {apps}
       {claudeArtifacts}
       {connects}
-      {views}
       {a2uiViews}
       {run.cards?.map((card) => {
         if (card.widget) return <WidgetPreview key={card.id} chatId={run.chatId} cardId={card.id} widget={card.widget} rich={rich} />;
@@ -814,13 +824,7 @@ export const MessageRow = memo(function MessageRow({ item, chatId, group, bots, 
   const tagRun = end && run ? replyTagRun(run, message, group, showModelUsed) : undefined;
   const speakerBot = speaker ? bots.get(speaker) : undefined;
   const exportTitle = speakerBot?.name ? `Message from ${speakerBot.name}` : "Message";
-  const activitySummary = run ? runActivityMenuSummary(run) : undefined;
-  const activityAction = run && activitySummary
-    ? {
-        ...activitySummary,
-        run: () => router.push({ pathname: "/chat/activity", params: { chatId, runId: run.id } }),
-      }
-    : undefined;
+  const activityAction = activityFor(chatId, run);
   // A group chat's turn keeps its work line under its last reply; any other turn draws its work in place (turn.ts).
   return (
     <View ref={replyRef} collapsable={replyRef ? false : undefined} style={{ gap: space.sm }}>

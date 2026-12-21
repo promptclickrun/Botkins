@@ -6,7 +6,7 @@ import { appSurface } from "../../desktop/src/shared/statusSurface";
 import { deliver } from "../src/features/chat/mcpApp";
 import * as frame from "../src/ui/frame";
 import { mount, phoneModule } from "./render-phone";
-import { findSpills } from "./yoga-layout";
+import { findSpills, layoutBoxes } from "./yoga-layout";
 
 const card: McpAppCard = { id: "a", at: 1, server: "atlas", tool: "map", title: "Transit map and departure times", summary: "Instruct the reader to choose a station. Do not repeat the results." };
 const view: McpAppView = {
@@ -86,20 +86,28 @@ test("expand and fold resize the same WebView, with scrolling confined to expand
   await send("ui/notifications/initialized");
   await send("ui/notifications/size-changed", { height: 99_999 });
   const original = web(), source = original.props.source;
-  const height = () => web().parent!.props.style.height;
-  for (const [width, available] of [[280, 460], [580, 660], [310, 240]]) {
+  for (const [width, available] of [[280, 460], [580, 660], [310, 240], [280, 160]]) {
     viewport.available = available;
     await update(true);
-    const compact = height();
-    assert.ok(compact >= 80 && compact <= available * 0.65, `bounded inline height: ${compact} of ${available}`);
+    const measure = async () => {
+      const tree = root.toJSON();
+      assert.ok(tree && !Array.isArray(tree));
+      const boxes = await layoutBoxes({ type: "View", props: {}, children: [tree] }, width, 1200);
+      assert.ok(boxes[1].height <= available, `whole card ${boxes[1].height} exceeds ${available}pt`);
+      const frame = boxes[boxes.findIndex(b => b.label.endsWith(":WebView")) - 1];
+      assert.ok(frame.height > 0 && frame.y + frame.height <= available);
+      return frame.height;
+    };
+    const compact = await measure();
+    assert.ok(compact <= available * 0.65, `bounded inline height: ${compact} of ${available}`);
     assert.equal(web().props.scrollEnabled, false);
     assert.deepEqual(await findSpills(root.toJSON(), width), []);
     await press();
-    assert.ok(height() > compact && height() < available);
+    assert.ok((await measure()) > compact);
     assert.ok(web().props.scrollEnabled && web().props.nestedScrollEnabled);
     assert.deepEqual(await findSpills(root.toJSON(), width), []);
     await press();
-    assert.equal(height(), compact);
+    assert.equal(await measure(), compact);
     assert.equal(web(), original);
     assert.equal(web().props.source, source);
     await send("ui/notifications/initialized");
