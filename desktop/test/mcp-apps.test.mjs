@@ -219,12 +219,14 @@ test("a tool with a view: the model reads text only, the card keeps the actual r
   assert.equal(requests().filter((entry) => entry.method === "resources/read").length, 1, "the view is read through the same connection");
   assert.equal(run.mcpApps.length, 1);
   const [card] = run.mcpApps;
-  assert.deepEqual({ server: card.server, tool: card.tool, summary: card.summary }, { server: "clock", tool: "get_time", summary: "It is 12:01." });
+  assert.deepEqual({ server: card.server, tool: card.tool, summary: card.summary }, { server: "clock", tool: "get_time", summary: "Interactive result" });
+  assert.ok(!JSON.stringify(card).includes(text), "older clients also receive no model output in their previews");
 
   // What the chat keeps and a phone syncs has nothing of the view's own data.
   assert.ok(!JSON.stringify(ws.state).includes("view-only"), "_meta stays out of the workspace");
   const view = ws.mcpApps.view(chatId, card.id, { html: true });
   assert.deepEqual(view.input, { zone: "UTC" });
+  assert.equal(view.result.content[0].text, text);
   assert.deepEqual(view.result.structuredContent, { time: "12:01", zone: "UTC" });
   assert.equal(view.result._meta.secret, "view-only-1");
   assert.match(view.html, /<title>Clock<\/title>/);
@@ -241,15 +243,17 @@ test("a tool with a view: the model reads text only, the card keeps the actual r
 });
 
 test("parallel calls of the same tool each get their own card with their own result", async (t) => {
-  const { calls, turn, discovered } = setup(t);
+  const { ws, calls, turn, discovered } = setup(t);
   await discovered();
-  const { run, tools } = await turn();
+  const { chatId, run, tools } = await turn();
   const answers = await Promise.all([tools.clock__get_time.handler({ zone: "A" }), tools.clock__get_time.handler({ zone: "B" })]);
   assert.equal(calls("get_time"), 2);
   assert.equal(new Set(answers).size, 2);
   assert.equal(run.mcpApps.length, 2);
   assert.notEqual(run.mcpApps[0].id, run.mcpApps[1].id);
-  assert.deepEqual(run.mcpApps.map((card) => card.summary).sort(), [...answers].sort());
+  const views = run.mcpApps.map(card => ws.mcpApps.view(chatId, card.id));
+  assert.deepEqual(views.map(v => v.result.content[0].text).sort(), [...answers].sort());
+  for (const v of views) assert.equal(v.result.structuredContent.zone, v.input.zone);
 });
 
 test("a view calls only its own server's tools that it may use, with approvals, and not once access is gone", async (t) => {

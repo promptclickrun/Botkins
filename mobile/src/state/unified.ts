@@ -1155,6 +1155,8 @@ const FIRST_ID_ONLY_ROUTED_METHODS = new Set([
   "changeChatGoal",
   "chat.saveWidget",
   "chat.confirmRecipeWorkflow",
+  // The card belongs to its chat. Resource names and tool arguments are opaque page data.
+  "mcpApps.view", "mcpApps.callTool", "mcpApps.readResource",
   "respond", "chat.cardAction", "chat.a2uiAction", "chat.a2uiPatchData", "composio.cardOpen", "composio.cardCheck",
   "workflowRespondApproval", "reviewTask", "taskStageGate", "moveTask",
   "spaces.dbQuery",

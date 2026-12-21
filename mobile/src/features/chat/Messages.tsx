@@ -295,7 +295,7 @@ function Cards({
   ));
   // A Connect card is an action, not a picture: it shows with rich cards off too.
   const connects = run.connects?.filter(card => run.status !== "Working" || member || card.status !== "needed").map((card) => <ConnectCard key={card.id} chatId={run.chatId} card={card} />);
-  // An MCP App's view; with rich cards off, its saved summary.
+  // An MCP App's view, or its identity and status when unavailable.
   const views = run.mcpApps?.map((card) => (
     <CardHold key={card.id} message={message} index={index} actions={actions} activity={activity} copyContent={message.text || card.title || card.tool} title={card.title || title}>
       <McpAppCard chatId={run.chatId} card={card} rich={rich} />

@@ -480,6 +480,46 @@ test("chat status rows give wrapped text the full gap between the icon and cente
   assert.deepEqual(calls.actions, []);
 });
 
+test("the saved reply shows one MCP App header beside Expand and one safe fallback when offline", async t => {
+  const calls = makeCalls();
+  const card = { id: "map", server: "atlas", tool: "map", title: "Local transit map", summary: "Assistant: ask the reader for a selection." };
+  const run = { chatId: "main", status: "Completed", mcpApps: [card] };
+  const reads: unknown[][] = [];
+  const imports = {
+    "./A2uiSurface": loadSurface(calls), "expo-router": {}, "react-native-reanimated": {}, "lucide-react-native": {},
+    "react-native": { View: "View", StyleSheet: { hairlineWidth: 1 } }, "react-native-webview": { WebView: "WebView" },
+    "./GifMedia": { MediaInView: createContext(true) }, "@/ui/frame": { NESTED_FRAME_GUARD: "" },
+    "@/ui": { ...decisionKit(), T: "T", Tap: "Tap", LoadingGrid: "LoadingGrid", MessageHold: "MessageHold", useMessageLink: () => null,
+      radius: { sm: 10, lg: 20 }, space: { sm: 8, md: 12 }, useTheme: () => ({ colors: {} }) },
+    "@/state/hooks": { useHostMember: () => false, useHostCapability: () => true }, "@/state/unified": { parseScopedId: () => null },
+    "@/state/store": {}, "@/features/bots/AlertActions": {},
+    "@/state/link": { api: { "mcpApps.view": async (...args: unknown[]) => {
+      reads.push(args);
+      return { id: card.id, html: "<button>Select</button>", csp: { connectDomains: [], resourceDomains: [] }, input: {}, result: { content: [] } };
+    } } },
+  };
+  const apps = phoneModule("../src/features/chat/McpAppCard", imports);
+  const { MessageRow } = messageViews({ ...imports, "./McpAppCard": apps });
+  const row = (online: boolean) => el(apps.McpAppViewport, { visible: true, available: 500, serverId: "a", online },
+    el(MessageRow, { chatId: "main", bots: new Map(), item: { kind: "message", key: "m", index: 0, end: true, run, message: { role: "assistant", text: "" } } }));
+  const screen = await mount(row(true));
+  t.after(screen.unmount);
+  const tree = screen.root.root;
+  await act(async () => tree.findByType("WebView" as never).props.onMessage({ nativeEvent: { data: JSON.stringify({ jsonrpc: "2.0", method: "ui/notifications/initialized" }) } }));
+  for (const online of [true, false]) {
+    if (!online) await act(async () => screen.root.update(row(false)));
+    const text = tree.findAllByType("T" as never).map(n => n.props.children);
+    assert.equal(text.filter(word => word === card.title).length, 1);
+    assert.equal(text.includes(card.summary), false);
+    assert.equal(text.includes("Expand"), online);
+    assert.equal(tree.findAllByProps({ label: "View unavailable" }).length > 0, !online);
+    assert.equal(tree.findAllByType("WebView" as never).length, Number(online));
+    for (const width of [280, 310, 580]) assert.deepEqual(await findSpills(screen.root.toJSON(), width), []);
+  }
+  assert.deepEqual(reads, [["main", "map", { html: true }]]);
+  assert.deepEqual(calls.actions, []);
+});
+
 test("media fallback actions stay centered beside multiline descriptions", async t => {
   const calls = makeCalls();
   // A missing player can offer HTTPS externally. A policy denial cannot.
