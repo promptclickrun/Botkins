@@ -2,6 +2,7 @@
 // selector participates. Link and standalone credential fill retain their own
 // processor policy. Only a native Wallet order can review a new recipient.
 import { createHash, randomUUID } from "node:crypto";
+import { setTimeout as delay } from 'node:timers/promises';
 import { prepareDocumentLink } from "./link-webmcp.mjs";
 import { orderProof } from "./order-proof.mjs";
 import { nativeOrderSummary } from './native-order-summary.mjs';
@@ -665,11 +666,30 @@ class Checkout {
         allowLocalHttp: !!this.local, settleMs: 10_000, secrets: needles }));
     }
     const guarded = () => guards.every(guard => guard.active && !guard.blocked);
+    // One read-only settling budget for the entire hosted fill. Never replay
+    // apply or submit. Revalidate the frame tree and controls after every wait.
+    const hosted = this.card && this.recipients.some(f => !f.top);
+    const waits = [50, 100, 200, 300];
+    const verifyStep = async (submitting = false) => {
+      for (;;) {
+        const fresh = await this.verify(amount, submitting);
+        if (fresh.refused) return fresh;
+        const proof = await this.readProof('check');
+        if (proof?.verified) return fresh;
+        // Keep the existing unwritten-refusal and journal semantics until
+        // at least one field has been written on a hosted checkout.
+        if (!hosted || !fields.length) return { refused: 'order_mismatch' };
+        if (proof?.refused === 'amount_mismatch') return { refused: 'amount_mismatch' };
+        if (proof?.refused !== 'total_unreadable') return { refused: 'order_mismatch' };
+        if (!waits.length) return { refused: 'total_unreadable' };
+        if (!guarded()) return { refused: 'cross_site_action' };
+        await delay(waits.shift(), undefined, { signal: this.signal });
+      }
+    };
     for (const recipient of this.recipients) {
       if (recipient.webAccount && await recipient.merchant() !== this.account) throw new Error();
-      const fresh = await this.verify(amount);
+      const fresh = await verifyStep();
       if (fresh.refused) return outcome(fresh);
-      if (!(await this.readProof("check"))?.verified) return outcome({ refused: "order_mismatch" });
       if (!guarded()) return outcome({ refused: "cross_site_action" });
       lock.active = true;
       this.tab.refMap.clear();
@@ -692,7 +712,7 @@ class Checkout {
     for (const recipient of this.recipients) {
       if (recipient.webAccount && await recipient.merchant() !== this.account) throw new Error();
     }
-    const last = await this.verify(amount, args.submit === true);
+    const last = hosted && args.submit === true ? await verifyStep(true) : await this.verify(amount, args.submit === true);
     if (last.refused) return outcome(last);
     if (!guarded()) return outcome({ refused: "cross_site_action" });
     if (args.submit !== true) return outcome();
