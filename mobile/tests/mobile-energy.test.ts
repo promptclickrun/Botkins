@@ -4,6 +4,7 @@ import test from "node:test";
 import { act, createElement as el, useEffect, useImperativeHandle, useRef } from "react";
 import { create } from "zustand";
 import { mount, phoneModule } from "./render-phone";
+import { layoutBoxes } from "./yoga-layout";
 import { useApp } from "../src/state/store";
 import { scopeId } from "../src/state/unified";
 import { formatCacheShort, cacheTone } from "../src/features/chat/cacheWindow";
@@ -316,9 +317,9 @@ test("the thinking scene stops offscreen, under a sheet, in background, with les
       useLoopLedger: (_, run) => useEffect(() => { if (run) { loops++; return () => { loops--; }; } }, [run]),
     },
   });
-  function Page({ value }) {
+  function Page({ value, levels = ["lite", "balanced", "ultra"] }) {
     const viewport = useThinkingViewport();
-    return el("Page", { scroll: viewport.measure }, el(ThinkingSlider, { viewport, levels: ["lite", "balanced", "ultra"], value, onChange: (v) => changes.push(v) }));
+    return el("Page", { scroll: viewport.measure }, el(ThinkingSlider, { viewport, levels, value, onChange: (v) => changes.push(v) }));
   }
   const screen = await mount(el(Page, { value: "balanced" }));
   const slider = () => screen.root.root.findByProps({ accessibilityRole: "adjustable" }).props;
@@ -363,6 +364,27 @@ test("the thinking scene stops offscreen, under a sheet, in background, with les
   assert.equal(changes.at(-1), "lite");
   assert.equal(taps, 3, "only a stop change taps");
   assert.equal(springs, prior);
+  const levels = ["low", "medium", "high", "xhigh", "max", "ultra", "persistent"];
+  await act(async () => screen.root.update(el(Page, { value: "xhigh", levels })));
+  for (const width of [356, 296]) {
+    await act(async () => slider().onLayout({ nativeEvent: { layout: { width } } }));
+    const buttons = screen.root.root.findAllByType("Tap");
+    const text = () => layoutBoxes(screen.root.toJSON(), width, 300).then(boxes => boxes.filter(box => box.label.includes(":T(")));
+    const measured = await text();
+    await act(async () => buttons.forEach((button, i) => button.findByType("T").props.onLayout({ nativeEvent: { layout: measured[i] } })));
+    const captions = await text();
+    for (const [i, caption] of captions.entries()) {
+      const notch = 28 + i * (width - 56) / 6;
+      assert.ok(Math.abs(caption.x + caption.width / 2 - notch) < 0.5, caption.label);
+      assert.equal(buttons[i].props.accessibilityState.selected, i === 3);
+      if (i !== 3) {
+        buttons[i].props.onPress();
+        assert.equal(changes.at(-1), levels[i]);
+      }
+    }
+    assert.equal(captions.length, 7);
+    check(0);
+  }
   await act(async () => state.setState({ reduced: false })); check(1);
   await screen.unmount(); check(0);
 });

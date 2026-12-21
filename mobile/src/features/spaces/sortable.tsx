@@ -106,13 +106,14 @@ export function SortCell({ item, look = "row", style, children }: { item: SortIt
 }
 
 /** What can be dragged: the pan that waits for a rest and then a move (see the top of BotBoard.tsx). */
-export function SortHandle({ itemKey, disabled, children }: { itemKey: string; disabled?: boolean; children: ReactNode }) {
+export function SortHandle({ itemKey, disabled, inset, children }: { itemKey: string; disabled?: boolean; inset?: boolean; children: ReactNode }) {
   const sorter = use(SorterContext)!;
   const across = sorter.across;
   const down = useSharedValue({ t: 0, x: 0, y: 0 });
   const pan = usePanGesture({
     manualActivation: true,
-    hitSlop: edgeSafeHitSlop(),
+    // An inset grip already clears the screen edges. Don't trim another 20pt off each side.
+    hitSlop: inset ? undefined : edgeSafeHitSlop(),
     onTouchesDown: (event) => {
       "worklet";
       const touch = event.allTouches[0];

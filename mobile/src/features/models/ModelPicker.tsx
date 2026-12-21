@@ -341,41 +341,36 @@ function Editor({ targets, target, host, itemHost, itemHostName, bot, held, swit
           </T>
         </View>
       ) : (
-        <View style={{ flexDirection: "row", gap: space.md }}>
-          <View style={{ flex: 1, gap: space.sm }}>
-            <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space.sm }}>
-              <T variant="label" color="muted" style={{ textTransform: "uppercase" }} accessibilityRole="header">Thinking</T>
-              {!!slider && (
-                <T variant="caption" style={{ flexShrink: 1 }}>
-                  {effortLabel(slider.level) + (slider.inherited ? " · Default" : slider.level === slider.model.defaultEffort ? " · Default" : "")}
-                </T>
-              )}
-            </View>
-            {slider ? (
-              <ThinkingSlider
-                levels={slider.levels}
-                value={slider.level}
-                usual={slider.model.defaultEffort}
-                bot={scope === "global" ? undefined : bot}
-                // Dragging back to what was inherited restores "Use default"; picking the model's own
-                // default on an explicit choice saves no effort override so it follows the model.
-                onChange={pickLevel}
-              />
-            ) : (
-              <View style={{ height: SLIDER.height, justifyContent: "center" }}>
-                <T variant="subhead" color="muted">{activeModel ? "This model manages its own thinking." : "Follows the default."}</T>
+        <View style={{ gap: space.sm }}>
+          <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", columnGap: space.sm }}>
+            <T variant="label" color="muted" style={{ textTransform: "uppercase" }} accessibilityRole="header">Thinking</T>
+            {!!slider && (
+              <T variant="caption" style={{ flexShrink: 1 }}>
+                {effortLabel(slider.level) + (slider.inherited || slider.level === slider.model.defaultEffort ? " · Default" : "")}
+              </T>
+            )}
+            {fast && (
+              <View style={{ marginLeft: "auto" }}>
+                <FastSwitch
+                  on={fastOn}
+                  name={effortLabel(effectiveSpeed)}
+                  disabled={!fastCanChange(speeds, effectiveSpeed)}
+                  onChange={(on) => setSpeedEdit(fastFlip(on, speeds, savedEffective))}
+                />
               </View>
             )}
           </View>
-          {fast && (
-            <View style={{ gap: space.sm, alignItems: "center" }}>
-              <T variant="label" color="muted" style={{ textTransform: "uppercase" }} accessibilityRole="header">Fast</T>
-              <FastSwitch
-                on={fastOn}
-                name={effortLabel(effectiveSpeed)}
-                disabled={!fastCanChange(speeds, effectiveSpeed)}
-                onChange={(on) => setSpeedEdit(fastFlip(on, speeds, savedEffective))}
-              />
+          {slider ? (
+            <ThinkingSlider
+              levels={slider.levels}
+              value={slider.level}
+              usual={slider.model.defaultEffort}
+              bot={scope === "global" ? undefined : bot}
+              onChange={pickLevel}
+            />
+          ) : (
+            <View style={{ minHeight: SLIDER.height, justifyContent: "center" }}>
+              <T variant="subhead" color="muted">{activeModel ? "This model manages its own thinking." : "Follows the default."}</T>
             </View>
           )}
         </View>

@@ -248,8 +248,8 @@ export function threadsScreen({ chats, bots = [{ id: "b1", name: "Glory", role: 
   });
   const { useChatSplit } = splitMod;
   if (split) useChatSplit.setState(split);
-  const sectionMenus = { moveToSection: () => ({ id: "section", title: "Move to section" }), newSection: () => {}, runSectionAction: () => {}, runSectionChoice: () => false, sectionActions: () => [] };
-  const menu = { MenuView: (props: { children?: unknown }) => el("MenuView", null, props.children as never) };
+  const sectionMenus = { moveToSection: () => ({ id: "section", title: "Move to section" }), runSectionChoice: () => false };
+  const menu = { MenuView: ({ children, ...props }: { children?: unknown }) => el("MenuView", props, children as never) };
 
   // A view that holds a ref answers a measurement as a laid-out view would: the drag's layer (it takes
   // no touch), a place in its tray (the only views with a callback ref; their frames come in the

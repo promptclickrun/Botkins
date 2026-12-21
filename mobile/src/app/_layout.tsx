@@ -292,6 +292,7 @@ export default function RootLayout() {
               {/* The first tab's drawer: places, Needs you, threads, New, Search, Settings and the computer (src/features/home/Drawer.tsx). */}
               <Stack.Screen name="drawer" options={{ headerShown: false, gestureEnabled: false, fullScreenGestureEnabled: false, presentation: "transparentModal", animation: "none", contentStyle: { backgroundColor: "transparent" } }} />
               <Stack.Screen name="chat/section" options={tall} />
+              <Stack.Screen name="chat/sections" options={half} />
               <Stack.Screen name="chat/model" options={tall} />
               <Stack.Screen name="node-approval" options={tall} />
               <Stack.Screen name="chat/activity" options={tall} />

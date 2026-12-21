@@ -182,6 +182,23 @@ test("SwipeActionRow rejects touches inside both 20pt edge zones and activates o
   await mounted.unmount();
 });
 
+test("a section grip already inside the navigation margins keeps its entire 44pt drag area", async (t) => {
+  const h = makeGestureHarness();
+  const { SortArea, SortHandle } = phoneModule("../src/features/spaces/sortable", {
+    "react-native": makeRN(), "react-native-gesture-handler": h.gestureHandler,
+    "react-native-reanimated": h.reanimated, "react-native-worklets": h.worklets,
+    "@/ui": {}, "@/ui/edgeSwipe": { edgeSafeHitSlop }, "@/features/home/drag": {},
+  });
+  const view = await mount(el(SortArea, { sorter: { across: false } },
+    el(SortHandle, { itemKey: "row" }, el("View")),
+    el(SortHandle, { itemKey: "section", inset: true }, el("View", { style: { width: 44 } })),
+  ));
+  t.after(view.unmount);
+  const [row, grip] = h.pans;
+  assert.deepEqual(row.hitSlop, edgeSafeHitSlop());
+  assert.equal(44 + (grip.hitSlop?.left ?? 0) + (grip.hitSlop?.right ?? 0), 44);
+});
+
 test("Slider and ThinkingSlider fail edge-zone touches and leave vertical scrolling free via failOffsetY", async () => {
   const h = makeGestureHarness();
   const rn = makeRN({ width: 390 });

@@ -1,13 +1,13 @@
-// The menus of sections on the Chats screen ("chat-sections-v1"), in the words bot sections on Home
-// already use (src/features/bots/menus.ts): a chat's "Move to section", and a section's own
-// Edit, Move up and Move down.
+// The menus of sections on the Threads screen ("chat-sections-v1"), in the words bot sections on Home
+// already use (src/features/bots/menus.ts): a chat's "Move to section", and the routes of the
+// Sections sheet (Threads › More › Sections) and the section form.
 import type { MenuAction } from "@react-native-menu/menu";
 import { router } from "expo-router";
 import { Alert } from "react-native";
 import type { ChatSummary, Section } from "@/link/types";
 import { api, attempt } from "@/state/link";
 import { parseScopedId } from "@/state/unified";
-import { moveChoices, sectionMoves } from "./sections";
+import { moveChoices } from "./sections";
 
 /** "Move to section": each section (the chat's own checked), "None", then "New section…". */
 export function moveToSection(chat: ChatSummary, sections: Section[] | undefined): MenuAction {
@@ -27,8 +27,9 @@ export function editSection(id: string) {
   router.push({ pathname: "/chat/section", params: { id } });
 }
 
+/** Asks before a section goes. `remove` runs only on "Delete section"; Cancel changes nothing. */
 export function confirmDeleteSection(name: string, remove: () => void) {
-  Alert.alert("Delete “" + name + "”?", "All chats in this section will stay in Chats.", [
+  Alert.alert("Delete “" + name + "”?", "Only the section will be deleted. Your threads will stay.", [
     { text: "Cancel", style: "cancel" },
     { text: "Delete section", style: "destructive", onPress: remove },
   ]);
@@ -41,23 +42,4 @@ export function runSectionChoice(chat: ChatSummary, event: string): boolean {
   if (choice === "new") newSection(chat.id);
   else void attempt(api["link.chats.setSection"](chat.id, choice === "none" ? null : choice));
   return true;
-}
-
-/** The selected section's menu. A group header also offers reordering. */
-export function sectionActions(section: Section, sections?: Section[]): MenuAction[] {
-  const moves = sections && sectionMoves(sections, section.id);
-  return [
-    { id: "edit", title: "Edit section…", image: "pencil" },
-    ...(moves ? [
-      { id: "up", title: "Move up", image: "arrow.up", attributes: { disabled: !moves.up } },
-      { id: "down", title: "Move down", image: "arrow.down", attributes: { disabled: !moves.down } },
-    ] : []),
-  ];
-}
-
-export function runSectionAction(section: Section, event: string, sections?: Section[]) {
-  const moves = sections && sectionMoves(sections, section.id);
-  if (event === "up" && moves?.up) void attempt(api["link.chats.orderSections"](moves.up));
-  else if (event === "down" && moves?.down) void attempt(api["link.chats.orderSections"](moves.down));
-  else if (event === "edit") editSection(section.id);
 }
