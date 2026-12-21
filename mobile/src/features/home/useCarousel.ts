@@ -27,13 +27,16 @@ export function useCarousel(bots: Bot[], access: AccessFor) {
     return [canonicalBotRef(entry.hostId ?? host, raw), raw, entry.id];
   }, [host]);
   // One computer keeps its primary first. Across computers, order only the accessible bots.
-  const ordered = useMemo(() => {
-    const items = unified ? homeBots(bots, access) : bots;
-    return order?.length ? applyCanonicalCarouselOrder(items, order, refs, !unified) : items;
-  }, [unified, bots, access, order, refs]);
+  const available = useMemo(() => unified ? homeBots(bots, access) : bots, [unified, bots, access]);
+  const ordered = useMemo(() => order?.length
+    ? applyCanonicalCarouselOrder(available, order, refs, !unified)
+    : available, [unified, available, order, refs]);
   const held = useHeldOrder(ordered);
   const shown = useMemo(() => unified ? ordered : homeBots(held.shown), [unified, ordered, held.shown]);
   const waitHome = useHomeBotWait(shown);
-  const bot = waitHome ? undefined : pickHomeBot(shown, saved);
-  return { bot, fixed, selection, held, hostCarouselOrder, person, refs, scope, shown, unified, waitHome };
+  // A person's carousel order can move the primary agent in Unified without
+  // making another agent the landing chat.
+  const target = saved ?? (selection === "primary" && unified ? available[0]?.id : null);
+  const bot = waitHome ? undefined : pickHomeBot(shown, target);
+  return { bot, fixed, selection, held, hostCarouselOrder, person, refs, scope, shown, unified, waitHome } as const;
 }

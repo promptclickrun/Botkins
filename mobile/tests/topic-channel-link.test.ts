@@ -57,6 +57,15 @@ test("only the creator can edit as a member, with access to both the old and new
   assert.deepEqual(filterParts({ chats: [chat], "chat:c": { messages: [] } }, creator, team).chats, []);
 });
 
+test("an isolated invite cannot leave a channel unable to send messages", () => {
+  const role = { id: "isolated", isolated: true, bots: "all", perms: { agents: ["view", "chat"], chats: ["view"] } };
+  const team = { roles: [role], groups: [{ id: "g", roleId: role.id }], members: [{ id: "m", groupId: "g" }], chats: {} };
+  const chat = { id: "solo", botId: "pip", botIds: ["pip"], topicChannel: { purpose: "Travel" } };
+  const fixture = { store: { data: { team } }, chatOf: () => chat };
+  assert.throws(() => LinkHost.prototype.inviteToChat.call(fixture, chat.id, "m"), /only join direct chats/);
+  assert.deepEqual(team.chats, {});
+});
+
 test("a channel named New chat keeps its name after the first voice message", () => {
   const chat = { title: "New chat", topicChannel: { purpose: "" }, messages: [] };
   assert.ok(recordVoiceLine(chat, "v", "What do I have tomorrow?", true, undefined));

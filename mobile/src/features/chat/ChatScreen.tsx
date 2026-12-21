@@ -930,7 +930,9 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   const group = !!chat?.topicChannel || (!!chat?.botIds && chat.botIds.length > 1);
   const access = useWorkAccess();
   const canEditChannel = useCanEditTopicChannel(chat);
-  const starting = useRef(false);
+  // A reply from the computer may arrive after a swipe or a tab change.
+  const starting = useRef<symbol | null>(null);
+  useLayoutEffect(() => () => { starting.current = null; }, [chatId, focused]);
   const picker = usePickerHost(chat?.hostId);
   const canChat = sheet?.chat ?? picker.access.chat;
   const online = useApp(state => state.synced && !state.pendingBaselines?.includes(chat?.hostId ?? state.pairing?.serverId ?? "") && (state.unified && chat?.hostId
@@ -1617,9 +1619,12 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
     dismissRail.current?.();
     if (destination.project) return router.push({ pathname: "/chat/new", params: { project: destination.project } });
     if (!destination.bot || starting.current) return;
-    starting.current = true;
-    void attempt(startBotThread(destination.bot)).then(id => { if (id) openChat(id); })
-      .finally(() => { starting.current = false; });
+    const request = starting.current = Symbol();
+    void attempt(startBotThread(destination.bot)).then(id => {
+      if (starting.current !== request) return;
+      starting.current = null;
+      if (id) openChat(id);
+    });
   } : undefined;
   // Reuse the existing, width-tested header slot. Chat views stays in the options menu.
   const quickStart = newThread && ((!!bar && chat.main) || projectChat);

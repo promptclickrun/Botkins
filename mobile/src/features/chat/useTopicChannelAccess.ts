@@ -31,6 +31,7 @@ export function useTopicChannelAccess() {
       if (!viewer.live || !viewer.view || !viewer.viewChats || !viewer.chat) continue;
       if ((host?.member || entry.pairing?.member) && viewer.personId === "owner") continue;
       const team = entry.parts.team;
+      if (team && "me" in team && team.me.role.isolated) continue;
       const bots = team && "me" in team ? team.me.role.bots : "all";
       viewers.set(id, { personId: viewer.personId, create: viewer.createChat, manage: can(entry.parts, "chats", "manage"), bots });
     }

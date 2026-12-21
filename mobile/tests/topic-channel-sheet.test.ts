@@ -155,6 +155,8 @@ test("the entry points require live channel support, agent access, and the right
   const role = { perms: { agents: ["view", "chat"], chats: ["view", "create", "manage"] }, bots: ["Pip"] };
   await update({ meta: member });
   assert.deepEqual(read(), { create: false, edit: false });
+  await update({ team: { me: { memberId: "visitor", role: { ...role, isolated: true } } } });
+  assert.deepEqual(read(), { create: false, edit: false });
   await update({ team: { me: { memberId: "visitor", role } } });
   assert.deepEqual(read(), { create: true, edit: false });
   await update({ team: { me: { memberId: "visitor", role: { ...role, bots: [] } } } });

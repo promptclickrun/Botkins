@@ -2357,6 +2357,10 @@ export class LinkHost extends LinkHttp {
     if (person !== OWNER && !team.members.some((member) => member.id === person)) throw new Failure("That person is no longer on the team.");
     const people = chatPeople(team, chat);
     if (people.createdBy === person || people.invited.includes(person)) return people.invited;
+    // Isolated work only supports direct chats. An incompatible invite would
+    // isolate the entire channel and prevent its other participants replying.
+    if (chat.topicChannel && person !== OWNER && roleOfMember(team, person)?.isolated)
+      throw new Failure("This person can only join direct chats. Start a separate chat with them.");
     // An invite never widens a role: the person's role has to allow the chat's bot.
     if (person !== OWNER && authorize(this.principalOfMember(person), team, "link.messages", [chatId, 0], { chat: () => ({ ...chat, createdBy: person }), bot: (id) => this.botOf(id) })) throw new Failure("That person's role can't use this chat's bot. Change their role in Team settings first.");
     if (people.invited.length + 1 >= MAX_CHAT_PEOPLE) throw new Failure("A chat holds up to " + MAX_CHAT_PEOPLE + " people.");

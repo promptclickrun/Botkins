@@ -724,14 +724,23 @@ test("the drawer and Chat fall back to the first accessible bot in synced carous
   const { useCarousel } = carousel();
   const bots = [{ id: "a", hostId: "desk" }, { id: "rh~other~b", hostId: "other" }, { id: "restricted" }];
   const access = (id: string) => ({ chat: true, view: true, viewChats: true, createChat: id !== "restricted" });
-  function Shortcut() { return el("Shortcut", { id: useCarousel(bots, access).bot.id }); }
+  function Shortcut() {
+    const result = useCarousel(bots, access);
+    return el("Shortcut", { id: result.bot.id, first: result.shown[0].id });
+  }
   const before = useApp.getState();
   usePrefs.setState({ ...START, homeBot: "gone" });
   useApp.setState({ unified: true, parts: { settings: { carouselOrder: ["restricted", "other::b", "desk::a"] } } } as never);
   const screen = await mount(el(Shortcut));
   t.after(async () => { await screen.unmount(); useApp.setState(before); });
   assert.equal(screen.root.root.findByType("Shortcut").props.id, "rh~other~b");
-  await act(async () => usePrefs.setState({ homeBot: "a" }));
+  await act(async () => usePrefs.setState({ startPrimary: true }));
+  assert.equal(screen.root.root.findByType("Shortcut").props.id, "a", "the primary stays the landing chat");
+  assert.equal(screen.root.root.findByType("Shortcut").props.first, "rh~other~b", "the carousel keeps its own order");
+  await act(async () => useApp.setState({ browsingHome: "rh~other~b" }));
+  assert.equal(screen.root.root.findByType("Shortcut").props.id, "rh~other~b", "a swipe can still switch agents");
+  await act(async () => useApp.setState({ browsingHome: undefined }));
+  await act(async () => usePrefs.setState({ startPrimary: false, homeBot: "a" }));
   assert.equal(screen.root.root.findByType("Shortcut").props.id, "a");
 });
 
