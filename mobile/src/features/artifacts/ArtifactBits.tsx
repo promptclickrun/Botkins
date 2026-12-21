@@ -48,6 +48,13 @@ export function ArtifactRow({ artifact, selected, onPress }: { artifact: Artifac
 
 /** The most room inline media takes in a message, in points. */
 const INLINE = { width: 420, height: 480 };
+const fillFrame = { width: "100%", height: "100%" } as const;
+
+// Cap the outer width first. Yoga calculates aspectRatio from the inner
+// width in the same layout pass, including during rotation or a fold.
+function mediaBounds(maxWidth: number, ratio: number, align: "flex-start" | "flex-end") {
+  return { width: "100%", maxWidth: Math.min(maxWidth, INLINE.height * ratio), alignSelf: align } as const;
+}
 
 function openVisual(artifact: Artifact, gallery?: readonly Artifact[]) {
   if (gallery && gallery.length > 0) {
@@ -60,8 +67,7 @@ function openVisual(artifact: Artifact, gallery?: readonly Artifact[]) {
 
 function InlineVideoCard({
   artifact,
-  width,
-  height,
+  frame,
   active = true,
   rounded = true,
   expandPosition = "right",
@@ -69,8 +75,7 @@ function InlineVideoCard({
   onRatio,
 }: {
   artifact: Artifact;
-  width: number;
-  height: number;
+  frame: { width: number; height: number } | { width: "100%"; aspectRatio: number };
   active?: boolean;
   rounded?: boolean;
   expandPosition?: "left" | "right";
@@ -125,7 +130,7 @@ function InlineVideoCard({
   // Active native inline playback once the file is downloaded to cache.
   if (armed && active && state?.uri && !playError) {
     return (
-      <View style={{ width, height, borderRadius: cornerRadius, overflow: "hidden", backgroundColor: "#000" }}>
+      <View style={{ ...frame, borderRadius: cornerRadius, overflow: "hidden", backgroundColor: "#000" }}>
         <NativeVideo
           id={artifact.id}
           uri={state.uri}
@@ -134,7 +139,7 @@ function InlineVideoCard({
           autoPlay
           inline
           contentFit="contain"
-          style={{ width, height }}
+          style={fillFrame}
           onAspectRatio={onRatio}
           onError={(message) => setPlayError(message)}
         />
@@ -149,8 +154,8 @@ function InlineVideoCard({
     return (
       <View
         style={{
-          width,
-          minHeight: Math.min(height, 148),
+          width: frame.width,
+          minHeight: "height" in frame ? Math.min(frame.height, 148) : 148,
           borderRadius: cornerRadius,
           overflow: "hidden",
           backgroundColor: colors.sunken,
@@ -222,9 +227,9 @@ function InlineVideoCard({
   if (armed && !state?.uri) {
     const percent = Math.round((state?.progress ?? 0) * 100);
     return (
-      <View style={{ width, height, borderRadius: cornerRadius, overflow: "hidden", backgroundColor: "#000", alignItems: "center", justifyContent: "center" }}>
+      <View style={{ ...frame, borderRadius: cornerRadius, overflow: "hidden", backgroundColor: "#000", alignItems: "center", justifyContent: "center" }}>
         {poster ? (
-          <Image source={{ uri: poster }} style={{ position: "absolute", width, height, opacity: 0.45 }} contentFit="cover" accessibilityIgnoresInvertColors />
+          <Image source={{ uri: poster }} style={{ position: "absolute", ...fillFrame, opacity: 0.45 }} contentFit="cover" accessibilityIgnoresInvertColors />
         ) : (
           <Film size={28} color="rgba(255,255,255,0.45)" strokeWidth={1.8} />
         )}
@@ -256,11 +261,11 @@ function InlineVideoCard({
 
   // Idle poster state: tap anywhere to play inline; tap expand for fullscreen gallery/save/share.
   return (
-    <View style={{ width, height, borderRadius: cornerRadius, overflow: "hidden", backgroundColor: colors.sunken }}>
-      <Tap onPress={startPlay} feel="select" sink={0.99} accessibilityRole="button" accessibilityLabel={"Play " + artifact.name}>
-        <View style={{ width, height, alignItems: "center", justifyContent: "center" }}>
+    <View style={{ ...frame, borderRadius: cornerRadius, overflow: "hidden", backgroundColor: colors.sunken }}>
+      <Tap style={fillFrame} onPress={startPlay} feel="select" sink={0.99} accessibilityRole="button" accessibilityLabel={"Play " + artifact.name}>
+        <View style={{ ...fillFrame, alignItems: "center", justifyContent: "center" }}>
           {poster ? (
-            <Image source={{ uri: poster }} style={{ width, height }} contentFit="cover" transition={120} accessibilityIgnoresInvertColors />
+            <Image source={{ uri: poster }} style={fillFrame} contentFit="cover" transition={120} accessibilityIgnoresInvertColors />
           ) : (
             <Film size={28} color={colors.muted} strokeWidth={1.8} />
           )}
@@ -334,8 +339,7 @@ function CarouselSlide({
     return (
       <InlineVideoCard
         artifact={artifact}
-        width={width}
-        height={height}
+        frame={{ width, height }}
         active={active}
         rounded={false}
         expandPosition="left"
@@ -395,7 +399,7 @@ export function MediaCarousel({
   const [active, setActive] = useState(0);
   const listRef = useRef<FlatList<Artifact>>(null);
   const count = items.length;
-  const cardWidth = Math.max(200, Math.min(room || maxWidth, maxWidth));
+  const cardWidth = Math.min(room || maxWidth, maxWidth);
   const cardHeight = Math.max(200, Math.min(300, Math.round(cardWidth * 0.74)));
 
   const onScroll = useCallback(
@@ -423,6 +427,7 @@ export function MediaCarousel({
       <View
         style={{
           width: cardWidth,
+          maxWidth: "100%",
           height: cardHeight,
           borderRadius: radius.lg,
           overflow: "hidden",
@@ -469,7 +474,7 @@ export function MediaCarousel({
         </View>
       </View>
       {count > 1 && (
-        <View style={{ width: cardWidth, alignItems: "center", marginTop: 8 }}>
+        <View style={{ width: cardWidth, maxWidth: "100%", alignItems: "center", marginTop: 8 }}>
           <View
             style={{
               flexDirection: "row",
@@ -546,7 +551,6 @@ export function InlineMedia({
   const kind = previewKind(artifact);
   const { visible, play, toggle } = useGifMotion(isGif(artifact), artifact.id);
   const picture = useInlinePicture(artifact, visible);
-  const [room, setRoom] = useState(0);
   const [ratio, setRatio] = useState(4 / 3);
   const [brokenId, setBrokenId] = useState<string>();
   const key = artifactKey(artifact);
@@ -554,16 +558,12 @@ export function InlineMedia({
   const [videoRatio, setVideoRatio] = useState(16 / 10);
 
   if (kind === "video") {
-    const wide = Math.max(200, Math.min(room || maxWidth, Math.min(maxWidth, 380)));
-    const height = Math.round(Math.min(wide / videoRatio, INLINE.height));
-    const width = Math.round(Math.min(wide, height * videoRatio));
     return (
-      <View style={{ width: "100%", alignItems: align }} onLayout={(event) => setRoom(event.nativeEvent.layout.width)}>
+      <View style={mediaBounds(Math.min(maxWidth, 380), videoRatio, align)}>
         <InlineVideoCard
           key={key}
           artifact={artifact}
-          width={width}
-          height={height}
+          frame={{ width: "100%", aspectRatio: videoRatio }}
           onExpand={() => openVisual(artifact, gallery)}
           onRatio={(natural) => setVideoRatio(clampVideoRatio(natural, 1))}
         />
@@ -579,25 +579,22 @@ export function InlineMedia({
     );
   }
 
-  // As wide as there is room, up to the limit; a tall picture is made narrower rather than cut.
-  const wide = Math.min(room || maxWidth, maxWidth);
-  const height = Math.min(wide / ratio, INLINE.height);
-  const width = Math.min(wide, height * ratio);
-  const image = (
+  return (
+    <View style={mediaBounds(maxWidth, ratio, align)}>
       <Tap
         onPress={() => openVisual(artifact, gallery)}
         feel="select"
         sink={0.99}
         accessibilityRole="imagebutton"
         accessibilityLabel={"Open " + artifact.name}
-        style={{ alignSelf: align }}
+        style={{ width: "100%", aspectRatio: ratio }}
       >
-        <View style={{ width, height, borderRadius: radius.md, overflow: "hidden", backgroundColor: colors.sunken, alignItems: "center", justifyContent: "center" }}>
+        <View style={{ ...fillFrame, borderRadius: radius.md, overflow: "hidden", backgroundColor: colors.sunken, alignItems: "center", justifyContent: "center" }}>
           {picture.uri ? (
             <Image
               key={String(play)} autoplay={!isGif(artifact) || play}
               source={{ uri: picture.uri }}
-              style={{ width, height }}
+              style={fillFrame}
               contentFit="contain"
               transition={120}
               accessibilityIgnoresInvertColors
@@ -609,12 +606,7 @@ export function InlineMedia({
           )}
         </View>
       </Tap>
-  );
-  return (
-    <View style={{ width: "100%", alignItems: align }} onLayout={(event) => setRoom(event.nativeEvent.layout.width)}>
-      {isGif(artifact) && picture.original && visible
-        ? <View style={{ width, height }}>{image}<GifControl play={play} toggle={toggle} /></View>
-        : image}
+      {isGif(artifact) && picture.original && visible && <GifControl play={play} toggle={toggle} />}
     </View>
   );
 }

@@ -438,6 +438,10 @@ export function UserBubble({ message, index, timestamps, id, chatId = "", action
   const card = record?.kind === "board" ? { kind: boardKindLabel(record.board ?? "feed"), title: record.label, body: record.body ?? "" } : quoted.card;
   const rest = message.answer ? answerText(message) : record ? (message.text ?? "") : quoted.rest;
   const preview = taskCard ? null : promptPreview(rest);
+  // Size the hold target before Yoga measures the list inside it. Use the
+  // declared attachments so resolving a thumbnail cannot change text width.
+  const textLayout: ViewStyle | undefined = !taskCard && (attachments.length > 0 || (markdown && !bubbleFitsContent(rest)))
+    ? { alignSelf: "stretch" } : undefined;
   const chips = (message.mentions ?? []).filter((mention) => mention.kind !== "board" && !message.promptTags?.includes("#" + mention.label));
   const tagAction = (label: string) => {
     const m = message.mentions?.find(r => r.kind !== "board" && "#" + r.label === label);
@@ -546,12 +550,12 @@ export function UserBubble({ message, index, timestamps, id, chatId = "", action
       )}
       {(!!rest || !!taskCard) &&
         (selecting && rest ? (
-          <View {...selectionTouch} style={{ backgroundColor: colors.bubble, borderRadius: 20, ...corner, paddingHorizontal: 15, paddingVertical: 10 }}>
+          <View {...selectionTouch} style={{ ...textLayout, backgroundColor: colors.bubble, borderRadius: 20, ...corner, paddingHorizontal: 15, paddingVertical: 10 }}>
             <SelectableText text={rest} markdown={markdown} color={colors.onBubble} onDone={() => useSelecting.getState().id === id && select(null)} />
             {highlightSeq > 0 && <BubbleHighlightRing seq={highlightSeq} style={{ borderRadius: 20, ...corner }} />}
           </View>
         ) : (
-          <MessageHold onHold={(link) => holdMenu(message, index, actions, { edit: !left && !taskCard && !message.answer && index >= 0 && actions?.onEdit ? () => actions.onEdit?.(rest) : undefined, copy: copyText(rest), copyFormat: copyInFormat(rest, speaker ? "Message from " + speaker : "Message"), select: () => select(id), link: link ? linkChoices(link, open) : undefined })}>
+          <MessageHold style={textLayout} onHold={(link) => holdMenu(message, index, actions, { edit: !left && !taskCard && !message.answer && index >= 0 && actions?.onEdit ? () => actions.onEdit?.(rest) : undefined, copy: copyText(rest), copyFormat: copyInFormat(rest, speaker ? "Message from " + speaker : "Message"), select: () => select(id), link: link ? linkChoices(link, open) : undefined })}>
             <DoubleTap id={id}>
               <View style={taskCard ? undefined : { backgroundColor: colors.bubble, borderRadius: 20, ...corner, paddingHorizontal: 15, paddingVertical: 10 }}>
                 {taskCard ?? <Markdown text={!expanded && preview !== null ? preview : rest} user plain={!markdown}

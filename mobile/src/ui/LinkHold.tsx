@@ -11,7 +11,7 @@ import * as Clipboard from "expo-clipboard";
 import { type Href, router } from "expo-router";
 import * as WebBrowser from "expo-web-browser";
 import { createContext, type ReactNode, useContext, useEffect, useMemo, useRef } from "react";
-import { Share, View } from "react-native";
+import { Share, View, type ViewStyle } from "react-native";
 import { GestureDetector, useLongPressGesture } from "react-native-gesture-handler";
 import { spaceRoute } from "@/features/spaces/logic";
 import { showToast, useApp } from "@/state/store";
@@ -68,14 +68,16 @@ export function linkChoices(url: string, open: (url: string) => void) {
 /** The link-opening function of the chat around a message. */
 export const useMessageLink = () => useContext(MessageLink);
 
+type MessageHoldProps = { onHold: (link?: string) => void; children: ReactNode; style?: ViewStyle };
+
 /**
  * A message that opens its drawer when held. `onHold` is told the link the hold began on, if any.
  * The view is never flattened away, so the gesture keeps its place.
  */
-export function MessageHold({ onHold, children }: { onHold: (link?: string) => void; children: ReactNode }) {
+export function MessageHold(props: MessageHoldProps) {
   // A list's own hold, or none around: which it is never changes for a mounted message.
   const targets = useContext(TouchTargets);
-  return targets ? <HoldTarget targets={targets} onHold={onHold}>{children}</HoldTarget> : <HoldGesture onHold={onHold}>{children}</HoldGesture>;
+  return targets ? <HoldTarget targets={targets} {...props} /> : <HoldGesture {...props} />;
 }
 
 /** The link the finger is on, for the drawer; and whether a press was short enough to be a tap. */
@@ -103,10 +105,10 @@ function useLinkHold() {
 }
 
 /** In a chat's list: a plain view that tells the list what a hold on it does. */
-function HoldTarget({ targets, onHold, children }: { targets: TouchTargetsApi; onHold: (link?: string) => void; children: ReactNode }) {
+function HoldTarget({ targets, onHold, children, style }: MessageHoldProps & { targets: TouchTargetsApi }) {
   const { api, url } = useLinkHold();
   return (
-    <View collapsable={false} onTouchStart={(event) => targets.claim(event, { hold: () => onHold(url.current) })}>
+    <View collapsable={false} style={style} onTouchStart={(event) => targets.claim(event, { hold: () => onHold(url.current) })}>
       <InHoldMenu.Provider value>
         <LinkHold.Provider value={api}>{children}</LinkHold.Provider>
       </InHoldMenu.Provider>
@@ -114,7 +116,7 @@ function HoldTarget({ targets, onHold, children }: { targets: TouchTargetsApi; o
   );
 }
 
-function HoldGesture({ onHold, children }: { onHold: (link?: string) => void; children: ReactNode }) {
+function HoldGesture({ onHold, children, style }: MessageHoldProps) {
   const { api, url } = useLinkHold();
   const hold = useLongPressGesture({
     runOnJS: true,
@@ -126,7 +128,7 @@ function HoldGesture({ onHold, children }: { onHold: (link?: string) => void; ch
   });
   return (
     <GestureDetector gesture={hold}>
-      <View collapsable={false}>
+      <View collapsable={false} style={style}>
         <InHoldMenu.Provider value>
           <LinkHold.Provider value={api}>{children}</LinkHold.Provider>
         </InHoldMenu.Provider>

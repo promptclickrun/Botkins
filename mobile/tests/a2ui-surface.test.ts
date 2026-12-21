@@ -12,7 +12,8 @@ import { appSurface, projectSurface, statusSurface } from "../../desktop/src/sha
 import type { A2uiSurface as A2uiSurfaceData } from "../src/link/types";
 import { mount, phoneModule } from "./render-phone";
 import { decisionKit } from "./decision-kit";
-import { replyTagRun, type TimelineInput } from "../src/features/chat/turn";
+import { messageViews } from "./message-views";
+import type { TimelineInput } from "../src/features/chat/turn";
 import { createFeedTimeline } from "../src/features/chat/feedTimeline";
 import { findSpills, layoutBoxes } from "./yoga-layout";
 import { handleChatA2uiAction } from "../../desktop/desktop/a2ui-host.mjs";
@@ -391,23 +392,6 @@ test("board titles retain heading semantics and only the panel binding interpret
   assert.equal(tree.findAllByType("Markdown" as never).length, 0);
   assert.equal(calls.actions.length, 0);
 });
-
-function messageViews(imports: Record<string, unknown>) {
-  return phoneModule("../src/features/chat/Messages", {
-    "./AnswerText": { AnswerText: "Markdown" },
-    "./feedLook": { useFeedLook: () => ({ rich: true, chatBotId: "agent" }), useFeedWidth: () => 300 }, "./ChatPeopleLook": { useChatPeople: () => ({}) },
-    "@/features/artifacts/data": { useMessageLinks: () => ({}) }, "./readAloudText": { readAloudText: () => "" },
-    "./agentRailModel": { isAgentMessage: () => false, isAnswerReceipt: () => false },
-    "./chatSides": { sideOf: () => "bot" }, "./modelSwitch": { isModelSwitch: () => false },
-    "@/features/projects/coordinator": {}, "@/features/models/modelRouter": { turnTag: () => null }, "./TurnRoute": {}, "expo-clipboard": {}, "../../../modules/botkins-export": {},
-    "@/state/chatPrefs": {}, "@/features/projects/projectChat": {}, "./contextMath": {}, "./costMeter": {}, "./agentBubble": {}, "./MessageDates": { MessageTimestamp: createContext(null) },
-    "@/features/voice/tts": {}, "./FeedTouch": { TwiceTarget: "TwiceTarget" }, "@/features/artifacts/ArtifactBits": {}, "@/features/market/recipeIntent": {}, "@/features/artifacts/logic": {},
-    "./bits": {}, "./keep": {}, "./compose": {}, "./ConnectCard": {}, "./McpAppCard": {}, "./WidgetPreview": {}, "./WorkflowActionCard": {},
-    "./IncomingAgentMessage": {}, "./TaskMessageCard": {}, "@/features/projects/ProjectResultCard": {}, "./PersonBadge": {}, "./personLook": {}, "./selecting": { useSelecting: () => false },
-    "./fold": { runActivityMenuSummary: () => null }, "./FoldRow": {}, "./turn": { replyTagRun }, "./WorkRows": {}, "@/ui/LinkHold": {}, "@/ui/HtmlFrame": {}, "./messageReminder": {}, "./messageExport": {}, "./messageMenuOpen": {},
-    ...imports,
-  });
-}
 
 test("message rows never resolve implied external media but preserve trusted task links", async t => {
   const requests: unknown[][] = [];
