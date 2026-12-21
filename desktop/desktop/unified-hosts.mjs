@@ -821,6 +821,8 @@ const RETURNS_SCOPED_ID = new Set([
   "createChat",
   "mainChat",
   "createGroupChat",
+  "createTopicChannel",
+  "updateTopicChannel",
   "addBot",
   "duplicateBot",
   "addSection",
@@ -1478,6 +1480,23 @@ export function routeUnifiedCall(name, args = [], { settingsHost = LOCAL_HOST_ID
   if (name === "inboxTodos") return { kind: "unavailable", hostId: settingsHost, error: "Reopen My to-dos on that computer." };
   if (name === "improvementRead" || name === "improvementMutate") {
     return { kind: "unavailable", hostId: settingsHost, error: "Open one computer to use Following up." };
+  }
+  // Route by the channel (the Lead on creation). Names and descriptions are private text, even when they look like IDs.
+  if (name === "createTopicChannel" || name === "updateTopicChannel") {
+    const edit = name === "updateTopicChannel";
+    const bots = args[edit ? 1 : 0];
+    const target = edit ? args[0] : Array.isArray(bots) ? bots[0] : undefined;
+    const hostId = hostOfId(target);
+    if (hostId !== LOCAL_HOST_ID && Array.isArray(availableHostIds) && !availableHostIds.includes(hostId)) {
+      return { kind: "unavailable", hostId, error: "That computer is not connected." };
+    }
+    if (typeof target !== "string" || !target || !Array.isArray(bots) || !bots.length ||
+        bots.some((id) => typeof id !== "string" || !id || hostOfId(id) !== hostId)) {
+      return { kind: "unavailable", hostId, error: "Choose agents on the same computer as the channel." };
+    }
+    const next = edit ? [unscopeId(target), bots.map(unscopeId), ...args.slice(2)] : [bots.map(unscopeId), ...args.slice(1)];
+    if (hostId === LOCAL_HOST_ID) return { kind: "local", args: next };
+    return { kind: "remote", hostId, name, args: next };
   }
   // Wallet form values never select a computer. Model lists can explicitly name theirs.
   const libraryOnly = PERSONALITY_METHODS.includes(name) && args[0] === null;

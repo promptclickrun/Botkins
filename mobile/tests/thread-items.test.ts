@@ -66,6 +66,26 @@ test("a chat's item says what its row shows", () => {
   assert.equal((build(input({ recent: [chat("n")] }))[1] as ChatItem).preview, "No messages yet");
 });
 
+test("changing a project refreshes just its channel row and the searchable purpose", () => {
+  const build = createThreadItems();
+  const project = chat("project", { projectChat: true, projectId: "p", title: "Project chat" });
+  const oneOff = chat("flyer", { projectId: "p" });
+  const topic = chat("launch", { topicChannel: { purpose: "Opening day" }, botIds: ["b1", "b2"] });
+  const old = new Map([["p", { name: "Workshop", description: "Old business" }]]);
+  const next = new Map([["p", { name: "Bike shop", description: "Repairs" }]]);
+  const list = (projects: typeof old) => build(input({ channels: [project, topic], recent: [oneOff], env: env({ projects }) }));
+  const first = list(old);
+  const changed = list(next);
+  assert.deepEqual(changed.map(threadItemKey), ["label:channels", "chat:project", "chat:launch", "label:day:Today", "chat:flyer"]);
+  assert.deepEqual(changed.filter((row, i) => first[i] !== row).map(threadItemKey), ["chat:project"]);
+  assert.equal((changed[1] as ChatItem).title, "Bike shop");
+  assert.equal((changed[1] as ChatItem).preview, "Repairs");
+  assert.match(chatHaystack(topic, BOTS), /opening day/);
+  assert.match(chatHaystack(project, BOTS, old), /workshop/);
+  assert.match(chatHaystack(project, BOTS, next), /bike shop repairs/);
+  assert.doesNotMatch(chatHaystack(project, BOTS, next), /workshop/);
+});
+
 test("previews name the speaker once and leave useful text for media-only replies", () => {
   const build = createThreadItems();
   const preview = (title: string, text: string) => (build(input({

@@ -7,12 +7,14 @@ import type { Bot, ChatSummary, MessagePin } from "@/link/types";
 import { chatBotId } from "../home/briefActivity";
 import type { ChatGroup } from "./sections";
 import { isRoutineChat } from "../../../link-host/routine-chat.mjs";
+import { CHANNEL_PREVIEW, channelInfo, type ChannelProject } from "./channelRows";
 import type { ChildWorkRow } from "./childWork";
 import { messagePinKey } from "./messagePins";
 import { plainPreview } from "./preview";
 import { readToggleForChat } from "./readSwipe";
 
 export type LabelItem = { type: "label"; key: string; title: string; open: boolean };
+export type ChannelsItem = { type: "channels"; key: string; count: number; canCreate: boolean; open: boolean; preview: boolean | null };
 export type PinItem = { type: "pin"; key: string; chat: ChatSummary; title: string; pin: MessagePin };
 export type ChatItem = {
   type: "chat";
@@ -36,11 +38,12 @@ export type ChatItem = {
 export type WorkersItem = { type: "workers"; key: string; rows: readonly ChildWorkRow[] };
 export type ArchivedItem = { type: "archived"; key: string; count: number; open: boolean };
 export type EmptyItem = { type: "empty"; key: string; text: string };
-export type ThreadItem = LabelItem | PinItem | ChatItem | WorkersItem | ArchivedItem | EmptyItem;
+export type ThreadItem = ChannelsItem | LabelItem | PinItem | ChatItem | WorkersItem | ArchivedItem | EmptyItem;
 
 /** What every row is worked out from besides its own chat. */
 export type ThreadEnv = {
   bots: ReadonlyMap<string, Bot>;
+  projects?: ReadonlyMap<string, ChannelProject>;
   /** Two computers in one list: a row names its own. */
   unified: boolean;
   canView: boolean;
@@ -54,6 +57,9 @@ export type ThreadEnv = {
 };
 
 export type ThreadListInput = {
+  channels?: readonly ChatSummary[];
+  canCreateChannel?: boolean;
+  browsing?: boolean;
   pinned: readonly ChatSummary[];
   groups: readonly ChatGroup[];
   folded: ReadonlySet<string>;
@@ -69,16 +75,19 @@ export type ThreadListInput = {
 };
 
 const haystacks = new WeakMap<object, WeakMap<ChatSummary, string>>();
-/** What a search looks in for one chat: its title, its bots' names and its last message, in lower case. Worked out once per chat. */
-export function chatHaystack(chat: ChatSummary, bots: ReadonlyMap<string, Bot>): string {
+/** A channel is also searchable by its purpose. Project details may change independently of a chat. */
+export function chatHaystack(chat: ChatSummary, bots: ReadonlyMap<string, Bot>, projects?: ThreadEnv["projects"]): string {
   let held = haystacks.get(bots);
   if (!held) haystacks.set(bots, (held = new WeakMap()));
   let text = held.get(chat);
   if (text === undefined) {
     const names = (chat.botIds ?? [chat.botId]).map((id) => bots.get(id)?.name ?? "").join(" ");
     text = (chat.title + " " + names + " " + (chat.last?.text ?? "")).toLowerCase();
+    if (chat.topicChannel) text += " " + chat.topicChannel.purpose.toLowerCase();
     held.set(chat, text);
   }
+  const project = chat.projectChat && chat.projectId && projects?.get(chat.projectId);
+  if (project) return text + " " + (project.name + " " + (project.description ?? "")).toLowerCase();
   return text;
 }
 
@@ -115,6 +124,10 @@ export function threadItemsEqual(a: ThreadItem, b: ThreadItem): boolean {
     }
     case "label":
       return a.title === (b as LabelItem).title && a.open === (b as LabelItem).open;
+    case "channels": {
+      const other = b as ChannelsItem;
+      return a.count === other.count && a.open === other.open && a.canCreate === other.canCreate && a.preview === other.preview;
+    }
     case "archived":
       return a.count === (b as ArchivedItem).count && a.open === (b as ArchivedItem).open;
     case "empty":
@@ -132,7 +145,8 @@ const titleOf = (chat: ChatSummary, bot: Bot | undefined) => chat.title || bot?.
 function chatItem(chat: ChatSummary, env: ThreadEnv): ChatItem {
   const bot = env.bots.get(chatBotId(chat)) ?? env.bots.get(chat.botId);
   const group = !!chat.botIds && chat.botIds.length > 1;
-  const title = titleOf(chat, bot);
+  const channel = channelInfo(chat, chat.projectId ? env.projects?.get(chat.projectId) : undefined);
+  const title = channel?.title ?? titleOf(chat, bot);
   const author = group ? chat.last?.botId ? env.bots.get(chat.last.botId) : undefined : bot;
   // A message another bot or an outside agent sent is theirs, never "You": it carries no author.
   const speaker = (chat.last?.from ?? chat.last?.handoffFrom)?.name?.trim() ||
@@ -143,7 +157,7 @@ function chatItem(chat: ChatSummary, env: ThreadEnv): ChatItem {
     chat,
     title,
     participants: group ? chat.botIds!.map((id) => env.bots.get(id)) : [bot],
-    preview: chat.last ? (speaker ? speaker + ": " : "") + (plainPreview(chat.last.text) || "View message") : "No messages yet",
+    preview: channel?.purpose || (chat.last ? (speaker ? speaker + ": " : "") + (plainPreview(chat.last.text) || "View message") : "No messages yet"),
     running: env.running.has(chat.id),
     unread: !!chat.unread && !isRoutineChat(chat),
     hostName: env.unified ? chat.hostName || bot?.hostName : undefined,
@@ -161,9 +175,9 @@ function chatItem(chat: ChatSummary, env: ThreadEnv): ChatItem {
 export function createThreadItems(): (input: ThreadListInput) => ThreadItem[] {
   let held = new Map<string, ThreadItem>();
   let last: ThreadItem[] = [];
-  let before: Pick<ThreadEnv, "bots" | "unified" | "canView" | "canChat" | "movable"> | undefined;
+  let before: Pick<ThreadEnv, "bots" | "projects" | "unified" | "canView" | "canChat" | "movable"> | undefined;
 
-  return function build({ pinned, groups, folded, pins, archivedCount, archivedOpen, archived, emptyText, env }) {
+  return function build({ channels = [], canCreateChannel = false, browsing = false, pinned, groups, folded, pins, archivedCount, archivedOpen, archived, emptyText, env }) {
     // The same bots and rights as last time: a row whose chat is the same object draws the same.
     const steady = !!before && before.bots === env.bots && before.unified === env.unified && before.canView === env.canView && before.canChat === env.canChat && before.movable === env.movable;
     const next = new Map<string, ThreadItem>();
@@ -179,7 +193,8 @@ export function createThreadItems(): (input: ThreadListInput) => ThreadItem[] {
       // A chat listed twice (it cannot be, but a key must never repeat in a recycling list) is drawn once.
       if (next.has(key)) return;
       const earlier = held.get(key);
-      if (steady && earlier?.type === "chat" && earlier.chat === chat && earlier.picked === (env.markedId === chat.id) && earlier.running === env.running.has(chat.id)) {
+      const sameProject = !chat.projectChat || before?.projects === env.projects;
+      if (steady && sameProject && earlier?.type === "chat" && earlier.chat === chat && earlier.picked === (env.markedId === chat.id) && earlier.running === env.running.has(chat.id)) {
         next.set(key, earlier);
         items.push(earlier);
       } else {
@@ -195,6 +210,13 @@ export function createThreadItems(): (input: ThreadListInput) => ThreadItem[] {
       keep({ type: "label", key, title, open });
       return open;
     };
+    if (channels.length || canCreateChannel) {
+      const key = "label:channels";
+      const open = !folded.has(key);
+      const preview = browsing && channels.length > CHANNEL_PREVIEW ? folded.has("channels:more") : null;
+      keep({ type: "channels", key, open, preview, count: channels.length, canCreate: canCreateChannel });
+      if (open) (preview ? channels.slice(0, CHANNEL_PREVIEW) : channels).forEach(chatRow);
+    }
     if (pinned.length && header("pinned", "Pinned")) pinned.forEach(chatRow);
     if (pins.length && header("pins", "Pinned messages")) {
       for (const { chat, title, pin } of pins) {
@@ -202,8 +224,9 @@ export function createThreadItems(): (input: ThreadListInput) => ThreadItem[] {
         if (!next.has(key)) keep({ type: "pin", key, chat, title, pin });
       }
     }
-    for (const group of groups) if (header(group.key, group.title)) group.chats.forEach(chatRow);
-    if (!items.length && !archived.length) keep({ type: "empty", key: "empty", text: emptyText });
+    const recent = channels.length ? groups.find(group => group.key.startsWith("day:")) : undefined;
+    for (const group of groups) if (header(group.key, group === recent ? "Recent threads" : group.title)) group.chats.forEach(chatRow);
+    if (!channels.length && !pinned.length && !pins.length && !groups.length && !archived.length) keep({ type: "empty", key: "empty", text: emptyText });
     if (archivedCount > 0) {
       keep({ type: "archived", key: "archived", count: archivedCount, open: archivedOpen });
       for (const chat of archived) chatRow(chat);

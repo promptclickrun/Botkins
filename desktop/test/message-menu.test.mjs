@@ -119,4 +119,11 @@ test("Remind me sits right after Reply in the chat group and builds a self-destr
   });
   assert.deepEqual(group.deliver, { to: "chat" });
   assert.equal(group.deleteAfterRun, true);
+  const channel = buildMessageReminderInput({
+    chat: { id: "c2", title: "Planning", botId: "alfie", botIds: ["alfie"], topicChannel: { purpose: "" } },
+    message: { role: "user", text: "Check expenses", time: now.getTime() },
+    when: { date: "2026-12-02", time: "16:00" },
+    timezone: "America/Chicago",
+  });
+  assert.deepEqual(channel.deliver, { to: "chat" }, "a one-agent channel can gain members later");
 });

@@ -10,7 +10,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { isChatsPageUnread } from "@/features/chat/unread";
 import { usePlaces } from "@/features/all/usePlaces";
 import { PhoneDock } from "@/features/all/PhoneDock";
-import { fixedStart } from "@/state/homeTarget";
+import { homeSelection } from "@/state/homeTarget";
 import { startPath, usePrefs } from "@/state/prefs";
 import { useApp } from "@/state/store";
 import { isAppTab, isPin, isRouteTab, PINNABLE, type TabId, visibleTabs } from "@/state/tabs";
@@ -27,7 +27,7 @@ const icons = {
   spaces: { sf: { default: "square.stack.3d.up", selected: "square.stack.3d.up.fill" }, md: "layers" },
   work: { sf: { default: "bolt", selected: "bolt.fill" }, md: "bolt" },
   market: { sf: { default: "bag", selected: "bag.fill" }, md: "storefront" },
-  all: { sf: { default: "line.3.horizontal", selected: "line.3.horizontal" }, md: "menu" },
+  all: { sf: { default: "ellipsis", selected: "ellipsis" }, md: "more_horiz" },
 } as const;
 
 type BarTab = { id: TabId; title: string; hidden: boolean; count: number; icon: (typeof icons)[keyof typeof icons]; listeners?: { tabPress: (event?: { type: string; preventDefault?: () => void }) => void } };
@@ -64,7 +64,7 @@ function BottomTabs({ tabs, tablet }: { tabs: BarTab[]; tablet: boolean }) {
         <Tabs.Screen key={id} name={routeName(id)} listeners={listeners} options={{
           title, hidden, tabBarBadge: count || undefined,
           tabBarIcon: ({ focused, color }) => (
-            <SymbolView name={{ ios: icon.sf[focused ? "selected" : "default"], android: icon.md }} size={22} tintColor={color} />
+            <SymbolView name={{ ios: icon.sf[focused ? "selected" : "default"], android: icon.md }} size={20} tintColor={color} />
           ),
         }} />
       ))}
@@ -106,7 +106,7 @@ export default function TabsLayout() {
   const layout = usePrefs((prefs) => prefs.barLayout);
   const [inboxPress, pressInbox] = useState(0);
   const hasBackdrop = usePrefs((prefs) => prefs.backdrop !== "clean");
-  const fixed = usePrefs(fixedStart);
+  const fixed = usePrefs(homeSelection);
   const on = (id: TabId) => !isPin(id) || bar.includes(id);
   // A tab taken off the bar while it was the one on show (in Settings › Tabs, over it) can't stay
   // the tab on show: the bar no longer has it. The person lands on their bot.

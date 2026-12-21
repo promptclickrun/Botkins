@@ -604,6 +604,8 @@ for (const name of [
   "setProactiveChatMode",
   "createChat",
   "createGroupChat",
+  "createTopicChannel",
+  "updateTopicChannel",
   "send",
   "stop",
   "stopHelper",

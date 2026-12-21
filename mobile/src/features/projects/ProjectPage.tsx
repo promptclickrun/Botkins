@@ -14,7 +14,6 @@ import {
   Paperclip,
   Plus,
   Sparkles,
-  SquarePen,
   Users,
   Zap,
 } from "lucide-react-native";
@@ -216,22 +215,21 @@ export function ProjectIndex({ project, onClose }: { project: Project; onClose?:
   const focused = useIsFocused();
 
   const online = useOnline();
-  const member = useMember();
+  const primaryHost = useApp((state) => state.pairing?.serverId ?? null);
+  const projectHost = parseScopedId(project.id)?.hostId ?? primaryHost;
+  const projectMember = useHostMember(projectHost);
+  const member = useMember() || projectMember;
   const canChat = useCan("agents", "chat");
   const jobsOn = useCapability("project-jobs-v1") && !member;
   const artifactsOn = useCapability("project-artifacts-v1") && !member;
   const cloneOn = useCapability("project-clone-v1");
   // A project's own chat ("project-chat-v1"): the owner's, as on the computer.
-  const chatOn = useCapability(PROJECT_CHAT) && !member && canChat;
+  const chatOn = useHostCapability(PROJECT_CHAT, projectHost) && !member && canChat;
   // A project's Coordinator ("project-coordinator-v1"): its Brief and setting, and work starts from the project chat.
   const coordinatorOn = useCapability("project-coordinator-v1") && !member && chatOn;
   const spacesOn = useSpacesOn();
   // The Notebook ("project-notebook-v1") is the owner's, on the computer that keeps the project.
-  const primaryHost = useApp((state) => state.pairing?.serverId ?? null);
-  const projectHost = parseScopedId(project.id)?.hostId ?? primaryHost;
-  const notebookHost = useHostCapability(NOTEBOOK_CAPABILITY, projectHost);
-  const notebookMember = useHostMember(projectHost);
-  const notebookOn = notebookHost && !notebookMember && !member;
+  const notebookOn = useHostCapability(NOTEBOOK_CAPABILITY, projectHost) && !member;
   const view: StudioView = chosen === "Notebook" && !notebookOn ? "Plan" : chosen;
 
   const chats = useChats();
@@ -366,7 +364,7 @@ export function ProjectIndex({ project, onClose }: { project: Project; onClose?:
       viewKey={editing ? "edit" : view}
       keyboard={editing || view === "Notebook"}
       contentStyle={!editing && { gap: space.sm, paddingBottom: bottom + space.xl + (dock ? dockHeight : 0) }}
-      footer={dock && <StudioChat embedded={!!onClose} project={project} crew={crew} chatOn={chatOn} bottom={bottom} synced={synced} onHeight={setDockHeight} />}
+      footer={dock && <StudioChat embedded={!!onClose} project={project} chatOn={chatOn} bottom={bottom} synced={synced} onHeight={setDockHeight} />}
     >
       {!onClose && <Stack.Screen options={{ headerTitle: editing ? "Edit project" : "Project", headerRight: () => actions }} />}
 
@@ -374,7 +372,7 @@ export function ProjectIndex({ project, onClose }: { project: Project; onClose?:
         <EditProject project={project} onDone={() => setEditing(false)} />
       ) : (
         <Columns>
-          <StudioHeader project={project} crew={crew} onCrew={() => openSubpage("access")} onFolders={() => openSubpage("folders")} />
+          <StudioHeader project={project} crew={crew} onCrew={() => openSubpage("access")} />
           <View style={{ gap: space.md }}>
             {wide && tabs}
             {view === "Plan" && (
@@ -385,7 +383,6 @@ export function ProjectIndex({ project, onClose }: { project: Project; onClose?:
             )}
             {view === "Threads" && (
               <>
-                {chatOn && <Button title="New thread" icon={SquarePen} variant="secondary" onPress={() => router.push({ pathname: "/chat/new", params: { project: project.id } })} />}
                 {!chatOn && jobsOn && <Button title="Start job" icon={Zap} variant="secondary" onPress={() => openSubpage("jobs")} />}
                 <Group inset={64}>{index.work.filter((row) => row.key === "chats" || row.key === "jobs").map(indexRow)}</Group>
               </>

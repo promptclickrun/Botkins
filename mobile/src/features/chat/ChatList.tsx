@@ -1,6 +1,6 @@
 // The Threads tab: the title and its actions stay at the top; under them one list that scrolls as a
 // whole. Search stays above the keyboard. The list filters to all chats, unread chats, the running
-// ones or one of the person's sections; then pinned chats, pinned messages, unread chats and chats by day,
+// ones or one of the person's sections; then channels, pinned chats, pinned messages, unread chats and chats by day,
 // with archived chats under a row at the end. This file is the screen: what it
 // asks the store for, the work over the whole chat array (which runs only when its inputs change),
 // and the two panes. The list, its gestures and the drag are ChatBoard.tsx; the items are
@@ -27,6 +27,8 @@ import { isTablet } from "@/ui/shape";
 import { SearchDock } from "@/ui/SearchDock";
 import { BackdropLayer, BotAvatar, CompactHeader, EmptyState, foldGap, Glass, IconButton, LinkBanner, listWidth, Loading, Mascot, radius, space, T, Tap, tint, useBackLayer, useEdgePaneRegistration, useFrozenWhenHidden, useOnShow, useShape, useTabReady, useTheme } from "@/ui";
 import { ChatBoard, type ChatBoardFrame, useDropHold } from "./ChatBoard";
+import { conversationGroups, isChannel } from "./channelRows";
+import { useCanCreateTopicChannel } from "./useTopicChannelAccess";
 import { useThreadsTabPress } from "./threadsTab";
 import { ChatPane } from "./ChatScreen";
 import { workersByChat } from "./childWork";
@@ -190,6 +192,8 @@ const ChatListSidebar = memo(function ChatListSidebar({
   const rawRunning = useApp(selectRunning);
   const rawSettings = useSettings();
   const rawHeld = usePart("chatSections");
+  const rawProjects = usePart("projects");
+  const rawCanCreateChannel = useCanCreateTopicChannel();
   const rawChildWork = useChildWork();
   // Freeze store snapshots while another tab is in front OR while the iPad side menu is collapsed
   // so background chat/live updates don't re-render the hidden sidebar.
@@ -201,11 +205,13 @@ const ChatListSidebar = memo(function ChatListSidebar({
       running: rawRunning,
       settings: rawSettings,
       held: rawHeld,
+      projects: rawProjects,
+      canCreateChannel: rawCanCreateChannel,
       childWork: rawChildWork,
     },
     shown,
   );
-  const { chats: storeChats, allBots, synced, running, settings, held, childWork } = frozen;
+  const { chats: storeChats, allBots, synced, running, settings, held, childWork, canCreateChannel } = frozen;
 
   const { colors } = useTheme();
   const backdrop = usePrefs((prefs) => prefs.backdrop);
@@ -251,9 +257,11 @@ const ChatListSidebar = memo(function ChatListSidebar({
   const onDrop = useCallback((chatId: string, group: string) => dropNow.current(chatId, group), []);
 
   const hasRoutineChats = useMemo(() => chats.some((chat) => isRoutineChat(chat)), [chats]);
+  const hasChannels = useMemo(() => chats.some(isChannel), [chats]);
   const toggleRoutineChats = useCallback(() => void attempt(api.setPreferences({ showRoutineChats: !showRoutineChats })), [showRoutineChats]);
 
   const bots = useMemo(() => new Map(allBots.map((bot) => [bot.id, bot])), [allBots]);
+  const projects = useMemo(() => new Map(frozen.projects?.map(project => [project.id, project])), [frozen.projects]);
   const needle = query.trim().toLowerCase();
   const deferredNeedle = useDeferredValue(needle);
   const listOptions = useMemo(() => ({ showRoutineChats, selectedChatId: pickedId, query: deferredNeedle }), [showRoutineChats, pickedId, deferredNeedle]);
@@ -270,7 +278,7 @@ const ChatListSidebar = memo(function ChatListSidebar({
   // list draws a screenful either way, so nothing stands in for it meanwhile.
   const deferredPicked = useDeferredValue(picked);
   // Searching reveals matches in closed groups and the archive. Clearing restores the list.
-  const [browseFolds, setBrowseFolds] = useState(() => new Set(["archived"]));
+  const [browseFolds, setBrowseFolds] = useState(() => new Set(["archived", "channels:more"]));
   const [searchFolds, setSearchFolds] = useState(() => new Set<string>());
   const changeQuery = useCallback((text: string) => {
     setQuery(text);
@@ -302,17 +310,22 @@ const ChatListSidebar = memo(function ChatListSidebar({
   // What the chips and the search leave, in order. All of it is over the whole chat array, so it
   // runs only when a chat, the chip, the search or the running set changes: never for a redraw.
   const listed = useMemo(() => {
-    const matches = (chat: ChatSummary) => !deferredNeedle || chatHaystack(chat, bots).includes(deferredNeedle);
+    const matches = (chat: ChatSummary) => !deferredNeedle || chatHaystack(chat, bots, projects).includes(deferredNeedle);
     const shown = chatsForFilter(conversations, deferredPicked, sections, unreadIds, runningIds).filter(matches);
+    const browsing = deferredPicked === "all" && !deferredNeedle;
+    const { channels, threads } = conversationGroups(shown, browsing, runningIds);
     const archivedHere = (deferredNeedle || deferredPicked.startsWith("section:") ? chatsForFilter(archived, deferredPicked, sections, unreadIds, runningIds) : archived).filter(matches);
     return {
-      pinned: orderThreads(shown.filter((chat) => chat.pinned), runningIds),
-      groups: arrangeChatsFlat(shown, sections, { active: runningIds, today }),
+      channels,
+      browsing,
+      canCreateChannel: browsing && canCreateChannel,
+      pinned: orderThreads(threads.filter((chat) => chat.pinned), runningIds),
+      groups: arrangeChatsFlat(threads, sections, { active: runningIds, today }),
       archivedCount: archivedHere.length,
       // Archived chats go by when they last finished, never first for working: they are put away.
       archived: archiveOpen ? orderThreads(archivedHere) : NO_CHATS,
     };
-  }, [conversations, archived, bots, deferredNeedle, deferredPicked, sections, unreadIds, runningIds, archiveOpen, today]);
+  }, [conversations, archived, bots, projects, canCreateChannel, deferredNeedle, deferredPicked, sections, unreadIds, runningIds, archiveOpen, today]);
   const { forChat, setPin } = useMessagePins();
   const pins = useMemo(() => pinnedMessageRows(chatsForFilter(chats, deferredPicked, sections, unreadIds, runningIds), bots, deferredNeedle, forChat),
     [chats, deferredPicked, sections, unreadIds, runningIds, bots, deferredNeedle, forChat]);
@@ -321,11 +334,11 @@ const ChatListSidebar = memo(function ChatListSidebar({
   const workers = useMemo(() => (childWork ? workersByChat(childWork, chats) : undefined), [childWork, chats]);
 
   const env = useMemo<ThreadEnv>(
-    () => ({ bots, unified, canView, canChat, movable: canChat && !!sections, markedId, workers, running: runningIds }),
-    [bots, unified, canView, canChat, sections, markedId, workers, runningIds],
+    () => ({ bots, projects, unified, canView, canChat, movable: canChat && !!sections, markedId, workers, running: runningIds }),
+    [bots, projects, unified, canView, canChat, sections, markedId, workers, runningIds],
   );
   const emptyText = deferredNeedle
-    ? "No matching threads"
+    ? hasChannels ? "No matches" : "No matching threads"
     : deferredPicked === "unread"
       ? "No unread threads"
       : deferredPicked === "running"
@@ -341,9 +354,10 @@ const ChatListSidebar = memo(function ChatListSidebar({
 
   const empty = synced && chats.length === 0;
   const waiting = !ready || !synced;
-  const nothing = empty && !sections?.length && !deferredNeedle;
+  const nothing = empty && !canCreateChannel && !sections?.length && !deferredNeedle;
   const items = waiting || nothing ? NO_ITEMS : built;
   const showSearch = !waiting && (chats.length > 0 || (canStart && allBots.length > 0));
+  const searchLabel = hasChannels ? "Search channels and threads" : "Search threads";
   const routineChip = online && canView && (hasRoutineChats || showRoutineChats);
 
   const bar = (
@@ -401,8 +415,8 @@ const ChatListSidebar = memo(function ChatListSidebar({
         onDrop={onDrop} onToggleArchived={onToggleArchived} onOpenPin={openPin} onUnpinMessage={onUnpinMessage} />
       {showSearch ? (
         <SearchDock value={query} onChangeText={changeQuery} left={frame.left} right={frame.right} enabled={shown}
-          placeholder={canStart && !inner ? "Search threads or bots" : "Search threads"}
-          accessibilityLabel={canStart ? "Search threads or type a bot name to start a new thread" : "Search threads"} />
+          placeholder={canStart && !inner && !hasChannels ? "Search threads or bots" : searchLabel}
+          accessibilityLabel={canStart ? searchLabel + " or type a bot name to start a new thread" : searchLabel} />
       ) : <View style={{ height: shape.tabRoom + insets.bottom }} />}
     </View>
   );
@@ -439,7 +453,7 @@ function ChatListScreen({ ready }: { ready: boolean }) {
   const showRoutineChats = !!settings?.showRoutineChats;
   const firstShownId = useMemo(() => {
     if (!room || pickedId) return null;
-    const first = chats.find((chat) => isChatsPageChat(chat, { showRoutineChats, selectedChatId: null, query: "" }));
+    const first = chats.find((chat) => (!chat.main || chat.pinned) && isChatsPageChat(chat, { showRoutineChats, selectedChatId: null, query: "" }));
     return first?.id ?? null;
   }, [room, pickedId, chats, showRoutineChats]);
   const paneId = pickedId ?? firstShownId;

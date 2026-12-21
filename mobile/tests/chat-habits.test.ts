@@ -61,6 +61,12 @@ test("a chat left with no message is archived, unless something keeps it", () =>
   assert.equal(archivesWhenLeft(undefined, quiet), false);
 });
 
+test("even an empty one-agent channel stays available and separate from direct chats", () => {
+  const topic = chat("launch", { botIds: ["mira"], topicChannel: { purpose: "Opening day" }, count: 0 });
+  assert.equal(archivesWhenLeft(topic, { messages: 0, waiting: 0, working: false, draft: "" }), false);
+  for (const mode of ["new", "latest", "main"] as const) assert.equal(chatForTap([topic], "mira", mode), null);
+});
+
 test("an empty Main chat stays visible and never becomes the new chat", () => {
   const main = chat("main", { main: true, count: 0 });
   assert.equal(botTapOf(undefined), "main");

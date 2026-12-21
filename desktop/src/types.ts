@@ -629,6 +629,8 @@ export type Chat = {
   acceptedPlan?: import("./shared/chatPlan").AcceptedPlan;
   /** Pending interactive decisions, projected by the host even when the chat is not open. */
   inboxActions?: import("./shared/inboxDecisions").InboxAction[];
+  /** Persistent topic chat ("topic-channel-v1"). The first bot in botIds is the Lead and matches botId. */
+  topicChannel?: { purpose: string };
   /** A project's own chat ("project-chat-v1"): the person picks the agent, and its model, per message. */
   projectChat?: boolean;
   /** In a project chat: the agent of the person's last message there, who answers the next one by default. */
@@ -3075,6 +3077,8 @@ declare global {
       createChat(id: string): Promise<string>;
       /** A chat with 2 to 6 bots. Returns its id. */
       createGroupChat(botIds: string[], title?: string): Promise<string>;
+      createTopicChannel(botIds: string[], title: string, purpose: string): Promise<string>;
+      updateTopicChannel(chatId: string, botIds: string[], title: string, purpose: string): Promise<string>;
       /** Sends a message. While the chat is working, uses `delivery` or the chat setting default (`busyDelivery`, default "steer"). */
       send(
         id: string,

@@ -4,7 +4,7 @@
 import { useEffect, useState } from "react";
 import { HOME_BOT_WAIT_MS, waitingForHomeBot } from "@/features/home/homeBot";
 import { usePrefs } from "./prefs";
-import { fixedStart, useHomeId } from "./homeTarget";
+import { fixedStart, homeSelection, useHomeId } from "./homeTarget";
 import { useApp } from "./store";
 
 const WAIT_MARKS = [HOME_BOT_WAIT_MS];
@@ -15,7 +15,7 @@ const WAIT_MARKS = [HOME_BOT_WAIT_MS];
  */
 export function useHomeBotWait(shown: readonly { id: string }[], enabled = true): boolean {
   const fixed = usePrefs(fixedStart);
-  const saved = useHomeId(fixed, usePrefs(prefs => prefs.homeBot));
+  const saved = useHomeId(usePrefs(homeSelection), usePrefs(prefs => prefs.homeBot));
   const targetHost = useApp(state => state.browsingHome ? undefined : fixed?.host);
   const unified = useApp((state) => state.unified);
   const unifiedHosts = useApp((state) => state.unifiedHosts);

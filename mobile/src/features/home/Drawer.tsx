@@ -1,6 +1,6 @@
 // Phone shortcuts, the shared Inbox count, pinned and recent threads, and computer controls.
 import { type Href, router, useLocalSearchParams, useRootNavigationState } from "expo-router";
-import { ChevronDown, ChevronUp, House, Inbox, MessageCircle, Monitor, Plus, Search as SearchIcon, Settings, X, type LucideIcon } from "lucide-react-native";
+import { ChevronDown, ChevronRight, ChevronUp, House, Inbox, MessageCircle, Monitor, Plus, Search as SearchIcon, Settings, X, type LucideIcon } from "lucide-react-native";
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { I18nManager, ScrollView, StyleSheet, useWindowDimensions, View } from "react-native";
 import { GestureDetector, usePanGesture } from "react-native-gesture-handler";
@@ -19,6 +19,9 @@ import { spaceRoute } from "@/features/spaces/logic";
 import { coverIcon, spaceIcon } from "@/features/spaces/icons";
 import { isAppTab, visibleTabs } from "@/state/tabs";
 import { openChat } from "@/features/chat/navigate";
+import { ChannelIcon } from "@/features/chat/ChannelIcon";
+import { CHANNEL_PREVIEW, channelInfo } from "@/features/chat/channelRows";
+import { useCanCreateTopicChannel } from "@/features/chat/useTopicChannelAccess";
 import { isChatsPageUnread } from "@/features/chat/unread";
 import { computerActions } from "@/state/computers";
 import { snapshotFromRootState } from "@/state/forwardHistoryLogic";
@@ -47,7 +50,6 @@ import {
   useBackLayer,
   useTheme,
 } from "@/ui";
-import { isRoutineChat } from "../../../link-host/routine-chat.mjs";
 import { runComputerChoice } from "./computers";
 import { computerLine, drawerSelection, drawerThreads } from "./drawerModel";
 import { useWaitingCount, useWorkAccess } from "./useWorkAccess";
@@ -64,6 +66,7 @@ export default function Drawer() {
   const { app: current } = useLocalSearchParams<{ app?: string }>();
   const [editing, setEditing] = useState(false);
   const [showMore, setShowMore] = useState(true);
+  const [allChannels, setAllChannels] = useState(false);
   const places = usePlaces();
   const spaces = useSpaces();
   const canCreateSpace = useCan("today", "create");
@@ -93,7 +96,9 @@ export default function Drawer() {
   const active = drawerSelection(snapshotFromRootState(useRootNavigationState()), listHome);
   const canChat = unified ? bot && access(bot.id)?.live : canChatHere && canCreate;
   const waiting = useWaitingCount(usePrefs(state => state.inboxDismissed));
-  const threads = useMemo(() => drawerThreads(chats.map((chat) => ({ id: chat.id, title: chat.title, botId: chat.botId, time: chat.time, pinned: chat.pinned, archived: chat.archived, routine: isRoutineChat(chat) }))), [chats]);
+  const threads = useMemo(() => drawerThreads(chats), [chats]);
+  const projects = usePart("projects");
+  const canCreateChannel = useCanCreateTopicChannel();
   const unread = useMemo(() => new Set(chats.filter(isChatsPageUnread).map((chat) => chat.id)), [chats]);
   const hosts = useApp((state) => state.unifiedHosts);
   const name = useApp((state) => state.pairing?.name);
@@ -102,7 +107,7 @@ export default function Drawer() {
   const inUse = useApp((state) => state.pairing?.serverId);
   const connections = usePart("channels");
   const owner = useIsChannelsOwner();
-  const channels = owner ? connections?.filter(c => !c.hostId || c.hostId === inUse) : undefined;
+  const connectedApps = owner ? connections?.filter(c => !c.hostId || c.hostId === inUse) : undefined;
   const order = usePrefs((prefs) => prefs.computerOrder);
   const directory = useProfileHosts();
   const computer = computerLine({ unified, name, hosts, link });
@@ -226,20 +231,23 @@ export default function Drawer() {
 
   const thread = (chat: (typeof threads.recent)[number]) => {
     const author = bots.find(b => b.id === chat.botId);
-    const title = chat.title || "New thread";
+    const info = channelInfo(chat, chat.projectChat ? projects?.find(p => p.id === chat.projectId) : undefined);
+    const title = info?.title ?? (chat.title || "New thread");
+    const subtitle = info ? [unified && chat.hostName, info.purpose].filter(Boolean).join(" · ") : author?.name;
     const fresh = unread.has(chat.id);
     const selected = active === "thread:" + chat.id;
-    return <Tap key={chat.id} accessibilityLabel={[title, author?.name, fresh && "Unread"].filter(Boolean).join(", ")}
+    return <Tap key={chat.id} accessibilityLabel={[title, subtitle, fresh && "Unread"].filter(Boolean).join(", ")}
       accessibilityState={{ selected }} onPress={go(() => openChat(chat.id))} feel="select" sink={1} hitSlop={0}
       style={[rowStyle, { minHeight: control.row }, selected && { backgroundColor: colors.accentSoft }]}>
-      {author ? <BotAvatar bot={author} size={32} badge={false} still /> : <MessageCircle size={24} color={colors.muted} />}
+      {info ? <ChannelIcon chat={chat} colors={colors} /> : author ? <BotAvatar bot={author} size={32} badge={false} still /> : <MessageCircle size={24} color={colors.muted} />}
       <View style={{ flex: 1 }}>
-        <T variant="callout" weight={fresh || selected ? "600" : "400"} numberOfLines={1}>{title}</T>
-        {author && author.name !== title && <T variant="footnote" color="muted" numberOfLines={1}>{author.name}</T>}
+        <T variant="callout" weight={info || fresh || selected ? "600" : "400"} numberOfLines={1}>{title}</T>
+        {!!subtitle && subtitle !== title && <T variant="footnote" color="muted" numberOfLines={1}>{subtitle}</T>}
       </View>
       {fresh && <Dot tone="accent" />}
     </Tap>;
   };
+  const openMain = () => listHome ? openOtherMain("list") : router.navigate("/conversation" as Href);
 
   return (
     <View
@@ -302,14 +310,41 @@ export default function Drawer() {
 
               <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: space.md, paddingBottom: space.xl, gap: space.md }}>
                 <View>
+                  {bot ? <Tap accessibilityLabel={bot.name + ", Main chat"} accessibilityState={{ selected: active === "index" }}
+                    onPress={go(openMain)} feel="select" sink={1} hitSlop={0}
+                    style={[rowStyle, { minHeight: control.row }, active === "index" && { backgroundColor: colors.sunken }]}>
+                    <BotAvatar bot={bot} size={38} badge={false} still />
+                    <View style={{ flex: 1 }}>
+                      <T variant="headline" numberOfLines={1}>{bot.name}</T>
+                      <T variant="footnote" color="muted">Main chat</T>
+                    </View>
+                    <ChevronRight size={16} color={colors.muted} style={{ transform: [{ scaleX: leadDir }] }} />
+                  </Tap> : route("index", "Chat", MessageCircle, openMain)}
                   {tabs.map(id => {
                     if (isAppTab(id)) return shortcut(id);
-                    if (id === "index") return route(id, "Chat", MessageCircle, () => listHome ? openOtherMain("list") : router.navigate("/conversation" as Href));
                     if (id === "inbox") return route(id, "Inbox", Inbox, () => router.navigate("/brief"));
-                    if (id === "all") return null;
+                    if (id === "index" || id === "all") return null;
                     return route(id, placeTitle(id), PLACE_ICONS[id], () => openPlace(id));
                   })}
                 </View>
+                {(threads.channels.length > 0 || canCreateChannel) && <View>
+                  <View style={{ flexDirection: "row", alignItems: "center" }}>
+                    {threads.channels.length > 0 && <T variant="subhead" weight="600" color="muted" accessibilityRole="header"
+                      style={{ flex: 1, marginStart: space.md }}>Channels</T>}
+                    {threads.channels.length > CHANNEL_PREVIEW && <Tap
+                      accessibilityLabel={allChannels ? "Show fewer channels" : "See all " + threads.channels.length + " channels"}
+                      onPress={() => setAllChannels(!allChannels)} hitSlop={0}
+                      style={{ minHeight: 44, justifyContent: "center", paddingHorizontal: space.sm }}>
+                      <T variant="subhead" color="accentText" weight="600">{allChannels ? "Show less" : "See all"}</T>
+                    </Tap>}
+                    {canCreateChannel && <Tap onPress={go(() => router.push("/topic-channel" as Href))}
+                      hitSlop={0} accessibilityLabel="New channel" style={[rowStyle, { minWidth: 44, justifyContent: "center" }]}>
+                      <Plus size={20} color={colors.accentText} />
+                      {threads.channels.length === 0 && <T variant="callout" color="accentText">New channel</T>}
+                    </Tap>}
+                  </View>
+                  {(allChannels ? threads.channels : threads.channels.slice(0, CHANNEL_PREVIEW)).map(thread)}
+                </View>}
                 <View style={{ borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.line }}>
                   <View style={{ flexDirection: "row", alignItems: "center" }}>
                     <Tap accessibilityLabel="More destinations" accessibilityState={{ expanded: showMore }}
@@ -333,9 +368,9 @@ export default function Drawer() {
                   </>}
                 </View>
 
-                {!!channels?.length && <View>
-                  <DrawerLabel title="Channels" />
-                  {channels.map(channel => {
+                {!!connectedApps?.length && <View>
+                  <DrawerLabel title="Connected apps" />
+                  {connectedApps.map(channel => {
                     const status = channelStatusMeta(channel);
                     const kind = CHANNEL_KIND_SPECS[channel.kind]?.name;
                     const subtitle = [kind !== channel.label && kind, status.pillLabel].filter(Boolean).join(" · ");

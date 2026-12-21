@@ -1346,6 +1346,10 @@ export class RemoteHosts {
     const parts = slot ? slot.parts : this.current === hostId ? this.parts : null;
     const state = slot ? slot.state : this.current === hostId ? this.state : "offline";
     if (!client || !parts) throw new Error(host.name + " is not connected right now.");
+    if (name === "createTopicChannel" || name === "updateTopicChannel") {
+      if (state !== "online") throw new Error(host.name + " is not connected right now.");
+      if (!parts.meta?.capabilities?.includes("topic-channel-v1")) throw new Error(updateHost(host.name));
+    }
     if (name === "improvementRead" || name === "improvementMutate") {
       if (host.member || parts.meta?.you?.kind !== "owner") throw new Error(OWNER_ONLY);
       if (!parts.meta.capabilities?.includes("continuous-improvement-v1")) throw new Error(updateHost(host.name));

@@ -18,7 +18,7 @@ import { useApp } from "../src/state/store";
 import { USUAL_BAR } from "../src/state/tabs";
 import { mount, phoneModule } from "./render-phone";
 
-const START = { barLayout: [] as string[], carouselOrders: {} as Record<string, string[]>, bar: ["chats", "work"] as typeof USUAL_BAR, allOrder: [] as string[], allHidden: [] as string[], homeBot: null as string | null, nameTag: true, backdrop: "clean", mainChat: "carousel" };
+const START = { startPrimary: false, barLayout: [] as string[], carouselOrders: {} as Record<string, string[]>, bar: ["chats", "work"] as typeof USUAL_BAR, allOrder: [] as string[], allHidden: [] as string[], homeBot: null as string | null, nameTag: true, backdrop: "clean", mainChat: "carousel" };
 const usePrefs = create(() => ({ ...START }));
 const { startPath } = phoneModule("../src/state/prefs", { "@/state/keep": {} });
 const prefs = { usePrefs, startPath, setPrefs: (patch: object) => usePrefs.setState(patch) };
@@ -211,6 +211,11 @@ test("the native side rail keeps the person's tabs and counts what waits off the
   await act(async () => screen.root.update(el(Layout)));
   await act(async () => press());
   assert.equal(threads(), 2, "reselecting Threads shows the list");
+  await act(async () => usePrefs.setState({ mainChat: "carousel", startPrimary: true }));
+  await act(async () => useApp.setState({ browsingHome: "b" }));
+  await act(async () => trigger("conversation").props.listeners.tabPress());
+  assert.equal(useApp.getState().browsingHome, undefined, "tapping Chat returns to the primary agent");
+  assert.equal(usePrefs.getState().homeBot, "b", "the previous Last used choice stays available");
   assert.equal(trigger("all").props.disabled, true);
   assert.equal(trigger("chats").props.disableAutomaticContentInsets, true);
   assert.equal(trigger("conversation").props.disableAutomaticContentInsets, true);
@@ -367,11 +372,14 @@ test("More opens the drawer without replacing the selected screen or rebuilding 
   await tap("More");
   assert.ok(!labels().some(name => ["Wiki", "Tasks", "New thread"].includes(name)));
   await act(async () => useApp.setState({ unified: true, unifiedHosts: [{ id: "other", included: true, state: "online" }], parts: { ...member, bots: [{ id: "rh~other~permitted" }] } } as never));
-  assert.ok(labels().includes("New thread"), "a different computer can start a chat");
+  assert.ok(!labels().includes("New thread"), "on Chat the header already starts a thread");
+  assert.equal(usePrefs.getState(), before);
+  await act(async () => prefs.setPrefs({ mainChat: "list" }));
+  assert.ok(labels().includes("New thread"), "the bot list still offers a new thread for a connected computer");
   await act(async () => useApp.setState({ parts: { bots: [{ id: "restricted" }] } as never }));
   assert.ok(!labels().includes("New thread"), "the settings computer cannot grant chat to another computer");
   await act(async () => useApp.setState({ unified: false, unifiedHosts: [] }));
-  assert.equal(usePrefs.getState(), before);
+  assert.deepEqual(usePrefs.getState(), { ...before, mainChat: "list" });
 });
 
 test("the hamburger opens the chosen destination on native tabs and the compact dock", async t => {
@@ -403,15 +411,18 @@ test("the hamburger opens the chosen destination on native tabs and the compact 
         "@/state/computers": { computerActions: () => [] }, "@/state/hooks": hooks, "@/state/link": {},
         "@/state/prefs": prefs, "@/state/profile": { useProfileHosts: () => [] },
         "@/features/settings/channels/ui": { useIsChannelsOwner: () => false },
+        "@/features/chat/ChannelIcon": phoneModule("../src/features/chat/ChannelIcon", { "lucide-react-native": icons }),
+        "@/features/chat/useTopicChannelAccess": { useCanCreateTopicChannel: () => true },
         "@/features/chat/navigate": { openChat: visit }, "./computers": {},
         "./useWorkAccess": { useWaitingCount: () => 0, useWorkAccess: () => () => undefined },
-        "./useCarousel": { useCarousel: () => ({}) }, "./homeBot": { showsBotList: () => false },
+        "./useCarousel": { useCarousel: () => ({ bot: hooks.useBots()[0] }) }, "./homeBot": { showsBotList: () => false },
         "@/ui": { ...ui, useShape: () => ({ phoneDock }), leadingDirection: () => 1, EDGE_SWIPE: {}, useBackLayer() {},
           useTheme: () => ({ ...ui.useTheme(), control: { row: 54, button: { md: 46 } } }) },
       }).default;
       const page = (id: string) => ({ pathname: "/place/[id]", params: { id } });
       for (const [title, target] of [
         ["Chat", "/conversation"], ["Inbox", "/brief"], ["All bots", page("home")],
+        ["New channel", "/topic-channel"],
         ["Search", "/search"], ["Settings", "/settings"],
         ["Threads", "/chats"], ["Work", "/work"], ["Projects", "/projects"],
         ["Market", page("market")], ["Spaces", page("spaces")], ["Tasks", "/work/tasks"],
@@ -430,6 +441,8 @@ test("the hamburger opens the chosen destination on native tabs and the compact 
       useApp.setState({ parts: { chats: [
         { id: "c1", title: "Trip ideas", botId: "bot", unread: true, time: 1 },
         { id: "c2", title: "Old trip", botId: "bot", unread: true, archived: true, time: 0 },
+        { id: "c3", title: "Launch hub", topicChannel: { purpose: "Opening day" }, botId: "bot", time: 2 },
+        { id: "main", title: "Private chat", main: true, botId: "bot", time: 3 },
       ], bots: [{ id: "bot", name: "Pip" }] } as never });
       const menu = await mount(el(Drawer));
       const row = (accessibilityLabel: string) => menu.root.root.findByProps({ accessibilityLabel });
@@ -442,6 +455,15 @@ test("the hamburger opens the chosen destination on native tabs and the compact 
       t.mock.timers.tick(0);
       assert.deepEqual(visited.splice(0), ["back", "c1"]);
       await menu.unmount();
+      for (const [title, target] of [["Pip, Main chat", "/conversation"], ["Launch hub, Opening day", "c3"]]) {
+        const screen = await mount(el(Drawer));
+        assert.equal(screen.root.root.findAllByProps({ accessibilityLabel: "Private chat, Pip" }).length, 0);
+        assert.equal(screen.root.root.findAllByProps({ accessibilityLabel: "Launch hub, Pip" }).length, 0);
+        screen.root.root.findByProps({ accessibilityLabel: title }).props.onPress();
+        t.mock.timers.tick(0);
+        assert.deepEqual(visited.splice(0), ["back", target]);
+        await screen.unmount();
+      }
       useApp.setState({ parts: {} });
     }
   } finally {
@@ -702,14 +724,23 @@ test("the drawer and Chat fall back to the first accessible bot in synced carous
   const { useCarousel } = carousel();
   const bots = [{ id: "a", hostId: "desk" }, { id: "rh~other~b", hostId: "other" }, { id: "restricted" }];
   const access = (id: string) => ({ chat: true, view: true, viewChats: true, createChat: id !== "restricted" });
-  function Shortcut() { return el("Shortcut", { id: useCarousel(bots, access).bot.id }); }
+  function Shortcut() {
+    const result = useCarousel(bots, access);
+    return el("Shortcut", { id: result.bot.id, first: result.shown[0].id });
+  }
   const before = useApp.getState();
   usePrefs.setState({ ...START, homeBot: "gone" });
   useApp.setState({ unified: true, parts: { settings: { carouselOrder: ["restricted", "other::b", "desk::a"] } } } as never);
   const screen = await mount(el(Shortcut));
   t.after(async () => { await screen.unmount(); useApp.setState(before); });
   assert.equal(screen.root.root.findByType("Shortcut").props.id, "rh~other~b");
-  await act(async () => usePrefs.setState({ homeBot: "a" }));
+  await act(async () => usePrefs.setState({ startPrimary: true }));
+  assert.equal(screen.root.root.findByType("Shortcut").props.id, "a", "the primary stays the landing chat");
+  assert.equal(screen.root.root.findByType("Shortcut").props.first, "rh~other~b", "the carousel keeps its own order");
+  await act(async () => useApp.setState({ browsingHome: "rh~other~b" }));
+  assert.equal(screen.root.root.findByType("Shortcut").props.id, "rh~other~b", "a swipe can still switch agents");
+  await act(async () => useApp.setState({ browsingHome: undefined }));
+  await act(async () => usePrefs.setState({ startPrimary: false, homeBot: "a" }));
   assert.equal(screen.root.root.findByType("Shortcut").props.id, "a");
 });
 

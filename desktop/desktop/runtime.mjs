@@ -280,11 +280,13 @@ const WIDGET_ICONS = "widget-icons-v1";
 const WIDGET_LAYOUTS = "widget-layouts-v1";
 export const EXTERNAL_AGENTS_CAPABILITY = "external-agents-v1";
 const SIMULATOR_TOUCH = "simulator-touch-v1";
+const TOPIC_CHANNEL = "topic-channel-v1";
 const CHAT_GOAL = "chat-goal-v1";
 const CHAT_PLAN = "chat-plan-v1";
 const MARKDOWN_FILES = "markdown-files-v1";
 const ORCHESTRATION_RULES = 'orchestration-rules-v1';
 CAPABILITIES.push(ORCHESTRATION_RULES);
+CAPABILITIES.push(TOPIC_CHANNEL);
 // Goals > Following up is told to devices only once it is in force (BOTKINS_ENABLE_FOLLOWING=1).
 if (followingEnabled()) CAPABILITIES.push(IMPROVEMENT.capability);
 // Told to devices only once the learning policy is in force (BOTKINS_ENABLE_LEARNING_POLICY=1).
@@ -303,6 +305,7 @@ export const linkCapabilities = (methods = REMOTE_METHODS) =>
     (name !== "generated-avatars-v1" || AVATAR_METHODS.every(call => methods.has(call))) &&
     (name !== AVATAR_MODEL_CAP || [...AVATAR_METHODS, "models", "setModel"].every(call => methods.has(call))) &&
     (name !== "personalities-v1" || [...PERSONALITY_METHODS, "botProfile", "setBotProfile"].every(call => methods.has(call))) &&
+    (name !== TOPIC_CHANNEL || (methods.has("createTopicChannel") && methods.has("updateTopicChannel"))) &&
     (name !== CHAT_GOAL || methods.has("changeChatGoal")) &&
     (name !== CHAT_PLAN || (methods.has("send") && methods.has("chat.a2uiAction"))) &&
     (name !== MARKDOWN_FILES || (methods.has("artifacts.read") && methods.has("artifacts.saveMarkdown"))) &&
@@ -1694,6 +1697,8 @@ export async function createRuntime({ host, dataDir, trial = false, stallStacks,
     changeMainFork: (...args) => workspace.changeMainFork(...args),
     createChat: (id) => workspace.createChat(id),
     createGroupChat: (botIds, title) => workspace.createGroupChat(botIds, title),
+    createTopicChannel: (botIds, title, purpose) => workspace.createTopicChannel(botIds, title, purpose),
+    updateTopicChannel: (chatId, botIds, title, purpose) => workspace.updateTopicChannel(chatId, botIds, title, purpose),
     // A project's own chat, made the first time ("project-chat-v1").
     projectChat: (projectId, botId) => workspace.projects.projectChat(projectId, botId),
     // A project's Coordinator, Brief and threads ("project-coordinator-v1", desktop/coordinator.mjs).

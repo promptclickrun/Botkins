@@ -12,7 +12,7 @@ import { FileDetail } from "./ArtifactView";
 import { useBot, useBots, useCapability, useOnline } from "@/state/hooks";
 import { usePrefs } from "@/state/prefs";
 import { useApp } from "@/state/store";
-import { fixedStart, useHomeId } from "@/state/homeTarget";
+import { homeSelection, useHomeId } from "@/state/homeTarget";
 import { BackdropLayer, BotAvatar, Chip, CompactHeader, EmptyState, Group, LinkBanner, Loading, space, T, useShape, useTheme } from "@/ui";
 import { ArtifactRow } from "./ArtifactBits";
 import { useArtifactList } from "./data";
@@ -35,7 +35,7 @@ function Library({ dock }: { dock: boolean }) {
   const right = space.xl + (!shape.duo ? shape.right : 0);
   // All › Files opens without a bot: it shows the first tab's bot, and a row of bots to pick another.
   const bots = useBots();
-  const homeBot = useHomeId(usePrefs(fixedStart), usePrefs(prefs => prefs.homeBot));
+  const homeBot = useHomeId(usePrefs(homeSelection), usePrefs(prefs => prefs.homeBot));
   const [picked, setPicked] = useState<string>();
   const botId = artifactsBot({ given: params.botId, picked, home: homeBot, bots });
   const choosing = !params.botId && !params.folder && bots.filter((each) => !each.hidden).length > 1;

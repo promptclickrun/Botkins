@@ -9,6 +9,7 @@ import {
   chatArchiveMenuAction,
   inChatManageActions,
   restoreChatFromMenu,
+  threadDestination,
 } from "../src/features/chat/chatMenu";
 import { mount, phoneModule } from "./render-phone";
 import { makeChat, threadsScreen } from "./threads-screen";
@@ -97,6 +98,31 @@ test("a confirmation can be dismissed from the backdrop without running the dest
   assert.equal(dismissed, 1);
 });
 
+test("new threads keep their current project and cannot silently switch to a different default", () => {
+  const main = makeChat({ main: true, botId: "pip" });
+  const project = makeChat({ projectId: "rh~desk~a", botId: "rh~desk~pip" });
+  assert.deepEqual(threadDestination(main, false), { bot: "pip" });
+  assert.deepEqual(threadDestination(project, true), { project: "rh~desk~a" });
+  assert.deepEqual(threadDestination({ ...project, projectChat: true }, true), { project: "rh~desk~a" });
+  assert.equal(threadDestination(project, false), undefined);
+  assert.equal(threadDestination({ ...main, hostDispatch: true }, true), undefined);
+});
+
+test("a channel edits its name and agents together after the options sheet closes", async t => {
+  const chat = makeChat({ botId: "pip", botIds: ["pip"], topicChannel: { purpose: "Launch plans" } });
+  assert.equal(threadDestination(chat, true), undefined);
+  const actions = inChatManageActions({ chat, person: "owner", canRegenerate: true, regenerateAction: { id: "regen", title: "Regenerate" } });
+  assert.deepEqual(actions.map(item => item.id), ["pin", "compact", "archive"]);
+  const picks: string[] = [];
+  const { root, unmount } = await mount(el(chatOptions(), { started: true, actions: [{ id: "channel", title: "Edit channel" }, ...actions],
+    onClose() {}, onPick: (id: string) => picks.push(id) }));
+  t.after(unmount);
+  await act(async () => root.root.findByProps({ title: "Edit channel" }).props.onPress());
+  assert.deepEqual(picks, []);
+  await act(async () => root.root.findByType("Modal").props.onDismiss());
+  assert.deepEqual(picks, ["channel"]);
+});
+
 test("chat goal actions open from the first menu and stay out of More", async t => {
   const ChatOptions = chatOptions();
   const picks: string[] = [];
@@ -110,6 +136,7 @@ test("chat goal actions open from the first menu and stay out of More", async t 
   await press("Manage goal");
   assert.equal(root.root.findByType("ScrollView").findAllByType("Row")[0].props.subtitle, "With Pip");
   await press("New thread");
+  await act(async () => root.root.findByType("Modal").props.onDismiss());
   await press("Rename");
   await act(async () => root.root.findByType("Modal").props.onDismiss());
   assert.deepEqual(picks, ["goal", "goal", "new", "rename"]);
@@ -211,7 +238,7 @@ test("the native chat header guards the bot name and right-hand controls from sc
   const screen = readFileSync(resolve(__dirname, "../src/features/chat/ChatScreen.tsx"), "utf8");
   const barEnd = screen.match(/const barEnd = \(\s*<View[^>]*>(.*?)<\/View>\s*\);/s)?.[1];
   assert.ok(barEnd);
-  assert.match(barEnd, /\{meter\}.*<TodoButton .*?!collapseViews && viewsButton\}.*\{menu\}/s);
+  assert.match(barEnd, /\{meter\}.*<TodoButton .*?!collapseViews && headerAction\}.*\{menu\}/s);
   assert.match(screen, /headerRight:\s*\(\) => <ScrollToTopGuard>\{barEnd\}<\/ScrollToTopGuard>/);
   const headerTitle = screen.match(/headerTitle:(.*?)headerRight:/s)?.[1];
   assert.ok(headerTitle);
@@ -404,7 +431,7 @@ test("in-chat archive errors stay on the chat; regular archive leaves; restore s
 });
 
 test("Threads long-press menu in ChatBoard keeps both Archive/Restore and Delete with confirmation", async (t) => {
-  const main = makeChat({ id: "c-main", botId: "b1", title: "Main chat", main: true, time: 3000 });
+  const main = makeChat({ id: "c-main", botId: "b1", title: "Main chat", main: true, pinned: true, time: 3000 });
   const regular = makeChat({ id: "c-reg", botId: "b1", title: "Design review", time: 2000 });
   const archived = makeChat({ id: "c-arch", botId: "b1", title: "Archived thread", archived: true, time: 1000 });
   const ctx = threadsScreen({ chats: [main, regular, archived] });
@@ -416,7 +443,7 @@ test("Threads long-press menu in ChatBoard keeps both Archive/Restore and Delete
     return touchNode.findByType("HoldMenu" as never);
   };
 
-  // Active Main chat row keeps both Archive and destructive Delete.
+  // A pinned Main remains in Threads and keeps both Archive and destructive Delete.
   await view.touch("Main chat");
   const mainMenu = holdMenuFor("Main chat");
   const mainIds = (mainMenu.props.actions as { id: string; attributes?: { destructive?: boolean } }[]).map((a) => a.id);

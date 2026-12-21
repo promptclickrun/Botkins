@@ -1334,7 +1334,8 @@ function App() {
       (fresh || !picker.access.member || (!!picker.access.memberId && picker.access.memberId === chat?.createdBy)));
     const choice = projectChat ? agentPicks[projectChat.id]?.model ?? coordinatorDefault(projectChat, agent) ?? agent?.model ?? hostDefaults?.model
       : (!fresh ? chat?.model : undefined) ?? (!fresh && isRoutineChat(chat) ? hostDefaults?.routineModel : undefined) ?? target.model ?? hostDefaults?.model;
-    const isGroupChat = !projectChat && !fresh && (chat?.botIds?.length ?? 0) > 1;
+    const topicChannel = !fresh && !!chat?.topicChannel;
+    const isGroupChat = topicChannel || (!projectChat && !fresh && (chat?.botIds?.length ?? 0) > 1);
     const chatMembers = isGroupChat
       ? chat!.botIds!.map((id) => state!.bots.find((b) => b.id === id)!).filter(Boolean)
       : undefined;
@@ -1369,7 +1370,7 @@ function App() {
         stop={teamCan(state!, "chats", "control") ? () => void api.stop(key).catch(fail) : undefined}
         canUpload={teamCan(state!, "chats", "upload")}
         canVoice={teamCan(state!, "chats", "voice")}
-        botName={isGroupChat ? "The group" : (agent ?? target).name}
+        botName={topicChannel ? chat!.title : isGroupChat ? "The group" : (agent ?? target).name}
         botLook={(agent ?? target).look}
         botVoice={(agent ?? target).voice}
         asking={!fresh && state!.requests.some((request) => request.chatId === key && !request.detached)}
@@ -1384,6 +1385,7 @@ function App() {
         ) : undefined}
         startChat={fresh ? () => startRequest(key) : undefined}
         members={chatMembers}
+        topicChannel={topicChannel}
         teammates={chatTeammates?.length ? chatTeammates : undefined}
         people={chatPeople.length ? chatPeople : undefined}
         onTyping={canTyping ? (active) => void api["link.chat.typing"](key, active).catch(() => {}) : undefined}
@@ -1529,6 +1531,9 @@ function App() {
   const profileBot = state.bots.find((b) => b.id === profileId);
   const deferredChat = chatSwitching ? switchHold.shown : (targetChatDeferred ?? targetChatNow);
   const deferredBot = deferredChat ? state.bots.find((b) => b.id === deferredChat.botId) : undefined;
+  const messagePlaceholder = deferredChat?.topicChannel
+    ? "Message " + deferredChat.title + "…"
+    : (deferredChat?.botIds?.length ?? 0) > 1 ? "Message the group… Type @ to ask one bot" : "Message " + deferredBot?.name + "…";
   // A chat opened from a project shows in the project's workspace: its threads, the chat, its context ("project-chat-v1").
   const workspaceProject = deferredPage === "Projects" && deferredChat?.projectId ? state.projects?.find((p) => p.id === deferredChat.projectId) : undefined;
   const deferredProfileBot = state.bots.find((b) => b.id === deferredProfileId);
@@ -1977,7 +1982,7 @@ function App() {
             }
             composer={canChat ? composer(
               deferredChat.id,
-              deferredChat.projectChat ? "Message the project…" : (deferredChat.botIds?.length ?? 0) > 1 ? "Message the group… Type @ to ask one bot" : "Message " + deferredBot.name + "…",
+              deferredChat.projectChat ? "Message the project…" : messagePlaceholder,
             ) : null}
             openChat={(id, index) => open(id, index, "Projects")}
             openFreshChat={(id) => openNew(id, "Home")}
@@ -2001,7 +2006,7 @@ function App() {
             workspace={host}
             paneAsDrawer={sheet}
             row={
-              deferredPage === "Home" && collapsed && canViewAgents && (deferredChat.botIds?.length ?? 0) <= 1 ? (
+              deferredPage === "Home" && collapsed && canViewAgents && !deferredChat.topicChannel && (deferredChat.botIds?.length ?? 0) <= 1 ? (
                 <BotRow state={state} bot={deferredBot} face={botActivity(state, deferredBot.id)} actions={actions} canAdd={teamCan(state, "agents", "create")} />
               ) : undefined
             }
@@ -2028,7 +2033,7 @@ function App() {
             }
             composer={canChat ? composer(
               deferredChat.id,
-              (deferredChat.botIds?.length ?? 0) > 1 ? "Message the group… Type @ to ask one bot" : "Message " + deferredBot.name + "…",
+              messagePlaceholder,
             ) : null}
             openChat={open}
             openFreshChat={(id) => openNew(id, deferredPage === "Home" ? "Home" : "Chats")}

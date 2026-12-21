@@ -60,6 +60,7 @@ import {
   FolderKanban,
   FolderInput,
   FolderPlus,
+  Hash,
   Mail,
   MailOpen,
   MessageSquarePlus,
@@ -1115,7 +1116,7 @@ export function regenerateTitleItem(state: State, chat: Chat, fail: (error: unkn
     (host && !host.capabilities.includes("chat-title-regeneration-v1")) ||
     !teamCan(state, "chats", "manage") ||
     (member && chat.createdBy !== member.me.memberId) ||
-    chat.main || !(chat.count ?? chat.messages.length) ||
+    chat.main || chat.topicChannel || !(chat.count ?? chat.messages.length) ||
     chat.panelId ||
     chat.schedules?.some((entry) => entry.routine)
   ) return undefined;
@@ -1186,7 +1187,7 @@ function chatMenuItems(state: State, chat: Chat, actions: PageActions, ask: AskF
   ];
   return [
     ...common,
-    ...(mine && teamCan(state, "chats", "manage") ? [{
+    ...(!chat.topicChannel && mine && teamCan(state, "chats", "manage") ? [{
       label: "Rename…",
       icon: Pencil,
       run: () =>
@@ -1210,7 +1211,7 @@ function chatMenuItems(state: State, chat: Chat, actions: PageActions, ask: AskF
       run: () => run(actions, api().setChatFlags(chat.id, { archived: !chat.archived })),
     },
     // A chat in a project can leave it. Its next turn carries the transcript.
-    ...(!member && chat.projectId
+    ...(!member && !chat.topicChannel && chat.projectId
       ? [{ label: "Remove from project", icon: FolderMinus, run: () => run(actions, api().setChatProject(chat.id, null, "default")) }]
       : []),
     ...(canDelete ? ["separator", {
@@ -1379,6 +1380,7 @@ const ThreadRow = memo(function ThreadRow({
         <span className="rowtop">
           <strong>
             {chat.pinned && ctx.canChat && controls && <Pin size={12} className="row-pin" aria-label="Pinned" />}
+            {chat.topicChannel && <Hash size={13} className="row-pin" aria-label="Channel" />}
             {chat.title}
           </strong>
           <time>{time}</time>
@@ -1393,7 +1395,7 @@ const ThreadRow = memo(function ThreadRow({
             {card ? (
               <>
                 {createdBy && lastMessage?.role !== "user" && <>{createdBy} · </>}
-                {lastMessage?.text ? speaker + ": " + preview : names + " · No messages yet"}
+                {lastMessage?.text ? speaker + ": " + preview : chat.topicChannel ? chat.topicChannel.purpose || b.name + " (Lead)" : names + " · No messages yet"}
               </>
             ) : (
               <>

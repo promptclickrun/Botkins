@@ -30,6 +30,7 @@ export function ChatOptions({ main, started, contextSummary, actions, onClose, o
   const visible = actions.filter(action => !action.attributes?.hidden);
   const byId = new Map(visible.map(action => [action.id, action]));
   const newThread = byId.get("new");
+  const channel = byId.get("channel");
   const pin = byId.get("pin");
   const rename = byId.get("rename");
   const PinIcon = pin?.image === "pin.slash" ? PinOff : Pin;
@@ -45,7 +46,7 @@ export function ChatOptions({ main, started, contextSummary, actions, onClose, o
     if (Platform.OS === "ios") setAfterDismiss(() => () => onPick(id));
     else onPick(id);
   };
-  const priority = [newThread, pin, rename, clear, archive, restore, compact, reset, goal, todos, agents];
+  const priority = [newThread, channel, pin, rename, clear, archive, restore, compact, reset, goal, todos, agents];
   const more = visible.filter(a => !priority.includes(a))
     .flatMap(a => a.displayInline && a.subactions ? a.subactions : [a]);
   const choices = submenu && more.find(a => a.id === submenu)?.subactions;
@@ -107,7 +108,8 @@ export function ChatOptions({ main, started, contextSummary, actions, onClose, o
             ) : (
               <>
                 {newThread && <Row title={newThread.title} titleLines={0} subtitle={newThread.subtitle} disabled={newThread.attributes?.disabled}
-                  leading={<SquarePen {...icon} />} onPress={() => onPick("new")} />}
+                  leading={<SquarePen {...icon} />} onPress={() => openSheet("new")} />}
+                {channel && <Row title={channel.title} leading={<Pencil {...icon} />} onPress={() => openSheet("channel")} />}
                 {started && <Row title="Find in chat" leading={<Search {...icon} />} onPress={() => onPick("find")} />}
                 <Row title="Threads" leading={<MessagesSquare {...icon} />} onPress={() => onPick("threads")} />
                 {hasWork && <View style={divider} />}

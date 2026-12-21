@@ -4,7 +4,7 @@ import { act, createElement as el } from "react";
 import { mount, phoneModule } from "./render-phone";
 import { useApp } from "../src/state/store";
 import { barTabs } from "../src/state/tabs";
-import { browseHome, startBotId } from "../src/state/homeTarget";
+import { browseHome, homeSelection, startBotId } from "../src/state/homeTarget";
 import { homeChatIdOf } from "../src/state/bootCacheLogic";
 import { buildUnifiedHostsStatus } from "../src/state/unified";
 import { HOME_BOT_WAIT_MS, waitingForHomeBot } from "../src/features/home/homeBot";
@@ -69,15 +69,24 @@ test("a legacy start preference skips the prompt, including explicitly saved Inb
   assert.equal(locked.usePrefsReady.getState(), false);
 });
 
-test("unrelated writes don't turn a new phone's implicit Inbox into a chosen start screen", async () => {
+test("new phones open the primary Main directly, and browsing never overwrites that choice", async () => {
   const prefs = preferences(null);
   await prefs.loadPrefs();
   prefs.setPrefs({ haptics: false });
   await Promise.resolve();
   const again = prefs.restart();
   await again.loadPrefs();
-  assert.equal(again.usePrefs.getState().mainChat, "brief");
-  assert.equal(again.usePrefs.getState().startPromptSeen, false);
+  const saved = again.usePrefs.getState();
+  assert.equal(saved.mainChat, "carousel");
+  assert.equal(saved.startPromptSeen, true);
+  assert.equal(homeSelection(saved), "primary");
+  browseHome("b", homeSelection(saved), again.setPrefs);
+  assert.equal(useApp.getState().browsingHome, "b");
+  assert.equal(again.usePrefs.getState().homeBot, null);
+  useApp.setState({ browsingHome: undefined });
+  const view = await picker(again);
+  assert.equal(view.root.toJSON(), null);
+  await view.unmount();
 });
 
 async function picker(prefs: ReturnType<typeof preferences>, settings = false) {
@@ -113,7 +122,7 @@ test("the preview highlights the launch tab without rearranging a default or per
     await prefs.loadPrefs();
     const view = await picker(prefs, true);
     await view.tap("Start screen");
-    const expected = custom ? ["ChevronsUpDown", "ProjectsIcon", "MessageCircle", "Inbox", "ThreadsIcon"] : ["MessageCircle", "ThreadsIcon", "Inbox", "ChevronsUpDown"];
+    const expected = custom ? ["Ellipsis", "ProjectsIcon", "MessageCircle", "Inbox", "ThreadsIcon"] : ["MessageCircle", "ThreadsIcon", "Inbox", "Ellipsis"];
     for (const label of ["Inbox", "Chat", "Bots"]) {
       await view.tap(label);
       const icons = view.tree.findAll(node => node.props.size === 18 && expected.includes(String(node.type)));
@@ -128,7 +137,7 @@ test("the preview highlights the launch tab without rearranging a default or per
 
 test("a real presentation counts once even if interrupted; preview and dismissal leave the existing bar alone", async () => {
   useApp.setState({ synced: false, pairing: { serverId: "one" } as never });
-  const prefs = preferences(JSON.stringify({ bar: ["market"], allHidden: ["wiki"] }));
+  const prefs = preferences(JSON.stringify({ mainChat: "brief", startPromptSeen: false, bar: ["market"], allHidden: ["wiki"] }));
   await prefs.loadPrefs();
   const view = await picker(prefs);
   assert.equal(view.tree.findAllByType("Modal").length, 0);
@@ -136,7 +145,7 @@ test("a real presentation counts once even if interrupted; preview and dismissal
   const modal = view.tree.findByType("Modal");
   await act(async () => modal.props.onShow());
   await view.tap("Chat");
-  assert.deepEqual(view.tree.findByType("Menu").props.actions.map(a => a.title), ["Last used", "Pip", "Patch"]);
+  assert.deepEqual(view.tree.findByType("Menu").props.actions.map(a => a.title), ["Primary bot", "Last used", "Pip", "Patch"]);
   const restart = prefs.restart();
   await restart.loadPrefs();
   const next = await picker(restart);
@@ -155,13 +164,13 @@ test("a chosen Main survives browsing, restart and a primary computer change; Se
   useApp.setState({ synced: true, pairing: { serverId: "one" } as never });
   const prefs = preferences(null);
   await prefs.loadPrefs();
-  const view = await picker(prefs);
-  await act(async () => view.tree.findByType("Modal").props.onShow());
+  const view = await picker(prefs, true);
+  await view.tap("Start screen");
   await view.tap("Chat");
   const menu = view.tree.findByType("Menu").props;
-  await act(async () => menu.onPressAction({ nativeEvent: { event: menu.actions[2].id } }));
+  await act(async () => menu.onPressAction({ nativeEvent: { event: menu.actions[3].id } }));
   assert.equal(prefs.usePrefs.getState().startBot, null);
-  await view.tap("Set as default");
+  await view.tap("Save changes");
   await view.unmount();
   browseHome("a", prefs.usePrefs.getState().startBot, prefs.setPrefs);
   assert.equal(useApp.getState().browsingHome, "a");

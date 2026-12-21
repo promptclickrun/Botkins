@@ -532,12 +532,12 @@ function ChatViewBody({
   const [showChanges, setShowChanges] = useState(false);
   const [choosingProject, setChoosingProject] = useState(false);
   const hasText = !!state.streams[chat.id];
-  // Group chats: 2 to 6 bots answer in turn (desktop/groups.mjs).
+  // Channels keep a session per member, even with a single agent (desktop/groups.mjs).
   const members = (chat.botIds ?? [])
     .map((id) => state.bots.find((b) => b.id === id))
     .filter((b): b is Bot => !!b);
   // A project's own chat is a group underneath: one agent per message, picked in the composer ("project-chat-v1").
-  const group = !!chat.projectChat || (chat.botIds?.length ?? 0) >= 2;
+  const group = !!chat.projectChat || !!chat.topicChannel || (chat.botIds?.length ?? 0) >= 2;
   // A one-bot thread with a name of its own ("New chat" is the name of one that has none yet).
   const threadName = !group && !chat.main && !!chat.title && chat.title !== "New chat";
   const mine = !state.team || !("me" in state.team) || chat.createdBy === state.team.me.memberId;
@@ -2299,6 +2299,8 @@ function ChatViewBody({
           <small>
             {chat.projectChat
               ? "Project chat" + (members.length ? " · " + members.map((m) => m.name).join(", ") : "")
+              : chat.topicChannel
+              ? ["Channel", bot.name + " (Lead)", chat.topicChannel.purpose].filter(Boolean).join(" · ")
               : group
               ? chat.title === members.map((m) => m.name).join(", ")
                 ? "Group chat · " + members.length + " bots"
@@ -2457,10 +2459,17 @@ function ChatViewBody({
                   <BotAvatar key={m.id} bot={m} size={80} animated={false} />
                 ))}
               </span>
-              <h2>Start the group chat</h2>
-              <p>
-                {members.map((m) => m.name).join(", ")} answer in turn. Type @ to ask one bot, or @everyone.
-              </p>
+              <h2>{chat.topicChannel ? chat.title : "Start the group chat"}</h2>
+              {chat.topicChannel ? (
+                <p>
+                  {chat.topicChannel.purpose && <>{chat.topicChannel.purpose}<br /></>}
+                  {members.length > 1
+                    ? bot.name + " is the Lead and answers when it’s unclear who should reply. Type @ to ask someone directly."
+                    : "Start a conversation with " + bot.name + ". You can pick it up here anytime."}
+                </p>
+              ) : (
+                <p>{members.map((m) => m.name).join(", ")} answer in turn. Type @ to ask one bot, or @everyone.</p>
+              )}
             </div>
           )}
           {chat.messages.length === 0 && !timelineBusy && !pending.length && !group && (

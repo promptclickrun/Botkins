@@ -14,7 +14,6 @@ function loadChatProject({ api = {}, isCurrent = () => true, alert = (..._args: 
     "@react-native-menu/menu": { MenuView: stub("MenuView") },
     "lucide-react-native": {
       ChevronDown: stub("ChevronDown"),
-      FolderGit2: stub("FolderGit2"),
       FolderKanban: stub("FolderKanban"),
       X: stub("X"),
     },
@@ -96,6 +95,20 @@ test("ProjectPill shows only the selected project name and keeps mode/folder in 
     const mode = menu.props.actions[1];
     assert.equal(mode.subtitle, "Auto-approve");
     assert.equal(mode.subactions.find(item => item.state === "on").subtitle, "Runs commands without asking.");
+    const folders = menu.props.actions[2].subactions;
+    assert.equal(folders.find(item => item.state === "on").subtitle, "Project default");
+  } finally {
+    await unmount();
+  }
+});
+
+test("a topic channel cannot be moved into a project", async () => {
+  const { ProjectPill, runProjectChoice } = loadChatProject();
+  const chat: ChatSummary = { id: "c2", botId: "alfie", title: "Trips", time: 1, count: 0, topicChannel: { purpose: "Plan travel" } };
+  const { root, unmount } = await mount(el(ProjectPill, { chat, projects: [project], settings: undefined, bots: new Map([[bot.id, bot]]) }));
+  try {
+    assert.equal(root.toJSON(), null);
+    assert.equal(runProjectChoice(chat, "project:p1"), false);
   } finally {
     await unmount();
   }

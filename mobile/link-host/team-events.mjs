@@ -3,7 +3,8 @@ import { randomUUID } from "node:crypto";
 export const EVENT_LIMIT = 500;
 const labels = {
   send: "Sent a message", stop: "Stopped a turn", sendNow: "Released a queued message", unqueue: "Removed a queued message",
-  createChat: "Started a chat", createGroupChat: "Started a group chat", deleteChat: "Deleted a chat", forkChat: "Forked a chat",
+  createChat: "Started a chat", createGroupChat: "Started a group chat",
+  createTopicChannel: "Created a channel", updateTopicChannel: "Updated a channel", deleteChat: "Deleted a chat", forkChat: "Forked a chat",
   exportChatText: "Exported a chat", respond: "Answered a request", saveWikiPage: "Edited a wiki page",
   addTodo: "Added a checklist item", updateTodo: "Changed a checklist item", moveTodo: "Moved a checklist item", deleteTodo: "Removed a checklist item",
   addProjectArtifact: "Shared a file", removeProjectArtifact: "Unshared a file", "artifacts.read": "Read an attachment",
@@ -28,7 +29,7 @@ export function operation(method, args, answer) {
   if (method === "artifacts.read" && args[1]?.offset > 0) return;
   const choice = method === "workflowRespondApproval" ? args[2] : args[1];
   const detail = ["workflowRespondApproval", "reviewTask", "moveTask", "taskStageGate"].includes(method) && decision.has(choice) ? " · " + choice.replaceAll("_", " ") : "";
-  const created = ["saveTask", "createChat", "createGroupChat", "addBot", "createRoutine", "workflowCreate"].includes(method);
+  const created = ["saveTask", "createChat", "createGroupChat", "createTopicChannel", "addBot", "createRoutine", "workflowCreate"].includes(method);
   const target = created ? objectId(answer?.id ?? answer) : ["saveWikiPage", "artifacts.read", "saveSkill", "removeSkill", "addBot"].includes(method) ? "" : objectId(args[0]);
   return [labels[method] + detail, target];
 }

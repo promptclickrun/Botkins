@@ -19,7 +19,7 @@ const one = (context, what) => {
 };
 /** The chat's name as a sentence shows it: its title, and its id. */
 const named = (chat) => JSON.stringify(safe(chat.title)) + " (" + chat.id + ")";
-const state = (chat) => [chat.working && "working", chat.pinned && "pinned", chat.archived && "archived", chat.unread && "unread", chat.group && "group"].filter(Boolean).join(", ");
+const state = (chat) => [chat.working && "working", chat.pinned && "pinned", chat.archived && "archived", chat.unread && "unread", chat.topicChannel ? "channel" : chat.group && "group"].filter(Boolean).join(", ");
 /**
  * What yolo mode gives, shown before the yes: the chat, the project and its folder, and what the mode does.
  * It goes to standard error whatever --yes and --json say, as the text of a plugin that runs commands does.
@@ -37,7 +37,10 @@ const chatText = (chat) =>
   [
     safe(chat.title) + "   " + chat.id,
     chat.hostName ? "Host: " + safe(chat.hostName) : null,
-    "With: " + (chat.group ? chat.bots.map((name) => safe(name ?? "a bot that is gone")).join(", ") + " (a group chat)" : safe(chat.bot ?? "a bot that is gone")),
+    chat.topicChannel
+      ? "With: " + chat.bots.map((name, i) => safe(name ?? "a bot that is gone") + (i === 0 ? " (Lead)" : "")).join(", ")
+      : "With: " + (chat.group ? chat.bots.map((name) => safe(name ?? "a bot that is gone")).join(", ") + " (a group chat)" : safe(chat.bot ?? "a bot that is gone")),
+    chat.topicChannel?.purpose ? "Purpose: " + safe(chat.topicChannel.purpose) : null,
     "Messages: " + chat.messages + (state(chat) ? "   (" + state(chat) + ")" : ""),
     chat.project ? "Project: " + safe(chat.project) + " (" + chat.mode + ")" : chat.mode !== "default" ? "Mode: " + chat.mode : null,
     ...(chat.forks ?? []).map(f => (f.id === chat.activeFork ? "Active fork: " : "Fork: ") + f.name + " (" + f.id + ")"),
@@ -528,6 +531,42 @@ export const chatsCommands = {
           // (By the ids that were shown, so that a name that matches another project later is not the one that is used.)
           const target = none ? { none: true } : to !== undefined ? { project: look.projectId } : {};
           context.print(await context.client.call("chats.project", chat.id, { ...target, ...(folder && { folder }), ...(mode !== undefined && { mode }), ...(agreed && { agreed: true }) }), (done) => named(done) + (done.project ? " is in the project " + JSON.stringify(safe(done.project)) + " (" + done.mode + ")." : " is in no project (" + done.mode + ")."));
+        },
+      },
+      channel: {
+        summary: "Keep a conversation about one topic with one or more bots",
+        commands: {
+          create: {
+            summary: "Start a channel with a Lead and up to five other bots",
+            usage: "botkins chats channel create <title> <lead> [<bot>…] [--purpose <text>]",
+            options: { purpose: { type: "string", value: "text", about: "What this channel is for" } },
+            details: "The first bot is the Lead. A specialist can answer a clear request. The Lead answers when it’s unclear who should reply. Use @ to ask a specific bot.",
+            async run(context) {
+              const [title, ...bots] = context.args;
+              if (!bots.length || bots.length > 6) throw usage("Give the channel a title, then name 1 to 6 bots, Lead first.");
+              context.print(await context.client.call("chats.channel.create", bots, title, context.options.purpose ?? ""), chatText);
+            },
+          },
+          edit: {
+            summary: "Change a channel's title, purpose or team and keep its history",
+            usage: "botkins chats channel edit <chat> [<lead> [<bot>…]] [--title <text>] [--purpose <text>] [--yes]",
+            options: {
+              title: { type: "string", value: "text", about: "The new channel title" },
+              purpose: { type: "string", value: "text", about: "The new purpose. An empty string clears it" },
+              ...YES,
+            },
+            details: "To change the team, name everyone who should stay or join, Lead first. Leave the team out to keep it.",
+            async run(context) {
+              const [ref, ...bots] = context.args;
+              const { title, purpose } = context.options;
+              if (!ref || bots.length > 6 || (!bots.length && title === undefined && purpose === undefined)) throw usage("Name a channel, then give --title, --purpose or 1 to 6 bots, Lead first.");
+              const found = await context.client.call("chats.get", ref);
+              if (!found.topicChannel) throw new CliError("Choose a topic channel.");
+              if (bots.length && !(await confirm(context, "Replace the team in " + named(found) + " with " + bots.map((name) => safe(name)).join(", ") + "? Bots left out will leave the channel."))) return EXIT.failed;
+              const edits = { title, purpose, ...(bots.length && { bots, agreed: true }) };
+              context.print(await context.client.call("chats.channel.edit", found.id, edits), chatText);
+            },
+          },
         },
       },
       group: {

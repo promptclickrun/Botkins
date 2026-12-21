@@ -43,7 +43,11 @@ export function PhoneDock({ state, descriptors, emitter, navigateToTab, insets: 
   const right = insets.right + (shape.margins?.marginRight ?? 0);
   const canStart = useCanStartThread(useCan("chats", "create"));
   const keyboard = useDockCovered();
-  const current = state.routes[state.index]?.key;
+  const activeRoute = state.routes[state.index];
+  const current = activeRoute?.key;
+  const chatHome = usePrefs(p => p.mainChat === "carousel");
+  // Main has its own pencil for starting directly with the agent on screen.
+  const hasChatHeader = activeRoute?.name === "conversation" && chatHome;
   const { routes } = state;
   const pins = useAppShortcuts();
   const saved = usePrefs(p => p.bar);
@@ -72,7 +76,7 @@ export function PhoneDock({ state, descriptors, emitter, navigateToTab, insets: 
               const { app, space: source } = route.app;
               const Icon = coverIcon(app);
               return <Tap key={app.id} hitSlop={0} feel="select" accessibilityRole="tab" accessibilityLabel={app.title} onPress={() => openPanel(source.id, app.id)} style={{ flex: 1, minWidth: 0, alignItems: "center", justifyContent: "center", gap: 2 }}>
-                <Icon size={22} color={colors.ink} />
+                <Icon size={20} color={colors.ink} />
                 <T variant="caption" numberOfLines={1} adjustsFontSizeToFit maxFontSizeMultiplier={1.1} style={{ fontSize: 11, lineHeight: 14 }}>{app.title}</T>
               </Tap>;
             }
@@ -83,7 +87,7 @@ export function PhoneDock({ state, descriptors, emitter, navigateToTab, insets: 
               accessibilityLabel={count ? `${title}, ${count}` : title} accessibilityState={{ selected }}
               onPress={() => route === more ? router.push("/drawer" as Href) : select(route.key)}
               style={{ flex: 1, borderRadius: size / 2, alignItems: "center", justifyContent: "center", gap: 2, backgroundColor: selected ? tint(colors.ink, 0.1) : undefined }}>
-              {tabBarIcon?.({ focused: selected, color, size: 22 })}
+              {tabBarIcon?.({ focused: selected, color, size: 20 })}
               <T variant="caption" color={color} numberOfLines={1} adjustsFontSizeToFit maxFontSizeMultiplier={1.1} style={{ fontSize: 11, lineHeight: 14 }}>{title}</T>
               {!!count && <View style={{ position: "absolute", top: 0, right: 0, minWidth: 16, borderRadius: 9, paddingHorizontal: 3, backgroundColor: badge.background }}>
                 <T center variant="caption" color={badge.text} maxFontSizeMultiplier={1} style={{ fontSize: 10, lineHeight: 16 }}>{Number(count) > 99 ? "99+" : count}</T>
@@ -92,9 +96,9 @@ export function PhoneDock({ state, descriptors, emitter, navigateToTab, insets: 
           })}
         </View>
       </Glass>
-      {canStart && <Tap sink={1} hitSlop={0} accessibilityLabel="New thread" onPress={() => router.push("/chat/new")}>
+      {canStart && !hasChatHeader && <Tap sink={1} hitSlop={0} accessibilityLabel="New thread" onPress={() => router.push("/chat/new")}>
         <Glass interactive style={{ width: size, height: size, borderRadius: size / 2, alignItems: "center", justifyContent: "center" }}>
-          <SquarePen size={22} strokeWidth={1.8} color={colors.ink} />
+          <SquarePen size={20} strokeWidth={1.8} color={colors.ink} />
         </Glass>
       </Tap>}
     </View>

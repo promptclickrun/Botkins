@@ -563,6 +563,15 @@ Decided by the owner on 2026-11-20: "the owner should be able to [open a member'
 - **Notifications do not change**: they already go only to a chat's or a space's people.
 - **Words, both apps:** the switch **Admin mode** in Settings › Team, with the line "See every member's spaces, bots and chats." While it is on, the tag **Admin mode** beside the computer's name.
 
+## Topic channels (`topic-channel-v1`)
+
+A topic channel is a persistent conversation with one to six bots on one computer. It has its own messages, separate from each bot’s Main chat and from connections to messaging apps. The chat summary contains `topicChannel: { purpose: string }`, `botIds` and `botId`. The first bot in `botIds` is the Lead and matches `botId`. One bot replies per message. An explicit @mention takes priority, followed by a clear match to a specialist. The Lead answers when the choice is unclear.
+
+- `createTopicChannel(botIds, title, purpose)` returns the new chat ID. A member needs the same permissions as for a group chat, including access to every bot.
+- `updateTopicChannel(chatId, botIds, title, purpose)` returns the same chat ID and keeps the conversation. The owner or the channel’s creator can edit it. Members also need chat management permission and access to all current and proposed bots.
+
+Supply distinct bot IDs in Lead-first order. The name has 1 to 120 characters and the optional description has up to 500. Send an empty string for no description. Check the target computer’s capability before offering either change. Existing group chats keep their usual reply behavior.
+
 ## Sections on the Chats screen (`chat-sections-v1`)
 
 Asked for by the owner on 2026-11-20: a person makes sections on the Chats screen, and puts a chat in one by a hold and a move, or from the chat's menu.

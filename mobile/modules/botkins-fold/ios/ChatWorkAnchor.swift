@@ -152,7 +152,8 @@ final class ChatWorkAnchor: ExpoView {
   }
 
   private func icon(for info: [String: String]) -> UIImage? {
-    let symbol = UIImage(systemName: info["symbol"] ?? "circle")
+    // Scale only the glyph. UIKit keeps the item’s full hit area on either rail.
+    let symbol = UIImage(systemName: info["symbol"] ?? "circle", withConfiguration: UIImage.SymbolConfiguration(pointSize: 18, weight: .regular))
     guard let value = info["value"], !value.isEmpty, let symbol else { return symbol }
     let size = CGSize(width: 44, height: 41)
     return UIGraphicsImageRenderer(size: size).image { renderer in

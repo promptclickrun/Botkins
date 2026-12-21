@@ -63,6 +63,76 @@ function setup(t, reply) {
 /** Each bot echoes its name; the prompt it got is recorded in log.sent. */
 const named = (ws) => (id) => ws.state.bots.find((b) => id.endsWith("-" + b.id))?.name;
 
+test("a topic keeps its history and each continuing member's session through edits and a restart", async (t) => {
+  const { ws, dir, client, log } = setup(t, async () => ({ data: { content: "Done." } }));
+  const id = ws.createTopicChannel(["pip"], "Shop plans", "Prepare to open");
+  const chat = ws.chat(id);
+  await ws.send(id, "What should we do?");
+  assert.equal(chat.title, "Shop plans");
+  assert.equal(chat.titleSet, true);
+  assert.throws(() => ws.agents.renameChat(id, "Another name"), /Edit channel/);
+  await assert.rejects(ws.summaries.regenerate(id), /can't be regenerated/);
+  assert.equal(await ws.summaries.summarize(id), null);
+  assert.deepEqual(ws.state.runs[0].speakers, ["pip"]);
+  const first = chat.members.pip;
+  const pipSession = memberSessionId(chat, "pip");
+  assert.equal(ws.updateTopicChannel(id, ["scout", "pip", "patch"], "Bike shop", "Plan our launch"), id);
+  assert.equal(chat.botId, "scout");
+  assert.equal(chat.members.pip, first);
+  await ws.send(id, "What else do we need?");
+  const scoutSession = memberSessionId(chat, "scout");
+  assert.deepEqual(ws.state.runs[0].speakers, ["scout"]);
+  assert.equal(ws.snapshot().chats.find((c) => c.id === id).topicChannel.purpose, "Plan our launch");
+  assert.match(log.sent.at(-1)[1], /Pip: Done\./);
+  assert.match(log.configs.get(scoutSession).systemMessage.content, /The Lead is Scout.*Plan our launch/);
+  await ws.send(id, "@Pip can you check that?");
+  assert.deepEqual(log.resumed, [pipSession]);
+  assert.match(log.sent.at(-1)[1], /Scout: Done\./);
+  ws.updateTopicChannel(id, ["scout"], "Bike shop", "Plan our launch");
+  await tick();
+  assert.deepEqual(log.deleted, [pipSession]);
+  assert.deepEqual(Object.keys(chat.members), ["scout"]);
+  const again = new Workspace(join(dir, "data"), client, () => {});
+  const saved = again.chat(id);
+  assert.deepEqual(saved.topicChannel, { purpose: "Plan our launch" });
+  assert.deepEqual(saved.botIds, ["scout"]);
+  assert.equal(saved.botId, "scout");
+  assert.equal(saved.messages.length, 6);
+  await again.send(id, "Keep going.");
+  assert.equal(log.resumed.at(-1), scoutSession);
+  assert.equal(saved.title, "Bike shop");
+  again.updateTopicChannel(id, ["pip", "scout"], "Bike shop", "Plan our launch");
+  assert.notEqual(memberSessionId(saved, "pip"), pipSession);
+  await again.agents.deleteBot("pip");
+  assert.equal(again.chat(id).botId, "scout");
+  assert.deepEqual(again.chat(id).botIds, ["scout"]);
+  assert.equal(again.chat(id).messages.length, 8);
+});
+
+test("a busy channel blocks edits and delivers queued requests to their own agents", async (t) => {
+  const started = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  const { ws, log } = setup(t, async () => {
+    started.resolve();
+    await release.promise;
+    return { data: { content: "Done." } };
+  });
+  const id = ws.createTopicChannel(["pip", "scout", "patch"], "Plans");
+  const turn = ws.send(id, "Start now.");
+  await started.promise;
+  assert.throws(() => ws.updateTopicChannel(id, ["scout"], "New"), /Finish the reply/);
+  ws.submit(id, "@Scout research this", { delivery: "queue" });
+  ws.submit(id, "@Patch check the code", { delivery: "queue" });
+  release.resolve();
+  await turn;
+  for (let i = 0; i < 100 && (ws.active.has(id) || ws.queues.has(id)); i++) {
+    await ws.active.get(id)?.done;
+    await tick();
+  }
+  assert.deepEqual(ws.chat(id).messages.filter((m) => m.role === "assistant").map((m) => m.botId), ["pip", "scout", "patch"]);
+  assert.equal(log.sent.length, 3);
+});
+
 test("two members answer in order, each from its own session, and the second sees the first", async (t) => {
   let ws;
   const ctx = setup(t, async (id) => ({ data: { content: named(ws)(id) + " here." } }));

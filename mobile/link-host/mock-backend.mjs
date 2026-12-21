@@ -1,6 +1,7 @@
 import { DemoImages, IMAGE_TURN } from "./mock-images.mjs";
 import { decide as decideLearning, hostAllows, ownerBot } from "./learning-rules.mjs";
 import { setReaction } from "./message-reactions.mjs";
+import { responders, validateTopicChannel } from "./topic-channels.mjs";
 import { changedFolders, repositoryName } from "./project-folders.mjs";
 // A stand-in for the desktop app, for developing and testing the phone app without it.
 // It keeps a small workspace in memory, shaped like the desktop's, and answers a message with a
@@ -44,6 +45,12 @@ import { carouselOrderField, chatChipOrderField, CHAT_DISPLAY_SWITCHES_CAP, chat
 import { TASK_FACTORY_CAPABILITY, taskFiltersField } from "./task-factory.mjs";
 
 const now = () => Date.now();
+
+function topicFields(backend, botIds, title, purpose = "") {
+  validateTopicChannel(botIds, title, purpose);
+  if (botIds.some((id) => backend.bot(id).hidden)) throw new Error("Choose available agents for the channel.");
+  return { botId: botIds[0], botIds: [...botIds], title: title.trim(), titleSet: true, topicChannel: { purpose: purpose.trim() } };
+}
 
 /** A bot's profile files and what each is for, as the computer lists them (desktop/bot-profile-files.mjs). */
 const PROFILE_FILES = [
@@ -1700,6 +1707,7 @@ export class MockBackend {
     // "project-jobs-v1": BOTKINS_DEV_JOBS=off is a computer from before jobs.
     if (process.env.BOTKINS_DEV_JOBS !== "off") this.capabilities.push("project-jobs-v1");
     this.capabilities.push("host-resources-v1", "telemetry-v1", PROACTIVE_HOURS);
+    if (process.env.BOTKINS_DEV_TOPIC_CHANNELS !== "off") this.capabilities.push("topic-channel-v1");
     // "project-chat-v1": a project's own chat, the agent and model picked per message. BOTKINS_DEV_PROJECT_CHAT=off is an older computer.
     if (process.env.BOTKINS_DEV_PROJECT_CHAT !== "off") this.capabilities.push("project-chat-v1");
     // "project-coordinator-v1": a project's Coordinator, Brief, threads and result cards. BOTKINS_DEV_COORDINATOR=off is an older computer.
@@ -2656,7 +2664,7 @@ export class MockBackend {
     if (!chat) throw new Error("This chat isn't on this computer.");
     const project = chat.projectId ? this.state.projects.find((p) => p.id === chat.projectId) : undefined;
     const folders = project?.folders ?? [];
-    const group = (chat.botIds?.length ?? 0) > 1;
+    const group = chat.topicChannel || (chat.botIds?.length ?? 0) > 1;
     const working = group ? null : folders.includes(chat.folder) ? chat.folder : project?.folder ?? (folders[0] || null) ?? DEMO_BOT_FILES + chat.botId;
     const roots = [];
     const add = (path, kind) => path && !roots.some((root) => root.path === path) && roots.push({ path, kind });
@@ -3134,7 +3142,8 @@ export class MockBackend {
     const finished = now();
     if (turn.stopped) Object.assign(run, { status: "Stopped", finished });
     else Object.assign(run, { status: "Completed", finished, summary: "Worked for " + Math.max(1, Math.round((finished - run.time) / 1000)) + "s · " + (run.steps?.length ?? 0) + " step", usage: { input: 1800, output: 240 } });
-    if (said) chat.messages.push({ role: "assistant", text: said, runId: run.id, time: finished, ...(chat.projectChat && chat.lastAgent && { botId: chat.lastAgent }) });
+    const speaker = chat.topicChannel ? run.speakers?.[0] : chat.projectChat && chat.lastAgent;
+    if (said) chat.messages.push({ role: "assistant", text: said, runId: run.id, time: finished, ...(speaker && { botId: speaker }) });
     chat.time = finished;
     if (!isRoutineChat(chat)) chat.unread = true;
     // "project-coordinator-v1": a thread's first result is a card in its project's chat.
@@ -3409,6 +3418,13 @@ export class MockBackend {
     },
     deleteBot(id) {
       this.bot(id);
+      const channels = this.state.chats.filter((chat) => chat.topicChannel && chat.botIds.includes(id));
+      if (channels.some((chat) => this.turns.has(chat.id))) throw new Error("Wait for this agent to finish replying.");
+      for (const channel of channels) {
+        if (channel.botIds.length === 1) continue; // The last member's channel goes with that bot.
+        channel.botIds = channel.botIds.filter((member) => member !== id);
+        channel.botId = channel.botIds[0];
+      }
       this.state.bots = this.state.bots.filter((b) => b.id !== id);
       forgetBotSwitches(this.state, id);
       for (const plugin of this.plugins.installed) {
@@ -4578,6 +4594,22 @@ export class MockBackend {
       this.state.chats.unshift(chat);
       return chat.id;
     },
+    createTopicChannel(botIds, title, purpose) {
+      const fields = topicFields(this, botIds, title, purpose);
+      const person = this.caller?.id ?? "owner";
+      const chat = { id: "chat-" + randomUUID().slice(0, 8), ...fields, time: now(), createdAt: now(), messages: [],
+        ...(person !== "owner" && { createdBy: person }) };
+      this.state.chats.unshift(chat);
+      return chat.id;
+    },
+    updateTopicChannel(id, botIds, title, purpose) {
+      const chat = this.chat(id);
+      if (!chat.topicChannel) throw new Error("Choose a topic channel to edit.");
+      if (this.turns.has(id) || this.state.queued?.[id]?.length || this.state.requests?.some((r) => r.chatId === id))
+        throw new Error("Finish the reply, waiting messages and questions before editing this channel.");
+      Object.assign(chat, topicFields(this, botIds, title, purpose));
+      return id;
+    },
     setChatFlags(id, flags) {
       const chat = this.chat(id);
       if (flags.archived && chat.main) throw new Error("Main chat stays in your chats.");
@@ -4595,12 +4627,13 @@ export class MockBackend {
       }
     },
     renameChat(id, title) {
+      if (this.chat(id).topicChannel) throw new Error("Use Edit channel to change this channel's name.");
       if (this.chat(id).main) throw new Error("Main chat keeps its name.");
       Object.assign(this.chat(id), { title: text(title, 120, "title"), titleSet: true });
     },
     regenerateChatTitle(id) {
       const chat = this.chat(id);
-      if (chat.main || chat.temporary || chat.panelId || isRoutineChat(chat)) throw new Error("This chat's title can't be regenerated.");
+      if (chat.main || chat.topicChannel || chat.temporary || chat.panelId || isRoutineChat(chat)) throw new Error("This chat's title can't be regenerated.");
       const opening = chat.messages.find((message) => message.role === "user" && message.text?.trim());
       if (!opening) throw new Error("Send a message before regenerating the title.");
       return (chat.title = opening.text.trim().replace(/\s+/g, " ").slice(0, 80));
@@ -4794,6 +4827,7 @@ export class MockBackend {
       const chat = this.chat(chatId);
       if (this.turns.has(chatId)) throw new Error("Wait for the reply to finish before changing the project.");
       if (chat.projectChat) throw new Error("A project's own chat stays in its project.");
+      if (chat.topicChannel) throw new Error("Channels stay separate from projects. Start a chat in the project instead.");
       const project = projectId && this.state.projects.find((p) => p.id === projectId);
       if (projectId && !project) throw new Error("This project no longer exists.");
       if (chat.botIds?.length > 1 && project?.folder) throw new Error("Group chats are text only, so they can't use a project with a folder.");
@@ -4842,10 +4876,12 @@ export class MockBackend {
         if (!chat.botIds.includes(agent.botId)) chat.botIds.push(agent.botId);
         chat.lastAgent = agent.botId;
       }
+      const channelSpeaker = chat.topicChannel ? responders(chat, this.state.bots, prompt)[0]?.id : undefined;
       const clientMessageId = options?.clientMessageId;
       const tag = typeof clientMessageId === "string" && /^[A-Za-z0-9_-]{1,80}$/.test(clientMessageId) ? { clientMessageId } : {};
       if (this.turns.has(id)) {
-        if (options?.delivery === "steer" && this.turns.get(id).steer?.(prompt, tag.clientMessageId)) return;
+        if (options?.delivery === "steer" && (!channelSpeaker || this.state.speakers[id] === channelSpeaker) &&
+            this.turns.get(id).steer?.(prompt, tag.clientMessageId)) return;
         (this.state.queued[id] ??= []).push({ id: randomUUID(), text: prompt, ...tag, ...(options?.author && { author: options.author }), ...(options?.voiceId && { voiceId: options.voiceId }) });
         return;
       }
@@ -4862,13 +4898,17 @@ export class MockBackend {
             .map((a) => ({ name: typeof a.name === "string" && a.name ? a.name : a.path.split(/[\\/]/).pop() || "file", path: a.path, kind: a.kind === "directory" ? "directory" : "file" }))
         : [];
       const run = { id: "run-" + randomUUID().slice(0, 8), chatId: id, title: scheduled?.name ?? prompt.slice(0, 80), time: now(), status: "Working", detail: "", ...(options?.notify === false && { notify: false }), ...(scheduled?.deliver?.to === "none" && { noOutput: true }), ...(scheduled && { trigger: "scheduled", scheduleId: scheduled.id }) };
+      if (channelSpeaker) {
+        run.speakers = [channelSpeaker];
+        this.state.speakers[id] = channelSpeaker;
+      }
       this.state.runs.unshift(run);
       const clientTz = !options?.author?.memberId && !scheduled && typeof options?.tz === "string" && options.tz.trim().length > 0 && options.tz.trim().length <= 64
         ? (() => { try { new Intl.DateTimeFormat("en-US", { timeZone: options.tz.trim() }); return options.tz.trim(); } catch { return undefined; } })()
         : undefined;
       addUserMessage(chat, { role: "user", text: prompt, ...tag, ...(clientTz && { tz: clientTz }), ...(agent && { agent }), runId: run.id, time: now(), ...(options?.author && { author: options.author }), ...(attachments.length && { attachments }), ...(typeof options?.quote === "string" && options.quote && { quote: options.quote }) }, options?.voiceId);
       if (attachments.length) {
-        const botId = agent?.botId ?? chat.botId;
+        const botId = channelSpeaker ?? agent?.botId ?? chat.botId;
         const messageIndex = chat.messages.length - 1;
         const project = chat.projectChat && chat.projectId ? this.state.projects.find((p) => p.id === chat.projectId) : null;
         for (const file of attachments) {
@@ -4887,7 +4927,7 @@ export class MockBackend {
           }
         }
       }
-      const first = chat.title === "New chat";
+      const first = !chat.topicChannel && chat.title === "New chat";
       if (first) chat.title = prompt.slice(0, 40);
       chat.time = now();
       // With auto-summarize on, the first message is named a moment later, while the bot replies, as on the desktop.
@@ -4907,9 +4947,10 @@ export class MockBackend {
         this.state.panels.push({ ...(spaceId && { spaceId }), ...(chat.createdBy && { createdBy: chat.createdBy }), id: "panel-" + randomUUID().slice(0, 8), key: randomUUID().slice(0, 8), botId: chat.botId, chatId: id, title: clip(what.split("\n")[0], 40), hidden: false, size: "small", revision: 1, updatedAt: now(), routine: null, blocks: [{ type: "markdown", text: "A made-up panel for: " + what }], asks: ["Add last week's numbers", "Make it a chart"] });
       }
       // In a project chat the picked agent answers: the demo's turn writes as the chat's bot, so it is that bot for the turn.
-      const speaker = agent ? chat.lastAgent : undefined;
-      if (speaker) chat.botId = speaker;
+      const speaker = agent ? chat.lastAgent : channelSpeaker;
+      if (agent) chat.botId = speaker;
       this.turn(chat, run, prompt).then(() => {
+        if (channelSpeaker && !this.turns.has(id)) delete this.state.speakers[id];
         if (!speaker) return;
         for (const message of chat.messages) if (message.runId === run.id && message.role === "assistant" && !message.botId) message.botId = speaker;
         this.changed();

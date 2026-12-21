@@ -2,7 +2,8 @@
 // running threads join the list's native spinner. Gestures and the drag belong to ChatBoard.
 import type { OnViewableItemsChangedInfo } from "@legendapp/list/react-native";
 import type { MenuAction } from "@react-native-menu/menu";
-import { Archive, ChevronDown, ChevronRight, ChevronUp, Mail, MailOpen, Pin, Search } from "lucide-react-native";
+import { router, type Href } from "expo-router";
+import { Archive, ChevronDown, ChevronRight, ChevronUp, Mail, MailOpen, Pin, Plus, Search } from "lucide-react-native";
 import { memo, use, useLayoutEffect, useRef, useSyncExternalStore } from "react";
 import { Animated as NativeAnimated, Easing, Text, View, type ViewStyle } from "react-native";
 import Animated from "react-native-reanimated";
@@ -12,9 +13,13 @@ import { BotAvatar, HoldMenu, radius, space, Tap, type Theme, tint, useMotion } 
 import { clockTime } from "@/state/time";
 import { completedOf } from "./threadsOrder";
 import { trackResource } from "@/state/ledger";
+import { ChannelIcon } from "./ChannelIcon";
+import { isChannel } from "./channelRows";
+import { useCanEditTopicChannel } from "./useTopicChannelAccess";
+import { regenerateTitleAction } from "./titleActions";
 import { SWIPE_READ } from "./readSwipe";
 import { type RowNode, ThreadBoardContext, type ThreadLook, ThreadLookContext, useRowTouch } from "./threadBoard";
-import type { ArchivedItem, ChatItem, EmptyItem, LabelItem, PinItem, ThreadItem, WorkersItem } from "./threadItems";
+import type { ArchivedItem, ChannelsItem, ChatItem, EmptyItem, LabelItem, PinItem, ThreadItem, WorkersItem } from "./threadItems";
 import { ThreadWorkers } from "./workers";
 
 /** The row's sizes. `estimate` is what the list assumes of a row it has not measured yet. */
@@ -149,10 +154,11 @@ export function ChatRowBody({ item, state, look, inList = false }: { item: ChatI
   const waiting = state === "waiting" || state === "needs-input";
   const live = threadActivity(item, state);
   const time = completedOf(item.chat);
+  const channel = isChannel(item.chat);
   return (
     <>
       <View style={ICON_BOX}>
-        <Participants item={item} />
+        {channel ? <ChannelIcon chat={item.chat} colors={colors} /> : <Participants item={item} />}
         {item.unread && <View style={{ position: "absolute", start: -4, top: 0, width: 8, height: 8, borderRadius: 4, backgroundColor: colors.accent }} />}
       </View>
       <View style={TEXTS}>
@@ -161,7 +167,8 @@ export function ChatRowBody({ item, state, look, inList = false }: { item: ChatI
             {item.title}
           </Text>
           {inList && item.running && !waiting && <ThreadSpinner rowKey={item.key} color={colors.ink} />}
-          {!live && time > 0 && Number.isFinite(new Date(time).getTime()) && (
+          {channel && item.chat.pinned && <Pin size={15} color={colors.muted} />}
+          {!channel && !live && time > 0 && Number.isFinite(new Date(time).getTime()) && (
             <Text maxFontSizeMultiplier={SCALE} numberOfLines={1} style={[text.host, { maxWidth: "44%" }]}>
               {time >= look.today ? clockTime(time) : monthDay.format(time)}
             </Text>
@@ -204,7 +211,13 @@ function SwipeMark({ unread }: { unread: boolean }) {
   );
 }
 
-const ChatRow = memo(function ChatRow({ item }: { item: ChatItem }) {
+// Only a mounted topic row needs live access to its channel editor.
+function TopicRow({ item }: { item: ChatItem }) {
+  const canEdit = useCanEditTopicChannel(item.chat);
+  return <ChatRow item={item} editChannel={canEdit} />;
+}
+
+const ChatRow = memo(function ChatRow({ item, editChannel }: { item: ChatItem; editChannel?: boolean }) {
   const look = use(ThreadLookContext)!;
   const board = use(ThreadBoardContext)!;
   const state = useChatActivity(item.chat.id);
@@ -213,7 +226,18 @@ const ChatRow = memo(function ChatRow({ item }: { item: ChatItem }) {
   const live = threadActivity(item, state);
   const label = [item.title, ...item.participants.map((bot) => bot?.name), item.hostName,
     live || item.preview, item.unread && "unread", item.chat.pinned && "pinned"].filter(Boolean).join(", ");
-  const actions = board.a11yActionsOf(item);
+  const channel = isChannel(item.chat);
+  const regularActions = board.a11yActionsOf(item);
+  const regularMenu = touch ? board.menuOf(item) : NO_ACTIONS;
+  // A project owns its name. A topic edits name, purpose and agents together.
+  const actions = channel ? (regularActions ?? []).filter(a => a.name !== regenerateTitleAction.id) : regularActions;
+  const menu = channel && touch ? regularMenu.filter(a => a.id !== "rename" && a.id !== regenerateTitleAction.id) : regularMenu;
+  const edit = () => router.push({ pathname: "/topic-channel", params: { chatId: item.chat.id } } as Href);
+  const pick = (id: string, accessible = false) => {
+    if (editChannel && id === "edit-channel") return edit();
+    if (accessible) board.onA11yAction(item, id);
+    else board.onMenu(item, id);
+  };
   return (
     <View
       ref={node}
@@ -226,7 +250,8 @@ const ChatRow = memo(function ChatRow({ item }: { item: ChatItem }) {
     >
       {touch === 1 && item.nextUnread !== null && <SwipeMark unread={item.nextUnread} />}
       <Animated.View style={touch === 1 ? board.slide : touch === 2 ? HIDDEN : undefined}>
-        <HoldMenu actions={touch ? board.menuOf(item) : NO_ACTIONS} onPressAction={(event) => board.onMenu(item, event.nativeEvent.event)}>
+        <HoldMenu actions={editChannel && touch ? [{ id: "edit-channel", title: "Edit channel", image: "pencil" }, ...menu] : menu}
+          onPressAction={event => pick(event.nativeEvent.event)}>
           <Tap
             onPress={() => board.open(item.chat.id)}
             sink={1}
@@ -235,8 +260,8 @@ const ChatRow = memo(function ChatRow({ item }: { item: ChatItem }) {
             accessibilityLabel={label}
             accessibilityHint="Long press for more"
             accessibilityState={item.picked ? { selected: true } : undefined}
-            accessibilityActions={actions}
-            onAccessibilityAction={actions ? (event) => board.onA11yAction(item, event.nativeEvent.actionName) : undefined}
+            accessibilityActions={editChannel ? [{ name: "edit-channel", label: "Edit channel" }, ...(actions ?? [])] : actions}
+            onAccessibilityAction={actions || editChannel ? event => pick(event.nativeEvent.actionName, true) : undefined}
             style={[ROW, { minHeight: look.rowMin }, item.picked && { backgroundColor: look.colors.sunken }]}
           >
             <ChatRowBody item={item} state={state} look={look} inList={touch !== 2} />
@@ -258,20 +283,39 @@ function WorkersRow({ item }: { item: WorkersItem }) {
   );
 }
 
-function LabelRow({ item }: { item: LabelItem }) {
+const newChannel = () => router.push({ pathname: "/topic-channel", params: { fromThreads: "1" } } as Href);
+
+function LabelRow({ item }: { item: LabelItem | ChannelsItem }) {
   const look = use(ThreadLookContext)!;
   const board = use(ThreadBoardContext)!;
   const Chevron = item.open ? ChevronDown : ChevronRight;
+  const channels = item.type === "channels";
+  const title = channels ? "Channels" : item.title;
+  const firstChannel = channels && item.count === 0;
   return (
-    <View style={{ paddingLeft: look.padLeft, paddingRight: look.padRight }}>
-      <Tap onPress={() => board.toggleGroup(item.key)} sink={1} feel="select" hitSlop={0}
-        accessibilityLabel={item.title} accessibilityState={{ expanded: item.open }}
-        style={{ flexDirection: "row", alignItems: "center", gap: space.xs, minHeight: look.rowMin }}>
-        <Text maxFontSizeMultiplier={SCALE} numberOfLines={1} accessibilityRole="header" style={look.text.label}>
-          {item.title}
+    <View style={{ paddingLeft: look.padLeft, paddingRight: look.padRight, flexDirection: "row", alignItems: "center" }}>
+      {!firstChannel && <Tap onPress={() => board.toggleGroup(item.key)} sink={1} feel="select" hitSlop={0}
+        accessibilityLabel={title} accessibilityState={{ expanded: item.open }}
+        style={{ flex: 1, flexDirection: "row", alignItems: "center", gap: space.xs, minHeight: look.rowMin }}>
+        <Text maxFontSizeMultiplier={SCALE} numberOfLines={1} accessibilityRole="header"
+          style={channels || title === "Recent threads" ? [look.text.title, { flex: 0, flexShrink: 1 }] : look.text.label}>
+          {title}
         </Text>
         <Chevron size={14} color={look.colors.faint} strokeWidth={2.2} />
-      </Tap>
+      </Tap>}
+      {channels && item.open && item.preview !== null && <Tap
+        onPress={() => board.toggleGroup("channels:more")} hitSlop={0}
+        accessibilityLabel={item.preview ? "See all " + item.count + " channels" : "Show fewer channels"}
+        style={{ minHeight: 44, justifyContent: "center", paddingHorizontal: space.sm }}>
+        <Text maxFontSizeMultiplier={SCALE} style={[look.text.label, { color: look.colors.accentText }]}>
+          {item.preview ? "See all" : "Show less"}
+        </Text>
+      </Tap>}
+      {channels && item.canCreate && <Tap onPress={newChannel} accessibilityLabel="New channel" hitSlop={0}
+        style={[ROW_LINE, { minHeight: 44, minWidth: 44, justifyContent: "center" }]}>
+        <Plus size={20} color={look.colors.accentText} />
+        {firstChannel && <Text maxFontSizeMultiplier={SCALE} style={[look.text.label, { color: look.colors.accentText }]}>New channel</Text>}
+      </Tap>}
     </View>
   );
 }
@@ -340,11 +384,12 @@ function EmptyRow({ item }: { item: EmptyItem }) {
 export const ThreadRow = memo(function ThreadRow({ item }: { item: ThreadItem }) {
   switch (item.type) {
     case "chat":
-      return <ChatRow item={item} />;
+      return item.chat.topicChannel ? <TopicRow item={item} /> : <ChatRow item={item} />;
     case "workers":
       return <WorkersRow item={item} />;
     case "pin":
       return <PinRow item={item} />;
+    case "channels":
     case "label":
       return <LabelRow item={item} />;
     case "archived":

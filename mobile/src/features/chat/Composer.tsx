@@ -8,7 +8,7 @@
 // row under it with the model's name. "/", "@" and "#" at the caret open a list of suggestions above it.
 import { MenuView } from "@react-native-menu/menu";
 import { router } from "expo-router";
-import { ArrowUp, AudioLines, Check, ChevronDown, CircleAlert, FileText, Film, Lightbulb, Mic, Newspaper, Pause, Plus, Quote, Sparkles, Square, Target, X } from "lucide-react-native";
+import { ArrowUp, AtSign, AudioLines, Check, ChevronDown, CircleAlert, FileText, Film, Lightbulb, Mic, Newspaper, Pause, Plus, Quote, Sparkles, Square, Target, X } from "lucide-react-native";
 import type { ImagePickerAsset } from "expo-image-picker";
 import { type StoreApi, useStore } from "zustand";
 import { type ComponentProps, type ComponentRef, type ReactNode, type RefObject, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -501,6 +501,7 @@ export function Composer({
   dictationHost,
   botId,
   group,
+  topicChannel,
   members,
   bots,
   pinned,
@@ -531,6 +532,7 @@ export function Composer({
   dictationHost?: string;
   botId?: string;
   group: boolean;
+  topicChannel?: boolean;
   /** A group chat's members, in answer order. */
   members?: string[];
   bots: Map<string, Bot>;
@@ -686,7 +688,7 @@ export function Composer({
     ? (members ?? []).flatMap((id) => bots.get(id) ?? [])
     : teammates([...bots.values()], botId, teamworkOn);
   const segments = /[/@#]/.test(value) ? promptSegments(value, knownCaps, referenceLabels(
-    refs.map(refLabel), mentions, [...chatPeople, ...roster, ...(group ? [{ name: "everyone" }] : [])], records.data,
+    refs.map(refLabel), mentions, [...chatPeople, ...roster, ...(group && !topicChannel ? [{ name: "everyone" }] : [])], records.data,
   )) : [];
   const labels = tagLabels(segments);
   const tagIcon = useTagIcon();
@@ -717,8 +719,8 @@ export function Composer({
     note = catalog.error || undefined;
   } else if (sigil === "@") {
     // People in this chat first, then bots, then records.
-    const externalNames = value.slice(0, trigger?.start).trim() ? undefined : records.data?.externalNames;
-    options = [...personOptions(query, chatPeople, colors.muted), ...botOptions(query, roster, group, colors.muted, externalNames), ...recordOptions(query, records.data, colors.muted)];
+    const externalNames = topicChannel || value.slice(0, trigger?.start).trim() ? undefined : records.data?.externalNames;
+    options = [...personOptions(query, chatPeople, colors.muted), ...botOptions(query, roster, group, colors.muted, externalNames, topicChannel ? botId : undefined), ...recordOptions(query, records.data, colors.muted)];
     loading = records.loading;
     note = records.error || undefined;
   } else if (sigil === "#") {
@@ -1194,7 +1196,12 @@ export function Composer({
             }}
             style={{ flexDirection: "row", alignItems: "flex-end", display: preview ? "none" : "flex" }}
           >
-            {attachBlocked ? (
+            {topicChannel ? (
+              <Tap onPress={() => attachAction("mention")} feel="select" hitSlop={0} accessibilityLabel="Mention an agent"
+                style={{ width: ROW, height: ROW, alignItems: "center", justifyContent: "center" }}>
+                <AtSign size={chrome.plusIcon} color={colors.ink2} />
+              </Tap>
+            ) : attachBlocked ? (
               <Tap onPress={() => Alert.alert("Can't attach files here", attachBlocked)} feel="select" sink={0.9} hitSlop={0} accessibilityLabel="Attach" accessibilityHint={attachBlocked}>
                 {plus}
               </Tap>

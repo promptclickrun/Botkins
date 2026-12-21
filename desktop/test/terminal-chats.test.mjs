@@ -207,6 +207,45 @@ test("a delete asks first, and --yes is the answer with no terminal", { skip }, 
   assert.equal((await changes()).includes("chats.delete " + doomed), true);
 });
 
+test("a topic channel keeps its history when the Lead, team or purpose changes", { skip }, async (t) => {
+  const { botkins, client, changes, workspace } = await service(t);
+  await client.call("bots.add", { name: "Nova" });
+  await client.call("bots.add", { name: "Orbit" });
+  const channel = (...args) => botkins(["chats", "channel", ...args]);
+  assert.equal((await channel("create", "Weekly news")).exit, 2);
+  assert.equal((await channel("create", "Weekly news", "Nova", "Nova")).exit, 1);
+  const made = await channel("create", "Weekly news", "Nova", "--purpose", "Plan the newsletter", "--json");
+  assert.equal(made.exit, 0, made.err);
+  const { id, bot, topicChannel } = made.json();
+  assert.equal(bot, "Nova");
+  assert.equal(topicChannel.purpose, "Plan the newsletter");
+  workspace.chat(id).messages.push({ role: "user", text: "Any news?" });
+  assert.match((await botkins(["chats", "rename", id, "Test"])).err, /channel edit/);
+  assert.match((await botkins(["chats", "regenerate-title", id])).err, /channel edit/);
+  assert.match((await botkins(["chats", "project", id, "--none"])).err, /topic channel/);
+  assert.match((await channel("edit", id, "Orbit", "Nova")).err, /--yes/);
+  await assert.rejects(client.call("chats.channel.edit", id, { bots: ["Orbit"] }), /Confirm/);
+  const changed = await channel("edit", "Weekly news", "Orbit", "Nova", "--yes", "--json");
+  assert.equal(changed.exit, 0, changed.err);
+  assert.deepEqual(changed.json().bots, ["Orbit", "Nova"]);
+  assert.equal(changed.json().bot, "Orbit");
+  assert.equal(changed.json().id, id);
+  assert.equal(changed.json().messages, 1);
+  const shown = await botkins(["chats", "show", id]);
+  assert.match(shown.out, /With: Orbit \(Lead\), Nova/);
+  assert.match(shown.out, /Purpose: Plan the newsletter/);
+  assert.match((await botkins(["chats", "list"])).out, /Weekly news.*channel/);
+  const renamed = await channel("edit", id, "--title", "News", "--purpose", "", "--json");
+  assert.equal(renamed.exit, 0, renamed.err);
+  assert.equal(renamed.json().title, "News");
+  assert.equal(renamed.json().topicChannel.purpose, "");
+  assert.deepEqual(renamed.json().bots, ["Orbit", "Nova"]);
+  assert.equal((await channel("edit", id)).exit, 2);
+  assert.deepEqual(await changes(), ["chats.channel.create " + id, "chats.channel.edit " + id, "chats.channel.edit " + id]);
+  const group = await botkins(["chats", "group", "Nova", "Orbit", "--json"]);
+  assert.match((await channel("edit", group.json().id, "--title", "News")).err, /Choose a topic channel/);
+});
+
 test("fork, group chats, projects and compact", { skip }, async (t) => {
   const { botkins, client, chatWith, changes, handlers, workspace } = await service(t);
   await client.call("bots.add", { name: "Nova" });

@@ -28,6 +28,7 @@ export function chatsToAdd(state: State, project: Project) {
     .filter(
       (c) =>
         c.projectId !== project.id &&
+        !c.topicChannel &&
         !c.archived &&
         !c.panelId &&
         !c.schedules?.some((entry) => entry.routine) &&

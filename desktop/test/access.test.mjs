@@ -97,6 +97,15 @@ test("chats can't be created or moved into a project the bot can't use; turning 
   assert.equal(ws.chat(id).messages.filter((m) => m.role === "assistant").length, 2);
 });
 
+test("channels stay separate from projects even on clients with a project picker", (t) => {
+  const { ws, migration } = setup(t);
+  ws.setPreferences({ access: { allBots: false } });
+  ws.access.setBotAccess("pip", { projects: [migration] });
+  const id = ws.createTopicChannel(["pip"], "Travel");
+  assert.throws(() => ws.projects.setChatProject(id, migration), /Channels stay separate/);
+  assert.equal(ws.chat(id).projectId, undefined);
+});
+
 test("group chats in a project need access for every member, and can't use a folder", (t) => {
   const { ws, dir, migration, personal } = setup(t);
   ws.setPreferences({ access: { allBots: false } });

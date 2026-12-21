@@ -15,6 +15,28 @@ const ui = {
 };
 const imports = { "react-native": native, "lucide-react-native": icons, "@/ui": ui };
 
+test("a folder override uses the project's computer and hides the list until opened", async t => {
+  const first = "/home/alex/projects/april";
+  const second = "/home/alex/archive/april";
+  const options = { id: scopeId("office", "p"), folder: first, folders: [first, second] };
+  const changed: string[] = [];
+  const { FolderChoice } = phoneModule("../src/features/projects/ProjectFolders", {
+    ...imports, "@react-native-menu/menu": { MenuView: "Menu" },
+    "@/state/hooks": { useHostCapability: (key, host) => host === "office" && key === "project-folders-v1" },
+    "@/state/store": { useApp: read => read({ pairing: { serverId: "home" } }) },
+    "@/state/link": {},
+  });
+  const screen = await mount(el(FolderChoice, { project: options, value: "/gone", change: path => changed.push(path) }));
+  t.after(screen.unmount);
+  const root = screen.root.root;
+  assert.equal(root.findByType("Row").props.value, "projects/april");
+  const { actions, onPressAction } = root.findByType("Menu").props;
+  assert.equal(actions.find(action => action.state === "on").title, first);
+  onPressAction({ nativeEvent: { event: "folder:/gone" } });
+  onPressAction({ nativeEvent: { event: actions[1].id } });
+  assert.deepEqual(changed, [second]);
+});
+
 test("Studio tab pages through projects and opens the new-project form without configuring a stack header", async (t) => {
   const projects = Array.from({ length: 23 }, (_, i) => ({ ...project, id: String(i), name: "Project " + i, lastUsed: i }));
   const pushed: unknown[] = [];
@@ -81,6 +103,7 @@ test("A pending plan row opens its exact review chat without ticking the to-do; 
 
 test("Project detail keeps its chat dock across local views and scopes activity to this project's conversations", async (t) => {
   const opened: string[] = [];
+  const routes: unknown[] = [];
   const chats = [{ id: "thread", projectId: "p", title: "Details", botId: "b", time: 12 }];
   const requests = [{ id: "old", chatId: "thread", time: 12 }, { id: "info", chatId: "thread", kind: "question", choices: ["OK"] },
     { id: "live", chatId: "thread", kind: "permission", time: Date.now() }];
@@ -88,12 +111,13 @@ test("Project detail keeps its chat dock across local views and scopes activity 
   const hooks = {
     useBots: () => [], useChats: () => chats, usePart: (key) => parts[key], useCan: () => true, useOnline: () => true,
     useMember: () => false, useCapability: (key: string) => key === "project-chat-v1",
-    useHostCapability: (key: string) => notebook && key === "project-notebook-v1", useHostMember: () => false,
+    useHostCapability: (key: string, host: string) => key === "project-chat-v1" ? host !== "legacy" : notebook && key === "project-notebook-v1",
+    useHostMember: (host: string) => host === "shared",
   };
   let notebook = false;
   const modules = {
     ...imports, "@/state/hooks": hooks, "@/state/store": { useApp: (read) => read({ synced: true, parts }) },
-    "expo-router": { Stack: { Screen: "Screen" }, useNavigation: () => ({ isFocused: () => true }), useIsFocused: () => true },
+    "expo-router": { Stack: { Screen: "Screen" }, useNavigation: () => ({ isFocused: () => true }), useIsFocused: () => true, router: { push: route => routes.push(route) } },
     "react-native-safe-area-context": { useSafeAreaInsets: () => ({ bottom: 30 }) },
     "@/features/chat/navigate": { openChat: (id: string) => opened.push(id) },
     "@/state/link": { attempt: (call) => call, api: { projectChat: async () => "own-chat" } },
@@ -111,15 +135,26 @@ test("Project detail keeps its chat dock across local views and scopes activity 
   const root = screen.root.root;
   assert.deepEqual(root.findByType("Plan").props.waiting.map(item => item.request.id), ["live"]);
   assert.equal(root.findByType("Pinned").findAllByProps({ accessibilityRole: "tab" }).length, 5);
+  root.findByProps({ accessibilityLabel: "New thread" }).props.onPress();
+  assert.deepEqual(routes, [{ pathname: "/chat/new", params: { project: "p" } }]);
   await act(async () => root.findByProps({ accessibilityLabel: "Activity" }).props.onPress());
   assert.equal(root.findAllByType("Plan").length, 0);
   assert.equal(root.findAllByProps({ title: "Outside" }).length, 0);
   root.findByProps({ title: "Inside" }).props.onPress();
   await act(async () => root.findByProps({ accessibilityLabel: "Project chat" }).props.onPress());
   assert.deepEqual(opened, ["thread", "own-chat"]);
-  await act(async () => screen.root.update(el(ProjectIndex, { key: "remote", project: { ...project, id: scopeId("office", "p") } })));
+  await act(async () => screen.root.update(el(ProjectIndex, { key: "remote", project: { ...project, id: scopeId("office", "p"), folder: "/work/secret" } })));
+  assert.equal(screen.root.root.findAllByProps({ children: "secret" }).length, 0);
+  screen.root.root.findByProps({ accessibilityLabel: "New thread" }).props.onPress();
+  assert.deepEqual(routes.at(-1), { pathname: "/chat/new", params: { project: scopeId("office", "p") } });
   await act(async () => screen.root.root.findByProps({ accessibilityLabel: "Project chat" }).props.onPress());
   assert.equal(opened.at(-1), scopeId("office", "own-chat"));
+  await act(async () => screen.root.update(el(ProjectIndex, { key: "legacy", project: { ...project, id: scopeId("legacy", "p") } })));
+  assert.equal(screen.root.root.findAllByProps({ accessibilityLabel: "Project chat" }).length, 0);
+  assert.equal(screen.root.root.findAllByProps({ accessibilityLabel: "New thread" }).length, 1);
+  await act(async () => screen.root.update(el(ProjectIndex, { key: "shared", project: { ...project, id: scopeId("shared", "p") } })));
+  assert.equal(screen.root.root.findAllByProps({ accessibilityLabel: "Project chat" }).length, 0);
+  assert.equal(screen.root.root.findAllByProps({ accessibilityLabel: "New thread" }).length, 0);
   await act(async () => screen.root.update(el(ProjectIndex, { project, onClose: assert.fail })));
   assert.equal(screen.root.root.findAllByType("Screen").length, 0);
   assert.equal(screen.root.root.findAllByType("TwoUp").length, 0);

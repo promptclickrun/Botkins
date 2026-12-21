@@ -1,6 +1,6 @@
 import { useMemo } from "react";
 import type { Bot } from "@/link/types";
-import { fixedStart, useHomeId } from "@/state/homeTarget";
+import { fixedStart, homeSelection, useHomeId } from "@/state/homeTarget";
 import { usePrefs } from "@/state/prefs";
 import { useApp } from "@/state/store";
 import { unscopeId } from "@/state/unified";
@@ -14,7 +14,8 @@ import { useHeldOrder } from "./useHeldOrder";
 export function useCarousel(bots: Bot[], access: AccessFor) {
   const person = useApp(state => state.parts.meta?.you?.kind === "member" ? state.parts.meta.you.memberId : "owner");
   const fixed = usePrefs(fixedStart);
-  const saved = useHomeId(fixed, usePrefs(prefs => prefs.homeBot));
+  const selection = usePrefs(homeSelection);
+  const saved = useHomeId(selection, usePrefs(prefs => prefs.homeBot));
   const host = useApp(state => state.pairing?.serverId);
   const unified = useApp(state => state.unified);
   const hostCarouselOrder = useApp(state => state.parts.settings?.carouselOrder);
@@ -26,13 +27,16 @@ export function useCarousel(bots: Bot[], access: AccessFor) {
     return [canonicalBotRef(entry.hostId ?? host, raw), raw, entry.id];
   }, [host]);
   // One computer keeps its primary first. Across computers, order only the accessible bots.
-  const ordered = useMemo(() => {
-    const items = unified ? homeBots(bots, access) : bots;
-    return order?.length ? applyCanonicalCarouselOrder(items, order, refs, !unified) : items;
-  }, [unified, bots, access, order, refs]);
+  const available = useMemo(() => unified ? homeBots(bots, access) : bots, [unified, bots, access]);
+  const ordered = useMemo(() => order?.length
+    ? applyCanonicalCarouselOrder(available, order, refs, !unified)
+    : available, [unified, available, order, refs]);
   const held = useHeldOrder(ordered);
   const shown = useMemo(() => unified ? ordered : homeBots(held.shown), [unified, ordered, held.shown]);
   const waitHome = useHomeBotWait(shown);
-  const bot = waitHome ? undefined : pickHomeBot(shown, saved);
-  return { bot, fixed, held, hostCarouselOrder, person, refs, scope, shown, unified, waitHome };
+  // A person's carousel order can move the primary agent in Unified without
+  // making another agent the landing chat.
+  const target = saved ?? (selection === "primary" && unified ? available[0]?.id : null);
+  const bot = waitHome ? undefined : pickHomeBot(shown, target);
+  return { bot, fixed, selection, held, hostCarouselOrder, person, refs, scope, shown, unified, waitHome } as const;
 }

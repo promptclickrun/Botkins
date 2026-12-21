@@ -83,8 +83,9 @@ type Props = {
   /** The provider of that model, for the mark on the model button. */
   modelProvider?: string;
   pickModel?: () => void;
-  /** Group chat members: typing @ offers them and "everyone". Group chats are text only. */
+  /** Text-only groups and channels. Channels get a single reply, so do not offer @everyone. */
   members?: Bot[];
+  topicChannel?: boolean;
   /** Teammates available to @mention in a one-bot chat (when Teamwork is on). */
   teammates?: Bot[];
   /** Other people in this chat: typing @ offers them to notify with a mention. */
@@ -138,6 +139,7 @@ export default function Composer({
   modelProvider,
   pickModel,
   members,
+  topicChannel,
   teammates,
   people,
   onTyping,
@@ -236,7 +238,7 @@ export default function Composer({
   const pulls = useProjectPulls(listPulls && triggerOpen && trigger?.sigil === "#" ? chatId : undefined, trigger?.query ?? "");
   const records = found.data?.externalNames && trigger && draft.slice(0, trigger.start).trim()
     ? { ...found.data, externalNames: undefined } : found.data;
-  const mentionChoices = trigger ? mentionOptions(trigger.sigil, trigger.query, records, members, pulls.value?.items, people, teammates) : [];
+  const mentionChoices = trigger ? mentionOptions(trigger.sigil, trigger.query, records, members, pulls.value?.items, people, teammates, topicChannel) : [];
   // Spaces are allowed while the text still matches something.
   const mentioning = triggerOpen && (!/\s/.test(trigger!.query) || mentionChoices.length > 0 || pulls.loading);
   const mentionAt = Math.min(index, Math.max(0, mentionChoices.length - 1));
@@ -301,7 +303,7 @@ export default function Composer({
   }, [stopPhase]);
   // Enter guides an active reply. Queue explicitly saves a separate turn.
   const ready = !!draft.trim() || mentions.some(m => m.kind === "board") || files.length > 0;
-  const noFiles = noFilesWhy({ textOnly, group: !!members?.length });
+  const noFiles = topicChannel ? "Channels take text only." : noFilesWhy({ textOnly, group: !!members?.length });
   function addFiles(list: DraftAttachment[]) {
     if (!canUpload) return;
     if (noFiles) {
@@ -513,9 +515,12 @@ export default function Composer({
   const knownCaps = useMemo(() => catalogWithOptions(catalog, pickedCaps), [catalog, pickedCaps]);
   const slash = slashMenu(parsed, knownCaps);
   const argument = showCatalog && slashArgumentHint(parsed, knownCaps);
-  const segments = useMemo(() => promptSegments(draft, knownCaps, referenceLabels(
-    refs.map(refLabel), mentions, [...(people ?? []), ...(members?.length ? [...members, { name: "everyone" }] : teammates ?? [])], found.data,
-  )), [draft, knownCaps, refs, mentions, people, members, teammates, found.data]);
+  const segments = useMemo(() => {
+    const agents = members?.length ? topicChannel ? members : [...members, { name: "everyone" }] : teammates ?? [];
+    return promptSegments(draft, knownCaps, referenceLabels(
+      refs.map(refLabel), mentions, [...(people ?? []), ...agents], found.data,
+    ));
+  }, [draft, knownCaps, refs, mentions, people, members, topicChannel, teammates, found.data]);
   const labels = useMemo(() => tagLabels(segments), [segments]);
   const activeMentions = mentions.filter(m => m.kind === "board" || labels.includes("#" + m.label));
   useEffect(() => {
