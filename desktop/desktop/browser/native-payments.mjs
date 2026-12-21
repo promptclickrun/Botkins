@@ -676,9 +676,12 @@ class Checkout {
         if (fresh.refused) return fresh;
         const proof = await this.readProof('check');
         if (proof?.verified) return fresh;
+        // Keep the existing unwritten-refusal and journal semantics until
+        // at least one field has been written on a hosted checkout.
+        if (!hosted || !fields.length) return { refused: 'order_mismatch' };
         if (proof?.refused === 'amount_mismatch') return { refused: 'amount_mismatch' };
         if (proof?.refused !== 'total_unreadable') return { refused: 'order_mismatch' };
-        if (!hosted || !fields.length || !waits.length) return { refused: 'total_unreadable' };
+        if (!waits.length) return { refused: 'total_unreadable' };
         if (!guarded()) return { refused: 'cross_site_action' };
         await delay(waits.shift(), undefined, { signal: this.signal });
       }

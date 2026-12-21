@@ -861,7 +861,7 @@ for (const scenario of ["deny", "changed", "origin", "replaced card", "uncertain
 }
 
 const realCheckout = { skip: !findChromiumExecutable(), timeout: 30000 };
-async function browserCheckout(t, method, guest = false, onFirstEdit = '') {
+async function browserCheckout(t, method, guest = false, { onFirstEdit = '', payLabel = 'Pay now' } = {}) {
   const f = fixture(t);
   const local = method !== "Link" ? await withWallet(f) : null;
   const hosted = guest || method === 'hosted Wallet' || method === 'split Wallet';
@@ -900,7 +900,7 @@ async function browserCheckout(t, method, guest = false, onFirstEdit = '') {
       <form method="post"><label><input type="radio" checked>Ground shipping (3-6 days) $5.00</label>
         <input autocomplete="billing postal-code" required value="00000" oninput="fetch('/edit')">
         ${[0, 1, 2].map(i => `<iframe src="${processor}/hosted/${i}"></iframe>`).join('')}
-        <button>Pay now</button></form>
+        <button>${payLabel}</button></form>
       <section role="table"><div role="row">Notebook / Blue 1 $29.99</div>
         <div role="row">Subtotal $29.99</div><div role="row">Shipping $5.00</div>
         <div role="row"><div role="rowheader">Total</div><div role="cell">USD
@@ -983,8 +983,8 @@ for (const method of ['Wallet', 'Link']) test(`guest checkout: ${method} approva
   assert.doesNotMatch(JSON.stringify([result, f.run]), /fixture-token|4242424242429876|app\.link\.com/);
 });
 
-async function hostedRefresh(t, onFirstEdit) {
-  const { f, local, processor, router, buy, counts, tools, engine } = await browserCheckout(t, 'Wallet', true, onFirstEdit);
+async function hostedRefresh(t, onFirstEdit, payLabel) {
+  const { f, local, processor, router, buy, counts, tools, engine } = await browserCheckout(t, 'Wallet', true, { onFirstEdit, payLabel });
   let dispatches = 0;
   const fill = router.paymentCardFill.bind(router);
   router.paymentCardFill = (...args) => { dispatches++; return fill(...args); };
@@ -1004,13 +1004,13 @@ async function hostedRefresh(t, onFirstEdit) {
   return { result, status, counts };
 }
 
-test('#1306 Wallet waits for the same accessible total between hosted fields without another dispatch', realCheckout, async t => {
+for (const label of ['Pay now', 'Pay $34.99']) test(`#1306 Wallet waits for the same accessible total between hosted fields: ${label}`, realCheckout, async t => {
   // The visible digits, variant and shipping never change. Only the accessible
   // amount used to read the animated digits disappears during a re-render.
   const { result, counts } = await hostedRefresh(t, `
     total.removeAttribute('aria-label');
     setTimeout(() => total.setAttribute('aria-label', '$34.99'), 200);
-  `);
+  `, label);
   assert.equal(result.ordered, true, JSON.stringify(result));
   assert.equal(result.orderId, 'GB-7712');
   assert.deepEqual(counts, { submissions: 1, edits: 3 });
@@ -1027,12 +1027,32 @@ for (const [change, script, reason] of [
   ['same-price shipping change', `document.querySelectorAll('[role=row]')[2].textContent = 'Pickup $5.00'`, 'order_mismatch'],
   ['changed currency', `document.querySelector('main').dataset.currency = 'CAD'`, 'order_mismatch'],
 ]) test(`#1306 Wallet stops after number: ${change}`, realCheckout, async t => {
-  const { result, status, counts } = await hostedRefresh(t, script);
+  const { result, status, counts } = await hostedRefresh(t, script, 'Pay $34.99');
   const stopped = { status: 'invalid', failureStage: 'browser_fill', reason, retry: false,
     applied: false, submitted: false, ordered: false, secretTabProtected: true };
   assert.partialDeepStrictEqual(result, { ...stopped, submitRefused: reason, filledFields: ['number'], pageTotal: null });
   assert.partialDeepStrictEqual(status, stopped);
   assert.deepEqual(counts, { submissions: 0, edits: 1 });
+});
+
+test('#1306 a missing total before the first write still refuses without locking or filling', realCheckout, async t => {
+  const { engine, router, tabId, origin, counts } = await browserCheckout(t, 'Wallet', true);
+  const args = { tabId, origin, credentialType: 'card', wallet: true, currency: 'usd' };
+  const review = await router.paymentInspect('native', { ...args, phase: 'review', claimedOrder: {
+    currency: 'usd', lineItems: [{ name: 'Notebook', variant: 'Blue', quantity: 1, unitAmount: 2999 }],
+    totals: [{ type: 'shipping', displayText: 'Shipping', amount: 500 }],
+  } });
+  assert.ok(review.supported);
+  const { exceptionDetails } = await engine.cdp.send('Runtime.evaluate', {
+    expression: `document.querySelector('[role=cell] > span').removeAttribute('aria-label')`,
+  }, { sessionId: engine.tabsById.get(tabId).sessionId });
+  assert.equal(exceptionDetails, undefined);
+  const result = await router.paymentCardFill('native', { ...args, walletTarget: review.walletTarget,
+    expectedOrder: review.checkout, expectedAmount: 3499, submit: true,
+    card: { number: '0'.repeat(16), expMonth: 4, expYear: 2040, cvc: '0'.repeat(3) } });
+  assert.partialDeepStrictEqual(result, { submitRefused: 'order_mismatch', secretTabProtected: false,
+    filledFields: [], filled: false, submitted: false });
+  assert.deepEqual(counts, { submissions: 0, edits: 0 });
 });
 
 test('guest checkout: a merchant switching currencies during review stops before any card entry', realCheckout, async t => {

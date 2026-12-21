@@ -299,8 +299,9 @@ export function orderProof({ phase, tabId, origin, expectedOrder, expectedAmount
       }
     }
     const caption = text(button).match(/^(?:pay(?: now)?|place order|complete order|submit payment)(?:\s+(.+))?$/i);
-    // The summary establishes the amount. A price on the button must agree.
-    if (!caption || (caption[1] && price(caption[1]) !== amount)) fail();
+    // A button price can contradict the approval even during a refresh. It
+    // never supplies the missing summary amount, which still refuses below.
+    if (!caption || (caption[1] && price(caption[1]) !== (amount ?? expectedAmount))) fail();
     const inScope = el => scope.contains(el) || (!structural && shop && el.closest(".order-summary"));
     if (!scope || (!rows.length && !itemless) || !totals.every(inScope) || !rows.every(inScope)) fail();
     const destination = [form?.getAttribute("action"), button.getAttribute("formaction")].map(action => {
