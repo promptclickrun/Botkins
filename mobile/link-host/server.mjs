@@ -3091,7 +3091,11 @@ export class LinkHost extends LinkHttp {
       if (method === "spaces.read") return this.spaceContent(principal, answer, getState());
       // A chat that was deleted takes its invitations and everyone's marks on it along.
       if (method === "deleteChat") this.removeChatPeople(String(args[0]));
-      if (method === "send") this.typing.clearPerson(String(args[0]), personOf(principal));
+      if (method === "send") {
+        const chat = String(args[0]);
+        this.typing.clearPerson(chat, personOf(principal));
+        this.prioritizeSend(session, chat);
+      }
       // A chat a member starts is read by them from the start: their unread is theirs, not the workspace's.
       else if (principal.kind === "member" && MAKES_CHAT.has(method) && typeof answer === "string" && answer) this.memberView(principal, "setChatFlags", [answer, { unread: false }], { chats: [{ id: answer, time: Date.now() }] });
       return answer;
@@ -3181,6 +3185,19 @@ export class LinkHost extends LinkHttp {
       timer.unref?.();
     }
     return this.shared;
+  }
+  /** Let the next pump publish an accepted send without waiting behind an expensive previous build.
+   * Keep one allowance for the whole host, so a burst from any number of phones stays paced. */
+  prioritizeSend(session, chat) {
+    const now = Date.now();
+    if (!this.dirty || (this.rebuildDue ?? 0) <= now + PUMP_MS || this.nextSendAdvance > now) return;
+    if (![...this.waiters].some(waiter => waiter.session === session && waiter.watching.includes(chat))) return;
+    this.nextSendAdvance = now + MAX_REBUILD_GAP_MS;
+    this.rebuildDue = 0;
+    // A pump may already have deferred this change. Its old timer must not mask a new, shorter gap.
+    clearTimeout(this.catchUpTimer);
+    this.catchUpTimer = null;
+    this.schedulePump(PUMP_MS);
   }
   /** The desktop changed: wake the phones that are waiting, at most once per PUMP_MS. */
   changed() {

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { BACKGROUND_GRACE_MS, createBackgroundController } from "../src/state/backgroundRelay";
 import { createFollowing, LINGER_MS } from "../src/state/following";
-import { useApp } from "../src/state/store";
+import { pendingSends, useApp } from "../src/state/store";
 import { setup, settle } from "./smooth-link";
 
 test("a working relay rests after repeated peer failures and retries on a network change", async t => {
@@ -78,6 +78,75 @@ for (const relay of [false, true]) {
     assert.equal(useApp.getState().texts[mine.id]?.stream, "First words");
   });
 }
+
+for (const route of ["direct", "relay", "poll"]) {
+  test(`a watched send publishes the host's Working run during rebuild cooldown (${route})`, async t => {
+    const { client, link, backend, mine, start, advance, wire } = await setup(t, route === "relay", {}, { stream: route !== "poll" });
+    const id = mine.id;
+    client.watch([id]);
+    await start();
+    await advance(100);
+    // A previous busy snapshot took >=250 ms of CPU, so ordinary updates wait a second.
+    const startAt = Date.now();
+    link.rebuildDue = startAt + 1000;
+    const bubble = { role: "user" as const, text: "long turn", clientMessageId: "watched" };
+    const working = () => useApp.getState().running[id]?.status === "Working" || Object.hasOwn(useApp.getState().parts.live?.streams ?? {}, id);
+    const pages = wire.pages;
+    const sent = pendingSends.send(id, bubble, () => client.call("send", id, bubble.text, { clientMessageId: bubble.clientMessageId }));
+    assert.deepEqual(pendingSends.rows(id), [bubble]);
+    assert.equal(working(), false);
+    await sent;
+    const run = backend.state.runs.find(r => r.chatId === id && r.status === "Working");
+    assert.ok(run);
+    assert.equal(working(), false, "the RPC response is not a run update");
+    while (!working() && Date.now() - startAt < 1100) await advance(20);
+    const elapsed = Date.now() - startAt;
+    t.diagnostic(`send to Working: ${elapsed} ms`);
+    assert.equal(useApp.getState().running[id]?.status, "Working");
+    assert.equal(useApp.getState().running[id]?.id, run.id);
+    assert.deepEqual(pendingSends.rows(id), []);
+    assert.equal(wire.pages - pages, 1);
+    assert.ok(elapsed <= 100, `the first update waited ${elapsed} ms`);
+  });
+}
+
+test("a watched send keeps a catch-up already due before the next pump", async t => {
+  const { client, link, mine, start, advance, step } = await setup(t);
+  client.watch([mine.id]);
+  await start();
+  link.rebuildDue = Date.now() + 100;
+  step();
+  await advance(60);
+  await client.call("send", mine.id, "long turn");
+  await advance(40);
+  await advance(1); // The catch-up timer schedules a zero-delay pump.
+  assert.equal(useApp.getState().running[mine.id]?.status, "Working");
+});
+
+test("only an accepted watched send can advance a rebuild, once across a burst", async t => {
+  const { client, link, backend, mine, start, advance, step } = await setup(t);
+  client.watch([mine.id]);
+  await start();
+  await advance(100);
+  const builds = t.mock.method(link, "rebuild");
+  link.rebuildDue = Date.now() + 1000;
+  step();
+  await advance(100);
+  assert.equal(builds.mock.callCount(), 0, "ordinary progress stays paced");
+  await assert.rejects(client.call("send", mine.id, ""));
+  await client.call("send", backend.state.chats.find(c => c.id !== mine.id && !c.botIds).id, "hello");
+  await advance(100);
+  assert.equal(builds.mock.callCount(), 0, "failed and unwatched sends stay out of the fast path");
+  await client.call("send", mine.id, "long turn");
+  await advance(100);
+  assert.equal(builds.mock.callCount(), 1);
+  link.rebuildDue = Date.now() + 1000;
+  await client.call("send", mine.id, "next", { delivery: "queue", clientMessageId: "queued" });
+  await advance(100);
+  assert.equal(builds.mock.callCount(), 1, "a second send cannot keep bypassing host pacing");
+  await advance(900);
+  assert.ok(useApp.getState().parts.live?.queued[mine.id]?.some(row => row.clientMessageId === "queued"));
+});
 
 test("changing the watch on a dead path preserves the wake's original four-second deadline", async (t) => {
   const { wire, states, client, start, advance, mine } = await setup(t);
