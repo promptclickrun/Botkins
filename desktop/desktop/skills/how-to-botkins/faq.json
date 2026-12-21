@@ -95,6 +95,48 @@
    ]
   },
   {
+   "id": "node-hosts",
+   "title": "Set up a Node Host",
+   "items": [
+    {
+     "id": "node-host-overview",
+     "question": "Which device should I set up as a node?",
+     "answer": "Use the computer whose files or apps you want your bots to use. Your bots keep running on your main computer. The node runs Botkins without needing its own bot or AI provider.\nUse the same Botkins profile on both computers. Choose Windows, macOS or Linux below. An iPhone, iPad or Android device connects as a companion through the phone app. The phone pairing QR code is not used to set up a computer as a node.",
+     "url": "https://botkins.app/faq#node-host-overview"
+    },
+    {
+     "id": "node-windows",
+     "question": "How do I set up a Windows PC as a Node Host?",
+     "answer": "1. On the PC, download Botkins for Windows x64. Right-click the ZIP, choose Extract All and open Botkins.exe in the extracted folder.\n2. At the bottom of the welcome screen, under Using Botkins another way?, choose Set up as a node host.\n3. Sign in with the same Botkins profile as your main computer. Enter a name like Office PC and click Set Up as Node Host.\n4. Leave Botkins running. Connect from your main computer and test the connection.",
+     "url": "https://botkins.app/faq#node-windows"
+    },
+    {
+     "id": "node-macos",
+     "question": "How do I set up a Mac as a Node Host?",
+     "answer": "1. On an Apple silicon Mac, download Botkins for Mac. Unzip the download, move Botkins to Applications and open it from there.\n2. Under Using Botkins another way?, choose Set up as a node host. Sign in with the same Botkins profile as your main computer.\n3. Enter a name like Studio Mac and click Set Up as Node Host. Leave Botkins running and connect from your main computer.\nIf you want your bots to see the screen or control apps, grant the permissions macOS requests under System Settings › Privacy & Security on this Mac.",
+     "url": "https://botkins.app/faq#node-macos"
+    },
+    {
+     "id": "node-linux",
+     "question": "How do I set up a Linux desktop or headless server as a Node Host?",
+     "answer": "Desktop: Download the AppImage for x64 or arm64. In the file’s properties, allow it to run as a program, then open it. Under Using Botkins another way?, choose Set up as a node host. Sign in with the same Botkins profile as your main computer, name the node and click Set Up as Node Host.\nWithout a desktop: Install the Botkins terminal package for your Linux architecture. With the Botkins service running, run botkins profile start. Open the link in a browser, match the code and sign in to the same profile. Back in the terminal, run botkins profile finish, then botkins node setup --name \"Linux Server\". Check the result with botkins node status.\nLeave the app or service running and connect from your main computer.",
+     "url": "https://botkins.app/faq#node-linux"
+    },
+    {
+     "id": "node-connect",
+     "question": "How do I connect to the node and check that it works?",
+     "answer": "1. On your main computer, open your Botkins profile and find the node under Your computers. Select it to connect if it isn’t already connected.\n2. On the node, open Settings › Node host and choose a project folder to share. Whole-computer file access is off by default. On a server, use botkins node share \"Project name\" with an existing project that has a folder.\n3. In a private chat on your main computer, ask your bot: “List the files in the shared project on Office PC.” Use your node’s name. Approve the request in chat if prompted. A list from that folder confirms the connection.\nIf the node is missing, check that both computers use the same profile, the node is awake, Botkins is running and the node isn’t paused.",
+     "url": "https://botkins.app/faq#node-connect"
+    },
+    {
+     "id": "node-existing",
+     "question": "What if I already run bots on that computer?",
+     "answer": "Open Settings › Node host on that computer. If you see Set Up as Node Host, use it to name the node. If you see Convert this computer to a Node host, review the conversion steps before continuing. Conversion is for moving away from running bots locally. To keep running bots on both computers, use Settings › All computers for a unified view instead.",
+     "url": "https://botkins.app/faq#node-existing"
+    }
+   ]
+  },
+  {
    "id": "models",
    "title": "AI models and cost",
    "items": [
@@ -437,7 +479,7 @@
     {
      "id": "can-my-bots-use-another-computer",
      "question": "Can my bots use another computer?",
-     "answer": "Yes. Make that computer a Node Host and your bots can use its files, shell, screen and notifications. The node keeps its own rules and audit log. Shell commands ask by default, whole-computer file access is off by default, and Pause stops everything at once. Both computers must belong to the same owner. When a node needs your approval, the card shows up in the chat that asked, on your computer or your phone. The node still checks its own rules before it runs anything.\nApprove all on the node can skip prompts for node operations, including shell commands that would normally ask. Explicit shell deny and allowlist rules still apply.\nIf you turn on computer use on that node, bots can list its apps with visible windows, filter by app name or window title, and opt in to seeing background processes. They can also read and act on window controls. Remembered approvals on the node don't cover typing text, setting a field's value or sending a keyboard shortcut.",
+     "answer": "See Set up a Node Host for Windows, macOS and Linux instructions.\nYes. Make that computer a Node Host and your bots can use its files, shell, screen and notifications. The node keeps its own rules and audit log. Shell commands ask by default, whole-computer file access is off by default, and Pause stops everything at once. Both computers must belong to the same owner. When a node needs your approval, the card shows up in the chat that asked, on your computer or your phone. The node still checks its own rules before it runs anything.\nApprove all on the node can skip prompts for node operations, including shell commands that would normally ask. Explicit shell deny and allowlist rules still apply.\nIf you turn on computer use on that node, bots can list its apps with visible windows, filter by app name or window title, and opt in to seeing background processes. They can also read and act on window controls. Remembered approvals on the node don't cover typing text, setting a field's value or sending a keyboard shortcut.",
      "url": "https://botkins.app/faq#can-my-bots-use-another-computer"
     },
     {
