@@ -17,5 +17,5 @@ export function usePickerHost(itemHost?: string) {
     routine: can({ meta, team }, "today", "create") || can({ meta, team }, "today", "manage"),
     capabilities: meta?.capabilities ?? [],
   };
-  return { id, settings, access, live: !!id && !!meta && live, unified };
+  return { id, settings, access, voice: can({ meta, team }, "chats", "voice"), live: !!id && !!meta && live, unified };
 }

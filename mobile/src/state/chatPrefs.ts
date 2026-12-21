@@ -102,7 +102,7 @@ export const chatPrefDefaults: ChatPrefs = {
   busyDelivery: "steer",
   // A phone has no Shift key, so Return makes a new line unless asked otherwise. A tablet with a keyboard may prefer sending.
   enterSends: tabletAtStart(),
-  composerStyle: "compressed",
+  composerStyle: "full",
   keepKeyboardOpenAfterSend: false,
   readAloud: false,
   textStreaming: true,
@@ -140,7 +140,7 @@ export function loadChatPrefs(): Promise<void> {
           defaultProject: read.defaultProject && isScopedId(read.defaultProject) ? read.defaultProject : null,
           inboxPinView: read.inboxPinView === "full" ? "full" : "half",
           busyDelivery: read.busyDelivery === "queue" || read.busyDelivery === "interrupt" ? read.busyDelivery : "steer",
-          composerStyle: read.composerStyle === "full" ? "full" : "compressed",
+          composerStyle: read.composerStyle === "compressed" ? "compressed" : chatPrefDefaults.composerStyle,
           keepKeyboardOpenAfterSend: read.keepKeyboardOpenAfterSend === true,
           textStreaming: typeof read.textStreaming === "boolean" ? read.textStreaming : chatPrefDefaults.textStreaming,
         });

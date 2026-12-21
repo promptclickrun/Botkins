@@ -9,6 +9,8 @@ import Animated from "react-native-reanimated";
 import type { AvatarState } from "@/state/hooks";
 import { activityLabel, useChatActivity } from "@/state/hooks";
 import { BotAvatar, HoldMenu, radius, space, Tap, type Theme, tint, useMotion } from "@/ui";
+import { clockTime } from "@/state/time";
+import { completedOf } from "./threadsOrder";
 import { trackResource } from "@/state/ledger";
 import { SWIPE_READ } from "./readSwipe";
 import { type RowNode, ThreadBoardContext, type ThreadLook, ThreadLookContext, useRowTouch } from "./threadBoard";
@@ -16,22 +18,24 @@ import type { ArchivedItem, ChatItem, EmptyItem, LabelItem, PinItem, ThreadItem,
 import { ThreadWorkers } from "./workers";
 
 /** The row's sizes. `estimate` is what the list assumes of a row it has not measured yet. */
-export const THREAD_ROW = { avatar: 32, gap: 12, padY: 7, estimate: 54 } as const;
+export const THREAD_ROW = { avatar: 44, gap: 12, padY: 9, estimate: 64 } as const;
 
 /** The theme as the rows use it. Built once per list, whenever the theme or the page's margins change. */
-export function makeThreadLook({ colors, type, control }: Pick<Theme, "colors" | "type" | "control">, sides: { left: number; right: number }): ThreadLook {
+export function makeThreadLook({ colors, type, control }: Pick<Theme, "colors" | "type" | "control">, sides: { left: number; right: number }, today: number): ThreadLook {
   const line = { flex: 1, minWidth: 0 } as const;
   return {
     colors,
+    today,
     padLeft: sides.left,
     padRight: sides.right,
     rowMin: control.row,
     text: {
-      title: { ...type.callout, ...line, color: colors.ink },
+      title: { ...type.headline, ...line, color: colors.ink },
       titleUnread: { ...type.callout, ...line, fontWeight: "700", color: colors.ink },
-      liveWaiting: { ...type.footnote, fontWeight: "600", color: colors.warning },
+      preview: { ...type.subhead, ...line, color: colors.muted },
+      liveWaiting: { ...type.subhead, ...line, fontWeight: "600", color: colors.warning },
       host: { ...type.footnote, color: colors.muted },
-      label: { ...type.headline, flexShrink: 1, fontWeight: "700", color: colors.ink },
+      label: { ...type.subhead, flexShrink: 1, fontWeight: "600", color: colors.muted },
       pin: { ...type.callout, color: colors.ink },
       pinChat: { ...type.subhead, color: colors.muted },
       rowTitle: { ...type.callout, ...line, fontWeight: "600", color: colors.ink },
@@ -119,34 +123,61 @@ function Participants({ item }: { item: ChatItem }) {
   const bots = item.participants;
   if (bots.length === 1) return <BotAvatar bot={bots[0]} size={THREAD_ROW.avatar} animated={false} still />;
   const columns = Math.ceil(bots.length / (bots.length > 3 ? 2 : 1));
-  const size = bots.length > 3 ? 22 : 26;
+  const size = bots.length === 2 ? 28 : 22;
+  const step = (THREAD_ROW.avatar - size) / (columns - 1);
   return (
-    <View style={{ width: size + (columns - 1) * 15, height: bots.length > 3 ? 38 : size }}>
+    <View style={{ width: THREAD_ROW.avatar, height: bots.length > 3 ? 38 : size }}>
       {bots.map((bot, index) => (
         <BotAvatar key={bot?.id ?? index} bot={bot} size={size} animated={false} still
-          style={{ position: "absolute", start: (index % columns) * 15, top: Math.floor(index / columns) * 16 }} />
+          style={{ position: "absolute", start: (index % columns) * step, top: Math.floor(index / columns) * 16 }} />
       ))}
     </View>
   );
+}
+
+// Format dates only for mounted rows. The shared midnight clock also updates pinned and unread threads.
+const monthDay = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
+const ROW_LINE: ViewStyle = { flexDirection: "row", alignItems: "center", gap: space.sm };
+
+function threadActivity(item: ChatItem, state: AvatarState) {
+  return activityLabel(state) || (item.running ? "Working…" : "");
 }
 
 /** The floating copy and the hidden original of a lifted row never need a spinner. */
 export function ChatRowBody({ item, state, look, inList = false }: { item: ChatItem; state: AvatarState; look: ThreadLook; inList?: boolean }) {
   const { text, colors } = look;
   const waiting = state === "waiting" || state === "needs-input";
+  const live = threadActivity(item, state);
+  const time = completedOf(item.chat);
   return (
     <>
-      <Participants item={item} />
-      <Text maxFontSizeMultiplier={SCALE} numberOfLines={1} style={item.unread ? text.titleUnread : text.title}>
-        {item.title}
-      </Text>
-      {!!item.hostName && (
-        <Text maxFontSizeMultiplier={SCALE} numberOfLines={1} style={[text.host, { maxWidth: "25%" }]}>
-          {item.hostName}
-        </Text>
-      )}
-      {waiting && <Text maxFontSizeMultiplier={SCALE} style={text.liveWaiting}>{activityLabel(state)}</Text>}
-      {inList && item.running && !waiting && <ThreadSpinner rowKey={item.key} color={colors.ink} />}
+      <View style={ICON_BOX}>
+        <Participants item={item} />
+        {item.unread && <View style={{ position: "absolute", start: -4, top: 0, width: 8, height: 8, borderRadius: 4, backgroundColor: colors.accent }} />}
+      </View>
+      <View style={TEXTS}>
+        <View style={ROW_LINE}>
+          <Text maxFontSizeMultiplier={SCALE} numberOfLines={1} style={item.unread ? text.titleUnread : text.title}>
+            {item.title}
+          </Text>
+          {inList && item.running && !waiting && <ThreadSpinner rowKey={item.key} color={colors.ink} />}
+          {!live && time > 0 && Number.isFinite(new Date(time).getTime()) && (
+            <Text maxFontSizeMultiplier={SCALE} numberOfLines={1} style={[text.host, { maxWidth: "44%" }]}>
+              {time >= look.today ? clockTime(time) : monthDay.format(time)}
+            </Text>
+          )}
+        </View>
+        <View style={ROW_LINE}>
+          <Text maxFontSizeMultiplier={SCALE} numberOfLines={1} style={waiting ? text.liveWaiting : text.preview}>
+            {live || item.preview}
+          </Text>
+          {!!item.hostName && (
+            <Text maxFontSizeMultiplier={SCALE} numberOfLines={1} style={[text.host, { maxWidth: "38%" }]}>
+              {item.hostName}
+            </Text>
+          )}
+        </View>
+      </View>
     </>
   );
 }
@@ -179,7 +210,7 @@ const ChatRow = memo(function ChatRow({ item }: { item: ChatItem }) {
   const state = useChatActivity(item.chat.id);
   const touch = useRowTouch(board.touches, item.key);
   const node = useRef<RowNode>(null);
-  const live = activityLabel(state) || (item.running ? "Working…" : "");
+  const live = threadActivity(item, state);
   const label = [item.title, ...item.participants.map((bot) => bot?.name), item.hostName,
     live || item.preview, item.unread && "unread", item.chat.pinned && "pinned"].filter(Boolean).join(", ");
   const actions = board.a11yActionsOf(item);

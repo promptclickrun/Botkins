@@ -30,19 +30,19 @@ test("chat display and typing preferences use their defaults and preserve choice
   assert.equal(defaults.showModelUsed, false);
   assert.equal(defaults.realtimeReactions, true);
   assert.equal(defaults.inboxPinView, "half");
-  assert.equal(defaults.composerStyle, "compressed");
+  assert.equal(defaults.composerStyle, "full");
   assert.equal(defaults.keepKeyboardOpenAfterSend, false);
   assert.equal(defaults.work, "lines", "Work in chat: one quiet line per turn is the default");
   assert.equal("steps" in defaults || "thinking" in defaults || "foldFinishedSteps" in defaults, false, "the old pair is gone");
 
   // A pick is kept across restarts.
   const fresh = await restart();
-  fresh.setChatPrefs({ work: "off", showModelUsed: true, composerStyle: "full", keepKeyboardOpenAfterSend: true, inboxPinView: "full", realtimeReactions: false });
+  fresh.setChatPrefs({ work: "off", showModelUsed: true, composerStyle: "compressed", keepKeyboardOpenAfterSend: true, inboxPinView: "full", realtimeReactions: false });
   await Promise.resolve();
   const picked = (await restart()).useChatPrefs.getState();
   assert.equal(picked.realtimeReactions, false);
   assert.equal(picked.inboxPinView, "full");
-  assert.equal(picked.composerStyle, "full");
+  assert.equal(picked.composerStyle, "compressed");
   assert.equal(picked.keepKeyboardOpenAfterSend, true);
   assert.equal(picked.work, "off");
   assert.equal(picked.showModelUsed, true);
@@ -52,7 +52,7 @@ test("chat display and typing preferences use their defaults and preserve choice
   stored = JSON.stringify({ steps: "show", thinking: "show", updates: true, foldFinishedSteps: true });
   const before = (await restart()).useChatPrefs.getState();
   assert.equal(before.inboxPinView, "half");
-  assert.equal(before.composerStyle, "compressed");
+  assert.equal(before.composerStyle, "full");
   assert.equal(before.keepKeyboardOpenAfterSend, false, "older installations get the new default");
   assert.equal(before.work, "lines");
   assert.equal(before.showModelUsed, false);

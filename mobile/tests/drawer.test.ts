@@ -2,7 +2,8 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { computerLine, DRAWER_RECENT, drawerThreads } from "../src/features/home/drawerModel";
+import { computerLine, DRAWER_RECENT, drawerSelection, drawerThreads } from "../src/features/home/drawerModel";
+import { snapshotFromRootState } from "../src/state/forwardHistoryLogic";
 import { needsYouList } from "../src/features/home/needsYouList";
 import { threadsScreen } from "./threads-screen";
 
@@ -34,11 +35,38 @@ test("the drawer lists pinned threads, then the latest, without archived or rout
   assert.equal(drawerThreads(many).recent[0].id, "29");
 });
 
-test("the computer line names the computer, or how many of the joined ones answer", () => {
-  assert.deepEqual(computerLine({ unified: false, name: "Mac Studio", hosts: [] }), { label: "Mac Studio", online: true });
-  assert.deepEqual(computerLine({ unified: false, hosts: [] }).label, "Computer");
-  assert.deepEqual(computerLine({ unified: true, hosts: [{ online: true }, { online: true }] }), { label: "All computers", online: true });
-  assert.deepEqual(computerLine({ unified: true, hosts: [{ online: true }, { online: false }] }), { label: "1/2 computers", online: false });
+test("the drawer names the connection and counts only computers included in a merged view", () => {
+  const single = { unified: false, name: "Mac Studio", hosts: [] };
+  assert.deepEqual(computerLine({ ...single, link: "online" }), { label: "Mac Studio", status: "Connected", online: true });
+  assert.deepEqual(computerLine({ ...single, link: "offline", name: "" }), { label: "Computer", status: "Offline", online: false });
+  assert.equal(computerLine({ ...single, link: "connecting" }).status, "Connecting…");
+  assert.equal(computerLine({ ...single, link: "revoked" }).status, "Access revoked");
+  const joined = { unified: true, link: "online" } as const;
+  const connected = { included: true, state: "online" };
+  assert.deepEqual(computerLine({ ...joined, hosts: [connected, connected] }), { label: "All computers", status: "2 of 2 online", online: true });
+  assert.deepEqual(computerLine({ ...joined, hosts: [connected, { included: true, state: "offline" }, { ...connected, included: false }] }),
+    { label: "All computers", status: "1 of 2 online", online: false });
+  assert.equal(computerLine({ ...joined, hosts: [] }).online, false);
+});
+
+test("the selected row follows the actual screen behind the menu across tab layouts and pushed pages", () => {
+  const selection = (tab: string, list = false, ...pages: { name: string; params?: { id: string } }[]) => {
+    const tabs = { name: "(tabs)", state: { index: 0, routes: [{ name: tab }] } };
+    const stack = snapshotFromRootState({ index: pages.length + 1, routes: [tabs, ...pages, { name: "drawer" }, { name: "work/routines" }] });
+    return drawerSelection(stack, list);
+  };
+  assert.equal(selection("conversation"), "index");
+  assert.equal(selection("conversation", true), "bots");
+  assert.equal(selection("brief"), "inbox");
+  assert.equal(selection("studio"), "projects");
+  assert.equal(selection("chats"), "chats");
+  assert.equal(selection("brief", false, { name: "place/[id]", params: { id: "work" } }), "work");
+  assert.equal(selection("brief", false, { name: "place/[id]", params: { id: "home" } }), "bots");
+  assert.equal(selection("brief", false, { name: "work/tasks" }), "tasks");
+  assert.equal(selection("chats", false, { name: "chat/[id]", params: { id: "work" } }), "thread:work");
+  assert.equal(selection("chats", false, { name: "artifacts/index" }), "files");
+  assert.equal(selection("chats", false, { name: "unrelated" }), undefined);
+  assert.equal(drawerSelection(null, false), undefined);
 });
 
 test("Needs you is the same list on the phone as on the computer: inline approvals first", () => {

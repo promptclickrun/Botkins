@@ -47,23 +47,23 @@ export function directory(a: Access): Section[] {
       if (allowed) rows.push({ key, title, href, words });
     };
   }
-  const intelligence = group("Intelligence");
-  intelligence("models", "Models & thinking", "/settings/general", "general default reasoning effort slider fast overrides", a.agents);
-  intelligence("providers", "Model providers", "/models", "sign in api key copilot chatgpt claude codex openrouter refresh update cli auto compact retention floor resume", a.agents);
-  intelligence("router", "Botkins Router", "/models/router", "automatic routing pool tier decision", owner && has("model-router-v1"));
-  intelligence("usage", "Usage", "/settings/usage", "tokens cost history spend budget", owner);
-  const personal = group("Personal");
-  personal("appearance", "Appearance", "/settings/appearance", "theme accent dark light mode color backdrop grid mesh font text size motion animations haptics inbox needs you start screen name tag bubbles");
-  personal("chat", "Chat", "/settings/chat", "steps thinking thoughts work updates tool calls rich cards markdown streaming bot tap default project new thread pinned bots chats in inbox half chat full chat typing return sends keep keyboard open after send composer style compressed full width threads side menu sticky auto-close sidebar width timestamps show model used under each turn router", a.chat);
-  personal("personalities", "Personalities", "/settings/personalities", "personality tone style voice bot profile library", owner && has("personalities-v1"));
+  const personal = group("Preferences");
+  personal("appearance", "Appearance", "/settings/appearance", "theme accent dark light mode color backdrop background grid mesh font text size bigger larger smaller controls buttons motion animations vibration haptics inbox needs you start screen name tag bubbles");
+  personal("chat", "Chat", "/settings/chat", "conversations messages emoji reactions steps thinking thoughts work updates tool calls rich cards markdown streaming bot tap default project new thread pinned bots chats in inbox half chat full chat typing return sends keep keyboard open after send composer style compressed full width threads side menu sticky auto-close sidebar width timestamps show model used under each turn router", a.chat);
   personal("voice", "Voice", "/settings/voice", "speech microphone speak sound engine", owner);
-  personal("notifications", "Notifications", "/settings/notifications", "alerts push replies requests live activities reminders", !a.hostedDemo);
+  personal("notifications", "Notifications", "/settings/notifications", "alerts push replies requests live activities reminders mute silence", !a.hostedDemo);
+  personal("personalities", "Personalities", "/settings/personalities", "personality tone style voice bot profile library", owner && has("personalities-v1"));
   const workspace = group("Workspace");
   workspace("peopleHub", "Team & people", "/settings/people", "agents bots");
   workspace("connections", "Apps & skills", "/settings/connections", "connections integrations", owner || a.tools || a.skills);
   workspace("security", "Permissions", "/settings/safety", "safety privacy");
   workspace("devices", "Devices", "/settings/devices", "phone");
   workspace("advanced", "Advanced", "/settings/advanced", "");
+  const intelligence = group("Intelligence");
+  intelligence("models", "Models & thinking", "/settings/general", "general default reasoning effort slider fast overrides", a.agents);
+  intelligence("providers", "Model providers", "/models", "sign in api key copilot chatgpt claude codex openrouter refresh update cli auto compact retention floor resume", a.agents);
+  intelligence("router", "Botkins Router", "/models/router", "automatic routing pool tier decision", owner && has("model-router-v1"));
+  intelligence("usage", "Usage", "/settings/usage", "tokens cost history spend budget", owner);
   group("Account")("profile", "Your profile", "/profile", "botkins account name picture photo sign in identity", !a.hostedDemo);
 
   const models = group("Models & thinking");
@@ -81,11 +81,11 @@ export function directory(a: Access): Section[] {
   models("pool", "Model pool", "/models/router-pool", "routing tier", owner && has("model-router-v1"));
   const look = group("Appearance");
   look("style", "Thinking style", "/settings/thinking-style", "coast current orbit slider");
-  look("tabs", "Tabs", "/settings/tabs", "tab bar order pin all");
+  look("tabs", "Tabs", "/settings/tabs", "tab bar order pin all reorder rearrange menu shortcuts destinations");
   look("window", "Computer window", "/settings/window", "theme text side menu", owner);
   group("Notifications")("quiet", "Quiet hours", "/settings/quiet-hours", "schedule silence notifications do not disturb", !a.hostedDemo && owner && a.quiet);
   const speech = group("Voice");
-  speech("dictation", "Dictation", "/settings/voice/dictation", "transcribe speech language", voice);
+  speech("dictation", "Dictation", "/settings/voice/dictation", "transcribe speech language voice typing", voice);
   speech("reading", "Reading aloud", "/settings/voice/reading", "read aloud playback speed", voice);
   speech("live", "Live voice", "/settings/voice/live", "push to talk conversation", voice);
   speech("keys", "Keys and servers", "/settings/voice/keys", "voice providers", voice);

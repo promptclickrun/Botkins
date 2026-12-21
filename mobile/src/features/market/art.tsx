@@ -1,5 +1,5 @@
 // The pictures of the Market: an app's brand mark (its Simple Icons glyph on a tile that reads in
-// light and dark, or a letter on a gradient when it has none) and the soft art band behind a bot.
+// light and dark, or a letter on a gradient when it has none) and the art band behind a bot.
 import { LinearGradient } from "expo-linear-gradient";
 import { memo } from "react";
 import { View, type ViewStyle } from "react-native";
@@ -8,7 +8,8 @@ import { APP_ICONS } from "@/data/appIcons.generated";
 import { colorsOf, lookOf } from "@/data/botLook";
 import { brandOf, letterStyle, markStyle, tint, wash } from "@/data/marketColors";
 import type { BotkinLook } from "@/link/types";
-import { BotAvatar, T, useTheme } from "@/ui";
+import { BotAvatar, radius, space, T, useTheme } from "@/ui";
+import { botCover } from "./cover";
 
 /** How much of a tile its glyph fills, and how round its corners are (of its size). */
 const GLYPH = 0.56;
@@ -55,12 +56,25 @@ export function useBotWash(look: BotkinLook | undefined, id: string): [string, s
   return wash([shell, accent], colors.surface, dark);
 }
 
-/** The art band of a bot: a soft diagonal gradient with its Botkin still in the middle. */
-export const BotArt = memo(function BotArt({ id, look, height, avatar, style }: { id: string; look?: BotkinLook; height: number; avatar: number; style?: ViewStyle }) {
-  const stops = useBotWash(look, id);
+export function useBotCover(id: string, look?: BotkinLook) {
+  const { colors, dark } = useTheme();
+  const [shell] = colorsOf(lookOf({ id, look }));
+  return botCover(shell, colors.surface, dark);
+}
+
+/** The featured label sits in its own space above the still portrait at larger text sizes. */
+export const BotArt = memo(function BotArt({ id, look, height, avatar, style, featured }: { id: string; look?: BotkinLook; height: number; avatar: number; style?: ViewStyle; featured?: boolean }) {
+  const { art, panel } = useBotCover(id, look);
   return (
-    <LinearGradient colors={stops} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={[{ height, alignItems: "center", justifyContent: "center" }, style]}>
-      <BotAvatar bot={{ id, look }} size={avatar} />
+    <LinearGradient colors={art} start={{ x: 0, y: 0.75 }} end={{ x: 1, y: 0.1 }} style={[{ minHeight: height, alignItems: "center", justifyContent: "center" }, style]}>
+      {featured && (
+        <View style={{ alignSelf: "flex-start", marginLeft: space.lg, marginTop: space.lg, paddingHorizontal: space.md, paddingVertical: space.xs, borderRadius: radius.pill, backgroundColor: panel[0] }}>
+          <T variant="caption">Featured</T>
+        </View>
+      )}
+      <View style={featured ? { paddingBottom: space.xl } : undefined}>
+        <BotAvatar bot={{ id, look }} size={avatar} still />
+      </View>
     </LinearGradient>
   );
 });

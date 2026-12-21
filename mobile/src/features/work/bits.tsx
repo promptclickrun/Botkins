@@ -11,14 +11,14 @@ import { BotAvatar, Chip, space, T, Tap, tint, type Tone, useTheme } from "@/ui"
 import { type NotifyTargetView, routineNotifyBadge } from "./notifyTargets";
 
 /** A list row whose trailing control (a switch, a button) stays its own tap target for VoiceOver. */
-export function SplitRow({ leading, title, subtitle, onPress, accessory, label, muted, hint }: { leading?: ReactNode; title: string; subtitle?: string; onPress: () => void; accessory?: ReactNode; label?: string; muted?: boolean; hint?: string }) {
+export function SplitRow({ leading, title, titleLines = 1, subtitle, onPress, accessory, label, muted, hint }: { leading?: ReactNode; title: string; titleLines?: number; subtitle?: string; onPress: () => void; accessory?: ReactNode; label?: string; muted?: boolean; hint?: string }) {
   return (
     <View style={{ minHeight: 64, flexDirection: "row", alignItems: "center", paddingRight: space.lg }}>
       <Tap onPress={onPress} sink={1} feel="select" hitSlop={0} accessibilityLabel={label ?? (subtitle ? title + ", " + subtitle : title)} accessibilityHint={hint} style={{ flex: 1, minWidth: 0 }}>
         <View style={{ minHeight: 64, paddingLeft: space.lg, paddingRight: space.md, paddingVertical: 10, flexDirection: "row", alignItems: "center", gap: space.md }}>
           {leading}
           <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
-            <T variant="callout" weight="500" color={muted ? "muted" : "ink"} numberOfLines={1}>
+            <T variant="callout" weight="500" color={muted ? "muted" : "ink"} numberOfLines={titleLines}>
               {title}
             </T>
             {!!subtitle && (
@@ -66,14 +66,18 @@ export function taskSubtitle(
   reviewer?: Bot,
   extra?: { projectName?: string; epicTitle?: string; orchestrator?: Bot; stage?: string },
 ) {
-  const who = task.botId ? (bot?.name ?? "A bot") : "No bot";
+  const who = bot?.name ?? (task.assignee?.kind === "person" ? "Assigned to a person"
+    : task.assignee?.kind === "external" ? "External agent" : task.botId ? "A bot" : "Unassigned");
   const parts = [who];
+  if (!extra?.stage && (task.status === "blocked" || task.status === "working" || task.status === "ready")) {
+    parts.unshift(STATUS_LABEL[task.status]);
+  }
   // A task in a pipeline says its stage first ("task-pipelines-v1").
   if (extra?.stage) parts.unshift(extra.stage);
   if (task.status === "review" && task.reviewerBotId) {
     parts.push("Reviewing: " + (reviewer?.name ?? "Bot"));
   } else if (extra?.orchestrator) {
-    parts.push("Orch: " + extra.orchestrator.name);
+    parts.push("Led by " + extra.orchestrator.name);
   }
   if (extra?.projectName) parts.push(extra.projectName);
   if (extra?.epicTitle) parts.push("Epic: " + extra.epicTitle);

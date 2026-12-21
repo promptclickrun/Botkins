@@ -3,15 +3,29 @@
 import type { MenuAction } from "@react-native-menu/menu";
 import { MenuView } from "@react-native-menu/menu";
 import { ChevronDown, FolderGit2, FolderKanban, X } from "lucide-react-native";
-import { ActivityIndicator, ScrollView, StyleSheet, View } from "react-native";
+import { ActivityIndicator, Alert, ScrollView, StyleSheet, View } from "react-native";
 import { MODE_LABELS, projectBlock, sortedProjects } from "@/features/bots/projectAccess";
 import type { Bot, ChatMode, ChatSummary, Preferences, Project } from "@/link/types";
 import { useCapability } from "@/state/hooks";
-import { api, attempt } from "@/state/link";
+import { api, attempt, boundApi } from "@/state/link";
 import { sameComputer } from "@/state/threadProjects";
 import { Markdown, radius, space, T, Tap, useTheme } from "@/ui";
 
-const MODES: ChatMode[] = ["default", "plan", "yolo"];
+export const CHAT_MODES: ChatMode[] = ["default", "plan", "yolo"];
+
+/** New thread and the project menu must explain the same permission before saving it.
+ * Keep the original computer through the alert and the follow-up write. */
+export function changeChatMode(next: ChatMode, savesMode: boolean, apply: (bound: typeof api) => void) {
+  const { api: bound, isCurrent } = boundApi();
+  const run = () => { if (isCurrent()) apply(bound); };
+  if (next !== "yolo") return run();
+  Alert.alert("Allow commands without asking?", savesMode
+    ? "Bots can run commands without your approval. This also becomes the default for new threads in this project."
+    : "The bot can run commands in this thread without your approval.", [
+    { text: "Cancel", style: "cancel" },
+    { text: "Auto-approve", style: "destructive", onPress: run },
+  ]);
+}
 
 type ProjectContext = { chat: ChatSummary; projects: Project[] | undefined; settings: Preferences | undefined; bots: Map<string, Bot> };
 
@@ -33,7 +47,8 @@ export function projectActions({ chat, projects, settings, bots }: ProjectContex
         { id: "project:", title: "No project", state: chosen ? "off" : "on" },
         ...list.map((project): MenuAction => {
           const reason = projectBlock(settings, members, project, group);
-          return { id: "project:" + project.id, title: project.name, subtitle: reason || undefined, state: project.id === chosen?.id ? "on" : "off", attributes: { disabled: !!reason && project.id !== chosen?.id } };
+          const warning = project.folder && project.mode === "yolo" ? MODE_LABELS.yolo.hint : undefined;
+          return { id: "project:" + project.id, title: project.name, subtitle: reason || warning, state: project.id === chosen?.id ? "on" : "off", attributes: { disabled: !!reason && project.id !== chosen?.id } };
         }),
       ],
     },
@@ -41,10 +56,10 @@ export function projectActions({ chat, projects, settings, bots }: ProjectContex
   if (chosen?.folder && !group)
     out.push({
       id: "mode",
-      title: "Mode",
+      title: "How the bot works",
       subtitle: MODE_LABELS[mode].label,
       image: "slider.horizontal.3",
-      subactions: MODES.map((value) => ({ id: "mode:" + value, title: MODE_LABELS[value].label, subtitle: MODE_LABELS[value].hint, state: value === mode ? "on" : "off" })),
+      subactions: CHAT_MODES.map((value) => ({ id: "mode:" + value, title: MODE_LABELS[value].label, subtitle: MODE_LABELS[value].hint, state: value === mode ? "on" : "off" })),
     });
   if (multiple && chosen?.folders && chosen.folders.length > 1) out.push({
     id: "folder", title: "Folder", image: "folder", subactions: chosen.folders.map((path) => ({
@@ -68,8 +83,13 @@ export function runProjectChoice(chat: ChatSummary, event: string, savesMode = f
   }
   if (event.startsWith("mode:")) {
     const next = event.slice("mode:".length) as ChatMode;
-    if (chat.projectId && savesMode) void attempt(api.updateProject(chat.projectId, { mode: next }).then(() => api.setChatProject(chat.id, chat.projectId ?? null, next)));
-    else if (next !== mode) void attempt(api.setChatProject(chat.id, chat.projectId ?? null, next));
+    const projectId = chat.projectId;
+    if (CHAT_MODES.includes(next) && (next !== mode || (projectId && savesMode))) {
+      changeChatMode(next, !!projectId && savesMode, bound => {
+        const update = () => bound.setChatProject(chat.id, projectId ?? null, next);
+        void attempt(projectId && savesMode ? bound.updateProject(projectId, { mode: next }).then(update) : update());
+      });
+    }
     return true;
   }
   return false;
@@ -91,7 +111,7 @@ export function ProjectPill(context: ProjectContext) {
         accessible
         accessibilityRole="button"
         accessibilityLabel={project ? "Project, " + project.name : label}
-        style={{ minHeight: 40, maxWidth: "100%", flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 14, borderRadius: radius.pill, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.surface }}
+        style={{ minHeight: 44, maxWidth: "100%", flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 14, borderRadius: radius.pill, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.surface }}
       >
         <Icon size={15} color={colors.muted} strokeWidth={2.2} />
         <T variant="subhead" weight="600" color="ink2" numberOfLines={1} style={{ flexShrink: 1 }}>

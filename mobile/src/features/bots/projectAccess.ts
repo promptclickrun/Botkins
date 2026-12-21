@@ -42,9 +42,9 @@ export function projectBlock(settings: Pick<Preferences, "access"> | undefined, 
 /** Projects by name, as the computer lists them. */
 export const sortedProjects = <P extends Pick<Project, "name">>(projects: P[] | undefined) => [...(projects ?? [])].sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
 
-/** The chat modes a project with a folder offers, in the desktop's words. */
+/** Labels for how a bot can work in a project folder. Keep the wire IDs out of the picker. */
 export const MODE_LABELS = {
   default: { label: "Default", hint: "Asks before risky commands." },
-  plan: { label: "Plan", hint: "Writes a plan first. Changes no code." },
-  yolo: { label: "YOLO", hint: "Runs commands without asking." },
+  plan: { label: "Plan", hint: "Plans the work without changing code." },
+  yolo: { label: "Auto-approve", hint: "Runs commands without asking." },
 } as const;

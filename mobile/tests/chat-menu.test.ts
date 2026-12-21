@@ -90,6 +90,7 @@ test("a confirmation can be dismissed from the backdrop without running the dest
     onClose() { dismissed++; }, onPick() { assert.fail("unconfirmed reset"); } }));
   t.after(unmount);
   assert.equal(root.root.findByProps({ accessibilityViewIsModal: true }).props.style.paddingLeft, 92);
+  await act(async () => root.root.findByProps({ title: "More" }).props.onPress());
   await act(async () => root.root.findByProps({ title: "Reset" }).props.onPress());
   assert.ok(root.root.findByProps({ title: "Cancel" }));
   await act(async () => root.root.findByProps({ accessibilityLabel: "Dismiss chat options" }).props.onPress());
@@ -99,7 +100,7 @@ test("a confirmation can be dismissed from the backdrop without running the dest
 test("chat goal actions open from the first menu and stay out of More", async t => {
   const ChatOptions = chatOptions();
   const picks: string[] = [];
-  const render = (title: string) => el(ChatOptions, { actions: [{ id: "goal", title }, { id: "rename", title: "Rename" }],
+  const render = (title: string) => el(ChatOptions, { actions: [{ id: "goal", title }, { id: "new", title: "New thread", subtitle: "With Pip" }, { id: "rename", title: "Rename" }, { id: "people", title: "Invite" }],
     started: true, onClose() {}, onPick: (id: string) => picks.push(id) });
   const { root, unmount } = await mount(render("Start goal"));
   t.after(unmount);
@@ -107,9 +108,13 @@ test("chat goal actions open from the first menu and stay out of More", async t 
   await press("Start goal");
   await act(async () => root.update(render("Manage goal")));
   await press("Manage goal");
-  assert.deepEqual(picks, ["goal", "goal"]);
+  assert.equal(root.root.findByType("ScrollView").findAllByType("Row")[0].props.subtitle, "With Pip");
+  await press("New thread");
+  await press("Rename");
+  await act(async () => root.root.findByType("Modal").props.onDismiss());
+  assert.deepEqual(picks, ["goal", "goal", "new", "rename"]);
   await press("More");
-  assert.deepEqual(root.root.findAllByType("Row").map(row => row.props.title), ["Back", "Rename"]);
+  assert.deepEqual(root.root.findAllByType("Row").map(row => row.props.title), ["Back", "Invite"]);
 });
 
 test("More replaces chat options, backs up one level and dismisses the entire sheet on an outside tap", async (t) => {
@@ -153,38 +158,48 @@ test("chat options group reversible actions above reset and wait for confirmatio
   t.after(unmount);
   const rows = () => root.root.findAllByType("Row").map(r => r.props);
   const titles = () => rows().map(r => r.title);
-  assert.deepEqual(titles(), ["Find in chat", "Threads", "Clear chat", "Archive", "Details and model", "Compact context", "More", "Reset context"]);
-  assert.equal(rows().at(-1).tone, "danger");
+  assert.deepEqual(titles(), ["Find in chat", "Threads", "Pin", "Archive", "Details and model", "More"]);
   const press = async (title: string) => act(async () => { rows().find(r => r.title === title).onPress(); });
   const button = (title: string) => root.root.findAllByType("Button").find(b => b.props.title === title)!.props;
   for (const [title, subtitle, message] of [
-    ["Clear chat", "Hide messages. Keep context.", "Hide earlier messages on all your devices? The bot keeps its context. You can show the messages again."],
+    ["Clear chat", "Hide messages. The bot can still use them.", "Hide earlier messages on all your devices? The bot keeps its context. You can show the messages again."],
     ["Archive", "Move this chat out of your list.", "This chat moves to Archived. Your next Main chat will be new. You can still open the archived chat."],
     ["Reset context", "Start fresh. Keep messages visible.", "The bot will start a new session without the current conversation. Your messages stay here. You can’t undo this."],
   ]) {
+    if (title !== "Archive") {
+      await press("More");
+      assert.deepEqual(titles(), ["Back", "Compact context", "Clear chat", "Reset context"]);
+      assert.equal(rows().at(-1).tone, "danger");
+    }
     assert.equal(rows().find(r => r.title === title).subtitle, subtitle);
     await press(title);
     assert.deepEqual(root.root.findAllByType("T").map(r => r.children.join("")), [title + "?", message]);
     assert.equal(button(title).variant === "danger", title === "Reset context");
     await act(async () => { button("Cancel").onPress(); });
     assert.deepEqual(picked, []);
+    if (title !== "Archive") await press("Back");
   }
+  await press("More");
   await press("Reset context");
   await act(async () => { button("Reset context").onPress(); });
   assert.deepEqual(picked, ["reset"]);
+  await press("Back");
   await act(async () => root.update(options(false, true, true)));
-  assert.deepEqual(titles(), ["Find in chat", "Threads", "Archive", "Details and model", "Compact context", "More"]);
+  assert.deepEqual(titles(), ["Find in chat", "Threads", "Pin", "Rename", "Archive", "Details and model", "More"]);
+  await press("More");
   assert.equal(rows().find(r => r.title === "Compact context").disabled, true);
+  await press("Back");
   await press("Archive");
   assert.equal(root.root.findAllByType("T")[1].children.join(""), "This chat moves to Archived. You can still open the archived chat.");
   await act(async () => { button("Archive").onPress(); });
   await act(async () => root.update(options(true, false)));
   assert.ok(!titles().includes("Clear chat") && !titles().includes("Find in chat"));
   await act(async () => root.update(options(true)));
+  await press("More");
   await press("Clear chat");
   await act(async () => { button("Clear chat").onPress(); });
   assert.deepEqual(picked, ["reset", "archive", "clearCanvas"]);
-  await press("More");
+  await press("Back");
   await press("Pin");
   assert.equal(picked.at(-1), "pin");
 });

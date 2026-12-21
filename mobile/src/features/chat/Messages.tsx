@@ -362,7 +362,7 @@ function Stamp({ time, align }: { time?: number; align: "flex-start" | "flex-end
   const format = useContext(MessageTimestamp);
   if (!time) return null;
   return (
-    <T variant="caption" color="faint" style={{ alignSelf: align, fontWeight: "400" }}>
+    <T variant="caption" color="muted" style={{ alignSelf: align, fontWeight: "400" }}>
       {format(time)}
     </T>
   );
@@ -419,7 +419,7 @@ export function UserBubble({ message, index, timestamps, id, chatId = "", action
   const [expanded, setExpanded] = useState(false);
   const left = !taskCard && side === "left";
   const end = left || taskCard ? "flex-start" : "flex-end";
-  const corner = left ? { borderTopLeftRadius: first ? 6 : 20 } : { borderBottomRightRadius: 6 };
+  const bubbleStyle = { backgroundColor: colors.bubble, borderRadius: radius.lg, paddingHorizontal: 15, paddingVertical: 10 };
   const selecting = useSelecting((state) => state.id === id);
   const open = useMessageLink();
   const attachments = taskCard ? [] : message.attachments ?? [];
@@ -550,14 +550,14 @@ export function UserBubble({ message, index, timestamps, id, chatId = "", action
       )}
       {(!!rest || !!taskCard) &&
         (selecting && rest ? (
-          <View {...selectionTouch} style={{ ...textLayout, backgroundColor: colors.bubble, borderRadius: 20, ...corner, paddingHorizontal: 15, paddingVertical: 10 }}>
+          <View {...selectionTouch} style={[textLayout, bubbleStyle]}>
             <SelectableText text={rest} markdown={markdown} color={colors.onBubble} onDone={() => useSelecting.getState().id === id && select(null)} />
-            {highlightSeq > 0 && <BubbleHighlightRing seq={highlightSeq} style={{ borderRadius: 20, ...corner }} />}
+            {highlightSeq > 0 && <BubbleHighlightRing seq={highlightSeq} style={{ borderRadius: radius.lg }} />}
           </View>
         ) : (
           <MessageHold style={textLayout} onHold={(link) => holdMenu(message, index, actions, { edit: !left && !taskCard && !message.answer && index >= 0 && actions?.onEdit ? () => actions.onEdit?.(rest) : undefined, copy: copyText(rest), copyFormat: copyInFormat(rest, speaker ? "Message from " + speaker : "Message"), select: () => select(id), link: link ? linkChoices(link, open) : undefined })}>
             <DoubleTap id={id}>
-              <View style={taskCard ? undefined : { backgroundColor: colors.bubble, borderRadius: 20, ...corner, paddingHorizontal: 15, paddingVertical: 10 }}>
+              <View style={taskCard ? undefined : bubbleStyle}>
                 {taskCard ?? <Markdown text={!expanded && preview !== null ? preview : rest} user plain={!markdown}
                   color={colors.onBubble} paths={paths} highlight={highlight} wrapCode={wrapCode} cacheKey={id}
                   promptTags={message.promptTags} tagAction={message.mentions?.length ? tagAction : undefined} />}
@@ -565,7 +565,7 @@ export function UserBubble({ message, index, timestamps, id, chatId = "", action
                   style={{ minHeight: 44, justifyContent: "center", alignItems: "flex-start" }}>
                   <T variant="footnote" weight="600" style={{ color: colors.onBubble }}>{expanded ? "Show less" : "Show more"}</T>
                 </Tap>}
-                {highlightSeq > 0 && <BubbleHighlightRing seq={highlightSeq} style={taskCard ? { borderRadius: radius.lg } : { borderRadius: 20, ...corner }} />}
+                {highlightSeq > 0 && <BubbleHighlightRing seq={highlightSeq} style={{ borderRadius: radius.lg }} />}
               </View>
             </DoubleTap>
           </MessageHold>
@@ -646,11 +646,10 @@ function Reply({ message, index, id, botId, bot, title, markdown, actions, activ
       <View
         style={{
           alignSelf: "flex-start",
-          ...(fits ? { maxWidth: "88%" } : { width: "88%" }),
-          borderRadius: 20,
-          borderTopLeftRadius: 6,
-          paddingHorizontal: 15,
-          paddingVertical: 10,
+          ...(fits ? { maxWidth: "92%" } : { width: "100%" }),
+          borderRadius: radius.lg,
+          paddingHorizontal: space.lg,
+          paddingVertical: space.md,
           backgroundColor: bubble.backgroundColor,
           ...(!bubble.isCustom ? { borderWidth: StyleSheet.hairlineWidth, borderColor: colors.line } : null),
         }}

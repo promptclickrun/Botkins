@@ -6,7 +6,7 @@ import { StyleSheet, View } from "react-native";
 import Animated, { useAnimatedRef, useAnimatedScrollHandler, useSharedValue } from "react-native-reanimated";
 import { changedSpaces } from "@/features/chat/unread";
 import type { BoardScroll } from "@/features/home/BotBoard";
-import type { SpaceSummary } from "@/link/types";
+import type { PanelStart, SpaceSummary } from "@/link/types";
 import { useCan, useReady } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
 import { type PanelPin, usePrefs } from "@/state/prefs";
@@ -168,6 +168,9 @@ function SpacesFrame({ children, scroll, scrollEnabled, actions }: { children: R
         contentContainerStyle={{ paddingLeft: left, paddingRight: right, paddingTop: gap.xs, paddingBottom: shape.tabRoom + insets.bottom + gap.xxl, gap: gap.xl }}
         contentInsetAdjustmentBehavior="never"
         showsVerticalScrollIndicator={false}
+        automaticallyAdjustKeyboardInsets
+        keyboardDismissMode="on-drag"
+        keyboardShouldPersistTaps="handled"
         scrollEnabled={scrollEnabled}
         onScroll={onScroll}
         scrollEventThrottle={16}
@@ -288,7 +291,7 @@ const SpacesBody = memo(function SpacesBody({
   synced: boolean;
   spaces: SpaceSummary[];
   canCreate: boolean;
-  onNew: () => void;
+  onNew: (start?: PanelStart) => void;
 }) {
   if (!synced) return <Loading />;
   if (spaces.some(space => space.apps)) return <AppGrid spaces={spaces} create={canCreate ? onNew : undefined} />;
@@ -333,7 +336,7 @@ export default function Spaces() {
         <EmptyState title="Update the app on your computer" />
       </Page>
     );
-  const ask = () => source ? openNewPanel(source.id, true) : newSpace(prompt.ask);
+  const ask = (start?: PanelStart) => source ? openNewPanel(source.id, true, start) : newSpace(prompt.ask);
   const unreadSpaces = changedSpaces(spaces);
   const headerActions = (unreadSpaces.length > 0 || canCreate) ? (
     <>
@@ -346,7 +349,7 @@ export default function Spaces() {
           onPress={() => void markSpacesRead(unreadSpaces.map((space) => space.id))}
         />
       )}
-      {canCreate && <IconButton icon={Plus} label="New space" variant="accent" size={44} onPress={ask} />}
+      {canCreate && <IconButton icon={Plus} label="New space" variant="accent" size={44} onPress={() => ask()} />}
     </>
   ) : undefined;
   return (

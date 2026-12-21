@@ -4,7 +4,7 @@
 // 3. A change the list does not show (a reply being written in another chat, a queued message)
 //    draws no row.
 // 4. A chip or a search keeps the rows that stay: a row is reused, never thrown away and made again.
-// 5. The title and its actions stay put; the header (search, chips) and everything else scroll as
+// 5. The title and its actions stay put; the search stays in reach and the filters and rows scroll as
 //    one list, and the list's props are the ones a recycling list needs.
 // 6. Only visible active threads animate. All avatars hold still.
 // 7. Hold-then-move: the chat lifts into a layer over the list, Pinned and the sections show as
@@ -102,13 +102,79 @@ test("one-line titles keep a still avatar or a stack of every group participant"
   for (const chat of chats) {
     const row = view.row(chat.title);
     const titles = row.findAllByType("Text" as never);
-    assert.deepEqual(titles.map(node => node.props.children), [chat.title]);
+    assert.equal(titles[0]!.props.children, chat.title);
+    assert.ok(titles.some(node => node.props.children === (chat.last ? "Bot 1: Finished" : "No messages yet")), "a single preview under the title");
+    assert.ok(titles.every(node => node.props.numberOfLines === 1));
     assert.equal(titles[0]!.props.numberOfLines, 1);
     const avatars = row.findAllByType("BotAvatar" as never);
     assert.deepEqual(avatars.map(node => node.props.bot.id), chat.botIds ?? [chat.lastAgent ?? chat.botId]);
     assert.ok(avatars.every(node => node.props.still && !node.props.animated));
     for (const avatar of avatars) assert.ok(row.props.accessibilityLabel.includes(avatar.props.bot.name));
   }
+});
+
+test("thread previews use completion time, switch to live status, then restore the message", async t => {
+  const today = new Date().setHours(9, 42, 0, 0);
+  const chats = [makeChat({ id: "morning", time: today - 86_400_000, completedAt: today, last: { role: "user", text: "**Plan** my day" } })];
+  const ctx = threadsScreen({ chats });
+  const view = await ctx.show();
+  t.after(view.unmount);
+  const text = () => view.row("Chat morning").findAllByType("Text" as never).map(node => node.props.children);
+  const clock = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" }).format(today);
+  assert.deepEqual(text(), ["Chat morning", clock, "You: Plan my day"]);
+  await act(async () => void applyParts({ live: { ...IDLE_LIVE, active: ["morning"], streams: { morning: "Plan" } } }));
+  assert.deepEqual(text(), ["Chat morning", "Replying…"]);
+  await act(async () => void applyParts({ live: IDLE_LIVE }));
+  assert.deepEqual(text(), ["Chat morning", clock, "You: Plan my day"]);
+});
+
+test("searching a bot by name offers existing threads and an explicit new thread without sending", async t => {
+  const ctx = threadsScreen({ chats: [makeChat({ id: "project" })], bots: [
+    { id: "b1", name: "Research desk" }, { id: "b2", name: "Research private", hidden: true }, { id: "b3", name: "Research offline" },
+  ], offlineBots: ["b3"] });
+  const view = await ctx.show();
+  t.after(view.unmount);
+  const starts = () => view.root().findAll(node => node.type === ("Tap" as never) && node.props.accessibilityLabel?.startsWith("New thread with "));
+  await view.search("Research");
+  assert.deepEqual(view.titles(), ["Chat project"]);
+  assert.deepEqual(starts().map(row => row.props.accessibilityLabel), ["New thread with Research desk"]);
+  assert.deepEqual(ctx.started, []);
+  await view.search("@researchdesk");
+  assert.equal(starts().length, 1);
+  const start = starts()[0]!.props.onPress;
+  await act(async () => { start(); start(); });
+  assert.deepEqual(ctx.started, ["b1"]);
+  assert.deepEqual(ctx.opened, ["created-b1"]);
+  assert.equal(view.root().findByType("TextInput" as never).props.value, "");
+});
+
+test("a read-only search finds threads but never offers to create one", async t => {
+  const ctx = threadsScreen({ chats: [makeChat({ id: "readable" })], canChat: false });
+  const view = await ctx.show();
+  t.after(view.unmount);
+  await view.search("glory");
+  assert.deepEqual(view.titles(), ["Chat readable"]);
+  assert.equal(view.root().findAll(node => node.props.accessibilityLabel?.startsWith("New thread with ")).length, 0);
+  const clear = view.root().findByProps({ accessibilityLabel: "Clear search" });
+  assert.equal(clear.props.style.width, 44);
+  assert.equal(clear.props.style.height, 44);
+  await act(async () => void clear.props.onPress());
+  assert.equal(view.root().findByType("TextInput" as never).props.value, "");
+});
+
+test("matching folded and archived threads open in search without changing the saved folds", async t => {
+  const ctx = threadsScreen({ chats: [makeChat({ id: "topic", pinned: true }), makeChat({ id: "topic-old", archived: true })] });
+  const view = await ctx.show();
+  t.after(view.unmount);
+  const heading = view.root().findByProps({ accessibilityLabel: "Pinned" });
+  await act(async () => void heading.props.onPress());
+  assert.deepEqual(view.titles(), []);
+  await view.search("topic");
+  assert.deepEqual(view.titles(), ["Chat topic", "Chat topic-old"]);
+  assert.deepEqual(ctx.list.scrolledTo, [0]);
+  await view.search("");
+  assert.deepEqual(view.titles(), []);
+  assert.deepEqual(ctx.list.scrolledTo, [0, 0]);
 });
 
 test("1,200 chats mount one screenful of rows, and no batch follows", async (t) => {
@@ -162,16 +228,19 @@ test("the list is one recycling list with the header inside it", async (t) => {
   // The title and its actions stay above the list, clear of the status bar and the page's margins.
   const bar = view.root().findByType("CompactHeader" as never);
   assert.deepEqual({ title: bar.props.title, top: bar.props.top, left: bar.props.left, right: bar.props.right }, { title: "Threads", top: 44, left: 20, right: 20 });
-  assert.equal(bar.findAll((one) => one.type === ("IconButton" as never) && one.props.label === "New chat").length, 1);
+  assert.equal(bar.findAll((one) => one.type === ("IconButton" as never) && one.props.label === "New thread").length, 1);
   assert.equal(view.root().findByType("ListHeader" as never).findAllByType("CompactHeader" as never).length, 0);
-  // The link banner, search and the chips are the list's header: they scroll with the rows.
+  // The link banner and chips scroll. Search stays below the list, clear of the tabs.
   const header = view.root().findByType("ListHeader" as never);
   assert.equal(header.findByType("LinkBanner" as never).props.animate, false);
-  assert.equal(header.findAllByType("TextInput" as never).length, 1);
+  assert.equal(header.findAllByType("TextInput" as never).length, 0);
+  const dock = view.root().findByType("KeyboardAvoidingView" as never);
+  assert.equal(dock.props.style.marginBottom, 64 + 34);
+  assert.equal(dock.findByType("TextInput" as never).props.placeholder, "Search threads or bots");
   assert.equal(header.findAllByType("ChatChips" as never).length, 1);
   assert.equal(view.root().findAllByType("ScrollView" as never).length, 0, "no plain scroll view of rows is left");
-  // The bar takes the status bar's room; the tab bar's is the list's bottom padding.
-  assert.deepEqual(props.contentContainerStyle, { paddingTop: 4, paddingBottom: 64 + 34 + 24 });
+  // The dock has already accounted for the bottom insets.
+  assert.deepEqual(props.contentContainerStyle, { paddingTop: 4, paddingBottom: 8 });
 });
 
 test("More holds Mark all as read, Show routine chats and Sections in every view, and Sections opens the manager", async (t) => {
@@ -364,7 +433,7 @@ test("pinned threads fold, open and unpin, pinned messages and Archived keep the
   assert.deepEqual(view.titles(), ["Recent two"]);
   await view.search("zebra");
   assert.deepEqual(types(), ["empty"], "the Archived row goes too when no archived chat matches");
-  assert.equal((ctx.list.props!.data[0] as { text: string }).text, "No matches");
+  assert.equal((ctx.list.props!.data[0] as { text: string }).text, "No matching threads");
 });
 
 test("hold a chat, then move: it lifts into a layer over the list and a drop on a place files it", async (t) => {
@@ -415,7 +484,7 @@ test("hold a chat, then move: it lifts into a layer over the list and a drop on 
   // The places: Pinned and each section, in a tray over the list; the lifted row's copy floats.
   const places = () => view.root().findAll((one) => one.type === ("Text" as never) && ["Pinned", "Work", "Personal"].includes(String(one.props.children)));
   assert.deepEqual([...new Set(places().map((one) => one.props.children))], ["Pinned", "Work", "Personal"]);
-  assert.equal(view.root().findAllByType("Glass" as never).length, 2, "the ⋯ button and the tray");
+  assert.equal(view.root().findAllByType("Glass" as never).length, 3, "the ⋯ button, search and the tray");
 
   // Over "Work" (the second place), then let go: the chat is filed there. Until the tray is laid out no place is under the finger.
   await act(async () => void drag.onUpdate!({ translationX: 0, absoluteX: 20 + 120 + 30, absoluteY: 80 }));

@@ -8,7 +8,7 @@
 // row under it with the model's name. "/", "@" and "#" at the caret open a list of suggestions above it.
 import { MenuView } from "@react-native-menu/menu";
 import { router } from "expo-router";
-import { ArrowUp, AudioLines, ChevronDown, CircleAlert, FileText, Film, Lightbulb, Newspaper, Pause, Plus, Quote, Sparkles, Square, Target, X } from "lucide-react-native";
+import { ArrowUp, AudioLines, Check, ChevronDown, CircleAlert, FileText, Film, Lightbulb, Mic, Newspaper, Pause, Plus, Quote, Sparkles, Square, Target, X } from "lucide-react-native";
 import type { ImagePickerAsset } from "expo-image-picker";
 import { type StoreApi, useStore } from "zustand";
 import { type ComponentProps, type ComponentRef, type ReactNode, type RefObject, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -30,8 +30,8 @@ import { api, attempt } from "@/state/link";
 import { showToast } from "@/state/store";
 import { triggerCompaction, useCompactionPill } from "./compactionStore";
 import { brand, Glass, haptic, HoldMenu, ProviderIcon, radius, space, T, Tap, tint, useTheme } from "@/ui";
-import { endTalk, startChatVoice, useLiveVoiceReady, useTalk, useTalkReady } from "../voice/api";
-import { boardKindLabel, findSlashParent, insertSlashTag, resolveCommandOptions, stripSlashRange, teammates, toInput } from "./compose";
+import { endTalk, startChatVoice, useDictation, useLiveVoiceReady, useTalk, useTalkReady } from "../voice/api";
+import { boardKindLabel, findSlashParent, insertSlashTag, joinDictation, resolveCommandOptions, stripSlashRange, teammates, toInput } from "./compose";
 import { catalogWithOptions, insertTag, parseSlashInput, slashArgumentHint, slashMenu } from "../../../../desktop/src/shared/composerSlash";
 import { useTagIcon } from "@/ui/inlineTags";
 import { deletedTag, promptSegments, referenceLabels, tagInk, tagLabels } from "../../../../desktop/src/shared/promptTags";
@@ -498,6 +498,7 @@ export function ComposerWithDraft({ draft, onSend, ...props }: DraftProps) {
 export function Composer({
   chatId,
   coveredByDecision = false,
+  dictationHost,
   botId,
   group,
   members,
@@ -526,6 +527,8 @@ export function Composer({
 }: {
   chatId: string;
   coveredByDecision?: boolean;
+  /** Present only while this thread is visible and has permission to use the mic. */
+  dictationHost?: string;
   botId?: string;
   group: boolean;
   /** A group chat's members, in answer order. */
@@ -783,6 +786,18 @@ export function Composer({
     onChange(next, source);
   };
 
+  const canDictate = !!dictationHost && canVoice && talkReady && !talking && !coveredByDecision;
+  const dictation = useDictation(chatId, botId, canDictate ? dictationHost : undefined, words => {
+    const next = joinDictation(value, words);
+    replace(next, next.length);
+  });
+  const { preview } = dictation;
+  const dictate = () => {
+    if (!canDictate) return;
+    inputRef.current?.blur();
+    dictation.start();
+  };
+
   const editor = useChatEditor(value, text => onChange(text, "keyboard"), inputRef, labels, undefined,
     drafts.get(chatId)?.source, next => {
       rangeEnd.current = next.end;
@@ -944,6 +959,14 @@ export function Composer({
     addFiles(pictures);
   };
   const attachAction = (id: string) => {
+    if (id === "dictate") return dictate();
+    if (id === "mention" || id === "tools") {
+      // Open the same picker as typing the shortcut, without replacing a selection.
+      const key = id === "mention" ? "@" : "/";
+      const next = value + (value && !/\s$/.test(value) ? " " : "") + key;
+      replace(next, next.length);
+      return;
+    }
     if (id === "share-screen") {
       if (!attachBlocked && onShareScreen) {
         inputRef.current?.blur();
@@ -993,7 +1016,7 @@ export function Composer({
   const deliveries = mayStop ? DELIVERIES : DELIVERIES.filter(option => option.id !== "interrupt");
   const submitting = useRef(false);
   const submit = async (delivery?: Delivery) => {
-    if (submitting.current || empty || uploading) return;
+    if (preview || submitting.current || empty || uploading) return;
     if (files.length && attachBlocked) return Alert.alert("Can't attach files here", attachBlocked);
     if (ready.length !== files.length) return showToast("Remove the failed attachment before sending.", "error");
     if (files.length > MAX_FILES) return showToast(`Remove files until you have ${MAX_FILES} or fewer.`, "error");
@@ -1073,6 +1096,9 @@ export function Composer({
   const compactThumbs = !focused && files.length > 0 && !files.some(file => isGif(file) || file.name === "Sketch.png" || file.paused || file.status === "failed");
   const measureWidth = rowWidth - 2 * EXPANDED_EDITOR_INSET;
 
+  // At rest, put dictation next to voice. Focusing the field reveals the model
+  // in the same slot. Dictation remains available from + with a draft.
+  const showMic = canDictate && !focused && !value && !files.length;
   const plus = (
     <View accessible accessibilityRole="button" accessibilityLabel="Attach" style={{ width: ROW, height: ROW, borderRadius: ROW / 2, alignItems: "center", justifyContent: "center" }}>
       <Plus size={chrome.plusIcon} color={colors.ink2} strokeWidth={2} />
@@ -1122,7 +1148,7 @@ export function Composer({
         setSketch(false);
       }} />}
       {focused && !coveredByDecision && !listOpen && editor?.palette}
-      {listOpen && (
+      {!preview && listOpen && (
         <SuggestionList
           options={options}
           onPick={pick}
@@ -1139,14 +1165,34 @@ export function Composer({
           {!!quote && <QuoteBar text={quote} onRemove={() => onUnquote?.()} />}
           {/* Removable thumbnails above the focused field; small ones inside the row otherwise. */}
           {!compactThumbs && files.length > 0 && <AttachmentStrip files={files} onRemove={removeFile} />}
+          {preview && (
+            <View style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: space.xs }}>
+              <Tap accessibilityLabel="Cancel dictation" onPress={dictation.cancel} hitSlop={0} style={{ width: ROW, height: ROW, alignItems: "center", justifyContent: "center" }}>
+                <X size={20} color={colors.ink} />
+              </Tap>
+              <View style={{ flex: 1, paddingVertical: space.xs }}>
+                <T variant="subhead" weight="600" accessibilityLiveRegion="polite">
+                  {preview.phase === "starting" ? "Starting…" : preview.phase === "listening" ? "Listening…" : "Finishing…"}
+                </T>
+                <T variant="footnote" color="muted" numberOfLines={2} ellipsizeMode="head">{preview.words || "Review before sending"}</T>
+              </View>
+              <Tap accessibilityLabel="Finish dictation" accessibilityHint="Adds the words to your draft" onPress={dictation.stop}
+                hitSlop={0} disabled={preview.phase !== "listening"} style={{ width: ROW, height: ROW, alignItems: "center", justifyContent: "center" }}>
+                <View style={{ width: 34, height: 34, borderRadius: 17, alignItems: "center", justifyContent: "center", backgroundColor: colors.primary }}>
+                  <Check size={20} color={colors.onPrimary} strokeWidth={2.5} />
+                </View>
+              </Tap>
+            </View>
+          )}
           <View
             hitSlop={COMPOSER_EDGE_SLOP}
             onLayout={({ nativeEvent }) => {
+              if (preview) return;
               const progress = keyboardProgress.value;
               if (compressed && progress > 0.01 && progress < 0.99) return;
               setRowWidth(Math.round(nativeEvent.layout.width));
             }}
-            style={{ flexDirection: "row", alignItems: "flex-end" }}
+            style={{ flexDirection: "row", alignItems: "flex-end", display: preview ? "none" : "flex" }}
           >
             {attachBlocked ? (
               <Tap onPress={() => Alert.alert("Can't attach files here", attachBlocked)} feel="select" sink={0.9} hitSlop={0} accessibilityLabel="Attach" accessibilityHint={attachBlocked}>
@@ -1161,6 +1207,9 @@ export function Composer({
                   { id: "file", title: "Choose files", image: "folder", attributes: { disabled: files.length >= MAX_FILES } },
                   { id: "sketch", title: "Draw a sketch", image: "pencil.tip", attributes: { disabled: files.length >= MAX_FILES } },
                   ...(onShareScreen ? [{ id: "share-screen", title: "Share screen", image: "rectangle.on.rectangle" }] : []),
+                  ...(canDictate && !showMic ? [{ id: "dictate", title: "Dictate a message", image: "mic" }] : []),
+                  { id: "mention", title: "Mention someone or a file", image: "at" },
+                  ...(botId ? [{ id: "tools", title: "Skills and tools", image: "sparkles" }] : []),
                   // Only while the clipboard holds a picture.
                   ...(showPasteRow(clipboardHasPicture, attachBlocked) ? [{ id: "paste", title: "Paste", subtitle: "The picture you copied", image: "doc.on.clipboard", attributes: { disabled: files.length >= MAX_FILES } }] : []),
                 ]}
@@ -1188,7 +1237,7 @@ export function Composer({
                 pointerEvents="none"
                 onTextLayout={({ nativeEvent }) => {
                   const lines = nativeEvent.lines;
-                  if (!lines.length) return;
+                  if (preview || !lines.length) return;
                   const next = {
                     lines: lines.length,
                     widest: Math.ceil(Math.max(...lines.map((line) => line.width))),
@@ -1253,8 +1302,8 @@ export function Composer({
                       setFocused(false);
                     }, 150);
                   }}
-                  placeholder={placeholder}
-                  placeholderTextColor={colors.faint}
+                  placeholder={compactWidth && placeholder?.startsWith("Message ") && placeholder.length * type.body.fontSize * 0.5 > compactWidth ? "Message" : placeholder}
+                  placeholderTextColor={colors.muted}
                   keyboardAppearance={dark ? "dark" : "light"}
                   selectionColor={colors.accent}
                   cursorColor={colors.accent}
@@ -1283,7 +1332,7 @@ export function Composer({
             <View
               onLayout={({ nativeEvent }) => {
                 // Expanded, this row takes the slot's room; keep the compact width for the way back.
-                if (expanded) return;
+                if (preview || expanded) return;
                 const width = Math.round(nativeEvent.layout.width);
                 trailing.value = width;
                 setTrailingWidth(width);
@@ -1293,18 +1342,23 @@ export function Composer({
               {compactThumbs && <CompactThumbnails files={files} limit={rowWidth >= 500 ? 3 : 1} />}
               <View style={[{ minWidth: 0, flexShrink: 1, flexDirection: "row", alignItems: "center" }, expanded ? { flex: 1, justifyContent: "flex-end" } : undefined]}>
                 <Animated.View key={expanded ? "expanded" : "compact"} entering={controlsEntering} style={{ minWidth: 0, flexShrink: 1, flexDirection: "row", alignItems: "center" }}>
-                  {/* In a project chat: who the next message goes to. Then the model, always beside the main button. */}
+                  {/* In a project chat: who the next message goes to. */}
                   {focused && !coveredByDecision && editor?.toggle}
                   {agent}
                   <View style={expanded ? { minWidth: 0, flexShrink: 1 } : { flexShrink: 0 }}>
-                    <ModelChip
+                    {showMic ? (
+                      <Tap testID="composer-dictate" accessibilityLabel="Dictate a message" accessibilityHint="Adds speech to a draft for you to review"
+                        onPress={dictate} hitSlop={0} style={{ width: ROW, height: ROW, alignItems: "center", justifyContent: "center" }}>
+                        <Mic size={chrome.large ? 24 : 21} color={colors.ink2} strokeWidth={2} />
+                      </Tap>
+                    ) : <ModelChip
                       chrome={chrome}
                       model={model}
                       iconOnly={!expanded}
                       onPress={onModel ?? (canPick ? () => router.push({ pathname: "/chat/model", params: { scope: "chat", id: chatId } }) : undefined)}
                       disabled={!onModel && !canPick}
                       hint={onModel ? "Changes the model for this message" : "Changes the model"}
-                    />
+                    />}
                   </View>
                 </Animated.View>
                 {offersDelivery ? (

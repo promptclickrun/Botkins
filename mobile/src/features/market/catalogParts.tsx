@@ -4,7 +4,7 @@ import { type Href, router } from "expo-router";
 import { memo, type ReactNode } from "react";
 import { ScrollView, View } from "react-native";
 import type { FeaturedSkill, MarketAgent, McpCatalogEntry } from "@/link/types";
-import { Badge, Button, Label, radius, space, T, Tap, useTheme } from "@/ui";
+import { Badge, Button, radius, space, T, Tap, useTheme } from "@/ui";
 import { agentHref } from "./agents/logic";
 import { BotArt, BrandIcon, useBrandTint } from "./art";
 import { appBadge, asksFirst, cardLine, deliverableLine, entryLine, entryPlan, entryState, featuredLine, jobLine } from "./catalog";
@@ -18,10 +18,10 @@ export const addTemplate = (id: string) => router.push({ pathname: "/bot/new", p
 /** A heading over a section, with an optional link at its right. */
 export function SectionHead({ title, link, onLink }: { title: string; link?: string; onLink?: () => void }) {
   return (
-    <View style={{ flexDirection: "row", alignItems: "center", marginBottom: space.sm }}>
-      <Label style={{ flex: 1, marginBottom: 0 }}>{title}</Label>
+    <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm, marginBottom: space.sm }}>
+      <T variant="title3" accessibilityRole="header" style={{ flex: 1 }}>{title}</T>
       {!!link && (
-        <Tap onPress={onLink} feel="select" hitSlop={{ top: 14, bottom: 14, left: 16, right: 12 }} accessibilityLabel={link + ", " + title}>
+        <Tap onPress={onLink} feel="select" style={{ minHeight: 44, justifyContent: "center" }} accessibilityLabel={link + ", " + title}>
           <T variant="subhead" weight="600" color="accentText">
             {link}
           </T>
@@ -36,7 +36,7 @@ export const CARD = {
   /** A Starters card: its art band and its Botkin. */
   starter: { width: 240, art: 120, avatar: 80 },
   /** A bot in a grid or on a shelf. */
-  bot: { art: 88, avatar: 60 },
+  bot: { art: 98, avatar: 66 },
   /** An app in a category's carousel, and in the Featured one. */
   app: { width: 160, icon: 48 },
   featured: { width: 300, icon: 56 },
@@ -200,7 +200,7 @@ export const BotCard = memo(function BotCard({ agent, width }: { agent: MarketAg
       <Tap onPress={() => router.push(agentHref(agent.id))} sink={0.97} hitSlop={0} accessibilityLabel={[agent.name, agent.summary, line, asksFirst(agent) && "Asks first"].filter(Boolean).join(", ")}>
         <BotArt id={agent.id} look={agent.look} height={CARD.bot.art} avatar={CARD.bot.avatar} />
         <View style={{ padding: space.md, paddingBottom: space.sm, gap: 2 }}>
-          <T variant="name" numberOfLines={1}>
+          <T variant="name" numberOfLines={2}>
             {agent.name}
           </T>
           <T variant="footnote" color="ink2" numberOfLines={2} style={{ minHeight: 36 }}>
@@ -217,8 +217,8 @@ export const BotCard = memo(function BotCard({ agent, width }: { agent: MarketAg
           </View>
         </View>
       </Tap>
-      <View style={{ paddingHorizontal: space.md, paddingBottom: space.md }}>
-        <Button title="Add" size="sm" wide accessibilityLabel={"Add " + agent.name} onPress={() => addTemplate(agent.id)} />
+      <View style={{ marginTop: "auto", paddingHorizontal: space.md, paddingBottom: space.md }}>
+        <Button title="Add" size="sm" variant="ghost" style={{ minHeight: 44, borderWidth: 1, borderColor: colors.lineStrong, borderRadius: radius.pill }} wide accessibilityLabel={"Add " + agent.name} onPress={() => addTemplate(agent.id)} />
       </View>
     </View>
   );

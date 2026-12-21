@@ -1,6 +1,5 @@
-// The Work tab: one overview, top to bottom. What needs the person; their projects as cards to swipe,
-// each with its to-dos' progress and its bots; tasks under three chips (Active, Later, Done) with the
-// first few shown; and the routines that run next. Each part has "See all": Projects (`/projects`),
+// The Work tab: decisions and updates, tasks under three chips (Active, Later, Done),
+// scheduled routines and project cards. Each part has "See all": Projects (`/projects`),
 // Tasks (`/work/tasks`, TasksPage.tsx) and Routines (`/work/routines`). Members can open tasks they
 // have a role on, but don't get project or task creation, or the owner's task shortcuts.
 import { type Href, router, useLocalSearchParams } from "expo-router";
@@ -31,6 +30,7 @@ import { workflowGithubRevokedLabel } from "@/features/workflows/github";
 import { cronLabel, scheduleLabel } from "./cron";
 import { dayWord, projectProgress, taskCounts, tasksIn, type TaskView, upNext } from "./overview";
 import { findPipeline, stageChip } from "./pipelines";
+import { effectiveAssignee } from "./taskViews";
 
 export const openTask = (id: string) => router.push({ pathname: "/task/[id]", params: { id } });
 const openRoutine = (id: string) => router.push({ pathname: "/routine/[id]", params: { id } });
@@ -295,6 +295,7 @@ export function TaskRow({
   projectName,
   epicTitle,
   orchestrator,
+  detail,
 }: {
   task: BotTask;
   bot?: Bot;
@@ -302,6 +303,7 @@ export function TaskRow({
   projectName?: string;
   epicTitle?: string;
   orchestrator?: Bot;
+  detail?: string;
 }) {
   const { colors } = useTheme();
   const workflows = useWorkflows();
@@ -313,21 +315,46 @@ export function TaskRow({
     return host?.state === "online" && !host.member && !host.memberId;
   });
   const chip = task.pipelineId ? stageChip(task, findPipeline(workflows, task.pipelineId)) : null;
-  const subtitle = taskSubtitle(task, bot, reviewer, { projectName, epicTitle, orchestrator, ...(chip && { stage: chip.label }) });
-  const action =
-    !editable ? undefined : task.status === "review" ? (
-      <Button title="Review" variant="ghost" onPress={() => openTask(task.id)} accessibilityLabel={"Review " + task.title} />
-    ) : task.status === "done" ? (
-      <Button title="Reopen" variant="ghost" size="sm" onPress={() => void attempt(api.moveTask(task.id, "ready"), "Reopened")} accessibilityLabel={"Reopen " + task.title} />
-    ) : (task.status === "later" || task.status === "ready") && task.botId ? (
-      <Button title="Start" variant="ghost" size="sm" onPress={() => void attempt(api.startTask(task.id), "Started")} accessibilityLabel={"Start " + task.title} />
-    ) : (task.status === "later" || task.status === "ready") && !task.botId ? (
-      <Button title="Pick a bot" variant="ghost" size="sm" onPress={() => openTask(task.id)} accessibilityLabel={"Pick a bot for " + task.title} />
-    ) : undefined;
+  const subtitle = detail
+    ? [chip?.label, detail].filter(Boolean).join(" · ")
+    : taskSubtitle(task, bot, reviewer, { projectName, epicTitle, orchestrator, ...(chip && { stage: chip.label }) });
+
+  const [busy, setBusy] = useState(false);
+  const assignee = effectiveAssignee(task);
+  const waiting = task.status === "later" || task.status === "ready";
+  const label = task.status === "review" ? "Review"
+    : task.status === "done" ? "Reopen"
+    : waiting && assignee?.kind === "bot" ? "Start"
+    : waiting && !assignee ? "Assign"
+    : task.status === "blocked" ? "Open"
+    : undefined;
+  const act = async () => {
+    if (busy || !editable) return;
+    if (label !== "Start" && label !== "Reopen") return openTask(task.id);
+    setBusy(true);
+    try {
+      if (label === "Start") await attempt(api.startTask(task.id), "Started");
+      else await attempt(api.moveTask(task.id, "ready"), "Reopened");
+    } finally {
+      setBusy(false);
+    }
+  };
+  const action = editable && label && (
+    <Button
+      title={label} variant="ghost" size="sm" loading={busy}
+      style={{ borderColor: colors.lineStrong, borderWidth: StyleSheet.hairlineWidth, borderRadius: radius.pill }}
+      onPress={() => void act()} accessibilityLabel={label + " " + task.title}
+    />
+  );
   return (
     <SplitRow
-      leading={bot ? (task.status === "working" ? <WorkingFace bot={bot} /> : <BotAvatar bot={bot} size={40} />) : <IconTile icon={CircleDashed} color={colors.faint} size={40} />}
+      leading={bot ? (
+        task.status === "working" && !detail
+          ? <WorkingFace bot={bot} />
+          : <BotAvatar bot={bot} size={40} state={task.status === "working" ? "working" : "idle"} still />
+      ) : <IconTile icon={CircleDashed} color={colors.faint} size={40} />}
       title={task.title}
+      titleLines={2}
       subtitle={subtitle}
       muted={task.status === "done"}
       onPress={() => openTask(task.id)}
@@ -488,7 +515,7 @@ const TaskPart = memo(function TaskPart({ tasks, bots }: { tasks: BotTask[]; bot
               <Skeleton rows={Math.max(1, Math.min(3, counts[view]))} avatar={40} lines={2} rowHeight={64} inset={space.lg} label="Loading" />
             </Group>
           ) : (
-            <Group inset={space.lg + 40 + space.md}>
+            <Group flat flush>
               {shown.length ? (
                 shown.map((task) => <TaskRow key={task.id} task={task} bot={task.botId ? bots.get(task.botId) : undefined} reviewer={task.reviewerBotId ? bots.get(task.reviewerBotId) : undefined} />)
               ) : (
@@ -670,9 +697,9 @@ const WorkContent = memo(function WorkContent({
         {sharedTasks && <Row title="Tasks" subtitle={tasks.length + " shared tasks"} chevron onPress={() => router.push("/work/tasks" as Href)} />}
         {workflows && <Row title="Workflows" chevron onPress={() => router.push("/work/routines?view=workflows" as Href)} />}
       </Group>}
-      {!member && <ProjectShelf chats={chats} bots={bots} />}
       <TaskPart tasks={tasks} bots={bots} />
       {canToday && <RoutinePart routines={routines} />}
+      {!member && <ProjectShelf chats={chats} bots={bots} />}
     </>
   );
 });
