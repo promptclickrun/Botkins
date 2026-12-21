@@ -354,6 +354,8 @@ test("every interactive bot gets the same browser and computer-use routing, DOM 
   assert.match(instructions, /verify the resulting values or cart/);
   assert.match(instructions, /computer_sequence for related steps/);
   assert.match(instructions, /Only a merchant confirmation proves an order was placed/);
+  assert.match(instructions, /new purchase request.*same cart/i);
+  assert.doesNotMatch(instructions, /Never authorize or retry an order/i);
   assert.match(instructions, /inspect and fix checkout problems yourself.*Screen is optional/);
   assert.match(instructions, /Stop for site denials or real human checks.*browser_snapshot to resume from chat/);
   const cua = at(/3\. Apps on this computer \(computer_\*\): computer_apps for the pid, computer_observe for element_token handles, then computer_act by token/);

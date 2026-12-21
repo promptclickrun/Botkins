@@ -24,7 +24,7 @@ Some stores put the card fields in one or more frames from a separate payment si
 
 For a USD checkout with a visible order summary, Botkins can read the items even if the store supplies no checkout ID. Each quantity and price must account for the subtotal. Shipping and tax, less any discount, must bring that subtotal to the final amount. If the summary is ambiguous, Botkins stops before review. A changed item or shipping rate needs a new review even when the total stays the same.
 
-For these summaries, Botkins keeps free-form product details and coupon codes out of the Link request. It checks the selected shipping rate against the summary and stops on conflicting totals or recurring billing terms. If a payment may have gone through, reloading the same cart or changing help text does not permit a retry. Check the merchant for a receipt.
+For these summaries, Botkins keeps free-form product details and coupon codes out of the Link request. It checks the selected shipping rate against the summary and stops on conflicting totals or recurring billing terms.
 
 For a loading card form, Wallet checks again once before review. If a regular checkout step is missing, `checkout_recovery` gives the bot the same tab and a specific next step. The bot can fix the form and verify the order without opening Screen or retrying a payment. `merchant_continue` also leaves the tab usable.
 
@@ -32,11 +32,13 @@ For a loading card form, Wallet checks again once before review. If a regular ch
 
 On a phone, **Review in Link** closes the sheet and opens the verified destination in Link or the system browser. Returning to chat without a decision leaves the same request available. Opening the page alone grants no permission to pay.
 
-Wallet records the owner's decision in `review`. Both Wallet and Link report `approval` when the decision is known. For Wallet, `dispatched` means the request reached the browser. Only `ordered: true` confirms a matching merchant receipt. If verification stops after approval, `failureStage` and `reason` explain where it stopped. Botkins returns the existing result for a repeated request on an unchanged checkout that failed the order check. An updated order or payment form requires a fresh review.
+Wallet records the owner's decision in `review`. Both Wallet and Link report `approval` when the decision is known. For Wallet, `dispatched` means the request reached the browser. It does not mean the browser submitted the order. `failureStage` and `reason` explain where a request stopped. A matching receipt sets `ordered: true`.
+
+Each approval applies to one payment. While a review is open, identical calls return that review. After it ends, a new purchase request opens its own review, even for the same cart or a different payment method. No prior receipt, order lookup or duplicate confirmation is required. `retry: false` applies only to the original handle.
 
 Some stores briefly remove the accessible total while a hosted card field updates. If the visible summary still matches, the built-in browser pauses and checks the order again before continuing. It never repeats a field write or a submission. `total_unreadable` means Botkins could not verify the total. `amount_mismatch` means the amount differed from the approved price. After card entry starts, `pageTotal: null` protects payment data and does not identify the failure.
 
-The built-in browser checks briefly for a delayed confirmation after submission. A lost response can leave `submitted: false` and `submissionUnknown: true`. Use `payment_status` with the original handle to check the outcome in a later turn of the same chat while the handle remains valid. Never repeat the payment.
+The built-in browser checks briefly for a delayed confirmation after submission. If the browser submitted the order but the store did not return a receipt, the result is `submitted`. A lost response can leave `submitted: false` and `submissionUnknown: true`. Use `payment_status` with the original handle to check that payment. This does not submit it again.
 
 Bank and merchant verification can still require you. A `manual_step` pauses only the affected tab. Tell the bot when you finish. Before you take control, a new instruction in the same chat or `payment_cancel` with `handoff.id` releases the tab. If you took private control, you can confirm you're finished in the same chat when the bot requests a fresh snapshot. Use the same device or the local app. You don't need to reopen Screen. The browser still checks for private fields, and resuming never approves a payment.
 
@@ -52,7 +54,7 @@ Only explicitly requested purchases in a private owner chat can use `useAllowanc
 
 ## Verify a Shop order
 
-Wallet reads the original checkout on demand. After an uncertain submission, it also checks at 10 and 30 minutes. A receipt must match the checkout ID, amount and currency, with a completed status and merchant order ID. A closed tab or expired checkout can leave an order unresolved. Check the merchant's order history before another purchase. Cancellation and refund updates depend on what the merchant returns.
+Shop order status is available on demand. After an uncertain Shop Pay submission, Shop also checks at 10 and 30 minutes. A receipt must match the checkout ID, amount and currency, with a completed status and merchant order ID. Cancellation and refund updates depend on what the merchant returns.
 
 For release verification, run `node --test desktop/test/shop*.test.mjs desktop/test/{merchant-tools,link-shopping}.test.mjs integrations/shop-exchange/*.test.mjs` from the repository root. The local exchange, merchant and browser fixtures use synthetic orders. For a separately authorized live check, record the approved total, verify exactly one merchant order against Wallet, then compare the merchant and Wallet states after any separately authorized cancellation or refund. Never use a second payment as a status check.
 
@@ -72,6 +74,6 @@ To delegate one order, specify the enrolled agent's `principalId`. With no start
 
 ## What happens after submission
 
-An uncertain result starts read-only receipt checks at 10 and 30 minutes. The host saves pending checks, resumes them after restart and reports back in the original private chat. A closed or replaced browser tab might leave no verifiable receipt. In that case check the merchant's order history. Never place another order to find out what happened. The host drops the checkout details after the final check and expires the status record after 30 days.
+For saved Wallet cards and Stripe Link, the host retains the result for 30 days. It does not schedule receipt checks or send reminders. A restart does not change a recorded refusal into an unknown submission. An unknown result stays unknown unless a matching receipt arrives. The status record contains no cart, checkout tab or payment credentials.
 
 See `desktop/test/link-shopping.test.mjs`, `payment-followup.test.mjs`, `merchant-tools.test.mjs`, `checkout-handoff.test.mjs` and `profile-fill.test.mjs` for isolated checkout and recovery scenarios. These tests do not establish merchant acceptance or consumer protection coverage.

@@ -104,25 +104,32 @@ const summaryHtml = ({ items = notebook, subtotal = '$12.00', shipping = ground,
     ${split ? '</aside><aside>' : ''}
     ${row('Subtotal', subtotal)}${shipping}${extra}${footer(total)}</aside>`;
 
-test('durable DOM cart claims preserve older markers, exclusive writes and unwritten releases', t => {
+test('only the spend is single-use, including across restarts with legacy DOM and cart files', t => {
   const dir = mkdtempSync(join(tmpdir(), 'checkout-claim-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const cart = { origin: 'https://store.invalid', currency: 'usd', amount: 1000, checkoutId: 'dom_' + 'a'.repeat(64),
     lineItems: ['A', 'B'].map(name => ({ name, variant: null, quantity: 1, unitAmount: 500 })) };
-  const first = checkoutJournal(dir, cart, {});
-  const rerender = checkoutJournal(dir, { ...cart, lineItems: [...cart.lineItems].reverse(), checkoutId: 'dom_' + 'b'.repeat(64) }, {});
+  const first = checkoutJournal(dir, cart, { handle:'one', spendRequestId:'first' });
+  const rerender = checkoutJournal(dir, { ...cart, lineItems: [...cart.lineItems].reverse(), checkoutId: 'dom_' + 'b'.repeat(64) }, { handle:'two' });
   assert.notEqual(first.termsKey, rerender.termsKey);
   first.claim('first');
-  assert.equal(rerender.dispatched(), true);
-  assert.throws(() => rerender.claim('blocked'), /safely retry/);
-  assert.equal(rerender.releaseUnwritten(), false);
-  assert.equal(first.releaseUnwritten(), true);
+  assert.equal(first.dispatched(), true);
+  assert.throws(() => rerender.claim('first'), /already been used/);
   assert.equal(rerender.dispatched(), false);
-  const legacyKey = createHash('sha256').update(JSON.stringify([cart.origin, cart.checkoutId])).digest('hex');
-  writeFileSync(join(dir, 'link-checkouts', legacyKey), 'prior dispatch', { flag: 'wx' });
-  assert.equal(checkoutJournal(dir, cart, {}).dispatched(), true);
-  assert.throws(() => first.claim('new'), /safely retry/);
-  assert.equal(checkoutJournal(dir, { ...cart, checkoutId: 'merchant-id' }, {}).dispatched(), false);
+  const hash = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+  const legacyCart = hash([cart.origin, 'dom-cart', cart.currency, cart.amount,
+    cart.lineItems.map(item => hash([item.name, item.variant, item.sku, item.quantity, item.unitAmount])).sort()]);
+  for (const key of [legacyCart, hash([cart.origin, cart.checkoutId]), `review-${legacyCart}`]) {
+    writeFileSync(join(dir, 'link-checkouts', key), 'prior dispatch', { flag: 'wx' });
+  }
+  const fresh = checkoutJournal(dir, cart, { handle:'three', spendRequestId:'fresh' });
+  assert.equal(fresh.dispatched(), false);
+  assert.equal(fresh.termsKey, first.termsKey);
+  assert.notEqual(fresh.idempotencyKey, first.idempotencyKey);
+  assert.throws(() => fresh.claim('first'), /already been used/);
+  fresh.claim('fresh');
+  assert.equal(fresh.dispatched(), true);
+  assert.throws(() => checkoutJournal(dir, cart, { handle:'four' }).claim('fresh'), /already been used/);
 });
 
 for (const wallet of [false, true]) {
@@ -201,7 +208,7 @@ for (const wallet of [false, true]) {
     assert.deepEqual(await f.activity(), { loads: 1, edits: 0, clicks: 0 });
   });
 
-  test(`${mode}: ignore cosmetic edits only for the durable duplicate guard`, chromium, async t => {
+  test(`${mode}: cosmetic edits cannot replay a spend or block a fresh review`, chromium, async t => {
     const dir = mkdtempSync(join(tmpdir(), 'summary-journal-'));
     t.after(() => rmSync(dir, { recursive: true, force: true }));
     const f = await checkout(t, { wallet, summary: summaryHtml() });
@@ -216,8 +223,9 @@ for (const wallet of [false, true]) {
     assert.ok(after.supported, after.refusalCode);
     assert.notEqual(before.checkout.checkoutId, after.checkout.checkoutId);
     const restarted = journal(after);
-    assert.equal(restarted.dispatched(), true);
-    assert.throws(() => restarted.claim('synthetic-new-review'), /safely retry/);
+    assert.equal(restarted.dispatched('synthetic-first-dispatch'), true);
+    assert.throws(() => restarted.claim('synthetic-first-dispatch'), /already been used/);
+    restarted.claim('synthetic-new-review');
     await f.simulate(`document.querySelector('.wc-block-components-product-name').textContent = 'Different product'`);
     assert.equal(journal(await f.inspect()).dispatched(), false);
     assert.deepEqual(await f.activity(), { loads: 1, edits: 0, clicks: 0 });

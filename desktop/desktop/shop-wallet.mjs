@@ -218,7 +218,7 @@ export class ShopWallet {
       if (chat && !chat.archived && !chat.botIds && !chat.channel && !chat.externalAgentIds?.length && chat.botId===binding.botId && (chat.createdBy??'owner')==='owner' &&
           this.ws.peopleOf?.(chat.id)?.invited?.length===0 && digest([chat.id,binding.botId,chat.activeFork])===row.owner) {
         chat.time=this.now(); chat.unread=true;
-        const text=after.orderId ? `${row.shop} order ${after.orderId}: ${after.status.replaceAll('_',' ')}.` : `No matching receipt from ${row.shop}. Check your orders before buying again.`;
+        const text=after.orderId ? `${row.shop} order ${after.orderId}: ${after.status.replaceAll('_',' ')}.` : `No matching receipt from ${row.shop}.`;
         chat.messages.push({role:'assistant',time:chat.time,botId:binding.botId,text});
         this.ws.save();
       }

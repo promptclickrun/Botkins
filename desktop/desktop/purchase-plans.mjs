@@ -169,13 +169,17 @@ export class PurchasePlans {
       if (state.journal.dispatched() || state.journal.termsKey !== p.termsKey) throw denied();
       this.active.set(id, state);
       const result = await this.execute(state, { entry, cvv: p.cvv });
-      status = result.ordered ? "ordered" : state.dispatched ? "uncertain" : "needs_review";
+      if (result.ordered) status = 'ordered';
+      else if (result.status === 'submitted') status = 'submitted';
+      else if (state.dispatched && result.status !== 'invalid') status = 'uncertain';
     } catch { if (state.dispatched) status = "uncertain"; }
     finally { this.active.delete(id); }
     if (visible()) {
       try { this.onEnd?.(state, status); } catch { /* A pruned review must not hide the outcome. */ }
-      const text = status === "ordered" ? `Merchant confirmed order ${state.orderId}.` : status === "uncertain" ? "Check the merchant for a receipt. Do not submit again." :
-        status === "expired" ? "The order plan expired without a purchase." : "The planned checkout needs a new review. No payment was sent.";
+      const text = status === "ordered" ? `Merchant confirmed order ${state.orderId}.` :
+        status === 'submitted' ? 'The browser submitted the planned order.' :
+        status === "uncertain" ? "The planned payment result is unknown." :
+        status === "expired" ? "The order plan expired without a purchase." : "The planned checkout stopped before submission.";
       chat.time = this.now();
       chat.messages.push({ role: "assistant", botId: p.botId, time: chat.time, text });
       chat.unread = true;
