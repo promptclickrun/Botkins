@@ -27,7 +27,7 @@ import { isTablet } from "@/ui/shape";
 import { SearchDock } from "@/ui/SearchDock";
 import { BackdropLayer, BotAvatar, CompactHeader, EmptyState, foldGap, Glass, IconButton, LinkBanner, listWidth, Loading, Mascot, radius, space, T, Tap, tint, useBackLayer, useEdgePaneRegistration, useFrozenWhenHidden, useOnShow, useShape, useTabReady, useTheme } from "@/ui";
 import { ChatBoard, type ChatBoardFrame, useDropHold } from "./ChatBoard";
-import { useThreadsReselect } from "./threadsTab";
+import { useThreadsTabPress } from "./threadsTab";
 import { ChatPane } from "./ChatScreen";
 import { workersByChat } from "./childWork";
 import { IPadThreadsSplit } from "./IPadThreadsDrawer";
@@ -462,7 +462,7 @@ function ChatListScreen({ ready }: { ready: boolean }) {
   const showDock = useCallback(() => setCollapsed(false), []);
   const backToThreads = useCallback(() => setMainList(true), []);
   const reveal = flat ? showDock : room ? openBookList : backToThreads;
-  useThreadsReselect(() => {
+  useThreadsTabPress(() => {
     if (!split || !paneId) return;
     if (tablet) setChatListShown(true);
     else reveal();
