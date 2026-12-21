@@ -2,7 +2,8 @@
 // running threads join the list's native spinner. Gestures and the drag belong to ChatBoard.
 import type { OnViewableItemsChangedInfo } from "@legendapp/list/react-native";
 import type { MenuAction } from "@react-native-menu/menu";
-import { Archive, ChevronDown, ChevronRight, ChevronUp, Mail, MailOpen, Pin, Search } from "lucide-react-native";
+import { router, type Href } from "expo-router";
+import { Archive, ChevronDown, ChevronRight, ChevronUp, Mail, MailOpen, Pin, Plus, Search } from "lucide-react-native";
 import { memo, use, useLayoutEffect, useRef, useSyncExternalStore } from "react";
 import { Animated as NativeAnimated, Easing, Text, View, type ViewStyle } from "react-native";
 import Animated from "react-native-reanimated";
@@ -12,9 +13,11 @@ import { BotAvatar, HoldMenu, radius, space, Tap, type Theme, tint, useMotion } 
 import { clockTime } from "@/state/time";
 import { completedOf } from "./threadsOrder";
 import { trackResource } from "@/state/ledger";
+import { ChannelIcon } from "./ChannelIcon";
+import { isChannel } from "./channelRows";
 import { SWIPE_READ } from "./readSwipe";
 import { type RowNode, ThreadBoardContext, type ThreadLook, ThreadLookContext, useRowTouch } from "./threadBoard";
-import type { ArchivedItem, ChatItem, EmptyItem, LabelItem, PinItem, ThreadItem, WorkersItem } from "./threadItems";
+import type { ArchivedItem, ChannelsItem, ChatItem, EmptyItem, LabelItem, PinItem, ThreadItem, WorkersItem } from "./threadItems";
 import { ThreadWorkers } from "./workers";
 
 /** The row's sizes. `estimate` is what the list assumes of a row it has not measured yet. */
@@ -149,10 +152,11 @@ export function ChatRowBody({ item, state, look, inList = false }: { item: ChatI
   const waiting = state === "waiting" || state === "needs-input";
   const live = threadActivity(item, state);
   const time = completedOf(item.chat);
+  const channel = isChannel(item.chat);
   return (
     <>
       <View style={ICON_BOX}>
-        <Participants item={item} />
+        {channel ? <ChannelIcon chat={item.chat} colors={colors} /> : <Participants item={item} />}
         {item.unread && <View style={{ position: "absolute", start: -4, top: 0, width: 8, height: 8, borderRadius: 4, backgroundColor: colors.accent }} />}
       </View>
       <View style={TEXTS}>
@@ -161,7 +165,8 @@ export function ChatRowBody({ item, state, look, inList = false }: { item: ChatI
             {item.title}
           </Text>
           {inList && item.running && !waiting && <ThreadSpinner rowKey={item.key} color={colors.ink} />}
-          {!live && time > 0 && Number.isFinite(new Date(time).getTime()) && (
+          {channel && item.chat.pinned && <Pin size={15} color={colors.muted} />}
+          {!channel && !live && time > 0 && Number.isFinite(new Date(time).getTime()) && (
             <Text maxFontSizeMultiplier={SCALE} numberOfLines={1} style={[text.host, { maxWidth: "44%" }]}>
               {time >= look.today ? clockTime(time) : monthDay.format(time)}
             </Text>
@@ -258,20 +263,39 @@ function WorkersRow({ item }: { item: WorkersItem }) {
   );
 }
 
-function LabelRow({ item }: { item: LabelItem }) {
+const newChannel = () => router.push({ pathname: "/topic-channel", params: { fromThreads: "1" } } as Href);
+
+function LabelRow({ item }: { item: LabelItem | ChannelsItem }) {
   const look = use(ThreadLookContext)!;
   const board = use(ThreadBoardContext)!;
   const Chevron = item.open ? ChevronDown : ChevronRight;
+  const channels = item.type === "channels";
+  const title = channels ? "Channels" : item.title;
+  const firstChannel = channels && item.count === 0;
   return (
-    <View style={{ paddingLeft: look.padLeft, paddingRight: look.padRight }}>
-      <Tap onPress={() => board.toggleGroup(item.key)} sink={1} feel="select" hitSlop={0}
-        accessibilityLabel={item.title} accessibilityState={{ expanded: item.open }}
-        style={{ flexDirection: "row", alignItems: "center", gap: space.xs, minHeight: look.rowMin }}>
-        <Text maxFontSizeMultiplier={SCALE} numberOfLines={1} accessibilityRole="header" style={look.text.label}>
-          {item.title}
+    <View style={{ paddingLeft: look.padLeft, paddingRight: look.padRight, flexDirection: "row", alignItems: "center" }}>
+      {!firstChannel && <Tap onPress={() => board.toggleGroup(item.key)} sink={1} feel="select" hitSlop={0}
+        accessibilityLabel={title} accessibilityState={{ expanded: item.open }}
+        style={{ flex: 1, flexDirection: "row", alignItems: "center", gap: space.xs, minHeight: look.rowMin }}>
+        <Text maxFontSizeMultiplier={SCALE} numberOfLines={1} accessibilityRole="header"
+          style={channels || title === "Recent threads" ? [look.text.title, { flex: 0, flexShrink: 1 }] : look.text.label}>
+          {title}
         </Text>
         <Chevron size={14} color={look.colors.faint} strokeWidth={2.2} />
-      </Tap>
+      </Tap>}
+      {channels && item.open && item.preview !== null && <Tap
+        onPress={() => board.toggleGroup("channels:more")} hitSlop={0}
+        accessibilityLabel={item.preview ? "See all " + item.count + " channels" : "Show fewer channels"}
+        style={{ minHeight: 44, justifyContent: "center", paddingHorizontal: space.sm }}>
+        <Text maxFontSizeMultiplier={SCALE} style={[look.text.label, { color: look.colors.accentText }]}>
+          {item.preview ? "See all" : "Show less"}
+        </Text>
+      </Tap>}
+      {channels && item.canCreate && <Tap onPress={newChannel} accessibilityLabel="New channel" hitSlop={0}
+        style={[ROW_LINE, { minHeight: 44, minWidth: 44, justifyContent: "center" }]}>
+        <Plus size={20} color={look.colors.accentText} />
+        {firstChannel && <Text maxFontSizeMultiplier={SCALE} style={[look.text.label, { color: look.colors.accentText }]}>New channel</Text>}
+      </Tap>}
     </View>
   );
 }
@@ -345,6 +369,7 @@ export const ThreadRow = memo(function ThreadRow({ item }: { item: ThreadItem })
       return <WorkersRow item={item} />;
     case "pin":
       return <PinRow item={item} />;
+    case "channels":
     case "label":
       return <LabelRow item={item} />;
     case "archived":

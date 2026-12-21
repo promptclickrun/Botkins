@@ -111,6 +111,7 @@
     "team.mjs",
     "template-bundle.mjs",
     "tools.mjs",
+    "topic-channels.mjs",
     "totp.mjs",
     "transport-child.mjs",
     "transport.mjs",

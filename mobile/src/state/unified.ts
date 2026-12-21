@@ -1125,6 +1125,8 @@ const STRING_ID_METHODS = new Set([
   "changeMainFork",
   "createChat",
   "createGroupChat",
+  "createTopicChannel",
+  "updateTopicChannel",
   "forkChat",
   "startProjectChat",
   "createRoutine",
@@ -1308,6 +1310,20 @@ export function routeMobileCall(
   if (method === "inboxTodos") return { kind: "unavailable", hostId: ctx.settingsHostId ?? ctx.primaryId, error: "Reopen My to-dos on that computer." };
   if (method === "improvementRead" || method === "improvementMutate") {
     return { kind: "unavailable", hostId: ctx.settingsHostId ?? ctx.primaryId, error: "Open one computer to use Following up." };
+  }
+  // Route by the channel (the Lead on creation). Names and descriptions are private text, even when they look like IDs.
+  if (method === "createTopicChannel" || method === "updateTopicChannel") {
+    const edit = method === "updateTopicChannel";
+    const bots = args[edit ? 1 : 0];
+    const target = edit ? args[0] : Array.isArray(bots) ? bots[0] : undefined;
+    const hostId = hostOfId(target, ctx.primaryId) ?? ctx.primaryId;
+    if (!ctx.poolIds.includes(hostId)) return { kind: "unavailable", hostId, error: "That computer is not connected." };
+    if (typeof target !== "string" || !target || !Array.isArray(bots) || !bots.length ||
+        bots.some((id) => typeof id !== "string" || !id || hostOfId(id, ctx.primaryId) !== hostId)) {
+      return { kind: "unavailable", hostId, error: "Choose agents on the same computer as the channel." };
+    }
+    const next = edit ? [unscopeId(target), bots.map(unscopeId), ...args.slice(2)] : [bots.map(unscopeId), ...args.slice(1)];
+    return { kind: "single", hostId, args: next };
   }
   // Private forms stay on the selected computer. Form text is never a route.
   const liveSettings = (method === "link.voice.options" && args[0] === "live") ||

@@ -187,6 +187,8 @@ const POLICY = {
   setProactiveChatMode: ["agents", "view"],
   createChat: ["agents", "chat"],
   createGroupChat: ["agents", "chat"],
+  createTopicChannel: ["agents", "chat"],
+  updateTopicChannel: ["agents", "chat"],
   setChatFlags: ["agents", "chat"],
   markChatsRead: ["agents", "view"],
   renameChat: ["agents", "chat"],
@@ -900,9 +902,9 @@ const SELF_METHODS = new Set([
   "link.feedback.send",
 ]);
 const BOT_METHODS = new Set(["updateBot", "setBotProactive", "proactiveAct", "proactiveTraces", "proactiveTrace", "setBotFlags", "makePrimary", "reorderBots", "deleteBot", "duplicateBot", "setBotAccess", "setBotIntegrations", "botTools", "setBotToolPolicy", "botMemory", "setBotMemory", "botMemoryHistory", "botMemorySearch", "botMemoryExplain", "botMemoryForget", "botMemoryUndoForget", "botMemoryErase", "setBotContinuityShare", "botMemoryImportConnectors", "botMemoryImportUploadChunk", "botMemoryImportParse", "botMemoryImportStatus", "botMemoryImportConfirm", "botMemoryImportCancel", "botProfile", "setBotProfile", "botVoiceContext", "rebuildBotVoiceContext", "botLearning", "setBotLearning", "saveTemplate", "exportTemplateText", "link.setLook"]);
-const CHAT_METHODS = new Set(["changeMainFork", "setChatFlags", "renameChat", "regenerateChatTitle", "exportChatText", "deleteChat", "forkChat", "reactToMessage", "chat.a2uiAction", "chat.a2uiFunction", "chat.a2uiPatchData", "warmChat", "setChatProject", "recordVoiceLine", "send", "stop", "stopHelper", "childWorkDetail", "messageWorker", "unqueue", "sendNow", "compact", "sideQuestion", "clearApprovals", "link.messages", "link.step", "sidePane", "changeSchedule", "link.voice.live", "link.team.inviteToChat", "link.team.removeFromChat", "link.chats.setSection", "link.chats.setMessagePin", "mcpApps.view", "mcpApps.callTool", "mcpApps.readResource", "images.retry"]);
+const CHAT_METHODS = new Set(["updateTopicChannel", "changeMainFork", "setChatFlags", "renameChat", "regenerateChatTitle", "exportChatText", "deleteChat", "forkChat", "reactToMessage", "chat.a2uiAction", "chat.a2uiFunction", "chat.a2uiPatchData", "warmChat", "setChatProject", "recordVoiceLine", "send", "stop", "stopHelper", "childWorkDetail", "messageWorker", "unqueue", "sendNow", "compact", "sideQuestion", "clearApprovals", "link.messages", "link.step", "sidePane", "changeSchedule", "link.voice.live", "link.team.inviteToChat", "link.team.removeFromChat", "link.chats.setSection", "link.chats.setMessagePin", "mcpApps.view", "mcpApps.callTool", "mcpApps.readResource", "images.retry"]);
 /** What only the person who started a chat (or the owner) may do to it; someone invited may not. */
-const CREATOR_METHODS = new Set(["changeMainFork", "renameChat", "regenerateChatTitle", "deleteChat", "setChatProject", "changeSchedule", "setModel", "clearApprovals", "compact", "link.team.inviteToChat"]);
+const CREATOR_METHODS = new Set(["updateTopicChannel", "changeMainFork", "renameChat", "regenerateChatTitle", "deleteChat", "setChatProject", "changeSchedule", "setModel", "clearApprovals", "compact", "link.team.inviteToChat"]);
 /** A routine is its chat: these take the routine's (chat's) id first ("routine-owner-v1"). */
 const ROUTINE_METHODS = new Set(["updateRoutine", "setRoutineEnabled", "deleteRoutine", "runRoutine", "duplicateRoutine", "routineRuns", "routineRunDetail"]);
 
@@ -1579,7 +1581,8 @@ function botIdOf(method, args) {
   if (method === "mainChat" || method === "createChat") return args[0];
   if (method === "spaces.newPanel" || method === "spaces.ask") return typeof args[0]?.botId === "string" ? args[0].botId : "";
   if (method === "catalog") return args[0];
-  if (method === "createGroupChat") return args[0];
+  if (method === "createGroupChat" || method === "createTopicChannel") return args[0];
+  if (method === "updateTopicChannel") return args[1];
   if (method === "createRoutine") return args[0]?.botId;
   if (method === "duplicateRoutine") return args[1];
   if (method === "link.voice.live") return args[0]?.botId;
@@ -1608,7 +1611,7 @@ function chatIdOf(method, args, lookups) {
 // Chat actions are additional to the basic agent permission. Reading, sending and
 // changing who can participate are different decisions.
 export const CHAT_ACTIONS = Object.freeze({
-  createChat: "create", createGroupChat: "create", mainChat: "create", forkChat: "create",
+  createChat: "create", createGroupChat: "create", createTopicChannel: "create", updateTopicChannel: "manage", mainChat: "create", forkChat: "create",
   "link.team.inviteToChat": "invite",
   stop: "control", stopHelper: "control", unqueue: "control", sendNow: "control", retry: "control",
   renameChat: "manage", regenerateChatTitle: "manage", changeMainFork: "manage", compact: "manage",

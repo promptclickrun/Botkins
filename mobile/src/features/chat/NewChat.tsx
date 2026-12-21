@@ -1,6 +1,6 @@
 import { type MenuAction, MenuView } from "@react-native-menu/menu";
 import { router, useLocalSearchParams, useNavigation } from "expo-router";
-import { ArrowRight, Check, ChevronsUpDown, LockKeyhole } from "lucide-react-native";
+import { ArrowRight, Check, ChevronDown, ChevronUp, ChevronsUpDown, LockKeyhole } from "lucide-react-native";
 import { useMemo, useState } from "react";
 import { ActivityIndicator, View } from "react-native";
 import type { Bot, ChatMode } from "@/link/types";
@@ -134,13 +134,17 @@ export default function NewChat() {
   const initial = requested === undefined ? defaultProject : requested;
   const chosen = projects.find(p => p.ref === (projectKey === undefined ? initial : projectKey));
   const projectId = chosen?.id;
+  const unavailable = !!requested && projectKey === undefined && !chosen;
+  const projectLabel = unavailable ? "Unavailable" : chosen?.name ?? "No project";
   const savedMode = useHostCapability("project-mode-v1", chosen ? hostOfId(chosen.id, primary) : undefined);
+  const [optionsOpen, setOptionsOpen] = useState(false);
   const [folder, setFolder] = useState<string>();
   const [mode, setMode] = useState<ChatMode>("default");
   const [busy, setBusy] = useState<string | null>(null);
   const chooseProject = (ref: string | null, lost = false) => {
     setProjectKey(ref);
     setProjectLost(lost);
+    setOptionsOpen(false);
     setFolder(undefined);
     setMode("default");
   };
@@ -154,12 +158,18 @@ export default function NewChat() {
     if (next === "group" && (chosen?.folder || chosen?.folders?.length)) chooseProject(null);
   };
   const blocked = (bot: Bot) => {
+    if (unavailable) return "Project unavailable";
     if (first && !sameComputer(first.id, bot.id)) return "Choose bots on the same computer";
     if (chosen && !sameComputer(chosen.id, bot.id)) return "This project is on another computer";
     if (chosen && !allows(chosen, bot)) return "No access to this project";
   };
   const valid = (ids: string[]) => ids.every(id => bots.some(bot => bot.id === id && !blocked(bot)));
   const currentMode = savedMode ? chosen?.mode ?? "default" : mode;
+  const summary = [folder && folder !== chosen?.folder && "Custom folder", currentMode !== "default" && MODE_LABELS[currentMode].label].filter(Boolean).join(" · ");
+  const OptionsChevron = optionsOpen ? ChevronUp : ChevronDown;
+  // A group can't work in a project with files. Don't offer a switch that would
+  // silently drop the project when the person came from its page.
+  const canSwitchKind = !(requested && chosen?.ref === requested && (chosen.folder || chosen.folders?.length));
 
   const start = async (botIds: string[], marker: string) => {
     if (busy || !valid(botIds)) return;
@@ -193,7 +203,7 @@ export default function NewChat() {
 
   return (
     <Sheet title="New thread" action={multi ? "Start" : undefined} onAction={() => { if (ready) void start(picked, "group"); }} actionDisabled={!ready || !!busy} actionLoading={busy === "group"}>
-      {(choices ? choices.group.length > 0 : bots.length > 1) && (
+      {canSwitchKind && (choices ? choices.group.length > 0 : bots.length > 1) && (
         <Segmented
           options={[
             { value: "one", label: "One bot" },
@@ -204,13 +214,13 @@ export default function NewChat() {
         />
       )}
 
-      {(!!projects.length || projectLost) && (
+      {(!!projects.length || projectLost || unavailable) && (
         <View style={{ gap: space.md }}>
           <Group>
             <MenuView
               title="Project"
               actions={[
-                { id: "project:", title: "No project", state: chosen ? "off" : "on" },
+                { id: "project:", title: "No project", state: chosen || unavailable ? "off" : "on" },
                 ...projects.map((p): MenuAction => ({ id: "project:" + p.ref, title: p.name, subtitle: p.hostName, state: p === chosen ? "on" : "off" })),
               ]}
               onPressAction={({ nativeEvent: { event } }) => {
@@ -220,15 +230,22 @@ export default function NewChat() {
               }}
               isAnchoredToRight
             >
-              <View accessible accessibilityRole="button" accessibilityLabel={"Project, " + (chosen?.name ?? "No project")}>
-                <Row title="Project" value={chosen?.name ?? "No project"} trailing={<ChevronsUpDown size={16} color={colors.muted} />} />
+              <View accessible accessibilityRole="button" accessibilityLabel={"Project, " + projectLabel}>
+                <Row title="Project" value={projectLabel} trailing={<ChevronsUpDown size={16} color={colors.muted} />} />
               </View>
             </MenuView>
+            {!!chosen?.folder && (
+              <Tap onPress={() => setOptionsOpen(open => !open)} accessibilityLabel="Thread options"
+                accessibilityState={{ expanded: optionsOpen }} accessibilityValue={summary ? { text: summary } : undefined} hitSlop={0}>
+                <Row title="Thread options" value={summary} trailing={<OptionsChevron size={16} color={colors.muted} />} />
+              </Tap>
+            )}
           </Group>
+          {unavailable && <T variant="footnote" color="ink2" accessibilityLiveRegion="polite">This project isn’t available. Choose another project or select No project to continue.</T>}
           {projectLost && <T variant="footnote" color="ink2" accessibilityLiveRegion="polite">That project is no longer available. No project is selected.</T>}
-          <FolderChoice project={chosen} value={folder} change={setFolder} />
-          {!!projectId && !!chosen?.folder && (
+          {optionsOpen && !!projectId && !!chosen?.folder && (
             <View style={{ gap: space.sm }}>
+              <FolderChoice project={chosen} value={folder} change={setFolder} />
               <T variant="subhead" weight="600">{savedMode ? "Default for new threads in this project" : "How the bot works"}</T>
               <Segmented wrapLabels options={CHAT_MODES.map(value => ({ value, label: MODE_LABELS[value].label }))}
                 value={currentMode}
@@ -241,10 +258,12 @@ export default function NewChat() {
                   });
                 }}
               />
-              <T variant="footnote" color={currentMode === "yolo" ? "warning" : "muted"} accessibilityLiveRegion="polite">
-                {busy === "mode" ? "Saving…" : MODE_LABELS[currentMode].hint}
-              </T>
             </View>
+          )}
+          {!!chosen?.folder && (optionsOpen || currentMode === "yolo" || busy === "mode") && (
+            <T variant="footnote" color={currentMode === "yolo" ? "warning" : "muted"} accessibilityLiveRegion="polite">
+              {busy === "mode" ? "Saving…" : MODE_LABELS[currentMode].hint}
+            </T>
           )}
         </View>
       )}

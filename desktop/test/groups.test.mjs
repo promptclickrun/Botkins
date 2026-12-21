@@ -29,6 +29,54 @@ test("group chats hold two to six distinct bots", (t) => {
   assert.equal(isGroup(ws.chat(ws.createChat(a))), false);
 });
 
+test("topic channels validate names, purpose, roster and permissions before creating or editing", (t) => {
+  const { ws } = setup(t);
+  const count = ws.state.chats.length;
+  assert.throws(() => ws.createTopicChannel([], "Travel"), /1 to 6/);
+  assert.throws(() => ws.createTopicChannel(Array(7).fill("pip"), "Travel"), /1 to 6/);
+  assert.throws(() => ws.createTopicChannel(["pip", "pip"], "Travel"), /once/);
+  assert.throws(() => ws.createTopicChannel(["pip"], "  "), /name/);
+  assert.throws(() => ws.createTopicChannel(["pip"], "a".repeat(121)), /120/);
+  assert.throws(() => ws.createTopicChannel(["pip"], "Travel", "a".repeat(501)), /500/);
+  assert.throws(() => ws.createTopicChannel(["pip"], "Travel", "", "unknown-member"), /available/);
+  assert.equal(ws.state.chats.length, count);
+
+  const id = ws.createTopicChannel(["pip"], "  Travel  ", "  Weekend plans  ");
+  const chat = ws.chat(id);
+  assert.ok(isGroup(chat));
+  assert.equal(chat.title, "Travel");
+  assert.deepEqual(chat.topicChannel, { purpose: "Weekend plans" });
+  assert.deepEqual(chat.botIds, ["pip"]);
+  const previous = structuredClone(chat);
+  assert.throws(() => ws.updateTopicChannel(id, ["pip", "missing"], "New", ""), /Unknown bot/);
+  ws.bot("scout").hidden = true;
+  assert.throws(() => ws.updateTopicChannel(id, ["scout"], "New", ""), /available/);
+  assert.throws(() => ws.updateTopicChannel(ws.createGroupChat(["pip", "patch"]), ["pip"], "New", ""), /topic channel/);
+  const author = { memberId: "unknown-member" };
+  assert.throws(() => ws.send(id, "Hello", { author }), /team role/);
+  assert.throws(() => ws.submit(id, "Hello", { author }), /team role/);
+  ws.queues.set(id, [{ text: "Still waiting" }]);
+  assert.throws(() => ws.updateTopicChannel(id, ["patch"], "New", ""), /waiting messages/);
+  assert.deepEqual(chat, previous);
+});
+
+test("topic channels use one named member, one clear specialist, or the Lead", (t) => {
+  const { ws, bots } = setup(t);
+  const chat = ws.chat(ws.createTopicChannel(["pip", "scout", "patch"], "Launch"));
+  const ids = (text) => responders(chat, bots, text).map((b) => b.id);
+  assert.deepEqual(ids("What next?"), ["pip"]);
+  assert.deepEqual(ids("What do local bike shops charge for a tune-up?"), ["scout"]);
+  assert.deepEqual(ids("Can you debug this code?"), ["patch"]);
+  assert.deepEqual(ids("Research the bug and refactor the code."), ["pip"]);
+  assert.deepEqual(ids("@Scout, what about this bug?"), ["scout"]);
+  assert.deepEqual(ids("@all @Patch, then @Scout"), ["patch"]);
+  assert.deepEqual(ids("@everyone"), ["pip"]);
+  assert.deepEqual(ids("Send it to hello@scout.com"), ["pip"]);
+  assert.deepEqual(ids("Ask @ScoutX or @scout"), ["scout"]);
+  ws.bot("patch").role = "Research partner";
+  assert.deepEqual(ids("Research this"), ["pip"], "two matching agents make ownership ambiguous");
+});
+
 test("mentions choose who answers; otherwise everyone does", (t) => {
   const { ws, bots } = setup(t);
   ws.addBot({ name: "Pipster", role: "R", instructions: "I", face: "idle" });

@@ -218,7 +218,7 @@ export function deviceCall({ workspace, handlers, folders }) {
     if (member && name === "catalog") return handlers.catalog(checked[0], checked[1], checked[2], member.memberId);
     if (member) {
       // Check the workspace's current team again after crossing the link boundary.
-      if (["wikiTree", "wikiPage", "saveWikiPage", "workflowRun", "workflowRetryRun", "workflowGithubReplayLast",
+      if (["createTopicChannel", "updateTopicChannel", "wikiTree", "wikiPage", "saveWikiPage", "workflowRun", "workflowRetryRun", "workflowGithubReplayLast",
         "workflowRespondApproval", "workflowCancelRun", "workflowCreate", "workflowUpdate", "workflowPause", "workflowResume", "workflowDelete",
         "saveTask", "moveTask", "addTodo", "updateTodo", "deleteTodo", "moveTodo", "projectArtifacts", "artifacts.read", "artifacts.thumbnail"].includes(name)) {
         const { bots, projects, tasks } = workspace.state;
@@ -236,6 +236,7 @@ export function deviceCall({ workspace, handlers, folders }) {
       }
       // The fork can contain private history. Stamp its creator before the first save or snapshot.
       if (name === "forkChat") return workspace.forkChat(checked[0], checked[1], member.memberId);
+      if (name === "createTopicChannel") return workspace.createTopicChannel(checked[0], checked[1], checked[2], member.memberId);
       if (name === "createChat") return workspace.createChat(checked[0], undefined, undefined, member.memberId);
       if (name === "mentionables") return workspace.mentions.candidates(checked[0], checked[1], member.memberId);
       // Pass the member through for current chat and project checks in Artifacts.

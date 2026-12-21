@@ -24,7 +24,7 @@ test("the drawer lists pinned threads, then the latest, without archived or rout
     { id: "p1", title: "Pinned old", botId: "b", time: 2, pinned: true },
     { id: "c", title: "C", botId: "b", time: 9 },
     { id: "x", title: "Archived", botId: "b", time: 10, archived: true },
-    { id: "r", title: "Morning brief", botId: "b", time: 11, routine: true },
+    { id: "r", title: "Morning brief", botId: "b", time: 11, schedules: [{ routine: true }] as never },
     { id: "p2", title: "Pinned new", botId: "b", time: 8, pinned: true },
   ];
   const { pinned, recent } = drawerThreads(chats);
@@ -33,6 +33,20 @@ test("the drawer lists pinned threads, then the latest, without archived or rout
   const many = Array.from({ length: 30 }, (_, i) => ({ id: String(i), title: "", botId: "b", time: i }));
   assert.equal(drawerThreads(many).recent.length, DRAWER_RECENT);
   assert.equal(drawerThreads(many).recent[0].id, "29");
+});
+
+test("channels appear once, pinned first, and a one-off project thread stays separate", () => {
+  const row = { title: "Bike shop", botId: "b", time: 1 };
+  const { channels, pinned, recent } = drawerThreads([
+    { ...row, id: "main", main: true },
+    { ...row, id: "topic", topicChannel: { purpose: "Launch day" }, pinned: true },
+    { ...row, id: "project", projectChat: true, projectId: "p", time: 8 },
+    { ...row, id: "new", projectId: "p" },
+    { ...row, id: "old", archived: true, topicChannel: { purpose: "Past trips" } },
+  ]);
+  assert.deepEqual(channels.map(chat => chat.id), ["topic", "project"]);
+  assert.deepEqual(recent.map(chat => chat.id), ["new"]);
+  assert.deepEqual(pinned, []);
 });
 
 test("the drawer names the connection and counts only computers included in a merged view", () => {

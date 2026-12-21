@@ -1,5 +1,5 @@
 import { router, useNavigation } from "expo-router";
-import { Activity, Clock3, FolderOpen, MessageCircle, SquarePen } from "lucide-react-native";
+import { Activity, Clock3, MessageCircle, SquarePen } from "lucide-react-native";
 import { useState } from "react";
 import { ScrollView, View } from "react-native";
 import { openChat } from "@/features/chat/navigate";
@@ -22,10 +22,9 @@ function Crew({ bots, size }: { bots: Bot[]; size: number }) {
   );
 }
 
-export function StudioHeader({ project, crew, onCrew, onFolders }: { project: Project; crew: Bot[]; onCrew: () => void; onFolders: () => void }) {
+export function StudioHeader({ project, crew, onCrew }: { project: Project; crew: Bot[]; onCrew: () => void }) {
   const { colors } = useTheme();
   const progress = projectProgress(project);
-  const folders = project.folders?.length ? project.folders : project.folder ? [project.folder] : [];
   return (
     <View style={{ gap: space.xs }}>
       <StudioCover project={project} />
@@ -52,13 +51,6 @@ export function StudioHeader({ project, crew, onCrew, onFolders }: { project: Pr
             </View>
             <T variant="footnote" color="muted" style={{ flexShrink: 1 }}>{progress.line}</T>
           </View>
-        )}
-        {folders.length > 0 && (
-          <Tap onPress={onFolders} accessibilityLabel={"Folders: " + folders[0]} hitSlop={0} style={{ minHeight: 44, minWidth: 44, maxWidth: "100%", flexShrink: 1, flexDirection: "row", gap: space.xs, alignItems: "center" }}>
-            <FolderOpen size={16} color={colors.accentText} />
-            <T variant="footnote" weight="500" color="accentText" numberOfLines={1} ellipsizeMode="middle" style={{ flexShrink: 1 }}>{folders[0].split(/[\\/]/).filter(Boolean).at(-1) || folders[0]}</T>
-            {folders.length > 1 && <T variant="footnote" color="accentText">{"+" + (folders.length - 1)}</T>}
-          </Tap>
         )}
       </View>
     </View>
@@ -91,34 +83,37 @@ export function StudioTabs({ view, select, notebook = false }: { view: StudioVie
   );
 }
 
-type ChatProps = { project: Project; crew: Bot[]; chatOn: boolean; bottom: number; synced: boolean; onHeight: (height: number) => void; embedded?: boolean };
+type ChatProps = { project: Project; chatOn: boolean; bottom: number; synced: boolean; onHeight: (height: number) => void; embedded?: boolean };
 
-export function StudioChat({ project, crew, chatOn, bottom, synced, onHeight, embedded }: ChatProps) {
+export function StudioChat({ project, chatOn, bottom, synced, onHeight, embedded }: ChatProps) {
   const { colors } = useTheme();
   const shape = useShape();
   // A single-page project already ends at the fold; only split hosts need a second-page offset.
   const left = !embedded && shape.pose === "book" && shape.fold && !shape.margins?.marginRight ? shape.fold.x + shape.fold.width - shape.left + space.sm : space.xl;
   const navigation = useNavigation();
   const [opening, setOpening] = useState(false);
-  const title = chatOn ? "Project chat" : "New chat";
-  const Icon = chatOn ? MessageCircle : SquarePen;
+  const newThread = () => router.push({ pathname: "/chat/new", params: { project: project.id } });
   const open = async () => {
-    if (!chatOn) return router.push({ pathname: "/chat/new", params: { project: project.id } });
     setOpening(true);
     const id = await attempt(api.projectChat(project.id));
     setOpening(false);
     // projectChat returns a bare id even when the project lives on a secondary computer.
     if (id && navigation.isFocused()) openChat(scopeId(parseScopedId(project.id)?.hostId ?? "", id));
   };
+  const action = (title: string, Icon: typeof SquarePen, onPress: () => void, busy = false) => (
+    <Tap onPress={onPress} disabled={!synced || opening} accessibilityLabel={title} accessibilityState={{ busy }} hitSlop={0} style={{ flex: 1, minWidth: 0 }}>
+      <Glass interactive style={{ flexGrow: 1, borderRadius: radius.lg, borderCurve: "continuous", overflow: "hidden", minHeight: 54, flexDirection: "row", alignItems: "center", justifyContent: "center", padding: space.sm, gap: space.sm }}>
+        {busy ? <LoadingGrid cellSize={6} gap={2} /> : <Icon size={19} color={colors.accentText} strokeWidth={2.2} />}
+        <T variant="headline" style={{ flexShrink: 1 }}>{title}</T>
+      </Glass>
+    </Tap>
+  );
   return (
     <View pointerEvents="box-none" onLayout={(event) => onHeight(event.nativeEvent.layout.height)} style={{ position: "absolute", left, right: space.xl, bottom, alignItems: "center" }}>
-      <Tap onPress={() => void open()} disabled={!synced || opening} accessibilityLabel={title} accessibilityState={{ busy: opening }} style={{ width: "100%", maxWidth: 520 }}>
-        <Glass interactive style={{ borderRadius: radius.lg, borderCurve: "continuous", overflow: "hidden", minHeight: 54, flexDirection: "row", alignItems: "center", paddingHorizontal: space.lg, paddingVertical: space.sm, gap: space.sm }}>
-          {chatOn && !!crew.length && <Crew bots={crew} size={30} />}
-          <T variant="headline" style={{ flex: 1 }}>{title}</T>
-          {opening ? <LoadingGrid cellSize={6} gap={2} /> : <Icon size={21} color={colors.accentText} strokeWidth={2.2} />}
-        </Glass>
-      </Tap>
+      <View style={{ width: "100%", maxWidth: 520, flexDirection: "row", gap: space.sm }}>
+        {chatOn && action("Project chat", MessageCircle, open, opening)}
+        {action("New thread", SquarePen, newThread)}
+      </View>
     </View>
   );
 }

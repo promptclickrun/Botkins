@@ -62,6 +62,7 @@ export function buildMentionOptions({
   query,
   data,
   members,
+  topicChannel,
   teammates,
   pulls = [],
   people = [],
@@ -70,6 +71,7 @@ export function buildMentionOptions({
   query: string;
   data?: Mentionables;
   members?: Bot[];
+  topicChannel?: boolean;
   teammates?: Bot[];
   pulls?: PullRequest[];
   people?: { id: string; name: string; hint?: string }[];
@@ -101,7 +103,7 @@ export function buildMentionOptions({
     if (members?.length) {
       const bots = [
         ...members.map((b) => ({ id: b.id, name: b.name, hint: b.role, bot: b as Bot | undefined })),
-        { id: "everyone", name: "everyone", hint: "Every member answers", bot: undefined },
+        ...(!topicChannel ? [{ id: "everyone", name: "everyone", hint: "Every member answers", bot: undefined }] : []),
       ].filter((b) => hit(b.name, b.id === "everyone" ? "everyone all" : b.hint));
       for (const b of ranked(bots)) {
         out.push({

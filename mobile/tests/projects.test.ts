@@ -27,6 +27,8 @@ test("Add a chat offers ordinary chats that are not in the project, newest first
     chat("free", { time: 10 }),
     chat("Seed order", { projectId: "p2", time: 30 }),
     chat("group", { botIds: ["mira", "patch"], time: 20 }),
+    chat("topic", { topicChannel: { purpose: "Plan our trips" }, time: 99 }),
+    chat("garden", { projectChat: true, projectId: "p2", time: 99 }),
     chat("archived", { archived: true, time: 99 }),
     chat("panel", { panelId: "x", time: 98 }),
     chat("routine", { schedules: [{ id: "s", routine: true } as never], time: 97 }),

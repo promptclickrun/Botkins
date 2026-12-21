@@ -134,7 +134,7 @@ export function reminderExcerpt(text: string, max = 140): string {
   return clean.length > max ? clean.slice(0, max - 1).trimEnd() + "…" : clean;
 }
 
-export type ReminderChatRef = Pick<Chat, "id" | "title" | "botId" | "botIds" | "invited" | "archived" | "panelId" | "schedules"> & {
+export type ReminderChatRef = Pick<Chat, "id" | "title" | "botId" | "botIds" | "topicChannel" | "invited" | "archived" | "panelId" | "schedules"> & {
   hostDispatch?: boolean;
 };
 
@@ -146,7 +146,7 @@ export type ReminderChatRef = Pick<Chat, "id" | "title" | "botId" | "botIds" | "
  */
 export function canDeliverReminderToChat(chat: ReminderChatRef, botId: string): boolean {
   if (!botId || chat.botId !== botId) return false;
-  if (chat.botIds && chat.botIds.length > 1) return false;
+  if (chat.topicChannel || (chat.botIds && chat.botIds.length > 1)) return false;
   if (chat.invited && chat.invited.length > 0) return false;
   if (chat.archived || chat.panelId || chat.hostDispatch) return false;
   if (chat.schedules?.some((s) => s.routine)) return false;

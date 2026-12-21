@@ -2,14 +2,16 @@
 // src/ProjectChanges.tsx), and the answer to a side question (/btw, /ask), shown beside the chat.
 import type { MenuAction } from "@react-native-menu/menu";
 import { MenuView } from "@react-native-menu/menu";
-import { ChevronDown, FolderGit2, FolderKanban, X } from "lucide-react-native";
+import { ChevronDown, FolderKanban, X } from "lucide-react-native";
 import { ActivityIndicator, Alert, ScrollView, StyleSheet, View } from "react-native";
 import { MODE_LABELS, projectBlock, sortedProjects } from "@/features/bots/projectAccess";
+import { folderActions } from "@/features/projects/logic";
 import type { Bot, ChatMode, ChatSummary, Preferences, Project } from "@/link/types";
 import { useCapability } from "@/state/hooks";
 import { api, attempt, boundApi } from "@/state/link";
 import { sameComputer } from "@/state/threadProjects";
 import { Markdown, radius, space, T, Tap, useTheme } from "@/ui";
+import { isChannel } from "./channelRows";
 
 export const CHAT_MODES: ChatMode[] = ["default", "plan", "yolo"];
 
@@ -31,6 +33,7 @@ type ProjectContext = { chat: ChatSummary; projects: Project[] | undefined; sett
 
 /** "Project" (No project, then each project, greyed out with the reason when the chat's bots can't use it) and, for a project with a folder, "Mode". */
 export function projectActions({ chat, projects, settings, bots }: ProjectContext, multiple = false): MenuAction[] {
+  if (isChannel(chat)) return [];
   const list = sortedProjects(projects?.filter(project => sameComputer(project.id, chat.id)));
   if (!list.length) return [];
   const members = (chat.botIds?.length ? chat.botIds : [chat.botId]).flatMap((id) => bots.get(id) ?? []);
@@ -62,15 +65,14 @@ export function projectActions({ chat, projects, settings, bots }: ProjectContex
       subactions: CHAT_MODES.map((value) => ({ id: "mode:" + value, title: MODE_LABELS[value].label, subtitle: MODE_LABELS[value].hint, state: value === mode ? "on" : "off" })),
     });
   if (multiple && chosen?.folders && chosen.folders.length > 1) out.push({
-    id: "folder", title: "Folder", image: "folder", subactions: chosen.folders.map((path) => ({
-      id: "folder:" + path, title: path, state: path === (chat.folder ?? chosen.folder) ? "on" : "off",
-    })),
+    id: "folder", title: "Working folder", image: "folder", subactions: folderActions(chosen, chat.folder),
   });
   return out;
 }
 
 /** Carries out a choice from `projectActions`. Answers false for any other menu choice. */
 export function runProjectChoice(chat: ChatSummary, event: string, savesMode = false): boolean {
+  if (isChannel(chat)) return false;
   const mode = chat.mode ?? "default";
   if (event.startsWith("project:")) {
     const id = event.slice("project:".length) || null;
@@ -103,7 +105,6 @@ export function ProjectPill(context: ProjectContext) {
   const actions = projectActions(context, multiple);
   if (!actions.length) return null;
   const project = context.projects?.find((p) => p.id === context.chat.projectId);
-  const Icon = project?.folder ? FolderGit2 : FolderKanban;
   const label = project ? project.name : "Work in a project…";
   return (
     <MenuView actions={actions} onPressAction={({ nativeEvent }) => runProjectChoice(context.chat, nativeEvent.event, savesMode)}>
@@ -113,7 +114,7 @@ export function ProjectPill(context: ProjectContext) {
         accessibilityLabel={project ? "Project, " + project.name : label}
         style={{ minHeight: 44, maxWidth: "100%", flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 14, borderRadius: radius.pill, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.surface }}
       >
-        <Icon size={15} color={colors.muted} strokeWidth={2.2} />
+        <FolderKanban size={15} color={colors.muted} strokeWidth={2.2} />
         <T variant="subhead" weight="600" color="ink2" numberOfLines={1} style={{ flexShrink: 1 }}>
           {label}
         </T>

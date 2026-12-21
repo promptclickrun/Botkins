@@ -2,6 +2,16 @@
 import type { ChatSummary } from "@/link/types";
 import { myPlace, OWNER } from "./people";
 
+/** Keep a new thread inside the project the person is looking at, including in Unified. */
+export function threadDestination(chat: ChatSummary, projectVisible: boolean) {
+  if (chat.hostDispatch || chat.topicChannel) return;
+  if (chat.projectId) {
+    if (projectVisible) return { project: chat.projectId } as const;
+    return;
+  }
+  if (chat.botId && !chat.botIds && !chat.projectChat) return { bot: chat.botId } as const;
+}
+
 export type InChatMenuAction = {
   id: string;
   title: string;
@@ -43,7 +53,7 @@ export function inChatManageActions({
   working = false,
   compacting = false,
 }: {
-  chat: Pick<ChatSummary, "main" | "archived" | "pinned" | "createdBy" | "invited" | "canvasClear">;
+  chat: Pick<ChatSummary, "main" | "archived" | "pinned" | "createdBy" | "invited" | "canvasClear" | "topicChannel" | "projectChat">;
   started?: boolean;
   person: string;
   canChat?: boolean;
@@ -57,8 +67,8 @@ export function inChatManageActions({
   const archiveAction = chatArchiveMenuAction(chat, person, canChat);
   return [
     { id: "pin", title: chat.pinned ? "Unpin" : "Pin", image: chat.pinned ? "pin.slash" : "pin" },
-    ...(mine && !chat.main ? [{ id: "rename", title: "Rename", image: "pencil" }] : []),
-    ...(canRegenerate && !chat.main && regenerateAction ? [regenerateAction] : []),
+    ...(mine && !chat.main && !chat.topicChannel && !chat.projectChat ? [{ id: "rename", title: "Rename", image: "pencil" }] : []),
+    ...(canRegenerate && !chat.main && !chat.topicChannel && !chat.projectChat && regenerateAction ? [regenerateAction] : []),
     ...(ownMain && started && chat.canvasClear !== undefined ? [{ id: "clearCanvas", title: "Clear chat" }] : []),
     ...(mine
       ? [{

@@ -133,7 +133,7 @@ CAPABILITIES.push("device-policy-v1", "device-messages-v1", "device-reminders-v1
 if (process.env.BOTKINS_FEEDBACK_CLIPS === '1') CAPABILITIES.push('feedback-clips-v1');
 /** A custom view (an html block): the page a bot wrote and its data, at the sizes the desktop app keeps them to. */
 /** Calls that make a chat and answer its id. */
-const MAKES_CHAT = new Set(["createChat", "createGroupChat", "forkChat", "startProjectChat", "projectChat"]);
+const MAKES_CHAT = new Set(["createChat", "createGroupChat", "createTopicChannel", "forkChat", "startProjectChat", "projectChat"]);
 const MAX_FRAME_HTML = 300_000;
 const MAX_FRAME_DATA = 200_000;
 const FRAME_ID = /^[0-9a-f-]{36}$/;

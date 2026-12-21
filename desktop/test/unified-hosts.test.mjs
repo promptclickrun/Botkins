@@ -967,3 +967,45 @@ test("unified desktop routes all 9 people-graph-v1 methods to selected settingsH
     "peopleSave with host-shaped free text must stay on settingsHost without mutating arguments",
   );
 });
+
+test("channel names and descriptions stay on the computer selected by the channel or its Lead", () => {
+  const remote = scopeId("work", "pip");
+  const channel = scopeId("work", "c");
+  const text = scopeId("other", "title");
+  const description = scopeId("work", "description");
+  const options = { settingsHost: "other", availableHostIds: ["work", "other"] };
+  const create = "createTopicChannel";
+  const edit = "updateTopicChannel";
+  assert.deepEqual(routeUnifiedCall(create, [[remote], text, description], options),
+    { kind: "remote", name: create, hostId: "work", args: [["pip"], text, description] });
+  assert.deepEqual(routeUnifiedCall(edit, [channel, [remote], text, description], options),
+    { kind: "remote", name: edit, hostId: "work", args: ["c", ["pip"], text, description] });
+  assert.deepEqual(routeUnifiedCall(create, [["local"], text, description], options),
+    { kind: "local", args: [["local"], text, description] });
+  assert.equal(rescopeResult(create, "work", "c"), channel);
+  assert.equal(rescopeResult(edit, "work", "c"), channel);
+  assert.equal(routeUnifiedCall(create, [[remote, "local"], text, description], options).kind, "unavailable");
+  assert.equal(routeUnifiedCall(edit, ["local", [remote], text, description], options).kind, "unavailable");
+  assert.equal(routeUnifiedCall(edit, [channel, [remote], text, description], { availableHostIds: [] }).kind, "unavailable");
+});
+
+test("a remote channel draft never leaves this computer when the server is offline or too old", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "topic-host-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const remote = new RemoteHosts({ file: join(dir, "hosts.json"), changed() {} });
+  remote.hosts = [{ id: "work", name: "Studio" }];
+  remote.current = "work";
+  remote.state = "online";
+  remote.parts = { meta: { capabilities: [] } };
+  const sent = [];
+  remote.client = { call: async (...args) => sent.push(args) };
+  const args = [["a"], "Budget", "Trip expenses"];
+  await assert.rejects(remote.call("createTopicChannel", args), /Update Studio/);
+  remote.parts.meta.capabilities.push("topic-channel-v1");
+  remote.state = "offline";
+  await assert.rejects(remote.call("updateTopicChannel", ["c", ...args]), /not connected/);
+  assert.equal(sent.length, 0);
+  remote.state = "online";
+  await remote.call("createTopicChannel", args);
+  assert.deepEqual(sent, [["createTopicChannel", ...args]]);
+});

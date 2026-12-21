@@ -6,7 +6,7 @@ type Busy = Pick<State, "streams" | "queued">;
 
 /** A chat nobody wrote in and nothing is set on: no message, not working, nothing queued, not pinned, no schedule, not a panel's or a project's own. */
 const blank = (chat: Chat, state: Busy) =>
-  !chat.hostDispatch && !chat.main && !chat.projectChat &&
+  !chat.hostDispatch && !chat.main && !chat.projectChat && !chat.topicChannel &&
   !chat.pinned &&
   !chat.panelId &&
   !chat.schedules?.length &&

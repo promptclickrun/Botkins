@@ -4,6 +4,7 @@
 // No React Native imports, so tests/projects.test.ts and tests/schedules.test.ts run it.
 import type { AgentRequest, Artifact, Bot, ChatMode, ChatSummary, Panel, Preferences, Project, ProjectTodo, SpaceSummary } from "@/link/types";
 import { globalAccess, grantOf } from "../bots/projectAccess";
+import { isChannel } from "../chat/channelRows";
 import { jobStage, type JobStage } from "./jobLogic";
 
 export const PAGE_SIZE = 20;
@@ -70,7 +71,7 @@ export function addableChats(
 ): { chat: ChatSummary; inProject?: string }[] {
   const words = query.trim().toLowerCase();
   return chats
-    .filter((chat) => chat.projectId !== project.id && !chat.archived && !chat.panelId && !chat.schedules?.some((schedule) => schedule.routine))
+    .filter((chat) => chat.projectId !== project.id && !isChannel(chat) && !chat.archived && !chat.panelId && !chat.schedules?.some((schedule) => schedule.routine))
     .filter((chat) => !(project.folder && chat.botIds && chat.botIds.length > 1))
     .filter((chat) => !words || (chat.title || "").toLowerCase().includes(words) || (botName(chat.botId) ?? "").toLowerCase().includes(words))
     .sort((a, b) => b.time - a.time)
@@ -87,6 +88,15 @@ export const artifactCount = (count: number) => (count === 0 ? "Nothing attached
 export function folderLabel(path: string): string {
   const parts = path.split(/[\\/]/).filter(Boolean);
   return parts.length <= 2 ? path : parts.slice(-2).join("/");
+}
+
+/** Full paths are only needed when deliberately overriding a project's default. */
+export function folderActions(project: Pick<Project, "folder" | "folders">, value?: string) {
+  const selected = value && project.folders?.includes(value) ? value : project.folder;
+  return (project.folders ?? []).map(path => ({
+    id: "folder:" + path, title: path, subtitle: path === project.folder ? "Project default" : undefined,
+    state: path === selected ? "on" as const : "off" as const,
+  }));
 }
 
 // ---- Channels-style project index + subpage list helpers ------------------------------------
@@ -107,12 +117,12 @@ export function chatActiveStatus(live: ProjectLive, chatId: string): ChatActiveS
   return null;
 }
 
-/** A project's non-archived chats, newest first. The project's own chat ("project-chat-v1") is not one of them. */
-export function projectChats<C extends Pick<ChatSummary, "id" | "projectId" | "archived" | "time" | "projectChat">>(
+/** One-off project threads, newest first. Channels have their own entry points. */
+export function projectChats<C extends Pick<ChatSummary, "id" | "projectId" | "archived" | "time" | "projectChat" | "topicChannel">>(
   chats: C[],
   projectId: string,
 ): C[] {
-  return chats.filter((chat) => chat.projectId === projectId && !chat.archived && !chat.projectChat).sort((a, b) => b.time - a.time);
+  return chats.filter((chat) => chat.projectId === projectId && !chat.archived && !isChannel(chat)).sort((a, b) => b.time - a.time);
 }
 
 /** Filter chats by search query (title or bot name). */
@@ -241,7 +251,7 @@ export type ProjectIndexRow = {
 
 export type ProjectIndexInput = {
   project: Pick<Project, "id" | "todos" | "folder" | "folders" | "artifacts" | "coordinator" | "brief">;
-  chats: Pick<ChatSummary, "id" | "projectId" | "archived" | "time" | "title" | "botId" | "job" | "projectChat">[];
+  chats: Pick<ChatSummary, "id" | "projectId" | "archived" | "time" | "title" | "botId" | "job" | "projectChat" | "topicChannel">[];
   live: ProjectLive;
   bots: Pick<Bot, "id" | "name" | "access">[];
   settings: Pick<Preferences, "access"> | undefined;

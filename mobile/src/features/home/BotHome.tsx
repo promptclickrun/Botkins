@@ -52,7 +52,7 @@ export default function BotHome({ page }: { /** Opened as a page from the list o
   const access = useWorkAccess();
   const online = useOnline();
   const main = useCapability("main-chat-v1");
-  const { bot, fixed, held, hostCarouselOrder, person, refs, scope, shown, unified, waitHome } = useCarousel(bots, access);
+  const { bot, selection, held, hostCarouselOrder, person, refs, scope, shown, unified, waitHome } = useCarousel(bots, access);
   const canSyncCarousel = useCapability(SYNC_SETTINGS_CAP);
   const canArrange = useCanArrange();
   const botId = bot?.id;
@@ -125,7 +125,7 @@ export default function BotHome({ page }: { /** Opened as a page from the list o
   };
   const row = {
     bots: shown, chosen: bot.id, free: unified, back: page,
-    onPick: (id: string) => browseHome(id, fixed, setPrefs),
+    onPick: (id: string) => browseHome(id, selection, setPrefs),
     onMove: canArrange && online ? move : undefined,
   };
   const strip = <BotChatHeader {...row} home />;

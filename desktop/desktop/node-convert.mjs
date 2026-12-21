@@ -36,7 +36,7 @@ import { readRetainedTracesRaw, readTracesRaw, sanitizeTracesRaw, writeTracesRaw
 import { conversations } from "./link/main-chat.mjs";
 import { assignInstall, forgetBotSwitches, grantSharedSkill, sharedSkillOff } from "./link/install-bots.mjs";
 import { parseSkill } from "./link/skill-format.mjs";
-import { isGroup, GROUP_MIN, memberSessionId } from "./groups.mjs";
+import { isGroup, groupMinimum, memberSessionId } from "./groups.mjs";
 import { holderSessions } from "./providers/sessions.mjs";
 import { helperSessionId } from "./teamwork.mjs";
 import { nextTime } from "./panels.mjs";
@@ -1494,7 +1494,7 @@ export function buildConversionPlan(ws, input = {}, onlineHosts = []) {
   }
   if (inventory.shared.groupChats.count > 0 && (moveItems.length > 0 || deleteItems.length > 0)) {
     warnings.push(
-      `${inventory.shared.groupChats.count} local group chat${inventory.shared.groupChats.count === 1 ? "" : "s"} will lose moved or deleted participants (groups left with fewer than 2 local bots are removed after snapshot).`,
+      `${inventory.shared.groupChats.count} local group chat${inventory.shared.groupChats.count === 1 ? "" : "s"} will lose moved or deleted participants. After the snapshot, topic channels need at least one local agent to stay. Other groups need two.`,
     );
   }
   if (counts.routinesMoving > 0) {
@@ -3566,7 +3566,7 @@ export async function removeBotForConversion(ws, botId) {
   ws.agents.assertIdle([...chats, ...groups], "bot");
   ws.plugins.forgetBot(botId);
 
-  const ended = groups.filter((g) => g.botIds.length - 1 < GROUP_MIN);
+  const ended = groups.filter((g) => g.botIds.length - 1 < groupMinimum(g));
   chats.push(...ended);
 
   const memberSessions = [];

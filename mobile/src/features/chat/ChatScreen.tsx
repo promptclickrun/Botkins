@@ -22,9 +22,10 @@ import { canUseChat } from "@/features/home/homeBot";
 import { useWorkAccess } from "@/features/home/useWorkAccess";
 import { openPlace } from "@/features/all/open";
 import { ChatOptions } from "./ChatOptions";
+import { useCanEditTopicChannel } from "./useTopicChannelAccess";
 import { ChatGoalSheet, ChatGoalTarget } from "./ChatGoalSheet";
 import { type Href, router, Stack, useIsFocused, useLocalSearchParams } from "expo-router";
-import { ArrowUpLeft, ChevronLeft, ChevronRight, Ellipsis, PanelLeft, PanelsTopLeft, Repeat, X } from "lucide-react-native";
+import { ArrowUpLeft, ChevronDown, ChevronLeft, ChevronRight, Ellipsis, PanelLeft, PanelsTopLeft, Repeat, SquarePen, X } from "lucide-react-native";
 import { AgentsButton, BotChatHeader, ChatTitleRow, ThreadBotHeader, TodoButton, type HomeBar } from "./BotChatHeader";
 import { ChatViews } from "./ChatViews";
 import { type ComponentRef, type ReactNode, type RefObject, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
@@ -95,7 +96,7 @@ import { useMessagePins } from "./useMessagePins";
 import { keptUnread } from "./unread";
 import { ChatPeopleLook } from "./ChatPeopleLook";
 import { openChat as openChatRoute } from "./navigate";
-import { archiveChatFromMenu, inChatManageActions, restoreChatFromMenu, type InChatArchiveTarget } from "./chatMenu";
+import { archiveChatFromMenu, inChatManageActions, restoreChatFromMenu, threadDestination, type InChatArchiveTarget } from "./chatMenu";
 import { regenerateTitle, regenerateTitleAction, useCanRegenerateTitle } from "./titleActions";
 import { ChatFindBar } from "./ChatFindBar";
 import { clampMatch, closeChatFind, followMatch, findMatches, openChatFind, useChatFind } from "./find";
@@ -200,11 +201,13 @@ const nativeChatTitleStyle = {
   paddingEnd: Platform.OS === "ios" ? space.xxl : space.sm,
 } as const;
 
-function ChatTitle({ chat, bot, bots, state, model, docked }: { chat: ChatSummary; bot?: Bot; bots: Map<string, Bot>; state: AvatarState; model: string; /** The bot is on the voice dock: the title leaves its face out, so it shows once. */ docked?: boolean }) {
+function ChatTitle({ chat, bot, bots, state, model, docked, editChannel }: { editChannel?: () => void; chat: ChatSummary; bot?: Bot; bots: Map<string, Bot>; state: AvatarState; model: string; /** The bot is on the voice dock: the title leaves its face out, so it shows once. */ docked?: boolean }) {
+  const { colors } = useTheme();
   const group = !!chat.botIds && chat.botIds.length > 1;
   // A project's own chat is named for its project, whoever answers ("project-chat-v1").
-  const name = group || chat.projectChat ? chat.title || "Group chat" : (bot?.name ?? chat.title);
-  const status = chat.projectChat ? projectChatStatus(chat, [...bots.values()]) : chat.main ? "Main chat" : (!group && chat.title) || model;
+  const name = group || chat.projectChat || chat.topicChannel ? chat.title || "Group chat" : (bot?.name ?? chat.title);
+  const status = chat.topicChannel ? (group ? "Lead · " + (bot?.name ?? "Channel") : bot?.name)
+    : chat.projectChat ? projectChatStatus(chat, [...bots.values()]) : chat.main ? "Main chat" : (!group && chat.title) || model;
   const body = (
     <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm, maxWidth: "100%" }}>
       {/* The face of the agent you're with moves (avatarMotion.tsx); the rest of the chat holds still. */}
@@ -219,9 +222,14 @@ function ChatTitle({ chat, bot, bots, state, model, docked }: { chat: ChatSummar
           </T>
         )}
       </View>
+      {editChannel && <ChevronDown size={15} color={colors.muted} />}
     </View>
   );
-  if (group || !bot) return body;
+  if (editChannel) return (
+    <Tap onPress={editChannel} feel="select" accessibilityLabel={"Edit channel, " + name + (status ? ", " + status : "")}
+      style={{ minHeight: 44, maxWidth: "100%", justifyContent: "center" }}>{body}</Tap>
+  );
+  if (group || chat.topicChannel || !bot) return body;
   return (
     <Tap onPress={() => router.push({ pathname: "/bot/[id]", params: { id: bot.id } })} feel="select" sink={0.98} accessibilityLabel={name + (status ? ", " + status : "") + ", bot page"}>
       {body}
@@ -229,11 +237,11 @@ function ChatTitle({ chat, bot, bots, state, model, docked }: { chat: ChatSummar
   );
 }
 
-function ChatMenu({ chat, bot, bots, started, working, projects, settings, onArchive, onRestore, panes = 0, onPane, simulatorOpen, onOpen, home, context, onGoal, onViews, onWork, onVisible, todoMenu, onAgents }: {
+function ChatMenu({ chat, bot, bots, started, working, projects, settings, onArchive, onRestore, panes = 0, onPane, simulatorOpen, onNew, editChannel, home, context, onGoal, onViews, onWork, onVisible, todoMenu, onAgents }: {
   todoMenu?: { title: string; open: () => void };
   onAgents?: () => void;
   home?: boolean; context?: ChatContext; panes?: number; onPane?: () => void; simulatorOpen?: () => void;
-  onOpen?: (id: string) => void; chat: ChatSummary; bot?: Bot; bots: Map<string, Bot>; started: boolean;
+  onNew?: () => void; editChannel?: () => void; chat: ChatSummary; bot?: Bot; bots: Map<string, Bot>; started: boolean;
   working?: boolean; projects?: Project[]; settings?: Preferences; onArchive: () => void; onRestore: () => void;
   onGoal?: () => void; onViews?: () => void; onWork?: () => void; onVisible?: (visible: boolean) => void;
 }) {
@@ -254,9 +262,6 @@ function ChatMenu({ chat, bot, bots, started, working, projects, settings, onArc
   const manage = useCan("chats", "manage") && mine;
   const remove = useCan("chats", "delete") && mine;
   const invite = useCan("chats", "invite") && mine;
-  const access = useWorkAccess();
-  const viewer = access(chat.botId);
-  const canStart = viewer?.live && canUseChat(viewer);
   const canPin = useCan("agents", "chat");
   const canRegenerate = useCanRegenerateTitle(chat, manage);
   const prompt = useTextPrompt();
@@ -270,10 +275,11 @@ function ChatMenu({ chat, bot, bots, started, working, projects, settings, onArc
   const toggle = (next: boolean) => { setOpen(next); onVisible?.(next); };
   const actions = [
     ...(project?.folder ? [{ id: "changes", title: "Project changes", subtitle: diff ? diff.added + " lines added · " + diff.removed + " removed" : undefined }] : []),
-    ...(canStart && bot && !chat.botIds ? [{ id: "new", title: "New thread", subtitle: "With " + bot.name }] : []),
+    ...(onNew ? [{ id: "new", title: "New thread", subtitle: project ? "In " + project.name : bot ? "With " + bot.name : undefined }] : []),
+    ...(editChannel ? [{ id: "channel", title: "Edit channel" }] : []),
     ...(!chat.main && canShare && (mine ? teamSize > 1 : place === "invited") ? [{ id: "people", title: invite ? "Invite" : "People in this chat", image: mine ? "person.badge.plus" : "person.2" }] : []),
     // Before the first message the chat can still change its project and mode.
-    ...(started || person !== "owner" ? [] : projectActions({ chat, projects, settings, bots }, multiple)),
+    ...(started || person !== "owner" || chat.main || chat.topicChannel || chat.projectChat ? [] : projectActions({ chat, projects, settings, bots }, multiple)),
     ...(panes > 0 ? [{ id: "pane", title: "Open Studio", image: "sidebar.right" }] : []),
     ...files.actions, // Files mount
     ...(simulatorOpen ? [{ id: "simulator", title: "Device simulator", image: "iphone" }] : []),
@@ -313,8 +319,8 @@ function ChatMenu({ chat, bot, bots, started, working, projects, settings, onArc
         if (action === "clearCanvas") return void attempt(api.changeMainFork(chat.id, "clear", undefined, chat.activeFork));
         if (action === "people") return void router.push({ pathname: "/chat/people", params: { id: chat.id } });
         if (action.startsWith("changes") && project) router.push(("/chat/changes?id=" + encodeURIComponent(project.id) + "&chatId=" + encodeURIComponent(chat.id)) as Href);
-        else if (action === "new" && bot)
-          void attempt(startBotThread(bot.id)).then((id) => id && (onOpen ? onOpen(id) : openChatRoute(id)));
+        else if (action === "new") onNew?.();
+        else if (action === "channel") editChannel?.();
         else if (action === "pin") void attempt(api.setChatFlags(chat.id, { pinned: !chat.pinned }), chat.pinned ? "Unpinned" : "Pinned");
         else if (action === "rename") rename();
         else if (action === regenerateTitleAction.id) regenerateTitle(chat.id);
@@ -443,9 +449,18 @@ function Hello({ chat, bot, bots, projects, settings, onPick, canChooseProject }
           <GreetingPortrait><BotAvatar bot={bot} size={96} state="idle" /></GreetingPortrait>
         )}
         <T variant="title2" center accessibilityRole="header">
-          {group ? chat.title || "Group chat" : bot?.name ?? chat.title}
+          {chat.main && bot ? "Hi, I’m " + bot.name + "." : group || chat.topicChannel || chat.projectChat ? chat.title || "Group chat" : bot?.name ?? chat.title}
         </T>
-        {onPick && (
+        {chat.main && <T center color="muted">What can I help you with?</T>}
+        {chat.topicChannel && (
+          <View style={{ gap: space.sm }}>
+            {!!chat.topicChannel.purpose && <T center>{chat.topicChannel.purpose}</T>}
+            <T center variant="subhead" color="muted">
+              {group ? "Mention an agent with @ for a specific reply. " + (bot?.name ?? "The Lead") + " answers when it’s unclear who should help." : (bot?.name ?? "Your agent") + " replies here."}
+            </T>
+          </View>
+        )}
+        {onPick && !chat.topicChannel && (
           <Group style={{ width: "100%" }}>
             {starterPrompts(group ? undefined : bot).map(starter => (
               <Tap key={starter} onPress={() => onPick(starter)} hitSlop={0} sink={1} feel="select"
@@ -912,7 +927,10 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   const working = streaming || !!turnRun;
   const [viewport] = useState(createChatViewport);
   useEffect(() => () => viewport.dispose(), [viewport]);
-  const group = !!chat?.botIds && chat.botIds.length > 1;
+  const group = !!chat?.topicChannel || (!!chat?.botIds && chat.botIds.length > 1);
+  const access = useWorkAccess();
+  const canEditChannel = useCanEditTopicChannel(chat);
+  const starting = useRef(false);
   const picker = usePickerHost(chat?.hostId);
   const canChat = sheet?.chat ?? picker.access.chat;
   const online = useApp(state => state.synced && !state.pendingBaselines?.includes(chat?.hostId ?? state.pairing?.serverId ?? "") && (state.unified && chat?.hostId
@@ -1592,15 +1610,31 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
       variant={viewsOpen && !individual ? "soft" : "plain"} color={viewsOpen ? colors.accent : colors.ink}
       onPress={() => { dismissRail.current?.(); setViewsOpen((open) => !open); }} />
   );
+  const viewer = access(chat.projectId ?? chat.botId);
+  const destination = viewer?.live && canUseChat(viewer) ? threadDestination(chat, viewer.projects && !!projects?.some(p => p.id === chat.projectId)) : undefined;
+  const editChannel = canEditChannel ? () => router.push({ pathname: "/topic-channel", params: { chatId: chat.id } } as Href) : undefined;
+  const newThread = destination ? () => {
+    dismissRail.current?.();
+    if (destination.project) return router.push({ pathname: "/chat/new", params: { project: destination.project } });
+    if (!destination.bot || starting.current) return;
+    starting.current = true;
+    void attempt(startBotThread(destination.bot)).then(id => { if (id) openChat(id); })
+      .finally(() => { starting.current = false; });
+  } : undefined;
+  // Reuse the existing, width-tested header slot. Chat views stays in the options menu.
+  const quickStart = newThread && ((!!bar && chat.main) || projectChat);
+  const headerAction = quickStart
+    ? <IconButton icon={SquarePen} size={44} label="New thread" variant="plain" onPress={newThread} />
+    : viewsButton;
   // A device simulator open in the side pane: the menu offers it only then.
   const simulator = view?.pane?.panels.find((panel) => panel.kind === "device");
   const chatMenu = (ring: boolean, includeViews: boolean, overflow: WorkOverflow) => <ChatMenu onGoal={openGoal} simulatorOpen={simulator ? () => pane.show(simulator.id) : undefined}
-    home={!!bar} context={ring ? measured : undefined} onVisible={setOptionsOpen} onViews={includeViews ? () => setViewsOpen(value => !value) : undefined}
+    home={!!bar} context={ring || bar ? measured : undefined} onVisible={setOptionsOpen} onViews={includeViews || quickStart ? () => setViewsOpen(value => !value) : undefined}
     todoMenu={progress && (!hasTodos || overflow.todos) ? { title: `Todos ${progress.fraction}`, open: openTodos } : undefined}
     onAgents={overflow.agents ? agentsButton?.onPress : undefined}
     onWork={choices.length && placement.header ? () => pickWork("more") : undefined}
     chat={chat} bot={bot} bots={bots} started={!!view && view.messages.length > 0} working={working} projects={projects} settings={picker.settings}
-    onArchive={() => void archive()} onRestore={() => void restore()} panes={placement.native ? 0 : pane.tabs} onPane={() => pane.show()} onOpen={paneId ? openChat : undefined} />;
+    onArchive={() => void archive()} onRestore={() => void restore()} panes={placement.native ? 0 : pane.tabs} onPane={() => pane.show()} onNew={newThread} editChannel={editChannel} />;
   const collapseViews = spare < 44 + (showGoal ? 44 : 0) + (meter ? 44 : 0);
   const menu = chatMenu(compactSheet, collapseViews, fit.overflow);
   // The Inbox sheet and native Liquid Glass headers already supply the background.
@@ -1612,15 +1646,15 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
       {meter}
       {todoButton && fit.todo && <TodoButton {...todoButton} size={fit.todo} />}
       {agentsButton && fit.agents && <AgentsButton {...agentsButton} />}
-      {groupMenu(<>{showGoal && goalButton}{!collapseViews && viewsButton}{menu}</>)}
+      {groupMenu(<>{showGoal && goalButton}{!collapseViews && headerAction}{menu}</>)}
     </View>
   );
-  const title = <ChatTitle chat={chat} bot={bot} bots={bots} state={headerAvatarState} model={model.name} docked={docked} />;
+  const title = <ChatTitle chat={chat} bot={bot} bots={bots} state={headerAvatarState} model={model.name} docked={docked} editChannel={editChannel} />;
   const chrome = {
     active: focused && shown && windowFocused && !optionsOpen && !showingGoal && !openRequest, bannerOffset,
     status: chat.main ? "Main chat" : chat.title || model.name, state: headerAvatarState, docked,
     todos: todoButton, agents: agentsButton,
-    meter, goal: goalButton, views: viewsButton, menu: chatMenu, onHeight: setPaneBar, dismiss: dismissRail, draft: draftStore,
+    meter: bar ? null : meter, goal: goalButton, views: headerAction, menu: chatMenu, onHeight: setPaneBar, dismiss: dismissRail, draft: draftStore,
   };
   const header = individual && bot ? (
     <View pointerEvents="box-none" style={{ position: "absolute", top: inset, left: paneId || shape.duo ? corners.left : insets.left, right: paneId || shape.duo ? corners.right : insets.right, zIndex: 2 }}>
@@ -1738,7 +1772,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
                 <View style={{ flex: 1, paddingTop: room.top, paddingBottom: room.dock }}>
                   <Hello chat={chat} bot={bot} bots={bots} projects={projects} settings={picker.settings}
                     onPick={canChat && !chat.hostDispatch && !docked && !hasText ? pick : undefined}
-                    canChooseProject={canChat && !member && !chat.hostDispatch && !projectChat && online} />
+                    canChooseProject={canChat && !member && !chat.hostDispatch && !chat.main && !chat.topicChannel && !projectChat && online} />
                 </View>
               )}
             />
@@ -1839,6 +1873,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
                     chatId={chatId}
                     botId={chat.botId}
                     group={group || projectChat}
+                    topicChannel={!!chat.topicChannel}
                     members={chat.botIds}
                     bots={bots}
                     pinned={pinned}

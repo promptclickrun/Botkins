@@ -592,6 +592,8 @@ test("Drawer closes via swipe toward its leading edge, cancels midway, and mirro
       },
       "@/features/chat/navigate": { openChat: () => {} },
       "@/features/chat/unread": { isChatsPageUnread: () => false },
+      "@/features/chat/ChannelIcon": { ChannelIcon: "ChannelIcon" },
+      "@/features/chat/useTopicChannelAccess": { useCanCreateTopicChannel: () => false },
       "@/state/computers": { computerActions: () => [] },
       "@/state/hooks": { useBots: () => [], useCan: () => true, useChats: () => [], usePart: () => [] },
       "@/state/link": { api: {}, attempt: async () => {} },

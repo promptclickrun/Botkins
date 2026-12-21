@@ -71,6 +71,7 @@ export type Prefs = {
   /** The chosen start screen, stored under the original Main chat key. */
   mainChat: "brief" | "carousel" | "list";
   startPromptSeen: boolean;
+  startPrimary: boolean;
   startBot: StartBot | null;
   /** The spaces whose panels show open on the space's page. Every other space shows them as cards. */
   openSpaces: string[];
@@ -106,7 +107,7 @@ export type Prefs = {
 export type AutomationsView = "routines" | "workflows";
 export type PanelPin = { spaceId: string; panelId: string };
 export const INBOX_CLEAR_LIMIT = 400;
-const defaults: Prefs = { mode: "system", lightTheme: DEFAULT_THEME, darkTheme: DEFAULT_THEME, themePicked: false, backdrop: DEFAULT_BACKDROP, thinkingStyle: "coast", textSize: TEXT_SIZE_DEFAULT, textSizePicked: false, font: DEFAULT_FONT, fontPicked: false, controlSize: "regular", haptics: true, avatarAnimations: DEFAULT_AVATAR_ANIMATIONS, todayOpen: true, foldedProviders: [], toldNotices: [], bar: USUAL_BAR, barLayout: [], allOrder: [], allHidden: [], homeBot: null, carouselOrders: {}, inboxOrders: {}, inboxCleared: [], nameTag: true, mainChat: "brief", startPromptSeen: false, startBot: null, openSpaces: [], homePanels: [], computerOrder: [], primaryHost: null, chatChipOrder: [], taskFilters: [], taskSwimlanes: "none", unifiedHosts: false, excludedUnifiedHosts: [], settingsHost: null, agentMessages: "canvas", agentBubbleColor: "theme", threadsMenuMode: "auto-close", threadsMenuWidth: null, automationsDefault: "routines", watchPrimary: {} };
+const defaults: Prefs = { mode: "system", lightTheme: DEFAULT_THEME, darkTheme: DEFAULT_THEME, themePicked: false, backdrop: DEFAULT_BACKDROP, thinkingStyle: "coast", textSize: TEXT_SIZE_DEFAULT, textSizePicked: false, font: DEFAULT_FONT, fontPicked: false, controlSize: "regular", haptics: true, avatarAnimations: DEFAULT_AVATAR_ANIMATIONS, todayOpen: true, foldedProviders: [], toldNotices: [], bar: USUAL_BAR, barLayout: [], allOrder: [], allHidden: [], homeBot: null, carouselOrders: {}, inboxOrders: {}, inboxCleared: [], nameTag: true, mainChat: "carousel", startPromptSeen: true, startPrimary: true, startBot: null, openSpaces: [], homePanels: [], computerOrder: [], primaryHost: null, chatChipOrder: [], taskFilters: [], taskSwimlanes: "none", unifiedHosts: false, excludedUnifiedHosts: [], settingsHost: null, agentMessages: "canvas", agentBubbleColor: "theme", threadsMenuMode: "auto-close", threadsMenuWidth: null, automationsDefault: "routines", watchPrimary: {} };
 
 export const usePrefs = create<Prefs>(() => defaults);
 export const usePrefsReady = create<boolean>(() => false);
@@ -176,11 +177,12 @@ export function readPrefs(saved: Record<string, unknown>): Prefs {
       ? { day: dismissed.day, refs: fingerprints(dismissed.refs) } : undefined,
     homeBot: isId(saved.homeBot) ? saved.homeBot : null,
     nameTag: typeof saved.nameTag === "boolean" ? saved.nameTag : defaults.nameTag,
-    mainChat: saved.mainChat === "list" || saved.mainChat === "carousel" ? saved.mainChat : defaults.mainChat,
+    mainChat: saved.mainChat === "brief" || saved.mainChat === "list" || saved.mainChat === "carousel" ? saved.mainChat : defaults.mainChat,
+    // A previously selected Chat without a named bot meant "Last used".
+    startPrimary: !startBot && (saved.startPrimary === true || (saved.startPrimary === undefined && !saved.mainChat && !isId(saved.homeBot))),
     // Older builds serialized Inbox even when the person saved unrelated settings.
     // Without the new flag we cannot distinguish that from a deliberate Inbox choice.
-    startPromptSeen: saved.startPromptSeen === true || saved.mainChat === "list" || saved.mainChat === "carousel" || !!startBot ||
-      (saved.mainChat === "brief" && saved.startPromptSeen !== false),
+    startPromptSeen: saved.startPromptSeen !== false || saved.mainChat !== "brief" || !!startBot,
     startBot,
     openSpaces: ids(saved.openSpaces),
     computerOrder: ids(saved.computerOrder),

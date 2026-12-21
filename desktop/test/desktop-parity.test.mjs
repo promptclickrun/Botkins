@@ -110,6 +110,7 @@ test("a chat nobody wrote in is archived when it is left; every other chat is ke
   assert.equal(leftEmpty(chat({ archived: true }), idle, "", true), true, "leaving it archives it again");
   assert.equal(leftEmpty(chat({ archived: true }), idle, "typed", true), false, "typed text keeps it");
   assert.equal(leftEmpty(chat({ botIds: ["pip", "ivy"] }), idle), true, "a group nobody wrote in");
+  assert.equal(leftEmpty(chat({ botIds: ["pip"], topicChannel: { purpose: "News" } }), idle), false, "a channel stays even before the first message");
   assert.equal(leftEmpty(chat({ projectId: "p1" }), idle), true, "a project's new chat");
   assert.equal(leftEmpty(chat(), { streams: {} }), true, "a computer that sends no queue");
   // A message from the person or a bot, in the chat or only counted so far.

@@ -90,11 +90,11 @@ test("only visible active sessions share one rotation, including pinned chats an
   assert.equal(ctx.counts.loops, 0, "leaving the screen releases the native animation");
 });
 
-test("one-line titles keep a still avatar or a stack of every group participant", async t => {
+test("one-line titles keep a still avatar or a stack of every group participant for one-off threads", async t => {
   const chats = [
     makeChat({ id: "group", pinned: true, botIds: ["b3", "b2", "b5", "b4", "b0", "b1"] }),
     makeChat({ id: "solo", botId: "b1", last: { role: "assistant", text: "Finished" } }),
-    makeChat({ id: "project", projectChat: true, lastAgent: "b2" }),
+    makeChat({ id: "project", projectId: "shop" }),
   ];
   const ctx = threadsScreen({ chats, bots: TWELVE_BOTS });
   const view = await ctx.show();
@@ -111,6 +111,57 @@ test("one-line titles keep a still avatar or a stack of every group participant"
     assert.ok(avatars.every(node => node.props.still && !node.props.animated));
     for (const avatar of avatars) assert.ok(row.props.accessibilityLabel.includes(avatar.props.bot.name));
   }
+});
+
+test("Threads keeps channels separate, searchable and actionable without picking a project folder", async t => {
+  const now = Date.now();
+  const chats = [
+    makeChat({ id: "home", main: true, unread: true, time: now }),
+    makeChat({ id: "thread", title: "Spring flyer", projectId: "shop", time: now }),
+    makeChat({ id: "project", projectChat: true, projectId: "shop", lastAgent: "b2", time: now - 1 }),
+    makeChat({ id: "topic", title: "Launch hub", topicChannel: { purpose: "Opening day" }, botIds: ["b1"], pinned: true, time: now - 2 }),
+    makeChat({ id: "group", title: "Family", topicChannel: { purpose: "Trips" }, botIds: ["b1", "b2"], time: now - 3 }),
+    makeChat({ id: "hidden", title: "Newsletter", topicChannel: { purpose: "Monthly dispatch" }, botIds: ["b2"], time: now - 4 }),
+  ];
+  const ctx = threadsScreen({ chats, bots: TWELVE_BOTS, capabilities: ["chat-sections-v1", "topic-channel-v1"] });
+  applyParts({ projects: [{ id: "shop", name: "Bike shop", description: "Repairs and bookings", folders: ["a", "b"] }] });
+  const view = await ctx.show();
+  t.after(view.unmount);
+  const press = (label: string) => act(async () => void view.root().findByProps({ accessibilityLabel: label }).props.onPress());
+  const first = ["Launch hub", "Bike shop", "Family", "Spring flyer"];
+  assert.deepEqual(view.titles(), first);
+  assert.ok(view.root().findByProps({ accessibilityLabel: "Recent threads" }));
+  assert.ok(view.row("Family").findByType("Users" as never));
+  assert.ok(view.row("Launch hub").findByType("Hash" as never));
+  assert.ok(view.row("Bike shop").findByType("Layers" as never));
+  assert.match(view.row("Bike shop").props.accessibilityLabel, /Bot 2, Repairs and bookings/);
+  assert.match(view.row("Launch hub").props.accessibilityLabel, /Bot 1, Opening day, pinned/);
+  await press("See all 4 channels");
+  assert.deepEqual(view.titles(), ["Launch hub", "Bike shop", "Family", "Newsletter", "Spring flyer"]);
+  await press("Show fewer channels");
+  await press("Channels");
+  assert.deepEqual(view.titles(), ["Spring flyer"]);
+  await view.search("dispatch");
+  assert.deepEqual(view.titles(), ["Newsletter"]);
+  await view.search("bike shop");
+  assert.deepEqual(view.titles(), ["Bike shop"]);
+  await view.search("Chat home");
+  assert.deepEqual(view.titles(), ["Chat home"]);
+  await view.search("");
+  assert.deepEqual(view.titles(), ["Spring flyer"]);
+  await press("Channels");
+  assert.deepEqual(view.titles(), first);
+  await press("New channel");
+  assert.deepEqual(ctx.routes, [{ pathname: "/topic-channel", params: { fromThreads: "1" } }]);
+});
+
+test("read-only viewers can open a channel without creation controls", async t => {
+  const ctx = threadsScreen({ chats: [makeChat({ id: "topic", topicChannel: { purpose: "Opening day" } })], canChat: false, capabilities: ["topic-channel-v1"] });
+  const view = await ctx.show();
+  t.after(view.unmount);
+  assert.equal(view.root().findAllByProps({ accessibilityLabel: "New channel" }).length, 0);
+  await act(async () => void view.row("Chat topic").props.onPress());
+  assert.deepEqual(ctx.opened, ["topic"]);
 });
 
 test("thread previews use completion time, switch to live status, then restore the message", async t => {

@@ -88,7 +88,7 @@ export function recordVoiceLine(chat, id, text, final, author, { role = "user", 
   message.text = words;
   if (final) {
     delete message.voicePartial;
-    if (role === "user" && message === chat.messages[0] && chat.title === "New chat") chat.title = words.slice(0, 80);
+    if (role === "user" && message === chat.messages[0] && !chat.topicChannel && chat.title === "New chat") chat.title = words.slice(0, 80);
   } else {
     message.voicePartial = true;
   }

@@ -526,6 +526,7 @@ export class Projects {
   setChatProject(chatId, projectId, mode, folder) {
     const chat = this.ws.chat(chatId);
     if (chat.projectChat) throw new Error("A project's own chat stays in its project.");
+    if (chat.topicChannel) throw new Error("Channels stay separate from projects. Start a chat in the project instead.");
     if (this.ws.active.has(chatId)) throw new Error("Wait for the reply to finish before changing the project.");
     mode ??= (projectId && this.get(projectId).mode) || "default";
     if (!MODES.includes(mode)) throw new Error("Use default, plan or yolo.");

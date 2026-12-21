@@ -77,6 +77,7 @@ export function chatsApi({ workspace, handlers, bot, remote, sentFrom }) {
   };
   /** The project and the mode that a `chats.project` call asks for, checked: `{ project, mode }`. */
   const aimOf = (found, options) => {
+    if (found.topicChannel) throw new ControlError("A topic channel can't move into a project.", "BAD_ARGUMENT");
     const { project: to, none, mode } = options && typeof options === "object" && !Array.isArray(options) ? options : {};
     if (to === undefined && none !== true && mode === undefined && options?.folder === undefined) throw new ControlError("Give a project, none, or a mode.", "BAD_ARGUMENT");
     if (to !== undefined && none === true) throw new ControlError("Give a project, or none, not both.", "BAD_ARGUMENT");
@@ -115,7 +116,7 @@ export function chatsApi({ workspace, handlers, bot, remote, sentFrom }) {
   const queued = (id) => workspace.snapshot().queued?.[id] ?? [];
   /** A local chat as the command line shows it. `of` is the owner's sections, when the call has them. */
   const view = (entry, of, { hostMeta = false } = {}) => {
-    const members = Array.isArray(entry.botIds) && entry.botIds.length >= 2 ? entry.botIds : null;
+    const members = Array.isArray(entry.botIds) && (entry.topicChannel || entry.botIds.length >= 2) ? entry.botIds : null;
     const botOf = (id) => state().bots.find((candidate) => candidate.id === id)?.name ?? null;
     const sectionId = of?.of?.[entry.id] ?? null;
     return {
@@ -125,6 +126,7 @@ export function chatsApi({ workspace, handlers, bot, remote, sentFrom }) {
       botId: entry.botId,
       bot: botOf(entry.botId),
       ...(members && { group: true, bots: members.map(botOf) }),
+      ...(entry.topicChannel && { topicChannel: entry.topicChannel }),
       messages: entry.messages.length,
       working: workspace.active.has(entry.id),
       pinned: entry.pinned === true,
@@ -141,7 +143,7 @@ export function chatsApi({ workspace, handlers, bot, remote, sentFrom }) {
   };
   /** A remote chat as the command line shows it (in unified mode with scoped ids, or in focused mode with raw ids). */
   const remoteView = (entry, host, snapshot, scoped) => {
-    const members = Array.isArray(entry.botIds) && entry.botIds.length >= 2 ? entry.botIds : null;
+    const members = Array.isArray(entry.botIds) && (entry.topicChannel || entry.botIds.length >= 2) ? entry.botIds : null;
     const idOf = (raw) => (scoped ? scopeId(host.id, raw) : raw);
     const botOf = (id) => (snapshot.bots ?? []).find((candidate) => candidate.id === id)?.name ?? null;
     const remoteSections = Array.isArray(snapshot.chatSections) ? snapshot.chatSections : null;
@@ -153,6 +155,7 @@ export function chatsApi({ workspace, handlers, bot, remote, sentFrom }) {
       botId: idOf(entry.botId),
       bot: botOf(entry.botId),
       ...(members && { group: true, bots: members.map(botOf) }),
+      ...(entry.topicChannel && { topicChannel: entry.topicChannel }),
       messages: remoteChatCount(entry),
       working: isRemoteChatWorking(snapshot, entry.id),
       pinned: entry.pinned === true,
@@ -259,6 +262,12 @@ export function chatsApi({ workspace, handlers, bot, remote, sentFrom }) {
   const refuseFocused = (what) => {
     const focused = focusedHost();
     if (focused) refuseRemoteOnly(what, focused.name);
+  };
+
+  const channelBots = (refs) => {
+    if (!Array.isArray(refs) || !refs.length || refs.length > 6) throw new ControlError("Name 1 to 6 bots, Lead first.", "BAD_ARGUMENT");
+    if (refs.some((ref) => parseScopedId(String(ref ?? "").trim()))) refuseRemoteOnly("Choosing channel bots", "another computer");
+    return refs.map((ref) => bot(ref).id);
   };
 
   /** A waiting message of a chat, by its id or by its place in the line (1 is the first). */
@@ -464,6 +473,7 @@ export function chatsApi({ workspace, handlers, bot, remote, sentFrom }) {
     },
     async "chats.rename"([ref, title], { signal } = {}) {
       const resolved = await resolveChat(ref, signal);
+      if (resolved.chat.topicChannel) throw new ControlError("Change the channel title with `botkins chats channel edit <chat> --title <text>`.", "BAD_ARGUMENT");
       const clean = text(title, 120, "the chat a title (up to 120 characters)");
       if (resolved.kind === "remote") {
         await callRemote(resolved.host.id, "renameChat", [resolved.rawId, clean]);
@@ -474,6 +484,7 @@ export function chatsApi({ workspace, handlers, bot, remote, sentFrom }) {
     },
     async "chats.regenerateTitle"([ref], { signal } = {}) {
       const resolved = await resolveChat(ref, signal);
+      if (resolved.chat.topicChannel) throw new ControlError("Change the channel title with `botkins chats channel edit <chat> --title <text>`.", "BAD_ARGUMENT");
       if (resolved.kind === "remote") {
         const title = await callRemote(resolved.host.id, "regenerateChatTitle", [resolved.rawId]);
         return refreshRemoteView(resolved, typeof title === "string" && title ? { title } : {});
@@ -746,6 +757,25 @@ export function chatsApi({ workspace, handlers, bot, remote, sentFrom }) {
       if (aim.mode === "yolo" && options.agreed !== true) throw new ControlError("Yolo mode gives each request of the bot in this chat a yes with no question, but for one that leaves the sandbox. Give agreed: true. `botkins chats project <chat> --mode yolo --yes` does so after it shows what the mode gives.", "BAD_ARGUMENT");
       await handlers.setChatProject(found.id, aim.project?.id ?? null, aim.mode, options.folder);
       return view(chat(found.id));
+    },
+    async "chats.channel.create"([bots, title, purpose = ""]) {
+      refuseFocused("Starting a channel");
+      const id = await handlers.createTopicChannel(channelBots(bots), title, purpose);
+      return view(chat(id));
+    },
+    async "chats.channel.edit"([ref, edits = {}], { signal } = {}) {
+      const resolved = await resolveChat(ref, signal);
+      if (resolved.kind === "remote") refuseRemoteOnly("Changing a channel", resolved.host.name);
+      const found = resolved.chat;
+      if (!found.topicChannel) throw new ControlError("Choose a topic channel.", "BAD_ARGUMENT");
+      if (edits.bots !== undefined && edits.agreed !== true) throw new ControlError("Confirm replacing the channel team first.", "BAD_ARGUMENT");
+      const id = await handlers.updateTopicChannel(
+        found.id,
+        edits.bots === undefined ? found.botIds ?? [found.botId] : channelBots(edits.bots),
+        edits.title ?? found.title,
+        edits.purpose ?? found.topicChannel.purpose,
+      );
+      return view(chat(id));
     },
     /** A group chat of 2 to 6 bots, each named once. */
     async "chats.group"([bots, title]) {

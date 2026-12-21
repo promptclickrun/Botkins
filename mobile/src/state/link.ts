@@ -19,7 +19,7 @@ import type { A2uiActionPayload, A2uiFunctionRpcPayload, A2uiPatchDataPayload, A
 import { loadChatPrefs, textMode, useChatPrefs } from "./chatPrefs";
 import { liveProjectParts, projectForBot } from "./threadProjects";
 import { loadPrefs, setPrefs, usePrefs } from "./prefs";
-import { fixedStart, startBotId } from "./homeTarget";
+import { homeSelection, startBotId } from "./homeTarget";
 import { bootGeofences } from "@/device/geofences";
 import { newPresenceKey, removePresenceKey } from "./presence";
 import { allocateDemo, DEMO_IDLE_MS, DEMO_KEY, type DemoLease, demoTransport, type HostedDemo, readDemo, releaseDemo } from "./hostedDemo";
@@ -188,6 +188,9 @@ export function hostView(serverId: string): { pairing?: Pairing; link: import("@
   return { pairing: state.pairings.find((pairing) => pairing.serverId === serverId), link: null, route: null, parts: {} };
 }
 function guardHostCall(method: string, args: unknown[], caps: string[] | undefined): { args: unknown[]; reject?: LinkError } {
+  if ((method === "createTopicChannel" || method === "updateTopicChannel") && !caps?.includes("topic-channel-v1")) {
+    return { args, reject: new LinkError("remote", "Update Botkins on that computer to use channels.") };
+  }
   if (PERSONALITY_CALLS.has(method) && !caps?.includes("personalities-v1")) {
     return { args, reject: new LinkError("remote", "Update the app on that computer to use personalities.") };
   }
@@ -899,7 +902,8 @@ function forgetCached(serverId: string) {
 
 function startupChatId(state: ReturnType<typeof useApp.getState>) {
   const prefs = usePrefs.getState();
-  const target = fixedStart(prefs);
+  const target = homeSelection(prefs);
+  if (target === "primary") return homeChatIdOf(state.parts, null);
   const id = target ? startBotId(state, target) : prefs.homeBot;
   if (target && !id) return undefined;
   return homeChatIdOf(state.parts, id, target && id ? target.person : undefined);

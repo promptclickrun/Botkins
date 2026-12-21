@@ -997,6 +997,8 @@ export type ChatSummary = {
   panes?: number;
   /** Set on a group chat: its 2 to 6 members, in answer order. */
   botIds?: string[];
+  /** Persistent topic chat ("topic-channel-v1"). The first bot in botIds is the Lead and matches botId. */
+  topicChannel?: { purpose: string };
   /** A project's own chat ("project-chat-v1"): the person picks the agent, and its model, per message. */
   projectChat?: true;
   /** In a project chat: the agent of the last message, who answers the next by default. */
@@ -2666,6 +2668,7 @@ export type UsageExportRequest = { days: number; harness?: string; botId?: strin
  * "project-jobs-v1" (a project's jobs: a prompt per bot, each in its own chat and git worktree; `ChatSummary.job` and eight calls),
  * "project-artifacts-v1" (artifacts attached to a project: `Project.artifacts` and three calls).
  * "workspace-files-v1" (a read-only file browser beside a chat, the owner's: it starts at the chat's working folder and reaches the top of the disk; `files.places`, `files.list`, `files.find`; contents through `artifacts.read`).
+ * "topic-channel-v1" (persistent topic chats with a Lead: `createTopicChannel`, `updateTopicChannel`, `ChatSummary.topicChannel`).
  * "project-chat-v1" (a project's own chat: `projectChat`, `ChatSummary.projectChat` and `lastAgent`, and `send`'s `agent`: the agent, and its model, per message).
  * "project-coordinator-v1" (a project's Coordinator and Brief: `Project.coordinator` and `brief`, `ChatSummary.thread`, `Message.projectCard`, and five calls).
  * "model-router-v1" (Botkins Router: a virtual model `{ provider: "botkins-router", model: "router", reasoningEffort: lite|balanced|ultra }` for chats, bots and defaults; `Settings.router`, `Message.router`, `routerStatus` and `setRouter`),
@@ -4027,6 +4030,8 @@ export type Calls = {
   setProactiveChatMode(mode: "main" | "new"): void;
   createChat(botId: string): string;
   createGroupChat(botIds: string[], title?: string): string;
+  createTopicChannel(botIds: string[], title: string, purpose: string): string;
+  updateTopicChannel(chatId: string, botIds: string[], title: string, purpose: string): string;
   setChatFlags(id: string, flags: Partial<Pick<ChatSummary, "pinned" | "archived" | "unread">>): void;
   markChatsRead(ids: string[]): void;
   renameChat(id: string, title: string): void;

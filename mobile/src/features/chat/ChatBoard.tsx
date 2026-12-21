@@ -43,6 +43,7 @@ import { chatDropPlan, type DropTarget, dropTargets, sectionOfChat, targetAt, ty
 import { openFromList } from "./split";
 import { createRowTouches, type RowA11yAction, type RowNode, type ThreadBoard, ThreadBoardContext, type ThreadLook, ThreadLookContext } from "./threadBoard";
 import { type ChatItem, type ThreadItem, threadItemKey, threadItemsEqual, threadItemType } from "./threadItems";
+import { isChannel } from "./channelRows";
 import { ChatRowBody, createThreadSpinners, makeThreadLook, renderThreadRow, THREAD_ROW } from "./ThreadRows";
 import { regenerateTitle, regenerateTitleAction } from "./titleActions";
 
@@ -88,7 +89,7 @@ type Rules = {
 // Renaming and deleting a chat are its starter's (and the owner's); someone invited to it has their own marks only.
 const isMine = (chat: ChatSummary, rules: Rules) => myPlace(chat, rules.me) === "manages";
 const canRegenerate = (chat: ChatSummary, rules: Rules) =>
-  rules.manage && rules.canRegenerateTitle && rules.canChat && isMine(chat, rules) && chat.count > 0 && !chat.panelId && !chat.schedules?.some((entry) => entry.routine);
+  rules.manage && rules.canRegenerateTitle && rules.canChat && isMine(chat, rules) && !isChannel(chat) && chat.count > 0 && !chat.panelId && !chat.schedules?.some((entry) => entry.routine);
 
 /** The menu a held chat opens. Built when a finger comes down on the row, not for every row drawn. */
 function chatMenu({ chat }: ChatItem, rules: Rules): MenuAction[] {
@@ -98,7 +99,7 @@ function chatMenu({ chat }: ChatItem, rules: Rules): MenuAction[] {
   const exporting = canExport(chat, rules.canExportChats, rules.canView) ? [exportMenuAction()] : [];
   if (!rules.canChat) return [...reading, ...exporting];
   const mine = isMine(chat, rules);
-  const starters = rules.manage && mine && !chat.main ? [{ id: "rename", title: "Rename…", image: "pencil" }, ...(canRegenerate(chat, rules) ? [regenerateTitleAction] : [])] : [];
+  const starters = rules.manage && mine && !chat.main && !isChannel(chat) ? [{ id: "rename", title: "Rename…", image: "pencil" }, ...(canRegenerate(chat, rules) ? [regenerateTitleAction] : [])] : [];
   const ends = rules.canDelete && mine ? [{ id: "delete", title: "Delete", image: "trash", attributes: { destructive: true } }] : [];
   const filing = rules.sections ? [moveToSection(chat, rules.sections)] : [];
   if (chat.archived) return [{ id: "restore", title: "Restore", image: "tray.and.arrow.up" }, ...starters, ...exporting, ...ends];

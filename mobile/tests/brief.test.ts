@@ -992,6 +992,7 @@ for (const savesMode of [true, false]) {
   test(`New thread explains automatic approvals before changing ${savesMode ? "the project default" : "this thread"}`, async t => {
     const project = { id: "p", name: "Notes", folder: "Work" };
     const { tree, pick, calls, alerts, update } = await newChatPicker(t, "one", pickerBots, [project], [], { savesMode, project: "p" });
+    await pick("Thread options");
     const mode = () => tree.findAllByType("Segmented").at(-1).props;
     const choose = () => act(async () => mode().onChange("yolo"));
     assert.equal(mode().options.find(o => o.value === "yolo").label, "Auto-approve");
@@ -1005,6 +1006,8 @@ for (const savesMode of [true, false]) {
     assert.deepEqual(calls, savesMode ? [["mode", "p", { mode: "yolo" }]] : []);
     if (savesMode) await update({ projects: [{ ...project, mode: "yolo" }] });
     assert.equal(mode().value, "yolo");
+    await pick("Thread options");
+    assert.equal(tree.findByProps({ children: "Runs commands without asking." }).props.color, "warning");
     await pick("1");
     assert.deepEqual(calls.at(-1), ["project", ["1"], "p", "yolo", undefined]);
   });
@@ -1098,9 +1101,32 @@ test("Threads starts with the phone's project, respects a one-off choice and cle
 test("New thread from a project wins over the default", async t => {
   const projects = [{ id: "p", name: "First" }, { id: "q", name: "Second" }];
   const { pick, update, calls } = await newChatPicker(t, undefined, pickerBots, [], [], { defaultProject: scopeId("a", "p"), project: "q" });
+  await pick("2");
+  assert.deepEqual(calls, [], "Don't start outside the requested project while it loads.");
   await update({ projects });
   await pick("2");
   assert.deepEqual(calls, [["project", ["2"], "q", "default", undefined]]);
+});
+
+test("New thread in a project uses its settings without a folder or mode prompt", async t => {
+  const project = { id: "p", name: "First", folders: ["a", "b"], folder: "a", mode: "plan" };
+  const { tree, pick, calls } = await newChatPicker(t, undefined, pickerBots, [project], [], { project: "p", savesMode: true });
+  assert.equal(tree.findByProps({ accessibilityLabel: "Thread options" }).props.accessibilityState.expanded, false);
+  assert.equal(tree.findAllByType("FolderChoice").length, 0);
+  assert.equal(tree.findAllByType("Segmented").length, 0);
+  await pick("1");
+  assert.deepEqual(calls, [["project", ["1"], "p", "plan", undefined]]);
+});
+
+test("an intentional folder override survives closing Thread options", async t => {
+  const project = { id: "p", name: "First", folders: ["a", "b"], folder: "a" };
+  const { tree, pick, calls } = await newChatPicker(t, undefined, pickerBots, [project], [], { project: "p" });
+  await pick("Thread options");
+  await act(async () => tree.findByType("FolderChoice").props.change("b"));
+  await pick("Thread options");
+  assert.equal(tree.findByProps({ accessibilityLabel: "Thread options" }).props.accessibilityValue.text, "Custom folder");
+  await pick("1");
+  assert.deepEqual(calls, [["project", ["1"], "p", "default", "b"]]);
 });
 
 test("Unified matches the computer and checks its own grants before selecting the default", async t => {
@@ -1178,6 +1204,7 @@ test("a vanished sole project clears its folder and mode, leaves No project visi
   const project = { id: "p", name: "First", folders: ["a", "b"], folder: "a" };
   const { tree, pick, update, projectChoice, select, calls } = await newChatPicker(t, "one", pickerBots, [project]);
   await select("First");
+  await pick("Thread options");
   await act(async () => tree.findByType("FolderChoice").props.change("b"));
   await act(async () => tree.findAllByType("Segmented").at(-1).props.onChange("plan"));
   await update({ projects: [] });
@@ -1188,6 +1215,8 @@ test("a vanished sole project clears its folder and mode, leaves No project visi
   await update({ projects: [project, { ...project, id: "q", name: "Second" }] });
   assert.equal(projectChoice("First").state, "off");
   await select("Second");
+  assert.equal(tree.findAllByType("FolderChoice").length, 0);
+  await pick("Thread options");
   assert.equal(tree.findByType("FolderChoice").props.value, undefined);
   assert.equal(tree.findAllByType("Segmented").at(-1).props.value, "default");
   await pick("1");
@@ -1211,6 +1240,7 @@ test("a removed folder cannot be submitted when the selected project remains", a
   const project = { id: "p", name: "First", folders: ["a", "b"], folder: "a" };
   const { tree, pick, update, select, calls } = await newChatPicker(t, "one", pickerBots, [project]);
   await select("First");
+  await pick("Thread options");
   await act(async () => tree.findByType("FolderChoice").props.change("b"));
   await update({ projects: [{ ...project, folders: ["a"] }] });
   await pick("1");

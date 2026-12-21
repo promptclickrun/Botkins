@@ -233,3 +233,26 @@ test("a member's artifact reads carry who asks, and the owner's carry no one", a
     ["artifacts.read", "id", {}],
   ]);
 });
+
+test("a member's channel uses the authenticated creator and rechecks role changes on the computer", async () => {
+  const role = { id: "r", perms: { agents: ["view", "chat"], chats: ["view", "create", "manage"] }, bots: ["a", "b"] };
+  const team = { roles: [role], groups: [{ id: "g", roleId: "r" }], members: [{ id: avery.memberId, groupId: "g" }] };
+  const workspace = {
+    state: { bots: [{ id: "a" }, { id: "b" }], chats: [] },
+    teamOf: () => team,
+    createTopicChannel(botIds, title, purpose, createdBy) {
+      this.state.chats.push({ id: "c", createdBy, botId: botIds[0], botIds, title, topicChannel: { purpose } });
+      return "c";
+    },
+    save() {},
+  };
+  const call = deviceCall({ workspace, handlers: { updateTopicChannel: (id) => id }, folders: {} });
+  const context = { principal: avery };
+  assert.equal(await call("createTopicChannel", [["a", "b"], "Home", "", "forged"], context), "c");
+  assert.equal(workspace.state.chats[0].createdBy, avery.memberId);
+  assert.equal(await call("updateTopicChannel", ["c", ["a"], "Home", ""], context), "c");
+  role.bots = ["a"];
+  await assert.rejects(call("createTopicChannel", [["a", "b"], "Home", ""], context), /team role/);
+  await assert.rejects(call("updateTopicChannel", ["c", ["a"], "Home", ""], context), /team role/);
+  assert.equal(workspace.state.chats.length, 1);
+});

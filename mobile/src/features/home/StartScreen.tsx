@@ -1,5 +1,5 @@
 import { MenuView } from "@react-native-menu/menu";
-import { Bell, ChevronsUpDown, CircleCheck, Inbox, MessageCircle, SquarePen, Users } from "lucide-react-native";
+import { Bell, ChevronsUpDown, CircleCheck, Ellipsis, Inbox, MessageCircle, SquarePen, Users } from "lucide-react-native";
 import { PLACE_ICONS } from "@/features/all/placeIcons";
 import { usePlaces } from "@/features/all/usePlaces";
 import { isAppTab, visibleTabs } from "@/state/tabs";
@@ -26,8 +26,8 @@ import { useWorkAccess } from "./useWorkAccess";
 type Screen = Prefs["mainChat"];
 const labels = { brief: "Inbox", carousel: "Chat", list: "Bots" };
 const icons = { brief: Inbox, carousel: MessageCircle, list: Users };
-const dockIcons = { ...PLACE_ICONS, index: MessageCircle, inbox: Inbox, all: ChevronsUpDown };
-const options: Screen[] = ["brief", "carousel", "list"];
+const dockIcons = { ...PLACE_ICONS, index: MessageCircle, inbox: Inbox, all: Ellipsis };
+const options: Screen[] = ["carousel", "brief", "list"];
 
 // A preview never mounts a real chat, reads messages or creates a Main chat.
 function Preview({ screen, bots, bot }: { screen: Screen; bots: Bot[]; bot?: Bot }) {
@@ -56,11 +56,11 @@ function Preview({ screen, bots, bot }: { screen: Screen; bots: Bot[]; bot?: Bot
       <T variant="headline">Bots</T>
       {bots.slice(0, 3).map(item => <View key={item.id} style={line}><BotAvatar bot={item} size={32} still /><T variant="footnote" style={{ flex: 1 }}>{item.name}</T></View>)}
     </View> : <View style={{ padding: space.md, gap: space.sm }}>
-      <View style={{ ...line, justifyContent: "center", flexWrap: "wrap" }}>
-        {bot && <View style={{ borderWidth: 1, borderColor: colors.accent, borderRadius: 22, padding: 3 }}><BotAvatar bot={bot} size={32} still /></View>}
-        {bots.filter(item => item !== bot).slice(0, 3).map(item => <BotAvatar key={item.id} bot={item} size={28} still />)}
+      <View style={{ ...line, justifyContent: "center" }}>
+        {bot && <BotAvatar bot={bot} size={38} still />}
+        <View style={{ flexShrink: 1 }}><T variant="headline" numberOfLines={1}>{name}</T><T variant="caption" color="muted">Main chat</T></View>
+        <SquarePen size={19} color={colors.ink} />
       </View>
-      <T center variant="caption">{name} · Main</T>
       <T variant="footnote" style={{ alignSelf: "flex-end", backgroundColor: colors.surface, padding: space.sm, borderRadius: 14 }}>What’s next?</T>
       <T variant="footnote">The trip plan is ready for you to review.</T>
       <T variant="footnote" color="muted" style={{ backgroundColor: colors.surface, borderRadius: 16, padding: space.sm }}>Message {name}</T>
@@ -74,7 +74,7 @@ function Preview({ screen, bots, bot }: { screen: Screen; bots: Bot[]; bot?: Bot
           </View>;
         })}
       </View>
-      <View style={{ backgroundColor: colors.surface, padding: 10, borderRadius: 22 }}><SquarePen size={18} color={colors.ink} /></View>
+      {screen !== "carousel" && <View style={{ backgroundColor: colors.surface, padding: 10, borderRadius: 22 }}><SquarePen size={18} color={colors.ink} /></View>}
     </View>
   </View>;
 }
@@ -90,9 +90,10 @@ function StartPicker({ first, close, onShow }: { first?: boolean; close: () => v
   const choices = useMemo(() => homeBots(inboxChatChoices(bots, access).one), [bots, access]);
   const [screen, choose] = useState(() => usePrefs.getState().mainChat);
   const [target, pick] = useState(() => usePrefs.getState().startBot);
+  const [followPrimary, setFollowPrimary] = useState(() => usePrefs.getState().startPrimary);
   const last = usePrefs(p => p.homeBot);
   const id = useApp(state => startBotId(state, target));
-  const bot = target ? choices.find(b => b.id === id) : pickHomeBot(choices, last);
+  const bot = target ? choices.find(b => b.id === id) : pickHomeBot(choices, followPrimary ? null : last);
   const entries = choices.flatMap(item => {
     const host = hostOfId(item.id, primary);
     const viewer = access(item.id);
@@ -105,13 +106,13 @@ function StartPicker({ first, close, onShow }: { first?: boolean; close: () => v
   const save = () => {
     if (!canSave) return;
     useApp.setState({ browsingHome: undefined });
-    const patch = screen === "carousel" ? { mainChat: screen, startBot: target } : { mainChat: screen };
+    const patch = screen === "carousel" ? { mainChat: screen, startBot: target, startPrimary: followPrimary && !target } : { mainChat: screen };
     if (first) setPrefs(patch);
     else changeAppearance(patch);
     close();
   };
   const stack = width - (insets.left ?? 0) - insets.right < (first ? 290 : 370) * fontScale;
-  const title = target ? selected?.title ?? "Unavailable" : "Last used";
+  const title = target ? selected?.title ?? "Unavailable" : followPrimary ? "Primary bot" : "Last used";
   return <Modal transparent visible supportedOrientations={["portrait", "landscape", "landscape-left", "landscape-right"]} animationType={motion ? "fade" : "none"} onShow={onShow} onRequestClose={close}>
     <View accessibilityViewIsModal onAccessibilityEscape={close} style={{ flex: 1, alignItems: "center", justifyContent: "center", paddingLeft: space.lg + (insets.left ?? 0), paddingRight: space.lg + insets.right, paddingTop: insets.top, paddingBottom: insets.bottom, backgroundColor: "rgba(0,0,0,0.48)" }}>
       <Tap onPress={close} accessibilityLabel="Dismiss start screen" hitSlop={0} sink={1} feel="none" style={StyleSheet.absoluteFill} />
@@ -130,10 +131,14 @@ function StartPicker({ first, close, onShow }: { first?: boolean; close: () => v
           </View>
           <Preview screen={screen} bot={bot} bots={screen === "list" ? homeBots(bots) : choices} />
           {screen === "carousel" ? <>
-            <MenuView isAnchoredToRight actions={[{ id: "last", title: "Last used", state: target ? "off" : "on" },
+            <MenuView isAnchoredToRight actions={[{ id: "primary", title: "Primary bot", state: !target && followPrimary ? "on" : "off" },
+              { id: "last", title: "Last used", state: !target && !followPrimary ? "on" : "off" },
               ...entries.map(entry => ({ id: entry.id, title: entry.title, state: entry.selected ? "on" as const : "off" as const }))]}
               onPressAction={({ nativeEvent }) => {
-                if (nativeEvent.event === "last") return pick(null);
+                if (nativeEvent.event === "last" || nativeEvent.event === "primary") {
+                  setFollowPrimary(nativeEvent.event === "primary");
+                  return pick(null);
+                }
                 const next = entries.find(entry => entry.id === nativeEvent.event);
                 if (next) pick(next.ref);
               }}>
@@ -177,8 +182,9 @@ export function StartScreenSetting() {
   const [open, setOpen] = useState(false);
   const screen = usePrefs(p => p.mainChat);
   const target = usePrefs(p => p.startBot);
+  const followPrimary = usePrefs(p => p.startPrimary);
   const bot = useBot(useApp(state => startBotId(state, target)) ?? undefined);
-  const name = target ? bot && !bot.hidden ? bot.name : "Unavailable" : "Last used";
+  const name = target ? bot && !bot.hidden ? bot.name : "Unavailable" : followPrimary ? "Primary bot" : "Last used";
   return <>
     <Row title="Start screen" subtitle={screen === "carousel" ? `Chat · ${name}` : labels[screen]} chevron onPress={() => setOpen(true)} />
     {open && <StartPicker close={() => setOpen(false)} />}

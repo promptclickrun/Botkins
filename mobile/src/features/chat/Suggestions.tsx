@@ -179,16 +179,16 @@ export function personOptions(query: string, people: { id: string; name: string;
 }
 
 /** The bots "@" can address: a group chat's members and "everyone", or a one-bot chat's teammates. */
-export function botOptions(query: string, roster: Bot[], group: boolean, iconColor: string, externalNames: string[] = []): Option[] {
+export function botOptions(query: string, roster: Bot[], group: boolean, iconColor: string, externalNames: string[] = [], channelLead?: string): Option[] {
   const q = query.toLowerCase();
-  const heading = group ? "Bots" : "Teammates";
+  const heading = channelLead ? "Channel agents" : group ? "Bots" : "Teammates";
   const out: Option[] = ranked(
     roster.filter((bot) => has(q, bot.name, bot.role)),
     (b) => b.name,
     q,
-  ).map((bot) => ({ key: "bot:" + bot.id, group: heading, title: bot.name, subtitle: bot.role || undefined, leading: <BotAvatar bot={bot} size={22} />, ref: { kind: "bot", id: bot.id, name: bot.name } }));
+  ).map((bot) => ({ key: "bot:" + bot.id, group: heading, title: bot.name, subtitle: channelLead === bot.id && roster.length > 1 ? "Lead" : bot.role || undefined, leading: <BotAvatar bot={bot} size={22} />, ref: { kind: "bot", id: bot.id, name: bot.name } }));
   // The desktop asks every member for "@everyone" (desktop/groups.mjs, `responders`).
-  if (group && roster.length > 1 && has(q, "everyone", "all"))
+  if (group && !channelLead && roster.length > 1 && has(q, "everyone", "all"))
     out.push({ key: "bot:everyone", group: heading, title: "everyone", subtitle: "Every member answers", leading: <Users size={16} color={iconColor} strokeWidth={2.2} />, ref: { kind: "everyone" } });
   for (const name of externalNames) {
     if (has(q, name)) out.push({ key: "external:" + name, group: "Teammates", title: name, subtitle: "External agent",

@@ -140,6 +140,8 @@ export const WORKSPACE = {
   setChatFlags: cmd("chats flags"),
   markChatsRead: cmd("chats read"),
   setChatProject: cmd("chats project"),
+  createTopicChannel: cmd("chats channel create"),
+  updateTopicChannel: cmd("chats channel edit"),
   createGroupChat: cmd("chats group"),
   retry: cmd("chats retry"),
   unqueue: cmd("chats unqueue"),
@@ -863,6 +865,8 @@ export const CHANGES = {
   "chats.read": (_args, value) => some(value?.ids),
   // By the chat's id and the mode that it has now ("<id> (yolo)"), so that a log line shows a chat that was given yolo.
   "chats.project": (args, value) => (value?.id ? value.id + " (" + (value.mode ?? "default") + ")" : null),
+  "chats.channel.create": (args, value) => value?.id,
+  "chats.channel.edit": (args, value) => value?.id,
   "chats.group": (args, value) => value?.id,
   "chats.retry": (args, value) => value?.id,
   "chats.unqueue": (args, value) => value?.id,

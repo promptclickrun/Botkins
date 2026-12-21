@@ -276,6 +276,7 @@ import { Pipelines } from "./pipelines.mjs";
 import {
   catchUp,
   createGroupChat,
+  topicChannelFields,
   groupInstructions,
   isGroup,
   markSeen,
@@ -1452,6 +1453,7 @@ export class Workspace {
   }
   /** Refuses compaction from an invited member who does not manage this chat. */
   assertCanCompact(chat, author) {
+    this.assertTopicAccess(chat, author);
     if (author?.memberId && chat.createdBy !== author.memberId) {
       throw new Error("Only the person who started this chat can do that.");
     }
@@ -2495,6 +2497,37 @@ export class Workspace {
   createGroupChat(botIds, title) {
     return createGroupChat(this, botIds, title);
   }
+  createTopicChannel(botIds, title, purpose, createdBy) {
+    const fields = topicChannelFields(this, botIds, title, purpose, { createdBy });
+    const chat = this.buildChat(fields.botId, fields.title, undefined, createdBy);
+    this.state.chats.unshift(Object.assign(chat, fields));
+    this.save();
+    return chat.id;
+  }
+  updateTopicChannel(chatId, botIds, title, purpose) {
+    const chat = this.chat(chatId);
+    if (!chat.topicChannel) throw new Error("Choose a topic channel to edit.");
+    if (this.active.has(chatId) || this.isCompacting(chatId) || this.queues.get(chatId)?.length ||
+        this.state.runs.some((r) => r.chatId === chatId && r.status === "Working") ||
+        this.interactions.snapshot().some((r) => r.chatId === chatId))
+      throw new Error("Finish the reply, waiting messages and questions before editing this channel.");
+    const fields = topicChannelFields(this, botIds, title, purpose, { current: chat });
+    const removed = chat.botIds.filter((id) => !fields.botIds.includes(id));
+    const sessions = removed.flatMap((id) => holderSessions(chat.members[id], memberSessionId(chat, id), this.providers.default.id));
+    Object.assign(chat, fields);
+    this.save();
+    if (removed.length) {
+      this.sessionPrompts?.forget((record) => record.chatId === chatId && removed.includes(record.botId));
+      this.inbox?.recheckAccess();
+      void this.agents.deleteSessions([], sessions);
+    }
+    return chat.id;
+  }
+  /** A team's access can change while a message waits behind another turn. */
+  assertTopicAccess(chat, author) {
+    if (chat?.topicChannel && chat.botIds.some((id) => !this.coordinator.authorCanUseBot(author, id)))
+      throw new Error("Your team role can't use all the agents in this channel.");
+  }
   recordVoiceLine(chatId, id, text, final, author, options) {
     if (!recordVoiceLine(this.chat(chatId), id, text, final, author, options)) return;
     if (final) this.save();
@@ -2536,6 +2569,7 @@ export class Workspace {
         : undefined;
     const chat = this.state.chats.find((c) => c.id === chatId);
     isolatedInput(this, chat, text, options);
+    this.assertTopicAccess(chat, author);
     // Botkins' own commands are a person's. An outside agent's "/new", "/cost" or "/pair" is text for the
     // bot, marked as the agent's (desktop/team-turn.mjs), never a command run here in the owner's name.
     const agentSent = agentOriginOf(options);
@@ -3047,6 +3081,7 @@ export class Workspace {
    */
   submit(chatId, text, options = {}) {
     const chat = this.chat(chatId);
+    this.assertTopicAccess(chat, options.author);
     if (chat.hostDispatch) throw new Error("Start a new chat to send this teammate a message.");
     isolatedInput(this, chat, text, options);
     this.access.assertChat(chat, this.projects.botsOf(chat));
@@ -3155,7 +3190,8 @@ export class Workspace {
     // (they must queue for a fresh turn under their own permissions). An outside agent is a sender of its
     // own (desktop/keep-moving.mjs senderKey), so it steers into its own turn and into nobody else's,
     // and the owner does not steer into an agent's either: each waits for a turn under its own name.
-    const pending = item => item.steer && canSteerMessage(task, item);
+    const pending = item => item.steer && canSteerMessage(task, item) &&
+      (!chat.topicChannel || this.speakersOf(chat, item.text, null, item.author)[0]?.id === task.speaker);
     if (!this.queues.get(chat.id)?.some(pending)) return;
     const deliver = async () => {
       while ((task.deliverSteer || task.computerSteer) && !task.stopped) {
@@ -3165,6 +3201,7 @@ export class Workspace {
         task.delivering = item.id;
         try {
           this.access.assertChat(chat, this.projects.botsOf(chat));
+          this.assertTopicAccess(chat, item.author);
           if (chat.projectChat && !this.coordinator.authorCanUseBot(item.author, task.speaker)) throw new Error("Your team role can't use that bot.");
           const refs = this.mentions.resolve(chat, item.mentions, item.author);
           const attachments = validateAttachments(item.attachments);
@@ -3349,10 +3386,11 @@ export class Workspace {
     const chat = this.state.chats.find((c) => c.id === chatId);
     // A steer that waited out its project turn is now a queued message. It must not jump
     // over another bot's message when a later turn happens to have the same speaker.
-    if (chat?.projectChat) for (const item of list ?? []) item.steer = false;
+    if (chat?.projectChat || chat?.topicChannel) for (const item of list ?? []) item.steer = false;
     // Messages from one sender that wait together are read in one turn; someone else's, an outside agent's among them, keeps its own turn, in order.
     const ready = list?.filter(item => !item.heldAfterStop);
-    const { first: next, rest } = ready ? takeBatch(ready, (item) => this.canSend(chat, item)) : {};
+    // Each channel message can name a different agent. Route them independently.
+    const { first: next, rest } = ready ? takeBatch(ready, (item) => !chat?.topicChannel && this.canSend(chat, item)) : {};
     if (!next) return this.childWork.deliver(chat);
     const consumed = new Set([next, ...rest]);
     const remaining = list.filter(item => !consumed.has(item));
@@ -7860,7 +7898,7 @@ export class Workspace {
    * session, after reading what the others said since its last turn. Stop ends the whole turn;
    * a member that fails is recorded on the run and the others still answer.
    */
-  /** Who answers a group's message: the bots it names, or all in turn; in a project chat, the one agent picked for it. */
+  /** A topic or project chat has one responder. Ordinary groups can have several. */
   speakersOf(chat, prompt, run, author) {
     if (run?.inbox) return this.state.bots.filter(b => b.id === run.inbox.botId && chat.botIds.includes(b.id));
     if (run?.childBotId || run?.recipeEvent) {
@@ -7892,7 +7930,7 @@ export class Workspace {
       // Every project chat turn is one agent called to answer it: the person's pick, the last agent, or the chat's own.
       return { via: "project", fromName: person };
     }
-    // Only the bots a message names explicitly are called. With no @mention every member answers in turn, uncalled.
+    // Only show a mention call for a message that actually names a member.
     return mentioned(chat, this.state.bots, prompt).length ? { via: "mention", fromName: person } : null;
   }
   /** Stops a task this chat's bot handed to another bot: the turn working on it in the task's own chat. */
@@ -7933,6 +7971,8 @@ export class Workspace {
         task.call = call;
         this.notify();
         try {
+          // A resumed turn can predate a team role change. Check again before opening any session.
+          this.assertTopicAccess(chat, task.author);
           if (compacting) {
             await this.compactGroupMember(chat, bot, members, run, task);
             if (task.stopped || this.closing || task.retry) break;
@@ -8320,7 +8360,7 @@ export class Workspace {
       fastMode: chat.fastMode,
       botModel: member.botModel,
       ...(chat.projectChat && await this.projectModel(chat, bot, run)),
-      groupInstructions: chat.projectChat ? projectChatInstructions(bot, members, this.projects.projectOf(chat)) + this.coordinator.instructions(bot, chat) : groupInstructions(bot, members),
+      groupInstructions: chat.projectChat ? projectChatInstructions(bot, members, this.projects.projectOf(chat)) + this.coordinator.instructions(bot, chat) : groupInstructions(bot, members, chat),
       projectId: chat.projectId,
       ...(chat.projectChat && { projectChat: true }),
       group: true,
@@ -8438,7 +8478,7 @@ export class Workspace {
       ...(chat.projectChat && await this.projectModel(chat, bot, run)),
       // The Botkins Router's pick for this speaker this turn (routeSpeaker) wins over its static fallback.
       ...(routed?.model && { model: routed.model }),
-      groupInstructions: chat.projectChat ? projectChatInstructions(bot, members, this.projects.projectOf(chat)) + this.coordinator.instructions(bot, chat) : groupInstructions(bot, members),
+      groupInstructions: chat.projectChat ? projectChatInstructions(bot, members, this.projects.projectOf(chat)) + this.coordinator.instructions(bot, chat) : groupInstructions(bot, members, chat),
       // The group's project gives each member its context and to-do tools, never a folder.
       projectId: chat.projectId,
       ...(chat.projectChat && { projectChat: true }),
@@ -9091,7 +9131,7 @@ export class Workspace {
         ) {
           const named = await session.title();
           // A name the person gave stays: auto-summarize leaves the chat's title alone (desktop/summaries.mjs).
-          if (named && !chat.main) Object.assign(chat, { title: named, titleSet: true });
+          if (named && !chat.main && !chat.topicChannel) Object.assign(chat, { title: named, titleSet: true });
         }
         const commandText = stripVTControlCharacters(String(text || "")).slice(0, 128000);
         if (routine && !commandText.trim() && !run.cards?.length) {

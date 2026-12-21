@@ -205,6 +205,15 @@ test("a setting the host refuses goes back to what it was", async (t) => {
   assert.equal(host.asked.at(-1)[0], "background.refresh");
 });
 
+test("a computer advertises topic channels only when paired devices can create and edit them", () => {
+  assert.ok(linkCapabilities().includes("topic-channel-v1"));
+  for (const omitted of ["createTopicChannel", "updateTopicChannel"]) {
+    const methods = new Set(REMOTE_METHODS);
+    methods.delete(omitted);
+    assert.ok(!linkCapabilities(methods).includes("topic-channel-v1"));
+  }
+});
+
 test("the host hides unsupported avatar generation and only owner devices can access private faces", async t => {
   const { link, linkBackend, phone: page } = await runtimeOn(t, fakeHost(), { link: { port: 0, announce: false } });
   assert.ok(linkBackend.capabilities.includes("generated-avatars-v1"));

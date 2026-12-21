@@ -9,7 +9,7 @@ import { forgetBotSwitches } from "./link/install-bots.mjs";
 import { textField } from "./panels.mjs";
 import { nextLook } from "./looks.mjs";
 import { holderSessions } from "./providers/sessions.mjs";
-import { GROUP_MIN, isGroup, memberSessionId } from "./groups.mjs";
+import { groupMinimum, isGroup, memberSessionId } from "./groups.mjs";
 import { helperSessionId } from "./teamwork.mjs";
 
 /** A bot's instructions hold as much as a Copilot agent's prompt, so an existing agent fits as it is. */
@@ -218,12 +218,12 @@ export class Agents {
   async deleteBot(id) {
     const bot = this.ws.bot(id);
     if (this.state.bots.length === 1) throw new Error("Keep at least one bot.");
-    // Group chats lose this member. A group left with fewer than two bots is deleted with it.
+    // Topic channels can carry on with one agent. Other groups need two.
     const groups = this.state.chats.filter((c) => isGroup(c) && c.botIds.includes(id));
     const chats = this.botChats(id).filter((c) => !isGroup(c));
     this.assertIdle([...chats, ...groups], "bot");
     this.ws.plugins.forgetBot(id);
-    const ended = groups.filter((g) => g.botIds.length - 1 < GROUP_MIN);
+    const ended = groups.filter((g) => g.botIds.length - 1 < groupMinimum(g));
     chats.push(...ended);
     const memberSessions = [];
     const def = this.ws.providers.default.id;
@@ -343,6 +343,7 @@ export class Agents {
   renameChat(id, title) {
     const chat = this.ws.chat(id);
     if (chat.main) throw new Error("Main chat keeps its name.");
+    if (chat.topicChannel) throw new Error("Use Edit channel to change this channel's name.");
     Object.assign(chat, { title: textField(title, 120, "chat title"), titleSet: true });
     this.ws.save();
   }

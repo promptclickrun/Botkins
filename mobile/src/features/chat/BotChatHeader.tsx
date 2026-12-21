@@ -242,6 +242,10 @@ export const BotChatHeader = memo(function BotChatHeader({ bots, chosen, onPick,
   const pick = useCallback((id: string) => settle(false, id), [settle]);
   const rail = { bots, chosen, width, onMove, free, onPreview: setPreview, onBusy: setBusy, onPick: pick, hiddenId: open ? undefined : bot?.id };
   const subtitle = bot?.id === chosen ? status ?? "Main chat" : bot?.role;
+  // The landing chat leaves its portrait and name on the canvas. Only the
+  // controls get glass. Keep the exact same gesture surface and flight origin.
+  const Header = home ? View : Glass;
+  const Controls = home ? Glass : View;
   return (
     <View pointerEvents="box-none" style={{ marginHorizontal: space.sm, height: height + (mounted ? STRIP.face : 0), zIndex: 2 }}
       onLayout={e => setWidth(Math.floor(e.nativeEvent.layout.width))}>
@@ -255,8 +259,8 @@ export const BotChatHeader = memo(function BotChatHeader({ bots, chosen, onPick,
         setHeight(next);
         onHeight?.(next);
       }}>
-        <Glass style={{ flexDirection: "row", alignItems: "center", minHeight: 50, borderRadius: radius.pill, paddingHorizontal: space.xs }}>
-          {left}
+        <Header style={{ flexDirection: "row", alignItems: "center", minHeight: 50, borderRadius: radius.pill, paddingHorizontal: space.xs }}>
+          {home && left ? <Glass style={{ borderRadius: radius.pill }}>{left}</Glass> : left}
           <GestureDetector gesture={gesture}>
             <View collapsable={false} accessible accessibilityRole="button" accessibilityLabel={`${bot?.name}, ${subtitle ?? ""}, bot page`}
               accessibilityActions={[{ name: "activate" }]} onAccessibilityAction={profile}
@@ -267,14 +271,16 @@ export const BotChatHeader = memo(function BotChatHeader({ bots, chosen, onPick,
           </GestureDetector>
           {canSwitch && <Animated.View style={rotate}><IconButton icon={ChevronDown} size={44} label={open ? "Hide bots" : "Show bots"}
             accessibilityState={{ expanded: open }} onPress={() => settle(!open && phase !== "opening")} /></Animated.View>}
-          {slots.meter && meter}
-          {slots.target && goal}
-          {todos && work.todo && <TodoButton {...todos} size={work.todo} />}
-          {agents && work.agents && <AgentsButton {...agents} />}
-          {slots.views && views}
-          {menu?.(!!meter && !slots.meter, !slots.views, work.overflow)}
-          {expand}
-        </Glass>
+          <Controls style={{ flexDirection: "row", alignItems: "center", borderRadius: radius.pill }}>
+            {slots.meter && meter}
+            {slots.target && goal}
+            {todos && work.todo && <TodoButton {...todos} size={work.todo} />}
+            {agents && work.agents && <AgentsButton {...agents} />}
+            {slots.views && views}
+            {menu?.(!!meter && !slots.meter, !slots.views, work.overflow)}
+            {expand}
+          </Controls>
+        </Header>
       </Animated.View>
       {!!bot && !open && showFace && <Animated.View pointerEvents="none" accessible={false} accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
         style={[{ position: "absolute", left: origin - face / 2, top: (height - face) / 2 }, flight]}>
