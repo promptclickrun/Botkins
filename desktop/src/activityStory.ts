@@ -81,8 +81,8 @@ const leadingTitle = (text: string) => /^\*\*(.+?)\*\*[ \t]*\n?/.exec(text) ?? /
 type Fit = { sentence: RegExp; line: number; cut: number };
 /** A heading in Activity: short, since the thought is right under it. */
 const HEADING: Fit = { sentence: /^(.{8,80}?)[.!?:](\s|$)/, line: 60, cut: 56 };
-/** The chat's one line: 256 characters, so a first sentence nearly always reads whole. */
-const HEADLINE: Fit = { sentence: /^(.{8,256}?)[.!?:](\s|$)/, line: 256, cut: 255 };
+/** The chat's one line: 200 characters, so a first sentence nearly always reads whole. */
+const HEADLINE: Fit = { sentence: /^(.{1,199}?)[.!?:](\s|$)/, line: 200, cut: 199 };
 
 /**
  * A thought's heading and what follows. Models that summarize their reasoning start a part with a
@@ -110,23 +110,28 @@ export function thoughtBody(text: string): string {
 /**
  * The one line the chat shows of a thought as it streams: the heading over its newest paragraph.
  * A title names the paragraphs after it up to the next title, so it stays while its body streams
- * and never reads twice. With no title, the newest paragraph's first sentence stands in, up to 256
+ * and never reads twice. With no title, the newest paragraph's first sentence stands in, up to 200
  * characters. The whole thought is in Activity. Call it once: a headline is not text to take a
  * headline of.
  */
 export function thoughtHeadline(text: string | undefined): string {
-  const paragraphs = (text ?? "").split(/\r?\n[ \t]*\r?\n+/).map((part) => part.trim()).filter(Boolean);
+  const paragraphs = (text ?? "").replace(/\[([^\]]+)\]\([^)]+\)/g, "$1").split(/\r?\n[ \t]*\r?\n+/).map((part) => part.trim()).filter(Boolean);
   for (let i = paragraphs.length - 1; i >= 0; i--) {
     const title = leadingTitle(paragraphs[i]);
-    if (title && flat(title[1])) return flat(title[1]);
+    if (title && flat(title[1])) {
+      const heading = flat(title[1]);
+      return heading.length <= HEADLINE.line ? heading : heading.slice(0, HEADLINE.cut) + "…";
+    }
   }
   return paragraphs.length ? thoughtHeading(paragraphs[paragraphs.length - 1], HEADLINE).heading : "";
 }
 
 /** The headline of the turn's newest thought with words in it, or of an older computer's live text. */
-export function activeThoughtHeadline(reasoning: readonly { text: string }[] | undefined, fallback?: string): string {
-  if (!reasoning?.length) return thoughtHeadline(fallback);
+export function activeThoughtHeadline(reasoning: readonly { text: string; started?: number }[] | undefined, fallback?: string, after?: number): string {
+  if (!reasoning?.length) return after == null ? thoughtHeadline(fallback) : "";
   for (let i = reasoning.length - 1; i >= 0; i--) {
+    // A foreground call takes over until a newer thought has something to say.
+    if (after != null && (reasoning[i].started ?? 0) <= after) continue;
     const headline = thoughtHeadline(reasoning[i].text);
     if (headline) return headline;
   }

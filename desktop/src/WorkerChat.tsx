@@ -9,7 +9,6 @@ import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "re
 import { Glass } from "glisse";
 import { ArrowLeft, ChevronDown, CircleAlert, Clock, MessagesSquare, Square, Wrench } from "lucide-react";
 import { BotAvatar } from "./Avatar";
-import { activeThoughtHeadline } from "./activityStory";
 import { useNow } from "./ChatActivity";
 import { plainError, StatusBadge, toStep, useStopWorker, useWorkerDetail, WorkerMark, WorkerStepCard } from "./ChildWork";
 import Composer from "./Composer";
@@ -233,21 +232,19 @@ export function WorkerChat({ state, row, back, open }: { state: State; row: Chil
       const live = item.live && !requests.length;
       const run = workRun(row, { ...item, live });
       if (live) {
-        const thought = showThinking ? activeThoughtHeadline(item.thoughts.filter((entry) => !entry.finished)) : "";
         return (
           <div key={item.key}>
-            {!!thought && <div className="live-thought" aria-live="polite"><p>{thought}</p></div>}
-            <LiveSegment run={run} jobs={NO_JOBS} openJob={() => {}} open={() => setTools(true)} intent={row.intent}
+            <LiveSegment work={work} run={run} jobs={NO_JOBS} openJob={() => {}} open={() => setTools(true)} intent={row.intent}
               writing={false} showThinking={showThinking} showTools={showTools}>
               <Ripple animate={visible && state.settings.appearance.avatarAnimations !== false} />
             </LiveSegment>
           </div>
         );
       }
-      const shows = work !== "off" && ((showTools && item.steps.length > 0) || (showThinking && item.thoughts.length > 0));
+      const shows = (showTools && item.steps.length > 0) || (showThinking && item.thoughts.length > 0);
       return shows ? (
         <WorkStory key={item.key} chatId={row.chatId + ":" + row.id + ":" + item.key} run={run} updates={NO_NOTES} persons={item.steers}
-          open={() => setTools(true)} byDefault={work === "full"} showThinking={showThinking} showTools={showTools} />
+          open={() => setTools(true)} showThinking={showThinking} showTools={showTools} />
       ) : null;
     }
     if (item.kind === "queued") {

@@ -128,7 +128,7 @@ test("a steer from a computer without the capability lands between the steps aro
   const marks: RunMarks = { marks: { "s:a": 0, "s:b": 9, [markKeys(live, [ask, steer]).at(-1)!]: 9, "s:c": 22 }, text: "Checking. Now staging. Almost" };
   const shown = chatTimeline(input({ messages: [ask, steer], running: live, live: { stream: "Checking. Now staging. Almost" }, marks: { r1: marks } }));
   // Its steps are the rail's; the text is cut where they and the steer came.
-  assert.deepEqual(shape(shown), ["user:Do the thing", "text:Checking.", "user:Use staging", "text:Now staging.", "live:Almost"]);
+  assert.deepEqual(shape(shown), ["user:Do the thing", "user:Use staging", "text:Now staging.", "live:Almost"]);
   const leaf = shown.find((item) => item.kind === "live");
   assert.ok(leaf?.kind === "live" && leaf.liveFrom === 22, "the active leaf retains the legacy body's cut offset");
 
@@ -159,7 +159,7 @@ test("a computer with turn-timeline-v1 sends interim text and answers as message
   const thinking = [{ id: "t1", text: "Read the logs first.", started: at(0.5) }];
   const live = run({ steps, reasoning: thinking });
   const shown = chatTimeline(input({ timeline: true, messages: [ask, interim, question, second], running: live, live: { stream: "Deploying" } }));
-  assert.deepEqual(shape(shown), ["user:Do the thing", "text:Let me look at the logs.", "user:Staging", "text:Staging it is.", "live:Deploying"]);
+  assert.deepEqual(shape(shown), ["user:Do the thing", "user:Staging", "text:Staging it is.", "live:Deploying"]);
 
   const reply: Message = { role: "assistant", text: "Deployed.", runId: "r1", time: at(10) };
   const done = run({ status: "Completed", finished: at(11), steps: steps.map((s) => ({ ...s, status: "Done" })), reasoning: thinking });
@@ -236,16 +236,14 @@ test("Settings › Chat › Work in chat still decides what shows", () => {
   const done = run({ status: "Completed", steps, summary: "Ran 3 commands" });
   const reply: Message = { role: "assistant", text: "Done.", runId: "r1" };
   const base = { messages: [ask, steer, reply], runs: { r1: done } };
-  for (const work of ["lines", "full"] as const) {
+  for (const work of ["off", "lines", "full"] as const) {
     const items = chatTimeline(input({ ...base, prefs: { work } }));
     assert.deepEqual(shape(items), ["user:Do the thing", "user:Stop at two", "assistant:Done.", "fold"], work);
     const fold = items.at(-1);
     assert.ok(fold?.kind === "fold");
     assert.equal(fold.line, "3 steps · 1 failed", "the failure is said in the line");
-    assert.equal(!!fold.open, work === "full", "Full starts it open");
+    assert.equal("open" in fold, false);
   }
-  // Off: the reply alone. The activity still has the complete run (the message menu, the rail).
-  assert.deepEqual(shape(chatTimeline(input({ ...base, prefs: { work: "off" } }))), ["user:Do the thing", "user:Stop at two", "assistant:Done."]);
 });
 
 test("a group chat keeps its calls and replies in order, followed by the line", () => {
@@ -271,14 +269,10 @@ test("one-bot and group turns: nothing of the work is a row while it runs or aft
     for (const work of ["off", "lines", "full"] as const) {
       const base = { timeline: true, group, prefs: { work } };
       const live = chatTimeline(input({ ...base, messages: [ask, note], running: active }));
-      assert.deepEqual(live.filter((item) => item.kind === "text").map((item) => item.kind === "text" && item.text), [note.text], "the update while it runs");
+      assert.deepEqual(live.filter((item) => item.kind === "text").map((item) => item.kind === "text" && item.text), work === "off" ? [] : [note.text], "the update while it runs");
       const complete = chatTimeline(input({ ...base, messages: [ask, note, reply], runs: { [finished.id]: finished } }));
       assert.equal(complete.some((item) => item.kind === "text" || item.kind === "live"), false);
       const fold = complete.find((item) => item.kind === "fold");
-      if (work === "off") {
-        assert.equal(fold, undefined);
-        continue;
-      }
       assert.ok(fold?.kind === "fold");
       assert.equal(fold.line, "Worked 8s · 6 steps · 1 failed");
       assert.equal(fold.entries.filter((entry) => entry.kind === "step").length, 6);
@@ -851,7 +845,7 @@ test("interim MEDIA lines and A2UI surfaces land on the chat canvas when folded,
   assert.equal(surfacedFolded.message.text, "MEDIA: /tmp/mockup.png");
   assert.deepEqual(surfacedFolded.message.a2uiSurfaces, [surfaceA]);
 
-  // 2. Work in chat Full (the line starts open): the line's story keeps the words, so MEDIA and A2UI surface onto the canvas the same.
+  // 2. Work in chat Full: the line's story keeps the words, so MEDIA and A2UI surface onto the canvas the same.
   const unfoldedOpen = chatTimeline({
     messages,
     from: 0,

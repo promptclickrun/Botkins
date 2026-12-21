@@ -330,19 +330,20 @@ try {
     if (await close.isVisible()) await close.click();
   };
   // One headline of the newest thought: its sentence, without the full stop. Activity has the thought.
-  await expect(column.locator(".live-thought")).toHaveText(secondThought.replace(/\.$/, ""));
+  await expect(liveSegment.locator(".work-story-words")).toHaveText(secondThought.replace(/\.$/, ""));
   await expect(column).not.toContainText(titles[0]);
   await expect(column).not.toContainText(firstThought);
   await expect(column).toContainText(interim);
   await expect(column.locator(".work-step-label, .island-card, .island-chip")).toHaveCount(0);
   // Off: nothing of the work in the chat while it runs; Ripple remains.
   await display("off");
-  await expect(column.locator(".live-thought")).toHaveCount(0);
+  await expect(liveSegment.locator(".work-story-words")).toHaveCount(0);
   await expect(liveSegment).toHaveCount(0);
   await expect(page.locator('.ripple')).toBeVisible();
-  // Full: the turn ends and its line starts open: the thoughts, a line for each stretch of work, and
+  // Full opens while working and collapses on completion. Check the thoughts, a line for each stretch of work, and
   // the failed step as a line of its own. A helper's own step ("Helper search") is the crew's: 5 steps.
   await display("full");
+  await expect(liveSegment).toHaveAttribute("aria-expanded", "true");
   run.status = "Completed";
   run.finished = now + 40;
   chat.messages.push({ ...final, runId: run.id });
@@ -352,7 +353,8 @@ try {
   const line = column.locator(".work-story-line").last();
   await expect(line).toHaveAccessibleName(/5 steps/);
   await expect(line.locator(".work-story-failed")).toHaveText(/1 failed/);
-  await expect(line).toHaveAttribute("aria-expanded", "true");
+  await expect(line).toHaveAttribute("aria-expanded", "false");
+  await line.click();
   assert.ok(inOrder(await column.innerText(), ["Worked for", "All done."]), "the line is above the answer");
   const fullList = column.locator(".work-story-list").last();
   await expect(fullList.locator(".work-story-row.thought")).toHaveCount(2);
@@ -364,9 +366,9 @@ try {
   await fullList.getByRole('button', {name:/Open in Activity/}).click();
   await expect(page.getByRole("tab", { name: "Activity" })).toHaveAttribute("aria-selected", "true");
   await closeRail();
-  // Off: no line under the reply; the message's menu still opens the turn's activity.
+  await line.click();
   await display("off");
-  await expect(column.locator(".work-story")).toHaveCount(0);
+  await expect(line).toHaveAttribute("aria-expanded", "false");
   await expect(column).toContainText("All done.");
   await display("lines");
   // A group turn has one run but several speakers. Each final reply must stay in the message

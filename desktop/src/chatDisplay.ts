@@ -3,9 +3,8 @@ import { isWorkInChat, settleWorkSwitches, workFromPair, type WorkInChat } from 
 
 export type ChatDisplay = {
   /**
-   * Settings › Chat › Work in chat (shared/workStory.ts): how work folds above the reply.
-   * Off: no line; Lines (the default): one quiet line a click opens; Full:
-   * that line open. `steps` and `thinking` stay below for an older computer that still reads them.
+   * Work in chat controls the live view. Finished work always starts collapsed.
+   * The old pair is still sent to older computers.
    */
   work: WorkInChat;
   /** Settings › Chat › Thinking: show chain of thought / reasoning in the chat. */

@@ -98,15 +98,14 @@ function stretchEntries(item: Work, show: { thinking: boolean; tools: boolean })
 /** A finished stretch of the worker's work: the chat's quiet line, and its story when opened. */
 export function WorkerWork({ row, item }: { row: ChildWorkRow; item: Work }) {
   const { colors } = useTheme();
-  const work = useChatPrefs((prefs) => prefs.work);
   const thinking = useChatPrefs((prefs) => prefs.showThinking);
   const tools = useChatPrefs((prefs) => prefs.tools);
   const key = "worker:" + row.id + ":" + item.key;
-  const open = useFoldOpen(key, work === "full");
+  const open = useFoldOpen(key, false);
   const { entries, steps } = useMemo(() => stretchEntries(item, { thinking, tools }), [item, thinking, tools]);
   const lines = useMemo(() => (open ? foldStory(entries) : []), [open, entries]);
   const byId = useMemo(() => new Map(steps.map((step) => [step.id, step])), [steps]);
-  if (work === "off" || !entries.some((entry) => entry.kind !== "person")) return null;
+  if (!entries.some((entry) => entry.kind !== "person")) return null;
   const times = [...item.steps.map((step) => step.started), ...item.thoughts.map((thought) => thought.started)].filter((at): at is number => !!at);
   const ends = [...item.steps.map((step) => step.finished), ...item.thoughts.map((thought) => thought.finished)].filter((at): at is number => !!at);
   const took = times.length && ends.length ? Math.max(...ends) - Math.min(...times) : undefined;
@@ -153,17 +152,17 @@ export function WorkerLive({ row, item, inView }: { row: ChildWorkRow; item: Wor
     const { entries, steps } = stretchEntries(item, { thinking, tools });
     return { lines: foldStory(entries), steps: new Map(steps.map(step => [step.id, step])) };
   }, [open, item, thinking, tools]);
-  const thought = work !== "off" && thinking ? activeThoughtHeadline(item.thoughts.filter(entry => !entry.finished)) : "";
+  const thought = work !== "off" && thinking ? activeThoughtHeadline(item.thoughts.filter(entry => !entry.finished), undefined, current?.started) : "";
   const waiting = row.status === "waiting";
   return (
     <ChatMotion active={!waiting} inView={inView}>
       <View>
-        {trail && <TrailList chatId={row.chatId} runId={row.runId} lines={trail.lines} steps={trail.steps} rows={[]} />}
+        {trail && <TrailList live chatId={row.chatId} runId={row.runId} lines={trail.lines} steps={trail.steps} rows={[]} />}
         {work !== "off" && (
           <LiveStatus
             headline={thought}
             step={current ? toStep(current) : undefined}
-            fallback={tools || waiting ? previewWords(row) : row.intent || "Working"}
+            fallback={waiting ? previewWords(row) : current?.label || (tools ? previewWords(row) : row.intent || "Working")}
             waiting={waiting}
             open={open}
             toggle={expandable ? () => flipFold(key, open) : undefined}

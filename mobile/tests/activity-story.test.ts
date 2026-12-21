@@ -109,21 +109,23 @@ test("the chat's one line for a thought as it streams: the heading over its newe
   assert.equal(thoughtHeadline("**Reading the pl"), "Reading the pl");
   // No titles, as Claude's summaries come: the newest paragraph's first sentence or clause.
   assert.equal(thoughtHeadline("Looked at the dates. They are fine.\n\nI'm checking the edge cases now: an empty cart gives NaN even in Oregon, since 0/0 is NaN."), "I'm checking the edge cases now");
-  // The line has room for 256 characters, so a sentence too long for an Activity heading reads whole here.
+  // The line has room for 200 characters, so a sentence too long for an Activity heading reads whole here.
   const long = "The kettle's sale price is wrong because the catalog leaves out the sale's last day, so the kettle shows 39.99 on the 30th.";
   assert.ok(long.length > 80 && thoughtHeading(long).heading.endsWith("…"), "Activity still cuts its heading short");
   assert.equal(thoughtHeadline("Looked at the dates.\n\n" + long + " The mug is fine."), long.slice(0, -1));
   // A sentence still on its way shows its words so far, with nothing put after them.
   assert.equal(thoughtHeadline(long.slice(0, 100)), long.slice(0, 100));
-  // Past 256 it is cut at a word, with the mark that says so.
+  // Past 200 it is cut at a word, with the mark that says so.
   const endless = Array.from({ length: 60 }, (_, i) => "leg" + i).join(" and ");
   const cut = thoughtHeadline(endless);
-  assert.ok(endless.length > 256 && cut.length <= 256 && cut.length > 240 && cut.endsWith("…"), cut);
+  assert.ok(endless.length > 200 && cut.length <= 200 && cut.length > 180 && cut.endsWith("…"), cut);
   assert.ok(endless.startsWith(cut.slice(0, -1) + " "), "cut between words");
-  const fits = "word ".repeat(51) + "w";
-  assert.equal(fits.length, 256);
-  assert.equal(thoughtHeadline(fits), fits, "256 characters fit whole");
+  const fits = "word ".repeat(39) + "words";
+  assert.equal(fits.length, 200);
+  assert.equal(thoughtHeadline(fits), fits, "200 characters fit whole");
   assert.ok(thoughtHeadline(fits + "s").endsWith("…"), "one more does not");
+  assert.equal(thoughtHeadline("**" + endless + "**").length, 200);
+  assert.equal(thoughtHeadline("Read [the guide](https://example.org). More detail."), "Read the guide");
   for (const none of [undefined, "", "   \n\n  "]) assert.equal(thoughtHeadline(none), "");
 });
 

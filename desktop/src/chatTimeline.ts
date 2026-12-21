@@ -1,4 +1,5 @@
 import { isSilentMessage } from "../desktop/link/silent-reply.mjs";
+import { updateWords } from "./shared/workStory.ts";
 import type { Message, Reasoning, Run, Step } from "./types";
 
 export type RunTimelineEvent =
@@ -195,7 +196,7 @@ export function latestActiveInterimKey(events: readonly RunTimelineEvent[], live
   if (!live) return undefined;
   let latest: string | undefined;
   for (const event of events) {
-    if (event.kind === "interim" && event.value.text.trim()) latest = event.key;
+    if (event.kind === "interim" && updateWords(event.value.text)) latest = event.key;
   }
   return latest;
 }

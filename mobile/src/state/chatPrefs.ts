@@ -16,8 +16,8 @@ const KEY = "botkins.chatPrefs.v1";
 
 export type ChatPrefs = {
   /**
-   * Work in chat applies during a turn and above its reply. Off hides the work,
-   * Lines starts collapsed and Full starts expanded.
+   * Off keeps just the dots. Lines and Full start live work collapsed and
+   * expanded respectively. The completed turn always starts collapsed.
    * The activity sheet has every step and thought either way.
    */
   work: WorkInChat;

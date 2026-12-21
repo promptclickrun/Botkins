@@ -29,6 +29,7 @@ try {
     window.pollers = () => intervals.size;
     const chatId = "own-main", runId = "r1";
     const messages = [{ role: "user", text: "Test rotation", time: 1, runId }, { role: "assistant", text: "Checking now", interim: true, time: 2, runId }];
+    messages.splice(1, 0, { role: "assistant", text: "Looking for the layout", interim: true, time: 1.5, runId });
     const chat = { id: chatId, botId: "one", main: true, title: "Main chat", time: 1, messages };
     const worker = { id: "a", kind: "subagent", label: "Glory", runId, chatId, started: 2, status: "running", steps: 0, stoppable: true };
     const run = { id: runId, chatId, title: "Rotation", time: 1, status: "Working", agents: [{id: "a", name: "Glory", status: "Running", started: 2}],
@@ -38,7 +39,11 @@ try {
       chats: [chat], requests: [], sections: [], runs: [run], childWork: [worker], streams: { [chatId]: "" }, intents: {}, panels: [], projects: [], tasks: [], skills: [], remote: { using: null, hosts: [], selection: 1 } };
     const subs = new Set();
     window.publish = phase => {
-      if (phase === 'intent') {
+      if (phase === "thought") {
+        run.reasoning = [{ id: "t", text: "**Checking the layout**\n\nThe two panes should fit.", started: 5 }];
+      } else if (phase === "tool") {
+        run.steps[1].started = 6;
+      } else if (phase === 'intent') {
         state.intents[chatId] = 'Checking   rotation…';
       } else if (phase === 'long-intent') {
         state.intents[chatId] = 'Inspecting ' + 'x'.repeat(320);
@@ -83,7 +88,30 @@ try {
   const live = column.locator('.live-work');
   await expect(live).toContainText('Reading layout');
   await expect(live).toContainText('2 in background');
-  await live.locator('.work-story-line').click();
+  const mode = work => page.evaluate(work => {
+    localStorage.setItem('botkins.chatDisplay', JSON.stringify({ work, tools:true, showThinking:true }));
+    window.dispatchEvent(new Event('botkins.chatDisplay'));
+  }, work);
+  const toggle = live.locator('.work-story-line');
+  const originalDots = await live.locator('.ripple').elementHandle();
+  await expect(toggle.locator('.lucide-chevron-right, .lucide-chevron-down')).toHaveCount(0);
+  expect((await toggle.boundingBox()).y).toBeLessThan((await originalDots.boundingBox()).y);
+  await expect(column).not.toContainText('Looking for the layout');
+  await publish('thought');
+  await expect(toggle).toContainText('Checking the layout');
+  await publish('tool');
+  await expect(toggle).toContainText('Reading layout');
+  await mode('off');
+  await expect(toggle).toHaveCount(0);
+  await expect(column).not.toContainText('Checking now');
+  await mode('full');
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  await expect(live).toContainText('The two panes should fit.');
+  await mode('lines');
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  expect(await originalDots.evaluate(node => node.isConnected)).toBe(true);
+  await toggle.click();
+  await expect(live).toContainText('Looking for the layout');
   await expect(live.locator('.work-jobs button')).toHaveCount(2);
   await expect(column.getByText('Checking now')).toHaveCount(1);
   const dots = await live.locator('.ripple').elementHandle();
@@ -98,12 +126,20 @@ try {
   await expect(live).toContainText('Reading layout');
   await publish('answer');
   expect(await dots.evaluate(node => node.isConnected)).toBe(true);
+  await mode('full');
   await publish('done');
   await expect(live).toHaveCount(0);
   const fold = column.locator('.work-story-line');
   await expect(fold).toContainText('Worked for 42s · 2 still running');
   await expect(column.locator('.work-story + article.assistant')).toContainText('Rotation passed');
   await expect(column.locator('.msg-footer .work-story-line')).toHaveCount(0);
+  for (const work of ['full', 'off', 'lines']) {
+    await mode(work);
+    await expect(fold).toHaveAttribute('aria-expanded', 'false');
+    await fold.click();
+    await expect(column.locator('.work-story')).toContainText('Looking for the layout');
+    await fold.click();
+  }
   await fold.click();
   const pollers = () => page.evaluate(() => window.pollers());
   const baseline = await pollers();
@@ -156,7 +192,8 @@ try {
     localStorage.setItem('botkins.chatDisplay', JSON.stringify({work:'off', tools:false, showThinking:false}));
     window.dispatchEvent(new Event('botkins.chatDisplay'));
   });
-  await expect(column.locator('.work-story-line')).toHaveCount(0);
+  // The independently enabled Updates switch still contributes to the first turn.
+  await expect(column.locator('.work-story-line')).toHaveCount(1);
   await page.getByRole('button', {name:'Chat options'}).click();
   await expect(page.getByRole('menuitem', {name:'Agents', exact:true})).toBeVisible();
   await page.getByRole('menuitem', {name:'Background work', exact:true}).click();

@@ -312,7 +312,7 @@ test("mobile loadChatPrefs defaults new users to all three switches on and migra
   const fresh = await loadWith(null);
   assert.deepEqual([fresh.work, fresh.updates, fresh.showThinking, fresh.tools], ["lines", true, true, true]);
   const off = await loadWith({ work: "off", updates: false });
-  assert.deepEqual([off.work, off.updates, off.showThinking, off.tools], ["off", false, false, false]);
+  assert.deepEqual([off.work, off.updates, off.showThinking, off.tools], ["off", false, true, true]);
   const lines = await loadWith({ work: "lines", updates: true });
   assert.deepEqual([lines.work, lines.updates, lines.showThinking, lines.tools], ["lines", true, true, true]);
   const full = await loadWith({ work: "full", updates: false });

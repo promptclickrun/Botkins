@@ -87,8 +87,10 @@ export function useFeedItems({ chatId, view, runPart, streaming, group, pending,
     return undefined;
   }, [structural]);
   // Pass the segment, not its growing body. A paused turn without dots keeps its inline thought.
-  const status = statusInFooter && !hasAnswer ? liveItem : undefined;
-  const showLive = useApp((state) => !liveItem || (!status && liveRowVisible(liveItem, state.texts[chatId], state.running[chatId], prefs)));
+  // A foreground tool can resume before the previous stream clears. Its history
+  // remains available above the dots during that overlap.
+  const status = statusInFooter && !writing ? liveItem : undefined;
+  const showLive = useApp((state) => !liveItem || ((!status || (hasAnswer && work !== "off")) && liveRowVisible(liveItem, state.texts[chatId], state.running[chatId], prefs)));
   const items = useMemo(() => (showLive || !liveItem ? structural : structural.filter((item) => item !== liveItem)), [structural, liveItem, showLive]);
   const rows = useMemo(() => feedRows(items, pending), [items, pending]);
   return { items, rows, prefs, live: !!liveItem && showLive, status, writing };
