@@ -4,7 +4,7 @@ import { InboxTabPress } from "@/features/home/inboxTab";
 import { type Href, Tabs, router, useSegments } from "expo-router";
 import { NativeTabs } from "expo-router/native-tabs";
 import { SymbolView } from "expo-symbols";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Platform, StyleSheet, useWindowDimensions } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { isChatsPageUnread } from "@/features/chat/unread";
@@ -117,9 +117,6 @@ export default function TabsLayout() {
   const home = usePrefs(startPath);
   useBackLayer("tab", () => router.navigate(home), !!shown && shown !== home.slice(1));
   const [threadPress, revealThreads] = useState(0);
-  // Record the press synchronously too, so a quick double tap works before React commits the route.
-  const lastTab = useRef(shown);
-  useLayoutEffect(() => { lastTab.current = shown; }, [shown]);
   const activePin = PINNABLE.find((id) => routeName(id) === shown);
   const gone = !!activePin && !on(activePin);
   useEffect(() => {
@@ -143,8 +140,8 @@ export default function TabsLayout() {
         router.push("/drawer" as Href);
         return;
       }
-      if (id === "chats" && lastTab.current === "chats") revealThreads(n => n + 1);
-      lastTab.current = routeName(id);
+      // The Threads tab always shows the list, from another tab too. A chat opened by a link or a row still shows itself.
+      if (id === "chats") revealThreads(n => n + 1);
       if (id === "inbox") pressInbox(n => n + 1);
       if (id === "index" && fixed) useApp.setState({ browsingHome: undefined });
     } },

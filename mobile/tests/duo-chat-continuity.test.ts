@@ -116,7 +116,7 @@ test("Duo: collapse and reopen Threads without losing the chosen chat, also afte
   assert.equal(chat.props.id, "c3");
 });
 
-test("Threads reselect restores the full list or the docked sidebar without remounting the conversation", async t => {
+test("A Threads tab press restores the full list or the docked sidebar without remounting the conversation", async t => {
   const ctx = threadsScreen({ chats: manyChats(40), bots: TWELVE_BOTS, wide: true, duo: true });
   ctx.useChatSplit.setState({ id: "c3" });
   await ctx.setWindow(OPEN);

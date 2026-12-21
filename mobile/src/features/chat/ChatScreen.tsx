@@ -1,4 +1,4 @@
-import { useThreadsReselect } from "./threadsTab";
+import { useThreadsTabPress } from "./threadsTab";
 import { useChangeCounts } from "./useChangeCounts";
 import { AgentPage, WorkerLedger, useChatWorkers } from "./workers";
 import { foregroundRequests, workersOf } from "./childWork";
@@ -1289,7 +1289,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
     if (work?.chat === chatId && work.key === "panes") void api.sidePane(chatId, "closed").catch(() => {});
     setWork(undefined);
   }, [chatId, work]);
-  useThreadsReselect(() => {
+  useThreadsTabPress(() => {
     if (!onList) return;
     setViewsOpen(false);
     if (work) closeWork();
