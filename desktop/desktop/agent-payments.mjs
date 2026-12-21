@@ -5,6 +5,7 @@ import { defineTool } from "./providers/provider.mjs";
 import { applyPaymentReview } from "./a2ui-host.mjs";
 import { shopQuote } from './shop-wallet.mjs';
 import { turnLive } from "./child-work.mjs";
+import { isDeepStrictEqual } from 'node:util';
 import { PaymentFollowup } from "./payment-followup.mjs";
 import { PurchasePlans } from "./purchase-plans.mjs";
 import { offerCheckoutHandoff } from "./browser/checkout-handoff.mjs";
@@ -14,7 +15,7 @@ import {
   LPT_VALIDITY_MS, VALID_TOTAL_TYPES, checkSpendRequestTerms, formatMinorUnits, normalizeCardBrand,
   redactPaymentSecrets, shouldContinuePolling, validateLinkExternalUrl, validateSpendRequestInput,
 } from "./link-wallet.mjs";
-import { checkOrderTerms, checkoutJournal, checkoutOrder, compareOrder, confirmedOrderId, linkOrderTerms, manualFillTarget } from "./link-checkout.mjs";
+import { checkOrderTerms, checkoutJournal, checkoutOrder, compareOrder, confirmedOrderId, linkOrderTerms, manualFillTarget, purchaseKey } from "./link-checkout.mjs";
 import { buildPaymentApprovalA2uiMessages, missingWalletField, walletReview } from "./payment-review.mjs";
 
 export { buildPaymentApprovalA2uiMessages };
@@ -43,6 +44,13 @@ function paymentOutcome(state) {
     return { ...outcome, failureStage: state.fillStage, reason: state.failureReason, retry: false };
   }
   return outcome;
+}
+
+// Host-local identity, not a tool argument. Never serialize it into the page
+// or send it to an extension. Each purchase has one, including planned orders.
+function nativePurchaseOptions(state) {
+  if (state.browserDeviceId !== 'native' || state.intent !== 'purchase') return {};
+  return { purchase: state.nativePurchase ??= {} };
 }
 
 function approvedNativePurchase(state) {
@@ -224,6 +232,7 @@ export class AgentPayments {
   #handles = new Map();
   #creating = new Map();
   #starting = new Set();
+  #requests = new Set();
   #superseded = new Map();
 
   constructor(ws, { linkWallet, browserTools, pollIntervalMs = 2000, pollTimeoutMs = APPROVAL_WINDOW_MS, now = Date.now, showBrowser, openReview } = {}) {
@@ -288,7 +297,7 @@ export class AgentPayments {
     } else if (state.wallet !== this.getWallet() || !state.wallet.isConnected()) throw new Error("Link wallet is not connected.");
   }
 
-  async #resolveBrowserForTab(tabId, browserSelector) {
+  async #resolveBrowserForTab(tabId, browserSelector, purchase) {
     const bridge = this.#browserBridge();
     const devices = (bridge?.devices?.() ?? []).filter((d) => d?.connected && d.enabled !== false && (d.kind !== "native" || d.id === "native"));
     const candidates = browserSelector ? [pickBrowser(devices, browserSelector)].filter(Boolean) : devices;
@@ -306,7 +315,14 @@ export class AgentPayments {
     }
     if (hits.length !== 1) throw new Error("Checkout needs one open tab. Specify the browser and tab ID.");
     const { device, tab } = hits[0];
-    const tabOrigin = checkoutOrigin(tab.url);
+    let tabOrigin = checkoutOrigin(tab.url);
+    if (!tabOrigin && tab.paymentLocked && purchase?.intent === 'purchase' && !purchase.manual) {
+      // The extension redacts the URL. The typed review independently checks
+      // the real document origin before returning any order details.
+      const prior = [...this.#handles.values()].findLast(s => s.tabId === tabId && s.browserDeviceId === device.id &&
+        s.chatId === purchase.chatId && s.botId === purchase.botId && s.forkId === purchase.forkId);
+      tabOrigin = purchase.tabOrigin ?? prior?.tabOrigin ?? checkoutOrigin(purchase.merchantUrl);
+    }
     if (!tabOrigin) throw new Error("Checkout requires a secure merchant origin.");
     return { browserDeviceId: device.id, tabId, tabOrigin };
   }
@@ -325,13 +341,15 @@ export class AgentPayments {
       { merchantName: state.merchantName, currency: state.currency });
     const inspect = () => bridge.paymentInspect(state.browserDeviceId, {
       tabId: state.tabId, origin: state.tabOrigin, phase, credentialType: state.credentialType,
+      ...(state.browserDeviceId !== 'native' && state.intent === 'purchase' && !state.manual && { idempotencyKey: purchaseKey(state.handle) }),
       // Marker-free dollar totals need the same currency on every pass. Only
       // review supplies a claimed cart. Rechecks read the page against its pin.
       ...(state.browserDeviceId === "native" && { currency: state.order?.currency ?? state.currency }),
       ...(state.localCard && phase !== 'receipt' && { wallet: true, walletTarget: state.walletTarget }),
       ...(phase === "receipt" && { checkoutId: state.order.checkoutId }),
       ...(phase === "review" && claim && { claimedOrder: claim }),
-    }, { signal: phase === "receipt" ? AbortSignal.timeout(8000) : state.controller.signal }).catch(err => {
+    }, { signal: phase === "receipt" ? AbortSignal.timeout(8000) : state.controller.signal,
+      ...nativePurchaseOptions(state) }).catch(err => {
       if (err?.secretTabProtected) {
         state.secretTabProtected = true;
         throw Object.assign(new Error('The payment tab remains protected.'), { secretTabProtected: true });
@@ -706,7 +724,20 @@ export class AgentPayments {
     }
   }
 
+  // Coalesce simultaneous copies of one tool call, never a later request.
   async #request(ctx, args) {
+    for (const entry of this.#requests) {
+      if (entry.task === ctx.task && entry.botId === ctx.bot.id && entry.chatId === ctx.chat.id &&
+          entry.forkId === ctx.chat.activeFork && isDeepStrictEqual(entry.args, args)) return entry.promise;
+    }
+    const entry = { task: ctx.task, botId: ctx.bot.id, chatId: ctx.chat.id, forkId: ctx.chat.activeFork,
+      args: structuredClone(args), promise: this.#startRequest(ctx, args) };
+    this.#requests.add(entry);
+    try { return await entry.promise; }
+    finally { this.#requests.delete(entry); }
+  }
+
+  async #startRequest(ctx, args) {
     if (args.credentialType==='shop_pay') return this.#shopPurchase(ctx,args);
     const wallet = this.getWallet();
     const localCard = args.credentialType === "wallet";
@@ -755,7 +786,7 @@ export class AgentPayments {
     };
     let starting;
     try {
-      if (input.tabId) Object.assign(state, await this.#resolveBrowserForTab(input.tabId, input.browser));
+      if (input.tabId) Object.assign(state, await this.#resolveBrowserForTab(input.tabId, input.browser, state));
       else state.tabOrigin = checkoutOrigin(input.merchantUrl);
       this.#check(state);
       if (input.credentialType === "card" && !isCardCheckoutTabAllowed(state.tabOrigin, input.merchantUrl)) {
@@ -772,7 +803,7 @@ export class AgentPayments {
       const journal = state.journal = checkoutJournal(wallet.dir ?? this.ws.dir, manual ? { ...order, checkoutId: state.handle } : order, state);
       if (acp && journal.dispatched()) throw new Error("This ACP session has already been used.");
       if (this.#starting.has(journal.checkoutKey)) throw new Error('This checkout already has a review in progress.');
-      if ([...this.plans.jobs.keys()].some(id => this.plans.get(id)?.checkoutKey === journal.checkoutKey))
+      if (state.plan && [...this.plans.jobs.keys()].some(id => this.plans.get(id)?.checkoutKey === journal.checkoutKey))
         throw new Error("An approved plan already exists for this order. Cancel it before changing checkout.");
       let prior = null;
       for (const other of this.#handles.values()) {
@@ -784,7 +815,7 @@ export class AgentPayments {
           this.#stop(other, "expired");
           this.#handles.delete(other.handle);
         } else if (other.journal.checkoutKey === journal.checkoutKey && reviewing(other)) {
-          if (other.localCard !== localCard || other.chatId !== state.chatId || other.botId !== state.botId || other.browserDeviceId !== state.browserDeviceId ||
+          if (other.localCard !== localCard || other.chatId !== state.chatId || other.botId !== state.botId || other.forkId !== state.forkId || other.browserDeviceId !== state.browserDeviceId ||
               other.tabId !== state.tabId || other.merchantHandle !== state.merchantHandle || !!other.acp !== !!acp) {
             throw new Error("This checkout already has a review.");
           }
@@ -1049,7 +1080,7 @@ export class AgentPayments {
     let cardMeta;
     state.fillStage = 'verify_tab';
     try {
-      const tab = await this.#resolveBrowserForTab(tabId, browser || state.browserDeviceId || state.browserSelector);
+      const tab = await this.#resolveBrowserForTab(tabId, browser || state.browserDeviceId || state.browserSelector, state);
       const { browserDeviceId } = tab;
       this.#check(state);
       if ((state.browserDeviceId && browserDeviceId !== state.browserDeviceId) || tab.tabOrigin !== tabOrigin) {
@@ -1117,7 +1148,8 @@ export class AgentPayments {
       }
       if (submit && !state.manual) this.receipts.track(state);
       state.fillStage = 'browser_fill';
-      outcome = await (isCard ? bridge.paymentCardFill : bridge.paymentLptFill).call(bridge, browserDeviceId, payload, { signal: controller.signal });
+      outcome = await (isCard ? bridge.paymentCardFill : bridge.paymentLptFill).call(bridge, browserDeviceId, payload,
+        { signal: controller.signal, ...nativePurchaseOptions(state) });
       if (browserDeviceId === 'native' && outcome?.tabId) state.tabId = outcome.tabId;
     } catch (err) {
       // Once a review has been approved, do not propose alternate routes.
@@ -1291,7 +1323,7 @@ export class AgentPayments {
       },
     });
     return [
-      tool("payment_request", "For each explicit purchase request, start a new review, even for the same cart. No previous receipt or duplicate confirmation is required. A retry:false result applies only to its handle. Never replay an approval or click Pay separately. Wait for owner approval in Wallet or Link. Only ordered:true confirms purchase. For a final ACP purchase use intent purchase, shared_payment_token and merchant handle instead of tabId. Match quote amount, currency and test mode. Browser orders require tabId. For saved cards use wallet with intent purchase and browser native. Both wallet and Link card require merchantName and merchantUrl.",
+      tool("payment_request", "For each explicit purchase request, start a new review, even for the same cart. No previous receipt or duplicate confirmation is required. Use the same checkout tab directly, including a protected tab. Do not reload or reopen it. A retry:false result applies only to its handle. Never replay an approval or click Pay separately. Wait for owner approval in Wallet or Link. Only ordered:true confirms purchase. For a final ACP purchase use intent purchase, shared_payment_token and merchant handle instead of tabId. Match quote amount, currency and test mode. Browser orders require tabId. For saved cards use wallet with intent purchase and browser native. Both wallet and Link card require merchantName and merchantUrl.",
         requestFields, ["intent", "credentialType", "amount", "context"], (args) => this.#request(ctx, args)),
       tool("payment_profile", "Check saved Wallet contact and address choices before asking for checkout details. For an owner-requested checkout, fill only missing contact or shipping fields in the selected native browser tab. Use the exact HTTPS origin and revision from check. Never submits an order.",
         { action: { type: "string", enum: ["check", "fill"] }, tabId: tabIdSchema, origin: text, revision: { type: "integer", minimum: 0 },

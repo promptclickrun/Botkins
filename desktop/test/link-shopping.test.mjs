@@ -262,6 +262,8 @@ test("an unchanged form after a Link refusal still gets a new review key", async
 
 for (const method of ['wallet', 'card']) test(`${method}: a failed recheck remains readable but cannot replace a new review`, async t => {
   const f = fixture(t);
+  f.ws.vault = new Vault(f.dir);
+  t.after(() => f.payments.receipts.close());
   const local = method === 'wallet' && await withWallet(f);
   const inspect = f.bridge.paymentInspect;
   f.bridge.paymentInspect = (id, payload) => {
@@ -296,8 +298,15 @@ for (const method of ['wallet', 'card']) test(`${method}: a failed recheck remai
   assert.equal(f.seen.created.length, local ? 0 : 2);
   assert.equal(f.seen.fills.length, 0);
   assert.equal(f.seen.credentials, 0);
+  const restarted = new AgentPayments(f.ws, { linkWallet:f.wallet, browserTools:f.bridge });
+  t.after(() => restarted.receipts.close());
+  const recovered = nextTurn({ ...f, payments:restarted });
+  const restored = JSON.parse(await recovered.tools.payment_status({handle}));
+  assert.partialDeepStrictEqual(restored, { status:'invalid', approval:'approved', submitted:false, dispatched:false,
+    failureStage:failed.failureStage, reason:failed.reason, submissionUnknown:false });
+  assert.doesNotMatch(JSON.stringify(restored), /private-|checkoutId|merchantName/);
   f.chat.activeFork = 'different';
-  await assert.rejects(tools.payment_status({ handle }), /different turn|Unknown or expired/);
+  await assert.rejects(recovered.tools.payment_status({ handle }), /different turn|Unknown or expired/);
 });
 
 for (const wrote of [false,true]) test(`order mismatch does not consume the next Link request (wrote=${wrote})`, async t => {
@@ -644,6 +653,19 @@ test('#1129 a planned Wallet purchase keeps the reviewed payment site and cannot
   assert.equal(f.seen.fills.length, 0);
 });
 
+for (const method of ['wallet','card']) test(`a scheduled plan does not block an immediate ${method} purchase`, async t => {
+  const f = await planned(t);
+  f.wallet.isConnected = () => true;
+  const {run,tools} = nextTurn(f);
+  const next = tools.payment_request({...f.args,credentialType:method, ...(method==='card' && {waitForApproval:false})});
+  await Promise.race([next, new Promise(resolve => setImmediate(resolve))]);
+  f.payments.cancel(f.chat.id);
+  assert.notEqual(JSON.parse(await next).handle, f.result.handle);
+  assert.equal(run.a2uiSurfaces.length, 1);
+  assert.equal(f.plans.jobs.size, 1);
+  assert.equal(f.seen.fills.length, 0);
+});
+
 test("Wallet executes only the exact scheduled purchase once after the requesting turn ends", async t => {
   const f = await planned(t);
   await f.plans.drain(); assert.equal(f.seen.fills.length, 0);
@@ -964,14 +986,15 @@ for (const scenario of ["deny", "changed", "origin", "replaced card", "uncertain
 }
 
 const realCheckout = { skip: !findChromiumExecutable(), timeout: 30000 };
-async function browserCheckout(t, method, guest = false, { onFirstEdit = '', payLabel = 'Pay now' } = {}) {
+async function browserCheckout(t, method, guest = false, { onFirstEdit = '', payLabel = 'Pay now', repeat = '' } = {}) {
   const f = fixture(t);
   const local = method !== "Link" ? await withWallet(f) : null;
+  const secure = local || repeat === 'switch';
   const hosted = guest || method === 'hosted Wallet' || method === 'split Wallet';
   const split = guest || method === 'split Wallet';
   let tls;
   const listen = (handler) => {
-    if (!local) return createServer(handler);
+    if (!secure) return createServer(handler);
     if (!tls) {
       execFileSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-subj", "/CN=127.0.0.1", "-keyout", "key.pem", "-out", "cert.pem"], { cwd: f.dir, stdio: "pipe" });
       tls = { key: readFileSync(join(f.dir, "key.pem")), cert: readFileSync(join(f.dir, "cert.pem")) };
@@ -1030,12 +1053,16 @@ async function browserCheckout(t, method, guest = false, { onFirstEdit = '', pay
       <span class="item-variant">Hardcover</span></div><div class="shipping-total">Shipping $5.00</div>
       <div class="delivery-summary">Standard, Friday to Home</div><div id="order-total">Total $35.00</div>
       ${inputs}<button type="button">Pay now</button></form>
-      <script>document.querySelector('button').onclick=async()=>{await fetch('/placed');document.forms[0].innerHTML=
-        '<h1 data-order-id="order-17">Order confirmed</h1><div id="order-total">Total $35.00</div>'}</script>`);
+      <script>${repeat ? `
+        ${repeat === 'partial' ? `document.forms[0].addEventListener('input',()=>{
+          document.getElementById('order-total').textContent='Total $36.00';
+        }, {once:true});` : ''}
+        document.querySelector('button').onclick=async()=>{await fetch('/placed')};` : `document.querySelector('button').onclick=async()=>{await fetch('/placed');document.forms[0].innerHTML=
+        '<h1 data-order-id="order-17">Order confirmed</h1><div id="order-total">Total $35.00</div>'}`}</script>`);
   });
   await new Promise(resolve => server.listen(0,"127.0.0.1",resolve));
-  const origin = `${local ? "https" : "http"}://127.0.0.1:${server.address().port}`;
-  const engine = new NativeBrowserEngine({ persist: false, displayMode: "headless", allowPrivate: true, extraArgs: local ? ["--ignore-certificate-errors"] : [] });
+  const origin = `${secure ? "https" : "http"}://127.0.0.1:${server.address().port}`;
+  const engine = new NativeBrowserEngine({ persist: false, displayMode: "headless", allowPrivate: true, extraArgs: secure ? ["--ignore-certificate-errors"] : [] });
   if (guest && !local) engine.payments.fixtureOrigin = processor;
   t.after(async () => { await engine.close(); server.closeAllConnections(); server.close(); });
   const router = new BrowserRouter({ nativeEngine: engine, nativeEnabled: () => true });
@@ -1219,6 +1246,54 @@ for (const method of ['Link', 'Wallet', 'hosted Wallet', 'split Wallet']) test(`
   assert.equal(f.seen.credentials,local ? 0 : 1);
   assert.throws(()=>f.act("payment_review"));
   assert.doesNotMatch(JSON.stringify([f.run,result]), /4242424242429876|app\.link\.com/);
+});
+
+for (const method of ['Wallet','Link']) for (const repeat of ['partial','submitted','switch']) test(`same document: ${method} after ${repeat} without a reload, new tab or manual reset`, realCheckout, async t => {
+  const {f, local, engine, origin, tabId, router, buy, counts} = await browserCheckout(t, method, false, {repeat});
+  const tab = engine.tabsById.get(tabId);
+  const version = tab.navigationVersion;
+  const pipe = engine.cdp;
+  const ids = [...engine.tabsById.keys()];
+  const first = buy();
+  await waitForReview(f, first);
+  if (local) local.approve(local.open());
+  else { f.act('payment_review'); f.spend.status = 'approved'; }
+  const old = JSON.parse(await first);
+  assert.equal(old.status, repeat === 'partial' ? 'invalid' : 'submitted');
+  const sent = repeat === 'partial' ? 0 : 1;
+  assert.equal(counts.submissions, sent);
+  assert.equal(engine.payments.locked, true);
+  if (repeat === 'partial') {
+    // The store restores the quoted price. No navigation and no field reads.
+    await pipe.send('Runtime.evaluate', {expression:`document.getElementById('order-total').textContent='Total $35.00'`}, {sessionId:tab.sessionId});
+  }
+  f.spend.id = 'sr_next';
+  f.spend.status = 'pending_approval';
+  const wallet = repeat === 'switch' ? !local : !!local;
+  if (wallet && !local) await withWallet(f);
+  if (!wallet) f.wallet.isConnected = () => true;
+  const {run,tools} = nextTurn({...f,payments:f.ws.agentPayments});
+  const next = tools.payment_request({...f.args,merchantUrl:origin,tabId,credentialType:wallet?'wallet':'card'});
+  await waitForReview({surface:()=>run.a2uiSurfaces[0]}, next);
+  assert.equal(counts.submissions, sent);
+  await assert.rejects(router.call('browser_snapshot', {browser:'native',tabId}), /payment-locked/);
+  const act = (name, context) => handleChatA2uiAction(f.ws, f.chat.id, {surfaceId:run.a2uiSurfaces[0].surfaceId,name,sourceComponentId:name,context}, 'owner');
+  if (wallet) {
+    const sheet = act('payment_wallet', {openWallet:true}).walletReview;
+    act('payment_wallet', {review:sheet.review,decision:'approve',card:sheet.cards[1].key});
+  } else { act('payment_review',{openOnDevice:true}); f.spend.status='approved'; }
+  const fresh = JSON.parse(await next);
+  assert.notEqual(fresh.handle, old.handle);
+  assert.equal(fresh.status, 'submitted');
+  assert.equal(counts.submissions, sent + 1);
+  assert.equal(engine.cdp, pipe);
+  assert.equal(engine.tabsById.get(tabId), tab);
+  assert.equal(tab.navigationVersion, version);
+  assert.deepEqual([...engine.tabsById.keys()], ids);
+  assert.equal(engine.payments.locked, true);
+  assert.equal(JSON.parse(await tools.payment_status({handle:old.handle})).status, old.status);
+  assert.throws(() => act('payment_review',{}));
+  assert.doesNotMatch(JSON.stringify([run,fresh]), /4242424242429876/);
 });
 
 for (const method of ['Wallet', 'Link']) test(`real Chromium: a new ${method} purchase of the same cart needs only its own approval`, realCheckout, async t => {

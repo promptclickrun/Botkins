@@ -3,7 +3,7 @@
     "source": "desktop/desktop/payment-review.mjs",
     "client": "desktop and phone (shared host card)",
     "route": "Chat > Wallet > saved card review",
-    "action": "Simulate a refused, unknown or successful payment. Start a new purchase with the same cart in a later turn and approve it once.",
+    "action": "Simulate a refused, unknown, submitted or successful payment. On an open checkout, start a new purchase without reloading the page. Approve the purchase once, including when switching between Wallet and Link.",
     "outcome": "The original card reports its own result. A status read opens no card. A new purchase opens a separate Wallet or Link review without a duplicate warning. Only the new approval dispatches the new order. Native device rendering was not tested.",
     "test": "desktop/test/link-shopping.test.mjs"
   }

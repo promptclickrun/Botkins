@@ -55,12 +55,19 @@ export class PaymentFollowup {
     try {
       this.save({ version: 1, handle, chatId, botId, test, approval, forkId: state.forkId ?? state.chat.activeFork,
         ...(state.localCard && state.reviewed && { review: 'approved' }),
-        started: this.now(), status: 'uncertain', submissionUnknown: true });
+        started: this.now(), status: 'uncertain', dispatched:true, submissionUnknown: true });
     } catch { /* The live handle remains available. */ }
   }
 
   finish(state, outcome = {}) {
     const row = this.get(state.handle);
+    if (!row && !state.dispatched && state.status === 'invalid' && state.approval === 'approved' &&
+        state.intent === 'purchase' && valid(state.handle) && this.ws.vault?.put) {
+      const {handle,chatId,botId,forkId,test} = state;
+      this.save({ version:1, handle, chatId, botId, forkId, test, started:this.now(), ...outcome,
+        status:'invalid', dispatched:false, submitted:false, applied:false, submissionUnknown:false });
+      return;
+    }
     if (!row || row.orderId || row.status === 'invalid') return;
     const refused = state.status === 'invalid' && state.submitted === false && !!outcome.reason;
     const status = state.orderId ? 'ordered' : refused ? 'invalid' : state.status === 'submitted' ? 'submitted' : 'uncertain';
@@ -73,7 +80,7 @@ export class PaymentFollowup {
     const row = this.get(handle);
     if (!row || row.chatId !== chat.id || row.botId !== bot.id || row.forkId !== chat.activeFork || this.now() - row.started >= KEEP) return;
     const { status, orderId, review, approval, applied, submitted, failureStage, reason, submissionUnknown, test } = row;
-    return { handle, status, ordered: !!orderId, orderId, ...(review && { review, dispatched: true }),
+    return { handle, status, ordered: !!orderId, orderId, review, dispatched: row.dispatched ?? true,
       approval, applied, submitted, failureStage, reason, submissionUnknown, test, retry: false };
   }
 

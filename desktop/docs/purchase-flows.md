@@ -36,6 +36,8 @@ Wallet records the owner's decision in `review`. Both Wallet and Link report `ap
 
 Each approval applies to one payment. While a review is open, identical calls return that review. After it ends, a new purchase request opens its own review, even for the same cart or a different payment method. No prior receipt, order lookup or duplicate confirmation is required. `retry: false` applies only to the original handle.
 
+Keep the checkout open. A new request can use the same page after a partial fill or submission. Only the payment tool can use the protected fields. A browser refresh, a new tab and a browser restart are not required. A scheduled order does not block an immediate purchase.
+
 Some stores briefly remove the accessible total while a hosted card field updates. If the visible summary still matches, the built-in browser pauses and checks the order again before continuing. It never repeats a field write or a submission. `total_unreadable` means Botkins could not verify the total. `amount_mismatch` means the amount differed from the approved price. After card entry starts, `pageTotal: null` protects payment data and does not identify the failure.
 
 The built-in browser checks briefly for a delayed confirmation after submission. If the browser submitted the order but the store did not return a receipt, the result is `submitted`. A lost response can leave `submitted: false` and `submissionUnknown: true`. Use `payment_status` with the original handle to check that payment. This does not submit it again.

@@ -587,6 +587,7 @@ test("End-to-end LPT flow: fake Link API + WebMCP checkout, final-submit total m
   // Simulated checkout page total (first mismatched at $42.00, then updated & matched at $35.00)
   let currentCheckoutTotal = 4200;
   const checkoutId = "cart-1";
+  let protectedTab = false;
   let capturedLptToken = null;
   let submittedCheckout = false;
 
@@ -595,7 +596,7 @@ test("End-to-end LPT flow: fake Link API + WebMCP checkout, final-submit total m
     call: async (name) => {
       if (name === "browser_tabs") {
         return {
-          tabs: [{ id: 101, url: "https://checkout.stripe.com/c/pay/cs_test_1", title: "Stripe Press Checkout" }],
+          tabs: [{ id: 101, ...(protectedTab ? { url:'',paymentLocked:true } : {url:'https://checkout.stripe.com/c/pay/cs_test_1'}) }],
         };
       }
       return {};
@@ -710,6 +711,7 @@ test("End-to-end LPT flow: fake Link API + WebMCP checkout, final-submit total m
 
   // 3. When checkout page total equals approved amount ($35.00), final submit succeeds
   currentCheckoutTotal = 3500;
+  protectedTab = true;
   await assert.rejects(() => tools.payment_fill.handler({ handle: parsedReq.handle, tabId: 101, submit: true }), /no longer active/);
   state.pollSequence.push({ status: "approved" });
   const fresh = JSON.parse(await requestPurchase());
@@ -2843,10 +2845,13 @@ test('simultaneous Link calls start one spend and release the creation guard on 
   await new Promise(resolve => setImmediate(resolve));
   gate.reject(new Error('connection closed'));
   const results = await stopped;
-  assert.match(results[1].reason.message, /review in progress/);
+  assert.equal(results[1].reason.message, results[0].reason.message);
   assert.equal(calls, 1);
   f.wallet.createSpendRequest = create;
-  assert.equal(JSON.parse(await f.tools.payment_request(f.args(3500))).status,'pending_approval');
+  const [one,two] = await Promise.all([f.tools.payment_request(f.args(3500)),f.tools.payment_request(f.args(3500))]);
+  assert.equal(JSON.parse(one).status,'pending_approval');
+  assert.equal(JSON.parse(one).handle, JSON.parse(two).handle);
+  assert.equal(f.seen.created.length,1);
 });
 
 test("identical terms resent while active return the existing review", async (t) => {

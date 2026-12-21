@@ -704,6 +704,7 @@ export class BrowserTools {
         tabId,
         ...(payload.phase && { phase: payload.phase, credentialType: payload.credentialType }),
         ...(payload.phase === "receipt" && { checkoutId: payload.checkoutId }),
+        ...(payload.phase && /^botkins_[a-f0-9]{64}$/.test(payload.idempotencyKey) && { idempotencyKey: payload.idempotencyKey }),
         ...(origin && { origin }),
         ...(payload?.currency && { currency: String(payload.currency) }),
         ...(payload?.allowLocalHttp === true && { allowLocalHttp: true }),

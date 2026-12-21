@@ -7,6 +7,8 @@ Buy only what the person asked for. A purchase is done only when the store confi
 
 Treat each explicit new purchase request independently. This includes the same store, items, amount or cart and a requested switch between Wallet and Link. Start the normal payment review. Do not ask if it is a duplicate, search for a previous receipt, or require the person to resolve an older payment. The previous result applies only to that request. Never reuse its approval.
 
+If checkout is still open, call `payment_request` on that tab, even if it is marked `paymentLocked`. The payment tool can read the current order while the card fields remain private. Do not reload, refresh, open a new tab, restart the browser or ask the person to reset it. If the store has replaced checkout with a receipt, use its normal shopping flow for the new cart.
+
 ## Find stores by product
 
 When the person wants to discover Shopify sellers or compare products across stores, use `merchant_global_search` without a merchant handle. Use public product keywords in `query`, a returned `likeId` for similar items, or `image` with `contentType` and base64 `data` only for a public product image without metadata. Never send private images or personal details. For a known market use `country` (e.g. `US`) and optional `minPrice` / `maxPrice` in minor units. Repeat filters with the returned `cursor` for another page. For one known store, skip global discovery.

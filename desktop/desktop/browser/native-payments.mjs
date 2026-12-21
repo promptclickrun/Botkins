@@ -750,7 +750,8 @@ class Checkout {
 
 // Chromium tabs share a process-level debugging connection. A per-tab guard
 // cannot cover opener references, popups, cross-target CDP or history restores.
-// Keep the whole pipe protected until Chromium exits, including on partial fills.
+// Keep the whole pipe protected, including on partial fills. A new host purchase
+// uses the typed payment path without reopening the pipe to general tools.
 export class NativePayments {
   constructor(engine, fixtureOrigin = null) {
     this.fixtureOrigin = fixtureOrigin;
@@ -760,6 +761,7 @@ export class NativePayments {
     this.cleaned = new WeakMap();
     this.hooks = new WeakMap();
     this.inspections = new WeakMap();
+    this.usedPurchases = new WeakSet();
     this.busy = false;
   }
 
@@ -918,7 +920,7 @@ export class NativePayments {
   }
 
   assertAvailable() {
-    if (this.busy || this.locked) throw new Error("Built-in Chromium is payment-locked. Finish checkout manually and close the browser.");
+    if (this.busy || this.locked) throw new Error("Built-in Chromium is payment-locked. Use payment_request directly on this tab for a new purchase.");
   }
 
   async withCredentialAccess(fn) {
@@ -939,6 +941,7 @@ export class NativePayments {
       ...(tab && tab.id !== args.tabId && { tabId: tab.id }) });
     const cdp = engine.cdp;
     let lock = this.locks.get(cdp);
+    const purchase = options.purchase;
     let checkout;
     let acquired = false;
     try {
@@ -949,9 +952,12 @@ export class NativePayments {
       // AgentPayments lists tabs before fetching a credential from Link. Reject a
       // reload during that await, even when it returns to the same merchant URL.
       if (!inspect && tab.paymentListedVersion != null && tab.paymentListedVersion !== tab.navigationVersion) throw new Error();
-      if (receipt && (!lock?.active || !lock.order || lock.order.checkoutId !== args.checkoutId || lock.tabId !== tab.id ||
+      if (receipt && (!lock?.active || lock.purchase !== purchase || !lock.order || lock.order.checkoutId !== args.checkoutId || lock.tabId !== tab.id ||
           lock.origin !== args.origin || lock.action !== args.credentialType)) throw new Error();
-      if (!receipt && lock?.active) throw new Error();
+      const repeat = !receipt && lock?.active;
+      if (repeat && (!lock.purchase || !purchase || typeof purchase !== 'object' || this.usedPurchases.has(purchase) ||
+          lock.tabId !== tab.id || lock.origin !== args.origin || args.savedCardReview ||
+          (!inspect && args.submit !== true))) throw new Error();
       if (!inspect) {
         if (!Number.isSafeInteger(args.expectedAmount) || args.expectedAmount < 1 || !/^[a-z]{3}$/i.test(args.currency) ||
             (args.currency.toLowerCase() === "usd" && args.expectedAmount > 50000)) throw new Error();
@@ -967,6 +973,7 @@ export class NativePayments {
       const previous = this.cleaned.get(tab);
       const dirty = this.scriptEpoch.get(cdp) !== previous?.epoch || (!!previous && previous.version !== tab.navigationVersion);
       const pin = this.inspections.get(tab);
+      if (repeat && (dirty || ((!inspect || args.phase !== 'review') && pin?.purchase !== purchase))) throw new Error();
       let destinations;
       let reviewedOrder;
       let docToken = args.docToken;
@@ -1053,13 +1060,15 @@ export class NativePayments {
         if (!checkout.submitter?.top) return refused('no_submit_button');
         if (!["review", "fill", "submit"].includes(args.phase) ||
             (args.phase !== "review" && pin?.id !== reviewedId)) return refused('checkout_changed');
+        if (repeat && args.phase === 'review') checkout.proof.newPurchase = true;
         const proof = await checkout.readProof(args.phase === "review" ? "quote" : "recheck");
         if (!proof?.checkout) return refused(proof?.refused === 'total_unreadable' ? 'total_unreadable' : 'order_mismatch');
         const check = await checkout.verify(proof.checkout.amount);
         if (check.refused || !check.value) return refused(REFUSALS.has(check.refused) ? check.refused : 'total_unreadable');
         const frameIds = new Set(checkout.pinned.map(f => f.frame.id));
-        this.inspections.set(tab, { id: checkout.id, card, walletTarget, frameIds });
-        return { ...proof, supported: true, method: checkout.method, pageTotal: check.value, checkoutRevision: checkout.id,
+        this.inspections.set(tab, { id: checkout.id, card, walletTarget, frameIds, purchase });
+        if (repeat && args.phase === 'review') tab.paymentListedVersion = tab.navigationVersion;
+        return { ...proof, supported: true, method: checkout.method, pageTotal: check.value,
           ...(card && { requiredCardFields: checkout.recipients.flatMap(f => f.info.requiredFields) }),
           ...(dirty && { tabId: tab.id, ...(args.savedCardReview && { docToken: tab.docToken }) }),
           ...(walletTarget && { walletTarget: { ...walletTarget } }),
@@ -1068,7 +1077,9 @@ export class NativePayments {
       }
       if (!supported || !checkout.submitter?.top || !args.expectedOrder || (!card && checkout.account !== args.merchantAccountId) ||
           pin?.card !== card || reviewedId !== pin.id) throw new Error();
-      lock = { tabId: tab.id, origin: args.origin, action, active: false };
+      if (purchase) this.usedPurchases.add(purchase);
+      // A refusal before the next write must not unlock a prior protected fill.
+      lock = { tabId: tab.id, origin: args.origin, action, active: !!repeat, purchase };
       this.locks.set(cdp, lock);
       const result = await checkout.fill(args, lock);
       return tab.id === args.tabId ? result : { ...result, tabId: tab.id };

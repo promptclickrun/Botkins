@@ -1,7 +1,7 @@
 // Serialized as a function into Chromium's isolated world by both payment adapters.
 // No external bindings, page scripts, caller selectors or payment field values. Only
 // inspection may await a digest. The final comparison and click share one JS task.
-export function orderProof({ phase, tabId, origin, expectedOrder, expectedAmount, currency, merchantAccountId, claimedOrder }, target, mirrored, isAction, pick, readSummary) {
+export function orderProof({ phase, tabId, origin, expectedOrder, expectedAmount, currency, merchantAccountId, claimedOrder, newPurchase }, target, mirrored, isAction, pick, readSummary) {
   const fail = () => { throw new Error(); };
   const refused = { refused: "order_mismatch" };
   try {
@@ -378,7 +378,7 @@ export function orderProof({ phase, tabId, origin, expectedOrder, expectedAmount
       return { supportsOrderGuard: true, checkout: pin.checkout };
     }
     if (phase === "quote") {
-      if (pin?.used) fail();
+      if (pin?.used && !newPurchase) fail();
       const next = { tabId, href: url.href, rawId, button, buttons, form, scope, area, destination, facts, rate, bare: itemless, structured: !!grouped, summary: seen };
       globalThis.__botkinsOrderPin = next;
       return identify(facts).then(checkoutId => {

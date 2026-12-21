@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { VALID_TOTAL_TYPES, redactPaymentSecrets } from "./link-wallet.mjs";
 
 const digest = (value) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
+export const purchaseKey = handle => `botkins_${digest(handle)}`;
 const unknown = () => { throw new Error("Cannot verify the complete checkout. Show the browser and review the order yourself."); };
 const changed = () => { throw new Error("Checkout changed or does not match. Review the new order and request fresh approval."); };
 
@@ -144,7 +145,7 @@ export function checkoutJournal(dir, order, input) {
     }
   };
   return {
-    idempotencyKey: `botkins_${digest(input.acp ? terms : [...terms, input.handle])}`,
+    idempotencyKey: input.acp || !input.handle ? `botkins_${digest(terms)}` : purchaseKey(input.handle),
     termsKey: `botkins_${digest(terms)}`,
     checkoutKey,
     dispatched: (id = input.spendRequestId) => Boolean((id && existsSync(requestFile(id))) || (sessionFile && existsSync(sessionFile))),
