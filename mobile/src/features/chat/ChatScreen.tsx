@@ -1890,6 +1890,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
                     onStop={() => void attempt(api.stop(chatId))}
                     onGoal={openGoal}
                     working={working}
+                    sending={pending.length > 0}
                     placeholder={projectChat ? "Message the project…" : "Message " + (group ? chat.title || "the group" : (bot?.name ?? "your bot"))}
                     model={model}
                     agent={projectChat ? <AgentChip agents={agents} value={agentBot} coordinatorId={coordinator?.botId} pick={(botId) => pickAgent(chatId, { botId, model: undefined })} /> : undefined}

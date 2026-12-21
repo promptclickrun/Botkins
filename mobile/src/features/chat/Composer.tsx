@@ -12,7 +12,7 @@ import { ArrowUp, AtSign, AudioLines, Check, ChevronDown, CircleAlert, FileText,
 import type { ImagePickerAsset } from "expo-image-picker";
 import { type StoreApi, useStore } from "zustand";
 import { type ComponentProps, type ComponentRef, type ReactNode, type RefObject, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Alert, Image, Linking, Platform, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { ActivityIndicator, Alert, Image, Linking, Platform, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { Touchable } from "react-native-gesture-handler";
 import Animated, { FadeIn, ReduceMotion, type SharedValue, useAnimatedStyle, useDerivedValue, useReducedMotion, useSharedValue, withTiming } from "react-native-reanimated";
 import type { BoardItem, Bot, Capability, MentionInput } from "@/link/types";
@@ -102,6 +102,7 @@ const DELIVERIES: { id: Delivery; title: string; subtitle: string }[] = [
  */
 function SendButton({
   chrome,
+  busy,
   onPress,
   disabled,
   tone,
@@ -116,6 +117,7 @@ function SendButton({
   chrome: Chrome;
   onPress: () => void;
   disabled: boolean;
+  busy?: boolean;
   tone: "primary" | "danger";
   /** Inside a menu that opens on a hold: the hold must not also send. */
   held?: boolean;
@@ -129,8 +131,8 @@ function SendButton({
   const { colors } = useTheme();
   const pressed = useSharedValue(0);
   const visual = useAnimatedStyle(() => ({ opacity: 1 - pressed.value * 0.3 }));
-  const fill = tone === "danger" ? colors.danger : disabled ? tint(colors.ink, 0.12) : colors.primary;
-  const fade = disabled && tone !== "danger";
+  const fade = disabled && !busy && tone !== "danger";
+  const fill = tone === "danger" ? colors.danger : fade ? tint(colors.ink, 0.12) : colors.primary;
   const box = chrome.slot === SEND_SLOT ? SEND_HIT_BOX : sendHitBox(chrome.slot);
   return (
     <Touchable
@@ -138,7 +140,8 @@ function SendButton({
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel}
       accessibilityHint={accessibilityHint}
-      accessibilityState={{ disabled }}
+      accessibilityState={busy ? { disabled, busy } : { disabled }}
+      accessibilityLiveRegion={busy ? "polite" : undefined}
       accessibilityActions={accessibilityActions}
       onAccessibilityAction={onAccessibilityAction && ((event) => onAccessibilityAction(event.nativeEvent.actionName))}
       testID={testID}
@@ -515,6 +518,7 @@ export function Composer({
   onGoal,
   onShareScreen,
   working,
+  sending = false,
   placeholder,
   model,
   agent,
@@ -550,6 +554,7 @@ export function Composer({
   onGoal?: () => void;
   onShareScreen?: () => void;
   working: boolean;
+  sending?: boolean;
   placeholder: string;
   model: ModelPill;
   /** In a project chat: who the next message goes to, drawn before the model ("project-chat-v1"). */
@@ -1004,7 +1009,8 @@ export function Composer({
   // The main button: Stop while a turn is under way and nothing is written, Live voice when nothing
   // is written and the computer can talk, else Send.
   const stop = mayStop && working && empty && files.length === 0;
-  const voice = !working && empty && files.length === 0 && canVoice;
+  const pending = sending && !working && empty && files.length === 0;
+  const voice = !pending && !working && empty && files.length === 0 && canVoice;
   // While a talk is under way and the bot is not working, the button ends the talk.
   const endVoice = voice && talking;
   const sendDisabled = !stop && !voice && (empty || uploading);
@@ -1016,14 +1022,17 @@ export function Composer({
   const preferred = useChatPrefs((prefs) => prefs.busyDelivery ?? "steer");
   const activeBusyDelivery = !mayStop && preferred === "interrupt" ? "queue" : preferred;
   const deliveries = mayStop ? DELIVERIES : DELIVERIES.filter(option => option.id !== "interrupt");
-  const submitting = useRef(false);
+  // Guard repeated taps on this draft, not a new draft typed before the RPC returns.
+  const submitting = useRef<symbol | null>(null);
+  useLayoutEffect(() => { if (empty) submitting.current = null; }, [empty]);
   const submit = async (delivery?: Delivery) => {
     if (preview || submitting.current || empty || uploading) return;
     if (files.length && attachBlocked) return Alert.alert("Can't attach files here", attachBlocked);
     if (ready.length !== files.length) return showToast("Remove the failed attachment before sending.", "error");
     if (files.length > MAX_FILES) return showToast(`Remove files until you have ${MAX_FILES} or fewer.`, "error");
     stopTyping();
-    submitting.current = true;
+    const submission = Symbol();
+    submitting.current = submission;
     editor?.close();
     const sentMentions = activeMentions;
     const sentRefs = activeRefs;
@@ -1038,7 +1047,7 @@ export function Composer({
       ...(sentRefs.length ? { refs: sentRefs } : {}),
       ...(ready.length ? { attachments: ready.map((file) => ({ name: file.name, path: file.path! })) } : {}),
       ...(sentDelivery ? { delivery: sentDelivery } : {}),
-    }, sentMentions).finally(() => { submitting.current = false; });
+    }, sentMentions).finally(() => { if (submitting.current === submission) submitting.current = null; });
     if (!ok) {
       setMentions(current => [...sentMentions, ...current.filter(m => !sentMentions.some(old => mentionKey(old) === mentionKey(m)))]);
       setRefs(current => [...sentRefs, ...current.filter(r => !sentRefs.some(old => refKey(old) === refKey(r)))]);
@@ -1047,7 +1056,7 @@ export function Composer({
   };
 
   const busyModeLabel = activeBusyDelivery === "queue" ? "Queue message" : activeBusyDelivery === "interrupt" ? "Interrupt and send" : "Steer reply";
-  const mainLabel = stop ? "Stop" : endVoice ? "End voice" : voice ? (liveReady ? "Live voice" : "Talk") : uploading ? "Send, waiting for files" : working ? busyModeLabel : "Send";
+  const mainLabel = pending ? "Sending" : stop ? "Stop" : endVoice ? "End voice" : voice ? (liveReady ? "Live voice" : "Talk") : uploading ? "Send, waiting for files" : working ? busyModeLabel : "Send";
   // While a reply runs and there is something to send, a hold on Send offers the other ways to send it.
   const offersDelivery = working && !stop && !sendDisabled;
 
@@ -1124,6 +1133,7 @@ export function Composer({
               : () => void submit()
       }
       disabled={sendDisabled}
+      busy={pending}
       tone={stop ? "danger" : "primary"}
       testID={voice ? "composer-voice" : "composer-send"}
       accessibilityLabel={mainLabel}
@@ -1131,7 +1141,9 @@ export function Composer({
       accessibilityActions={offersDelivery ? deliveries.map((choice) => ({ name: choice.id, label: choice.title })) : undefined}
       onAccessibilityAction={offersDelivery ? (name) => void submit(name as Delivery) : undefined}
     >
-      {stop ? (
+      {pending ? (
+        <ActivityIndicator accessible={false} size="small" color={colors.onPrimary} />
+      ) : stop ? (
         <Square size={chrome.icon - 4} color={colors.canvas} fill={colors.canvas} strokeWidth={2} />
       ) : endVoice ? (
         <X size={chrome.icon} color={colors.onPrimary} strokeWidth={2.6} />
