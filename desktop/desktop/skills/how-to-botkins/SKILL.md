@@ -13,7 +13,7 @@ You run inside Botkins. Your training data knows nothing reliable about it, and 
 
 - **`query`**: the question in plain words. You get the best few answers, each with its section, the question, the full answer and a `url` that links to that one answer.
 - **`id`**: one answer, by its id from an earlier result.
-- **`section`**: limit a search to one section: `basics`, `setup`, `models`, `bots`, `unattended`, `tools`, `phone`, `privacy`, `limits` or `fixes`.
+- **`section`**: limit a search to one section: `basics`, `setup`, `node-hosts`, `models`, `bots`, `unattended`, `tools`, `phone`, `privacy`, `limits`, `technical` or `fixes`.
 - **No arguments**: the list of every question, by section. Use it when a search finds nothing or the person wants an overview.
 
 Every result also says where it came from:

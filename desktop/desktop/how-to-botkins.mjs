@@ -198,7 +198,7 @@ export class HowToBotkins {
           properties: {
             query: { type: "string", description: "The question in plain words, such as \"reach my bots away from home\" or \"routine didn't notify\"." },
             id: { type: "string", description: "One answer's id, from an earlier result or the list." },
-            section: { type: "string", description: "Only this section, by id or title (basics, setup, models, bots, unattended, tools, phone, privacy, limits, fixes)." },
+            section: { type: "string", description: "Only this section, by id or title (basics, setup, node-hosts, models, bots, unattended, tools, phone, privacy, limits, technical, fixes)." },
             limit: { type: "integer", minimum: 1, maximum: LIMIT_MAX, description: "Answers to return. Default " + LIMIT + "." },
           },
           additionalProperties: false,
