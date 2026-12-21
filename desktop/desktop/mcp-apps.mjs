@@ -15,7 +15,7 @@
 //   - A call: the model gets the result's text (its structuredContent as JSON when there is no text);
 //     never `_meta`. When the tool declares a view, the view's HTML is read through the same connection
 //     (MIME type text/html;profile=mcp-app, at most 2 MB), and the turn gets a card (`run.mcpApps`) with
-//     a readable summary. The page, the tool's input and its full result are kept on this computer in
+//     the app's identity. The page, the tool's input and its full result are kept on this computer in
 //     <data>/mcp-views/<card>/, outside the workspace file and everything a phone syncs. Showing the card
 //     again reads them back: it never runs the tool again.
 //   - The view's own calls ("mcpApps.callTool", "mcpApps.readResource") go to the server the card came
@@ -197,7 +197,7 @@ function batchEvidence(raw, items, meta, sourcePreferences) {
   return parts;
 }
 
-/** What a result says, as text for the model and for the card's summary: never `_meta`. */
+/** What a result says, as text for the model: never `_meta`. */
 export function resultText(result) {
   const parts = [];
   for (const item of Array.isArray(result?.content) ? result.content : []) {
@@ -2131,7 +2131,7 @@ export class McpApps {
       }
       const text = resultText(result);
       const uri = viewOf(tool);
-      if (uri && run && !run.proactive && !run.noViews && chat && !result?.isError) await this.card({ chat, run, task, alive: checkSend, server, upstream, tool, uri, args, result, text }).catch(() => {});
+      if (uri && run && !run.proactive && !run.noViews && chat && !result?.isError) await this.card({ chat, run, task, alive: checkSend, server, upstream, tool, uri, args, result }).catch(() => {});
       checkSend();
       if (result?.isError) throw new Error(text || "The tool failed.");
       onResult?.(result, tool);
@@ -2246,7 +2246,7 @@ export class McpApps {
   }
 
   /** Reads the tool's view through the same connection and puts its card on the turn. */
-  async card({ chat, run, task, alive = () => {}, server, upstream, tool, uri, args, result, text }) {
+  async card({ chat, run, task, alive = () => {}, server, upstream, tool, uri, args, result }) {
     // Counted before the view is read, so calls side by side can't pass the limit together.
     const started = (this.started.get(run) ?? run.mcpApps?.length ?? 0) + 1;
     this.started.set(run, started);
@@ -2281,7 +2281,8 @@ export class McpApps {
     mkdirSync(this.folder(id), { recursive: true });
     writeFileSync(join(this.folder(id), "view.html"), html, { mode: 0o600 });
     writeFileSync(join(this.folder(id), "payload.json"), json, { mode: 0o600 });
-    (run.mcpApps ??= []).push({ id, server: server.name, tool: tool.name, title: clip(str(tool.title) || tool.name, 80), summary: clip(text.replace(/\s+/g, " ").trim(), 300), at: Date.now() });
+    // Older phones render this field verbatim. Tool text can be instructions to the model.
+    (run.mcpApps ??= []).push({ id, server: server.name, tool: tool.name, title: clip(str(tool.title) || tool.name, 80), summary: "Interactive result", at: Date.now() });
     this.ws.save();
     this.ws.notify?.();
   }

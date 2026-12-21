@@ -76,12 +76,13 @@ export function feedItemType(row: FeedRow): string {
  * its web view), so such a row must not be let go like a row of text.
  */
 export function holdsCard(row: FeedRow): boolean {
+  if (row.kind === "mcp-app") return true;
   if (row.kind !== "message") return false;
   const { message, run } = row;
   if (message.a2uiSurfaces?.length || message.actionCard) return true;
   // A run's own cards are drawn under its last reply (`Cards` in Messages.tsx).
   // A Connect card waits on a sign-in in the browser and must still be there when the person comes back.
-  return row.end && !!run && !!(run.a2uiSurfaces?.length || run.mcpApps?.length || run.connects?.length);
+  return row.end && !!run && !!(run.a2uiSurfaces?.length || run.connects?.length);
 }
 
 /**

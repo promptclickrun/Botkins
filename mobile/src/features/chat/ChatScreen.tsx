@@ -110,9 +110,9 @@ import { latestTurn } from "./helpers";
 import { answerReceiptLabel, isAgentMessage, isAnswerReceipt } from "./agentRailModel";
 import { LiveTurn, TurnText } from "./LiveTurn";
 // The turn under way: its one action above Ripple, its work above the dots.
-import { McpAppCard } from "./McpAppCard";
+import { McpAppViewport } from "./McpAppCard";
 import { LiveWork } from "./LiveSegment";
-import { EndedNote, KeptNote, type MessageActions, MessageRow, UserBubble } from "./Messages";
+import { EndedNote, KeptNote, McpAppRow, type MessageActions, MessageRow, UserBubble } from "./Messages";
 import { ChatDivider, HandoffDivider } from "./TurnRoute";
 import { buildMessageReminderInput, formatReminderConfirmation } from "./messageReminder";
 import { MessageDates } from "./MessageDates";
@@ -563,7 +563,7 @@ const TimelineRow = memo(function TimelineRow({ item, chatId, group, bot, bots, 
   ) : item.kind === "kept" ? (
     <KeptNote line={item.line} />
   ) : item.kind === "mcp-app" ? (
-    <McpAppCard chatId={chatId} card={item.card} rich />
+    <McpAppRow chatId={chatId} item={item} actions={messageActions} />
   ) : item.kind === "work-alert" ? (
     <WorkerLine chatId={chatId} runId={item.runId} row={item.row} />
   ) : item.kind === "fold" ? (
@@ -789,6 +789,7 @@ function ChatTimelineList({ chatId, view, pending, runPart, streaming, ripple, b
       draftText={draftText} messageActions={messageActions} openPanel={openPanel} openChat={openChat} holdFold={holdFold} viewport={viewport} continues={continues}
       replyRef={item.kind === "message" && item.latest && item.message.role === "assistant" ? latestReply : undefined}
       active={live && (item.kind === "screen" || item.kind === "live" || (item.kind === "image" && item.status === "working") || (item.kind === "fold" && !!item.live)
+        || item.kind === "mcp-app"
         || (item.kind === "text" && /MEDIA:/i.test(item.text))
         || ((item.kind === "message" || item.kind === "pending") && (!!item.message.attachments?.length || /MEDIA:/i.test(item.message.text))))} />
   ), [chatId, group, bot, bots, sendText, draftText, messageActions, openPanel, openChat, holdFold, viewport, live]);
@@ -1676,6 +1677,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   const listDock = restingDockHeight({ composerDock, slotDock, hasSlot, pad: space.xs });
   const canvasHeight = tabletopCanvas(table, !!workSurface, screenHeight, bottomInset, keyboardUp ? keyboardHeight : 0, dock + pillRoom);
   const room = { top: topBar + banners, dock: canvasHeight === null ? listDock + pillRoom : 0, bottom: canvasHeight === null ? dock + pillRoom : 0 };
+  const appRoom = Math.min(visibleChatHeight, Math.max(160, (canvasHeight ?? screenHeight) - room.top - room.bottom));
   // Anchor the workers modal just above the composer when the keyboard is down; when the keyboard
   // is up, keep the sheet clear of the keyboard without adding composerDock on top of it (and the
   // trigger also dismisses the keyboard on open). When the composer is hidden (voice call, host
@@ -1728,6 +1730,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
           <ChatDecisionDepth.Provider value={setDepth}>
           <LiveCardIds.Provider value={managed}>
           <ChatPeopleLook chat={chat} bots={bots}>
+          <McpAppViewport available={appRoom} visible={chatVisible} online={online} serverId={planHost}>
             <ChatTimelineList
               chatId={chatId} view={view ?? EMPTY_CHAT} pending={pending} runPart={runPart} streaming={streaming} group={group} bot={bot} bots={bots} chatBotId={chat.botId} projectChat={projectChat}
               at={at} pin={destinationPin} finishJump={finishJump} feed={feed} position={position} setPosition={setPosition} resumeLatest={resumeLatest} followLatest={followLatest} sendText={sendText} draftText={draftText} messageActions={messageActions} openPanel={pane.show} openChat={openChat}
@@ -1740,6 +1743,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
                 </View>
               )}
             />
+          </McpAppViewport>
           </ChatPeopleLook>
           </LiveCardIds.Provider>
           </ChatDecisionDepth.Provider>

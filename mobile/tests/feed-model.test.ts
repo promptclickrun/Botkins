@@ -183,12 +183,11 @@ test("the scroll timeline reads a list that runs oldest to newest", () => {
 test("rows that hold a card stay mounted: the newest few, and every one the person touched", () => {
   const text = (n: number) => ({ kind: "message", key: "m" + n, index: n, end: true, latest: false, message: { role: "assistant", text: "reply " + n, time: n } }) as never as feedModel.FeedRow;
   const surface = (n: number) => ({ kind: "message", key: "m" + n, index: n, end: true, latest: false, message: { role: "assistant", text: "", time: n, a2uiSurfaces: [{ surfaceId: "s" + n }] } }) as never as feedModel.FeedRow;
-  const app = (n: number, end = true) => ({ kind: "message", key: "m" + n, index: n, end, latest: false, run: { id: "r" + n, mcpApps: [{ id: "a" + n }] }, message: { role: "assistant", text: "done", time: n } }) as never as feedModel.FeedRow;
+  const app = (n: number) => ({ kind: "mcp-app", key: "m" + n, card: { id: "a" + n } }) as never as feedModel.FeedRow;
   const action = (n: number) => ({ kind: "message", key: "m" + n, index: n, end: false, latest: false, message: { role: "assistant", text: "", time: n, actionCard: { title: "Approve" } } }) as never as feedModel.FeedRow;
   assert.equal(feedModel.holdsCard(text(1)), false);
   assert.equal(feedModel.holdsCard(surface(1)), true);
-  assert.equal(feedModel.holdsCard(app(1)), true, "a run's app view is drawn under its last reply");
-  assert.equal(feedModel.holdsCard(app(1, false)), false, "and under no other reply of the run");
+  assert.equal(feedModel.holdsCard(app(1)), true, "retain the app row itself, even before the first reply");
   assert.equal(feedModel.holdsCard(action(1)), true);
   assert.equal(feedModel.holdsCard(fold), false);
 

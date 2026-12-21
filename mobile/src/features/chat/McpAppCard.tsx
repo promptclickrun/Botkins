@@ -5,21 +5,22 @@
 // to the computer, which sends them only to the card's own server and checks the chat's access each
 // time. A tool that may change something, and a link, ask the person first. Showing the card again
 // never runs the tool again. Without the capability, with rich cards off, or when the view can't be
-// shown, the card is its saved summary.
+// shown, show only the app's identity and status. Old summaries can contain model instructions.
 import { A2uiSurface } from "./A2uiSurface";
 import { appSurface } from "../../../../desktop/src/shared/statusSurface";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { createContext, type ReactNode, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Alert, Linking, StyleSheet, View } from "react-native";
 import { WebView, type WebViewMessageEvent } from "react-native-webview";
 import type { McpAppCard as Card, McpAppView, McpToolResult } from "@/link/types";
-import { usePart } from "@/state/hooks";
+import { useHostCapability } from "@/state/hooks";
 import { api } from "@/state/link";
 import { showToast } from "@/state/store";
 import { allowsLoad, NESTED_FRAME_GUARD } from "@/ui/frame";
-import { radius, ReviewSheet, space, useTheme } from "@/ui";
+import { LoadingGrid, radius, space, T, Tap, useTheme } from "@/ui";
+import { MediaInView } from "./GifMedia";
 import { createMcpHost, deliver, MCP_APP_BRIDGE, mcpAppPage, VIEW_MIN } from "./mcpApp";
 
-/** How long a view may take to say it is ready before the card shows the saved summary instead. */
+/** How long a view may take to say it is ready. */
 const PATIENCE = 20_000;
 const refused = (text: string): McpToolResult => ({ content: [{ type: "text", text }], isError: true });
 
@@ -50,23 +51,41 @@ function rememberHeight(id: string, height: number) {
 
 type Props = { chatId: string; card: Card; rich: boolean };
 
-export function McpAppCard({ chatId, card, rich }: Props) {
-  const supported = usePart("meta")?.capabilities.includes("mcp-apps-v1");
-  const summary = <A2uiSurface rich chatId={chatId} surface={appSurface(card)} />;
-  if (!rich || !supported) return summary;
-  return <ReviewSheet label="Open" title={card.title || card.tool} preview={summary}>
-    <AppView chatId={chatId} card={card} />
-  </ReviewSheet>;
+type Viewport = { available: number; visible: boolean; online: boolean; serverId?: string };
+const AppRoom = createContext<Viewport | null>(null);
+
+// ChatScreen accounts for the keyboard, composer and folded Duo. Keep typing and unrelated
+// stream updates from invalidating every saved card or subscribing each one to the host.
+export function McpAppViewport({ available, visible, online, serverId, children }: Viewport & { children: ReactNode }) {
+  const supported = useHostCapability("mcp-apps-v1", serverId);
+  const value = useMemo(() => supported && online && serverId ? { available, visible, online, serverId } : null,
+    [available, visible, online, serverId, supported]);
+  return <AppRoom.Provider value={value}>{children}</AppRoom.Provider>;
 }
 
-function AppView({ chatId, card }: Omit<Props, "rich">) {
+export function McpAppCard({ chatId, card, rich }: Props) {
+  const viewport = useContext(AppRoom);
+  const inView = useContext(MediaInView);
+  if (!rich || !viewport) return <A2uiSurface rich chatId={chatId} surface={appSurface(card, true)} />;
+  // A recycled row must never bind the previous page to another chat's calls.
+  return <AppView key={`${viewport.serverId}:${chatId}:${card.id}`} chatId={chatId} card={card}
+    visible={inView && viewport.visible} available={viewport.available} />;
+}
+
+function AppView({ chatId, card, visible, available }: Omit<Props, "rich"> & { visible: boolean; available: number }) {
   const { colors, dark } = useTheme();
   const web = useRef<WebView<object>>(null);
   const [view, setView] = useState<McpAppView | null>(null);
   const [phase, setPhase] = useState<"loading" | "ready" | "failed">("loading");
+  const [expanded, setExpanded] = useState(false);
+  const active = useRef(false);
+  useLayoutEffect(() => {
+    active.current = visible && phase !== "failed";
+    return () => { active.current = false; };
+  }, [visible, phase]);
   // A card that scrolls out of the chat's list is mounted again when it comes back. It starts at
   // the height it last had, so the rows under it don't jump while its page loads again.
-  const [height, setHeightNow] = useState(() => lastHeights.get(card.id) ?? 220);
+  const [height, setHeightNow] = useState(() => lastHeights.get(card.id) ?? 400);
   const setHeight = (next: number) => {
     rememberHeight(card.id, next);
     setHeightNow(next);
@@ -74,25 +93,31 @@ function AppView({ chatId, card }: Omit<Props, "rich">) {
   const theme = dark ? "dark" : "light";
 
   useEffect(() => {
+    if (!visible || view || phase !== "loading") return;
     let live = true;
     api["mcpApps.view"](chatId, card.id, { html: true }).then(
-      (found) => live && (found.html ? setView(found) : setPhase("failed")),
+      (found) => live && (found?.id === card.id && found.html?.trim() ? setView(found) : setPhase("failed")),
       () => live && setPhase("failed"),
     );
     return () => {
       live = false;
     };
-  }, [chatId, card.id]);
+  }, [chatId, card.id, visible, view, phase]);
 
   useEffect(() => {
-    if (!view || phase !== "loading") return;
+    if (!visible || phase !== "loading") return;
     const timer = setTimeout(() => setPhase((now) => (now === "loading" ? "failed" : now)), PATIENCE);
     return () => clearTimeout(timer);
-  }, [view, phase]);
+  }, [visible, phase]);
 
   // The host's side of the view, made once for the view it shows.
   const host = useMemo(() => {
     if (!view) return null;
+    // A native alert can take focus. Only the same mounted page may use its answer.
+    const confirm = async (title: string, detail: string, yes: string) => {
+      const page = web.current;
+      return active.current && !!page && (await ask(title, detail, yes)) && web.current === page;
+    };
     return createMcpHost(
       view,
       // The theme is set just below, before the view starts, and told to it as it changes.
@@ -107,7 +132,7 @@ function AppView({ chatId, card }: Omit<Props, "rich">) {
           const detail = isEmailSend
             ? `Send email to ${recipientSummary}${account ? ` via ${account}` : ""} using “${title}” from this view.`
             : "Run “" + title + "” from this view.";
-          if (!(await ask("Allow " + server + "?", detail, "Allow"))) return refused("The person didn't allow this.");
+          if (!(await confirm("Allow " + server + "?", detail, "Allow"))) return refused("The person didn't allow this.");
           const again = await api["mcpApps.callTool"](chatId, card.id, name, args, {
             approved: true,
             ...(approvalId ? { approvalId } : {}),
@@ -123,12 +148,12 @@ function AppView({ chatId, card }: Omit<Props, "rich">) {
           } catch {
             // Not an address: refused below.
           }
-          if (!host || !(await ask("Open " + host + "?", url.length > 200 ? url.slice(0, 200) + "…" : url, "Open"))) return false;
+          if (!host || !(await confirm("Open " + host + "?", url.length > 200 ? url.slice(0, 200) + "…" : url, "Open"))) return false;
           await Linking.openURL(url).catch(() => showToast("Couldn't open that page.", "error"));
           return true;
         },
         size: setHeight,
-        ready: () => setPhase("ready"),
+        ready: () => setPhase(now => now === "loading" ? "ready" : now),
       },
       (message) => web.current?.injectJavaScript(deliver(message)),
     );
@@ -137,26 +162,50 @@ function AppView({ chatId, card }: Omit<Props, "rich">) {
   useEffect(() => () => host?.teardown(), [host]);
 
   // The page is built once for a view: a change of theme is told to it, and it stays as it is.
-  const page = useMemo(() => (view ? mcpAppPage(view, NESTED_FRAME_GUARD) : null), [view]);
+  const source = useMemo(() => view ? { html: mcpAppPage(view, NESTED_FRAME_GUARD), baseUrl: "about:blank" } : null, [view]);
 
   if (phase === "failed") return <A2uiSurface rich chatId={chatId} surface={appSurface(card, true)} />;
   const name = card.title || card.tool;
+  // Expand in place: moving the page to a modal would recreate its JS state and bridge.
+  const compact = Math.min(height, 400, Math.floor(available * 0.56));
+  // Bound the whole card. Yoga reserves the actual wrapped header and padding first,
+  // then shrinks only the frame. Leave room to drag chat outside a short expanded page.
+  const budget = expanded ? available : Math.floor(available * 0.8);
+  const border = view?.prefersBorder !== false;
+  const ready = phase === "ready";
   return (
-    <View style={{ backgroundColor: view?.prefersBorder === false ? "transparent" : colors.surface, borderRadius: radius.lg, borderWidth: view?.prefersBorder === false ? 0 : StyleSheet.hairlineWidth, borderColor: colors.line, padding: view?.prefersBorder === false ? 0 : space.md, gap: space.sm }}>
-      <A2uiSurface rich chatId={chatId} surface={appSurface(card)} />
-      <View style={{ height: Math.max(VIEW_MIN, height), opacity: phase === "ready" ? 1 : 0, backgroundColor: phase === "ready" ? "transparent" : colors.sunken, borderRadius: radius.sm }}>
-        {page && (
+    <View style={{ maxHeight: budget, backgroundColor: border ? colors.surface : "transparent", borderRadius: radius.lg,
+      borderWidth: border ? StyleSheet.hairlineWidth : 0, borderColor: colors.line, paddingHorizontal: border ? space.md : 0,
+      paddingVertical: border && available >= 260 ? space.md : 0, gap: space.sm }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <A2uiSurface inlineStatus rich chatId={chatId} surface={appSurface(card)} />
+        </View>
+        <Tap disabled={!ready} accessibilityRole="button" accessibilityState={{ expanded }}
+          accessibilityLabel={`${expanded ? "Collapse" : "Expand"} ${name}`} onPress={() => setExpanded(value => !value)}
+          style={{ minHeight: 44, minWidth: 44, maxWidth: "45%", justifyContent: "center", paddingHorizontal: space.sm }}>
+          <T variant="subhead" weight="600" color="accentText">{expanded ? "Collapse" : "Expand"}</T>
+        </Tap>
+      </View>
+      <View style={{ height: expanded ? Math.min(800, available) : Math.max(VIEW_MIN, compact), flexShrink: 1, overflow: "hidden", borderRadius: radius.sm }}>
+        {!ready && visible && <LoadingGrid label="Loading app" style={[StyleSheet.absoluteFill, { alignItems: "center", justifyContent: "center" }]} />}
+        {source && (visible || ready) && (
           <WebView<object>
             ref={web}
             accessibilityLabel={name + " from " + card.server}
-            source={{ html: page, baseUrl: "about:blank" }}
+            source={source}
             originWhitelist={["*"]}
             onShouldStartLoadWithRequest={(request) => allowsLoad(request.url, request.isTopFrame !== false)}
             injectedJavaScriptBeforeContentLoaded={MCP_APP_BRIDGE}
-            onMessage={(event: WebViewMessageEvent) => void host?.receive(event.nativeEvent.data)}
+            onMessage={(event: WebViewMessageEvent) => { if (active.current) void host?.receive(event.nativeEvent.data); }}
             onError={() => setPhase("failed")}
-            style={{ backgroundColor: "transparent" }}
-            scrollEnabled={false}
+            onRenderProcessGone={() => setPhase("failed")}
+            onContentProcessDidTerminate={() => setPhase("failed")}
+            style={{ backgroundColor: "transparent", opacity: ready ? 1 : 0 }}
+            pointerEvents={ready ? "auto" : "none"}
+            scrollEnabled={expanded}
+            nestedScrollEnabled={expanded}
+            bounces={false}
             javaScriptEnabled
             javaScriptCanOpenWindowsAutomatically={false}
             setSupportMultipleWindows={false}

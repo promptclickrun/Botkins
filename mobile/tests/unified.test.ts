@@ -223,6 +223,20 @@ test("a section on a second computer scopes its agent choices and matching chats
   assert.deepEqual((secondary.chats as { matchedSectionIds: string[] }[])[0]!.matchedSectionIds, [scopeId("remote", "s")]);
 });
 
+test("only the owning chat selects the computer for an MCP App, never the page's arguments", () => {
+  const ctx = { primaryId: "a", settingsHostId: "b", poolIds: ["a", "b"] };
+  const scopedText = scopeId("b", "station");
+  for (const [method, args] of [
+    ["mcpApps.callTool", ["card", "select", { label: scopedText }]],
+    ["mcpApps.readResource", ["card", scopedText]],
+    ["mcpApps.view", ["card", { html: true }]],
+  ] as const) {
+    assert.deepEqual(routeMobileCall(method, ["chat", ...args], ctx), { kind: "single", hostId: "a", args: ["chat", ...args] });
+    assert.deepEqual(routeMobileCall(method, [scopeId("b", "chat"), ...args], ctx), { kind: "single", hostId: "b", args: ["chat", ...args] });
+    assert.equal(routeMobileCall(method, [scopeId("missing", "chat"), ...args], ctx).kind, "unavailable");
+  }
+});
+
 test("routeMobileCall routes scoped IDs, explicit addBot hostId, settings calls, and fanouts", () => {
   const secondaryChat = scopeId("host-b", "chat-b");
   const secondaryReq = scopeId("host-b", "req-b");

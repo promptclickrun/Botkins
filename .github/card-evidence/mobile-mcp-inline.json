@@ -1,0 +1,66 @@
+[
+  {
+    "source": "mobile/src/features/chat/ChatScreen.tsx",
+    "client": "mobile",
+    "route": "Chat timeline before and after a final reply",
+    "action": "Build the live and completed timelines, including a turn without a text reply.",
+    "outcome": "The same row key owns the app in each timeline. Native feed gestures remain unverified.",
+    "test": "mobile/tests/reply-experience.test.ts"
+  },
+  {
+    "source": "mobile/src/features/chat/turn.ts",
+    "client": "mobile",
+    "route": "Direct and group chat completion",
+    "action": "Add a reply to a turn that already has an app, including a live group reply.",
+    "outcome": "The app row stays unique. The reply supplies the index for its message actions.",
+    "test": "mobile/tests/reply-experience.test.ts"
+  },
+  {
+    "source": "mobile/src/features/chat/feedModel.ts",
+    "client": "mobile",
+    "route": "Retained chat cards",
+    "action": "Check which live and saved rows count as interactive cards.",
+    "outcome": "The app has its own retained row before and after completion. Recent and touched rows stay in the list.",
+    "test": "mobile/tests/feed-model.test.ts"
+  },
+  {
+    "source": "mobile/src/features/chat/McpAppCard.tsx",
+    "client": "mobile",
+    "route": "Inline app, expansion and return to chat",
+    "action": "Initialize a synthetic app, request an oversized frame, expand and collapse at 280, 580 and 310 points, then leave and return to the row.",
+    "outcome": "One saved read, one result delivery, same mounted WebView and no tool calls, receipts or continuations. Yoga bounded the whole card, including in a 160 pt space. Native scrolling was checked by props only.",
+    "test": "mobile/tests/mcp-app-card.test.ts"
+  },
+  {
+    "source": "mobile/src/features/chat/Messages.tsx",
+    "client": "mobile",
+    "route": "Saved reply with a legacy card",
+    "action": "Expand a live app, add the saved response through the feed timeline, collapse and disconnect the computer.",
+    "outcome": "One heading and one mounted WebView retain expansion when the final reply arrives. Offline shows View unavailable without the page or model directions. No A2UI action fires.",
+    "test": "mobile/tests/a2ui-surface.test.ts"
+  },
+  {
+    "source": "desktop/src/shared/statusSurface.ts",
+    "client": "desktop and mobile",
+    "route": "App identity and unavailable status",
+    "action": "Project a legacy card containing instructions and matching source and title with and without the warning.",
+    "outcome": "The shared projection contains one title and no model text. Desktop launcher and Studio behavior are unchanged.",
+    "test": "mobile/tests/mcp-app-card.test.ts"
+  },
+  {
+    "source": "desktop/desktop/mcp-apps.mjs",
+    "client": "host",
+    "route": "Saved app and older clients",
+    "action": "Call a view tool, read its saved page twice and compare parallel calls with separate inputs.",
+    "outcome": "The model still gets its text. Each page gets its original result and private UI data. Synced summaries contain neutral copy. Reopening never repeats the originating call.",
+    "test": "desktop/test/mcp-apps.test.mjs"
+  },
+  {
+    "source": "mobile/src/state/unified.ts",
+    "client": "mobile",
+    "route": "Page calls with two paired computers",
+    "action": "Route view, resource and tool requests with host-shaped arguments to each chat and to an absent host.",
+    "outcome": "Only the chat selects the computer. Arguments stay intact and an absent computer cannot fall back to another one.",
+    "test": "mobile/tests/unified.test.ts"
+  }
+]

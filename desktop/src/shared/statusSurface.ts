@@ -54,6 +54,9 @@ export function projectSurface(card: ProjectCard, name: (id: string) => string |
 }
 
 export function appSurface(card: { id: string; server: string; tool: string; title?: string; summary?: string }, failed = false) {
-  return statusSurface({ id: `app-${card.id}`, title: card.title || card.tool, caption: card.server, summary: card.summary,
+  // Saved summaries are clipped model output, not display copy. This also covers cards from older hosts.
+  const title = card.title || card.tool;
+  const caption = card.server.trim().toLowerCase() === title.trim().toLowerCase() ? undefined : card.server;
+  return statusSurface({ id: `app-${card.id}`, title, caption,
     ...(failed && { badge: { label: "View unavailable", tone: "warning" } }) });
 }

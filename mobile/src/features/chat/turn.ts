@@ -80,7 +80,7 @@ export type Item =
     }
   /** Text the bot wrote before it moved on: an interim message, or a piece this phone noted from an older computer. */
   | { kind: "text"; key: string; text: string; /** The turn ended right after it. */ unfinished?: boolean; /** True only on the newest interim update of a currently running turn. */ active?: boolean }
-  | { kind: "mcp-app"; key: string; card: McpAppCard }
+  | { kind: "mcp-app"; key: string; card: McpAppCard; reply?: { message: Message; index: number; run: Run } }
   /** The computer's screen, where a bot showed it (a side pane tab of kind "screen"). */
   | { kind: "screen"; key: string; panel: PanePanel }
   /** Image generation mount: a picture a bot made, where it made it (imageRow.ts, ImageGenRow.tsx). */
@@ -529,10 +529,12 @@ export function chatTimeline(input: TimelineInput): Item[] {
     );
   const inlineRunOf = (run: Run) => filterRunForWorkerLedger(run, input.ledgerWorkerIds);
 
-  // Messages owns the view once the final reply exists. Until then a view can
-  // arrive even before the first word, or be the only result of a turn.
-  const showApps = (run: Run) => {
-    for (const card of run.mcpApps ?? []) items.push({ kind: "mcp-app", key: "app:" + run.id + ":" + card.id, card });
+  // Keep the same keyed row when the final reply arrives. Moving a page inside that
+  // message would discard its selection and restart its bridge. Only its hold menu changes.
+  const showApps = (run: Run, index?: number) => {
+    if (!run.mcpApps?.length) return;
+    const reply = index === undefined ? undefined : { message: messages[index], index: from + index, run };
+    for (const card of run.mcpApps) items.push({ kind: "mcp-app", key: "app:" + run.id + ":" + card.id, card, reply });
   };
   const block = (runId: string) => {
     done.add(runId);
@@ -662,7 +664,7 @@ export function chatTimeline(input: TimelineInput): Item[] {
     const thinking = !liveThinking ? "" : thought ? thought.text.trim() : !run.reasoning?.length ? (input.live?.thinking ?? "").trim() : "";
     const ids = liveThinking && thought ? [thought.id] : run.reasoning?.length ? [] : undefined;
     items.push(...kept(), ...live(run, thinking, group ? rest : rest.replace(/^\s+/, ""), offset, ids, group ? "raw" : "segment"));
-    if (!group || !replies.length) showApps(run);
+    showApps(run, group ? replies.at(-1) : undefined);
   };
 
   /**
@@ -801,7 +803,7 @@ export function chatTimeline(input: TimelineInput): Item[] {
     }
     if (ending) items.push({ kind: "ended", key: "e" + run.id, run, ending, retry: run.id === lastAsked && !working, ...(lined && { lined: true as const }) });
     if (writing) items.push(...live(run, "", (input.live?.stream ?? "").slice(offset), offset, undefined, group ? "raw" : "segment"));
-    if (!replies.length) showApps(run);
+    showApps(run, replies.at(-1));
   };
 
   const lastIndexByRun = new Map<string, number>();
