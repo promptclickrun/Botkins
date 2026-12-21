@@ -586,7 +586,8 @@ test("End-to-end LPT flow: fake Link API + WebMCP checkout, final-submit total m
 
   // Simulated checkout page total (first mismatched at $42.00, then updated & matched at $35.00)
   let currentCheckoutTotal = 4200;
-  let checkoutId = "cart-1";
+  const checkoutId = "cart-1";
+  let protectedTab = false;
   let capturedLptToken = null;
   let submittedCheckout = false;
 
@@ -595,7 +596,7 @@ test("End-to-end LPT flow: fake Link API + WebMCP checkout, final-submit total m
     call: async (name) => {
       if (name === "browser_tabs") {
         return {
-          tabs: [{ id: 101, url: "https://checkout.stripe.com/c/pay/cs_test_1", title: "Stripe Press Checkout" }],
+          tabs: [{ id: 101, ...(protectedTab ? { url:'',paymentLocked:true } : {url:'https://checkout.stripe.com/c/pay/cs_test_1'}) }],
         };
       }
       return {};
@@ -701,17 +702,21 @@ test("End-to-end LPT flow: fake Link API + WebMCP checkout, final-submit total m
   assert.equal(parsedMismatch.submitRefused, "amount_mismatch");
   assert.equal(parsedMismatch.pageTotal, 4200);
   assert.equal(parsedMismatch.approvedAmount, 3500);
-  assert.match(parsedMismatch.message, /updateAmount|re-approval/i);
+  assert.equal(parsedMismatch.status, 'invalid');
+  assert.match(parsedMismatch.message, /before submission/);
+  assert.doesNotMatch(parsedMismatch.message, /check (with |the )?merchant|re-approval/i);
   assert.equal(submittedCheckout, false);
   assert.equal(capturedLptToken, SENTINEL_LPT, "extension received the LPT directly from host");
   assertNoSentinelLeaks(mismatchOut, "payment_fill mismatch output");
 
   // 3. When checkout page total equals approved amount ($35.00), final submit succeeds
   currentCheckoutTotal = 3500;
+  protectedTab = true;
   await assert.rejects(() => tools.payment_fill.handler({ handle: parsedReq.handle, tabId: 101, submit: true }), /no longer active/);
-  checkoutId = "cart-2";
   state.pollSequence.push({ status: "approved" });
   const fresh = JSON.parse(await requestPurchase());
+  assert.notEqual(fresh.handle, parsedReq.handle);
+  assert.notEqual(fresh.id, parsedReq.id);
   await reviewPurchase(payments, chat, run);
   const fillOut = await tools.payment_fill.handler({
     handle: fresh.handle,
@@ -719,6 +724,9 @@ test("End-to-end LPT flow: fake Link API + WebMCP checkout, final-submit total m
     submit: true,
   });
   const parsedFill = JSON.parse(fillOut);
+  assert.equal(parsedFill.status, 'submitted');
+  assert.equal(parsedFill.ordered, false);
+  assert.equal(parsedFill.failureStage, undefined);
   assert.equal(parsedFill.applied, true);
   assert.equal(parsedFill.submitted, true);
   assert.equal(parsedFill.pageTotal, 3500);
@@ -2797,7 +2805,7 @@ test("changed order after Link approval but before fill voids the approval first
   assert.equal(f.seen.credentials, 0);
 });
 
-test("changed order after dispatch is refused, never re-requested", async (t) => {
+test("a finished fill permits a new Link review without reusing the old approval", async (t) => {
   const f = supersedeFixture(t, { status: "approved" });
   const first = JSON.parse(await f.tools.payment_request(f.args(3500)));
   await reviewPurchase(f.payments, f.one.chat, f.one.run);
@@ -2805,8 +2813,11 @@ test("changed order after dispatch is refused, never re-requested", async (t) =>
   assert.equal(filled.status, "filled");
   assert.equal(f.seen.fills, 1);
   f.setCart(4200);
-  await assert.rejects(() => f.tools.payment_request(f.args(4200)), /already attempted.*Do not order again/);
-  assert.equal(f.seen.created.length, 1);
+  const fresh = JSON.parse(await f.tools.payment_request(f.args(4200)));
+  assert.notEqual(fresh.id, first.id);
+  assert.equal(f.seen.created.length, 2);
+  assert.equal(f.seen.fills, 1);
+  await assert.rejects(f.tools.payment_fill({ handle:first.handle, tabId:7 }), /no longer active/);
   assert.equal(f.seen.cancels.length, 0);
 });
 
@@ -2819,6 +2830,28 @@ test("changed order from another chat or tab keeps the existing review", async (
   assert.equal(f.seen.created.length, 1);
   assert.equal(f.seen.cancels.length, 0);
   assert.equal(JSON.parse(await f.tools.payment_status({ handle: first.handle })).status, "pending_approval");
+});
+
+test('simultaneous Link calls start one spend and release the creation guard on failure', async t => {
+  const f = supersedeFixture(t);
+  const create = f.wallet.createSpendRequest;
+  const gate = Promise.withResolvers();
+  let calls = 0;
+  f.wallet.createSpendRequest = async () => { calls++; return gate.promise; };
+  const first = f.tools.payment_request(f.args(3500));
+  await new Promise(resolve => setImmediate(resolve));
+  const second = f.tools.payment_request(f.args(3500));
+  const stopped = Promise.allSettled([first,second]);
+  await new Promise(resolve => setImmediate(resolve));
+  gate.reject(new Error('connection closed'));
+  const results = await stopped;
+  assert.equal(results[1].reason.message, results[0].reason.message);
+  assert.equal(calls, 1);
+  f.wallet.createSpendRequest = create;
+  const [one,two] = await Promise.all([f.tools.payment_request(f.args(3500)),f.tools.payment_request(f.args(3500))]);
+  assert.equal(JSON.parse(one).status,'pending_approval');
+  assert.equal(JSON.parse(one).handle, JSON.parse(two).handle);
+  assert.equal(f.seen.created.length,1);
 });
 
 test("identical terms resent while active return the existing review", async (t) => {

@@ -97,11 +97,12 @@ test("paired live control delivers a private frame and owner input through the e
   await working.request("stop", owner);
 });
 
-for (const open of [native, paired]) for (const scenario of ["card", "link_pay_token", "change", "unconfirmed", "wrongReceipt", "noCurrency", "fill", "navigate", "navigateToken"]) {
+for (const open of [native, paired]) for (const scenario of ["card", "link_pay_token", "change", "unconfirmed", "wrongReceipt", "noCurrency", "fill", "navigate", "navigateToken", ...(open === paired ? ['repeat','repeatToken'] : [])]) {
   test(`${open.name} guarded checkout: ${scenario}`, { skip: !executable && "No Chromium binary" }, async t => {
     const dir = mkdtempSync(join(tmpdir(), "checkout-fixture-"));
     const navigate = scenario.startsWith("navigate");
-    const token = scenario === "link_pay_token" || scenario === "navigateToken";
+    const repeat = scenario.startsWith('repeat');
+    const token = scenario === "link_pay_token" || scenario === "navigateToken" || scenario === 'repeatToken';
     const processing = Promise.withResolvers();
     const confirmed = Promise.withResolvers();
     const events = [];
@@ -138,6 +139,7 @@ for (const open of [native, paired]) for (const scenario of ["card", "link_pay_t
           document.querySelector('button').onclick = () => {
             if (${navigate}) { location.assign('/click'); return; }
             fetch('/click');
+            if (${repeat}) return;
             if (${scenario === "wrongReceipt"}) document.querySelector('form').dataset.checkoutId = 'other-cart';
             document.querySelector('form').innerHTML = '<h1 data-order-id="order-17">${scenario === "unconfirmed" ? "Processing" : "Order confirmed"}</h1><div id="order-total">Total $35.00</div>';
           };
@@ -147,9 +149,10 @@ for (const open of [native, paired]) for (const scenario of ["card", "link_pay_t
     const origin = `http://127.0.0.1:${server.address().port}`;
     t.after(() => { server.closeAllConnections(); server.close(); });
     t.after(() => rmSync(dir, { recursive: true, force: true }));
-    const { tabId, call, loseSubmitReply } = await open(t, dir, origin + "/");
+    const { tabId, call, loseSubmitReply, page, worker } = await open(t, dir, origin + "/");
     const credentialType = token ? "link_pay_token" : "card";
-    const inspect = (phase, checkoutId) => call("paymentInspect", { phase, origin, credentialType, tabId, checkoutId });
+    let idempotencyKey = repeat ? 'botkins_' + 'a'.repeat(64) : 'synthetic-checkout';
+    const inspect = (phase, checkoutId) => call("paymentInspect", { phase, origin, credentialType, tabId, checkoutId, ...(repeat && {idempotencyKey}) });
     const quote = await inspect("review");
     if (scenario === "noCurrency") {
       assert.equal(quote.supported, false);
@@ -165,7 +168,7 @@ for (const open of [native, paired]) for (const scenario of ["card", "link_pay_t
     assert.deepEqual((await inspect("fill")).checkout, expectedOrder);
     if (scenario !== "fill") assert.deepEqual((await inspect("submit")).checkout, expectedOrder);
     const fill = order => call(token ? "paymentLptFill" : "paymentCardFill", { origin, tabId, expectedAmount: 3500, currency: "usd",
-      expectedOrder: order, idempotencyKey: "synthetic-checkout", submit: scenario !== "fill", ...(token ? { merchantAccountId: "acct_synthetic", token: "synthetic-only" } :
+      expectedOrder: order, idempotencyKey, submit: scenario !== "fill", ...(token ? { merchantAccountId: "acct_synthetic", token: "synthetic-only" } :
         { card: { number: "4242424242424242", expMonth: 12, expYear: 2030 } }) });
     const refused = await fill({ ...expectedOrder, delivery: "Overnight" });
     assert.equal(refused.submitRefused, "order_mismatch");
@@ -177,6 +180,34 @@ for (const open of [native, paired]) for (const scenario of ["card", "link_pay_t
     assert.equal(result.secretTabProtected, true, JSON.stringify(result));
     const submit = !["change", "fill"].includes(scenario);
     assert.equal(result.submitted, navigate ? null : submit, JSON.stringify(result));
+    if (repeat) {
+      const first = idempotencyKey;
+      assert.equal((await inspect('review')).supported, false);
+      assert.equal((await fill(expectedOrder)).submitted, false);
+      const current = await page.evaluateHandle(() => document);
+      idempotencyKey = 'botkins_' + 'b'.repeat(64);
+      const other = await worker.evaluate(async args => {
+        const prev = controller.serverId;
+        controller.serverId = 'other';
+        try { return await controller.runPaymentInspect(args); }
+        finally { controller.serverId = prev; }
+      }, {phase:'review',tabId,origin,credentialType,idempotencyKey});
+      assert.equal(other.supported, false);
+      assert.deepEqual((await inspect('review')).checkout, expectedOrder);
+      assert.deepEqual((await inspect('fill')).checkout, expectedOrder);
+      assert.deepEqual((await inspect('submit')).checkout, expectedOrder);
+      const next = idempotencyKey;
+      idempotencyKey = first;
+      assert.equal((await fill(expectedOrder)).submitted, false);
+      idempotencyKey = next;
+      assert.equal((await fill(expectedOrder)).submitted, true);
+      assert.equal((await fill(expectedOrder)).submitted, false);
+      assert.equal(await current.evaluate(doc => doc === document), true);
+      assert.equal(await worker.evaluate(async tabId => controller.isTabPaymentLocked(await chrome.tabs.get(tabId)), tabId), true);
+      await new Promise(resolve => setTimeout(resolve,50));
+      assert.equal(events.filter(e => e === '/click').length,2);
+      return;
+    }
     if (navigate) {
       assert.equal(result.submitUnknown, true);
       assert.equal(result.filled, true);

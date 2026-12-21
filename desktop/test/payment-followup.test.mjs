@@ -13,54 +13,49 @@ function fixture(t) {
     intent: "purchase", dispatched: true, tabId: 7, browserDeviceId: "native", credentialType: "wallet", test: true };
   const dir = tempDir(t);
   const ws = { state: { bots: [bot], chats: [chat] }, peopleOf: () => ({ invited: [] }), save() {}, notify() {} };
-  const open = read => {
+  const open = () => {
     ws.vault = new Vault(dir);
-    const q = new PaymentFollowup(ws, read, () => time);
+    const q = new PaymentFollowup(ws, () => time);
     t.after(() => q.close());
     q.recover();
     return q;
   };
-  const receipt = { ...order, orderId: "ORDER-1", status: "confirmed", verified: true };
-  return { open, state, chat, bot, ws, receipt, advance: minutes => { time += minutes * 60_000; } };
+  return { open, state, chat, bot, ws, advance: minutes => { time += minutes * 60_000; } };
 }
 
-test("receipt checks survive a restart and report a matching merchant order once", async t => {
+test("legacy pending checks become quiet status records on restart without storing cart or session details", t => {
   const f = fixture(t);
-  const queue = f.open(() => assert.fail());
-  assert.equal(queue.track(f.state), true);
-  queue.finish({ ...f.state, status: "invalid" }); // A transport failure after dispatch is still uncertain.
+  const queue = f.open();
+  queue.save({version:1, handle:f.state.handle, chatId:f.chat.id, botId:f.bot.id, review:'approved',
+    status:'uncertain', started:Date.now(), next:Date.now()+1000, order:f.state.order, tabId:7, acp:{store:'store.test'}});
   queue.close();
-  let reads = 0;
-  const next = f.open(async row => { reads++; assert.equal(row.tabId, 7); return reads === 1 ? { ...f.receipt, checkoutId: "other" } : f.receipt; });
-  f.advance(9); await next.drain(); assert.equal(reads, 0);
-  f.advance(1); await next.drain(); assert.equal(reads, 1); assert.equal(f.chat.messages.length, 0);
-  f.advance(20); await Promise.all([next.drain(), next.drain()]);
-  assert.equal(reads, 2); assert.equal(f.chat.messages.length, 1);
-  assert.match(f.chat.messages[0].text, /ORDER-1/);
-  assert.equal(next.status(f.state.handle, f.chat, f.bot).ordered, true);
+  const next = f.open();
+  f.advance(31); next.expire();
+  assert.equal(f.chat.messages.length, 0);
+  assert.doesNotMatch(JSON.stringify(next.get(f.state.handle)), /"next"|tabId|store.test|"acp"/);
+  assert.partialDeepStrictEqual(next.status(f.state.handle, f.chat, f.bot), {status:'uncertain',ordered:false,review:'approved'});
   assert.equal(next.status(f.state.handle, f.chat, { id: "other" }), undefined);
   assert.equal(next.status(f.state.handle, { id: "other" }, f.bot), undefined);
-  assert.equal(next.get(f.state.handle).order, undefined);
-  next.close(); const last = f.open(() => assert.fail());
-  f.advance(31 * 1440); await last.drain(); assert.equal(last.get(f.state.handle), undefined);
+  assert.equal(next.status(f.state.handle, {...f.chat,activeFork:'other'}, f.bot), undefined);
+  f.advance(31 * 1440); next.expire(); assert.equal(next.get(f.state.handle), undefined);
 });
 
-test("unknown outcome remains unknown, no duplicate notification and no background model turn", async t => {
-  const f = fixture(t); let reads = 0;
-  const queue = f.open(() => { reads++; throw new Error("offline"); });
+test("unknown outcome remains unknown until a matching receipt arrives, without chat notifications", t => {
+  const f = fixture(t);
+  const queue = f.open();
   queue.track(f.state);
-  f.advance(10); await queue.drain(); f.advance(20); await queue.drain(); f.advance(60); await queue.drain();
-  assert.equal(reads, 2); assert.equal(f.chat.messages.length, 1);
-  assert.match(f.chat.messages[0].text, /no matching receipt/);
-  assert.equal(queue.status(f.state.handle, f.chat, f.bot).ordered, false);
+  queue.finish({...f.state, status:'invalid'});
+  f.advance(90); queue.expire();
+  assert.equal(f.chat.messages.length, 0);
+  assert.equal(queue.status(f.state.handle, f.chat, f.bot).status, 'uncertain');
+  queue.finish({...f.state, status:'ordered', orderId:'ORDER-1'});
+  queue.close();
+  assert.partialDeepStrictEqual(f.open().status(f.state.handle, f.chat, f.bot), {ordered:true, orderId:'ORDER-1'});
 });
 
-test("immediate completion, stopped access and fill-only actions cannot schedule additional activity", async t => {
-  const f = fixture(t); let reads = 0;
-  const q = f.open(() => { reads++; });
+test("fill-only actions do not create an order record", t => {
+  const f = fixture(t);
+  const q = f.open();
   q.track({ ...f.state, intent: "fill" }); assert.equal(q.pending.size, 0);
-  q.track(f.state); q.finish({ ...f.state, orderId: "ORDER-1" });
-  const other = { ...f.state, handle: `pay_${randomUUID()}` }; q.track(other);
-  f.ws.peopleOf = () => ({ invited: ["member"] }); f.advance(40); await q.drain();
-  assert.equal(reads, 0); assert.equal(f.chat.messages.length, 0); assert.equal(q.get(other.handle), undefined);
+  assert.equal(q.get(f.state.handle), undefined);
 });

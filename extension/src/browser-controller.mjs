@@ -43,7 +43,7 @@ const CDP_VERSION = "1.3";
 const DOM_DRIVER_FILE = "dist/dom-driver.js";
 const SECRET_TAB_ERROR = "This tab holds a securely filled value. Submit the form or navigate first.";
 const PAYMENT_LOCKED_ERROR =
-  "This tab holds an active payment credential and is payment-locked until navigation or close. Use payment_fill with submit: true for verified checkout submission.";
+  "This tab holds an active payment credential and is payment-locked. For a new purchase, use payment_request on this same tab.";
 const SECRET_TABS_SESSION_KEY = "botkinsSecretTabs";
 
 function isLoopbackHost(hostname) {
@@ -441,6 +441,13 @@ function proofArgs(args, phase, merchantAccountId = args.merchantAccountId) {
 }
 
 const orderRefusal = () => ({ filled: false, submitted: false, secretTabProtected: false, submitRefused: "order_mismatch" });
+const isPurchaseKey = key => typeof key === 'string' && /^botkins_[a-f0-9]{64}$/.test(key);
+
+// Keep request identities scoped to this protected document and paired host.
+function paymentOwner(info) {
+  if (!info?.paymentToken || typeof info.paymentHost !== 'string' || !info.paymentHost || !Array.isArray(info.spent)) return {};
+  return { paymentHost: info.paymentHost, spent: info.spent.filter(isPurchaseKey) };
+}
 
 export function wipeAskSecrets(ask) {
   if (!ask || typeof ask !== "object" || !ask.args || typeof ask.args !== "object") return;
@@ -617,6 +624,7 @@ export class TabLockRegistry {
                   docToken: typeof v.docToken === "string" ? v.docToken : existing.docToken || "",
                   documentId: typeof v.documentId === "string" ? v.documentId : existing.documentId || "",
                   paymentToken: true,
+                  ...paymentOwner(v),
                   lockGen: ++this._lockGen,
                 });
               }
@@ -628,6 +636,7 @@ export class TabLockRegistry {
               docToken: typeof v.docToken === "string" ? v.docToken : "",
               ...(typeof v.documentId === "string" && v.documentId ? { documentId: v.documentId } : {}),
               ...(v.paymentToken === true && { paymentToken: true }),
+              ...paymentOwner(v),
               ...(v.navigating === true && v.paymentToken !== true && { navigating: true }),
               lockGen: ++this._lockGen,
             });
@@ -701,6 +710,7 @@ export class TabLockRegistry {
         docToken: typeof info?.docToken === "string" ? info.docToken : "",
         ...(typeof info?.documentId === "string" && info.documentId ? { documentId: info.documentId } : {}),
         ...(info?.paymentToken === true && { paymentToken: true }),
+        ...paymentOwner(info),
         lockGen,
       };
     }
@@ -771,6 +781,7 @@ export class BrowserController {
     this.uploadScreenshot = uploadScreenshot;
     this.locks = lockRegistry || new TabLockRegistry();
     this.submittedOrders = new Map(); // Per paired host, never shared through the lock registry.
+    this.freshReviews = new Map();
     // Test-only constructor override for loopback cross-origin payment iframes; never populated from wire args.
     this.testPaymentIframeOrigins = Array.isArray(testPaymentIframeOrigins)
       ? testPaymentIframeOrigins
@@ -802,6 +813,7 @@ export class BrowserController {
       chrome.tabs.onRemoved.addListener((tabId) => {
         this.tabRefs.delete(tabId);
         this.submittedOrders.delete(tabId);
+        this.freshReviews.delete(tabId);
         this.attached.delete(tabId);
         void this.clearSecretTab(tabId);
       });
@@ -2229,6 +2241,28 @@ export class BrowserController {
     return result;
   }
 
+  // A new host purchase can use the protected document. Snapshots, scripts,
+  // other hosts and old spends never gain access to the card fields.
+  canReviewPayment(tabId, args, documentId) {
+    const entry = this.secretTabs.get(tabId);
+    return entry?.paymentToken && this.serverId && entry.paymentHost === this.serverId &&
+      entry.origin === args.origin && documentId && entry.documentId === documentId &&
+      isPurchaseKey(args.idempotencyKey) && !entry.spent.includes(args.idempotencyKey);
+  }
+
+  canFillPayment(tabId, args, documentId) {
+    if (!this.secretTabs.has(tabId) && !this.submittedOrders.has(tabId)) return true;
+    return args.submit === true && this.canReviewPayment(tabId, args, documentId) &&
+      this.freshReviews.get(tabId) === args.idempotencyKey;
+  }
+
+  paymentRecord(tabId, args) {
+    this.freshReviews.delete(tabId);
+    this.submittedOrders.delete(tabId);
+    if (!args.expectedOrder || !this.serverId || !isPurchaseKey(args.idempotencyKey)) return {};
+    return { paymentHost: this.serverId, spent: [...(this.secretTabs.get(tabId)?.spent ?? []), args.idempotencyKey] };
+  }
+
   // Internal Link Pay Token inspection (`payment.inspect`).
   // Prefers WebMCP (`get_link_pay_token_merchant` + `set_link_pay_token`) in verified same-origin or
   // *.stripe.com frames, falling back to Stripe-documented DOM attributes in verified *.stripe.com frames.
@@ -2269,12 +2303,18 @@ export class BrowserController {
       this.submittedOrders.delete(tabId);
       return proof;
     }
-    if (this.secretTabs.has(tabId) || (args.phase && !["review", "fill", "submit"].includes(args.phase))) return { supported: false };
+    await this.hydrateSecretTabs();
+    const repeat = this.secretTabs.has(tabId);
+    if (args.phase && !["review", "fill", "submit"].includes(args.phase)) return { supported: false };
+    if (repeat && (!args.phase || !this.canReviewPayment(tabId,args,frameMetaById.get(0)?.documentId) ||
+      (args.phase !== 'review' && this.freshReviews.get(tabId) !== args.idempotencyKey))) return { supported:false };
     const inspect = async (method) => {
       if (!args.phase) return method;
       const phase = args.phase === "review" ? "quote" : "recheck";
-      const proof = await this.readOrder(tab, frameMetaById.get(0), proofArgs(args, phase, method.merchantAccountId));
+      const proof = await this.readOrder(tab, frameMetaById.get(0), { ...proofArgs(args, phase, method.merchantAccountId),
+        ...(repeat && phase === 'quote' && { newPurchase:true }) });
       if (!proof?.checkout || (method.pageTotal != null && proof.checkout.amount !== method.pageTotal)) return { supported: false };
+      if (repeat && phase === 'quote') this.freshReviews.set(tabId,args.idempotencyKey);
       return { ...method, ...proof, merchantName: proof.checkout.merchantName, pageTotal: proof.checkout.amount };
     };
     if (args.phase && args.credentialType === "card") {
@@ -2423,7 +2463,8 @@ export class BrowserController {
         };
         const pinnedFrames = targetFrameId === 0 ? [topFrameMeta] : [topFrameMeta, targetFrameMeta];
         const guard = args.expectedOrder !== undefined || (submit && args.idempotencyKey !== undefined);
-        if (guard && (this.secretTabs.has(rawTabId) || this.submittedOrders.has(rawTabId))) return { ...orderRefusal(), secretTabProtected: true };
+        await this.hydrateSecretTabs();
+        if (guard && !this.canFillPayment(rawTabId, args, topFrameMeta.documentId)) return { ...orderRefusal(), secretTabProtected: true };
         if (guard && (!args.expectedOrder || !account || account !== args.merchantAccountId || !targetFrameMeta.documentId ||
             !(await this.readOrder(tab, topFrameMeta, proofArgs(args, "check")))?.verified)) return orderRefusal();
 
@@ -2499,6 +2540,7 @@ export class BrowserController {
             docToken,
             documentId: topFrameMeta.documentId || "",
             paymentToken: true,
+            ...this.paymentRecord(tab.id,args),
           },
           { requireDurable: true },
         );
@@ -2789,7 +2831,8 @@ export class BrowserController {
 
         const primaryCardFrame = fieldAssignment.get("number");
         const guard = args.expectedOrder !== undefined || (submit && args.idempotencyKey !== undefined);
-        if (guard && (this.secretTabs.has(rawTabId) || this.submittedOrders.has(rawTabId))) return { ...orderRefusal(), secretTabProtected: true };
+        await this.hydrateSecretTabs();
+        if (guard && !this.canFillPayment(rawTabId, args, topFrame.documentId)) return { ...orderRefusal(), secretTabProtected: true };
         if (guard && (!args.expectedOrder || [...fieldAssignment.values()].some(f => !f.documentId) ||
             !(await this.readOrder(tab, topFrame, proofArgs(args, "check")))?.verified)) return orderRefusal();
 
@@ -2878,6 +2921,7 @@ export class BrowserController {
             docToken,
             documentId: topFrame.documentId || "",
             paymentToken: true,
+            ...this.paymentRecord(tab.id,args),
           },
           { requireDurable: true },
         );

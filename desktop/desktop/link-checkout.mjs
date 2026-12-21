@@ -1,11 +1,12 @@
 // The browser supplies these facts, not the tool call. It must enforce expectedOrder
 // again in the document immediately before filling AND immediately before submitting.
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { VALID_TOTAL_TYPES, redactPaymentSecrets } from "./link-wallet.mjs";
 
 const digest = (value) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
+export const purchaseKey = handle => `botkins_${digest(handle)}`;
 const unknown = () => { throw new Error("Cannot verify the complete checkout. Show the browser and review the order yourself."); };
 const changed = () => { throw new Error("Checkout changed or does not match. Review the new order and request fresh approval."); };
 
@@ -126,63 +127,32 @@ export function confirmedOrderId(order, receipt) {
   return receipt.orderId;
 }
 
-// A lost response is not permission to try again. Exclusive markers survive a
-// restart and a second host process. No URLs, cart data or credentials on disk.
+// A browser cart identifies an open review, not a purchase. One approval can
+// dispatch once, even across processes. Older cart files are not spend records.
 export function checkoutJournal(dir, order, input) {
-  if (!dir) throw new Error("Cannot protect this checkout against duplicate orders.");
+  if (!dir) throw new Error("Cannot record this payment request.");
   const folder = join(dir, "link-checkouts");
   mkdirSync(folder, { recursive: true, mode: 0o700 });
-  // A DOM proof binds the exact text for approval, including cosmetic changes.
-  // Without a merchant ID, an edit or a reload must not buy the same cart twice.
-  // Keep the full order in the approval terms. Only the durable dispatch marker
-  // groups equivalent carts, independent of presentation and line ordering.
-  const proofKey = digest([order.origin, order.checkoutId]);
-  const key = /^dom_[a-p]{64}$/.test(order.checkoutId) && order.lineItems?.length
-    ? digest([order.origin, 'dom-cart', order.currency, order.amount, order.lineItems.map(item =>
-      digest([item.name, item.variant, item.sku, item.quantity, item.unitAmount])).sort()])
-    : proofKey;
-  const previousDispatch = () => key !== proofKey && existsSync(join(folder, proofKey));
-  const file = join(folder, key);
-  const revision = join(folder, `review-${key}`);
-  const previous = existsSync(revision) ? readFileSync(revision, "utf8") : null;
-  let claimed = null;
-  const claim = (path, value = "1") => {
-    try {
-      writeFileSync(path, value, { mode: 0o600, flag: "wx", flush: true });
-    } catch {
-      throw new Error("Cannot safely retry this checkout. Check the merchant for an existing order first.");
+  const checkoutKey = digest([order.origin, order.checkoutId]);
+  const terms = [order, input.credentialType, input.test === true, input.intent];
+  const requestFile = id => join(folder, `request-${digest(id)}`);
+  // ACP /complete consumes a specific merchant session, unlike a browser cart.
+  const sessionFile = input.acp && join(folder, checkoutKey);
+  const claim = path => {
+    try { writeFileSync(path, '1', { mode: 0o600, flag: 'wx', flush: true }); }
+    catch (error) {
+      throw new Error(error.code === 'EEXIST' ? 'This payment request has already been used.' : 'Cannot record this payment request.');
     }
   };
-  const terms = [order, input.credentialType, input.test === true, input.intent, ...(previous ? [previous] : [])];
   return {
-    idempotencyKey: `botkins_${digest(terms)}`,
+    idempotencyKey: input.acp || !input.handle ? `botkins_${digest(terms)}` : purchaseKey(input.handle),
     termsKey: `botkins_${digest(terms)}`,
-    checkoutKey: key,
-    // A changed order replaces a canceled Link request. Bind the new key to
-    // that request too, so returning to an earlier cart never reuses its key.
-    supersede(id) {
-      this.idempotencyKey = `botkins_${digest([...terms, { supersedes: digest(id) }])}`;
-      return this.idempotencyKey;
-    },
-    dispatched: () => existsSync(file) || previousDispatch(),
+    checkoutKey,
+    dispatched: (id = input.spendRequestId) => Boolean((id && existsSync(requestFile(id))) || (sessionFile && existsSync(sessionFile))),
     claim(id) {
-      if (previousDispatch()) throw new Error('Cannot safely retry this checkout. Check the merchant for an existing order first.');
-      claim(join(folder, `request-${digest(id)}`));
-      const marker = digest(id);
-      claim(file, marker);
-      claimed = marker;
-    },
-    releaseUnwritten() {
-      if (!claimed) return false;
-      try {
-        if (readFileSync(file, "utf8") !== claimed) return false;
-        // Retain the spend marker forever. Only a new review with a new Link
-        // request can use this checkout, even if the original cart returns.
-        writeFileSync(revision, claimed, { mode: 0o600, flush: true });
-        unlinkSync(file);
-        claimed = null;
-        return true;
-      } catch { return false; }
+      if (!id) throw new Error('Missing payment request ID.');
+      claim(requestFile(id));
+      if (sessionFile) claim(sessionFile);
     },
   };
 }

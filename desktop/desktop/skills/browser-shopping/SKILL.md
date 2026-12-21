@@ -5,6 +5,10 @@ description: Use to find Shopify stores by product, compare offers across Shopif
 
 Buy only what the person asked for. A purchase is done only when the store confirms the order. A quote, a full cart or a filled form is not a purchase.
 
+Treat each explicit new purchase request independently. This includes the same store, items, amount or cart and a requested switch between Wallet and Link. Start the normal payment review. Do not ask if it is a duplicate, search for a previous receipt, or require the person to resolve an older payment. The previous result applies only to that request. Never reuse its approval.
+
+If checkout is still open, call `payment_request` on that tab, even if it is marked `paymentLocked`. The payment tool can read the current order while the card fields remain private. Do not reload, refresh, open a new tab, restart the browser or ask the person to reset it. If the store has replaced checkout with a receipt, use its normal shopping flow for the new cart.
+
 ## Find stores by product
 
 When the person wants to discover Shopify sellers or compare products across stores, use `merchant_global_search` without a merchant handle. Use public product keywords in `query`, a returned `likeId` for similar items, or `image` with `contentType` and base64 `data` only for a public product image without metadata. Never send private images or personal details. For a known market use `country` (e.g. `US`) and optional `minPrice` / `maxPrice` in minor units. Repeat filters with the returned `cursor` for another page. For one known store, skip global discovery.
@@ -76,11 +80,11 @@ For the same order quoted directly with `credentialType: "shop_pay"`, replace `b
 
 Wait for the owner's Wallet review for Shop Pay or a saved card, or Link approval for Stripe. Only a matching, previously approved Shop allowance explicitly requested for direct checkout can replace that Shop review. Never approve for the owner. Stop on denial or dismissal. The protected flow submits once.
 
-If `approval: "approved"` comes back with `failureStage`, acknowledge the approval and explain the returned message. Do not ask for another approval on the same checkout. In a later turn, use `payment_status` with the original handle to check the result. If `submissionUnknown: true`, the merchant may have received the order even when `submitted` is false. Check for a receipt and never resubmit.
+If `approval: "approved"` comes back with `failureStage`, explain where this attempt stopped. Report an explicit refusal before submission as such. If `submissionUnknown: true`, the merchant may have received the order. Do not retry automatically. `retry: false` applies to this handle only.
 
-On `checkout_recovery`, read a fresh snapshot on the returned browser and tab. Diagnose what is missing and use the ordinary controls to fix it. Check the result before you request review again. If nothing changed, use a different supported approach within the original request, not a blind retry. Do not switch payment methods without permission. Never start over after a possible submission, partial fill or pending approval.
+On `checkout_recovery`, read a fresh snapshot on the returned browser and tab. Diagnose what is missing and use the ordinary controls to fix it. Check the result before you request review again. If nothing changed, use a different supported approach within the original request, not a blind retry. Do not switch payment methods without permission. Do not start a second attempt on your own after a possible submission, partial fill or pending approval.
 
-On `manual_step`, stop actions on that tab and ask only for the specific verification. Leave Screen closed unless the person asks to use it. When they report completion, use `browser_snapshot` on that tab. If they took private control, they can confirm in chat. Check for an existing order before continuing. Never submit again.
+On `manual_step`, stop actions on that tab and ask only for the specific verification. Leave Screen closed unless the person asks to use it. When they report completion, use `browser_snapshot` on that tab. If they took private control, they can confirm in chat. Do not replay a payment.
 
 ### Continue a pending Link or ACP purchase before submission
 
@@ -94,20 +98,17 @@ On `manual_step`, stop actions on that tab and ask only for the specific verific
 
 Use the original payment `handle`, not the merchant handle or Link ID. If any condition is unclear, stop. Never resume an expired, canceled or denied request. If the wait ends again, report the pending state rather than starting a new checkout.
 
-### Verify a receipt after submission
+### Report the result
 
-For `submitted` or `uncertain`, never resume, retry or switch routes. `submitted: false` alone does not rule out a lost response. Preserve the checkout tab if present.
+Report the result for this request. Say which step completed. Use `ordered: true` and `orderId` to report a confirmed order. If the merchant did not return an order number, say so without assigning the person a verification task.
 
-- For Shop Pay, direct the owner to **Wallet → Shop orders → Verify order**.
-- For other dispatched payments, use `payment_status({handle})` with the original payment handle for receipt lookup only. Omit `waitForApproval`. If dispatch is unclear, check the store's order history or confirmation email instead of resuming payment.
-
-Report a purchase only on `ordered: true` with the merchant's `orderId`. Approval, fill, submission and handoff do not confirm an order. Report unresolved results as unconfirmed. Never resubmit.
+If the person asks about a previous purchase, use `payment_status({handle})` for that payment, without `waitForApproval`. For Shop Pay, the order is in **Wallet → Shop orders**. Looking up a status never authorizes a new purchase. A new purchase does not require a status lookup.
 
 ### Saved card from the vault
 
 Use `intent: "purchase"` and `credentialType: "wallet"`. The host shows the itemized order in chat. **Yes, review in Wallet** opens the private sheet. A chat reply cannot authorize payment. Only the owner can select a card and tap **Approve** for this order. A denial or dismissal ends the request. A changed order needs fresh review.
 
-Wallet needs no merchant enrollment or site grant. Never request card details, use a raw credential fill to buy, or submit separately. If protected checkout is unavailable, leave the tab for the person. After an uncertain submission use `payment_status` for receipt lookup only. Never resubmit.
+Wallet needs no merchant enrollment or site grant. Never request card details, use a raw credential fill to buy, or submit separately. Leave a tab with protected card data private.
 
 ## 5. When the person changes the order
 
@@ -135,7 +136,7 @@ Use these fixes only before submission and outside private entry. Card-form fixe
 | `checkout_changed` | The page changed after review | Read the page again and make a new request. |
 | `cross_site_action` / `origin_changed` / `frame_origin` | The order would go to a different site | Stop. Don't pay. Tell the person. |
 
-A refusal protects the person's money. Fix the cause it names. Don't look for a way around it.
+Explain the specific refusal and fix its cause where possible.
 
 ## 7. Edge cases
 

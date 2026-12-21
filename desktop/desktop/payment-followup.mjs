@@ -1,17 +1,13 @@
-// A durable read-only queue. Neither a spend credential nor a submit operation
-// is available here. The exclusive checkout journal still owns dispatch.
-import { confirmedOrderId } from "./link-checkout.mjs";
-
-const OWNER = "checkout-receipts";
-const OFFSETS = [600, 1800];
+// Status lookup by payment handle. No checkout access, receipt jobs or chat
+// reminders. The only timer expires stored results after the retention period.
+const OWNER = 'checkout-receipts';
 const KEEP = 30 * 86400_000;
 const key = handle => `receipt-${handle}`;
 const valid = handle => /^pay_[a-f0-9-]{36}$/.test(handle);
 
 export class PaymentFollowup {
-  constructor(ws, read, now = Date.now) {
+  constructor(ws, now = Date.now) {
     this.ws = ws;
-    this.read = read;
     this.now = now;
     this.pending = new Map();
   }
@@ -21,13 +17,12 @@ export class PaymentFollowup {
     try {
       const row = JSON.parse(this.ws.vault.get(key(handle)));
       if (row?.handle === handle && row.version === 1) return row;
-    } catch { /* A missing or locked vault is not a new checkout. */ }
+    } catch { /* Missing or locked vault. */ }
   }
 
   save(row) {
-    this.ws.vault.put(JSON.stringify(row), { owner: OWNER, kind: "payment-receipt", label: "Checkout status" }, key(row.handle));
-    if (row.next) this.pending.set(row.handle, row.next);
-    else this.pending.set(row.handle, row.started + KEEP);
+    this.ws.vault.put(JSON.stringify(row), { owner: OWNER, kind: 'payment-receipt', label: 'Checkout status' }, key(row.handle));
+    this.pending.set(row.handle, row.started + KEEP);
     this.schedule();
   }
 
@@ -41,123 +36,78 @@ export class PaymentFollowup {
       return;
     }
     for (const entry of vault.list()) {
-      if (entry.owner !== OWNER || !entry.id.startsWith("receipt-")) continue;
+      if (entry.owner !== OWNER || !entry.id.startsWith('receipt-')) continue;
       const row = this.get(entry.id.slice(8));
       if (!row) continue;
-      if (this.now() - row.started >= KEEP) vault.remove(entry.id);
-      else this.pending.set(row.handle, row.next || row.started + KEEP);
+      this.pending.set(row.handle, row.started + KEEP);
+      if (row.next || row.order || row.acp) {
+        // Retire legacy receipt jobs without guessing what the store did.
+        const { order, acp, next, tabId, browserDeviceId, ...status } = row;
+        this.save(status);
+      }
     }
-    this.schedule();
+    this.expire();
   }
 
   track(state) {
-    if (state.intent !== "purchase" || !state.dispatched || !this.ws.vault?.put || !valid(state.handle)) return;
-    const { botId, chatId, handle, order, tabId, browserDeviceId, credentialType, test, surfaceId } = state;
-    const started = this.now();
-    const row = { version: 1, handle, chatId, botId, order, tabId, browserDeviceId, credentialType, test,
-      ...(state.localCard && state.reviewed && { review: 'approved' }),
-      surfaceId, runId: state.run.id, forkId: state.chat.activeFork, started, attempts: 0, status: "uncertain",
-      next: started + OFFSETS[0] * 1000, acp: state.acp?.receiptBinding };
-    try { this.save(row); } catch { return false; }
-    return true;
+    if (state.intent !== 'purchase' || !state.dispatched || !this.ws.vault?.put || !valid(state.handle)) return;
+    const { botId, chatId, handle, test, approval } = state;
+    try {
+      this.save({ version: 1, handle, chatId, botId, test, approval, forkId: state.forkId ?? state.chat.activeFork,
+        ...(state.localCard && state.reviewed && { review: 'approved' }),
+        started: this.now(), status: 'uncertain', dispatched:true, submissionUnknown: true });
+    } catch { /* The live handle remains available. */ }
   }
 
-  finish(state) {
+  finish(state, outcome = {}) {
     const row = this.get(state.handle);
-    if (!row) return;
-    if (state.orderId) this.settle(row, state.orderId);
-    else if (!state.dispatched) this.remove(row);
-    else if (state.tabId && state.tabId !== row.tabId && row.next) this.save({ ...row, tabId: state.tabId });
-  }
-
-  remove(row) {
-    this.ws.vault.remove(key(row.handle));
-    this.pending.delete(row.handle);
-  }
-
-  settle(row, orderId) {
-    // Drop full order and checkout binding after the final check.
-    const { order, acp, tabId, browserDeviceId, next, ...rest } = row;
-    this.save({ ...rest, status: orderId ? "ordered" : "uncertain", ...(orderId && { orderId }), checkedAt: this.now() });
+    if (!row && !state.dispatched && state.status === 'invalid' && state.approval === 'approved' &&
+        state.intent === 'purchase' && valid(state.handle) && this.ws.vault?.put) {
+      const {handle,chatId,botId,forkId,test} = state;
+      this.save({ version:1, handle, chatId, botId, forkId, test, started:this.now(), ...outcome,
+        status:'invalid', dispatched:false, submitted:false, applied:false, submissionUnknown:false });
+      return;
+    }
+    if (!row || row.orderId || row.status === 'invalid') return;
+    const refused = state.status === 'invalid' && state.submitted === false && !!outcome.reason;
+    const status = state.orderId ? 'ordered' : refused ? 'invalid' : state.status === 'submitted' ? 'submitted' : 'uncertain';
+    this.save({ ...row, failureStage: undefined, ...outcome, status, orderId: state.orderId, applied: state.applied === true,
+      submitted: !!state.orderId || state.submitted === true,
+      submissionUnknown: status === 'uncertain' && !state.submitted });
   }
 
   status(handle, chat, bot) {
     const row = this.get(handle);
     if (!row || row.chatId !== chat.id || row.botId !== bot.id || row.forkId !== chat.activeFork || this.now() - row.started >= KEEP) return;
-    return { handle, status: row.status, ordered: !!row.orderId, ...(row.orderId && { orderId: row.orderId }),
-      ...(row.review === 'approved' && { review: row.review, dispatched: true }),
-      ...(row.next && { nextReceiptCheck: row.next }), test: row.test, retry: false };
+    const { status, orderId, review, approval, applied, submitted, failureStage, reason, submissionUnknown, test } = row;
+    return { handle, status, ordered: !!orderId, orderId, review, dispatched: row.dispatched ?? true,
+      approval, applied, submitted, failureStage, reason, submissionUnknown, test, retry: false };
   }
 
   schedule() {
     clearTimeout(this.timer);
-    if (this.closed || this.running || !this.pending.size) return;
+    if (this.closed || !this.pending.size) return;
     const due = Math.min(...this.pending.values());
-    this.timer = setTimeout(() => void this.drain(), Math.min(86400_000, Math.max(0, due - this.now())));
+    this.timer = setTimeout(() => this.expire(), Math.min(2_147_483_647, Math.max(0, due - this.now())));
     this.timer.unref?.();
+  }
+
+  expire() {
+    if (this.closed) return;
+    for (const [handle, due] of this.pending) {
+      if (due > this.now()) continue;
+      try {
+        if (this.ws.vault.locked) throw new Error('Vault locked');
+        this.ws.vault.remove(key(handle));
+        this.pending.delete(handle);
+      } catch { this.pending.set(handle, this.now() + 300_000); }
+    }
+    this.schedule();
   }
 
   close() {
     this.closed = true;
     clearTimeout(this.unlockTimer);
-    this.controller?.abort();
     clearTimeout(this.timer);
-  }
-
-  async drain() {
-    if (this.running || this.closed) return;
-    this.running = true;
-    try {
-      for (const [handle, due] of [...this.pending]) {
-        if (this.closed || due > this.now()) continue;
-        try { await this.check(handle); }
-        catch { this.pending.set(handle, this.now() + 300_000); }
-      }
-    } finally { this.running = false; this.schedule(); }
-  }
-
-  async check(handle) {
-    const ws = this.ws, row = this.get(handle);
-    if (!row) {
-      if (ws.vault.locked) this.pending.set(handle, this.now() + 300_000);
-      else this.pending.delete(handle);
-      return;
-    }
-    if (this.now() - row.started >= KEEP) return this.remove(row);
-    if (!row.next) return this.pending.set(handle, row.started + KEEP);
-    const chat = ws.state.chats.find(c => c.id === row.chatId);
-    const bot = ws.state.bots.find(b => b.id === row.botId);
-    const allowed = () => !this.closed && !ws.closing && chat && bot && ws.state.chats.includes(chat) && ws.state.bots.includes(bot) &&
-      (chat.createdBy ?? "owner") === "owner" && !chat.archived && !chat.externalAgentIds?.length && !chat.channel &&
-      (chat.botIds ?? [chat.botId]).includes(bot.id) && ws.peopleOf?.(chat.id)?.invited?.length === 0 &&
-      (!row.acp || !ws.policyFor || ["always", "deferred"].includes(ws.policyFor(bot, chat, {}, {}, "merchant_quote", {family: "merchant"}))) &&
-      (!ws.policyFor || ["always", "deferred"].includes(ws.policyFor(bot, chat, {}, {}, "payment_status",
-        { family: "payments", tool: { name: "payment_status", family: "payments" } })));
-    if (!allowed()) return this.remove(row);
-    this.controller = new AbortController();
-    const signal = AbortSignal.any([this.controller.signal, AbortSignal.timeout(8000)]);
-    let receipt;
-    try { receipt = await this.read(row, signal, allowed); } catch { /* No confirmation. */ }
-    if (this.closed || ws.closing) return;
-    if (!this.get(handle)?.next) return this.pending.set(handle, row.started + KEEP);
-    if (!allowed()) return this.remove(row);
-    const orderId = confirmedOrderId(row.order, receipt);
-    const age = this.now() - row.started;
-    const next = OFFSETS.find(seconds => seconds * 1000 > age);
-    row.attempts++;
-    if (!orderId && next && row.attempts < OFFSETS.length) {
-      return this.save({ ...row, next: row.started + next * 1000 });
-    }
-    this.settle(row, orderId);
-    if (chat.activeFork !== row.forkId) return;
-    const prefix = row.test ? "Test purchase" : "Purchase";
-    const text = orderId ? `${prefix}: ${row.order.merchantName} confirmed order ${orderId}.`
-      : `${prefix}: no matching receipt from ${row.order.merchantName}. Check your orders there before buying again.`;
-    chat.time = this.now();
-    chat.messages.push({ role: "assistant", botId: bot.id, text, time: chat.time });
-    chat.unread = true;
-    ws.save();
-    ws.notify();
-    try { this.onResult?.(row, orderId); } catch { /* A pruned review must not restart a completed check. */ }
   }
 }

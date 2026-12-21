@@ -4,9 +4,9 @@ import { formatMinorUnits, normalizeCardBrand } from "./link-wallet.mjs";
 const badges = {
   scheduled: ["Approved for later", "accent"],
   approved: ["Link approved", "accent"], requires_action: ["Action needed", "warning"],
-  submitting: ["Submitting", "accent"], submitted: ["Checking order", "warning"],
-  ordered: ["Ordered", "positive"], filled: ["Filled", "accent"], uncertain: ["Check with merchant", "warning"],
-  denied: ["Declined", "negative"], failed: ["Stopped", "negative"], invalid: ["Needs new approval", "warning"],
+  submitting: ["Submitting", "accent"], submitted: ["Submitted", "neutral"],
+  ordered: ["Ordered", "positive"], filled: ["Filled", "accent"], uncertain: ["Result unknown", "neutral"],
+  denied: ["Declined", "negative"], failed: ["Stopped", "negative"], invalid: ["Checkout stopped", "warning"],
   canceled: ["Canceled", "neutral"], expired: ["Expired", "neutral"], superseded: ["Replaced", "neutral"],
 };
 
@@ -14,12 +14,10 @@ const badges = {
 // errors, approval URLs, request ids, or the virtual credential into the card.
 export function buildPaymentApprovalA2uiMessages({
   surfaceId, order, amount, currency, merchant, fundingSource, intent, test, status, note,
-  isUpdate = false, canReview, canCancel, orderId, acp, localCard, plan, reviewed, dispatched, approval,
+  isUpdate = false, canReview, canCancel, orderId, acp, localCard, plan,
 }) {
   const money = (value) => formatMinorUnits(value, currency);
-  const [label, tone] = ((localCard && reviewed) || approval === 'approved') && status === 'invalid'
-    ? [dispatched ? 'Check with merchant' : 'Checkout stopped', 'warning']
-    : badges[status] ?? ["Waiting for approval", "accent"];
+  const [label, tone] = badges[status] ?? ["Waiting for approval", "accent"];
   const brand = normalizeCardBrand(fundingSource?.brand);
   const funding = brand && brand !== "unknown" && /^\d{4}$/.test(fundingSource?.last4)
     ? `${brand[0].toUpperCase()}${brand.slice(1)} •••• ${fundingSource.last4}` : "Check payment method in Link";

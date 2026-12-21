@@ -504,18 +504,6 @@ export class MerchantTools {
   #offers = new Map();
   constructor(ws) { this.ws = ws; }
 
-  // Only GET the checkout already dispatched by this host. No session handles,
-  // arbitrary endpoints or payment operations can be recovered by a timer.
-  async receiptAfterTurn(row, signal, allowed) {
-    const { store, checkoutId, currency, items, terms, credentialVersion } = row.acp;
-    const active = () => check(allowed() && row.order.origin === `https://${store}` &&
-      /^[A-Za-z0-9_-]{1,128}$/.test(checkoutId) && Number.isFinite(credentialVersion) &&
-      this.ws.vault.list().some(e => e.id === acpKey(store) && e.updatedAt === credentialVersion), DENIED);
-    active();
-    const state = { store, checkoutId, currency, items, purchase: { terms, order: row.order } };
-    return acpPayment({ ws: this.ws, active }, state, request).inspect("receipt", signal);
-  }
-
   // Host-only. No tool accepts a payment endpoint, handler, or token.
   bindPurchase(handle, { bot, chat, run, task }, receiptOnly = false) {
     const ws = this.ws;
@@ -537,9 +525,7 @@ export class MerchantTools {
       } else active();
     } }, state, request);
     if (receiptOnly) return { receipt: signal => purchase.inspect("receipt", signal) };
-    const { store, checkoutId, currency, items } = state;
-    return { ...purchase, receiptBinding: { store, checkoutId, currency, items, terms: state.purchase.terms,
-      credentialVersion: ws.vault.list?.().find(e => e.id === acpKey(store))?.updatedAt },
+    return { ...purchase,
       reserve: () => { active(); check(!state.busy, DENIED); state.reserved = true; },
       complete: (token, key, signal, claim) => purchase.complete(token, key, signal, () => {
       active();
