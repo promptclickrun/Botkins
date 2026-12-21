@@ -84,6 +84,19 @@ test("Market keeps categories and search in reach, with separate details and set
   assert.equal(root.findByType("SearchDock").props.value, "");
 });
 
+test("a bot on the narrow shelf opens details and only Add opens setup", async t => {
+  const { Market, opened } = market();
+  const screen = await mount(el(Market));
+  t.after(screen.unmount);
+  const root = screen.root.root;
+  const card = root.findAllByType("Tap").find(node => node.props.accessibilityLabel.includes(writer.name));
+  assert.equal(card.parent.props.style.width, 156);
+  card.props.onPress();
+  assert.deepEqual(opened, ["/market/agent?id=writer"]);
+  root.findByProps({ accessibilityLabel: "Add " + writer.name }).props.onPress();
+  assert.deepEqual(opened, ["/market/agent?id=writer", { pathname: "/bot/new", params: { template: writer.id } }]);
+});
+
 test("the featured bot stays readable in every theme, even for custom Bloub colors", () => {
   for (const mode of ["light", "dark"] as const) for (const theme of THEMES) {
     const { surface, ink, ink2 } = theme[mode];

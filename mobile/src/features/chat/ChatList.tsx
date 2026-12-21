@@ -272,6 +272,10 @@ const ChatListSidebar = memo(function ChatListSidebar({
   // Searching reveals matches in closed groups and the archive. Clearing restores the list.
   const [browseFolds, setBrowseFolds] = useState(() => new Set(["archived"]));
   const [searchFolds, setSearchFolds] = useState(() => new Set<string>());
+  const changeQuery = useCallback((text: string) => {
+    setQuery(text);
+    if (!text.trim()) setSearchFolds(current => current.size ? new Set<string>() : current);
+  }, []);
   const folded = deferredNeedle ? searchFolds : browseFolds;
   // Keep the board's callbacks stable when entering or leaving search. Changing its
   // context would redraw every row, including the matches that stayed in place.
@@ -372,7 +376,7 @@ const ChatListSidebar = memo(function ChatListSidebar({
       ) : (
         <View style={{ gap: space.md }}>
           {shown && canStart && !!deferredNeedle && (
-            <NewThreadMatches key={deferredNeedle} bots={allBots} query={deferredNeedle} clear={() => setQuery("")} />
+            <NewThreadMatches key={deferredNeedle} bots={allBots} query={deferredNeedle} clear={() => changeQuery("")} />
           )}
           {(chips.length > 1 || (sections && canView) || routineChip) && (
             <ChatChips
@@ -396,7 +400,7 @@ const ChatListSidebar = memo(function ChatListSidebar({
         items={items} bar={bar} header={header} sections={sections} bots={allBots} frame={frame}
         onDrop={onDrop} onToggleArchived={onToggleArchived} onOpenPin={openPin} onUnpinMessage={onUnpinMessage} />
       {showSearch ? (
-        <SearchDock value={query} onChangeText={setQuery} left={frame.left} right={frame.right} enabled={shown}
+        <SearchDock value={query} onChangeText={changeQuery} left={frame.left} right={frame.right} enabled={shown}
           placeholder={canStart && !inner ? "Search threads or bots" : "Search threads"}
           accessibilityLabel={canStart ? "Search threads or type a bot name to start a new thread" : "Search threads"} />
       ) : <View style={{ height: shape.tabRoom + insets.bottom }} />}

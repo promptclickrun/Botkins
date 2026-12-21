@@ -172,9 +172,14 @@ test("matching folded and archived threads open in search without changing the s
   await view.search("topic");
   assert.deepEqual(view.titles(), ["Chat topic", "Chat topic-old"]);
   assert.deepEqual(ctx.list.scrolledTo, [0]);
+  const archive = view.root().findByProps({ accessibilityLabel: "Archived, 1" });
+  await act(async () => void archive.props.onPress());
+  assert.deepEqual(view.titles(), ["Chat topic"]);
   await view.search("");
   assert.deepEqual(view.titles(), []);
   assert.deepEqual(ctx.list.scrolledTo, [0, 0]);
+  await view.search("topic");
+  assert.deepEqual(view.titles(), ["Chat topic", "Chat topic-old"], "a new search reveals matches again");
 });
 
 test("1,200 chats mount one screenful of rows, and no batch follows", async (t) => {
