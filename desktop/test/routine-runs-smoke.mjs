@@ -6,7 +6,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { _electron, expect } from "@playwright/test";
-import { atHome, home } from "./welcome-helper.mjs";
+import { atHome, home, openPlace } from "./welcome-helper.mjs";
 
 const dir = mkdtempSync(join(tmpdir(), "botkins-routine-runs-"));
 const env = { ...process.env, BOTKINS_DATA_DIR: dir };
@@ -54,10 +54,9 @@ try {
   page.on("pageerror", (e) => errors.push(e.message));
   await page.setViewportSize?.({ width: 1360, height: 900 });
   await atHome(page);
-  await page.locator("aside nav").getByRole("button", { name: "Work", exact: true }).click();
+  await openPlace(page, "Flows");
   await main().getByRole("button", { name: /Package watch/ }).first().click();
   await main().getByRole("heading", { name: "Package watch" }).waitFor();
-  await main().getByRole("radio", { name: /^Runs/ }).click();
 
   const list = main().getByRole("listbox", { name: "Runs" });
   await expect(list.getByRole("option")).toHaveCount(4);
@@ -65,7 +64,7 @@ try {
   await expect(list.getByRole("option").first()).toContainText("Script exit 1");
   await expect(list.getByRole("option").first()).toContainText("0:04");
   // The newest run is open: its tiles and the script's output.
-  const detail = main().getByRole("region", { name: "Run" });
+  const detail = main().getByRole("region", { name: "Run", exact: true });
   await expect(detail).toContainText("Script only");
   await expect(detail).toContainText("fedex: 401 Unauthorized");
   await shot("routine-runs-failed");
@@ -84,9 +83,6 @@ try {
   await list.getByRole("option").nth(1).click();
   await shot("routine-runs-completed");
 
-  // Overview is the page as it was.
-  await main().getByRole("radio", { name: "Overview" }).click();
-  await main().getByRole("heading", { name: "Schedule" }).waitFor();
   assert.deepEqual(errors, []);
   console.log("routine runs smoke: ok");
 } finally {

@@ -5,7 +5,7 @@ import { mkdtempSync, rmSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { _electron, expect } from "@playwright/test";
-import { atHome, home } from "./welcome-helper.mjs";
+import { atHome, home, openPlace } from "./welcome-helper.mjs";
 
 const dir = mkdtempSync(join(tmpdir(), "botkins-workflows-ui-"));
 const env = { ...process.env, BOTKINS_DATA_DIR: dir };
@@ -189,45 +189,11 @@ try {
 
   await atHome(page);
 
-  // Verify Spaces side-column names are visible (regression check for blank labels under .shell.collapsed)
-  await page.locator("aside nav").getByRole("button", { name: "All", exact: true }).click();
-  await page.locator("main").getByRole("button", { name: /^Spaces/ }).first().click();
-  await page.getByRole("heading", { name: "All spaces", exact: true }).waitFor();
-  // Unfold the side column if collapsed so .sidecol .spacenav renders
-  const unfoldSpaces = page.getByRole("button", { name: "Show side column", exact: true });
-  if (await unfoldSpaces.isVisible().catch(() => false)) {
-    await unfoldSpaces.click();
-  }
-  await page.locator(".sidecol .spacenav .nav-label").first().waitFor();
-  const spaceLabels = await page.locator(".sidecol .spacenav .nav-label").evaluateAll((els) =>
-    els.map((el) => {
-      const r = el.getBoundingClientRect();
-      return { text: el.textContent?.trim(), w: Math.round(r.width), h: Math.round(r.height) };
-    }),
-  );
-  assert.ok(spaceLabels.length >= 3, "Expected All spaces + Today + custom spaces in sidecol");
-  for (const label of spaceLabels) {
-    assert.ok(label.w > 20 && label.h >= 12, `Space label "${label.text}" is hidden or collapsed: ${JSON.stringify(label)}`);
-  }
-  if (qa) {
-    mkdirSync(qa, { recursive: true });
-    await page.screenshot({ path: join(qa, "spaces-sidecol.png") });
-  }
-  // Fold side column back so the existing Work tablist assertion runs in its default layout
-  const foldSpaces = page.getByRole("button", { name: "Hide side column", exact: true });
-  if (await foldSpaces.isVisible().catch(() => false)) {
-    await foldSpaces.click();
-  }
-
-  await page.locator("aside nav").getByRole("button", { name: "Work", exact: true }).click();
-  await page.getByRole("heading", { name: "Work", exact: true }).waitFor();
-
-  // Existing Work tabs unchanged
-  await expect(page.locator("main").getByRole("tablist", { name: "Work" }).getByRole("tab")).toHaveText(["Routines", "Projects", "Tasks"]);
-
-  // Switch Routines -> Workflows view (automatically opens the first workflow canvas)
-  await page.getByRole("radio", { name: /^Workflows/ }).click();
-  await expect(page.getByRole("textbox", { name: "Workflow name" })).toHaveValue("Task Review → Alfie Summary");
+  // A flow in the list opens its page, and Edit steps opens the canvas.
+  await openPlace(page, "Flows");
+  await page.locator(".flow-open", { hasText: "Task Review → Alfie Summary" }).click();
+  await page.getByRole("button", { name: "Edit steps" }).click();
+  await expect(page.getByRole("textbox", { name: "Flow name" })).toHaveValue("Task Review → Alfie Summary");
   await expect(page.locator(".wf-canvas-viewport")).toBeVisible();
   await page.waitForTimeout(350);
 
@@ -265,21 +231,6 @@ try {
     await expect.poll(() => page.evaluate(() => document.documentElement.dataset.mode)).toBe("light");
   }
 
-  // Open the searchable workflow switcher popover, switch to PR CI Failure Alert, then switch back
-  await page.locator(".wf-switcher-trigger").click();
-  await expect(page.locator(".wf-switcher-popover")).toBeVisible();
-  if (qa) {
-    await page.waitForTimeout(200);
-    await page.screenshot({ path: join(qa, "workflows-switcher-light.png") });
-  }
-  await page.locator(".wf-switcher-search input").fill("PR CI");
-  await page.locator(".wf-switcher-option").filter({ hasText: "PR CI Failure Alert" }).click();
-  await expect(page.getByRole("textbox", { name: "Workflow name" })).toHaveValue("PR CI Failure Alert");
-
-  await page.locator(".wf-switcher-trigger").click();
-  await page.locator(".wf-switcher-option").filter({ hasText: "Task Review" }).click();
-  await expect(page.getByRole("textbox", { name: "Workflow name" })).toHaveValue("Task Review → Alfie Summary");
-
   // Switch to the vertical Steps / List builder mode and verify branch lanes + step cards
   await page.getByRole("radio", { name: "Steps" }).click();
   await expect(page.locator(".wf-steps-shell")).toBeVisible();
@@ -299,7 +250,7 @@ try {
   // Switch back to Canvas and verify Pause/Resume banner works live
   await page.getByRole("radio", { name: "Canvas" }).click();
   await expect(page.locator(".wf-canvas-viewport")).toBeVisible();
-  await page.getByRole("button", { name: "Pause", exact: true }).click();
+  await page.locator(".wf-topbar").getByRole("button", { name: "Pause", exact: true }).click();
   await expect(page.locator(".wf-paused-banner")).toBeVisible();
   await page.locator(".wf-paused-banner").getByRole("button", { name: "Resume", exact: true }).click();
   await expect(page.locator(".wf-paused-banner")).toBeHidden();

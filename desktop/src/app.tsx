@@ -59,7 +59,7 @@ import { BotsSection, rowBots, type PageActions } from "./Pages";
 import LoadingGrid from "./LoadingGrid";
 import { ActivityPage } from "./Work";
 import type { WorkNav } from "./WorkBar";
-import RoutinesPage from "./Routines";
+import FlowsPage, { type FlowTarget } from "./Flows";
 import TasksPage, { type TasksTarget } from "./Tasks";
 import Usage from "./Usage";
 import { HostBanner, HostUnreachable } from "./RemoteHosts";
@@ -418,7 +418,7 @@ function App() {
   // A subagent or teammate worker open as a read-only thread in the chat pane ("child-work-v1"): its id and its parent chat.
   const [worker, setWorker] = useState<{ id: string; chatId: string }>();
   /** Where Routines opens; `n` remounts the page for each visit. */
-  const [routineTarget, setRoutineTarget] = useState<{ id?: string; botId?: string; create?: boolean; n: number }>({ n: 0 });
+  const [routineTarget, setRoutineTarget] = useState<FlowTarget & { n: number }>({ n: 0 });
   // Where Projects opens; `n` remounts the page for each visit (src/Projects.tsx).
   const [projectTarget, setProjectTarget] = useState<ProjectsTarget>({ n: 0 });
   const [visibleProjectChat, setVisibleProjectChat] = useState<string>();
@@ -655,7 +655,7 @@ function App() {
     void api.takePrefill().then((p) => p && place(p)).catch(() => {});
     return api.onPrefill(place);
   }, []);
-  function routines(target: { id?: string; botId?: string; create?: boolean } = {}) {
+  function routines(target: FlowTarget = {}) {
     leave(() => {
       follow("Routines");
       setRoutineTarget((t) => ({ ...target, n: t.n + 1 }));
@@ -1515,9 +1515,7 @@ function App() {
       </FacePage>
     );
     if (deferredPage === "Routines") return (
-      <FacePage title="Flows" fill>
-        <RoutinesPage key={routineTarget.n} state={state} actions={actions} initial={routineTarget} work={work} openToday={openToday} />
-      </FacePage>
+      <FlowsPage key={routineTarget.n} state={state} actions={actions} initial={routineTarget} openToday={openToday} />
     );
     if (deferredPage === "Market") return <FacePage title="Marketplace" quiet><MarketPage state={state} bots={state.bots} createBot={createBot} /></FacePage>;
     if (deferredPage === "Wiki") return (
