@@ -172,7 +172,7 @@ export function orderProof({ phase, tabId, origin, expectedOrder, expectedAmount
       return (shop ? "shop_" : "dom_") + Array.from(new Uint8Array(hash), n => String.fromCharCode(97 + (n >> 4), 97 + (n & 15))).join("");
     };
     const candidates = all('button,input[type="submit"],[role="button"]').filter(el => isAction ? isAction(el, currency) :
-      /^(?:pay|place order|complete order|submit payment|subscribe)\b/i.test(el.tagName === "INPUT" ? el.value : el.innerText.trim()));
+      /^(?:pay|confirm (?:&|and) pay|place order|complete order|submit payment|subscribe)\b/i.test(el.tagName === "INPUT" ? el.value : el.innerText.trim()));
     const chosen = receipt ? null : pick ? pick(candidates, mirrored) : { buttons: candidates, shared: candidates.length > 1 ? mirrored?.(candidates) : null };
     const buttons = receipt ? candidates : chosen?.buttons || candidates;
     const itemless = free && !rows.length;
@@ -298,7 +298,7 @@ export function orderProof({ phase, tabId, origin, expectedOrder, expectedAmount
         fail();
       }
     }
-    const caption = text(button).match(/^(?:pay(?: now)?|place order|complete order|submit payment)(?:\s+(.+))?$/i);
+    const caption = text(button).match(/^(?:pay(?: now)?|confirm (?:&|and) pay|place order|complete order|submit payment)(?:\s+(.+))?$/i);
     // A button price can contradict the approval even during a refresh. It
     // never supplies the missing summary amount, which still refuses below.
     if (!caption || (caption[1] && price(caption[1]) !== (amount ?? expectedAmount))) fail();
@@ -360,12 +360,17 @@ export function orderProof({ phase, tabId, origin, expectedOrder, expectedAmount
       const shown = n => n === 0 || [`$${(Math.abs(n) / 100).toFixed(2)}`, `$${Math.abs(n) / 100}`].some(s => flat.includes(s));
       if (!Array.isArray(claim?.lineItems) || !claim.lineItems.length || claim.lineItems.length > 50 ||
           (claim.totals != null && (!Array.isArray(claim.totals) || claim.totals.length > 20)) || decimals !== 2) fail();
+      // Some checkouts list no products, only "Subtotal (1 item)". There the
+      // stated count and subtotal stand in for the names.
+      const count = claim.lineItems.reduce((v, row) => v + Number(row?.quantity), 0);
+      const summaryOnly = new RegExp(`\\b${count} items?\\b`).test(flat) &&
+        shown(claim.lineItems.reduce((v, row) => v + Number(row?.quantity) * Number(row?.unitAmount), 0));
       const items = claim.lineItems.map(row => {
         const name = clean(row?.name);
         const quantity = integer(String(row.quantity));
         const unitAmount = integer(String(row.unitAmount));
-        if (!quantity || !flat.includes(name.toLowerCase()) || !(shown(unitAmount) || shown(unitAmount * quantity)) ||
-            recurring.test(name)) fail();
+        if (!quantity || (!summaryOnly && (!flat.includes(name.toLowerCase()) ||
+            !(shown(unitAmount) || shown(unitAmount * quantity)))) || recurring.test(name)) fail();
         const variant = (row.variant ?? row.description) == null ? null : clean(row.variant ?? row.description);
         const sku = row.sku == null ? null : clean(row.sku, 100);
         return { name, variant, ...(sku && { sku }), quantity, unitAmount };
