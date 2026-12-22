@@ -2,18 +2,20 @@
 import { MenuView } from "@react-native-menu/menu";
 import { LinearGradient } from "expo-linear-gradient";
 import { router } from "expo-router";
-import { LayoutGrid, Package, Puzzle, Search, SlidersHorizontal, Webhook } from "lucide-react-native";
+import { LayoutGrid, Package, Puzzle, Search, SlidersHorizontal, Store, UserRound, Webhook, Workflow as WorkflowIcon } from "lucide-react-native";
 import { useDeferredValue, useMemo, useState } from "react";
 import { View } from "react-native";
 import type { MarketAgent } from "@/link/types";
 import { useCan, useCapability, useHostCapability, useHostMember } from "@/state/hooks";
 import { useApp } from "@/state/store";
 import { useAppActive } from "@/state/useAppActive";
-import { BotAvatar, Button, EmptyState, Glass, Group, IconTile, Loading, Page, radius, Row, Skeleton, space, T, Tap, useOnShow, useShape, useTabReady, useTheme } from "@/ui";
+import { BotAvatar, Button, Dot, EmptyState, Glass, Group, IconTile, Loading, Page, radius, Row, Skeleton, space, T, Tap, useOnShow, useShape, useTabReady, useTheme } from "@/ui";
 import { SearchDock } from "@/ui/SearchDock";
 import { agentHref } from "./agents/logic";
 import { BotArt, useBotCover } from "./art";
 import { cardLine, landingResults, landingShelves, marketCategories, matches, type MarketCategories, type MarketCategoryId } from "./catalog";
+import { needsPerson } from "../../../../desktop/src/shared/addons";
+import { itemHref, useAdded } from "./added";
 import { addTemplate, BotCard, CatalogRow, SectionHead, Shelf, SkillCard, SkillRow, skillsHref, TileGrid } from "./catalogParts";
 import { loadMcpCatalog, useFeaturedSkills, useMcpCatalog, useRecipes, useTemplates } from "./data";
 import { TileSkeleton } from "./parts";
@@ -95,6 +97,10 @@ export default function Market() {
   const showPersonalities = useHostCapability("personalities-v1") && !member;
   // Market hooks run a command on the computer: the owner's, on a computer that lists them, as on the computer.
   const showHooks = useHostCapability("hooks-market-v1") && !member;
+  const canCreateFlows = useCan("workflows", "create");
+  const showFlows = useHostCapability("workflows-v1") && canCreateFlows;
+  const added = useAdded();
+  const stuck = added.filter(needsPerson);
   const canSkillsSh = canSkills && hasSkillsSh;
 
   const showApps = apps.supported && apps.allowed;
@@ -129,11 +135,12 @@ export default function Market() {
   };
 
   const categories = useMemo(
-    () => marketCategories({ showBots, showSkills: showSkillsEntry, canPlugins, showRecipes, showPersonalities, showHooks }),
-    [showBots, showSkillsEntry, canPlugins, showRecipes, showPersonalities, showHooks],
+    () => marketCategories({ showBots, showSkills: showSkillsEntry, canPlugins, showRecipes, showPersonalities, showHooks, showFlows }),
+    [showFlows, showBots, showSkillsEntry, canPlugins, showRecipes, showPersonalities, showHooks],
   );
-  const moreIcon = (id: MarketCategoryId) => (id === "recipes" ? LayoutGrid : id === "pi" ? Package : id === "hooks" ? Webhook : Puzzle);
+  const moreIcon = (id: MarketCategoryId) => (id === "recipes" ? LayoutGrid : id === "pi" ? Package : id === "hooks" ? Webhook : id === "flows" ? WorkflowIcon : id === "personalities" ? UserRound : Puzzle);
 
+  const more = [...categories.primary.filter((item) => item.id === "plugins" || item.id === "flows"), ...categories.more];
   const loading = templates.loading || featured.loading || recipesFeed.loading || (showApps && !apps.catalog && !apps.error);
   const noMatches = results && !results.bots.length && !results.apps.length && !results.skills.length && !matchingRecipes.length;
   const footer = ready && (
@@ -217,6 +224,12 @@ export default function Market() {
         </>
       ) : (
         <>
+          <Group>
+            {stuck.slice(0, 3).map((item) => (
+              <Row key={item.key} title={item.name} subtitle={item.state} subtitleLines={3} leading={<Dot tone={item.tone === "bad" ? "danger" : "warning"} />} value="Needs you" chevron onPress={() => router.push(itemHref(item) as never)} />
+            ))}
+            <Row leading={<IconTile icon={Store} size={32} />} title="Added" value={String(added.length)} chevron onPress={() => router.push("/market/added" as never)} />
+          </Group>
           {showBots && (templates.loading ? <HeroSkeleton /> : shelves.hero ? (
             <Hero agent={shelves.hero} />
           ) : templates.error && !templates.value ? (
@@ -277,11 +290,11 @@ export default function Market() {
             </View>
           )}
 
-          {categories.more.length > 0 && (
+          {more.length > 0 && (
             <View>
               <SectionHead title="More" />
               <Group>
-                {categories.more.map((item) => (
+                {more.map((item) => (
                   <Row
                     key={item.id}
                     leading={<IconTile icon={moreIcon(item.id)} size={32} />}

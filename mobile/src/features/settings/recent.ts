@@ -7,15 +7,15 @@ const labels = {
     mode: "Mode", lightTheme: "Light theme", darkTheme: "Dark theme", themePicked: "Theme", accentTheme: "Accent",
     backdrop: "Backdrop", thinkingStyle: "Thinking style", textSize: "Text size", textSizePicked: "Text size",
     font: "Font", fontPicked: "Font", controlSize: "Controls", haptics: "Haptics", avatarAnimations: "Avatar animations",
-    mainChat: "Start screen", startBot: "Start screen", nameTag: "Name tag", agentMessages: "Agent messages", agentBubbleColor: "Bubble color", threadsMenuMode: "Threads menu",
+    agentMessages: "Agent messages", agentBubbleColor: "Bubble color",
   } satisfies Partial<Record<keyof Prefs, string>>,
   chat: {
     realtimeReactions: "Real-time emoji reactions",
     work: "Work in chat", updates: "Updates", showThinking: "Thinking", tools: "Tool calls", textStreaming: "Text streaming",
-    timestamps: "Timestamps", showModelUsed: "Show model used under each turn", usageLine: "Show usage", usageLineShows: "Usage details", botTap: "Selecting a bot",
+    timestamps: "Timestamps", showModelUsed: "Show model used under each turn", usageLine: "Show usage", usageLineShows: "Usage details",
     completionPosition: "Scrolling", markdown: "Markdown", highlight: "Color code", wrapCode: "Wrap code", composerStyle: "Composer style",
     busyDelivery: "Send during a reply", enterSends: "Return sends", keepKeyboardOpenAfterSend: "Keep keyboard open",
-    readAloud: "Read replies aloud", readAloudPicked: "Read replies aloud", defaultProject: "Default project", inboxPinView: "Chats in Inbox",
+    readAloud: "Read replies aloud", readAloudPicked: "Read replies aloud", defaultProject: "Default project",
   } satisfies Partial<Record<keyof ChatPrefs, string>>,
 };
 

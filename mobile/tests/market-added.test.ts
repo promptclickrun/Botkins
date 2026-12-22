@@ -1,0 +1,110 @@
+// Marketplace › Added on the phone, through its real screens: who gets an item, a connection that
+// failed, a sign-in that was interrupted, and removal. The words are tested in desktop/test/market-addons.test.mjs.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { act, createElement as el } from "react";
+import { create } from "zustand";
+import { mount, phoneModule } from "./render-phone";
+
+const icons = new Proxy({}, { get: (_, key) => String(key) });
+
+function setup(server: object, answers: { signIn?: () => Promise<unknown>; test?: () => Promise<unknown> } = {}) {
+  const calls: unknown[][] = [];
+  const opened: unknown[] = [];
+  const alerts: any[] = [];
+  const parts = create<any>(() => ({
+    bots: [{ id: "b1", name: "Violet" }, { id: "b2", name: "Bay", mcpOff: ["notes"] }],
+    mcp: [{ id: "notes", name: "Notes", type: "http", url: "https://notes.example", enabled: true, ...server }], plugins: [], skills: { disabled: [] },
+  }));
+  const call = (name: string, answer?: () => Promise<unknown>) => async (...args: unknown[]) => { calls.push([name, ...args]); return answer?.(); };
+  const api = {
+    cancelMcpSignIn: call("cancel"), testMcpServer: call("test", answers.test), setBotIntegrations: call("bots"), setMcpServerEnabled: call("enable"),
+    removeMcpServer: async (id: string) => { calls.push(["remove", id]); parts.setState({ mcp: [] }); },
+  };
+  const hooks = { useBots: () => parts((s) => s.bots), usePart: (key: string) => parts((s) => s[key]), useSkills: () => [], useWorkflows: () => [], useOnline: () => true, useCan: () => true };
+  const store = { useApp: (pick: any) => pick({ unified: false, pairing: { serverId: "host" }, settingsHostId: null }), onComputerChange: () => {} };
+  const link = { api, attempt: async (work: Promise<unknown>) => { try { return await work; } catch { return undefined; } } };
+  const added = phoneModule("../src/features/market/added", {
+    "@/features/tools/signIn": { signInTool: call("sign-in", answers.signIn) }, "@/features/market/plugins/calls": { pluginCalls: {}, pluginHref: String },
+    "@/state/hooks": hooks, "@/state/link": link, "@/state/store": store,
+    "@/state/unified": { hostOfId: () => "host", installHost: () => "host", parseScopedId: () => null },
+  });
+  const router = { push: (href: unknown) => opened.push(href), back: () => opened.push("back"), replace: (href: unknown) => opened.push(href) };
+  const ui = { BotAvatar: "BotAvatar", Button: "Button", Chip: "Chip", Dot: "Dot", EmptyState: "EmptyState", Group: "Group", IconTile: "IconTile", Label: "Label", Page: "Page", Row: "Row", T: "T", space: {} };
+  const screens = phoneModule("../src/features/market/Added", {
+    "expo-router": { router, useLocalSearchParams: () => ({ key: "app:notes" }) }, "lucide-react-native": icons,
+    "react-native": { Alert: { alert: (...args: any[]) => alerts.push(args) }, ScrollView: "ScrollView", View: "View" },
+    "@/state/hooks": hooks, "@/state/link": link, "@/ui": ui, "./added": added,
+  });
+  return { screens, calls, opened, alerts };
+}
+const press = (node: any) => act(async () => { await node.props.onPress(); });
+
+test("a sign-in that was interrupted resumes, and closing the page again still offers to resume", async (t) => {
+  const { screens, calls } = setup({ auth: { type: "oauth", signingIn: true } }, { signIn: async () => undefined });
+  const screen = await mount(el(screens.AddonPage));
+  t.after(screen.unmount);
+  const root = screen.root.root;
+  assert.equal(root.findByType("Button").props.title, "Open sign-in again");
+  await press(root.findByType("Button"));
+  assert.deepEqual(calls, [["cancel", "notes"], ["sign-in", "notes"]], "the old wait ends before a new page opens");
+});
+
+test("a sign-in that failed says why and can be resumed", async (t) => {
+  const { screens, calls } = setup({ auth: { type: "oauth" } }, { signIn: async () => undefined });
+  const screen = await mount(el(screens.AddonPage));
+  t.after(screen.unmount);
+  const root = screen.root.root;
+  assert.equal(root.findByType("Button").props.title, "Resume sign-in");
+  await press(root.findByType("Button"));
+  assert.deepEqual(calls, [["sign-in", "notes"]]);
+  assert.ok(root.findAllByType("T").some((node) => node.props.children === "Sign-in didn't finish. The page was closed."));
+  assert.equal(root.findByType("Button").props.title, "Resume sign-in");
+});
+
+test("a failed connection shows the reason and offers another try", async (t) => {
+  const { screens, calls } = setup({}, { test: async () => { throw new Error("The server did not answer."); } });
+  const screen = await mount(el(screens.AddonPage));
+  t.after(screen.unmount);
+  const root = screen.root.root;
+  await press(root.findByProps({ title: "Check connection" }));
+  assert.ok(root.findAllByType("T").some((node) => node.props.children === "Couldn't connect. The server did not answer."));
+  await press(root.findByProps({ title: "Try again" }));
+  assert.deepEqual(calls, [["test", "notes"], ["test", "notes"]]);
+});
+
+test("a bot gets an item with the switch its own page has", async (t) => {
+  const { screens, calls } = setup({});
+  const screen = await mount(el(screens.AddonPage));
+  t.after(screen.unmount);
+  const bay = screen.root.root.findByProps({ title: "Bay" });
+  assert.equal(bay.props.toggled, false);
+  await act(async () => { bay.props.onToggle(true); });
+  await act(async () => { screen.root.root.findByProps({ title: "Violet" }).props.onToggle(false); });
+  assert.deepEqual(calls, [["bots", "b2", { mcpOff: [] }], ["bots", "b1", { mcpOff: ["notes"] }]]);
+});
+
+test("removal asks first, says what goes, and leaves the page", async (t) => {
+  const { screens, calls, opened, alerts } = setup({});
+  const screen = await mount(el(screens.AddonPage));
+  t.after(screen.unmount);
+  await press(screen.root.root.findByProps({ title: "Remove Notes" }));
+  assert.deepEqual(calls, []);
+  assert.equal(alerts[0][0], "Remove Notes?");
+  assert.match(alerts[0][1], /saved sign-in and keys are deleted/);
+  await act(async () => { await alerts[0][2][1].onPress(); });
+  assert.deepEqual(calls, [["remove", "notes"]]);
+  assert.ok(opened.includes("back"));
+  assert.equal(screen.root.root.findByType("EmptyState").props.title, "This is no longer added");
+});
+
+test("the list puts what needs the person first", async (t) => {
+  const { screens, opened } = setup({ auth: { type: "oauth" } });
+  const screen = await mount(el(screens.default));
+  t.after(screen.unmount);
+  const rows = screen.root.root.findAllByType("Row");
+  assert.deepEqual(rows.map((row) => row.props.title), ["Notes", "Bay", "Violet"]);
+  assert.equal(rows[0].props.subtitle, "Sign-in isn't finished · Violet");
+  await press(rows[0]);
+  assert.deepEqual(opened, ["/market/item?key=app%3Anotes"]);
+});

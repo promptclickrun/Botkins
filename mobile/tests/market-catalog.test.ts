@@ -281,10 +281,11 @@ test("phone Market top-level categories lead with Bots, Apps, Skills and group P
   assert.deepEqual(
     full.primary.map((item) => [item.id, item.label, item.route]),
     [
+      ["added", "Added", "/market/added"],
       ["agents", "Bots", "/market/agents"],
-      ["personalities", "Personalities", "/market/personalities"],
-      ["apps", "Apps", "/market/apps"],
       ["skills", "Skills", "/market/skills"],
+      ["apps", "Apps", "/market/apps"],
+      ["plugins", "Plugins", "/market/plugins"],
     ],
   );
   assert.deepEqual(
@@ -297,10 +298,10 @@ test("phone Market top-level categories lead with Bots, Apps, Skills and group P
   );
 
   const minimal = marketCategories({ showBots: false, showSkills: false, canPlugins: false, showRecipes: false });
-  assert.deepEqual(minimal.primary.map((item) => item.id), ["apps"]);
+  assert.deepEqual(minimal.primary.map((item) => item.id), ["added", "apps"]);
   assert.deepEqual(minimal.more, []);
 
-  assert.equal(isMoreMarketCategory("plugins"), true);
+  assert.equal(isMoreMarketCategory("plugins"), false);
   assert.equal(isMoreMarketCategory("recipes"), true);
   assert.equal(isMoreMarketCategory("pi"), true);
   assert.equal(isMoreMarketCategory("agents"), false);
