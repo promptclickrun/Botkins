@@ -15,9 +15,10 @@ import { resolveSwitchHold, SWITCH_HOLD_MS } from "./transcriptViewport";
 import { chatDisplayEvent, readChatDisplay, settleChatDisplay } from "./chatDisplay";
 import { syncedSwitches, syncedWork } from "./shared/workStory";
 import { detectClientTimeZone } from "./shared/timezones";
-import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import { Menu, UserPlus, X } from "lucide-react";
+import { useHasDetailHost, WorkDetail } from "./desk/WorkDetail";
 import CommandPalette from "./CommandPalette";
 import Inbox from "./InboxPage";
 import ChannelsPage from "./face/ChannelsPage";
@@ -354,6 +355,14 @@ function App() {
   const [messageTarget, setMessageTarget] = useState<{ chatId: string; index: number } | null>(null);
   const [requestTarget, setRequestTarget] = useState<{ host: string; chatId: string; id: string }>();
   const [modal, setModal] = useState<Modal>("");
+  // The model for the open chat shows in that chat's work pane (desk/WorkDetail.tsx).
+  const detailHost = useHasDetailHost();
+  const modelBeside = modal === "model" && detailHost;
+  const modelWasBeside = useRef(false);
+  useLayoutEffect(() => {
+    if (modal === "model" && modelWasBeside.current && !detailHost) setModal("");
+    modelWasBeside.current = modelBeside;
+  }, [modal, detailHost, modelBeside]);
   // The command palette (⌘K / Ctrl+K): src/CommandPalette.tsx.
   const [palette, setPalette] = useState(false);
   // A project the New chat dialog opens with (a project's Chats); cleared when the dialog closes.
@@ -504,7 +513,7 @@ function App() {
   }, [modal]);
   useEffect(() => {
     // Settings is a page over the whole window (below), not this dialog.
-    if (modal && modal !== "settings") dialog.current?.showModal();
+    if (modal && modal !== "settings" && !modelBeside) dialog.current?.showModal();
     else dialog.current?.close();
   }, [modal]);
   const chat = targetChatNow;
@@ -566,7 +575,7 @@ function App() {
   }, [look?.theme, look?.colorTheme, look?.darkColorTheme, look?.contrast, look?.textSize, look?.font, look?.bubble, look?.backdrop]);
   // The main process is told which chat is on screen, so a phone isn't pinged for a reply here.
   const chatVisible = page === "Channels" || page === "Home" || (page === "Projects" && visibleProjectChat === chatId);
-  const onScreen = chatVisible && chatId && !modal ? chatId : null;
+  const onScreen = chatVisible && chatId && (!modal || modelBeside) ? chatId : null;
   const visibleThread = useRef(onScreen);
   visibleThread.current = onScreen;
   useEffect(() => {
@@ -1466,6 +1475,44 @@ function App() {
     tasks: () => follow("Tasks"),
   };
   // The worker open in the chat pane, while it is still in the list and its chat is the one open.
+  // The model for the open chat: in its work pane when a chat is on screen, else in the dialog below.
+  const modelSheet = () => {
+    if (!chat) return null;
+    if (chat.projectChat) {
+      const agent = agentOf(chat);
+      return (
+        <ModelPicker
+          key={chat.id + (agent?.id ?? "")}
+          scope="message"
+          id={chat.id}
+          rail
+          value={agentPicks[chat.id]?.model}
+          inherited={chatDefault(state.settings, undefined, agent)}
+          coordinator={coordinatorDefault(chat, agent)}
+          bot={agent}
+          hostId={listHost(state, chat.hostId)}
+          onChange={(model) => setAgentPicks((prev) => ({ ...prev, [chat.id]: { ...prev[chat.id], botId: prev[chat.id]?.botId ?? agent?.id, model } }))}
+          done={() => setModal("")}
+          openProviders={() => settings("Account")}
+        />
+      );
+    }
+    return bot && (
+      <ModelPicker
+        key={chat.id}
+        scope="chat"
+        id={chat.id}
+        rail
+        value={chat.model}
+        speedSettings={!state.remote?.using || state.remote.using.capabilities.includes("fast-mode-v1") ? { value: chat.fastMode, inherited: bot.fastMode ?? state.settings.fastMode } : undefined}
+        inherited={chatDefault(state.settings, chat, bot)}
+        bot={bot}
+        hostId={listHost(state, chat.hostId)}
+        done={() => setModal("")}
+        openProviders={() => settings("Account")}
+      />
+    );
+  };
   const openWorkerRow = worker && worker.chatId === chatId && showsWorkers(state) ? state.childWork?.find((row) => row.id === worker.id && row.chatId === worker.chatId) : undefined;
   const chatProps = {
     quotes, setQuotes,
@@ -1804,6 +1851,9 @@ function App() {
         );
       })()}
       {todoSheet && <TodoSheet state={state} close={() => setTodoSheet(false)} />}
+      {modal === "model" && modelBeside && (
+        <WorkDetail title="Model" close={() => setModal("")} alone={(content) => content}>{modelSheet()}</WorkDetail>
+      )}
       {paletteSource && (
         <CommandPalette open={palette} close={() => setPalette(false)} source={paletteSource} bots={state.bots} pick={pickFromPalette} startThread={canChat ? paletteThread : undefined} />
       )}
@@ -1836,44 +1886,7 @@ function App() {
             <X size={19} />
           </button>
         </div>}
-        {modal === "model" && chat?.projectChat && (() => {
-          const agent = agentOf(chat);
-          return (
-            <>
-              <ModelPicker
-                key={chat.id + (agent?.id ?? "")}
-                scope="message"
-                id={chat.id}
-                rail
-                value={agentPicks[chat.id]?.model}
-                inherited={chatDefault(state.settings, undefined, agent)}
-                coordinator={coordinatorDefault(chat, agent)}
-                bot={agent}
-                hostId={listHost(state, chat.hostId)}
-                onChange={(model) => setAgentPicks((prev) => ({ ...prev, [chat.id]: { ...prev[chat.id], botId: prev[chat.id]?.botId ?? agent?.id, model } }))}
-                done={() => setModal("")}
-                openProviders={() => settings("Account")}
-              />
-            </>
-          );
-        })()}
-        {modal === "model" && chat && bot && !chat.projectChat && (
-          <>
-            <ModelPicker
-              key={chat.id}
-              scope="chat"
-              id={chat.id}
-              rail
-              value={chat.model}
-              speedSettings={!state.remote?.using || state.remote.using.capabilities.includes("fast-mode-v1") ? { value: chat.fastMode, inherited: bot.fastMode ?? state.settings.fastMode } : undefined}
-              inherited={chatDefault(state.settings, chat, bot)}
-              bot={bot}
-              hostId={listHost(state, chat.hostId)}
-              done={() => setModal("")}
-              openProviders={() => settings("Account")}
-            />
-          </>
-        )}
+        {modal === "model" && !modelBeside && modelSheet()}
         {(modal === "chat" || modal === "group") && canStart && (
           <NewChat
             key={inboxSession(state)}

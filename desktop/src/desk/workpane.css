@@ -1,0 +1,367 @@
+/* The work pane (src/SidePane.tsx; Face spec pages 15 and 23 to 25). Beside the chat it is one flat
+   sheet with a hairline between them; without room for both it lies over the chat, as a sheet or a
+   whole page. The chat, a page's frame and a website never mount again when it changes. */
+.conversation { min-width: 0; position: relative; }
+.work-pane {
+  --work-pad: 28px;
+  position: relative;
+  box-sizing: border-box;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  width: var(--work-size, 58%);
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  color: var(--face-ink);
+  background: var(--face-base);
+  border-left: 1px solid var(--face-hairline);
+  container: work / inline-size;
+}
+.work-scrim {
+  position: absolute;
+  inset: 0;
+  z-index: 40;
+  background: var(--scrim);
+}
+.work-pane[data-layout="sheet"],
+.work-pane[data-layout="page"] {
+  position: absolute;
+  z-index: 41;
+  width: auto;
+  border: 0;
+}
+.work-pane[data-layout="sheet"] {
+  inset: 16px;
+  border-radius: var(--face-radius-sheet);
+  box-shadow: 0 24px 70px rgb(0 0 0 / .22), 0 0 0 1px var(--face-hairline);
+}
+.work-pane[data-layout="page"] { inset: 0; }
+
+/* The edge between them: a quiet line with a grip, stronger under the pointer or the keyboard. */
+.work-divider {
+  position: absolute;
+  z-index: 22;
+  inset-block: 0;
+  right: calc(var(--work-size, 58%) - 6px);
+  width: 12px;
+  cursor: col-resize;
+  touch-action: none;
+  user-select: none;
+  outline: 0;
+  -webkit-app-region: no-drag;
+}
+.work-divider::before,
+.work-divider::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  translate: -50% 0;
+}
+.work-divider::before { inset-block: 0; width: 1px; }
+.work-divider::after { top: calc(50% - 20px); height: 40px; width: 5px; border-radius: 9px; background: color-mix(in srgb, var(--ink) 32%, var(--canvas)); }
+.work-divider:is(:hover, [data-resizing="true"])::before { background: color-mix(in srgb, var(--ink) 34%, transparent); }
+.work-divider:is(:hover, [data-resizing="true"])::after { background: color-mix(in srgb, var(--ink) 80%, transparent); }
+.work-divider:focus-visible::before { background: var(--ink); width: 2px; }
+.work-divider:focus-visible::after { background: var(--ink); }
+.conversation:has(> .work-divider[data-resizing="true"]) { user-select: none; cursor: col-resize; }
+.conversation:has(> .work-divider[data-resizing="true"]) :is(iframe, webview) { pointer-events: none; }
+
+/* The pane's title says what is open and opens something else. */
+.work-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 64px;
+  padding: 10px 14px 6px calc(var(--work-pad) - 10px);
+}
+.work-head h2 { flex: 1; min-width: 0; margin: 0; display: flex; }
+.work-head h2.work-name { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding-left: 10px; }
+.work-name {
+  font: 720 calc(20px * var(--text-scale, 1)) / 1.25 var(--face-display);
+  letter-spacing: -.03em;
+  color: var(--face-ink);
+}
+.work-name:focus { outline: 0; }
+button.work-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 44px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 22px;
+  background: none;
+  cursor: pointer;
+}
+button.work-name > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+button.work-name > svg { flex: none; color: var(--face-muted); }
+button.work-name:hover { background: color-mix(in srgb, var(--face-ink) 6%, transparent); }
+.work-pane :is(button.work-name, .work-round, .work-action, .work-author):focus-visible {
+  outline: 3px solid var(--face-focus);
+  outline-offset: -2px;
+}
+.work-round {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  color: var(--face-ink);
+  background: none;
+  cursor: pointer;
+}
+.work-round:hover { background: color-mix(in srgb, var(--face-ink) 6%, transparent); }
+.pane-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--face-accent, var(--info));
+}
+
+/* An item, and the details that lie over it. A covered one keeps its size and its place. */
+.work-stage { position: relative; flex: 1; min-height: 0; }
+.work-under,
+.work-detail {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--face-base);
+}
+.work-pane [data-covered="true"],
+.work-pane .pane-body.away { visibility: hidden; pointer-events: none; }
+.work-item { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.work-item[data-compact="true"] {
+  align-self: center;
+  width: min(390px, 100% - 32px);
+  max-height: 844px;
+  overflow: hidden;
+  border-radius: var(--face-radius-sheet);
+  box-shadow: 0 0 0 1px var(--face-boundary);
+}
+.work-item[data-author-shown="true"]::after {
+  content: "";
+  position: absolute;
+  inset: 3px;
+  border: 2px solid var(--author);
+  border-radius: 14px;
+  pointer-events: none;
+}
+.work-pane .pane-body { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+.work-pane .pane-body.away { position: absolute; inset: 0; }
+.work-pane .pane-body:is(.details, .plan, .computer, .screen, .artifacts, .pull, .hosted) { overflow-y: auto; overscroll-behavior: contain; }
+.work-pane .pane-body:is(.plan, .artifacts) { padding: 4px var(--work-pad) var(--work-pad); overflow-wrap: anywhere; line-height: 1.5; }
+.work-pane .pane-body.plan section + section { margin-top: 26px; padding-top: 22px; border-top: 1px solid var(--face-hairline); }
+.work-pane .pane-empty { margin: auto; padding: 24px; max-width: 42ch; text-align: center; color: var(--face-muted); font-size: calc(14px * var(--text-scale, 1)); }
+
+/* Who made it, and what can be done with it. */
+.work-by {
+  flex: none;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  padding: 10px 20px 16px calc(var(--work-pad) - 8px);
+}
+.work-author {
+  flex: 1 1 130px;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 48px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 24px;
+  background: none;
+  color: var(--face-ink);
+  text-align: left;
+}
+button.work-author { flex: 0 1 auto; padding-right: 16px; cursor: pointer; }
+button.work-author:hover { background: color-mix(in srgb, var(--face-ink) 6%, transparent); }
+button.work-author[aria-pressed="true"] { background: var(--face-selection); color: var(--face-on-selection); }
+.work-author > span:last-child { min-width: 0; }
+.work-author :is(strong, small) { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.work-author strong { font: 650 calc(15px * var(--text-scale, 1)) / 1.25 var(--face-display); letter-spacing: -.015em; }
+.work-author small { color: var(--face-muted); font-size: calc(13px * var(--text-scale, 1)); }
+.work-author[aria-pressed="true"] small { color: inherit; }
+.work-actions { margin-left: auto; display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 8px; min-width: 0; }
+.work-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 18px;
+  border: 0;
+  border-radius: 22px;
+  background: color-mix(in srgb, var(--face-ink) 7%, transparent);
+  color: var(--face-ink);
+  font: 620 calc(14px * var(--text-scale, 1)) / 1.2 var(--face-display);
+  cursor: pointer;
+}
+.work-action:hover { background: color-mix(in srgb, var(--face-ink) 12%, transparent); }
+.work-action.icon { width: 44px; padding: 0; }
+.work-problem { flex-basis: 100%; color: var(--danger); font-size: calc(13px * var(--text-scale, 1)); }
+
+.pane-empty { padding: 14px; color: var(--muted); font-size: calc(13px * var(--text-scale, 1)); }
+
+/* ---- What it can hold ---------------------------------------------------------------------- */
+.pane-rich { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.pane-rich .html-frame { flex: 1; min-height: 0; border: 0; border-radius: 0; box-shadow: none; --frame-cap: none; }
+/* HtmlFrame sizes its frame to the page; here the pane decides. */
+.pane-rich .html-frame iframe,
+.pane-rich .html-frame.loading iframe { height: 100% !important; max-height: none; }
+.pane-rich .html-frame.failed { flex: none; margin: 14px; }
+.pane-table { flex: 1; min-height: 0; overflow: auto; }
+.pane-table:focus-visible { outline: 3px solid var(--face-focus, var(--accent)); outline-offset: -3px; }
+.pane-table .a2ui-table-frame { overflow: visible; border: 0; border-radius: 0; }
+.pane-table .a2ui-table {
+  table-layout: auto;
+  border-collapse: separate;
+  border-spacing: 0;
+  /* Each column as wide as its text, up to a cap: a wide table scrolls sideways. */
+  width: max-content;
+  min-width: 100%;
+  font-size: calc(14px * var(--text-scale, 1));
+}
+.pane-table :is(th, td) {
+  min-width: 72px;
+  max-width: 300px;
+  padding: 13px 14px;
+  text-align: left;
+  vertical-align: top;
+  overflow-wrap: break-word;
+  border-bottom: 1px solid var(--face-hairline, var(--line));
+}
+.pane-table th { position: sticky; top: 0; z-index: 1; font-style: normal; font-weight: 650; white-space: nowrap; background: var(--face-base, var(--canvas)); }
+.pane-table :is(th, td):first-child { padding-left: var(--work-pad, 20px); }
+.pane-web { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.pane-webbar { position: relative; flex: none; display: flex; align-items: center; gap: 2px; padding: 0 16px 8px; }
+.pane-address {
+  flex: 1;
+  min-width: 0;
+  margin: 0 4px;
+  padding: 9px 16px;
+  border-radius: 20px;
+  background: color-mix(in srgb, var(--face-ink, var(--ink)) 6%, transparent);
+  color: var(--face-muted, var(--muted));
+  font-size: calc(13px * var(--text-scale, 1));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  user-select: text;
+}
+.pane-tool {
+  flex: none;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border-radius: 50%;
+  color: var(--face-ink, var(--ink));
+}
+.pane-tool.on { background: color-mix(in srgb, var(--face-ink, var(--ink)) 10%, transparent); }
+.pane-tool:disabled { opacity: .35; }
+.pane-loading-line { position: absolute; inset: auto 0 0; height: 2px; background: var(--face-accent, var(--accent)); opacity: .6; }
+.work-pane[data-moving="true"] .pane-loading-line {
+  background: linear-gradient(90deg, transparent, var(--face-accent), transparent) 0 0 / 40% 100% no-repeat;
+  opacity: 1;
+  animation: pane-loading 1.2s ease-in-out infinite;
+}
+@keyframes pane-loading {
+  from { background-position: -40% 0; }
+  to { background-position: 140% 0; }
+}
+.pane-web-page { position: relative; flex: 1; min-height: 0; display: flex; background: var(--canvas); }
+.pane-web-page webview { flex: 1; width: 100%; height: 100%; border: 0; }
+.pane-web-state {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 24px;
+  text-align: center;
+  background: var(--face-base, var(--canvas));
+  color: var(--face-muted, var(--muted));
+}
+.pane-screen { padding: 4px var(--work-pad, 20px) 24px; }
+.pane-screen-note { margin: 0 0 12px; color: var(--muted); }
+.work-pane .chat-side { display: flex; flex: 1; width: auto; border: 0; background: none; padding: 4px var(--work-pad) var(--work-pad); gap: 24px; }
+.work-pane .chat-side .group { background: color-mix(in srgb, var(--face-ink) 4%, transparent); border: 0; box-shadow: none; border-radius: var(--face-radius-card); }
+.work-pane .chat-side .group-label { padding-left: 4px; }
+.pane-body.inspect { padding: 0; }
+
+/* Lists of files read from the left, at a size to press. */
+.work-pane .artifacts-controls { align-items: center; }
+.work-pane .artifacts-controls .pane-tool { margin-left: auto; display: grid; place-items: center; }
+.work-pane .artifact-list > li { border-radius: 14px; }
+.work-pane .artifact-list > li.selected { background: color-mix(in srgb, var(--face-ink) 6%, transparent); }
+.work-pane .artifact-row { justify-content: flex-start; gap: 12px; min-height: 52px; padding: 8px 10px; border-radius: 14px; }
+.work-pane .artifact-row:hover { background: color-mix(in srgb, var(--face-ink) 5%, transparent); }
+.work-pane .artifact-copy strong { font-size: calc(15px * var(--text-scale, 1)); }
+.work-pane .artifact-copy small { font-size: calc(13px * var(--text-scale, 1)); }
+/* A setting's choices go under its words when the pane is too narrow for both. */
+.work-pane .set-row { flex-wrap: wrap; }
+.work-pane .set-row > .set-label { flex: 1 1 200px; min-width: 0; }
+.work-pane .set-row > .set-control { max-width: 100%; margin-left: auto; }
+.work-pane .set-control > [role="radiogroup"] { max-width: 100%; min-width: 0; }
+
+/* One file, filling the pane. */
+.work-pane .pane-body.file > * { flex: 1; min-height: 0; margin: 0; max-height: none; box-sizing: border-box; border-radius: 0; background: none; }
+.work-pane .pane-body.file .artifact-preview { padding: 4px var(--work-pad) 16px; overflow: auto; font-size: calc(14px * var(--text-scale, 1)); }
+.work-pane .pane-body.file .artifact-preview-image,
+.work-pane .pane-body.file .artifact-preview-media { max-height: 100%; width: auto; max-width: 100%; margin: 0 auto; border-radius: var(--face-radius-card); }
+.work-pane .pane-body.file .artifact-page-toggle { margin: 0 var(--work-pad) 4px; }
+.work-pane .pane-body.file .artifact-page .html-frame { flex: 1; min-height: 0; border-radius: 0; --frame-cap: none; }
+.work-pane .pane-body.file .artifact-page .html-frame iframe { height: 100% !important; max-height: none; }
+.work-pane .pane-body.file .artifact-source { flex: 1; min-height: 0; max-height: none; }
+
+/* The window's own details: the bot's profile and the model (desk/WorkDetail.tsx). */
+.work-hosted,
+.work-hosted-content { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.work-pane section + section { margin-top: 0; }
+.work-hosted .face-profile-hero { padding-inline: var(--work-pad); }
+.work-hosted .face-profile-body { overflow: visible; flex: none; padding-inline: var(--work-pad); }
+/* The pane has the way out, so the sheet leaves out its own and only says what it changes. */
+.work-hosted .model-picker.mp-sheet { flex: 1; min-height: 0; height: auto; padding: 4px var(--work-pad) 20px; }
+.work-hosted .mp-top { min-height: 0; place-items: center start; }
+.work-hosted .model-picker .mp-top h2 { margin: 0; text-align: left; }
+.work-hosted .mp-top .mp-round { display: none; }
+
+/* The header's way back to the work, with a dot while a bot's new panel waits. */
+.chathead-work { position: relative; }
+.chathead-work .pane-dot { position: absolute; top: 7px; right: 7px; box-shadow: 0 0 0 2px var(--canvas); }
+.conversation[data-work="split"] :is(.messages, .composewrap) { padding-inline: max(14px, 3%); }
+.conversation[data-work="split"] .chat-column { min-width: 0; }
+.conversation[data-work="split"] .composer-model-pick .composer-model-name { max-width: 9ch; }
+.conversation[data-work="split"] .composer-bar { flex-wrap: wrap; }
+.conversation.with-side .composer-actions { margin-left: auto; }
+
+@container work (max-width: 460px) {
+  .work-head { padding-left: 8px; }
+  .work-by { padding-inline: 8px 12px; }
+  .work-action { padding-inline: 14px; }
+  .work-pane :is(.chat-side, .pane-body.plan, .pane-body.artifacts) { padding-inline: 18px; }
+}
+@media (max-height: 499px) {
+  .work-head { min-height: 52px; padding-block: 4px 0; }
+  .work-by { padding-block: 4px 8px; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .work-pane { animation: work-in 320ms var(--face-ease, ease) backwards; }
+  .work-pane:is([data-layout="sheet"], [data-layout="page"]) { animation-name: work-over; }
+  .work-detail { animation: work-over 180ms var(--face-ease, ease) backwards; }
+}
+@keyframes work-in { from { opacity: 0; transform: translateX(14px); } }
+@keyframes work-over { from { opacity: 0; transform: translateY(12px); } }

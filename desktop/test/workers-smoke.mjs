@@ -143,9 +143,8 @@ try {
   // The menu still opens all agents, including the fourth worker from a different run.
   await page.locator('.chathead-tools').getByRole('button', {name: 'Chat options'}).click();
   await page.getByRole('menuitem', {name: 'Agents', exact:true}).click();
-  const pane = page.getByRole("complementary", { name: "Studio" });
-  await pane.getByRole("tab", { name: "Agents", exact: true }).waitFor();
-  assert.equal(await pane.getByRole("tab", { name: "Agents", exact: true }).getAttribute("aria-selected"), "true", "the Agents tab is in front");
+  const pane = page.locator(".work-pane");
+  await pane.locator(".work-name", { hasText: "Agents" }).waitFor();
   const list = pane.getByRole("region", { name: "Agents" });
   await list.waitFor();
   const agentRow = (name) => list.getByRole("button", { name: new RegExp("^" + name + ",") });

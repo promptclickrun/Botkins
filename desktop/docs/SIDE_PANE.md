@@ -1,4 +1,4 @@
-# Studio and the shared chat pane
+# Work beside a chat
 
 A bot can add a panel to the pane beside a chat: a page it wrote (a rich UI), a table, a website, or the Screen panel. This file is the contract between the desktop app (which holds the state and gives bots the tools) and every screen that shows a chat: the desktop window, a paired phone, and another computer paired to this one.
 
@@ -6,9 +6,9 @@ The code is `desktop/sidepane.mjs` (state and tools), `desktop/webviewer.mjs` (t
 
 ## MCP Apps on this computer
 
-Open an MCP App in chat, then choose **Open in side pane** to use it in Studio. **Back to chat** returns to the card. Switching views loads the saved page, tool input and result. It does not run the original tool or fetch the page from the server again. An action inside the app still goes through the card's access and approval checks.
+Open an MCP App in chat, then choose **Open in side pane** to use it in the work pane. **Back to chat** returns to the card. Switching views loads the saved page, tool input and result. It does not run the original tool or fetch the page from the server again. An action inside the app still goes through the card's access and approval checks.
 
-The desktop renderer offers the MCP Apps `pip` display mode alongside `inline` when it can serve the card from this computer. The tab belongs to this window, not `chat.pane`. Paired phones and chats hosted on another computer do not receive the tab or the control.
+The desktop renderer offers the MCP Apps `pip` display mode alongside `inline` when it can serve the card from this computer. The app belongs to this window, not `chat.pane`. Paired phones and chats hosted on another computer do not receive the tab or the control.
 
 ## State
 
@@ -68,33 +68,34 @@ type PanePanel = {
 
 ## What each kind shows
 
-### Studio on desktop
+### The work pane on desktop
 
-**Studio** opens work alongside a thread. Open it from the chat header, a decision in **Briefing** or the output on **Canvas**. The view switcher returns to the most recent accessible Studio thread in scope. When there's no thread yet, start one with the existing chat picker. Opening a thread leaves Studio closed. When a bot adds a panel, the header's **Studio** button shows a dot until the person opens it.
+Work opens beside the chat (`src/SidePane.tsx`; its rules are in `src/desk/workPane.ts`). There is a pane only while there is something to show.
 
-- Drag the vertical divider to allocate space. Arrow keys resize in 16-pixel steps. Hold Shift for 48-pixel steps. Double-click or press Home to restore the automatic split. Narrow windows use an adjustable drawer. The device remembers the split and drawer proportions separately, including those of the project chat dock.
-- **Focus** temporarily gives Studio the whole work area. **Show chat** restores the split. Desktop and phone preview widths share the same running frame.
-- A bot can call `side_pane_show` with an interactive HTML document. A user gesture inside the sandbox can call `window.botkins.sendAnswer(text)` to append an answer to this thread’s draft. The person reviews and sends it. A bot can use `side_pane_update` with the same ID for subsequent revisions.
-- `side_pane_close` with an ID removes the calling bot’s item across devices. Removing the last displayed item dismisses Studio, preserving a local view such as Files or Plan if the person is looking at it. Omitting the ID hides Studio and keeps every tab.
-- Closing Studio yourself keeps its tabs. Removing an individual tab asks for confirmation because the change affects paired devices.
-
-On desktop, **Thread** is the single-bot Details view (`active: null`). **Plan** shows the thread's checklist and any available project to-dos. **Files** appears when the host supports workspace files. **Activity** shows the selected or latest turn. These local views and **Artifacts** do not count toward the eight bot panels. Group chats omit the single-bot card.
+- **One item, and details over it.** The pane holds one item: a bot's panel, a file, a PDF, a pull request, an app, the chat's **Files** or **Artifacts**, or the computer. The bot's profile, the model, **Chat details**, **Plan**, **Activity**, **Crew**, **Route** and **Agents** lie over it for a while. Closing one gives the same item back with its zoom, selection and scroll. Press the title to open something else.
+- **Opening.** The header's work button opens the last item, or the newest panel that isn't a live screen. It shows a dot while a bot's new panel waits. A bot never opens the pane, and a pane the person closed stays closed.
+- **Room.** The chat and its work are side by side when the conversation is at least 720 wide and 500 high. Below that the work is a sheet over the chat, or a page of its own when the conversation is under 560 wide or 500 high. The chat and its message box stay mounted at every size.
+- **The divider** starts at 42 / 58. Drag it, use the arrow keys (16 pixels, or 48 with Shift), or press Home or double-click for the starting split. The window remembers the share, not the width.
+- **Keys.** F6 moves between the message box and the work. Escape closes the innermost thing: a detail, then the pane, then the chat.
+- **Authors.** In a channel, a page can mark its parts with `data-author="<bot name or id>"`. Pointing at a part or focusing it shows who made it, and a press keeps it marked. Neither changes the draft or who it goes to. **Write to** adds the bot's @name to the draft.
+- **Suggest edits** adds the person's note to the draft. A gesture inside a rich UI can call `window.botkins.sendAnswer(text)` to add an answer. The person reviews and sends both.
+- `side_pane_close` with an ID removes the calling bot's item across devices. Without one it closes the pane and keeps the panels. **Remove from this chat** in an item's options asks first, because it changes paired devices.
 
 ### Details: the bot's card
 
-The bot card (`src/ChatSide.tsx`) shows the bot's name, role and status. Use **Talk** for live voice, **Thread** to start a new thread, or **Bot page** to open its profile. The card also includes **Computer control**, the chat's model and context controls, people, upcoming routines and the three most recent artifacts. Open **Plan** for to-dos.
+The bot card (`src/ChatSide.tsx`) shows the bot's name, role and status. Use **Talk** for live voice, **Thread** to start a new thread, or **Bot page** to open its profile. The card also includes **Computer control**, the chat's model and context controls, people, upcoming routines and the three most recent artifacts. **Plan** has the to-dos.
 
 ### Computer
 
-**Computer control** on the card opens the **Computer** tab (`src/ComputerPanel.tsx`), a tab the window keeps for itself as it keeps Artifacts. It is the computer the bots work on, shown in the pane. While the window uses another computer that is online, the tab is that computer's screen, live, in the pane (`ComputerScreen` drawn `inline`): it starts in view mode, **Control** lets the person click, drag, scroll and type when the host permits it, and **Full size** opens the same viewer as a dialog, where the pane then leaves the screen to it so it is never streamed twice. The stream stops while the window is hidden. A team member is not offered the button. On the computer itself there is no second screen to show, so the tab holds what decides computer control there: whether bots may use this computer (Settings › Access's switch and its macOS permissions) and whether a paired phone may see or use its screen (Settings › Phone's rows).
+**Computer control** on the card opens **Computer** in the work pane (`src/ComputerPanel.tsx`). It is the computer the bots work on, shown in the pane. While the window uses another computer that is online, it is that computer's screen, live, in the pane (`ComputerScreen` drawn `inline`): it starts in view mode, **Control** lets the person click, drag, scroll and type when the host permits it, and **Full size** opens the same viewer as a dialog, where the pane then leaves the screen to it so it is never streamed twice. The stream stops while the window is hidden. A team member is not offered the button. On the computer itself there is no second screen to show, so it holds what decides computer control there: whether bots may use this computer (Settings › Access's switch and its macOS permissions) and whether a paired phone may see or use its screen (Settings › Phone's rows).
 
 ### Artifacts
 
-Open **Artifacts** beside **Details** to see files the bot wrote, uploads to the chat, `MEDIA:` attachments it sent and exports. Group chats also have the Artifacts tab. Select **This chat** or **All of this bot’s chats** and filter by **All**, **Files** or **Media**. Files includes folders. Media includes images, video and audio. Select an item for a quick preview. **Open** or a double-click opens the file in its viewer. **Show in folder** reveals it, and **Go to message** selects the source conversation and message when known.
+Open **Artifacts** from the chat's menu or the pane's title to see files the bot wrote, uploads to the chat, `MEDIA:` attachments it sent and exports. Select **This chat** or **All of this bot’s chats** and filter by **All**, **Files** or **Media**. Files includes folders. Media includes images, video and audio. Select an item to see it over the list. **Open** or a double-click opens the file in its viewer. **Show in folder** reveals it, and **Go to message** selects the source conversation and message when known.
 
 Markdown files open in the Plan reader from chat, Files, Artifacts and projects. **Save** updates the original on its computer. If the file changed elsewhere, keep your edits with **Download** before reopening it. Download includes unsaved edits and opens the share sheet on iOS. Files over 2 MB are download-only.
 
-PDFs up to 128 MB open in Botkins from chat, Files, Artifacts and projects. Switching Studio tabs keeps the PDF and your edits open beside the chat. Outside a chat, the PDF opens in a sheet. Fill the form fields, or choose **Text**, **Check**, **Date** or **Sign** and select a spot on the page. Draw or type a signature. This adds a visible mark, not a certificate. Previously signed or unsupported forms may open read-only. Open password-protected files in another app.
+PDFs up to 128 MB open in Botkins from chat, Files, Artifacts and projects. Opening something else in the pane keeps the PDF and your edits open beside the chat. Outside a chat, the PDF opens in a sheet. Fill the form fields, or choose **Text**, **Check**, **Date** or **Sign** and select a spot on the page. Draw or type a signature. This adds a visible mark, not a certificate. Previously signed or unsupported forms may open read-only. Open password-protected files in another app.
 
 **Save a copy** writes a separate PDF on the device you're using, even if the source is on a paired computer. **Share** includes the current edits without requiring a save first. Use **Add to draft** in a supported chat to attach the copy without sending it. Desktop uses the system share menu on macOS, a mail draft on supported Linux desktops, or shows the copy in its folder for sharing. Editing is local. It doesn't send the document to a bot or document service.
 
@@ -104,7 +105,7 @@ Botkins stores the index in the workspace data directory. Successful write and e
 
 Paired clients use the `artifacts-v1` capability (owner-only). `artifacts.list({ botId, chatId?, kind?, folder?, cursor? })` returns up to 50 entries and a cursor. A folder id or folder path lists its direct children without following symlinks outside. `artifacts.read(idOrPath, { offset?, length? })` returns base64 in chunks up to 512 KiB. `artifacts.thumbnail(idOrPath, { size? })` returns a bounded JPEG or PNG, or null when unavailable. `artifacts.resolve({ chatId, paths })` returns an ordered entry or null for up to 20 paths, resolving any existing file on the computer in owner chats. OS open and reveal actions belong to the local desktop.
 
-Existing standalone local paths in chat become clickable after a main-process check. Click opens the file or folder. Executables, application bundles and unfamiliar file types are revealed. Right-click or Command/Ctrl-click opens **Show in folder**, **Preview in Artifacts** and **Copy path**. A remote workspace resolves paths against its own index. Both clients use the [shared path-detection cases](path-detection.json).
+Existing standalone local paths in chat become clickable after a main-process check. Click opens the file or folder. Executables, application bundles and unfamiliar file types are revealed. Right-click or Command/Ctrl-click opens **Show in folder**, **Preview here** and **Copy path**. A remote workspace resolves paths against its own index. Both clients use the [shared path-detection cases](path-detection.json).
 
 | Kind | Desktop window | Phone (suggested) |
 | --- | --- | --- |
@@ -112,9 +113,9 @@ Existing standalone local paths in chat become clickable after a main-process ch
 | `table` | A table that scrolls in both directions. Cells are plain text. | A sheet with the table. |
 | `web` | The website viewer: a guest page with its own in-memory storage, no access to the app, http and https only, no local-network addresses, no new windows, no downloads, no permissions. A bar shows the address, with back, forward, reload and "Open in browser". | The system's in-app browser (a Safari sheet) on the address. |
 | `screen` | On this computer, shows the sharing choices from Settings › This computer › Phones. On another paired computer, **Open computer** opens that host's viewer. | Opens the phone's Desktop viewer when the person chooses to watch. |
-| `device` | Full-bleed live iOS Simulator or Android Emulator viewer (`DeviceSimulatorPanel`) with host/device switcher, boot/stop, normalized tap/swipe/keyboard/hardware input, and full-window mode. Removes Studio's outer inset margins and metadata bar. | Full-bleed interactive simulator viewer (`PaneDevice`) in the pane sheet with relay-aware frame pacing, touch/swipe input, and hardware buttons. |
+| `device` | Full-bleed live iOS Simulator or Android Emulator viewer (`DeviceSimulatorPanel`) with host/device switcher, boot/stop, normalized tap/swipe/keyboard/hardware input, and full-window mode. Has its own bar. | Full-bleed interactive simulator viewer (`PaneDevice`) in the pane sheet with relay-aware frame pacing, touch/swipe input, and hardware buttons. |
 
-On a paired desktop, the person can open the viewer from the Screen tab or the computer card in chat. Showing the tab or offering the card leaves capture off. The viewer uses the selected host's authenticated screen link and plays its live video, with JPEG frames available for older hosts. It starts in view mode. When the host permits control, the person can select **Control** to click, drag, scroll or type. Escape leaves control. Closing the viewer, hiding the window or changing computers stops the session and releases held input. Only a paired owner device can use the viewer.
+On a paired desktop, the person can open the viewer from the Screen panel or the computer card in chat. Showing the tab or offering the card leaves capture off. The viewer uses the selected host's authenticated screen link and plays its live video, with JPEG frames available for older hosts. It starts in view mode. When the host permits control, the person can select **Control** to click, drag, scroll or type. Escape leaves control. Closing the viewer, hiding the window or changing computers stops the session and releases held input. Only a paired owner device can use the viewer.
 
 ## The tools a bot gets
 
@@ -144,7 +145,7 @@ Rules the tools keep:
 In a private owner chat, `request_secure_input` with `operation: "page_fill"` and `use_secure_input` can fill login forms without exposing secrets to the model, tool arguments, chat transcript, or logs:
 
 - **Connected browser extension or built-in Chromium tab:** pass optional `target: { browser, tabId }` (matching `browser_*` tools), or omit `target` when exactly one matching browser tab is open on the requested URL's origin. Inspect visible input `name`, `id`, `autocomplete`, or `type` (including dotted names such as `LoginModel.Email` and nameless or formless login fields) with `browser_snapshot`, or omit `fields` on `use_credential(page_fill)` for fail-closed auto-mapping on standard login and TOTP screens. The secure prompt shows the destination origin, browser label, and tab title so the person can pick a saved credential, a password-manager item, or type a value. Values are resolved on the host, delivered over the sealed Link channel (for extensions) or isolated-world CDP with network-boundary protection (for built-in Chromium), never via `browser_eval` or `browser_type`, and return only `{ applied: true, filled, missing }` (plus `stepHint` on step-1 email screens). Both engines re-check the tab's current origin, restrict fills to top-level or same-origin frames, refuse password values into non-password inputs, support optional `submit: true`, zero values after use, and mark the tab secret-bearing until navigation, reload, close, or SPA clearing of filled secret inputs so `browser_eval`, `browser_cdp`, and typing or selecting into filled secret inputs are refused while snapshots redact all `password`/`secret`/`code` fields.
-- **Desktop Studio (`side_pane_web`):** when a desktop chat explicitly opens a page in `side_pane_web` and no connected browser tab is targeted, omitting `target` fills that `<webview>` page directly with the same fail-closed auto-mapping and origin-boundary enforcement.
+- **Desktop work pane (`side_pane_web`):** when a desktop chat explicitly opens a page in `side_pane_web` and no connected browser tab is targeted, omitting `target` fills that `<webview>` page directly with the same fail-closed auto-mapping and origin-boundary enforcement.
 
 ## Not there
 

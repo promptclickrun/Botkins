@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { _electron, expect } from "@playwright/test";
 import { atHome, home } from "./welcome-helper.mjs";
 import { seedApp } from "./starter.mjs";
+import { closeWork, openWork } from "./work-pane-helper.mjs";
 
 const dir = mkdtempSync(join(tmpdir(), "botkins-pc-ui-"));
 const env = { ...process.env, BOTKINS_DATA_DIR: join(dir, "app") };
@@ -89,10 +90,10 @@ try {
   await expect.poll(dockWidth).toBe(initial + 48);
   await divider.press("Home");
   await expect.poll(dockWidth).toBe(initial);
-  await page.getByRole("button", { name: "Open Studio" }).click();
-  await expect(studio.getByRole("separator", { name: "Resize Studio" })).toBeVisible();
+  await openWork(page, "Artifacts");
+  await expect(studio.getByRole("separator", { name: "Resize chat and work" })).toBeVisible();
   await expect(divider).toBeHidden();
-  await page.getByRole("button", { name: "Close Studio" }).click();
+  await closeWork(page);
   await expect(divider).toBeVisible();
 
   // 2. The agent chip lists the bots that may use the project; a pick sticks to the next message.

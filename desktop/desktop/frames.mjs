@@ -75,6 +75,10 @@ const BRIDGE = String.raw`(() => {
       // Someone else changed this panel's saved state.
       const state = m.state && typeof m.state === "object" ? m.state : {};
       for (const fn of changed) fn(state);
+    } else if (m.type === "authors") {
+      credit(Array.isArray(m.names) ? m.names.map(String) : [], /^#[0-9a-f]{6}$/i.test(m.color) ? m.color : "currentColor");
+    } else if (m.type === "authorsLeft") {
+      pointed = null;
     } else if (m.type === "result") {
       const waiting = pending.get(m.id);
       pending.delete(m.id);
@@ -115,6 +119,47 @@ const BRIDGE = String.raw`(() => {
   Object.defineProperty(window, "botkins", { value: Object.freeze(api) });
   Object.defineProperty(window, ${JSON.stringify(LEGACY_NAME.toLowerCase())}, { value: window.botkins });
   Object.defineProperty(window, "bighelp", { value: window.botkins });
+  // Work several bots made (a channel's): parts with data-author="Name" can be pointed at, focused and
+  // pressed. The app starts this with an "authors" message where it can name them; elsewhere the
+  // page is left as it is. Only an outline changes here, and what is pressed keeps working.
+  let credited = false;
+  let pointed = null;
+  const part = (event) => (event.target && event.target.closest ? event.target.closest("[data-author]") : null);
+  const say = (phase, el) => post("author", { phase, author: el ? el.dataset.author.slice(0, 120) : null });
+  function credit(names, color) {
+    if (!credited) {
+      credited = true;
+      const point = (event) => {
+        const el = part(event);
+        if (el === pointed) return;
+        pointed = el;
+        say(el ? "over" : "out", el);
+      };
+      addEventListener("pointerover", point);
+      addEventListener("focusin", point);
+      const leave = () => { if (pointed) { pointed = null; say("out"); } };
+      root.addEventListener("pointerleave", leave);
+      addEventListener("blur", leave);
+      addEventListener("click", (event) => {
+        const el = part(event);
+        if (el && !event.target.closest("a, button, input, select, textarea, label, summary")) say("pin", el);
+      });
+      addEventListener("keydown", (event) => {
+        if (event.key === "Escape") say("clear");
+        else if ((event.key === "Enter" || event.key === " ") && event.target.dataset && event.target.dataset.author && !event.target.closest("a, button, input, select, textarea, summary")) {
+          event.preventDefault();
+          say("pin", event.target);
+        }
+      });
+    }
+    const wanted = names.map((name) => name.toLowerCase());
+    for (const el of document.querySelectorAll("[data-author]")) {
+      if (el.tabIndex < 0 && !el.hasAttribute("tabindex")) el.tabIndex = 0;
+      const mine = wanted.includes(el.dataset.author.trim().toLowerCase());
+      el.style.outline = mine ? "2px solid " + color : "";
+      el.style.outlineOffset = mine ? "5px" : "";
+    }
+  }
   // The page's own height: what it needs when it is taller than the frame, and what it has when it
   // is shorter, so the frame shrinks as well as grows.
   const size = () => post("size", { height: Math.ceil(root.scrollHeight > root.clientHeight + 1 ? root.scrollHeight : Math.max(root.offsetHeight, 1)) });

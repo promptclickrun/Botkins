@@ -1,14 +1,17 @@
-// The pane beside a chat (docs/SIDE_PANE.md). The thread's own views come first; then one tab
-// for each panel a bot opened there: a page it wrote (in the sandboxed frame of an html block), a
-// table, a website in the app's own viewer, or the Screen panel. The tabs live in the chat's state,
-// so a phone sees the same ones; what the person does with them goes back through sidePane().
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode, type Ref } from "react";
+// The work pane beside a chat (docs/SIDE_PANE.md; Face spec pages 15, 23 to 25). It holds one thing
+// to look at: a panel a bot opened (a page it wrote, a table, a website, the live screen, a
+// simulator), a file, a PDF, a pull request, an app. A detail (the bot's profile, the model, a
+// turn's activity) lies over that for a while, and closing it gives the same thing back, with its
+// zoom, selection and scroll. Panels live in the chat's state, so a phone sees the same ones; what
+// the person does with them goes back through sidePane(). The rules are in desk/workPane.ts.
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent, type ReactNode, type Ref } from "react";
 import { createPortal } from "react-dom";
-import { AppWindow, ChevronDown, ArrowLeft, ArrowRight, ExternalLink, GitFork, File, FileAudio, FileImage, FileText, FileVideo, Folder, Globe, Info, Maximize2, Monitor, MonitorUp, Pin, Pencil, RotateCw, Smartphone, Table2, TriangleAlert, Users, WrapText, X } from "lucide-react";
+import { Activity, AppWindow, ArrowLeft, ArrowRight, AtSign, ChevronDown, Ellipsis, ExternalLink, File, FileAudio, FileImage, FileText, FileVideo, Folder, GitFork, GitPullRequest, Globe, Info, Layers, ListChecks, Maximize2, Monitor, MonitorUp, Pin, PinOff, Pencil, RotateCw, Smartphone, Table2, Trash2, TriangleAlert, Users, WrapText, X, type LucideIcon } from "lucide-react";
 import { useMenu } from "./Pages";
 import A2uiSurface from "./A2uiSurface";
 import { panelSurface } from "./shared/legacyCard";
-import { BotAvatar, type AvatarState } from "./Avatar";
+import { BotAvatar } from "./Avatar";
+import { colorOf, lookOf, type AvatarState } from "./botkins";
 import { PullRequestPanel } from "./PullRequestPanel";
 import ChatSide, { type CardComputer, type ChatDetails } from "./ChatSide";
 import { TodoItems } from "./ChatActivity";
@@ -20,7 +23,7 @@ import { useLive } from "./voice";
 import OpenedPanel from "./SpacePanelOpen";
 import { isPanelFullscreenShortcut } from "./panelOpen";
 import { MOD } from "./places";
-import HtmlFrame from "./HtmlFrame";
+import HtmlFrame, { type FrameAuthors } from "./HtmlFrame";
 import LoadingGrid from "./LoadingGrid";
 import { type ArtifactPick, isHtmlFile, isMarkdownFile, isPdfFile, openRoute, pickArtifact, readWholePage } from "./shared/htmlFile";
 import { openMarkdown } from "./markdownSession";
@@ -33,24 +36,32 @@ import { AddToProjectDialog, canAddToProject } from "./ProjectExtras";
 import { placeMenu } from "./menuPlacement";
 import { ActivityPanel, CrewPanel, canStopHelpers, type InspectTarget } from "./ActivityInspector";
 import { showsWorkers, WorkerInspectorPanel } from "./ChildWork";
-import { useMarkPaneShown, usePublishRailChat } from "./ContextRail";
+import { usePublishRailChat } from "./ContextRail";
 import { filterRunForWorkerLedger, workersOf, type ChildWorkRow } from "./shared/childWork";
 import type { ChatFiles } from "./ChatFileLink";
 import { crewOf, storySteps, type StoryUpdate } from "./activityStory";
 import { hasDispatches } from "./agentRailModel";
 import { isVoiceTranscriptInterim } from "./chatTimeline";
 import { RoutePanel } from "./TurnRoute";
-// The Files tab: a chat's workspace files, read-only ("workspace-files-v1"), and the code view its previews use.
+// The Files view: a chat's workspace files, read-only ("workspace-files-v1"), and the code view its previews use.
 import FilesPanel, { filesOffered } from "./FilesPanel";
 import { CodeView } from "./CodeView";
 import { codeLanguage, cutNote, prefetchable } from "./shared/fileTree";
 import { cacheKey, createPrefetcher, FolderCache } from "./shared/folderCache";
 import { modelLabel, useDefaultProvider } from "./ModelPicker";
 import { listHost, useModelCatalog } from "./providers";
+import { DetailSlot, type HostedDetail } from "./desk/WorkDetail";
+import { useKeptSelection } from "./desk/useWorkPane";
+import { onFreeEscape } from "./face/escape";
+import { useFaceMotion } from "./face/useFaceMotion";
+import { faceVars } from "./face/FaceChat";
+import { authorIn, backDetail, enterDetail, frontPanel, openItem, workFront, type WorkDetailId, type WorkItem, type WorkLayout, type WorkState } from "./desk/workPane";
+import { faceColors } from "./shared/face";
 import type { Artifact, Bot, Chat, PanePanel, State } from "./types";
 import "./blocks.css";
 import "./sidepane.css";
 import "./spaces.css";
+import "./desk/workpane.css";
 
 // The website viewer is Electron's <webview>. The main process lets one in only with this partition
 // and an http(s) address, and sets everything else about it (desktop/webviewer.mjs).
@@ -87,22 +98,18 @@ function watchOffScreen() {
 }
 
 /**
- * Calls `react(close)` for an ask of the pane of the chat on screen: true when a bot closes it,
- * false when the person pressed a button that opens it (`byPerson`) or the rail opens it. A bot
- * never opens the pane: its new tab waits with a dot on the header's Studio button. Only a rise of
- * `seq` counts. A chat seen for the first time takes the `seq` it has as dealt with, unless the
- * turn that asked is still running.
+ * Calls `react(close, panelId)` for an ask of the pane of the chat on screen: `close` when a bot
+ * closes it, else the panel to open, when the person pressed a button that opens it (`byPerson`) or
+ * the rail opens it. A bot never opens the pane: its new panel waits with a dot on the header's work
+ * button. Only a rise of `seq` counts. A chat seen for the first time takes the `seq` it has as
+ * dealt with, unless the turn that asked is still running.
  */
-export function usePaneAsk(state: State, chat: Chat, react: (close: boolean) => void, visible: boolean) {
+export function usePaneAsk(state: State, chat: Chat, react: (close: boolean, panelId?: string | null) => void, visible: boolean) {
   const seq = chat.pane?.ask?.seq ?? 0;
   const latest = useRef(react);
   latest.current = react;
   // The rail over the message box reads the chat and opens the pane through this (ContextRail.tsx).
-  usePublishRailChat(state, chat, (panelId) => {
-    if (panelId) paneAction(chat.id, "select", panelId);
-    paneAction(chat.id, "opened");
-    latest.current(false);
-  });
+  usePublishRailChat(state, chat, (panelId) => latest.current(false, panelId));
   useEffect(() => {
     watchOffScreen();
     if (!visible) return;
@@ -120,62 +127,50 @@ export function usePaneAsk(state: State, chat: Chat, react: (close: boolean) => 
     // Opening a chat never opens its pane: only a close is honored from before it was on screen.
     const fresh = last === undefined ? !!ask.close && state.runs.some((r) => r.id === ask.runId && r.status === "Working") : seq > last;
     // A show and a removal can arrive in the same snapshot. Ignore a stale target.
-    if (fresh && (ask.close || !ask.panelId || chat.pane?.panels.some(p => p.id === ask.panelId))) latest.current(!!ask.close);
+    if (fresh && (ask.close || !ask.panelId || chat.pane?.panels.some(p => p.id === ask.panelId))) latest.current(!!ask.close, ask.panelId);
   }, [chat.id, seq, visible]);
-}
-
-/**
- * True while the window is too narrow for the pane beside the chat: it opens as a drawer instead.
- * Folding the sidebar as Studio opens must not change the breakpoint.
- */
-export function useNarrow() {
-  const query = "(max-width: 1079px)";
-  const [narrow, setNarrow] = useState(() => matchMedia(query).matches);
-  useEffect(() => {
-    const list = matchMedia(query);
-    const change = () => setNarrow(list.matches);
-    change();
-    list.addEventListener("change", change);
-    return () => list.removeEventListener("change", change);
-  }, [query]);
-  return narrow;
 }
 
 const KIND_ICONS = { rich_ui: AppWindow, table: Table2, web: Globe, screen: MonitorUp, device: Smartphone } as const;
 const KIND_NAMES = { rich_ui: "View", table: "Table", web: "Website", screen: "Screen", device: "Simulator" } as const;
-const DETAILS = "details";
-const PLAN = "plan";
-const ARTIFACTS = "artifacts";
-const PDF = "pdf";
-const MCP_APP = "mcp-app";
-// A chat's workspace files (FilesPanel.tsx): a tab of the pane's own, there when the computer has them.
-const FILES = "files";
-// The turn's work (ActivityInspector.tsx): local tabs, like Artifacts, for the chat's latest turn or the one clicked in the chat.
-const ACTIVITY = "activity";
-const CREW = "crew";
-// A turn's route (TurnRoute.tsx): the tab a turn's tag opens, on that turn.
-const ROUTE = "route";
-const WORKER = "worker";
-// The computer the bots work on (ComputerPanel.tsx): a local tab the card's Computer control button opens.
-const COMPUTER = "computer";
-/** What the chat asked the pane to show: a tab, a turn and what to select in it. A new `seq` asks again. */
-export type Inspect = InspectTarget & { tab: typeof ACTIVITY | typeof CREW | typeof ROUTE };
-/** One worker selected from the chat's top Workers ledger, shown in the side pane. */
+/** The app's own views, by the names the pane's menu gives them. */
+const VIEWS: Record<WorkItem | WorkDetailId, { title: string; icon: LucideIcon }> = {
+  file: { title: "File", icon: File },
+  files: { title: "Files", icon: Folder },
+  artifacts: { title: "Artifacts", icon: Layers },
+  pdf: { title: "PDF", icon: FileText },
+  pull: { title: "Pull request", icon: GitPullRequest },
+  app: { title: "App", icon: AppWindow },
+  computer: { title: "Computer", icon: Monitor },
+  chat: { title: "Chat details", icon: Info },
+  plan: { title: "Plan", icon: ListChecks },
+  activity: { title: "Activity", icon: Activity },
+  crew: { title: "Crew", icon: Users },
+  route: { title: "Route", icon: GitFork },
+  agents: { title: "Agents", icon: Users },
+  hosted: { title: "Details", icon: Info },
+};
+/** What the chat asked the pane to show of a turn's work, and what to select in it. A new `seq` asks again. */
+export type Inspect = InspectTarget & { tab: "activity" | "crew" | "route" };
+/** One worker selected from the chat's top Workers ledger. */
 export type InspectWorker = { workerId: string; seq: number };
-const tabId = (chatId: string, id: string) => "pane-tab-" + chatId + "-" + id;
-const bodyId = (chatId: string, id: string) => "pane-body-" + chatId + "-" + id;
+export type ShownFile = { item: Artifact; local: boolean };
+const bodyId = (chatId: string, id: string) => "work-body-" + chatId + "-" + id;
 
-export default function Studio({
+export default function WorkPane({
   state,
   chat,
   bot,
   face,
   group,
-  drawer,
+  layout,
+  work,
+  change,
   close,
-  empty,
   remove,
+  hosted,
   suggest,
+  address,
   openComputer,
   openRoutines,
   openBot,
@@ -194,33 +189,38 @@ export default function Studio({
 }: {
   state: State;
   chat: Chat;
-  /** The chat's bot, for Details. */
+  /** The chat's bot, for its details. In a channel, the Lead. */
   bot: Bot;
   face: AvatarState;
-  /** A group chat has no Details: only the panels. */
+  /** A group chat has no details of one bot, and its work has several authors. */
   group: boolean;
-  /** Shown over the conversation, in a narrow window. */
-  drawer: boolean;
-  /** The person closes the pane. */
+  /** Beside the chat, or over it as a sheet or a whole page when there is no room for both. */
+  layout: WorkLayout;
+  /** What shows (desk/workPane.ts). The chat holds it, so nothing here is lost when the pane closes. */
+  work: WorkState;
+  change: (next: (work: WorkState) => WorkState) => void;
+  /** The person closes what is in front: the details first, then the pane. */
   close: () => void;
-  /** The last displayed item disappeared. Keep the person's veto separate. */
-  empty: () => void;
   remove: (panel: PanePanel) => void;
-  suggest?: (panel: PanePanel) => void;
+  /** A detail that belongs to the window (desk/WorkDetail.tsx). */
+  hosted?: HostedDetail;
+  suggest?: (panel: PanePanel, author?: Bot) => void;
+  /** Starts a message to one author of a channel's work. */
+  address?: (author: Bot) => void;
   openComputer: () => void;
   openRoutines?: (target: { id?: string; botId?: string }) => void;
   openBot?: () => void;
   openChat?: (id: string, messageIndex?: number) => void;
-  preview?: { item: Artifact; local: boolean };
+  preview?: ShownFile;
   pull?: { url: string };
   app?: { title: string; cardId: string; view: ReactNode };
-  /** A click in the chat on a turn's work: the Activity or Crew tab, on that turn. */
+  /** A click in the chat on a turn's work: Activity, Crew or Route, on that turn. */
   inspect?: Inspect;
-  /** A click on a worker in the top Workers ledger: opens its Worker inspector tab. */
+  /** A click on a worker in the top Workers ledger: opens it in Agents. */
   inspectWorker?: InspectWorker;
   /** The chat's latest turn: what Activity and Crew show until something in the chat is clicked. */
   latestRunId?: string;
-  /** What Details shows about the chat itself (ChatSide.tsx). */
+  /** What the details show about the chat itself (ChatSide.tsx). */
   details?: ChatDetails;
   /** Chat artifact resolution context so interim updates in Activity render MEDIA: attachments. */
   files?: ChatFiles;
@@ -233,34 +233,75 @@ export default function Studio({
 }) {
   const panels = chat.pane?.panels ?? [];
   const active = chat.pane?.active ?? null;
-  // The tab the person just chose shows at once, until the app's answer says the same.
-  const [picked, setPicked] = useState<string | null>();
-  const askSeq = chat.pane?.ask?.seq ?? 0;
-  // Leave a local inspector alone when a background tab goes away. A new
-  // show request, or a real tab selection, still brings that item forward.
-  const previousActive = useRef(active);
+  const front = workFront(work);
+  const covered = work.details.length > 0;
+  const root = useRef<HTMLElement>(null);
+  const moving = useFaceMotion(root);
+  const enter = (detail: WorkDetailId) => change((now) => enterDetail(now, detail));
+
+  // ---- Panels: the one in front follows the app's state, unless the person is looking at something else.
+  const asked = useRef<{ id: string; at: number } | undefined>(undefined);
+  const show = (item: string) => {
+    change((now) => openItem(now, item));
+    // An earlier choice may still be on its way to the app, so `active` alone doesn't say what it knows.
+    if (panels.some((p) => p.id === item) && (active !== item || (asked.current && asked.current.id !== item))) {
+      asked.current = { id: item, at: Date.now() };
+      paneAction(chat.id, "select", item);
+    }
+  };
+  const shownPanel = panels.find((p) => p.id === work.item);
+  const seenActive = useRef(active);
   useLayoutEffect(() => {
-    const removed = previousActive.current && !panels.some(p => p.id === previousActive.current);
-    previousActive.current = active;
-    if (!removed || picked == null || picked === active || !tabs.some(t => t.id === picked && !t.panel)) setPicked(undefined);
+    if (seenActive.current === active) return;
+    seenActive.current = active;
+    // The app's answer to the person's own choice, or an older one still on its way.
+    if (asked.current && Date.now() - asked.current.at < 2000) {
+      if (asked.current.id === active) asked.current = undefined;
+      return;
+    }
+    asked.current = undefined;
+    // A detail gives back the item it covered, so a bot's new panel waits with its dot.
+    const replaced = work.item !== undefined && !(work.item in VIEWS);
+    if (active && !covered && replaced && work.item !== active && panels.some((p) => p.id === active)) change((now) => openItem(now, active));
   }, [active]);
-  useLayoutEffect(() => setPicked(undefined), [askSeq]);
-  useMarkPaneShown(chat.id);
-  useEffect(() => { if (pull) setPicked("pull"); }, [pull]);
-  useLayoutEffect(() => { if (app) setPicked(MCP_APP); }, [app?.cardId]);
-  // Which turn each of Activity and Crew shows, and what was clicked to open it.
+  // The item is gone (its panel was removed, the app or the PDF closed): the next one, or nothing.
+  const pdf = useSyncExternalStore(pdfStore.subscribe, () => {
+    const request = pdfStore.get().current;
+    return request?.chatId === chat.id && request.host === pdfHost(state) ? request : null;
+  });
+  const has: Record<WorkItem, boolean> = { file: !!preview, files: filesOffered(state), artifacts: true, pdf: !!pdf, pull: !!pull, app: !!app, computer: true };
+  const present = (item: string | undefined) => item !== undefined && (panels.some((p) => p.id === item) || has[item as WorkItem] === true);
+  const lost = work.item !== undefined && !present(work.item);
+  const before = useRef<string | undefined>(undefined);
+  const lastItem = useRef(work.item);
+  if (lastItem.current !== work.item) {
+    before.current = lastItem.current;
+    lastItem.current = work.item;
+  }
+  useLayoutEffect(() => {
+    if (!lost) return;
+    const next = present(before.current) ? before.current : frontPanel(panels, active)?.id;
+    change((now) => (now.item === work.item ? { ...now, item: next } : now));
+  }, [lost, work.item]);
+  // A PDF asked for from inside the pane (Files, Artifacts) comes to the front.
+  const seenPdf = useRef(pdf);
+  useLayoutEffect(() => {
+    if (pdf && pdf !== seenPdf.current) change((now) => openItem(now, "pdf"));
+    seenPdf.current = pdf;
+  }, [pdf]);
+  useLayoutEffect(() => {
+    if (pdf) return registerPdfSlot(chat.id, front === "pdf");
+  }, [chat.id, !!pdf, front === "pdf"]);
+  // What comes to the front of the open pane is seen: its dot goes.
+  useEffect(() => {
+    if (shownPanel?.unseen && !covered) paneAction(chat.id, "select", shownPanel.id);
+  }, [chat.id, shownPanel?.id, shownPanel?.unseen, covered]);
+
+  // ---- A turn's work: which turn each of Activity, Crew and Route shows, and what was clicked to open it.
   const [targets, setTargets] = useState<{ activity?: InspectTarget; crew?: InspectTarget; route?: InspectTarget }>(() => (inspect ? { [inspect.tab]: inspect } : {}));
   const [selectedWorkerId, setSelectedWorkerId] = useState<string | undefined>(() => inspectWorker?.workerId);
-  useEffect(() => {
-    if (!inspect) return;
-    setTargets((old) => ({ ...old, [inspect.tab]: inspect }));
-    setPicked(inspect.tab);
-  }, [inspect?.seq]);
-  useEffect(() => {
-    if (!inspectWorker) return;
-    setSelectedWorkerId(inspectWorker.workerId);
-    setPicked(WORKER);
-  }, [inspectWorker?.seq]);
+  useEffect(() => { if (inspect) setTargets((old) => ({ ...old, [inspect.tab]: inspect })); }, [inspect?.seq]);
+  useEffect(() => { if (inspectWorker) setSelectedWorkerId(inspectWorker.workerId); }, [inspectWorker?.seq]);
   const chatWorkers = useMemo(() => (showsWorkers(state) ? workersOf(state.childWork, chat.id, chat) : []), [state.childWork, state.remote?.using, chat.id, chat.main, chat.activeFork]);
   const chatWorkerIds = useMemo(() => new Set(chatWorkers.map((w) => w.id)), [chatWorkers]);
   const workerRow: ChildWorkRow | undefined = (selectedWorkerId ? chatWorkers.find((w) => w.id === selectedWorkerId) : undefined) ?? chatWorkers[0];
@@ -273,7 +314,7 @@ export default function Studio({
     setTargets(old => old.activity?.runId === "" ? { ...old, activity: { ...old.activity, runId: activityRun.id } } : old);
   }, [awaitingRun, activityRun?.id]);
   const crewRun = runOf(targets.crew?.runId) ?? latestRun;
-  // The Route tab is there only once a turn's tag opened it, and shows that turn.
+  // Route is there only once a turn's tag opened it, and shows that turn.
   const routeRun = runOf(targets.route?.runId);
   const chatHost = listHost(state, chat.hostId);
   const scopedScreen = state.remote?.unifiedHosts?.find(h => h.id === chatHost);
@@ -288,111 +329,23 @@ export default function Studio({
     [chat.messages, activityRun?.id],
   );
   const hasActivity = !!filteredActivityRun && (filteredActivityRun.status === "Working" || storySteps(filteredActivityRun.steps, filteredActivityRun).length > 0 || !!filteredActivityRun.reasoning?.some((t) => t.text.trim()) || updates.length > 0 || hasDispatches(filteredActivityRun));
-  // The Computer tab is there once the card's Computer control button opened it.
-  const [computerTab, setComputerTab] = useState(false);
-  // An artifact picked on the card, shown in the Artifacts tab as a click in the chat shows one.
-  const [made, setMade] = useState<Artifact>();
+
+  // ---- The other views.
   const live = useLive();
+  /** The file opened from a list in the pane, over that list. */
+  const [viewed, setViewed] = useState<ShownFile>();
   const pdfRequest = (item: Artifact, local: boolean) => ({ item, local, host: pdfHost(state), chatId: chat.id });
-  const pdf = useSyncExternalStore(pdfStore.subscribe, () => {
-    const request = pdfStore.get().current;
-    return request?.chatId === chat.id && request.host === pdfHost(state) ? request : null;
-  });
-  const previousTab = useRef<string | null | undefined>(undefined);
-  useLayoutEffect(() => {
-    if (pdf) {
-      if (picked !== PDF) previousTab.current = picked;
-      setPicked(PDF);
-    } else if (picked === PDF) setPicked(previousTab.current);
-  }, [pdf]);
-  const wanted = picked !== undefined ? picked : active;
-  // A chat-path preview is an explicit navigation request from ChatView. Keep this
-  // local to the pane so it does not mutate the bot's persisted pane selection.
-  useEffect(() => {
-    if (!preview) return;
-    // A PDF opens in the editor over this Studio, not in the Artifacts list.
-    if (isPdfFile(preview.item)) return openPdf(pdfRequest(preview.item, preview.local));
-    setMade(undefined);
-    setPicked(ARTIFACTS);
-  }, [preview]);
-  const showFiles = filesOffered(state);
-  const tabs: { id: string; title: string; icon?: typeof File; panel?: PanePanel }[] = [
-    ...(group ? [] : [{ id: DETAILS, title: "Thread" }]),
-    { id: PLAN, title: "Plan" },
-    ...(showFiles ? [{ id: FILES, title: "Files" }] : []),
-    { id: ACTIVITY, title: "Activity" },
-    { id: ARTIFACTS, title: "Artifacts", icon: File },
-    ...(pdf ? [{ id: PDF, title: "PDF", icon: FileText }] : []),
-    ...(workerRow ? [{ id: WORKER, title: "Agents", icon: Users }] : []),
-    ...(crew ? [{ id: CREW, title: "Crew", icon: Users }] : []),
-    ...(routeRun ? [{ id: ROUTE, title: "Route", icon: GitFork }] : []),
-    ...(computerTab ? [{ id: COMPUTER, title: "Computer", icon: Monitor }] : []),
-    ...(pull ? [{ id: "pull", title: "Pull request", icon: Info }] : []),
-    ...(app ? [{ id: MCP_APP, title: app.title, icon: AppWindow }] : []),
-    ...panels.map((panel) => ({ id: panel.id, title: panel.title, icon: KIND_ICONS[panel.kind], panel })),
-  ];
-  const selectedTab = tabs.find((t) => t.id === wanted) ?? (group ? tabs.filter((t) => t.panel && t.panel.kind !== "screen" && t.panel.kind !== "device").at(-1) : undefined);
-  const front = selectedTab?.id ?? (group ? ARTIFACTS : DETAILS);
-  useLayoutEffect(() => {
-    if (pdf) return registerPdfSlot(chat.id, front === PDF);
-  }, [chat.id, !!pdf, front === PDF]);
-  const shownPanel = selectedTab?.panel;
-  // A new tab that comes to the front of the open pane is seen: the header's dot goes.
-  useEffect(() => {
-    if (shownPanel?.unseen) paneAction(chat.id, "select", shownPanel.id);
-  }, [chat.id, shownPanel?.id, shownPanel?.unseen]);
-  const inspecting = front === ACTIVITY || front === CREW || front === ROUTE || front === WORKER;
-  const project = front === PLAN && chat.projectId && !memberTeam(state) && !state.remote?.using?.member
-    ? state.projects?.find((p) => p.id === chat.projectId)
-    : undefined;
+  const viewFile = (item: Artifact, local: boolean) => {
+    if (isMarkdownFile(item)) return openMarkdown(item, local);
+    if (isPdfFile(item)) return openPdf(pdfRequest(item, local));
+    setViewed({ item, local });
+    enter("file");
+  };
+  // The computer stays in the menu once it was opened.
+  const [computerSeen, setComputerSeen] = useState(work.item === "computer");
+  const project = chat.projectId && !memberTeam(state) && !state.remote?.using?.member ? state.projects?.find((p) => p.id === chat.projectId) : undefined;
   const botOf = (id: string) => state.bots.find((b) => b.id === id);
-
-  const select = (id: string) => {
-    if (id !== DETAILS && !panels.some((panel) => panel.id === id)) { setPicked(id); return; }
-    const panelId = id === DETAILS ? null : id;
-    setPicked(panelId);
-    if (active !== panelId) paneAction(chat.id, "select", panelId);
-  };
-  const lastFront = useRef<{ id?: string; seq: number }>({ seq: askSeq });
-  useLayoutEffect(() => {
-    const before = lastFront.current;
-    lastFront.current = { id: shownPanel?.id, seq: askSeq };
-    if (before.id && !panels.length && (before.seq === askSeq || chat.pane?.ask?.panelId)) empty();
-  }, [shownPanel?.id, panels.length, askSeq, chat.pane?.ask?.panelId, empty]);
-  const [compactId, setCompactId] = useState<string>();
-  const compact = !!shownPanel && compactId === shownPanel.id;
-  const chooser = useMenu();
-  useEffect(() => {
-    if (!details?.onRequested) return;
-    select(DETAILS);
-    details.onRequested();
-  }, [details?.onRequested]);
-  const pin = (panel: PanePanel) => paneAction(chat.id, panel.pinned ? "unpin" : "pin", panel.id);
-
-  // The tab in front stays in view in a strip that scrolls.
-  const strip = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    strip.current?.querySelector<HTMLElement>('[aria-selected="true"]')?.scrollIntoView({ block: "nearest", inline: "nearest" });
-  }, [front, panels.length]);
-  // Arrow keys, Home and End move between tabs and show the one they land on; Delete closes a panel's tab.
-  const onKeys = (e: KeyboardEvent<HTMLDivElement>) => {
-    const at = tabs.findIndex((t) => t.id === front);
-    let next = -1;
-    if (e.key === "ArrowRight") next = (at + 1) % tabs.length;
-    else if (e.key === "ArrowLeft") next = (at - 1 + tabs.length) % tabs.length;
-    else if (e.key === "Home") next = 0;
-    else if (e.key === "End") next = tabs.length - 1;
-    else if (e.key === "Delete" && shownPanel && shownPanel.id === front) {
-      e.preventDefault();
-      remove(shownPanel);
-      return;
-    } else return;
-    e.preventDefault();
-    select(tabs[next].id);
-    requestAnimationFrame(() => document.getElementById(tabId(chat.id, tabs[next].id))?.focus());
-  };
-
-  // The card's Computer control button: the computer the bots work on, shown in this pane. A team
+  // The chat's Computer control button: the computer the bots work on, shown in this pane. A team
   // member is not shown another person's computer.
   const using = state.remote?.using;
   const cardComputer: CardComputer | undefined = using?.member
@@ -401,20 +354,131 @@ export default function Studio({
         name: using ? using.name : "This computer",
         state: using ? (using.state === "online" ? "Online" : "Offline") : "Ready",
         ok: !using || using.state === "online",
-        shown: front === COMPUTER,
+        shown: work.item === "computer",
         open: () => {
-          setComputerTab(true);
-          setPicked(COMPUTER);
+          setComputerSeen(true);
+          show("computer");
         },
       };
-  const opener = shownPanel ? botOf(shownPanel.botId) : undefined;
-  // A bot's panel opened to fill the window (the opened panel of a space, SpacePanelOpen.tsx). While
-  // it is open the pane shows a note in its place, so a website or page isn't loaded twice.
+
+  // ---- Everything there is to open, for the menu under the title.
+  const titleOf = (id: string | undefined): string => {
+    const panel = panels.find((p) => p.id === id);
+    if (panel) return panel.title;
+    if (id === "app" && app) return app.title;
+    if (id === "pdf" && pdf) return pdf.item.name;
+    if (id === "file") return (work.details.includes("file") ? viewed : preview)?.item.name ?? VIEWS.file.title;
+    if (id === "hosted" && hosted) return hosted.title;
+    return VIEWS[id as WorkItem]?.title ?? "Work";
+  };
+  const items: { id: string; title: string; icon: LucideIcon; panel?: PanePanel }[] = [
+    ...panels.map((panel) => ({ id: panel.id, title: panel.title, icon: KIND_ICONS[panel.kind], panel })),
+    ...(["file", "pdf", "pull", "app"] as const).filter((id) => has[id]).map((id) => ({ id, icon: VIEWS[id].icon, title: id === "file" ? preview!.item.name : titleOf(id) })),
+    ...(computerSeen ? [{ id: "computer", ...VIEWS.computer }] : []),
+  ];
+  const lists = [...(has.files ? ["files" as const] : []), "artifacts" as const].map((id) => ({ id, ...VIEWS[id] }));
+  const about = ([
+    ...(group ? [] : ["chat"]),
+    ...(details?.todos.length || project?.todos.length ? ["plan"] : []),
+    ...(hasActivity ? ["activity"] : []),
+    ...(workerRow ? ["agents"] : []),
+    ...(crew ? ["crew"] : []),
+    ...(routeRun ? ["route"] : []),
+  ] as WorkDetailId[]).map((id) => ({ id, ...VIEWS[id] }));
+  const unseen = items.filter((i) => i.panel?.unseen && i.id !== front).length;
+  const chooser = useMenu();
+  const choose = (e: React.MouseEvent<HTMLElement>) => chooser.show(e, "Open in this pane", [
+    ...items.map((t) => ({
+      label: t.title + (t.panel?.unseen && t.id !== front ? " · New" : ""), icon: t.icon, checked: t.id === front, run: () => show(t.id),
+    })),
+    ...(items.length ? ["separator" as const] : []),
+    ...lists.map((t) => ({ label: t.title, icon: t.icon, checked: t.id === front, run: () => show(t.id) })),
+    ...(about.length ? ["separator" as const] : []),
+    ...about.map((t) => ({ label: t.title, icon: t.icon, checked: t.id === front, run: () => enter(t.id) })),
+  ]);
+
+  // A bot's panel opened to fill the window (SpacePanelOpen.tsx). While it is open the pane shows a
+  // note in its place, so a website or page isn't loaded twice.
   const [full, setFull] = useState<string | null>(null);
   const fullPanel = full ? panels.find((p) => p.id === full) : undefined;
   useEffect(() => {
     if (full && !fullPanel) setFull(null);
   }, [full, fullPanel]);
+  const [compactId, setCompactId] = useState<string>();
+  const panelInFront = covered ? undefined : shownPanel;
+  const compact = !!shownPanel && compactId === shownPanel.id;
+  const more = useMenu();
+  const pin = (panel: PanePanel) => paneAction(chat.id, panel.pinned ? "unpin" : "pin", panel.id);
+  const moreItems = (panel: PanePanel) => [
+    ...(panel.kind === "screen" || panel.kind === "device" ? [] : [{ label: compact ? "Desktop width" : "Phone width", icon: compact ? Monitor : Smartphone, run: () => setCompactId(compact ? undefined : panel.id) }]),
+    { label: "Full screen (" + (MOD === "⌘" ? "⇧⌘F" : "Ctrl+Shift+F") + ")", icon: Maximize2, run: () => setFull(panel.id) },
+    { label: panel.pinned ? "Stop keeping in front" : "Keep in front", icon: panel.pinned ? PinOff : Pin, run: () => pin(panel) },
+    "separator" as const,
+    { label: "Remove from this chat…", icon: Trash2, danger: true, run: () => remove(panel) },
+  ];
+
+  // ---- Authors. Pointing at a part shows who made it; a press keeps them. Neither touches the draft
+  // or who it goes to: only "Write to" does, and it puts the name in the message.
+  const members = useMemo(() => (group ? (chat.botIds?.length ? chat.botIds : [bot.id]).flatMap((id) => state.bots.find((b) => b.id === id) ?? []) : []), [group, chat.botIds, bot.id, state.bots]);
+  const [pointed, setPointed] = useState<string>();
+  const [pinned, setPinned] = useState<string>();
+  useEffect(() => { setPointed(undefined); setPinned(undefined); }, [work.item, chat.id]);
+  const maker = shownPanel ? botOf(shownPanel.botId) : undefined;
+  const author = (group && members.find((m) => m.id === (pointed ?? pinned))) || maker;
+  const marked = group && !!(pointed ?? pinned);
+  const inkOf = (b: Bot) => faceColors(lookOf(b), colorOf(b)).fill;
+  const frameAuthors = useMemo<FrameAuthors | undefined>(() => (group ? {
+    marked: marked && author ? { names: [author.id, author.name], color: inkOf(author) } : undefined,
+    tell: (phase, said) => {
+      const who = authorIn(members, said);
+      if (phase === "out") return setPointed(undefined);
+      if (phase === "clear") return setPinned(undefined);
+      if (!who) return;
+      if (phase === "over") setPointed(who.id);
+      else setPinned((now) => (now === who.id ? undefined : who.id));
+    },
+  } : undefined), [group, members, marked, author?.id, author?.name]);
+
+  // ---- Keys and focus.
+  const cover = layout !== "split";
+  const back = () => (front === "hosted" && hosted ? hosted.close() : change(backDetail));
+  const escape = () => {
+    if (pinned && !covered) setPinned(undefined);
+    else close();
+  };
+  const escapeNow = useRef(escape);
+  escapeNow.current = escape;
+  useEffect(() => {
+    // F6 goes to the next pane: from the chat to its work and back to the message box.
+    const key = (e: globalThis.KeyboardEvent) => {
+      if (e.key !== "F6" || e.defaultPrevented || e.isComposing || e.altKey || e.ctrlKey || e.metaKey) return;
+      const inside = e.target instanceof Element && !!root.current?.contains(e.target);
+      const to = inside ? !cover && root.current?.parentElement?.querySelector<HTMLElement>(".composer textarea") : root.current?.querySelector<HTMLElement>(".work-name");
+      if (to) { e.preventDefault(); to.focus(); }
+    };
+    document.addEventListener("keydown", key);
+    // Escape with nothing nearer to close unwinds the pane. On the document, so the page's own way
+    // back (FaceEscape, on the window) sees that the press is taken.
+    const stop = onFreeEscape(() => escapeNow.current(), document as unknown as Window, document, () => root.current);
+    return () => {
+      document.removeEventListener("keydown", key);
+      stop();
+    };
+  }, [cover]);
+  const onKeyDown = (e: KeyboardEvent) => {
+    // ⇧⌘F on a panel in front opens it full screen; the opened panel takes the key from there.
+    if (panelInFront && !full && isPanelFullscreenShortcut(e.nativeEvent)) {
+      e.preventDefault();
+      setFull(panelInFront.id);
+    }
+  };
+  // A sheet, and a detail in either place, starts at its title; beside the chat an item leaves focus where it was.
+  useLayoutEffect(() => {
+    if (cover || covered) root.current?.querySelector<HTMLElement>(".work-name")?.focus({ preventScroll: true });
+  }, [cover, front]);
+  const itemBox = useRef<HTMLDivElement>(null);
+  useKeptSelection(itemBox, covered);
+
   const panelBody = (panel: PanePanel, large: boolean) =>
     panel.kind === "device" ? (
       <DeviceSimulatorPanel
@@ -424,7 +488,6 @@ export default function Studio({
         fullscreen={large}
         onPin={large ? undefined : () => pin(panel)}
         onFullscreen={large ? undefined : () => setFull(panel.id)}
-        onClose={large ? undefined : () => remove(panel)}
       />
     ) : panel.kind === "web" ? (
       <WebPanel panel={panel} />
@@ -433,7 +496,7 @@ export default function Studio({
     ) : panel.kind === "rich_ui" ? (
       panel.frame ? (
         <div className="pane-rich">
-          <HtmlFrame key={panel.frame} frame={panel.frame} height={large ? 720 : 480} title={panel.title} />
+          <HtmlFrame key={panel.frame} frame={panel.frame} height={large ? 720 : 480} title={panel.title} authors={large ? undefined : frameAuthors} />
         </div>
       ) : null
     ) : state.remote?.using ? (
@@ -446,264 +509,206 @@ export default function Studio({
     ) : (
       <ScreenPanel state={state} localTab={chatHost === "local"} />
     );
-  const deviceFull = shownPanel?.kind === "device" && front === shownPanel.id;
+
+  const itemBody = (id: string): ReactNode => {
+    switch (id as WorkItem) {
+      case "file": return preview && <FileView state={state} file={preview} />;
+      case "files": return <FilesPanel state={state} chat={chat} preview={(item) => <ArtifactPreview item={item} host={state.remote?.using?.id ?? ""} local={false} />} />;
+      case "artifacts": return <ArtifactsPanel bot={bot} chat={chat} state={state} openChat={openChat} view={viewFile} />;
+      case "pull": return pull && <PullRequestPanel key={pull.url} url={pull.url} />;
+      case "app": return app?.view;
+      case "computer": return <ComputerPanel state={state} full={openComputer} watching={!!watching} />;
+      default: return null;
+    }
+  };
+  const detailBody = (id: WorkDetailId): ReactNode => {
+    if (id === "hosted") return hosted && <DetailSlot />;
+    if (id === "file") return viewed && <FileView state={state} file={viewed} />;
+    if (id === "chat") return !group && (
+      <ChatSide
+        state={state}
+        chatId={chat.id}
+        bot={bot}
+        face={face}
+        openRoutines={openRoutines}
+        openBot={openBot}
+        details={details}
+        talk={canTalk ? { start: () => talk(chat.id), on: !!live && live.status !== "error" } : undefined}
+        thread={newThread}
+        computer={cardComputer}
+        simulator={
+          !using?.member && (state.settings.deviceSimulators === true || state.remote?.unified === true)
+            ? { open: () => void window.botkins["simulators.open"]?.({ chatId: chat.id }).catch(() => {}) }
+            : undefined
+        }
+        openMade={(item) => (item ? viewFile(item, false) : show("artifacts"))}
+      />
+    );
+    if (id === "plan") return (
+      <>
+        {details?.todos.length ? (
+          <section aria-label="Thread plan">
+            <h3 className="group-label">This chat</h3>
+            <TodoItems todos={details.todos} />
+          </section>
+        ) : !project && <p className="muted">No plan in this chat yet.</p>}
+        {project && (
+          <section aria-label="Project plan">
+            <h3 className="group-label">{project.name}</h3>
+            {project.description && <p>{project.description}</p>}
+            {project.todos.length ? (
+              <TodoItems todos={project.todos.map((t) => ({ id: t.id, title: t.text, status: t.done ? "done" : "pending" }))} />
+            ) : <p className="muted">No project to-dos yet.</p>}
+          </section>
+        )}
+      </>
+    );
+    if (id === "agents") return workerRow
+      ? <WorkerInspectorPanel state={state} rows={chatWorkers} selectedId={selectedWorkerId} select={setSelectedWorkerId} />
+      : <p className="pane-empty">No agents are working in this chat.</p>;
+    if (id === "activity") return !hasActivity || !filteredActivityRun ? <p className="pane-empty">No activity to show for this turn.</p> : (
+      <ActivityPanel
+        key={filteredActivityRun.id}
+        run={filteredActivityRun}
+        botName={bot.name}
+        workers={chatWorkers}
+        onWorker={(worker) => {
+          setSelectedWorkerId(worker);
+          enter("agents");
+        }}
+        updates={updates}
+        files={files}
+        bots={state.bots}
+        tasks={state.tasks}
+        openChat={openChat}
+        target={targets.activity?.runId === filteredActivityRun.id ? targets.activity : undefined}
+        onCrew={crew && filteredCrewRun?.id === filteredActivityRun.id ? (member) => {
+          if (member) setTargets((old) => ({ ...old, crew: { runId: filteredActivityRun.id, select: member, seq: (old.crew?.seq ?? 0) + 1 } }));
+          enter("crew");
+        } : undefined}
+      />
+    );
+    if (id === "crew") return !filteredCrewRun || !crew ? <p className="pane-empty">Nobody else worked on this turn.</p> : (
+      <CrewPanel
+        key={filteredCrewRun.id}
+        run={filteredCrewRun}
+        chatId={chat.id}
+        botName={bot.name}
+        botFace={<BotAvatar bot={bot} size={16} badge={false} />}
+        target={targets.crew?.runId === filteredCrewRun.id ? targets.crew : undefined}
+        canStop={canStopHelpers(state.remote?.using)}
+      />
+    );
+    return routeRun && (
+      <RoutePanel
+        key={routeRun.id}
+        run={group ? { ...routeRun, model: undefined } : routeRun}
+        name={(model) => modelLabel({ model }, models, defaultProvider)}
+        openAgent={crewOf(routeRun) ? (agent) => {
+          if (chatWorkers.some(row => row.runId === routeRun.id && row.id === agent)) {
+            setSelectedWorkerId(agent);
+            return enter("agents");
+          }
+          setTargets((old) => ({ ...old, crew: { runId: routeRun.id, select: agent, seq: (old.crew?.seq ?? 0) + 1 } }));
+          enter("crew");
+        } : undefined}
+      />
+    );
+  };
+  const DETAIL_CLASS: Partial<Record<WorkDetailId, string>> = { plan: "plan chat-side-todos", activity: "inspect", crew: "inspect", route: "inspect", agents: "inspect", chat: "details", file: "file", hosted: "hosted" };
+
+  const title = titleOf(front);
+  // The simulator has a bar of its own, a PDF has its Share and Save, and the live screen has no author.
+  const panelBy = author && shownPanel && shownPanel.kind !== "device" && shownPanel.kind !== "screen" && (
+    <footer className="work-by">
+      {group ? (
+        <button type="button" className="work-author" aria-pressed={pinned === author.id} title={pinned === author.id ? "Stop marking " + author.name + "’s work" : "Mark " + author.name + "’s work"}
+          onPointerEnter={() => setPointed(author.id)} onPointerLeave={() => setPointed(undefined)}
+          onFocus={() => setPointed(author.id)} onBlur={() => setPointed(undefined)}
+          onClick={() => setPinned((now) => (now === author.id ? undefined : author.id))}>
+          <AuthorLine author={author} lead={author.id === bot.id} />
+        </button>
+      ) : <div className="work-author"><AuthorLine author={author} /></div>}
+      <div className="work-actions">
+        {group && address && pinned === author.id && (
+          <button type="button" className="work-action" onClick={() => address(author)}><AtSign size={15} aria-hidden="true" /><span>Write to {author.name}</span></button>
+        )}
+        {suggest && (shownPanel.kind === "rich_ui" || shownPanel.kind === "table") && (
+          <button type="button" className="work-action" title="Suggest edits to this item" onClick={() => suggest(shownPanel, group && pinned === author.id ? author : undefined)}>
+            <Pencil size={15} aria-hidden="true" /><span>Suggest edits</span>
+          </button>
+        )}
+      </div>
+    </footer>
+  );
+  const fileBy = (file: ShownFile) => {
+    const from = botOf(file.item.botId);
+    return (
+      <footer className="work-by">
+        <div className="work-author">{from && <AuthorLine author={from} />}</div>
+        <div className="work-actions"><FileActions state={state} file={file} openChat={openChat} /></div>
+      </footer>
+    );
+  };
   return (
     <aside
-      className={"side-pane" + (shownPanel || inspecting || front === COMPUTER || front === PDF || front === MCP_APP ? " wide" : "") + (deviceFull ? " device-full" : "") + (inspecting ? " inspector" : "") + (drawer ? " drawer" : "")}
-      aria-label="Studio"
-      data-compact={compact}
-      data-view={shownPanel?.kind ?? front}
-      onKeyDown={(e) => {
-        // ⇧⌘F on a panel in front opens it full screen; the opened panel takes the key from there.
-        if (shownPanel && front === shownPanel.id && !full && isPanelFullscreenShortcut(e.nativeEvent)) {
-          e.preventDefault();
-          setFull(shownPanel.id);
-          return;
-        }
-        // Esc in the full-screen panel is that dialog's own.
-        if (e.key === "Escape" && !e.defaultPrevented && !(e.target instanceof Element && e.target.closest("dialog, input, textarea, [role=menu]"))) {
-          e.preventDefault();
-          close();
-        }
-      }}
+      ref={root}
+      className="work-pane face-roles"
+      style={faceVars(faceColors(lookOf(bot), colorOf(bot)))}
+      role={cover ? "dialog" : undefined}
+      aria-modal={cover || undefined}
+      aria-label={cover ? title : "Work"}
+      data-layout={layout}
+      data-moving={moving}
+      data-view={panelInFront?.kind ?? front}
+      onKeyDown={onKeyDown}
     >
-      <div className="pane-head">
-        <button type="button" className="studio-chooser" aria-haspopup="menu" aria-label="All Studio views"
-          title="All Studio views" onClick={e => chooser.show(e, "Studio views", tabs.map(t => ({
-            label: t.title, icon: t.icon, checked: t.id === front, run: () => select(t.id),
-          })))}>
-          Studio <ChevronDown size={14} />
-        </button>
+      <header className="work-head">
+        {work.details.length > 1 && (
+          <button type="button" className="work-round" aria-label={"Back to " + titleOf(work.details.at(-2))} title="Back" onClick={back}><ArrowLeft size={18} aria-hidden="true" /></button>
+        )}
+        {front === "hosted" || work.details.length > 1
+          ? <h2 className="work-name" tabIndex={-1}>{title}</h2>
+          : <h2>
+              <button type="button" className="work-name" aria-haspopup="menu" aria-label={title + ". Open something else" + (unseen ? ", " + unseen + " new" : "")} title={title} onClick={choose}>
+                <span>{title}</span><ChevronDown size={17} aria-hidden="true" />{unseen > 0 && <i className="pane-dot" aria-hidden="true" />}
+              </button>
+            </h2>}
         {chooser.node}
-        <div
-          className="pane-tabs"
-          role="tablist"
-          aria-label="Studio tabs"
-          ref={strip}
-          onKeyDown={onKeys}
-          // A mouse wheel scrolls a crowded strip sideways.
-          onWheel={(e) => {
-            if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) e.currentTarget.scrollLeft += e.deltaY;
-          }}
-        >
-          {tabs.map(({ id, title, icon: Icon, panel }) => {
-            const selected = id === front;
-            const who = panel ? botOf(panel.botId) : undefined;
-            const name = title + (panel ? ", " + KIND_NAMES[panel.kind].toLowerCase() + " from " + (who?.name ?? "a removed bot") : "") + (panel?.pinned ? ", pinned" : "") + (panel?.unseen && !selected ? ", new" : "");
-            return (
-              <div key={id} className={"pane-tab" + (selected ? " selected" : "") + (panel?.pinned ? " pinned" : "")}>
-                <button
-                  type="button"
-                  role="tab"
-                  id={tabId(chat.id, id)}
-                  aria-selected={selected}
-                  aria-controls={bodyId(chat.id, id)}
-                  aria-label={name}
-                  title={title}
-                  tabIndex={selected ? 0 : -1}
-                  onClick={() => select(id)}
-                >
-                  {Icon && <Icon size={14} aria-hidden="true" className="pane-kind" />}
-                  <span className="pane-tab-title">{title}</span>
-                  {id === CREW && crew && <span className="pane-count" aria-hidden="true">{crew.members.length}</span>}
-                  {who && <BotAvatar bot={who} size={16} badge={false} />}
-                  {panel?.pinned && <Pin size={11} aria-hidden="true" className="pane-pinned" />}
-                  {panel?.unseen && !selected && <i className="pane-dot" aria-hidden="true" />}
-                </button>
-                {panel && (
-                  <button type="button" className="pane-tab-close" tabIndex={-1} aria-label={"Close tab " + title} title="Close tab" onClick={() => remove(panel)}>
-                    <X size={12} aria-hidden="true" />
-                  </button>
-                )}
-              </div>
-            );
-          })}
-        </div>
-        <button type="button" className="chathead-icon pane-close" aria-label="Close Studio" title="Close Studio" onClick={close}>
-          <X size={16} aria-hidden="true" />
-        </button>
-      </div>
-      {shownPanel && front === shownPanel.id && shownPanel.kind !== "device" && (
-        <div className="pane-meta">
-          {opener && <BotAvatar bot={opener} size={18} badge={false} />}
-          <span className="pane-opener">
-            Opened by <strong>{opener?.name ?? "a removed bot"}</strong>
-          </span>
-          {(shownPanel.kind === "rich_ui" || shownPanel.kind === "web" || shownPanel.kind === "table") &&
-            <div className="studio-previews" role="group" aria-label="Preview size">
-              <button type="button" aria-label="Desktop preview" title="Desktop preview" aria-pressed={!compact} onClick={() => setCompactId(undefined)}><Monitor size={16} /></button>
-              <button type="button" aria-label="Phone preview" title="Phone preview" aria-pressed={compact} onClick={() => setCompactId(shownPanel.id)}><Smartphone size={16} /></button>
-            </div>}
-          {suggest && (shownPanel.kind === "rich_ui" || shownPanel.kind === "table") && (
-            <button type="button" className="studio-suggest" aria-label="Suggest edits" title="Suggest edits to this item"
-              onClick={() => suggest(shownPanel)}>
-              <Pencil size={15} /><span>Suggest edits</span>
-            </button>
-          )}
-          <button
-            type="button"
-            className={"pane-tool" + (shownPanel.pinned ? " on" : "")}
-            aria-pressed={!!shownPanel.pinned}
-            aria-label={"Pin " + shownPanel.title}
-            title={shownPanel.pinned ? "Unpin: a bot's new panel may take its place in front" : "Pin: keeps this tab in front and never drops it"}
-            onClick={() => pin(shownPanel)}
-          >
-            <Pin size={14} aria-hidden="true" />
-          </button>
-          <button
-            type="button"
-            className="pane-tool"
-            aria-label={"Full screen: " + shownPanel.title}
-            title={"Full screen (" + (MOD === "⌘" ? "⇧⌘F" : "Ctrl+Shift+F") + ")"}
-            onClick={() => setFull(shownPanel.id)}
-          >
-            <Maximize2 size={14} aria-hidden="true" />
-          </button>
-          <button type="button" className="pane-tool" aria-label={"Close " + shownPanel.title} title="Close tab" onClick={() => remove(shownPanel)}>
-            <X size={15} aria-hidden="true" />
-          </button>
-        </div>
-      )}
-      <div className="pane-bodies">
-        {front === MCP_APP && app && <Body chatId={chat.id} id={MCP_APP} className="pane-mcp">{app.view}</Body>}
-        {front === PDF && <Body chatId={chat.id} id={PDF} className="pdf-slot">{null}</Body>}
-        {front === PLAN && (
-          <Body chatId={chat.id} id={PLAN} className="plan chat-side-todos">
-            {details?.todos.length ? (
-              <section aria-label="Thread plan">
-                <h3 className="group-label">Thread plan</h3>
-                <TodoItems todos={details.todos} />
-              </section>
-            ) : !project && <p className="muted">No plan in this thread yet.</p>}
-            {project && (
-              <section aria-label="Project plan">
-                <h3 className="group-label">{project.name}</h3>
-                {project.description && <p>{project.description}</p>}
-                {project.todos.length ? (
-                  <TodoItems todos={project.todos.map((t) => ({ id: t.id, title: t.text, status: t.done ? "done" : "pending" }))} />
-                ) : <p className="muted">No project to-dos yet.</p>}
-              </section>
+        {panelInFront && (
+          <button type="button" className="work-round" aria-haspopup="menu" aria-label={"Options for " + title} title="Options" onClick={(e) => more.show(e, title, moreItems(panelInFront))}><Ellipsis size={18} aria-hidden="true" /></button>
+        )}
+        {more.node}
+        <button type="button" className="work-round work-close" aria-label={covered ? "Close " + title : "Close work"} title="Close" onClick={close}><X size={19} aria-hidden="true" /></button>
+      </header>
+      <div className="work-stage">
+        {/* The item stays as it is under a detail: laid out, scrolled and loaded, only not painted. */}
+        <div className="work-under" data-covered={covered} inert={covered || undefined}>
+          <div className="work-item" ref={itemBox} data-compact={compact}
+            style={marked && author && shownPanel?.kind !== "rich_ui" ? { "--author": inkOf(author) } as CSSProperties : undefined}
+            data-author-shown={marked && !!shownPanel && shownPanel.kind !== "rich_ui"}>
+            {/* A website stays loaded while another item is in front, so switching back doesn't reload it. */}
+            {panels.map((panel) =>
+              panel.id === work.item || panel.kind === "web" ? (
+                <Body key={panel.id} chatId={chat.id} id={panel.id} title={panel.title} away={panel.id !== work.item} className={panel.kind}>
+                  {panel.id === full ? <p className="pane-empty pane-full-note">Shown full screen.</p> : panelBody(panel, false)}
+                </Body>
+              ) : null,
             )}
-          </Body>
-        )}
-        {!group && front === DETAILS && (
-          <Body chatId={chat.id} id={DETAILS}>
-            <ChatSide
-              state={state}
-              chatId={chat.id}
-              bot={bot}
-              face={face}
-              openRoutines={openRoutines}
-              openBot={openBot}
-              details={details}
-              talk={canTalk ? { start: () => talk(chat.id), on: !!live && live.status !== "error" } : undefined}
-              thread={newThread}
-              computer={cardComputer}
-              simulator={
-                !using?.member && (state.settings.deviceSimulators === true || state.remote?.unified === true)
-                  ? {
-                      open: () => {
-                        void window.botkins["simulators.open"]?.({ chatId: chat.id }).catch(() => {});
-                      },
-                    }
-                  : undefined
-              }
-              openMade={(item) => {
-                if (item && isMarkdownFile(item)) return openMarkdown(item, false);
-                if (item && isPdfFile(item)) return openPdf(pdfRequest(item, false));
-                setMade(item);
-                setPicked(ARTIFACTS);
-              }}
-            />
-          </Body>
-        )}
-        {front === "pull" && pull && <Body chatId={chat.id} id="pull"><PullRequestPanel key={pull.url} url={pull.url} /></Body>}
-        {front === WORKER && workerRow && (
-          <Body chatId={chat.id} id={WORKER} className="inspect">
-            <WorkerInspectorPanel state={state} rows={chatWorkers} selectedId={selectedWorkerId} select={setSelectedWorkerId} />
-          </Body>
-        )}
-        {front === ACTIVITY && !hasActivity && (
-          <Body chatId={chat.id} id={ACTIVITY} className="plan"><p className="muted">No activity to show for this turn.</p></Body>
-        )}
-        {front === ACTIVITY && hasActivity && filteredActivityRun && (
-          <Body chatId={chat.id} id={ACTIVITY} className="inspect">
-            <ActivityPanel
-              key={filteredActivityRun.id}
-              run={filteredActivityRun}
-              botName={bot.name}
-              workers={chatWorkers}
-              onWorker={(id) => {
-                setSelectedWorkerId(id);
-                setPicked(WORKER);
-              }}
-              updates={updates}
-              files={files}
-              bots={state.bots}
-              tasks={state.tasks}
-              openChat={openChat}
-              target={targets.activity?.runId === filteredActivityRun.id ? targets.activity : undefined}
-              onCrew={crew && filteredCrewRun?.id === filteredActivityRun.id ? (id) => {
-                if (id) setTargets((old) => ({ ...old, crew: { runId: filteredActivityRun.id, select: id, seq: (old.crew?.seq ?? 0) + 1 } }));
-                setPicked(CREW);
-              } : undefined}
-            />
-          </Body>
-        )}
-        {front === CREW && filteredCrewRun && (
-          <Body chatId={chat.id} id={CREW} className="inspect">
-            <CrewPanel
-              key={filteredCrewRun.id}
-              run={filteredCrewRun}
-              chatId={chat.id}
-              botName={bot.name}
-              botFace={<BotAvatar bot={bot} size={16} badge={false} />}
-              target={targets.crew?.runId === filteredCrewRun.id ? targets.crew : undefined}
-              canStop={canStopHelpers(state.remote?.using)}
-            />
-          </Body>
-        )}
-        {front === ROUTE && routeRun && (
-          <Body chatId={chat.id} id={ROUTE} className="inspect">
-            <RoutePanel
-              key={routeRun.id}
-              run={group ? { ...routeRun, model: undefined } : routeRun}
-              name={(id) => modelLabel({ model: id }, models, defaultProvider)}
-              openAgent={crewOf(routeRun) ? (id) => {
-                if (chatWorkers.some(row => row.runId === routeRun.id && row.id === id)) {
-                  setSelectedWorkerId(id);
-                  setPicked(WORKER);
-                  return;
-                }
-                setTargets((old) => ({ ...old, crew: { runId: routeRun.id, select: id, seq: (old.crew?.seq ?? 0) + 1 } }));
-                setPicked(CREW);
-              } : undefined}
-            />
-          </Body>
-        )}
-        {front === ARTIFACTS && <Body chatId={chat.id} id={ARTIFACTS}><ArtifactsPanel bot={bot} chat={chat} state={state} openChat={openChat} preview={made ? { item: made, local: false } : preview && isPdfFile(preview.item) ? undefined : preview} openPdf={(item, local) => openPdf(pdfRequest(item, local))} /></Body>}
-        {front === FILES && (
-          <Body chatId={chat.id} id={FILES} className="files">
-            <FilesPanel state={state} chat={chat} preview={(item) => <ArtifactPreview item={item} host={state.remote?.using?.id ?? ""} local={false} />} />
-          </Body>
-        )}
-        {front === COMPUTER && (
-          <Body chatId={chat.id} id={COMPUTER} className="computer">
-            <ComputerPanel state={state} full={openComputer} watching={!!watching} />
-          </Body>
-        )}
-        {/* A website stays loaded while its tab is behind another, so switching back doesn't reload it. */}
-        {panels.map((panel) =>
-          panel.id === front || panel.kind === "web" ? (
-            <Body key={panel.id} chatId={chat.id} id={panel.id} away={panel.id !== front} kind={panel.kind}>
-              {panel.id === full ? (
-                <p className="pane-empty pane-full-note">Shown full screen.</p>
-              ) : (
-                panelBody(panel, false)
-              )}
-            </Body>
-          ) : null,
-        )}
+            {pdf && <Body chatId={chat.id} id="pdf" title={pdf.item.name} away={work.item !== "pdf"} className="pdf-slot">{null}</Body>}
+            {work.item && work.item !== "pdf" && !shownPanel && (
+              <Body key={work.item} chatId={chat.id} id={work.item} title={titleOf(work.item)} className={work.item === "app" ? "pane-mcp" : work.item}>{itemBody(work.item)}</Body>
+            )}
+          </div>
+          {panelBy}
+          {work.item === "file" && preview && fileBy(preview)}
+        </div>
+        {work.details.map((id) => (
+          <div key={id} className="work-detail" data-covered={id !== front} inert={id !== front || undefined}>
+            <Body chatId={chat.id} id={"detail-" + id} title={titleOf(id)} className={DETAIL_CLASS[id]}>{detailBody(id)}</Body>
+            {id === "file" && viewed && fileBy(viewed)}
+          </div>
+        ))}
       </div>
       {fullPanel && (
         <OpenedPanel
@@ -727,6 +732,58 @@ export default function Studio({
   );
 }
 
+function AuthorLine({ author, lead }: { author: Bot; lead?: boolean }) {
+  return <>
+    <BotAvatar bot={author} size={38} badge={false} animated={false} />
+    <span><strong>{author.name}</strong>{(lead || author.role) && <small>{lead ? "Lead" : author.role}</small>}</span>
+  </>;
+}
+
+/** One file, filling the pane. A file that changed on its computer is read again by its new version. */
+function FileView({ state, file }: { state: State; file: ShownFile }) {
+  const [now, setNow] = useState(file.item);
+  useEffect(() => setNow(file.item), [file.item]);
+  const revision = state.artifacts?.revision;
+  const first = useRef(revision);
+  useEffect(() => {
+    if (first.current === revision || file.local || !file.item.chatId) return;
+    first.current = revision;
+    let live = true;
+    void window.botkins["artifacts.resolve"]({ chatId: file.item.chatId, paths: [file.item.path] })
+      .then((r) => { if (live && r.items[0]?.path === file.item.path) setNow(r.items[0]); }, () => {});
+    return () => { live = false; };
+  }, [revision, file]);
+  return <ArtifactPreview item={now} host={state.remote?.using?.id ?? ""} local={file.local} />;
+}
+
+/** A file on another computer is copied here to open or save; its path means nothing on this one. */
+const elsewhereIn = (state: State, item: Artifact) => !!state.remote?.using || item.id.startsWith("rh~");
+
+function FileActions({ state, file: { item, local }, openChat }: { state: State; file: ShownFile; openChat?: (id: string, messageIndex?: number) => void }) {
+  const menu = useMenu();
+  const [adding, setAdding] = useState(false);
+  const [problem, setProblem] = useState("");
+  const away = elsewhereIn(state, item);
+  const run = (work: Promise<unknown>) => {
+    setProblem("");
+    void work.catch((e) => setProblem(e instanceof Error ? e.message : String(e)));
+  };
+  // An HTML file's page is already here: Open is the app the computer opens it with.
+  const open = () => run(item.url ? artifactApi().openLink(item.url) : away ? artifactApi().artifactCopy(item.id, "open") : artifactApi().openChatPath(item.path, "open"));
+  return <>
+    {problem && <span role="alert" className="work-problem">{problem}</span>}
+    <button type="button" className="work-action" onClick={open}><ExternalLink size={15} aria-hidden="true" /><span>{item.url ? "Open on claude.ai" : "Open"}</span></button>
+    <button type="button" className="work-action icon" aria-haspopup="menu" aria-label={"More for " + item.name} title="More" onClick={(e) => menu.show(e, item.name, [
+      ...(item.url || local ? [] : [{ label: "Save a copy…", icon: FileText, run: () => run(artifactApi().artifactCopy(item.id, "save")) }]),
+      ...(away || item.url ? [] : [{ label: "Show in folder", icon: Folder, run: () => run(artifactApi().openChatPath(item.path, "reveal")) }]),
+      ...(item.chatId && openChat && !local ? [{ label: "Go to message", icon: Info, run: () => openChat(item.chatId!, item.messageIndex) }] : []),
+      ...(canAddToProject(state) && !local ? [{ label: "Add to a project…", icon: Layers, run: () => setAdding(true) }] : []),
+    ])}><Ellipsis size={17} aria-hidden="true" /></button>
+    {menu.node}
+    {adding && <AddToProjectDialog state={state} artifact={item} close={() => setAdding(false)} />}
+  </>;
+}
+
 const artifactIcon = (item: Artifact) => item.kind === "folder" ? Folder : item.kind === "image" ? FileImage : item.kind === "video" ? FileVideo : item.kind === "audio" ? FileAudio : item.mime === "application/pdf" || item.mime.startsWith("text/") ? FileText : File;
 const artifactSourceLabel: Record<Artifact["source"], string> = { tool: "Written", media: "Sent", upload: "Uploaded", export: "Exported", claude: "Claude artifact" };
 const readableSize = (size: number | null) => size == null ? "" : size < 1024 ? `${size} B` : size < 1024 * 1024 ? `${Math.round(size / 102.4) / 10} KB` : `${Math.round(size / 104857.6) / 10} MB`;
@@ -747,7 +804,7 @@ function freshArtifactPages(state: State) {
   }
 }
 
-function ArtifactsPanel({ bot, chat, state, openChat, preview, openPdf: editPdf }: { bot: Bot; chat: Chat; state: State; openChat?: (id: string, messageIndex?: number) => void; preview?: { item: Artifact; local: boolean }; openPdf: (item: Artifact, local: boolean) => void }) {
+function ArtifactsPanel({ bot, chat, state, openChat, view }: { bot: Bot; chat: Chat; state: State; openChat?: (id: string, messageIndex?: number) => void; /** Shows a file over this list. */ view: (item: Artifact, local: boolean) => void }) {
   const [scope, setScope] = useState<"chat" | "bot">("chat");
   const [kind, setKind] = useState<"all" | "files" | "media">("all");
   const [items, setItems] = useState<Artifact[]>([]);
@@ -755,7 +812,6 @@ function ArtifactsPanel({ bot, chat, state, openChat, preview, openPdf: editPdf 
   // The previewed artifact and whether it is read by its path on this computer (shared/htmlFile.ts pickArtifact).
   const [pick, setPick] = useState<ArtifactPick<Artifact>>({ item: null, local: false, localIds: new Set() });
   const selected = pick.item;
-  const selectedLocal = pick.local;
   const setSelected = (item: Artifact | null, local?: boolean) => setPick((now) => pickArtifact(now, item, local));
   const host = state.remote?.using?.id ?? "";
   const [error, setError] = useState("");
@@ -841,25 +897,15 @@ function ArtifactsPanel({ bot, chat, state, openChat, preview, openPdf: editPdf 
   };
   useEffect(() => { setFolder(null); setPick({ item: null, local: false, localIds: new Set() }); setNextCursors({}); }, [bot.id, chat.id, scope, kind]);
   useEffect(() => { void reload(); }, [bot.id, chat.id, scope, kind, folder?.id, host, state.artifacts?.revision]);
-  useEffect(() => {
-    if (!preview) return;
-    setSelected(preview.item, preview.local);
-    setItems((old) => old.some((item) => item.id === preview.item.id)
-      ? old.map((item) => item.id === preview.item.id ? preview.item : item)
-      : [preview.item, ...old]);
-    setFolder(null);
-  }, [preview?.item, preview?.local]);
   const enterFolder = (item: Artifact) => { setSelected(item); setFolder(item); };
-  // A file on another computer is copied here to open or save; its path means nothing on this one.
-  const elsewhere = (item: Artifact) => !!state.remote?.using || item.id.startsWith("rh~");
+  const elsewhere = (item: Artifact) => elsewhereIn(state, item);
+  const show = (item: Artifact) => { setSelected(item); view(item, pick.localIds.has(item.id)); };
   const fail = (e: unknown) => setError(e instanceof Error ? e.message : String(e));
   const open = (item: Artifact) => {
     const route = openRoute(item, elsewhere(item));
     // An HTML file opens as its rendered page here, with its source a toggle away.
-    if (route === "preview") return void setSelected(item);
-    // A PDF opens in the editor, over this Studio, from its list the same as from the chat.
-    if (route === "pdf") return editPdf(item, pick.localIds.has(item.id));
-    if (route === "markdown") return openMarkdown(item, pick.localIds.has(item.id));
+    // A PDF opens in the editor and Markdown in its reader, from this list the same as from the chat.
+    if (route === "preview" || route === "pdf" || route === "markdown") return show(item);
     void (route === "link" ? artifactApi().openLink(item.url!) : route === "copy" ? artifactApi().artifactCopy(item.id, "open") : artifactApi().openChatPath(item.path, "open")).catch(fail);
   };
   const reveal = (item: Artifact) => void artifactApi().openChatPath(item.path, "reveal").catch(fail);
@@ -872,7 +918,7 @@ function ArtifactsPanel({ bot, chat, state, openChat, preview, openPdf: editPdf 
       selected={selected?.id === item.id}
       host={host}
       local={pick.localIds.has(item.id)}
-      onSelect={() => item.kind === "folder" ? enterFolder(item) : isPdfFile(item) || isMarkdownFile(item) ? open(item) : setSelected(item)}
+      onSelect={() => item.kind === "folder" ? enterFolder(item) : show(item)}
       onHover={item.kind === "folder" ? (on) => (on ? prefetch(item) : prefetcher.leave(item.id)) : undefined}
       onOpen={() => open(item)}
       onReveal={elsewhere(item) ? undefined : () => reveal(item)}
@@ -888,10 +934,6 @@ function ArtifactsPanel({ bot, chat, state, openChat, preview, openPdf: editPdf 
   ));
   return (
     <section className="artifacts-panel" aria-label="Artifacts">
-      <div className="artifacts-head">
-        <h3>Artifacts</h3>
-        <button type="button" className="pane-tool" onClick={() => { artifactPages.clear(); void reload(true, true); }} aria-label="Refresh artifacts">↻</button>
-      </div>
       <div className="artifacts-controls">
         <label>
           <span className="visually-hidden">Scope</span>
@@ -907,17 +949,17 @@ function ArtifactsPanel({ bot, chat, state, openChat, preview, openPdf: editPdf 
             </button>
           ))}
         </div>
+        <button type="button" className="pane-tool" onClick={() => { artifactPages.clear(); void reload(true, true); }} aria-label="Refresh artifacts" title="Refresh"><RotateCw size={16} aria-hidden="true" /></button>
       </div>
       {folder && <button type="button" className="artifact-back" onClick={() => setFolder(null)}>‹ All artifacts <span>{folder.name}</span></button>}
       {error ? <p className="pane-empty">{error}</p> : loading && !items.length ? <LoadingGrid compact label={folder ? "Opening " + folder.name : "Loading artifacts"} /> : !items.length ? <p className="pane-empty">{folder ? "Nothing in this folder." : "No artifacts yet."}</p> : <ul className="artifact-list">{rows}</ul>}
       {hasMore && <button type="button" className="artifact-more" onClick={() => void reload(false)}>Load more</button>}
-      {selected && selected.kind !== "folder" && !isMarkdownFile(selected) && <ArtifactPreview item={selected} host={host} local={selectedLocal} />}
       {contextMenu && (
         <ArtifactMenu
           menu={contextMenu}
           onClose={() => setContextMenu(null)}
           onOpen={() => { open(contextMenu.item); setContextMenu(null); }}
-          onPreview={isMarkdownFile(contextMenu.item) ? () => { open(contextMenu.item); setContextMenu(null); } : undefined}
+          onPreview={contextMenu.item.kind === "folder" ? undefined : () => { show(contextMenu.item); setContextMenu(null); }}
           onReveal={elsewhere(contextMenu.item) ? undefined : () => { reveal(contextMenu.item); setContextMenu(null); }}
           onSave={contextMenu.item.url ? undefined : () => { save(contextMenu.item); setContextMenu(null); }}
           onProject={projectsOffered ? () => { setToProject(contextMenu.item); setContextMenu(null); } : undefined}
@@ -949,7 +991,6 @@ function ArtifactRow({ item, selected, host, local, onSelect, onHover, onOpen, o
   </li>;
 }
 
-/** `onPreview`: for a file whose preview isn't drawn in the list (Markdown opens its reader); otherwise the selected row is the preview. */
 function ArtifactMenu({ menu, onClose, onOpen, onPreview, onReveal, onSave, onProject }: { menu: { item: Artifact; x: number; y: number }; onClose: () => void; onOpen: () => void; onPreview?: () => void; onReveal?: () => void; onSave?: () => void; onProject?: () => void }) {
   const box = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState<{ left: number; top: number }>();
@@ -977,7 +1018,7 @@ function ArtifactMenu({ menu, onClose, onOpen, onPreview, onReveal, onSave, onPr
     <button type="button" role="menuitem" onClick={() => { void navigator.clipboard?.writeText(menu.item.path); onClose(); }}>Copy path</button>
     {onSave && menu.item.kind !== "folder" && <button type="button" role="menuitem" onClick={onSave}>Save a copy…</button>}
     {onReveal && <button type="button" role="menuitem" onClick={onReveal}>Show in folder</button>}
-    <button type="button" role="menuitem" onClick={onPreview ?? onClose}>Preview in Artifacts</button>
+    {onPreview && <button type="button" role="menuitem" onClick={onPreview}>Preview here</button>}
     {onProject && <button type="button" role="menuitem" onClick={onProject}>Add to a project…</button>}
   </div>, document.body);
 }
@@ -1144,15 +1185,9 @@ function FilePreview({ item, host, local }: { item: Artifact; host: string; loca
   return <TextPreview item={item} text={text.text} shown={text.shown} />;
 }
 
-function Body({ chatId, id, away, kind, className, children }: { chatId: string; id: string; away?: boolean; kind?: PanePanel["kind"]; className?: string; children: ReactNode }) {
+function Body({ chatId, id, title, away, className, children }: { chatId: string; id: string; title: string; away?: boolean; className?: string; children: ReactNode }) {
   return (
-    <div
-      className={"pane-body" + (className ? " " + className : kind ? " " + kind : " details") + (away ? " away" : "")}
-      id={bodyId(chatId, id)}
-      role="tabpanel"
-      aria-labelledby={tabId(chatId, id)}
-      inert={away || undefined}
-    >
+    <div className={"pane-body" + (className ? " " + className : "") + (away ? " away" : "")} id={bodyId(chatId, id)} role="group" aria-label={title} inert={away || undefined}>
       {children}
     </div>
   );

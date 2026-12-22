@@ -56,7 +56,7 @@
   border-radius: 11px;
 }
 :root :is(.agent-menu,dialog,.page,.set-pane,.studio-chooser,.desk-switch,.pane-head) :focus-visible { outline-offset: 2px; }
-:root .group-row:focus-visible, :root .side-pane .pane-tab button:focus-visible { outline-offset: -2px; }
+:root .group-row:focus-visible { outline-offset: -2px; }
 :root :is(.btn,.set-button,.icon-btn,.desk-bar button,.chip,.sidecol button,.set-sidebar button,.menu-button,.quick-chat-shell button) svg { stroke-width: 1.85; }
 :root .composer-shell .composer-glass.lg-glass {
   border-radius: 22px;
