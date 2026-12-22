@@ -304,9 +304,9 @@ function checkoutDocument({ href, origin, top, card, nativeCard, wallet, stripe,
         if (!el.value.trim() || !el.validity.valid) return { refused: 'order_mismatch' };
         continue;
       }
-      if (card && (requiredFields.includes(key) !== required(el) || (submitting && required(el) && !el.value.trim()))) {
-        return { refused: "order_mismatch" };
-      }
+      // Processors mark fields required while the card is typed (Shopify flips
+      // the security code once it knows the brand). Only an empty one matters.
+      if (card && submitting && required(el) && !el.value.trim()) return { refused: "order_mismatch" };
     }
     if (!destinationOK() || actionKey() !== action) return { refused: "cross_site_action" };
     // The shared order proof reads the merchant total. Independently check
@@ -353,6 +353,7 @@ function checkoutDocument({ href, origin, top, card, nativeCard, wallet, stripe,
           el.dispatchEvent(new Event("change", { bubbles: true }));
           const normalize = s => key === "number" || key === "expiry" ? s.replace(/[\s-]/g, "") : s;
           if (normalize(el.value) !== normalize(value)) throw new Error();
+          if (order) order.entered = true;
         }
         return check(expected);
       } finally {
@@ -702,7 +703,7 @@ class Checkout {
             return this.apply(expected, values, order);
           }, recipient.info.value != null ? amount : null, values, recipient.top ? { ...this.proof, phase: "check" } : null);
           if (check.refused) return outcome(check);
-          if (this.card) fields.push(...Object.keys(values));
+          if (this.card) { fields.push(...Object.keys(values)); this.proof.entered = true; }
         } finally {
           for (const key of Object.keys(values)) delete values[key];
         }

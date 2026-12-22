@@ -1,7 +1,7 @@
 // Serialized as a function into Chromium's isolated world by both payment adapters.
 // No external bindings, page scripts, caller selectors or payment field values. Only
 // inspection may await a digest. The final comparison and click share one JS task.
-export function orderProof({ phase, tabId, origin, expectedOrder, expectedAmount, currency, merchantAccountId, claimedOrder, newPurchase }, target, mirrored, isAction, pick, readSummary) {
+export function orderProof({ phase, tabId, origin, expectedOrder, expectedAmount, currency, merchantAccountId, claimedOrder, newPurchase, entered }, target, mirrored, isAction, pick, readSummary) {
   const fail = () => { throw new Error(); };
   const refused = { refused: "order_mismatch" };
   try {
@@ -324,6 +324,20 @@ export function orderProof({ phase, tabId, origin, expectedOrder, expectedAmount
     const sameTarget = pin && !pin.used && pin.tabId === tabId && pin.href === url.href && pin.rawId === rawId &&
       pin.button === button && pin.buttons?.length === buttons.length && buttons.every((el, i) => pin.buttons[i] === el) &&
       pin.scope === scope && pin.form === form && same(pin.destination, destination);
+    // Once card entry starts, our own typing changes the page's wording. Only a
+    // rendered price line that was there at review and has since changed counts.
+    // Rendered lines survive a price being regrouped across elements.
+    const priceLines = () => area.innerText.split("\n").map(line => line.replace(/\s+/g, " ").trim())
+      .filter(line => /[$€£¥]\s?\d/.test(line));
+    const pricesKept = () => {
+      const now = priceLines();
+      // Text added beside a price is fine; the reviewed line itself must remain.
+      return pin.prices.every(line => {
+        const at = now.findIndex(current => current.includes(line));
+        return at >= 0 && now.splice(at, 1);
+      });
+    };
+    const unchanged = () => pin.summary === seen || (!!entered && (!!grouped || pricesKept()));
     if (cart) {
       if (parts.length && clean(parts.join(', '), 240) !== cart.delivery) fail();
       facts = { ...base, ...cart, expressCheckout: false };
@@ -331,7 +345,7 @@ export function orderProof({ phase, tabId, origin, expectedOrder, expectedAmount
       // No item markers: take the stated items once, at review, only if each is
       // visibly in the scope and they add up to the page's own total. After that,
       // the pin's exact scope text stands in for the itemization.
-      if (phase !== "quote" && (!pin?.bare || pin.summary !== seen)) fail();
+      if (phase !== "quote" && (!pin?.bare || !unchanged())) fail();
       // Animated totals can lose their accessible amount for a render. Only
       // an otherwise unchanged, still-pinned checkout may wait for a new read.
       if (amount === null) {
@@ -372,14 +386,14 @@ export function orderProof({ phase, tabId, origin, expectedOrder, expectedAmount
     } else {
       facts = { ...base, lineItems, totals: adjustments, delivery: clean(parts.join(", "), 240), expressCheckout: false };
     }
-    const matches = sameTarget && pin.summary === seen && pin.structured === !!grouped && same(pin.rate, rate) && same(pin.facts, facts);
+    const matches = sameTarget && unchanged() && pin.structured === !!grouped && same(pin.rate, rate) && same(pin.facts, facts);
     if (phase === "recheck") {
       if (!matches || !pin.checkout) fail();
       return { supportsOrderGuard: true, checkout: pin.checkout };
     }
     if (phase === "quote") {
       if (pin?.used && !newPurchase) fail();
-      const next = { tabId, href: url.href, rawId, button, buttons, form, scope, area, destination, facts, rate, bare: itemless, structured: !!grouped, summary: seen };
+      const next = { tabId, href: url.href, rawId, button, buttons, form, scope, area, destination, facts, rate, bare: itemless, structured: !!grouped, summary: seen, prices: priceLines() };
       globalThis.__botkinsOrderPin = next;
       return identify(facts).then(checkoutId => {
         next.checkout = { checkoutId, ...facts };
@@ -390,6 +404,7 @@ export function orderProof({ phase, tabId, origin, expectedOrder, expectedAmount
     if (phase === "check") return { verified: true };
     if (phase !== "submit" || target !== button || button.matches(':disabled,[aria-disabled="true"]')) fail();
     pin.used = true;
+    pin.summary = seen; // the receipt compares against what was submitted
     return { verified: true };
   } catch {
     return refused;
