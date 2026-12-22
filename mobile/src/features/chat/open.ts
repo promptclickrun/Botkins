@@ -7,6 +7,7 @@ import { api, attempt, boundApi, defaultThreadProject, hostView, startBotThread 
 import { hostOfId, parseScopedId } from "@/state/unified";
 import { detectClientTimeZone } from "@/state/timezones";
 import { useChatPrefs } from "@/state/chatPrefs";
+import { primaryMainChatId } from "@/state/homeTarget";
 import { showToast, useApp } from "@/state/store";
 import { boardMessage } from "./compose";
 import { chatForTap } from "./habits";
@@ -44,7 +45,7 @@ export async function markAllChatsRead() {
 /** Marks every unread chat on the Chats page as read (matches desktop Chats page, including panel and routine chats). */
 export async function markChatsPageRead() {
   const chats = useApp.getState().parts.chats ?? [];
-  const ids = chatsPageUnreadChats(chats).map((chat) => chat.id);
+  const ids = chatsPageUnreadChats(chats, primaryMainChatId(useApp.getState())).map((chat) => chat.id);
   await clearChats(ids);
 }
 

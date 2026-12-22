@@ -116,7 +116,7 @@ test("one-line titles keep a still avatar or a stack of every group participant 
 test("Threads keeps channels separate, searchable and actionable without picking a project folder", async t => {
   const now = Date.now();
   const chats = [
-    makeChat({ id: "home", main: true, unread: true, time: now }),
+    makeChat({ id: "home", botId: "b0", main: true, unread: true, time: now }),
     makeChat({ id: "thread", title: "Spring flyer", projectId: "shop", time: now }),
     makeChat({ id: "project", projectChat: true, projectId: "shop", lastAgent: "b2", time: now - 1 }),
     makeChat({ id: "topic", title: "Launch hub", topicChannel: { purpose: "Opening day" }, botIds: ["b1"], pinned: true, time: now - 2 }),
@@ -146,7 +146,7 @@ test("Threads keeps channels separate, searchable and actionable without picking
   await view.search("bike shop");
   assert.deepEqual(view.titles(), ["Bike shop"]);
   await view.search("Chat home");
-  assert.deepEqual(view.titles(), ["Chat home"]);
+  assert.deepEqual(view.titles(), ["Bot 0"]);
   await view.search("");
   assert.deepEqual(view.titles(), ["Spring flyer"]);
   await press("Channels");
@@ -162,6 +162,23 @@ test("Threads keeps channels separate, searchable and actionable without picking
   assert.deepEqual(ctx.routes.at(-1), { pathname: "/topic-channel", params: { chatId: "topic" } });
   const row = view.row("Launch hub");
   assert.ok(row.props.accessibilityActions.some((a: { name: string }) => a.name === "edit-channel"));
+});
+
+test("Threads lists other bots' Main chats and leaves the primary bot's to Chat", async t => {
+  const chats = [
+    makeChat({ id: "primary", botId: "b0", title: "Main chat", main: true, unread: true }),
+    makeChat({ id: "other", botId: "b1", title: "Main chat", main: true, unread: true }),
+    makeChat({ id: "unused", botId: "b2", title: "Main chat", main: true, count: 0 }),
+    makeChat({ id: "thread" }),
+  ];
+  const ctx = threadsScreen({ chats, bots: TWELVE_BOTS });
+  const view = await ctx.show();
+  t.after(view.unmount);
+  assert.deepEqual(view.titles().sort(), ["Bot 1", "Chat thread"]);
+  await view.pressChip("Unread");
+  assert.deepEqual(view.titles(), ["Bot 1"]);
+  await view.search("bot 0");
+  assert.deepEqual(view.titles(), []);
 });
 
 test("read-only viewers can open a channel without creation controls", async t => {

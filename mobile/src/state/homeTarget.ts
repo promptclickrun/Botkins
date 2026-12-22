@@ -1,6 +1,6 @@
 import type { Prefs, StartBot } from "./prefs";
 import { type AppState, useApp } from "./store";
-import { idForHost } from "./unified";
+import { idForHost, parseScopedId } from "./unified";
 
 /** The primary computer uses bare IDs. Rebuild the route instead of keeping yesterday's primary. */
 export function startBotId(state: AppState, target: StartBot | null) {
@@ -17,6 +17,25 @@ export function startBotId(state: AppState, target: StartBot | null) {
     if (primary !== target.host || person !== target.person) return null;
   }
   return idForHost(target.host, target.bot, primary);
+}
+
+let primaryMain: { from: unknown[]; id: string | undefined } | undefined;
+
+/**
+ * The person's Main chat with the primary computer's primary bot. Its unread mark belongs to the
+ * Chat tab, so Threads leaves it out. A store selector: it looks again only when its sources change.
+ */
+export function primaryMainChatId(state: AppState): string | undefined {
+  const { bots, chats, meta } = state.parts;
+  const from = [bots, chats, meta, state.pairing, state.unified, state.unifiedHosts];
+  if (primaryMain?.from.every((value, index) => value === from[index])) return primaryMain.id;
+  const bot = bots?.find(b => !b.hidden && !parseScopedId(b.id));
+  // In unified view the merged meta can belong to another computer.
+  const member = state.unified ? state.unifiedHosts.find(h => h.id === state.pairing?.serverId)?.memberId
+    : meta?.you?.kind === "member" ? meta.you.memberId : undefined;
+  const id = bot && chats?.find(c => c.main && c.botId === bot.id && (c.createdBy ?? "owner") === (member ?? "owner"))?.id;
+  primaryMain = { from, id };
+  return id;
 }
 
 export function fixedStart(prefs: Pick<Prefs, "mainChat" | "startBot">) {

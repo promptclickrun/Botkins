@@ -30,7 +30,7 @@ import { ChannelKindTile, useIsChannelsOwner } from "@/features/settings/channel
 import { CHANNEL_KIND_SPECS, channelStatusMeta } from "@/features/settings/channels/logic";
 import { attempt, startBotThread } from "@/state/link";
 import { usePrefs } from "@/state/prefs";
-import { startBotId } from "@/state/homeTarget";
+import { primaryMainChatId, startBotId } from "@/state/homeTarget";
 import { useProfileHosts } from "@/state/profile";
 import { useApp } from "@/state/store";
 import {
@@ -96,7 +96,8 @@ export default function Drawer() {
   const active = drawerSelection(snapshotFromRootState(useRootNavigationState()), listHome);
   const canChat = unified ? bot && access(bot.id)?.live : canChatHere && canCreate;
   const waiting = useWaitingCount(usePrefs(state => state.inboxDismissed));
-  const threads = useMemo(() => drawerThreads(chats), [chats]);
+  const primaryMain = useApp(primaryMainChatId);
+  const threads = useMemo(() => drawerThreads(chats, primaryMain), [chats, primaryMain]);
   const projects = usePart("projects");
   const canCreateChannel = useCanCreateTopicChannel();
   const unread = useMemo(() => new Set(chats.filter(isChatsPageUnread).map((chat) => chat.id)), [chats]);
@@ -207,7 +208,7 @@ export default function Drawer() {
     minHeight: Math.max(44, control.button.md), borderRadius: radius.lg,
   } as const;
   const route = (key: string, title: string, Icon: LucideIcon, action: () => void, selected = active === key) => {
-    const count = key === "chats" ? unread.size : key === "inbox" ? waiting : 0;
+    const count = key === "chats" ? unread.size - Number(!!primaryMain && unread.has(primaryMain)) : key === "inbox" ? waiting : 0;
     const label = count ? `${title}, ${count} ${key === "chats" ? "unread" : "waiting"}` : title;
     return (
       <Tap key={key} accessibilityLabel={label} accessibilityState={{ selected }} onPress={go(action)}

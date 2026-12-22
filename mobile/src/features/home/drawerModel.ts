@@ -6,7 +6,7 @@ import type { LinkState } from "@/link/client";
 import type { ChatSummary } from "@/link/types";
 import type { NavStackSnapshot } from "@/state/forwardHistoryLogic";
 
-export type DrawerChat = Pick<ChatSummary, "id" | "title" | "botId" | "botIds" | "time" | "pinned" | "archived" | "schedules" | "main" | "topicChannel" | "projectChat" | "projectId" | "hostName">;
+export type DrawerChat = Pick<ChatSummary, "id" | "title" | "botId" | "botIds" | "time" | "pinned" | "archived" | "schedules" | "main" | "count" | "topicChannel" | "projectChat" | "projectId" | "hostName">;
 
 /** How many recent threads the drawer lists; the rest are a tap away in Threads. */
 export const DRAWER_RECENT = 12;
@@ -15,8 +15,8 @@ export const DRAWER_RECENT = 12;
  * The drawer's threads: pinned ones first (newest first), then the latest of the rest. Archived
  * chats and routine chats (they have their own place) are left out, and no chat shows twice.
  */
-export function drawerThreads(chats: readonly DrawerChat[], recent = DRAWER_RECENT) {
-  const { channels, threads } = conversationGroups(chats.filter(chat => !chat.archived && !isRoutineChat(chat)), true);
+export function drawerThreads(chats: readonly DrawerChat[], primaryMain?: string, recent = DRAWER_RECENT) {
+  const { channels, threads } = conversationGroups(chats.filter(chat => !chat.archived && !isRoutineChat(chat)), true, undefined, primaryMain);
   threads.sort((a, b) => b.time - a.time);
   return { channels, pinned: threads.filter(chat => chat.pinned), recent: threads.filter(chat => !chat.pinned).slice(0, Math.max(0, recent)) };
 }

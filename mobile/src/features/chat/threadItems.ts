@@ -140,7 +140,8 @@ export function threadItemType(item: ThreadItem): string {
 }
 export const threadItemKey = (item: ThreadItem) => item.key;
 
-const titleOf = (chat: ChatSummary, bot: Bot | undefined) => chat.title || bot?.name || "Chat";
+// Every bot's Main chat has the same title, so its row is named for the bot.
+const titleOf = (chat: ChatSummary, bot: Bot | undefined) => (chat.main && bot?.name) || chat.title || bot?.name || "Chat";
 
 function chatItem(chat: ChatSummary, env: ThreadEnv): ChatItem {
   const bot = env.bots.get(chatBotId(chat)) ?? env.bots.get(chat.botId);
