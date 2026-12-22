@@ -23,7 +23,7 @@ const TRANSPORT_TIMEOUT = "The workspace did not answer.";
 // What the workspace says to an action that it does not know, which only an older workspace does for an action this link asks for (desktop/headless/workspace.mjs).
 const UNKNOWN_ACTION = "Unknown workspace action.";
 // The two actions for which a current workspace can say that too, with no cut or no spaces (see `request`).
-const ANSWERED_BY_CURRENT = new Set(["team", "spaces"]);
+const ANSWERED_BY_CURRENT = new Set(["team", "spaces", "guests"]);
 
 /**
  * True when the workspace could not be reached, false when it answered, also with an error.
@@ -268,6 +268,8 @@ export function headlessBackend(rawRequest, version, { team = () => null, log = 
       await refresh();
       return value;
     },
+    // What a guest's browser asked (desktop/link/guests.mjs).
+    guests: (action, ...args) => request("guests", [action, ...args]),
     // The app's own half of Spaces, for the link itself and never for a device (desktop/link/SPACES.md).
     spaces: {
       ensure: (person) => spaces("ensure", person),

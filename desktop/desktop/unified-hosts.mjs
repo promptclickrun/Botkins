@@ -1432,6 +1432,8 @@ const FIRST_ID_ONLY_ROUTED_METHODS = new Set([
   "spaces.removeNote",
   // A project's notebook ("project-notebook-v1"): the project picks the computer, never a note's words.
   "projectNotebook", "saveProjectNote", "resolveProjectNote",
+  // A channel's guest links ("channel-guests-v1"): the channel picks the computer.
+  "guestLinks", "createGuestLink", "updateGuestLink", "renewGuestLink", "turnOffGuestLink", "previewGuests",
 ]);
 
 /**

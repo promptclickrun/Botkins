@@ -14,7 +14,7 @@ export function QueuedHandoff({ item, chatId, bots, calledBotId }: { item: Queue
 
 export function IncomingAgentMessage({ message, bots, calledBotId, id, links, hold, chatId }: { message: Message; bots: Map<string, Bot>; calledBotId?: string; id?: string; links?: HandoffLinks; hold?: FoldHold; chatId?: string }) {
   const from = message.from ?? message.handoffFrom;
-  if (!from) return null;
+  if (!from || from.kind === "guest") return null;
   const key = id ?? message.steeredRunId ?? message.runId ?? String(message.time ?? "message");
   const readable = !message.steeredRunId && from.via === "task" ? readableAgentBody(message.text, from.via) : undefined;
   const body = readable?.title ? readable.body === readable.title ? "" : readable.body : message.text;

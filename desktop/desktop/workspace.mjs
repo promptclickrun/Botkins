@@ -104,7 +104,7 @@ import { DEFAULT_PREFERENCES, PREFERENCES_FILE } from "./proactive-preferences.m
 import { Memory } from "./memory.mjs";
 import { MemoryImporter } from "./memory-import.mjs";
 import { Teamwork, helperSessionId } from "./teamwork.mjs";
-import { activeHandoffRun, agentOriginOf, ChildWork, childWorkDetail, childWorkList, yieldChildWaits } from "./child-work.mjs";
+import { activeHandoffRun, agentOriginOf, guestOf, ChildWork, childWorkDetail, childWorkList, yieldChildWaits } from "./child-work.mjs";
 import { SUBAGENT_TYPE, Subagents } from "./subagents.mjs";
 import { activeRules, checkDispatch, checkRules, jobScope, orchestrationBrief, orchestrationRules, previewOrchestration, resolveDelegation } from './orchestration.mjs';
 import { orchestrationTools } from './orchestration-tools.mjs';
@@ -364,6 +364,7 @@ import { migrateWorkspaceFile, SqliteWorkspaceStore, WORKSPACE_DB_FILENAME } fro
 import { Access } from "./access.mjs";
 import { SessionSearch } from "./session-search.mjs";
 import { HowToBotkins } from "./how-to-botkins.mjs";
+import { Guests } from "./guests.mjs";
 import { turnGrants, agentName, agentSpeaker, memberCanSpaces, narrower, personName, speakerContext, speakerPrompt, turnAccess } from "./team-turn.mjs";
 import { Spaces } from "./spaces.mjs";
 import { a2uiTools, attachRunA2uiSurfaces, attachRunLegacyCards, handleChatA2uiAction, handleChatA2uiFunction, handleChatA2uiPatchData, hasPendingRunA2uiSurfaces } from "./a2ui-host.mjs";
@@ -661,7 +662,10 @@ export class Workspace {
     });
     // Goes up when a provider's status or models may have changed, so the app's page asks again.
     this.providerRevision = 0;
-    this.notify = notify;
+    this.notify = (...change) => {
+      this.guests?.wake();
+      return notify(...change);
+    };
     // "turn" fires with {chat, run} when a reply finishes; "request" fires with an approval or question view.
     this.events = new EventEmitter();
     this.events.on("turn", ({ chat, run }) => {
@@ -1035,6 +1039,8 @@ export class Workspace {
     this.wiki = new Wiki(this);
     // Working notes that bots leave each other on a task or in a project (desktop/notes.mjs)
     this.notes = new Notes(this);
+    // People without Botkins who join one channel by a link (desktop/guests.mjs)
+    this.guests = new Guests(this, options?.guests);
     // Searching past chats, across every harness (desktop/session-search.mjs)
     this.sessionSearch = new SessionSearch(this);
     // How Botkins works, from the live FAQ at botkins.app/faq (desktop/how-to-botkins.mjs). Tests pass stand-ins in options.howTo.
@@ -2699,7 +2705,7 @@ export class Workspace {
     // Opted into a decision model ("decision-routing-v1", desktop/decisions.mjs): a message to nobody in particular may go
     // to a specialist instead. It is decided when the turn starts (turn), so sending stays instant. A picked agent, a slash
     // command (such as /compact), or an @name of one of the project's bots in the text, skips it.
-    const routeAuto = !planTurn && !!coordinatorId && !context.goalRevision && !context.reaction && !context.taskId && context.scheduleId == null && !COMPACT_COMMAND.test(prompt.trim()) && this.coordinator.wantsRoute(this.projects.projectOf(chat), prompt, author);
+    const routeAuto = !planTurn && from?.kind !== "guest" && !!coordinatorId && !context.goalRevision && !context.reaction && !context.taskId && context.scheduleId == null && !COMPACT_COMMAND.test(prompt.trim()) && this.coordinator.wantsRoute(this.projects.projectOf(chat), prompt, author);
     const bot = this.state.bots.find((b) => b.id === chat.botId);
     // A chat in a project refuses new turns when one of its bots lost access (desktop/access.mjs).
     this.access.assertChat(chat, this.projects.botsOf(chat));
@@ -2728,7 +2734,7 @@ export class Workspace {
       this.notify();
       return Promise.resolve();
     }
-    if (isGroup(chat) && !chat.projectChat && attachments.length)
+    if (isGroup(chat) && !chat.projectChat && attachments.length && from?.kind !== "guest")
       throw new Error("Group chats take text only. Send files in a chat with one bot.");
     // "#" projects, wiki pages and files become text and attachments for the model (desktop/mentions.mjs).
     const refs = this.mentions.resolve(chat, rawMentions, author);
@@ -3159,7 +3165,7 @@ export class Workspace {
     const { delivery, ...messageOptions } = options;
     if (!this.active.has(chat.id) && !this.isCompacting(chat.id)) return this.send(chat.id, text, messageOptions);
     if (!agentSent && !options.from && this.teamwork.externalAddress(chat, String(text).trimStart(), options)) throw new Error("Wait for this turn to finish before addressing an external teammate directly.");
-    if (isGroup(chat) && !chat.projectChat && options.attachments?.length)
+    if (isGroup(chat) && !chat.projectChat && options.attachments?.length && options.from?.kind !== "guest")
       throw new Error("Group chats take text only. Send files in a chat with one bot.");
     // A voice turn already belongs to this session. A phone's ask_bot should
     // correct the display now, even if ordinary typed messages default to Queue.
@@ -4214,6 +4220,7 @@ export class Workspace {
       ...safe(() => peopleTools(this, probeBot, probeChat, probeRun, probeTask, { catalog: true })),
       ...safe(() => this.wiki.tools(probeBot, probeChat, probeRun, probeTask)),
       ...safe(() => this.notes.tools(probeBot, probeChat, probeRun, probeTask)),
+      ...safe(() => this.guests.tools(probeBot, probeChat, probeRun, probeTask, true)),
       ...safe(() => this.sessionSearch.tools(probeBot, probeChat, probeRun, probeTask)),
       ...safe(() => this.howTo.tools(probeBot, probeChat, probeRun, probeTask)),
       ...safe(() => usageTools(this, probeBot, probeChat, probeRun, probeTask)),
@@ -4969,6 +4976,8 @@ export class Workspace {
       ...this.wiki.tools(bot, chat, run, task),
       // Working notes on the turn's task and project (desktop/notes.mjs). Tasks and projects are the owner's, so a member's turn has none.
       ...(access.member ? [] : this.notes.tools(bot, chat, run, task)),
+      // Who is a guest of a channel (desktop/guests.mjs): the owner's own turns only.
+      ...(access.member ? [] : this.guests.tools(bot, chat, run, task)),
       // Past chats, from every harness (desktop/session-search.mjs). Read-only.
       ...this.sessionSearch.tools(bot, chat, run, task),
       // How Botkins works, from its live FAQ (desktop/how-to-botkins.mjs). Read-only.
@@ -5295,6 +5304,14 @@ export class Workspace {
    * is "owner" or a member's id. The link keeps invites; without it a chat has its creator only.
    */
   chatPeople(chatId) {
+    const people = this.teamChatPeople(chatId);
+    // While a guest link is on, someone outside reads this chat: every check for a private chat has to see them.
+    const guests = this.guests?.readers(this.state.chats.find((item) => item.id === chatId)) ?? [];
+    if (guests.length) people.invited = [...people.invited, ...guests];
+    return people;
+  }
+  /** Those of the team alone, without a channel's guests. */
+  teamChatPeople(chatId) {
     const chat = this.state.chats.find((item) => item.id === chatId);
     const own = { createdBy: chat?.createdBy ?? "owner", invited: [] };
     // No attached team service is a genuinely standalone chat. A configured service that cannot
@@ -8007,7 +8024,10 @@ export class Workspace {
     const members = chat.botIds.map((id) => bots.find((b) => b.id === id)).filter(Boolean);
     // Members woken by a mention before a retry or restart stay queued.
     const woken = run.recovery?.woken ?? [];
-    const order = [...this.speakersOf(chat, prompt, run, task.author), ...woken.flatMap((w) => members.find((b) => b.id === w.botId) ?? [])];
+    const asked = [...this.speakersOf(chat, prompt, run, task.author), ...woken.flatMap((w) => members.find((b) => b.id === w.botId) ?? [])];
+    // A guest's message (desktop/guests.mjs): answered without a session, and by nobody once the link has ended.
+    const guest = guestOf(task) ?? guestOf(run);
+    const order = guest ? this.guests.speakers(chat, asked, prompt, guest) : asked;
     run.speakers = order.map((b) => b.id);
     const caller = this.callerOf(chat, prompt, run, task, order);
     // The / menu and side questions can't borrow a member session mid-turn.
@@ -8055,11 +8075,11 @@ export class Workspace {
             continue;
           }
           // Botkins Router, per speaker: each one whose model is the router gets its own decision and pattern.
-          const routed = await this.routeSpeaker(chat, bot, prompt, run, task);
+          const routed = guest ? null : await this.routeSpeaker(chat, bot, prompt, run, task);
           if (task.stopped || this.closing || task.retry) break;
           let text;
           try {
-            text = await this.memberTurn(chat, bot, members, run, task, routed);
+            text = guest ? await this.guests.reply(chat, bot, run, task) : await this.memberTurn(chat, bot, members, run, task, routed);
           } finally {
             if (routed?.record) routed.record.requestsTo = run.usage?.requests?.length ?? 0;
           }
@@ -8071,8 +8091,9 @@ export class Workspace {
             task.stream = "";
           } else {
             this.commitAssistantReply(chat, run, task, silentTail ? "" : text, bot);
+            if (guest) for (const m of chat.messages.slice(replyFrom)) if (m.runId === run.id && m.role === "assistant") m.toGuest = true;
             // Members this reply @mentions answer next, unless they are already waiting to.
-            if (!chat.projectChat && !run.reaction && !run.inbox && !drafting(run)) {
+            if (!guest && !chat.projectChat && !run.reaction && !run.inbox && !drafting(run)) {
               const said = chat.messages.slice(replyFrom).filter((m) => m.runId === run.id && m.role === "assistant" && m.botId === bot.id).map((m) => m.text).join("\n\n");
               for (const next of wokenBy(chat, bots, bot, said)) {
                 if (order.length >= GROUP_REPLY_MAX) break;
@@ -8090,7 +8111,8 @@ export class Workspace {
             this.holds.succeeded(this.withProvider(task.route.choice));
             this.health.record(this.withProvider(task.route.choice), true);
           }
-          markSeen(chat, bot.id, task.cardSeen?.[bot.id]);
+          // Its own session never saw what a guest said, so that stays unread for its next turn.
+          if (!guest) markSeen(chat, bot.id, task.cardSeen?.[bot.id]);
           this.settleSpeaker(chat, run, bot.id);
           this.save();
         } catch (error) {
@@ -8098,7 +8120,7 @@ export class Workspace {
           if (task.route?.choice && healthFailure(error)) this.health.record(this.withProvider(task.route.choice), false);
           delete task.filterDetail;
           delete task.failoverDetail;
-          if ((await this.retryFiltered(error, chat, bot, run, task)) || (await this.retryHeld(error, chat, bot, run, task)) || this.retryConnection(error, run, task)) break;
+          if ((!guest && (await this.retryFiltered(error, chat, bot, run, task))) || (await this.retryHeld(error, chat, bot, run, task)) || this.retryConnection(error, run, task)) break;
           // A held Botkins Router Cascade draft is dropped, never kept as this speaker's update.
           if (task.routerHold) {
             dropHeld(task);
@@ -8141,7 +8163,8 @@ export class Workspace {
           if (!run.inbox) delete run.notify;
         }
       }
-      run.status = failures.length === order.length ? "Needs you" : "Completed";
+      if (guest && !order.length) run.noOutput = run.silent = true;
+      run.status = failures.length === order.length && !run.silent ? "Needs you" : "Completed";
       if (run.status === "Needs you") run.ending = failureEnding;
     } finally {
       clearTimeout(task.forceStopTimer);
@@ -8447,6 +8470,8 @@ export class Workspace {
       approval: chat.approval,
       ...(chat.createdBy !== undefined && { createdBy: chat.createdBy }),
       ...(chat.channel && { channel: chat.channel }),
+      // A guest wrote here once (continuity-guard.mjs isPrivateChatOf), so this bot's turn is no private one either.
+      ...(chat.hadGuest && { hadGuest: true }),
       messages: member.restartSession ? chat.messages : chat.messages.filter((m) => m.botId === bot.id),
       fastMode: chat.fastMode,
       botModel: this.speakerDefault(chat, bot),
@@ -8541,6 +8566,7 @@ export class Workspace {
   }
   /** One member's reply inside a group turn. Returns its text. */
   async memberTurn(chat, bot, members, run, task, routed = null) {
+    if (guestOf(task) ?? guestOf(run)) throw new Error("A guest's message never opens a bot's own session.");
     chat.members ??= {};
     const member = (chat.members[bot.id] ??= { seen: 0, established: false });
     if (member.established && !member.sessions) {
@@ -8561,6 +8587,8 @@ export class Workspace {
       approval: chat.approval,
       ...(chat.createdBy !== undefined && { createdBy: chat.createdBy }),
       ...(chat.channel && { channel: chat.channel }),
+      // A guest wrote here once (continuity-guard.mjs isPrivateChatOf), so this bot's turn is no private one either.
+      ...(chat.hadGuest && { hadGuest: true }),
       messages: member.restartSession ? chat.messages : chat.messages.filter((m) => m.botId === bot.id),
       fastMode: from.fastMode,
       botModel: this.speakerDefault(chat, bot, from) ?? from.global,
@@ -8862,6 +8890,8 @@ export class Workspace {
     return true;
   }
   async executeTurn(chat, bot, prompt, run, task) {
+    // A channel answers a guest without a session (executeGroupTurn). No other chat has guests.
+    if (guestOf(task) ?? guestOf(run)) throw new Error("A guest's message never opens a bot's own session.");
     let session, unsubscribe, proposals;
     const check = run.recovery?.proactiveCheck;
     const routine = run.scheduleId != null;

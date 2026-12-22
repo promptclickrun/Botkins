@@ -41,6 +41,29 @@ describe("self-hosted relay", () => {
     }
   });
 
+  it("serves the guest page the same to everyone, with a strict CSP and nothing from another site", async () => {
+    const { base, stop } = await start();
+    try {
+      const response = await fetch(base + "/g");
+      const html = await response.text();
+      assert.equal(response.status, 200);
+      assert.equal(response.headers.get("cache-control"), "no-store");
+      assert.equal(response.headers.get("referrer-policy"), "no-referrer");
+      assert.match(response.headers.get("x-robots-tag"), /noindex/);
+      const csp = response.headers.get("content-security-policy");
+      const nonce = /script-src 'nonce-([0-9a-f]+)'/.exec(csp)[1];
+      assert.match(csp, /default-src 'none'.*connect-src 'self'.*frame-ancestors 'none'/);
+      assert.doesNotMatch(csp, /unsafe|https?:/);
+      assert.equal(html.split("<script").length, 2);
+      assert.ok(html.includes('<script nonce="' + nonce + '">'));
+      assert.doesNotMatch(html, /<script[^>]+\bsrc=|<link|<iframe/);
+      const again = await (await fetch(base + "/g")).text();
+      assert.equal(again.replace(/nonce="[0-9a-f]+"/, ""), html.replace(/nonce="[0-9a-f]+"/, ""));
+    } finally {
+      await stop();
+    }
+  });
+
   it("forwards a push request unchanged to the upstream relay and returns its answer", async () => {
     const seen = [];
     const fetch_ = async (url, init) => {

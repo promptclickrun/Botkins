@@ -19,7 +19,7 @@ export function isolatedInput(ws, chat, text, options) {
   const member = options.author?.memberId;
   let team = ws.teamOf?.();
   // The workspace's chat membership view is authoritative, including in a split host.
-  if (team && chat && ws.peopleOf) team = { ...team, chats: { [chat.id]: ws.chatPeople(chat.id).invited } };
+  if (team && chat && ws.peopleOf) team = { ...team, chats: { [chat.id]: (ws.teamChatPeople ?? ws.chatPeople).call(ws, chat.id).invited } };
   // Also check when a queued message is about to start. The link may have
   // disconnected, or a newer team snapshot may have arrived since submission.
   const isolated = isolatedChat(team, chat, member);

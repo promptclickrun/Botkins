@@ -1,7 +1,7 @@
 // Pure presentation helpers for bot-to-bot rail cards (T3 Code-style vertical accent rail).
 // No React or DOM imports so desktop, mobile, and Node tests share the exact same rules.
 import { a2uiActionPromptLabel } from "../desktop/link/a2ui-prompt.mjs";
-import type { Bot, BotTask, Message, MessageFrom, Run, TaskHandoff, TaskStatus, TeamAsk } from "./types";
+import type { Bot, BotTask, Message, DeliveredFrom, Run, TaskHandoff, TaskStatus, TeamAsk } from "./types";
 
 export const BODY_PREVIEW_LINES = 2;
 export const BODY_COLLAPSE_CHARS = 160;
@@ -23,12 +23,12 @@ export type AgentRailTone = "neutral" | "accent" | "success" | "warning" | "dang
 
 export type IncomingAgentRailModel = {
   kind: "incoming";
-  from: MessageFrom;
+  from: DeliveredFrom;
   senderName: string;
   /** The sending bot's id, or the outside agent's. Only a bot's id may be looked up among the bots. */
   senderId: string;
   senderBotId?: string;
-  via: MessageFrom["via"];
+  via: DeliveredFrom["via"];
   viaLabel: string;
   hostLabel?: string;
   sourceChatId?: string;
@@ -86,7 +86,7 @@ export function isAgentMessage(message: Pick<Message, "role" | "from" | "handoff
 }
 
 /** Human-readable channel label for a message nobody typed. */
-export function viaLabel(via: MessageFrom["via"], hostLabel?: string): string {
+export function viaLabel(via: DeliveredFrom["via"], hostLabel?: string): string {
   if (via === "task") return "Task Board";
   if (via === "remote") return hostLabel ? "Remote · " + hostLabel : "Remote";
   if (via === "external") return "External agent";
@@ -94,7 +94,7 @@ export function viaLabel(via: MessageFrom["via"], hostLabel?: string): string {
 }
 
 /** Extracts the readable body of a task prompt (strips boilerplate wrapper if present, preserves text otherwise). */
-export function readableAgentBody(text: string, via: MessageFrom["via"]): { title?: string; body: string } {
+export function readableAgentBody(text: string, via: DeliveredFrom["via"]): { title?: string; body: string } {
   const raw = String(text ?? "").trim();
   if (!raw) return { body: "" };
   if (via === "task") {
@@ -130,7 +130,7 @@ export function buildIncomingRail(
     accessibleChatIds?: ReadonlySet<string>;
   } = {},
 ): IncomingAgentRailModel | null {
-  if (!isAgentMessage(message) || !message.from) return null;
+  if (!isAgentMessage(message) || !message.from || message.from.kind === "guest") return null;
   const from = message.from;
   // An outside agent's id is its own computer's, so it is never looked up among this chat's bots:
   // a bot that happened to carry the same id would lend it a face and a name.

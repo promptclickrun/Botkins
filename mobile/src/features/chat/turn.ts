@@ -722,7 +722,7 @@ export function chatTimeline(input: TimelineInput): Item[] {
         textUpTo(personKey(message));
         if (!group) shown.push(messageItem(entry.index));
         // Neither a command nor another bot's live update belongs under You.
-        if (message.role === "command" || message.from || message.handoffFrom || message.taskUpdate || message.taskResult) continue;
+        if (message.role === "command" || (message.from && message.from.kind !== "guest") || message.handoffFrom || message.taskUpdate || message.taskResult) continue;
         // An earlier turn's reply is drawn where it came, and is no person's line in the fold.
         if (early.includes(entry.index)) continue;
         const title = message.answer?.title;
