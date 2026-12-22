@@ -517,7 +517,7 @@ test("review 2.3: a reply binds only in a chat the real Workspace audience check
   assert.equal(attempt(undefined, { helper: true }), false, "a helper chat");
   // A chat the workspace doesn't have is not assumed private.
   const stray = { ...chatWith(alert("run-1"), said("Mine", 9_000)), id: "stray" };
-  f.m.ws = { save() {}, state: { chats: [] }, chatPeople: Workspace.prototype.chatPeople };
+  f.m.ws = { save() {}, state: { chats: [] }, chatPeople: Workspace.prototype.chatPeople, teamChatPeople: Workspace.prototype.teamChatPeople };
   assert.equal(f.m.answerTurn(f.work, stray, stray.messages[1].runId, yes).applied, false);
 });
 
