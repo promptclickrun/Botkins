@@ -371,7 +371,7 @@ test("a marketplace's agent templates are read, checked and kept, and a bad one 
   await mkdir(join(market, ".github", "plugin"), { recursive: true });
   await mkdir(join(market, "agents"), { recursive: true });
   const bundle = { skills: [{ name: "sort-mail", description: "Sort messages.", instructions: "Group messages by topic." }] };
-  const template = (name, additions) => JSON.stringify({ format: "botkins.bot-template", version: 1, name, role: "Inbox helper", summary: "Sorts " + name + "'s mail.", instructions: "Sort the mail.", look: { head: "pip", palette: "fern" }, ...additions });
+  const template = (name, additions) => JSON.stringify({ format: "botkins.bot-template", version: 1, name, role: "Inbox helper", summary: "Sorts " + name + "'s mail.", instructions: "Sort the mail.", look: { head: "drip", palette: "fern" }, ...additions });
   await writeFile(join(market, "agents", "sorter.json"), template("Sorter", { version: 2, bundle }));
   await writeFile(join(market, "agents", "scout.json"), template("Scout"));
   await writeFile(join(market, "agents", "broken.json"), "{ not json");
@@ -393,7 +393,7 @@ test("a marketplace's agent templates are read, checked and kept, and a bad one 
   const sorter = await catalog.agentTemplate("sorter@agent-market");
   assert.equal(sorter.instructions, "Sort the mail.");
   assert.deepEqual(sorter.bundle, bundle);
-  assert.deepEqual(sorter.look, { head: "pip", palette: "fern" });
+  assert.deepEqual(sorter.look, { head: "drip", palette: "fern" });
   await assert.rejects(catalog.agentTemplate("broken@agent-market"), /no longer in agent-market/);
   // Kept with the catalog: a fresh start shows them without reading the files again.
   await rm(join(market, "agents", "sorter.json"));

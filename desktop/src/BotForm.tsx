@@ -5,7 +5,7 @@ import { BotStudio } from "./BotStudio";
 import { avatarHost } from "./GenerateAvatar";
 import { getFaces } from "./downloadedFaces";
 import { BotAvatar } from "./Avatar";
-import { availableHeads, freshLook, randomLook, sameLook } from "./botkins";
+import { freshLook, HEADS, keptLook, lookFor, randomLook, sameLook } from "./botkins";
 import type { BotLook, BotTemplate, ImportableAgent, MarketAgentTemplate, State } from "./types";
 import { supportsTemplateBundles, TemplateBundle } from "./TemplateBundle";
 import { readAgentTemplate, supportsAgentTemplates } from "./MarketAgents";
@@ -43,10 +43,10 @@ export default function BotForm({
   /** Onboarding's last step before the bot is made (src/LearningSetup.tsx); false stops here with nothing made. */
   beforeCreate?: () => Promise<boolean>;
 }) {
-  const characters = availableHeads(remote);
-  function formLook(look?: BotLook) {
-    if (!look) return freshLook(taken, characters);
-    return characters.some((head) => head.id === look.head) ? look : { ...look, head: freshLook(taken, characters).head };
+  function formLook(given?: BotLook) {
+    const look = keptLook(given);
+    if (!look) return freshLook(taken);
+    return HEADS.some((head) => head.id === look.head) ? look : { ...look, head: freshLook(taken).head };
   }
   const [source, setSource] = useState<Start | undefined>(start);
   const agent = source && "key" in source ? source : undefined;
@@ -100,8 +100,8 @@ export default function BotForm({
   }
 
   function shuffle() {
-    let next = randomLook(characters);
-    while (sameLook(look, next)) next = randomLook(characters);
+    let next = randomLook();
+    while (sameLook(look, next)) next = randomLook();
     setLook(next);
   }
 
@@ -151,7 +151,8 @@ export default function BotForm({
           try {
             if (beforeCreate && !(await beforeCreate())) return;
             const id = await window.botkins.addBot({
-              name: name.trim(), role: role.trim(), instructions: instructions.trim(), look,
+              name: name.trim(), role: role.trim(), instructions: instructions.trim(),
+              look: lookFor(remote?.unified ? onlineUnifiedHosts.find(h => h.id === targetHost)?.capabilities : remote?.using?.capabilities, look),
               ...(summary.trim() && { summary: summary.trim() }),
               ...(agent && { agent: agent.key }),
               ...(starter && { starter: starter.id }),
@@ -266,7 +267,6 @@ export default function BotForm({
           generator={avatarHost(remote, targetHost)}
           downloads={!remote?.using || remote.using.capabilities.includes("downloadable-faces-v1")}
           value={look}
-          characters={characters}
           cancel={() => setStudio(false)}
           save={(v) => { setLook(v); setStudio(false); }}
         />

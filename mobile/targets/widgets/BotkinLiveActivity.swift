@@ -272,8 +272,9 @@ struct Look {
   let colors: [String]
 
   init(head: String, palette: String, eyes: String, colors: [String] = []) {
-    self.head = head
-    self.palette = palette
+    let kept = botkinKept(head, palette)
+    self.head = kept.head
+    self.palette = kept.palette
     self.eyes = eyes
     self.colors = colors
   }

@@ -1,4 +1,5 @@
 import { DemoImages, IMAGE_TURN } from "./mock-images.mjs";
+import { defaultLook } from "./botkin-heads.mjs";
 import { decide as decideLearning, hostAllows, ownerBot } from "./learning-rules.mjs";
 import { setReaction } from "./message-reactions.mjs";
 import { responders, validateTopicChannel } from "./topic-channels.mjs";
@@ -1238,7 +1239,7 @@ function demoArtifacts(state) {
     items.push({ item, data, parent: more.parent });
     return item;
   };
-  for (const [botId, head] of [["bot-mira", "beacon"], ["bot-patch", "patch"], ["bot-scout", "scout"]]) {
+  for (const [botId, head] of [["bot-mira", "ripple"], ["bot-patch", "patch"], ["bot-scout", "scout"]]) {
     if (!state.bots.some((bot) => bot.id === botId)) continue;
     const picture = ["original", "honey", "fern"].map((palette) => "assets/botkins/" + head + "-" + palette + ".webp").filter((path) => existsSync(REPO + "/" + path));
     picture.forEach((path, index) => add(botId, "/Users/demo/Pictures/botkins/" + posix.basename(path), "image", "image/webp", repoFile(path), "media", 12 + index * 30, { messageIndex: 1 }));
@@ -2541,7 +2542,7 @@ export class MockBackend {
     if (!space) return null;
     const botOf = (botId) => {
       const bot = this.state.bots.find((item) => item.id === botId);
-      return { name: bot?.name ?? "Bot", look: bot?.look ?? { head: "beacon", palette: "original" } };
+      return { name: bot?.name ?? "Bot", look: bot?.look ?? defaultLook(bot?.id) };
     };
     const blockOf = (block) => {
       if (block.type !== "html") return block;

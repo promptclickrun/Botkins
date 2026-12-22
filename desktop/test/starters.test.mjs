@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Workspace } from "./starter.mjs";
 import { EVERYDAY_STARTERS, STARTERS, starterById } from "../desktop/starters.mjs";
-import { headIds, originalHeadIds } from "../desktop/link/botkin-heads.mjs";
+import { headIds } from "../desktop/link/botkin-heads.mjs";
 
 test("the everyday starters are the six presets in order, with Money manager kept as the seventh", () => {
   assert.deepEqual(
@@ -29,15 +29,14 @@ test("the everyday starters are the six presets in order, with Money manager kep
   assert.equal(starterById("nope"), undefined);
 });
 
-test("each starter wears a distinct one of the ten newer characters, keeping drip/mallow/pebble on the original three", () => {
-  const newer = headIds.filter((id) => !originalHeadIds.includes(id));
-  assert.deepEqual(newer.sort(), ["brim", "clover", "drip", "dune", "gloop", "mallow", "orbit", "pebble", "ripple", "wisp"]);
+test("each starter wears a distinct one of the ten characters, keeping drip/mallow/pebble on the original three", () => {
+  assert.deepEqual(headIds, ["brim", "clover", "drip", "dune", "gloop", "mallow", "orbit", "pebble", "ripple", "wisp"]);
   assert.equal(starterById("chief-of-staff")?.look.head, "drip");
   assert.equal(starterById("coding-partner")?.look.head, "mallow");
   assert.equal(starterById("money-manager")?.look.head, "pebble");
   const heads = STARTERS.map((s) => s.look.head);
-  assert.equal(new Set(heads).size, STARTERS.length, "each starter wears a distinct newer head");
-  for (const s of STARTERS) assert.ok(newer.includes(s.look.head), s.id);
+  assert.equal(new Set(heads).size, STARTERS.length, "each starter wears a distinct head");
+  for (const s of STARTERS) assert.ok(headIds.includes(s.look.head), s.id);
 });
 
 test("Chief of Staff, Inbox Helper and Money manager suggest the Proactive agent", () => {

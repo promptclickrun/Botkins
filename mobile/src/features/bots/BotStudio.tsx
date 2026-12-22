@@ -3,7 +3,7 @@ import { Shuffle, Sparkles } from "lucide-react-native";
 import { useState } from "react";
 import { ScrollView, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { type BotkinLook, type LookOptions, cleanLook, lookOf, randomLook, sameLook } from "@/data/botLook";
+import { type BotkinLook, type LookOptions, cleanLook, lookForHost, lookOf, randomLook, sameLook } from "@/data/botLook";
 import { useAvatarGenerator } from "@/state/avatarGenerator";
 import { useBot } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
@@ -27,7 +27,7 @@ export default function BotStudio() {
     );
   const save = async (look: BotkinLook) => {
     setBusy(true);
-    const done = await attempt(api["link.setLook"](bot.id, cleanLook(look)).then(() => true));
+    const done = await attempt(api["link.setLook"](bot.id, cleanLook(lookForHost(look, bot.id, options))).then(() => true));
     setBusy(false);
     if (done) router.back();
   };

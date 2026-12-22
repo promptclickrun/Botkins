@@ -1,6 +1,6 @@
 import { useFaces } from "./downloadedFaces";
 import { createContext, memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
-import { type AvatarState, botkinArt, botkinFace, clipDuration, colorOf, lookKey, lookOf } from "./botkins";
+import { type AvatarState, botkinArt, botkinFace, clipDuration, colorOf, keptLook, lookKey, lookOf } from "./botkins";
 import { type FxPrimitive, isWorkingState, NEUTRAL_POSE, sampleAvatarFrame, STATE_META, typingDotSize } from "./avatarEngine";
 import { IDLE_SLEEP_MS } from "../desktop/link/avatar-activity.mjs";
 import { schedulePasses, scheduleRestPasses } from "./shared/avatarRest";
@@ -86,7 +86,7 @@ export type BotAvatarProps = {
 /** The kit's still shell and expression move together around its pivot with depth-sorted 3D FX. */
 export const BotAvatar = memo(function BotAvatar({ bot, look: given, state = "idle", size = 52, animated, calm, label }: BotAvatarProps) {
   const installed = useFaces();
-  const look = given ?? lookOf(bot ?? {});
+  const look = given ? keptLook(given) : lookOf(bot ?? {});
   const animationsOn = useContext(AvatarAnimationSetting);
   // A sleeping face is still wherever it is drawn.
   const moving = useContext(AvatarAnimationSetting) && animated === true && state !== "sleeping";

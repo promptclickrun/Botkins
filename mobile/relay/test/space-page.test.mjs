@@ -69,7 +69,7 @@ const serve = (body, status = 200) => {
     return new Response(status === 200 ? body : "Not found\n", { status });
   };
 };
-const look = { head: "beacon", palette: "fern" };
+const look = { head: "ripple", palette: "fern" };
 const copy = {
   v: 1,
   name: "Launch",
@@ -81,7 +81,7 @@ const copy = {
     { title: "Checklist", size: "tall", bot: { name: "Pip", look }, updatedAt: Date.now(), state: { done: ["a"] }, blocks: [{ type: "html", height: 300, page: "<b>hi</b><script>parent.x=1</script>", data: { items: ["a", "b"] } }] },
     { title: "Big", size: "small", bot: { name: "Pip", look }, updatedAt: Date.now(), blocks: [], left: "size" },
   ],
-  cards: [{ kind: "idea", title: "An idea", body: "Try **this**", links: ["https://example.com/a", "javascript:alert(1)"], category: "Growth", bot: { name: "Mo", look: { head: "crumb", palette: "custom" } }, createdAt: Date.now() }],
+  cards: [{ kind: "idea", title: "An idea", body: "Try **this**", links: ["https://example.com/a", "javascript:alert(1)"], category: "Growth", bot: { name: "Mo", look: { head: "mallow", palette: "custom" } }, createdAt: Date.now() }],
 };
 
 test("the page opens a sealed copy with the key from the link, and says why when it can't", async () => {
@@ -159,7 +159,7 @@ test("a space is drawn with its panels, its cards and each bot's Botkin, and a p
   const panels = byId.grid.children;
   assert.deepEqual(panels.map((panel) => panel.className), ["panel wide", "panel tall", "panel small"]);
   assert.deepEqual(all(byId.grid, "h2").map((h) => h.textContent), ["Signups", "Checklist", "Big"]);
-  assert.equal(all(panels[0], "img")[0].src, "/s/botkin/beacon-fern.webp");
+  assert.equal(all(panels[0], "img")[0].src, "/s/botkin/ripple-fern.webp");
   assert.ok(panels[2].textContent.includes("This panel is too large to share by link."));
   assert.ok(panels[1].textContent.includes("App"), "an app panel is marked");
   // The panel's page is never put in this page: it is handed to an empty frame with no origin.
@@ -179,7 +179,7 @@ test("a space is drawn with its panels, its cards and each bot's Botkin, and a p
   const card = byId.cards.children[0];
   assert.equal(all(card, "h2")[0].textContent, "An idea");
   assert.deepEqual(all(card, "a").map((a) => a.href), ["https://example.com/a"]);
-  assert.equal(all(card, "img")[0].src, "/s/botkin/crumb-original.webp");
+  assert.equal(all(card, "img")[0].src, "/s/botkin/mallow-original.webp");
   assert.ok(card.textContent.includes("Growth"));
 
   // A look that is not a plain name gets no picture: nothing of a copy reaches an address.

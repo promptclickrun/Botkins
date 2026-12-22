@@ -4,4 +4,6 @@
 !relay/src
 !relay/node
 !link-host/vendor/qrcode.mjs
+!link-host/botkin-heads.mjs
+!link-host/face-market.mjs
 !assets/botkins/*.webp

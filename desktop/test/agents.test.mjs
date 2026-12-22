@@ -10,7 +10,7 @@ function setup(t, client = async () => ({ deleteSession: async () => {} })) {
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   return { dir, ws: new Workspace(dir, client, () => {}) };
 }
-const look = { head: "muse", palette: "fern" };
+const look = { head: "brim", palette: "fern" };
 
 test("existing bots keep their place on load: the primary bot shows and a missing section is cleared", (t) => {
   const dir = mkdtempSync(join(tmpdir(), "botkins-agents-"));
@@ -31,15 +31,15 @@ test("bots are created and edited with a look, about text and partial updates", 
   assert.deepEqual(bot.look, look);
   assert.equal(bot.summary, "Tightens drafts");
   // Eyes and colors the app can't draw are refused, as the phone refuses them, and the look stays.
-  assert.throws(() => ws.updateBot(id, { look: { head: "fathom", palette: "original", eyes: "ignored" } }), /Unknown eyes/);
+  assert.throws(() => ws.updateBot(id, { look: { head: "ripple", palette: "original", eyes: "ignored" } }), /Unknown eyes/);
   assert.deepEqual(bot.look, look);
-  ws.updateBot(id, { look: { head: "fathom", palette: "original", eyes: "oval", extra: 1 } });
-  assert.deepEqual(bot.look, { head: "fathom", palette: "original" }, "the character's own eyes are not written, and nothing unknown is kept");
+  ws.updateBot(id, { look: { head: "ripple", palette: "original", eyes: "oval", extra: 1 } });
+  assert.deepEqual(bot.look, { head: "ripple", palette: "original" }, "the character's own eyes are not written, and nothing unknown is kept");
   assert.equal(bot.name, "Nova", "a partial update keeps other fields");
   ws.updateBot(id, { summary: "  Edits essays  ", name: "Nova 2" });
   assert.equal(bot.summary, "Edits essays");
   assert.equal(bot.name, "Nova 2");
-  assert.deepEqual(bot.look, { head: "fathom", palette: "original" }, "an update without a look leaves it");
+  assert.deepEqual(bot.look, { head: "ripple", palette: "original" }, "an update without a look leaves it");
   assert.throws(() => ws.updateBot(id, { name: "" }), /Invalid name/);
 });
 

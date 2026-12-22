@@ -27,18 +27,23 @@ const agree = "Agree and start demo";
 test("Welcome keeps its four choices and offers demo entry separately", async () => {
   const pushed: string[] = [];
   const { default: Welcome } = phoneModule("../src/features/pair/Welcome", {
-    "react-native": { View: "View", ScrollView: "Scroll" },
+    "react-native": { View: "View", ScrollView: "Scroll", StyleSheet: { hairlineWidth: 1 } },
     "@/ui/useShape": { useShape: () => ({ pose: "flat", fold: null, viewport: { width: 375, height: 812, insets: { top: 40, bottom: 30, left: 0, right: 0 } } }) },
     "react-native-reanimated": { View: "View", FadeIn: { duration() {} }, FadeInDown: { delay: () => ({ duration() {} }) } },
-    "expo-image": { Image: "Image" }, "../../../assets/images/wordmark.png": 1, "../../../assets/images/welcome.jpg": 2,
+    "expo-image": { Image: "Image" }, "../../../assets/images/wordmark.png": 1, "../../../assets/images/wordmark-dark.png": 2,
     "expo-router": { router: { push: (path: string) => pushed.push(path) } },
     "lucide-react-native": { Plus: "Plus", QrCode: "QrCode", Users: "Users", UserRound: "UserRound" },
     "@/state/profile": { useProfile: () => null },
-    "@/ui": { T: "Text", Tap: "Tap", brand: {}, radius: {}, space: {}, useTheme: () => ({ colors: {} }) },
+    "@/ui": { BotAvatar: "BotAvatar", T: "Text", Tap: "Tap", space: { xs: 4, md: 12, lg: 16, xl: 20 }, useTheme: () => ({ colors: {} }) },
+    "@/features/face/tokens": { useFaceRoles: () => ({}), useFaceType: () => ({ title: {}, label: {} }) },
   });
   const view = await mount(createElement(Welcome));
   const taps = view.root.root.findAllByType("Tap");
   assert.equal(taps.length, 5);
+  // The six Face characters stand where the painting was, and hold still.
+  const faces = view.root.root.findAllByType("BotAvatar");
+  assert.deepEqual(faces.map((face) => face.props.look.head), ["wisp", "dune", "ripple", "orbit", "mallow", "clover"]);
+  assert.ok(faces.every((face) => face.props.still));
   assert.equal(taps[4].props.accessibilityRole, "link");
   assert.equal(taps[4].findByType("Text").props.children, "Try a demo with a code");
   assert.equal(taps[4].findByType("Text").props.center, true);
