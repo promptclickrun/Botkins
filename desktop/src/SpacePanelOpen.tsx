@@ -1,6 +1,7 @@
 // A panel opened as a full-screen app: edge-to-edge content with zero header bar and a floating
 // glass pill of actions in the top-right corner. The panel keeps its saved state and its notes.
-import { useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
+import { FaceFrame } from "./face/FacePage";
+import { useContext, useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
 import { ChevronLeft, Menu, X } from "lucide-react";
 import {
   isPanelFullscreenShortcut,
@@ -30,7 +31,7 @@ export default function OpenedPanel({
   title,
   children,
   actions,
-  navigation,
+  page,
   frameIds = [],
   close,
 }: {
@@ -39,13 +40,13 @@ export default function OpenedPanel({
   children: ReactNode;
   /** Optional extra controls rendered inside the floating glass pill before Close. */
   actions?: ReactNode;
-  navigation?: ReactNode;
+  /** The app is the page itself, not a panel opened over one: it has the Face menu and Back in place of Close. */
+  page?: boolean;
   /** Active custom HTML frame ids inside this opened panel, if any. */
   frameIds?: string[];
   close: () => void;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
-  const drawer = useRef<HTMLDialogElement>(null);
   const closeRef = useRef(close);
   closeRef.current = close;
   const closedRef = useRef(false);
@@ -57,6 +58,9 @@ export default function OpenedPanel({
     window.botkins.setPanelOpen?.([]);
     closeRef.current();
   };
+
+  const around = useContext(FaceFrame);
+  const frame = page ? around : null;
 
   const requestClose = () => {
     const dialog = ref.current;
@@ -121,20 +125,13 @@ export default function OpenedPanel({
         finishClose();
       }}
     >
-      {navigation && <>
-        <div className="space-opened-actions app-back">
-          <button aria-label="Menu" title="Menu" onClick={() => drawer.current?.showModal()}><Menu size={18} /></button>
-          <button aria-label="Back to Spaces" title="Back to Spaces" onClick={requestClose}><ChevronLeft size={18} /><span>Spaces</span></button>
-        </div>
-        <dialog className="app-drawer" ref={drawer} aria-label="Side menu" onClick={event => {
-          if (event.target === event.currentTarget || (event.target instanceof Element && event.target.closest("button[data-close]"))) drawer.current?.close();
-        }}>
-          <div><div className="sectionhead"><h2>Botkins</h2><button aria-label="Close menu" data-close><X size={18} /></button></div>{navigation}</div>
-        </dialog>
-      </>}
+      {frame && <div className="space-opened-actions app-back">
+        <button type="button" aria-label="Menu" title="Menu" aria-haspopup="dialog" onClick={(e) => frame.menu(e.currentTarget)}><Menu size={18} aria-hidden="true" /></button>
+        <button type="button" aria-label={"Back to " + frame.back.label} title={"Back to " + frame.back.label} onClick={requestClose}><ChevronLeft size={18} aria-hidden="true" /><span>{frame.back.label}</span></button>
+      </div>}
       <div className="space-opened-actions">
         {actions}
-        {!navigation && <button
+        {!frame && <button
           type="button"
           className="space-opened-close"
           aria-label="Close"

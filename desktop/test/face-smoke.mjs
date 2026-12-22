@@ -117,18 +117,14 @@ try {
   page.setDefaultTimeout(10000);
   page.on("pageerror", (e) => errors.push(e.message));
   await resize(1440, 900);
-  await page.evaluate(async () => {
-    await window.botkins.setPreferences({ appearance: { theme: "light" } });
-    localStorage.setItem("botkins.startScreen.v1", "face");
-  });
+  await page.evaluate(() => window.botkins.setPreferences({ appearance: { theme: "light" } }));
   await page.reload();
 
   // Home: one band per bot, in the person's order, primary first, each with its state.
   await page.locator(".face-home").waitFor();
   await expect(bands()).toHaveCount(6);
   assert.deepEqual(await page.locator(".face-name").allTextContents(), team.map((t) => t[1]));
-  await expect(page.locator(".shell.face-shell")).toHaveCount(1);
-  await expect(page.locator(".shell > aside")).toBeHidden();
+  await expect(page.locator(".shell > aside")).toHaveCount(0);
   await expect(band("Gordie")).toHaveAttribute("aria-label", /^Gordie, /);
   await expect(band("Alfie")).toHaveAttribute("aria-label", "Alfie, Has an answer");
   await expect(band("Proof")).toHaveAttribute("aria-label", "Proof, Asleep");
@@ -234,7 +230,7 @@ try {
   // Bots wears the page frame: the window to itself, the menu, a way back, and Escape.
   const bots = page.getByRole("region", { name: "Bots", exact: true });
   await expect(bots.getByRole("heading", { name: "Bots", level: 1 })).toBeVisible();
-  await expect(page.locator(".shell > aside")).toBeHidden();
+  await expect(page.locator(".shell > aside")).toHaveCount(0);
   await shot("08-page");
   await bots.getByRole("button", { name: "Menu", exact: true }).click();
   await expect(menu).toBeVisible();
@@ -274,15 +270,15 @@ try {
   await create.click();
   // It opens the channel, whose back button returns to Channels, not Threads.
   await expect(page.locator(".chathead h2")).toContainText("Launch hub");
-  await page.getByRole("button", { name: "Back to channels" }).click();
+  await page.getByRole("button", { name: "Back to Channels" }).click();
   await expect(channels.locator(".chatrow")).toHaveCount(1);
   await expect(channels.locator(".chatrow")).toContainText("Launch hub");
   await shot("10-channels");
   const made = await page.evaluate(async () => (await window.botkins.snapshot()).chats.filter((c) => c.topicChannel).map((c) => [c.botIds, c.topicChannel.purpose]));
   assert.deepEqual(made, [[["proof", "chirp"], "Everything for the launch"]]);
   await channels.locator(".chatrow").click();
-  await expect(page.getByRole("button", { name: "Back to channels" })).toBeVisible();
-  await page.getByRole("button", { name: "Back to channels" }).click();
+  await expect(page.getByRole("button", { name: "Back to Channels" })).toBeVisible();
+  await page.getByRole("button", { name: "Back to Channels" }).click();
   await channels.getByRole("button", { name: "Back to Home" }).click();
   await page.locator(".face-home").waitFor();
 
@@ -334,12 +330,6 @@ try {
   await page.locator(".face-chat").waitFor();
   assert.equal(await flights().count(), 0);
   await page.emulateMedia({ reducedMotion: "no-preference" });
-
-  // Other start screens are untouched: switching back to Inbox leaves Face entirely.
-  await page.evaluate(() => localStorage.setItem("botkins.startScreen.v1", "inbox"));
-  await page.reload();
-  await page.locator(".inbox").first().waitFor();
-  await expect(page.locator(".face-home, .face-chat")).toHaveCount(0);
 
   assert.deepEqual(errors, []);
   console.log("face smoke: ok");

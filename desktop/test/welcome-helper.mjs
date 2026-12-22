@@ -1,5 +1,5 @@
 // Fresh test workspaces open on the welcome screen. Smokes that start on Home mark the welcome done first.
-// Tests using the old bot workspace request it explicitly. Default launches now open Face (src/face).
+// A set-up workspace opens on Home, the roster of bots (src/face).
 export async function skipWelcome(page) {
   await page.waitForFunction(() => !!window.botkins);
   await page.evaluate(async () => {
@@ -7,9 +7,6 @@ export async function skipWelcome(page) {
     // need Home deliberately choose the documented local-only path before marking welcome done.
     const profile = await window.botkins.profileStatus();
     if (profile.migration?.needed) await window.botkins.profileOptOut();
-    localStorage.setItem("botkins.startScreen.v1", "carousel");
-    // Face is the default start screen; the app takes this choice at once (src/startScreen.ts).
-    window.dispatchEvent(new Event("botkins-start-screen"));
     await window.botkins.setPreferences({ onboarded: true });
   });
   return page;
@@ -78,57 +75,44 @@ export async function home(app, login = "octocat") {
   const page = await app.firstWindow();
   await page.waitForFunction(() => !!window.botkins);
   await signedInAs(app, login);
-  const opens = await opensOnBot(page);
-  await page.evaluate(() => localStorage.setItem("botkins.startScreen.v1", "carousel"));
   await page.reload();
   await skipWelcome(page);
-  return opens ? goHome(page) : page;
-}
-
-/**
- * Whether this workspace's window opens on its primary bot's Main chat: one that is set up and has
- * a bot does (src/app.tsx). A new test workspace is not set up yet, so it opens on Home. Ask before
- * skipWelcome, which marks the workspace set up for the launches after this one.
- */
-export const opensOnBot = (page) =>
-  page.evaluate(async () => {
-    const state = await window.botkins.snapshot();
-    return !!state.settings.onboarded && state.bots.length > 0;
-  });
-
-/**
- * A set-up workspace opens on Main: its primary bot's chat. This waits for that chat and shows the
- * side column beside it, where the bots are listed ("Your bots"), so a smoke that works from the
- * list of bots finds it. A workspace that is not set up yet opens on the bots page, and is left there.
- */
-export async function goHome(page) {
-  await page.locator(".chathead").waitFor({ timeout: 15000 }).catch(() => {});
-  if (!(await page.locator(".chathead").count())) return page;
-  const show = page.getByRole("button", { name: "Show side column", exact: true });
-  if (await show.count()) await show.click();
-  await page.getByRole("complementary", { name: "Your bots" }).waitFor();
+  await atHome(page);
   return page;
 }
 
-/**
- * Puts places on the side menu. A new menu keeps most places as tiles on the All page; a smoke
- * that opens one of them from the menu pins it first.
- */
-export const pinPlaces = (page, ...places) =>
-  page.evaluate(async (places) => {
-    const { hidden = [] } = (await window.botkins.snapshot()).settings.sidebar;
-    await window.botkins.setPreferences({ sidebar: { hidden: hidden.filter((place) => !places.includes(place)) } });
-  }, places);
+/** Home as this window shows it: the roster of bots, or the page that offers a first bot. */
+export const atHome = (page) => page.locator(".face-home, .face-page-empty").first().waitFor({ timeout: 30000 });
 
-/**
- * The place a smoke starts from: the bots page ("Home") of a workspace that is not set up yet, or
- * Main of one that is, which is its bot's chat with the bots in the side column or in the row across
- * the top. Waits for whichever this window shows.
- */
-export const atHome = (page) =>
-  page
-    .getByRole("heading", { name: "Home", exact: true })
-    .or(page.getByRole("complementary", { name: "Your bots" }))
-    .or(page.locator(".botrow"))
-    .first()
-    .waitFor({ timeout: 30000 });
+/** Home, from wherever the window is: the menu has it everywhere else. */
+export async function goHome(page) {
+  if (!(await page.locator(".face-home, .face-page-empty").count())) {
+    await openMenu(page);
+    await page.getByRole("dialog", { name: "Botkins" }).getByRole("button", { name: "Back to Home" }).click();
+  }
+  await atHome(page);
+  return page;
+}
+
+const openMenu = (page) => page.locator(".shell").getByRole("button", { name: "Menu", exact: true }).click();
+
+/** One of the menu's places: "Bots", "Channels", "Flows", "Marketplace" or "Settings". */
+export async function openPlace(page, name) {
+  await openMenu(page);
+  await page.getByRole("dialog", { name: "Botkins" }).locator(".face-menu-row", { hasText: name }).click();
+}
+
+/** Opens the first result search has under exactly this name: a place ("Tasks", "Wiki"), a chat, a bot or "New chat". */
+export async function search(page, name) {
+  await page.keyboard.press("ControlOrMeta+k");
+  const palette = page.locator(".palette");
+  await palette.getByRole("combobox").or(palette.locator("input")).first().fill(name);
+  await palette.locator("[role=option]", { has: page.getByText(name, { exact: true }) }).first().click();
+}
+
+/** A bot's Main chat, from its band on Home. */
+export async function openBot(page, name) {
+  await goHome(page);
+  await page.locator(".face-band", { has: page.locator(".face-name", { hasText: new RegExp("^" + name + "$") }) }).click();
+  await page.locator(".face-chat .face-head").waitFor();
+}

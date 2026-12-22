@@ -549,17 +549,6 @@ button.lg-button.to-latest.shown:active {
   background: transparent;
 }
 
-:root[data-backdrop]:not([data-backdrop="clean"]) .shell > aside {
-  background: color-mix(in srgb, var(--rail) 68%, transparent);
-  -webkit-backdrop-filter: blur(22px) saturate(1.4);
-  backdrop-filter: blur(22px) saturate(1.4);
-  border-right: 1px solid color-mix(in srgb, var(--line) 70%, transparent);
-}
-
-:root[data-backdrop]:not([data-backdrop="clean"]) .shell > main {
-  background: color-mix(in srgb, var(--canvas) 26%, transparent);
-}
-
 :root[data-backdrop]:not([data-backdrop="clean"]) .chathead {
   background: var(--canvas);
   -webkit-backdrop-filter: none;

@@ -66,11 +66,10 @@
 .inbox-extra:empty, .inbox-primary:empty { display: none; }
 .inbox-primary:empty + .inbox-extra { flex: 1; }
 .inbox-title { justify-content: space-between; min-height: 36px; margin-bottom: 9px; }
-.inbox-bots-title, .inbox-directory-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
+.inbox-bots-title { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
 .inbox-bots-title h2 { margin-right: auto; }
 .inbox-bots-title .inbox-link { display: inline-flex; flex: none; align-items: center; }
 .inbox-bots-title .inbox-all-bots { color: var(--accent-text); }
-.inbox-directory-head { justify-content: space-between; margin-bottom: 16px; }
 .inbox-title h2 { font: 700 calc(21px * var(--text-scale))/1.2 var(--font-display); letter-spacing: -.03em; }
 .inbox-queue .inbox-title .inbox-link { flex: none; color: var(--accent-text); }
 .inbox-needs-title { flex-wrap: wrap; }
@@ -170,7 +169,6 @@
 }
 
 /* The transcript, live rail, overlays and composer are the regular Main chat's own. */
-.inbox-scrim { position: absolute; inset: 0; z-index: 5; background: color-mix(in srgb, var(--ink) 16%, transparent); }
 .chat-with-list.inbox-chat {
   position: absolute;
   z-index: 6;
@@ -185,10 +183,6 @@
   box-shadow: var(--blg-shadow);
   overflow: hidden;
 }
-.inbox-sheet-head { display: flex; flex: none; align-items: center; justify-content: center; position: relative; min-height: 42px; }
-.inbox-sheet-head .inbox-tool { position: absolute; right: 10px; }
-.inbox-grip { flex-direction: row; gap: 6px; min-height: 40px; width: 50%; font-size: calc(13px * var(--text-scale)); font-weight: 600; color: var(--muted); touch-action: none; cursor: grab; border-radius: 14px; }
-.inbox-grip:active { cursor: grabbing; }
 @media (prefers-reduced-motion: no-preference) {
   .inbox-chat { animation: inbox-lift 210ms cubic-bezier(.2, .8, .2, 1); }
   @keyframes inbox-lift { from { opacity: .4; transform: translateY(36px); } }

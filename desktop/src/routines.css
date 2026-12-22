@@ -567,9 +567,6 @@
   border-radius: inherit;
   background: var(--accent);
 }
-.usage-page h1 + .usage {
-  margin-top: 6px;
-}
 /* Inside the Settings dialog the page is narrow. */
 .settings-body .usage-totals {
   grid-template-columns: repeat(2, minmax(0, 1fr));

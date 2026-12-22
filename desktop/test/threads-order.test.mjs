@@ -1,4 +1,4 @@
-// The Threads list's order and chips on the desktop app: working chats first (newest made first),
+// The order of threads, and the sections and chip order the host still keeps for each person: working chats first (newest made first),
 // the rest by when they last finished; the chips in the person's synced order, the leftmost the
 // default view; sections filed or matched by their rules; and the host's chat timestamps.
 import test from "node:test";
@@ -7,9 +7,7 @@ import { join } from "node:path";
 import { Workspace } from "./starter.mjs";
 import { fakeClient, tempDir } from "./fake-copilot.mjs";
 import { baseParts } from "../desktop/link/parts.mjs";
-import { orderThreads, threadComparator, mergedChipOrder, pickedChip } from "../src/shared/threadsOrder.ts";
-import { activeChatIds, chatChips, chatGroups, chipOrderMoved, chipOrderWith, shownChip } from "../src/chatSections.ts";
-import { keywordLines, keywordProblem, sectionRulesOn, sectionSaveCalls } from "../src/chatSectionForm.ts";
+import { orderThreads, threadComparator } from "../src/shared/threadsOrder.ts";
 import { chatSectionHandlers, withOwnerChatSections } from "../desktop/chat-sections-ipc.mjs";
 import { backfillChatTimes } from "../desktop/chat-times.mjs";
 import { changeSettings, defaultSettings } from "../desktop/preferences.mjs";
@@ -20,7 +18,6 @@ const today = new Date(2026, 11, 5).getTime();
 const hour = 3600000;
 const chat = (id, more = {}) => ({ id, botId: "pip", title: id, time: today, messages: [], ...more });
 const ids = (list) => list.map((one) => one.id);
-const shape = (groups) => groups.map((group) => [group.label, group.chats.map((one) => one.id)]);
 
 test("working chats come first, newest made first; the rest by latest completion", () => {
   const chats = [
@@ -56,88 +53,6 @@ test("a computer without createdAt or completedAt orders by time", () => {
   assert.deepEqual(ids(orderThreads(older, new Set(["x", "z"]))), ["z", "x", "y"]);
   // Ties keep the id order, so the list never swaps two rows back and forth.
   assert.equal(threadComparator()(chat("b", { time: 1 }), chat("a", { time: 1 })), 1);
-});
-
-test("the list is active first in flat, section and grouped views, and archived working chats stay out", () => {
-  const chats = [
-    chat("done", { completedAt: today + 2 * hour, time: today + 2 * hour, sectionId: "cs_w" }),
-    chat("working", { createdAt: today + hour, time: today + hour, sectionId: "cs_w" }),
-    chat("matched", { completedAt: today + 3 * hour, time: today + 3 * hour, matchedSectionIds: ["cs_w"] }),
-    chat("loose", { completedAt: today + 4 * hour, time: today + 4 * hour }),
-    chat("put-away", { archived: true, time: today + 5 * hour }),
-  ];
-  const sections = [{ id: "cs_w", name: "Work" }];
-  const active = new Set(["working", "put-away"]);
-  assert.deepEqual(shape(chatGroups({ chats, sections, active, today })), [
-    ["Work", ["working", "matched", "done"]],
-    ["Today", ["loose"]],
-  ]);
-  assert.deepEqual(shape(chatGroups({ chats, sections, active, today, filter: "section:cs_w" })), [["Work", ["working", "matched", "done"]]]);
-  assert.deepEqual(shape(chatGroups({ chats, sections, active, today, filter: "running" })), [["Today", ["working"]]]);
-  assert.deepEqual(shape(chatGroups({ chats, sections, active, today, filter: "archived" })), [["Today", ["put-away"]]]);
-  // A gone section's chip shows every chat, as All does.
-  assert.deepEqual(shape(chatGroups({ chats, sections: [], active, today, filter: "section:cs_gone" })), [["Today", ["working", "loose", "matched", "done"]]]);
-});
-
-test("a filed chat stays in its own section; an unfiled one goes in the first section whose rules match", () => {
-  const sections = [{ id: "cs_a", name: "A" }, { id: "cs_b", name: "B", filters: { keywords: ["deploy"] } }];
-  const chats = [chat("filed", { sectionId: "cs_a", matchedSectionIds: ["cs_b"] }), chat("ruled", { matchedSectionIds: ["cs_b"] })];
-  assert.deepEqual(shape(chatGroups({ chats, sections, today })), [["A", ["filed"]], ["B", ["ruled"]]]);
-  // The B chip shows both: the filed chat matches its rules too.
-  assert.deepEqual(shape(chatGroups({ chats, sections, today, filter: "section:cs_b" })), [["B", ["filed", "ruled"]]]);
-});
-
-test("chips: the usual order, then the person's; the leftmost is the default view", () => {
-  const sections = [{ id: "cs_1", name: "Work" }];
-  const usual = chatChips(sections, { unread: 2, running: 1, archived: 0 });
-  assert.deepEqual(usual.map((chip) => chip.value), ["all", "running", "unread", "archived", "section:cs_1"]);
-  assert.equal(usual.find((chip) => chip.value === "unread").count, 2);
-  assert.equal(usual.find((chip) => chip.value === "archived").count, undefined);
-  const mine = chatChips(sections, {}, ["section:cs_1", "unread"]);
-  assert.deepEqual(mine.map((chip) => chip.value), ["section:cs_1", "unread", "all", "running", "archived"]);
-  assert.equal(shownChip(mine, null), "section:cs_1", "Threads opens on the leftmost chip");
-  assert.equal(shownChip(mine, "unread"), "unread");
-  // The section is deleted: its stale id is ignored, and the default view falls to the next chip.
-  const after = chatChips([], {}, ["section:cs_1", "unread"]);
-  assert.deepEqual(after.map((chip) => chip.value), ["unread", "all", "running", "archived"]);
-  assert.equal(shownChip(after, "section:cs_1"), "unread");
-  assert.equal(pickedChip([], null, "all"), "all");
-});
-
-test("moving a chip, by drag or Move left/right or Make default view, keeps chips this window doesn't show", () => {
-  const chips = chatChips([{ id: "cs_1", name: "Work" }], {});
-  const saved = ["running", "section:cs_far"];
-  assert.deepEqual(chipOrderWith(chips, "section:cs_1", 0, saved), ["section:cs_1", "all", "running", "unread", "archived", "section:cs_far"]);
-  assert.deepEqual(chipOrderMoved(chips, "unread", -1, saved), ["all", "unread", "running", "archived", "section:cs_1", "section:cs_far"]);
-  assert.equal(chipOrderMoved(chips, "all", -1, saved), null);
-  assert.equal(chipOrderMoved(chips, "section:cs_1", 1, saved), null);
-  assert.deepEqual(mergedChipOrder(["a", "b"], ["c", "a", "c", "d"]), ["a", "b", "c", "d"]);
-});
-
-test("the working chats come from streams and working runs", () => {
-  const set = activeChatIds({ streams: { s: "…" }, runs: [{ chatId: "r", status: "Working" }, { chatId: "d", status: "Completed" }] });
-  assert.deepEqual([...set].sort(), ["r", "s"]);
-});
-
-test("the section form: keyword limits, which computer takes rules, and the calls it makes", () => {
-  assert.deepEqual(keywordLines(" deploy \n\n release notes \n"), ["deploy", "release notes"]);
-  assert.equal(keywordProblem(Array.from({ length: 40 }, (_, i) => "k" + i)), undefined);
-  assert.match(keywordProblem(Array.from({ length: 41 }, (_, i) => "k" + i)), /up to 40/);
-  assert.match(keywordProblem(["x".repeat(161)]), /160 characters/);
-  assert.equal(sectionRulesOn({}), true);
-  assert.equal(sectionRulesOn({ remote: { using: { capabilities: ["chat-sections-v1"] } } }), false);
-  assert.equal(sectionRulesOn({ remote: { using: { capabilities: ["chat-section-filters-v1"] } } }), true);
-  assert.equal(sectionRulesOn({ remote: { unified: true, unifiedHosts: [{ id: "h2", capabilities: [] }] } }, "h2"), false);
-  assert.equal(sectionRulesOn({ remote: { unified: true, unifiedHosts: [] } }, "local"), true);
-  const filters = { keywords: ["deploy"], botIds: ["pip"] };
-  assert.deepEqual(sectionSaveCalls({ name: " Ops ", filters, rules: true, chatId: "c1" }), [{ call: "link.chats.addSection", args: ["Ops", filters, "c1"] }]);
-  assert.deepEqual(sectionSaveCalls({ section: { id: "cs_1" }, name: "Ops", filters: {}, rules: true }), [{ call: "link.chats.renameSection", args: ["cs_1", "Ops", { keywords: [], botIds: [] }] }]);
-  // An older computer: the name alone, and the chat filed by a second call.
-  assert.deepEqual(sectionSaveCalls({ name: "Ops", filters, rules: false, chatId: "c1" }), [
-    { call: "link.chats.addSection", args: ["Ops"] },
-    { call: "link.chats.setSection", args: ["c1", "$created"] },
-  ]);
-  assert.deepEqual(sectionSaveCalls({ section: { id: "cs_1" }, name: "Ops", filters, rules: false }), [{ call: "link.chats.renameSection", args: ["cs_1", "Ops"] }]);
 });
 
 test("the window forwards filters and chatId to the link, and leaves them off when not given", async () => {

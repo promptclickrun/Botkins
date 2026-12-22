@@ -91,7 +91,6 @@ try {
   await resize(1280, 860);
   await page.evaluate(async () => {
     await window.botkins.setPreferences({ appearance: { theme: "light" } });
-    localStorage.setItem("botkins.startScreen.v1", "face");
   });
   await page.reload();
   await page.locator(".face-home").waitFor();

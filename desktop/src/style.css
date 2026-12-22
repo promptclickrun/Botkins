@@ -101,19 +101,6 @@ strong {
 svg {
   flex-shrink: 0;
 }
-.shell {
-  height: 100vh;
-  display: grid;
-  grid-template-columns: 264px 1fr;
-}
-/* The side menu sits on the rail color; the page meets it without a rule. */
-.shell > aside {
-  background: var(--rail);
-  padding: 22px 12px 12px;
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-}
 /* The logo: the two Botkins and the name, as drawn. One picture for light paper, one for dark. */
 .brand {
   display: flex;
@@ -134,8 +121,7 @@ svg {
 :root[data-mode="dark"] .for-dark {
   display: block;
 }
-nav,
-.botnav {
+nav {
   display: grid;
   gap: 1px;
 }
@@ -178,33 +164,6 @@ nav button i,
 nav button i {
   margin-left: auto;
 }
-.sidebarlabel {
-  padding: 0 4px 4px 10px;
-  margin-top: 20px;
-  font-size: calc(12px * var(--text-scale));
-  font-weight: 600;
-  color: var(--muted);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-.sidebarlabel button {
-  width: 28px;
-  height: 28px;
-  border-radius: var(--radius-sm);
-  color: var(--muted);
-}
-.sidebarlabel-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-}
-.botnav {
-  overflow: auto;
-  align-content: start;
-  margin: 0 -4px;
-  padding: 0 4px;
-}
 /* A bot's avatar stands bare: no square, ring or tint behind it. */
 .tile {
   display: grid;
@@ -229,12 +188,6 @@ nav button i {
 .account small {
   font-weight: 400;
   font-size: calc(12px * var(--text-scale));
-}
-.shell main {
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
 }
 /* The top bar: the page names itself, so only the main action sits here. */
 header {
@@ -557,50 +510,12 @@ dialog form label {
 dialog p {
   margin: 8px 0 16px;
 }
-@media (max-width: 1000px) {
-  .shell {
-    grid-template-columns: 232px 1fr;
-  }
-}
 @media (max-width: 900px) {
-  .shell {
-    grid-template-columns: 212px 1fr;
-  }
-  .shell > aside {
-    padding-left: 10px;
-    padding-right: 10px;
-  }
   .content {
     padding: 8px 20px 32px;
   }
   
   
-}
-.settings-link {
-  margin-top: auto;
-  justify-content: flex-start;
-  padding: 8px 10px;
-  gap: 11px;
-  border-radius: var(--radius-sm);
-  color: var(--ink-2);
-  font-size: calc(14px * var(--text-scale));
-}
-.settings-link > svg {
-  color: var(--muted);
-}
-.settings-badge {
-  min-width: 18px;
-  height: 18px;
-  margin-left: auto;
-  padding: 0 5px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: 9px;
-  background: var(--accent);
-  color: var(--on-accent);
-  font-size: calc(11px * var(--text-scale));
-  font-weight: 700;
 }
 .account {
   margin-top: 0;
@@ -1260,17 +1175,6 @@ article .command-output {
 }
 
 /* ------------------------------------------------------------ the side menu: collapse to icons */
-.sidebar-foot {
-  margin-top: auto;
-  display: flex;
-  align-items: center;
-  gap: 4px;
-}
-.sidebar-foot .settings-link {
-  margin-top: 0;
-  flex: 1;
-  min-width: 0;
-}
 .sidebar-toggle {
   flex: none;
   width: 30px;
@@ -1281,270 +1185,6 @@ article .command-output {
 }
 .sidebar-toggle:hover {
   color: var(--ink);
-}
-.shell {
-  transition: grid-template-columns 0.16s ease;
-}
-.shell.collapsed {
-  grid-template-columns: 72px 1fr;
-}
-.shell.collapsed > aside {
-  padding: 18px 12px 12px;
-  overflow: hidden;
-}
-/* Labels stay readable to screen readers; only the icons show. */
-.shell.collapsed > aside .nav-label,
-.shell.collapsed > aside .botnav-name,
-.shell.collapsed > aside .botnav-label {
-  position: absolute !important;
-  width: 1px;
-  height: 1px;
-  padding: 0;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
-}
-.shell.collapsed .brand {
-  justify-content: center;
-  margin: 0 0 14px;
-}
-.shell.collapsed .brand img {
-  display: none !important;
-}
-.shell.collapsed .brand .sidebar-toggle {
-  width: 48px;
-  height: 36px;
-}
-.shell.collapsed > aside > nav,
-.shell.collapsed .botnav,
-.shell.collapsed .botnav-group {
-  gap: 3px;
-}
-.shell.collapsed > aside > nav button,
-.shell.collapsed .botnav .botnav-item > button:first-child,
-.shell.collapsed .sidebar-foot > button,
-.shell.collapsed .sidebar-foot > .host-switch > .host-button,
-.shell.collapsed .account {
-  position: relative;
-  justify-content: center;
-  width: 48px;
-  min-height: 40px;
-  padding: 0;
-  gap: 0;
-  border-radius: 9px;
-}
-/* A place is its icon, 24px in a 48px button; the place you are in keeps a rounded background. */
-.shell.collapsed > aside > nav button {
-  height: 48px;
-  border-radius: var(--radius);
-  color: var(--ink-2);
-}
-.shell.collapsed > aside > nav button > svg {
-  color: inherit;
-}
-.shell.collapsed > aside > nav button.selected {
-  color: var(--ink);
-}
-/* Its name shows beside it on hover and on keyboard focus. The label stays where the button's
-   content would put it (the button's middle) and is fixed there, so the menu's edge doesn't cut
-   it off; the shift carries it past the button's right side and the menu's edge. */
-.shell.collapsed > aside > nav .nav-label {
-  position: fixed !important;
-  z-index: 30;
-  width: auto;
-  height: auto;
-  padding: 5px 9px;
-  overflow: visible;
-  clip-path: none;
-  transform: translateX(calc(50% + 44px));
-  border-radius: 7px;
-  background: var(--ink);
-  color: var(--canvas);
-  font-size: calc(12.5px * var(--text-scale));
-  font-weight: 500;
-  line-height: 1.3;
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 0.12s ease;
-}
-.shell.collapsed > aside > nav button:hover .nav-label {
-  opacity: 1;
-  transition-delay: 0.25s;
-}
-.shell.collapsed > aside > nav button:focus-visible .nav-label {
-  opacity: 1;
-  transition-delay: 0s;
-}
-.shell:not(.collapsed) .nav-note {
-  display: none;
-}
-/* The dot on Work (bots are working) and a bot's "needs you" dot sit on the icon's corner. */
-.shell.collapsed > aside > nav button i,
-.shell.collapsed .botnav-alert {
-  position: absolute;
-  top: 7px;
-  right: 8px;
-  box-shadow: 0 0 0 2px var(--rail);
-}
-.shell.collapsed > aside > nav button i {
-  top: 9px;
-  right: 9px;
-}
-.shell.collapsed > aside > nav button.selected i {
-  box-shadow: 0 0 0 2px var(--active);
-}
-.shell.collapsed .sidebarlabel {
-  justify-content: center;
-  padding: 8px 0 4px;
-  margin-top: 10px;
-}
-.shell.collapsed .sidebarlabel button {
-  width: 48px;
-  height: 30px;
-  border-radius: 8px;
-}
-.shell.collapsed .botnav .botnav-item > .menu-button {
-  display: none;
-}
-/* In the rail a bot is just its avatar; its line and time step aside. */
-.shell.collapsed .botnav-line time,
-.shell.collapsed .botnav-line {
-  display: none;
-}
-.shell.collapsed .botnav-text {
-  flex: none;
-  width: 0;
-}
-.shell.collapsed .botnav-group:not(:first-child) {
-  padding-top: 6px;
-}
-.shell.collapsed .sidebar-foot {
-  padding-top: 6px;
-}
-.shell.collapsed .sidebar-foot .settings-link {
-  flex: none;
-}
-.shell.collapsed .account {
-  margin-top: 2px;
-}
-.shell.collapsed .account > svg:last-child {
-  display: none;
-}
-/* Short windows: the places, Settings and the account stay in view, and the bots list gets the rest. */
-@media (max-height: 640px) {
-  .shell > aside {
-    padding-top: 16px;
-    padding-bottom: 10px;
-  }
-  .brand {
-    margin-bottom: 10px;
-  }
-  aside > nav button {
-    padding-top: 5px;
-    padding-bottom: 5px;
-  }
-  .sidebarlabel {
-    margin-top: 10px;
-  }
-  .settings-link,
-  .account {
-    padding-top: 6px;
-    padding-bottom: 6px;
-  }
-  .shell.collapsed > aside {
-    padding-top: 12px;
-  }
-  .shell.collapsed .brand {
-    margin-bottom: 8px;
-  }
-  .shell.collapsed .brand .sidebar-toggle {
-    height: 32px;
-  }
-  .shell.collapsed > aside > nav button,
-  .shell.collapsed .botnav .botnav-item > button:first-child,
-  .shell.collapsed .sidebar-foot .settings-link,
-  .shell.collapsed .account {
-    min-height: 35px;
-  }
-  .shell.collapsed > aside > nav button {
-    height: 40px;
-  }
-  .shell.collapsed .sidebarlabel {
-    margin-top: 6px;
-    padding-top: 6px;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .shell {
-    transition: none;
-  }
-}
-.shell.collapsed .brand-name {
-  display: none;
-}
-/* The account line stays on one line in a narrow side menu. */
-.account > .nav-label {
-  min-width: 0;
-  white-space: nowrap;
-}
-.account > .nav-label,
-.account > .nav-label small {
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-/* Labels don't wrap while the side menu opens or closes. */
-.shell > aside nav button,
-.shell > aside .settings-link {
-  white-space: nowrap;
-  overflow: hidden;
-}
-
-/* New chat, at the top of the side menu. */
-.brand .newchat {
-  margin-left: auto;
-  width: 32px;
-  height: 32px;
-  padding: 0;
-  border-radius: var(--radius-sm);
-  color: var(--muted);
-}
-.brand .newchat:hover {
-  color: var(--ink);
-}
-/* Marketplace sits just left of New chat; the pair keeps to the right of the name. */
-.brand .newchat.market + .newchat {
-  margin-left: -6px;
-}
-.shell.collapsed .brand {
-  flex-direction: column;
-  gap: 4px;
-}
-.shell.collapsed .brand .newchat {
-  margin-left: 0;
-}
-/* With no bar above it, a page starts a little lower, clear of the window's edge. */
-.shell main > .content {
-  padding-top: 40px;
-}
-
-/* A short window gives its height to the bots: the places sit two to a row. */
-@media (max-height: 640px) {
-  .shell:not(.collapsed) > aside > nav {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-    gap: 1px 4px;
-  }
-  .shell:not(.collapsed) > aside > nav button {
-    min-width: 0;
-    gap: 7px;
-    padding-left: 6px;
-    padding-right: 6px;
-  }
-  .shell:not(.collapsed) > aside > nav .nav-label {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
 }
 
 .bot-tools-toggle {

@@ -4,7 +4,7 @@
 // - Menu layout (`sidebar <-> mobile bar/allOrder`) mapping and round-trip
 // - Appearance mapping (`desktop <-> mobile`)
 // - Remote host `splitPreferences` / `snapshotOf` behavior for synced vs local-only settings
-// - Desktop `BotRow.rowBots` canonical carousel ordering across single-host and unified mode
+// - Desktop `rowBots` (Home's roster) canonical carousel ordering across single-host and unified mode
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -191,7 +191,7 @@ test("appearance maps cleanly between desktop and mobile", () => {
   });
 });
 
-test("desktop BotRow applies synced canonical carouselOrder across single-host and unified mode", () => {
+test("desktop roster applies synced canonical carouselOrder across single-host and unified mode", () => {
   const bots = [
     { id: "pip", name: "Pip", hostId: "local" },
     { id: "scout", name: "Scout", hostId: "local" },

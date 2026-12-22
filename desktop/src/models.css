@@ -904,9 +904,6 @@ dialog:is(.model-dialog, .set-model-dialog) .mp-list {
   flex: none;
   min-width: 18px;
 }
-.shell.collapsed .provider-stack > :not(:first-child) {
-  display: none;
-}
 
 /* ------------------------------------------------------------ Settings › Model providers */
 .provider-card .provider-head {

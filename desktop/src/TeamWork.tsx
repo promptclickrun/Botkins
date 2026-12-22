@@ -18,7 +18,7 @@ export function TeamWork({ state, work, tab, openChat }: Props) {
   const allowed = tab === "Projects" || teamCan(state, "tasks");
   return (
     <div className="page work-page team-settings">
-      <WorkBar work={work} tab={tab} lede={tab === "Tasks" ? "Proposed tasks wait in Later until the owner starts them." : "Projects shared with your role."} />
+      <WorkBar lede={tab === "Tasks" ? "Proposed tasks wait in Later until the owner starts them." : "Projects shared with your role."} />
       {allowed && project ? (
         <>
           <Group title="Shared projects">

@@ -9,7 +9,6 @@ import {
   Ellipsis,
   History,
   LayoutGrid,
-  LayoutList,
   Lightbulb,
   Lock,
   MailOpen,
@@ -38,13 +37,12 @@ import SharePopover, { isOwner } from "./SpaceShare";
 import NotesSheet from "./SpaceNotes";
 import VersionsSheet, { exportPanelSnapshot } from "./SpaceVersions";
 import OpenedPanel from "./SpacePanelOpen";
-import { AppShortcuts, Gallery, useAppPins, useAppShare } from "./SpaceApps";
-import { usePanelDrag, usePanelResize, useSpaceDrag } from "./SpaceArrange";
+import { Gallery, useAppPins, useAppShare } from "./SpaceApps";
+import { usePanelDrag, usePanelResize } from "./SpaceArrange";
 import { CadencePicker, ZoneInput, cronFromCadence } from "./Routines";
 import { memberTeam, teamCan } from "./teamAccess";
 import { SPACE_FULLSCREEN, spaceFullscreenKeyAction } from "./panelOpen";
 import { MOD } from "./places";
-import { changedSpaces } from "./unread";
 import {
   accessTag,
   arrangePin,
@@ -98,106 +96,6 @@ function moveItems(spaces: SpaceSummary[], id: string, send: (next: ReturnType<t
     { label: "Move up", icon: ArrowUp, disabled: !up, run: () => send(up) },
     { label: "Move down", icon: ArrowDown, disabled: !down, run: () => send(down) },
   ];
-}
-
-/**
- * The side menu's Spaces: the heading and its +, the person's pinned spaces in their order, and
- * All spaces. Collapsed, each is its icon, as the places are.
- */
-export function SidebarSpaces({
-  state,
-  collapsed,
-  selected,
-  openSpace,
-  openAll,
-  fail,
-  fold,
-}: {
-  state: State;
-  collapsed: boolean;
-  /** The side column's fold button (src/SideColumn.tsx): with it, the label row is the column's head. */
-  fold?: ReactNode;
-  /** The open space's id, "all" for All spaces, or "". */
-  selected: string;
-  openSpace: (id: string) => void;
-  openAll: () => void;
-  fail: (e: unknown) => void;
-}) {
-  const dialogs = useAsk();
-  const menu = useMenu();
-  const spaces = state.spaces ?? [];
-  const unreadSpaces = changedSpaces(spaces);
-  // Pinned spaces are dragged up and down; a line shows where one lands.
-  const drag = useSpaceDrag(spaces, fail);
-  if (spaces.some(s => s.apps)) return <div className="app-shortcuts">
-    <button className="side-row" aria-current={selected === "all" ? "page" : undefined} onClick={openAll}><LayoutGrid size={18} />Spaces</button>
-    {spaces.filter(s => s.mine && s.builtin && s.builtin !== "today").map(s => <button className="side-row" key={s.id} aria-current={selected === s.id ? "page" : undefined} onClick={() => openSpace(s.id)}><SpaceIcon space={s} size={18} />{s.name}</button>)}
-  </div>;
-  async function create() {
-    const name = await dialogs.ask({ title: "New space", confirm: "Create", field: { label: "Name", value: "", max: 40 } });
-    if (!name) return;
-    openSpace(await api["spaces.create"]({ name }));
-  }
-  function markAllSpacesRead() {
-    if (unreadSpaces.length === 0) return;
-    void Promise.all(unreadSpaces.map((s) => api["link.spaces.seen"](s.id))).catch(fail);
-  }
-  return (
-    <>
-      <div className={"sidebarlabel" + (fold ? " side-head" : "")}>
-        {fold ? <h2 className="board-title">Spaces</h2> : <span className="nav-label">Spaces</span>}
-        <span className="sidebarlabel-actions">
-          {!collapsed && unreadSpaces.length > 0 && (
-            <button aria-label="Mark all spaces as read" title="Mark all as read" onClick={markAllSpacesRead}>
-              <MailOpen size={15} />
-            </button>
-          )}
-          {teamCan(state, "today", "create") && (
-            <button aria-label="New space…" title={collapsed ? "New space…" : undefined} onClick={() => void create().catch(fail)}>
-              <Plus size={15} />
-            </button>
-          )}
-          {fold}
-        </span>
-      </div>
-      <nav aria-label="Spaces" className="spacenav">
-        {drag.shown.map((s) => {
-          const on = selected === s.id;
-          const name = spaceName(s);
-          return (
-            <button
-              key={s.id}
-              className={on ? "selected" : ""}
-              aria-current={on ? "page" : undefined}
-              aria-description={s.changed > 0 ? "Changed" : undefined}
-              onClick={() => openSpace(s.id)}
-              onContextMenu={(e) =>
-                menu.show(e, name, [
-                  ...(s.changed > 0
-                    ? [{ label: "Mark as read", icon: MailOpen, run: () => void api["link.spaces.seen"](s.id).catch(fail) }, "separator" as const]
-                    : []),
-                  ...moveItems(spaces, s.id, drag.send),
-                  "separator",
-                  { label: "Unpin", icon: PinOff, run: () => void setPinned(spaces, s.id, false).catch(fail) },
-                ])
-              }
-              {...drag.row(s.id)}
-            >
-              <SpaceIcon space={s} size={collapsed ? 24 : 20} />
-              <span className="nav-label">{name}</span>
-              {s.changed > 0 && <i />}
-            </button>
-          );
-        })}
-        <button className={"spacenav-all" + (selected === "all" ? " selected" : "")} aria-current={selected === "all" ? "page" : undefined} onClick={openAll}>
-          <LayoutList size={collapsed ? 24 : 20} className="spacenav-all-icon" aria-hidden="true" />
-          <span className="nav-label">All spaces</span>
-        </button>
-      </nav>
-      {menu.node}
-      {dialogs.node}
-    </>
-  );
 }
 
 /** All spaces: Pinned, More and, for the owner, From members. */
@@ -531,7 +429,7 @@ export function SpacePage({
   state,
   space,
   openApp,
-  backToSpaces,
+  back,
   focusPanel,
   open,
   openNew,
@@ -545,7 +443,7 @@ export function SpacePage({
   /** Panel key to scroll to and highlight once panels are loaded (e.g. from openSpace / botkins://space/<id>?panel=<key>). */
   focusPanel?: { key: string; n: number };
   openApp: (id: string, panel?: string) => void;
-  backToSpaces: () => void;
+  back: () => void;
   open: (chatId: string) => void;
   /** Opens a chat the computer just made. */
   openNew: (chatId: string) => void;
@@ -576,7 +474,7 @@ export function SpacePage({
   const appShare = useAppShare(state, fail);
   const [openedId, setOpenedId] = useState<string | null>(null);
   const openPanel = (id: string) => setOpenedId(id);
-  const closePanel = () => direct ? backToSpaces() : setOpenedId(null);
+  const closePanel = () => direct ? back() : setOpenedId(null);
   const menu = useMenu();
   const dialogs = useAsk();
   const name = spaceName(space);
@@ -674,7 +572,7 @@ export function SpacePage({
     ...((!space.standalone || space.can === "own") && teamCan(state, "today", "delete") && { remove: async (id: string) => {
       if (space.standalone) await api["spaces.remove"](space.id);
       else await api.changePanel(id, "delete");
-      backToSpaces();
+      back();
     } }),
   } : undefined);
   const addAllowed = !space.apps && !view && teamCan(state, "today", "create") && teamCan(state, "agents", "chat");
@@ -911,7 +809,7 @@ export function SpacePage({
   return (
     <div ref={shell} className={"space-shell" + (full.on ? " fullscreen" : "")}>
       {direct ? !opened && <div className="content space-page"><div className="page">
-        <button className="btn soft" onClick={backToSpaces}>Back to Spaces</button>
+        <button className="btn soft" onClick={back}>Back</button>
         <p>{content ? "Space unavailable" : "Opening space…"}</p>
       </div></div> : <div className="content space-page">
         <div className="page wide space-body">
@@ -1021,13 +919,10 @@ export function SpacePage({
           title={opened.title}
           frameIds={opened.blocks.flatMap((b) => (b.type === "html" ? [b.frame] : []))}
           close={closePanel}
-          navigation={direct && <>
-            <button data-close className="side-row" onClick={backToSpaces}><LayoutGrid size={19} />Spaces</button>
-            <AppShortcuts state={state} open={openApp} fail={fail} />
-          </>}
+          page={direct}
           actions={
             <>
-              {shortcut && <button title={appPins.ids.includes(opened.id) ? "Unpin from Home" : "Pin to Home"} aria-label={appPins.ids.includes(opened.id) ? "Unpin from Home" : "Pin to Home"} onClick={() => void appPins.toggle(shortcut)}>{appPins.ids.includes(opened.id) ? <PinOff size={16} /> : <Pin size={16} />}</button>}
+              {shortcut && <button title={appPins.ids.includes(opened.id) ? "Unpin" : "Pin"} aria-label={appPins.ids.includes(opened.id) ? "Unpin" : "Pin"} onClick={() => void appPins.toggle(shortcut)}>{appPins.ids.includes(opened.id) ? <PinOff size={16} /> : <Pin size={16} />}</button>}
               {shortcut && space.can === "own" && <button title="Share and invite" aria-label="Share and invite" onClick={() => void appShare.share(space, shortcut)}><Share size={16} /></button>}
               {!view && (
                 <button
