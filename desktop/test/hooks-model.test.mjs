@@ -116,7 +116,7 @@ test("Hooks sits beside Skills under Apps & skills and answers to its words", ()
 
 test("Market lists Hooks under More for the owner only, and remembers it", () => {
   const owner = marketCategories({ includeDiscover: true, canReadSkills: true, recipesAllowed: true, hooksAllowed: true });
-  assert.deepEqual(owner.more.map((item) => item.value), ["plugins", "hooks", "recipes", "pi"]);
+  assert.deepEqual(owner.more.map((item) => item.value), ["plugins", "hooks", "recipes"]);
   const member = marketCategories({ includeDiscover: true, canReadSkills: true, recipesAllowed: true });
   assert.ok(!member.more.some((item) => item.value === "hooks"));
   assert.equal(isMoreMarketView("hooks"), true);

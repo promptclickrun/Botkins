@@ -2,7 +2,7 @@
 import { MenuView } from "@react-native-menu/menu";
 import { LinearGradient } from "expo-linear-gradient";
 import { router } from "expo-router";
-import { LayoutGrid, Package, Puzzle, Search, SlidersHorizontal, Webhook } from "lucide-react-native";
+import { LayoutGrid, Puzzle, Search, SlidersHorizontal, Webhook } from "lucide-react-native";
 import { useDeferredValue, useMemo, useState } from "react";
 import { View } from "react-native";
 import type { MarketAgent } from "@/link/types";
@@ -122,7 +122,7 @@ export default function Market() {
     () => marketCategories({ showBots, canPlugins, showRecipes, showPersonalities, showHooks }),
     [showBots, canPlugins, showRecipes, showPersonalities, showHooks],
   );
-  const moreIcon = (id: MarketCategoryId) => (id === "recipes" ? LayoutGrid : id === "pi" ? Package : id === "hooks" ? Webhook : Puzzle);
+  const moreIcon = (id: MarketCategoryId) => (id === "recipes" ? LayoutGrid : id === "hooks" ? Webhook : Puzzle);
 
   const loading = templates.loading || recipesFeed.loading || (showApps && !apps.catalog && !apps.error);
   const noMatches = results && !results.bots.length && !results.apps.length && !matchingRecipes.length;

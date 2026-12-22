@@ -10,6 +10,7 @@ import { attempt } from "@/state/link";
 import { Button, Chip, EmptyState, Group, Loading, Page, space, T } from "@/ui";
 import { SearchField } from "../parts";
 import { addFolderHref, addMarketplaceHref, loadMarketplaces, markTold, pluginCalls, pluginHref, refreshCatalogs, useCanRefresh, useComputerKey, useInstalledPlugins, usePluginMarketplaces, usePluginsReady, useToldNotices } from "./calls";
+import { InstalledPiPackages } from "../PiPackages";
 import { byLine, matchInstalled, switchedOff, pluginChips, readPages, reviewNotice, statusLine } from "./logic";
 import { Notice, PluginRow } from "./parts";
 
@@ -180,6 +181,7 @@ function Plugins() {
         ))}
       </ScrollView>
       {body}
+      {current.key === "installed" && <InstalledPiPackages />}
       <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "center", gap: space.xs }}>
         {canManage && <Button title="Add a marketplace" icon={Store} variant="ghost" size="sm" disabled={!online} onPress={() => router.push(addMarketplaceHref)} />}
         {canManage && folders && <Button title="Add from your computer" icon={FolderPlus} variant="ghost" size="sm" disabled={!online} onPress={() => router.push(addFolderHref)} />}

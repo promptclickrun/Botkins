@@ -103,7 +103,7 @@ test("how an app connects is two short lines", () => {
   assert.deepEqual(connectsLines(entry({ id: "b", auth: "oauth" })), { how: "Over the internet", auth: "In your browser" });
 });
 
-test("Marketplace top-level categories lead with Bots and Apps, have no Skills, and group Plugins, Recipes, Pi packages under More", () => {
+test("Marketplace top-level categories lead with Bots and Apps, have no Skills, and group Plugins and Recipes under More", () => {
   const settings = marketCategories({ includeDiscover: false, canReadSkills: true, recipesAllowed: true });
   assert.deepEqual(
     settings.primary.map((item) => [item.value, item.label]),
@@ -111,7 +111,7 @@ test("Marketplace top-level categories lead with Bots and Apps, have no Skills, 
   );
   assert.deepEqual(
     settings.more.map((item) => [item.value, item.label]),
-    [["plugins", "Plugins"], ["recipes", "Recipes"], ["pi", "Pi packages"]],
+    [["plugins", "Plugins"], ["recipes", "Recipes"]],
   );
 
   const page = marketCategories({ includeDiscover: true, canReadSkills: true, recipesAllowed: true, personalitiesAllowed: true });
@@ -121,16 +121,15 @@ test("Marketplace top-level categories lead with Bots and Apps, have no Skills, 
   );
   assert.deepEqual(
     page.more.map((item) => item.value),
-    ["plugins", "recipes", "pi"],
+    ["plugins", "recipes"],
   );
 
   const restricted = marketCategories({ includeDiscover: false, canReadSkills: false, recipesAllowed: true });
   assert.deepEqual(restricted.primary.map((item) => item.value), ["agents", "apps"]);
-  assert.deepEqual(restricted.more.map((item) => item.value), ["plugins", "pi"]);
+  assert.deepEqual(restricted.more.map((item) => item.value), ["plugins"]);
 
   assert.equal(isMoreMarketView("plugins"), true);
   assert.equal(isMoreMarketView("recipes"), true);
-  assert.equal(isMoreMarketView("pi"), true);
   assert.equal(isMoreMarketView("agents"), false);
   assert.equal(isMoreMarketView("apps"), false);
   assert.equal(isMoreMarketView("home"), false);
@@ -138,11 +137,10 @@ test("Marketplace top-level categories lead with Bots and Apps, have no Skills, 
   assert.equal(moreMarketLabel("apps", settings.more), "More");
   assert.equal(moreMarketLabel("plugins", settings.more), "Plugins");
   assert.equal(moreMarketLabel("recipes", settings.more), "Recipes");
-  assert.equal(moreMarketLabel("pi", settings.more), "Pi packages");
 });
 
 test("saved and deep-linked Marketplace view ids stay reachable", () => {
-  for (const id of ["agents", "apps", "personalities", "plugins", "recipes", "pi"]) {
+  for (const id of ["agents", "apps", "personalities", "plugins", "recipes"]) {
     assert.equal(resolveMarketView(id, false), id);
     assert.equal(resolveMarketView(id, true), id);
   }
@@ -152,5 +150,7 @@ test("saved and deep-linked Marketplace view ids stay reachable", () => {
   // A computer that last showed Skills opens on the first page.
   assert.equal(resolveMarketView("skills", true), "home");
   assert.equal(resolveMarketView("skills", false), "agents");
+  assert.equal(resolveMarketView("pi", true), "home");
+  assert.equal(resolveMarketView("pi", false), "agents");
   assert.equal(resolveMarketView(null, false), "agents");
 });

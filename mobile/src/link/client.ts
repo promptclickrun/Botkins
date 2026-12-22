@@ -1601,7 +1601,7 @@ export class LinkClient {
         session = await this.openSession(true);
         if (numbered && !session.uploadOffsets) throw new LinkError("remote", "The computer changed. Send the file again.");
         // Pi waits for npm to finish installing dependencies on the computer.
-        return await this.request<T>(method, args, method === "cloneProjectRepository" ? 300_000 : method === "piPackages.install" ? 150_000 : 60_000, signal, session, undefined, attempt > 0);
+        return await this.request<T>(method, args, method === "cloneProjectRepository" ? 300_000 : 60_000, signal, session, undefined, attempt > 0);
       } catch (error) {
         if (error instanceof LinkError) throw error;
         if (!signal?.aborted) {

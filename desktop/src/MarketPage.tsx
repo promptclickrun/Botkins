@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { ChevronRight, LayoutTemplate, Package, Webhook, Wrench } from "lucide-react";
+import { ChevronRight, LayoutTemplate, Webhook, Wrench } from "lucide-react";
 import type { Bot, MarketAgentTemplate, MarketRecipeSummary, State } from "./types";
 import PluginsSettings, { type MarketView } from "./PluginsSettings";
 import { AgentPage, BotArt, BotCard, supportsAgentTemplates, useInstall } from "./MarketAgents";
@@ -159,7 +159,6 @@ function Discover({
     { view: "plugins", title: "Plugins", sub: "Skills, tools, hooks and commands in one install.", icon: Wrench, tile: "clay" },
     ...(hooksMarketAllowed(state) ? [{ view: "hooks" as MarketView, title: "Hooks", sub: "Commands that run at chat events, reviewed before install.", icon: Webhook, tile: "clay" }] : []),
     ...(recipesAllowed ? [{ view: "recipes" as MarketView, title: "Recipes", sub: "Card layouts your bots can send.", icon: LayoutTemplate, tile: "tide" }] : []),
-    { view: "pi", title: "Pi packages", sub: "Extensions for the Pi harness.", icon: Package, tile: "tide" },
   ];
   return (
     <div className="market-discover">

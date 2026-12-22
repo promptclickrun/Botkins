@@ -3319,9 +3319,7 @@ export type PluginMarketplace = {
  * An agent template in a marketplace ("agent-templates-v1", docs/agent-templates.md). `id` is
  * opaque (`name@marketplace`): never read anything out of it. `name` is the bot's name and the title.
  */
-export type PiPackageListing = { name: string; description: string; types: string[] };
-export type PiPackageVersion = { name: string; version: string };
-export type InstalledPiPackage = PiPackageVersion & { enabled: boolean };
+export type InstalledPiPackage = { name: string; version: string; enabled: boolean };
 
 export type MarketAgent = {
   id: string;
@@ -4444,10 +4442,7 @@ export type Calls = {
   "mcpCatalog.add"(id: string, options?: { keys?: Record<string, string>; confirm?: string; bots?: InstallBots; shared?: boolean; label?: string }): McpCatalogAdded;
   "mcpCatalog.addMail"(mail: MailSettings, password?: string, options?: { shared?: boolean }): { serverId: string; next: "done" };
   "mcpCatalog.removeAccount"(serverId: string): boolean;
-  "piPackages.browse"(query?: { query?: string; page?: number }): { packages: PiPackageListing[]; nextPage?: number };
-  "piPackages.preview"(name: string): PiPackageVersion;
   "piPackages.list"(): InstalledPiPackage[];
-  "piPackages.install"(name: string, version: string): InstalledPiPackage;
   "piPackages.setEnabled"(name: string, version: string, enabled: boolean): InstalledPiPackage;
   "piPackages.remove"(name: string, version: string): void;
   "agents.browse"(query?: { query?: string; category?: string; marketplace?: string }): { agents: MarketAgent[]; categories: MarketAgentCategory[] };

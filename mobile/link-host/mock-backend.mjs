@@ -7339,22 +7339,8 @@ export class MockBackend {
       const removed = this.demoRecipesInstalled.delete(id);
       return { id, removed };
     },
-    // A Pi catalog and isolated package state for this demo host.
-    "piPackages.browse"({ query = "", page = 1 } = {}) {
-      const item = { name: "@botkins/demo-garden", description: "Garden skills for Pi", types: ["skill"] };
-      return { packages: page === 1 && (item.name + " " + item.description).toLowerCase().includes(query.toLowerCase()) ? [item] : [] };
-    },
-    "piPackages.preview"(name) {
-      if (name !== "@botkins/demo-garden") throw new Error("This package is not in the demo catalog.");
-      return { name, version: "1.0.0" };
-    },
+    // The Pi packages someone installed earlier. The demo starts with none.
     "piPackages.list"() { return [...this.piPackages.values()]; },
-    "piPackages.install"(name, version) {
-      if (name !== "@botkins/demo-garden" || version !== "1.0.0") throw new Error("Review the demo package version first.");
-      if (this.piPackages.get(name)?.enabled === false) throw new Error("Turn it on under Installed in Pi.");
-      if (!this.piPackages.has(name)) this.piPackages.set(name, { name, version, enabled: true });
-      return this.piPackages.get(name);
-    },
     "piPackages.setEnabled"(name, version, enabled) {
       const pkg = this.piPackages.get(name);
       if (pkg?.version !== version) throw new Error("That version isn't installed.");
