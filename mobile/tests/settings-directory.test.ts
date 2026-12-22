@@ -88,6 +88,7 @@ test("an offline Settings target keeps phone opt-outs usable without the primary
   const native = { View: "View", Switch: "Switch", Platform: { OS: "ios" }, useWindowDimensions: () => ({ width: 320, fontScale: 1.3 }) };
   const theme = { space: {}, brand: {}, useTheme: () => ({ colors: themeById("ink").dark, control: {}, type: { callout: { fontSize: 17 } } }) };
   const list = phoneModule("../src/ui/List", {
+    "@/features/face/tokens": { useFaceType: () => ({ title: {} }) },
     "react-native": native, "lucide-react-native": {}, "@/state/prefs": {}, "./haptics": { haptic: { select() {} } },
     "./Tap": { Tap: "Tap" }, "./Text": { T: "T" }, "./theme": theme,
   });

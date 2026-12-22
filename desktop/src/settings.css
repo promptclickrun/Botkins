@@ -156,12 +156,11 @@ input.switch:focus-visible {
 }
 .set-group > h3 {
   margin: 0 4px;
-  font-size: calc(12px * var(--text-scale));
+  font-size: calc(15px * var(--text-scale));
   line-height: 1.35;
-  font-weight: 700;
-  letter-spacing: 0.6px;
-  text-transform: uppercase;
-  color: var(--muted);
+  font-weight: 680;
+  color: var(--ink);
+  font-family: var(--face-display);
 }
 .set-card {
   background: var(--card);
@@ -624,12 +623,11 @@ dialog.settings-window::backdrop {
 }
 .set-group-label {
   margin: 14px 8px 4px;
-  font-size: calc(11px * var(--text-scale));
+  font-size: calc(15px * var(--text-scale));
   line-height: 1.4;
-  font-weight: 700;
-  letter-spacing: 0.6px;
-  text-transform: uppercase;
-  color: var(--muted);
+  font-weight: 680;
+  color: var(--ink);
+  font-family: var(--face-display);
 }
 .set-rule {
   height: 1px;

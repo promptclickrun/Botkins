@@ -51,6 +51,8 @@ export default function HtmlFrame({ frame, height, title, store, authors }: { au
   held.current = store;
   const authored = useRef(authors);
   authored.current = authors;
+  // Whether the page last said the pointer is on someone's part.
+  const pointing = useRef(false);
   const postAuthors = () => authored.current && ref.current?.contentWindow?.postMessage({ botkins: 1, type: "authors", names: authored.current.marked?.names ?? [], color: authored.current.marked?.color ?? "" }, "*");
   const ownRevs = useRef(new Set<number>());
   const toldRev = useRef(store?.rev);
@@ -127,7 +129,10 @@ export default function HtmlFrame({ frame, height, title, store, authors }: { au
       }
       // Whose part the person is on: names only what the pane marks. It never touches a message.
       else if (m.type === "author") {
-        if (AUTHOR_PHASES.has(m.phase)) authored.current?.tell(m.phase, m.author);
+        if (AUTHOR_PHASES.has(m.phase)) {
+          if (m.phase === "over" || m.phase === "out") pointing.current = m.phase === "over";
+          authored.current?.tell(m.phase, m.author);
+        }
       }
       else if (m.type === "answer" || m.type === "open") {
         // Only a view the person is working in may hand over text or ask to open a page: the frame has
@@ -154,6 +159,20 @@ export default function HtmlFrame({ frame, height, title, store, authors }: { au
 
   const mark = authors && JSON.stringify([authors.marked?.names, authors.marked?.color]);
   useEffect(() => { if (mark !== undefined) postAuthors(); }, [mark]);
+
+  // Neither the page nor its frame hears the pointer leave. This window hears it move somewhere else.
+  const credits = !!authors;
+  useEffect(() => {
+    if (!credits) return;
+    const elsewhere = (event: PointerEvent) => {
+      if (!pointing.current || event.target === ref.current) return;
+      pointing.current = false;
+      authored.current?.tell("out", null);
+      ref.current?.contentWindow?.postMessage({ botkins: 1, type: "authorsLeft" }, "*");
+    };
+    window.addEventListener("pointermove", elsewhere, { capture: true, passive: true });
+    return () => window.removeEventListener("pointermove", elsewhere, { capture: true });
+  }, [credits]);
 
   // botkins.state.onChange(): the page hears of a change someone else made, not of its own save.
   const rev = store?.rev;
@@ -187,12 +206,6 @@ export default function HtmlFrame({ frame, height, title, store, authors }: { au
         height={size}
         style={{ height: size }}
         onError={() => setPhase("failed")}
-        // The page may not hear the pointer leave its frame; this window does.
-        onPointerLeave={() => {
-          if (!authored.current) return;
-          authored.current.tell("out", null);
-          ref.current?.contentWindow?.postMessage({ botkins: 1, type: "authorsLeft" }, "*");
-        }}
         onLoad={() =>
           window.setTimeout(() => {
             if (heard.current) return void (heard.current = false);

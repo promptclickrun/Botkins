@@ -1,7 +1,7 @@
 /* Shared typography and materials. The content of user pages, rich frames,
    code, charts and media retain their own scales and color spaces. */
 :root :is(.page-title,.nav-page-title,.wiki-view-title,.profile-title,.gadget-head h1,.sectionhead h1,.set-study-head h1,.space-head h1) {
-  font-family: var(--font-display);
+  font-family: var(--face-display);
   font-weight: 715;
   letter-spacing: -.042em;
   line-height: 1.15;

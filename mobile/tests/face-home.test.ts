@@ -52,6 +52,7 @@ function load(options: Options = {}) {
   };
   const reveals = new Set<(id: string) => boolean>();
   const real = options.roster && phoneModule("../src/features/face/RosterWindow", {
+    "@/ui/EdgeFree": { EdgeFree: ({ children }: { children: unknown }) => children },
     "react-native": native, "react-native-reanimated": animated,
     "@/ui": { FaceViewport: ({ style, children }: { style: unknown; children: (handlers: object) => never }) => el("Viewport", { style }, children({ onScroll() {}, onContentSizeChange() {} })) },
     "./FaceFlight": { away: { value: 0 }, useFlight: () => null, useFlightReveal: (run: (id: string) => boolean) => useEffect(() => { reveals.add(run); return () => void reveals.delete(run); }, [run]) },

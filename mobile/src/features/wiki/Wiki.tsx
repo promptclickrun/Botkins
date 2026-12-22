@@ -75,7 +75,7 @@ function AddMenu({ tree }: { tree?: WikiTree }) {
 function SearchField({ value, onChange }: { value: string; onChange: (text: string) => void }) {
   const { colors, dark, type, control } = useTheme();
   return (
-    <View style={{ height: control.field, flexDirection: "row", alignItems: "center", gap: space.sm, paddingLeft: space.md, borderRadius: radius.md, backgroundColor: colors.sunken, marginTop: -space.sm }}>
+    <View style={{ height: control.field, flexDirection: "row", alignItems: "center", gap: space.sm, paddingLeft: space.md, borderRadius: radius.md, backgroundColor: colors.sunken }}>
       <Search size={17} color={colors.muted} strokeWidth={2.3} />
       <TextInput
         value={value}
@@ -306,6 +306,7 @@ function Suggested({ tree }: { tree: WikiTree }) {
       <Row
         leading={<IconTile icon={Inbox} color={colors.ink2} />}
         title={plural(projects.length, "channel") + (projects.length === 1 ? " has" : " have") + " no page yet"}
+        titleLines={2}
         subtitle={suggestedLine(tree)}
         subtitleLines={2}
         trailing={<Button title={projects.length === 1 ? "Add page" : "Add pages"} variant="ghost" size="sm" loading={adding} onPress={() => void add()} />}

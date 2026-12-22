@@ -54,6 +54,7 @@ import {
   FileDown,
   Folder,
   FolderGit2,
+  Gauge,
   Layers,
   GitFork,
   PanelRight,
@@ -249,7 +250,7 @@ export function ChatOptions({
   state,
   chat,
   fail,
-  find, threads, details, files, artifacts, controls, goal, activity, agents, background,
+  find, threads, details, files, artifacts, controls, context, goal, activity, agents, background,
   openTodos,
   invite,
   botSettings,
@@ -273,6 +274,8 @@ export function ChatOptions({
   files?: () => void;
   artifacts?: () => void;
   controls?: ChatDetails;
+  /** How full the context window is, and the popup with what fills it. */
+  context?: { percent: number; open: () => void };
   invite?: () => void;
   botSettings?: () => void;
   exportMarkdown?: () => void;
@@ -319,7 +322,7 @@ export function ChatOptions({
   const clear = chat.main && controls?.clearCanvas;
   const reset = chat.main && controls?.reset;
   const hasChat = find || threads || goal || openTodos || clear || archiveOption;
-  const hasContext = details || files || artifacts || activity || agents || background || controls?.compact || more.length;
+  const hasContext = context || details || files || artifacts || activity || agents || background || controls?.compact || more.length;
   if (!hasChat && !hasContext && !reset) return null;
   const rows = () => Array.from(menu.current?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)') ?? []);
   function position() {
@@ -387,6 +390,7 @@ export function ChatOptions({
           {activity && row('Activity', <History />, activity)}
           {openBackground && row('Background work', <History />, openBackground)}
           {agents && row('Agents', <Users />, agents)}
+          {context && row('Context window', <Gauge />, context.open, context.percent + '% used')}
           {controls?.compact && row('Compact context', <Minimize2 />, controls.compact, undefined, controls.busy || controls.compacting)}
           {more.length > 0 && <button type="button" role="menuitem" aria-label="More" tabIndex={-1} aria-expanded={extras} onClick={() => setExtras(!extras)}><Ellipsis />More</button>}
           {extras && more.map(m => row(String(m.label), m.icon, m.onSelect, undefined, m.disabled, m.destructive))}
@@ -1556,7 +1560,9 @@ function ChatViewBody({
   const contextButton = useRef<HTMLButtonElement>(null);
   const closeContext = useCallback(() => {
     setContextOpen(false);
-    contextButton.current?.focus({ preventScroll: true });
+    // The meter isn't drawn in a Face header: there the popup came from Chat options.
+    const meter = contextButton.current;
+    (meter?.offsetParent ? meter : document.querySelector<HTMLElement>('.chathead-menu > [aria-haspopup="menu"]'))?.focus({ preventScroll: true });
   }, []);
   const compactionPill = useCompactionPill(chat.id, state.compactions?.[chat.id]);
   const compacting = compactionPill?.status === "compacting";
@@ -2432,6 +2438,7 @@ function ChatViewBody({
             files={filesOffered(state) ? () => showItem("files") : undefined}
             artifacts={() => showItem("artifacts")}
             controls={chatDetails}
+            context={context && context.limit > 0 ? { percent, open: () => setContextOpen(true) } : undefined}
             invite={!chat.main && peopleView ? () => setShowPeople(true) : undefined}
             botSettings={canManageAgents ? botSettings : undefined}
             exportMarkdown={teamCan(state, "chats", "export") && chat.messages.length ? exportMarkdown : undefined}

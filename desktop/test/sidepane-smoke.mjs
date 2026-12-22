@@ -74,7 +74,7 @@ writeFileSync(join(made, "plan.html"), "<!doctype html><h1>Bed plan</h1><p>Six b
   const runId = randomUUID();
   chat.messages.push({ role: "user", text: "Send me the files.", runId }, { role: "assistant", runId, text: "Here they are.\n\nMEDIA:" + join(made, "beds.txt") + "\n\nMEDIA:" + join(made, "plan.html") });
   ws.runs.unshift({ id: runId, chatId: main, title: "Files", time: now, status: "Completed", detail: "",
-    steps: [{ id: "s1", name: "Read", detail: "beds.txt", status: "done", at: now - 4000, endedAt: now - 3000 }], reasoning: [{ at: now - 5000, text: "**Finding the bed list**" }],
+    steps: [{ id: "s1", name: "Read", detail: "beds.txt", status: "done", started: now - 4000, finished: now - 3000 }], reasoning: [{ id: "r1", started: now - 5000, text: "**Finding the bed list**" }],
     todos: [{ id: "a", title: "Order beans", status: "done" }, { id: "b", title: "Water bed two", status: "in_progress" }] });
   const { fileDetails } = await import("../desktop/artifact-files.mjs");
   writeFileSync(join(dir, "data", "artifacts.json"), JSON.stringify(["beds.txt", "plan.html"].map((name, i) => {
@@ -508,6 +508,7 @@ try {
   await page.waitForTimeout(400);
   // It settles: nothing changes size or place on its own at the edge.
   await fit(720, 500);
+  await expect.poll(layouts).toEqual(split);
   const moves = await page.evaluate(async () => {
     const seen = new Set();
     for (let i = 0; i < 20; i++) { seen.add(document.querySelector(".work-pane").dataset.layout); await new Promise(requestAnimationFrame); }
@@ -573,12 +574,18 @@ try {
   await toggle().click();
   const doc = page.frameLocator(".work-pane .pane-rich iframe");
   const by = pane().locator(".work-author");
+  // Several moves, as a hand makes: the browser can give the one that crosses into a frame to the window alone.
+  const point = async (part) => {
+    const box = await doc.locator(part).boundingBox();
+    await page.mouse.move(box.x + 40, box.y + box.height / 2);
+    await page.mouse.move(box.x + 60, box.y + box.height / 2, { steps: 5 });
+  };
   await expect(doc.locator("#facts[tabindex='0']")).toBeVisible(long);
   await expect(by).toContainText("Pip");
   await expect(by).toContainText("Lead");
   await editor().fill("Shorter, please");
   const to = await editor().getAttribute("placeholder");
-  await doc.locator("#facts").hover();
+  await point("#facts");
   await expect(by).toContainText("Scout");
   await expect(doc.locator("#facts")).toHaveAttribute("style", /outline: .*2px/);
   await expect(by).toHaveAttribute("aria-pressed", "false");
@@ -586,7 +593,7 @@ try {
   assert.equal(await editor().getAttribute("placeholder"), to, "pointing at a part changes nothing about who the message goes to");
   await doc.locator("#facts").click();
   await expect(by).toHaveAttribute("aria-pressed", "true");
-  await doc.locator("#lede").hover();
+  await point("#lede");
   await expect(by).toContainText("Pip");
   await page.mouse.move(5, 5);
   await expect(by).toContainText("Scout");

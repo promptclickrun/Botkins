@@ -5,10 +5,11 @@
 import { LinearGradient } from "expo-linear-gradient";
 import { ChevronLeft } from "lucide-react-native";
 import type { ReactNode } from "react";
-import { I18nManager, StyleSheet, View } from "react-native";
+import { I18nManager, Platform, StyleSheet, View } from "react-native";
 import { leaveFacePage } from "@/features/face/navigation";
 import { useFaceType } from "@/features/face/tokens";
 import { IconButton } from "./Button";
+import { inSheet } from "./onShow";
 import { T } from "./Text";
 import { space, tint, useTheme } from "./theme";
 import { useShape } from "./useShape";
@@ -56,15 +57,19 @@ export function FaceHeader({ title, back = true, leading, actions, accent, top, 
 type Slot = (props: { tintColor?: string; canGoBack?: boolean }) => ReactNode;
 type StackHeaderProps = {
   options: { title?: string; headerTitle?: string | ((props: { children: string; tintColor?: string }) => ReactNode); headerLeft?: unknown; headerRight?: unknown; headerTransparent?: unknown };
+  route?: { key: string };
+  navigation?: { getState: () => { routes: readonly { key: string; name: string }[] } };
 };
 
 /** The root stack's header, from the options a screen sets (title, headerTitle, headerLeft, headerRight). */
-export function FaceStackHeader({ options }: StackHeaderProps) {
+export function FaceStackHeader({ options, route, navigation }: StackHeaderProps) {
   const shape = useShape();
   const { title = "", headerTitle, headerLeft, headerRight, headerTransparent } = options;
   const shown = typeof headerTitle === "function" ? headerTitle({ children: title }) : headerTitle ?? title;
   // In line with the page, the screen's own padding keeps it out of the side rail. Over it, that is the header's to do.
   const rail = headerTransparent ? shape : { left: 0, right: 0 };
-  return <FaceHeader title={shown} top={shape.viewport.insets.top} left={space.xl + rail.left} right={space.xl + rail.right}
+  // The navigator draws this outside the page, so it asks for itself whether a sheet holds them both.
+  const held = Platform.OS === "ios" && !shape.duo && !!route && !!navigation && inSheet(navigation.getState().routes, route.key);
+  return <FaceHeader title={shown} top={held ? 0 : shape.viewport.insets.top} left={space.xl + rail.left} right={space.xl + rail.right}
     leading={(headerLeft as Slot | undefined)?.({ canGoBack: true }) ?? undefined} actions={(headerRight as Slot | undefined)?.({})} />;
 }

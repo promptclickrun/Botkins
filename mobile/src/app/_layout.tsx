@@ -39,7 +39,8 @@ import { SwipeAway } from "@/ui/SwipeAway";
 import { chatPage, faceLayout, place, sheetPlace } from "@/features/face/layout/geometry";
 import { useFaceWindow } from "@/features/face/layout/useFaceWindow";
 import { WindowRegion } from "@/ui/windowRegion";
-import { isSheet } from "@/ui/onShow";
+import { BelowStatusBar } from "@/ui/BelowStatusBar";
+import { inSheet, isSheet } from "@/ui/onShow";
 import { LaunchCover } from "@/ui/LaunchCover";
 import { ScreenShareBar } from "@/ui/ScreenShareBar";
 import { PerfProbe } from "@/dev/PerfProbe";
@@ -168,9 +169,10 @@ export default function RootLayout() {
   useEffect(() => {
     if (setupOpen && resumesOver(pathname)) router.replace("/first-run");
   }, [setupOpen, pathname]);
+  // The profile offer comes over Home only: a link or a notification opens its own page, with nothing on top.
   useEffect(() => {
     const inSetupFlow = pathname === "/profile" || pathname.startsWith("/profile/") || pathname.startsWith("/pair") || pathname === "/join" || pathname === "/setup" || pathname === "/demo";
-    if (!booted || !profileLoaded || !profilePrompt || inSetupFlow || demo || (!paired && !pendingProfile) || (paired && quietPrompts)) return;
+    if (!booted || !profileLoaded || !profilePrompt || inSetupFlow || demo || (!paired && !pendingProfile) || (paired && (quietPrompts || !resumesOver(pathname)))) return;
     const timer = setTimeout(() => router.push({ pathname: "/profile", params: { prompt: profilePrompt } }), 0);
     return () => clearTimeout(timer);
   }, [booted, profileLoaded, profilePrompt, pathname, demo, paired, pendingProfile, quietPrompts]);
@@ -221,8 +223,9 @@ export default function RootLayout() {
   const faceWindow = useFaceWindow();
   const facePages = faceLayout(faceWindow, undefined, I18nManager.isRTL);
   const duoSheet = sheetPlace(faceWindow, facePages);
-  const screenLayout = (props: Parameters<typeof settingsLayout>[0] & { navigation: { isFocused: () => boolean; canGoBack: () => boolean; goBack: () => void } }) => {
-    const screen = settingsLayout(props);
+  const screenLayout = (props: Parameters<typeof settingsLayout>[0] & { navigation: { isFocused: () => boolean; canGoBack: () => boolean; goBack: () => void; getState: () => { routes: readonly { key: string; name: string }[] } }; route: { key: string } }) => {
+    const gated = settingsLayout(props);
+    const screen = isIOS && !duoSheets && !isSheet(props.route.name) ? <BelowStatusBar on={inSheet(props.navigation.getState().routes, props.route.key)}>{gated}</BelowStatusBar> : gated;
     if (!duoSheets || !isSheet(props.route.name)) return screen;
     const { navigation } = props;
     const close = () => {

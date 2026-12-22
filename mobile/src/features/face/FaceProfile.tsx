@@ -248,8 +248,8 @@ function HelperRows({ rows }: { rows: ChildWorkRow[] }) {
           const assignment = name === row.label ? row.intent : row.label;
           const last = previewWords(row);
           return (
-            <Row key={row.id} leading={<WorkerMark row={row} bots={bots} size={32} />} title={name} value={status + " · " + elapsed}
-              subtitle={[assignment, last !== assignment && last].filter(Boolean).join("\n")} subtitleLines={4} chevron onPress={() => leave(() => openWorker(row))} />
+            <Row key={row.id} leading={<WorkerMark row={row} bots={bots} size={32} />} title={name}
+              subtitle={[assignment, last !== assignment && last, status + " · " + elapsed].filter(Boolean).join("\n")} subtitleLines={4} chevron onPress={() => leave(() => openWorker(row))} />
           );
         })}
       </Group>

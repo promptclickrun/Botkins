@@ -1,7 +1,0 @@
-[
-  {"source":"mobile/src/features/chat/RequestPanel.tsx","route":"Chat to Questions remount","test":"mobile/tests/frost-decision.test.ts","action":"Select a choice and type a second answer, unmount and reopen against fresh snapshots","outcome":"Both answers return only for the same host and request revision; submission clears the draft"},
-  {"source":"mobile/src/features/chat/RequestOverlay.tsx","route":"Chat question backdrop","test":"mobile/tests/frost-decision.test.ts","action":"Inspect the mounted background while editing","outcome":"Touch remains available without a full-screen keyboard or accessibility target"},
-  {"source":"mobile/src/features/chat/ChatScreen.tsx","route":"Composer under decision","test":"mobile/tests/composer-send-touch.test.ts","action":"Cover and reveal the chat composer without remounting it","outcome":"The same field regains input only after the sheet closes"},
-  {"source":"mobile/src/features/chat/Composer.tsx","route":"Composer under decision","test":"mobile/tests/composer-send-touch.test.ts","action":"Toggle decision visibility around an existing editor","outcome":"Focus, editing and software keyboard activation are disabled while covered"},
-  {"source":"mobile/src/ui/Decision.tsx","route":"Decision modal backdrop","test":"mobile/tests/request-overlay.test.ts","action":"Check overlay props, accessibility escape and explicit Close","outcome":"Only the visible close button is a focusable close target"}
-]

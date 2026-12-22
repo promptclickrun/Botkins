@@ -54,8 +54,6 @@ dialog.palette[open] {
   padding: 10px 10px 4px;
   font-size: calc(11px * var(--text-scale));
   font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
   color: var(--muted);
 }
 .palette-row {

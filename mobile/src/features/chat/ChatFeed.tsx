@@ -12,9 +12,9 @@
 import { LegendList, type LegendListRef, type LegendListRenderItemProps } from "@legendapp/list/react-native";
 import { type ComponentRef, memo, type ReactNode, type Ref, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, type NativeScrollEvent, type NativeSyntheticEvent, Platform, View } from "react-native";
-import { ScrollViewMarker } from "react-native-screens/experimental";
 import { createStore } from "zustand/vanilla";
 import { space, T, Tap, useTheme } from "@/ui";
+import { EdgeFree } from "@/ui/EdgeFree";
 import { useScrollGate } from "@/ui/useScrollGate";
 import { MEASURE } from "@/features/face/layout/geometry";
 import { FeedWidth } from "./feedLook";
@@ -30,7 +30,6 @@ export const FADE_EDGE = 14;
 const REFLOW_MS = 180;
 const HOLD_BOTH = { data: true, size: true } as const;
 const VIEWABILITY = { viewAreaCoveragePercentThreshold: 0 } as const;
-const NO_EDGES = { top: "hidden", bottom: "hidden", left: "hidden", right: "hidden" } as const;
 const ROW = { paddingBottom: FEED.GAP } as const;
 const FOOTER = { paddingBottom: FEED.GAP } as const;
 const keyOf = (row: FeedRow) => row.key;
@@ -483,23 +482,5 @@ function EarlierMessages({ loading, onPress }: { loading: boolean; onPress: () =
         </Tap>
       )}
     </View>
-  );
-}
-
-/**
- * Turns iOS 26's scroll edge effect off for the list inside. The list rests under two things the
- * screen draws itself: a see-through bar with its own soft edge at the top, and the message box on
- * glass at the bottom (`Frost` in ChatScreen.tsx). The system's effect knows neither: it would add
- * its own blur at the bar on top of the screen's, and none at the message box, which is no bar of
- * the system's. (It was first turned off because the list was inverted and the blur covered the
- * whole chat; the list no longer is, and the reason above is what remains.) The marker holds
- * exactly one child, and it must be the list itself.
- */
-function EdgeFree({ children }: { children: ReactNode & {} }) {
-  if (Platform.OS !== "ios") return children;
-  return (
-    <ScrollViewMarker style={{ flex: 1 }} scrollEdgeEffects={NO_EDGES}>
-      {children}
-    </ScrollViewMarker>
   );
 }
