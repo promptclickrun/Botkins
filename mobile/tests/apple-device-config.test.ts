@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import config from "../app.config";
 import { cleanSources, levelsOf } from "../src/device/tools";
-import { act, createElement } from "react";
+import { act, createContext, createElement } from "react";
 import { create } from "zustand";
 import { mount, phoneModule } from "./render-phone";
 import { layoutBoxes } from "./yoga-layout";
@@ -77,7 +77,7 @@ test("permission choices wrap at their actual width, with the selection thumb fi
     "react-native": { View: "View", StyleSheet: { hairlineWidth: 0.5 } },
     "react-native-reanimated": { __esModule: true, default: { View: "AnimatedView" }, useSharedValue: value => ({ value }), useAnimatedStyle: fn => fn(), withSpring: x => x },
     "@/state/prefs": { usePrefs: fn => fn({ backdrop: "clean" }) },
-    "./Text": { T: props => createElement("T", { ...props, style: { fontSize: 21, lineHeight: 26 } }) }, "./Button": {}, "./Tap": { Tap: "Tap" },
+    "./Text": { T: props => createElement("T", { ...props, style: { fontSize: 21, lineHeight: 26 } }) }, "./Button": {}, "./List": { PlainRows: createContext(false) }, "./Tap": { Tap: "Tap" },
     "./theme": { useTheme: () => ({ colors: {}, control: { segmented: 34 } }), radius: { md: 16 }, slopFor: () => 0 },
   });
   for (const label of ["Set and cancel", "Play and change"]) {
