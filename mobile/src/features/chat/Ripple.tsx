@@ -1,15 +1,15 @@
 import { memo, useContext } from "react";
 import { Animated, StyleSheet, View } from "react-native";
 import { useTheme } from "@/ui";
-import { ChatPhase } from "@/ui/chatMotion";
+import { ChatLoop } from "@/ui/chatMotion";
 import { FEED } from "./feedModel";
 
 // Sample a soft rise and fall once. Native interpolation fills the frames between these
-// points. Each dot is back at its starting position and opacity before the shared rest.
+// points. The last dot lands as the loop restarts, so the wave never pauses.
 const inputRange = Array.from({ length: 33 }, (_, i) => i / 32);
 const dots = [0, 1, 2].map(index => {
   const wave = inputRange.map(t => {
-    const x = (t - 0.1875 * index) / 0.5;
+    const x = (t - 0.1875 * index) / 0.625;
     return x <= 0 || x >= 1 ? 0 : Math.sin(Math.PI * x) ** 2;
   });
   return {
@@ -20,7 +20,7 @@ const dots = [0, 1, 2].map(index => {
 
 export const Ripple = memo(function Ripple() {
   const { colors } = useTheme();
-  const phase = useContext(ChatPhase);
+  const phase = useContext(ChatLoop);
   return (
     <View testID="chat-ripple" pointerEvents="none" accessible accessibilityLabel="Agent working"
       style={{ alignSelf: "flex-start", flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 5,

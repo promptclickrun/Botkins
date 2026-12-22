@@ -3,11 +3,14 @@ import { Animated, Easing, useAnimatedValue } from "react-native";
 import { type StoreApi, useStore } from "zustand";
 import { useLoopLedger, useMotion } from "./useMotion";
 
-// A single native pass drives the three dots, the interim arc and every live label in a feed.
+// A live feed has two native clocks. ChatPhase is a pass and then a rest, for every live label's
+// sweep. ChatLoop never pauses, for the typing dots and the interim arc.
 // undefined is outside a feed (e.g. Activity). null is an explicitly still chat.
 export const ChatPhase = createContext<Animated.Value | null | undefined>(undefined);
+export const ChatLoop = createContext<Animated.Value | null>(null);
 export const PASS_MS = 1_350;
 export const REST_MS = 1_050;
+export const LOOP_MS = 1_200;
 
 export function useNativePass(enabled: boolean, owner: string) {
   const running = useMotion(enabled);
@@ -37,8 +40,25 @@ export function useNativePass(enabled: boolean, owner: string) {
   return running ? phase : null;
 }
 
+/** A native loop with no rest and no JS wakeups. `running` must already answer useMotion. */
+function useNativeLoop(running: boolean, owner: string) {
+  const phase = useAnimatedValue(0, { useNativeDriver: true });
+  useLoopLedger(owner, running);
+  useEffect(() => {
+    if (!running) return;
+    phase.setValue(0);
+    const loop = Animated.loop(Animated.timing(phase, {
+      toValue: 1, duration: LOOP_MS, easing: Easing.linear, useNativeDriver: true, isInteraction: false,
+    }));
+    loop.start();
+    return () => loop.stop();
+  }, [phase, running]);
+  return running ? phase : null;
+}
+
 export function ChatMotion({ active, inView, children }: { active: boolean; inView: StoreApi<boolean>; children: ReactNode }) {
   const visible = useStore(inView);
   const phase = useNativePass(active && visible, "ChatMotion");
-  return <ChatPhase value={phase}>{children}</ChatPhase>;
+  const loop = useNativeLoop(phase !== null, "ChatMotion");
+  return <ChatLoop value={loop}><ChatPhase value={phase}>{children}</ChatPhase></ChatLoop>;
 }

@@ -294,7 +294,7 @@
   -webkit-box-orient: vertical;
 }
 /* Ripple (src/Ripple.tsx): an incoming bubble of three dots while the turn is active. Only the dots'
-   transform and opacity change, so a step never lays out the chat. */
+   transform and opacity change, so the loop never lays out the chat. */
 .ripple {
   display: flex;
   align-items: center;
@@ -313,6 +313,17 @@
   height: 8px;
   border-radius: 50%;
   background: var(--muted);
+}
+/* The phone's wave (mobile Ripple.tsx): the last dot lands as the loop restarts. */
+.ripple[data-moving] > i {
+  opacity: 0.72;
+  animation: ripple-wave 1.2s ease-in-out infinite;
+}
+.ripple[data-moving] > i:nth-child(2) { animation-delay: 0.225s; }
+.ripple[data-moving] > i:nth-child(3) { animation-delay: 0.45s; }
+@keyframes ripple-wave {
+  0%, 62.5%, 100% { transform: translateY(0); opacity: 0.72; }
+  31.25% { transform: translateY(-5px); opacity: 1; }
 }
 
 /* ---- The colourful backdrops (src/shared/backdropVeil.ts) -----------------------------------------

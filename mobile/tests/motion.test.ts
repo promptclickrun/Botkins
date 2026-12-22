@@ -30,7 +30,7 @@ function files(dir: string): string[] {
  * startShimmerSteps are its stepped loops, which repeat until stopped too.
  */
 function infiniteLoops(text: string): number {
-  let count = (text.match(/Animated\.loop\(|\bstartSteps\(|\bstartShimmerSteps\(|\bstartRipple\(/g) ?? []).length;
+  let count = (text.match(/Animated\.loop\(|\bstartSteps\(|\bstartShimmerSteps\(/g) ?? []).length;
   for (let at = text.indexOf("withRepeat("); at !== -1; at = text.indexOf("withRepeat(", at + 1)) {
     // Read the call's arguments to its closing parenthesis, and count it when the second is -1.
     let depth = 0;
@@ -64,7 +64,7 @@ test("the loop counter finds infinite loops and leaves finite ones", () => {
   assert.equal(infiniteLoops("x.value = withRepeat(withTiming(1, { duration: 9 }), -1, false);"), 1);
   assert.equal(infiniteLoops("withRepeat(withSequence(withTiming(1, { duration: 4 }), withTiming(0, {})), 3, false)"), 0);
   assert.equal(infiniteLoops("Animated.loop(pass)"), 1);
-  assert.equal(infiniteLoops("startRipple(paint)"), 1);
+  assert.equal(infiniteLoops("startSteps(value, plan)"), 1);
 });
 
 test("every infinite animation loop under src reads useMotion", () => {
@@ -82,7 +82,7 @@ test("every infinite animation loop under src reads useMotion", () => {
   assert.ok(gated >= 5, "the loaders, the shimmer, the working marks and the thinking slider read it");
 });
 
-test("chat motion uses a gated native pass without JS frames or independent timers", () => {
+test("chat motion uses gated native animations without JS frames or independent timers", () => {
   const uses: Record<string, RegExp | null> = {
     "features/chat/LiveStatus.tsx": /<Shimmer on/,
     "features/chat/AgentMessageRail.tsx": /<BreathDot /,
@@ -100,7 +100,7 @@ test("chat motion uses a gated native pass without JS frames or independent time
   const chatMotion = readFileSync(join(SRC, "ui/chatMotion.tsx"), "utf8");
   assert.match(chatMotion, /useMotion\(enabled\)/);
   assert.match(chatMotion, /useNativeDriver: true/);
-  assert.doesNotMatch(chatMotion, /requestAnimationFrame|setInterval|Animated\.loop|withRepeat/);
+  assert.doesNotMatch(chatMotion, /requestAnimationFrame|setInterval|withRepeat/);
   // The stepped marks use React Native's native driver, not a Reanimated frame loop.
   const marks = readFileSync(join(SRC, "ui/WorkMarks.tsx"), "utf8");
   assert.match(marks, /useNativeDriver: true/);

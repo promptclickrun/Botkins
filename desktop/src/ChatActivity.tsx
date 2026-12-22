@@ -418,7 +418,7 @@ export function InterimUpdate({
     >
       <span className="interim-gutter" aria-hidden="true">
         {active ? (
-          <svg className="interim-arc" width="14" height="14" viewBox="0 0 16 16" fill="none">
+          <svg className="interim-arc" ref={observeVisibleAnimation} width="14" height="14" viewBox="0 0 16 16" fill="none">
             <circle cx="8" cy="8" r="5.5" stroke="currentColor" strokeOpacity="0.22" strokeWidth="1.8" />
             <path d="M8 2.5A5.5 5.5 0 0 1 13.5 8" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
           </svg>

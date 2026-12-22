@@ -14,7 +14,7 @@ import type { AvatarState } from "@/state/hooks";
 import { useChatPrefs } from "@/state/chatPrefs";
 import { BotAvatar, Markdown, space, T, Tap, tint, useTheme } from "@/ui";
 import { Shimmer } from "@/ui/Shimmer";
-import { ChatPhase } from "@/ui/chatMotion";
+import { ChatLoop } from "@/ui/chatMotion";
 import { WORK_FACE } from "./fold";
 
 /** About three lines of a folded thought: its end, where the bot is now. */
@@ -22,13 +22,10 @@ const TAIL = 150;
 
 const tailOf = (text: string) => (text.length > TAIL ? "…" + text.slice(-TAIL).trimStart() : text);
 
-/** One turn, easing into and out of the same rest as the dots. No elapsed-time subscription. */
+/** Turns evenly for as long as the chat moves. No elapsed-time subscription. */
 function InterimArc({ color }: { color: string }) {
-  const phase = useContext(ChatPhase);
-  const rotate = phase?.interpolate({
-    inputRange: [0, 0.05, 0.1, 0.15, 0.85, 0.9, 0.95, 1],
-    outputRange: ["0deg", "3deg", "12deg", "30deg", "330deg", "348deg", "357deg", "360deg"],
-  }) ?? "0deg";
+  const phase = useContext(ChatLoop);
+  const rotate = phase?.interpolate({ inputRange: [0, 1], outputRange: ["0deg", "360deg"] }) ?? "0deg";
   return (
     <Animated.View style={{ width: 14, height: 14, transform: [{ rotate }] }}>
       <Svg width={14} height={14} viewBox="0 0 16 16" fill="none">

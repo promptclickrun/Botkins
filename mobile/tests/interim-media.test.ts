@@ -113,7 +113,7 @@ const { Aside, UpdateBody } = phoneModule("../src/features/chat/Aside", {
   "@/state/chatPrefs": prefs,
   "@/ui": uiStub,
   "@/ui/Shimmer": { Shimmer: "Shimmer" },
-  "@/ui/chatMotion": { ChatPhase: createContext(null) },
+  "@/ui/chatMotion": { ChatPhase: createContext(null), ChatLoop: createContext(null) },
   "@/features/artifacts/data": artifactDataStub,
   "@/features/artifacts/ArtifactBits": artifactBitsStub,
   "./bits": { plainPreview: (s: string) => s },
