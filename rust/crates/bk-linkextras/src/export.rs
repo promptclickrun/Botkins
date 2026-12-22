@@ -75,7 +75,7 @@ fn zone_of(name: &str) -> Option<jiff::tz::TimeZone> {
         let seconds = (hours * 60 + minutes) * 60 * if &found[1] == "-" { -1 } else { 1 };
         return jiff::tz::Offset::from_seconds(seconds).ok().map(jiff::tz::TimeZone::fixed);
     }
-    jiff::tz::TimeZone::get(name).ok()
+    bk_base::time::zone(name)
 }
 
 /// Whether `zone` is a time zone this runtime knows (an IANA name such as "America/Chicago").

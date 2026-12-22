@@ -2,6 +2,7 @@ import { StyleSheet } from "react-native";
 import Animated, { type SharedValue, useAnimatedProps, useAnimatedStyle } from "react-native-reanimated";
 import Svg, { Circle, Defs, Ellipse, G, LinearGradient, Path, RadialGradient, Rect, Stop } from "react-native-svg";
 import { resolveLook } from "@/data/botLook";
+import { keptLook } from "../../../link-host/botkin-heads.mjs";
 import { useFaces } from "@/data/downloadedFaces";
 import type { BotkinLook } from "@/link/types";
 import { StillBotkin } from "@/ui/BotAvatar";
@@ -21,7 +22,7 @@ export function ThinkingFace({ look, effort, sleeping }: { look: BotkinLook; eff
   useFaces();
   const resolved = resolveLook(look);
   const gaze = useAnimatedStyle(() => ({ transform: [{ translateX: sleeping ? 0 : (effort.value - 0.5) * 3.8 }] }));
-  if (resolved.head.id !== look.head) return null;
+  if (resolved.head.id !== keptLook(look).head) return null;
   return (
     <StillBotkin size={SLIDER.face} texture={{ look: resolved }} sleeping={sleeping}
       placeEyes={(eyes) => <Animated.View style={[StyleSheet.absoluteFill, gaze]}>{eyes}</Animated.View>} />

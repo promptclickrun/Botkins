@@ -255,7 +255,7 @@ impl Line {
         }
         let outstanding = self.shared.outstanding.load(Ordering::Relaxed);
         let room = |queued: usize| queued.checked_add(text.len()).filter(|queued| queued.saturating_add(outstanding) <= self.shared.cap);
-        self.shared.queued.fetch_update(Ordering::Relaxed, Ordering::Relaxed, room).is_ok() && self.write.send(text.to_owned()).is_ok()
+        self.shared.queued.try_update(Ordering::Relaxed, Ordering::Relaxed, room).is_ok() && self.write.send(text.to_owned()).is_ok()
     }
 
     /// What was given to it that the other side has not taken.

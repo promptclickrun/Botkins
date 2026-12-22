@@ -4,6 +4,7 @@
 mod common;
 
 use bk_base::{Json, JsonMut, Map, Value, json};
+use bk_core::heads;
 use bk_prefs::preferences::default_settings;
 use bk_prefs::{
     extra_fields::{self, RuleAuthor},
@@ -188,12 +189,9 @@ fn look(name: &str, args: &Given, _now: i64) -> Answer {
         "templateLook" => Ok(looks::template_look(args.val(0))),
         "nextLook" => {
             let used: Vec<Value> = args.opt(1).and_then(Value::as_array).cloned().unwrap_or_default();
-            let heads: Vec<String> =
-                args.opt(2).and_then(Value::as_array).map(|list| list.iter().filter_map(|h| h.as_str().map(str::to_owned)).collect()).unwrap_or_default();
-            let heads: Vec<&str> = heads.iter().map(String::as_str).collect();
-            some(if args.opt(2).is_some() { looks::next_look(args.text(0), &used, &heads) } else { looks::next_look_among_all(args.text(0), &used) })
+            some(looks::next_look(args.text(0), &used))
         }
-        "heads" => some(json!({"heads": *looks::HEADS, "caps": looks::head_capabilities(), "palettes": looks::PALETTES, "eyes": looks::EYES})),
+        "heads" => some(json!({"heads": heads::HEADS, "caps": heads::HEAD_CAPABILITIES, "palettes": looks::PALETTES, "eyes": looks::EYES})),
         "migrateLooks" => {
             let world = Fresh::new().with_bots(args.val(0).list("bots"));
             let changed = looks::migrate_looks(&mut world.ws.write(), args.opt(1).unwrap_or(&Value::Null));

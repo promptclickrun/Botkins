@@ -27,6 +27,12 @@ export const SHEETS = new Set([
 ]);
 export const isSheet = (name: string) => SHEETS.has(name);
 
+/** A page pushed from a sheet. On an iPhone or iPad it opens inside that sheet, away from the status bar. */
+export function inSheet(routes: readonly { key: string; name: string }[], key: string, sheet = isSheet): boolean {
+  const index = routes.findIndex((route) => route.key === key);
+  return index > 0 && !sheet(routes[index].name) && routes.slice(0, index).some((route) => sheet(route.name));
+}
+
 /**
  * On show when, at every navigator: in a stack, everything above the screen's route is a sheet; in
  * any other (the tabs), the screen's route is the selected one.

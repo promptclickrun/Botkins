@@ -51,21 +51,45 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
+        include:
+          # The command line is a program of the terminal host, which Windows has none of.
+          - os: windows-latest
+            without: --exclude bk-cli
+    env:
+      # Where the recorded answers were given, for the few that hold a local time.
+      TZ: America/Chicago
     defaults:
       run:
         working-directory: rust
+        shell: bash
     steps:
       # The golden files are compared byte for byte, so Windows must not change their line endings.
       - name: Keep line endings as they are
         working-directory: .
         run: git config --global core.autocrlf false
       - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
       - name: Install the Rust toolchain
         run: rustup toolchain install stable --profile minimal && rustup default stable
+      # Some tests hand what Rust wrote to the JavaScript host itself.
+      - name: Install the packages of the JavaScript host and of the phone app
+        working-directory: .
+        run: |
+          (cd desktop && npm ci --ignore-scripts --no-audit --no-fund && node scripts/build-widget-icons.mjs)
+          (cd mobile && npm ci --ignore-scripts --no-audit --no-fund)
+      # The recorded answers were given on one Mac. What a folder holds, how names compare and which shell there is differ
+      # elsewhere, for the JavaScript host too: it is asked again on this system, and the Rust host has to answer as it does.
+      - name: Record the JavaScript host's answers on this system
+        if: runner.os != 'Windows'
+        run: |
+          ls crates/*/tests/generate.mjs | xargs -P 4 -n 1 sh -c '(cd "$(dirname "$0")/.." && node tests/generate.mjs) > "$0.log" 2>&1 || { echo "::warning::$0 failed, its answers stay as recorded"; tail -n 5 "$0.log"; }; rm -f "$0.log"'
+          git status --short | wc -l
       - name: Build
-        run: cargo build --workspace --locked
+        run: cargo build --workspace --locked ${{ matrix.without }}
       - name: Tests
-        run: cargo test --workspace --locked --no-fail-fast
+        run: cargo test --workspace --locked --no-fail-fast ${{ matrix.without }}
 
   # The whole host as a phone and as the desktop app meet it, beside the JavaScript host: the same
   # steps on both, and the same answers. A model on the runner itself says what the bots say.
@@ -85,7 +109,7 @@ jobs:
         run: cargo build --locked -p bk-host -p bk-compute -p bk-cli --bins
       - name: Install the desktop app's packages
         working-directory: desktop
-        run: npm ci --ignore-scripts
+        run: npm ci --ignore-scripts && node scripts/build-widget-icons.mjs
       - name: Install the phone app's packages
         working-directory: mobile
         run: npm ci --ignore-scripts

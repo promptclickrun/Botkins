@@ -8,7 +8,6 @@
 //   public/trayTemplate.png    the menu bar icon, one color, which macOS tints itself (and @2x)
 //   public/wordmark.png        the logo for light backgrounds, and wordmark-dark.png for dark ones
 //   public/mark.png            the two Botkins alone
-//   public/welcome.jpg         the welcome illustration
 // Needs Python with Pillow.   node scripts/build-brand.mjs
 import { execFileSync } from "node:child_process";
 
@@ -68,8 +67,6 @@ for name in ("wordmark.png", "wordmark-dark.png"):
     art = Image.open(B + name).convert("RGBA")
     art = art.crop(art.getbbox())
     art.resize((round(art.width * 144 / art.height), 144), Image.LANCZOS).save("public/" + name, optimize=True)
-
-Image.open(B + "welcome.jpg").convert("RGB").save("public/welcome.jpg", quality=86, optimize=True)
 `,
   ],
   { stdio: "inherit" },

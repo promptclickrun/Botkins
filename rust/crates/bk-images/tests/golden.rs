@@ -7,8 +7,9 @@ use std::{path::Path, sync::Arc, time::Duration};
 
 use base64::Engine;
 use bk_base::{Json, Value, json};
+use bk_core::heads;
 use bk_images::{
-    avatar::{self, heads, kit::Botkin, model::normalize_drawing, studio::avatar_args},
+    avatar::{self, kit::Botkin, model::normalize_drawing, studio::avatar_args},
     common,
     net::{Body, Failure, Part, Request, Response, Transport},
     providers::{Ctx, Input, Req, adapters},
@@ -322,16 +323,16 @@ fn the_kit_draws_each_look_in_each_pose_as_the_javascript_does() {
 }
 
 #[test]
-fn the_heads_a_device_may_pick_are_those_the_javascript_lists() {
+fn the_characters_and_what_replaces_the_retired_ones_are_those_of_the_javascript() {
     let file = golden("heads");
-    let ids: Vec<&str> = heads::head_ids();
-    assert_eq!(json!(ids), *file.at("ids"));
-    assert_eq!(json!(heads::ORIGINAL_HEAD_IDS), *file.at("original"));
+    assert_eq!(json!(heads::HEADS), *file.at("ids"));
     assert_eq!(json!(heads::HEAD_CAPABILITIES), *file.at("caps"));
-    let picker = heads::HeadPicker::new(ids.iter().map(|id| (*id).to_owned()).collect(), |id| id.as_str());
-    for pick in file.list("picks") {
-        let caps: Vec<&str> = pick.list("caps").iter().filter_map(Value::as_str).collect();
-        assert_eq!(json!(picker.pick(&caps)), *pick.at("ids"));
+    for case in file.list("kept") {
+        let look = case.at("look");
+        assert_eq!((&*heads::kept_look(look), heads::is_retired(look)), (case.at("kept"), case.truthy("retired")), "{look}");
+    }
+    for case in file.list("defaults") {
+        assert_eq!(heads::default_look(case.at("id")), *case.at("look"), "{}", case.at("id"));
     }
 }
 

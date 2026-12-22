@@ -4,38 +4,13 @@
 //! `colors` is `[shell, accent, faceplate, eyes]`. "oval" eyes are every character's own and are not
 //! saved. The rules are the phone link's, so a look saved on either side means the same on both.
 
-use std::{path::Path, sync::LazyLock};
+use std::path::Path;
 
 use bk_base::{Json, JsonMut, Result, Value, js, json, refuse};
+use bk_core::heads::{HEADS, id_hash, is_retired, kept_look};
 use bk_state::{Bot, State};
 
 use crate::util::{edit_bot, is_hex_color};
-
-/// The characters the app started with. A workspace from before saved looks takes its looks from these only.
-pub const ORIGINAL_HEADS: [&str; 20] = [
-    "beacon", "crumb", "fathom", "goggle", "luna", "morel", "muse", "oakley", "pearl", "pip", "posy", "pounce", "ramble", "skiff", "spool", "sprig", "tinker",
-    "toast", "wick", "wicket",
-];
-
-/// The characters by id.
-pub static HEADS: LazyLock<Vec<&'static str>> = LazyLock::new(|| {
-    let mut heads: Vec<&'static str> = ORIGINAL_HEADS.to_vec();
-    heads.extend(["drip", "orbit", "pebble", "brim", "clover", "dune", "gloop", "mallow", "ripple", "wisp"]);
-    heads.sort_unstable();
-    heads
-});
-
-/// What a computer with the first set of characters tells a phone.
-pub const HEADS_CAPABILITY: &str = "botkin-heads-v2";
-/// What a computer with every character tells a phone.
-pub const FULL_CATALOG_CAPABILITY: &str = "botkin-heads-v3";
-/// What a computer that can download faces tells a phone.
-pub const FACE_CAPABILITY: &str = "downloadable-faces-v1";
-
-/// The capabilities about characters that a computer tells a phone.
-pub fn head_capabilities() -> [&'static str; 3] {
-    [HEADS_CAPABILITY, FULL_CATALOG_CAPABILITY, FACE_CAPABILITY]
-}
 
 /// The 7 palettes. Original keeps each character's own colors.
 pub const PALETTES: [&str; 7] = ["original", "terracotta", "honey", "fern", "tidepool", "bluebell", "fig"];
@@ -52,10 +27,12 @@ pub fn is_face_id(value: &Value) -> bool {
 }
 
 /// A look as it may be saved, or the reason it can't be.
-fn check_look(value: &Value) -> std::result::Result<Value, &'static str> {
-    if !value.is_object() {
+fn check_look(given: &Value) -> std::result::Result<Value, &'static str> {
+    if !given.is_object() {
         return Err("Choose a character for this bot.");
     }
+    // A retired character, from an older app or an old file, is saved as the one drawn in its place.
+    let value = kept_look(given);
     let head = value.at("head");
     if !head.as_str().is_some_and(|head| HEADS.contains(&head)) && !is_face_id(head) {
         return Err("Unknown character");
@@ -102,30 +79,13 @@ pub fn look_field(value: &Value) -> Result<Value> {
     }
 }
 
-/// The hash a bot's id gives: `(sum * 31 + unit) >>> 0` over each character's first UTF-16 unit.
-fn hash(text: &str) -> u32 {
-    text.chars().fold(7u32, |sum, c| {
-        let mut unit = [0u16; 2];
-        let first = c.encode_utf16(&mut unit)[0];
-        sum.wrapping_mul(31).wrapping_add(u32::from(first))
-    })
-}
-
 /// The look for a bot that has none: a character few other bots have, in its own colors, so a small
-/// team is all different. The same bot among the same others always gets the same one.
-///
-/// `looks` are the looks in use. `heads` is the original set when restoring a workspace that predates saved looks.
-pub fn next_look(id: &str, looks: &[Value], heads: &[&str]) -> Value {
+/// team is all different. The same bot among the same others (`looks`: those in use) always gets the same one.
+pub fn next_look(id: &str, looks: &[Value]) -> Value {
     let used = |head: &str| looks.iter().filter(|look| look.at("head").as_str() == Some(head)).count();
-    let fewest = heads.iter().map(|head| used(head)).min().unwrap_or(0);
-    let free: Vec<&&str> = heads.iter().filter(|head| used(head) == fewest).collect();
-    let pick = free.get(hash(id) as usize % free.len().max(1)).map_or("", |head| **head);
-    json!({"head": pick, "palette": "original"})
-}
-
-/// [`next_look`] among every character.
-pub fn next_look_among_all(id: &str, looks: &[Value]) -> Value {
-    next_look(id, looks, &HEADS)
+    let fewest = HEADS.iter().map(|head| used(head)).min().unwrap_or(0);
+    let free: Vec<&&str> = HEADS.iter().filter(|head| used(head) == fewest).collect();
+    json!({"head": free[id_hash(id) % free.len()], "palette": "original"})
 }
 
 fn bot_look(bot: &Bot) -> Value {
@@ -134,7 +94,8 @@ fn bot_look(bot: &Bot) -> Value {
 
 /// Gives every bot a look. A bot keeps the one it has; one without takes the look a phone saved for
 /// it (`saved`, by bot id: the `looks` an earlier phone link kept in link.json), else a character few
-/// other bots have. Returns true when a bot changed.
+/// other bots have. A retired character is replaced once, and what the bot had is kept as `oldLook`.
+/// Returns true when a bot changed.
 pub fn migrate_looks(state: &mut State, saved: &Value) -> bool {
     let mut changed = false;
     // Looks that are already settled count first, so new ones avoid them.
@@ -143,8 +104,10 @@ pub fn migrate_looks(state: &mut State, saved: &Value) -> bool {
         let Some(bot) = state.bot(id) else { continue };
         let current = bot_look(bot);
         let own = clean_look(&current);
-        let look = own.clone().or_else(|| clean_look(saved.at(id)));
-        if look.is_some() && own.is_none() {
+        let from = if own.is_some() { &current } else { saved.at(id) };
+        let was = (is_retired(from) && clean_look(from).is_some()).then(|| from.clone());
+        let look = own.clone().or_else(|| clean_look(from));
+        if look.is_some() && (own.is_none() || was.is_some()) {
             changed = true;
         }
         let has_look = state.bot(id).is_some_and(|bot| bot.extra.contains_key("look"));
@@ -155,6 +118,11 @@ pub fn migrate_looks(state: &mut State, saved: &Value) -> bool {
         if let Some(bot) = state.bot_mut(id) {
             edit_bot(bot, |map| match look {
                 Some(look) => {
+                    if let Some(was) = was
+                        && map.at("oldLook").is_null()
+                    {
+                        map.insert("oldLook".to_owned(), was);
+                    }
                     map.insert("look".to_owned(), look);
                 }
                 None => {
@@ -168,7 +136,7 @@ pub fn migrate_looks(state: &mut State, saved: &Value) -> bool {
             continue;
         }
         let looks: Vec<Value> = state.bots().iter().map(bot_look).collect();
-        let look = next_look(id, &looks, &ORIGINAL_HEADS);
+        let look = next_look(id, &looks);
         if let Some(bot) = state.bot_mut(id) {
             edit_bot(bot, |map| {
                 map.insert("look".to_owned(), look);

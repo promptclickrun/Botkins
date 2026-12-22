@@ -740,8 +740,6 @@
   color: var(--muted);
   font-size: calc(11.5px * var(--text-scale));
   font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
 }
 .routine-run-output,
 .routine-run-reply {

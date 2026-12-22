@@ -15,6 +15,7 @@ pub mod channel;
 pub mod chat_model;
 mod events;
 mod features;
+pub mod heads;
 mod host;
 mod notices;
 pub mod people;

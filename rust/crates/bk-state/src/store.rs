@@ -18,7 +18,7 @@ use std::{
     thread,
 };
 
-use bk_base::{Error, Json, JsonMut, Map, Result, Value, js, json, json::whole};
+use bk_base::{Error, Json, JsonMut, Map, Result, Value, js, json::whole};
 use parking_lot::{Mutex, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use rusqlite::{
     Connection, params_from_iter,
@@ -41,9 +41,11 @@ const TAIL: usize = 6;
 
 /// The messages that wait in each chat for the turn under way.
 const QUEUES: &str = "pendingMessages";
-/// Where the guests' of them are kept, each with its place. A version from before guests (0.17.99) takes up every
-/// waiting message as the owner's, with the owner's tools. It neither reads nor changes a key that begins like this one.
-const GUEST_QUEUES: &str = "__guest_messages";
+/// The mark of a waiting message that no host sends by itself: only the person, by hand.
+const BY_HAND: &str = "heldAfterStop";
+/// The mark of a guest's waiting message that has the mark above for nothing but this: a version from before guests
+/// (0.17.99) takes up every waiting message as the owner's, with the owner's tools. Here it goes on waiting its turn.
+const GUEST_HELD: &str = "guestHeld";
 /// What a guest's turn under way is. Its row says that it was stopped, so that such a version doesn't go on with it.
 const GUEST_STATUS: &str = "guestStatus";
 
@@ -723,24 +725,15 @@ impl Saved {
     }
 
     fn key(&mut self, state: &State, key: &str, work: &mut Work<'_>) -> bool {
-        let value = state.keys().get(key);
-        if key != QUEUES {
-            return self.kept(key, value, work);
-        }
-        match value.and_then(apart) {
-            Some((others, guests)) => self.kept(QUEUES, Some(&others), work) | self.kept(GUEST_QUEUES, Some(&guests), work),
-            None => self.kept(QUEUES, value, work) | self.kept(GUEST_QUEUES, None, work),
-        }
-    }
-
-    fn kept(&mut self, key: &str, value: Option<&Value>, work: &mut Work<'_>) -> bool {
-        let Some(value) = value else {
-            let was = self.keys.remove(key).is_some();
-            if was {
+        let Some(value) = state.keys().get(key) else {
+            if self.keys.remove(key).is_some() {
                 work.row(Row::own("kv", key), "DELETE FROM kv WHERE key = ?1", vec![key.to_owned().into()]);
+                return true;
             }
-            return was;
+            return false;
         };
+        let held = (key == QUEUES).then(|| hold_guests(value)).flatten();
+        let value = held.as_ref().unwrap_or(value);
         let row = value.to_string();
         if !differs(self.keys.entry(key.to_owned()).or_default(), mark(&row, 0)) {
             return false;
@@ -962,41 +955,23 @@ fn of_a_guest(marks: &Map) -> bool {
     marks.object("agentOrigin").or_else(|| marks.object("from")).is_some_and(|from| from.text("kind") == Some("guest"))
 }
 
-/// The waiting messages without the guests', and the guests' by chat, each with its place. `None` when none is a guest's.
-fn apart(queues: &Value) -> Option<(Value, Value)> {
-    let guests = |item: &Value| item.as_object().is_some_and(of_a_guest);
-    let queues = queues.as_object()?;
-    if !queues.values().filter_map(Value::as_array).flatten().any(guests) {
+/// The waiting messages as their row has them, when that is another way: with the guests' held.
+fn hold_guests(queues: &Value) -> Option<Value> {
+    let waits = |item: &Value| item.as_object().is_some_and(of_a_guest) && !item.truthy(BY_HAND);
+    if !queues.as_object()?.values().filter_map(Value::as_array).flatten().any(waits) {
         return None;
     }
-    let (mut others, mut theirs) = (Map::new(), Map::new());
-    for (chat, queue) in queues {
-        let items = queue.as_array().map(Vec::as_slice).unwrap_or_default();
-        let (of_guests, rest): (Vec<_>, Vec<_>) = items.iter().enumerate().partition(|(_, item)| guests(item));
-        if of_guests.is_empty() {
-            others.insert(chat.clone(), queue.clone());
-            continue;
-        }
-        theirs.insert(chat.clone(), of_guests.into_iter().map(|(at, item)| json!([at, item])).collect());
-        if !rest.is_empty() {
-            others.insert(chat.clone(), rest.into_iter().map(|(_, item)| item.clone()).collect());
-        }
+    let mut queues = queues.clone();
+    for item in waiting(&mut queues).filter(|item| waits(item)) {
+        item.put(BY_HAND, true);
+        item.put(GUEST_HELD, true);
     }
-    Some((others.into(), theirs.into()))
+    Some(queues)
 }
 
-/// Puts the guests' waiting messages back among the others, each in its place.
-fn together(keys: &mut Map, guests: &Value, there: impl Fn(&str) -> bool) {
-    let queues = keys.entry(QUEUES).or_insert_with(|| Map::new().into());
-    let (Some(guests), Some(queues)) = (guests.as_object(), queues.as_object_mut()) else { return };
-    for (chat, items) in guests.iter().filter(|(chat, _)| there(chat)) {
-        let Some(queue) = queues.entry(chat).or_insert_with(|| Vec::<Value>::new().into()).as_array_mut() else { continue };
-        for kept in items.as_array().into_iter().flatten() {
-            if let (Some(at), Some(item)) = (kept.get(0).and_then(Value::as_u64), kept.get(1)) {
-                queue.insert(usize::try_from(at).map_or(queue.len(), |at| at.min(queue.len())), item.clone());
-            }
-        }
-    }
+/// The waiting messages of every chat.
+fn waiting(queues: &mut Value) -> impl Iterator<Item = &mut Value> {
+    queues.as_object_mut().into_iter().flat_map(|queues| queues.values_mut()).filter_map(Value::as_array_mut).flatten()
 }
 
 /// A run as its row has it, and its status there.
@@ -1256,7 +1231,7 @@ fn parse(text: &str) -> rusqlite::Result<Map> {
 fn load(connection: &Connection, database: &Arc<Database>) -> rusqlite::Result<(State, Saved)> {
     let mut saved = Saved::default();
 
-    let (mut keys, mut guests) = (Map::new(), None);
+    let mut keys = Map::new();
     let mut statement = connection.prepare("SELECT key, value FROM kv ORDER BY rowid")?;
     let mut rows = statement.query([])?;
     while let Some(row) = rows.next()? {
@@ -1264,17 +1239,19 @@ fn load(connection: &Connection, database: &Arc<Database>) -> rusqlite::Result<(
         if let Some(docs) = key.strip_prefix("__empty_").and_then(|name| Docs::ALL.into_iter().find(|docs| docs.key() == name)) {
             saved.empty.insert(docs);
         }
-        if key.starts_with("__") && key != GUEST_QUEUES {
+        if key.starts_with("__") {
             continue;
         }
         match js::parse(&value) {
-            Ok(value) => {
+            Ok(mut value) => {
                 saved.keys.insert(key.clone(), mark(&value.to_string(), 0));
-                if key == GUEST_QUEUES {
-                    guests = Some(value);
-                } else {
-                    keys.insert(key, value);
+                if key == QUEUES {
+                    for item in waiting(&mut value).filter(|item| item.truthy(GUEST_HELD)) {
+                        item.drop_field(GUEST_HELD);
+                        item.drop_field(BY_HAND);
+                    }
                 }
+                keys.insert(key, value);
             }
             Err(error) => tracing::error!(%error, key, "a setting could not be read"),
         }
@@ -1363,10 +1340,6 @@ fn load(connection: &Connection, database: &Arc<Database>) -> rusqlite::Result<(
         saved.run_order.0.insert(id.clone(), number);
         run.steps = Rows::stored(count, Vec::new(), Arc::new(Steps { database: database.clone(), run: id }));
         runs.push(run);
-    }
-
-    if let Some(guests) = guests {
-        together(&mut keys, &guests, |chat| saved.chats.contains_key(chat));
     }
 
     Ok((State::new(bots, chats, runs, docs, keys), saved))

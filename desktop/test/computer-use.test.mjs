@@ -349,7 +349,7 @@ test("implicit window capture and frame emission follow the live viewer", async 
     const result = await ws.computerUse.observe({ pid: 4242 });
     assert.equal(result.screenshot, undefined);
   }
-  assert.deepEqual(readLog().map(c => c.args.include_screenshot), [false, true, false]);
+  assert.deepEqual(readLog().filter(c => c.name === "get_window_state").map(c => c.args.include_screenshot), [false, true, false]);
   assert.deepEqual(frames, [false, true, false]);
 });
 
@@ -980,6 +980,45 @@ test("secureSetValue falls back to foreground delivery on AT-SPI background reje
       return true;
     },
   );
+});
+
+test("a driver that lists windows apart from the apps is asked for them, and an app's front window is read when none is named", async (t) => {
+  const { ws, chat, bot, run, task, readLog } = makeWorkspace(t, { computerUse: true, approval: "all", env: { FAKE_CUA_APART: "1" } });
+  const tools = new Map(ws.sessionTools(bot, chat, run, task).map((tool) => [tool.name, tool]));
+  const { apps, omittedBackground } = JSON.parse(await tools.get("computer_apps").handler({}));
+  // The front window first, and neither a menu nor the mark that something records the screen.
+  assert.deepEqual(apps.map((app) => [app.name, app.windows.map((window) => window.window_id)]), [["Safari", [1005, 1001]], ["Notes", [1002]]]);
+  assert.ok(omittedBackground > 0);
+  assert.equal(JSON.parse(await tools.get("computer_observe").handler({ pid: 4242 })).window_id, 1005);
+  assert.equal(JSON.parse(await tools.get("computer_observe").handler({ pid: 4242, window_id: "1001" })).window_id, 1001);
+  assert.deepEqual(readLog().filter((call) => call.name === "get_window_state").map((call) => call.args.window_id), [1005, 1001]);
+});
+
+test("a key that moved is pressed where it is now, and one of several that are alike only where nothing moved", async (t) => {
+  const file = join(mkdtempSync(join(tmpdir(), "botkins-tree-")), "rows");
+  const keys = ["AXScrollArea [id=StandardInputView;value:5 actions=[press]]", ...[["7", "Seven"], ["Multiply", "Multiply"], ["1", "One"]].map(([label, id]) => `AXButton (${label}) [id=${id} actions=[press]]`), "AXButton [actions=[press]]", "AXButton [actions=[press]]"];
+  const show = (rows) => writeFileSync(file, rows.join("\n"));
+  show(['AXWindow "Calculator" [id=main]', "AXScrollArea [id=StandardResultView actions=[press]]", ...keys]);
+  const { ws, readLog } = makeWorkspace(t, { computerUse: true, approval: "all", env: { FAKE_CUA_TREE_FILE: file } });
+  const cu = ws.computerUse;
+  const press = async (token) => { const args = await cu.preflightAct({ pid: 4242, action: "click", element_token: token }); return cu.act(args); };
+  const pressed = () => readLog().filter((call) => call.name === "click").map((call) => Number(call.args.element_token.split(":")[1]));
+  let { snapshot_id: seen } = await cu.observe({ pid: 4242 });
+  // The first digit takes the line of the last calculation away: every key moves up by one.
+  show(['AXWindow "Calculator" [id=main]', ...keys]);
+  await press(`${seen}:3`);
+  await press(`${seen}:5`);
+  assert.deepEqual(pressed(), [2, 4], "7 and 1, where they are now");
+  await assert.rejects(press(`${seen}:6`), "nothing tells the two buttons without a name apart");
+  // A list with the same button in each row.
+  const list = (rows) => show(['AXWindow "List" [id=main]', ...Array.from({ length: rows }, () => ["AXStaticText (A row) [actions=[press]]", "AXButton (Delete) [actions=[press]]"]).flat()]);
+  list(3);
+  ({ snapshot_id: seen } = await cu.observe({ pid: 4242 }));
+  await press(`${seen}:4`);
+  assert.deepEqual(pressed(), [2, 4, 4], "nothing moved");
+  list(4);
+  await assert.rejects(press(`${seen}:4`), "another row's button is where this one was");
+  assert.equal(pressed().length, 3);
 });
 
 test("computer_apps filters windowless daemons host-side, supports query and deterministic limit, and returns compact metadata", async (t) => {

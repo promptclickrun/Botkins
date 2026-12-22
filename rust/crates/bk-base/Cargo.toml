@@ -9,9 +9,8 @@ publish.workspace = true
 
 [dependencies]
 getrandom.workspace = true
-jiff = "0.2"
+jiff = { version = "0.2", features = ["tzdb-bundle-always"] }
 ryu-js = "1"
-serde.workspace = true
 serde_json.workspace = true
 uuid = { version = "1", features = ["v4"] }
 

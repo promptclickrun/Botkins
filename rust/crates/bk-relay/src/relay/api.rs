@@ -58,7 +58,7 @@ impl Reserved {
     /// Claims `size` bytes of the room in `counter`, which holds at most `limit`. Nothing when there is not that much room.
     #[allow(deprecated)] // `try_update` is newer than the oldest Rust this builds with.
     pub fn take(counter: &Arc<AtomicUsize>, size: usize, limit: usize) -> Option<Self> {
-        counter.fetch_update(Ordering::AcqRel, Ordering::Acquire, |held| held.checked_add(size).filter(|total| *total <= limit)).ok()?;
+        counter.try_update(Ordering::AcqRel, Ordering::Acquire, |held| held.checked_add(size).filter(|total| *total <= limit)).ok()?;
         Some(Self { counter: Some(counter.clone()), size, told: None })
     }
 
@@ -73,7 +73,7 @@ impl Drop for Reserved {
     fn drop(&mut self) {
         if let Some(counter) = &self.counter {
             // A count the test or the socket set on its own may be lower than what is given back: it stops at nothing.
-            let _ = counter.fetch_update(Ordering::AcqRel, Ordering::Acquire, |held| Some(held.saturating_sub(self.size)));
+            let _ = counter.try_update(Ordering::AcqRel, Ordering::Acquire, |held| Some(held.saturating_sub(self.size)));
         }
         if let Some(told) = self.told.take() {
             told(self.size);

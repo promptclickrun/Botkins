@@ -250,6 +250,92 @@ async fn implicit_window_capture_follows_the_live_viewer() {
     assert_eq!(asked, [false, true, false].map(Value::Bool));
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_driver_that_lists_windows_apart_from_the_apps_is_asked_for_them() {
+    let w = world(true);
+    w.driver.apart.store(true, Ordering::SeqCst);
+    let apps = w.computer.apps(None, None).await.expect("apps");
+    let seen: Vec<(&str, Vec<i64>)> = apps
+        .list("apps")
+        .iter()
+        .map(|app| (app.text("name").unwrap(), app.list("windows").iter().filter_map(|window| window.whole("window_id")).collect()))
+        .collect();
+    // The active app first, its front window first, and neither its menus nor the mark of a recording.
+    assert_eq!((seen, apps.whole("omittedBackground")), (vec![("Calculator", vec![2003, 2002]), ("Safari", vec![1001])], Some(2)));
+    let desktop = w.computer.desktop(&json!({}), &Default::default(), None).await.expect("desktop");
+    assert_eq!(desktop.list("windows").iter().map(|window| window.text("title").unwrap()).collect::<Vec<_>>(), ["Tape", "Calculator", "Safari - Sign In"]);
+
+    // A window that isn't named is the app's front one. What is done in it is checked in that window.
+    let read = w.computer.observe(&json!({"pid": 5151}), &Default::default(), None).await.expect("the front window");
+    assert_eq!(read.whole("window_id"), Some(2003));
+    let read = w.computer.observe(&json!({"pid": 5151, "window_id": 2002}), &Default::default(), None).await.expect("the named window");
+    assert_eq!(read.whole("window_id"), Some(2002));
+    w.computer
+        .preflight_act(&json!({"pid": 5151, "action": "click", "element_token": "tok-submit"}), None, false)
+        .await
+        .expect("an action in the window it was read in");
+    assert!(w.computer.preflight_act(&json!({"pid": 5151, "action": "press_key", "key": "Return"}), None, false).await.is_err(), "nothing has the focus");
+    let asked: Vec<Option<i64>> = w.driver.calls("get_window_state").iter().map(|args| args.whole("window_id")).collect();
+    assert_eq!(asked, [Some(2003), Some(2002), Some(2002), Some(2003)]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_key_that_moved_is_pressed_where_it_is_now_and_one_without_a_name_is_not_guessed() {
+    let w = world(true);
+    w.driver.calculator.store(true, Ordering::SeqCst);
+    let read = w.computer.observe(&json!({"pid": 5151}), &Default::default(), None).await.expect("the calculator");
+    let tree = read.text("tree_markdown").expect("a tree").to_owned();
+    let token = |name: &str| format!("{}:{}", read.text("snapshot_id").unwrap(), tree.lines().position(|line| line.contains(name)).expect("a row"));
+    let press = |token: String| {
+        let computer = w.computer.clone();
+        async move {
+            let (args, binding) = computer.preflight_act(&json!({"pid": 5151, "action": "click", "element_token": token}), None, false).await?;
+            computer.act(&args, Some(&binding), &Default::default(), None).await
+        }
+    };
+    // All of it is planned from the one picture of the window, as a person would.
+    for name in ["id=One", "id=Seven", "id=Multiply", "id=Two", "id=Three", "id=Equals"] {
+        press(token(name)).await.unwrap_or_else(|error| panic!("{name}: {error}"));
+    }
+    assert_eq!(*w.driver.pressed.lock(), ["One", "Seven", "Multiply", "Two", "Three", "Equals"]);
+    // Nothing tells which of the two buttons without a name it was: it isn't pressed.
+    let nameless = tree.lines().position(|line| line.contains("AXButton [actions")).expect("a row");
+    assert!(press(format!("{}:{nameless}", read.text("snapshot_id").unwrap())).await.is_err());
+    assert_eq!(w.driver.pressed.lock().len(), 6);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn one_of_several_buttons_that_are_alike_is_pressed_only_where_nothing_moved() {
+    let w = world(true);
+    w.driver.calculator.store(true, Ordering::SeqCst);
+    w.driver.rows.store(3, Ordering::SeqCst);
+    let second = || async {
+        let read = w.computer.observe(&json!({"pid": 5151}), &Default::default(), None).await.expect("the list");
+        format!("{}:4", read.text("snapshot_id").expect("a snapshot"))
+    };
+    let press = |token: String| {
+        let computer = w.computer.clone();
+        async move {
+            let (args, binding) = computer.preflight_act(&json!({"pid": 5151, "action": "click", "element_token": token}), None, false).await?;
+            computer.act(&args, Some(&binding), &Default::default(), None).await
+        }
+    };
+    let token = second().await;
+    press(token).await.expect("nothing moved");
+    assert_eq!(*w.driver.pressed.lock(), ["AXButton (Delete) at 4"]);
+    // A row arrives between the look and the click: another row's button is where this one was.
+    let token = second().await;
+    w.driver.rows.store(4, Ordering::SeqCst);
+    assert!(press(token).await.is_err());
+    // And between the approval and the click.
+    let token = second().await;
+    let (args, binding) =
+        w.computer.preflight_act(&json!({"pid": 5151, "action": "click", "element_token": token}), None, false).await.expect("nothing moved yet");
+    w.driver.rows.store(3, Ordering::SeqCst);
+    assert!(w.computer.act(&args, Some(&binding), &Default::default(), None).await.is_err());
+    assert_eq!(w.driver.pressed.lock().len(), 1);
+}
+
 #[tokio::test]
 async fn closing_stops_the_driver_and_the_gate() {
     let w = world(true);

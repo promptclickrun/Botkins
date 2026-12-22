@@ -5,6 +5,7 @@
 // nothing hidden here is a limit, only a kindness.
 import { FACE_BANDS, faceColors } from "../../../desktop/src/shared/face.ts";
 import { faceRoleVars } from "../../../desktop/src/shared/faceTokens.ts";
+import { keptLook } from "../../link-host/botkin-heads.mjs";
 import { GuestClient, Offline, parseAddress, Refusal } from "./client";
 import { type Letter, type Picked, post } from "./outbox";
 import { rich } from "./text";
@@ -62,15 +63,17 @@ const clock = (at: number) => new Date(at).toLocaleTimeString(undefined, { hour:
 function face(by: { name: string; look?: Look }) {
   const node = el("span", { class: "face", "aria-hidden": "true" });
   const letter = () => node.replaceChildren(el("b", { text: [...by.name][0]?.toUpperCase() ?? "?" }));
-  if (by.look?.head && /^[a-z0-9]{1,24}$/.test(by.look.head)) {
-    const image = el("img", { alt: "", width: 32, height: 32, src: "/s/botkin/" + by.look.head + "-" + (by.look.palette && by.look.palette in SWATCHES ? by.look.palette : "original") + ".webp" });
+  const look = keptLook(by.look);
+  if (look?.head && /^[a-z0-9]{1,24}$/.test(look.head)) {
+    const image = el("img", { alt: "", width: 32, height: 32, src: "/s/botkin/" + look.head + "-" + (look.palette && look.palette in SWATCHES ? look.palette : "original") + ".webp" });
     image.onerror = letter;
     node.append(image);
   } else letter();
   return node;
 }
 /** The Lead's color washes the channel, as it does in the app. */
-function paint(look?: Look) {
+function paint(given?: Look) {
+  const look = keptLook(given);
   const shell = (look?.palette && SWATCHES[look.palette]) || FACE_BANDS[look?.head ?? ""]?.fill || FACE_BANDS.wisp!.fill;
   const vars = faceRoleVars(faceColors({ head: look?.head ?? "", palette: look?.palette ?? "original" }, shell));
   for (const [name, value] of Object.entries(vars)) document.documentElement.style.setProperty(name, value);

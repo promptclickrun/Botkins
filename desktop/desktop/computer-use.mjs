@@ -62,6 +62,30 @@ function hasVisibleWindow(app) {
   return true;
 }
 
+const appsOf = (data) => (Array.isArray(data?.apps) ? data.apps : Array.isArray(data) ? data : []);
+/** Whether the driver said which windows the apps have, as earlier ones did with the apps. */
+const tellsWindows = (data) => appsOf(data).some((app) => Array.isArray(app?.windows) || app?.window_count !== undefined || app?.windowCount !== undefined);
+/**
+ * The windows a person would call an app's own, of those the driver lists (`list_windows`), the front one first:
+ * ordinary ones and panels over them, not a menu, a tooltip or the mark that something records the screen.
+ */
+function ownWindows(listed, pid) {
+  const rank = (window) => [window.is_on_screen === false ? 0 : 1, window.z_index ?? -Infinity, window.title ? 1 : 0];
+  return (listed?.windows ?? [])
+    .filter((window) => window?.pid === pid && [undefined, null, 0, 8].includes(window.layer) && window.kind !== "window_sharing_indicator")
+    .map((window) => ({ window, rank: rank(window) }))
+    .sort((a, b) => { const at = a.rank.findIndex((value, i) => value !== b.rank[i]); return at < 0 ? 0 : a.rank[at] < b.rank[at] ? 1 : -1; })
+    .map(({ window }) => window);
+}
+/** Gives each app the windows that the driver lists apart from the apps. */
+function withWindows(data, listed) {
+  for (const app of appsOf(data)) {
+    if (!app || typeof app !== "object") continue;
+    app.windows = (app.pid > 0 ? ownWindows(listed, app.pid) : []).map((window) => ({ window_id: window.window_id, title: window.title, visible: window.is_on_screen !== false }));
+  }
+  return data;
+}
+
 function matchesAppQuery(app, q) {
   if (!app || typeof app !== "object") return false;
   if (typeof app.name === "string" && app.name.toLowerCase().includes(q)) return true;
@@ -202,6 +226,18 @@ function normalizeRole(role) {
   return typeof role === "string" ? role.trim().toLowerCase().replace(/\s+/g, " ") : "";
 }
 
+const LABEL_FLAGS = /^(?:\s*(?:not_|is_|has_)?(?:focused|keyboard_focus|secure|password|enabled|disabled|checked|selected)\s*(?:=\s*(?:true|false))?\s*[,;]?)+$/i;
+/** What is written in parentheses right after a role: the control's label, or undefined for what earlier drivers have there, such as `(value="5", focused)`. */
+function labelOf(meta) {
+  if (!meta.startsWith("(")) return undefined;
+  const before = meta.indexOf(") [");
+  const end = before >= 0 ? before : meta.endsWith(")") && !meta.includes("=") ? meta.length - 1 : -1;
+  const label = end > 0 ? meta.slice(1, end) : "";
+  return label.trim() && !LABEL_FLAGS.test(label) ? label : undefined;
+}
+/** The app's own name for a control, without a value that is written behind it (`id=Input;value:5`). */
+const idOf = (attrs) => /[[ ]id=([^;\]]*?)(?:;| [a-z_]+=|\]|$)/.exec(attrs)?.[1].trim() || undefined;
+
 function parseTreeMarkdown(markdown, snapshotId) {
   if (typeof markdown !== "string" || !markdown || typeof snapshotId !== "string" || !snapshotId.trim()) return [];
   const prefix = snapshotId.trim();
@@ -216,6 +252,7 @@ function parseTreeMarkdown(markdown, snapshotId) {
     let role = "";
     let title;
     let attrs = "";
+    let label;
 
     const quoteIdx = rest.indexOf('"');
     const bracketIdx = rest.indexOf("[");
@@ -241,6 +278,7 @@ function parseTreeMarkdown(markdown, snapshotId) {
     } else if (metaIdx >= 0) {
       role = rest.slice(0, metaIdx).trim();
       attrs = rest.slice(metaIdx).trim();
+      title = label = labelOf(attrs);
     } else {
       role = rest;
     }
@@ -248,11 +286,14 @@ function parseTreeMarkdown(markdown, snapshotId) {
     // Quoted field contents are data, never state flags.
     const quoted = /\bvalue\s*=\s*("(?:[^"\\]|\\.)*")/.exec(attrs);
     attrs = attrs.replace(/"(?:[^"\\]|\\.)*"/g, "");
+    const id = idOf(attrs);
+    const attrSecure = Boolean(attrs) && /\b(?:secure|is_?secure|password|is_?password)\b(?!\s*=\s*false)/i.test(attrs);
+    // A label is no flag. (One that speaks of a password still makes the field secure.)
+    if (label !== undefined) attrs = attrs.slice(attrs.indexOf(") [") + 1 || attrs.length);
     const focused =
       Boolean(attrs) &&
       !/\b(?:focused|is_focused|has_keyboard_focus)\s*=\s*false\b|\bnot_focused\b/i.test(attrs) &&
       /\bfocused\b|\b(?:is_focused|has_keyboard_focus)\s*=\s*true\b/i.test(attrs);
-    const attrSecure = Boolean(attrs) && /\b(?:secure|is_?secure|password|is_?password)\b(?!\s*=\s*false)/i.test(attrs);
     const secure = attrSecure || isSecureNode({ role });
     const flag = (name) => {
       const match = new RegExp(`\\b${name}\\s*=\\s*(true|false)\\b`, "i").exec(attrs);
@@ -269,6 +310,7 @@ function parseTreeMarkdown(markdown, snapshotId) {
       value, checked: flag("checked"), enabled: flag("enabled"), selected: flag("selected"),
       role: role || undefined,
       title,
+      id,
     });
   }
   return nodes;
@@ -303,6 +345,7 @@ function collectNodes(value, out = [], depth = 0, seenTokens = null) {
         value.hasKeyboardFocus === true,
       role: typeof value.role === "string" ? value.role : typeof value.subrole === "string" ? value.subrole : undefined,
       title: typeof value.title === "string" ? value.title : typeof value.label === "string" ? value.label : undefined,
+      id: typeof value.id === "string" ? value.id : undefined,
     });
   }
   for (const key of ["children", "elements", "nodes", "tree", "root", "window", "windows"]) {
@@ -973,7 +1016,7 @@ export class ComputerUse {
       if (publicRead) {
         this.#observed.delete(key);
         this.#observed.set(key, { secure: node.secure, role: node.role, title: node.secure ? undefined : node.title,
-          app, windowTitle, windowId: resolvedWindowId });
+          id: node.id, among: nodes.length, app, windowTitle, windowId: resolvedWindowId });
         if (this.#observed.size > MAX_TRACKED_TOKENS) this.#observed.delete(this.#observed.keys().next().value);
       }
       if (node.focused) {
@@ -995,16 +1038,26 @@ export class ComputerUse {
   #resolveFreshNode(pid, requestedToken, fresh, cached = this.#observed.get(`${pid}:${requestedToken}`)) {
     const match = SNAPSHOT_TOKEN_RE.exec(requestedToken);
     const token = match && fresh.snapshotId && cached ? `${fresh.snapshotId}:${match[2]}` : requestedToken;
-    const node = fresh.nodes.find(n => n.token === token);
-    if (!node || !cached) return node ?? null;
-    // Neither an unchanged index nor an unchanged revision proves identity.
-    if (cached.windowId !== fresh.windowId || cached.app !== fresh.app ||
-        normalizeRole(cached.role) !== normalizeRole(node.role) || cached.secure !== node.secure ||
-        (!node.secure && cached.title !== node.title)) return null;
-    return node;
+    const there = fresh.nodes.find(n => n.token === token);
+    if (!cached) return there ?? null;
+    if (cached.windowId !== fresh.windowId || cached.app !== fresh.app) return null;
+    const same = (node) => normalizeRole(cached.role) === normalizeRole(node.role) && cached.secure === node.secure &&
+      cached.id === node.id && (node.secure || cached.title === node.title);
+    const here = there && same(there) ? there : null;
+    // A driver whose tokens are the controls' own names one control with each.
+    if (!match) return here;
+    // Neither an unchanged index nor an unchanged revision proves identity. Its label or the app's own name for it does, when no
+    // other has the same: then it is found where it is now. (The first digit in a calculator takes a line away and moves every key
+    // by one.) One of several that are alike, such as the "Delete" of each row of a list, and one without a name, can only be where
+    // it was, among as many as there were.
+    const named = !!cached.id || (!cached.secure && !!cached.title?.trim());
+    const alike = fresh.nodes.filter(same);
+    if (alike.length === 1 && named) return alike[0];
+    return cached.among === fresh.nodes.length ? here : null;
   }
 
   async #inspectWindowNoScreenshot(pid, windowId, { signal } = {}) {
+    windowId = await this.#windowToRead(pid, windowId, { signal });
     const wid = driverWindowId(windowId);
     const callArgs = {
       pid,
@@ -1141,7 +1194,7 @@ export class ComputerUse {
       app: fresh.app, windowTitle: fresh.windowTitle, step, generation: this.#generation.signal,
       focused: validated.element_token ? undefined : fresh.resolvedToken,
       meta: fresh.target && { app: fresh.app, windowId: fresh.windowId, role: fresh.target.role,
-        secure: fresh.target.secure, title: fresh.target.secure ? undefined : fresh.target.title },
+        secure: fresh.target.secure, title: fresh.target.secure ? undefined : fresh.target.title, id: fresh.target.id, among: fresh.nodes.length },
     };
     return validated;
   }
@@ -1158,14 +1211,28 @@ export class ComputerUse {
   async apps(rawArgs = {}, { signal } = {}) {
     const normalized = normalizeAppsArgs(rawArgs ?? {});
     const { data } = await this.#call("list_apps", {}, { signal });
+    if (!tellsWindows(data)) {
+      // An earlier driver has no such tool.
+      const listed = await this.#call("list_windows", {}, { signal }).catch(() => null);
+      if (listed) withWindows(data, listed.data);
+    }
     return filterComputerApps(data, normalized);
+  }
+
+  /** The id of the window to read: the one that is named, or the app's front one. The driver takes none without it. */
+  async #windowToRead(pid, windowId, { signal } = {}) {
+    if (windowId !== undefined && windowId !== null) return windowId;
+    const listed = await this.#call("list_windows", { pid }, { signal }).catch(() => null);
+    const front = ownWindows(listed?.data, pid)[0]?.window_id;
+    return front === undefined || front === null ? windowId : String(front);
   }
 
   async observe(args = {}, { botId, botName, signal } = {}) {
     if (!Number.isInteger(args.pid) || args.pid < 1) throw new Error("pid must be a positive integer.");
     const includeScreenshot = args.include_screenshot === true;
     const filtered = typeof args.query === "string" && args.query.trim().length > 0;
-    const wid = driverWindowId(args.window_id);
+    const windowId = await this.#windowToRead(args.pid, args.window_id, { signal });
+    const wid = driverWindowId(windowId);
     const callArgs = {
       pid: args.pid,
       ...(wid !== undefined && { window_id: wid }),
@@ -1174,7 +1241,7 @@ export class ComputerUse {
       include_screenshot: includeScreenshot || this.#viewing(),
     };
     const { data: raw, image } = await this.#call("get_window_state", callArgs, { signal });
-    const meta = this.#rememberObserved(args.pid, args.window_id, raw, { filtered, publicRead: true });
+    const meta = this.#rememberObserved(args.pid, windowId, raw, { filtered, publicRead: true });
     const data = redactSecureFields(raw);
     this.#emitActivity(
       {

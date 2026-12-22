@@ -114,7 +114,7 @@ test("a damaged private face falls back in the renderer without suppressing othe
   const warn = t.mock.method(console, "warn", () => {});
   const desktop = downloadedFaces(dataDir);
   const renderer = botkinRenderer(undefined, desktop.source);
-  assert.equal(renderer.lookId({ head: broken }), renderer.lookId({ head: "beacon" }));
+  assert.equal(renderer.lookId({ head: broken }), renderer.lookId({ head: "brim" }));
   assert.ok(warn.mock.callCount());
   assert.throws(() => avatarStudio({ dataDir }).read({ id: broken, format: "drawing" }), SyntaxError);
   const fetch = t.mock.method(globalThis, "fetch", async () => new Response(JSON.stringify({ schemaVersion: 1, collections: [] })));

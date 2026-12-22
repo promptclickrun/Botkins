@@ -32,6 +32,13 @@ pub const CAPABILITIES_VERSION: i64 = 1;
 pub const LIST_FILES_VERSION: i64 = 1;
 pub const MAX_AUDIT_ENTRIES: usize = 250;
 pub const WEEK: i64 = 7 * 24 * 60 * 60 * 1000;
+/// How long the output of a job is kept after its end for the computer that asked, which reads it at once or when it is
+/// back from a restart. All of what is kept is written again whenever a job moves on, so it can't be a week of outputs.
+pub const OUTPUT_KEPT: i64 = 60 * 60 * 1000;
+/// The same once it was given to that computer: long enough to ask again after an answer that got lost.
+pub const OUTPUT_READ: i64 = 5 * 60 * 1000;
+/// What is left of an older job: the guard against doing it twice.
+const GUARD: [&str; 10] = ["id", "host", "kind", "operation", "controlAction", "fingerprint", "createdAt", "finishedAt", "status", "_audited"];
 /// The state's key for what the node keeps.
 pub const KEY: &str = "nodeHost";
 
@@ -201,6 +208,10 @@ impl Data {
                 }
             }
             row.drop_field("ask");
+            if !active(row) && row.has("fingerprint") && !row.has("finishedAt") {
+                let created = row.at("createdAt").clone();
+                row.put("finishedAt", created);
+            }
         }
         for job in &mut data.jobs {
             if job.text("status") == Some("running") {
@@ -213,8 +224,33 @@ impl Data {
         data
     }
 
+    /// Adds a job, and lets go of what is no longer needed of the others.
+    pub fn add_record(&mut self, row: Value, now: i64) {
+        let since = |row: &Value, key: &str| row.number(key).map(|at| now as f64 - at);
+        self.records.retain(|row| active(row) || since(row, "createdAt").is_some_and(|age| age <= WEEK as f64));
+        for row in &mut self.records {
+            // One that ended before its end was noted counts from its beginning.
+            let ended = since(row, "finishedAt").or_else(|| since(row, "createdAt")).unwrap_or(f64::MAX);
+            let needed = ended < OUTPUT_KEPT as f64 && since(row, "readAt").is_none_or(|read| read < OUTPUT_READ as f64);
+            if active(row) || needed || !(row.has("result") || row.has("params")) {
+                continue;
+            }
+            let mut kept: Map = GUARD.iter().filter(|key| row.has(key)).map(|key| ((*key).to_owned(), row.at(key).clone())).collect();
+            kept.set("error", Some(row.at("error").clone()).filter(truthy));
+            if row.text("status") == Some("completed") {
+                kept.put("result", json!({"note": "This was done before. Its output is no longer kept."}));
+            }
+            *row = Value::Object(kept);
+        }
+        self.records.push(row);
+    }
+
     /// What is written to the state, or nothing when the node was never set up.
     pub fn persisted(&mut self) -> Option<Value> {
+        // Each change of a job is written down at once, so this is when it ended.
+        for row in self.records.iter_mut().filter(|row| !active(row) && row.has("fingerprint") && !row.has("finishedAt")) {
+            row.put("finishedAt", now_ms());
+        }
         if self.imports.len() > 100 {
             let mut keys: Vec<String> = self.imports.keys().cloned().collect();
             keys.sort_by(|a, b| {

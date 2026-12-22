@@ -38,8 +38,9 @@ impl Fetch for NoFetch {
 }
 
 fn node() -> Option<PathBuf> {
-    [PathBuf::from("/opt/homebrew/opt/node@24/bin/node"), PathBuf::from("node")]
-        .into_iter()
+    let on_path = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()).map(|folder| folder.join("node")).collect::<Vec<_>>();
+    std::iter::once(PathBuf::from("/opt/homebrew/opt/node@24/bin/node"))
+        .chain(on_path)
         .find(|node| Command::new(node).arg("--version").output().is_ok_and(|out| out.status.success()))
 }
 

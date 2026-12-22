@@ -16,7 +16,7 @@ use std::{
 };
 
 use async_trait::async_trait;
-use bk_base::{Error, Json, JsonMut, Map, Result, Value, json, time::now_ms};
+use bk_base::{Error, Json, JsonMut, Map, Result, Value, json, os, time::now_ms};
 use bk_cards::{
     Cards,
     apps::Apps,
@@ -326,7 +326,7 @@ pub struct ToWindows {
 /// How long what came into memory stays there after nobody needs it, for who switches back.
 const GRACE: Duration = Duration::from_secs(10);
 
-/// Lets go of the histories that nobody looks at any more.
+/// Lets go of the histories that nobody looks at any more, and of the memory they had.
 ///
 /// It looks when earlier rows came into memory, when a chat goes out of view or a turn ends, and
 /// when the lease ends by which a device keeps one of these chats. So a chat that stays open costs
@@ -383,6 +383,8 @@ pub(crate) fn rest_history(ws: &Arc<Workspace>, windows: &Arc<Windows>, linked: 
             if left.get() {
                 store.look_again();
             }
+            // What the turn or the start needed besides goes back to the system too.
+            tokio::task::spawn_blocking(os::give_back_memory);
             lease = Some(end.get()).filter(|end| *end < i64::MAX);
         }
     });

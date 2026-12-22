@@ -31,13 +31,12 @@ pub struct World {
     turns: parking_lot::Mutex<HashMap<String, (Arc<Turn>, usize)>>,
 }
 
+/// The example program that plays the server. Cargo puts it in `examples` beside its other results, some folders above
+/// this test: how many depends on its version.
 fn example() -> PathBuf {
-    let mut path = std::env::current_exe().expect("the test's own path");
-    path.pop();
-    path.pop();
-    path.push("examples");
-    path.push("app_server");
-    path
+    let here = std::env::current_exe().expect("the test's own path");
+    let name = format!("examples/app_server{}", std::env::consts::EXE_SUFFIX);
+    here.ancestors().map(|folder| folder.join(&name)).find(|path| path.exists()).expect("build the example first: cargo test -p bk-mcpapps builds it")
 }
 
 impl World {

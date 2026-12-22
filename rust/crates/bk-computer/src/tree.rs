@@ -6,7 +6,7 @@
 use std::{collections::HashSet, sync::LazyLock};
 
 use base64::{Engine as _, alphabet, engine::GeneralPurpose, engine::GeneralPurposeConfig};
-use bk_base::{Error, Json, Map, Result, Value, js, json};
+use bk_base::{Error, Json, JsonMut, Map, Result, Value, js, json};
 use regex::Regex;
 
 /// JavaScript's `\s`.
@@ -34,6 +34,8 @@ pub struct Node {
     pub selected: Option<bool>,
     pub role: Option<String>,
     pub title: Option<String>,
+    /// The name the app itself has for it, which no language or value changes.
+    pub id: Option<String>,
 }
 
 impl Node {
@@ -51,6 +53,7 @@ impl Node {
             selected: value.flag("selected"),
             role: text("role"),
             title: text("title"),
+            id: text("id"),
         }
     }
 
@@ -62,7 +65,7 @@ impl Node {
         }
         out.insert("secure".into(), self.secure.into());
         out.insert("focused".into(), self.focused.into());
-        for (key, value) in [("value", &self.value), ("role", &self.role), ("title", &self.title)] {
+        for (key, value) in [("value", &self.value), ("role", &self.role), ("title", &self.title), ("id", &self.id)] {
             if let Some(value) = value {
                 out.insert(key.into(), value.clone().into());
             }
@@ -92,6 +95,48 @@ pub fn has_visible_window(app: &Value) -> bool {
         }
     }
     !(app.no("running") || app.yes("background"))
+}
+
+/// Whether the driver said which windows the apps have, as earlier ones did with the apps.
+pub fn tells_windows(data: &Value) -> bool {
+    let apps = data.at("apps").as_array().or_else(|| data.as_array());
+    apps.into_iter().flatten().any(|app| app.at("windows").is_array() || app.has("window_count") || app.has("windowCount"))
+}
+
+/// The windows a person would call an app's own, of those the driver lists, the front one first: ordinary ones and
+/// panels over them, not a menu, a tooltip or the mark that something records the screen.
+fn own_windows(listed: &Value, pid: i64) -> Vec<&Value> {
+    let own = |window: &&Value| {
+        window.whole("pid") == Some(pid)
+            && window.whole("layer").is_none_or(|layer| layer == 0 || layer == 8)
+            && window.text("kind") != Some("window_sharing_indicator")
+    };
+    let mut windows: Vec<&Value> = listed.list("windows").iter().filter(own).collect();
+    windows
+        .sort_by_key(|window| std::cmp::Reverse((!window.no("is_on_screen"), window.whole("z_index").unwrap_or(i64::MIN), window.filled("title").is_some())));
+    windows
+}
+
+/// Gives each app the windows that the driver lists apart from the apps (`list_windows`).
+pub fn with_windows(data: &mut Value, listed: &Value) {
+    let apps = match data {
+        Value::Array(apps) => Some(apps),
+        data => data.get_mut("apps").and_then(Value::as_array_mut),
+    };
+    for app in apps.into_iter().flatten().filter(|app| app.is_object()) {
+        let pid = app.whole("pid").filter(|pid| *pid > 0);
+        let windows = pid.map(|pid| own_windows(listed, pid)).unwrap_or_default();
+        let windows: Vec<Value> = windows
+            .into_iter()
+            .map(|window| json!({"window_id": window.at("window_id"), "title": window.at("title"), "visible": !window.no("is_on_screen")}))
+            .collect();
+        app.put("windows", windows);
+    }
+}
+
+/// The window of an app that is meant when none is named: the front one.
+pub fn front_window(listed: &Value, pid: i64) -> Option<Value> {
+    own_windows(listed, pid).first().map(|window| window.at("window_id").clone()).filter(|id| !id.is_null())
 }
 
 fn matches_app_query(app: &Value, query: &str) -> bool {
@@ -291,6 +336,27 @@ fn flag(attrs: &str, which: usize) -> Option<bool> {
     Some(&found[1] == "true")
 }
 
+/// What is written in parentheses right after a role: the control's label, or `None` for what earlier drivers have there,
+/// such as `(value="5", focused)`.
+fn label_of(meta: &str) -> Option<&str> {
+    static FLAGS: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+            r"(?i)^(?:\s*(?:not_|is_|has_)?(?:focused|keyboard_focus|secure|password|enabled|disabled|checked|selected)\s*(?:=\s*(?:true|false))?\s*[,;]?)+$",
+        )
+        .expect("a fixed pattern")
+    });
+    let inside = meta.strip_prefix('(')?;
+    let end = inside.find(") [").or_else(|| inside.strip_suffix(')').filter(|inside| !inside.contains('=')).map(str::len))?;
+    let label = &inside[..end];
+    (!js::trim(label).is_empty() && !FLAGS.is_match(label)).then_some(label)
+}
+
+/// The app's own name for a control, without a value that is written behind it (`id=Input;value:5`).
+fn id_of(attrs: &str) -> Option<String> {
+    static ID: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[\[ ]id=([^;\]]*?)(?:;| [a-z_]+=|\]|$)").expect("a fixed pattern"));
+    ID.captures(attrs).map(|found| js::trim(&found[1]).to_owned()).filter(|id| !id.is_empty())
+}
+
 /// The controls of a window written as an indented list (`[3] button "Save" focused`), with tokens made from the snapshot's id.
 pub fn parse_tree_markdown(markdown: &Value, snapshot_id: &Value) -> Vec<Node> {
     let (Some(markdown), Some(snapshot)) = (markdown.as_str().filter(|text| !text.is_empty()), snapshot_id.as_str()) else { return Vec::new() };
@@ -307,7 +373,7 @@ pub fn parse_tree_markdown(markdown: &Value, snapshot_id: &Value) -> Vec<Node> {
             continue;
         }
         let role;
-        let mut title = None;
+        let (mut title, mut labelled) = (None, false);
         let attrs;
         let quote = rest.find('"');
         let meta = [rest.find('['), rest.find('(')].into_iter().flatten().min();
@@ -338,6 +404,8 @@ pub fn parse_tree_markdown(markdown: &Value, snapshot_id: &Value) -> Vec<Node> {
             (_, Some(meta)) => {
                 role = js::trim(&rest[..meta]).to_owned();
                 attrs = js::trim(&rest[meta..]).to_owned();
+                title = label_of(&attrs).map(str::to_owned);
+                labelled = title.is_some();
             }
             _ => {
                 role = rest.to_owned();
@@ -347,8 +415,11 @@ pub fn parse_tree_markdown(markdown: &Value, snapshot_id: &Value) -> Vec<Node> {
         // Quoted field contents are data, never state flags.
         let quoted = QUOTED_VALUE.captures(&attrs).map(|found| found[1].to_owned());
         let attrs = QUOTED.replace_all(&attrs, "").into_owned();
+        let id = id_of(&attrs);
         let low = lower(&attrs);
-        let focused = !attrs.is_empty() && !NOT_FOCUSED.is_match(&low) && FOCUSED.is_match(&low);
+        // A label is no flag. (One that speaks of a password still makes the field secure.)
+        let label = if labelled { low.find(") [").map_or(low.len(), |end| end + 1) } else { 0 };
+        let focused = !NOT_FOCUSED.is_match(&low[label..]) && FOCUSED.is_match(&low[label..]);
         let attr_secure = !attrs.is_empty() && SECURE_FLAG.find_iter(&low).any(|found| !FALSE_AFTER.is_match(&low[found.end()..]));
         let secure = attr_secure || secure_role(&role);
         let value = if secure { None } else { quoted.and_then(|text| serde_json::from_str::<String>(&text).ok()) };
@@ -358,11 +429,12 @@ pub fn parse_tree_markdown(markdown: &Value, snapshot_id: &Value) -> Vec<Node> {
             secure,
             focused,
             value,
-            checked: flag(&low, 0),
-            enabled: flag(&low, 1),
-            selected: flag(&low, 2),
+            checked: flag(&low[label..], 0),
+            enabled: flag(&low[label..], 1),
+            selected: flag(&low[label..], 2),
             role: (!role.is_empty()).then_some(role),
             title,
+            id,
         });
     }
     nodes
@@ -411,6 +483,7 @@ fn collect(value: &Value, out: &mut Vec<Node>, depth: usize, seen: &mut HashSet<
             focused: ["focused", "is_focused", "isFocused", "has_keyboard_focus", "hasKeyboardFocus"].iter().any(|key| value.yes(key)),
             role: value.text("role").or_else(|| value.text("subrole")).map(str::to_owned),
             title: value.text("title").or_else(|| value.text("label")).map(str::to_owned),
+            id: value.text("id").map(str::to_owned),
         });
     }
     for key in ["children", "elements", "nodes", "tree", "root", "window", "windows"] {

@@ -39,7 +39,7 @@ export function FlowsPage() {
           ))}
           {!groups.length && (
             <View style={{ alignItems: "flex-start", gap: space.md }}>
-              <T style={[type.title, { fontSize: 24, lineHeight: 29 }]}>{flows.length ? "Nothing here for this bot" : "Nothing runs on its own yet"}</T>
+              <T style={[type.title, { fontSize: 24, lineHeight: 29, letterSpacing: -0.4 }]}>{flows.length ? "Nothing here for this bot" : "Nothing runs on its own yet"}</T>
               <T color="muted">A flow is something a bot does on a schedule, or when something happens.</T>
               {create && <Pill title="New flow" icon={Plus} onPress={create} />}
             </View>
@@ -68,7 +68,7 @@ const FlowRow = memo(function FlowRow({ flow, bot }: { flow: Flow; bot?: Bot }) 
           {bot ? <BotAvatar bot={bot} size={44} still badge={false} /> : <WorkflowIcon size={24} color={colors.ink} />}
         </View>
         <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-          <T style={[type.title, { fontSize: 18, lineHeight: 23 }]} numberOfLines={flow.kind === "schedule" ? 2 : undefined}>{flow.name}</T>
+          <T style={[type.title, { fontSize: 18, lineHeight: 23, letterSpacing: -0.2 }]} numberOfLines={flow.kind === "schedule" ? 2 : undefined}>{flow.name}</T>
           <T variant="subhead">{triggerLine(flow)}</T>
           {!!who && <T variant="footnote" color="muted">{who}</T>}
           <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: space.sm, rowGap: 2, marginTop: 4 }}>
@@ -83,7 +83,7 @@ const FlowRow = memo(function FlowRow({ flow, bot }: { flow: Flow; bot?: Bot }) 
         </View>
       </Tap>
       {flow.status !== "finished" && canManage ? (
-        <Switch value={flow.enabled} accessibilityLabel={flow.name + (flow.enabled ? ", on" : ", paused")} {...switchColors(colors, flow.enabled)}
+        <Switch style={{ alignSelf: "center" }} value={flow.enabled} accessibilityLabel={flow.name + (flow.enabled ? ", on" : ", paused")} {...switchColors(colors, flow.enabled)}
           onValueChange={() => {
             haptic.select();
             void attempt(toggleFlow(flow));

@@ -130,7 +130,7 @@ impl Watchdog {
                     // Only an answer counts. After a stop the count is -1 and stays there.
                     if answered {
                         #[allow(deprecated)] // `try_update` is newer than the oldest Rust this builds with.
-                        let _ = beats.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |now| (now >= 0).then_some(now + 1));
+                        let _ = beats.try_update(Ordering::SeqCst, Ordering::SeqCst, |now| (now >= 0).then_some(now + 1));
                     }
                 }
             }));

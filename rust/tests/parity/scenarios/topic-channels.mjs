@@ -249,7 +249,7 @@ export default [
       await h.sleep(1500);
       h.keep("tools", toolsOf(h, name));
       await h.host.kill();
-      const again = await (h.host.kind === "js" ? startJs : startRust)({ folder: h.host.root });
+      const again = await (h.host.kind === "js" ? startJs : startRust)({ env: h.host.asked, folder: h.host.root });
       try {
         const next = await phone(again, undefined, h.pairing);
         try {

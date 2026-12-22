@@ -23,6 +23,16 @@ pub struct Fake {
     pub log: Mutex<Vec<(String, Value)>>,
     /// The label of the first control changes after this many reads of a window.
     pub changed: AtomicBool,
+    /// It answers as the driver does since 0.83: the apps without their windows, which it lists apart, and it reads no
+    /// window that isn't named.
+    pub apart: AtomicBool,
+    /// It shows a calculator, as the driver writes one: a line of the last calculation goes away with the first key, and
+    /// every key moves up by one. What was pressed is kept.
+    pub calculator: AtomicBool,
+    /// It shows a list with this many rows instead, each with a "Delete" that nothing tells from the others.
+    pub rows: AtomicUsize,
+    pub pressed: Mutex<Vec<String>>,
+    pub reads: AtomicUsize,
     pub focused: Mutex<HashMap<i64, String>>,
     pub stopped: AtomicUsize,
 }
@@ -47,7 +57,86 @@ impl Driver for Fake {
                 return Err(reason);
             }
             let pid = args.at("pid").as_i64().unwrap_or(4242);
+            let apart = self.apart.load(Ordering::SeqCst);
+            let rows = || {
+                let list = self.rows.load(Ordering::SeqCst);
+                if list > 0 {
+                    let row = |_| [("AXStaticText (A row)".to_owned(), ""), ("AXButton (Delete)".to_owned(), "")];
+                    return std::iter::once(("AXWindow \"List\"".to_owned(), "main")).chain((0..list).flat_map(row)).collect::<Vec<_>>();
+                }
+                let pressed = self.pressed.lock();
+                let mut rows = vec![("AXWindow \"Calculator\"".to_owned(), "main")];
+                if pressed.is_empty() {
+                    rows.push(("AXScrollArea".to_owned(), "StandardResultView"));
+                }
+                rows.push(("AXScrollArea".to_owned(), "StandardInputView;value:5"));
+                rows.extend(
+                    [
+                        ("(Delete)", "Delete"),
+                        ("(7)", "Seven"),
+                        ("(Multiply)", "Multiply"),
+                        ("(1)", "One"),
+                        ("(2)", "Two"),
+                        ("(3)", "Three"),
+                        ("(Equals)", "Equals"),
+                    ]
+                    .map(|(label, id)| (format!("AXButton {label}"), id)),
+                );
+                rows.extend([("AXButton".to_owned(), ""), ("AXButton".to_owned(), "")]);
+                rows
+            };
             match name {
+                "get_window_state" if self.calculator.load(Ordering::SeqCst) => {
+                    let lines: Vec<String> = rows()
+                        .iter()
+                        .enumerate()
+                        .map(|(at, (row, id))| format!("- [{at}] {row} [{}actions=[press]]", if id.is_empty() { String::new() } else { format!("id={id} ") }))
+                        .collect();
+                    let snapshot = format!("s{:08x}", self.reads.fetch_add(1, Ordering::SeqCst) + 1);
+                    Ok(payload_reply(
+                        json!({"pid": pid, "app_name": "Calculator", "window_id": 2002, "title": "Calculator", "snapshot_id": snapshot, "tree_markdown": lines.join("\n")}),
+                        false,
+                    ))
+                }
+                "click" if self.calculator.load(Ordering::SeqCst) => {
+                    let token = args.text("element_token").unwrap_or_default();
+                    let latest = format!("s{:08x}:", self.reads.load(Ordering::SeqCst));
+                    let Some(at) = token.strip_prefix(&latest).and_then(|at| at.parse::<usize>().ok()) else {
+                        return Err(Error::new(format!("stale token {token}")));
+                    };
+                    let (row, id) = rows()[at].clone();
+                    self.pressed.lock().push(if self.rows.load(Ordering::SeqCst) > 0 {
+                        format!("{row} at {at}")
+                    } else if id.is_empty() {
+                        row
+                    } else {
+                        id.to_owned()
+                    });
+                    Ok(payload_reply(json!({"ok": true, "pid": pid, "window_id": 2002, "delivery_mode": "background"}), false))
+                }
+                "list_apps" if apart => {
+                    let app = |pid: i64, name: &str, active: bool| json!({"pid": pid, "name": name, "kind": "desktop", "active": active, "running": pid > 0});
+                    Ok(payload_reply(
+                        json!({"apps": [app(4242, "Safari", false), app(5151, "Calculator", true), app(8888, "Helper", false), app(0, "Chess", false)]}),
+                        false,
+                    ))
+                }
+                "list_windows" if apart => {
+                    let window = |id: i64, pid: i64, title: &str, layer: i64, shown: bool, z: Option<i64>| json!({"window_id": id, "pid": pid, "title": title, "layer": layer, "is_on_screen": shown, "z_index": z});
+                    let mut mark = window(2009, 5151, "", 0, true, Some(99));
+                    mark["kind"] = "window_sharing_indicator".into();
+                    let all = [
+                        window(2001, 5151, "", 103, true, Some(50)),
+                        window(2002, 5151, "Calculator", 0, true, Some(3)),
+                        window(2003, 5151, "Tape", 0, true, Some(7)),
+                        window(1001, 4242, "Safari - Sign In", 0, true, Some(5)),
+                        window(2004, 8888, "Hidden", 0, false, None),
+                        mark,
+                    ];
+                    let own = |window: &Value| !args.has("pid") || window.at("pid") == args.at("pid");
+                    Ok(payload_reply(json!({"current_space_id": 1, "windows": all.into_iter().filter(own).collect::<Vec<_>>()}), false))
+                }
+                "get_window_state" if apart && !args.has("window_id") => Err(Error::new("Missing required integer field: window_id")),
                 "list_apps" => {
                     let apps = json!([
                         {"pid": 4242, "name": "Safari", "bundle_id": "com.apple.Safari", "kind": "window", "active": true, "running": true, "windows": [{"window_id": 1001, "title": "Safari - Sign In", "visible": true}]},

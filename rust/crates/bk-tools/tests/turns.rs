@@ -424,9 +424,12 @@ async fn a_tool_a_turn_was_given_is_checked_again_when_it_runs() {
     assert_eq!(world.log.calls.lock().len(), 2, "only the first call ran the tool");
 }
 
+/// One thing a computer driver did: the driver, what it did, its answer, and for whom.
+type Did = (String, String, Option<Value>, Value);
+
 /// What the computer drivers did, as the workspace was told of it.
 #[derive(Default)]
-struct Counts(Mutex<Vec<(String, String, Option<Value>, Value)>>);
+struct Counts(Mutex<Vec<Did>>);
 
 impl Automation for Counts {
     fn called(&self, driver: &str, name: &str, _args: &Value, answer: Option<&Value>, _ms: u64, who: &Value) {

@@ -116,7 +116,7 @@ async function withExternal(env) {
   return { external: port, env: { ...env, BOTKINS_EXTERNAL_PORT: String(port), BOTKINS_EXTERNAL_TRIAL: "1" } };
 }
 
-/** A host as a child process: { kind, root, port, url, call(method, args), stop() }. */
+/** A host as a child process: { kind, asked (the environment it was asked for), root, port, url, call(method, args), stop() }. */
 export async function startJs({ env: asked = {}, folder } = {}) {
   const { env, external } = await withExternal(asked);
   const root = folder ?? realpathSync(mkdtempSync(join(tmpdir(), "bk-js-")));
@@ -171,7 +171,7 @@ export async function startJs({ env: asked = {}, folder } = {}) {
     (control ?? child.stdin).write(JSON.stringify({ id, ...body }) + "\n");
   });
   return {
-    kind: "js", root, port, url, external, border,
+    kind: "js", asked, root, port, url, external, border,
     call: async (method, args = []) => (border ? border.here(await ask({ do: "call", method, args: border.there(args) })) : ask({ do: "call", method, args })),
     handlers: () => ask({ do: "handlers" }),
     /** The owner's profile, on a host that knows a service for it (BOTKINS_PROFILE_ORIGIN). */
@@ -276,7 +276,7 @@ export async function startRust({ env: asked = {}, folder, port: wanted = 0 } = 
   const { port } = await listening();
   const paired = await call("startPhonePairing");
   return {
-    kind: "rust", root, port, url: paired.pairing.url, external,
+    kind: "rust", asked, root, port, url: paired.pairing.url, external,
     call, ctl, until, listening, border,
     pair: async () => (await call("startPhonePairing")).pairing.url,
     handlers: async () => (await ctl("methods")).methods,

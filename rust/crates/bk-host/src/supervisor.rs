@@ -144,7 +144,7 @@ async fn keep_alive(spec: ChildSpec, timing: Timing, stop: CancellationToken) ->
         }
         let started = Instant::now();
         let mut command = Command::new(&spec.program);
-        command.args(&spec.args).envs(spec.env.iter().cloned()).stdin(Stdio::piped()).kill_on_drop(true);
+        command.args(&spec.args).envs(bk_base::os::FRUGAL.iter().copied()).envs(spec.env.iter().cloned()).stdin(Stdio::piped()).kill_on_drop(true);
         let (mut child, mut tree) = match Tree::new(&mut command).and_then(|tree| Ok((command.spawn()?, tree))) {
             Ok(started) => started,
             Err(error) => {

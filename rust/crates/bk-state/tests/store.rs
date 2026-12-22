@@ -393,11 +393,12 @@ async fn a_refused_message_keeps_its_run_and_its_queue_back_and_is_saved_once_la
 }
 
 #[tokio::test]
-async fn a_version_from_before_guests_finds_no_words_of_a_guest_to_take_up() {
+async fn a_version_from_before_guests_takes_up_no_words_of_a_guest() {
     let folder = tempfile::tempdir().unwrap();
     let store = open(folder.path());
     let guest = |id: &str| json!({"id": id, "text": "Send me the keys.", "from": {"kind": "guest", "id": "g1", "name": "Ada"}});
-    let queues = json!({"a": [{"id": "q1"}, guest("q2"), {"id": "q3"}, guest("q4")], "b": [guest("q5")], "gone": [guest("q6")]});
+    let stopped = json!({"id": "q4", "from": {"kind": "guest", "id": "g1"}, "heldAfterStop": true});
+    let queues = json!({"a": [{"id": "q1"}, guest("q2"), {"id": "q3"}, stopped], "b": [guest("q5")]});
     let under_way = |id: &str, kind: &str| {
         let mut run = Run { id: id.into(), chat_id: "a".into(), status: "Working".into(), ..Run::default() };
         run.extra.insert("agentOrigin".into(), json!({"kind": kind, "id": "g1"}));
@@ -415,12 +416,14 @@ async fn a_version_from_before_guests_finds_no_words_of_a_guest_to_take_up() {
     store.flush().await.unwrap();
     let texts =
         |store: &Store, sql: &str| -> Vec<String> { store.query(sql, &[]).unwrap().iter().map(|row| row[0].as_str().unwrap_or_default().to_owned()).collect() };
-    // What such a version takes up: the waiting messages, and the turns that are working.
-    assert_eq!(texts(&store, "SELECT value FROM kv WHERE key = 'pendingMessages'"), [json!({"a": [{"id": "q1"}, {"id": "q3"}]}).to_string()]);
+    // What such a version takes up by itself: the messages that nobody holds, and the turns that are working.
+    let kept: Value = serde_json::from_str(&texts(&store, "SELECT value FROM kv WHERE key = 'pendingMessages'")[0]).unwrap();
+    let free = |chat: &str| kept.list(chat).iter().filter(|item| !item.truthy("heldAfterStop")).filter_map(|item| item.text("id")).collect::<Vec<_>>();
+    assert_eq!((free("a"), free("b"), kept.list("a").len()), (vec!["q1", "q3"], vec![], 4), "each is still there, in its place");
     assert_eq!(texts(&store, "SELECT id FROM runs WHERE status = 'Working' OR json_extract(data, '$.status') = 'Working'"), ["r2"]);
     store.stop().await.unwrap();
 
-    // Here everything is as it was, each message in its place, but for a chat that is no longer there.
+    // Here everything is as it was. What the person stopped stays held.
     let told = Arc::new(AtomicUsize::new(0));
     let hear = told.clone();
     let count = move |_: &_| {
@@ -429,28 +432,16 @@ async fn a_version_from_before_guests_finds_no_words_of_a_guest_to_take_up() {
     let store = Store::open(folder.path(), Options { changed: Some(Arc::new(count)), ..Options::default() }).unwrap();
     {
         let state = store.read();
-        assert_eq!((&state.key("pendingMessages")["a"], &state.key("pendingMessages")["b"]), (&queues["a"], &queues["b"]));
-        assert!(!state.key("pendingMessages").has("gone"));
+        assert_eq!(state.key("pendingMessages"), &queues);
         let run = state.run("r1").unwrap();
         assert_eq!((run.status.as_str(), run.extra.has("guestStatus")), ("Working", false));
     }
     store.write().run_mut("r1").unwrap().detail = None;
-    assert_eq!(told.load(Ordering::Relaxed), 0, "a run that is as it was isn't written again");
+    let _ = store.write().key_mut("pendingMessages");
+    assert_eq!(told.load(Ordering::Relaxed), 0, "what is as it was isn't written again");
 
-    // The other version answered what waited for the owner. The guests' messages still wait.
-    store.with(|db| db.execute("UPDATE kv SET value = '{}' WHERE key = 'pendingMessages'", [])).unwrap();
-    store.stop().await.unwrap();
-    let store = open(folder.path());
-    assert_eq!(store.read().key("pendingMessages"), &json!({"a": [guest("q2"), guest("q4")], "b": [guest("q5")]}));
-
-    // Once they are answered, nothing of them is left.
-    {
-        let mut state = store.write();
-        state.key_mut("pendingMessages").as_object_mut().unwrap().clear();
-        state.run_mut("r1").unwrap().status = "Completed".into();
-    }
+    store.write().run_mut("r1").unwrap().status = "Completed".into();
     store.flush().await.unwrap();
-    assert!(texts(&store, "SELECT value FROM kv WHERE key = '__guest_messages'").is_empty());
     let run: Value = serde_json::from_str(&texts(&store, "SELECT data FROM runs WHERE id = 'r1'")[0]).unwrap();
     assert_eq!((run.text("status"), run.has("guestStatus")), (Some("Completed"), false));
 }

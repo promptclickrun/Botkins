@@ -639,9 +639,8 @@ impl NodeHost {
         if found.is_none() && operation == "control.cancel" {
             let now = now_ms();
             {
-                let mut data = self.data.lock();
-                data.records.retain(|item| active(item) || item.number("createdAt").unwrap_or(0.0) >= (now - WEEK) as f64);
-                data.records.push(json!({"id": id, "host": host, "kind": "control", "createdAt": now + SKEW, "status": "cancelled"}));
+                let row = json!({"id": id, "host": host, "kind": "control", "createdAt": now + SKEW, "status": "cancelled"});
+                self.data.lock().add_record(row, now);
             }
             self.save();
             found = self.snapshot(&key);
@@ -718,9 +717,7 @@ impl NodeHost {
                     "createdAt": created, "status": "pending",
                 });
                 {
-                    let mut data = self.data.lock();
-                    data.records.retain(|item| active(item) || item.number("createdAt").unwrap_or(0.0) >= (now - WEEK) as f64);
-                    data.records.push(row);
+                    self.data.lock().add_record(row, now);
                 }
                 self.save();
             }

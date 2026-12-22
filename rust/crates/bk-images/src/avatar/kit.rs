@@ -14,6 +14,7 @@ use std::{
 
 use base64::Engine;
 use bk_base::{Error, Json, Result, Value, js, json};
+use bk_core::heads::{HEADS, kept_look};
 use parking_lot::Mutex;
 use regex::{Captures, Regex};
 use sha2::{Digest, Sha256};
@@ -130,7 +131,8 @@ impl Botkin {
     }
 
     fn parts(&self, look: &Value) -> Parts {
-        let head = look.text("head").filter(|head| self.head(head).is_some()).unwrap_or("beacon").to_owned();
+        let look = kept_look(look);
+        let head = look.text("head").filter(|head| self.head(head).is_some()).unwrap_or(HEADS[0]).to_owned();
         let colors = look.list("colors");
         let palette = if look.text("palette") == Some("custom") && colors.len() == 4 {
             Value::Array(colors.iter().map(|color| json!(js::string(color))).collect())

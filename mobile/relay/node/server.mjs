@@ -24,7 +24,7 @@ import { WebSocketServer } from "ws";
 import { HOST_GROUP_LENGTH, HOST_PROTOCOL, HOST_PROTOCOL_V3, PHONE_PROTOCOL, hex, hostProof, hostProofV3, networkOf, sha256, unhex } from "../src/pure.ts";
 import { PendingRequests } from "../src/pending.ts";
 import { guestPage } from "../src/guest.ts";
-import { spaceFrame, spacePage } from "../src/space.ts";
+import { keptPicture, spaceFrame, spacePage } from "../src/space.ts";
 import {
   GITHUB_AGENT_SLUG_DEFAULT,
   GITHUB_CLAIM_MAX,
@@ -1461,7 +1461,8 @@ export function createRelay({
   }
 
   /** A Botkin picture for a shared space's page. Only a plain name: nothing else in the folder is reachable. */
-  function picture(name) {
+  function picture(asked) {
+    const name = keptPicture(asked) ?? asked;
     if (!/^[a-z0-9]+-[a-z]+\.webp$/.test(name)) return plain("Not found", 404);
     try {
       return new Response(readFileSync(join(pictures, name)), { headers: { "content-type": "image/webp", "cache-control": "public, max-age=86400", "x-content-type-options": "nosniff" } });

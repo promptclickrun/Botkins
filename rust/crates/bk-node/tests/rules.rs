@@ -333,6 +333,66 @@ async fn a_request_that_comes_twice_runs_once() {
 
 #[cfg_attr(windows, ignore = "its programs are shell scripts: tests/windows.rs runs real ones")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_output_is_kept_until_it_was_read_and_for_an_hour_at_most_and_then_only_the_guard_against_doing_it_twice() {
+    const MINUTE: i64 = 60 * 1000;
+    let rig = Rig::new();
+    rig.ready();
+    rig.host.set_exec_mode("full").expect("mode");
+    let counter = rig.path("count");
+    let long = program(&rig.root, "long", &format!("printf x >> {counter}; head -c 50000 /dev/zero | tr '\\0' y"));
+    let fields = run_params(&long, &rig.root);
+    let at = bk_base::now_ms() - 120 * MINUTE;
+    let ask = |id: u32| rig.ask("system.run", id, json!({"params": fields.at("params"), "createdAt": at}));
+    let row = |id: u32| kept(&rig).list("records").iter().find(|row| row.text("id") == Some(job(id).as_str())).cloned().expect("a row");
+    let whole = |id: u32| row(id).at("result").text("stdout").map(str::len) == Some(50000);
+    let set = |id: u32, key: &str, value: Value| {
+        rig.host.with(|data| {
+            data.records.iter_mut().find(|row| row.text("id") == Some(job(id).as_str())).expect("a row").set(key, Some(value).filter(|value| !value.is_null()))
+        });
+    };
+    let mut next = 100;
+    // Another job comes: that is when the others are looked at.
+    macro_rules! another {
+        () => {{
+            next += 1;
+            rig.ask("system.run", next, run_params(&program(&rig.root, "short", "printf done"), &rig.root)).await.expect("submitted");
+            rig.settle(next).await;
+        }};
+    }
+
+    // Asked for two hours ago (an approval waits as long as it takes) and done just now, for a computer that didn't come
+    // back for it yet: all of it is kept, for an hour from its end.
+    ask(1).await.expect("submitted");
+    until(|| row(1).text("status") == Some("completed")).await;
+    set(1, "readAt", Value::Null);
+    another!();
+    assert!(whole(1) && !row(1).has("readAt"), "{}", row(1).to_string().len());
+    set(1, "finishedAt", json!(bk_base::now_ms() - 59 * MINUTE));
+    another!();
+    assert!(whole(1));
+    set(1, "finishedAt", json!(bk_base::now_ms() - 61 * MINUTE));
+    another!();
+    assert!(row(1).to_string().len() < 600, "{}", row(1));
+
+    // One that was read is kept for as long as an answer may have got lost.
+    ask(2).await.expect("submitted");
+    assert_eq!(rig.settle(2).await.at("result").text("stdout").map(str::len), Some(50000));
+    another!();
+    assert!(whole(2) && row(2).has("readAt"));
+    set(2, "readAt", json!(bk_base::now_ms() - 6 * MINUTE));
+    another!();
+    assert!(row(2).to_string().len() < 600, "{}", row(2));
+
+    // The same request again is known, isn't done again, and says why it has no output.
+    let runs = fs::read_to_string(&counter).expect("counter");
+    let again = ask(1).await.expect("answered again");
+    assert_eq!(again.text("status"), Some("completed"));
+    assert!(again.at("result").text("note").is_some_and(|note| note.contains("no longer kept")), "{again}");
+    assert_eq!((runs.as_str(), fs::read_to_string(&counter).expect("counter").as_str()), ("xx", "xx"));
+}
+
+#[cfg_attr(windows, ignore = "its programs are shell scripts: tests/windows.rs runs real ones")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_computer_taken_out_of_the_directory_gets_nothing_more_also_in_the_middle_of_a_request() {
     let rig = Rig::new();
     rig.ready();

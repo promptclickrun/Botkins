@@ -177,7 +177,7 @@ pub(crate) struct Look(AtomicU8);
 impl Look {
     /// Whether whoever asks looks now. Otherwise the look under way is done once more.
     pub fn begin(&self) -> bool {
-        self.0.fetch_update(Ordering::AcqRel, Ordering::Acquire, |now| Some(if now == 0 { 1 } else { 2 })) == Ok(0)
+        self.0.try_update(Ordering::AcqRel, Ordering::Acquire, |now| Some(if now == 0 { 1 } else { 2 })) == Ok(0)
     }
 
     /// The same, without asking for one more.

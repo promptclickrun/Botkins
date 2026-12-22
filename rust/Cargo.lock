@@ -398,7 +398,6 @@ dependencies = [
  "jiff",
  "libc",
  "ryu-js",
- "serde",
  "serde_json",
  "uuid",
  "windows-sys 0.61.2",
@@ -927,7 +926,6 @@ dependencies = [
 name = "bk-gateway"
 version = "0.1.0"
 dependencies = [
- "async-trait",
  "axum",
  "base64 0.23.1",
  "bk-base",
@@ -1355,11 +1353,9 @@ dependencies = [
  "bk-base",
  "bk-core",
  "bk-credentials",
- "bk-engine",
  "bk-link",
  "bk-linkextras",
  "bk-methods",
- "bk-proto",
  "bk-relay",
  "bk-secure",
  "bk-spaces",
@@ -3669,6 +3665,7 @@ checksum = "175dc66334db3b9ab9985bf8b61cfed50dc16d20964bb47f9e479adcae984a7f"
 dependencies = [
  "jiff-core",
  "jiff-static",
+ "jiff-tzdb",
  "jiff-tzdb-platform",
  "log",
  "portable-atomic",

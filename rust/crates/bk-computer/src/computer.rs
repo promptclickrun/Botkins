@@ -31,8 +31,8 @@ use crate::{
     sequence::{validate_step, verify_outcome},
     tasks::ComputerTasks,
     tree::{
-        Image, Node, collect_nodes, driver_window_id, filter_computer_apps, image_to_jpeg, normalize_apps_args, normalize_role, redact_secure_fields,
-        snapshot_token, strip_image_fields,
+        Image, Node, collect_nodes, driver_window_id, filter_computer_apps, front_window, image_to_jpeg, normalize_apps_args, normalize_role,
+        redact_secure_fields, snapshot_token, strip_image_fields, tells_windows, with_windows,
     },
 };
 
@@ -47,6 +47,10 @@ pub struct Observed {
     pub secure: bool,
     pub role: Option<String>,
     pub title: Option<String>,
+    /// The app's own name for it.
+    pub id: Option<String>,
+    /// How many controls there were in all.
+    pub among: usize,
     pub app: Option<String>,
     pub window_title: Option<String>,
     pub window_id: Option<String>,
@@ -450,6 +454,8 @@ impl ComputerUse {
                         secure: node.secure,
                         role: node.role.clone(),
                         title: if node.secure { None } else { node.title.clone() },
+                        id: node.id.clone(),
+                        among: nodes.len(),
                         app: app.clone(),
                         window_title: window_title.clone(),
                         window_id: resolved.clone(),
@@ -481,7 +487,9 @@ impl ComputerUse {
     }
 
     /// The control a token names in a window read again, only when it is the same control: neither an unchanged index nor an unchanged
-    /// revision proves identity.
+    /// revision proves identity. Its label or the app's own name for it does, when no other has the same: then it is found where it is
+    /// now. (The first digit in a calculator takes a line away and moves every key by one.) One of several that are alike, such as the
+    /// "Delete" of each row of a list, and one without a name, can only be where it was, among as many as there were.
     fn resolve_fresh_node(&self, pid: i64, requested: &str, fresh: &Inspected, cached: Option<&Observed>) -> Option<Node> {
         let looked = if cached.is_none() { self.lookup(pid, requested) } else { None };
         let cached = cached.or(looked.as_ref());
@@ -489,24 +497,36 @@ impl ComputerUse {
             (Some((_, index)), Some(snapshot), Some(_)) => format!("{snapshot}:{index}"),
             _ => requested.to_owned(),
         };
-        let node = fresh.nodes.iter().find(|node| node.token == token)?;
-        let Some(cached) = cached else { return Some(node.clone()) };
-        if cached.window_id != fresh.window_id
-            || cached.app != fresh.app
-            || normalize_role(cached.role.as_deref()) != normalize_role(node.role.as_deref())
-            || cached.secure != node.secure
-            || (!node.secure && cached.title != node.title)
-        {
+        let there = fresh.nodes.iter().find(|node| node.token == token);
+        let Some(cached) = cached else { return there.cloned() };
+        if cached.window_id != fresh.window_id || cached.app != fresh.app {
             return None;
         }
-        Some(node.clone())
+        let same = |node: &&Node| {
+            normalize_role(cached.role.as_deref()) == normalize_role(node.role.as_deref())
+                && cached.secure == node.secure
+                && cached.id == node.id
+                && (node.secure || cached.title == node.title)
+        };
+        // A driver whose tokens are the controls' own names one control with each.
+        if snapshot_token(requested).is_none() {
+            return there.filter(same).cloned();
+        }
+        let named = cached.id.is_some() || (!cached.secure && cached.title.as_deref().is_some_and(|title| !js::trim(title).is_empty()));
+        let mut alike = fresh.nodes.iter().filter(same);
+        match (alike.next(), alike.next()) {
+            (Some(only), None) if named => Some(only.clone()),
+            _ => there.filter(same).filter(|_| cached.among == fresh.nodes.len()).cloned(),
+        }
     }
 
     /// Reads a window again without its picture.
     async fn inspect(&self, pid: i64, window_id: Option<&str>, signal: Option<&Signal>) -> Result<Inspected> {
+        let window = self.window_to_read(pid, window_id.map(str::to_owned), signal).await;
+        let window_id = window.as_deref();
         let mut args = Map::new();
         args.insert("pid".into(), pid.into());
-        if let Some(wid) = driver_window_id(window_id.map(|id| Value::String(id.to_owned())).as_ref()) {
+        if let Some(wid) = driver_window_id(window.clone().map(Value::String).as_ref()) {
             args.insert("window_id".into(), wid);
         }
         args.insert("include_screenshot".into(), false.into());
@@ -668,6 +688,8 @@ impl ComputerUse {
                 secure: target.secure,
                 role: target.role.clone(),
                 title: if target.secure { None } else { target.title.clone() },
+                id: target.id.clone(),
+                among: fresh.fresh.nodes.len(),
                 app: fresh.fresh.app.clone(),
                 window_title: None,
                 window_id: fresh.fresh.window_id.clone(),
@@ -684,8 +706,22 @@ impl ComputerUse {
     /// The names of apps with windows: `{ apps, totalCount, omittedBackground }`.
     pub async fn apps(&self, args: Option<&Value>, signal: Option<&Signal>) -> Result<Value> {
         let normalized = normalize_apps_args(args)?;
-        let data = self.call("list_apps", json!({}), signal).await?.data;
+        let mut data = self.call("list_apps", json!({}), signal).await?.data;
+        if !tells_windows(&data)
+            && let Ok(listed) = self.call("list_windows", json!({}), signal).await
+        {
+            with_windows(&mut data, &listed.data);
+        }
         filter_computer_apps(&data, Some(&normalized))
+    }
+
+    /// The id of the window to read: the one that is named, or the app's front one. The driver takes none without it.
+    async fn window_to_read(&self, pid: i64, named: Option<String>, signal: Option<&Signal>) -> Option<String> {
+        if named.is_some() {
+            return named;
+        }
+        let listed = self.call("list_windows", json!({"pid": pid}), signal).await.ok()?.data;
+        front_window(&listed, pid).as_ref().map(js::string)
     }
 
     /// One window by its accessibility tree, with tokens for the actions.
@@ -694,6 +730,7 @@ impl ComputerUse {
         let include_screenshot = args.yes("include_screenshot");
         let filtered = args.text("query").is_some_and(|query| !js::trim(query).is_empty());
         let window = if args.has("window_id") && !args.at("window_id").is_null() { Some(js::string(args.at("window_id"))) } else { None };
+        let window = self.window_to_read(pid, window, signal).await;
         let mut call = Map::new();
         call.insert("pid".into(), pid.into());
         if let Some(wid) = driver_window_id(window.clone().map(Value::String).as_ref()) {

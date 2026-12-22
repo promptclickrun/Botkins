@@ -1,9 +1,0 @@
-[
-  {
-    "source": "mobile/src/features/chat/PullRequestCard.tsx",
-    "route": "iPhone Duo / chat work / pull requests / select review",
-    "test": "mobile/tests/pull-request-view.test.ts",
-    "action": "Render two PRs, select the second in the Duo work page while loading, repeat in standalone mode and switch to a member.",
-    "outcome": "The embedded tap selects only the second URL once without a route change. A standalone tap replaces the list with that PR in the same chat. Member access exposes no actions. This read-only navigation sends no answer or continuation. Component test, not a live GitHub review on a physical Duo."
-  }
-]

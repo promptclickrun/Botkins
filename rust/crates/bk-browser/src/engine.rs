@@ -399,7 +399,7 @@ pub struct CallGuard<'a> {
 impl Drop for CallGuard<'_> {
     #[allow(deprecated)] // `try_update` is newer than the oldest Rust this builds with.
     fn drop(&mut self) {
-        let _ = self.engine.in_flight.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |held| Some(held.saturating_sub(1)));
+        let _ = self.engine.in_flight.try_update(Ordering::SeqCst, Ordering::SeqCst, |held| Some(held.saturating_sub(1)));
         self.engine.touch();
     }
 }

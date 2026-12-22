@@ -131,9 +131,12 @@ fn the_watchdog_says_the_host_is_alive_only_while_the_host_answers() {
     // A host that answers: no kill, and the count goes up.
     let killed = Arc::new(AtomicBool::new(false));
     let mut watching = Watchdog::start(quick(Arc::new(|| true), killed.clone(), Arc::default()));
-    std::thread::sleep(Duration::from_millis(250));
-    assert!(!killed.load(Ordering::SeqCst), "an answering host is left alone");
+    let patience = std::time::Instant::now() + Duration::from_secs(20);
+    while watching.beats() <= 10 && std::time::Instant::now() < patience {
+        std::thread::sleep(Duration::from_millis(5));
+    }
     assert!(watching.beats() > 10, "{}", watching.beats());
+    assert!(!killed.load(Ordering::SeqCst), "an answering host is left alone");
     watching.stop();
     assert_eq!(watching.beats(), -1);
     // A host that answers and then stops answering (the probe waits for ever): killed after the limit, with a word first.

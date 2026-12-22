@@ -2,12 +2,18 @@
 // GPG signature. Linux has no notarization; the signed checksums are how users verify a download.
 // BOTKINS_GPG_KEY picks the key (default releases@botkins.app); its passphrase comes from
 // BOTKINS_GPG_PASSPHRASE or, on a Mac, the Keychain item "Botkins Linux release GPG".
+//
+//   node scripts/package-linux.mjs [--only x64|arm64] [--unsigned]
+//
+// --only builds the desktop packages of one CPU. --unsigned ends there: no terminal host, no sums and no signature. That
+// is for trying the packages, never for a release.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { parseArgs } from "node:util";
 import { build as buildTerminal } from "./package-terminal.mjs";
 import { stageApp, withModules } from "./stage-app.mjs";
 
@@ -40,8 +46,10 @@ function passphrase() {
   ).trim();
 }
 
-function packageLinux() {
-  for (const arch of ["x64", "arm64"]) {
+function packageLinux({ only, unsigned = false } = {}) {
+  if (only !== undefined && !["x64", "arm64"].includes(only)) throw new Error("--only takes x64 or arm64.");
+  if (only && !unsigned) throw new Error("A release has the packages of both CPUs: --only goes with --unsigned.");
+  for (const arch of only ? [only] : ["x64", "arm64"]) {
     const stage = mkdtempSync(join(tmpdir(), `botkins-linux-${arch}-`));
     try {
       const target = { platform: "linux", arch };
@@ -62,6 +70,8 @@ function packageLinux() {
     }
   }
 
+  if (unsigned) return console.log(`Packaged in ${out}, unsigned`);
+
   // The terminal host's tarballs (scripts/package-terminal.mjs) go in the same folder, so the one
   // signed SHA256SUMS of the release covers them and `botkins update` can check what it downloads.
   buildTerminal({ out });
@@ -81,4 +91,7 @@ function packageLinux() {
   console.log(`Signed ${files.length} Linux packages in ${out}`);
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) packageLinux();
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const { values } = parseArgs({ options: { only: { type: "string" }, unsigned: { type: "boolean" } } });
+  packageLinux(values);
+}

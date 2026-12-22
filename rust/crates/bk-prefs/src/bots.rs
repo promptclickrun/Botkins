@@ -12,7 +12,7 @@ use bk_state::{Bot, Chat, Doc, Docs, State};
 
 use crate::{
     fields::{INSTRUCTIONS_MAX, bubble_color_field, clip, instructions_field, role_from, summary_field},
-    looks::{look_field, next_look_among_all},
+    looks::{look_field, next_look},
     neighbours::Neighbours,
     sections::section,
     sessions::{chat_value, conversations, helper_session_id, holder_sessions, member_session_id, sessions_of},
@@ -70,7 +70,7 @@ pub fn bot_map(state: &State, data: Option<&Value>, person: &str, id: &str) -> R
         look_field(data.at("look"))?
     } else {
         let looks: Vec<Value> = state.bots().iter().map(|bot| bot.extra.get("look").cloned().unwrap_or(Value::Null)).collect();
-        next_look_among_all(id, &looks)
+        next_look(id, &looks)
     };
     bot.put("look", look);
     // Made from a starter (starters.mjs): kept so the Proactive setup can offer itself to it.
@@ -354,7 +354,7 @@ pub fn bots_of_agents(state: &State, offered: &[Value], keys: &Value, person: &s
             bot.put("model", agent.at("model").clone());
         }
         let looks: Vec<Value> = state.bots().iter().chain(made.iter()).map(|bot| bot.extra.get("look").cloned().unwrap_or(Value::Null)).collect();
-        bot.put("look", next_look_among_all(&id, &looks));
+        bot.put("look", next_look(&id, &looks));
         bot.put("origin", origin(agent));
         if person != OWNER {
             bot.put("createdBy", person);

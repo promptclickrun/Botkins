@@ -11,13 +11,12 @@ use bk_mcp::names::Fault;
 use bk_mcp::upstream::{Made, Upstream, always_alive};
 use serde_json::json;
 
+/// The example program that plays the server. Cargo puts it in `examples` beside its other results, some folders above
+/// this test: how many depends on its version.
 fn example() -> PathBuf {
-    let mut path = std::env::current_exe().expect("the test's own path");
-    path.pop();
-    path.pop();
-    path.push("examples");
-    path.push("scripted_server");
-    path
+    let here = std::env::current_exe().expect("the test's own path");
+    let name = format!("examples/scripted_server{}", std::env::consts::EXE_SUFFIX);
+    here.ancestors().map(|folder| folder.join(&name)).find(|path| path.exists()).expect("build the example first: cargo test -p bk-mcp builds it")
 }
 
 fn made(mode: &str, many: usize) -> Made {

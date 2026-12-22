@@ -162,7 +162,7 @@ pub fn zoned_time(date: &str, time: &str, zone: &str) -> Option<i64> {
         return None;
     }
     let civil = jiff::civil::DateTime::new(year.parse().ok()?, month.parse().ok()?, of.parse().ok()?, hour.parse().ok()?, minute.parse().ok()?, 0, 0).ok()?;
-    Some(civil.in_tz(zone).ok()?.timestamp().as_millisecond())
+    Some(civil.to_zoned(bk_base::time::zone(zone)?).ok()?.timestamp().as_millisecond())
 }
 
 /// The first line with words in a text, without the marks that start a Markdown line, cut to `max` units with an ellipsis.

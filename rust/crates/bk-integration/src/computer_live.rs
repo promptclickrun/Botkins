@@ -84,7 +84,7 @@ impl Wire for Socket {
             return Err(interrupted());
         }
         let room = |queued: usize| queued.checked_add(text.len()).filter(|queued| *queued <= MOST_UNSENT);
-        if self.queued.fetch_update(Ordering::Relaxed, Ordering::Relaxed, room).is_err() {
+        if self.queued.try_update(Ordering::Relaxed, Ordering::Relaxed, room).is_err() {
             return Err(Error::new("The computer-use connection isn't taking what it is sent."));
         }
         self.write.send(text.to_owned()).map_err(|_| interrupted())

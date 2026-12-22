@@ -136,6 +136,7 @@ const ROLES: [&str; 3] = ["workspace", "harness", "link"];
 
 fn main() -> Result<()> {
     // Before anything reads the environment, or a thread starts.
+    bk_base::os::frugal();
     bk_base::os::node_environment();
     let cli = Cli::parse();
     if let Command::PluginMcp { spec } = &cli.command {

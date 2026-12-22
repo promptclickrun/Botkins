@@ -99,8 +99,8 @@ impl Reserved {
     /// [`MAX_UNSENT_FRAMES`] unsent frames.
     #[allow(deprecated)] // `try_update` is newer than the oldest Rust this builds with.
     fn take(shared: &Arc<Shared>, bytes: usize, limit: usize) -> Option<Self> {
-        shared.unsent_bytes.fetch_update(Ordering::AcqRel, Ordering::Acquire, |held| (held + bytes <= limit).then_some(held + bytes)).ok()?;
-        if shared.unsent_frames.fetch_update(Ordering::AcqRel, Ordering::Acquire, |held| (held < MAX_UNSENT_FRAMES).then_some(held + 1)).is_err() {
+        shared.unsent_bytes.try_update(Ordering::AcqRel, Ordering::Acquire, |held| (held + bytes <= limit).then_some(held + bytes)).ok()?;
+        if shared.unsent_frames.try_update(Ordering::AcqRel, Ordering::Acquire, |held| (held < MAX_UNSENT_FRAMES).then_some(held + 1)).is_err() {
             shared.unsent_bytes.fetch_sub(bytes, Ordering::AcqRel);
             return None;
         }

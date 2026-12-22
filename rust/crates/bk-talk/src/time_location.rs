@@ -52,7 +52,7 @@ fn zone_of(name: &str) -> Option<Zone> {
     }
     let lower = name.to_lowercase();
     let known = ACCEPTED.iter().find(|known| known.to_lowercase() == lower)?;
-    Some(Zone::Named { tz: TimeZone::get(known).ok()?, key: lower })
+    Some(Zone::Named { tz: bk_base::time::zone(known)?, key: lower })
 }
 
 /// Whether Intl would take this as a time zone.

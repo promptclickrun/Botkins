@@ -9,6 +9,7 @@ import { activityLabel, type AvatarState, botActivity, chatActivity } from "./se
 import type { QuietLive } from "./store";
 import type { HomeWidget } from "../../../desktop/src/shared/homeWidgets";
 import { widgetArtwork, widgetDrawing, widgetSizes } from "../../../desktop/src/shared/widgetPreview";
+import { defaultLook } from "../../link-host/botkin-heads.mjs";
 
 /** A Botkin as a widget draws it. `state` is the avatar's state (sessionActivity.ts); `label` its words, else the role. */
 export type WidgetBot = {
@@ -188,7 +189,7 @@ export function panelParts(
           .filter((panel) => !panel.hidden)
           .map((panel): WidgetPanel => {
             const bot = bots.find((one) => one.id === panel.botId);
-            const face = bot ? look(bot) : { head: "beacon", palette: "original" };
+            const face: LookInput = bot ? look(bot) : defaultLook(panel.botId ?? "");
             const colors = customColors(face);
             return {
               id: panel.id,

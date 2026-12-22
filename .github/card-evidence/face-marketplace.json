@@ -1,9 +1,0 @@
-[
-  {
-    "source": "mobile/src/features/market/Market.tsx",
-    "route": "Phone: the Marketplace's first page, its shelves and its search",
-    "action": "Open the Marketplace with an app that needs a sign-in, search for \"email\", then open a bot and add one.",
-    "outcome": "What needs the person leads. The skill shelf, skill results and the skills.sh row are gone. Bot and recipe cards still open and add as before. Checked in a unit test, not on a device.",
-    "test": "mobile/tests/market-landing.test.ts"
-  }
-]

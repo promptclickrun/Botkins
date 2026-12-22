@@ -61,7 +61,7 @@ async function editor(t: TestContext, template?: string, replies: Array<() => un
     "react-native-keyboard-controller": { KeyboardAwareScrollView: "Scroll", KeyboardAvoidingView: "Footer" },
     "react-native-safe-area-context": { useSafeAreaInsets: () => ({ bottom: 32 }) },
     "lucide-react-native": new Proxy({}, { get: (_, key) => String(key) }), "@/state/files": {},
-    "@/data/botLook": { randomLook: () => ({}), sameLook: (a, b) => a === b, lookForHost: look => look, cleanLook: look => look },
+    "@/data/botLook": { randomLook: () => ({}), sameLook: (a, b) => a === b, lookForHost: look => look, keptLook: look => look, cleanLook: look => look },
     "./BotStudio": { Studio: "Studio" }, "./TemplateBundle": { TemplateBundle: "TemplateBundle" },
     "./MarketTemplates": picker }).default;
   const screen = await mount(el(NewBot));

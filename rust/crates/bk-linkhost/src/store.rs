@@ -51,6 +51,8 @@ pub struct LinkData {
     pub name: String,
     pub devices: Vec<Map>,
     pub looks: Value,
+    /// What bots wore before their retired characters were replaced, when a JavaScript host noted it. Nothing draws it.
+    pub old_looks: Option<Value>,
     pub screen: String,
     /// Which phone set the screen's level last, from afar.
     pub screen_set_by: Option<Value>,
@@ -94,6 +96,7 @@ impl LinkData {
             name: String::new(),
             devices: Vec::new(),
             looks: json!({}),
+            old_looks: None,
             screen: "off".into(),
             screen_set_by: None,
             relay: Relay { enabled: relay_enabled, url: DEFAULT_RELAY_URL.into(), key: None },
@@ -513,6 +516,7 @@ impl LinkStore {
         body.put("name", data.name.clone());
         body.put("devices", data.devices.iter().cloned().map(Value::Object).collect::<Vec<_>>());
         body.put("looks", data.looks.clone());
+        body.set("oldLooks", data.old_looks.clone());
         body.put("screen", data.screen.clone());
         body.set("screenSetBy", data.screen_set_by.clone());
         body.put("push", Value::Object(data.push.clone()));
@@ -667,6 +671,7 @@ fn read(saved: &Value, keys: Option<&dyn KeyStore>) -> Result<LinkData> {
         name: saved.text("name").unwrap_or_default().into(),
         devices: devices.collect(),
         looks: Value::Object(object("looks")),
+        old_looks: Some(saved.at("oldLooks").clone()).filter(Value::is_object),
         screen: saved.text("screen").filter(|mode| SCREEN_MODES.contains(mode)).unwrap_or("off").into(),
         screen_set_by: set_by(saved.at("screenSetBy")),
         relay: Relay { enabled: relay.yes("enabled"), url: relay.filled("url").unwrap_or(DEFAULT_RELAY_URL).into(), key: relay_key },

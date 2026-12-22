@@ -44,11 +44,11 @@ BEZEL = "#16110F"
 
 # The demo bots and the Botkin each one wears in the captures.
 BOT = {
-    "mira": "tinker-terracotta",
-    "patch": "pip-original",
-    "scout": "posy-original",
-    "quill": "pearl-original",
-    "tally": "wicket-original",
+    "mira": "wisp-terracotta",
+    "patch": "drip-original",
+    "scout": "clover-original",
+    "quill": "gloop-original",
+    "tally": "dune-original",
 }
 
 

@@ -37,7 +37,7 @@ function StatusPill({ status }: { status: Todo["status"] }) {
         color={fg}
         weight="700"
         numberOfLines={1}
-        style={{ fontSize: 10, lineHeight: 11, letterSpacing: 0.7, textTransform: "uppercase" }}
+        style={{ fontSize: 11, lineHeight: 13 }}
       >
         {label}
       </T>

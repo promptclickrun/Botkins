@@ -2,10 +2,14 @@
 
 use std::{
     cell::Cell,
+    sync::LazyLock,
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use jiff::{Timestamp, Zoned, tz::TimeZone};
+use jiff::{
+    Timestamp, Zoned,
+    tz::{TimeZone, TimeZoneDatabase},
+};
 
 thread_local! {
     static HELD: Cell<Option<i64>> = const { Cell::new(None) };
@@ -78,13 +82,29 @@ pub fn local_zone() -> String {
     TimeZone::system().iana_name().unwrap_or("UTC").to_owned()
 }
 
-/// The zone of a name, or nothing when there is none.
+/// The zone of a name, or nothing when there is none. Some Linux systems have the older names, such as "US/Pacific", in a
+/// package of their own, and some have no zones at all: those come from the copy in this program.
 pub fn zone(name: &str) -> Option<TimeZone> {
-    TimeZone::get(name).ok()
+    static OWN: LazyLock<TimeZoneDatabase> = LazyLock::new(TimeZoneDatabase::bundled);
+    TimeZone::get(name).or_else(|_| OWN.get(name)).ok()
 }
 
 /// A moment in a zone. An unknown zone is this computer's.
 pub fn in_zone(ms: i64, name: Option<&str>) -> Zoned {
     let zone = name.and_then(zone).unwrap_or_else(TimeZone::system);
     Timestamp::from_millisecond(ms).unwrap_or(Timestamp::UNIX_EPOCH).to_zoned(zone)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_zone_this_system_does_not_have_comes_with_the_program() {
+        let own = TimeZoneDatabase::bundled();
+        for name in ["US/Pacific", "Africa/Asmera", "EST5EDT", "America/Chicago"] {
+            assert!(own.get(name).is_ok() && zone(name).is_some(), "{name}");
+        }
+        assert!(zone("Mars/Olympus").is_none());
+    }
 }

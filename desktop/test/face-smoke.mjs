@@ -275,29 +275,31 @@ try {
   await menu.getByRole("button", { name: "Channels" }).click();
   const channels = page.getByRole("region", { name: "Channels" });
   await expect(channels.getByText("No channels yet")).toBeVisible();
-  await expect(channels.locator(".chatrow")).toHaveCount(0);
+  await expect(channels.locator(".channel-row")).toHaveCount(0);
   await shot("08-channels-empty");
   await channels.getByRole("button", { name: "New channel" }).click();
   const form = page.getByRole("dialog", { name: "New channel" });
   const create = form.getByRole("button", { name: "Create channel" });
   await expect(create).toBeDisabled();
-  await form.getByLabel("Name").fill("Launch hub");
-  await form.getByLabel("Purpose (optional)").fill("Everything for the launch");
+  await form.getByLabel("Topic").fill("Launch hub");
+  await form.getByLabel("Description").fill("Everything for the launch");
   await form.getByLabel("Chirp").check();
   await form.getByLabel("Proof").check();
-  await expect(form.getByLabel("Lead")).toHaveValue("chirp");
-  await form.getByLabel("Lead").selectOption("proof");
+  // It starts with the bot the person was with.
+  const lead = form.getByRole("combobox", { name: "Lead" });
+  await expect(lead).toHaveValue("glory");
+  await lead.selectOption("proof");
   await shot("09-channels-new");
   await create.click();
   // It opens the channel, whose back button returns to Channels, not Threads.
   await expect(page.locator(".chathead h2")).toContainText("Launch hub");
   await page.getByRole("button", { name: "Back to Channels" }).click();
-  await expect(channels.locator(".chatrow")).toHaveCount(1);
-  await expect(channels.locator(".chatrow")).toContainText("Launch hub");
+  await expect(channels.locator(".channel-row")).toHaveCount(1);
+  await expect(channels.locator(".channel-row")).toContainText("Launch hub");
   await shot("10-channels");
   const made = await page.evaluate(async () => (await window.botkins.snapshot()).chats.filter((c) => c.topicChannel).map((c) => [c.botIds, c.topicChannel.purpose]));
-  assert.deepEqual(made, [[["proof", "chirp"], "Everything for the launch"]]);
-  await channels.locator(".chatrow").click();
+  assert.deepEqual(made, [[["proof", "glory", "chirp"], "Everything for the launch"]]);
+  await channels.locator(".channel-row").click();
   await expect(page.getByRole("button", { name: "Back to Channels" })).toBeVisible();
   await page.getByRole("button", { name: "Back to Channels" }).click();
   await channels.getByRole("button", { name: "Back to Home" }).click();
@@ -306,8 +308,11 @@ try {
   // The chat's avatar opens the profile; the menu there offers Back to Home.
   await band("Gordie").click();
   await page.locator(".face-head-avatar").click();
-  await expect(page.getByRole("dialog", { name: /Gordie/ })).toBeVisible();
+  // In a wide window it is beside the chat, not over it.
+  const beside = page.locator(".work-pane");
+  await expect(beside.getByRole("heading", { name: "Gordie" })).toBeVisible();
   await page.keyboard.press("Escape");
+  await expect(beside).toHaveCount(0);
   await expect(page.locator(".face-head-avatar")).toBeFocused();
   await page.locator(".chathead.face-head [aria-label='Menu']").click();
   await page.getByRole("dialog", { name: "Botkins" }).getByRole("button", { name: "Back to Home" }).click();

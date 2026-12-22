@@ -141,14 +141,8 @@ pub async fn run_with(
         enabled("claude").then(|| seam.plan()),
         enabled("opencode").then(|| relay.clone() as _),
     );
-    let options = RunOptions {
-        connect_patience: options.connect_patience,
-        download_engine: options.download_engine,
-        keys,
-        billing: notices,
-        supervise_commands: true,
-        ..Default::default()
-    };
+    let options =
+        RunOptions { connect_patience: options.connect_patience, download_engine: options.download_engine, keys, billing: notices, supervise_commands: true };
     let plans = Plans::with_setup(gateway, options.keys.clone(), options.billing.clone(), setup)
         .with_models("claude", catalog(claude.clone()))
         .with_models("copilot", catalog(copilot.clone()))

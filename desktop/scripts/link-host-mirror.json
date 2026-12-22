@@ -25,6 +25,7 @@
     "browser.mjs",
     "cards.d.mts",
     "cards.mjs",
+    "channel-methods.mjs",
     "chat-export.mjs",
     "chat-sections.mjs",
     "credentials.mjs",

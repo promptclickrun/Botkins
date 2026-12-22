@@ -7,6 +7,7 @@ import { type ReactNode, type Ref, useEffect, useImperativeHandle, useLayoutEffe
 import { AccessibilityInfo, I18nManager, ScrollView, type ScrollViewInstance, type StyleProp, type ViewStyle } from "react-native";
 import Animated, { useAnimatedStyle } from "react-native-reanimated";
 import { FaceViewport } from "@/ui";
+import { EdgeFree } from "@/ui/EdgeFree";
 import type { Rect } from "@/ui/shape";
 import { away, useFlight, useFlightReveal } from "./FaceFlight";
 import { exitOf, overlaps, windowOf } from "./flightPath";
@@ -97,6 +98,7 @@ export function RosterWindow<C extends RosterCell>({ frame, height, cells, rende
       {(handlers) => {
         check.current = handlers.onScroll;
         return (
+        <EdgeFree>
         <ScrollView ref={scroll} style={{ flex: 1 }} contentContainerStyle={{ height: Math.max(height, frame.height) }}
           scrollEnabled={scrolls} bounces={scrolls} showsVerticalScrollIndicator={false} contentInsetAdjustmentBehavior="never"
           {...handlers}
@@ -115,6 +117,7 @@ export function RosterWindow<C extends RosterCell>({ frame, height, cells, rende
             return <Cell key={cell.id} paint={paint} width={frame.width} x={exit?.x ?? 0} y={exit?.y ?? 0}>{render(cell, near)}</Cell>;
           })}
         </ScrollView>
+        </EdgeFree>
         );
       }}
     </FaceViewport>

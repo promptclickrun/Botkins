@@ -1,11 +1,14 @@
 // The Rust host takes the JavaScript host's place on the same data, and gives it back.
 //
-//   node takeover.mjs [--area <file name>] [--only <scenario>] [--max <n>] [--folders]
+//   node takeover.mjs [--area <file name>] [--only <scenario>] [--max <n>] [--folders] [--from-rust]
 //
 // A scenario (scenarios/) fills a data folder on the JavaScript host. Then both hosts open a copy of
 // it, and the phone that was paired comes back to each: what it is sent must be the same. At last
 // the JavaScript host opens what the Rust host left, and must still find the same. It ends with
 // status 1 when anything differs that isn't new on every start.
+//
+// With --from-rust it is the other way round, as for a person who goes back: the Rust host fills the folder, the
+// JavaScript host opens it, and the Rust host opens what that one left.
 //
 // With --folders the two hosts' folders are compared too, as each left them (folders.mjs), and what
 // differs there is listed. Much of it is notes each host keeps for itself, so it is read, not counted.
@@ -21,6 +24,8 @@ import { startModel } from "./model.mjs";
 const args = process.argv.slice(2);
 const option = (name) => (args.includes(name) ? args[args.indexOf(name) + 1] : undefined);
 const folder = join(dirname(fileURLToPath(import.meta.url)), "scenarios");
+const [own, other] = args.includes("--from-rust") ? [startRust, startJs] : [startJs, startRust];
+const called = (start) => (start === startRust ? "the Rust host" : "the JavaScript host");
 const areas = readdirSync(folder).filter((file) => file.endsWith(".mjs") && (!option("--area") || file === option("--area") + ".mjs")).sort();
 const temporary = () => realpathSync(mkdtempSync(join(tmpdir(), "bk-both-")));
 
@@ -72,7 +77,7 @@ for (const file of areas) {
     try {
       const first = temporary();
       roots.push(first);
-      const host = await startJs({ ...(scenario.host ?? {}), folder: first });
+      const host = await own({ ...(scenario.host ?? {}), env: { ...scenario.host?.env, BOTKINS_KEY_SOURCE: "none" }, folder: first });
       const model = scenario.model && (await startModel(scenario.model, { border: host.border }));
       let pairing;
       try {
@@ -94,21 +99,21 @@ for (const file of areas) {
       roots.push(kept);
       const put = (from, to) => (rmSync(to, { recursive: true, force: true }), cpSync(from, to, { recursive: true, preserveTimestamps: true, verbatimSymlinks: true }));
       put(first, kept);
-      const js = await opened(startJs, first, scenario, pairing);
+      const same = await opened(own, first, scenario, pairing);
       const left = args.includes("--folders") && leaving(first, pairing);
       const folders = left ? [left()] : null;
       put(kept, first);
-      const rust = await opened(startRust, first, scenario, pairing);
+      const there = await opened(other, first, scenario, pairing);
       folders?.push(left());
-      const again = await opened(startJs, first, scenario, pairing);
+      const again = await opened(own, first, scenario, pairing);
       const different = [
-        ...differences(js, rust).filter(([path]) => !NEW.some((rule) => rule.test(path))).map((one) => ["on the Rust host", ...one]),
-        ...differences(js, again).filter((one) => !NEW.some((rule) => rule.test(one[0])) && !SECOND(one)).map((one) => ["back on the JavaScript host", ...one]),
+        ...differences(same, there).filter(([path]) => !NEW.some((rule) => rule.test(path))).map((one) => ["on " + called(other), ...one]),
+        ...differences(same, again).filter((one) => !NEW.some((rule) => rule.test(one[0])) && !SECOND(one)).map((one) => ["back on " + called(own), ...one]),
       ];
       if (folders) {
         for (const [path, before, after] of differences(...folders).slice(0, Number(option("--max") ?? 30))) console.log(`   in the folder of ${name}: ${path}\n      before ${before}\n      after  ${after}`);
       }
-      if (!different.length) console.log("same " + name + " (" + Object.keys(js).length + " parts)");
+      if (!different.length) console.log("same " + name + " (" + Object.keys(same).length + " parts)");
       else {
         failed++;
         console.log(`DIFF ${name} (${different.length})`);

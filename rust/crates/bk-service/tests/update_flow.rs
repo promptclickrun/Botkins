@@ -325,6 +325,58 @@ async fn a_new_version_that_does_not_stay_up_is_taken_back() {
 
 /// Switching to a version is one rename: whoever looks at `current` while it is done sees the old
 /// version or the new one, never neither.
+/// Where a link leads. For the moment in which another link takes its name, macOS may say that a link isn't one (EINVAL,
+/// seen on macOS 15): it is asked again, and it has to be a link each time.
+fn leads_to(link: &std::path::Path) -> std::path::PathBuf {
+    loop {
+        match std::fs::read_link(link) {
+            Ok(target) => return target,
+            Err(error) if cfg!(target_os = "macos") && error.raw_os_error() == Some(22) => {
+                assert!(std::fs::symlink_metadata(link).expect("current is always there").file_type().is_symlink(), "current is always a link");
+            }
+            Err(error) => panic!("current is always a link: {error}"),
+        }
+    }
+}
+
+/// Whatever is asked of the link itself, a program starts through it at any moment of a switch: a service that is
+/// started just then runs one version or the other.
+#[test]
+fn a_program_starts_through_current_while_it_is_switched() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let root = tempfile::tempdir().expect("a folder");
+    let current = root.path().join("current");
+    for version in ["one", "two"] {
+        let program = root.path().join(version).join("bin/botkins");
+        std::fs::create_dir_all(program.parent().expect("a parent")).expect("a folder");
+        std::fs::write(&program, format!("#!/bin/sh\necho {version}\n")).expect("a program");
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).expect("its permissions");
+    }
+    symlink("one", &current).expect("a link");
+    let going = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let switching = std::thread::spawn({
+        let (going, root, current) = (going.clone(), root.path().to_path_buf(), current.clone());
+        move || {
+            let mut switches = 0;
+            while going.load(std::sync::atomic::Ordering::SeqCst) {
+                symlink(if switches % 2 == 0 { "two" } else { "one" }, root.join("next")).expect("a link");
+                std::fs::rename(root.join("next"), &current).expect("one rename");
+                switches += 1;
+            }
+            switches
+        }
+    });
+    let mut said = std::collections::BTreeSet::new();
+    for _ in 0..150 {
+        let out = std::process::Command::new(current.join("bin/botkins")).output().expect("it starts");
+        assert!(out.status.success(), "{out:?}");
+        said.insert(String::from_utf8_lossy(&out.stdout).trim().to_owned());
+    }
+    going.store(false, std::sync::atomic::Ordering::SeqCst);
+    assert!(switching.join().expect("the switches") > 150);
+    assert!(said.is_subset(&["one", "two"].map(str::to_owned).into_iter().collect()), "{said:?}");
+}
+
 #[tokio::test]
 async fn switching_is_one_rename_that_nobody_sees_halfway() {
     let Some(rig) = rig() else { return };
@@ -337,7 +389,7 @@ async fn switching_is_one_rename_that_nobody_sees_halfway() {
         std::thread::spawn(move || {
             let mut names = std::collections::BTreeSet::new();
             while watching.load(std::sync::atomic::Ordering::SeqCst) {
-                let target = std::fs::read_link(&current).expect("current is always a link");
+                let target = leads_to(&current);
                 assert!(current.join("bin/botkins").is_file(), "current always leads to a program");
                 names.insert(target.file_name().expect("a name").to_string_lossy().into_owned());
             }

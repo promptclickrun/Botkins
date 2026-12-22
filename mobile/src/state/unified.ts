@@ -7,7 +7,7 @@
 // task, run, project, panel, and space carries `hostId` and `hostName` metadata so the UI can
 // badge them cleanly and `api` calls route directly to the right computer without switching hosts.
 import type { LinkState, Pairing } from "@/link/client";
-import { CHANNEL_WORK_METHODS } from "../../link-host/methods.mjs";
+import { CHANNEL_WORK_METHODS } from "../../link-host/channel-methods.mjs";
 import { AVATAR_MODEL_CAP, COMPUTER_USE_MODEL_CAP, isComputerUseSettingsCall } from "../../link-host/settings-sync.mjs";
 import type {
   AgentRequest,

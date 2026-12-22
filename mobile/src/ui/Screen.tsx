@@ -9,7 +9,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { goFaceHome, leaveFacePage } from "@/features/face/navigation";
 import { useShape } from "./useShape";
 import { FaceHeader } from "./FaceHeader";
-import { WrapRows } from "./List";
+import { useHeadingFace, WrapRows } from "./List";
 import { useRestarting } from "@/state/appUpdate";
 import { wake } from "@/state/link";
 import { usePrefs } from "@/state/prefs";
@@ -259,6 +259,7 @@ export function Sheet({ title, children, action, onAction, actionDisabled, actio
   const page = useContext(WorkPage);
   const [measured, setMeasured] = useState(0);
   const width = measured || windowWidth;
+  const face = useHeadingFace();
   const stacked = !!action && width < type.headline.fontSize * fontScale * 18;
   const backdrop = usePrefs((prefs) => prefs.backdrop);
   const hasBackdrop = backdrop !== "clean";
@@ -280,7 +281,7 @@ export function Sheet({ title, children, action, onAction, actionDisabled, actio
           {closeIcon}
         </Tap>
       )}
-      {stacked ? <View style={{ flex: 1 }} /> : <T variant="headline" numberOfLines={2} center style={{ flex: 1, paddingVertical: space.sm }} accessibilityRole="header">
+      {stacked ? <View style={{ flex: 1 }} /> : <T variant="title3" numberOfLines={2} center style={[{ flex: 1, paddingVertical: space.sm }, face]} accessibilityRole="header">
         {title}
       </T>}
       <View style={{ minWidth: button, flexShrink: 1, maxWidth: stacked ? "80%" : "45%", alignItems: "flex-end" }}>
@@ -310,10 +311,10 @@ export function Sheet({ title, children, action, onAction, actionDisabled, actio
     >
       {hasBackdrop && <BackdropLayer backdrop={backdrop} />}
       {header}
-      {stacked && !scroll && <T variant="headline" numberOfLines={1} style={{ paddingHorizontal: space.xl, paddingBottom: space.sm }} accessibilityRole="header">{title}</T>}
+      {stacked && !scroll && <T variant="title3" numberOfLines={1} style={[{ paddingHorizontal: space.xl, paddingBottom: space.sm }, face]} accessibilityRole="header">{title}</T>}
       {scroll ? (
         <KeyboardAwareScrollView style={{ flex: 1, minHeight: 0, backgroundColor: "transparent" }} contentContainerStyle={[padding, contentStyle]} keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive" showsVerticalScrollIndicator={false} bottomOffset={24}>
-          {stacked && <T variant="headline" accessibilityRole="header">{title}</T>}
+          {stacked && <T variant="title3" style={face} accessibilityRole="header">{title}</T>}
           {children}
         </KeyboardAwareScrollView>
       ) : (

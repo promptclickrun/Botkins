@@ -51,7 +51,7 @@ function feedWith(list: ReturnType<typeof standInList>, ripple: unknown = { Chat
   return phoneModule("../src/features/chat/ChatFeed", {
     "react-native": native,
     "@legendapp/list/react-native": { LegendList: list.LegendList },
-    "react-native-screens/experimental": { ScrollViewMarker: "ScrollViewMarker" },
+    "@/ui/EdgeFree": { EdgeFree: ({ children }: { children: ReactNode }) => children },
     "@/ui": { T: "T", Tap: "Tap", space: { xs: 4, sm: 8, md: 12, lg: 16, xl: 20 }, useTheme: () => theme },
     "./FeedTouch": { FeedTouch: ({ children }: { children: ReactNode }) => children },
     "./Ripple": ripple, "@/ui/chatMotion": ripple,

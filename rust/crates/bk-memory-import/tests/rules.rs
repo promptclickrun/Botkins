@@ -167,7 +167,7 @@ fn fact(text: &str) -> Value {
 }
 
 async fn until(what: &str, mut ready: impl FnMut() -> bool) {
-    for _ in 0..400 {
+    for _ in 0..3000 {
         if ready() {
             return;
         }

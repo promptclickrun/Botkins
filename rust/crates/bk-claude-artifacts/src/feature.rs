@@ -466,7 +466,7 @@ impl ClaudeArtifacts {
         let state = ws.read();
         match state.chat(&turn.chat_id) {
             Some(chat) => ws.artifacts().folder(ws, &state, chat, &turn.speaking()),
-            None => ws.dir().join("files").join(&turn.speaking()),
+            None => ws.dir().join("files").join(turn.speaking()),
         }
     }
 

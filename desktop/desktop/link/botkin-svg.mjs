@@ -7,6 +7,7 @@
 // link-host/, the desktop app at design/botkins-kit two folders up from desktop/link/. Without it
 // there are no faces, and a gadget shows its own default Botkin.
 import { isFaceId } from "./face-market.mjs";
+import { headIds, keptLook } from "./botkin-heads.mjs";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -55,8 +56,9 @@ export function botkinRenderer(dir = PLACES.find((place) => existsSync(join(plac
     return heads.get(id);
   };
   /** The parts of a look that change how it is drawn, with the kit's defaults filled in. */
-  const parts = (look) => {
-    const id = typeof look?.head === "string" && head(look.head) ? look.head : "beacon";
+  const parts = (given) => {
+    const look = keptLook(given);
+    const id = typeof look?.head === "string" && head(look.head) ? look.head : headIds[0];
     const custom = look?.palette === "custom" && Array.isArray(look.colors) && look.colors.length === 4;
     const palette = custom ? look.colors.map(String) : typeof look?.palette === "string" && kit.palettes && Object.hasOwn(kit.palettes, title(look.palette)) ? title(look.palette) : "Original";
     const eyes = typeof look?.eyes === "string" && kit.eyeStyles?.includes(title(look.eyes)) ? title(look.eyes) : undefined;

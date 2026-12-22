@@ -263,6 +263,11 @@ pub fn uid() -> Option<u32> {
     None
 }
 
+/// The heap gives large pieces back by itself here.
+pub const FRUGAL: &[(&str, &str)] = &[];
+pub fn frugal() {}
+pub fn give_back_memory() {}
+
 /// Node's `chmod`: all it can do here is make a file read-only, or not.
 pub fn chmod(path: impl AsRef<Path>, mode: u32) -> io::Result<()> {
     let mut permissions = fs::metadata(path.as_ref())?.permissions();

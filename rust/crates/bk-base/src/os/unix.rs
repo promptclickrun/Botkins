@@ -25,6 +25,35 @@ pub fn uid() -> Option<u32> {
     Some(unsafe { libc::getuid() })
 }
 
+/// The environment a process of the host is started with, so that large pieces of memory go back to the system once they
+/// are free. A Mac's allocator keeps up to 128 of them otherwise, each as large as the largest text that was written, and
+/// lets go of none when it is asked to. It reads this before the program begins.
+pub const FRUGAL: &[(&str, &str)] = if cfg!(target_os = "macos") { &[("MallocLargeCache", "0")] } else { &[] };
+
+/// The same for a process that has begun, called first of all: what it starts is not started with [`FRUGAL`], and glibc
+/// takes every large piece from the system and gives it back, instead of making room for the next in what it holds.
+pub fn frugal() {
+    for (name, _) in FRUGAL {
+        // SAFETY: no other thread runs yet.
+        unsafe { std::env::remove_var(name) };
+    }
+    // SAFETY: they set how the allocator works from here on.
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    unsafe {
+        libc::mallopt(libc::M_MMAP_THRESHOLD, 256 * 1024);
+        libc::mallopt(libc::M_ARENA_MAX, 4);
+    }
+}
+
+/// Gives memory that was freed back to the system where the allocator keeps it: glibc's, after a busy moment.
+pub fn give_back_memory() {
+    // SAFETY: it only lets go of what nobody uses.
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    unsafe {
+        libc::malloc_trim(0);
+    }
+}
+
 /// Node's `chmod`.
 pub fn chmod(path: impl AsRef<Path>, mode: u32) -> io::Result<()> {
     fs::set_permissions(path, Permissions::from_mode(mode))

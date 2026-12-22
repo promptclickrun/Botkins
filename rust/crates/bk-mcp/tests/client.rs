@@ -12,14 +12,12 @@ use serde_json::json;
 use support::http::{Config, start};
 use support::scripted::{Mode, Script};
 
+/// The example program that plays the server. Cargo puts it in `examples` beside its other results, some folders above
+/// this test: how many depends on its version.
 fn example() -> PathBuf {
-    let mut path = std::env::current_exe().expect("the test's own path");
-    path.pop();
-    path.pop();
-    path.push("examples");
-    path.push(if cfg!(windows) { "scripted_server.exe" } else { "scripted_server" });
-    assert!(path.exists(), "build the example first: cargo test -p bk-mcp (it builds examples)");
-    path
+    let here = std::env::current_exe().expect("the test's own path");
+    let name = format!("examples/scripted_server{}", std::env::consts::EXE_SUFFIX);
+    here.ancestors().map(|folder| folder.join(&name)).find(|path| path.exists()).expect("build the example first: cargo test -p bk-mcp builds it")
 }
 
 fn program(mode: &str, many: usize) -> Target {

@@ -10,11 +10,13 @@ struct BotkinFace: View {
   var monochrome = false
 
   var body: some View {
-    let downloaded = FaceLibrary.shared.art(for: look.head)
-    let key = watchHeads[look.head] != nil ? look.head : "brim"
+    // A saved face or an older computer may still name a retired character.
+    let kept = watchKept(look.head, look.palette)
+    let downloaded = FaceLibrary.shared.art(for: kept.head)
+    let key = watchHeads[kept.head] != nil ? kept.head : "brim"
     let head = downloaded?.geometry ?? watchHeads[key]!
-    let custom = look.palette == "custom" && look.colors?.count == 4 ? look.colors : nil
-    let palette = watchPaletteColors[look.palette]
+    let custom = kept.palette == "custom" && look.colors?.count == 4 ? look.colors : nil
+    let palette = watchPaletteColors[kept.palette]
     let ink = Color(hex: custom?[3] ?? palette?[3] ?? head.ink)
     ZStack {
       if let colors = custom ?? (downloaded == nil ? nil : palette) {
@@ -26,7 +28,7 @@ struct BotkinFace: View {
       } else if let original = downloaded?.images["original"] {
         Image(decorative: original, scale: 1).resizable().scaledToFit()
       } else {
-        Image("\(key)-\(palette == nil ? "original" : look.palette)")
+        Image("\(key)-\(palette == nil ? "original" : kept.palette)")
           .resizable().interpolation(.high).scaledToFit()
       }
       FaceEyes(head: head, style: look.eyes ?? "oval", ink: ink, gaze: gaze, openness: openness)

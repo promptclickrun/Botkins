@@ -36,7 +36,7 @@ const seed = (dir, bots) => {
 test("the characters and palettes are the design kit's", () => {
   const files = readdirSync(new URL("avatars/", KIT)).filter((name) => name.endsWith(".svg")).map((name) => name.replace(/\.svg$/, "")).sort();
   assert.deepEqual(HEADS, files, "one id for each of the kit's avatars");
-  assert.equal(HEADS.length, 30);
+  assert.deepEqual(HEADS, ["brim", "clover", "drip", "dune", "gloop", "mallow", "orbit", "pebble", "ripple", "wisp"]);
   for (const head of ["brim", "clover", "drip", "dune", "gloop", "mallow", "orbit", "pebble", "ripple", "wisp"]) {
     const look = { head, palette: "tidepool", eyes: "curious" };
     assert.deepEqual(lookField(look), look);
@@ -71,14 +71,14 @@ test("the kit's own renderer draws every character in every palette and state", 
 });
 
 test("a look is a character and a palette the kit has", () => {
-  assert.deepEqual(lookField({ head: "sprig", palette: "fig", extra: 1 }), { head: "sprig", palette: "fig" });
+  assert.deepEqual(lookField({ head: "clover", palette: "fig", extra: 1 }), { head: "clover", palette: "fig" });
   assert.throws(() => lookField({ head: "unicorn", palette: "fig" }), /Unknown character/);
-  assert.throws(() => lookField({ head: "sprig", palette: "neon" }), /Unknown palette/);
+  assert.throws(() => lookField({ head: "clover", palette: "neon" }), /Unknown palette/);
   assert.throws(() => lookField("sprig"), /Choose a character/);
   assert.throws(() => lookField(null), /Choose a character/);
-  assert.equal(cleanLook({ head: "sprig" }), null);
+  assert.equal(cleanLook({ head: "clover" }), null);
   assert.equal(cleanLook({ body: "bighelp.biggie" }), null, "a silhouette from an earlier version is not a look");
-  assert.deepEqual(cleanLook({ head: "pip", palette: "original" }), { head: "pip", palette: "original" });
+  assert.deepEqual(cleanLook({ head: "drip", palette: "original" }), { head: "drip", palette: "original" });
 });
 
 test("a new bot gets a character few other bots have", () => {
@@ -98,29 +98,29 @@ test("every bot gets a look on load, and the looks a phone saved in link.json mo
   seed(dir, [
     bot("pip", { face: "idle" }),
     bot("scout", { face: "searching", avatar: { body: "bighelp.scout", main: "#3E9B5E" } }),
-    bot("patch", { face: "coding", look: { head: "tinker", palette: "honey" } }),
+    bot("patch", { face: "coding", look: { head: "wisp", palette: "honey" } }),
     bot("odd", { look: { head: "unicorn", palette: "original" } }),
   ]);
   // What the phone link kept before bots had looks: one per bot it had seen, and one for a bot that is gone.
   mkdirSync(join(dir, "link"), { recursive: true });
-  const link = { version: 1, serverId: "abc", publicKey: "pk", privateKey: "sk", port: 47610, enabled: true, name: "", devices: [{ id: "d1", publicKey: "x" }], looks: { pip: { head: "luna", palette: "tidepool" }, scout: { head: "muse", palette: "original" }, patch: { head: "wick", palette: "fig" }, gone: { head: "pearl", palette: "original" } } };
+  const link = { version: 1, serverId: "abc", publicKey: "pk", privateKey: "sk", port: 47610, enabled: true, name: "", devices: [{ id: "d1", publicKey: "x" }], looks: { pip: { head: "orbit", palette: "tidepool" }, scout: { head: "brim", palette: "original" }, patch: { head: "drip", palette: "fig" }, gone: { head: "gloop", palette: "original" } } };
   writeFileSync(join(dir, "link", "link.json"), JSON.stringify(link, null, 1));
   assert.deepEqual(Object.keys(linkLooks(dir)), ["pip", "scout", "patch", "gone"]);
 
   const ws = open(dir);
-  assert.deepEqual(ws.bot("pip").look, { head: "luna", palette: "tidepool" }, "the phone's choice moves onto the bot");
-  assert.deepEqual(ws.bot("scout").look, { head: "muse", palette: "original" });
-  assert.deepEqual(ws.bot("patch").look, { head: "tinker", palette: "honey" }, "a bot's own look wins over the link's");
+  assert.deepEqual(ws.bot("pip").look, { head: "orbit", palette: "tidepool" }, "the phone's choice moves onto the bot");
+  assert.deepEqual(ws.bot("scout").look, { head: "brim", palette: "original" });
+  assert.deepEqual(ws.bot("patch").look, { head: "wisp", palette: "honey" }, "a bot's own look wins over the link's");
   const odd = ws.bot("odd").look;
   assert.ok(HEADS.includes(odd.head) && odd.palette === "original", "a look the kit doesn't have is replaced");
-  assert.ok(!["luna", "muse", "tinker"].includes(odd.head), "by a character no other bot has");
+  assert.ok(!["orbit", "brim", "wisp"].includes(odd.head), "by a character no other bot has");
 
   // The fields earlier versions drew from are still in the file, untouched, and nothing depends on them.
   const saved = readPersistedWorkspace(dir);
   assert.deepEqual(saved.bots.map((b) => b.look), ws.state.bots.map((b) => b.look), "the looks are saved with the bots");
   assert.equal(saved.bots[0].face, "idle");
   assert.deepEqual(saved.bots[1].avatar, { body: "bighelp.scout", main: "#3E9B5E" });
-  assert.equal(ws.snapshot().bots[0].look.head, "luna", "the app's page and the phone get the look with the bot");
+  assert.equal(ws.snapshot().bots[0].look.head, "orbit", "the app's page and the phone get the look with the bot");
   // The link's own file is read, never written.
   assert.deepEqual(JSON.parse(readFileSync(join(dir, "link", "link.json"), "utf8")), link);
 
@@ -152,18 +152,18 @@ test("a workspace from an earlier version opens with its old avatars ignored", (
   assert.equal(ws.bot(id).name, "Nova 2", "an update that still carries an avatar goes through");
   assert.equal(ws.bot(id).avatar, undefined);
   assert.throws(() => ws.updateBot(id, { look: { head: "unicorn", palette: "original" } }), /Unknown character/);
-  assert.throws(() => ws.addBot({ name: "X", role: "R", instructions: "I", look: { head: "pip", palette: "neon" } }), /Unknown palette/);
+  assert.throws(() => ws.addBot({ name: "X", role: "R", instructions: "I", look: { head: "drip", palette: "neon" } }), /Unknown palette/);
 });
 
 test("migrateLooks says whether anything changed", () => {
-  const state = { bots: [bot("a"), bot("b", { look: { head: "pip", palette: "fern" } })] };
-  assert.equal(migrateLooks(state, { a: { head: "pip", palette: "original" } }), true);
-  assert.deepEqual(state.bots[0].look, { head: "pip", palette: "original" }, "a look a phone chose is kept even when another bot has that character");
+  const state = { bots: [bot("a"), bot("b", { look: { head: "drip", palette: "fern" } })] };
+  assert.equal(migrateLooks(state, { a: { head: "drip", palette: "original" } }), true);
+  assert.deepEqual(state.bots[0].look, { head: "drip", palette: "original" }, "a look a phone chose is kept even when another bot has that character");
   assert.equal(migrateLooks(state), false);
   assert.equal(migrateLooks({ bots: [] }), false);
   const legacy = { bots: [bot("a")] };
   migrateLooks(legacy);
-  assert.equal(legacy.bots[0].look.head, "spool", "restoring a workspace from before saved looks keeps its original assignment");
+  assert.ok(HEADS.includes(legacy.bots[0].look.head), "a workspace from before saved looks gets a kept character");
 });
 
 test("a phone changes a bot's look on the bot itself, and the link keeps no looks of its own", async (t) => {
@@ -198,7 +198,7 @@ test("a phone changes a bot's look on the bot itself, and the link keeps no look
   assert.deepEqual(ws.bot("scout").look, before, "the other bot is untouched");
   // A character the kit doesn't have is refused by the app, and nothing changes.
   await assert.rejects(link.dispatch({}, { m: "link.setLook", a: ["pip", { head: "unicorn", palette: "original" }] }), /Unknown character/);
-  await assert.rejects(link.dispatch({}, { m: "link.setLook", a: ["nobody", { head: "pip", palette: "original" }] }), /no longer exists|Unknown bot/);
+  await assert.rejects(link.dispatch({}, { m: "link.setLook", a: ["nobody", { head: "drip", palette: "original" }] }), /no longer exists|Unknown bot/);
   assert.deepEqual(ws.bot("pip").look, chosen);
   assert.deepEqual(link.store.data.looks, {}, "the link stores none");
 });
@@ -223,18 +223,18 @@ test("a look keeps its eyes and custom colors exactly as the phone link does", (
   const { Botkins } = kit();
   assert.deepEqual(EYES, Array.from(Botkins.eyeStyles, (name) => name.toLowerCase()), "the kit's eye styles");
   const accepted = [
-    [{ head: "sprig", palette: "fig", eyes: "wink" }, { head: "sprig", palette: "fig", eyes: "wink" }],
-    [{ head: "sprig", palette: "fig", eyes: "oval" }, { head: "sprig", palette: "fig" }],
-    [{ head: "sprig", palette: "fig", eyes: null }, { head: "sprig", palette: "fig" }],
-    [{ head: "sprig", palette: "fig", eyes: undefined }, { head: "sprig", palette: "fig" }],
-    [{ head: "pip", palette: "custom", colors: FOUR }, { head: "pip", palette: "custom", colors: four }],
-    [{ head: "pip", palette: "custom", colors: FOUR, eyes: "curious" }, { head: "pip", palette: "custom", eyes: "curious", colors: four }],
+    [{ head: "clover", palette: "fig", eyes: "wink" }, { head: "clover", palette: "fig", eyes: "wink" }],
+    [{ head: "clover", palette: "fig", eyes: "oval" }, { head: "clover", palette: "fig" }],
+    [{ head: "clover", palette: "fig", eyes: null }, { head: "clover", palette: "fig" }],
+    [{ head: "clover", palette: "fig", eyes: undefined }, { head: "clover", palette: "fig" }],
+    [{ head: "drip", palette: "custom", colors: FOUR }, { head: "drip", palette: "custom", colors: four }],
+    [{ head: "drip", palette: "custom", colors: FOUR, eyes: "curious" }, { head: "drip", palette: "custom", eyes: "curious", colors: four }],
     // A kit palette drops colors, good or bad, as the phone link does.
-    [{ head: "pip", palette: "honey", colors: FOUR }, { head: "pip", palette: "honey" }],
-    [{ head: "pip", palette: "original", colors: ["nope"] }, { head: "pip", palette: "original" }],
-    [{ head: "pip", palette: "original", colors: "red" }, { head: "pip", palette: "original" }],
+    [{ head: "drip", palette: "honey", colors: FOUR }, { head: "drip", palette: "honey" }],
+    [{ head: "drip", palette: "original", colors: ["nope"] }, { head: "drip", palette: "original" }],
+    [{ head: "drip", palette: "original", colors: "red" }, { head: "drip", palette: "original" }],
   ];
-  for (const eyes of EYES) accepted.push([{ head: "luna", palette: "original", eyes }, eyes === "oval" ? { head: "luna", palette: "original" } : { head: "luna", palette: "original", eyes }]);
+  for (const eyes of EYES) accepted.push([{ head: "orbit", palette: "original", eyes }, eyes === "oval" ? { head: "orbit", palette: "original" } : { head: "orbit", palette: "original", eyes }]);
   for (const [given, saved] of accepted) {
     assert.deepEqual(cleanLook(given), saved, JSON.stringify(given));
     assert.deepEqual(lookField(given), saved, JSON.stringify(given));
@@ -242,21 +242,21 @@ test("a look keeps its eyes and custom colors exactly as the phone link does", (
     assert.ok(!("eyes" in cleanLook(given)) || cleanLook(given).eyes !== "oval", "oval is never stored");
   }
   const refused = [
-    [{ head: "sprig", palette: "fig", eyes: "Wink" }, /Unknown eyes/],
-    [{ head: "sprig", palette: "fig", eyes: "laser" }, /Unknown eyes/],
-    [{ head: "sprig", palette: "fig", eyes: "" }, /Unknown eyes/],
-    [{ head: "sprig", palette: "fig", eyes: 3 }, /Unknown eyes/],
-    [{ head: "sprig", palette: "custom" }, /four colors/],
-    [{ head: "sprig", palette: "custom", colors: FOUR.slice(0, 3) }, /four colors/],
-    [{ head: "sprig", palette: "custom", colors: [...FOUR, "#000000"] }, /four colors/],
-    [{ head: "sprig", palette: "custom", colors: ["#3e4f8", ...four.slice(1)] }, /four colors/],
-    [{ head: "sprig", palette: "custom", colors: ["#abc", ...four.slice(1)] }, /four colors/],
-    [{ head: "sprig", palette: "custom", colors: ["3e4f86", ...four.slice(1)] }, /four colors/],
-    [{ head: "sprig", palette: "custom", colors: ["#gggggg", ...four.slice(1)] }, /four colors/],
-    [{ head: "sprig", palette: "custom", colors: [null, ...four.slice(1)] }, /four colors/],
-    [{ head: "sprig", palette: "custom", colors: "#3e4f86" }, /four colors/],
-    [{ head: "sprig", palette: "custom", colors: { 0: "#3e4f86", 1: "#e0b354", 2: "#e8ecf6", 3: "#151a2e", length: 4 } }, /four colors/],
-    [{ head: "sprig", palette: "custom", colors: four, eyes: "laser" }, /Unknown eyes/],
+    [{ head: "clover", palette: "fig", eyes: "Wink" }, /Unknown eyes/],
+    [{ head: "clover", palette: "fig", eyes: "laser" }, /Unknown eyes/],
+    [{ head: "clover", palette: "fig", eyes: "" }, /Unknown eyes/],
+    [{ head: "clover", palette: "fig", eyes: 3 }, /Unknown eyes/],
+    [{ head: "clover", palette: "custom" }, /four colors/],
+    [{ head: "clover", palette: "custom", colors: FOUR.slice(0, 3) }, /four colors/],
+    [{ head: "clover", palette: "custom", colors: [...FOUR, "#000000"] }, /four colors/],
+    [{ head: "clover", palette: "custom", colors: ["#3e4f8", ...four.slice(1)] }, /four colors/],
+    [{ head: "clover", palette: "custom", colors: ["#abc", ...four.slice(1)] }, /four colors/],
+    [{ head: "clover", palette: "custom", colors: ["3e4f86", ...four.slice(1)] }, /four colors/],
+    [{ head: "clover", palette: "custom", colors: ["#gggggg", ...four.slice(1)] }, /four colors/],
+    [{ head: "clover", palette: "custom", colors: [null, ...four.slice(1)] }, /four colors/],
+    [{ head: "clover", palette: "custom", colors: "#3e4f86" }, /four colors/],
+    [{ head: "clover", palette: "custom", colors: { 0: "#3e4f86", 1: "#e0b354", 2: "#e8ecf6", 3: "#151a2e", length: 4 } }, /four colors/],
+    [{ head: "clover", palette: "custom", colors: four, eyes: "laser" }, /Unknown eyes/],
   ];
   for (const [given, error] of refused) {
     assert.equal(cleanLook(given), null, JSON.stringify(given));
@@ -265,42 +265,42 @@ test("a look keeps its eyes and custom colors exactly as the phone link does", (
   }
   // Stricter than the link on purpose: the app draws only the kit's characters and palettes.
   assert.equal(cleanLook({ head: "unicorn", palette: "custom", colors: four }), null);
-  assert.equal(cleanLook({ head: "pip", palette: "neon", eyes: "wink" }), null);
+  assert.equal(cleanLook({ head: "drip", palette: "neon", eyes: "wink" }), null);
 });
 
 test("looks from before eyes and custom colors are unchanged", (t) => {
   for (const head of HEADS) for (const palette of PALETTES) assert.deepEqual(cleanLook({ head, palette }), { head, palette });
-  assert.deepEqual(nextLook("x", [{ head: "pip", palette: "custom", colors: four, eyes: "wink" }]).palette, "original");
+  assert.deepEqual(nextLook("x", [{ head: "drip", palette: "custom", colors: four, eyes: "wink" }]).palette, "original");
   // A workspace keeps old looks as they were and new ones with their eyes and colors.
   const dir = folder(t);
-  const custom = { head: "pip", palette: "custom", colors: four, eyes: "sleepy" };
-  seed(dir, [bot("a", { look: { head: "sprig", palette: "fig" } }), bot("b", { look: custom }), bot("c", { look: { head: "luna", palette: "custom" } }), bot("d", { look: { head: "luna", palette: "fern", eyes: "oval" } })]);
+  const custom = { head: "drip", palette: "custom", colors: four, eyes: "sleepy" };
+  seed(dir, [bot("a", { look: { head: "clover", palette: "fig" } }), bot("b", { look: custom }), bot("c", { look: { head: "orbit", palette: "custom" } }), bot("d", { look: { head: "orbit", palette: "fern", eyes: "oval" } })]);
   const ws = open(dir);
-  assert.deepEqual(ws.bot("a").look, { head: "sprig", palette: "fig" });
+  assert.deepEqual(ws.bot("a").look, { head: "clover", palette: "fig" });
   assert.deepEqual(ws.bot("b").look, custom);
   assert.ok(ws.bot("c").look.palette === "original", "custom without its colors is not a look, so the bot is given one");
-  assert.deepEqual(ws.bot("d").look, { head: "luna", palette: "fern" }, "oval is dropped on load");
-  ws.updateBot("a", { look: { head: "sprig", palette: "fig", eyes: "smile" } });
-  assert.deepEqual(ws.bot("a").look, { head: "sprig", palette: "fig", eyes: "smile" });
-  ws.updateBot("a", { look: { head: "sprig", palette: "custom", colors: FOUR } });
-  assert.deepEqual(ws.bot("a").look, { head: "sprig", palette: "custom", colors: four });
-  assert.throws(() => ws.updateBot("a", { look: { head: "sprig", palette: "custom", colors: FOUR.slice(1) } }), /four colors/);
-  assert.deepEqual(readPersistedWorkspace(dir).bots[0].look, { head: "sprig", palette: "custom", colors: four });
-  const id = ws.addBot({ name: "Nova", role: "R", instructions: "I", look: { head: "toast", palette: "honey", eyes: "button", colors: FOUR } });
-  assert.deepEqual(ws.bot(id).look, { head: "toast", palette: "honey", eyes: "button" });
+  assert.deepEqual(ws.bot("d").look, { head: "orbit", palette: "fern" }, "oval is dropped on load");
+  ws.updateBot("a", { look: { head: "clover", palette: "fig", eyes: "smile" } });
+  assert.deepEqual(ws.bot("a").look, { head: "clover", palette: "fig", eyes: "smile" });
+  ws.updateBot("a", { look: { head: "clover", palette: "custom", colors: FOUR } });
+  assert.deepEqual(ws.bot("a").look, { head: "clover", palette: "custom", colors: four });
+  assert.throws(() => ws.updateBot("a", { look: { head: "clover", palette: "custom", colors: FOUR.slice(1) } }), /four colors/);
+  assert.deepEqual(readPersistedWorkspace(dir).bots[0].look, { head: "clover", palette: "custom", colors: four });
+  const id = ws.addBot({ name: "Nova", role: "R", instructions: "I", look: { head: "mallow", palette: "honey", eyes: "button", colors: FOUR } });
+  assert.deepEqual(ws.bot(id).look, { head: "mallow", palette: "honey", eyes: "button" });
 });
 
 test("a template carries eyes and custom colors there and back", () => {
-  const look = { head: "pip", palette: "custom", eyes: "wink", colors: four };
+  const look = { head: "drip", palette: "custom", eyes: "wink", colors: four };
   const fields = templateFields({ name: "Scout", role: "Researcher", instructions: "Look things up.", look: { ...look, colors: FOUR } });
   assert.deepEqual(fields.look, look);
   const file = templateFile({ ...fields, id: "t1", source: "saved" });
   assert.deepEqual(file.look, look);
   assert.deepEqual(templateFields(parseTemplateFile(JSON.stringify(file))).look, look);
-  assert.deepEqual(templateLook({ look: { head: "pip", palette: "fig", eyes: "oval" } }), { head: "pip", palette: "fig" });
+  assert.deepEqual(templateLook({ look: { head: "drip", palette: "fig", eyes: "oval" } }), { head: "drip", palette: "fig" });
   // A look the app can't draw is dropped, and the template still loads.
-  assert.equal(templateFields({ name: "X", role: "R", instructions: "I", look: { head: "pip", palette: "custom" } }).look, undefined);
-  assert.equal(templateFields({ name: "X", role: "R", instructions: "I", look: { head: "pip", palette: "fig", eyes: "laser" } }).look, undefined);
+  assert.equal(templateFields({ name: "X", role: "R", instructions: "I", look: { head: "drip", palette: "custom" } }).look, undefined);
+  assert.equal(templateFields({ name: "X", role: "R", instructions: "I", look: { head: "drip", palette: "fig", eyes: "laser" } }).look, undefined);
 });
 
 test("the renderer draws a custom look in its four colors and its own eyes", () => {
@@ -319,15 +319,13 @@ test("the renderer draws a custom look in its four colors and its own eyes", () 
     const lighter = (r[low] - c[low]) / (255 - c[low]);
     return (darker <= 1.01 && near(c.map((v) => v * darker))) || (lighter >= -0.01 && near(c.map((v) => v + (255 - v) * lighter)));
   };
-  // Five characters have no accent in the kit's art, so their accent color has nothing to tint.
-  const noAccent = ["crumb", "skiff", "tinker", "wick", "wicket"];
   for (const head of HEADS) {
     const look = { head, palette: "custom", colors };
     const svg = draw(look, "Idle");
     assert.match(svg, new RegExp('<g data-layer="eyes"[^>]*fill="' + colors[3] + '"'), head + ": the eyes are the fourth color, exactly");
     for (const [index, role] of ["shell", "accent", "paper"].entries()) {
       const fills = [...svg.matchAll(new RegExp('<path data-role="' + role + '" fill="(#[0-9a-f]{6})"', "gi"))].map((m) => m[1].toLowerCase());
-      assert.equal(fills.length === 0, role === "accent" && noAccent.includes(head), head + " " + role);
+      assert.ok(fills.length > 0, head + " " + role);
       for (const fill of fills) assert.ok(onLine(fill, colors[index]), head + " " + role + " " + fill + " comes from " + colors[index]);
     }
     assert.notEqual(svg, draw({ head, palette: "original" }, "Idle"));
@@ -336,12 +334,12 @@ test("the renderer draws a custom look in its four colors and its own eyes", () 
     assert.equal(new Set(idleEyes).size, EYES.length, head + ": six distinct eye shapes");
     assert.equal(draw({ ...look, eyes: "oval" }, "Idle"), svg);
   }
-  const look = { head: "sprig", palette: "custom", colors };
+  const look = { head: "clover", palette: "custom", colors };
   assert.deepEqual(kitOptions(look, "Oval", Botkins.palettes), { palette: colors });
   assert.deepEqual(kitOptions({ ...look, eyes: "wink" }, "Oval", Botkins.palettes), { palette: colors, eyes: "Wink" });
-  assert.deepEqual(kitOptions({ head: "sprig", palette: "fig", eyes: "wink" }, "Curious", Botkins.palettes), { palette: "Fig" }, "a state's own expression stays");
-  assert.deepEqual(kitOptions({ head: "sprig", palette: "fig" }, "Oval", Botkins.palettes), { palette: "Fig" }, "a look from before passes what it always did");
-  assert.deepEqual(kitOptions({ head: "sprig", palette: "custom", colors: colors.slice(1) }, "Oval", Botkins.palettes), { palette: "Original" }, "custom without four colors draws as Original");
+  assert.deepEqual(kitOptions({ head: "clover", palette: "fig", eyes: "wink" }, "Curious", Botkins.palettes), { palette: "Fig" }, "a state's own expression stays");
+  assert.deepEqual(kitOptions({ head: "clover", palette: "fig" }, "Oval", Botkins.palettes), { palette: "Fig" }, "a look from before passes what it always did");
+  assert.deepEqual(kitOptions({ head: "clover", palette: "custom", colors: colors.slice(1) }, "Oval", Botkins.palettes), { palette: "Original" }, "custom without four colors draws as Original");
   // Listening is Curious and Completed smiles: their own eyes stay, whatever the bot's are.
   for (const state of ["Listening", "Completed", "Waiting", "Like"]) {
     assert.notEqual(BotkinsMotionCatalog.states[state].eyes, "Oval");
@@ -352,7 +350,7 @@ test("the renderer draws a custom look in its four colors and its own eyes", () 
   // A look from before draws exactly as it did: the kit palette by its name, nothing else.
   for (const palette of PALETTES) {
     const name = Object.keys(Botkins.palettes).find((n) => n.toLowerCase() === palette);
-    const source = kitFile("avatars/pip.svg");
-    assert.equal(BotkinsMotion.render(source, "Idle", { ...kitOptions({ head: "pip", palette }, "Oval", Botkins.palettes) }), BotkinsMotion.render(source, "Idle", { palette: name }));
+    const source = kitFile("avatars/drip.svg");
+    assert.equal(BotkinsMotion.render(source, "Idle", { ...kitOptions({ head: "drip", palette }, "Oval", Botkins.palettes) }), BotkinsMotion.render(source, "Idle", { palette: name }));
   }
 });

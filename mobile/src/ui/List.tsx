@@ -2,6 +2,7 @@
 import { ChevronRight, type LucideIcon } from "lucide-react-native";
 import { Children, createContext, Fragment, isValidElement, type ReactNode, useContext } from "react";
 import { type StyleProp, StyleSheet, Switch, View, type ViewStyle } from "react-native";
+import { useFaceType } from "@/features/face/tokens";
 import { usePrefs } from "@/state/prefs";
 import { haptic } from "./haptics";
 import { HOLD_MS, Tap } from "./Tap";
@@ -9,11 +10,18 @@ import { T } from "./Text";
 import { radius, space, tint, useTheme } from "./theme";
 import { type Colors, contrast } from "./themes";
 
-/** A small caption above a group. */
+/** A heading's type inside a page or sheet: Face's, at the size `variant` has in the text size in use. */
+export function useHeadingFace() {
+  const { fontFamily, fontWeight } = useFaceType().title;
+  return { fontFamily, fontWeight, letterSpacing: -0.2 };
+}
+
+/** The heading above a group. */
 export function Label({ children, style }: { children: string; style?: StyleProp<ViewStyle> }) {
+  const face = useHeadingFace();
   return (
     <View style={[{ paddingHorizontal: space.xs, marginBottom: space.sm }, style]}>
-      <T variant="label" color="muted" style={{ textTransform: "uppercase" }} accessibilityRole="header">
+      <T variant="title3" style={face} accessibilityRole="header">
         {children}
       </T>
     </View>

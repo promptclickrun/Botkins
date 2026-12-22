@@ -10,7 +10,7 @@ import { Switch } from "glisse";
 import { BotAvatar } from "./Avatar";
 import { BotStudio } from "./BotStudio";
 import { avatarHost } from "./GenerateAvatar";
-import { availableHeads, lookOf } from "./botkins";
+import { lookFor, lookOf } from "./botkins";
 import { AGENT_BUBBLE_SWATCHES, inkOn } from "./themes";
 import ModelPicker from "./ModelPicker";
 import { listHost, modelName, openProviderSettings } from "./providers";
@@ -285,10 +285,9 @@ function BotFields({ state, bot, part, fail }: { state: State; bot: Bot; part: k
               generator={avatarHost(state.remote, bot.hostId)}
               downloads={!state.remote?.using || state.remote.using.capabilities.includes("downloadable-faces-v1")}
               value={lookOf(bot)}
-              characters={availableHeads(state.remote)}
               saving={saving}
               cancel={() => setStudio(false)}
-              save={(look) => void update({ look }).then((done) => done && setStudio(false))}
+              save={(look) => void update({ look: lookFor((state.remote?.unified ? state.remote.unifiedHosts?.find((h) => h.id === bot.hostId) : state.remote?.using)?.capabilities, look) }).then((done) => done && setStudio(false))}
             />
           )}
           <div className="profile-bubble-field">

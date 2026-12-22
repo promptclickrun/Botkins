@@ -153,7 +153,8 @@ impl World {
 /// A program of a few lines of shell, in this folder.
 pub fn write_program(folder: &Path, name: &str, script: &str) -> PathBuf {
     let file = folder.join(name);
-    std::fs::write(&file, format!("#!/bin/sh\n{script}\n")).expect("a program");
+    let script = if script.starts_with("#!") { script.to_owned() } else { format!("#!/bin/sh\n{script}\n") };
+    std::fs::write(&file, script).expect("a program");
     #[cfg(unix)]
     std::fs::set_permissions(&file, std::os::unix::fs::PermissionsExt::from_mode(0o755)).expect("its permissions");
     file

@@ -272,8 +272,8 @@ const PROBES = [null, true, false, 0, 1, -1, 2, 3, 5, 10, 24, 25, 50, 95, 96, 10
   const ids = ["", "a", "bot-1", "9f1c3c9e-1111-4222-8333-444455556666", "ünï", "😀", "a😀b", "x".repeat(300), "0", "1", "2"];
   each("nextLook", looks.nextLook, ids.map((id) => [id]));
   each("nextLook", looks.nextLook, ids.map((id) => [id, [{ head: "beacon" }, { head: "crumb" }, null, {}, { head: "beacon" }]]));
-  each("nextLook", looks.nextLook, ids.map((id) => [id, looks.HEADS.map((head) => ({ head })), ["a", "b", "c"]]));
-  each("nextLook", looks.nextLook, ids.map((id) => [id, [{ head: "a" }], ["a", "b", "c"]]));
+  each("nextLook", looks.nextLook, ids.map((id) => [id, looks.HEADS.map((head) => ({ head }))]));
+  each("nextLook", looks.nextLook, ids.map((id) => [id, looks.HEADS.slice(0, 8).map((head) => ({ head }))]));
   each("heads", () => ({ heads: looks.HEADS, caps: looks.headCapabilities, palettes: looks.PALETTES, eyes: looks.EYES }), [[]]);
   const migrate = (state, saved) => { const copy = clone(state); const changed = looks.migrateLooks(copy, saved); return { changed, bots: copy.bots }; };
   const heads = looks.HEADS;
@@ -281,6 +281,7 @@ const PROBES = [null, true, false, 0, 1, -1, 2, 3, 5, 10, 24, 25, 50, 95, 96, 10
     [{ bots: [] }, {}], [{ bots: [{ id: "a" }, { id: "b" }, { id: "c" }] }, {}], [{ bots: [{ id: "a", look: { head: "pip", palette: "fig" } }, { id: "b" }] }, {}], [{ bots: [{ id: "a", look: { head: "bad" } }, { id: "b" }] }, {}],
     [{ bots: [{ id: "a" }, { id: "b" }] }, { a: { head: "luna", palette: "honey" }, b: { head: "bad" } }], [{ bots: [{ id: "a", look: { head: "pip", palette: "fig", eyes: "oval", extra: 1 } }] }, {}], [{ bots: Array.from({ length: 30 }, (_, i) => ({ id: "bot-" + i })) }, {}],
     [{ bots: [{ id: "a" }] }, undefined], [{}, {}], [{ bots: [{ id: "a", look: { head: "pip", palette: "fig" } }, { id: "b", look: { head: "pip", palette: "fig" } }, { id: "c" }] }, {}], [{ bots: [{ id: "a" }] }, { a: { head: "pip", palette: "custom", colors: ["#AAAAAA", "#bbbbbb", "#cccccc", "#dddddd"] } }],
+    [{ bots: [{ id: "a", look: { head: "clover", palette: "fig" } }, { id: "b", look: { head: "sprig", palette: "original" }, oldLook: { head: "luna", palette: "fig" } }, { id: "c", oldLook: null, look: { head: "luna", palette: "original", eyes: "wink" }, name: "C" }] }, {}],
   ]);
   void heads; void record;
 }

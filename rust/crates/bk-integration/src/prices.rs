@@ -39,7 +39,7 @@ impl Prices {
     fn request(&self, now: i64) {
         if self
             .next
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |due| (now >= due || due.saturating_sub(now) > CHECK_MS).then(|| now.saturating_add(CHECK_MS)))
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |due| (now >= due || due.saturating_sub(now) > CHECK_MS).then(|| now.saturating_add(CHECK_MS)))
             .is_ok()
         {
             self.used.notify_one();

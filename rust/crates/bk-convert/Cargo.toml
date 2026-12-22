@@ -23,8 +23,7 @@ regex = "1"
 rusqlite = { version = "0.37", features = ["bundled"] }
 serde_json.workspace = true
 sha2.workspace = true
-tokio = { workspace = true, features = ["sync", "rt", "time", "macros"] }
 
 [dev-dependencies]
+tokio = { workspace = true, features = ["rt-multi-thread", "sync", "time", "macros", "test-util"] }
 tempfile = "3"
-tokio = { workspace = true, features = ["rt-multi-thread", "test-util"] }

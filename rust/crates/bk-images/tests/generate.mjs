@@ -314,7 +314,16 @@ for (const look of looks) {
 out("kit", kit);
 
 const heads = await mod("link/botkin-heads.mjs");
-out("heads", { original: heads.originalHeadIds, ids: heads.headIds, caps: heads.headCapabilities, picks: [[], ["botkin-heads-v2"], ["botkin-heads-v3"], ["botkin-heads-v2", "botkin-heads-v3"]].map((caps) => ({ caps, ids: heads.makeHeadPicker(heads.headIds.map((id) => ({ id })))(caps).map((h) => h.id) })) });
+const retired = Object.keys(heads.RETIRED_HEADS);
+const kept = [
+  ...retired.map((head) => ({ head, palette: "original" })), ...heads.headIds.map((head) => ({ head, palette: "original" })), { head: "pip" }, { head: "pip", palette: "" }, { palette: "fig", head: "luna", eyes: "wink" },
+  { head: "luna", palette: "custom", colors: ["#112233", "#445566", "#778899", "#aabbcc"] }, { eyes: "oval", head: "wick" }, { head: "nope" }, {}, null,
+];
+out("heads", {
+  ids: heads.headIds, caps: heads.headCapabilities,
+  kept: kept.map((look) => ({ look, kept: heads.keptLook(look), retired: heads.isRetiredHead(look?.head) })),
+  defaults: ["", "a", "bot-1", "9f1c3c9e-1111-4222-8333-444455556666", "ünï", "😀", "a😀b", null, 5, ...Array.from({ length: 30 }, (_, at) => "bot-" + at)].map((id) => ({ id, look: heads.defaultLook(id) })),
+});
 
 const library = await mod("avatar-studio.mjs");
 const methods = await import(join(desktop, "desktop/link/methods.mjs"));

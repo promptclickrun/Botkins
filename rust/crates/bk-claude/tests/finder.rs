@@ -165,7 +165,8 @@ async fn the_probe_never_gets_the_services_secrets() {
     context.env.insert("BOTKINS_KEY_FILE".to_owned(), "/made/up".to_owned());
     context.env.insert("TMPDIR".to_owned(), "/made/tmp".to_owned());
     finder(context).scan(true).await.unwrap();
-    let seen = fs::read_to_string(format!("{}.env", claude.display())).unwrap();
+    // Some shells quote with one mark, some with two.
+    let seen = fs::read_to_string(format!("{}.env", claude.display())).unwrap().replace('\'', "\"");
     assert!(!seen.contains("sk-made-up") && !seen.contains("BOTKINS_KEY_FILE"), "{seen}");
     assert!(seen.contains("TMPDIR=\"/made/tmp\"") && seen.contains("DISABLE_AUTOUPDATER=\"1\"") && seen.contains("TERM=\"dumb\""), "{seen}");
 }

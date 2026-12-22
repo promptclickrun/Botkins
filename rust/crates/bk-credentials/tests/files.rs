@@ -220,8 +220,10 @@ async fn write_all(folder: &Path, fixture: &Value) -> Value {
 }
 
 fn node() -> Option<PathBuf> {
-    let candidates = [PathBuf::from("/opt/homebrew/opt/node@24/bin/node"), PathBuf::from("node")];
-    candidates.into_iter().find(|node| Command::new(node).arg("--version").output().is_ok_and(|out| out.status.success()))
+    let on_path = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()).map(|folder| folder.join("node")).collect::<Vec<_>>();
+    std::iter::once(PathBuf::from("/opt/homebrew/opt/node@24/bin/node"))
+        .chain(on_path)
+        .find(|node| Command::new(node).arg("--version").output().is_ok_and(|out| out.status.success()))
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

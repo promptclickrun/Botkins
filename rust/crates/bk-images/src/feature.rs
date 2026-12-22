@@ -13,14 +13,13 @@ use std::{
 };
 
 use bk_base::{Error, Json, Map, Result, Value, js, json};
-use bk_core::{Answer, BoxFuture, Call, Feature, Registry, Tool, ToolSource, Turn, Use, Workspace};
+use bk_core::{Answer, BoxFuture, Call, Feature, Registry, Tool, ToolSource, Turn, Use, Workspace, heads::HEAD_CAPABILITIES};
 use bk_state::State;
 use tokio_util::sync::CancellationToken;
 
 use crate::{
     avatar::{
         faces::DownloadedFaces,
-        heads::HEAD_CAPABILITIES,
         kit::Botkin,
         market::Market,
         studio::{Studio, avatar_args, render_generated_face},

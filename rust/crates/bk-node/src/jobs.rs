@@ -589,9 +589,7 @@ impl NodeHost {
             }
             let now = now_ms();
             {
-                let mut data = self.data.lock();
-                data.records.retain(|item| active(item) || item.number("createdAt").unwrap_or(0.0) >= (now - WEEK) as f64);
-                data.records.push(json!({"id": id, "host": host, "createdAt": now + SKEW, "status": "cancelled"}));
+                self.data.lock().add_record(json!({"id": id, "host": host, "createdAt": now + SKEW, "status": "cancelled"}), now);
             }
             self.save();
         }
@@ -674,9 +672,7 @@ impl NodeHost {
                 }
                 let row = Self::new_row(&id, &host, &fingerprint, &payload, &planned, &peer, created);
                 {
-                    let mut data = self.data.lock();
-                    data.records.retain(|item| active(item) || item.number("createdAt").unwrap_or(0.0) >= (now - WEEK) as f64);
-                    data.records.push(row);
+                    self.data.lock().add_record(row, now);
                 }
                 if let Some(bound) = planned.bound.clone() {
                     self.keep_bound(&key, bound);
@@ -752,9 +748,17 @@ impl NodeHost {
             }
             let current = self.snapshot(key).unwrap_or(Value::Null);
             *task.sent_output.lock() = current.get("output").cloned();
-            return job_result(&current);
+            return self.told(key, &current);
         }
-        job_result(&current)
+        self.told(key, &current)
+    }
+
+    /// What the computer that asked is answered. That it has read a result is noted: it isn't needed for long after that.
+    fn told(&self, key: &str, row: &Value) -> Value {
+        if row.text("status") == Some("completed") && row.has("result") && !row.has("readAt") {
+            self.edit(key, |row| row.put("readAt", now_ms()));
+        }
+        job_result(row)
     }
 
     fn read_request(payload: &Value) -> Result<Request> {

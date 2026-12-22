@@ -151,9 +151,9 @@ struct World {
 
 fn starter_bots() -> Vec<Bot> {
     [
-        ("pip", "Pip", "Everyday helper", "Help the user plan, write and think clearly.", "idle", "tinker"),
-        ("scout", "Scout", "Research partner", "Help investigate questions. Distinguish evidence from inference.", "searching", "oakley"),
-        ("patch", "Patch", "Coding companion", "Help write and explain maintainable software.", "coding", "pearl"),
+        ("pip", "Pip", "Everyday helper", "Help the user plan, write and think clearly.", "idle", "orbit"),
+        ("scout", "Scout", "Research partner", "Help investigate questions. Distinguish evidence from inference.", "searching", "ripple"),
+        ("patch", "Patch", "Coding companion", "Help write and explain maintainable software.", "coding", "clover"),
     ]
     .iter()
     .map(|(id, name, role, instructions, face, head)| {

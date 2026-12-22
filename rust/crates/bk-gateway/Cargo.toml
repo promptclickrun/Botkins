@@ -9,7 +9,6 @@ publish.workspace = true
 
 [dependencies]
 axum = { version = "0.8.8", default-features = false, features = ["http1", "json", "tokio"] }
-async-trait = "0.1"
 base64.workspace = true
 bk-base = { path = "../bk-base" }
 bk-rt = { path = "../bk-rt" }

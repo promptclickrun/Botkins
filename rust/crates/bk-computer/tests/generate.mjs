@@ -112,6 +112,12 @@ each("redactSecureFields", use.redactSecureFields, [
   [{ tree_markdown: "- [1] AXSecureTextField \"Pw\" value=\"abc\"\n- [2] AXButton \"Ok\"\n", other: 1 }],
   [{ elements: [{ role: "AXSecureTextField", value: "x" }, { role: "AXButton", title: "go", value: "y" }] }],
   [{ nested: { tree_markdown: "- [1] AXSecureTextField \"Pw\" value=\"abc\"\r\n- [2] AXTextField \"Ok\" value=\"def\"\r\n" } }],
+  [{ snapshot_id: "s0000002a", tree_markdown: [
+    '- [0] AXWindow "Calculator" [id=main actions=[raise]]', '    - [2] AXScrollArea [id=StandardInputView;value:53,000 actions=[scrollleftbypage] custom_actions=["Copy"]]', '      - AXStaticText = "53,000" (Edit field)',
+    '    - [3] AXButton (Delete) [id=Delete help="Delete the last digit (long press to delete all)" actions=[press]]', '    - [7] AXButton (7) [id=Seven actions=[press]]', '    - [8] AXButton (Password) [actions=[press]]',
+    '    - [25] AXButton (Mode) [id=Mode: basic; unitConversion: false help="Change mode" actions=[press]]', '  - [26] AXButton [actions=[press]]', '  - [27] AXButton [enabled=false actions=[press]]', '- [30] AXTextField (Focused work) [focused=true]',
+    '- [31] AXTextField (focused)', '- [32] entry (value="x", focused)', '- [33] entry (value="x", focused=false)', '- [34] AXGroup (Tools)', '- [35] AXCheckBox (Wrap (soft)) [checked=true]', '- [36] entry "Name" (value="a) [b", focused)', '- [37] AXButton ( ) [id= actions=[press]]',
+  ].join("\n") }],
   [{ a: [1, 2, { b: "AXSecureTextField value=\"1\"" }] }],
   [null], [5], ["plain"],
 ]);

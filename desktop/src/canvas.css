@@ -1565,8 +1565,6 @@ article:focus-within .msg-actions {
   font-size: 10px;
   line-height: 1;
   font-weight: 700;
-  letter-spacing: 0.7px;
-  text-transform: uppercase;
   white-space: nowrap;
 }
 .todo-pill.now {
@@ -2002,8 +2000,6 @@ article:focus-within .msg-actions {
   color: var(--muted);
   font-size: calc(11px * var(--text-scale));
   font-weight: 700;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
 }
 .cd-badge {
   padding: 1px 8px;

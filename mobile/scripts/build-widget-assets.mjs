@@ -13,6 +13,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { RETIRED_HEADS } from "../link-host/botkin-heads.mjs";
 
 const require = createRequire(import.meta.url);
 const kit = require("../design/botkins-kit/customize.js");
@@ -104,6 +105,20 @@ const inks = Object.entries(kit.palettes).filter(([, colors]) => colors).map(([n
 const paletteColors = Object.entries(kit.palettes)
   .filter(([, colors]) => colors)
   .map(([name, colors]) => `  "${name.toLowerCase()}": [${colors.map((c) => `"${c}"`).join(", ")}],`);
+// The shared table of retired characters, for what a saved widget, a push or a cached chat still names.
+const retired = (prefix) => [
+  "/// Retired characters and what each is drawn as (link-host/botkin-heads.mjs).",
+  `let ${prefix}RetiredHeads: [String: (head: String, palette: String)] = [`,
+  ...Object.entries(RETIRED_HEADS).map(([id, [head, palette]]) => `  "${id}": ("${head}", "${palette}"),`),
+  "]",
+  "",
+  "/// The character and palette to draw. A retired one is replaced; its own colors are kept.",
+  `func ${prefix}Kept(_ head: String, _ palette: String) -> (head: String, palette: String) {`,
+  `  guard let kept = ${prefix}RetiredHeads[head] else { return (head, palette) }`,
+  `  return (kept.head, palette == "original" || palette.isEmpty ? kept.palette : palette)`,
+  "}",
+  "",
+];
 writeFileSync(
   "targets/widgets/BotkinHeads.swift",
   [
@@ -120,6 +135,7 @@ writeFileSync(
     ...heads.map((h) => `  "${h.id}": BotkinHead(tx: ${h.tx}, ty: ${h.ty}, scale: ${h.scale}, left: ${h.left}, right: ${h.right}, y: ${h.y}, ink: "${h.ink}"),`),
     "]",
     "",
+    ...retired("botkin"),
     "/// The eye color of each kit palette. Original keeps the head's own.",
     "let botkinPaletteInk: [String: String] = [",
     ...inks,
@@ -147,6 +163,7 @@ writeFileSync(
     ...heads.map((h) => `  "${h.id}": .init(tx: ${h.tx}, ty: ${h.ty}, scale: ${h.scale}, left: ${h.left}, right: ${h.right}, y: ${h.y}, ink: "${h.ink}"),`),
     "]",
     "",
+    ...retired("watch"),
     "let watchPaletteColors: [String: [String]] = [",
     ...paletteColors,
     "]",

@@ -42,9 +42,9 @@ if (import.meta.main) {
     "diff", "--name-only", "-z", "--no-renames", "HEAD^1", "HEAD",
   ], { encoding: "utf8", maxBuffer: 16 * 1024 * 1024 }).split("\0").filter(Boolean);
   const checks = plan(files, { full, manual, title: PR_TITLE });
-  if (GITHUB_EVENT_NAME === "pull_request" && process.env.GITHUB_ACTIONS && process.env.GITHUB_EVENT_PATH) {
-    const { checkPullRequest } = await import("./card-review.mjs");
-    if (await checkPullRequest(files)) {
+  if (GITHUB_EVENT_NAME === "pull_request") {
+    const { cardChange } = await import("./card-review.mjs");
+    if (cardChange(files)) {
       checks.desktop = true;
       if (!checks.packages.includes("desktop")) checks.packages.push("desktop");
     }

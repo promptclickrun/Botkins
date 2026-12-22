@@ -5,7 +5,6 @@ pub mod drawing;
 pub mod examples;
 pub mod faces;
 pub mod files;
-pub mod heads;
 pub mod kit;
 pub mod market;
 pub mod model;

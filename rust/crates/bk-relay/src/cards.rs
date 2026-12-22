@@ -41,12 +41,6 @@ pub const CARD_PAYLOAD_MAX: usize = 4096;
 /// What a push adds around the card's state.
 pub const CARD_ENVELOPE: usize = 800;
 
-/// The ids of the heads a bot with no saved look is given, in their original order.
-const ORIGINAL_HEADS: [&str; 20] = [
-    "beacon", "crumb", "fathom", "goggle", "luna", "morel", "muse", "oakley", "pearl", "pip", "posy", "pounce", "ramble", "skiff", "spool", "sprig", "tinker",
-    "toast", "wick", "wicket",
-];
-
 fn rx(pattern: &str) -> Regex {
     Regex::new(&pattern.replace(r"\s", crate::SPACE)).expect("a valid pattern")
 }
@@ -389,14 +383,7 @@ pub fn task_title_of(state: &Value, chat: &Value, run: Option<&Value>) -> String
 }
 
 /// The Botkin a bot with no saved look shows: the same character the apps give it.
-pub fn default_look(bot_id: &Value) -> Value {
-    let id = coerce(bot_id);
-    let hash = id.chars().fold(7u32, |sum, c| {
-        let mut units = [0u16; 2];
-        sum.wrapping_mul(31).wrapping_add(u32::from(c.encode_utf16(&mut units)[0]))
-    });
-    json!({"head": ORIGINAL_HEADS[hash as usize % ORIGINAL_HEADS.len()], "palette": "original"})
-}
+pub use bk_core::heads::default_look;
 
 fn hidden_step(step: &Value) -> bool {
     static HIDDEN: LazyLock<Regex> = LazyLock::new(|| rx(r"(?i)^(tool_search|tool_get|toolsearch|tool_call)$"));

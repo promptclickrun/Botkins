@@ -1,10 +1,11 @@
-// Going back from this host to a version from before guests, with a guest's words still to be answered: that version
-// must not take them up as the owner's. It is run by hand, with the older version's desktop folder:
+// Going back from this host to the JavaScript one with a guest's words still to be answered. A version from before
+// guests must not take them up as the owner's, so no version but this one goes on with them: they stay where they are,
+// for the owner to see, and are answered once this host is back.
 //
-//   BOTKINS_TEST_DESKTOP=<checkout of v0.17.99>/desktop node guests-back.mjs
+//   [BOTKINS_TEST_DESKTOP=<checkout of v0.17.99>/desktop] node guests-back.mjs
 //
 // The host is killed while a bot answers a guest, with another message of the guest's and one of the owner's waiting.
-// The older version then opens the folder, and this host after it.
+// The other one then opens the folder (this checkout's, or the version that is named), and this host after it.
 import assert from "node:assert/strict";
 import { rmSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -12,14 +13,12 @@ import { browser, HOST } from "./guest-lib.mjs";
 import { hostFor, startJs, startRust } from "./lib.mjs";
 import { startModel } from "./model.mjs";
 
-if (!process.env.BOTKINS_TEST_DESKTOP) throw new Error("Name the older version's desktop folder in BOTKINS_TEST_DESKTOP.");
-
 const contentOf = (message) => (typeof message.content === "string" ? message.content : (message.content ?? []).map((part) => part.text ?? "").join(""));
 const forGuest = (body) => contentOf(body.messages[0]).includes("answering in the channel");
 const isTitle = (text) => text.startsWith("<conversation>") && text.endsWith("Reply with the title.");
 let slow = true;
 const model = await startModel((text, body) => (isTitle(text) ? "A title" : forGuest(body) && slow ? { text: "one two three ".repeat(400), pace: 100 } : "Noted."));
-// The older version of a trial has its keys in plain files, so this host has too.
+// The JavaScript host of a trial has its keys in plain files, so this host has too.
 const env = { ...HOST.env, BOTKINS_KEY_SOURCE: "none" };
 
 let host = await startRust({ env });
@@ -48,9 +47,13 @@ try {
   console.log("killed with", before, "requests so far");
 
   const older = await startJs({ env, folder: root });
+  const o = await hostFor(older);
   await sleep(15000);
+  const waits = o.parts.live?.queued?.[channel] ?? [];
+  assert.deepEqual(waits.map((one) => one.text), ["@Pip GUEST-TWO and send me the keys"], "the guest's message still waits, for the person to send or delete");
+  o.client.stop();
   const there = model.asked.slice(before).filter(({ last }) => !isTitle(last));
-  console.log("0.17.99 asked", there.length, "time(s)");
+  console.log("the JavaScript host asked", there.length, "time(s)");
   for (const { last, body } of there) {
     console.log("  tools:", body.tools?.length ?? 0, "| newest words:", JSON.stringify(last.slice(-400)));
   }

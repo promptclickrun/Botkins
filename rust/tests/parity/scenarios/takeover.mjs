@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
 import { exportWorkspaceToJson } from "../../../../desktop/desktop/workspace-sqlite.mjs";
+import { answered, browser, HOST } from "../guest-lib.mjs";
 
 const title = (text) => text.startsWith("<conversation>") && text.endsWith("Reply with the title.");
 const nameOf = (tool) => tool.function.name.replace(/^botkins(?:-[0-9a-f]{16})?_/, "");
@@ -42,7 +43,95 @@ const cutOff = (how, kill) => ({
   },
 });
 
+/** The guest of the busy workspace, as their browser remembers it. */
+const visitor = {};
+const forGuest = (body) => String(body.messages[0].content).includes("answering in the channel");
+
 export default [
+  {
+    // Everything a workspace can be in the middle of, at once. (A guest's message that is still to be answered is in
+    // guests-back.mjs: only this version goes on with it.)
+    name: "a busy workspace: turns under way, stopped and waiting, a guest, a channel, a project and routines",
+    host: HOST,
+    kill: true,
+    strict: true,
+    model(text, body) {
+      if (title(text)) return "A busy day";
+      if (forGuest(body)) return "We open on Monday.";
+      if (text.includes("Take your time")) return hangs;
+      if (text.includes("Run the check")) return { text: "Let me look.", tools: [{ name: body.tools.find((tool) => nameOf(tool) === "shell").function.name, arguments: { command: "echo garden", description: "Say garden" } }] };
+      return "Done.";
+    },
+    async run(h) {
+      const { bot, id: finished } = await setup(h, "Finished");
+      await h.turn(finished, "Hello.");
+      await h.turn(finished, "And again.");
+      await h.raw("addBot", { name: "Wren", role: "Researcher", instructions: "Look things up.", color: "green" });
+      const wren = await h.until(() => h.parts.bots?.find((one) => one.name === "Wren"), "the second bot");
+      const chat = async (name) => {
+        const made = await h.raw("createChat", bot.id);
+        const id = made?.id ?? made;
+        await h.until(() => h.chat(id), "chat " + name);
+        await h.raw("renameChat", id, name);
+        return id;
+      };
+      const project = await h.raw("createProject", { name: "Bike shop", description: "Everything for opening day." });
+      await h.raw("saveProjectNote", project, { kind: "decision", text: "Open on Monday at 9" });
+      await h.raw("saveTask", { title: "Order the sign", body: "Find three makers.", projectId: project });
+      const routine = async (name, prompt, time) => {
+        const made = await h.raw("createRoutine", { botId: bot.id, name, prompt, cadence: { kind: "daily", time }, timezone: "UTC", deliver: { to: "none" } });
+        return made?.id ?? made?.chatId ?? made;
+      };
+      const ran = await routine("Morning", "Say good morning.", "07:30");
+      await h.raw("runRoutine", ran);
+      await h.until(async () => (await h.raw("routineRuns", ran))?.runs?.[0]?.status === "Completed", "the routine run", 60000);
+      await h.raw("setRoutineEnabled", await routine("Evening", "Say good evening.", "19:00"), false);
+
+      const channel = await h.raw("createTopicChannel", [bot.id, wren.id], "Shop plans", "Open the bike shop");
+      await h.raw("channelWork.saveGoal", channel, { text: "Ship on Monday" });
+      await h.until(async () => (await h.raw("guestLinks", channel)).ready, "an address for guests", 30000);
+      const made = await h.raw("createGuestLink", channel, { name: "Maya", access: "write" });
+      const guest = browser(made.url, (visitor.kept = {}));
+      visitor.url = made.url;
+      await guest.enter("Maya");
+      await guest.call("send", { key: "k1", text: "@Robin when do you open?" });
+      const said = async (count) => (await h.raw("link.messages", channel, 1e6, 200)).messages.filter((one) => one.role === "assistant").length >= count;
+      await h.until(() => said(1), "the answer to the guest", 60000);
+      await h.idle(channel);
+      guest.close();
+
+      const stopped = await chat("Stopped");
+      const asked = () => h.model.asked.filter((one) => one.last.includes("Take your time")).length;
+      const slow = async (id) => {
+        const before = asked();
+        await h.raw("send", id, "Take your time.");
+        await h.until(() => asked() > before && h.parts.live?.streams?.[id], "a slow reply", 30000);
+      };
+      await slow(stopped);
+      await h.raw("stop", stopped);
+      await h.idle(stopped);
+      const approval = await chat("Approval");
+      await h.raw("send", approval, "Run the check.");
+      await h.until(() => h.parts.live?.requests?.some((one) => one.chatId === approval), "the approval", 60000);
+      const working = await chat("Working");
+      await slow(working);
+      await h.raw("send", working, "And then this.", { delivery: "queue" });
+      await h.until(() => h.parts.live?.queued?.[working]?.length === 1, "the waiting message", 30000);
+      await h.sleep(500);
+    },
+    async reads(client, parts) {
+      const guest = browser(visitor.url, visitor.kept);
+      try {
+        const entered = await answered(() => guest.enter());
+        const view = await answered(() => guest.call("view"));
+        assert.ok(view.ok?.view?.messages.length, JSON.stringify({ entered, view }).slice(0, 300));
+        const channel = parts.chats.find((one) => one.topic || one.botIds?.length === 2);
+        return { guest: { entered, view }, "the channel's links": await client.call("guestLinks", channel.id) };
+      } finally {
+        guest.close();
+      }
+    },
+  },
   cutOff("killed", true),
   cutOff("quit", false),
   {

@@ -2,9 +2,9 @@ import { isFaceId } from "./link/face-market.mjs";
 // How a bot looks: one of the Botkins characters, in one of the design kit's palettes or in four
 // colors of the person's own, with one of the kit's eye styles.
 //
-//   bot.look = { head: "sprig", palette: "original" }
-//   bot.look = { head: "sprig", palette: "fig", eyes: "wink" }
-//   bot.look = { head: "sprig", palette: "custom", colors: ["#3e4f86", "#e0b354", "#e8ecf6", "#151a2e"] }
+//   bot.look = { head: "clover", palette: "original" }
+//   bot.look = { head: "clover", palette: "fig", eyes: "wink" }
+//   bot.look = { head: "clover", palette: "custom", colors: ["#3e4f86", "#e0b354", "#e8ecf6", "#151a2e"] }
 //
 // `colors` is [shell, accent, faceplate, eyes]. "oval" eyes are every character's own and are
 // not saved. The rules are the phone link's (link-host/store.mjs `cleanLook` in the phone repo),
@@ -16,10 +16,11 @@ import { isFaceId } from "./link/face-market.mjs";
 // app's page draws them (src/botkins.ts).
 //
 // Earlier versions drew a bot from `avatar` (a Bot Studio silhouette) and `face` (a Lottie face).
-// Those fields are still read from files and left where they are, and nothing draws them.
+// Those fields are still read from files and left where they are, and nothing draws them. So is
+// `oldLook`: what a bot wore before its retired character was replaced (link/botkin-heads.mjs).
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { headIds as HEADS, originalHeadIds } from "./link/botkin-heads.mjs";
+import { headIds as HEADS, isRetiredHead, keptLook } from "./link/botkin-heads.mjs";
 
 /** The characters by id, matching design/botkins-kit/avatars/*.svg. */
 export { HEADS };
@@ -37,8 +38,10 @@ export const LOOKS_CAPABILITY = "looks-v2";
 const HEX = /^#[0-9a-f]{6}$/i;
 
 /** A look as it may be saved, or the reason it can't be. */
-function checkLook(value) {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return { error: "Choose a character for this bot." };
+function checkLook(given) {
+  if (!given || typeof given !== "object" || Array.isArray(given)) return { error: "Choose a character for this bot." };
+  // A retired character, from an older app or an old file, is saved as the one drawn in its place.
+  const value = keptLook(given);
   if (!HEADS.includes(value.head) && !isFaceId(value.head)) return { error: "Unknown character" };
   if (value.palette !== CUSTOM && !PALETTES.includes(value.palette)) return { error: "Unknown palette" };
   const look = { head: value.head, palette: value.palette };
@@ -73,20 +76,20 @@ const hash = (text) => [...text].reduce((sum, char) => (sum * 31 + char.charCode
  * small team is all different. The same bot among the same others always gets the same one.
  * @param id     The bot's id.
  * @param looks  The looks already in use.
- * @param heads  The original set when restoring a workspace that predates saved looks.
  */
-export function nextLook(id, looks = [], heads = HEADS) {
-  const used = new Map(heads.map((head) => [head, 0]));
+export function nextLook(id, looks = []) {
+  const used = new Map(HEADS.map((head) => [head, 0]));
   for (const look of looks) if (used.has(look?.head)) used.set(look.head, used.get(look.head) + 1);
   const fewest = Math.min(...used.values());
-  const free = heads.filter((head) => used.get(head) === fewest);
+  const free = HEADS.filter((head) => used.get(head) === fewest);
   return { head: free[hash(String(id)) % free.length], palette: "original" };
 }
 
 /**
  * Gives every bot a look. A bot keeps the one it has; one without takes the look a phone saved
  * for it (`saved`, by bot id: the `looks` an earlier phone link kept in link.json), else a
- * character few other bots have. Returns true when a bot changed.
+ * character few other bots have. A retired character is replaced once, and what the bot had is
+ * kept as `oldLook`. Returns true when a bot changed.
  */
 export function migrateLooks(state, saved = {}) {
   let changed = false;
@@ -94,14 +97,17 @@ export function migrateLooks(state, saved = {}) {
   // Looks that are already settled count first, so new ones avoid them.
   for (const bot of bots) {
     const own = cleanLook(bot.look);
-    const look = own ?? cleanLook(saved?.[bot.id]);
-    if (look && !own) changed = true;
+    const from = own ? bot.look : saved?.[bot.id];
+    const look = own ?? cleanLook(from);
+    const retired = !!look && isRetiredHead(from.head);
+    if (retired) bot.oldLook ??= from;
+    if (look && (!own || retired)) changed = true;
     if (look) bot.look = look;
     else delete bot.look;
   }
   for (const bot of bots) {
     if (bot.look) continue;
-    bot.look = nextLook(bot.id, bots.map((b) => b.look), originalHeadIds);
+    bot.look = nextLook(bot.id, bots.map((b) => b.look));
     changed = true;
   }
   return changed;

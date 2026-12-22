@@ -13,11 +13,9 @@ bk-a2ui = { path = "../bk-a2ui" }
 bk-base = { path = "../bk-base" }
 bk-core = { path = "../bk-core" }
 bk-credentials = { path = "../bk-credentials" }
-bk-engine = { path = "../bk-engine" }
 bk-link = { path = "../bk-link" }
 bk-linkextras = { path = "../bk-linkextras" }
 bk-methods = { path = "../bk-methods" }
-bk-proto = { path = "../bk-proto" }
 bk-relay = { path = "../bk-relay" }
 bk-secure = { path = "../bk-secure" }
 bk-spaces = { path = "../bk-spaces" }
