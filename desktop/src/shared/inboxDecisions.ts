@@ -97,7 +97,7 @@ function humanBlock(task: Task, epic: Task | undefined, me: string) {
 }
 
 // Detached answers wake the chat. Keep them in the transcript, out of the review queue.
-export function currentRequest(request: Request, day = inboxDay(Date.now())) {
+export function currentRequest(request: Request, day: Pick<ReturnType<typeof inboxDay>, "includes"> = inboxDay(Date.now())) {
   if (request.detached || (request.time !== undefined && !day.includes(request.time))) return false;
   if (request.expiresAt !== undefined && request.expiresAt <= Date.now()) return false;
   if (request.kind !== "question" || request.nodeJob) return true;
@@ -136,8 +136,9 @@ export function decisionItems<R extends Request, T extends Task, W extends Workf
   parts: { requests?: readonly R[]; tasks?: readonly T[]; workflowRuns?: readonly W[]; chats?: readonly C[] },
   access: (id: string, source: Source) => Viewer | undefined,
   now = Date.now(),
+  /** The days that count. Inbox keeps today's; Face also keeps older requests in reach (faceAttention.ts). */
+  day: Pick<ReturnType<typeof inboxDay>, "includes"> = inboxDay(now),
 ): Decision<R, T, W, C>[] {
-  const day = inboxDay(now);
   const rows = new Map<string, Decision<R, T, W, C>>();
   const viewer = (item: Source) => {
     const who = item.id && access(item.id, item);

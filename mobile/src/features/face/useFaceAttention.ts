@@ -1,0 +1,62 @@
+// The phone's side of what waits on the person (desktop/src/shared/faceAttention.ts): the synced parts,
+// and what the viewer may do on each item's computer. One list serves every band, Main and the profile.
+import { homeBots } from "@/features/home/homeBot";
+import { workAccess } from "@/features/home/briefActivity";
+import type { AgentRequest, BoardItem, BotTask, ChatSummary, WorkflowRun } from "@/link/types";
+import { pooledEntries } from "@/state/link";
+import { useApp } from "@/state/store";
+import { hostOfId } from "@/state/unified";
+import { useInboxDay } from "@/state/useInboxDay";
+import { type AttentionCount, type AttentionItem, buildAttention, countAttention } from "../../../../desktop/src/shared/faceAttention";
+
+export type PhoneAttention = AttentionItem<AgentRequest, BotTask, WorkflowRun, ChatSummary, BoardItem>;
+type State = ReturnType<typeof useApp.getState>;
+type Attention = ReturnType<typeof build>;
+
+function build(state: State) {
+  const { parts, pairing } = state;
+  // Each computer has its own role. A member whose identity hasn't arrived is offered nothing, and
+  // what a computer asked before it went away is still listed.
+  const viewer = (own: Parameters<typeof workAccess>[0], member: boolean | undefined, link: string) => {
+    const who = workAccess(own, true);
+    return link === "revoked" || (member && who.personId === "owner") ? undefined : { ...who, offline: link !== "online" };
+  };
+  let access: (id: string) => ReturnType<typeof viewer>;
+  if (state.unified) {
+    const primary = state.unifiedHosts.find((host) => host.primary)?.id ?? null;
+    const pool = new Map(pooledEntries().map((entry) => [entry.pairing.serverId, entry]));
+    const viewers = new Map(state.unifiedHosts.filter((host) => host.included !== false).map((host) => {
+      const entry = pool.get(host.id);
+      const who = entry?.parts.meta && viewer(entry.parts, !!(host.member || entry.pairing.member), host.state ?? entry.link);
+      return [host.id, who ? { ...who, hostId: host.id } : undefined] as const;
+    }));
+    access = (id) => viewers.get(hostOfId(id, primary) ?? "");
+  } else {
+    const who = parts.meta && viewer(parts, !!pairing?.member, state.link ?? "offline");
+    access = () => who;
+  }
+  const bots = homeBots(parts.bots ?? [], access);
+  const attention = buildAttention<AgentRequest, BotTask, WorkflowRun, ChatSummary, BoardItem>(
+    { bots, requests: parts.live?.requests, tasks: parts.tasks, workflowRuns: parts.workflowRuns, chats: parts.chats, runs: parts.runs, board: parts.board }, access);
+  return { ...attention, bots };
+}
+
+// Every band asks. The list is made again only when something it reads has changed.
+let held: { from: readonly unknown[]; value: Attention } | undefined;
+export function faceAttention(state: State, day: number): Attention {
+  const { parts } = state;
+  const from = [day, state.pairing, state.link, state.unified, state.unifiedHosts, parts.meta, parts.team, parts.bots, parts.chats, parts.tasks, parts.workflowRuns, parts.runs, parts.board, parts.live?.requests];
+  if (!held || held.from.some((value, index) => value !== from[index])) held = { from, value: build(state) };
+  return held.value;
+}
+
+export function useFaceAttention(): Attention {
+  const day = useInboxDay();
+  return useApp((state) => faceAttention(state, day));
+}
+
+/** How much waits for one bot. The same amounts are the same object, so a band draws only when they change. */
+export function useAttentionCount(botId: string): AttentionCount {
+  const day = useInboxDay();
+  return useApp((state) => countAttention(faceAttention(state, day).attentionFor(botId)));
+}

@@ -270,6 +270,8 @@ export default function RootLayout() {
               <Stack.Screen name="face" options={{ headerShown: false, gestureEnabled: false, fullScreenGestureEnabled: false, animation: "fade", contentStyle: { backgroundColor: screenBg } }} />
               {/* One bot's profile, over Face Home or its chat: ?bot=<id>&from=home|chat (src/features/face/FaceProfile.tsx). */}
               <Stack.Screen name="face-profile" options={half} />
+              {/* The person's to-dos and alarms, from the primary bot's profile (src/features/face/FaceTodos.tsx). */}
+              <Stack.Screen name="face-todos" options={destination} />
               <Stack.Screen name="main" options={{ headerShown: false, contentStyle: { backgroundColor: screenBg }, ...(flying ? { animation: "none" as const } : {}) }} />
               <Stack.Screen name="chat/[id]" dangerouslySingular={chatRouteId} options={({ route }) =>
                 (route.params as { sheet?: string } | undefined)?.sheet === "1" ? {

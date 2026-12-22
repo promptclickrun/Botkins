@@ -260,6 +260,7 @@ export function electronHost({ window, showWindow, viewing, fillSecurePage, star
       },
       openChat: (chatId, requestId) => tell("open-chat", chatId, requestId),
       openSettings: (tab) => tell("open-settings", tab),
+      openItem: (item) => tell("open-item", item),
       // The system's own dictation, into the focused field (macOS: Edit › Start Dictation).
       dictate() {
         const win = live();

@@ -1193,6 +1193,9 @@ export interface WorkflowRun {
   steps: Record<string, WorkflowStepRun>;
 }
 
+/** What a notification without a chat opens (desktop/notify.mjs). */
+export type NotificationItem = { kind: "workflow" | "goal"; id: string } | { kind: "todos" };
+
 /** One request from a bot to a teammate, and what came of it. */
 export type TeamAsk = {
   id: string;
@@ -3421,6 +3424,8 @@ declare global {
       /** A notification click asks to open a chat. */
       onOpenChat(fn: (chatId: string, requestId?: string) => void): () => void;
       onOpenSettings(fn: (tab: string) => void): () => void;
+      /** A notification about something without a chat was clicked. */
+      onOpenItem?(fn: (item: NotificationItem) => void): () => void;
       onTeamJoin(fn: (url: string) => void): () => void;
       onOpenSpace(fn: (target: { space: string; panel?: string }) => void): () => void;
       onQuickChatFocus(fn: () => void): () => void;
