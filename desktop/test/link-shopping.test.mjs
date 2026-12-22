@@ -1453,3 +1453,39 @@ test("callback only wakes a matching poll to re-read Link; a callback is never a
   assert.deepEqual(updates, ["pending_approval", "pending_approval"]);
   assert.equal(f.wallet.notifySpendRequestChanged(f.spend.id), false);
 });
+
+for (const [name, summary, ordered] of [
+  ['a matching item count', 'Subtotal (2 items) $30.00', true],
+  ['a different item count', 'Subtotal (3 items) $30.00', false],
+]) test(`summary-only checkout with two Confirm & Pay buttons: ${name}`, { skip: !findChromiumExecutable(), timeout: 30000 }, async t => {
+  const f = fixture(t);
+  let placed = 0;
+  const server = createServer((req, res) => {
+    if (req.url === '/placed') { placed++; return res.end(); }
+    res.setHeader('content-type', 'text/html');
+    // The card sits below the fold of a scrolling app shell, as on GameStop.
+    res.end(`<!doctype html><style>html,body{margin:0;height:100%;overflow:hidden}#shell{height:100%;overflow:hidden}main{height:100%;overflow:auto}</style>
+      <div id="shell"><main data-currency="USD"><h1>Bookshop</h1><div style="height:1600px"></div><div class="checkout-main">
+      <input autocomplete="cc-number"><input autocomplete="cc-exp"><input autocomplete="cc-csc">
+      <button type="button">Confirm &amp; Pay</button></div>
+      <aside><div>${summary}</div><div>Shipping $5.00</div><div><span>Total</span> <span>$35.00</span></div>
+      <button type="button">Confirm &amp; Pay</button></aside></main></div>
+      <script>for (const b of document.querySelectorAll('button')) b.onclick = async () => { await fetch('/placed');
+        document.body.innerHTML = '<h1 data-order-id="order-17">Order confirmed</h1><div id="order-total">Total $35.00</div>'; };</script>`);
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const origin = `http://127.0.0.1:${server.address().port}`;
+  const engine = new NativeBrowserEngine({ persist: false, displayMode: 'headless', allowPrivate: true });
+  t.after(async () => { await engine.close(); server.closeAllConnections(); server.close(); });
+  const router = new BrowserRouter({ nativeEngine: engine, nativeEnabled: () => true });
+  const { tabId } = await router.call('browser_open', { browser: 'native', url: origin });
+  const review = await router.paymentInspect('native', { tabId, origin, phase: 'review', credentialType: 'card', currency: 'usd',
+    claimedOrder: { merchantName: 'Bookshop', currency: 'usd',
+      lineItems: [{ name: 'Working in Public', quantity: 2, unitAmount: 1500 }],
+      totals: [{ type: 'shipping', displayText: 'Shipping', amount: 500 }] } });
+  assert.equal(Boolean(review.supported), ordered, review.refusalCode);
+  if (!ordered) return assert.equal(placed, 0);
+  const result = await router.paymentCardFill('native', { tabId, origin, expectedOrder: review.checkout, expectedAmount: 3500,
+    currency: 'usd', submit: true, idempotencyKey: 'summary-only', card: { number: '4242424242424242', expMonth: 4, expYear: 2040, cvc: '123' } });
+  assert.equal(result.submitted, true, JSON.stringify(result));
+});

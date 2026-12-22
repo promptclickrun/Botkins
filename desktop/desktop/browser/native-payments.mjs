@@ -33,15 +33,17 @@ function allowedProcessor(url, card, local) {
   return card ? CARD_HOSTS.has(u.hostname) || PROCESSOR.test(u.hostname) : /(^|\.)stripe\.com$/.test(u.hostname);
 }
 
-// A pair of native submitters needs a common form or a bounded checkout root.
+// A pair of native buttons needs a common form or a bounded checkout root.
 // The order proof independently checks the itemized terms in that root.
 function mirrored(buttons) {
   const [first] = buttons;
   const caption = el => el.innerText.trim().replace(/\s+/g, ' ');
   // A <button> without a type attribute is a default submitter (el.type === 'submit').
-  // An explicit type=button/reset fails el.type; any other explicit type must say submit.
-  if (!buttons.every(el => el.tagName === 'BUTTON' && el.type === 'submit' &&
-    (first.form || (el.matches(':not([type]),[type="submit" i]') && !el.hasAttribute('form') && !el.closest('form'))) &&
+  // Script-driven checkouts repeat the same type=button outside any form (a
+  // sidebar and a footer copy). Mixed types and reset never count.
+  if (!buttons.every(el => el.tagName === 'BUTTON' && el.type === first.type &&
+    (first.type === 'submit' || (first.type === 'button' && !first.form)) &&
+    (first.form || (el.matches(':not([type]),[type="submit" i],[type="button" i]') && !el.hasAttribute('form') && !el.closest('form'))) &&
     el.form === first.form && caption(el) === caption(first) &&
     !el.matches('[onclick],:disabled,[aria-disabled="true"],[name],[formnovalidate]') &&
     ['formaction','formmethod','formtarget','formenctype','value'].every(a => el.getAttribute(a) === first.getAttribute(a)))) return null;
@@ -72,7 +74,7 @@ class CheckoutRefusal extends Error {}
 // whose form, common container and order evidence are checked below.
 function orderAction(el, currency) {
   const label = (el.tagName === 'INPUT' ? el.value : el.innerText || '').trim().replace(/\s+/g, ' ');
-  const action = label.match(/^(?:pay(?: now)?|place order|complete order|subscribe|checkout|submit payment)(?: (.+))?$/i);
+  const action = label.match(/^(?:pay(?: now)?|confirm (?:&|and) pay|place order|complete order|subscribe|checkout|submit payment)(?: (.+))?$/i);
   if (!action || !action[1]) return !!action;
   const price = action[1].match(/^([A-Z]{3}|(?:US|CA|AU)?\$|€|£|¥)?\s*(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?\s*([A-Z]{3})?$/i);
   return !!price && [price[1], price[2]].every(code => !code || !/^[a-z]{3}$/i.test(code) || code.toLowerCase() === currency.toLowerCase());
@@ -95,9 +97,9 @@ function checkoutDocument({ href, origin, top, card, nativeCard, wallet, stripe,
   // document or clipped away, including visually hidden autofill copies.
   const usable = el => {
     if (!visible(el) || el.closest('[aria-hidden="true" i]')) return false;
-    const r = el.getBoundingClientRect();
-    if (r.right + scrollX <= 0 || r.bottom + scrollY <= 0 ||
-        r.left + scrollX >= doc.documentElement.scrollWidth || r.top + scrollY >= doc.documentElement.scrollHeight) return false;
+    // A scroll container can bring its content into view, so above it the
+    // container is what must not be clipped away or off the page.
+    let r = el.getBoundingClientRect();
     for (let node = el; node; node = node.parentElement) {
       const css = getComputedStyle(node);
       if (css.position === 'fixed' && (r.right <= 0 || r.bottom <= 0 || r.left >= innerWidth || r.top >= innerHeight)) return false;
@@ -105,9 +107,12 @@ function checkoutDocument({ href, origin, top, card, nativeCard, wallet, stripe,
       if (node === el) continue;
       const box = node.getBoundingClientRect();
       if (['hidden','clip'].includes(css.overflowX) && (box.width === 0 || r.left >= box.right || r.right <= box.left)) return false;
-      if (['hidden','clip'].includes(css.overflowY) && (box.height === 0 || r.top >= box.bottom || r.bottom <= box.top)) return false;
+      if (node !== doc.body && node !== doc.documentElement && /auto|scroll/.test(css.overflowY) &&
+          node.scrollHeight > node.clientHeight && box.height > 0) r = { left: r.left, right: r.right, top: box.top, bottom: box.bottom };
+      else if (['hidden','clip'].includes(css.overflowY) && (box.height === 0 || r.top >= box.bottom || r.bottom <= box.top)) return false;
     }
-    return true;
+    return !(r.right + scrollX <= 0 || r.bottom + scrollY <= 0 ||
+        r.left + scrollX >= doc.documentElement.scrollWidth || r.top + scrollY >= doc.documentElement.scrollHeight);
   };
   const label = (el) => (el.tagName === "INPUT" ? el.value : el.innerText || "").trim().replace(/\s+/g, " ");
   const buttons = () => all("button,input[type=submit],[role=button]").filter((el) => visible(el) &&
@@ -250,7 +255,7 @@ function checkoutDocument({ href, origin, top, card, nativeCard, wallet, stripe,
         explicit = true;
       }
       const raw = attrs.filter(a => el.hasAttribute(a)).map(a => el.getAttribute(a).trim());
-      const cleaned = text.replace(/^(?:(?:grand |order |payment |checkout |final )?total(?: due)?|amount due|pay(?: now)?|place order|complete order|subscribe|checkout|submit payment)\s*:?\s*/i, "");
+      const cleaned = text.replace(/^(?:(?:grand |order |payment |checkout |final )?total(?: due)?|amount due|pay(?: now)?|confirm (?:&|and) pay|place order|complete order|subscribe|checkout|submit payment)\s*:?\s*/i, "");
       if (cleaned && (el !== button || /[\d\p{Sc}]/u.test(cleaned))) {
         const match = cleaned.match(/^([A-Z]{3}|(?:US|CA|AU)?\$|€|£|¥)?\s*(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d+))?\s*([A-Z]{3})?$/i);
         if (!match) return -1;
@@ -453,13 +458,18 @@ class Checkout {
     this.decimals = new Intl.NumberFormat("en", { style: "currency", currency: this.currency }).resolvedOptions().maximumFractionDigits;
     this.frames = [];
     this.sessions = new Map([[tab.sessionId, tab.navGuard]]);
+    this.touched = new Set();
     this.offNavigation = this.cdp.onEvent((method, params, sessionId) => {
       if (!this.sessions.has(sessionId)) return;
       if (method === "Page.frameStartedLoading" || method === "Page.frameDetached" || method === "Page.navigatedWithinDocument") {
-        this.stale = true;
+        this.touched.add(params.frameId);
       }
     });
   }
+
+  // Checkouts load and drop tracking and wallet-button frames all the time. Only
+  // the merchant page and the frames reviewed for payment can invalidate this.
+  get stale() { return this.touched.has(this.tab.targetId) || (this.pinned ?? []).some(f => this.touched.has(f.frame.id)); }
 
   async send(sessionId, method, params = {}) {
     const { tab, engine } = this;
@@ -564,6 +574,7 @@ class Checkout {
         !isApprovedSubmitOrigin(frame.url, origin, { allowLocalHttp: !!this.local })) throw new CheckoutRefusal('frame_origin');
     const href = frame.url + (frame.urlFragment || "");
     const stripe = !this.card && allowedProcessor(href, false, this.local);
+    this.touched.delete(frame.id);
     const { executionContextId } = await this.send(sessionId, "Page.createIsolatedWorld", {
       frameId: frame.id, worldName: "Botkins protected checkout", grantUniveralAccess: false,
     });
@@ -628,8 +639,10 @@ class Checkout {
       keys.add(frameKey(tree.frame));
       tree.childFrames?.forEach(collect);
     };
-    for (const session of this.sessions.keys()) collect((await this.send(session, "Page.getFrameTree")).frameTree);
-    if (this.frames.some(f => !keys.has(f.key))) throw new Error();
+    for (const session of new Set([this.tab.sessionId, ...this.pinned.map(f => f.sessionId)])) {
+      collect((await this.send(session, "Page.getFrameTree")).frameTree);
+    }
+    if (this.pinned.some(f => !keys.has(f.key))) throw new Error();
     for (const f of this.relevant) {
       const needsAmount = f.info.value != null;
       const check = await f.run(function(expected, submitting) { return this.check(expected, submitting); }, needsAmount ? amount : null, submitting);
@@ -660,11 +673,16 @@ class Checkout {
       return outcome({ refused: "order_mismatch" });
     }
     const guards = [];
+    // Stripe.js sends the payment to its own API, not back to the card frame.
+    const processorOrigins = this.card && this.recipients.some(f => f.origin === 'https://js.stripe.com')
+      ? ['https://api.stripe.com'] : [];
     for (const [sessionId, guard] of this.sessions) {
       const frame = this.frames.find(f => f.sessionId === sessionId);
       const needles = extractSecretNeedles([{ key: "token", value: this.card ? args.card.number : args.token }]);
       guards.push(guard.armSubmitGuard({ expectedOrigin: frame.origin, mainFrameId: frame.frame.id,
-        allowLocalHttp: !!this.local, settleMs: 10_000, secrets: needles }));
+        // Analytics that post off-site are still blocked. Only a request carrying
+        // the card, or a navigation, stops the payment.
+        allowLocalHttp: !!this.local, settleMs: 10_000, secrets: needles, cardFillOnly: this.card, processorOrigins }));
     }
     const guarded = () => guards.every(guard => guard.active && !guard.blocked);
     // One read-only settling budget for the entire hosted fill. Never replay
@@ -945,6 +963,7 @@ export class NativePayments {
     const purchase = options.purchase;
     let checkout;
     let acquired = false;
+    let reloaded = false;
     try {
       if (options.member || options.unattended || options.signal?.aborted || !cdp || cdp.closed ||
           !Number.isSafeInteger(args?.tabId) || args.tabId < 1 || !tab || tab.id !== args.tabId ||
@@ -1005,6 +1024,7 @@ export class NativePayments {
           throw new CheckoutRefusal('checkout_changed');
         }
         docToken = tab.docToken;
+        reloaded = true;
       }
       checkout = new Checkout(engine, tab, args, card, options.signal);
       if (receipt) {
@@ -1014,7 +1034,22 @@ export class NativePayments {
         const result = await checkout.readProof("receipt").catch(() => null);
         return result?.receipt ? result : { supported: false };
       }
-      const supported = await checkout.open();
+      let supported;
+      // A checkout just reloaded may still be drawing its card frame and order
+      // summary. Review only reads the page, so give it a few seconds.
+      for (let attempt = 0; ; attempt++) {
+        const wait = reloaded && inspect && args.phase === 'review' && attempt < 8 && !options.signal?.aborted;
+        try {
+          supported = await checkout.open();
+          if (!wait || (supported && (await checkout.readProof('quote'))?.checkout)) break;
+        } catch (error) {
+          if (!wait || (error instanceof CheckoutRefusal && !['no_card_fields', 'frame_unavailable', 'order_mismatch', 'multiple_submit_buttons'].includes(error.message))) throw error;
+        }
+        await checkout.close();
+        checkout = null;
+        await delay(1000, undefined, { signal: options.signal });
+        checkout = new Checkout(engine, tab, args, card, options.signal);
+      }
       const cleaned = this.cleaned.get(tab);
       if (card && cleaned && checkout.cleanupFrames.some(f => !cleaned.origins.has(f.origin))) {
         this.cleaned.delete(tab);

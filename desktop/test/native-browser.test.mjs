@@ -192,6 +192,30 @@ describe("Native browser navigation & SSRF policy", () => {
   });
 });
 
+describe("Submit guard payment processor origins", () => {
+  it("lets card data reach the named processor API and nowhere else", async () => {
+    const calls = [];
+    let handler;
+    const cdp = { send: async (method, params) => { calls.push({ method, params }); return {}; }, onEvent: fn => { handler = fn; return () => {}; } };
+    const guard = await installNavigationGuard(cdp, "S1", { lookup: async () => [{ address: "93.184.216.34", family: 4 }] });
+    const armed = guard.armSubmitGuard({ expectedOrigin: "https://js.stripe.com", secrets: ["4242424242424242"],
+      cardFillOnly: true, processorOrigins: ["https://api.stripe.com"] });
+    const post = async (requestId, url, postData) => {
+      handler("Fetch.requestPaused", { requestId, resourceType: "XHR", request: { url, method: "POST", postData } });
+      await new Promise(r => setTimeout(r, 15));
+      return calls.find(c => c.params?.requestId === requestId).method;
+    };
+    assert.equal(await post("a", "https://api.stripe.com/v1/payment_methods", "card[number]=4242424242424242"), "Fetch.continueRequest");
+    assert.equal(await post("b", "https://stats.example.com/beacon", "page=checkout"), "Fetch.failRequest");
+    assert.equal(armed.blocked, null);
+    for (const [id, url] of [["c", "https://api.stripe.com.example.com/x"], ["d", "http://api.stripe.com/x"]]) {
+      assert.equal(await post(id, url, "n=4242424242424242"), "Fetch.failRequest");
+    }
+    assert.ok(armed.blocked);
+    guard();
+  });
+});
+
 describe("Compact AX snapshot & diffing", () => {
   it("assigns [eN] refs to interactive nodes and marks newly-appeared elements with *", () => {
     const nodes1 = [

@@ -290,7 +290,8 @@ export async function installNavigationGuard(cdp, sessionId, { lookup = dnsLooku
             (isCredentialBearingRequest(request, resourceType, { mainFrameId: guard.mainFrameId, frameId }) ||
               carriesSecret(url, guard.secrets))
           ) {
-            if (!isApprovedSubmitOrigin(url, guard.expectedOrigin, { allowLocalHttp: guard.allowLocalHttp })) {
+            if (!isApprovedSubmitOrigin(url, guard.expectedOrigin, { allowLocalHttp: guard.allowLocalHttp }) &&
+                !guard.processorOrigins.some(origin => isApprovedSubmitOrigin(url, origin))) {
               const reason = "Blocked cross-origin credential submission at browser boundary.";
               const info = {
                 url,
@@ -299,7 +300,7 @@ export async function installNavigationGuard(cdp, sessionId, { lookup = dnsLooku
                 reason,
               };
               // Still block the request. A background lookup must not mask a later navigation.
-              if (guard.cardFillOnly && (resourceType === 'XHR' || resourceType === 'Fetch') &&
+              if (guard.cardFillOnly && ['XHR', 'Fetch', 'Ping'].includes(resourceType) &&
                   !carriesSecret(url, guard.secrets) && !carriesSecret(request.postData, guard.secrets)) {
                 guard.backgroundRequestBlocked = true;
               } else if (!guard.blocked) {
@@ -352,6 +353,7 @@ export async function installNavigationGuard(cdp, sessionId, { lookup = dnsLooku
     secrets = [],
     onSubmitBlocked = null,
     cardFillOnly = false,
+    processorOrigins = [],
   } = {}) => {
     if (!expectedOrigin) throw new Error("armSubmitGuard requires expectedOrigin.");
     disarmInternal(activeSubmitGuard);
@@ -364,6 +366,7 @@ export async function installNavigationGuard(cdp, sessionId, { lookup = dnsLooku
       mainFrameId: mainFrameId || null,
       onSubmitBlocked: typeof onSubmitBlocked === "function" ? onSubmitBlocked : null,
       cardFillOnly,
+      processorOrigins,
       backgroundRequestBlocked: false,
       active: true,
       blocked: null,
