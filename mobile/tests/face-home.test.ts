@@ -179,7 +179,7 @@ test("the Face menu opens each of the five places, and leaves out the ones this 
     "@/features/all/open": { openAllBots: () => opened.push("all bots"), openPlace: (id: string) => opened.push("place " + id) },
     "@/features/all/usePlaces": { usePlaces: () => places },
     "@/state/hooks": { useCan: () => bots },
-    "@/ui": { Glass: "Glass", IconButton: "IconButton", space: {}, T: "T", Tap: "Tap", tint: () => "", useMotion: () => false, useTheme: () => ({ colors: {} }) },
+    "@/ui": { FaceCover: ({ children }: { children: never }) => children, Glass: "Glass", IconButton: "IconButton", space: {}, T: "T", Tap: "Tap", tint: () => "", useMotion: () => false, useTheme: () => ({ colors: {} }) },
   }).FaceMenu;
   let closed = 0;
   const FaceMenu = load(["chats", "routines", "market", "projects"]);

@@ -48,7 +48,7 @@ export const away = makeMutable(0);
 let flight: Flight | null = null;
 /** Counts flights. A step of an older one does nothing. */
 let generation = 0;
-/** The page change this flight still owes. */
+/** The page change that was asked for and hasn't happened. However a flight ends, it does. */
 let owed: (() => void) | null = null;
 let timers: ReturnType<typeof setTimeout>[] = [];
 let stage: { width: number; height: number; top: number; moves: boolean } | null = null;
@@ -145,12 +145,10 @@ export async function flyToChat({ bot, state, colors, page: given, apart, go }: 
   const from = anchors.get(key(bot.id, "home"));
   const at = stage;
   const mine = hold();
+  owed = go;
   const [band, face] = at?.moves ? await Promise.all([measure(from?.band), measure(from?.face)]) : [null, null];
   if (mine !== generation) return;
-  if (!at || !band || !face) {
-    settle();
-    return go();
-  }
+  if (!at || !band || !face) return settle();
   const page = given ?? { x: 0, y: 0, width: at.width, height: at.height };
   const guess = headerGuess(page, at.top);
   const fresh = !flight;
@@ -196,11 +194,12 @@ export async function flyHome(go: () => void): Promise<void> {
   const id = going?.bot.id ?? chat?.[0].slice(5);
   const looks = going ?? (id ? headers.get(id) : undefined);
   if (!at?.moves || !id || !looks) {
-    settle();
-    return go();
+    owed = go;
+    return settle();
   }
   const mine = hold();
-  owed = null;
+  // It takes the place of a chat that had yet to open.
+  owed = go;
   // A roster that had to scroll needs a moment to draw the band.
   if (revealBand(id)) await new Promise((done) => setTimeout(done, 64));
   const home = anchors.get(key(id, "home"));
@@ -208,10 +207,7 @@ export async function flyHome(go: () => void): Promise<void> {
   if (mine !== generation) return;
   const page = going?.page ?? { x: 0, y: 0, width: at.width, height: at.height };
   // The band has gone, or never was: nothing to go back to.
-  if (!band || !face || (!going && !from)) {
-    settle();
-    return go();
-  }
+  if (!band || !face || (!going && !from)) return settle();
   setFlight({ ...looks, to: "home", band, page, size: Math.max(face.width, FLIGHT.size) });
   const lift = going ? 0 : FLIGHT.lift - 20;
   if (!going) {
@@ -222,7 +218,10 @@ export async function flyHome(go: () => void): Promise<void> {
   pose.opacity.value = withTiming(1, { duration: lift });
   // The wash covers the chat, then Home is under it.
   if (lift) change(lift, go);
-  else go();
+  else {
+    owed = null;
+    go();
+  }
   travel({ sheet: band, face: squared(face), wash: 0 }, FLIGHT.home - lift, lift);
   away.value = withDelay(lift, withTiming(0, { duration: FLIGHT.home - lift, easing: CURVE }));
   after(FLIGHT.home + 16, handOver);

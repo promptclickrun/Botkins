@@ -47,7 +47,13 @@ async function stage(t: TestContext, moves = true) {
     return el(Fragment, null, el("View", { ref: a, name: "band" }), el("View", { ref: b, name: "face" }));
   };
   const Page = () => el(Fragment, null, el(Home), motion((s) => s.chat) && el(flight.FlightTarget, { bot: bot as never, colors, children: null }), el(flight.FaceFlightLayer, { top: 47 }));
-  const nodes = { createNodeMock: ({ props }: { props: { name?: string } }) => ({ measureInWindow: (done: (...b: number[]) => void) => done(...boxes[props.name ?? "header"]!) }) } as never;
+  /** Answers to layout questions, held back while `late` is a list. */
+  let late: (() => void)[] | null = null;
+  const nodes = { createNodeMock: ({ props }: { props: { name?: string } }) => ({ measureInWindow: (done: (...b: number[]) => void) => {
+    const answer = () => done(...boxes[props.name ?? "header"]!);
+    if (late) late.push(answer);
+    else answer();
+  } }) } as never;
   const screen = await mount(el(Page), nodes);
   t.after(screen.unmount);
   const calls: string[] = [];
@@ -58,7 +64,12 @@ async function stage(t: TestContext, moves = true) {
     sheet: () => ({ x: x!.value, y: y!.value, width: w!.value, height: h!.value }),
     face: () => ({ x: faceX!.value, y: faceY!.value, size: size!.value }),
     opacity: () => opacity!.value,
-    open: () => act(async () => { await flight.flyToChat({ bot: bot as never, colors, go: () => { calls.push("chat"); motion.setState({ chat: true }); } }); }),
+    slow: () => { late = []; },
+    answer: () => act(async () => { for (const answer of late ?? []) answer(); late = null; }),
+    open: (wait = true) => act(async () => {
+      const flown = flight.flyToChat({ bot: bot as never, colors, go: () => { calls.push("chat"); motion.setState({ chat: true }); } });
+      if (wait) await flown;
+    }),
     home: () => act(async () => { await flight.flyHome(() => { calls.push("home"); motion.setState({ chat: false }); }); }),
     tick: (ms: number) => act(async () => { t.mock.timers.tick(ms); }),
   };
@@ -109,6 +120,17 @@ test("Home pressed halfway turns the flight round, also before the chat has open
   await s.tick(FLIGHT.home + 20);
   await s.tick(FLIGHT.handover);
   assert.deepEqual(s.calls, ["home"]);
+  assert.equal(s.flying(), false);
+});
+
+test("a tap still opens the chat when the flight is stopped before it begins", async (t) => {
+  const s = await stage(t);
+  s.slow();
+  await s.open(false);
+  await act(async () => s.settle());
+  assert.deepEqual(s.calls, ["chat"]);
+  await s.answer();
+  assert.deepEqual(s.calls, ["chat"], "and only once");
   assert.equal(s.flying(), false);
 });
 
