@@ -423,8 +423,8 @@ export async function switchTo({ archive, installRoot, version, platform = proce
  *   undone one included. Not called when there was nothing newer to install.
  * @param options.watched  What tells of an error nobody caught (the process). Tests pass their own.
  * @param options.die      (code) → ends the process once such an error is recorded.
- * @param options.preview  { on, save(from, to) → folder }: the preview builds switch, and the copy
- *   of the data made before the first preview goes on. Left out, only stable releases are taken.
+ * @param options.preview  { on, save(from, to) → folder, discard(folder) }: the preview builds switch, and
+ *   the copy of the data made before the first preview goes on, removed again if that never ran. Left out, only stable releases are taken.
  * @param options.back     From an installed preview to the latest stable release.
  * @returns { status: "current" | "installed", current, latest?, previous?, note? }
  */
@@ -486,16 +486,28 @@ async function install({ entry, layout, found, env = process.env, manager, say =
     await verify({ dir, name, keyFile: join(layout.folder, "desktop", "linux-service", "botkins-release.asc"), verifier });
     // Before the first preview: no copy of the data, no preview.
     let saved;
+    let copy;
     if (isPreview(version) && !isPreview(layout.version)) {
       try {
-        saved = "A copy of your data from before the preview is in " + preview.save(layout.version, version) + ".";
+        copy = preview.save(layout.version, version);
+        saved = "A copy of your data from before the preview is in " + copy + ".";
       } catch (error) {
         throw new Error("Botkins couldn't save a copy of your data first, so the preview wasn't installed: " + error.message);
       }
       say(saved);
     }
     say("Installing it beside Botkins " + layout.version + (manager ? " and restarting the service." : "."));
-    const done = await switchTo({ archive: join(dir, name), installRoot: layout.installRoot, version, platform, arch, manager, healthMs, checkOwner, back });
+    const done = await switchTo({ archive: join(dir, name), installRoot: layout.installRoot, version, platform, arch, manager, healthMs, checkOwner, back }).catch((error) => {
+      // Once the preview has run on the data, the copy stays. Otherwise each new try would leave another.
+      if (copy && !error.putBack) {
+        try {
+          preview.discard?.(copy);
+        } catch (problem) {
+          say("The copy of your data in " + copy + " was not removed: " + problem.message);
+        }
+      }
+      throw error;
+    });
     const note = [done.note, saved].filter(Boolean).join(" ");
     return { status: "installed", current: version, latest: version, previous: done.previous, ...(note && { note }) };
   } finally {

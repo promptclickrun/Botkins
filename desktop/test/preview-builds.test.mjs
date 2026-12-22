@@ -14,7 +14,7 @@ import { AppUpdates, goBackWarning, isPreview, latestRelease, previewRelease, re
 import { desktopUpdates } from "../desktop/mac-update.mjs";
 import { linuxUpdates } from "../desktop/linux-update.mjs";
 import { newestPreview, performUpdate, verifyRelease } from "../desktop/linux-service/botkins-update-helper.mjs";
-import { previewBackupPath, saveBeforePreview } from "../desktop/preview-backup.mjs";
+import { discardBeforePreview, previewBackupPath, saveBeforePreview } from "../desktop/preview-backup.mjs";
 import { applyUpdate, assetName, folderName, readLastUpdate, requestedMode, writeLastUpdate } from "../desktop/terminal/update-install.mjs";
 import { defaults, loadConfig, saveConfig, withSetting } from "../desktop/terminal/config.mjs";
 import { terminalUpdates } from "../desktop/terminal/updates.mjs";
@@ -185,6 +185,36 @@ test("installing by itself takes a preview only while the switch is on", async (
   for (let tries = 0; tries < 100 && !seen.restarts.length; tries++) await soon();
   assert.deepEqual([seen.saved.length, seen.staged, seen.restarts], [1, [["0.18.1-preview.1", false]], [["0.18.1-preview.1", false]]]);
   updates.stopAuto();
+});
+
+test("an install that keeps failing leaves no copies behind, and the copy from before it is named again", { skip }, async (t) => {
+  const dir = tempDir(t);
+  writeFileSync(join(dir, "settings.json"), "{}");
+  const copies = () => readdirSync(join(dir, "before-preview")).filter((name) => name !== "latest.json");
+  const earlier = saveBeforePreview({ dataDir: dir, from: "0.17.99", to: "0.18.0-preview.1" });
+  const { updates } = mac({ on: true });
+  updates.backup = (from, to) => saveBeforePreview({ dataDir: dir, from, to });
+  let seen;
+  updates.stage = async () => {
+    seen = copies().length;
+    throw new Error("The download broke off.");
+  };
+  for (let tries = 0; tries < 3; tries++) {
+    await updates.check();
+    await assert.rejects(updates.install());
+    assert.equal(seen, 2, "the copy is there while the preview goes on");
+    assert.equal(copies().length, 1);
+    assert.equal(previewBackupPath(dir), earlier);
+  }
+  // Opening the download page again and again keeps one copy, the newest.
+  await updates.check();
+  for (let tries = 0; tries < 3; tries++) await updates.openRelease(async () => {});
+  assert.equal(copies().length, 2);
+  // A folder this process didn't make is never removed.
+  const other = join(dir, "before-preview", "0.17.98-by-another-process");
+  mkdirSync(other);
+  discardBeforePreview(other);
+  assert.ok(existsSync(other));
 });
 
 test("off on a preview keeps it and offers the latest stable release, warned unless it is known to open the data", async () => {
@@ -448,6 +478,19 @@ test("the terminal host takes a signed preview only with the switch on, refuses 
   tampered = false;
   await assert.rejects(applyUpdate({ ...options, verifier: undefined }), /Unknown Botkins release signing key/, "a preview needs the release key's signature, as stable does");
   await assert.rejects(applyUpdate({ ...options, preview: { on: true, save: () => { throw new Error("The disk is full."); } } }), /couldn't save a copy of your data first/);
+  assert.equal(inUse(), releases["1.2.3"].name);
+  // One that fails before it runs takes its copy with it; one that ran and was put back leaves it.
+  const dropped = [];
+  const target = join(installRoot, releases["1.3.0-preview.1"].name);
+  const failing = { ...options, preview: { on: true, save: () => "/copy", discard: (path) => dropped.push(path) } };
+  writeFileSync(target, "in the way");
+  await assert.rejects(applyUpdate(failing), /already unpacked/);
+  assert.deepEqual(dropped, ["/copy"]);
+  rmSync(target);
+  let restarts = 0;
+  const manager = { restart: async () => { if (!restarts++) throw new Error("It didn't start."); }, state: async () => ({}), installed: () => null };
+  await assert.rejects(applyUpdate({ ...failing, manager, refresh: async () => [] }), /was put back/);
+  assert.deepEqual(dropped, ["/copy"], "the preview ran on the data, so the copy stays");
   assert.equal(inUse(), releases["1.2.3"].name);
   const installed = await applyUpdate(options);
   assert.deepEqual([installed.current, installed.note], ["1.3.0-preview.1", "A copy of your data from before the preview is in /copy."]);

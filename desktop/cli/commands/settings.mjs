@@ -7,7 +7,7 @@ import { ownCommand } from "./install.mjs";
 import { fileURLToPath } from "node:url";
 import semver from "semver";
 import { goBackWarning, isPreview, latestRelease, withPreview } from "../../desktop/updates.mjs";
-import { previewBackupPath, saveBeforePreview } from "../../desktop/preview-backup.mjs";
+import { discardBeforePreview, previewBackupPath, saveBeforePreview } from "../../desktop/preview-backup.mjs";
 import { serviceManager } from "../../desktop/terminal/manager.mjs";
 import { applyUpdate, asOwnerOf, assetName, installLayout, notRootOwned, notRootOwnedWords, requestedMode, takeRequest, unmanaged, writeLastUpdate } from "../../desktop/terminal/update-install.mjs";
 import { REQUEST } from "../../desktop/terminal/updates.mjs";
@@ -197,7 +197,7 @@ export const settings = {
       }
       let result;
       try {
-        const preview = { on: previewSwitch(context), save: (from, to) => asOwnerOf(context.paths.root, () => saveBeforePreview({ dataDir: context.paths.dataDir, files: [context.paths.config], from, to })) };
+        const preview = { on: previewSwitch(context), save: (from, to) => asOwnerOf(context.paths.root, () => saveBeforePreview({ dataDir: context.paths.dataDir, files: [context.paths.config], from, to })), discard: (path) => asOwnerOf(context.paths.root, () => discardBeforePreview(path)) };
         // How it ends is left beside the versions, where the service reads it when it is back, for a phone that asked and for `botkins status`.
         result = await applyUpdate({ entry, env: context.env, manager: installed ? manager : undefined, preview, back, say: (line) => context.note(line), report: (record) => void (layout && writeLastUpdate(layout.installRoot, record)) });
       } catch (error) {

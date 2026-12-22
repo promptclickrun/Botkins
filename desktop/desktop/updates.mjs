@@ -1,5 +1,6 @@
 // Update sources are fixed by the application. A chat, tool argument or release note cannot supply a URL.
 import semver from "semver";
+import { discardBeforePreview } from "./preview-backup.mjs";
 import { defineTool } from "./providers/provider.mjs";
 
 export const releasePage = "https://github.com/promptclickrun/Botkins/releases/latest";
@@ -339,9 +340,22 @@ export class AppUpdates {
   saveFirst(to) {
     if (!this.backup || !isPreview(to) || isPreview(this.current)) return;
     try {
-      this.backup(this.current, to);
+      // This copy of Botkins still runs, so the preview an earlier copy was made for never did.
+      this.dropSaved();
+      this.saved = this.backup(this.current, to);
     } catch (error) {
       throw Object.assign(new Error("Botkins couldn't save a copy of your data first, so the preview wasn't installed: " + error.message), { said: true });
+    }
+  }
+  /** The preview didn't go on: the copy made for it goes too. */
+  dropSaved() {
+    const saved = this.saved;
+    this.saved = null;
+    if (!saved) return;
+    try {
+      discardBeforePreview(saved);
+    } catch (error) {
+      this.log("The copy of the data in " + saved + " was not removed: " + error.message);
     }
   }
   /** Opens where the offered release is downloaded by hand. A preview taken by hand gets the same copy of the data first. */
@@ -513,6 +527,7 @@ export class AppUpdates {
         Promise.resolve(afterTurn).catch(() => {}).then(() => setImmediate(() => {
           // A preview the host was about to install by itself, with the switch turned off since.
           if (unasked && isPreview(version) && !this.wantsPreview()) {
+            this.dropSaved();
             this.state = { status: "idle", current: this.current, canInstall: false };
             return void this.check().catch(() => {});
           }
@@ -534,6 +549,7 @@ export class AppUpdates {
   }
 
   failedInstall(error) {
+    this.dropSaved();
     this.state = { ...this.state, status: "error", canInstall: false, message: (error.said && error.message) || this.installFailure?.(error) || "The update could not be installed. Check your connection and GitHub access, then try again." };
   }
 }
