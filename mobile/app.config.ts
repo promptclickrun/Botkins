@@ -191,6 +191,8 @@ const config: ExpoConfig = {
     "./plugins/withScreenCapture.js",
     // The icons a person can pick in Settings › Appearance (modules/botkins-app-icon).
     "./plugins/withAppIcons.js",
+    // Android: a sheet stays open when the page under it goes away (plugins/withScreenStackFix.js).
+    "./plugins/withScreenStackFix.js",
     // Android release signing with the Play upload key (plugins/withAndroidRelease.js).
     "./plugins/withAndroidRelease.js",
   ],
