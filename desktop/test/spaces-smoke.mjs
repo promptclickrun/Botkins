@@ -10,8 +10,8 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { _electron, expect } from "@playwright/test";
-import { pinPlaces, signedInAs, skipWelcome } from "./welcome-helper.mjs";
-import { openSpaces } from "./spaces-helper.mjs";
+import { atHome, openPlace, search, signedInAs, skipWelcome } from "./welcome-helper.mjs";
+import { openSpace, openSpaces } from "./spaces-helper.mjs";
 
 const dir = mkdtempSync(join(tmpdir(), "botkins-spaces-"));
 const shots = process.env.SPACES_SHOTS;
@@ -283,35 +283,34 @@ try {
   }, { spaces, content, people: [owner, maya, dev], linkSharing: false, roles: [{ id: "r_member", name: "Member", perms: { agents: ["view", "chat"], today: ["view", "use"], skills: [], mcp: [], plugins: [], settings: [] }, bots: "all" }] });
   await win.reload();
   win = await skipWelcome(win);
+  await atHome(win);
   await size(1040, 720);
   await prefs({ appearance: { theme: "light" } });
   await win.locator('html[data-mode="light"]').waitFor();
-  // Spaces is a place: pinned to the menu and opened, it lists the spaces in the side column.
-  await openSpaces(win);
-  await win.locator(".shell.with-side").waitFor();
 
-  // ---- The side column: the spaces under their heading, and no Today place on the menu.
-  const places = win.getByRole("navigation", { name: "Workspace" });
-  const menu = win.getByRole("navigation", { name: "Spaces" });
-  await menu.waitFor();
-  // The list of spaces is beside a space. From another place (a chat, say), Spaces on the menu brings it back.
-  const listSpaces = async () => {
-    if (!(await menu.count())) await places.getByRole("button", { name: "Spaces", exact: true }).click();
-    await menu.waitFor();
-  };
-  const toSpace = async (name) => {
-    await listSpaces();
-    await menu.getByRole("button", { name, exact: true }).click();
-  };
-  await expect(win.getByRole("complementary", { name: "Spaces" }).getByRole("heading", { name: "Spaces", exact: true })).toBeVisible();
-  await expect(menu.getByRole("button")).toHaveText(["Today", "Feed", "Launch", "Money", "Ideas", "Goals", "All spaces"]);
-  await expect(places.getByRole("button", { name: "Today", exact: true })).toHaveCount(0);
-  await expect(places.getByRole("button", { name: "Main", exact: true })).toHaveCount(1);
-  const dot = (name) => menu.getByRole("button", { name, exact: true }).locator("i");
+  // ---- The Spaces page, from search: the spaces under Pinned with their dots, and no Today place.
+  await openSpaces(win);
+  const section = (name) => win.getByRole("region", { name, exact: true });
+  const listed = (name) => section(name).locator(".space-row strong");
+  const spaceRow = (name) => win.locator(".all-spaces .space-row", { has: win.getByText(name, { exact: true }) });
+  const toSpace = (name) => openSpace(win, name);
+  await expect(win.locator(".all-spaces").getByRole("heading", { level: 1 })).toHaveText("All spaces");
+  await expect(listed("Pinned")).toHaveText(["Today", "Feed", "Launch", "Money", "Ideas", "Goals"]);
+  const dot = (name) => spaceRow(name).locator(".space-dot");
   await expect(dot("Feed")).toHaveCount(1);
   await expect(dot("Launch")).toHaveCount(1);
   await expect(dot("Money")).toHaveCount(0);
-  console.log("The side column lists the spaces with their dots, and Today left the places.");
+  // With Spaces, search has no place Today: it is a space.
+  const palette = win.getByRole("dialog", { name: "Search Botkins" });
+  await win.keyboard.press("ControlOrMeta+k");
+  await palette.getByRole("combobox").fill("Spaces");
+  await expect(palette.locator(".palette-title").getByText("Spaces", { exact: true })).toHaveCount(1);
+  await palette.getByRole("combobox").fill("Today");
+  await expect(palette.locator(".palette-title").getByText("Spaces", { exact: true })).toHaveCount(0);
+  await expect(palette.locator(".palette-title").getByText("Today", { exact: true })).toHaveCount(0);
+  await win.keyboard.press("Escape");
+  await expect(palette).toHaveCount(0);
+  console.log("The Spaces page lists the spaces with their dots, and Today left the places.");
 
   // ---- Launch: its header, the changed line, five panels, the App badges and the last line.
   await toSpace("Launch");
@@ -344,11 +343,17 @@ try {
   await expect.poll(() => callsOf("link.spaces.arrange")).toEqual([
     [{ order: ["s_today", "s_feed", "s_money", "s_ideas", "s_goals", "s_launch", "s_reading", "s_trip", "s_maya_today"], pinned: ["s_today", "s_feed", "s_money", "s_ideas", "s_goals"] }],
   ]);
-  await expect(menu.getByRole("button", { name: "Launch", exact: true })).toHaveCount(0);
+  await openSpaces(win);
+  await expect(listed("Pinned")).toHaveText(["Today", "Feed", "Money", "Ideas", "Goals"]);
+  await expect(listed("More")).toHaveText(["Launch", "Reading list"]);
+  await toSpace("Launch");
   await head.getByRole("button", { name: "Pin", exact: true }).click();
-  await expect(menu.getByRole("button", { name: "Launch", exact: true })).toHaveCount(1);
+  await expect(head.getByRole("button", { name: "Unpin", exact: true })).toBeVisible();
+  await openSpaces(win);
+  await expect(listed("Pinned")).toHaveText(["Today", "Feed", "Money", "Ideas", "Goals", "Launch"]);
   assert.deepEqual((await callsOf("link.spaces.arrange"))[1][0].pinned, ["s_today", "s_feed", "s_money", "s_ideas", "s_goals", "s_launch"]);
   console.log("Pin and Unpin set the person's pins.");
+  await toSpace("Launch");
 
   // ---- Share: four choices; picking a member shares with them; a refusal is shown in its words.
   await clearCalls();
@@ -500,41 +505,32 @@ try {
     const t = globalThis.__spaces;
     t.saved = structuredClone({ spaces: t.spaces, content: t.content });
   });
-  const pinnedNow = ["s_today", "s_feed", "s_money", "s_ideas", "s_goals", "s_launch"];
   const restOrder = ["s_reading", "s_trip", "s_maya_today"];
-  // Dragging a pinned space in the side menu: a line shows where it lands; dropping sends the new order.
-  await listSpaces();
+  // Move up and Move down, from a pinned space's menu on the Spaces page: each sends the new order.
+  await openSpaces(win);
   await clearCalls();
-  const spaceRow = (name) => menu.getByRole("button", { name, exact: true });
-  await spaceRow("Launch").dragTo(spaceRow("Feed"), { targetPosition: { x: 30, y: 3 } });
-  await expect.poll(() => callsOf("link.spaces.arrange")).toEqual([
-    [{ order: ["s_today", "s_launch", "s_feed", "s_money", "s_ideas", "s_goals", ...restOrder], pinned: ["s_today", "s_launch", "s_feed", "s_money", "s_ideas", "s_goals"] }],
-  ]);
-  await expect(menu.getByRole("button")).toHaveText(["Today", "Launch", "Feed", "Money", "Ideas", "Goals", "All spaces"]);
-  // The line while dragging: shown on the row it lands next to, and gone after.
-  const ideasBox = await spaceRow("Ideas").boundingBox();
-  const goalsBox = await spaceRow("Goals").boundingBox();
-  await win.mouse.move(ideasBox.x + 30, ideasBox.y + ideasBox.height / 2);
-  await win.mouse.down();
-  await win.mouse.move(goalsBox.x + 30, goalsBox.y + goalsBox.height - 3, { steps: 6 });
-  // One more move on the same row: the test's drag sends "over" only for a move that stays on a target
-  // (a real drag sends it as soon as the pointer is there).
-  await win.mouse.move(goalsBox.x + 31, goalsBox.y + goalsBox.height - 4);
-  await expect(spaceRow("Goals")).toHaveAttribute("data-drop", "after");
-  await win.mouse.up();
-  await expect.poll(async () => (await callsOf("link.spaces.arrange")).at(-1)?.[0].pinned).toEqual(["s_today", "s_launch", "s_feed", "s_money", "s_goals", "s_ideas"]);
-  await expect(menu.locator("[data-drop]")).toHaveCount(0);
-  // Move up and Move down, from the row's menu.
-  await spaceRow("Launch").click({ button: "right" });
+  const lastOrder = async () => (await callsOf("link.spaces.arrange")).at(-1)?.[0];
+  const pinnedNow = ["s_today", "s_feed", "s_money", "s_ideas", "s_goals", "s_launch"];
+  for (let at = 5; at > 1; at--) {
+    [pinnedNow[at - 1], pinnedNow[at]] = [pinnedNow[at], pinnedNow[at - 1]];
+    await spaceRow("Launch").click({ button: "right" });
+    await win.getByRole("menuitem", { name: "Move up", exact: true }).click();
+    await expect.poll(lastOrder).toEqual({ order: [...pinnedNow, ...restOrder], pinned: pinnedNow });
+    await expect(listed("Pinned").nth(at - 1)).toHaveText("Launch");
+  }
+  await expect(listed("Pinned")).toHaveText(["Today", "Launch", "Feed", "Money", "Ideas", "Goals"]);
+  await section("Pinned").getByRole("button", { name: "Options for Launch" }).click();
   await win.getByRole("menuitem", { name: "Move down", exact: true }).click();
-  await expect.poll(async () => (await callsOf("link.spaces.arrange")).at(-1)?.[0].pinned).toEqual(["s_today", "s_feed", "s_launch", "s_money", "s_goals", "s_ideas"]);
-  await spaceRow("Launch").click({ button: "right" });
-  await win.getByRole("menuitem", { name: "Move up", exact: true }).click();
-  await expect.poll(async () => (await callsOf("link.spaces.arrange")).at(-1)?.[0].pinned).toEqual(["s_today", "s_launch", "s_feed", "s_money", "s_goals", "s_ideas"]);
-  await spaceRow("Today").click({ button: "right" });
-  await expect(win.getByRole("menuitem", { name: "Move up", exact: true })).toBeDisabled();
-  await win.keyboard.press("Escape");
-  console.log("Spaces are dragged up and down the side menu with a line where they land; Move up and Move down work too.");
+  await expect.poll(async () => (await lastOrder())?.pinned).toEqual(["s_today", "s_feed", "s_launch", "s_money", "s_ideas", "s_goals"]);
+  await expect(listed("Pinned")).toHaveText(["Today", "Feed", "Launch", "Money", "Ideas", "Goals"]);
+  // The first has no way up, and the last no way down.
+  for (const [name, item] of [["Today", "Move up"], ["Goals", "Move down"]]) {
+    await spaceRow(name).click({ button: "right" });
+    await expect(win.getByRole("menuitem", { name: item, exact: true })).toBeDisabled();
+    await win.keyboard.press("Escape");
+    await expect(win.getByRole("menu")).toHaveCount(0);
+  }
+  console.log("Move up and Move down put the pinned spaces in order.");
 
   // Dragging a panel by its header: the panel is the dashed slot where it lands, and dropping says in front of which.
   // Tall enough for every panel of Launch to be in view at once.
@@ -692,13 +688,17 @@ try {
     Object.assign(launch, { access: "members", count: 5, updatedAt: Date.now() - 5 * 60_000, people: [{ id: "m_maya", name: "Maya Chen", can: "edit" }, { id: "m_dev", name: "Dev Patel", can: "view" }] });
     Object.assign(t.spaces.find((s) => s.id === "s_reading"), { projectId: "p_web", access: "private" });
   });
-  await places.getByRole("button", { name: "Work", exact: true }).click();
-  // Work's pages are a list in the side column while it shows, and tabs when it is folded away.
-  await win.getByRole("navigation", { name: "Work" }).getByRole("button", { name: /^Projects/ }).or(win.getByRole("tab", { name: "Projects", exact: true })).first().click();
-  await win.getByRole("button", { name: /Website relaunch/ }).click();
+  // A project opens in its workspace; its options lead to the page with Spaces and panels.
   const projectMenu = win.getByRole("navigation", { name: "Project sections" });
+  const toProjectSpaces = async () => {
+    await search(win, "Projects");
+    await win.getByRole("region", { name: "Projects", exact: true }).first().getByRole("button", { name: /Website relaunch/ }).click();
+    await win.getByRole("button", { name: "Project options", exact: true }).click();
+    await win.getByRole("menuitem", { name: "Spaces & panels", exact: true }).click();
+    await expect(projectMenu.getByRole("button", { name: /panels/i })).toHaveAttribute("aria-current", "page");
+  };
+  await toProjectSpaces();
   await expect(projectMenu.getByRole("button", { name: /panels/i })).toHaveText(/^Spaces and panels/);
-  await projectMenu.getByRole("button", { name: /Spaces and panels/ }).click();
   const rows = win.locator(".project-space-list .space-row");
   await expect(rows.locator("strong")).toHaveText(["Launch", "Reading list"]);
   await expect(rows.first().locator("small")).toHaveText("5 panels · Maya and Dev · Updated 5m");
@@ -743,7 +743,7 @@ try {
 
   // ---- Team settings: the scope Today is shown as Spaces; the switch Members may share by link.
   await clearCalls();
-  await win.getByRole("button", { name: "Settings", exact: true }).click();
+  await openPlace(win, "Settings");
   const settings = win.getByRole("dialog", { name: "Settings" });
   await settings.getByRole("tab", { name: "Team & people" }).click();
   await settings.getByRole("button", { name: /^Team\b/ }).click();
@@ -771,30 +771,28 @@ try {
     t.spaces = t.saved.spaces.map((s) => ({ ...s, rev }));
     t.content = t.saved.content;
   });
-  await expect(menu.getByRole("button")).toHaveText(["Today", "Feed", "Money", "Ideas", "Goals", "Launch", "All spaces"]);
+  // Research, open until now, is gone with it: the window goes to the first pinned space.
+  await expect(head.getByRole("heading", { level: 1 })).toHaveText("Today");
   await size(1040, 720);
 
   // ---- All spaces.
-  await toSpace("All spaces");
-  await expect(win.getByRole("heading", { level: 1 })).toHaveText("All spaces");
-  const section = (name) => win.getByRole("region", { name, exact: true });
-  await expect(section("Pinned").locator(".space-row strong")).toHaveText(["Today", "Feed", "Money", "Ideas", "Goals", "Launch"]);
-  await expect(section("More").locator(".space-row strong")).toHaveText(["Reading list"]);
-  await expect(section("From members").locator(".space-row strong")).toHaveText(["Team offsite", "Maya's Today"]);
+  await openSpaces(win);
+  await expect(listed("Pinned")).toHaveText(["Today", "Feed", "Money", "Ideas", "Goals", "Launch"]);
+  await expect(listed("More")).toHaveText(["Reading list"]);
+  await expect(listed("From members")).toHaveText(["Team offsite", "Maya's Today"]);
   await expect(section("More").locator(".space-row small")).toHaveText(["3 panels · Only you · Updated " + new Date(now - 26 * 3600_000).toLocaleDateString(undefined, { month: "short", day: "numeric" })]);
   await expect(section("Pinned").locator("li", { hasText: "Feed" }).locator(".space-dot")).toHaveCount(1);
   await clearCalls();
   await section("More").getByRole("button", { name: "Options for Reading list" }).click();
   await win.getByRole("menuitem", { name: "Pin", exact: true }).click();
   await expect.poll(async () => (await callsOf("link.spaces.arrange"))[0]?.[0].pinned).toEqual(["s_today", "s_feed", "s_money", "s_ideas", "s_goals", "s_launch", "s_reading"]);
-  await expect(menu.getByRole("button", { name: "Reading list", exact: true })).toHaveCount(1);
+  await expect(listed("Pinned")).toHaveText(["Today", "Feed", "Money", "Ideas", "Goals", "Launch", "Reading list"]);
   console.log("All spaces lists Pinned, More and From members, and pins from a row's menu.");
 
   // ---- Admin mode off: the owner is shown their own spaces and those shared with them. The switch
-  // is in Settings › Team; while it is on, a tag says so.
-  await expect(win.locator(".admin-tag")).toHaveCount(1);
+  // is in Settings › Team.
   await clearCalls();
-  await win.getByRole("button", { name: "Settings", exact: true }).click();
+  await openPlace(win, "Settings");
   const teamSettings = win.getByRole("dialog", { name: "Settings" });
   await teamSettings.getByRole("tab", { name: "Team & people" }).click();
   await teamSettings.getByRole("button", { name: /^Team\b/ }).click();
@@ -805,20 +803,19 @@ try {
   await change(() => {});
   await teamSettings.getByRole("button", { name: "Close dialog" }).click();
   await expect(teamSettings).toBeHidden();
-  await expect(win.locator(".admin-tag")).toHaveCount(0);
   await expect(win.getByRole("region", { name: "From members", exact: true })).toHaveCount(0);
-  await expect(section("More").locator(".space-row strong")).toHaveCount(0);
+  await expect(listed("More")).toHaveCount(0);
   await expect(win.getByText("Team offsite", { exact: true })).toHaveCount(0);
   // On again, and the members' spaces are back under From members.
-  await win.getByRole("button", { name: "Settings", exact: true }).click();
+  await openPlace(win, "Settings");
   await teamSettings.getByRole("tab", { name: "Team & people" }).click();
   await teamSettings.getByRole("button", { name: /^Team\b/ }).click();
   await adminSwitch.check();
   await expect.poll(async () => (await callsOf("link.team.setAdminMode")).at(-1)).toEqual([true]);
   await change(() => {});
   await teamSettings.getByRole("button", { name: "Close dialog" }).click();
-  await expect(section("From members").locator(".space-row strong")).toHaveText(["Team offsite", "Maya's Today"]);
-  console.log("With Admin mode off the members' spaces are not listed and the tag is gone; on again, they are back.");
+  await expect(listed("From members")).toHaveText(["Team offsite", "Maya's Today"]);
+  console.log("With Admin mode off the members' spaces are not listed; on again, they are back.");
 
   // ---- A space this person may only view: no Add panel, no Share, no ask bar, no panel actions.
   await section("From members").getByRole("button", { name: /^Maya's Today/ }).click();
@@ -842,20 +839,23 @@ try {
   await expect(win.locator(".space-page .board-item strong").first()).toHaveText("Signups passed 1,000");
   console.log("Feed shows its cards.");
 
-  // ---- A new space from the heading's +, then its menu: Rename and Delete space.
-  await win.getByRole("button", { name: "New space…" }).click();
+  // ---- A new space from a project's Attach, then its menu: Rename and Delete space.
+  await toProjectSpaces();
+  await attach.click();
+  await attachMenu.getByRole("menuitem", { name: "New space…" }).click();
   const named = win.getByRole("dialog", { name: "New space" });
   await named.getByLabel("Name").fill("Offsite");
   await named.getByRole("button", { name: "Create", exact: true }).click();
   await expect.poll(() => callsOf("spaces.create")).toEqual([[{ name: "Offsite" }]]);
   await expect(head.getByRole("heading", { level: 1 })).toHaveText("Offsite");
-  await expect(menu.getByRole("button", { name: "Offsite", exact: true })).toHaveAttribute("aria-current", "page");
   await head.getByRole("button", { name: "Options for Offsite" }).click();
   await win.getByRole("menuitem", { name: "Rename" }).click();
   const rename = win.getByRole("dialog", { name: "Rename" });
   await rename.getByLabel("Name").fill("Offsite 2027");
   await rename.getByRole("button", { name: "Rename", exact: true }).click();
   await expect(head.getByRole("heading", { level: 1 })).toHaveText("Offsite 2027");
+  await openSpaces(win);
+  await expect(listed("Pinned").last()).toHaveText("Offsite 2027");
   await toSpace("Launch");
   await head.getByRole("button", { name: "Options for Launch" }).click();
   await win.getByRole("menuitem", { name: "Delete space" }).click();
@@ -863,37 +863,20 @@ try {
   await remove.getByRole("button", { name: "Delete", exact: true }).click();
   await expect.poll(() => callsOf("spaces.remove")).toEqual([["s_launch"]]);
   await expect(head.getByRole("heading", { level: 1 })).toHaveText("Today");
-  await expect(menu.getByRole("button", { name: "Launch", exact: true })).toHaveCount(0);
   // A built-in space has no Rename or Delete.
   await expect(head.getByRole("button", { name: "Options for Today" })).toHaveCount(0);
+  await openSpaces(win);
+  await expect(spaceRow("Today")).toHaveCount(1);
+  await expect(spaceRow("Launch")).toHaveCount(0);
   console.log("New space, Rename and Delete space work; a deleted space leads to the first pinned one.");
 
-  // ---- The list of spaces folds away with the side column and comes back; the open space stays.
-  await toSpace("Money");
-  await expect(head.getByRole("heading", { level: 1 })).toHaveText("Money");
-  await win.getByRole("complementary", { name: "Spaces" }).getByRole("button", { name: /^Hide / }).click();
-  await win.locator(".shell:not(.with-side)").waitFor();
-  await expect(menu).toHaveCount(0);
-  await expect(head.getByRole("heading", { level: 1 })).toHaveText("Money");
-  await expect(places.getByRole("button", { name: "Spaces", exact: true })).toHaveAttribute("aria-current", "page");
-  // On a page that is not a chat, the menu's foot has the button that brings the column back.
-  const expand = win.getByRole("button", { name: "Show side column", exact: true });
-  if (await expand.isVisible()) await expand.click();
-  await win.locator(".shell.with-side").waitFor();
-  await expect(expand).toHaveCount(0);
-  await expect(menu.getByRole("button", { name: "Money", exact: true })).toBeVisible();
-  console.log("Folded away, the open space stays; the list of spaces comes back with the side column.");
-
-  // ---- Without Spaces, the side menu and Today are as before.
+  // ---- Without Spaces, the window leaves the Spaces page, and Today is a place search opens.
   await change(() => {
     globalThis.__spaces.spaces = undefined;
   });
-  await expect(menu).toHaveCount(0);
-  // Today is a place again: a tile on the All page of a new menu, on the menu once pinned.
-  await pinPlaces(win, "Today");
-  await expect(places.getByRole("button", { name: "Today", exact: true })).toHaveCount(1);
-  await places.getByRole("button", { name: "Today", exact: true }).click();
-  await expect(win.getByRole("heading", { level: 1 })).toHaveText("Today");
+  await atHome(win);
+  await search(win, "Today");
+  await expect(win.locator(".today-page").getByRole("heading", { level: 1 })).toHaveText("Today");
   console.log("Without Spaces, Today is a place and a page again.");
 
   assert.deepEqual(errors, []);

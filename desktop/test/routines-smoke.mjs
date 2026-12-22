@@ -6,6 +6,7 @@ import { mkdtempSync, rmSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { _electron, expect } from "@playwright/test";
+import { openApp } from "./spaces-helper.mjs";
 import { atHome, home, openPlace, search } from "./welcome-helper.mjs";
 
 const dir = mkdtempSync(join(tmpdir(), "botkins-routines-ui-"));
@@ -14,7 +15,7 @@ delete env.ELECTRON_RUN_AS_NODE;
 const live = process.env.BOTKINS_LIVE === "1";
 const qa = process.env.BOTKINS_QA_DIR;
 
-// Synthetic history so Work counts and Usage have something to show.
+// Synthetic history so Activity counts and Usage have something to show.
 const DAY = 86400000,
   now = Date.now();
 const bots = [
@@ -284,7 +285,8 @@ try {
   await openPlace(page, "Bots");
   await main().getByRole("button", { name: "Options for Pip", exact: true }).click();
   await page.getByRole("menuitem", { name: "Bot page" }).click();
-  await main().getByRole("heading", { name: "Pip", level: 1 }).waitFor();
+  const botPage = page.getByRole("region", { name: "Pip", exact: true });
+  await botPage.waitFor();
   await main().getByRole("button", { name: /^Routines/ }).first().click();
   const card = main().locator(".bot-routines");
   await card.getByRole("button", { name: /Inbox review/ }).click();
@@ -292,7 +294,7 @@ try {
   await expect(main().locator(".flow-who").getByText(/Weekdays at 9:00/)).toBeVisible();
   // It was opened from the bot page, so Back goes there and not to the list.
   await page.locator(".face-page-bar").getByRole("button", { name: /^Back/ }).click();
-  await main().getByRole("heading", { name: "Pip", level: 1 }).waitFor();
+  await botPage.waitFor();
 
   await search(page, "Usage");
   await page.getByRole("heading", { name: "Usage", exact: true }).waitFor();
@@ -306,8 +308,9 @@ try {
   await shot("usage");
 
   // The panel routine form uses the same cadence picker and still writes cron.
-  await search(page, "Today");
-  await main().getByRole("button", { name: "Manage Reading list" }).click();
+  await openApp(page, "Reading list");
+  const reading = page.getByRole("dialog", { name: "Reading list", exact: true });
+  await reading.getByRole("button", { name: "Manage Reading list" }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Edit routine" }).click();
   await expect(page.getByRole("dialog").getByRole("radio", { name: "Weekdays" })).toHaveAttribute("aria-checked", "true");
   await expect(page.getByRole("dialog").getByRole("radio", { name: "Once" })).toHaveCount(0);
@@ -316,6 +319,8 @@ try {
   await shot("panel-routine");
   await page.getByRole("dialog").getByRole("button", { name: "Save routine" }).click();
   await wait(async () => (await snap()).panels[0].routine.cron).toBe("15 10 * * *");
+  await expect(page.getByRole("button", { name: "Save routine" })).toHaveCount(0);
+  await reading.getByRole("button", { name: "Back to Spaces" }).click();
   await expect(page.getByRole("dialog")).toBeHidden();
 
   // A script routine with a follow-up action: the script runs with no model, as the run's first step.
@@ -341,7 +346,7 @@ try {
   await shot("routine-script-detail");
 
   // Notifications settings persist and validate. Models & thinking includes the routines default.
-  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await openPlace(page, "Settings");
   const dialog = page.getByRole("dialog");
   await dialog.getByRole("tab", { name: "Models & thinking" }).click();
   await expect(dialog.getByText("Default routines model", { exact: true })).toBeVisible();
@@ -360,7 +365,7 @@ try {
   await page.getByRole("button", { name: "Close dialog" }).click();
 
   if (live) {
-    await page.getByRole("button", { name: "New chat", exact: true }).click();
+    await search(page, "New chat");
     await page.getByRole("dialog").getByRole("button", { name: /Pip/ }).click();
     const entry = page.getByRole("combobox", { name: "Message", exact: true });
     await entry.fill("Remind me every weekday at 9 to review my inbox.");
@@ -375,7 +380,7 @@ try {
   console.log(
     live
       ? "Routines UI, a real routine run and a bot-created routine passed."
-      : "Routines create, pause, resume, edit, run now and delete; Work counts and Upcoming; Usage; notification settings passed.",
+      : "Routines create, pause, resume, edit, run now and delete; Activity counts and Upcoming; Usage; notification settings passed.",
   );
 } finally {
   await app?.close().catch(() => {});

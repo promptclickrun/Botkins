@@ -20,7 +20,7 @@ const entry = `
   import '/src/glisse.css';
   import '/src/ui/liquid-glass/liquid-glass.css';
   import '/src/ui.css';
-  import '/src/sidebar.css';
+  import '/src/shell.css';
   import '/src/redo.css';
   import '/src/face/face.css';
   import '/src/desk/desktop.css';
@@ -257,10 +257,13 @@ try {
   assert.equal(await page.getByRole("switch", { name: /^Replies/ }).isChecked(), false);
   await go("Overview");
   await page.getByText("Default for 1 bot", { exact: true }).waitFor();
-  await slider.press("End");
-  await page.waitForFunction(() => data.remote.settingsView.settings.model.reasoningEffort === "high");
+  await page.locator(".set-default").click();
+  await reasoning.getByRole("radio", { name: "Low" }).click();
+  await defaults.getByRole("button", { name: "Apply everywhere" }).click();
+  await defaults.waitFor({ state: "detached" });
+  await page.waitForFunction(() => data.remote.settingsView.settings.model.reasoningEffort === "low");
   assert.deepEqual(await page.evaluate(() => writes.at(-1)[1]), { hostId: "r" });
-  assert.equal(await page.evaluate(() => data.settings.model.reasoningEffort), "medium");
+  assert.equal(await page.evaluate(() => data.settings.model.reasoningEffort), "high");
   for (const title of ["Team & people", "All defaults"]) {
     await go(title);
     await page.getByText("Other bot", { exact: true }).waitFor();

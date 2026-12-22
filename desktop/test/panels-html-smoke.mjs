@@ -1,4 +1,4 @@
-// Html blocks smoke: a page a bot wrote, drawn in a sandboxed frame inside a Today panel and a chat
+// Html blocks smoke: a page a bot wrote, drawn in a sandboxed frame in an opened Today panel and a chat
 // card (src/HtmlFrame.tsx, desktop/frames.mjs). Isolated data folder, no Copilot turns. The frames are
 // seeded as files before launch. Checks that the page renders with its data, gets the app's colors and
 // follows a theme change, grows to its content, puts an answer into the right chat's message box (not
@@ -11,8 +11,8 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { _electron, expect } from "@playwright/test";
-import { atHome, signedInAs, skipWelcome } from "./welcome-helper.mjs";
-import { openToday, showsSpaces } from "./spaces-helper.mjs";
+import { atHome, openChat, signedInAs, skipWelcome } from "./welcome-helper.mjs";
+import { openApp, openToday } from "./spaces-helper.mjs";
 import { starterBots } from "./starter.mjs";
 import { probeListeners, probePage } from "./webrtc-probe.mjs";
 
@@ -128,7 +128,7 @@ const runs = [
 const panel = (id, chatId, title, size, blocks) => ({ id, key: id, botId: "pip", chatId, title, blocks, hidden: false, size, revision: 1, updatedAt: now - 3600000, routine: null });
 const panels = [
   panel("panel-wide", "chat-panel", "Acme dashboard", "wide", [{ type: "html", frame: panelFrame, height: 120 }]),
-  panel("panel-small", "chat-panel", "Note", "small", [{ type: "html", frame: smallFrame, height: 60 }]),
+  panel("panel-small", "chat-panel", "Note", "small", [{ type: "html", frame: smallFrame, height: 60 }, { type: "markdown", text: "Words under the view." }]),
   panel("panel-plain", "chat-panel", "Numbers", "small", [{ type: "metric", label: "Seats", value: "52" }]),
   panel("panel-probe", "chat-panel", "Probe", "small", [{ type: "html", frame: probeFrame, height: 60 }]),
 ];
@@ -190,22 +190,15 @@ try {
   win = await skipWelcome(win);
   await atHome(win);
   await size(1190, 830);
+  // The computer lists Today's panels as apps: a gallery that loads no page, each panel opened by itself.
   await openToday(win);
-
-  // ---- The panel's page: a sandboxed frame from its own address, with its data.
-  const panelEl = win.locator(".live-panel", { has: win.getByRole("heading", { name: "Acme dashboard" }) });
-  const iframe = panelEl.locator("iframe");
-  await expect(iframe).toHaveAttribute("sandbox", "allow-scripts");
-  await expect(iframe).toHaveAttribute("src", "botkins-app://frame-" + panelFrame + "/");
-  await expect(iframe).toHaveAttribute("referrerpolicy", "no-referrer");
-  await expect(iframe).toHaveAttribute("title", "Acme dashboard");
-  let frame = await frameOf(iframe);
-  await expect.poll(() => frame.evaluate(() => document.getElementById("title").textContent)).toBe("Quarter at a glance");
-  await expect(panelEl.locator(".html-frame")).not.toHaveClass(/loading/);
-  console.log("The panel draws its page in a sandboxed frame (allow-scripts only) with its data.");
+  await expect(win.locator(".app-gallery article")).toHaveCount(4);
+  await expect(win.locator("iframe")).toHaveCount(0);
+  const opened = (title) => win.locator("dialog.space-opened").and(win.getByRole("dialog", { name: title, exact: true }));
 
   // ---- A page cannot reach the network through WebRTC, from itself or from a frame it makes.
-  const probeFrameHandle = await frameOf(win.locator(".live-panel", { has: win.getByRole("heading", { name: "Probe" }) }).locator("iframe"));
+  await openApp(win, "Probe");
+  const probeFrameHandle = await frameOf(opened("Probe").locator("iframe"));
   await expect.poll(() => probeFrameHandle.evaluate(() => document.getElementById("probe-title")?.textContent)).toBe("Probe");
   // Long enough for a connection to be tried, and for the frame made after the page loaded.
   await win.waitForTimeout(4000);
@@ -216,6 +209,28 @@ try {
   assert.equal(found.frames, 0, "a frame was left in a view's page");
   assert.deepEqual(probe.heard, { tcp: 0, udp: 0 }, "a view's page reached the network through WebRTC");
   console.log("A view's page has no WebRTC, no frame it makes is left to run, and nothing reached the test's listeners.");
+
+  // ---- Beside other blocks a view is as tall as its page, not the window.
+  await openApp(win, "Note");
+  await expect(opened("Note").getByText("Words under the view.")).toBeVisible();
+  const smallIframe = opened("Note").locator("iframe");
+  await expect(opened("Note").locator(".html-frame")).not.toHaveClass(/loading/);
+  await expect.poll(() => smallIframe.evaluate((el) => el.getBoundingClientRect().height)).toBeLessThan(120);
+
+  // ---- The panel's page: a sandboxed frame from its own address, with its data.
+  await openApp(win, "Acme dashboard");
+  const panelEl = opened("Acme dashboard");
+  const iframe = panelEl.locator("iframe");
+  // The address names the panel's revision, so an update draws the new page.
+  const address = "botkins-app://frame-" + panelFrame + "/?v=1";
+  await expect(iframe).toHaveAttribute("sandbox", "allow-scripts");
+  await expect(iframe).toHaveAttribute("src", address);
+  await expect(iframe).toHaveAttribute("referrerpolicy", "no-referrer");
+  await expect(iframe).toHaveAttribute("title", "Acme dashboard");
+  let frame = await frameOf(iframe);
+  await expect.poll(() => frame.evaluate(() => document.getElementById("title").textContent)).toBe("Quarter at a glance");
+  await expect(panelEl.locator(".html-frame")).not.toHaveClass(/loading/);
+  console.log("The panel draws its page in a sandboxed frame (allow-scripts only) with its data.");
 
   // ---- The app's colors reach the page and follow a theme change.
   const frameVar = (name) => frame.evaluate((name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim(), name);
@@ -228,13 +243,11 @@ try {
   }
   console.log("The page gets the app's colors and follows light and dark.");
 
-  // ---- The frame grows from the block's height to its content, with no inner scrollbar.
-  await expect.poll(() => iframe.evaluate((el) => el.getBoundingClientRect().height)).toBeGreaterThan(280);
+  // ---- A panel that is one view fills the window, with no inner scrollbar.
+  await expect.poll(() => iframe.evaluate((el) => Math.round(el.getBoundingClientRect().height) === innerHeight)).toBe(true);
   const fit = await frame.evaluate(() => ({ scroll: document.documentElement.scrollHeight, view: innerHeight }));
   assert.ok(fit.scroll <= fit.view + 1, "the page fits its frame: " + JSON.stringify(fit));
-  const smallIframe = win.locator(".live-panel", { has: win.getByRole("heading", { name: "Note" }) }).locator("iframe");
-  await expect.poll(() => smallIframe.evaluate((el) => el.getBoundingClientRect().height)).toBeLessThan(120);
-  console.log("The frame grows to its content (" + Math.round(await iframe.evaluate((el) => el.getBoundingClientRect().height)) + "px).");
+  console.log("An opened view fills the window; beside other blocks it is as tall as its page.");
 
   // ---- Nothing loads from anywhere, the page stays where it is, and it can't reach the app.
   await expect.poll(async () => (await tries(frame)).web).toBe("blocked");
@@ -244,13 +257,13 @@ try {
   assert.equal(reach.parentBridge, "blocked", "the page can't reach the app's window.botkins");
   assert.equal(reach.parentDom, "blocked", "the page can't reach the app's page");
   assert.equal(reach.top, "blocked", "the page can't read the app's address");
-  assert.equal(reach.ownBridge, ["bighelp", "close", "getData", "onData", "onTheme", "openLink", "sendAnswer", "sendMessage", "state", "theme"].filter((k) => k !== "bighelp").join(","));
+  assert.equal(reach.ownBridge, ["close", "db", "exec", "getData", "onData", "onTheme", "openLink", "query", "sendAnswer", "sendMessage", "state", "theme"].join(","));
   assert.equal(reach.appBridge, "undefined,undefined,undefined,undefined,undefined", "the app's own script runs beside the page to hear real input; the page gets nothing of it");
   await frame.click("#leave");
   // The app blocks the load; the frame shows its own page again, never another address or an error page.
   await win.waitForTimeout(1200);
   frame = await frameOf(iframe);
-  assert.equal(frame.url(), "botkins-app://frame-" + panelFrame + "/", "the frame stayed on its page");
+  assert.equal(frame.url(), address, "the frame stayed on its page");
   await expect.poll(() => frame.evaluate(() => document.getElementById("title").textContent)).toBe("Quarter at a glance");
   assert.deepEqual(hits, [], "the outside server was reached: " + hits.join(", "));
   // The app's own page is untouched by the frame.
@@ -262,11 +275,17 @@ try {
     window.gestures = [];
     window.botkins.onFrameGesture((gesture) => window.gestures.push(gesture));
   });
+  // A press beside the view: the app's own menu, opened and closed. Focus is on its button after.
+  const beside = async () => {
+    await panelEl.getByRole("button", { name: "Menu", exact: true }).click();
+    await panelEl.getByRole("button", { name: "Close menu", exact: true }).click();
+    await expect(panelEl.getByRole("dialog", { name: "Botkins" })).toHaveCount(0);
+  };
   const gestures = () => win.evaluate(() => window.gestures.splice(0));
   await win.waitForTimeout(400);
   await gestures();
   await frame.evaluate(() => window.forge());
-  await win.getByRole("heading", { name: "Acme dashboard" }).click();
+  await beside();
   await win.waitForTimeout(400);
   assert.deepEqual(await gestures(), [], "an event the page made, and a click beside the view, say nothing");
   await frame.click("#title");
@@ -281,22 +300,14 @@ try {
   console.log("Real input inside a view reaches the app with the view's id; made-up input and input elsewhere do not.");
 
   // ---- A view the person isn't working in can't act by itself: no text for the message box, no question.
-  await win.getByRole("heading", { name: "Today", exact: true }).click();
+  await beside();
   const alone = await frame.evaluate(() =>
     Promise.all([botkins.sendAnswer("By itself").then(() => "sent", (e) => e.message), botkins.openLink("https://example.com/by-itself").then(String, (e) => e.message)]),
   );
   assert.deepEqual(alone, ["Click inside this view first.", "Click inside this view first."]);
   assert.equal((await app.evaluate(() => globalThis.asked ?? [])).length, 0);
-  await expect(win.getByRole("heading", { name: "Today", exact: true })).toBeVisible();
+  await expect(panelEl).toBeVisible();
   console.log("A view that isn't in use can't send an answer or ask to open a page.");
-
-  // ---- The frame follows its page down as well as up.
-  const tall = await iframe.evaluate((el) => el.getBoundingClientRect().height);
-  await frame.evaluate(() => (document.querySelector(".tall").style.display = "none"));
-  await expect.poll(() => iframe.evaluate((el) => el.getBoundingClientRect().height)).toBeLessThan(tall - 150);
-  await frame.evaluate(() => (document.querySelector(".tall").style.display = ""));
-  await expect.poll(() => iframe.evaluate((el) => el.getBoundingClientRect().height)).toBeGreaterThan(tall - 5);
-  console.log("The frame shrinks when its page does, and grows back.");
 
   // ---- openLink asks first: Open in browser opens the address; Cancel opens nothing, and the view then stays quiet.
   await app.evaluate(() => (globalThis.answer = 0));
@@ -328,25 +339,22 @@ try {
   }
 
   // ---- botkins.state: an app panel keeps what a person changes in it, and a page cannot save by itself.
-  if (await showsSpaces(win)) {
-    assert.equal(await frame.evaluate(() => tries.selfSave), false, "a page that was only opened saved by itself");
-    assert.equal(await frame.evaluate(() => tries.state), "{}");
-    const today = (await snap()).spaces.find((space) => space.builtin === "today");
-    const panelNow = async () => (await win.evaluate((id) => window.botkins["spaces.read"](id), today.id)).panels.find((p) => p.id === "panel-wide");
-    assert.equal((await panelNow()).state, undefined, "nothing was saved yet");
-    // The person presses Save in the view: a real click, so the save goes out.
-    await frame.click("#save");
-    await expect.poll(() => frame.evaluate(() => tries.saved)).toBe(true);
-    const saved = await panelNow();
-    assert.deepEqual(saved.state, { pressKit: true });
-    assert.equal(saved.last?.label, "Ticked Press kit");
-    await expect(panelEl.locator(".space-last")).toContainText("ticked Press kit");
-    assert.equal(await frame.evaluate(() => tries.changed), undefined, "a page is not told of its own save");
-    // A change made elsewhere reaches the page, merged with what it saved.
-    await win.evaluate(() => window.botkins["spaces.patchState"]("panel-wide", { waitlist: true }, "Ticked Email the waitlist"));
-    await expect.poll(() => frame.evaluate(() => tries.changed)).toBe(JSON.stringify({ pressKit: true, waitlist: true }));
-    console.log("An app panel saves on a real click and not by itself; the computer keeps the state and the last line, and the page hears of a change made elsewhere.");
-  }
+  assert.equal(await frame.evaluate(() => tries.selfSave), false, "a page that was only opened saved by itself");
+  assert.equal(await frame.evaluate(() => tries.state), "{}");
+  const today = (await snap()).spaces.find((space) => space.builtin === "today");
+  const panelNow = async () => (await win.evaluate((id) => window.botkins["spaces.read"](id), today.id)).panels.find((p) => p.id === "panel-wide");
+  assert.equal((await panelNow()).state, undefined, "nothing was saved yet");
+  // The person presses Save in the view: a real click, so the save goes out.
+  await frame.click("#save");
+  await expect.poll(() => frame.evaluate(() => tries.saved)).toBe(true);
+  const saved = await panelNow();
+  assert.deepEqual(saved.state, { pressKit: true });
+  assert.equal(saved.last?.label, "Ticked Press kit");
+  assert.equal(await frame.evaluate(() => tries.changed), undefined, "a page is not told of its own save");
+  // A change made elsewhere reaches the page, merged with what it saved.
+  await win.evaluate(() => window.botkins["spaces.patchState"]("panel-wide", { waitlist: true }, "Ticked Email the waitlist"));
+  await expect.poll(() => frame.evaluate(() => tries.changed)).toBe(JSON.stringify({ pressKit: true, waitlist: true }));
+  console.log("An app panel saves on a real click and not by itself; the computer keeps the state and the last line, and the page hears of a change made elsewhere.");
 
   // ---- sendAnswer hands the text over to the panel's chat's message box, not sent.
   await frame.click("#answer");
@@ -356,14 +364,20 @@ try {
   console.log("sendAnswer from the panel hands its text over without sending.");
 
   // ---- The chat card's page: same frame, inside the card.
-  await win.getByRole("navigation", { name: "Workspace" }).getByRole("button", { name: "Threads", exact: true }).click();
-  await win.getByRole("button", { name: /Card chat/ }).first().click();
+  await openChat(app, "chat-card");
   const card = win.getByRole("region", { name: "Contoso chart" });
   const cardIframe = card.locator("iframe");
   await expect(cardIframe).toHaveAttribute("sandbox", "allow-scripts");
   const cardFrameHandle = await frameOf(cardIframe);
   await expect.poll(() => cardFrameHandle.evaluate(() => document.getElementById("title").textContent)).toBe("Card chart");
   await expect.poll(() => cardIframe.evaluate((el) => el.getBoundingClientRect().height)).toBeGreaterThan(280);
+  // The frame grew from the block's height to its content; it follows its page down as well as up.
+  const tall = await cardIframe.evaluate((el) => el.getBoundingClientRect().height);
+  await cardFrameHandle.evaluate(() => (document.querySelector(".tall").style.display = "none"));
+  await expect.poll(() => cardIframe.evaluate((el) => el.getBoundingClientRect().height)).toBeLessThan(tall - 150);
+  await cardFrameHandle.evaluate(() => (document.querySelector(".tall").style.display = ""));
+  await expect.poll(() => cardIframe.evaluate((el) => el.getBoundingClientRect().height)).toBeGreaterThan(tall - 5);
+  console.log("The frame grows to its content (" + Math.round(tall) + "px), shrinks when its page does, and grows back.");
   await shot("chat-card-html");
   await win.waitForTimeout(2100);
   await cardFrameHandle.click("#answer");
@@ -379,8 +393,10 @@ try {
 
   // ---- A page that's gone shows a quiet note, not a broken frame.
   rmSync(join(data, "frames", smallFrame + ".html"));
-  await openToday(win);
-  const note = win.locator(".live-panel", { has: win.getByRole("heading", { name: "Note" }) });
+  // The keyboard is still in the card's frame; search is opened from the window.
+  await win.getByRole("combobox", { name: "Message", exact: true }).click();
+  await openApp(win, "Note");
+  const note = opened("Note");
   await expect(note.getByText("This view didn't load.")).toBeVisible({ timeout: 15000 });
   await expect(note.getByRole("button", { name: "Try again" })).toBeVisible();
   console.log("A page that can't load says so, with Try again.");

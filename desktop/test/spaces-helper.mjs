@@ -19,7 +19,8 @@ export async function openSpace(page, name) {
   await openSpaces(page);
   const row = page.locator(".all-spaces .space-row", { has: page.getByText(name, { exact: true }) });
   await row.or(page.locator(".all-spaces .chip-row").getByRole("button", { name, exact: true })).first().click();
-  await page.getByRole("region", { name, exact: true }).waitFor();
+  // Feed, Ideas and Goals name their board like the page that holds it.
+  await page.getByRole("region", { name, exact: true }).first().waitFor();
 }
 
 /** Opens one app or panel from the gallery on the Spaces page. */

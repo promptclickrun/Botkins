@@ -107,6 +107,8 @@ export async function openPlace(page, name) {
 
 /** Opens the first result search has under exactly this name: a place ("Tasks", "Wiki"), a chat, a bot or "New chat". */
 export async function search(page, name) {
+  // In a message box the same keys make a link.
+  await page.evaluate(() => document.activeElement?.blur());
   await page.keyboard.press("ControlOrMeta+k");
   const palette = page.locator(".palette");
   await palette.getByRole("combobox").or(palette.locator("input")).first().fill(name);

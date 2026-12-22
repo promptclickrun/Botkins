@@ -13,7 +13,7 @@ import { LinkHost } from "../desktop/link/index.mjs";
 import { REMOTE_HOSTS } from "../desktop/remotehosts.mjs";
 import { Workspace, seedApp } from "./starter.mjs";
 import { fakeClient } from "./fake-copilot.mjs";
-import { home } from "./welcome-helper.mjs";
+import { home, openPlace } from "./welcome-helper.mjs";
 
 const dir = mkdtempSync(join(tmpdir(), "botkins-owner-remote-"));
 let app, link;
@@ -71,7 +71,7 @@ try {
     dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path] });
   }, skillFile);
 
-  await page.getByRole("button", { name: "Settings", exact: true }).first().click();
+  await openPlace(page, "Settings");
   const settings = page.getByRole("dialog", { name: "Settings" });
   const tab = (name) => settings.getByRole("tablist", { name: "Settings" }).getByRole("tab", { name, exact: true });
 

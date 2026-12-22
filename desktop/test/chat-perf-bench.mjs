@@ -226,13 +226,12 @@ try {
   results.framePeriodMs = round(period, 2);
 
   const openIpc = (id) => app.evaluate(({ BrowserWindow }, id) => BrowserWindow.getAllWindows()[0].webContents.send("open-chat", id), id);
-  // Opens a chat by clicking its row in the list when the list shows it (else the open-chat call the
-  // menu bar uses), and times the first frame with its rows and the frame its rows stopped changing.
-  async function openTimed(id, title) {
-    const armed = await page.evaluate(({ id, title }) => {
+  // Opens a chat with the open-chat call a notification uses, and times the first frame with its rows
+  // and the frame its rows stopped changing.
+  async function openTimed(id) {
+    await page.evaluate((id) => {
       const rows = () => document.querySelectorAll(`.messages [data-mid^="${id}-"]`).length;
-      const row = [...document.querySelectorAll(".chatrow")].find((el) => el.textContent?.includes(title));
-      window.__open = { t0: performance.now(), first: 0, settled: 0, rows: 0, done: false, via: row ? "click" : "ipc" };
+      window.__open = { t0: performance.now(), first: 0, settled: 0, rows: 0, done: false };
       const state = window.__open;
       let lastCount = -1;
       let stable = 0;
@@ -249,13 +248,9 @@ try {
         else requestAnimationFrame(poll);
       };
       requestAnimationFrame(poll);
-      if (row) row.click();
-      return state.via;
-    }, { id, title });
-    if (armed === "ipc") {
-      await page.evaluate(() => (window.__open.t0 = performance.now()));
-      await openIpc(id);
-    }
+    }, id);
+    await page.evaluate(() => (window.__open.t0 = performance.now()));
+    await openIpc(id);
     await page.waitForFunction(() => window.__open.done, null, long);
     return page.evaluate(() => ({ ...window.__open }));
   }
@@ -265,14 +260,14 @@ try {
     scrollHeight: document.querySelector(".messages")?.scrollHeight ?? 0,
   }));
 
-  // Somewhere with the chat list beside it: a small chat first.
+  // A small chat first.
   await openIpc(small[0].id);
   await expect(page.locator(".chathead-title h2")).toContainText("Other chat 1", long);
   await page.waitForTimeout(1500);
 
   // ---- Opening the long chat.
-  const open = await openTimed(A.chat.id, A.chat.title);
-  results.open = { via: open.via, firstPaintMs: round(open.first), settledMs: round(open.settled), rows: open.rows };
+  const open = await openTimed(A.chat.id);
+  results.open = { firstPaintMs: round(open.first), settledMs: round(open.settled), rows: open.rows };
   await page.waitForTimeout(500);
   results.dom = await domCount();
 
@@ -325,12 +320,12 @@ try {
   await page.waitForTimeout(800);
 
   // ---- Switching to the other long chat and back.
-  const toB = await openTimed(B.chat.id, B.chat.title);
+  const toB = await openTimed(B.chat.id);
   await page.waitForTimeout(500);
-  const backA = await openTimed(A.chat.id, A.chat.title);
+  const backA = await openTimed(A.chat.id);
   results.switch = {
-    toOther: { via: toB.via, firstPaintMs: round(toB.first), settledMs: round(toB.settled) },
-    back: { via: backA.via, firstPaintMs: round(backA.first), settledMs: round(backA.settled) },
+    toOther: { firstPaintMs: round(toB.first), settledMs: round(toB.settled) },
+    back: { firstPaintMs: round(backA.first), settledMs: round(backA.settled) },
   };
   await page.waitForTimeout(800);
   }
@@ -481,7 +476,7 @@ if (JSON_ONLY) console.log(JSON.stringify(results));
 else {
   const row = (name, value) => console.log(name.padEnd(42) + value);
   console.log(`Chat perf bench: ${results.messages} messages, ${results.otherChats} other chats, frame period ${results.framePeriodMs} ms`);
-  row("open: first frame / settled (ms)", `${results.open.firstPaintMs} / ${results.open.settledMs} (${results.open.via})`);
+  row("open: first frame / settled (ms)", `${results.open.firstPaintMs} / ${results.open.settledMs}`);
   row("transcript DOM elements / rows", `${results.dom.elements} / ${results.dom.rows}`);
   if (!QUICK) for (const dir of ["up", "down"]) {
     const s = results.scroll[dir];

@@ -8,7 +8,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { _electron, expect } from "@playwright/test";
-import { pinPlaces, signedInAs, skipWelcome } from "./welcome-helper.mjs";
+import { atHome, goHome, openChat, openPlace, search, signedInAs, skipWelcome } from "./welcome-helper.mjs";
 import { openToday } from "./spaces-helper.mjs";
 
 const dir = mkdtempSync(join(tmpdir(), "botkins-look-"));
@@ -93,7 +93,7 @@ try {
   await signedInAs(app);
   await page.reload();
   page = await skipWelcome(page);
-  await page.getByRole("navigation", { name: "Workspace" }).waitFor();
+  await atHome(page);
   await size(1190, 830);
   // ---- Until a person picks a theme the app wears Ink, and until they pick a font, the system's own face.
   const { themes, default: usualTheme, fonts: fontList } = JSON.parse(readFileSync(new URL("../desktop/themes.json", import.meta.url), "utf8"));
@@ -148,11 +148,11 @@ try {
   if (wanted("home")) await shot("home");
 
   // ---- A tour of the places, for screenshots.
-  const nav = page.getByRole("navigation", { name: "Workspace" });
-  // The Wiki is a tile on the All page of a new menu: the tour opens it from the menu.
-  await pinPlaces(page, "Wiki");
+  /** A place that search opens. From Home, because a message box keeps Ctrl+K for links. */
   const place = async (name) => {
-    await nav.getByRole("button", { name, exact: true }).click();
+    await goHome(page);
+    await search(page, name);
+    await page.locator(`.shell[data-page="${name}"]`).waitFor();
     await page.waitForTimeout(250);
   };
   const escape = async () => {
@@ -173,19 +173,15 @@ try {
     await api.saveTask({ title: "Shortlist three vendors", botId: "talent", status: "later" });
     await api.createProject({ name: "Brightside Health", description: "Pilot rollout" });
   }, at);
-  const workPage = async (name) => {
-    const begins = new RegExp("^" + name);
-    await page.getByRole("navigation", { name: "Work" }).getByRole("button", { name: begins }).or(page.getByRole("tab", { name: begins })).or(page.getByRole("button", { name, exact: true })).first().click();
-    await page.waitForTimeout(300);
-  };
   const stops = {
-    chats: async () => {
-      await place("Threads");
-      await page.getByRole("heading", { name: "Threads", exact: true }).first().waitFor();
+    bots: async () => {
+      await openPlace(page, "Bots");
+      await page.getByRole("heading", { name: "Bots", exact: true, level: 1 }).waitFor();
+      await expect(page.locator(".botcard")).toHaveCount(bots.length);
     },
     chat: async () => {
-      await place("Threads");
-      await page.getByText("Brightside Health", { exact: true }).first().click();
+      await openChat(app, "chat-chief");
+      await expect(page.locator(".face-head-name")).toHaveText("Brightside Health");
       await page.getByText("Slack integration and SSO").waitFor();
     },
     "bot-page": async () => {
@@ -194,6 +190,8 @@ try {
     },
     "bot-studio": async () => {
       await event("botkins-open-bot", "chief");
+      // Bot Studio is under the bot's Look.
+      await page.locator(".bot-profile").getByRole("button", { name: "Look", exact: true }).click();
       await page.locator(".bot-profile").getByRole("button", { name: "Bot Studio", exact: true }).click();
       await page.getByRole("dialog", { name: "Bot Studio" }).waitFor();
       // The current characters, the seven palettes and eight color templates, and six kinds of eyes.
@@ -203,42 +201,33 @@ try {
       assert.equal(await studio.getByRole("radiogroup", { name: "Eyes" }).getByRole("radio").count(), 6);
     },
     "new-chat": async () => {
-      await place("Main");
-      await page.getByRole("button", { name: "New chat", exact: true }).first().click();
+      await goHome(page);
+      await search(page, "New chat");
       await page.getByRole("heading", { name: "New chat" }).waitFor();
     },
     "create-bot": async () => {
-      await place("Main");
-      await page.getByRole("button", { name: "Add a bot", exact: true }).first().click();
+      await openPlace(page, "Bots");
+      await page.getByRole("button", { name: "New bot", exact: true }).click();
       await page.getByRole("dialog", { name: "New bot" }).waitFor();
     },
     today: async () => {
+      await goHome(page);
       await openToday(page);
       await page.waitForTimeout(250);
     },
-    // Work's pages. With the side column showing they are its list; folded away, they are tabs, with Activity at the top.
-    work: async () => {
-      await place("Work");
-      await workPage("Activity");
+    activity: () => place("Activity"),
+    flows: async () => {
+      await openPlace(page, "Flows");
+      await page.getByRole("heading", { name: "Flows", exact: true, level: 1 }).waitFor();
     },
-    routines: async () => {
-      await place("Work");
-      await workPage("Routines");
-    },
-    tasks: async () => {
-      await place("Work");
-      await workPage("Tasks");
-    },
-    projects: async () => {
-      await place("Work");
-      await workPage("Projects");
-    },
+    tasks: () => place("Tasks"),
+    projects: () => place("Projects"),
     wiki: async () => {
       await place("Wiki");
       await page.waitForTimeout(500);
     },
     ...Object.fromEntries(
-      ["General", "Appearance", "Side menu", "Chat", "Notifications", "Advanced", "Skills", "MCP servers", "Credentials", "Teamwork", "Access", "Computers", "Running", "Phone", "Usage", "Storage", "Model providers", "About"].map((tab) => [
+      ["General", "Appearance", "Chat", "Notifications", "Advanced", "Skills", "MCP servers", "Credentials", "Teamwork", "Access", "Computers", "Running", "Phone", "Usage", "Storage", "Model providers", "About"].map((tab) => [
         "settings-" + tab.toLowerCase().replace(/[^a-z]+/g, "-"),
         async () => {
           // Opening Settings by a page's name lands on it, a page under an entry (Phone, Storage, Skills) too.
@@ -396,7 +385,7 @@ try {
   await escape();
 
   // ---- Settings › Appearance: themes, light and dark, text size.
-  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await openPlace(page, "Settings");
   const settings = page.getByRole("dialog", { name: "Settings" });
   await settings.getByRole("tablist", { name: "Settings" }).getByRole("tab", { name: "Appearance", exact: true }).click();
   await settings.getByRole("heading", { name: "Appearance", level: 2 }).waitFor();

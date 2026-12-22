@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { _electron, expect } from "@playwright/test";
-import { atHome, home } from "./welcome-helper.mjs";
+import { atHome, home, openChat } from "./welcome-helper.mjs";
 import { starterBots } from "./starter.mjs";
 import { viewCsp } from "../desktop/mcp-apps.mjs";
 import { closeWork, openWork, workTitle } from "./work-pane-helper.mjs";
@@ -84,8 +84,7 @@ try {
   }));
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1190, 900));
   await atHome(page);
-  await page.getByRole("navigation").getByRole("button", { name: "Threads", exact: true }).click();
-  await page.getByRole("button", { name: /Clock/ }).first().click();
+  await openChat(app, "clock-chat");
 
   const card = page.locator("section.mcp-app-card");
   await page.locator(".frost-trigger").filter({ hasText: "Open" }).click();
