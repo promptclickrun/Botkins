@@ -68,35 +68,38 @@ try {
   const initial = await snap(page);
   assert.equal(initial.bots[0].id, "pip", "the primary bot starts first");
   await openPlace(page, "Bots");
-  await expect(page.locator(".botcard-wrap")).toHaveCount(3);
-  assert.equal(await page.locator('.botcard-wrap[draggable="true"]').count(), 2, "only non-primary bots can be dragged");
+  const bots = page.getByRole("region", { name: "Bots", exact: true });
+  const row = (name) => bots.locator(".bots-row", { hasText: name });
+  const names = () => bots.locator(".bots-who strong").allTextContents();
+  await expect(bots.locator(".bots-row")).toHaveCount(3);
+  assert.equal(await bots.locator('.bots-row[draggable="true"]').count(), 0, "nothing can be dragged until Edit order");
+  await bots.getByRole("button", { name: "Edit order", exact: true }).click();
+  await expect(bots.locator('.bots-row[draggable="true"]')).toHaveCount(2);
+  await expect(row("Pip"), "only non-primary bots can be dragged").not.toHaveAttribute("draggable", "true");
 
-  // Add an empty section, then use the same HTML drag/drop path as a person moving a bot.
+  // The same HTML drag and drop path as a person moving a bot in front of another.
+  assert.deepEqual(await names(), ["Pip", "Scout", "Patch"]);
+  await page.evaluate(() => {
+    const row = (name) => [...document.querySelectorAll(".bots-row")].find((item) => item.textContent.includes(name));
+    const data = new DataTransfer();
+    row("Patch").dispatchEvent(new DragEvent("dragstart", { bubbles: true, dataTransfer: data }));
+    const clientY = row("Scout").getBoundingClientRect().top + 2;
+    for (const type of ["dragover", "drop"]) row("Scout").dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: data, clientY }));
+  });
+  await expect.poll(names).toEqual(["Pip", "Patch", "Scout"]);
+
+  // Pin one, and put the other in an empty section.
+  await bots.getByRole("button", { name: "Pin Scout", exact: true }).click();
+  await expect.poll(async () => (await snap(page)).bots.find((bot) => bot.id === "scout")?.pinned).toBe(true);
+  await expect(bots.getByRole("region", { name: "Pinned" })).toContainText("Scout");
   const emptySection = await page.evaluate(() => window.botkins.addSection("Empty section"));
   await expect.poll(async () => (await snap(page)).sections.some((section) => section.id === emptySection)).toBe(true);
-  async function dragTo(botId, label) {
-    await page.evaluate((id) => {
-      const source = [...document.querySelectorAll(".botcard-wrap")].find((item) => item.textContent.includes(id === "scout" ? "Scout" : "Patch"));
-      if (!source) throw new Error("drag source not found: " + id);
-      const data = new DataTransfer();
-      data.setData("application/x-botkins-bot", id);
-      source.dispatchEvent(new DragEvent("dragstart", { bubbles: true, dataTransfer: data }));
-    }, botId);
-    await expect(page.locator(".bot-drop-zones")).toBeVisible();
-    await page.evaluate(({ botId, label }) => {
-      const zone = [...document.querySelectorAll(".bot-drop-zones > div")].find((item) => item.textContent.trim().includes(label));
-      if (!zone) throw new Error("drop zone not found: " + label);
-      const data = new DataTransfer();
-      data.setData("application/x-botkins-bot", botId);
-      zone.dispatchEvent(new DragEvent("dragover", { bubbles: true, dataTransfer: data }));
-      zone.dispatchEvent(new DragEvent("drop", { bubbles: true, dataTransfer: data }));
-    }, { botId, label });
-  }
-  await dragTo("scout", "Pinned");
-  await expect.poll(async () => (await snap(page)).bots.find((bot) => bot.id === "scout")?.pinned).toBe(true);
-  await page.waitForTimeout(150);
-  await dragTo("patch", "Empty section");
+  await bots.getByRole("button", { name: "Done", exact: true }).click();
+  await row("Patch").click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Move to section", exact: true }).click();
+  await page.getByRole("menuitemcheckbox", { name: "Empty section" }).or(page.getByRole("menuitemradio", { name: "Empty section" })).click();
   await expect.poll(async () => (await snap(page)).bots.find((bot) => bot.id === "patch")?.sectionId).toBe(emptySection);
+  await expect(bots.getByRole("region", { name: "Empty section" })).toContainText("Patch");
   await shot(page, "bots-arranged");
 
   // The saved arrangement survives a renderer restart in this isolated profile.

@@ -490,7 +490,7 @@ try {
   await studio.waitFor();
   const initial = await checked();
   // Cancel discards the change.
-  const other = initial === "Skiff" ? "Muse" : "Skiff";
+  const other = initial === "Dune" ? "Brim" : "Dune";
   await characters.getByRole("radio", { name: other, exact: true }).click();
   await expect.poll(checked).not.toBe(initial);
   await studio.getByRole("button", { name: "Cancel", exact: true }).click();

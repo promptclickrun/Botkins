@@ -11,18 +11,21 @@
 // No model turn, no relay, nothing outside this computer.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { _electron, expect } from "@playwright/test";
 import { agree, b64u, box, cleanCode, hkdf, INFO, newKeyPair, open, random, seal, seqNonce, unb64u, unbox, CIPHER } from "../desktop/link/crypto.mjs";
 import { openPlace, signedInAs, skipWelcome } from "./welcome-helper.mjs";
 import { pair } from "../desktop/remote/link-client.mjs";
-import { seedApp } from "./starter.mjs";
+import { starterBots } from "./starter.mjs";
 import { freePort } from "./free-port.mjs";
 
 const dir = mkdtempSync(join(tmpdir(), "botkins-phone-"));
-seedApp(dir);
+// This smoke turns every provider but Copilot off, so a workspace from before the Botkins default would stay on
+// its earlier harness. It is seeded as one already on Botkins, which is where a new workspace starts.
+mkdirSync(join(dir, "data"), { recursive: true });
+writeFileSync(join(dir, "data", "workspace.json"), JSON.stringify({ bots: starterBots, chats: [], runs: [], settings: { autoSummarize: 0, harness: "botkins", harnessPicked: false, harnessDefaultsVersion: 1 } }));
 // The phone link gets a port of this smoke's own. Without one it would take the usual port, which
 // is the installed app's.
 const env = { ...process.env, BOTKINS_DATA_DIR: dir, BOTKINS_PROVIDERS: "copilot", BOTKINS_NEARBY: "1", BOTKINS_LINK_PORT: String(await freePort()) };

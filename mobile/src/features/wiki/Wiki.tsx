@@ -9,7 +9,7 @@ import type { WikiTree } from "@/link/types";
 import { useBots } from "@/state/hooks";
 import { api, attempt, startBotThread } from "@/state/link";
 import { showToast } from "@/state/store";
-import { Button, EmptyState, Group, HoldMenu, IconButton, IconTile, Label, Loading, Page, radius, Row, space, T, Tap, type TextPromptOptions, useTextPrompt, useTheme } from "@/ui";
+import { Button, EmptyState, Group, HoldMenu, IconButton, IconTile, Label, Loading, Page, PlainRows, radius, Row, space, T, Tap, type TextPromptOptions, useTextPrompt, useTheme } from "@/ui";
 import { loadTree, useWikiTree } from "./data";
 import { editPage, exportWiki, newPageIn, openPage } from "./nav";
 import { folderName, foldersIn, hasPages, NEW_TEMPLATE, pagesAt, pagesIn, plural, renamedFolder, sections, suggestedLine, when, WIKI_ASKS } from "./model";
@@ -33,7 +33,9 @@ export default function Wiki() {
   return (
     <Page destination title="Wiki" actions={actions} viewKey={query}
       pinned={tree && (hasPages(tree) || searching) && <SearchField value={query} onChange={setQuery} />} onRefresh={searching ? undefined : refresh} refreshing={refreshing}>
+      <PlainRows.Provider value>
       {searching ? <Results query={query.trim()} /> : !tree ? <Loading /> : member ? <Group>{tree.pages.map((page) => <Row key={page.path} title={page.title} subtitle={page.path} chevron onPress={() => openPage(page.path)} />)}</Group> : <Tree tree={tree} />}
+      </PlainRows.Provider>
     </Page>
   );
 }

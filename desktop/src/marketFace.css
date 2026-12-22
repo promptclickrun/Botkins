@@ -53,6 +53,14 @@
 .market-page.market-face .plugin-top-nav > * { flex: none; max-width: none; }
 .market-added { display: grid; gap: 26px; }
 .market-added > * { margin: 0; min-width: 0; }
+/* What was added is a list on the page, as on Bots and Flows: hairlines between rows, no panel behind them. */
+.market-page.market-face .market-added .set-card { overflow: visible; border-radius: 0; background: transparent; -webkit-backdrop-filter: none; backdrop-filter: none; }
+.market-page.market-face .market-added .addon { border-top: 1px solid var(--line); }
+.market-page.market-face .market-added .addon:last-child { border-bottom: 1px solid var(--line); }
+.market-page.market-face .market-added .addon-line { padding-right: 0; }
+.market-page.market-face .market-added .addon-main { padding-inline: 4px; border-radius: 14px; }
+.market-page.market-face .market-added .addon-more { padding-left: 54px; }
+.market-page.market-face .market-added .set-card .addon-icon { background: var(--sunken); }
 @media (max-width: 640px) {
   .market-face .addon-who { display: none; }
   .market-face .addon-line > .set-button { margin: 0 0 12px 64px; }

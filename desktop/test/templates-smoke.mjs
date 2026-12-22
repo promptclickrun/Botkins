@@ -7,7 +7,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { _electron, expect } from "@playwright/test";
-import { atHome, home, openPlace } from "./welcome-helper.mjs";
+import { atHome, home, openBotPage, openPlace, skipWelcome } from "./welcome-helper.mjs";
 import { seedApp } from "./starter.mjs";
 
 const dir = mkdtempSync(join(tmpdir(), "botkins-templates-"));
@@ -20,6 +20,11 @@ delete env.ELECTRON_RUN_AS_NODE;
 const app = await _electron.launch({ args: process.env.BOTKINS_BINARY ? [] : ["."], executablePath: process.env.BOTKINS_BINARY, env });
 try {
   const page = await home(app);
+  // The window reads the marketplace's bots once when it opens, so the stand-in is there first.
+  await stubTemplate(app);
+  await page.reload();
+  await skipWelcome(page);
+  await atHome(page);
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1280, 880));
@@ -51,10 +56,9 @@ try {
     }, [save, open]);
 
   await atHome(page);
-  // Save Scout as a template and export it from its bot page.
-  await openPlace(page, "Bots");
-  await main.getByRole("button", { name: "Options for Scout", exact: true }).click();
-  await page.getByRole("menuitem", { name: "Bot page", exact: true }).click();
+  // Save Scout as a template and export it, from Edit bot on its page.
+  await openBotPage(page, "Scout");
+  await main.getByRole("button", { name: "Edit bot", exact: true }).click();
   await main.getByRole("button", { name: "Save as template", exact: true }).click();
   await main.getByText("Saved as a template.").waitFor();
   const scout = (await snapshot()).bots.find((b) => b.name === "Scout");
@@ -78,7 +82,6 @@ try {
     await main.getByRole("button", { name: "New bot", exact: true }).click();
   };
   await add();
-  await stubTemplate(app);
   await start.click();
   await picker.getByRole("button", { name: "Trip Planner", exact: true }).click();
   await expect(start).toContainText("Trip Planner");

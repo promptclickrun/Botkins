@@ -25,14 +25,14 @@ test("the sections of Usage, in the order the phone's menu lists them", () => {
 });
 
 test("each harness and provider is drawn in its brand's color with its mark", () => {
-  assert.equal(brandColor("botkins"), "#A83519");
+  assert.equal(brandColor("botkins"), "#E8638F");
   assert.equal(brandColor("claude"), "#D97757");
   assert.equal(brandColor("anthropic"), "#D97757", "an alias takes its brand's color");
   assert.equal(brandColor("copilot"), "#8534F3");
   assert.equal(brandColor("something-new"), brandColor("something-new"), "an unknown one is steady");
   assert.equal(markOf("chatgpt"), "codex");
   const rows = compareRows(report, "harnesses");
-  assert.deepEqual(rows.map((r) => [r.label, r.mark, r.color]), [["Botkins", "botkins", "#A83519"], ["Copilot", "copilot", "#8534F3"]]);
+  assert.deepEqual(rows.map((r) => [r.label, r.mark, r.color]), [["Botkins", "botkins", "#E8638F"], ["Copilot", "copilot", "#8534F3"]]);
 });
 
 test("bars: a rate fills to 100%, an amount to the largest, and a missing value is left out", () => {

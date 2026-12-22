@@ -118,7 +118,9 @@ class BotkinsVoiceService : Service() {
         @Suppress("DEPRECATION")
         Notification.Builder(context)
       }
-      val smallIcon = context.applicationInfo.icon.takeIf { it != 0 } ?: android.R.drawable.ic_btn_speak_now
+      // expo-notifications puts the one-color face here (app.config.ts). The app icon would show as a white square.
+      val smallIcon = context.resources.getIdentifier("notification_icon", "drawable", context.packageName)
+        .takeIf { it != 0 } ?: android.R.drawable.ic_btn_speak_now
       builder
         .setSmallIcon(smallIcon)
         .setContentTitle("Live voice with $name")

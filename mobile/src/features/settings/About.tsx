@@ -97,7 +97,7 @@ export default function About() {
     <Page quietLink>
       <View style={{ alignItems: "center", gap: space.lg, paddingBottom: space.md }}>
         <MascotPair size={128} />
-        <Image source={dark ? WORDMARK_DARK : WORDMARK} style={{ width: 200, height: 60 }} contentFit="contain" accessibilityLabel="Botkins" accessible />
+        <Image source={dark ? WORDMARK_DARK : WORDMARK} style={{ width: 200, height: 68 }} contentFit="contain" accessibilityLabel="Botkins" accessible />
         {!!version && (
           <Pressable
             onLongPress={() => router.push("/settings/diagnostics")}

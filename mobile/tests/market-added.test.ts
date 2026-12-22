@@ -2,7 +2,7 @@
 // failed, a sign-in that was interrupted, and removal. The words are tested in desktop/test/market-addons.test.mjs.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { act, createElement as el } from "react";
+import { act, createContext, createElement as el } from "react";
 import { create } from "zustand";
 import { mount, phoneModule } from "./render-phone";
 
@@ -44,7 +44,7 @@ function setup(server: object, answers: { signIn?: () => Promise<unknown>; test?
   const screens = phoneModule("../src/features/market/Added", {
     "expo-router": { router, useLocalSearchParams: () => ({ key }) }, "lucide-react-native": icons,
     "react-native": native, "@/features/market/plugins/calls": pluginModule, "@/features/market/plugins/PluginPage": page,
-    "@/state/hooks": hooks, "@/state/link": link, "@/ui": ui, "./addons": added,
+    "@/state/hooks": hooks, "@/state/link": link, "@/ui": { ...ui, PlainRows: createContext(false) }, "./addons": added,
   });
   return { screens, calls, opened, alerts, toasts };
 }
