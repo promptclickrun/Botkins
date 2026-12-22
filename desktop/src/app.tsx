@@ -86,7 +86,7 @@ import { storageKey } from "./storage";
 import LoadingGrid from "./LoadingGrid";
 import { ActivityPage } from "./Work";
 import { WORK_TABS, WorkBack, type WorkNav, type WorkTab } from "./WorkBar";
-import RoutinesPage from "./Routines";
+import FlowsPage, { type FlowTarget } from "./Flows";
 import TasksPage, { type TasksTarget } from "./Tasks";
 import Usage from "./Usage";
 import { HostBanner, HostSwitcher, HostUnreachable } from "./RemoteHosts";
@@ -549,7 +549,7 @@ function App() {
     if ((WORK_TABS as Page[]).includes(page)) setWorkTab(page as WorkTab);
   }, [page]);
   /** Where Routines opens; `n` remounts the page for each visit. */
-  const [routineTarget, setRoutineTarget] = useState<{ id?: string; botId?: string; create?: boolean; n: number }>({ n: 0 });
+  const [routineTarget, setRoutineTarget] = useState<FlowTarget & { n: number }>({ n: 0 });
   // Where Projects opens; `n` remounts the page for each visit (src/Projects.tsx).
   const [projectTarget, setProjectTarget] = useState<ProjectsTarget>({ n: 0 });
   const [visibleProjectChat, setVisibleProjectChat] = useState<string>();
@@ -844,7 +844,7 @@ function App() {
     void api.takePrefill().then((p) => p && place(p)).catch(() => {});
     return api.onPrefill(place);
   }, []);
-  function routines(target: { id?: string; botId?: string; create?: boolean } = {}) {
+  function routines(target: FlowTarget = {}) {
     leave(() => {
       nav("Routines");
       setRoutineTarget((t) => ({ ...target, n: t.n + 1 }));
@@ -1602,7 +1602,7 @@ function App() {
     && (deferredChat.botIds?.length ?? 0) <= 1 && !sheet && !workspaceProject && !deferredProfileBot;
   const faceHomeOpen = faceMode && deferredPage === "Home" && !deferredChat && !deferredProfileBot && !mainPending;
   // A place inside Face wears the one page frame (src/face/FacePage.tsx), with the window to itself.
-  const facePageOpen = faceMode && (deferredPage === "Bots" || deferredPage === "Channels") && !deferredChat && !deferredProfileBot && !mainPending;
+  const facePageOpen = faceMode && (deferredPage === "Bots" || deferredPage === "Channels" || deferredPage === "Routines") && !deferredChat && !deferredProfileBot && !mainPending;
   const faceDark = () => document.documentElement.dataset.mode === "dark";
   const faceColorsOf = (b: Bot) => faceColors(lookOf(b), colorOf(b));
   const faceEntry = (b: Bot, now: number): FaceEntry => {
@@ -2167,6 +2167,10 @@ function App() {
               routines={routines}
             />
           </div>
+        ) : deferredPage === "Routines" ? (
+          <FaceFrame.Provider value={faceMode ? faceFrame : null}>
+            <FlowsPage key={routineTarget.n} state={state} actions={actions} initial={routineTarget} openToday={openToday} />
+          </FaceFrame.Provider>
         ) : facePageOpen ? (
           <FaceFrame.Provider value={faceFrame}>
             {deferredPage === "Channels" ? (
@@ -2320,16 +2324,6 @@ function App() {
             )}
             {!memberHost && deferredPage === "Tasks" && (
               <TasksPage state={state} target={taskTarget} openChat={open} work={work} fail={fail} />
-            )}
-            {deferredPage === "Routines" && (
-              <RoutinesPage
-                key={routineTarget.n}
-                state={state}
-                actions={actions}
-                initial={routineTarget}
-                work={work}
-                openToday={openToday}
-              />
             )}
             {!memberHost && deferredPage === "Usage" && (
               <div className="page work-page usage-page">

@@ -1,46 +1,14 @@
 import { useEffect, useId, useMemo, useState } from "react";
 import { Switch as GlassSwitch } from "glisse";
-import {
-  ChevronLeft,
-  ChevronRight,
-  CalendarClock,
-  CircleAlert,
-  CircleCheck,
-  Copy,
-  LoaderCircle,
-  MessageCircle,
-  Pause,
-  Pencil,
-  Play,
-  Plus,
-  Trash2,
-  Zap,
-} from "lucide-react";
+import { CalendarClock, Plus } from "lucide-react";
 import { GlassSegmented } from "./GlisseUI";
-import { BotAvatar } from "./Avatar";
-import { memberTeam, teamCan } from "./teamAccess";
-import { useAsk, type PageActions } from "./Pages";
+import { teamCan } from "./teamAccess";
 import { Choices } from "./Preferences";
 import { categories as goalCategories } from "./Board";
 import type { Bot, Cadence, ChannelNotifyTarget, Chat, ChatSchedule, ModelChoice, PhoneLink, Run, RoutineDelivery, State } from "./types";
-import { BotChips, Folded, WorkBar, WorkNeeds, type WorkNav } from "./WorkBar";
 import ModelPicker, { ModelBadge } from "./ModelPicker";
 import { listHost } from "./providers";
-import {
-  activeTargetsOnly,
-  buildNotifyTargetView,
-  countRemovedTargetIds,
-  isDeviceChecked,
-  normalizeTargets,
-  routineNotifyLabel,
-  runNotifyChip,
-  toggleDeviceTarget,
-  togglePersonTarget,
-  type NotifyMode,
-  type TargetPersonOption,
-} from "./notifyTargets";
-import { WorkflowsView } from "./Workflows";
-import { canShowRuns, RoutineRuns } from "./RoutineRuns";
+import { activeTargetsOnly, buildNotifyTargetView, countRemovedTargetIds, isDeviceChecked, normalizeTargets, toggleDeviceTarget, togglePersonTarget, type NotifyMode, type TargetPersonOption } from "./notifyTargets";
 import { canPickChannels, ChannelTargetsPicker, useChannelDestinations } from "./ChannelTargetsPicker";
 import "./routines.css";
 import "./workflows.css";
@@ -256,7 +224,7 @@ export function ZoneInput({ value, onChange }: { value: string; onChange: (z: st
 type Destination = RoutineDelivery["to"];
 const DESTINATIONS: { id: Destination; name: string; note: string }[] = [
   { id: "none", name: "No output", note: "Runs quietly. No reply, no alert." },
-  { id: "routine", name: "Routine chat", note: "Results stay in this routine's chat." },
+  { id: "routine", name: "Its own chat", note: "Results stay in this flow's chat." },
   { id: "chat", name: "Chat with the bot", note: "Also sent as an unread message from the bot." },
   { id: "feed", name: "Feed", note: "Also posted to Feed on Today." },
   { id: "idea", name: "Ideas", note: "Also posted to Ideas on Today." },
@@ -296,8 +264,6 @@ export function routineItems(state: State, botId?: string): RoutineItem[] {
         });
   return items;
 }
-const group = (e: ChatSchedule) => (e.enabled === false ? "Paused" : e.nextAt == null ? "Finished" : "Up next");
-
 /** Every enabled routine and chat schedule with a next run, soonest first. Work lists these as Upcoming. */
 export function upcomingRuns(state: State) {
   const out: { chat: Chat; entry: ChatSchedule; bot?: Bot; at: number }[] = [];
@@ -333,627 +299,10 @@ export function whenLabel(t: number) {
   );
 }
 
-function RunChip({ run, running }: { run?: Run; running?: boolean }) {
-  if (running || run?.status === "Working")
-    return (
-      <span className="run-chip working">
-        <LoaderCircle size={12} /> Running
-      </span>
-    );
-  if (!run) return <span className="run-chip">No runs yet</span>;
-  const ok = run.status === "Completed";
-  return (
-    <span className={"run-chip " + (ok ? "ok" : "failed")} title={run.detail || undefined}>
-      {ok ? <CircleCheck size={12} /> : <CircleAlert size={12} />}
-      {ok ? "Last run done" : run.status === "Needs you" ? "Last run failed" : "Last run " + run.status.toLowerCase()}
-    </span>
-  );
-}
-
-function Switch({ checked, label, onChange, disabled }: { checked: boolean; label: string; onChange: (v: boolean) => void; disabled?: boolean }) {
-  return (
-    <span title={disabled ? undefined : checked ? "Pause" : "Resume"}>
-      <GlassSwitch aria-label={label} checked={checked} disabled={disabled} onCheckedChange={onChange} />
-    </span>
-  );
-}
-
-/* ------------------------------------------------------------- page */
-
-type View = { mode: "list" } | { mode: "detail"; id: string } | { mode: "edit"; id?: string; botId?: string };
-
-export default function RoutinesPage({
-  state,
-  actions,
-  initial,
-  work,
-  openToday,
-}: {
-  state: State;
-  actions: PageActions;
-  /** Opens a routine, or the editor for a bot, when the page is reached from elsewhere. */
-  initial?: { id?: string; botId?: string; create?: boolean };
-  /** Work's tabs and tools, shown above the list. */
-  work: WorkNav;
-  openToday: () => void;
-}) {
-  const [view, setView] = useState<View>(
-    initial?.create ? { mode: "edit", botId: initial.botId } : initial?.id ? { mode: "detail", id: initial.id } : { mode: "list" },
-  );
-  // Routines and Workflows are two views of this page. Work's side list picks one when it shows
-  // (the app keeps the choice then); folded away, the control below does.
-  const [ownSection, setOwnSection] = useState<"routines" | "workflows">("routines");
-  const dialogs = useAsk();
-  const routines = teamCan(state, "routines");
-  const workflows = teamCan(state, "workflows");
-  const section = !routines ? "workflows" : !workflows ? "routines" : work.section ?? ownSection;
-  const member = memberTeam(state);
-  const owns = (chat: { createdBy?: string }) => !member || chat.createdBy === member.me.memberId;
-  const canCreate = teamCan(state, "routines", "create") && teamCan(state, "chats") && !!state.bots.length;
-  const setSection = work.setSection ?? setOwnSection;
-  const [botFilter, setBotFilter] = useState(initial?.create ? "" : initial?.botId ?? "");
-  const [phoneLink, setPhoneLink] = useState<PhoneLink | null>(null);
-  const remoteId = state.remote?.using?.id ?? null;
-  const phonesRev = state.phones?.revision ?? 0;
-  useEffect(() => {
-    if (remoteId) {
-      setPhoneLink(null);
-      return;
-    }
-    let live = true;
-    api
-      .phoneLink()
-      .then((link) => {
-        if (live) setPhoneLink(link);
-      })
-      .catch(() => {
-        if (live) setPhoneLink(null);
-      });
-    return () => {
-      live = false;
-    };
-  }, [remoteId, phonesRev]);
-  const items = routineItems(state);
-  if (!workflows && !routines) return null;
-  if (view.mode === "edit" && routines && (view.id ? teamCan(state, "routines", "manage") && items.some((i) => i.chat.id === view.id && owns(i.chat)) : canCreate)) {
-    const item = view.id ? items.find((i) => i.chat.id === view.id) : undefined;
-    return (
-      <RoutineEditor
-        state={state}
-        item={item}
-        phoneLink={phoneLink}
-        botId={view.botId ?? (botFilter || state.bots[0].id)}
-        fail={actions.fail}
-        done={(id) => setView(id ? { mode: "detail", id } : item ? { mode: "detail", id: item.chat.id } : { mode: "list" })}
-      />
-    );
-  }
-  if (view.mode === "detail" && routines) {
-    const item = items.find((i) => i.chat.id === view.id);
-    if (item)
-      return (
-        <RoutineDetail
-          state={state}
-          item={item}
-          phoneLink={phoneLink}
-          actions={actions}
-          back={() => setView({ mode: "list" })}
-          edit={() => setView({ mode: "edit", id: item.chat.id })}
-          show={(id) => setView({ mode: "detail", id })}
-        />
-      );
-  }
-  const shown = items.filter((i) => !botFilter || i.chat.botId === botFilter);
-  const groups = (["Up next", "Paused", "Finished"] as const).map((name) => ({
-    name,
-    rows: shown
-      .filter((i) => group(i.entry) === name)
-      .sort((a, b) =>
-        name === "Up next"
-          ? a.entry.nextAt! - b.entry.nextAt!
-          : (b.entry.finishedAt ?? b.entry.createdAt ?? 0) - (a.entry.finishedAt ?? a.entry.createdAt ?? 0),
-      ),
-  }));
-  const panels = state.panels.filter((p) => p.routine && (!botFilter || p.botId === botFilter));
-  const schedules = state.chats.flatMap((chat) =>
-    (chat.schedules ?? []).filter((s) => !s.routine && (!botFilter || chat.botId === botFilter)).map((entry) => ({ chat, entry })),
-  );
-  const owners = state.bots.filter((b) => items.some((i) => i.chat.botId === b.id) || b.id === botFilter);
-  const act = (p: Promise<unknown>) => void p.catch(actions.fail);
-  const workflowCount = (state.workflows ?? []).length;
-  const hasAny = shown.length > 0 || panels.length > 0 || schedules.length > 0;
-  return (
-    <div className={"page work-page routines" + (section === "workflows" ? " wide wf-page" : "")}>
-      <WorkBar
-        work={work}
-        tab="Routines"
-        title={section === "workflows" ? "Workflows" : undefined}
-        add={section === "routines" && canCreate ? { label: "New routine", run: () => setView({ mode: "edit", botId: botFilter || undefined }) } : undefined}
-        filters={section === "routines" && (owners.length > 1 || botFilter) ? <BotChips bots={owners} value={botFilter} change={setBotFilter} /> : null}
-        lede={
-          section === "workflows"
-            ? "Steps bots run when something happens."
-            : "Work bots do on a schedule."
-        }
-      />
-      {!work.side && routines && workflows && <div className="routines-mode-bar">
-        <GlassSegmented
-          aria-label="Routines view"
-          value={section}
-          items={[
-            { value: "routines", label: "Routines" },
-            { value: "workflows", label: workflowCount > 0 ? `Workflows (${workflowCount})` : "Workflows" },
-          ]}
-          onValueChange={(next) => setSection(next as "routines" | "workflows")}
-        />
-      </div>}
-      {section === "workflows" ? (
-        <WorkflowsView state={state} fail={actions.fail} webhookPort={phoneLink?.listening ? phoneLink.port : null} />
-      ) : (
-        <>
-          {!member && <WorkNeeds state={state} openChat={actions.open} openTask={() => work.go("Tasks")} fail={actions.fail} />}
-      {!shown.length && (
-        <div className={"work-empty" + (hasAny ? " inline" : "")}>
-          <span className="icon-tile">
-            <CalendarClock size={16} aria-hidden="true" />
-          </span>
-          <div>
-            <strong>{botFilter ? "No routines for this bot" : "No routines yet"}</strong>
-            {canCreate && <small>Or ask a bot to remind you every weekday at 9.</small>}
-          </div>
-        </div>
-      )}
-      {groups.map(
-        (g) =>
-          g.rows.length > 0 && (
-            <section key={g.name} className="page-section routine-group" aria-label={g.name}>
-              <h2 className="group-label">
-                {g.name} · {g.rows.length}
-              </h2>
-              <div className="group work-avatars">
-                <Folded
-                  rows={g.rows.map((i) => {
-                    const notifyNote =
-                      i.entry.deliver?.to !== "none" && (i.entry.notify === false || i.entry.notifyTargets)
-                        ? routineNotifyLabel(i.entry, buildNotifyTargetView(state, i.chat.botId, phoneLink))
-                        : null;
-                    const paused = g.name === "Paused";
-                    return (
-                      <div className={"group-row routine-row" + (paused ? " paused" : "")} key={i.chat.id}>
-                        <button className="routine-open" onClick={() => setView({ mode: "detail", id: i.chat.id })}>
-                          {i.bot && <BotAvatar bot={i.bot} size={36} state={i.running ? "thinking" : "idle"} />}
-                          <span className="row-main">
-                            <span className="row-title">{i.entry.name}</span>
-                            <span className="row-sub">
-                              {cadenceSummary(i.entry.cadence)} · {i.bot?.name}
-                              {deliveryLabel(i.entry.deliver) && " · " + deliveryLabel(i.entry.deliver)}
-                              {i.entry.deleteAfterRun && " · Deletes after running"}
-                              {i.entry.lightContext && " · Light context"}
-                              {notifyNote && " · " + notifyNote}
-                            </span>
-                          </span>
-                          <span className="routine-when">
-                            <time className={paused ? "paused" : undefined} title={g.name === "Up next" ? "Next run" : g.name === "Finished" ? "Ran" : undefined}>
-                              {g.name === "Up next"
-                                ? whenLabel(i.entry.nextAt!)
-                                : g.name === "Finished"
-                                  ? "Ran " + whenLabel(i.entry.finishedAt ?? i.last?.time ?? i.entry.createdAt ?? Date.now())
-                                  : "Paused"}
-                            </time>
-                            <RunChip run={i.last} running={i.running} />
-                          </span>
-                        </button>
-                        <Switch
-                          checked={i.entry.enabled !== false}
-                          disabled={i.entry.nextAt == null}
-                          label={"Enable " + i.entry.name}
-                          onChange={(v) => act(api.setRoutineEnabled(i.chat.id, v))}
-                        />
-                      </div>
-                    );
-                  })}
-                />
-              </div>
-            </section>
-          ),
-      )}
-      {panels.length > 0 && (
-        <section className="page-section routine-group" aria-label="Today panels">
-          <h2 className="group-label">Today panels · {panels.length}</h2>
-          <div className="group work-avatars">
-            <Folded
-              rows={panels.map((p) => {
-                const bot = state.bots.find((b) => b.id === p.botId);
-                const r = p.routine!;
-                return (
-                  <div className={"group-row routine-row" + (r.enabled ? "" : " paused")} key={p.id}>
-                    <button className="routine-open" onClick={openToday}>
-                      {bot && <BotAvatar bot={bot} size={36} />}
-                      <span className="row-main">
-                        <span className="row-title">{p.title}</span>
-                        <span className="row-sub">
-                          {scheduleSummary({ id: 0, prompt: "", nextAt: r.nextAt, recurring: true, cron: r.cron })} · {r.timezone} · {bot?.name}
-                        </span>
-                      </span>
-                      <span className="routine-when">
-                        <time className={r.enabled ? undefined : "paused"} title={r.enabled ? "Next run" : undefined}>
-                          {r.enabled ? (r.nextAt ? whenLabel(r.nextAt) : "—") : "Paused"}
-                        </time>
-                        <span className="run-chip">Open Today</span>
-                      </span>
-                    </button>
-                  </div>
-                );
-              })}
-            />
-          </div>
-          <p className="group-foot">Change these from each panel on Today.</p>
-        </section>
-      )}
-      {schedules.length > 0 && (
-        <section className="page-section routine-group" aria-label="Chat schedules">
-          <h2 className="group-label">Chat schedules · {schedules.length}</h2>
-          <div className="group work-avatars">
-            <Folded
-              rows={schedules.map(({ chat, entry }) => {
-                const bot = state.bots.find((b) => b.id === chat.botId);
-                const paused = entry.enabled === false;
-                return (
-                  <div className={"group-row routine-row" + (paused ? " paused" : "")} key={chat.id + entry.id}>
-                    <button className="routine-open" onClick={() => actions.open(chat.id)}>
-                      {bot && <BotAvatar bot={bot} size={36} />}
-                      <span className="row-main">
-                        <span className="row-title">{entry.prompt}</span>
-                        <span className="row-sub">
-                          {scheduleSummary(entry)} · {chat.title}
-                        </span>
-                      </span>
-                      <span className="routine-when">
-                        <time className={paused ? "paused" : undefined} title={paused ? undefined : "Next run"}>
-                          {paused ? "Paused" : entry.nextAt != null ? whenLabel(entry.nextAt) : "—"}
-                        </time>
-                      </span>
-                    </button>
-                    <span className="routine-row-actions">
-                      <button
-                        type="button"
-                        className="btn soft small"
-                        disabled={!owns(chat) || !teamCan(state, "routines", "manage")}
-                        aria-label={(paused ? "Resume " : "Pause ") + entry.prompt}
-                        onClick={() => act(api.changeSchedule(chat.id, entry.id, paused ? "resume" : "pause"))}
-                      >
-                        {paused ? <Play size={13} /> : <Pause size={13} />}
-                        {paused ? "Resume" : "Pause"}
-                      </button>
-                      <button
-                        type="button"
-                        className="icon-btn danger"
-                        title="Delete"
-                        aria-label={"Delete " + entry.prompt}
-                        disabled={!owns(chat) || !teamCan(state, "routines", "delete")}
-                        onClick={async () => {
-                          if (await dialogs.ask({ title: "Delete this schedule?", body: entry.prompt, confirm: "Delete", danger: true })) act(api.changeSchedule(chat.id, entry.id, "delete"));
-                        }}
-                      >
-                        <Trash2 size={15} />
-                      </button>
-                    </span>
-                  </div>
-                );
-              })}
-            />
-          </div>
-          <p className="group-foot">Prompts scheduled in a chat with /every or /after.</p>
-        </section>
-      )}
-        </>
-      )}
-      {dialogs.node}
-    </div>
-  );
-}
-
-/* ------------------------------------------------------------- detail */
-
-function RoutineDetail({
-  state,
-  item,
-  phoneLink,
-  actions,
-  back,
-  edit,
-  show,
-}: {
-  state: State;
-  item: RoutineItem;
-  phoneLink: PhoneLink | null;
-  actions: PageActions;
-  back: () => void;
-  edit: () => void;
-  show: (id: string) => void;
-}) {
-  const { chat, entry, bot } = item;
-  const member = memberTeam(state);
-  const can = (action: string) => (!member || chat.createdBy === member.me.memberId) && teamCan(state, "routines", action);
-  const dialogs = useAsk();
-  const [copyTo, setCopyTo] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const runs = state.runs.filter((r) => r.chatId === chat.id && r.scheduleId === entry.id);
-  // Overview, or every run in full ("routine-runs-v1"). An older computer has only the short list on Overview.
-  const hasRunsTab = canShowRuns(state);
-  const [tab, setTab] = useState<"overview" | "runs">("overview");
-  const targetView = useMemo(() => buildNotifyTargetView(state, chat.botId, phoneLink), [state, chat.botId, phoneLink]);
-  const notifyNote =
-    entry.deliver?.to !== "none" && (entry.notify === false || entry.notifyTargets)
-      ? routineNotifyLabel(entry, targetView)
-      : null;
-  const paused = entry.enabled === false,
-    finished = entry.nextAt == null;
-  const others = state.bots.filter((b) => b.id !== chat.botId);
-  async function act(fn: () => Promise<unknown>) {
-    setBusy(true);
-    try {
-      await fn();
-    } catch (e) {
-      actions.fail(e);
-    } finally {
-      setBusy(false);
-    }
-  }
-  const model = chat.model ?? state.settings.routineModel ?? bot?.model ?? state.settings.model;
-  return (
-    <div className={"page work-page routines routine-detail " + (tab === "runs" && hasRunsTab ? "wide" : "narrow")}>
-      <div className="work-back">
-        <button type="button" className="link-button" onClick={back}>
-          <ChevronLeft size={16} aria-hidden="true" />
-          All routines
-        </button>
-      </div>
-      <header className="page-head routine-head">
-        {bot && <BotAvatar bot={bot} state={item.running ? "thinking" : "idle"} size={56} />}
-        <div className="page-heading">
-          <h1 className="page-title">{entry.name}</h1>
-          <p className="page-sub">
-            <span className={"routine-state" + (paused ? " paused" : finished ? "" : " active")}>{paused ? "Paused" : finished ? "Finished" : "Active"}</span> · {bot?.name}
-          </p>
-        </div>
-        <div className="page-actions">
-          <button type="button" className="btn" onClick={() => actions.open(chat.id)}>
-            <MessageCircle size={15} aria-hidden="true" />
-            Open chat
-          </button>
-          <button type="button" className="btn" disabled={busy || !can("manage") || !!entry.scriptInput} onClick={edit}>
-            <Pencil size={15} aria-hidden="true" />
-            Edit
-          </button>
-          <button type="button" className="btn primary" disabled={busy || item.running || !can("use")} onClick={() => act(() => api.runRoutine(chat.id))}>
-            <Zap size={15} aria-hidden="true" />
-            Run now
-          </button>
-        </div>
-      </header>
-      {hasRunsTab && (
-        <div className="routine-tabs">
-          <GlassSegmented
-            aria-label="Routine view"
-            value={tab}
-            onValueChange={(next) => setTab(next as "overview" | "runs")}
-            items={[
-              { value: "overview", label: "Overview" },
-              { value: "runs", label: runs.length ? "Runs · " + runs.length : "Runs" },
-            ]}
-          />
-        </div>
-      )}
-      {tab === "runs" && hasRunsTab ? (
-        <RoutineRuns
-          state={state}
-          chatId={chat.id}
-          scheduleId={entry.id}
-          running={!!item.running}
-          busy={busy || !can("use")}
-          openChat={() => actions.open(chat.id)}
-          runNow={() => act(() => api.runRoutine(chat.id))}
-        />
-      ) : (
-        <>
-      <section className="page-section" aria-label="Schedule">
-        <h2 className="group-label">Schedule</h2>
-        <div className="group">
-          <div className="group-row">
-            <span className="icon-tile">
-              <CalendarClock size={16} aria-hidden="true" />
-            </span>
-            <span className="row-main">
-              <span className="row-title wrap">
-                {cadenceSummary(entry.cadence)} · {entry.timezone}
-              </span>
-              <span className="row-sub wrap">
-                {[
-                  deliveryLabel(entry.deliver) || "Result stays in the routine chat",
-                  entry.deleteAfterRun ? "Deletes after running" : null,
-                  entry.lightContext ? "Light context" : null,
-                  notifyNote,
-                ]
-                  .filter(Boolean)
-                  .join(" · ")}
-              </span>
-            </span>
-          </div>
-          <div className="group-row">
-            <span className="icon-tile">
-              {item.running ? <LoaderCircle size={16} className="spin" aria-hidden="true" /> : <Zap size={16} aria-hidden="true" />}
-            </span>
-            <span className="row-main">
-              <span className="row-title wrap routine-next">
-                {item.running
-                  ? "Running now"
-                  : paused
-                    ? "Paused. Resume to schedule the next run."
-                    : finished
-                      ? "This one-time routine has run. Edit it to schedule it again."
-                      : "Next run " + whenLabel(entry.nextAt!)}
-              </span>
-            </span>
-            <button type="button" className="btn soft small" disabled={busy || finished || !can("manage")} onClick={() => act(() => api.setRoutineEnabled(chat.id, paused))}>
-              {paused ? <Play size={14} aria-hidden="true" /> : <Pause size={14} aria-hidden="true" />}
-              {paused ? "Resume" : "Pause"}
-            </button>
-          </div>
-        </div>
-      </section>
-      {entry.script && (
-        <section className="page-section routine-instructions" aria-label="Script">
-          <h2 className="group-label">Script</h2>
-          <div className="group padded">
-            {entry.scriptInput && <>
-              <p className="muted">Botkins sends the response to this script, not the saved API key. Ask the bot in a private chat to review changes. Revoke access in Credentials.</p>
-              <pre className="routine-script-text">GET {entry.scriptInput.url}{"\n"}{entry.scriptInput.header ?? "Authorization: Bearer"}</pre>
-            </>}
-            <pre className="routine-script-text">{entry.script}</pre>
-          </div>
-        </section>
-      )}
-      {(!entry.script || entry.followUp) && (
-        <section className="page-section routine-instructions" aria-labelledby="routine-instructions-label">
-          <h2 className="group-label" id="routine-instructions-label">{entry.script ? "Follow-up action" : "Instructions"}</h2>
-          <div className="group">
-            <div className="group-row">
-              <p className="routine-prompt">{entry.prompt}</p>
-            </div>
-            <div className="group-row routine-model-line">
-              <span className="row-main">
-                <span className="row-title">Model</span>
-                {!chat.model && <span className="row-sub">The routines default</span>}
-              </span>
-              <ModelBadge choice={model} size={13} hostId={listHost(state, chat.hostId)} />
-            </div>
-          </div>
-        </section>
-      )}
-      {!hasRunsTab && (
-      <section className="page-section routine-group" aria-label="Runs">
-        <h2 className="group-label">Runs · {runs.length}</h2>
-        <div className="group">
-          {runs.length ? (
-            <Folded
-              limit={8}
-              rows={runs.map((r) => {
-                const Icon = r.status === "Working" ? LoaderCircle : r.status === "Completed" ? CircleCheck : CircleAlert;
-                const tone = r.status === "Working" ? "working" : r.status === "Completed" ? "ok" : "failed";
-                const notifyChip = runNotifyChip(r, targetView);
-                return (
-                  <button className="group-row routine-run" key={r.id} onClick={() => actions.open(chat.id)}>
-                    <Icon size={18} className={"run-icon " + tone} aria-hidden="true" />
-                    <span className="row-main">
-                      <span className="row-title">{whenLabel(r.time)}</span>
-                      <span className="row-sub">
-                        {r.status === "Needs you" ? "Failed" : r.status}
-                        {r.trigger === "manual" ? " · Run now" : " · Scheduled"}
-                        {notifyChip ? " · " + notifyChip : ""}
-                        {r.detail ? " · " + r.detail : ""}
-                      </span>
-                    </span>
-                    <ChevronRight size={15} className="row-chevron" aria-hidden="true" />
-                  </button>
-                );
-              })}
-            />
-          ) : (
-            <div className="group-row">
-              <span className="icon-tile">
-                <CalendarClock size={16} aria-hidden="true" />
-              </span>
-              <span className="row-sub">No runs yet. Use Run now to try it.</span>
-            </div>
-          )}
-        </div>
-      </section>
-      )}
-      <section className="page-section" aria-label="More">
-        <div className="group">
-          <button
-            type="button"
-            className="group-row"
-            disabled={busy || !others.length || !can("create") || !!entry.scriptInput}
-            aria-expanded={copyTo !== null}
-            onClick={() => setCopyTo(copyTo === null ? others[0]?.id ?? "" : null)}
-          >
-            <span className="icon-tile">
-              <Copy size={16} aria-hidden="true" />
-            </span>
-            <span className="row-main">
-              <span className="row-title">Duplicate for…</span>
-              <span className="row-sub">{entry.scriptInput ? "Another bot needs separate approval for this API key" : others.length ? "Run the same routine with another bot" : "There's no other bot to run it"}</span>
-            </span>
-          </button>
-          {copyTo !== null && (
-            <form
-              className="group-row routine-copy"
-              onSubmit={(e) => {
-                e.preventDefault();
-                void act(async () => show(await api.duplicateRoutine(chat.id, copyTo)));
-              }}
-            >
-              <label>
-                Duplicate for
-                <select value={copyTo} onChange={(e) => setCopyTo(e.target.value)}>
-                  {others.map((b) => (
-                    <option key={b.id} value={b.id}>
-                      {b.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <button className="btn primary small" disabled={busy}>
-                Duplicate
-              </button>
-              <button type="button" className="btn small" onClick={() => setCopyTo(null)}>
-                Cancel
-              </button>
-            </form>
-          )}
-          <button
-            type="button"
-            className="group-row routine-delete"
-            disabled={busy || item.running || !can("delete")}
-            onClick={() =>
-              act(async () => {
-                const ok = await dialogs.ask({
-                  title: "Delete " + entry.name + "?",
-                  body:
-                    "This stops the routine and deletes its chat" +
-                    (runs.length ? " and " + runs.length + (runs.length === 1 ? " run" : " runs") : "") +
-                    ". You can't undo this.",
-                  confirm: "Delete routine",
-                  danger: true,
-                });
-                if (ok) {
-                  await api.deleteRoutine(chat.id);
-                  back();
-                }
-              })
-            }
-          >
-            <span className="icon-tile danger-tile">
-              <Trash2 size={16} aria-hidden="true" />
-            </span>
-            <span className="row-main">
-              <span className="row-title">Delete…</span>
-            </span>
-          </button>
-        </div>
-      </section>
-        </>
-      )}
-      {dialogs.node}
-    </div>
-  );
-}
-
 /* ------------------------------------------------------------- editor */
 
-function RoutineEditor({
+/** The manual editor for a schedule. Flows draws the page around it. */
+export function RoutineEditor({
   state,
   item,
   phoneLink,
@@ -1044,7 +393,7 @@ function RoutineEditor({
   }, [key]);
   return (
     <form
-      className="page narrow work-page routines routine-editor"
+      className="routine-editor"
       onSubmit={async (e) => {
         e.preventDefault();
         if (specificEmpty) return;
@@ -1087,20 +436,9 @@ function RoutineEditor({
         }
       }}
     >
-      <div className="work-back">
-        <button type="button" className="link-button" onClick={() => done()}>
-          <ChevronLeft size={16} aria-hidden="true" />
-          {item ? "Back to routine" : "All routines"}
-        </button>
-      </div>
-      <header className="page-head">
-        <div className="page-heading">
-          <h1 className="page-title">{item ? "Edit routine" : "New routine"}</h1>
-        </div>
-      </header>
       {/* The fields in the phone's groups: what it is, what it does, when, and where the result goes. */}
-      <section className="page-section" aria-label="Routine">
-        <h2 className="group-label">Routine</h2>
+      <section className="page-section" aria-label="Flow">
+        <h2 className="group-label">What it is</h2>
         <div className="group padded routine-form">
           <label>
             Bot
@@ -1111,7 +449,7 @@ function RoutineEditor({
                 </option>
               ))}
             </select>
-            {item && <small>To change bots, use Duplicate for….</small>}
+            {item && <small>To use another bot, copy the flow to it.</small>}
           </label>
           <label>
             Name
@@ -1132,14 +470,14 @@ function RoutineEditor({
               <small className="muted">
                 {scripted
                   ? 'No model by default. Add a follow-up for changes and print {"wakeAgent":false} on the last line when nothing changed.'
-                  : "Each run uses a model. For status checks, use a script. For events Botkins receives, use a workflow."}
+                  : "Each run uses a model. For status checks, use a script. To start on an event, make a flow with steps."}
               </small>
             </fieldset>
           )}
         </div>
       </section>
       <section className="page-section">
-        <h2 className="group-label">{scripted ? "Script" : "Instructions"}</h2>
+        <h2 className="group-label">What it does</h2>
         <div className="group padded routine-form">
           {scripted ? (
             <>
@@ -1273,9 +611,9 @@ function RoutineEditor({
               />
               <small className="muted">
                 {to === "none"
-                  ? "No-output routines never publish or notify."
+                  ? "With no output, it never publishes or notifies."
                   : effectiveNotifyMode === "everyone"
-                    ? "Alerts everyone who can see this routine."
+                    ? "Alerts everyone who can see this flow."
                     : effectiveNotifyMode === "quiet"
                       ? "No alerts. The result still goes where you chose."
                       : "Choose who gets an alert when a run finishes."}
@@ -1304,7 +642,7 @@ function RoutineEditor({
                 Notify me when a run finishes
                 <small className="muted">
                   {to === "none"
-                    ? "No-output routines never notify."
+                    ? "With no output, it never notifies."
                     : effectiveNotifyMode !== "quiet"
                       ? "Alerts on desktop and paired phone."
                       : "Runs quietly without alerts."}
@@ -1317,7 +655,7 @@ function RoutineEditor({
               <legend>Channels</legend>
               <small className="muted">
                 {to === "none" || effectiveNotifyMode === "quiet"
-                  ? "A quiet routine sends nothing to a channel."
+                  ? "A quiet flow sends nothing to a channel."
                   : "Also send the result to these conversations. Quiet hours apply."}
               </small>
               <ChannelTargetsPicker destinations={channelDestinations.list} loaded={channelDestinations.loaded} value={channels} onChange={setChannels} />
@@ -1334,7 +672,7 @@ function RoutineEditor({
               <label htmlFor={deleteAfterRunId}>
                 Delete after running
                 <small className="muted">
-                  Removes this one-time routine automatically once it finishes delivering.
+                  Removes this one-time flow once its result is delivered.
                 </small>
               </label>
             </div>
@@ -1381,7 +719,7 @@ function RoutineEditor({
           Cancel
         </button>
         <button className="btn primary" disabled={saving || specificEmpty || !name.trim() || (needsPrompt && !prompt.trim()) || (scripted && !script.trim())}>
-          {saving ? "Saving…" : item ? "Save routine" : "Create routine"}
+          {saving ? "Saving…" : item ? "Save flow" : "Create flow"}
         </button>
       </div>
     </form>
@@ -1478,16 +816,16 @@ function RoutineModel({ bot, value, inherited, change, hostId }: { bot?: Bot; va
 
 /* ------------------------------------------------------------- bot page */
 
-/** The Routines card on a bot page. */
+/** The flows with a schedule on a bot page. */
 export function BotRoutines({ state, bot, open }: { state: State; bot: Bot; open: (target: { id?: string; botId?: string; create?: boolean }) => void }) {
   const items = routineItems(state, bot.id).sort((a, b) => (a.entry.nextAt ?? Infinity) - (b.entry.nextAt ?? Infinity));
   return (
     <section className="profile-card bot-routines">
       <div className="sectionhead">
-        <h2>Routines</h2>
+        <h2>Flows</h2>
         <button className="textbutton" disabled={!teamCan(state, "routines", "create") || !teamCan(state, "chats")} onClick={() => open({ botId: bot.id, create: true })}>
           <Plus size={14} />
-          New routine
+          New flow
         </button>
       </div>
       {items.length ? (
@@ -1506,12 +844,12 @@ export function BotRoutines({ state, bot, open }: { state: State; bot: Bot; open
           ))}
           {items.length > 4 && (
             <button className="secondary" onClick={() => open({ botId: bot.id })}>
-              See all {items.length} routines
+              See all {items.length} flows
             </button>
           )}
         </>
       ) : (
-        <p className="muted">No routines. Ask {bot.name} to do something on a schedule, or create one.</p>
+        <p className="muted">No flows yet. Ask {bot.name} to do something on a schedule, or create one.</p>
       )}
     </section>
   );

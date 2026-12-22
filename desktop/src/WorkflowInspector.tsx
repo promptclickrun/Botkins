@@ -1347,6 +1347,8 @@ interface Props {
   onCancelRun: (runId: string) => Promise<void>;
   onReplayLastGithubEvent?: (nodeId: string) => Promise<void>;
   webhookPort?: number | null;
+  /** Only the run history, as a flow's own page shows it. */
+  runsOnly?: boolean;
 }
 
 function relTime(ms: number) {
@@ -1490,6 +1492,7 @@ export function WorkflowInspector({
   onCancelRun,
   onReplayLastGithubEvent,
   webhookPort,
+  runsOnly = false,
 }: Props) {
   const dialogs = useAsk();
   const [freshSecret, setFreshSecret] = useState<{ nodeId: string; secret: string } | null>(null);
@@ -1608,8 +1611,8 @@ export function WorkflowInspector({
   const pendingApprovalsCount = runs.filter((r) => r.status === "waiting_approval").length;
 
   return (
-    <aside className="wf-inspector" aria-label="Workflow inspector">
-      <div className="wf-inspector-tabs" role="tablist">
+    <aside className={"wf-inspector" + (runsOnly ? " runs-only" : "")} aria-label={runsOnly ? "Run history" : "Step settings"}>
+      {!runsOnly && <div className="wf-inspector-tabs" role="tablist">
         <button
           type="button"
           role="tab"
@@ -1630,7 +1633,7 @@ export function WorkflowInspector({
           Runs {runs.length > 0 && <span className="wf-tab-count">{runs.length}</span>}
           {pendingApprovalsCount > 0 && <span className="wf-tab-badge">{pendingApprovalsCount}</span>}
         </button>
-      </div>
+      </div>}
 
       {tab === "step" ? (
         <div className="wf-inspector-body">
@@ -1750,7 +1753,7 @@ export function WorkflowInspector({
                       <div className="wf-two-col">
                         <div className="wf-field-group">
                           <label className="wf-label">Cadence</label>
-                          <select value={node.config.cadence || "daily"} onChange={(e) => setConfig({ cadence: e.target.value })}>
+                          <select value={node.config.cadence || "daily"} onChange={(e) => setConfig({ cadence: e.target.value, ...(e.target.value === "weekly" && !node.config.days?.length && { days: [new Date().getDay()] }) })}>
                             <option value="daily">Daily</option>
                             <option value="weekdays">Weekdays</option>
                             <option value="weekly">Weekly</option>
@@ -1768,6 +1771,22 @@ export function WorkflowInspector({
                           </div>
                         )}
                       </div>
+                      {node.config.cadence === "weekly" && (
+                        <div className="daypicker" role="group" aria-label="Days">
+                          {["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map((day, i) => {
+                            const days: number[] = Array.isArray(node.config.days) ? node.config.days : [];
+                            return (
+                              <button type="button" key={day} aria-pressed={days.includes(i)} aria-label={day}
+                                onClick={() => {
+                                  const next = days.includes(i) ? days.filter((d) => d !== i) : [...days, i].sort();
+                                  if (next.length) setConfig({ days: next });
+                                }}>
+                                {day.slice(0, 2)}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
                       {node.config.cadence === "custom" && (
                         <div className="wf-field-group">
                           <label className="wf-label">Cron expression (5 fields)</label>

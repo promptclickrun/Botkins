@@ -1,4 +1,4 @@
-// A routine's Runs tab ("routine-runs-v1"): every run on the left, newest first, with a filter; the
+// A flow's run history ("routine-runs-v1"): every run on the left, newest first, with a filter; the
 // chosen run on the right with its length, model, tokens, where its result went, the script's output
 // and the reply. The same layout as a Workflow's Runs tab. The rows come from the computer
 // (link/routine-runs.mjs) and are asked for again whenever one of the routine's runs changes.
@@ -39,6 +39,7 @@ export function RoutineRuns({
   busy,
   openChat,
   runNow,
+  initial,
 }: {
   state: State;
   chatId: string;
@@ -47,11 +48,13 @@ export function RoutineRuns({
   busy: boolean;
   openChat: () => void;
   runNow: () => void;
+  /** The run to open on, from a link or a notification. The newest without one. */
+  initial?: string;
 }) {
   const [list, setList] = useState<RoutineRunList | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
   const [filter, setFilter] = useState<RunFilter>("all");
-  const [chosen, setChosen] = useState<string | null>(null);
+  const [chosen, setChosen] = useState<string | null>(initial ?? null);
   // What the window knows of this routine's runs: a change asks for the list again.
   const changes = useMemo(
     () =>
