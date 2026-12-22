@@ -20,7 +20,6 @@ import { DemoSignIns } from "./mock-signin.mjs";
 import { DemoUpdates } from "./mock-update.mjs";
 import { MockHooks } from "./mock-hooks.mjs";
 import { DEMO_FEATURED, demoCatalogAdd, demoCatalogList } from "./mock-catalog.mjs";
-import { uploadSkill } from "./skill-import.mjs";
 import { applyInstallDefaults, assignInstall, changePrivateSkill, forgetBotSwitches, forgetInstall, installBots, renameSharedSkill } from "./install-bots.mjs";
 import { botSkillRows } from "./bot-skills.mjs";
 import { cleanCommandOptions, cleanHint, parseSkill } from "./skill-format.mjs";
@@ -7149,8 +7148,11 @@ export class MockBackend {
       this.plugins.installed = this.plugins.installed.filter((item) => item !== record);
     },
     // The demo uses the same upload reader and keeps the resulting skills in memory.
-    "skills.upload"(file) {
+    // Loaded when a skill is uploaded: its zip reader is one of mobile's own packages, which a desktop
+    // test that only needs the stand-in workspace (test/guest-page.test.mjs) doesn't install.
+    async "skills.upload"(file) {
       const bots = installBots(this.state, file.bots);
+      const { uploadSkill } = await import("./skill-import.mjs");
       return uploadSkill({
         importSkillFolders: (folders, replace) => {
           const skills = folders.map(folder => parseSkill(readFileSync(join(folder, "SKILL.md"), "utf8"), basename(folder)));
