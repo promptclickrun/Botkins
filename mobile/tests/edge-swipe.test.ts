@@ -559,7 +559,7 @@ test("static audit: Android predictive back, native swipe options, Reduce Motion
   const screen = readFileSync(join(root, "src/ui/Screen.tsx"), "utf8");
   const drawer = readFileSync(join(root, "src/features/home/Drawer.tsx"), "utf8");
   const joinScreen = readFileSync(join(root, "src/features/pair/Join.tsx"), "utf8");
-  const coordinator = readFileSync(join(root, "src/features/projects/ProjectCoordinatorPage.tsx"), "utf8");
+  const brief = readFileSync(join(root, "src/features/channels/ChannelGoals.tsx"), "utf8");
   const profileFiles = readFileSync(join(root, "src/features/bots/ProfileFiles.tsx"), "utf8");
   const paneSheet = readFileSync(join(root, "src/features/pane/PaneSheet.tsx"), "utf8");
   const workers = readFileSync(join(root, "src/features/chat/workers.tsx"), "utf8");
@@ -587,6 +587,6 @@ test("static audit: Android predictive back, native swipe options, Reduce Motion
   assert.match(forwardHistory, /state\.parts\.channels/);
   assert.doesNotMatch(joinScreen, /BackHandler\.addEventListener/);
   assert.match(joinScreen, /useBackLayer\(\s*"route"/);
-  assert.match(coordinator, /usePreventRemove/);
+  assert.match(brief, /useDraftExit/);
   assert.match(profileFiles, /usePreventRemove/);
 });

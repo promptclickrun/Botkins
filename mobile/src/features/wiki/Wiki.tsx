@@ -305,7 +305,7 @@ function Suggested({ tree }: { tree: WikiTree }) {
     <Group>
       <Row
         leading={<IconTile icon={Inbox} color={colors.ink2} />}
-        title={plural(projects.length, "project") + (projects.length === 1 ? " has" : " have") + " no page yet"}
+        title={plural(projects.length, "channel") + (projects.length === 1 ? " has" : " have") + " no page yet"}
         subtitle={suggestedLine(tree)}
         subtitleLines={2}
         trailing={<Button title={projects.length === 1 ? "Add page" : "Add pages"} variant="ghost" size="sm" loading={adding} onPress={() => void add()} />}

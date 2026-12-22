@@ -708,6 +708,7 @@ The first argument of every call is the channel, by any of its ids. For `reposit
 - **The Lead is replaced by choice.** Taking the Lead out of `botIds` without naming another `leadId` is refused.
 - **The owner** makes every call. A member whose role may contribute to the project may also save and remove its goals.
 - With several computers the channel’s id picks the computer, and bots and chats in answers come scoped. The words of a goal or a Brief are never read as ids.
+- **Every field here is additive** and left out while there is nothing. A phone without the capability ignores them, and a computer without it sends none. The Rust host has to match this section: the same names, answers, conflicts and refusals.
 
 ## A project's notebook (`project-notebook-v1`)
 

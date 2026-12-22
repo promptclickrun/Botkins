@@ -1,12 +1,12 @@
 // The demo computer's channels ("channel-work-v1"), made up: what desktop/desktop/channel-work.mjs and
 // channel-repo.mjs answer, with no git and no GitHub. Its repositories show each state a phone has to draw:
-//   demo/website  has main and syncs            demo/legacy   has no main, so the owner chooses a branch
-//   demo/empty    has no branch at all          demo/offline  can't be reached, so a sync pauses
+//   acme/site  has main and syncs            acme/legacy   has no main, so the owner chooses a branch
+//   acme/empty    has no branch at all          acme/offline  can't be reached, so a sync pauses
 import { randomUUID } from "node:crypto";
 import { repositoryName } from "./project-folders.mjs";
 import { validateTopicChannel } from "./topic-channels.mjs";
 
-const BRANCHES = { "demo/legacy": ["develop", "master"], "demo/empty": [] };
+const BRANCHES = { "acme/legacy": ["develop", "master"], "acme/empty": [] };
 const SYNC_MS = 600;
 const MIN = 60_000;
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -26,7 +26,7 @@ export function demoChannel(at) {
       { id: "g-speed", text: "Score 90 or more on mobile Lighthouse", done: true, author: mira, createdAt: at - 500 * MIN, updatedAt: at - 60 * MIN },
     ],
     repo: {
-      repository: "demo/website", base: "main", state: "paused", tip: "6bff0b4c2a1e9d8f7b6a5c4d3e2f1a0b9c8d7e6f", attachedAt: at - 900 * MIN, syncedAt: at - 45 * MIN, checkedAt: at,
+      repository: "acme/site", base: "main", state: "paused", tip: "6bff0b4c2a1e9d8f7b6a5c4d3e2f1a0b9c8d7e6f", attachedAt: at - 900 * MIN, syncedAt: at - 45 * MIN, checkedAt: at,
       branches: [
         { chatId: "chat-job-plans", title: "Add tests for the pricing plans", botId: "bot-patch", branch: "botkins/add-tests-for-the-pricing", state: "synced", syncedAt: at - 45 * MIN, recheck: true },
         { chatId: "chat-job-lockfile", title: "Update the lockfile (clashes with main)", botId: "bot-mira", branch: "botkins/update-the-lockfile", state: "paused",
@@ -163,7 +163,7 @@ function sync(mock, project) {
       const at = Date.now();
       delete repo.pause;
       repo.checkedAt = at;
-      if (repo.repository === "demo/offline")
+      if (repo.repository === "acme/offline")
         Object.assign(repo, { state: "paused", pause: { reason: "offline", message: "Couldn't reach GitHub.", fix: "Your work is safe here. Botkins tries again on its own, or choose Sync now.", at } });
       else {
         for (const branch of repo.branches) if (!branch.pause) Object.assign(branch, { state: "synced", syncedAt: at });
@@ -183,7 +183,7 @@ const repoOf = (mock, ref) => {
 /** The calls, run on the MockBackend as its other handlers are. */
 export const channelHandlers = {
   "channelWork.repositories"() {
-    return ["demo/website", "demo/legacy", "demo/offline", "demo/empty"];
+    return ["acme/site", "acme/legacy", "acme/offline", "acme/empty"];
   },
   "channelWork.grow"(ref) {
     return grow(this, ref).id;
